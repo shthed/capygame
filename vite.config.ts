@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.26.2';
+      : '1.27.0';
   } catch {
-    return '1.26.2';
+    return '1.27.0';
   }
 })();
 

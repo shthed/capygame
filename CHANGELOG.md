@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.27.0] - 2026-11-29
+
+- Upgraded the Capytorio Smart Starter Factory Tutorial planner (`CapytorioStarterTutorialPlanner.ts`, inside the lazy `feature-capytorio-tutorial` chunk) to collect all starter items from the UFO Landing Pad first, build direct-insertion Mining Drill -> Electric Foundry arrays directly on Iron (symmetric 2+2 array preferred), Copper, and Stone (Drill -> Foundry -> Supply Chest) patches, and branch Iron Plates off the main bus via a Belt Splitter into an extendable 3-Assembler Iron Gear production line.
+- Added 8-symmetry rotatable and mirrorable Starter Hub placement (4 rotations by 2 horizontal mirror states) with automatic 2-block split hub fallback on cramped or watery seeds, spatial column-sweep build ordering, Underground Tunnel-capable A* belt routing (`routeBeltWithTunnels`), and existing player-factory adoption (reusing working player Coal Power Generators, Stone Brick foundries, or direct-insertion smelters).
+- Upgraded the tutorial autopilot runner (`CapytorioStarterTutorialRunner.ts`) with empty-chest stall recovery and upstream self-repair (diagnosing power, drills, foundries, belts/tunnels, splitters, and inserters), walking toward the next build site while pocket-crafting, dynamic mid-run belt re-routing around player-placed obstacles with Underground Tunnels, and continuous reactive power monitoring below 85% grid satisfaction.
+- Expanded `CapytorioStarterTutorial.test.ts` to verify UFO salvage ordering, direct-insertion layouts, extendable Gear lines, 8-symmetry hub rotation, 2-block split fallback, Underground Tunnel routing, walk-while-crafting, dynamic belt re-routing, empty-chest self-repair, reactive power recovery, and player-factory adoption across 25+ seeds and all 5 presets.
+
 ## [1.26.2] - 2026-11-29
 
 - Renamed the Settings "Reset State" / "Start Over" button to "Delete all save data" and guarded it behind an in-app confirmation dialog (`CapySettingsModal.tsx`, `CapyGameView.tsx`) so players cannot accidentally erase local progress, unlocks, sanctuary buildings, or their Capytorio factory in a single click.

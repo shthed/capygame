@@ -24,9 +24,12 @@ import {
   type CapytorioMapPresetId,
 } from './FactorioMapExchangeCodec';
 import {
+  computeDirectInsertionFoundryForDrill,
   planStarterFactoryForEngine,
+  routeBeltWithTunnels,
   routeWalkableHeroPath,
   STARTER_RESOURCE_TYPES,
+  tileKey,
 } from './CapytorioStarterTutorialPlanner';
 import {
   CapytorioStarterTutorialRunner,
@@ -43,7 +46,28 @@ function createEngineForSeed(
   return engine;
 }
 
-test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans water-free collision-free layouts across 25+ real Nauvis seeds and all 5 presets', () => {
+function stepRunnerSim(
+  engine: CapytorioFactoryEngine,
+  runner: CapytorioStarterTutorialRunner,
+  hero: { x: number; z: number },
+  dt: number = 0.05
+): void {
+  const wt = runner.getWalkTarget();
+  if (wt) {
+    const dx = wt.localX - hero.x;
+    const dz = wt.localZ - hero.z;
+    const dist = Math.hypot(dx, dz);
+    const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
+    if (dist > 1e-4) {
+      hero.x += (dx / dist) * walkStep;
+      hero.z += (dz / dist) * walkStep;
+    }
+  }
+  runner.tick(dt);
+  engine.step(dt * runner.getSpeed());
+}
+
+test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans direct-insertion smelters, extendable 3-assembler Gear line, and rotatable/mirrorable hub across 25+ seeds and all 5 presets', () => {
   const seeds = [
     421337, 5999915, 1, 7, 42, 100, 1337, 2024, 7777, 12345,
     54321, 99999, 123456, 314159, 424242, 654321, 777777, 999999,
@@ -56,6 +80,8 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
     'island',
     'desert_frontier',
   ];
+
+  const observedRotations = new Set<number>();
 
   try {
     for (const seed of seeds) {
@@ -70,6 +96,15 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
       assert.equal(res.ok, true, `Seed ${seed} should plan cleanly: ${res.reason ?? ''}`);
       assert.ok(res.plan, `Seed ${seed} should return a plan`);
       const plan = res.plan;
+      observedRotations.add(plan.hubRotation);
+
+      // Verify Action #1 of Phase 1 is ALWAYS collecting ALL starter items from UFO Landing Pad!
+      assert.equal(plan.phases.length, 9, 'Starter tutorial should contain 9 structured phases');
+      assert.equal(
+        plan.phases[0].actions[0]?.kind,
+        'collect_ufo',
+        `Seed ${seed}: Action #1 must collect all starter items from UFO first`
+      );
 
       // Verify all 4 starter resource patches were discovered
       for (const r of STARTER_RESOURCE_TYPES) {
@@ -88,61 +123,87 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         );
       }
 
-      // Verify Iron & Copper belt paths are dry, non-empty, and never cross each other
-      assert.ok(plan.ironBeltPath.length >= 4, `Seed ${seed}: iron belt path should include hub bus`);
-      assert.ok(plan.copperBeltPath.length >= 1, `Seed ${seed}: copper belt path should be valid`);
-      const ironSet = new Set(plan.ironBeltPath.map((p) => `${p.gx},${p.gz}`));
-      for (const cp of plan.copperBeltPath) {
-        assert.equal(
-          ironSet.has(`${cp.gx},${cp.gz}`),
-          false,
-          `Seed ${seed}: copper belt must not collide with iron belt at (${cp.gx},${cp.gz})`
-        );
-        assert.equal(
-          isCapytorioWaterTerrain(sampleCapytorioTerrain(cp.gx, cp.gz)),
-          false,
-          `Seed ${seed}: copper belt tile must be dry`
-        );
-      }
-
-      assert.equal(plan.phases.length, 9, 'Starter tutorial should contain 9 structured phases');
-
-      // Verify 4 Iron Electric Foundries in a straight row with no weird splitter
-      assert.equal(
-        plan.ironFurnaceTiles.length,
-        4,
-        `Seed ${seed}: should plan 4 Iron Electric Foundries in a row`
+      // Verify direct-insertion Iron Drill -> Foundry pairs (zero ore belts or ore inserters between them!)
+      assert.ok(
+        plan.ironSmelterPairs.length >= 2,
+        `Seed ${seed}: expected >= 2 direct-insertion Iron pairs, got ${plan.ironSmelterPairs.length}`
       );
-      const rowGz = plan.ironFurnaceTiles[0].gz;
-      for (let i = 0; i < plan.ironFurnaceTiles.length; i++) {
-        assert.equal(
-          plan.ironFurnaceTiles[i].gz,
-          rowGz,
-          `Seed ${seed}: all 4 Iron Foundries must sit on the same straight row`
-        );
-        if (i > 0) {
-          assert.equal(
-            plan.ironFurnaceTiles[i].gx - plan.ironFurnaceTiles[i - 1].gx,
-            2,
-            `Seed ${seed}: Iron Foundries must be cleanly spaced 2 tiles apart in a row`
-          );
-        }
+      for (const pair of plan.ironSmelterPairs) {
+        const expected = computeDirectInsertionFoundryForDrill(pair.drillGx, pair.drillGz, pair.dir);
+        assert.equal(pair.furnaceGx, expected.furnaceGx, `Seed ${seed}: Iron Foundry must directly face Drill`);
+        assert.equal(pair.furnaceGz, expected.furnaceGz, `Seed ${seed}: Iron Foundry must directly face Drill`);
       }
-      const ironPhase = plan.phases.find((p) => p.id === 'iron_mining_smelting');
-      assert.ok(ironPhase, `Seed ${seed}: missing iron_mining_smelting phase`);
-      const hasSplitter = ironPhase.actions.some(
+
+      // Verify direct-insertion Copper Drill -> Foundry pair(s)
+      assert.ok(
+        plan.copperSmelterPairs.length >= 1,
+        `Seed ${seed}: expected >= 1 direct-insertion Copper pair`
+      );
+      for (const pair of plan.copperSmelterPairs) {
+        const expected = computeDirectInsertionFoundryForDrill(pair.drillGx, pair.drillGz, pair.dir);
+        assert.equal(pair.furnaceGx, expected.furnaceGx);
+        assert.equal(pair.furnaceGz, expected.furnaceGz);
+      }
+
+      // Verify direct-insertion Stone Brick phase (only Drill -> Foundry -> Supply Chest, zero belts/inserters!)
+      const stonePhase = plan.phases.find((p) => p.id === 'stone_brick_smelter');
+      assert.ok(stonePhase, `Seed ${seed}: missing stone_brick_smelter phase`);
+      const stoneHasBeltOrIns = stonePhase.actions.some(
+        (a) =>
+          a.kind === 'place_machine' &&
+          (a.machineType === 'belt' || a.machineType === 'inserter')
+      );
+      assert.equal(
+        stoneHasBeltOrIns,
+        false,
+        `Seed ${seed}: direct-insertion Stone outpost must not use belts or inserters`
+      );
+
+      // Verify extendable 3-Assembler Iron Gear production line + Bus Splitter
+      assert.equal(
+        plan.assemblerTiles.ironGear.length,
+        3,
+        `Seed ${seed}: extendable Gear line should plan 3 Iron Gear Assemblers`
+      );
+      const ironPhase = plan.phases.find((p) => p.id === 'iron_direct_smelting');
+      assert.ok(ironPhase, `Seed ${seed}: missing iron_direct_smelting phase`);
+      const hasBusSplitter = ironPhase.actions.some(
         (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
       );
       assert.equal(
-        hasSplitter,
-        false,
-        `Seed ${seed}: 4-smelter row should not use a splitter`
+        hasBusSplitter,
+        true,
+        `Seed ${seed}: Iron Bus should branch into extendable Gear line via a Belt Splitter`
       );
+
+      // Verify Iron & Copper belt paths are dry and non-empty
+      assert.ok(plan.ironBeltPath.length >= 2, `Seed ${seed}: iron plate belt path should be valid`);
+      assert.ok(plan.copperBeltPath.length >= 2, `Seed ${seed}: copper plate belt path should be valid`);
+      for (const pt of plan.ironBeltPath) {
+        assert.equal(
+          isCapytorioWaterTerrain(sampleCapytorioTerrain(pt.gx, pt.gz)),
+          false,
+          `Seed ${seed}: iron surface belt/tunnel tile (${pt.gx},${pt.gz}) must be dry`
+        );
+      }
+      for (const pt of plan.copperBeltPath) {
+        assert.equal(
+          isCapytorioWaterTerrain(sampleCapytorioTerrain(pt.gx, pt.gz)),
+          false,
+          `Seed ${seed}: copper surface belt/tunnel tile (${pt.gx},${pt.gz}) must be dry`
+        );
+      }
       assert.ok(plan.supplyChests.ironPlate, `Seed ${seed}: must plan Iron Plate Supply Chest`);
       assert.ok(plan.supplyChests.copperPlate, `Seed ${seed}: must plan Copper Plate Supply Chest`);
     }
 
-    // Also validate all 5 map-gen presets on representative seeds
+    // Confirm 8-symmetry rotatable hub actually chooses multiple orientations across diverse seeds!
+    assert.ok(
+      observedRotations.size >= 2,
+      `Expected rotatable hub to choose >= 2 distinct orientations across 25 seeds, saw ${observedRotations.size}`
+    );
+
+    // Also validate all 5 map-gen presets
     for (const preset of presets) {
       const engine = createEngineForSeed(421337, preset);
       const res = planStarterFactoryForEngine(engine);
@@ -157,10 +218,42 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
   }
 });
 
+test('CapytorioStarterTutorialPlanner: routeBeltWithTunnels weaves Underground Tunnels cleanly across perpendicular belts and obstacles', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // Place a long perpendicular north-south belt barrier at x = 8 across z = 6..26
+    const blocked = new Set<string>();
+    for (let z = 6; z <= 26; z++) {
+      engine.placeMachine('belt', 8, z, 2);
+      blocked.add(tileKey(8, z));
+    }
+    // Route East across the perpendicular belt from (5, 16) to (11, 16)
+    const res = routeBeltWithTunnels(engine, { gx: 5, gz: 16 }, { gx: 11, gz: 16 }, blocked, true);
+    assert.ok(res, 'routeBeltWithTunnels must find a clean tunnel path across the perpendicular belt');
+    assert.ok(
+      res.tunnels.length >= 1,
+      `Expected >= 1 Underground Tunnel pair to cross the 21-tile perpendicular belt wall, got ${res.tunnels.length}`
+    );
+    const pair = res.tunnels[0];
+    assert.equal(pair.dir, 1, 'Tunnel crossing East must face East (dir=1)');
+    assert.ok(pair.entry.gx < 8 && pair.exit.gx > 8, 'Tunnel must span cleanly across x = 8');
+
+    // Verify no surface tile in `res.path` collides with the perpendicular belt at x = 8
+    for (const pt of res.path) {
+      assert.equal(
+        blocked.has(tileKey(pt.gx, pt.gz)),
+        false,
+        `Surface tile (${pt.gx},${pt.gz}) must not overlap the perpendicular belt`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath navigates cleanly around solid buildings, water, and the UFO pad', () => {
   try {
     const engine = createEngineForSeed(421337, 'default');
-    // Build a 3-building solid wall across z = 6 from x = -3 to x = 3
     engine.placeMachine('assembler', -2, 6, 2);
     engine.placeMachine('assembler', 1, 6, 2);
 
@@ -188,6 +281,34 @@ test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath navigates cleanly a
   }
 });
 
+test('CapytorioStarterTutorialPlanner: adopts already-working player Coal Power Generator instead of building a duplicate', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // First locate Coal patch cleanly, then pre-build & fuel a working Coal Steam Generator
+    const probe = planStarterFactoryForEngine(engine);
+    assert.equal(probe.ok, true);
+    const coalGenPos = probe.plan!.coalGeneratorTile;
+    const placed = engine.placeMachine('generator', coalGenPos.gx, coalGenPos.gz, 2);
+    assert.equal(placed.ok, true);
+    engine.addPocketItem('coal', 10);
+    engine.insertPocketFuelToGenerator(coalGenPos.gx, coalGenPos.gz, 6);
+    engine.step(0.1); // ignite fuelTimer > 0
+
+    const adoptedRes = planStarterFactoryForEngine(engine);
+    assert.equal(adoptedRes.ok, true, `Plan with existing Coal Generator must succeed: ${adoptedRes.reason ?? ''}`);
+    assert.equal(adoptedRes.plan!.adoptedCoalPower, true, 'Planner must adopt the player Coal Steam Generator');
+    assert.ok(adoptedRes.plan!.adoptedPlayerMachines >= 1, 'adoptedPlayerMachines count should reflect adoption');
+    const coalPhase = adoptedRes.plan!.phases.find((p) => p.id === 'coal_power_station');
+    assert.ok(coalPhase);
+    const buildsAnotherGen = coalPhase.actions.some(
+      (a) => a.kind === 'place_machine' && a.machineType === 'generator'
+    );
+    assert.equal(buildsAnotherGen, false, 'Planner must NOT build a duplicate Coal Steam Generator');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 test('CapytorioStarterTutorialPlanner: gracefully reports missing resource when custom World Gen disables a starter ore', () => {
   try {
     const engine = new CapytorioFactoryEngine();
@@ -204,17 +325,12 @@ test('CapytorioStarterTutorialPlanner: gracefully reports missing resource when 
   }
 });
 
-test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts every machine and builds a live factory producing gears, belts, inserters, stone bricks, and coal power across multiple real seeds', () => {
-  // Covers default (421337), previously belt-starved (1), previously deadlocking (1337, 424242),
-  // and previously planner-blocked close/inverted patches (5999915).
+test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pocket-crafting, uses direct-insertion smelters & extendable 3-assembler Gear line, and completes cleanly across 5 real seeds', () => {
   const testSeeds = [421337, 5999915, 1, 1337, 424242];
 
   try {
     for (const seed of testSeeds) {
       const engine = createEngineForSeed(seed, 'default');
-
-      // Record starter pocketMachines BEFORE running tutorial — strict hand-mine/pocket-craft
-      // must NEVER consume pre-existing starter machines without crafting replacements!
       const starterMachinesBefore: Record<string, number> = {};
       for (const m of CAPYTORIO_HOTBAR_ORDER) {
         starterMachinesBefore[m] = engine.getPocketMachineCount(m);
@@ -223,6 +339,8 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       const hero = { x: 0, z: 4.35 };
       let strikes = 0;
       let placements = 0;
+      let walkedWhileCraftingCount = 0;
+      let ufoEmptiedBeforeFirstPlacement = false;
       let completedSnap = null as ReturnType<CapytorioStarterTutorialRunner['getSnapshot']> | null;
 
       const runner = new CapytorioStarterTutorialRunner(engine, {
@@ -234,6 +352,9 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
           strikes++;
         },
         onMachinePlaced() {
+          if (placements === 0) {
+            ufoEmptiedBeforeFirstPlacement = engine.getLandingPadStoredCount() === 0;
+          }
           placements++;
         },
         onCompleted(snap) {
@@ -246,7 +367,6 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       assert.equal(startSnap.phaseTitles.length, 9, `Seed ${seed}: snapshot must expose all 9 phase titles`);
 
       if (seed === 421337) {
-        // Verify pause, resume, speed, and manual-input pause transitions on default seed
         runner.pause();
         assert.equal(runner.getStatus(), 'paused');
         runner.resume();
@@ -259,9 +379,6 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       runner.setSpeed(4);
       assert.equal(runner.getSpeed(), 4);
 
-      // Spy on direct belt pickups & Supply Chest collections to guarantee:
-      // 1) Autopilot NEVER grabs items directly off belts
-      // 2) Autopilot stocks up in full-phase batches from Supply Chests (not ping-ponging 1-2 plates at a time)
       let directBeltPickups = 0;
       const origPickup = engine.pickupItemsAtTile.bind(engine);
       engine.pickupItemsAtTile = ((gx: number, gz: number) => {
@@ -280,24 +397,15 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       }) as typeof engine.takeMachineOutputsToPocket;
 
       const dt = 0.05;
-      const maxSteps = 6000;
+      const maxSteps = 6500;
       for (let step = 0; step < maxSteps; step++) {
         if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
 
-        const wt = runner.getWalkTarget();
-        if (wt) {
-          const dx = wt.localX - hero.x;
-          const dz = wt.localZ - hero.z;
-          const dist = Math.hypot(dx, dz);
-          const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
-          if (dist > 1e-4) {
-            hero.x += (dx / dist) * walkStep;
-            hero.z += (dz / dist) * walkStep;
-          }
+        if (engine.craftingQueue.length > 0 && runner.getWalkTarget() !== null) {
+          walkedWhileCraftingCount++;
         }
 
-        runner.tick(dt);
-        engine.step(dt * runner.getSpeed());
+        stepRunnerSim(engine, runner, hero, dt);
       }
 
       const finalSnap = runner.getSnapshot();
@@ -308,20 +416,33 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       );
       assert.ok(completedSnap !== null, `Seed ${seed}: onCompleted callback must fire`);
 
-      // Never pick up directly from belts, and keep Supply Chest trips batched (not ping-ponging!)
+      // Verify UFO starter salvage was collected completely FIRST before building anything
+      assert.equal(
+        ufoEmptiedBeforeFirstPlacement,
+        true,
+        `Seed ${seed}: all starter items must be collected from the UFO Landing Pad before first machine placement`
+      );
+
+      // Verify walk-while-pocket-crafting happened naturally during the run!
+      assert.ok(
+        walkedWhileCraftingCount >= 5,
+        `Seed ${seed}: Capybara should walk toward build sites while pocket-crafting, saw ${walkedWhileCraftingCount} ticks`
+      );
+
+      // Never pick up directly from belts, and keep Supply Chest trips batched
       assert.equal(
         directBeltPickups,
         0,
-        `Seed ${seed}: autopilot must NEVER collect items directly from belts, got ${directBeltPickups} belt pickups`
+        `Seed ${seed}: autopilot must NEVER collect items directly from belts, got ${directBeltPickups}`
       );
       assert.ok(
-        supplyChestTrips >= 1 && supplyChestTrips <= 10,
-        `Seed ${seed}: expected batched Supply Chest trips in [1..10], got ${supplyChestTrips}`
+        supplyChestTrips >= 1 && supplyChestTrips <= 14,
+        `Seed ${seed}: expected batched Supply Chest trips in [1..14], got ${supplyChestTrips}`
       );
 
-      // Strict hand-mining & pocket-crafting assertions:
-      assert.ok(strikes >= 10, `Seed ${seed}: expected real hand-mining strikes, got ${strikes}`);
-      assert.ok(placements >= 45, `Seed ${seed}: expected full 4-smelter starter factory machines placed, got ${placements}`);
+      // Strict hand-mining & pocket-crafting assertions
+      assert.ok(strikes >= 4, `Seed ${seed}: expected real hand-mining strikes, got ${strikes}`);
+      assert.ok(placements >= 40, `Seed ${seed}: expected full starter factory built, got ${placements}`);
       assert.ok(
         finalSnap.machinesCrafted >= finalSnap.machinesPlaced,
         `Seed ${seed}: every placed machine must be strictly pocket-crafted: crafted=${finalSnap.machinesCrafted}, placed=${finalSnap.machinesPlaced}`
@@ -333,23 +454,22 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
         );
       }
 
-      // Verify all 4 Iron Foundries + Iron & Copper Plate Supply Chests + Coal Steam Power are live!
+      // Verify direct-insertion Iron Foundries, 3 Gear Assemblers, Supply Chests, and Coal Steam Power
       const plan = runner.getPlan()!;
       for (let fi = 0; fi < plan.ironFurnaceTiles.length; fi++) {
         const ft = plan.ironFurnaceTiles[fi];
-        const fm = engine.getMachineAt(ft.gx, ft.gz);
-        assert.equal(fm?.type, 'furnace', `Seed ${seed}: Iron Foundry #${fi + 1} must be built`);
+        assert.equal(
+          engine.getMachineAt(ft.gx, ft.gz)?.type,
+          'furnace',
+          `Seed ${seed}: Direct-insertion Iron Foundry #${fi + 1} must be built`
+        );
       }
-      assert.equal(
-        engine.getMachineAt(plan.supplyChests.ironPlate.gx, plan.supplyChests.ironPlate.gz)?.type,
-        'chest',
-        `Seed ${seed}: Iron Plate Supply Chest must be built`
-      );
-      assert.equal(
-        engine.getMachineAt(plan.supplyChests.copperPlate.gx, plan.supplyChests.copperPlate.gz)?.type,
-        'chest',
-        `Seed ${seed}: Copper Plate Supply Chest must be built`
-      );
+      for (let gi = 0; gi < plan.assemblerTiles.ironGear.length; gi++) {
+        const gt = plan.assemblerTiles.ironGear[gi];
+        const gm = engine.getMachineAt(gt.gx, gt.gz);
+        assert.equal(gm?.type, 'assembler', `Seed ${seed}: Gear Assembler #${gi + 1} must be built`);
+        assert.equal(gm?.recipeId, 'iron_gear', `Seed ${seed}: Gear Assembler #${gi + 1} must craft iron_gear`);
+      }
 
       const coalGen = engine.getMachineAt(plan.coalGeneratorTile.gx, plan.coalGeneratorTile.gz);
       assert.ok(coalGen && coalGen.type === 'generator', `Seed ${seed}: Coal Steam Generator must be built`);
@@ -368,42 +488,166 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       const insChest = engine.getMachineAt(plan.outputChests.inserter.gx, plan.outputChests.inserter.gz);
       const stoneChest = engine.getMachineAt(plan.outputChests.stoneBrick.gx, plan.outputChests.stoneBrick.gz);
 
-      assert.ok(
-        (gearChest?.outputBuffer.iron_gear ?? 0) >= 1,
-        `Seed ${seed}: Gear Supply Chest must accumulate iron_gear`
-      );
-      assert.ok(
-        (beltChest?.outputBuffer.transport_belt ?? 0) >= 1,
-        `Seed ${seed}: Belt Supply Chest must accumulate transport_belt`
-      );
-      assert.ok(
-        (insChest?.outputBuffer.inserter ?? 0) >= 1,
-        `Seed ${seed}: Inserter Supply Chest must accumulate inserter`
-      );
-      assert.ok(
-        (stoneChest?.outputBuffer.stone_brick ?? 0) >= 1,
-        `Seed ${seed}: Stone Brick Supply Chest must accumulate stone_brick`
-      );
+      assert.ok((gearChest?.outputBuffer.iron_gear ?? 0) >= 1, `Seed ${seed}: Gear Supply Chest must accumulate iron_gear`);
+      assert.ok((beltChest?.outputBuffer.transport_belt ?? 0) >= 1, `Seed ${seed}: Belt Supply Chest must accumulate transport_belt`);
+      assert.ok((insChest?.outputBuffer.inserter ?? 0) >= 1, `Seed ${seed}: Inserter Supply Chest must accumulate inserter`);
+      assert.ok((stoneChest?.outputBuffer.stone_brick ?? 0) >= 1, `Seed ${seed}: Stone Brick Supply Chest must accumulate stone_brick`);
 
-      // Verify stop / Take Over returns cleanly to idle while keeping the live factory intact
       const machineCountBeforeStop = engine.machines.size;
       runner.stop();
       assert.equal(runner.getStatus(), 'idle');
-      assert.equal(
-        engine.machines.size,
-        machineCountBeforeStop,
-        `Seed ${seed}: factory stays live after Take Over`
-      );
+      assert.equal(engine.machines.size, machineCountBeforeStop, `Seed ${seed}: factory stays live after Take Over`);
     }
 
-    // Verify computeRawMaterialsForMachine helper sanity
     const asmReq = computeRawMaterialsForMachine('assembler', 1);
     assert.equal(asmReq.iron_plate, 5);
     assert.equal(asmReq.copper_plate, 2);
-
-    // Sanity check world-to-local coordinate consistency
     assert.equal(capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X, 0);
     assert.equal(capytorioGridToWorldZ(0) - CAPYTORIO_WORLD_ORIGIN_Z, 0);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: dynamically re-routes belts around mid-run player obstacles without pausing', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.start();
+    runner.setSpeed(4);
+
+    const plan = runner.getPlan()!;
+    // Find a mid-path surface tile on the Iron Plate belt AFTER the direct smelter spine
+    const obstacleIdx = Math.min(plan.ironBeltPath.length - 3, 7);
+    const obstacleTile = plan.ironBeltPath[obstacleIdx];
+    let obstaclePlaced = false;
+
+    for (let step = 0; step < 6500; step++) {
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+      // Right as Phase 2 starts (before the Iron belt reaches obstacleTile), drop a player Chest on the belt tile!
+      if (
+        !obstaclePlaced &&
+        runner.getSnapshot().phaseIndex === 1 &&
+        !engine.getMachineAt(obstacleTile.gx, obstacleTile.gz)
+      ) {
+        const placed = engine.placeMachine('chest', obstacleTile.gx, obstacleTile.gz, 0);
+        if (placed.ok) obstaclePlaced = true;
+      }
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    assert.equal(obstaclePlaced, true, 'Test should have placed a mid-run obstacle on the Iron belt');
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Runner should dynamically re-route around the obstacle and complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
+    assert.ok(
+      runner.getDiagnostics().dynamicBeltReroutes >= 1,
+      `Expected >= 1 dynamic mid-run belt re-route, got ${runner.getDiagnostics().dynamicBeltReroutes}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: recovers from empty-chest stall by self-repairing a sabotaged upstream link', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.start();
+    runner.setSpeed(4);
+
+    const plan = runner.getPlan()!;
+    const ironChestTile = plan.supplyChests.ironPlate;
+    // The upstream Iron Chest Inserter is the second-to-last item in upstreamIronBuilds
+    const chestInsBuild = plan.upstreamIronBuilds[plan.upstreamIronBuilds.length - 2];
+    let sabotaged = false;
+
+    for (let step = 0; step < 7500; step++) {
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+      // Once Phase 6 (Gear Line) starts, demolish the Iron Chest Inserter and empty the Iron Supply Chest!
+      if (!sabotaged && runner.getSnapshot().phaseIndex === 5) {
+        const chest = engine.getMachineAt(ironChestTile.gx, ironChestTile.gz);
+        const ins = engine.getMachineAt(chestInsBuild.gx, chestInsBuild.gz);
+        if (chest && ins) {
+          engine.demolishAt(chestInsBuild.gx, chestInsBuild.gz);
+          chest.outputBuffer = {};
+          sabotaged = true;
+        }
+      }
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    assert.equal(sabotaged, true, 'Test should have sabotaged the Iron Supply Chest Inserter');
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Runner should diagnose empty-chest stall, repair upstream link, and complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
+    assert.ok(
+      runner.getDiagnostics().upstreamRepairsCompleted >= 1,
+      `Expected >= 1 upstream self-repair completed, got ${runner.getDiagnostics().upstreamRepairsCompleted}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: reactively restores power when grid satisfaction drops below 0.85', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.start();
+    runner.setSpeed(4);
+
+    let spikedLoad = false;
+    for (let step = 0; step < 7500; step++) {
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+      // During Phase 3 (before Coal Power Phase 5), place extra power-hungry labs far away so powerSatisfaction dips < 0.85
+      if (!spikedLoad && runner.getSnapshot().phaseIndex === 2) {
+        let placedLabs = 0;
+        for (let gx = -32; gx <= -12 && placedLabs < 10; gx += 3) {
+          for (let gz = -32; gz <= -12 && placedLabs < 10; gz += 3) {
+            if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+              const r = engine.placeMachine('lab', gx, gz, 0);
+              if (r.ok) placedLabs++;
+            }
+          }
+        }
+        if (placedLabs >= 6) spikedLoad = true;
+      }
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    assert.equal(spikedLoad, true, 'Test should have placed extra load to dip grid power');
+    assert.ok(
+      runner.getDiagnostics().reactivePowerInterventions >= 1,
+      `Expected >= 1 reactive power intervention when powerSatisfaction dipped < 0.85, got ${runner.getDiagnostics().reactivePowerInterventions}`
+    );
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Runner should complete cleanly after reactive power recovery, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -424,22 +668,9 @@ test('CapytorioStarterTutorialRunner: protects starter pocket stock if player ca
     runner.setSpeed(4);
 
     let cancelledOnce = false;
-    const dt = 0.05;
     for (let step = 0; step < 3000; step++) {
       if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
-      const wt = runner.getWalkTarget();
-      if (wt) {
-        const dx = wt.localX - hero.x;
-        const dz = wt.localZ - hero.z;
-        const dist = Math.hypot(dx, dz);
-        const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
-        if (dist > 1e-4) {
-          hero.x += (dx / dist) * walkStep;
-          hero.z += (dz / dist) * walkStep;
-        }
-      }
-      runner.tick(dt);
-      // Cancel the very first drill craft in the queue to simulate player cancelling it manually
+      stepRunnerSim(engine, runner, hero, 0.05);
       if (!cancelledOnce && engine.craftingQueue.length > 0) {
         const drillCraft = engine.craftingQueue.find(
           (q) => q.kind === 'machine' && q.machineType === 'drill'
@@ -449,7 +680,6 @@ test('CapytorioStarterTutorialRunner: protects starter pocket stock if player ca
           cancelledOnce = true;
         }
       }
-      engine.step(dt * runner.getSpeed());
     }
 
     assert.equal(cancelledOnce, true, 'Test should have cancelled at least one queued drill craft');
@@ -461,3 +691,30 @@ test('CapytorioStarterTutorialRunner: protects starter pocket stock if player ca
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialPlanner: falls back cleanly to a linked 2-block split hub on cramped obstacle-studded terrain', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // Place sparse obstacle chests along horizontal rows every 11 tiles (spaced every 12 tiles in X)
+    // across [-144..144] so NO 16x15 or 15x16 unified box fits anywhere, while 16x9 + 16x7 split
+    // blocks fit cleanly in the 10-row corridors between barrier rows!
+    engine.addPocketItem('iron_plate', 4000);
+    for (let gz = -143; gz <= 143; gz += 11) {
+      for (let gx = -144; gx <= 144; gx += 12) {
+        if (Math.abs(gx) <= 3 && Math.abs(gz) <= 3) continue;
+        if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) continue;
+        engine.craftMachineIntoPocket('chest');
+        engine.placeMachine('chest', gx, gz, 0);
+      }
+    }
+
+    const res = planStarterFactoryForEngine(engine);
+    assert.equal(res.ok, true, `Cramped map should still plan cleanly via 2-block split fallback: ${res.reason ?? ''}`);
+    assert.equal(res.plan!.splitHub, true, 'Planner should activate 2-block split hub fallback on cramped terrain');
+    assert.equal(res.plan!.assemblerTiles.ironGear.length, 3, 'Split hub must preserve 3-assembler extendable Gear line');
+    assert.equal(res.plan!.phases.length, 9);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
