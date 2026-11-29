@@ -4,7 +4,7 @@
 // Pass 0 paints each pixel with the colour of the tile whose autoplace
 // probability is highest there. Pass 1 lays cliffs and entities over it: ore
 // in its map colour, trees as a green tint, rocks, and enemy bases in red.
-// Vendored from https://github.com/shthed/factorio-mapgen (MIT License, Copyright (c) 2026 Frank Hamand)
+// Vendored from https://github.com/frankh/factorio-mapgen (MIT License, Copyright (c) 2026 Frank Hamand)
 import { FactorioNoise } from './noise.js';
 export const FactorioPreview = (function (N) {
   'use strict';

@@ -12,7 +12,7 @@
 // each was worked out. run(xs, ys, grid) with grid set for a chunk's
 // positions takes the game's grid path through the noise, as map generation
 // does.
-// Vendored from https://github.com/shthed/factorio-mapgen (MIT License, Copyright (c) 2026 Frank Hamand)
+// Vendored from https://github.com/frankh/factorio-mapgen (MIT License, Copyright (c) 2026 Frank Hamand)
 export const FactorioNoise = (function () {
   'use strict';
 

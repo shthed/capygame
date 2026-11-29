@@ -157,6 +157,22 @@ export const CapyAboutModal: React.FC<CapyAboutModalProps> = ({
             <p className="text-xs text-zinc-200 leading-relaxed">
               {CAPYTORIO_ATTRIBUTION_COPY.tribute}
             </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-2">
+              <p className="text-xs text-zinc-200 leading-relaxed flex-1 min-w-[200px]">
+                {CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit}
+              </p>
+              <a
+                href={CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="about-frankh-mapgen-link"
+                onClick={() => AudioService.playUiClick('tap')}
+                className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35 transition-colors shrink-0 whitespace-nowrap"
+              >
+                <span>{CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoLabel}</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
+              </a>
+            </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed border-t border-white/8 pt-2">
               {CAPYTORIO_ATTRIBUTION_COPY.disclaimer}
             </p>

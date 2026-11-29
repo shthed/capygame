@@ -2,7 +2,7 @@
 
 Welcome to **CapyGame** support! Here is where to play the latest release, check offline/privacy details, and reach out for help.
 
-**Related Guides**: [`README.md`](./README.md) | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | [`SECURITY.md`](./SECURITY.md) | [`LICENSE.md`](./LICENSE.md)
+**Related Guides**: [`README.md`](./README.md) | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | [`SECURITY.md`](./SECURITY.md) | [`LICENSE`](./LICENSE)
 
 ---
 

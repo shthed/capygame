@@ -46,6 +46,10 @@ export const CAPYTORIO_ATTRIBUTION_COPY = {
     'Inspired by Factorio by Wube Software — thank you to Wube Software for developing Factorio; Capytorio is an unofficial fan tribute and is not affiliated with Wube Software.',
   repoLabel: 'wube/factorio-data',
   repoUrl: 'https://github.com/wube/factorio-data',
+  mapgenCredit:
+    'Capytorio Nauvis terrain and ore autoplace generation is powered by factorio-mapgen by Frank Hamand (MIT License).',
+  mapgenRepoLabel: 'frankh/factorio-mapgen',
+  mapgenRepoUrl: 'https://github.com/frankh/factorio-mapgen',
   disclaimer:
     'Capytorio is an unofficial fan tribute and is not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.',
 } as const;

@@ -68,7 +68,8 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     packages?: Record<string, { version?: string }>;
   };
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const agentsPath = path.join(root, 'AGENTS.md');
+  const agents = fs.existsSync(agentsPath) ? fs.readFileSync(agentsPath, 'utf8') : null;
   const viewSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapyGameView.tsx'),
     'utf8'
@@ -95,10 +96,12 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     pkg.version,
     'Top CHANGELOG.md version must match package.json version'
   );
-  assert.ok(
-    agents.includes('CHANGELOG.md') && agents.includes('SemVer'),
-    'AGENTS.md must document the SemVer + CHANGELOG.md invariant'
-  );
+  if (agents !== null) {
+    assert.ok(
+      agents.includes('CHANGELOG.md') && agents.includes('SemVer'),
+      'AGENTS.md must document the SemVer + CHANGELOG.md invariant'
+    );
+  }
 
   const aboutModalSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapyAboutModal.tsx'),
@@ -143,10 +146,30 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
       CAPYTORIO_ATTRIBUTION_COPY.disclaimer.includes('Factorio'),
     'disclaimer must state non-affiliation with Wube Software and Factorio trademark/copyright'
   );
+  assert.equal(
+    CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl,
+    'https://github.com/frankh/factorio-mapgen',
+    'CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl must point to frankh/factorio-mapgen'
+  );
+  assert.equal(CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoLabel, 'frankh/factorio-mapgen');
+  assert.ok(
+    CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit.includes('Frank Hamand') &&
+      CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit.includes('factorio-mapgen') &&
+      CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit.includes('MIT'),
+    'mapgenCredit must credit Frank Hamand, factorio-mapgen, and MIT license'
+  );
   for (const value of Object.values(CAPYTORIO_ATTRIBUTION_COPY)) {
     assert.ok(
       !value.includes('shthed/factorio-data'),
       'Attribution copy must never reference shthed/factorio-data'
+    );
+    assert.ok(
+      !value.includes('shthed/factorio-mapgen'),
+      'Attribution copy must never reference shthed/factorio-mapgen'
+    );
+    assert.ok(
+      !value.includes('capyboop/factorio-mapgen'),
+      'Attribution copy must never reference capyboop/factorio-mapgen'
     );
   }
   assert.equal(
@@ -155,15 +178,18 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
     'CAPYGAME_BUG_REPORT_URL must point to capyboop/capygame/issues/new/choose'
   );
 
-  // 2. CapyAboutModal renders Wube attribution card and Report a Bug button safely
+  // 2. CapyAboutModal renders Wube & Frank Hamand attribution card and Report a Bug button safely
   const aboutModalSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapyAboutModal.tsx'),
     'utf8'
   );
   assert.ok(aboutModalSrc.includes('data-testid="about-wube-attribution"'));
   assert.ok(aboutModalSrc.includes('data-testid="about-wube-repo-link"'));
+  assert.ok(aboutModalSrc.includes('data-testid="about-frankh-mapgen-link"'));
   assert.ok(aboutModalSrc.includes('data-testid="about-report-bug-btn"'));
   assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY'));
+  assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl'));
+  assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit'));
   assert.ok(aboutModalSrc.includes('CAPYGAME_BUG_REPORT_URL'));
   assert.ok(aboutModalSrc.includes('rel="noopener noreferrer"'));
 
@@ -186,10 +212,12 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
   assert.ok(settingsModalSrc.includes('CAPYGAME_BUG_REPORT_URL'));
   assert.ok(settingsModalSrc.includes('rel="noopener noreferrer"'));
 
-  // 5. README.md documents Wube / Factorio credits cleanly
+  // 5. README.md documents Wube / Factorio and Frank Hamand / factorio-mapgen credits cleanly
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(readme.includes('## Credits & Attribution'));
   assert.ok(readme.includes('https://github.com/wube/factorio-data'));
+  assert.ok(readme.includes('https://github.com/frankh/factorio-mapgen'));
+  assert.ok(readme.includes('Frank Hamand'));
   assert.ok(readme.includes('Wube Software'));
   assert.ok(readme.includes('Factorio'));
   assert.ok(readme.toLowerCase().includes('not affiliated'));
@@ -197,4 +225,166 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
     !readme.includes('shthed/factorio-data'),
     'README.md must never reference shthed/factorio-data'
   );
+  assert.ok(
+    !readme.includes('shthed/factorio-mapgen') && !readme.includes('capyboop/factorio-mapgen'),
+    'README.md must never misattribute factorio-mapgen to shthed or capyboop'
+  );
+});
+
+test('FOSS dual license, third-party attribution, debug gallery cleanup, and public mirror exclusions', () => {
+  const root = process.cwd();
+
+  // 1. Package metadata declares AGPL-3.0-or-later
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+    license?: string;
+  };
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')) as {
+    packages?: Record<string, { license?: string }>;
+  };
+  assert.equal(pkg.license, 'AGPL-3.0-or-later', 'package.json license must be AGPL-3.0-or-later');
+  assert.equal(
+    lock.packages?.['']?.license,
+    'AGPL-3.0-or-later',
+    'package-lock.json packages[""].license must be AGPL-3.0-or-later'
+  );
+
+  // 2. Canonical GNU AGPLv3 LICENSE exists and legacy LICENSE.md is removed
+  const licensePath = path.join(root, 'LICENSE');
+  assert.equal(fs.existsSync(licensePath), true, 'Root LICENSE file must exist');
+  assert.equal(
+    fs.existsSync(path.join(root, 'LICENSE.md')),
+    false,
+    'Legacy CC BY-NC-SA LICENSE.md must be removed'
+  );
+  const licenseText = fs.readFileSync(licensePath, 'utf8');
+  assert.ok(
+    licenseText.includes('GNU AFFERO GENERAL PUBLIC LICENSE'),
+    'LICENSE must contain canonical GNU AFFERO GENERAL PUBLIC LICENSE header'
+  );
+  assert.ok(
+    licenseText.includes('Version 3, 19 November 2007'),
+    'LICENSE must contain canonical AGPLv3 version/date header'
+  );
+  assert.ok(
+    Buffer.byteLength(licenseText, 'utf8') > 34000,
+    'LICENSE must contain full canonical FSF GNU AGPLv3 text (> 34000 bytes)'
+  );
+
+  // 3. ASSETS_LICENSE.md declares CC BY-SA 4.0
+  const assetsLicense = fs.readFileSync(path.join(root, 'ASSETS_LICENSE.md'), 'utf8');
+  assert.ok(assetsLicense.includes('CC BY-SA 4.0'), 'ASSETS_LICENSE.md must declare CC BY-SA 4.0');
+  assert.ok(
+    assetsLicense.includes('https://creativecommons.org/licenses/by-sa/4.0/'),
+    'ASSETS_LICENSE.md must link to CC BY-SA 4.0 deed'
+  );
+
+  // 4. THIRD_PARTY_LICENSES.md, vendored factorioMapgen headers, CapytorioTerrainGen, and CHANGELOG preserve upstream frankh/factorio-mapgen attribution
+  const thirdParty = fs.readFileSync(path.join(root, 'THIRD_PARTY_LICENSES.md'), 'utf8');
+  assert.ok(thirdParty.includes('factorioMapgen'), 'THIRD_PARTY_LICENSES.md must mention factorioMapgen');
+  assert.ok(thirdParty.includes('Frank Hamand'), 'THIRD_PARTY_LICENSES.md must credit Frank Hamand');
+  assert.ok(thirdParty.includes('MIT'), 'THIRD_PARTY_LICENSES.md must state MIT license');
+  assert.ok(
+    thirdParty.includes('https://github.com/frankh/factorio-mapgen'),
+    'THIRD_PARTY_LICENSES.md must link to https://github.com/frankh/factorio-mapgen'
+  );
+  assert.ok(
+    !thirdParty.includes('shthed/factorio-mapgen') && !thirdParty.includes('capyboop/factorio-mapgen'),
+    'THIRD_PARTY_LICENSES.md must never misattribute factorio-mapgen to shthed or capyboop'
+  );
+  assert.ok(thirdParty.includes('Wube Software'), 'THIRD_PARTY_LICENSES.md must credit Wube Software');
+  assert.ok(
+    thirdParty.includes('https://github.com/wube/factorio-data'),
+    'THIRD_PARTY_LICENSES.md must link to https://github.com/wube/factorio-data'
+  );
+
+  for (const rel of [
+    'src/capygame/engine/capytorio/CapytorioTerrainGen.ts',
+    'src/capygame/engine/capytorio/factorioMapgen/README.md',
+    'src/capygame/engine/capytorio/factorioMapgen/noise.js',
+    'src/capygame/engine/capytorio/factorioMapgen/preview.js',
+    'src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js',
+  ]) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(
+      content.includes('https://github.com/frankh/factorio-mapgen'),
+      `${rel} must link to upstream https://github.com/frankh/factorio-mapgen`
+    );
+    assert.ok(
+      !content.includes('shthed/factorio-mapgen') && !content.includes('capyboop/factorio-mapgen'),
+      `${rel} must never reference shthed/factorio-mapgen or capyboop/factorio-mapgen`
+    );
+  }
+
+  const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(
+    !changelog.includes('shthed/factorio-mapgen') && !changelog.includes('capyboop/factorio-mapgen'),
+    'CHANGELOG.md must never reference shthed/factorio-mapgen or capyboop/factorio-mapgen'
+  );
+
+  // 5. Community docs and PR template contain zero legacy LICENSE.md or CC BY-NC-SA references
+  for (const rel of [
+    'CONTRIBUTING.md',
+    'SUPPORT.md',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    'README.md',
+  ]) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.equal(
+      /(?:^|[^A-Za-z0-9_])LICENSE\.md\b/.test(content),
+      false,
+      `${rel} must not reference legacy LICENSE.md`
+    );
+    assert.equal(
+      /CC\s*BY-NC-SA/i.test(content),
+      false,
+      `${rel} must not reference legacy CC BY-NC-SA`
+    );
+  }
+
+  // 6. public/terms.html reflects dual license while keeping bug-report link invariant
+  const termsHtml = fs.readFileSync(path.join(root, 'public/terms.html'), 'utf8');
+  assert.ok(termsHtml.includes('AGPL-3.0'), 'public/terms.html must reference AGPL-3.0');
+  assert.ok(termsHtml.includes('CC BY-SA 4.0'), 'public/terms.html must reference CC BY-SA 4.0');
+  assert.ok(
+    termsHtml.includes('https://github.com/capyboop/capygame/issues/new/choose'),
+    'public/terms.html must preserve /issues/new/choose support link'
+  );
+
+  // 7. Deleted debug/audit and duplicate cosmic PNGs do not exist under docs/gallery/
+  for (const removedImg of [
+    'docs/gallery/audit_10e_pos13_7m_326au.png',
+    'docs/gallery/audit_10e_pos17_1m_14ly.png',
+    'docs/gallery/audit_nebula_hubble_sho.png',
+    'docs/gallery/optics_solar_1to1_markers.png',
+    'docs/gallery/optics_solar_rescaled_atlas.png',
+    'docs/gallery/zoom_levels/zoom_cosmic_fastforward_orbits.png',
+    'docs/gallery/zoom_levels/zoom_cosmic_gas_giant_rings.png',
+    'docs/gallery/zoom_levels/zoom_cosmic_star_system_unified.png',
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(root, removedImg)),
+      false,
+      `Deleted debug/duplicate image ${removedImg} must not exist`
+    );
+  }
+
+  /* capy-dev-only:start */
+  // 8. Public mirror exporter excludes internal checklists when present in dev repo
+  const rebrandPath = path.join(root, 'scripts/rebrand-persona.mjs');
+  if (fs.existsSync(rebrandPath)) {
+    const rebrandSrc = fs.readFileSync(rebrandPath, 'utf8');
+    assert.ok(
+      rebrandSrc.includes("'AGENTS.md'"),
+      'rebrand-persona.mjs DEV_ONLY_RELATIVE_PATHS must exclude AGENTS.md'
+    );
+    assert.ok(
+      rebrandSrc.includes("'TODO.md'"),
+      'rebrand-persona.mjs DEV_ONLY_RELATIVE_PATHS must exclude TODO.md'
+    );
+    assert.ok(
+      rebrandSrc.includes("'docs/ANDROID_PLAY_STORE.md'"),
+      'rebrand-persona.mjs DEV_ONLY_RELATIVE_PATHS must exclude docs/ANDROID_PLAY_STORE.md'
+    );
+  }
+  /* capy-dev-only:end */
 });
