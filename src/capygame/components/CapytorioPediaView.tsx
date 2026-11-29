@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Cpu,
+  ExternalLink,
   FlaskConical,
   Hammer,
   HelpCircle,
@@ -37,6 +38,7 @@ import {
   readDocumentFocusState,
   shouldRunDeferredSearchFocus,
 } from '../engine/FocusGuard';
+import { CAPYTORIO_ATTRIBUTION_COPY } from '../engine/TutorialCatalog';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -385,7 +387,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       className={`${FACTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
       {/* HEADER */}
-      <div className={`${FACTORIO_HEADER_BAR} flex-wrap`}>
+      <div className={`${FACTORIO_HEADER_BAR} flex-wrap shrink-0`}>
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -881,6 +883,27 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             </div>
           )}
         </div>
+      </div>
+
+      {/* FOOTER: Wube Software / Factorio Inspiration & Attribution */}
+      <div
+        data-testid="capytorio-pedia-attribution-footer"
+        className="px-3 py-1.5 bg-[#2c2f36] border-t-2 border-[#121317] shadow-[inset_0_1px_0_#3c4049] shrink-0 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] leading-snug text-[#b8bfcc]"
+      >
+        <p className="min-w-0">
+          <span className="font-semibold text-[#f4b054]">Factorio Tribute:</span>{' '}
+          {CAPYTORIO_ATTRIBUTION_COPY.compactTribute}
+        </p>
+        <a
+          data-testid="capytorio-pedia-wube-link"
+          href={CAPYTORIO_ATTRIBUTION_COPY.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#1f2126] hover:bg-[#393d46] border border-[#3c4049] text-[#f4b054] hover:text-[#ffe4b5] font-mono text-[9.5px] shrink-0 whitespace-nowrap transition-colors"
+        >
+          <span>{CAPYTORIO_ATTRIBUTION_COPY.repoLabel}</span>
+          <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+        </a>
       </div>
     </div>
   );

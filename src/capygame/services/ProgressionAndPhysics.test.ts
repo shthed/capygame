@@ -1741,7 +1741,12 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
   // 6. Privacy policy & Terms of Service invariants, cross-links, SW precache, and headers
   const privacyHtml = fs.readFileSync(path.resolve(root, 'public/privacy.html'), 'utf8');
   assert.ok(privacyHtml.includes('capy_game_yuzu_ghost_v1'));
-  assert.ok(privacyHtml.includes('https://github.com/capyboop/capygame/issues'));
+  assert.ok(privacyHtml.includes('https://github.com/capyboop/capygame/issues/new/choose'));
+  assert.equal(
+    privacyHtml.includes('href="https://github.com/capyboop/capygame/issues"'),
+    false,
+    'privacy.html must use /issues/new/choose rather than bare /issues'
+  );
   assert.ok(privacyHtml.includes('./terms.html'), 'privacy.html must link to ./terms.html');
 
   const termsHtml = fs.readFileSync(path.resolve(root, 'public/terms.html'), 'utf8');
@@ -1752,7 +1757,12 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
   assert.ok(termsHtml.toLowerCase().includes('as is'));
   assert.ok(termsHtml.includes('./privacy.html'));
   assert.ok(termsHtml.includes('href="./"'));
-  assert.ok(termsHtml.includes('https://github.com/capyboop/capygame/issues'));
+  assert.ok(termsHtml.includes('https://github.com/capyboop/capygame/issues/new/choose'));
+  assert.equal(
+    termsHtml.includes('href="https://github.com/capyboop/capygame/issues"'),
+    false,
+    'terms.html must use /issues/new/choose rather than bare /issues'
+  );
 
   const swJs = fs.readFileSync(path.resolve(root, 'public/sw.js'), 'utf8');
   assert.ok(swJs.includes("'./terms.html'"), 'sw.js must precache ./terms.html');

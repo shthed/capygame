@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Bug,
   Code2,
   Download,
+  ExternalLink,
   Eye,
   Factory,
   FileText,
@@ -36,6 +38,7 @@ import {
 } from '../types';
 import { getPresetPatchForGpuQuality } from '../engine/gpu/GpuEngineTypes';
 import type { ProceduralGameConfig } from '../config/ProceduralGameConfig';
+import { CAPYGAME_BUG_REPORT_URL } from '../engine/TutorialCatalog';
 import { AudioService } from '../services/AudioService';
 import { PwaService } from '../../services/PwaService';
 import { CapySaveSyncPanel } from './CapySaveSyncPanel';
@@ -1562,6 +1565,18 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
               <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               <span>Terms of Service</span>
             </button>
+            <a
+              href={CAPYGAME_BUG_REPORT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="settings-report-bug-btn"
+              onClick={() => AudioService.playUiClick('tap')}
+              className="min-h-9 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap"
+            >
+              <Bug className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Report a Bug</span>
+              <ExternalLink className="w-3 h-3 text-zinc-400 shrink-0" />
+            </a>
           </div>
 
           <button

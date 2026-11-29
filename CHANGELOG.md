@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.22.0] - 2026-11-29
+
+- Added a warm **Capytorio Inspiration & Attribution** tribute card in the About CapyGame modal (`CapyAboutModal.tsx`) and a compact attribution footer in Capytoriopedia (`CapytorioPediaView.tsx`), backed by `CAPYTORIO_ATTRIBUTION_COPY` in `TutorialCatalog.ts`, thanking Wube Software for developing Factorio, linking directly to `https://github.com/wube/factorio-data`, and clarifying that Capytorio is an unofficial fan tribute not affiliated with Wube Software.
+- Added a dedicated **Credits & Attribution** section and inline Capytorio overview attribution linking `wube/factorio-data` in `README.md`.
+- Added **Report a Bug** buttons in both the About CapyGame modal footer (`about-report-bug-btn`) and the Settings Saves & App panel (`settings-report-bug-btn`), and updated the Privacy Policy (`public/privacy.html`) and Terms of Service (`public/terms.html`) support links to open `https://github.com/capyboop/capygame/issues/new/choose`.
+- Added unit tests in `TutorialCatalog.test.ts` and `ProgressionAndPhysics.test.ts` verifying Wube Software attribution copy, external link security attributes (`rel="noopener noreferrer"`), and `/issues/new/choose` bug-report link parity.
+
 ## [1.21.0] - 2026-11-28
 
 - Completely separated Forest World from Capytorio's surface map and physics (`PlayStyleManager.ts`, `PhysicsWorldBridge.ts`, `ContiguousWorldTopology.ts`): removed the legacy coordinate-threshold visibility leak (`camera.position.x >= 680` / `< 450`) and isolated Capytorio continental ground physics so Forest islands, ocean, mountains, fluids, trees, and obstacle colliders never appear or interfere anywhere on Capytorio's map.
