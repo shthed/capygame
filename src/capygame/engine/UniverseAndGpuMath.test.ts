@@ -7,11 +7,18 @@ import { ShallowWaterFluidSolver } from './physics/ContiguousWorldTopology';
 import { PhysicsWorldBridge } from './physics/PhysicsWorldBridge';
 import { GamePauseController } from './GamePauseController';
 import { ChronoVesselRig } from './ChronoVesselRig';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   SPECULAR_SAFE_BLOOM_MAX_RADIANCE,
   SPECULAR_SAFE_BLOOM_THRESHOLD,
   evaluateSpecularSafeBloomGain,
 } from './gpu/WebGl2PostProcessing';
+import {
+  collectUniqueMaterialRenderables,
+  compileSingleObjectSafe,
+  scheduleSafeAsyncShaderCompile,
+} from './gpu/SafeShaderCompile';
 import {
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
   CAPYTORIO_ORBIT_HANDOFF_DIST,
@@ -1502,6 +1509,97 @@ test('Specular-Safe Bloom & Realistic Glossy Finishes: rejects white/warm specul
     }
   });
   rig.dispose();
+});
+
+test('SafeShaderCompile deduplicates materials, cancels cleanly on dispose/context-loss, and PlayStyleManager never calls Three.js r182 compileAsync', () => {
+  const matA = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const matB = new THREE.MeshStandardMaterial({ color: 0xffaa00 });
+  const matHidden = new THREE.MeshStandardMaterial({ color: 0x00ff00, visible: false });
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+
+  const root = new THREE.Group();
+  const m1 = new THREE.Mesh(geo, matA);
+  const m2 = new THREE.Mesh(geo, matA); // duplicate material
+  const m3 = new THREE.Mesh(geo, matB);
+  const m4 = new THREE.Mesh(geo, matHidden); // invisible material skipped
+  root.add(m1, m2, m3, m4);
+
+  const unique = collectUniqueMaterialRenderables([root]);
+  assert.equal(unique.length, 2, 'Should deduplicate identical materials and skip invisible materials');
+  assert.equal(unique[0], m1);
+  assert.equal(unique[1], m3);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  let disposed = false;
+  let contextLost = false;
+  const compiled: THREE.Object3D[] = [];
+  const fakeRenderer = {
+    compile: (obj: THREE.Object3D) => {
+      compiled.push(obj);
+    },
+    getContext: () => ({
+      isContextLost: () => contextLost,
+    }) as unknown as WebGL2RenderingContext,
+  };
+
+  // Context-lost guard skips compile safely
+  contextLost = true;
+  assert.equal(compileSingleObjectSafe(fakeRenderer, m1, camera, scene, () => disposed), false);
+  assert.equal(compiled.length, 0);
+  contextLost = false;
+
+  // Incremental frame-by-frame scheduling compiles 1 unique material per frame and cancels cleanly
+  const scheduled = new Map<number, () => void>();
+  let nextId = 1;
+  let completedCount = 0;
+  const cancel = scheduleSafeAsyncShaderCompile({
+    renderer: fakeRenderer,
+    targets: [root],
+    camera,
+    targetScene: scene,
+    isDisposed: () => disposed,
+    onComplete: () => {
+      completedCount++;
+    },
+    scheduleFrame: (cb) => {
+      const id = nextId++;
+      scheduled.set(id, cb);
+      return id;
+    },
+    cancelFrame: (id) => {
+      scheduled.delete(id);
+    },
+  });
+
+  assert.equal(scheduled.size, 1);
+  const [firstId, firstCb] = Array.from(scheduled.entries())[0];
+  scheduled.delete(firstId);
+  firstCb();
+  assert.equal(compiled.length, 1);
+  assert.equal(compiled[0], m1);
+  assert.equal(scheduled.size, 1);
+
+  // Cancel before frame 2 (simulating PlayStyleManager.dispose during unmount)
+  disposed = true;
+  cancel();
+  assert.equal(scheduled.size, 0, 'Cancel must remove pending frame handle');
+  assert.equal(completedCount, 1, 'onComplete should fire once on cancel');
+  assert.equal(compiled.length, 1, 'Cancelled compile must not touch remaining materials');
+
+  // Regression guard: PlayStyleManager must not call Three.js r182 compileAsync (checkMaterialsReady crash)
+  const managerPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
+  const managerSrc = fs.readFileSync(managerPath, 'utf8');
+  assert.equal(
+    /\.compileAsync\s*\(/.test(managerSrc),
+    false,
+    'PlayStyleManager must use SafeShaderCompile instead of WebGLRenderer.compileAsync'
+  );
+
+  geo.dispose();
+  matA.dispose();
+  matB.dispose();
+  matHidden.dispose();
 });
 
 

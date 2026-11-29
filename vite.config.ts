@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.24.1';
+      : '1.25.1';
   } catch {
-    return '1.24.1';
+    return '1.25.1';
   }
 })();
 
@@ -132,7 +132,8 @@ export default defineConfig(({ command }) => {
             !norm.includes('/CapytorioEntityInfoPanel.tsx') &&
             !norm.includes('/CapytorioPediaView.tsx') &&
             !norm.includes('/CapytorioWorldGenDrawer.tsx') &&
-            !norm.includes('/CapytorioWorldGenSync.ts')
+            !norm.includes('/CapytorioWorldGenSync.ts') &&
+            !norm.includes('/CapytorioTutorialDirectorBar.tsx')
           ) {
             if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||
@@ -143,6 +144,9 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/')) {
               return 'feature-capytorio-mapgen';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial')) {
+              return 'feature-capytorio-tutorial';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||

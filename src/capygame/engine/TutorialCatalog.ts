@@ -2,6 +2,7 @@ export type TutorialLaunchTarget =
   | 'cosmos'
   | 'sanctuary'
   | 'capytorio'
+  | 'capytorio_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -55,6 +56,31 @@ export const CAPYTORIO_ATTRIBUTION_COPY = {
 } as const;
 
 export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
+  {
+    id: 'capytorio_starter_autopilot',
+    title: 'Smart Starter Factory (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara locate starter Iron, Copper, Coal, and Stone patches, hand-mine and pocket-craft every machine, and automate Gears, Belts, and Inserters live.',
+    durationLabel: '9 phases · Interactive',
+    launchTarget: 'capytorio_autopilot',
+    steps: [
+      {
+        id: 'autopilot_bootstrap',
+        title: 'Survey Patches & Bootstrap Smelting',
+        instruction:
+          'Your Capybara finds Iron, Copper, Coal, and Stone patches on the current map seed, hand-mines starter ore, and pocket-crafts the first Electric Foundry.',
+        controlHint: 'Pause / 1x·2x·4x / Take Over Anytime',
+      },
+      {
+        id: 'autopilot_mall',
+        title: 'Automate Gears, Belts & Inserters',
+        instruction:
+          'Watch automated drills, smelters, coal steam power, and assemblers come online — then take over and keep expanding the live factory.',
+        controlHint: 'WASD Pauses · Free Zoom · Keep Live Factory',
+      },
+    ],
+  },
   {
     id: 'cosmic_tour',
     title: 'Cosmic Scale & Flight Tutorial',
@@ -151,9 +177,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'capytorio_pedia',
-        title: 'Use Capytoriopedia Anytime',
+        title: 'Use Capypedia Anytime',
         instruction:
-          'Hold Alt + Left-Click on any machine, ore patch, or recipe (or tap the Book icon at top-right) to open the built-in Capytoriopedia guide.',
+          'Hold Alt + Left-Click on any machine, ore patch, or recipe (or tap the Book icon at top-right) to open the built-in Capypedia guide.',
         controlHint: 'Alt + Click · Tech Drawer',
       },
     ],

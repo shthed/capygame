@@ -531,8 +531,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               type="button"
               data-testid="capytorio-info-pedia-btn"
               onClick={() => onOpenPedia(resolvePediaIdFromTileInspection(info), info)}
-              title="Open in Capytoriopedia [Alt + Left-Click]"
-              aria-label="Open in Capytoriopedia"
+              title="Open in Capypedia [Alt + Left-Click]"
+              aria-label="Open in Capypedia"
               className={`w-4 h-4 rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
             >
               <BookOpen className="w-2.5 h-2.5 text-[#f4b054]" />

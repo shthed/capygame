@@ -341,7 +341,7 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       tips: [
         'Drag across empty Meadow Grass tiles with Belts or Machines selected to build continuous lines.',
         'Use [Ctrl+C] / [Ctrl+X] Box or Lasso selection to copy layouts and stamp them anywhere with ghosts.',
-        'Alt + Left-Click any machine, belt, ore seam, or tree to jump straight to its Capytoriopedia page.',
+        'Alt + Left-Click any machine, belt, ore seam, or tree to jump straight to its Capypedia page.',
       ],
       stats: [
         { label: 'Tile Grid', value: '2.5 m × 2.5 m' },
@@ -741,7 +741,7 @@ export function getCapytorioPediaEntry(
       categoryLabel: 'Plates & Parts',
       description: `Dynamic catalog item (${meta.id}) parsed from active recipe.lua / technology.lua.`,
       sourceSummary: 'Recipe / Mod Catalog',
-      tips: ['Alt + Left-Click any world entity or slot to inspect its Capytoriopedia entry.'],
+      tips: ['Alt + Left-Click any world entity or slot to inspect its Capypedia entry.'],
       stats: [{ label: 'Item ID', value: meta.id }],
       icon: { kind: 'item', shape, color: meta.cssColor },
       itemId: meta.id,

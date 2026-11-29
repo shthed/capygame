@@ -193,15 +193,27 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
   assert.ok(aboutModalSrc.includes('CAPYGAME_BUG_REPORT_URL'));
   assert.ok(aboutModalSrc.includes('rel="noopener noreferrer"'));
 
-  // 3. CapytorioPediaView renders compact Wube attribution footer safely
+  // 3. CapytorioPediaView displays Capypedia branding and omits the Factorio Tribute footer
   const pediaViewSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
     'utf8'
   );
-  assert.ok(pediaViewSrc.includes('data-testid="capytorio-pedia-attribution-footer"'));
-  assert.ok(pediaViewSrc.includes('data-testid="capytorio-pedia-wube-link"'));
-  assert.ok(pediaViewSrc.includes('CAPYTORIO_ATTRIBUTION_COPY'));
-  assert.ok(pediaViewSrc.includes('rel="noopener noreferrer"'));
+  assert.ok(pediaViewSrc.includes('Capypedia'), 'CapytorioPediaView must use Capypedia branding');
+  assert.equal(
+    pediaViewSrc.includes('Capytoriopedia'),
+    false,
+    'CapytorioPediaView must not display legacy Capytoriopedia branding'
+  );
+  assert.equal(
+    pediaViewSrc.includes('data-testid="capytorio-pedia-attribution-footer"'),
+    false,
+    'CapytorioPediaView must not render the removed Factorio Tribute footer'
+  );
+  assert.equal(
+    pediaViewSrc.includes('Factorio Tribute:'),
+    false,
+    'CapytorioPediaView must not display Factorio Tribute copy'
+  );
 
   // 4. CapySettingsModal renders Report a Bug button safely
   const settingsModalSrc = fs.readFileSync(

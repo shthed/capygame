@@ -2,6 +2,19 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.25.1] - 2026-11-29
+
+- Fixed an uncaught `TypeError: Cannot read properties of undefined (reading 'isReady')` inside Three.js r182's `WebGLRenderer.compileAsync` (`checkMaterialsReady`) when a material or renderer is disposed or loses WebGL context while background shader prewarming timers are in flight.
+- Added a cancellable, disposal- and context-loss-safe incremental shader compiler (`src/capygame/engine/gpu/SafeShaderCompile.ts`) wired into `PlayStyleManager.ts` (post-paint prewarm, idle pipeline warmup, and occluder shader prewarm) that compiles at most one unique material per frame/slice and cancels all pending handles on `dispose()`, backed by unit tests in `UniverseAndGpuMath.test.ts`.
+- Renamed user-facing `Capytoriopedia` labels and help copy to `Capypedia` and removed the `Factorio Tribute` footer from the bottom of the Capypedia window (`CapytorioPediaView.tsx`, `CapytorioEntityInfoPanel.tsx`, `CapyGameView.tsx`, `CapytorioPedia.ts`, `TutorialCatalog.ts`, and `TutorialCatalog.test.ts`).
+
+## [1.25.0] - 2026-11-29
+
+- Added an interactive Smart Starter-Factory Autopilot Tutorial for Capytorio (`CapytorioStarterTutorialPlanner.ts`, `CapytorioStarterTutorialRunner.ts`, `CapytorioTutorialDirectorBar.tsx`, `PlayStyleManager.ts`, `CapytorioMeshBuilder.ts`, `TutorialCatalog.ts`, `CapyAboutModal.tsx`, `CapyGameView.tsx`) launchable from the Help / Tutorials menu and the Capytorio tutorial banner (`Run Autopilot`).
+- Dynamically scans any Nauvis seed around the Landing Pad to discover starter Iron Ore, Copper Ore, Coal, and Stone patches, plans water-free collision-free drills, outposts, a 50/50 Iron Ore Belt Splitter smelting line, and a compact Starter Production Hub, and routes orthogonal belts via A* around terrain obstacles.
+- Physically walks the Capybara through strictly hand-mining ore, smelting plates, pocket-crafting every placed machine via the live crafting queue without consuming pre-existing starter stock, dragging smart belts, igniting Coal Steam Power, smelting Stone Bricks, and automating Supply Chests for Iron Gears, Transport Belts, and Smart Inserters, complete with step captions, Pause/Resume, manual-input auto-pause, 1x/2x/4x speed controls, a 3D ground target beacon, and seamless Take Over that keeps the live factory running.
+- Isolated the tutorial planner and runner into a lazily loaded `feature-capytorio-tutorial` Vite chunk to preserve cold-boot bundle budgets, and added deterministic multi-seed planner and end-to-end autopilot unit tests in `CapytorioStarterTutorial.test.ts`.
+
 ## [1.24.1] - 2026-11-29
 
 - Updated Capytorio building collision geometry (`SurfaceCollisionMath.ts`, `PlayStyleManager.ts`) with rounded AABB building corners (`resolveCircleRoundedAabbPush`), a slimmer capybara building-squeeze radius (`HERO_BUILDING_SQUEEZE_RADIUS`), and sub-stepped multi-pass collision resolution so the capybara can squeeze smoothly between directly adjacent buildings both sideways and diagonally (including 4-way corner junctions) while remaining firmly blocked by solid building interiors and preserving parked UFO hull collision.

@@ -115,6 +115,15 @@ const LazyCapyFeedbackModal = React.lazy(() =>
 const LazyCapyTutorialBanner = React.lazy(() =>
   import('./CapyAboutModal').then((m) => ({ default: m.CapyTutorialBanner }))
 );
+const LazyCapytorioTutorialDirectorBar = React.lazy(() =>
+  import('./CapytorioTutorialDirectorBar').then((m) => ({
+    default: m.CapytorioTutorialDirectorBar,
+  }))
+);
+import type {
+  StarterTutorialSnapshot,
+  StarterTutorialSpeed,
+} from '../engine/capytorio/CapytorioStarterTutorialRunner';
 const LazyCapyJsonConfigModal = React.lazy(() =>
   import('./CapyJsonConfigModal').then((m) => ({ default: m.CapyJsonConfigModal }))
 );
@@ -404,6 +413,8 @@ export const CapyGameView: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
+  const [starterTutorialSnap, setStarterTutorialSnap] =
+    useState<StarterTutorialSnapshot | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('gameplay');
   const openSettingsModal = useCallback((tab: SettingsTabId = 'gameplay') => {
@@ -1726,6 +1737,9 @@ export const CapyGameView: React.FC = () => {
             ProgressionService.scheduleSaveStats(next);
             return next;
           });
+        },
+        onCapytorioStarterTutorialUpdate: (snap) => {
+          setStarterTutorialSnap(snap.status === 'idle' ? null : snap);
         },
       }
     );
@@ -3682,8 +3696,21 @@ export const CapyGameView: React.FC = () => {
     showToast(`Transiting to ${zone.title}`);
   };
 
+  const handleStartCapytorioStarterAutopilot = () => {
+    closeAllTopBarDrawers();
+    setActiveTutorial(null);
+    handleSwitchTopLevelGame('capytorio');
+    void managerRef.current?.startCapytorioStarterTutorial();
+    showToast('Starter Factory Autopilot starting...');
+  };
+
   const handleStartTutorial = (tutorial: CapyTutorial) => {
     closeAllTopBarDrawers();
+
+    if (tutorial.launchTarget === 'capytorio_autopilot') {
+      handleStartCapytorioStarterAutopilot();
+      return;
+    }
 
     if (tutorial.launchTarget === 'cosmos') {
       if (managerRef.current) {
@@ -4592,8 +4619,8 @@ export const CapyGameView: React.FC = () => {
                 <button
                   type="button"
                   data-testid="capytorio-drawer-pedia-btn"
-                  title="Capytoriopedia & Help [Alt + Left-Click anything]"
-                  aria-label="Open Capytoriopedia and Help"
+                  title="Capypedia & Help [Alt + Left-Click anything]"
+                  aria-label="Open Capypedia and Help"
                   onClick={() => {
                     AudioService.playCapytorioUiClick('tool');
                     if (capytorioDrawerTab === 'pedia') {
@@ -6511,6 +6538,7 @@ export const CapyGameView: React.FC = () => {
       )}
       {/* NON-BLOCKING ACTIVE TUTORIAL STEP BANNER (Lazily Loaded) */}
       {activeTutorial &&
+        !starterTutorialSnap &&
         !isAboutOpen &&
         !isSettingsOpen &&
         !isPrivacyOpen &&
@@ -6531,11 +6559,47 @@ export const CapyGameView: React.FC = () => {
               isFirstRunSetupOpen={isFirstRunSetupOpen}
               onClose={() => setActiveTutorial(null)}
               onOpenAllTutorials={() => setIsAboutOpen(true)}
+              onStartStarterAutopilot={handleStartCapytorioStarterAutopilot}
               onStepChange={(next, finishedTitle) => {
                 setActiveTutorial(next);
                 if (!next && finishedTitle) {
                   showToast(`Finished: ${finishedTitle}`);
                 }
+              }}
+            />
+          </Suspense>
+        )}
+      {/* INTERACTIVE SMART STARTER-FACTORY AUTOPILOT DIRECTOR BAR (Lazily Loaded) */}
+      {starterTutorialSnap &&
+        starterTutorialSnap.status !== 'idle' &&
+        !isAboutOpen &&
+        !isSettingsOpen &&
+        !isPrivacyOpen &&
+        !isTermsOpen &&
+        !isFeedbackOpen &&
+        !isJsonEditorOpen &&
+        !isDebugReportOpen &&
+        !isMenuOpen &&
+        !isScaleAtlasOpen &&
+        !isOpticsOpen &&
+        !isInfographicExpanded &&
+        !isPerfLogOpen &&
+        !isGamePaused &&
+        !webglError && (
+          <Suspense fallback={null}>
+            <LazyCapytorioTutorialDirectorBar
+              snapshot={starterTutorialSnap}
+              onPause={() => managerRef.current?.pauseCapytorioStarterTutorial()}
+              onResume={() => managerRef.current?.resumeCapytorioStarterTutorial()}
+              onSetSpeed={(speed: StarterTutorialSpeed) =>
+                managerRef.current?.setCapytorioStarterTutorialSpeed(speed)
+              }
+              onTakeOver={() => {
+                managerRef.current?.stopCapytorioStarterTutorial(
+                  starterTutorialSnap.status !== 'completed' &&
+                    starterTutorialSnap.status !== 'blocked'
+                );
+                setStarterTutorialSnap(null);
               }}
             />
           </Suspense>

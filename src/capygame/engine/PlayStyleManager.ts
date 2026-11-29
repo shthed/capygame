@@ -92,6 +92,10 @@ import { ProgressionService } from '../services/ProgressionService';
 import { NativeBridge } from '../../services/NativeBridge';
 import { AaaWorldVfxEngine } from './gpu/AaaWorldVfxEngine';
 import { HardwareGpuEngine } from './gpu/HardwareGpuEngine';
+import {
+  compileSingleObjectSafe,
+  scheduleSafeAsyncShaderCompile,
+} from './gpu/SafeShaderCompile';
 import { PbrTextureSynthesizer } from './gpu/PbrTextureSynthesizer';
 import { getPresetPatchForGpuQuality } from './gpu/GpuEngineTypes';
 import { PhysicsWorldBridge } from './physics/PhysicsWorldBridge';
@@ -273,6 +277,11 @@ import type {
   ApplyCapytorioMapGenOptions,
   CapytorioMapGenConfig,
 } from './capytorio/FactorioMapExchangeCodec';
+import type {
+  CapytorioStarterTutorialRunner,
+  StarterTutorialSnapshot,
+  StarterTutorialSpeed,
+} from './capytorio/CapytorioStarterTutorialRunner';
 import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
@@ -489,6 +498,7 @@ export interface GameEventCallbacks {
   onBountyEvent?: (eventType: BountyEventType, amount?: number) => void;
   onCapytorioChange?: (snap: CapytorioUiSnapshot) => void;
   onCapytorioFactorySaved?: (serialized: CapytorioSerializedState) => void;
+  onCapytorioStarterTutorialUpdate?: (snapshot: StarterTutorialSnapshot) => void;
 }
 
 export class PlayStyleManager {
@@ -976,6 +986,9 @@ export class PlayStyleManager {
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
   private activeSmartBeltDragSession: SmartBeltDragSession | null = null;
+  private capytorioStarterTutorial: CapytorioStarterTutorialRunner | null = null;
+  private capytorioStarterTutorialStartSeq: number = 0;
+  private readonly activeCompileCancels: Set<() => void> = new Set();
   private unsubscribeCapytorioLua: (() => void) | null = null;
   private heroCapyBuilt: boolean = false;
   private isPausedState: boolean = false;
@@ -1447,25 +1460,20 @@ export class PlayStyleManager {
     ) {
       return;
     }
-    const glRenderer = this.renderer;
-    if (typeof glRenderer.compileAsync !== 'function') {
-      return;
-    }
-    window.requestAnimationFrame(() => {
-      if (this.disposed) return;
-      let chain = Promise.resolve();
-      for (let i = 0; i < targets.length; i++) {
-        const target = targets[i];
-        if (!target) continue;
-        chain = chain.then(() => {
-          if (this.disposed) return;
-          return glRenderer
-            .compileAsync(target, this.camera, this.scene)
-            .then(() => undefined)
-            .catch(() => undefined);
-        });
-      }
+    let cancelHandle: (() => void) | null = null;
+    cancelHandle = scheduleSafeAsyncShaderCompile({
+      renderer: this.renderer,
+      targets,
+      camera: this.camera,
+      targetScene: this.scene,
+      isDisposed: () => this.disposed,
+      onComplete: () => {
+        if (cancelHandle) {
+          this.activeCompileCancels.delete(cancelHandle);
+        }
+      },
     });
+    this.activeCompileCancels.add(cancelHandle);
   }
 
   public ensureHeroCapyBuilt(): void {
@@ -1987,17 +1995,15 @@ export class PlayStyleManager {
     }
 
     const glRenderer = this.renderer;
-    const compileTargetAsync = (obj: THREE.Object3D): Promise<void> => {
-      if (glRenderer && typeof glRenderer.compileAsync === 'function') {
-        return glRenderer.compileAsync(obj, this.camera, this.scene).then(() => undefined);
-      }
-      return Promise.resolve();
-    };
-
-    if (!glRenderer || typeof glRenderer.compileAsync !== 'function') {
+    if (!glRenderer || typeof glRenderer.compile !== 'function') {
       this.gpuEngine?.markIdleWarmupComplete(true);
       return;
     }
+
+    const compileTargetAsync = (obj: THREE.Object3D): Promise<void> => {
+      compileSingleObjectSafe(glRenderer, obj, this.camera, this.scene, () => this.disposed);
+      return Promise.resolve();
+    };
 
     // Collect one representative renderable per distinct Material so each idle tick compiles
     // only 1 unique shader program (~2-15ms) instead of stalling 15s compiling an entire subtree at once.
@@ -3396,6 +3402,7 @@ export class PlayStyleManager {
       this.yuzuGhostRunElapsedSec = 0;
       this.yuzuGhostRecorder.stopRun();
     }
+    this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
     AudioService.setAmbientMode('cosmic');
@@ -3449,6 +3456,7 @@ export class PlayStyleManager {
     targetCoords?: { x: number; z: number; hasCoords?: boolean }
   ): void {
     if (this.disposed) return;
+    this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
     AudioService.updateCosmicAmbient(0, false);
@@ -6916,6 +6924,7 @@ export class PlayStyleManager {
 
   public resetCapytorioToBlankField(): void {
     if (!this.capytorioEngine) return;
+    this.stopCapytorioStarterTutorial(false);
     this.capytorioEngine.resetToBlankStarterField();
     this.markCapytorioDirty();
     this.emitTelemetry();
@@ -6965,6 +6974,124 @@ export class PlayStyleManager {
       AudioService.playCapytorioUiClick('tool');
     }
     return applied;
+  }
+
+  // --- Interactive Smart Starter-Factory Autopilot Tutorial (Lazily Loaded) ---
+  public async startCapytorioStarterTutorial(): Promise<StarterTutorialSnapshot | null> {
+    if (this.disposed) return null;
+    const seq = ++this.capytorioStarterTutorialStartSeq;
+
+    if (this.capytorioStarterTutorial) {
+      this.capytorioStarterTutorial.stop();
+      this.capytorioStarterTutorial = null;
+    }
+
+    // Ensure we are on the Capytorio planet surface with the Capybara on foot
+    if (this.currentMode !== 'capytorio' || this.seamlessZoomActive) {
+      this.enterCapytorio(true);
+    }
+    if (this.ufoFlightState.phase !== 'parked_on_ground') {
+      setParkedOnGroundImmediate(
+        this.ufoFlightState,
+        this.getActiveLandingSite('capytorio'),
+        CHRONO_VESSEL_ONE_TO_ONE_SCALE
+      );
+      this.heroLocalPos.set(0, 0, 4.35);
+      this.heroVelocity.set(0, 0, 0);
+      this.heroCapy.visible = true;
+      this.syncUfoDomDataset();
+    }
+    this.capytorioWalkHomeActive = false;
+
+    const [engine, tutorialMod] = await Promise.all([
+      this.ensureCapytorioLoaded(),
+      import('./capytorio/CapytorioStarterTutorialRunner'),
+    ]);
+    if (this.disposed || !engine || seq !== this.capytorioStarterTutorialStartSeq) {
+      return null;
+    }
+
+    const runner = new tutorialMod.CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos: (out) => {
+        out.x = this.heroLocalPos.x;
+        out.z = this.heroLocalPos.z;
+      },
+      setSelectedTool: (toolId) => {
+        if (!this.capytorioEngine) return;
+        this.capytorioEngine.selectedTool = toolId;
+        this.emitCapytorioSnapshot();
+      },
+      onHandMineStrike: () => {
+        AudioService.playCapytorioMine('ore');
+        this.capytorioAutoSaveDirty = true;
+      },
+      onMachinePlaced: (_gx, _gz, machineType) => {
+        AudioService.playCapytorioPlace(machineType);
+        this.capytorioAutoSaveDirty = true;
+        this.emitCapytorioSnapshot();
+      },
+      onPhaseAdvanced: (_idx, phaseTitle) => {
+        AudioService.playCapytorioUiClick('tool');
+        this.callbacks.onModeNotification?.(`Tutorial: ${phaseTitle}`);
+      },
+      onSnapshotChanged: (snap) => {
+        this.callbacks.onCapytorioStarterTutorialUpdate?.(snap);
+      },
+      onCompleted: () => {
+        AudioService.playCapytorioTechComplete();
+        this.capytorioAutoSaveDirty = true;
+        this.flushCapytorioAutosave();
+        this.emitCapytorioSnapshot();
+        this.callbacks.onModeNotification?.(
+          'Starter Factory Online — Gears, Belts & Inserters are running live!'
+        );
+      },
+    });
+
+    this.capytorioStarterTutorial = runner;
+    const snap = runner.start();
+    this.emitCapytorioSnapshot();
+    return snap;
+  }
+
+  public pauseCapytorioStarterTutorial(): void {
+    this.capytorioStarterTutorial?.pause();
+  }
+
+  public resumeCapytorioStarterTutorial(): void {
+    if (!this.capytorioStarterTutorial) return;
+    this.capytorioWalkHomeActive = false;
+    this.capytorioStarterTutorial.resume();
+  }
+
+  public setCapytorioStarterTutorialSpeed(speed: StarterTutorialSpeed): void {
+    this.capytorioStarterTutorial?.setSpeed(speed);
+  }
+
+  public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {
+    this.capytorioStarterTutorialStartSeq++;
+    const hadActive =
+      this.capytorioStarterTutorial !== null &&
+      this.capytorioStarterTutorial.getStatus() !== 'idle';
+    if (this.capytorioStarterTutorial) {
+      this.capytorioStarterTutorial.stop();
+      this.capytorioStarterTutorial = null;
+    }
+    this.capytorioRenderer?.setAutopilotTargetBeacon(null, null, 'build', 0);
+    if (hadActive) {
+      if (this.capytorioAutoSaveDirty) {
+        this.flushCapytorioAutosave();
+      }
+      if (notifyTakeover) {
+        this.callbacks.onModeNotification?.(
+          'You have full control — your live starter factory stays running.'
+        );
+      }
+    }
+  }
+
+  public getCapytorioStarterTutorialSnapshot(): StarterTutorialSnapshot | null {
+    return this.capytorioStarterTutorial ? this.capytorioStarterTutorial.getSnapshot() : null;
   }
 
   public updateCapytorioHoverFromNdc(ndcX: number, ndcY: number): void {
@@ -9838,17 +9965,21 @@ export class PlayStyleManager {
     };
 
     if (!this.isSoftwareGl && swappedSamples.length > 0) {
-      const asyncRenderer = this.renderer as THREE.WebGLRenderer & {
-        compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
-      };
-      if (typeof asyncRenderer.compileAsync === 'function') {
-        void asyncRenderer
-          .compileAsync(this.sanctuaryGroup, this.camera)
-          .catch(() => {})
-          .finally(restoreSamples);
-      } else {
-        restoreSamples();
-      }
+      let cancelHandle: (() => void) | null = null;
+      cancelHandle = scheduleSafeAsyncShaderCompile({
+        renderer: this.renderer,
+        targets: swappedSamples,
+        camera: this.camera,
+        targetScene: this.scene,
+        isDisposed: () => this.disposed,
+        onComplete: () => {
+          if (cancelHandle) {
+            this.activeCompileCancels.delete(cancelHandle);
+          }
+          restoreSamples();
+        },
+      });
+      this.activeCompileCancels.add(cancelHandle);
     } else if (swappedSamples.length > 0) {
       restoreSamples();
     }
@@ -13526,7 +13657,39 @@ export class PlayStyleManager {
       computeCapytorioWalkSpeedForAltitude(walkAltitudeRadius, 10.5) *
       this.getEffectiveSpeedMultiplier();
 
-    if (this.capytorioWalkHomeActive) {
+    const tutorialRunner = this.capytorioStarterTutorial;
+    const tutorialActive = tutorialRunner !== null && tutorialRunner.isRunning();
+    const tutorialSimSpeed = tutorialActive ? tutorialRunner.getSpeed() : 1;
+
+    if (tutorialActive) {
+      const hasManualMove = Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04;
+      if (hasManualMove || this.ufoFlightState.phase !== 'parked_on_ground') {
+        tutorialRunner.pauseByManualInput();
+        this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+      } else {
+        this.capytorioWalkHomeActive = false;
+        const walkTarget = tutorialRunner.getWalkTarget();
+        if (walkTarget) {
+          const dx = walkTarget.localX - this.heroLocalPos.x;
+          const dz = walkTarget.localZ - this.heroLocalPos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.25) {
+            const autopilotWalkSpeed = Math.max(moveSpeed * 1.55, 18.0) * tutorialSimSpeed;
+            const stepDist = Math.min(dist, autopilotWalkSpeed * dt);
+            this.heroLocalPos.x += (dx / dist) * stepDist;
+            this.heroLocalPos.z += (dz / dist) * stepDist;
+            this.heroYaw = Math.atan2(dx, dz);
+            this.heroCapy.rotation.y = this.heroYaw;
+            this.animateCapyLegs(this.heroCapy, dt, 16 * Math.min(2, tutorialSimSpeed), 1);
+          } else {
+            this.resetCapyLegs(this.heroCapy, dt);
+          }
+        } else {
+          this.resetCapyLegs(this.heroCapy, dt);
+        }
+        tutorialRunner.tick(dt);
+      }
+    } else if (this.capytorioWalkHomeActive) {
       const hasManualMove = Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04;
       if (hasManualMove || this.ufoFlightState.phase !== 'parked_on_ground') {
         this.capytorioWalkHomeActive = false;
@@ -13644,29 +13807,44 @@ export class PlayStyleManager {
     }
 
     // Friendly auto-pickup from adjacent chests, furnaces & assemblers
-    const pickedUp = this.capytorioEngine.collectFromNearbyChestsAndOutputs(
-      this.heroLocalPos.x,
-      this.heroLocalPos.z,
-      3.8
-    );
-    if (pickedUp > 0) {
-      AudioService.playCapytorioPickup();
-      this.capytorioAutoSaveDirty = true;
+    // (paused during tutorial output verification so finished items visibly stock the Supply Chests)
+    if (!this.capytorioStarterTutorial?.isVerifyingOutput()) {
+      const pickedUp = this.capytorioEngine.collectFromNearbyChestsAndOutputs(
+        this.heroLocalPos.x,
+        this.heroLocalPos.z,
+        3.8
+      );
+      if (pickedUp > 0) {
+        AudioService.playCapytorioPickup();
+        this.capytorioAutoSaveDirty = true;
+      }
     }
 
-    this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+    const activeTutorialSimSpeed = this.capytorioStarterTutorial?.isRunning()
+      ? this.capytorioStarterTutorial.getSpeed()
+      : 1;
+    this.capytorioEngine.step(dt * activeTutorialSimSpeed, this.capytorioStepCallbacks);
     const activeAltitudeRadius =
       this.getCapytorioCameraMode() === 'oblique'
         ? evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist).altitudeRadius
         : 26;
-    this.ensureCapytorioRenderer()?.sync(
+    const capyElapsedSec = this.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
+    const capyRenderer = this.ensureCapytorioRenderer();
+    capyRenderer?.sync(
       this.capytorioEngine,
       zone.x + this.heroLocalPos.x,
       zone.z + this.heroLocalPos.z,
       dt,
-      this.worldEnv?.elapsedSeconds ?? performance.now() * 0.001,
+      capyElapsedSec,
       true,
       activeAltitudeRadius
+    );
+    const tutorialBeacon = this.capytorioStarterTutorial?.getTargetBeacon() ?? null;
+    capyRenderer?.setAutopilotTargetBeacon(
+      tutorialBeacon ? tutorialBeacon.gx : null,
+      tutorialBeacon ? tutorialBeacon.gz : null,
+      tutorialBeacon ? tutorialBeacon.kind : 'build',
+      capyElapsedSec
     );
 
     this.capytorioUiAccum += dt;
@@ -15734,9 +15912,17 @@ export class PlayStyleManager {
     this.forestHydrationCancel = null;
     this.idleWarmupCancel?.();
     this.idleWarmupCancel = null;
+    if (this.activeCompileCancels.size > 0) {
+      const pending = Array.from(this.activeCompileCancels);
+      this.activeCompileCancels.clear();
+      for (let i = 0; i < pending.length; i++) {
+        pending[i]();
+      }
+    }
     this.cancelBuildingPlacementGhost(true);
     this.yuzuGhostRunActive = false;
     this.yuzuGhostRecorder.stopRun();
+    this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     ProgressionService.flushPendingSave();
     AudioService.dispose();

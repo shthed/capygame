@@ -3539,7 +3539,12 @@ export class CapytorioFactoryEngine {
    * Zero-friction manual input loading (Ctrl-Click style): feeds matching ingredients
    * or fuel from pocket into Furnace, Assembler, Generator, or Lab.
    */
-  public insertPocketInputsForMachine(gx: number, gz: number, batches: number = 4): number {
+  public insertPocketInputsForMachine(
+    gx: number,
+    gz: number,
+    batches: number = 4,
+    preferredItemId?: CapytorioItemId
+  ): number {
     const m = this.getMachineAt(gx, gz);
     if (!m) return 0;
 
@@ -3549,6 +3554,18 @@ export class CapytorioFactoryEngine {
 
     let transferred = 0;
     if (m.type === 'furnace') {
+      if (preferredItemId) {
+        const qty = this.getPocketItemCount(preferredItemId);
+        const spec = getCapytorioSmeltSpec(preferredItemId);
+        if (qty > 0 && spec) {
+          const cur = m.inputBuffer[preferredItemId] ?? 0;
+          const take = Math.min(qty, batches * spec.inputCount, 16 - cur);
+          if (take > 0 && this.consumePocketItem(preferredItemId, take)) {
+            m.inputBuffer[preferredItemId] = cur + take;
+            return take;
+          }
+        }
+      }
       for (const [itemId, qty] of Object.entries(this.pocketItems) as Array<[CapytorioItemId, number]>) {
         if (!qty || qty <= 0) continue;
         const spec = getCapytorioSmeltSpec(itemId);

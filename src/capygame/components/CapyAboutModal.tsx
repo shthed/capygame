@@ -9,6 +9,7 @@ import {
   Factory,
   FileText,
   MessageSquare,
+  Play,
   Settings as SettingsIcon,
   Shield,
   X,
@@ -351,6 +352,7 @@ export interface CapyTutorialBannerProps {
   isFirstRunSetupOpen: boolean;
   onClose: () => void;
   onOpenAllTutorials: () => void;
+  onStartStarterAutopilot?: () => void;
   onStepChange: (next: ActiveTutorialState | null, finishedTitle?: string) => void;
 }
 
@@ -359,6 +361,7 @@ export const CapyTutorialBanner: React.FC<CapyTutorialBannerProps> = ({
   isFirstRunSetupOpen,
   onClose,
   onOpenAllTutorials,
+  onStartStarterAutopilot,
   onStepChange,
 }) => {
   const tutorial = getTutorialById(activeTutorial.tutorialId);
@@ -407,6 +410,20 @@ export const CapyTutorialBanner: React.FC<CapyTutorialBannerProps> = ({
           {step.controlHint}
         </span>
         <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {tutorial.id === 'capytorio_basics' && onStartStarterAutopilot && (
+            <button
+              type="button"
+              data-testid="tutorial-run-autopilot-btn"
+              onClick={() => {
+                AudioService.playUiClick('select');
+                onStartStarterAutopilot();
+              }}
+              className="px-2 py-1 rounded text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Run Autopilot</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="tutorial-all-btn"

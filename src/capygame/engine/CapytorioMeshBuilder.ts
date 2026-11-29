@@ -1796,6 +1796,10 @@ export class Capytorio3DRenderer {
   private ghostArrowMesh: THREE.Mesh;
   private ghostBodyMesh: THREE.Mesh;
   private inspectRingMesh: THREE.Mesh;
+  private tutorialBeaconGroup = new THREE.Group();
+  private tutorialBeaconRing: THREE.Mesh;
+  private tutorialBeaconPillar: THREE.Mesh;
+  private tutorialBeaconMat: THREE.MeshBasicMaterial;
   private bpTileMat: THREE.MeshBasicMaterial;
   private blueprintTileInstanced: THREE.InstancedMesh;
   private lastBlueprintTileCount = 0;
@@ -2703,6 +2707,31 @@ export class Capytorio3DRenderer {
     this.inspectRingMesh.visible = false;
     this.inspectRingMesh.userData.ignoreCameraFade = true;
     this.root.add(this.inspectRingMesh);
+
+    // Smart Starter-Factory Autopilot target ground beacon (zero per-frame allocations)
+    const beaconRingGeo = new THREE.RingGeometry(0.92, 1.32, 28);
+    beaconRingGeo.rotateX(-Math.PI * 0.5);
+    const beaconPillarGeo = new THREE.CylinderGeometry(0.18, 0.42, 4.4, 16, 1, true);
+    beaconPillarGeo.translate(0, 2.2, 0);
+    this.tutorialBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.tutorialBeaconRing = new THREE.Mesh(beaconRingGeo, this.tutorialBeaconMat);
+    this.tutorialBeaconRing.position.y = 0.08;
+    this.tutorialBeaconRing.userData.ignoreCameraFade = true;
+    this.tutorialBeaconPillar = new THREE.Mesh(beaconPillarGeo, this.tutorialBeaconMat);
+    this.tutorialBeaconPillar.position.y = 0.08;
+    this.tutorialBeaconPillar.userData.ignoreCameraFade = true;
+    this.tutorialBeaconGroup.add(this.tutorialBeaconRing, this.tutorialBeaconPillar);
+    this.tutorialBeaconGroup.visible = false;
+    this.tutorialBeaconGroup.userData.ignoreCameraFade = true;
+    this.root.add(this.tutorialBeaconGroup);
+    this.sharedGeometries.push(beaconRingGeo, beaconPillarGeo);
+    this.sharedMaterials.push(this.tutorialBeaconMat);
 
     // 6. Pooled Cut/Copy Selection Highlight & Multi-Building 3D Transparent Ghost Items
     const bpTileGeo = new THREE.BoxGeometry(
@@ -4474,6 +4503,37 @@ export class Capytorio3DRenderer {
     if (fedFromLeft && !fedFromRight) return 'curveLeft';
     if (fedFromRight && !fedFromLeft) return 'curveRight';
     return 'straight';
+  }
+
+  public setAutopilotTargetBeacon(
+    gx: number | null,
+    gz: number | null,
+    kind: 'mine' | 'build' | 'smelt' | 'pad' | 'view' = 'build',
+    elapsedSec: number = 0
+  ): void {
+    if (gx === null || gz === null) {
+      this.tutorialBeaconGroup.visible = false;
+      return;
+    }
+    this.tutorialBeaconGroup.visible = true;
+    this.tutorialBeaconGroup.position.set(
+      capytorioGridToWorldX(gx),
+      0.02,
+      capytorioGridToWorldZ(gz)
+    );
+    const pulse = 0.92 + 0.14 * Math.sin(elapsedSec * 5.2);
+    this.tutorialBeaconRing.scale.set(pulse, 1, pulse);
+    this.tutorialBeaconPillar.scale.set(1, 0.85 + 0.2 * Math.sin(elapsedSec * 3.8), 1);
+    const hex =
+      kind === 'mine'
+        ? 0x38bdf8
+        : kind === 'smelt'
+          ? 0xf97316
+          : kind === 'view'
+            ? 0x22c55e
+            : 0xf59e0b;
+    this.tutorialBeaconMat.color.setHex(hex);
+    this.tutorialBeaconMat.opacity = 0.36 + 0.16 * (0.5 + 0.5 * Math.sin(elapsedSec * 5.2));
   }
 
   public sync(

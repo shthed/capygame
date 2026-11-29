@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BookOpen,
   Cpu,
-  ExternalLink,
   FlaskConical,
   Hammer,
   HelpCircle,
@@ -38,7 +37,6 @@ import {
   readDocumentFocusState,
   shouldRunDeferredSearchFocus,
 } from '../engine/FocusGuard';
-import { CAPYTORIO_ATTRIBUTION_COPY } from '../engine/TutorialCatalog';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -342,7 +340,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 key={ing.item}
                 type="button"
                 onClick={() => jumpTo(ing.item)}
-                title={`Open ${ingMeta.name} in Capytoriopedia`}
+                title={`Open ${ingMeta.name} in Capypedia`}
                 className="px-1.5 py-0.5 rounded-[2px] bg-[#1d2027] hover:bg-[#2a2f3a] border border-[#3a3f4b] flex items-center gap-1 text-[9.5px] font-mono cursor-pointer"
               >
                 <CapytorioItemIcon shape={ingShape} color={ingMeta.cssColor} size={14} />
@@ -382,7 +380,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     <div
       data-testid="capytorio-drawer-pedia"
       role="dialog"
-      aria-label="Capytoriopedia Encyclopedia and Help"
+      aria-label="Capypedia Encyclopedia and Help"
       onClick={(e) => e.stopPropagation()}
       className={`${FACTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
@@ -422,7 +420,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
 
           <BookOpen className="w-4 h-4 text-[#f4b054] shrink-0 ml-1" />
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054] whitespace-nowrap">
-            Capytoriopedia
+            Capypedia
           </span>
           <span className="hidden sm:inline text-[10px] font-mono text-[#9aa0ac] px-1.5 py-0.5 rounded-[2px] bg-[#181a1f] border border-[#30343e] whitespace-nowrap">
             Alt + Left-Click anything
@@ -458,7 +456,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             type="button"
             data-testid="capytorio-pedia-close-btn"
             onClick={onClose}
-            aria-label="Close Capytoriopedia"
+            aria-label="Close Capypedia"
             className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
           >
             <X className="w-3.5 h-3.5" />
@@ -483,7 +481,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               onChange={(e) => setSearchQuery(e.target.value)}
               data-testid="capytorio-pedia-search"
               placeholder="Search items, machines, ores, tech..."
-              aria-label="Search Capytoriopedia"
+              aria-label="Search Capypedia"
               className="w-full h-7 pl-7 pr-6 rounded-[2px] bg-[#111317] border border-[#323640] focus:border-[#e58926] outline-none text-[11px] text-[#eef1f5] placeholder-[#6c7382]"
             />
             {searchQuery.length > 0 && (
@@ -883,27 +881,6 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             </div>
           )}
         </div>
-      </div>
-
-      {/* FOOTER: Wube Software / Factorio Inspiration & Attribution */}
-      <div
-        data-testid="capytorio-pedia-attribution-footer"
-        className="px-3 py-1.5 bg-[#2c2f36] border-t-2 border-[#121317] shadow-[inset_0_1px_0_#3c4049] shrink-0 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] leading-snug text-[#b8bfcc]"
-      >
-        <p className="min-w-0">
-          <span className="font-semibold text-[#f4b054]">Factorio Tribute:</span>{' '}
-          {CAPYTORIO_ATTRIBUTION_COPY.compactTribute}
-        </p>
-        <a
-          data-testid="capytorio-pedia-wube-link"
-          href={CAPYTORIO_ATTRIBUTION_COPY.repoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#1f2126] hover:bg-[#393d46] border border-[#3c4049] text-[#f4b054] hover:text-[#ffe4b5] font-mono text-[9.5px] shrink-0 whitespace-nowrap transition-colors"
-        >
-          <span>{CAPYTORIO_ATTRIBUTION_COPY.repoLabel}</span>
-          <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-        </a>
       </div>
     </div>
   );
