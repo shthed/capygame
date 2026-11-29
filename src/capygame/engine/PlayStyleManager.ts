@@ -265,7 +265,10 @@ import type {
   CapytorioUiSnapshot,
 } from './CapytorioFactoryEngine';
 import type { Capytorio3DRenderer } from './CapytorioMeshBuilder';
-import type { CapytorioMapGenConfig } from './capytorio/FactorioMapExchangeCodec';
+import type {
+  ApplyCapytorioMapGenOptions,
+  CapytorioMapGenConfig,
+} from './capytorio/FactorioMapExchangeCodec';
 import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
@@ -6919,9 +6922,12 @@ export class PlayStyleManager {
 
   public applyCapytorioMapGenConfig(
     config: CapytorioMapGenConfig,
-    resetFactory: boolean = true
+    resetFactory: boolean = true,
+    options?: ApplyCapytorioMapGenOptions
   ): CapytorioMapGenConfig | null {
     if (!this.capytorioEngine) return null;
+    const silent = options?.silent === true;
+    const flushAutosave = options?.flushAutosave ?? !silent;
     const applied = this.capytorioEngine.applyMapGenConfig(config, resetFactory);
     if (resetFactory) {
       this.customCapytorioUfoSite = null;
@@ -6946,9 +6952,13 @@ export class PlayStyleManager {
       this.getCapytorioCameraMode() === 'oblique' ? pose.altitudeRadius : 26
     );
     this.markCapytorioDirty();
-    this.flushCapytorioAutosave();
+    if (flushAutosave) {
+      this.flushCapytorioAutosave();
+    }
     this.emitTelemetry();
-    AudioService.playCapytorioUiClick('tool');
+    if (!silent) {
+      AudioService.playCapytorioUiClick('tool');
+    }
     return applied;
   }
 

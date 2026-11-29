@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.23.2';
+      : '1.23.3';
   } catch {
-    return '1.23.2';
+    return '1.23.3';
   }
 })();
 
@@ -131,7 +131,8 @@ export default defineConfig(({ command }) => {
             !norm.includes('/CapytorioModuleLoader.ts') &&
             !norm.includes('/CapytorioEntityInfoPanel.tsx') &&
             !norm.includes('/CapytorioPediaView.tsx') &&
-            !norm.includes('/CapytorioWorldGenDrawer.tsx')
+            !norm.includes('/CapytorioWorldGenDrawer.tsx') &&
+            !norm.includes('/CapytorioWorldGenSync.ts')
           ) {
             if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||

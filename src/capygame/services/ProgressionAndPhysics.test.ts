@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
@@ -2971,6 +2972,117 @@ test('open-pr.yml enforces bot-authored PR security invariants and executes clea
   }
 });
 /* capy-dev-only:end */
+
+test('CI workflows run lint and test:unit concurrently with strict exit-code checks before build:vite', () => {
+  const root = process.cwd();
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+
+  assert.equal(
+    pkg.scripts?.build,
+    'tsc -p tsconfig.json --noEmit && vite build',
+    'Local npm run build must remain unchanged (tsc + vite build)'
+  );
+  assert.equal(
+    pkg.scripts?.['build:vite'],
+    'vite build',
+    'package.json must expose build:vite for CI pipelines that already ran lint'
+  );
+  assert.equal(
+    pkg.scripts?.lint,
+    'tsc -p tsconfig.json --noEmit',
+    'package.json lint script must remain strict tsc --noEmit'
+  );
+
+  const assertParallelWorkflow = (relPath: string) => {
+    const wfPath = path.resolve(root, relPath);
+    const wf = fs.readFileSync(wfPath, 'utf8');
+    assert.equal(/^\t/m.test(wf), false, `${relPath} must not contain tab indentation`);
+    assert.ok(wf.includes('set -euo pipefail'), `${relPath} must enable set -euo pipefail`);
+    assert.match(wf, /npm run lint &\s*\n\s*PID_LINT=\$!/, `${relPath} must background npm run lint`);
+    assert.match(
+      wf,
+      /npm run test:unit &\s*\n\s*PID_TEST=\$!/,
+      `${relPath} must background npm run test:unit`
+    );
+    assert.match(
+      wf,
+      /LINT_STATUS=0\s*\n\s*wait "\$PID_LINT" \|\| LINT_STATUS=\$\?/,
+      `${relPath} must explicitly capture PID_LINT exit code`
+    );
+    assert.match(
+      wf,
+      /TEST_STATUS=0\s*\n\s*wait "\$PID_TEST" \|\| TEST_STATUS=\$\?/,
+      `${relPath} must explicitly capture PID_TEST exit code`
+    );
+    assert.match(
+      wf,
+      /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
+      `${relPath} must fail the job if either parallel check exits non-zero`
+    );
+    assert.match(wf, /^\s+npm run build:vite\s*$/m, `${relPath} must run npm run build:vite`);
+    assert.equal(
+      /^\s+npm run build\s*$/m.test(wf),
+      false,
+      `${relPath} must not redundantly run npm run build (double tsc)`
+    );
+    assert.match(wf, /^\s+npm run verify:playstore\s*$/m, `${relPath} must run npm run verify:playstore`);
+  };
+
+  // Publicly exported workflow: assert unconditionally
+  assertParallelWorkflow('.github/workflows/deploy-branch.yml');
+
+  // Dev-only workflow (excluded from clean-room public mirror): assert whenever present
+  const cfPath = path.resolve(root, '.github/workflows/deploy-cloudflare.yml');
+  if (fs.existsSync(cfPath)) {
+    assertParallelWorkflow('.github/workflows/deploy-cloudflare.yml');
+    const cfWf = fs.readFileSync(cfPath, 'utf8');
+    assert.ok(
+      cfWf.includes('find dist -type f -size +25M'),
+      'deploy-cloudflare.yml must preserve the 25 MiB per-asset check'
+    );
+  }
+
+  // Genuine behavioral check of the exact parallel wait pattern under bash -eo pipefail
+  const combos: Array<{ lintExit: number; testExit: number; expectedExit: number }> = [
+    { lintExit: 0, testExit: 0, expectedExit: 0 },
+    { lintExit: 2, testExit: 0, expectedExit: 1 },
+    { lintExit: 0, testExit: 1, expectedExit: 1 },
+    { lintExit: 2, testExit: 1, expectedExit: 1 },
+  ];
+
+  for (const combo of combos) {
+    const script = [
+      'set -euo pipefail',
+      `(exit ${combo.lintExit}) &`,
+      'PID_LINT=$!',
+      `(exit ${combo.testExit}) &`,
+      'PID_TEST=$!',
+      'LINT_STATUS=0',
+      'wait "$PID_LINT" || LINT_STATUS=$?',
+      'TEST_STATUS=0',
+      'wait "$PID_TEST" || TEST_STATUS=$?',
+      'if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then',
+      '  exit 1',
+      'fi',
+    ].join('\n');
+
+    let actualExit = 0;
+    try {
+      execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      actualExit = (err as { status?: number }).status ?? 1;
+    }
+    assert.equal(
+      actualExit,
+      combo.expectedExit,
+      `Parallel wait combo (lint=${combo.lintExit}, test=${combo.testExit}) must exit ${combo.expectedExit}`
+    );
+  }
+});
 
 
 

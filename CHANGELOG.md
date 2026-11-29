@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.23.3] - 2026-11-29
+
+- Fixed the Capytorio World Generator drawer (`CapytorioWorldGenDrawer.tsx`) resetting unsaved edits and closing its confirmation dialog on telemetry ticks by comparing `activeConfig` by value (`areCapytorioMapGenConfigsEqual` / `configsEqual`) rather than object reference, with self-echo tracking (`CapytorioWorldGenSync.ts`) so mid-drag previews never snap sliders backward.
+- Added immediate slider draft updates with a 200 ms live-preview debounce and pointer/touch/keyboard release flush on fresh Capytorio worlds (`machineCount === 0`), suppressing per-tick click sound, toast spam, and mid-drag autosave thrashing while preserving immediate discrete actions.
+- Added a same-config no-op fast path and a 3-entry LRU compiled-kernel cache in `CapytorioTerrainGen.ts` so `FactorioNoise.resetHeap()` only runs on cache misses while `mapGenRevision` still increments on every config switch for 3D ground deck and planetary clipmap repainting.
+- Sped up GitHub Actions CI (`.github/workflows/deploy-branch.yml`, `.github/workflows/deploy-cloudflare.yml`) by adding a `build:vite` script (`vite build`) in `package.json` and running `npm run lint` and `npm run test:unit` concurrently with explicit PID exit-code verification before `npm run build:vite` and `npm run verify:playstore`, keeping local `npm run build` unchanged.
+
 ## [1.23.2] - 2026-11-29
 
 - Switched CapyGame to a standard dual FOSS license: canonical FSF **GNU AGPL-3.0-or-later** (`LICENSE`, `"license": "AGPL-3.0-or-later"` in `package.json` and `package-lock.json`) for all source code, **CC BY-SA 4.0** (`ASSETS_LICENSE.md`) for original art, audio, and creative assets, and a dedicated `THIRD_PARTY_LICENSES.md` linking Frank Hamand's [`frankh/factorio-mapgen`](https://github.com/frankh/factorio-mapgen) (`MIT License`, `Copyright (c) 2026 Frank Hamand`), Wube Software game-data notices, and dependency licenses.

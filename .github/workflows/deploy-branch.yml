@@ -178,10 +178,21 @@ jobs:
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
         run: |
+          set -euo pipefail
           npm ci --prefer-offline --no-audit --no-fund
-          npm run lint
-          npm run test:unit
-          npm run build
+          npm run lint &
+          PID_LINT=$!
+          npm run test:unit &
+          PID_TEST=$!
+          LINT_STATUS=0
+          wait "$PID_LINT" || LINT_STATUS=$?
+          TEST_STATUS=0
+          wait "$PID_TEST" || TEST_STATUS=$?
+          if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then
+            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, test:unit=${TEST_STATUS})"
+            exit 1
+          fi
+          npm run build:vite
           npm run verify:playstore
 
       - name: Stage build artifacts

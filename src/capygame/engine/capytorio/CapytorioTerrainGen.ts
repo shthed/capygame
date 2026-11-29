@@ -465,16 +465,54 @@ function buildFactorioMgsFromConfig(cfg: CapytorioMapGenConfig): FactorioMapGenS
   };
 }
 
-function compileWorldKernel(rawConfig: CapytorioMapGenConfig): CompiledWorldKernel {
-  const config = sanitizeCapytorioMapGenConfig(rawConfig);
+const MAX_CACHED_KERNELS = 3;
+
+function quantizeMapGenFloat(v: number): number {
+  return Math.round(v * 10000) || 0;
+}
+
+function serializeCapytorioMapGenKey(cfg: CapytorioMapGenConfig): string {
+  const parts: Array<string | number> = [
+    cfg.seed,
+    cfg.preset,
+    cfg.mapType,
+    quantizeMapGenFloat(cfg.waterScale),
+    quantizeMapGenFloat(cfg.waterCoverage),
+    quantizeMapGenFloat(cfg.startingArea),
+    quantizeMapGenFloat(cfg.moistureScale),
+    quantizeMapGenFloat(cfg.moistureBias),
+    quantizeMapGenFloat(cfg.auxScale),
+    quantizeMapGenFloat(cfg.auxBias),
+    quantizeMapGenFloat(cfg.treesFrequency),
+    quantizeMapGenFloat(cfg.treesSize),
+  ];
+  for (let i = 0; i < FACTORIO_RESOURCE_IDS.length; i++) {
+    const ctrl = cfg.resources[FACTORIO_RESOURCE_IDS[i]];
+    parts.push(
+      quantizeMapGenFloat(ctrl.frequency),
+      quantizeMapGenFloat(ctrl.size),
+      quantizeMapGenFloat(ctrl.richness)
+    );
+  }
+  return parts.join('|');
+}
+
+const kernelCache = new Map<string, CompiledWorldKernel>();
+let kernelCacheHits = 0;
+let kernelCacheMisses = 0;
+let kernelSameConfigSkips = 0;
+let heapResets = 0;
+
+function compileWorldKernel(sanitizedConfig: CapytorioMapGenConfig): CompiledWorldKernel {
   FactorioNoise.resetHeap();
-  const mgs = buildFactorioMgsFromConfig(config);
+  heapResets++;
+  const mgs = buildFactorioMgsFromConfig(sanitizedConfig);
   const fullRenderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', mgs, 1);
   const tileNames = fullRenderer.tileNames.slice();
   const tileMetaById = tileNames.map((name) => FACTORIO_TILE_META_BY_NAME[name] ?? FALLBACK_GRASS_META);
 
   return {
-    config,
+    config: sanitizedConfig,
     mgs,
     fullRenderer,
     overviewRenderers: new Map(),
@@ -489,7 +527,10 @@ function compileWorldKernel(rawConfig: CapytorioMapGenConfig): CompiledWorldKern
   };
 }
 
-let activeKernel: CompiledWorldKernel = compileWorldKernel(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
+const initialDefaultConfig = sanitizeCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
+let activeKernelKey: string = serializeCapytorioMapGenKey(initialDefaultConfig);
+let activeKernel: CompiledWorldKernel = compileWorldKernel(initialDefaultConfig);
+kernelCache.set(activeKernelKey, activeKernel);
 let mapGenRevision = 1;
 
 export function getCapytorioMapGenRevision(): number {
@@ -501,7 +542,34 @@ export function getActiveCapytorioMapGen(): CapytorioMapGenConfig {
 }
 
 export function setActiveCapytorioMapGen(config: CapytorioMapGenConfig): CapytorioMapGenConfig {
-  activeKernel = compileWorldKernel(config);
+  const sanitized = sanitizeCapytorioMapGenConfig(config);
+  const key = serializeCapytorioMapGenKey(sanitized);
+  if (key === activeKernelKey) {
+    kernelSameConfigSkips++;
+    return cloneCapytorioMapGenConfig(activeKernel.config);
+  }
+
+  const cached = kernelCache.get(key);
+  if (cached) {
+    kernelCache.delete(key);
+    kernelCache.set(key, cached);
+    activeKernel = cached;
+    activeKernelKey = key;
+    kernelCacheHits++;
+    mapGenRevision++;
+    return cloneCapytorioMapGenConfig(activeKernel.config);
+  }
+
+  const compiled = compileWorldKernel(sanitized);
+  kernelCache.set(key, compiled);
+  while (kernelCache.size > MAX_CACHED_KERNELS) {
+    const oldestKey = kernelCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    kernelCache.delete(oldestKey);
+  }
+  activeKernel = compiled;
+  activeKernelKey = key;
+  kernelCacheMisses++;
   mapGenRevision++;
   return cloneCapytorioMapGenConfig(activeKernel.config);
 }
@@ -515,12 +583,24 @@ export function getFactorioMapGenDiagnostics(): {
   cachedFullChunks: number;
   cachedOverviewChunks: number;
   tileCount: number;
+  cachedKernels: number;
+  maxCachedKernels: number;
+  kernelCacheHits: number;
+  kernelCacheMisses: number;
+  kernelSameConfigSkips: number;
+  heapResets: number;
 } {
   return {
     wasmEnabled: FactorioNoise.wasm(),
     cachedFullChunks: activeKernel.fullChunks.size,
     cachedOverviewChunks: activeKernel.overviewChunks.size,
     tileCount: activeKernel.tileNames.length,
+    cachedKernels: kernelCache.size,
+    maxCachedKernels: MAX_CACHED_KERNELS,
+    kernelCacheHits,
+    kernelCacheMisses,
+    kernelSameConfigSkips,
+    heapResets,
   };
 }
 

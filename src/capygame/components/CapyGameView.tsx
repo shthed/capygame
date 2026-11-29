@@ -1349,9 +1349,13 @@ export const CapyGameView: React.FC = () => {
             : res?.reason ?? 'Need a Repair Pack in pocket'
         );
       },
-      onApplyMapGen: (config, resetFactory) => {
-        const applied = managerRef.current?.applyCapytorioMapGenConfig(config, resetFactory);
-        if (applied) {
+      onApplyMapGen: (config, resetFactory, options) => {
+        const applied = managerRef.current?.applyCapytorioMapGenConfig(
+          config,
+          resetFactory,
+          options
+        );
+        if (applied && !options?.silent) {
           showToast(
             `World loaded · Seed #${applied.seed}${
               applied.preset !== 'custom' ? ` (${applied.preset.replace(/_/g, ' ')})` : ''
