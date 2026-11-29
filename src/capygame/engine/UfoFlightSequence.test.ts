@@ -9,6 +9,7 @@ import {
   UFO_BOARDING_PROXIMITY_RADIUS,
   UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M,
   UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M,
+  UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
   UFO_CAPYTORIO_PAD_SNAP_RADIUS,
   UFO_CAPYTORIO_PAD_SURFACE_Y,
   UFO_DISEMBARK_DURATION_SEC,
@@ -19,6 +20,7 @@ import {
   UFO_TOUCHDOWN_DURATION_SEC,
   UFO_TOUCH_BOARDING_RADIUS,
   beginAirFlightBoarding,
+  beginAirFlightFromOrbit,
   beginAirFlightTouchdown,
   beginBoardingSequence,
   beginFinalTouchdown,
@@ -27,6 +29,7 @@ import {
   computeAirFlightCameraPose,
   computeAirFlightSpeedForAltitude,
   computeCameraPoseForUfoAltitude,
+  computeCapytorioAirFlightDistForOrbitLog,
   computeCapytorioOrbitHandoffLogForRadius,
   computeLandingPadDeployProgress01,
   computeOrbitalAscentLogSpeed,
@@ -476,7 +479,7 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
     'utf8'
   );
   assert.match(managerSrc, /public flyAirFlightUfoHome\(\): boolean/);
-  assert.match(managerSrc, /public enterOrbitFromAirFlight\(\): boolean/);
+  assert.match(managerSrc, /public enterOrbitFromAirFlight\([^)]*\): boolean/);
   assert.match(managerSrc, /isUfoCloseEnoughToLand\(liveAltRadius\)/);
   assert.match(managerSrc, /isUfoHighEnoughForOrbit\(liveAltRadius\)/);
   assert.match(managerSrc, /const ufoGx = worldToCapytorioGridX\(state\.airPosX\)/);
@@ -722,7 +725,91 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
   );
   assert.match(managerSrc, /computeCameraPoseForUfoAltitude\(/);
   assert.match(managerSrc, /computeCapytorioOrbitHandoffLogForRadius\(/);
-  assert.match(managerSrc, /this\.launchIntoCosmos\(UFO_ORBIT_TARGET_LOG_METERS,\s*siteId,\s*liveStartLog\)/);
+  assert.match(managerSrc, /this\.launchIntoCosmos\([\s\S]*UFO_ORBIT_TARGET_LOG_METERS,\s*siteId,\s*liveStartLog/);
+});
+
+test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and flying in from orbit hands off seamlessly into high-altitude air_flight without jumping to ground', () => {
+  // 1. Exact round-trip symmetry between outgoing (air_flight -> orbit) and incoming (orbit -> air_flight) altitude math
+  const chaseBaseDist = 11.4;
+  for (const radiusM of [1_800, 7_200, 35_000, 120_000, 210_000]) {
+    const orbitLog = computeCapytorioOrbitHandoffLogForRadius(
+      radiusM,
+      chaseBaseDist,
+      UFO_FOREST_APPROACH_LOG_METERS,
+      UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG
+    );
+    const backDist = computeCapytorioAirFlightDistForOrbitLog(
+      orbitLog,
+      chaseBaseDist,
+      UFO_FOREST_APPROACH_LOG_METERS,
+      UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG
+    );
+    const backRadiusM = backDist * 26.0;
+    const relErr = Math.abs(backRadiusM - radiusM) / radiusM;
+    assert.ok(
+      relErr < 0.002,
+      `Round-trip orbit <-> air_flight altitude at ${radiusM}m must match (<0.2%), got ${backRadiusM.toFixed(1)}m`
+    );
+  }
+
+  // Descending across the 234 km orbital boundary hands off into high-altitude air_flight (~227 km), NEVER ground (~26 m)
+  const boundaryDist = computeCapytorioAirFlightDistForOrbitLog(5.369);
+  const boundaryAltM = boundaryDist * 26.0;
+  assert.ok(
+    boundaryAltM >= 210_000 && boundaryAltM <= 234_000,
+    `Orbit entry handoff must begin in high-altitude air_flight (~220..234 km), got ${boundaryAltM.toFixed(1)}m`
+  );
+
+  // 2. beginAirFlightFromOrbit preserves high altitude and horizontal anchor without resetting to ground
+  const site = getUfoLandingSiteSpec('capytorio');
+  const state = createUfoFlightState('orbit_flight', site, 3.85);
+  const targetAnchorX = 1480;
+  const targetAnchorZ = -320;
+  const startAirY = site.padSurfaceY + 226_900;
+  beginAirFlightFromOrbit(state, site, targetAnchorX, targetAnchorZ, startAirY, 3.85);
+  assert.equal(state.phase, 'air_flight');
+  assert.equal(state.flightMode, 'local_air');
+  assert.equal(state.airPosX, targetAnchorX);
+  assert.equal(state.airPosZ, targetAnchorZ);
+  assert.equal(state.airPosY, startAirY);
+
+  // 3. Verify rendering depth-sorting invariants so UFO never turns transparent or disappears between 7 km and 240 km
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const clipmapSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    clipmapSrc,
+    /wantDepthTest\s*=\s*!isOrbitalComposite/,
+    'Clipmap rings must never disable depthTest above 6.5 km (which paints terrain over the flying UFO)'
+  );
+  assert.match(clipmapSrc, /ring\.material\.depthTest\s*=\s*true/);
+  assert.match(clipmapSrc, /ring\.mesh\.renderOrder\s*=\s*cfg\.renderOrder/);
+
+  const simSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
+    'utf8'
+  );
+  assert.match(simSrc, /compositeUnderCapytorioClipmap/);
+  assert.match(simSrc, /planetGlobeMesh\.renderOrder\s*=\s*compositeUnderCapytorioClipmap\s*\?\s*-25\s*:\s*0/);
+
+  const vesselSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/ChronoVesselRig.ts'),
+    'utf8'
+  );
+  assert.match(vesselSrc, /canopyMesh\.renderOrder\s*=\s*22/);
+  assert.match(vesselSrc, /plumeLeft\.renderOrder\s*=\s*21/);
+
+  // 4. Verify PlayStyleManager uses seamless enterAirFlightFromOrbit instead of teleporting to ground
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.match(managerSrc, /private enterAirFlightFromOrbit\(/);
+  assert.match(managerSrc, /this\.enterAirFlightFromOrbit\(nextLog,\s*activeVelocity\)/);
+  assert.match(managerSrc, /this\.enterAirFlightFromOrbit\(nextLog,\s*glideVel\)/);
+  assert.match(managerSrc, /this\.enterOrbitFromAirFlight\(true\)/);
 });
 
 

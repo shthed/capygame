@@ -166,7 +166,7 @@ export class ChronoVesselRig {
     );
     this.canopyMesh = new THREE.Mesh(canopyGeo, this.canopyMat);
     this.canopyMesh.position.set(0, 0.055, 0.01);
-    this.canopyMesh.renderOrder = 5;
+    this.canopyMesh.renderOrder = 22;
     this.craftGroup.add(this.canopyMesh);
 
     // 5. Cherenkov Glow Materials + UFO Perimeter Porthole Lights + Ventral Anti-Gravity Ring
@@ -195,6 +195,7 @@ export class ChronoVesselRig {
       const a = (i / nodeCount) * Math.PI * 2;
       const orb = new THREE.Mesh(nodeOrbGeo, this.cherenkovMat);
       orb.position.set(Math.cos(a) * 0.44, 0.005, Math.sin(a) * 0.44);
+      orb.renderOrder = 21;
       this.craftGroup.add(orb);
     }
 
@@ -202,12 +203,14 @@ export class ChronoVesselRig {
     this.ventralHoverRing = new THREE.Mesh(ventralRingGeo, this.cherenkovMat);
     this.ventralHoverRing.rotation.x = Math.PI * 0.5;
     this.ventralHoverRing.position.set(0, -0.11, 0);
+    this.ventralHoverRing.renderOrder = 21;
     this.craftGroup.add(this.ventralHoverRing);
 
     const ventralCoreGeo = new THREE.SphereGeometry(0.075, 12, 8);
     ventralCoreGeo.scale(1.0, 0.35, 1.0);
     const ventralCore = new THREE.Mesh(ventralCoreGeo, this.cherenkovMat);
     ventralCore.position.set(0, -0.135, 0);
+    ventralCore.renderOrder = 21;
     this.craftGroup.add(ventralCore);
 
     // 6. Adorable Future Capybara Pilot Sitting in the Grogu Hover-Pram
@@ -263,6 +266,7 @@ export class ChronoVesselRig {
     const visorGeo = new THREE.BoxGeometry(0.155, 0.04, 0.055);
     const pilotVisor = new THREE.Mesh(visorGeo, this.visorMat);
     pilotVisor.position.set(0, 0.228, -0.082);
+    pilotVisor.renderOrder = 21;
     this.pilotGroup.add(pilotVisor);
 
     const headYuzuGeo = new THREE.SphereGeometry(0.044, 10, 10);
@@ -350,14 +354,17 @@ export class ChronoVesselRig {
     this.consoleReticle = new THREE.Mesh(reticleGeo, this.cherenkovMat);
     this.consoleReticle.position.set(0, 0.145, -0.245);
     this.consoleReticle.rotation.x = -0.55;
+    this.consoleReticle.renderOrder = 21;
     this.craftGroup.add(this.consoleReticle);
 
     const plumeGeo = new THREE.ConeGeometry(0.036, 0.22, 10);
     plumeGeo.rotateX(Math.PI * 0.5);
     this.plumeLeft = new THREE.Mesh(plumeGeo, this.cherenkovMat);
     this.plumeLeft.position.set(-0.2, -0.02, 0.52);
+    this.plumeLeft.renderOrder = 21;
     this.plumeRight = new THREE.Mesh(plumeGeo, this.cherenkovMat);
     this.plumeRight.position.set(0.2, -0.02, 0.52);
+    this.plumeRight.renderOrder = 21;
     this.craftGroup.add(this.plumeLeft, this.plumeRight);
 
     // 8. Low-Profile Dorsal Micro-Beacon behind Pram Hood

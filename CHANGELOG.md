@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.19.1] - 2026-11-28
+
+- Fixed the Capytorio flying UFO turning transparent or disappearing between roughly 6.5 km and 240 km altitude by keeping `depthTest` enabled on all five planetary clipmap rings in `CapytorioPlanetarySurfaceLayer.ts`, compositing `SeamlessUniverseSimulator.ts` orbital planet globe and surface LOD meshes behind the clipmap (`renderOrder` -25..-18 with `depthWrite` disabled during high-altitude surface blend), and raising translucent `ChronoVesselRig.ts` canopy, visor, porthole, and thruster accents above planetary cloud strata (`renderOrder` 21..22).
+- Replaced the abrupt ground-teleport handoff when flying inward from Capytorio orbit with a symmetric `enterAirFlightFromOrbit` transition (`PlayStyleManager.ts`, `UfoFlightSequence.ts`) using exact inverse altitude math (`computeCapytorioAirFlightDistForOrbitLog`, `beginAirFlightFromOrbit`), smooth overhead camera alignment, and gently damped atmospheric entry momentum so flying into and out of orbit is one continuous, reversible experience.
+- Added unit tests in `UfoFlightSequence.test.ts` verifying high-altitude clipmap depth-sorting invariants and round-trip orbit-to-air-flight altitude continuity.
+
 ## [1.19.0] - 2026-11-28
 
 - Added hybrid browser-storage location persistence (`persistLocationRoute`, `readPersistedLocationRoute`, `resolveInitialLocationRoute`, `readInitialLocationRoute`, `clearPersistedLocationRoute` in `UrlHashRoute.ts`) using `localStorage` (`capy_game_last_route_v1`) with automatic fallback to `sessionStorage` and a scoped cookie (`capy_last_route`) so reloads inside cross-origin preview iframes (such as AI Studio) restore the exact last mode and coordinates even when the host resets the iframe URL.

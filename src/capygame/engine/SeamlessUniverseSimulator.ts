@@ -5104,19 +5104,25 @@ export class SeamlessUniverseSimulator {
         const detailScale = smoothstep01(6.8, 3.0, logScaleMeters);
         const cloudClear = smoothstep01(4.75, 3.55, logScaleMeters);
 
+        const compositeUnderCapytorioClipmap =
+          suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45;
+
         // 1. Full globe sphere (visible from Planetary System 8.85 down to atmosphere/valley handoff)
         const globeFadeLow = this.isSoftwareGl ? 3.65 : 4.70;
         const globeFadeHigh = this.isSoftwareGl ? 4.30 : 5.20;
         const globeOpacity = alpha * smoothstep01(globeFadeLow, globeFadeHigh, logScaleMeters);
         if (this.planetGlobeMesh && this.planetGlobeMat) {
           this.planetGlobeMesh.visible = globeOpacity > 0.01;
+          this.planetGlobeMesh.renderOrder = compositeUnderCapytorioClipmap ? -25 : 0;
           if (this.planetGlobeMat.uniforms?.uOpacity) {
             this.planetGlobeMat.uniforms.uOpacity.value = globeOpacity;
           }
           if (this.planetGlobeMat.uniforms?.uDetailScale) {
             this.planetGlobeMat.uniforms.uDetailScale.value = this.isSoftwareGl ? 0.0 : detailScale;
           }
-          this.planetGlobeMat.depthWrite = globeOpacity > 0.18 && logScaleMeters > 1.85;
+          this.planetGlobeMat.depthWrite = compositeUnderCapytorioClipmap
+            ? false
+            : globeOpacity > 0.18 && logScaleMeters > 1.85;
         }
 
         // 2. Full globe cloud sphere (hands off cleanly before camera passes cloud-top altitude)
@@ -5126,6 +5132,7 @@ export class SeamlessUniverseSimulator {
           Math.min(1.0, 0.86 * densityMod * alpha * smoothstep01(cloudFadeLow, cloudFadeHigh, logScaleMeters));
         if (this.planetCloudMesh && this.planetCloudSphereMat) {
           this.planetCloudMesh.visible = cloudSphereOpacity > 0.01;
+          this.planetCloudMesh.renderOrder = compositeUnderCapytorioClipmap ? -21 : 0;
           if (this.planetCloudSphereMat.uniforms?.uOpacity) {
             this.planetCloudSphereMat.uniforms.uOpacity.value = cloudSphereOpacity;
           }
@@ -5141,6 +5148,7 @@ export class SeamlessUniverseSimulator {
         const rayleighOpacity = alpha * smoothstep01(4.65, 5.45, logScaleMeters);
         if (this.planetRayleighMesh && this.planetRayleighMat) {
           this.planetRayleighMesh.visible = rayleighOpacity > 0.01;
+          this.planetRayleighMesh.renderOrder = compositeUnderCapytorioClipmap ? -18 : 0;
           if (this.planetRayleighMat.uniforms?.uOpacity) {
             this.planetRayleighMat.uniforms.uOpacity.value = rayleighOpacity;
           }
@@ -5194,23 +5202,32 @@ export class SeamlessUniverseSimulator {
         const lodMat0 = this.planetLodMats[0];
         if (this.planetLod1Mesh && lodMat0) {
           this.planetLod1Mesh.visible = lod1Op > 0.01;
+          this.planetLod1Mesh.renderOrder = compositeUnderCapytorioClipmap ? -24 : 0;
           if (lodMat0.uniforms?.uOpacity) lodMat0.uniforms.uOpacity.value = lod1Op;
           if (lodMat0.uniforms?.uDetailScale) lodMat0.uniforms.uDetailScale.value = detailScale;
-          lodMat0.depthWrite = lod1Op > 0.18 && logScaleMeters > 2.85;
+          lodMat0.depthWrite = compositeUnderCapytorioClipmap
+            ? false
+            : lod1Op > 0.18 && logScaleMeters > 2.85;
         }
         const lodMat1 = this.planetLodMats[1];
         if (this.planetLod2Mesh && lodMat1) {
           this.planetLod2Mesh.visible = lod2Op > 0.01;
+          this.planetLod2Mesh.renderOrder = compositeUnderCapytorioClipmap ? -23 : 0;
           if (lodMat1.uniforms?.uOpacity) lodMat1.uniforms.uOpacity.value = lod2Op;
           if (lodMat1.uniforms?.uDetailScale) lodMat1.uniforms.uDetailScale.value = detailScale;
-          lodMat1.depthWrite = lod2Op > 0.18 && logScaleMeters > 2.85;
+          lodMat1.depthWrite = compositeUnderCapytorioClipmap
+            ? false
+            : lod2Op > 0.18 && logScaleMeters > 2.85;
         }
         const lodMat2 = this.planetLodMats[2];
         if (this.planetLod3Mesh && lodMat2) {
           this.planetLod3Mesh.visible = lod3Op > 0.01;
+          this.planetLod3Mesh.renderOrder = compositeUnderCapytorioClipmap ? -22 : 0;
           if (lodMat2.uniforms?.uOpacity) lodMat2.uniforms.uOpacity.value = lod3Op;
           if (lodMat2.uniforms?.uDetailScale) lodMat2.uniforms.uDetailScale.value = detailScale;
-          lodMat2.depthWrite = lod3Op > 0.18 && logScaleMeters > 2.85;
+          lodMat2.depthWrite = compositeUnderCapytorioClipmap
+            ? false
+            : lod3Op > 0.18 && logScaleMeters > 2.85;
         }
 
         // 7. Curved Troposphere / Stratosphere Cloud Deck Patches (skip in software WebGL; clear cleanly before UFO approach)
@@ -5228,6 +5245,7 @@ export class SeamlessUniverseSimulator {
           const cMesh = this.planetCloudPatchMeshes[c];
           const cMat = this.planetCloudPatchMats[c];
           cMesh.visible = cloudPatchFade > 0.01;
+          cMesh.renderOrder = compositeUnderCapytorioClipmap ? -20 + c : 3 + c;
           if (cMat?.uniforms?.uOpacity) {
             cMat.uniforms.uOpacity.value = cloudPatchFade * (c === 0 ? 1.0 : 0.68);
           }

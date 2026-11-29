@@ -412,15 +412,15 @@ uniform vec3 uHazeColor;`
       ring.mesh.visible = isVisible;
       if (!isVisible) continue;
 
-      // Below 6.5 km: draw after skyDome (-50) and before 3D water/transparents (0) with depthTest ON.
-      // Above 6.5 km: all 3D surface props & proxies are retired; draw AFTER Capy-Earth planetGlobeMesh (0)
-      // and BEFORE patchy cloud strata (14..15) with depthTest OFF so Nauvis dissolves smoothly onto the globe!
-      const isOrbitalComposite = altitudeRadius > 6_500;
-      const wantDepthTest = !isOrbitalComposite;
-      if (ring.material.depthTest !== wantDepthTest) {
-        ring.material.depthTest = wantDepthTest;
+      // Always keep depthTest ON so the flying UFO (opaque pass, 20..36 m from camera) cleanly
+      // occludes all clipmap terrain rings at every altitude from 10 m through 234 km+.
+      // SeamlessUniverseSimulator composites planetGlobe/LOD patches at renderOrder -25..-22 with
+      // depthWrite OFF during Capytorio high-altitude blend so Nauvis rings (-15..-11) dissolve
+      // smoothly onto the globe without ever painting over the UFO!
+      if (!ring.material.depthTest) {
+        ring.material.depthTest = true;
       }
-      ring.mesh.renderOrder = isOrbitalComposite ? 6 - i : cfg.renderOrder;
+      ring.mesh.renderOrder = cfg.renderOrder;
 
       ring.uniforms.uRingAlpha.value = ringAlpha;
       ring.uniforms.uHazeStrength.value = lod.hazeStrength;

@@ -139,12 +139,14 @@ import {
 import type { ForestBuilderHost } from './ForestDistrictBuilders';
 import {
   UFO_AIR_CRUISE_ALTITUDE_Y,
+  UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
   UFO_CAPYTORIO_PAD_SNAP_RADIUS,
   UFO_CAPYTORIO_PAD_SURFACE_Y,
   UFO_LIFTOFF_ORBIT_HANDOFF_LOG,
   UFO_ORBIT_TARGET_LOG_METERS,
   UFO_TOUCH_BOARDING_RADIUS,
   beginAirFlightBoarding,
+  beginAirFlightFromOrbit,
   beginAirFlightTouchdown,
   beginBoardingSequence,
   beginFinalTouchdown,
@@ -153,6 +155,7 @@ import {
   computeAirFlightCameraPose,
   computeAirFlightSpeedForAltitude,
   computeCameraPoseForUfoAltitude,
+  computeCapytorioAirFlightDistForOrbitLog,
   computeCapytorioOrbitHandoffLogForRadius,
   computeLandingPadDeployProgress01,
   computeOrbitalAscentLogSpeed,
@@ -590,6 +593,7 @@ export class PlayStyleManager {
   private ufoAltitudeTelemetryAccum: number = 0;
   private orbitalAscentAnchorX: number | null = null;
   private orbitalAscentAnchorZ: number | null = null;
+  private capytorioAirDescentCoastLogVel: number = 0;
   private ufoAirBoostHeld: boolean = false;
   private ufoAirFlightTargetX: number | null = null;
   private ufoAirFlightTargetZ: number | null = null;
@@ -2286,7 +2290,7 @@ export class PlayStyleManager {
    * Launches cleanly into planetary orbit from high-altitude local-air UFO flight,
    * starting at the UFO's exact live height so the camera smoothly follows the UFO all the way to orbit.
    */
-  public enterOrbitFromAirFlight(): boolean {
+  public enterOrbitFromAirFlight(manualZoomHandoff: boolean = false): boolean {
     if (this.ufoFlightState.phase !== 'air_flight') return false;
     const siteId = this.ufoFlightState.site.id;
     const isCapytorio = siteId === 'capytorio';
@@ -2307,12 +2311,13 @@ export class PlayStyleManager {
           livePose.altitudeRadius,
           chaseBaseDist,
           CAPYBARA_FOREST_LOG_METERS,
-          5.22
+          UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG
         )
       : Math.max(CAPYBARA_FOREST_LOG_METERS, Math.log10(Math.max(12.0, livePose.altitudeRadius)));
 
     this.orbitalAscentAnchorX = this.ufoFlightState.airPosX;
     this.orbitalAscentAnchorZ = this.ufoFlightState.airPosZ;
+    this.capytorioAirDescentCoastLogVel = 0;
     this.hideUfoLandingReticle();
     this.ufoAirFlightTargetX = null;
     this.ufoAirFlightTargetZ = null;
@@ -2325,11 +2330,146 @@ export class PlayStyleManager {
     this.moveInput.z = 0;
     this.isJumping = false;
     this.ufoFlightState.flightMode = 'orbit';
-    this.launchIntoCosmos(UFO_ORBIT_TARGET_LOG_METERS, siteId, liveStartLog);
+    this.launchIntoCosmos(
+      manualZoomHandoff ? liveStartLog : UFO_ORBIT_TARGET_LOG_METERS,
+      siteId,
+      liveStartLog
+    );
+    if (manualZoomHandoff) {
+      this.orbitalAscentFromSurfaceActive = false;
+    }
     this.lastPublishedUfoPhase = 'orbit_flight';
     NativeBridge.haptic('tick');
     this.emitTelemetry();
     return true;
+  }
+
+  /**
+   * Seamless reverse mirror of `enterOrbitFromAirFlight`: hands off from Capytorio orbital
+   * spaceflight directly into high-altitude `air_flight` at the exact matching altitude and
+   * horizontal anchor (never jumping straight to the ground).
+   */
+  private enterAirFlightFromOrbit(
+    handoffLogMeters: number,
+    incomingVelLogPerSec: number = 0
+  ): void {
+    this.ensureSurfaceReadyForMode('capytorio', 'playing');
+    void this.ensureCapytorioLoaded();
+
+    const site = this.getActiveLandingSite('capytorio');
+    const anchorX =
+      this.orbitalAscentAnchorX !== null && Number.isFinite(this.orbitalAscentAnchorX)
+        ? this.orbitalAscentAnchorX
+        : site.padX;
+    const anchorZ =
+      this.orbitalAscentAnchorZ !== null && Number.isFinite(this.orbitalAscentAnchorZ)
+        ? this.orbitalAscentAnchorZ
+        : site.padZ;
+
+    const chaseBaseDist = 11.4 * (this.settings.cameraDistance || 1.0);
+    const handoffDist = computeCapytorioAirFlightDistForOrbitLog(
+      handoffLogMeters,
+      chaseBaseDist,
+      CAPYBARA_FOREST_LOG_METERS,
+      UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
+      CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
+      CAPYTORIO_ZOOM_MIN_DIST,
+      CAPYTORIO_ORBIT_HANDOFF_DIST * 0.97
+    );
+    const handoffAltRadius = handoffDist * CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+    const startAirPose = computeAirFlightCameraPose(
+      handoffAltRadius,
+      CAPYTORIO_OBLIQUE_PITCH_RAD,
+      this.ufoAirCamPoseScratch,
+      this.ufoFlightState.airCruiseAltitudeY
+    );
+    const evalSpot = this.evaluateUfoLandingAt(anchorX, anchorZ, true);
+    const startUfoWorldY = evalSpot.padSurfaceY + startAirPose.ufoTargetRelY;
+
+    this.autoZoomDirection = 0;
+    this.cruiseVelocityLogPerSec = 0;
+    this.targetCruiseVelocityLogPerSec = 0;
+    this.orbitalAscentFromSurfaceActive = false;
+    this.autoLandAtForestPending = false;
+    this.autoLandRapidUniverseActive = false;
+    this.lastLaunchSourceMode = 'capytorio';
+    if (this.currentMode !== 'capytorio') {
+      this.currentMode = 'capytorio';
+      this.callbacks.onPortalEntered?.('capytorio');
+    }
+    this.settings.capytorioCameraMode = 'oblique';
+    this.capytorioObliqueZoomDist = handoffDist;
+    this.capytorioAirDescentCoastLogVel =
+      incomingVelLogPerSec < -0.05 ? THREE.MathUtils.clamp(incomingVelLogPerSec, -0.95, 0) : 0;
+
+    beginAirFlightFromOrbit(
+      this.ufoFlightState,
+      site,
+      anchorX,
+      anchorZ,
+      startUfoWorldY,
+      CHRONO_VESSEL_ONE_TO_ONE_SCALE
+    );
+
+    this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
+
+    // Isolate Capytorio surface groups cleanly (no Sanctuary islands/ocean/trees)
+    this.worldBaseGroup.visible = true;
+    this.worldBaseGroup.matrixWorldAutoUpdate = true;
+    if (this.oceanMesh) {
+      this.oceanMesh.visible = false;
+    }
+    this.archipelagoStructuresGroup.visible = false;
+    this.archipelagoStructuresGroup.matrixWorldAutoUpdate = false;
+    if (this.worldEnv) {
+      this.worldEnv.mountainMesh.visible = false;
+      this.worldEnv.cloudGroup.visible = false;
+    }
+    this.sanctuaryGroup.visible = false;
+    this.sanctuaryGroup.matrixWorldAutoUpdate = false;
+    this.sporeGroup.visible = false;
+    this.sporeGroup.matrixWorldAutoUpdate = false;
+    this.capytorioGroup.visible = true;
+    this.capytorioGroup.matrixWorldAutoUpdate = true;
+    this.runnerGroup.visible = false;
+    this.runnerGroup.matrixWorldAutoUpdate = false;
+    this.fallGuysGroup.visible = false;
+    this.fallGuysGroup.matrixWorldAutoUpdate = false;
+    if (this.seamlessUniverse) {
+      this.seamlessUniverse.forestGroveGroup.visible = false;
+      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
+    }
+    if (this.dachshundGroup) {
+      this.dachshundGroup.visible = false;
+    }
+
+    this.heroCapy.visible = false;
+    this.heroCapy.matrixWorldAutoUpdate = false;
+    this.heroVelocity.set(0, 0, 0);
+    this.moveInput.x = 0;
+    this.moveInput.z = 0;
+    this.isJumping = false;
+    this.ufoAirFlightTargetX = null;
+    this.ufoAirFlightTargetZ = null;
+    this.ufoFlyingHomeActive = false;
+    this.vesselMode = 'chase_pod';
+    this.dockedChronoVesselVisible = true;
+
+    // Immediately sync clip planes, orbital globe composite, clipmap, UFO, and camera on frame 0
+    const farInfo = computeEffectiveCameraFar(
+      this.settings.drawDistance ?? 650,
+      this.settings.gpuQualityPreset ?? 'high',
+      true,
+      CAPYBARA_FOREST_LOG_METERS
+    );
+    this.camera.near = Math.max(0.25, Math.min(startAirPose.altitudeRadius * 0.004, 4.0));
+    this.camera.far = Math.max(farInfo.cameraFar, startAirPose.altitudeRadius * 36.0);
+    this.camera.updateProjectionMatrix();
+
+    this.tickUfoAirFlight(0.001);
+    this.syncUfoDomDataset();
+    this.emitTelemetry();
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
   }
 
   /**
@@ -2638,6 +2778,24 @@ export class PlayStyleManager {
     const isCapytorio = state.site.id === 'capytorio';
     const elapsedSec = this.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
     let ufoTelemetryDirty = false;
+
+    // Apply gentle damped atmospheric entry momentum after crossing inward from orbit
+    if (isCapytorio && Math.abs(this.capytorioAirDescentCoastLogVel) > 0.015) {
+      if (Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04) {
+        this.capytorioAirDescentCoastLogVel = 0;
+      } else {
+        const nextCoastDist =
+          this.capytorioObliqueZoomDist * Math.pow(10, this.capytorioAirDescentCoastLogVel * dt);
+        this.capytorioObliqueZoomDist = Math.max(
+          1.0,
+          Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST * 0.97, nextCoastDist)
+        );
+        this.capytorioAirDescentCoastLogVel *= Math.exp(-2.6 * dt);
+        if (this.capytorioObliqueZoomDist <= 1.05 || Math.abs(this.capytorioAirDescentCoastLogVel) <= 0.015) {
+          this.capytorioAirDescentCoastLogVel = 0;
+        }
+      }
+    }
 
     // 1. Compute target hover altitude from zoom level AND live flight speed from the UFO's
     // actual live altitude so speed, terrain LOD, and camera strictly track the UFO with zero jumps.
@@ -5047,11 +5205,12 @@ export class PlayStyleManager {
       this.cosmicBuilder.rootGroup.matrixWorldAutoUpdate = legacyCosmic;
     }
     if (stage === 'playing') {
-      this.vesselMode = this.isUfoSequenceActive() ? 'chase_pod' : 'landed';
+      const keepActiveUfo = this.isUfoSequenceActive() || this.isUfoAirFlightActive();
+      this.vesselMode = keepActiveUfo ? 'chase_pod' : 'landed';
       this.descentRingsGroup.visible = false;
       this.descentRingsGroup.matrixWorldAutoUpdate = false;
       this.setSkyDomeAlpha(1.0);
-      if (!this.isUfoSequenceActive()) {
+      if (!keepActiveUfo) {
         if (this.currentMode === 'capytorio') {
           setParkedOnGroundImmediate(
             this.ufoFlightState,
@@ -13766,18 +13925,9 @@ export class PlayStyleManager {
           this.lastLaunchSourceMode === 'capytorio' &&
           !this.autoLandAtForestPending &&
           activeVelocity < -0.02 &&
-          prevLogVal >= CAPYTORIO_ORBIT_HANDOFF_LOG_METERS - 0.12 &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          this.autoZoomDirection = 0;
-          this.cruiseVelocityLogPerSec = 0;
-          this.targetCruiseVelocityLogPerSec = 0;
-          this.lastLaunchSourceMode = 'sanctuary';
-          this.resetCapytorioZoomToGroundLevel();
-          this.settings.capytorioCameraMode = 'oblique';
-          this.resumeSurfacePlayFromForest(true);
-          this.switchMode('capytorio', true);
-          this.snapCameraToCurrentZone();
+          this.enterAirFlightFromOrbit(nextLog, activeVelocity);
           return;
         } else if (nextLog >= MAX_UNIVERSE_LOG_METERS) {
           this.currentLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
@@ -13800,12 +13950,23 @@ export class PlayStyleManager {
           this.cruiseVelocityLogPerSec = 0;
         }
         // Fly steadily through intervening space toward any chosen zoom target with adaptive wide-gap pacing
-        this.currentLogScaleMeters = stepSteadyLogScaleTowardTarget(
+        const nextLog = stepSteadyLogScaleTowardTarget(
           prevLogVal,
           this.targetLogScaleMeters,
           dt,
           STEADY_TARGET_GLIDE_MAX_LOG_PER_SEC * cruisePaceMult
         );
+        if (
+          this.lastLaunchSourceMode === 'capytorio' &&
+          !this.autoLandAtForestPending &&
+          nextLog < prevLogVal &&
+          nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
+        ) {
+          const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
+          this.enterAirFlightFromOrbit(nextLog, glideVel);
+          return;
+        }
+        this.currentLogScaleMeters = nextLog;
       }
     }
 
@@ -13859,7 +14020,7 @@ export class PlayStyleManager {
     }
 
     const orbBlend = computeOrbitalSurfaceBlend(logVal, this.isSoftwareGl);
-    const CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = 5.22;
+    const CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG;
     const showCapytorioSurface =
       isCapytorioSurfaceFlight &&
       logVal >= -0.85 &&
@@ -14100,11 +14261,11 @@ export class PlayStyleManager {
       // from orbit to touchdown! Extend the Capytorio surface window to logVal = 5.22 so
       // factoryClusterFade (4.35..5.18) reaches 0 cleanly before capytorioGroup.visible turns off.
       const capyAnchorX =
-        this.orbitalAscentFromSurfaceActive && this.orbitalAscentAnchorX !== null
+        this.orbitalAscentAnchorX !== null
           ? this.orbitalAscentAnchorX
           : activeLandingSite.padX;
       const capyAnchorZ =
-        this.orbitalAscentFromSurfaceActive && this.orbitalAscentAnchorZ !== null
+        this.orbitalAscentAnchorZ !== null
           ? this.orbitalAscentAnchorZ
           : activeLandingSite.padZ;
       _seamlessFocalPos.set(capyAnchorX, activeLandingSite.padSurfaceY + 1.15, capyAnchorZ);
@@ -14234,10 +14395,21 @@ export class PlayStyleManager {
       this.flightTrajectory === 'spiral' && !isCapytorioSurfaceFlight
         ? 1.0 + Math.sin(spiralAngle * 2.0) * 0.07 * approachDamping
         : 1.0;
+    // Smoothly align camera overhead as the UFO descends toward Capytorio's atmospheric handoff
+    // so crossing into `air_flight` at 234 km has zero camera pitch or yaw snap.
+    if (isCapytorioSurfaceFlight && logVal < 6.45 && logVal < prevLogVal) {
+      const alignT = smoothstep01(6.45, CAPYTORIO_ORBIT_HANDOFF_LOG_METERS, logVal);
+      const alignBlend = Math.min(1, dt * (2.6 + alignT * 5.4));
+      this.cosmicOrbitPitch = THREE.MathUtils.lerp(this.cosmicOrbitPitch, 1.54, alignBlend);
+      const yawDiff = ((0 - this.cosmicOrbitYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      const shortestYaw = yawDiff < -Math.PI ? yawDiff + Math.PI * 2 : yawDiff;
+      this.cosmicOrbitYaw += shortestYaw * alignBlend;
+    }
+
     const effectiveOrbitPitch = THREE.MathUtils.clamp(
       this.cosmicOrbitPitch + spiralPitchMod,
       horizonMinPitch,
-      isCapytorioSurfaceFlight && this.orbitalAscentFromSurfaceActive ? 1.54 : 1.22
+      isCapytorioSurfaceFlight ? 1.54 : 1.22
     );
     const effectiveCamRadius = camRadius * spiralRadiusScale;
 
@@ -14999,7 +15171,7 @@ export class PlayStyleManager {
         );
     if (delta < 0 && step.launchToOrbit && this.currentMode === 'capytorio') {
       if (this.isUfoAirFlightActive()) {
-        this.enterOrbitFromAirFlight();
+        this.enterOrbitFromAirFlight(true);
       } else if (isCapytorioOblique) {
         this.currentLogScaleMeters = CAPYTORIO_ORBIT_HANDOFF_LOG_METERS;
         this.launchIntoCosmos(step.launchTargetLogMeters, 'capytorio');
@@ -15009,6 +15181,9 @@ export class PlayStyleManager {
       return this.adjustVesselThrottle(delta, true);
     }
     if (isCapytorioOblique) {
+      if (this.capytorioAirDescentCoastLogVel !== 0) {
+        this.capytorioAirDescentCoastLogVel = 0;
+      }
       this.capytorioObliqueZoomDist = step.nextDistance;
       if (step.nextDistance <= 2.2) {
         this.settings.cameraDistance = Math.round(step.nextDistance * 100) / 100;

@@ -530,6 +530,8 @@ export function formatUfoAltitudeMeters(altitudeMeters: number): string {
   return `${Math.round(km)} km`;
 }
 
+export const UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = 5.38;
+
 /**
  * Inverts Capytorio's orbital surface camera radius curve so entering orbit from any
  * air-flight altitude starts at the exact live camera height with zero vertical jump.
@@ -538,7 +540,7 @@ export function computeCapytorioOrbitHandoffLogForRadius(
   liveCamRadiusM: number,
   chaseBaseDistM: number = 11.4,
   minSurfaceLog: number = UFO_FOREST_APPROACH_LOG_METERS,
-  maxSurfaceLog: number = 5.22
+  maxSurfaceLog: number = UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG
 ): number {
   const safeRadius = Number.isFinite(liveCamRadiusM) ? Math.max(12.0, liveCamRadiusM) : 1_800;
   const logRadius = Math.log10(safeRadius);
@@ -549,6 +551,65 @@ export function computeCapytorioOrbitHandoffLogForRadius(
   const denom = Math.max(0.01, maxSurfaceLog - minLogAlt);
   const altFrac = clamp01((logRadius - minLogAlt) / denom);
   return minSurfaceLog + altFrac * (maxSurfaceLog - minSurfaceLog);
+}
+
+/**
+ * Exact inverse of `computeCapytorioOrbitHandoffLogForRadius`: maps an orbital log-scale
+ * altitude back to the matching Capytorio `capytorioObliqueZoomDist` so flying IN from orbit
+ * hands off seamlessly into high-altitude `air_flight` at the exact same height with zero jump.
+ */
+export function computeCapytorioAirFlightDistForOrbitLog(
+  orbitLogMeters: number,
+  chaseBaseDistM: number = 11.4,
+  minSurfaceLog: number = UFO_FOREST_APPROACH_LOG_METERS,
+  maxSurfaceLog: number = UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
+  baseRadiusM: number = 26.0,
+  minDist: number = 0.45,
+  maxDist: number = 9000 * 0.97
+): number {
+  const safeLog = Number.isFinite(orbitLogMeters) ? orbitLogMeters : maxSurfaceLog;
+  let altitudeRadiusM: number;
+  if (safeLog >= maxSurfaceLog) {
+    altitudeRadiusM = Math.pow(10, safeLog);
+  } else {
+    const minLogAlt = Math.log10(Math.max(6.0, chaseBaseDistM));
+    const altFrac = clamp01((safeLog - minSurfaceLog) / Math.max(0.01, maxSurfaceLog - minSurfaceLog));
+    altitudeRadiusM = Math.pow(10, minLogAlt + altFrac * (maxSurfaceLog - minLogAlt));
+  }
+  const rawDist = altitudeRadiusM / Math.max(1.0, baseRadiusM);
+  return Math.max(minDist, Math.min(maxDist, rawDist));
+}
+
+/**
+ * Transitions the UFO seamlessly from orbital flight into active local-air flight at an
+ * arbitrary altitude above the surface without teleporting to the ground.
+ */
+export function beginAirFlightFromOrbit(
+  state: UfoFlightState,
+  site: UfoLandingSiteSpec,
+  airPosX: number,
+  airPosZ: number,
+  airPosY: number,
+  vesselScale: number = 3.85
+): void {
+  state.phase = 'air_flight';
+  state.flightMode = 'local_air';
+  state.phaseElapsedSec = 0;
+  state.site = site;
+  state.vesselScale = vesselScale;
+  state.airPosX = Number.isFinite(airPosX) ? airPosX : site.padX;
+  state.airPosZ = Number.isFinite(airPosZ) ? airPosZ : site.padZ;
+  state.airPosY = Number.isFinite(airPosY)
+    ? Math.max(site.padSurfaceY + 6.0, airPosY)
+    : site.padSurfaceY + state.airCruiseAltitudeY;
+  state.airVelX = 0;
+  state.airVelZ = 0;
+  state.airYaw = 0;
+  state.airPitch = 0;
+  state.airRoll = 0;
+  state.canLandAtCurrentSpot = false;
+  state.touchdownImpactEmitted = false;
+  state.liftoffIgnitionEmitted = false;
 }
 
 /**
