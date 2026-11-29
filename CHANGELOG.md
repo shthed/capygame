@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.24.1] - 2026-11-29
+
+- Updated Capytorio building collision geometry (`SurfaceCollisionMath.ts`, `PlayStyleManager.ts`) with rounded AABB building corners (`resolveCircleRoundedAabbPush`), a slimmer capybara building-squeeze radius (`HERO_BUILDING_SQUEEZE_RADIUS`), and sub-stepped multi-pass collision resolution so the capybara can squeeze smoothly between directly adjacent buildings both sideways and diagonally (including 4-way corner junctions) while remaining firmly blocked by solid building interiors and preserving parked UFO hull collision.
+- Added unit tests in `UfoFlightSequence.test.ts` verifying sideways seam squeezing, diagonal corner squeezing, and solid building center blocking.
+
 ## [1.24.0] - 2026-11-29
 
 - Upgraded Capytorio smart belt placement (`CapytorioLogisticsMath.ts`, `CapytorioFactoryEngine.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`) so dragging across tiles with any Transport Belt tool on both desktop mouse and mobile touch smoothly interpolates gap-free orthogonal lines and auto-orients straight runs and 90-degree corners in a single undoable stroke.

@@ -190,6 +190,8 @@ import {
   type UfoLandingSiteSpec,
 } from './UfoFlightSequence';
 import {
+  CAPYTORIO_BUILDING_CORNER_RADIUS,
+  HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
   UFO_HULL_COLLISION_RADIUS,
   computeCapytorioMachineWorldAabb,
@@ -198,6 +200,7 @@ import {
   isCapytorioMachineSolid,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
+  resolveCircleRoundedAabbPush,
   type Aabb2DScratch,
   type CirclePushScratch,
 } from './SurfaceCollisionMath';
@@ -13603,7 +13606,7 @@ export class PlayStyleManager {
     this.coyoteGroundedTimer =
       phys.grounded || phys.inFluid ? 0.14 : Math.max(0, this.coyoteGroundedTimer - dt);
     this.heroLocalPos.set(phys.wx - zone.x, phys.wy, phys.wz - zone.z);
-    this.resolveCapytorioHeroCollisions(zone.x, zone.z);
+    this.resolveCapytorioHeroCollisions(zone.x, zone.z, prevLx, prevLz);
     this.heroVelocity.y = phys.vy;
     if (this.isGroundPounding && (phys.grounded || phys.inFluid)) {
       this.handleGroundPoundImpact(
@@ -13687,81 +13690,106 @@ export class PlayStyleManager {
   }
 
   /**
-   * Zero-allocation 2-pass collision resolver preventing the player capybara from clipping
-   * through the parked UFO hull and solid Capytorio factory buildings (belts stay walkable).
+   * Zero-allocation sub-stepped 3-pass collision resolver preventing the player capybara from
+   * clipping through solid Capytorio factory buildings and the parked UFO hull while allowing
+   * smooth squeezing through sideways and diagonal gaps between adjacent buildings.
    */
-  private resolveCapytorioHeroCollisions(originX: number, originZ: number): void {
-    let wx = originX + this.heroLocalPos.x;
-    let wz = originZ + this.heroLocalPos.z;
+  private resolveCapytorioHeroCollisions(
+    originX: number,
+    originZ: number,
+    prevLocalX: number = this.heroLocalPos.x,
+    prevLocalZ: number = this.heroLocalPos.z
+  ): void {
+    const targetWx = originX + this.heroLocalPos.x;
+    const targetWz = originZ + this.heroLocalPos.z;
+    const startWx = originX + prevLocalX;
+    const startWz = originZ + prevLocalZ;
+    const moveDx = targetWx - startWx;
+    const moveDz = targetWz - startWz;
+    const moveDist = Math.hypot(moveDx, moveDz);
+    const substeps = moveDist > 0.35 ? Math.min(6, Math.ceil(moveDist / 0.35)) : 1;
+    const stepDx = moveDx / substeps;
+    const stepDz = moveDz / substeps;
+    let wx = substeps > 1 ? startWx : targetWx;
+    let wz = substeps > 1 ? startWz : targetWz;
+
     const engine = this.capytorioEngine;
     const ufoParkedHere =
       this.ufoFlightState.phase === 'parked_on_ground' &&
       this.ufoFlightState.site.id === 'capytorio';
     const site = this.ufoFlightState.site;
 
-    for (let pass = 0; pass < 2; pass++) {
-      if (engine) {
-        const heroGx = worldToCapytorioGridX(wx);
-        const heroGz = worldToCapytorioGridZ(wz);
-        this.nearbySolidMachinesScratch.length = 0;
+    for (let sub = 0; sub < substeps; sub++) {
+      if (substeps > 1) {
+        wx += stepDx;
+        wz += stepDz;
+      }
 
-        for (let dx = -3; dx <= 3; dx++) {
-          for (let dz = -3; dz <= 3; dz++) {
-            const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
-            if (!m || !isCapytorioMachineSolid(m.type)) continue;
-            let seen = false;
-            for (let k = 0; k < this.nearbySolidMachinesScratch.length; k++) {
-              if (this.nearbySolidMachinesScratch[k] === m) {
-                seen = true;
-                break;
+      for (let pass = 0; pass < 3; pass++) {
+        if (engine) {
+          const heroGx = worldToCapytorioGridX(wx);
+          const heroGz = worldToCapytorioGridZ(wz);
+          this.nearbySolidMachinesScratch.length = 0;
+
+          for (let dx = -3; dx <= 3; dx++) {
+            for (let dz = -3; dz <= 3; dz++) {
+              const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
+              if (!m || !isCapytorioMachineSolid(m.type)) continue;
+              let seen = false;
+              for (let k = 0; k < this.nearbySolidMachinesScratch.length; k++) {
+                if (this.nearbySolidMachinesScratch[k] === m) {
+                  seen = true;
+                  break;
+                }
               }
-            }
-            if (seen) continue;
-            this.nearbySolidMachinesScratch.push(m);
+              if (seen) continue;
+              this.nearbySolidMachinesScratch.push(m);
 
-            const fp = engine.getMachineFootprint(m);
-            computeCapytorioMachineWorldAabb(
-              originX,
-              originZ,
-              m.gx,
-              m.gz,
-              fp.width,
-              fp.height,
-              this.buildingAabbScratch
-            );
-            if (
-              resolveCircleAabbPush(
-                wx,
-                wz,
-                HERO_COLLISION_RADIUS,
-                this.buildingAabbScratch.minX,
-                this.buildingAabbScratch.minZ,
-                this.buildingAabbScratch.maxX,
-                this.buildingAabbScratch.maxZ,
-                this.collisionPushScratch
-              )
-            ) {
-              wx = this.collisionPushScratch.x;
-              wz = this.collisionPushScratch.z;
+              const fp = engine.getMachineFootprint(m);
+              computeCapytorioMachineWorldAabb(
+                originX,
+                originZ,
+                m.gx,
+                m.gz,
+                fp.width,
+                fp.height,
+                this.buildingAabbScratch
+              );
+              if (
+                resolveCircleRoundedAabbPush(
+                  wx,
+                  wz,
+                  HERO_BUILDING_SQUEEZE_RADIUS,
+                  this.buildingAabbScratch.minX,
+                  this.buildingAabbScratch.minZ,
+                  this.buildingAabbScratch.maxX,
+                  this.buildingAabbScratch.maxZ,
+                  CAPYTORIO_BUILDING_CORNER_RADIUS,
+                  this.collisionPushScratch
+                )
+              ) {
+                wx = this.collisionPushScratch.x;
+                wz = this.collisionPushScratch.z;
+              }
             }
           }
         }
-      }
 
-      if (ufoParkedHere) {
-        if (
-          resolveCircleCirclePush(
-            wx,
-            wz,
-            HERO_COLLISION_RADIUS,
-            site.padX,
-            site.padZ,
-            UFO_HULL_COLLISION_RADIUS,
-            this.collisionPushScratch
-          )
-        ) {
-          wx = this.collisionPushScratch.x;
-          wz = this.collisionPushScratch.z;
+        if (ufoParkedHere) {
+          if (
+            resolveCircleCirclePush(
+              wx,
+              wz,
+              HERO_COLLISION_RADIUS,
+              site.padX,
+              site.padZ,
+              UFO_HULL_COLLISION_RADIUS,
+              this.collisionPushScratch
+            )
+          ) {
+            wx = this.collisionPushScratch.x;
+            wz = this.collisionPushScratch.z;
+          }
         }
       }
     }

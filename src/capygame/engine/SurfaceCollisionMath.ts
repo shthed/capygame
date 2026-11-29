@@ -17,7 +17,22 @@ export const UFO_TOUCH_BOARDING_RADIUS =
   HERO_COLLISION_RADIUS + UFO_HULL_COLLISION_RADIUS + UFO_TOUCH_MARGIN;
 
 export const CAPYTORIO_TILE_SIZE_METERS = 2.5;
-export const CAPYTORIO_BUILDING_COLLISION_INSET = 0.14;
+/**
+ * Per-side inset on Capytorio building footprints (0.24 m per side => 0.48 m clear seam
+ * between adjacent buildings, keeping 3x3 buildings at 7.02 m and 1x1 buildings at 2.02 m).
+ */
+export const CAPYTORIO_BUILDING_COLLISION_INSET = 0.24;
+/**
+ * Slim capybara torso collision radius against Capytorio factory buildings (0.28 m diameter)
+ * so the player can squeeze cleanly between adjacent buildings sideways and diagonally
+ * while still being firmly blocked by solid building interiors and walls.
+ */
+export const HERO_BUILDING_SQUEEZE_RADIUS = 0.14;
+/**
+ * Corner rounding radius for Capytorio building colliders. Preserves flat walls at exact
+ * outer AABB faces while flaring gap entrances and diagonal corners for smooth slide-through.
+ */
+export const CAPYTORIO_BUILDING_CORNER_RADIUS = 0.28;
 
 export interface CirclePushScratch {
   x: number;
@@ -154,6 +169,43 @@ export function resolveCircleAabbPush(
   }
   out.hit = true;
   return true;
+}
+
+/**
+ * Resolves overlap between a movable circle (cx, cz, cRadius) and a static rounded-corner
+ * axis-aligned box [minX, maxX] x [minZ, maxZ] with corner radius `cornerRadius`.
+ *
+ * Equivalent to testing an inflated circle (cRadius + rCorner) against the inner core AABB,
+ * keeping flat walls exact while funneling the capybara smoothly through sideways and
+ * diagonal building gaps with zero heap allocations.
+ */
+export function resolveCircleRoundedAabbPush(
+  cx: number,
+  cz: number,
+  cRadius: number,
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  cornerRadius: number,
+  out: CirclePushScratch
+): boolean {
+  const halfW = (maxX - minX) * 0.5;
+  const halfH = (maxZ - minZ) * 0.5;
+  const rCorner = Math.max(0, Math.min(cornerRadius, halfW * 0.5, halfH * 0.5));
+  if (rCorner <= 1e-6) {
+    return resolveCircleAabbPush(cx, cz, cRadius, minX, minZ, maxX, maxZ, out);
+  }
+  return resolveCircleAabbPush(
+    cx,
+    cz,
+    cRadius + rCorner,
+    minX + rCorner,
+    minZ + rCorner,
+    maxX - rCorner,
+    maxZ - rCorner,
+    out
+  );
 }
 
 /**

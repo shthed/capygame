@@ -55,6 +55,8 @@ import {
   stepUfoFlightSequence,
 } from './UfoFlightSequence.ts';
 import {
+  CAPYTORIO_BUILDING_CORNER_RADIUS,
+  HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
   UFO_HULL_COLLISION_RADIUS,
   computeCapytorioMachineWorldAabb,
@@ -64,6 +66,7 @@ import {
   isTouchingParkedUfo,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
+  resolveCircleRoundedAabbPush,
 } from './SurfaceCollisionMath.ts';
 
 test('resolveSmoothDescentStartLog preserves planetary orbit altitude without snapping past planet', () => {
@@ -329,6 +332,121 @@ test('SurfaceCollisionMath blocks capybara clipping through parked UFO and solid
   );
   assert.equal(interiorHit, true);
   assert.ok(push.x <= aabb.minX - HERO_COLLISION_RADIUS + 1e-6);
+});
+
+test('SurfaceCollisionMath allows capybara to squeeze between adjacent buildings both sideways and diagonally while blocking building centers', () => {
+  const push = createCirclePushScratch();
+  const originX = 1200;
+  const originZ = 0;
+
+  // Helper simulating multi-pass rounded-building collision against a set of grid footprints
+  const stepAgainstBuildings = (
+    startX: number,
+    startZ: number,
+    stepDx: number,
+    stepDz: number,
+    steps: number,
+    buildings: ReadonlyArray<{ gx: number; gz: number; w: number; h: number }>
+  ): { x: number; z: number } => {
+    const aabbs = buildings.map((b) =>
+      computeCapytorioMachineWorldAabb(originX, originZ, b.gx, b.gz, b.w, b.h, createAabb2DScratch())
+    );
+    let x = startX;
+    let z = startZ;
+    for (let s = 0; s < steps; s++) {
+      x += stepDx;
+      z += stepDz;
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 0; i < aabbs.length; i++) {
+          const b = aabbs[i];
+          if (
+            resolveCircleRoundedAabbPush(
+              x,
+              z,
+              HERO_BUILDING_SQUEEZE_RADIUS,
+              b.minX,
+              b.minZ,
+              b.maxX,
+              b.maxZ,
+              CAPYTORIO_BUILDING_CORNER_RADIUS,
+              push
+            )
+          ) {
+            x = push.x;
+            z = push.z;
+          }
+        }
+      }
+    }
+    return { x, z };
+  };
+
+  // 1. Sideways squeeze between two directly adjacent 3x3 Assemblers at (0,0) and (3,0)
+  //    Seam lies at x = originX + 2.5 * 2.5 = 1206.25 (between gx=2 right edge and gx=3 left edge)
+  const seamX = originX + 2.5 * 2.5;
+  const sideBuildings = [
+    { gx: 0, gz: 0, w: 3, h: 3 },
+    { gx: 3, gz: 0, w: 3, h: 3 },
+  ];
+  // Start south of the seam slightly off-center (+0.22m) and walk straight North through the 7.5m corridor
+  const sideResult = stepAgainstBuildings(seamX + 0.22, originZ + 8.5, 0, -0.2, 65, sideBuildings);
+  assert.ok(
+    sideResult.z < originZ - 3.0,
+    `Capybara should squeeze smoothly sideways between adjacent 3x3 buildings, stopped at z=${sideResult.z}`
+  );
+  assert.ok(
+    Math.abs(sideResult.x - seamX) <= 0.12,
+    `Rounded corners should funnel capybara cleanly down seam x=${seamX}, got x=${sideResult.x}`
+  );
+
+  // 2. Diagonal squeeze through a 4-way corner of four touching 2x2 Furnaces at (0,0), (2,0), (0,2), (2,2)
+  //    Corner junction lies at (originX + 1.5*2.5, originZ + 1.5*2.5) = (1203.75, 3.75)
+  const diagCornerX = originX + 1.5 * 2.5;
+  const diagCornerZ = originZ + 1.5 * 2.5;
+  const quadBuildings = [
+    { gx: 0, gz: 0, w: 2, h: 2 },
+    { gx: 2, gz: 0, w: 2, h: 2 },
+    { gx: 0, gz: 2, w: 2, h: 2 },
+    { gx: 2, gz: 2, w: 2, h: 2 },
+  ];
+  // Diagonal pair (NW and SE) — walk strictly 45 degrees from SW to NE right through the corner gap
+  const diagPair = [quadBuildings[0], quadBuildings[3]];
+  const diagResult = stepAgainstBuildings(
+    diagCornerX - 2.0,
+    diagCornerZ + 2.0,
+    0.16,
+    -0.16,
+    30,
+    diagPair
+  );
+  assert.ok(
+    diagResult.x > diagCornerX + 1.5 && diagResult.z < diagCornerZ - 1.5,
+    `Capybara should squeeze diagonally between corner-touching buildings, got (${diagResult.x}, ${diagResult.z})`
+  );
+
+  // Even at the exact 4-way intersection of all 4 buildings, the capybara fits with zero overlap
+  const fourWayCheck = stepAgainstBuildings(diagCornerX, diagCornerZ, 0, 0, 1, quadBuildings);
+  assert.ok(
+    Math.hypot(fourWayCheck.x - diagCornerX, fourWayCheck.z - diagCornerZ) < 1e-6,
+    'Capybara fits cleanly at the 4-way junction between four touching buildings'
+  );
+
+  // 3. Walking straight into the center of a 1x1 Chest is still firmly blocked
+  const chestOnly = [{ gx: 0, gz: 0, w: 1, h: 1 }];
+  const blockedResult = stepAgainstBuildings(originX, originZ + 2.5, 0, -0.2, 25, chestOnly);
+  const chestAabb = computeCapytorioMachineWorldAabb(
+    originX,
+    originZ,
+    0,
+    0,
+    1,
+    1,
+    createAabb2DScratch()
+  );
+  assert.ok(
+    blockedResult.z >= chestAabb.maxZ + HERO_BUILDING_SQUEEZE_RADIUS - 1e-5,
+    `Solid building center must still block capybara, got z=${blockedResult.z} vs wall=${chestAabb.maxZ}`
+  );
 });
 
 test('local-air UFO fast-travel launches into air (never orbit), flies across map, and lands anywhere', () => {
