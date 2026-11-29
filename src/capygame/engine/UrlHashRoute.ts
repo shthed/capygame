@@ -1,0 +1,364 @@
+import {
+  ForestSubMode,
+  MAX_UNIVERSE_LOG_METERS,
+  MIN_UNIVERSE_LOG_METERS,
+  UNIVERSE_SCALE_BANDS,
+  UniverseScaleBandId,
+  findNearestScaleBandIndex,
+} from '../types';
+
+export interface FactoryUrlHashRoute {
+  kind: 'factory';
+  gx: number;
+  gz: number;
+  hasCoords: boolean;
+}
+
+export interface ZoomUrlHashRoute {
+  kind: 'zoom';
+  bandId: UniverseScaleBandId;
+  logMeters: number;
+  hasLevel: boolean;
+  isExactBand: boolean;
+}
+
+export interface ForestUrlHashRoute {
+  kind: 'forest';
+  subMode: ForestSubMode;
+  x: number;
+  z: number;
+  hasCoords: boolean;
+}
+
+export type UrlHashRoute =
+  | FactoryUrlHashRoute
+  | ZoomUrlHashRoute
+  | ForestUrlHashRoute;
+
+const MAX_FACTORY_GRID_COORD = 100_000;
+const MAX_FOREST_LOCAL_COORD = 240;
+const ZOOM_EXACT_BAND_TOLERANCE = 0.35;
+
+const FOREST_SUBMODE_ALIASES: Record<string, ForestSubMode> = {
+  sanctuary: 'sanctuary',
+  glade: 'sanctuary',
+  home: 'sanctuary',
+  spore: 'spore',
+  lagoon: 'spore',
+  runner: 'runner',
+  stampede: 'runner',
+  fallguys: 'fallguys',
+  mountain: 'fallguys',
+  yuzu: 'fallguys',
+};
+
+const ZOOM_BAND_ALIASES: Record<string, UniverseScaleBandId> = {
+  earth: 'planet',
+  world: 'planet',
+  capyworld: 'planet',
+  solar: 'stellar_systems',
+  solar_system: 'stellar_systems',
+  stellar: 'stellar_systems',
+  stars: 'stellar_systems',
+  sun: 'stellar_systems',
+  moon: 'planetary_system',
+  orbit: 'planetary_system',
+  milky_way: 'galaxy',
+  nebula: 'nebulas',
+  clouds: 'atmosphere',
+  sky: 'atmosphere',
+  continents: 'land_masses',
+  mountains: 'land_masses',
+  woods: 'capybara_forest',
+  glade: 'capybara_forest',
+  forest_glade: 'capybara_forest',
+  micro: 'leaf_fur_micro',
+  leaf: 'leaf_fur_micro',
+  fur: 'leaf_fur_micro',
+  cells: 'biological_cells',
+  cell: 'biological_cells',
+  plant_cells: 'biological_cells',
+  dna: 'dna_molecules',
+  molecules: 'dna_molecules',
+  molecule: 'dna_molecules',
+  atom: 'atomic_orbitals',
+  atoms: 'atomic_orbitals',
+  atomic: 'atomic_orbitals',
+  nucleus: 'atomic_nucleus',
+  proton: 'atomic_nucleus',
+  protons: 'atomic_nucleus',
+  quark: 'quarks_gluons',
+  quarks: 'quarks_gluons',
+  electron: 'single_electron',
+  photon: 'single_photon',
+  planck: 'planck_quantum_foam',
+  foam: 'planck_quantum_foam',
+  quantum_foam: 'planck_quantum_foam',
+};
+
+function normalizeZero(n: number): number {
+  return Object.is(n, -0) || n === 0 ? 0 : n;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const clamped = Math.max(min, Math.min(max, Math.round(value)));
+  return normalizeZero(clamped);
+}
+
+function parseFiniteNumber(token: string | undefined): number | null {
+  if (typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeTokenKey(token: string): string {
+  return token
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+export function resolveUniverseBandForLogMeters(logMeters: number): {
+  bandId: UniverseScaleBandId;
+  bandIndex: number;
+  bandLogMeters: number;
+  isExactBand: boolean;
+} {
+  const clamped = Math.max(
+    MIN_UNIVERSE_LOG_METERS,
+    Math.min(MAX_UNIVERSE_LOG_METERS, Number.isFinite(logMeters) ? logMeters : MAX_UNIVERSE_LOG_METERS)
+  );
+  const bandIndex = findNearestScaleBandIndex(clamped);
+  const band = UNIVERSE_SCALE_BANDS[bandIndex] ?? UNIVERSE_SCALE_BANDS[0];
+  return {
+    bandId: band.id,
+    bandIndex,
+    bandLogMeters: band.logMeters,
+    isExactBand: Math.abs(clamped - band.logMeters) <= ZOOM_EXACT_BAND_TOLERANCE,
+  };
+}
+
+function resolveZoomLevelToken(token: string | undefined): {
+  bandId: UniverseScaleBandId;
+  logMeters: number;
+  hasLevel: boolean;
+  isExactBand: boolean;
+} {
+  if (!token || !token.trim()) {
+    const first = UNIVERSE_SCALE_BANDS[0];
+    return {
+      bandId: first.id,
+      logMeters: first.logMeters,
+      hasLevel: false,
+      isExactBand: true,
+    };
+  }
+
+  const key = normalizeTokenKey(token);
+
+  // 1. Direct match against UNIVERSE_SCALE_BANDS id or normalized shortLabel
+  for (let i = 0; i < UNIVERSE_SCALE_BANDS.length; i++) {
+    const band = UNIVERSE_SCALE_BANDS[i];
+    if (band.id === key || normalizeTokenKey(band.shortLabel) === key) {
+      return {
+        bandId: band.id,
+        logMeters: band.logMeters,
+        hasLevel: true,
+        isExactBand: true,
+      };
+    }
+  }
+
+  // 2. Friendly alias lookup
+  const aliasedId = ZOOM_BAND_ALIASES[key];
+  if (aliasedId) {
+    const band = UNIVERSE_SCALE_BANDS.find((b) => b.id === aliasedId);
+    if (band) {
+      return {
+        bandId: band.id,
+        logMeters: band.logMeters,
+        hasLevel: true,
+        isExactBand: true,
+      };
+    }
+  }
+
+  // 3. Numeric log10 meters (e.g. #zoom,7.1 or #zoom,-8.5 or #zoom,21)
+  const numeric = parseFiniteNumber(token);
+  if (numeric !== null) {
+    const clamped = Math.max(
+      MIN_UNIVERSE_LOG_METERS,
+      Math.min(MAX_UNIVERSE_LOG_METERS, numeric)
+    );
+    const resolved = resolveUniverseBandForLogMeters(clamped);
+    return {
+      bandId: resolved.bandId,
+      logMeters: normalizeZero(Math.round(clamped * 100) / 100),
+      hasLevel: true,
+      isExactBand: resolved.isExactBand,
+    };
+  }
+
+  const fallback = UNIVERSE_SCALE_BANDS[0];
+  return {
+    bandId: fallback.id,
+    logMeters: fallback.logMeters,
+    hasLevel: false,
+    isExactBand: true,
+  };
+}
+
+/**
+ * Parses a URL hash fragment into a strongly-typed CapyGame route.
+ *
+ * Supported formats:
+ * - `#factory` / `#factory,0,0` / `#factory,24,-15` / `#capytorio,24,-15`
+ * - `#zoom` / `#zoom,planet` / `#zoom,galaxy` / `#zoom,7.1` / `#zoom,-8.5`
+ * - `#forest` / `#forest,10,-12` / `#forest,spore` / `#forest,runner,4,-18`
+ * - Direct forest aliases: `#sanctuary`, `#spore`, `#runner`, `#fallguys`
+ */
+export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRoute | null {
+  if (typeof rawHash !== 'string') return null;
+  let cleaned = rawHash.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('#')) {
+    cleaned = cleaned.slice(1);
+  }
+  while (cleaned.startsWith('/')) {
+    cleaned = cleaned.slice(1);
+  }
+  if (!cleaned) return null;
+
+  let decoded = cleaned;
+  try {
+    decoded = decodeURIComponent(cleaned);
+  } catch {
+    decoded = cleaned;
+  }
+
+  const tokens = decoded
+    .split(/[,/]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (tokens.length === 0) return null;
+
+  const head = normalizeTokenKey(tokens[0]);
+
+  if (head === 'factory' || head === 'capytorio') {
+    const gxNum = parseFiniteNumber(tokens[1]);
+    const gzNum = parseFiniteNumber(tokens[2]);
+    const hasCoords = gxNum !== null && gzNum !== null;
+    return {
+      kind: 'factory',
+      gx: hasCoords ? clampInt(gxNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
+      gz: hasCoords ? clampInt(gzNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
+      hasCoords,
+    };
+  }
+
+  if (head === 'zoom' || head === 'universe' || head === 'cosmos' || head === 'space') {
+    const resolved = resolveZoomLevelToken(tokens[1]);
+    return {
+      kind: 'zoom',
+      bandId: resolved.bandId,
+      logMeters: resolved.logMeters,
+      hasLevel: resolved.hasLevel,
+      isExactBand: resolved.isExactBand,
+    };
+  }
+
+  if (head === 'forest') {
+    const maybeSub = tokens[1] ? FOREST_SUBMODE_ALIASES[normalizeTokenKey(tokens[1])] : undefined;
+    if (maybeSub) {
+      const xNum = parseFiniteNumber(tokens[2]);
+      const zNum = parseFiniteNumber(tokens[3]);
+      const hasCoords = xNum !== null && zNum !== null;
+      return {
+        kind: 'forest',
+        subMode: maybeSub,
+        x: hasCoords ? clampInt(xNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 0,
+        z: hasCoords
+          ? clampInt(zNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD)
+          : maybeSub === 'sanctuary'
+            ? 4
+            : 0,
+        hasCoords,
+      };
+    }
+    const xNum = parseFiniteNumber(tokens[1]);
+    const zNum = parseFiniteNumber(tokens[2]);
+    const hasCoords = xNum !== null && zNum !== null;
+    return {
+      kind: 'forest',
+      subMode: 'sanctuary',
+      x: hasCoords ? clampInt(xNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 0,
+      z: hasCoords ? clampInt(zNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 4,
+      hasCoords,
+    };
+  }
+
+  const directForestSub = FOREST_SUBMODE_ALIASES[head];
+  if (directForestSub) {
+    const xNum = parseFiniteNumber(tokens[1]);
+    const zNum = parseFiniteNumber(tokens[2]);
+    const hasCoords = xNum !== null && zNum !== null;
+    return {
+      kind: 'forest',
+      subMode: directForestSub,
+      x: hasCoords ? clampInt(xNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 0,
+      z: hasCoords
+        ? clampInt(zNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD)
+        : directForestSub === 'sanctuary'
+          ? 4
+          : 0,
+      hasCoords,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Formats a CapyGame route into a compact, human-readable URL hash fragment.
+ */
+export function formatUrlHashRoute(route: UrlHashRoute): string {
+  if (route.kind === 'factory') {
+    const gx = clampInt(route.gx, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
+    const gz = clampInt(route.gz, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
+    return `#factory,${gx},${gz}`;
+  }
+
+  if (route.kind === 'zoom') {
+    const resolved = resolveUniverseBandForLogMeters(route.logMeters);
+    if (route.isExactBand || resolved.isExactBand) {
+      return `#zoom,${resolved.bandId}`;
+    }
+    const rounded = normalizeZero(Math.round(route.logMeters * 10) / 10);
+    const formatted = Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+    return `#zoom,${formatted}`;
+  }
+
+  const x = clampInt(route.x, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD);
+  const z = clampInt(route.z, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD);
+  if (route.subMode === 'sanctuary') {
+    return `#forest,${x},${z}`;
+  }
+  return `#forest,${route.subMode},${x},${z}`;
+}
+
+export function isSurfaceUrlHashRoute(route: UrlHashRoute | null): boolean {
+  return route !== null && (route.kind === 'factory' || route.kind === 'forest');
+}
+
+export function readCurrentWindowHashRoute(): UrlHashRoute | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return parseUrlHashRoute(window.location.hash);
+  } catch {
+    return null;
+  }
+}

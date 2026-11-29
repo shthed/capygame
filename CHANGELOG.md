@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.18.0] - 2026-11-28
+
+- Added deep-link URL fragment routing (`UrlHashRoute.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`) supporting `#factory,gx,gz` (e.g. `/#factory,0,0`), `#zoom,level` (named universe scale bands like `#zoom,planet` and `#zoom,galaxy`, aliases, or exact numeric log10 meters), and `#forest` (plus `#forest,x,z` and district routes like `#forest,spore`).
+- Enabled immediate direct booting from URL fragments so reloading the page or opening a `#factory,gx,gz`, `#zoom,level`, or `#forest` link skips the default cosmic intro and returns directly to the requested mode and coordinates.
+- Kept the browser URL fragment continuously synchronized with the player's current location via throttled `window.history.replaceState` (preserving Android Back Sentinel history state, flushing on mode switch and `pagehide` / `beforeunload`, and handling live address-bar `hashchange` edits), with unit test coverage in `UrlHashRoute.test.ts`.
+
 ## [1.17.0] - 2026-11-28
 
 - Consolidated the surface and Infinite Zoom / space bottom-right zoom buttons into one unified, pixel-locked vertical rail (`CapyGameView.tsx`) anchored at `bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]` with identical `w-8 h-8` `+` and `-` buttons across surface and space so players can keep pressing or holding `-` from the surface all the way to the multiverse without the button moving or unmounting.

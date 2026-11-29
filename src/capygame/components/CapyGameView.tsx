@@ -71,6 +71,13 @@ import {
   formatFlightSpeedReadout,
   resolveTopLevelGameMode,
 } from '../engine/UniverseScaleMath';
+import {
+  formatUrlHashRoute,
+  isSurfaceUrlHashRoute,
+  parseUrlHashRoute,
+  readCurrentWindowHashRoute,
+  resolveUniverseBandForLogMeters,
+} from '../engine/UrlHashRoute';
 import type {
   CapytorioLuaCatalogInfo,
   CapytorioRecipeGroup,
@@ -290,9 +297,12 @@ export const CapyGameView: React.FC = () => {
     y: null,
   });
   const wasPointerLockedRef = useRef<boolean>(false);
-  const [activeMode, setActiveMode] = useState<PlayStyle>(
-    () => stats.selectedPlayStyle || 'sanctuary'
-  );
+  const [activeMode, setActiveMode] = useState<PlayStyle>(() => {
+    const hashRoute = readCurrentWindowHashRoute();
+    if (hashRoute?.kind === 'factory') return 'capytorio';
+    if (hashRoute?.kind === 'forest') return hashRoute.subMode;
+    return stats.selectedPlayStyle || 'sanctuary';
+  });
   const [activeTab, setActiveTab] = useState<DockTab>('modes');
   const [capytorioSnap, setCapytorioSnap] = useState<CapytorioUiSnapshot | null>(null);
   const capytorioSnapRef = useRef<CapytorioUiSnapshot | null>(null);
@@ -354,7 +364,33 @@ export const CapyGameView: React.FC = () => {
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(false);
   const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(false);
-  const [allFeaturesUnlocked, setAllFeaturesUnlocked] = useState<boolean>(false);
+  const [allFeaturesUnlocked, setAllFeaturesUnlocked] = useState<boolean>(() =>
+    isSurfaceUrlHashRoute(readCurrentWindowHashRoute())
+  );
+  const lastSyncedUrlHashRef = useRef<string>('');
+  const lastUrlHashSyncAtRef = useRef<number>(0);
+
+  const syncUrlHash = useCallback((force: boolean = false) => {
+    const mgr = managerRef.current;
+    if (!mgr || typeof window === 'undefined') return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - lastUrlHashSyncAtRef.current < 250) {
+      return;
+    }
+    const nextHash = formatUrlHashRoute(mgr.getCurrentUrlHashRoute());
+    if (nextHash === lastSyncedUrlHashRef.current && window.location.hash === nextHash) {
+      lastUrlHashSyncAtRef.current = now;
+      return;
+    }
+    lastSyncedUrlHashRef.current = nextHash;
+    lastUrlHashSyncAtRef.current = now;
+    try {
+      const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+      window.history.replaceState(window.history.state, '', nextUrl);
+    } catch {
+      // Ignore history API restrictions in opaque-origin frames
+    }
+  }, []);
 
   const [isMuted, setIsMuted] = useState<boolean>(() => AudioService.getMuted());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -605,26 +641,35 @@ export const CapyGameView: React.FC = () => {
     Partial<Record<UniverseScaleBandId, string>>
   >({});
   const [universeScale, setUniverseScale] = useState<UniverseScaleTelemetry>(() => {
-    let skipCosmicInit = false;
+    const hashRoute = readCurrentWindowHashRoute();
+    let skipCosmicInit = isSurfaceUrlHashRoute(hashRoute);
     try {
-      skipCosmicInit =
+      if (
         typeof window !== 'undefined' &&
-        new URLSearchParams(window.location.search).get('skip_cosmic') === '1';
+        new URLSearchParams(window.location.search).get('skip_cosmic') === '1'
+      ) {
+        skipCosmicInit = true;
+      }
     } catch {
-      skipCosmicInit = false;
+      // ignore URL parsing issues
     }
+    const initialLog =
+      hashRoute?.kind === 'zoom' ? hashRoute.logMeters : MAX_UNIVERSE_LOG_METERS;
+    const resolvedBand = resolveUniverseBandForLogMeters(initialLog);
+    const band = UNIVERSE_SCALE_BANDS[resolvedBand.bandIndex] ?? UNIVERSE_SCALE_BANDS[0];
+    const sign = initialLog >= 0 ? '+' : '';
     return {
     active: !skipCosmicInit,
-    logScaleMeters: 30.0,
-    targetLogScaleMeters: 30.0,
-    scaleFormatted: formatPhysicalScaleMeters(30.0),
-    scientificLabel: '10^+30.0 m',
-    bandId: 'multiverse',
-    bandIndex: 0,
+    logScaleMeters: initialLog,
+    targetLogScaleMeters: initialLog,
+    scaleFormatted: formatPhysicalScaleMeters(initialLog),
+    scientificLabel: `10^${sign}${initialLog.toFixed(1)} m`,
+    bandId: band.id,
+    bandIndex: resolvedBand.bandIndex,
     totalBands: UNIVERSE_SCALE_BANDS.length,
-    bandTitle: UNIVERSE_SCALE_BANDS[0].title,
-    bandSubtitle: UNIVERSE_SCALE_BANDS[0].subtitle,
-    domain: 'cosmic',
+    bandTitle: band.title,
+    bandSubtitle: band.subtitle,
+    domain: band.domain,
     quantumFocus: 'auto',
     autoZoomDir: 0,
     realityScaleGamma: 1.0,
@@ -1882,6 +1927,7 @@ export const CapyGameView: React.FC = () => {
           setGpuTelemetry(manager.getGpuEngineTelemetry());
           setSnakeTelemetry(manager.getCapySnakeTelemetry());
           setPerfLog(manager.getPerformanceLogSnapshot());
+          syncUrlHash(false);
         }
 
         scheduleNextFrame(true);
@@ -2518,6 +2564,39 @@ export const CapyGameView: React.FC = () => {
       containerEl.addEventListener('touchend', handleTouchEnd, { passive: true });
       containerEl.addEventListener('wheel', handleWheel, { passive: false });
 
+      const handleHashChange = () => {
+        const mgr = managerRef.current;
+        if (!mgr || typeof window === 'undefined') return;
+        const rawHash = window.location.hash;
+        if (rawHash === lastSyncedUrlHashRef.current) return;
+        const parsed = parseUrlHashRoute(rawHash);
+        if (!parsed) return;
+        closeAllTopBarDrawers();
+        if (parsed.kind === 'factory') {
+          setAllFeaturesUnlocked(true);
+          setActiveMode('capytorio');
+        } else if (parsed.kind === 'forest') {
+          setAllFeaturesUnlocked(true);
+          setActiveMode(parsed.subMode);
+        }
+        mgr.applyUrlHashRoute(parsed);
+        setUniverseScale(mgr.getUniverseScaleTelemetry());
+        if (parsed.kind === 'factory') {
+          void mgr.ensureCapytorioLoaded().then(() => {
+            if (cancelled || !managerRef.current) return;
+            const snap = managerRef.current.getCapytorioSnapshot();
+            if (snap) setCapytorioSnap(snap);
+          });
+        }
+        syncUrlHash(true);
+      };
+
+      const handlePageLeaveFlushHash = () => {
+        syncUrlHash(true);
+      };
+
+      syncUrlHash(true);
+
       window.addEventListener('resize', handleResize);
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('keyup', handleKeyUp);
@@ -2527,6 +2606,9 @@ export const CapyGameView: React.FC = () => {
       window.addEventListener('mousemove', handleWindowMouseMove);
       window.addEventListener('focus', handleWindowFocus);
       window.addEventListener('blur', handleWindowBlur);
+      window.addEventListener('hashchange', handleHashChange);
+      window.addEventListener('pagehide', handlePageLeaveFlushHash);
+      window.addEventListener('beforeunload', handlePageLeaveFlushHash);
       document.addEventListener('pointerlockchange', handlePointerLockChange);
       document.addEventListener('visibilitychange', handleDocumentVisibilityChange);
 
@@ -2555,6 +2637,9 @@ export const CapyGameView: React.FC = () => {
         window.removeEventListener('mousemove', handleWindowMouseMove);
         window.removeEventListener('focus', handleWindowFocus);
         window.removeEventListener('blur', handleWindowBlur);
+        window.removeEventListener('hashchange', handleHashChange);
+        window.removeEventListener('pagehide', handlePageLeaveFlushHash);
+        window.removeEventListener('beforeunload', handlePageLeaveFlushHash);
         document.removeEventListener('pointerlockchange', handlePointerLockChange);
         document.removeEventListener('visibilitychange', handleDocumentVisibilityChange);
         const winRef = window as unknown as { __capyManager?: PlayStyleManager };
@@ -3383,6 +3468,7 @@ export const CapyGameView: React.FC = () => {
     if (game === 'infinite_zoom') {
       mgr.enterInfiniteZoom(undefined, true);
       setUniverseScale(mgr.getUniverseScaleTelemetry());
+      syncUrlHash(true);
       AudioService.playCosmicWarp(1.06);
       return;
     }
@@ -3401,6 +3487,7 @@ export const CapyGameView: React.FC = () => {
       });
       mgr.enterForestGames(targetSub, true);
       setUniverseScale(mgr.getUniverseScaleTelemetry());
+      syncUrlHash(true);
       return;
     }
 
@@ -3424,6 +3511,7 @@ export const CapyGameView: React.FC = () => {
       mgr.enterCapytorio(true);
     }
     setUniverseScale(mgr.getUniverseScaleTelemetry());
+    syncUrlHash(true);
   };
 
   const handleSelectMode = (mode: PlayStyle) => {
@@ -3456,6 +3544,7 @@ export const CapyGameView: React.FC = () => {
     if (managerRef.current) {
       setUniverseScale(managerRef.current.getUniverseScaleTelemetry());
     }
+    syncUrlHash(true);
     const zone = ZONE_LOCATIONS[mode];
     showToast(`Transiting to ${zone.title}`);
   };
