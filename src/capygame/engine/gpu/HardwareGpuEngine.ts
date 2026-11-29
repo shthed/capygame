@@ -1046,7 +1046,8 @@ export class HardwareGpuEngine {
     activeShadowCaster: 'sun' | 'moon' = 'sun',
     dayPhaseLabel: string = 'Daylight',
     timeOfDayHours: number = 9.5,
-    iblEnvIntensity: number = 1.15
+    iblEnvIntensity: number = 1.15,
+    shadowFrustumHalfExtent: number = 88
   ): void {
     this.elapsedTime += dt;
     this.lastSurfaceVisible = isSurfaceVisible;
@@ -1096,14 +1097,20 @@ export class HardwareGpuEngine {
         this.moonLight.castShadow = casterLight === this.moonLight;
       }
 
-      const frustumHalfExtent = 32;
+      const clampedHalfExtent = Number.isFinite(shadowFrustumHalfExtent)
+        ? Math.max(48, Math.min(220, Math.round(shadowFrustumHalfExtent / 8) * 8))
+        : 88;
+      const frustumHalfExtent = clampedHalfExtent;
+      const desiredFar = Math.max(480, frustumHalfExtent * 4.5);
       const shCam = casterLight.shadow.camera;
-      if (shCam.right !== frustumHalfExtent) {
+      if (shCam.right !== frustumHalfExtent || shCam.far !== desiredFar) {
         shCam.left = -frustumHalfExtent;
         shCam.right = frustumHalfExtent;
         shCam.top = frustumHalfExtent;
         shCam.bottom = -frustumHalfExtent;
+        shCam.far = desiredFar;
         shCam.updateProjectionMatrix();
+        casterLight.shadow.normalBias = frustumHalfExtent > 110 ? 0.045 : 0.028;
       }
 
       const chosenDir =
@@ -1117,6 +1124,7 @@ export class HardwareGpuEngine {
       }
 
       const mapRes = Math.max(512, this.activeShadowMapSize || 2048);
+      const lightDist = Math.max(150, frustumHalfExtent * 1.65);
       const snappedPose = computeTexelSnappedShadowOrigin(
         heroWorldX,
         heroWorldZ,
@@ -1125,7 +1133,7 @@ export class HardwareGpuEngine {
         _sunOffsetDir.z,
         frustumHalfExtent,
         mapRes,
-        96
+        lightDist
       );
 
       if (

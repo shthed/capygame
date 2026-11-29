@@ -139,9 +139,12 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
   }
 
   if (props.variant === 'ufo_rail_actions') {
-    if (telemetry.ufoFlightPhase !== 'air_flight') return null;
-    const canEnterOrbit = telemetry.ufoCanEnterOrbit === true;
-    const isFlyingHome = telemetry.ufoFlyingHome === true;
+    const isAirFlight = telemetry.ufoFlightPhase === 'air_flight';
+    const isCapytorioWalking =
+      telemetry.mode === 'capytorio' && telemetry.ufoFlightPhase === 'parked_on_ground';
+    if (!isAirFlight && !isCapytorioWalking) return null;
+    const canEnterOrbit = isAirFlight && telemetry.ufoCanEnterOrbit === true;
+    const isReturningHome = telemetry.ufoFlyingHome === true;
     const hasOrbitBtn = canEnterOrbit && Boolean(props.onEnterOrbitFromUfo);
     const hasHomeBtn = Boolean(props.onFlyUfoHome);
     if (!hasOrbitBtn && !hasHomeBtn) return null;
@@ -171,10 +174,10 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
             type="button"
             data-testid="ufo-fly-home-btn"
             onClick={props.onFlyUfoHome}
-            title={isFlyingHome ? 'Flying Home…' : 'Home'}
+            title={isReturningHome ? (isAirFlight ? 'Flying Home…' : 'Running Home…') : 'Home'}
             aria-label="Home"
             className={`${btnSize} flex items-center justify-center cursor-pointer transition-colors ${
-              isFlyingHome
+              isReturningHome
                 ? props.compact
                   ? 'bg-[#463116] hover:bg-[#593e1c] border border-[#f4b054] border-b-[#1a1208] border-r-[#1a1208] text-[#fde68a]'
                   : 'bg-amber-950/90 hover:bg-amber-900 border border-amber-400/75 text-amber-200'

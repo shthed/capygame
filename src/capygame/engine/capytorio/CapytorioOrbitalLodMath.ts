@@ -80,8 +80,8 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
 ];
 
 /** World heights for the two counter-drifting patchy cloud strata */
-export const CAPYTORIO_CLOUD_LOWER_Y = 760;
-export const CAPYTORIO_CLOUD_UPPER_Y = 2_350;
+export const CAPYTORIO_CLOUD_LOWER_Y = 3_200;
+export const CAPYTORIO_CLOUD_UPPER_Y = 9_500;
 
 /** Altitude radius (m) above which the orbital Capy-Earth planet globe activates underneath Ring 4 */
 export const CAPYTORIO_PLANET_GLOBE_ACTIVATE_M = 42_000;
@@ -194,17 +194,17 @@ export function evaluateCapytorioAltitudeLod(
   // Estimate vertical camera height (~sin(78 deg) * alt at high altitude) for cloud-pass lens fade
   const approxCamY = alt * 0.96;
 
-  // Lower patchy cumulus stratum (~760 m)
-  const lowerFadeIn = smoothstep(340, 620, alt);
-  const lowerLensGap = smoothstep(65, 250, Math.abs(approxCamY - CAPYTORIO_CLOUD_LOWER_Y));
+  // Lower patchy cumulus stratum (~3,200 m — stays clear across all regional/walking views)
+  const lowerFadeIn = smoothstep(2_100, 3_600, alt);
+  const lowerLensGap = smoothstep(220, 900, Math.abs(approxCamY - CAPYTORIO_CLOUD_LOWER_Y));
   const lowerOrbitFade = 1.0 - smoothstep(4.68, 5.26, logAlt);
-  out.cloudLayer1Opacity = lowerFadeIn * (0.18 + 0.82 * lowerLensGap) * lowerOrbitFade * 0.56;
+  out.cloudLayer1Opacity = lowerFadeIn * (0.18 + 0.82 * lowerLensGap) * lowerOrbitFade * 0.50;
 
-  // Upper wispy stratocumulus stratum (~2,350 m)
-  const upperFadeIn = smoothstep(1_050, 1_900, alt);
-  const upperLensGap = smoothstep(160, 680, Math.abs(approxCamY - CAPYTORIO_CLOUD_UPPER_Y));
+  // Upper wispy stratocumulus stratum (~9,500 m)
+  const upperFadeIn = smoothstep(5_800, 10_200, alt);
+  const upperLensGap = smoothstep(450, 1_800, Math.abs(approxCamY - CAPYTORIO_CLOUD_UPPER_Y));
   const upperOrbitFade = 1.0 - smoothstep(4.82, 5.36, logAlt);
-  out.cloudLayer2Opacity = upperFadeIn * (0.20 + 0.80 * upperLensGap) * upperOrbitFade * 0.46;
+  out.cloudLayer2Opacity = upperFadeIn * (0.20 + 0.80 * upperLensGap) * upperOrbitFade * 0.42;
 
   // Daylight sky dome deepens smoothly from troposphere (~7 km) into high orbit (~90 km)
   out.skyDomeAlpha = 1.0 - smoothstep(3.85, 4.95, logAlt);

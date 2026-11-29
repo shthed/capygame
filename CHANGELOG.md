@@ -2,6 +2,15 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.20.0] - 2026-11-28
+
+- Fixed UFO forward orientation in `UfoFlightSequence.ts` so the craft's `-Z` nose, windscreen, and pilot face strictly in the direction of flight with forward nose-down pitch and properly banked turns rather than flying backwards.
+- Updated `computeCameraPoseForUfoAltitude` and `PlayStyleManager.ts` so rising into high altitudes smoothly lowers the UFO toward the bottom-center of the screen (`hudDist = 22.0`, `hudDrop = -7.2`) to match its exact space framing and scale.
+- Raised Capytorio cloud deck altitudes (`CAPYTORIO_CLOUD_LOWER_Y = 3200`, `CAPYTORIO_CLOUD_UPPER_Y = 9500` in `CapytorioOrbitalLodMath.ts`) so regional factory views stay completely clear of clouds.
+- Expanded directional sun and moon shadow draw distance (`HardwareGpuEngine.ts`, `RealisticWorldEnvironment.ts`, `PlayStyleManager.ts`) from a fixed 32 m frustum to a dynamic 88 m..220 m frustum scaling with camera height.
+- Added automatic Landing Pad touchdown (`shouldAutoLandOverCapytorioPad`) when zooming in to ground level while hovering over the Capytorio Landing Pad, and activated the Inspect tool (`mine`) by default in `CapytorioFactoryEngine.ts`.
+- Scaled Capytorio on-foot walking speed upward with camera zoom height (`computeCapytorioWalkSpeedForAltitude`), capped walking zoom-out at `CAPYTORIO_WALK_MAX_ZOOM_DIST` (~1.35 km) so walking stays over visible terrain and requires boarding the UFO to reach orbit, and enabled the right-rail Home button while walking to sprint back to the Landing Pad.
+
 ## [1.19.1] - 2026-11-28
 
 - Fixed the Capytorio flying UFO turning transparent or disappearing between roughly 6.5 km and 240 km altitude by keeping `depthTest` enabled on all five planetary clipmap rings in `CapytorioPlanetarySurfaceLayer.ts`, compositing `SeamlessUniverseSimulator.ts` orbital planet globe and surface LOD meshes behind the clipmap (`renderOrder` -25..-18 with `depthWrite` disabled during high-altitude surface blend), and raising translucent `ChronoVesselRig.ts` canopy, visor, porthole, and thruster accents above planetary cloud strata (`renderOrder` 21..22).

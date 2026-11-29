@@ -157,6 +157,7 @@ import {
   computeCameraPoseForUfoAltitude,
   computeCapytorioAirFlightDistForOrbitLog,
   computeCapytorioOrbitHandoffLogForRadius,
+  computeCapytorioWalkSpeedForAltitude,
   computeLandingPadDeployProgress01,
   computeOrbitalAscentLogSpeed,
   computeOrbitalDescentLogSpeed,
@@ -174,6 +175,7 @@ import {
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
   setParkedOnGroundImmediate,
+  shouldAutoLandOverCapytorioPad,
   stepAirFlightKinematics,
   stepUfoFlightSequence,
   type AirFlightCameraPoseScratch,
@@ -206,6 +208,7 @@ import {
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
   CAPYTORIO_ORBIT_HANDOFF_DIST,
   CAPYTORIO_ORBIT_HANDOFF_LOG_METERS,
+  CAPYTORIO_WALK_MAX_ZOOM_DIST,
   CAPYTORIO_ZOOM_MIN_DIST,
   FlightTrajectoryMode,
   MEDIA_SPEED_GEARS,
@@ -588,6 +591,7 @@ export class PlayStyleManager {
   private ufoCanLandHereCached: boolean = true;
   private ufoCanEnterOrbitCached: boolean = false;
   private ufoFlyingHomeActive: boolean = false;
+  private capytorioWalkHomeActive: boolean = false;
   private ufoAltitudeMetersCached: number = 0;
   private ufoLastPublishedAltLabel: string = '';
   private ufoAltitudeTelemetryAccum: number = 0;
@@ -1175,14 +1179,14 @@ export class PlayStyleManager {
     dirLight.shadow.mapSize.width = shadowRes;
     dirLight.shadow.mapSize.height = shadowRes;
     dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 260;
-    const d = 38;
+    dirLight.shadow.camera.far = 520;
+    const d = 88;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     dirLight.shadow.bias = -0.00032;
-    dirLight.shadow.normalBias = 0.024;
+    dirLight.shadow.normalBias = 0.028;
     this.scene.add(dirLight);
     this.gpuEngine = new HardwareGpuEngine(
       this.renderer,
@@ -2225,9 +2229,15 @@ export class PlayStyleManager {
     document.body.dataset.nearParkedUfo = this.nearParkedUfoCached ? 'true' : 'false';
     document.body.dataset.ufoCanLand = this.ufoCanLandHereCached ? 'true' : 'false';
     document.body.dataset.ufoCanEnterOrbit = this.ufoCanEnterOrbitCached ? 'true' : 'false';
-    document.body.dataset.ufoFlyingHome = this.ufoFlyingHomeActive ? 'true' : 'false';
+    document.body.dataset.ufoFlyingHome =
+      this.ufoFlyingHomeActive || this.capytorioWalkHomeActive ? 'true' : 'false';
     document.body.dataset.ufoAltitudeMeters = String(Math.round(this.ufoAltitudeMetersCached));
     document.body.dataset.logScale = this.currentLogScaleMeters.toFixed(2);
+  }
+
+  private computeDynamicShadowHalfExtent(): number {
+    const camH = Math.max(12, Math.abs(this.camera.position.y));
+    return THREE.MathUtils.clamp(Math.max(88, camH * 1.45), 88, 220);
   }
 
   public getUfoFlightPhase(): UfoFlightPhase {
@@ -2269,21 +2279,46 @@ export class PlayStyleManager {
    * Capytorio grid origin (0, 0) (or the Sanctuary home pad in Forest Games).
    */
   public flyAirFlightUfoHome(): boolean {
-    if (this.ufoFlightState.phase !== 'air_flight') return false;
-    const isCapytorio = this.ufoFlightState.site.id === 'capytorio';
-    this.ufoAirFlightTargetX = isCapytorio ? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;
-    this.ufoAirFlightTargetZ = isCapytorio ? CAPYTORIO_WORLD_ORIGIN_Z : CHRONO_PAD_Z;
-    this.ufoFlyingHomeActive = true;
-    AudioService.playCapytorioUiClick('tool');
-    NativeBridge.haptic('tick');
-    this.syncUfoDomDataset();
-    this.emitTelemetry();
-    this.callbacks.onModeNotification?.(
-      isCapytorio
-        ? 'Autopilot engaged: flying back to Home (0, 0)…'
-        : 'Autopilot engaged: flying back to Home Pad…'
-    );
-    return true;
+    if (this.ufoFlightState.phase === 'air_flight') {
+      const isCapytorio = this.ufoFlightState.site.id === 'capytorio';
+      this.ufoAirFlightTargetX = isCapytorio ? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;
+      this.ufoAirFlightTargetZ = isCapytorio ? CAPYTORIO_WORLD_ORIGIN_Z : CHRONO_PAD_Z;
+      this.ufoFlyingHomeActive = true;
+      this.capytorioWalkHomeActive = false;
+      AudioService.playCapytorioUiClick('tool');
+      NativeBridge.haptic('tick');
+      this.syncUfoDomDataset();
+      this.emitTelemetry();
+      this.callbacks.onModeNotification?.(
+        isCapytorio
+          ? 'Autopilot engaged: flying back to Home (0, 0)…'
+          : 'Autopilot engaged: flying back to Home Pad…'
+      );
+      return true;
+    }
+
+    // While walking on foot in Capytorio, Home quickly sprints the Capybara back to the Landing Pad
+    if (
+      this.currentMode === 'capytorio' &&
+      !this.seamlessZoomActive &&
+      !this.isUfoSequenceActive()
+    ) {
+      const distHome = Math.hypot(this.heroLocalPos.x, this.heroLocalPos.z - 4.35);
+      if (distHome <= 1.4) {
+        this.capytorioWalkHomeActive = false;
+        this.callbacks.onModeNotification?.('Already at Home Landing Pad.');
+        return true;
+      }
+      this.capytorioWalkHomeActive = true;
+      AudioService.playCapytorioUiClick('tool');
+      NativeBridge.haptic('tick');
+      this.syncUfoDomDataset();
+      this.emitTelemetry();
+      this.callbacks.onModeNotification?.('Running back to Home Landing Pad…');
+      return true;
+    }
+
+    return false;
   }
 
   /**
@@ -2999,7 +3034,11 @@ export class PlayStyleManager {
         evalRes.padSurfaceY + liveCamPose.camHeightAboveGround,
         state.airPosZ + liveCamPose.camDz
       );
-      _lookTarget.set(state.airPosX, evalRes.padSurfaceY, state.airPosZ);
+      _lookTarget.set(
+        state.airPosX,
+        evalRes.padSurfaceY,
+        state.airPosZ + liveCamPose.lookTargetOffsetZ
+      );
       this.camera.lookAt(_lookTarget);
       this.syncCapytorioHighAltitudePlanetSurface(
         dt,
@@ -3307,6 +3346,7 @@ export class PlayStyleManager {
     this.ufoAirFlightTargetX = null;
     this.ufoAirFlightTargetZ = null;
     this.ufoFlyingHomeActive = false;
+    this.capytorioWalkHomeActive = false;
     this.ufoCanEnterOrbitCached = false;
     this.ufoFlightState.phase = 'orbit_flight';
     this.ufoFlightState.phaseElapsedSec = 0;
@@ -10550,7 +10590,8 @@ export class PlayStyleManager {
         this.worldEnv.activeShadowCaster,
         this.worldEnv.getDayPhaseLabel(),
         this.worldEnv.timeOfDayHours,
-        this.worldEnv.currentIblEnvIntensity
+        this.worldEnv.currentIblEnvIntensity,
+        this.computeDynamicShadowHalfExtent()
       );
       this.profiler.endPhase('gpu_shadow_cascade');
 
@@ -10583,7 +10624,8 @@ export class PlayStyleManager {
         this.worldEnv.activeShadowCaster,
         this.worldEnv.getDayPhaseLabel(),
         this.worldEnv.timeOfDayHours,
-        this.worldEnv.currentIblEnvIntensity
+        this.worldEnv.currentIblEnvIntensity,
+        this.computeDynamicShadowHalfExtent()
       );
       this.profiler.endPhase('gpu_shadow_cascade');
 
@@ -10627,7 +10669,8 @@ export class PlayStyleManager {
       this.worldEnv.activeShadowCaster,
       this.worldEnv.getDayPhaseLabel(),
       this.worldEnv.timeOfDayHours,
-      this.worldEnv.currentIblEnvIntensity
+      this.worldEnv.currentIblEnvIntensity,
+      this.computeDynamicShadowHalfExtent()
     );
     this.profiler.endPhase('gpu_shadow_cascade');
 
@@ -11185,7 +11228,7 @@ export class PlayStyleManager {
     const nearParkedUfo = this.nearParkedUfoCached;
     const ufoCanLandHere = this.ufoCanLandHereCached;
     const ufoCanEnterOrbit = this.ufoCanEnterOrbitCached;
-    const ufoFlyingHome = this.ufoFlyingHomeActive;
+    const ufoFlyingHome = this.ufoFlyingHomeActive || this.capytorioWalkHomeActive;
     const ufoAltitudeMeters = this.ufoAltitudeMetersCached;
 
     if (this.currentMode === 'sanctuary') {
@@ -13243,8 +13286,51 @@ export class PlayStyleManager {
     const prevLx = this.heroLocalPos.x;
     const prevLz = this.heroLocalPos.z;
 
-    const moveSpeed = 10.5 * this.getEffectiveSpeedMultiplier();
-    this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+    // Cap walking camera zoom to the regional altitude where generated terrain stays crisp
+    if (this.capytorioObliqueZoomDist > CAPYTORIO_WALK_MAX_ZOOM_DIST) {
+      this.capytorioObliqueZoomDist = CAPYTORIO_WALK_MAX_ZOOM_DIST;
+    }
+
+    const walkAltitudeRadius =
+      this.getCapytorioCameraMode() === 'oblique'
+        ? evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist).altitudeRadius
+        : 26;
+    const moveSpeed =
+      computeCapytorioWalkSpeedForAltitude(walkAltitudeRadius, 10.5) *
+      this.getEffectiveSpeedMultiplier();
+
+    if (this.capytorioWalkHomeActive) {
+      const hasManualMove = Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04;
+      if (hasManualMove || this.ufoFlightState.phase !== 'parked_on_ground') {
+        this.capytorioWalkHomeActive = false;
+        this.syncUfoDomDataset();
+        this.emitTelemetry();
+        this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+      } else {
+        const homeX = 0;
+        const homeZ = 4.35;
+        const dx = homeX - this.heroLocalPos.x;
+        const dz = homeZ - this.heroLocalPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 1.2) {
+          this.capytorioWalkHomeActive = false;
+          this.resetCapyLegs(this.heroCapy, dt);
+          this.syncUfoDomDataset();
+          this.emitTelemetry();
+          this.callbacks.onModeNotification?.('Arrived at Home Landing Pad.');
+        } else {
+          const runHomeSpeed = Math.max(moveSpeed * 1.9, 26.0);
+          const stepDist = Math.min(dist, runHomeSpeed * dt);
+          this.heroLocalPos.x += (dx / dist) * stepDist;
+          this.heroLocalPos.z += (dz / dist) * stepDist;
+          this.heroYaw = Math.atan2(dx, dz);
+          this.heroCapy.rotation.y = this.heroYaw;
+          this.animateCapyLegs(this.heroCapy, dt, 18, 1);
+        }
+      }
+    } else {
+      this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+    }
 
     this.syncCapytorioConfigMultipliers();
     if (this.capytorioEngine) {
@@ -15158,26 +15244,41 @@ export class PlayStyleManager {
       this.cosmicStage === 'playing' &&
       this.currentMode === 'capytorio' &&
       this.getCapytorioCameraMode() === 'oblique';
+    const allowCapytorioOrbit = this.isUfoAirFlightActive();
     const curDist = isCapytorioOblique
       ? this.capytorioObliqueZoomDist
       : (this.settings.cameraDistance ?? 1.0);
     const step = isCapytorioOblique
-      ? computeCapytorioZoomStep(curDist, delta)
+      ? computeCapytorioZoomStep(curDist, delta, allowCapytorioOrbit)
       : computeSurfaceZoomStep(
           curDist,
           delta,
           this.cosmicStage === 'playing',
-          this.currentMode === 'capytorio'
+          this.currentMode === 'capytorio' && allowCapytorioOrbit
         );
-    if (delta < 0 && step.launchToOrbit && this.currentMode === 'capytorio') {
-      if (this.isUfoAirFlightActive()) {
-        this.enterOrbitFromAirFlight(true);
-      } else if (isCapytorioOblique) {
-        this.currentLogScaleMeters = CAPYTORIO_ORBIT_HANDOFF_LOG_METERS;
-        this.launchIntoCosmos(step.launchTargetLogMeters, 'capytorio');
-      } else {
-        this.launchIntoCosmos(step.launchTargetLogMeters, 'capytorio');
+    // Auto-land when zooming in to ground level while hovering over the Capytorio Landing Pad
+    if (isCapytorioOblique && allowCapytorioOrbit && delta > 0) {
+      const liveUfoRelY = Math.max(0, this.ufoFlightState.airPosY - UFO_CAPYTORIO_PAD_SURFACE_Y);
+      if (
+        shouldAutoLandOverCapytorioPad(
+          this.ufoFlightState.airPosX,
+          this.ufoFlightState.airPosZ,
+          CAPYTORIO_WORLD_ORIGIN_X,
+          CAPYTORIO_WORLD_ORIGIN_Z,
+          curDist,
+          step.nextDistance,
+          CAPYTORIO_ZOOM_MIN_DIST,
+          liveUfoRelY
+        )
+      ) {
+        this.capytorioAirDescentCoastLogVel = 0;
+        this.capytorioObliqueZoomDist = CAPYTORIO_ZOOM_MIN_DIST;
+        this.landAirFlightUfo();
+        return this.capytorioObliqueZoomDist;
       }
+    }
+    if (delta < 0 && step.launchToOrbit && this.currentMode === 'capytorio' && allowCapytorioOrbit) {
+      this.enterOrbitFromAirFlight(true);
       return this.adjustVesselThrottle(delta, true);
     }
     if (isCapytorioOblique) {

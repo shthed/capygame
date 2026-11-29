@@ -174,6 +174,7 @@ export const FOREST_GAMES_ZOOM_MAX_DIST = 2.35;
 export const CAPYBARA_FOREST_LAUNCH_BASE_LOG = 0.8;
 export const CAPYTORIO_OBLIQUE_BASE_RADIUS_M = 26.0;
 export const CAPYTORIO_ZOOM_MIN_DIST = 0.45;
+export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 52; // ~1,352 m regional ceiling while walking (terrain clearly visible, no orbit jump)
 export const CAPYTORIO_ORBIT_HANDOFF_DIST = 9000;
 export const CAPYTORIO_ORBIT_HANDOFF_LOG_METERS = Math.log10(
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M * CAPYTORIO_ORBIT_HANDOFF_DIST
@@ -291,22 +292,26 @@ export function computeSurfaceZoomStep(
 }
 
 /**
- * Computes proportional overhead zoom distance for Capytorio mode, staying in the
- * top-down view all the way up to ~234 km (~<0.5px factory footprint inside the
- * planet surface texture) before transitioning smoothly into orbital spaceflight.
+ * Computes proportional overhead zoom distance for Capytorio mode.
+ * When `allowOrbitLaunch` is true (flying UFO), allows zooming all the way up to ~234 km
+ * before handing off seamlessly into orbital spaceflight. When false (walking on foot),
+ * clamps cleanly at `CAPYTORIO_WALK_MAX_ZOOM_DIST` (~1,352 m) where generated terrain
+ * remains clearly visible and never jumps into orbit.
  */
 export function computeCapytorioZoomStep(
   currentDist: number,
-  delta: number
+  delta: number,
+  allowOrbitLaunch: boolean = true
 ): SurfaceZoomStepResult {
+  const maxDist = allowOrbitLaunch ? CAPYTORIO_ORBIT_HANDOFF_DIST : CAPYTORIO_WALK_MAX_ZOOM_DIST;
   const safeCur =
     Number.isFinite(currentDist) && currentDist > 0
-      ? Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, currentDist))
+      ? Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(maxDist, currentDist))
       : 1.0;
   const factor = Math.exp(-delta * 1.15);
   const rawDist = safeCur * factor;
 
-  if (delta < 0 && rawDist >= CAPYTORIO_ORBIT_HANDOFF_DIST) {
+  if (allowOrbitLaunch && delta < 0 && rawDist >= CAPYTORIO_ORBIT_HANDOFF_DIST) {
     return {
       nextDistance: CAPYTORIO_ORBIT_HANDOFF_DIST,
       launchToOrbit: true,
@@ -314,10 +319,7 @@ export function computeCapytorioZoomStep(
     };
   }
 
-  const clamped = Math.max(
-    CAPYTORIO_ZOOM_MIN_DIST,
-    Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, rawDist)
-  );
+  const clamped = Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(maxDist, rawDist));
   return {
     nextDistance: Math.round(clamped * 1000) / 1000,
     launchToOrbit: false,

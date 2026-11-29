@@ -31,6 +31,7 @@ import {
   computeCameraPoseForUfoAltitude,
   computeCapytorioAirFlightDistForOrbitLog,
   computeCapytorioOrbitHandoffLogForRadius,
+  computeCapytorioWalkSpeedForAltitude,
   computeLandingPadDeployProgress01,
   computeOrbitalAscentLogSpeed,
   computeOrbitalDescentLogSpeed,
@@ -43,6 +44,7 @@ import {
   createUfoFlightState,
   formatUfoAltitudeMeters,
   getUfoLandingSiteSpec,
+  shouldAutoLandOverCapytorioPad,
   isNearParkedUfo,
   isUfoCloseEnoughToLand,
   isUfoHighEnoughForOrbit,
@@ -507,7 +509,7 @@ test('high-altitude UFO flight transitions smoothly toward top-down, keeps UFO c
   assert.ok(speedHigh > 2500, `High altitude speed should exceed 2500 m/s, got ${speedHigh}`);
   assert.ok(speedStrato >= 15_000, `Stratosphere speed should reach rapid traversal, got ${speedStrato}`);
 
-  // 2. Camera pitch smoothly rotates from oblique near ground toward top-down at high altitudes
+  // 2. Camera pitch smoothly rotates from oblique near ground toward near-vertical space alignment (1.54 rad = 88.2 deg)
   computeAirFlightCameraPose(35, baseObliquePitchRad, pose);
   const lowPitchDeg = (pose.pitchRad * 180) / Math.PI;
   computeAirFlightCameraPose(200, baseObliquePitchRad, pose);
@@ -515,24 +517,25 @@ test('high-altitude UFO flight transitions smoothly toward top-down, keeps UFO c
   computeAirFlightCameraPose(1200, baseObliquePitchRad, pose);
   const highPitchDeg = (pose.pitchRad * 180) / Math.PI;
   assert.ok(lowPitchDeg < 78, `Near-ground pitch should stay oblique (<78 deg), got ${lowPitchDeg.toFixed(1)}`);
-  assert.ok(midPitchDeg > lowPitchDeg + 8, 'Mid altitude must tilt noticeably steeper toward top-down');
-  assert.ok(highPitchDeg > 89.0, `High altitude must become nearly top-down (>89 deg), got ${highPitchDeg.toFixed(2)}`);
+  assert.ok(midPitchDeg > lowPitchDeg + 6, 'Mid altitude must tilt noticeably steeper toward top-down');
+  assert.ok(highPitchDeg >= 87.5 && highPitchDeg <= 88.5, `High altitude must match orbital handoff pitch (~88.2 deg), got ${highPitchDeg.toFixed(2)}`);
 
-  // 3. Across all altitudes (35m..40km), UFO stays close to camera and neatly inside screen FOV
+  // 3. Across all altitudes (35m..40km), UFO stays at exact 1:1 foreground distance (22m) and shifts smoothly toward bottom-center like space (-7.2m)
   for (const alt of [35, 83, 200, 600, 1200, 5000, 20_000, 40_000]) {
     computeAirFlightCameraPose(alt, baseObliquePitchRad, pose);
-    const camH = pose.camDy + 4.0;
-    const gap = camH - pose.ufoTargetRelY;
-    const camToUfoDist = Math.hypot(gap, pose.camDz);
-    const ufoDipRad = Math.atan2(gap, pose.camDz);
-    const screenOffsetDeg = ((pose.pitchRad - ufoDipRad) * 180) / Math.PI;
+    const sinP = Math.sin(pose.pitchRad);
+    const cosP = Math.cos(pose.pitchRad);
+    // Relative vector (UFO - Cam) = (0, -camGap, -camDz); dot with F = (0, -sinP, -cosP) and U = (0, cosP, -sinP)
+    const ufoAlongFwd = pose.camGap * sinP + pose.camDz * cosP;
+    const ufoAlongUp = -pose.camGap * cosP + pose.camDz * sinP;
+    const screenElevDeg = (Math.atan2(ufoAlongUp, ufoAlongFwd) * 180) / Math.PI;
     assert.ok(
-      camToUfoDist >= 15 && camToUfoDist <= 55,
-      `At alt=${alt}m, UFO must stay close to camera (15m..55m), got ${camToUfoDist.toFixed(1)}m`
+      Math.abs(ufoAlongFwd - 22.0) < 0.05,
+      `At alt=${alt}m, UFO must stay at exact space chase distance (22.0m), got ${ufoAlongFwd.toFixed(2)}m`
     );
     assert.ok(
-      screenOffsetDeg >= 4.0 && screenOffsetDeg <= 13.0,
-      `At alt=${alt}m, UFO must sit neatly on screen above center (4..13 deg), got ${screenOffsetDeg.toFixed(2)} deg`
+      screenElevDeg >= -18.5 && screenElevDeg <= 0.5,
+      `At alt=${alt}m, UFO must transition smoothly from center (0 deg) down to lower-center (-18.1 deg), got ${screenElevDeg.toFixed(2)} deg`
     );
   }
 });
@@ -642,24 +645,30 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
   assert.equal(formatUfoAltitudeMeters(14_520), '14.5 km');
   assert.equal(formatUfoAltitudeMeters(185_400), '185 km');
 
-  // 2. Camera pose derived directly from LIVE UFO height keeps UFO centered & inside screen FOV at every height (6m..234km)
+  // 2. Camera pose derived directly from LIVE UFO height moves UFO smoothly from center (ground) to lower-center (-18.12 deg, matching space) at high altitude
   const baseObliquePitchRad = (68 * Math.PI) / 180;
   const livePose = createAirFlightCameraPoseScratch();
   for (const ufoY of [6, 14, 60, 250, 1_800, 5_000, 25_000, 100_000, 234_000]) {
     computeCameraPoseForUfoAltitude(ufoY, baseObliquePitchRad, livePose);
-    const gap = livePose.camHeightAboveGround - ufoY;
+    const sinP = Math.sin(livePose.pitchRad);
+    const cosP = Math.cos(livePose.pitchRad);
+    const ufoAlongFwd = livePose.camGap * sinP + livePose.camDz * cosP;
+    const ufoAlongUp = -livePose.camGap * cosP + livePose.camDz * sinP;
     assert.ok(
-      gap >= 19.5 && gap <= 36.5,
-      `Camera gap above UFO at y=${ufoY}m must stay tight (20..36m), got ${gap.toFixed(2)}m`
+      Math.abs(ufoAlongFwd - 22.0) < 0.05,
+      `Camera forward distance to UFO at y=${ufoY}m must equal space hudDist (22.0m), got ${ufoAlongFwd.toFixed(2)}m`
     );
-    const camR = Math.hypot(livePose.camHeightAboveGround, livePose.camDz);
-    const ufoDipRad = Math.atan2(gap, livePose.camDz);
-    const screenOffsetDeg = ((livePose.pitchRad - ufoDipRad) * 180) / Math.PI;
-    // Portrait & landscape vertical half-FOV is ~29 deg (58 deg FOV); keep UFO safely inside [4..12.5 deg]
-    assert.ok(
-      screenOffsetDeg >= 4.0 && screenOffsetDeg <= 12.5,
-      `UFO at y=${ufoY}m (camR=${camR.toFixed(1)}m) must stay neatly inside screen FOV (4..12.5 deg), got ${screenOffsetDeg.toFixed(2)} deg`
-    );
+    if (ufoY <= 16) {
+      assert.ok(
+        Math.abs(ufoAlongUp) <= 0.25,
+        `Near ground (y=${ufoY}m), UFO should sit centered on screen, got ufoAlongUp=${ufoAlongUp.toFixed(2)}m`
+      );
+    } else if (ufoY >= 1_500) {
+      assert.ok(
+        Math.abs(ufoAlongUp - -7.2) < 0.05,
+        `At high altitude (y=${ufoY}m), UFO must match space hudDrop (-7.2m), got ${ufoAlongUp.toFixed(2)}m`
+      );
+    }
   }
 
   // 3. Logarithmic climb in stepAirFlightKinematics smoothly ascends without sudden height jumps
@@ -811,6 +820,96 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
   assert.match(managerSrc, /this\.enterAirFlightFromOrbit\(nextLog,\s*glideVel\)/);
   assert.match(managerSrc, /this\.enterOrbitFromAirFlight\(true\)/);
 });
+
+test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in, scales walk speed with camera height, caps walk zoom, defaults to Inspect tool, and expands shadow draw distance', async () => {
+  const {
+    CAPYTORIO_WALK_MAX_ZOOM_DIST,
+    CAPYTORIO_ZOOM_MIN_DIST,
+    computeCapytorioZoomStep,
+  } = await import('./UniverseScaleMath');
+  const { CapytorioFactoryEngine } = await import('./CapytorioFactoryEngine');
+
+  // 1. UFO forward orientation: local -Z nose = (-sin(yaw), -cos(yaw)) must align with travel direction
+  const site = getUfoLandingSiteSpec('capytorio');
+  const sample = createUfoFlightSample();
+  for (const [inX, inZ, label] of [
+    [0, -1, 'North'],
+    [0, 1, 'South'],
+    [1, 0, 'East'],
+    [-1, 0, 'West'],
+  ] as const) {
+    const state = createUfoFlightState('air_flight', site, 3.85);
+    for (let i = 0; i < 60; i++) {
+      stepAirFlightKinematics(state, inX, inZ, 60, 1 / 30, sample);
+    }
+    const noseX = -Math.sin(sample.vesselYaw);
+    const noseZ = -Math.cos(sample.vesselYaw);
+    const dotForward = noseX * inX + noseZ * inZ;
+    assert.ok(
+      dotForward > 0.98,
+      `Flying ${label}, UFO nose (-Z) must face travel direction (dot > 0.98), got ${dotForward.toFixed(3)}`
+    );
+    assert.ok(
+      sample.vesselPitch < -0.05,
+      `Flying ${label}, UFO nose (-Z) should pitch forward/down (negative pitch), got ${sample.vesselPitch.toFixed(3)}`
+    );
+  }
+
+  // 2. Auto-land triggers when zooming in to ground level directly over the Landing Pad, never away or high up
+  assert.equal(
+    shouldAutoLandOverCapytorioPad(1200.5, -1.0, 1200, 0, 0.5, 0.45, CAPYTORIO_ZOOM_MIN_DIST, 14),
+    true
+  );
+  assert.equal(
+    shouldAutoLandOverCapytorioPad(1215, 0, 1200, 0, 0.45, 0.45, CAPYTORIO_ZOOM_MIN_DIST, 14),
+    false,
+    'Should not auto-land when UFO is outside the Landing Pad radius'
+  );
+  assert.equal(
+    shouldAutoLandOverCapytorioPad(1200, 0, 1200, 0, 0.45, 0.45, CAPYTORIO_ZOOM_MIN_DIST, 85),
+    false,
+    'Should not auto-land while UFO is still high in the air'
+  );
+
+  // 3. Capytorio on-foot walking speed scales smoothly upward the higher the camera is from the ground
+  const speedGround = computeCapytorioWalkSpeedForAltitude(26, 10.5);
+  const speedMid = computeCapytorioWalkSpeedForAltitude(160, 10.5);
+  const speedHigh = computeCapytorioWalkSpeedForAltitude(1_000, 10.5);
+  assert.equal(speedGround, 10.5);
+  assert.ok(speedMid > speedGround * 3.0, `Mid zoom walk speed should be >3x ground, got ${speedMid.toFixed(1)}`);
+  assert.ok(speedHigh > speedMid * 1.8, `High zoom walk speed should be faster than mid zoom, got ${speedHigh.toFixed(1)}`);
+
+  // 4. Walking zoom-out clamps cleanly at CAPYTORIO_WALK_MAX_ZOOM_DIST and NEVER jumps to orbit
+  let walkDist = 1.0;
+  for (let i = 0; i < 40; i++) {
+    const step = computeCapytorioZoomStep(walkDist, -0.45, false);
+    assert.equal(step.launchToOrbit, false, 'Walking zoom-out must never launch to orbit');
+    walkDist = step.nextDistance;
+  }
+  assert.equal(walkDist, CAPYTORIO_WALK_MAX_ZOOM_DIST);
+
+  // 5. Inspect tool ('mine') is activated by default on fresh start and reset
+  const factory = new CapytorioFactoryEngine();
+  assert.equal(factory.selectedTool, 'mine');
+  factory.equipPlaceableTool('belt');
+  assert.equal(factory.selectedTool, 'belt');
+  factory.resetToBlankStarterField();
+  assert.equal(factory.selectedTool, 'mine');
+
+  // 6. Verify expanded shadow frustum & walking Home button wiring
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const gpuSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/gpu/HardwareGpuEngine.ts'),
+    'utf8'
+  );
+  assert.match(gpuSrc, /shadowFrustumHalfExtent:\s*number\s*=\s*88/);
+  const readoutSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+  assert.match(readoutSrc, /telemetry\.mode === 'capytorio' && telemetry\.ufoFlightPhase === 'parked_on_ground'/);
+});
+
 
 
 

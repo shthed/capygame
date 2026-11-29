@@ -716,13 +716,13 @@ export class RealisticWorldEnvironment {
     const moonShadowRes = isSoftwareGl ? 1024 : 2048;
     this.moonLight.shadow.mapSize.set(moonShadowRes, moonShadowRes);
     this.moonLight.shadow.camera.near = 0.5;
-    this.moonLight.shadow.camera.far = 260;
-    this.moonLight.shadow.camera.left = -38;
-    this.moonLight.shadow.camera.right = 38;
-    this.moonLight.shadow.camera.top = 38;
-    this.moonLight.shadow.camera.bottom = -38;
+    this.moonLight.shadow.camera.far = 520;
+    this.moonLight.shadow.camera.left = -88;
+    this.moonLight.shadow.camera.right = 88;
+    this.moonLight.shadow.camera.top = 88;
+    this.moonLight.shadow.camera.bottom = -88;
     this.moonLight.shadow.bias = -0.00032;
-    this.moonLight.shadow.normalBias = 0.024;
+    this.moonLight.shadow.normalBias = 0.028;
     this.moonLight.shadow.radius = 2.4;
 
     const skyUniforms = {

@@ -580,17 +580,22 @@ test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fad
   assert.ok(lod.hazeStrength > 0.005 && lod.hazeStrength < 0.25);
   assert.equal(lod.planetGlobeActive, false);
 
-  // Cloud deck lens proximity dip right at lower cloud altitude vs above it
+  // Regional & walking altitudes stay completely cloud-free (< 2,100 m)
+  const regionalClear = evaluateCapytorioAltitudeLod(1_800, createCapytorioAltitudeLodState());
+  assert.equal(regionalClear.cloudLayer1Opacity, 0, 'Regional altitudes below 2.1 km must have zero cloud obscuration');
+  assert.equal(regionalClear.cloudLayer2Opacity, 0, 'Upper clouds must stay clear below 5.8 km');
+
+  // Cloud deck lens proximity dip right at lower cloud altitude (3.2 km) vs above it (6.5 km)
   const atCloud = evaluateCapytorioAltitudeLod(CAPYTORIO_CLOUD_LOWER_Y / 0.96, createCapytorioAltitudeLodState());
-  const aboveCloud = evaluateCapytorioAltitudeLod(2_200, createCapytorioAltitudeLodState());
+  const aboveCloud = evaluateCapytorioAltitudeLod(6_500, createCapytorioAltitudeLodState());
   assert.ok(
     atCloud.cloudLayer1Opacity < aboveCloud.cloudLayer1Opacity,
     `Lower cloud stratum must fade near camera lens (${atCloud.cloudLayer1Opacity} < ${aboveCloud.cloudLayer1Opacity})`
   );
-  assert.ok(aboveCloud.cloudLayer1Opacity > 0.4, 'Patchy lower clouds visible above cloud deck');
+  assert.ok(aboveCloud.cloudLayer1Opacity > 0.4, 'Patchy lower clouds visible above 3.2 km cloud deck');
 
   const atUpperCloud = evaluateCapytorioAltitudeLod(CAPYTORIO_CLOUD_UPPER_Y / 0.96, createCapytorioAltitudeLodState());
-  const aboveUpperCloud = evaluateCapytorioAltitudeLod(8_000, createCapytorioAltitudeLodState());
+  const aboveUpperCloud = evaluateCapytorioAltitudeLod(18_000, createCapytorioAltitudeLodState());
   assert.ok(
     atUpperCloud.cloudLayer2Opacity < aboveUpperCloud.cloudLayer2Opacity,
     'Upper cloud stratum must fade softly near camera lens'

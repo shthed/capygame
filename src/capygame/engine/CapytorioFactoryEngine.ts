@@ -900,8 +900,8 @@ export class CapytorioFactoryEngine {
   // Deterministic synchronized conveyor surface phase (advanced strictly with clampedDt * beltRate)
   public beltScrollPhase = 0;
 
-  // Player build tool state
-  public selectedTool: string = 'drill';
+  // Player build tool state (Inspect / Mine activated by default)
+  public selectedTool: string = 'mine';
   public selectedDir: CapytorioDirection = 1; // East (+X) by default
   public selectedRecipeId: CapytorioRecipeId = getDefaultAssemblerRecipeId();
   public hoveredGx = 0;
@@ -1377,7 +1377,7 @@ export class CapytorioFactoryEngine {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
     this.activeHistoryBatch = null;
-    this.selectedTool = 'drill';
+    this.selectedTool = 'mine';
     this.selectedDir = 1;
     this.selectedRecipeId = getDefaultAssemblerRecipeId();
     this.machineListDirty = true;

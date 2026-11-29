@@ -54,7 +54,8 @@ export const UFO_LIFTOFF_ORBIT_HANDOFF_LOG = 1.18;
 export const UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M = 140; // Camera altitude radius below which UFO is close enough to land
 export const UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M = 1_800; // High-sky camera altitude radius above which Enter Orbit appears
 export const UFO_CAPYTORIO_PAD_SURFACE_Y = 0.22; // Top deck surface height of the Home Landing Pad at (0, 0)
-export const UFO_CAPYTORIO_PAD_SNAP_RADIUS = 2.6; // Radius within which landing near (0, 0) centers neatly onto the Landing Pad
+export const UFO_CAPYTORIO_PAD_SNAP_RADIUS = 4.2; // Radius within which landing near (0, 0) centers neatly onto the 3x3 Landing Pad
+export const UFO_CAPYTORIO_AUTO_LAND_PAD_RADIUS = 4.6; // Radius over Landing Pad where zooming in to ground level auto-lands the UFO
 
 export interface UfoFlightState {
   phase: UfoFlightPhase;
@@ -513,6 +514,49 @@ export function computeAirFlightSpeedForAltitude(
 }
 
 /**
+ * Scales Capytorio on-foot walking/running speed smoothly upward the higher the camera is above
+ * the ground so zoomed-out factory traversal feels brisk while close-up building stays precise.
+ */
+export function computeCapytorioWalkSpeedForAltitude(
+  cameraAltitudeRadiusM: number,
+  baseWalkSpeed: number = 10.5
+): number {
+  const safeBase = Number.isFinite(baseWalkSpeed) && baseWalkSpeed > 0 ? baseWalkSpeed : 10.5;
+  const safeAlt = Number.isFinite(cameraAltitudeRadiusM) ? Math.max(12, cameraAltitudeRadiusM) : 26;
+  if (safeAlt <= 26) return safeBase;
+  const zoomMultiplier = 1 + Math.pow((safeAlt - 26) / 34, 0.85);
+  return Math.min(safeBase * 11.0, safeBase * zoomMultiplier);
+}
+
+/**
+ * Returns true when zooming in to ground level while flying the UFO directly over the
+ * Capytorio Home Landing Pad should automatically initiate touchdown.
+ */
+export function shouldAutoLandOverCapytorioPad(
+  airPosX: number,
+  airPosZ: number,
+  padX: number,
+  padZ: number,
+  currentZoomDist: number,
+  nextZoomDist: number,
+  minZoomDist: number,
+  liveUfoRelY: number,
+  maxPadRadius: number = UFO_CAPYTORIO_AUTO_LAND_PAD_RADIUS
+): boolean {
+  if (
+    !Number.isFinite(airPosX) ||
+    !Number.isFinite(airPosZ) ||
+    !Number.isFinite(liveUfoRelY) ||
+    liveUfoRelY > 24
+  ) {
+    return false;
+  }
+  const distToPad = Math.hypot(airPosX - padX, airPosZ - padZ);
+  if (distToPad > maxPadRadius) return false;
+  return currentZoomDist <= minZoomDist + 0.08 || nextZoomDist <= minZoomDist + 0.02;
+}
+
+/**
  * Formats UFO height above ground (meters) into a clean, compact HUD readout
  * (e.g. "14 m", "850 m", "1.8 km", "185 km").
  */
@@ -614,8 +658,7 @@ export function beginAirFlightFromOrbit(
 
 /**
  * Computes target UFO hover altitude above ground (meters) during local-air flight so the UFO
- * rises close to the camera as the player zooms out (staying 20m..36m below the lens at high
- * altitudes), keeping it neatly visible while surveying the terrain directly underneath.
+ * stays at exact 1:1 foreground chase distance (~20.5m..22.2m below the lens) at every altitude.
  */
 export function computeAirFlightAltitudeForCamera(
   cameraHeightAboveGround: number,
@@ -625,8 +668,8 @@ export function computeAirFlightAltitudeForCamera(
     ? Math.max(12, cameraHeightAboveGround)
     : 45;
   const logCam = Math.log10(safeCamY);
-  const highAltT = smoothstep01(1.3, 3.0, logCam);
-  const desiredGap = Math.min(safeCamY * 0.62, 20.0 + highAltT * 16.0);
+  const highAltT = smoothstep01(1.22, 3.05, logCam);
+  const desiredGap = Math.min(safeCamY * 0.62, 20.4 + highAltT * 1.8);
   const targetY = safeCamY - desiredGap;
   const minHoverY = Math.min(baseCruiseAltitudeY, safeCamY * 0.45);
   return Math.max(6.0, Math.min(safeCamY - 12.0, Math.max(minHoverY, targetY)));
@@ -640,25 +683,30 @@ export interface AirFlightCameraPoseScratch {
   altitudeRadius: number;
   pitchRad: number;
   ufoTargetRelY: number;
+  lookTargetOffsetZ: number;
+  ufoScreenDrop: number;
 }
 
 export function createAirFlightCameraPoseScratch(): AirFlightCameraPoseScratch {
   return {
     camDy: 30,
     camDz: 7,
-    camGap: 20,
-    camHeightAboveGround: 34,
-    altitudeRadius: 31,
-    pitchRad: 1.36,
+    camGap: 20.4,
+    camHeightAboveGround: 34.4,
+    altitudeRadius: 37,
+    pitchRad: 1.19,
     ufoTargetRelY: UFO_AIR_CRUISE_ALTITUDE_Y,
+    lookTargetOffsetZ: -5.6,
+    ufoScreenDrop: 0,
   };
 }
 
 /**
  * Derives the exact camera offset directly from the UFO's LIVE altitude above ground (`ufoRelAltY`)
  * so the camera strictly follows the UFO at every height (6 m -> 234 km) with zero jump or lag.
- * Keeps the UFO 20 m..36 m below the lens and framed gently near screen center (~4.5..8.5 deg above
- * the ground target beneath it) so it NEVER disappears off the top of portrait or landscape screens.
+ * As altitude rises, smoothly lowers the UFO from screen center down to the exact lower-center
+ * space chase position (`hudDist = 22.0`, `hudDrop = -7.2`, `-18.12 deg`) so transitioning
+ * between atmosphere and orbit keeps the UFO in the exact same screen spot and size.
  */
 export function computeCameraPoseForUfoAltitude(
   ufoRelAltY: number,
@@ -669,23 +717,28 @@ export function computeCameraPoseForUfoAltitude(
     ? Math.max(6.0, ufoRelAltY)
     : UFO_AIR_CRUISE_ALTITUDE_Y;
   const logUfo = Math.log10(safeUfoY);
-  const highAltT = smoothstep01(1.15, 3.0, logUfo);
-  const camGap = 20.0 + highAltT * 16.0;
-  const camHeightAboveGround = safeUfoY + camGap;
+  const spaceAlignT = smoothstep01(1.22, 3.05, logUfo);
 
-  // Target screen elevation angle above the centered ground target beneath the UFO:
-  // ~11.5 deg (oblique) near ground, smoothly easing to ~4.3 deg at high altitude so the UFO stays
-  // crisp, central, well below top HUD panels, and never clips off the top of mobile portrait screens.
-  const topDownT = smoothstep01(1.2, 2.3, logUfo);
-  const targetThetaRad = 0.205 - topDownT * 0.13;
-  const tanTheta = Math.tan(targetThetaRad);
-  const exactTopDownDz = tanTheta * camGap * (1.0 + camGap / safeUfoY);
-  const obliqueDz = camHeightAboveGround / Math.max(0.1, Math.tan(baseObliquePitchRad));
-  const camDz = Math.min(obliqueDz, Math.max(2.0, exactTopDownDz));
+  // Smoothly pitch from oblique (~68 deg) near ground to near-vertical (1.54 rad = 88.2 deg)
+  // matching PlayStyleManager's orbital handoff pitch cap with zero gimbal flip.
+  const pitchRad = baseObliquePitchRad + (1.54 - baseObliquePitchRad) * spaceAlignT;
+  const sinP = Math.sin(pitchRad);
+  const cosP = Math.cos(pitchRad);
+
+  // Match FramePerformanceGovernor.computeVesselOneToOneTransform (hudDist = 22.0, hudDrop = -7.2)
+  const dFwd = 22.0;
+  const dUp = -7.2 * spaceAlignT;
+
+  // With camera forward F = (0, -sinP, -cosP) and up U = (0, cosP, -sinP):
+  // Cam = UFO - dFwd * F - dUp * U guarantees (UFO - Cam) . F = dFwd and (UFO - Cam) . U = dUp.
+  const camGap = dFwd * sinP - dUp * cosP;
+  const camHeightAboveGround = safeUfoY + camGap;
+  const camDz = dFwd * cosP + dUp * sinP;
+  const tGround = camHeightAboveGround / Math.max(0.05, sinP);
+  const lookTargetOffsetZ = camDz - cosP * tGround;
 
   const camDy = Math.max(10.0, camHeightAboveGround - 4.0);
-  const altitudeRadius = Math.hypot(camDy, camDz);
-  const pitchRad = Math.atan2(camHeightAboveGround, Math.max(0.01, camDz));
+  const altitudeRadius = Math.max(12.0, tGround);
 
   out.camDy = camDy;
   out.camDz = camDz;
@@ -694,6 +747,8 @@ export function computeCameraPoseForUfoAltitude(
   out.altitudeRadius = altitudeRadius;
   out.pitchRad = pitchRad;
   out.ufoTargetRelY = safeUfoY;
+  out.lookTargetOffsetZ = lookTargetOffsetZ;
+  out.ufoScreenDrop = dUp;
   return out;
 }
 
@@ -708,7 +763,10 @@ export function computeAirFlightCameraPose(
   baseCruiseAltitudeY: number = UFO_AIR_CRUISE_ALTITUDE_Y
 ): AirFlightCameraPoseScratch {
   const safeAlt = Number.isFinite(altitudeRadiusM) ? Math.max(12, altitudeRadiusM) : 45;
-  const estCamH = safeAlt + 4.0;
+  const logAlt = Math.log10(safeAlt);
+  const approxAlignT = smoothstep01(1.45, 3.15, logAlt);
+  const approxPitch = baseObliquePitchRad + (1.54 - baseObliquePitchRad) * approxAlignT;
+  const estCamH = safeAlt * Math.sin(approxPitch);
   const targetUfoY = computeAirFlightAltitudeForCamera(estCamH, baseCruiseAltitudeY);
   return computeCameraPoseForUfoAltitude(targetUfoY, baseObliquePitchRad, out);
 }
@@ -785,17 +843,21 @@ export function stepAirFlightKinematics(
   const speed = Math.hypot(state.airVelX, state.airVelZ);
   const speedFrac = maxSpeed > 0.1 ? clamp01(speed / maxSpeed) : 0;
   if (speed > 0.45) {
-    const moveYaw = Math.atan2(state.airVelX, state.airVelZ);
+    // ChronoVesselRig nose / capybara snout faces local -Z and rear thrusters face +Z:
+    // R_y(yaw) * (0, 0, -1) = (-sin(yaw), 0, -cos(yaw)), so yaw = atan2(-vx, -vz) faces forward.
+    const moveYaw = Math.atan2(-state.airVelX, -state.airVelZ);
     state.airYaw = lerpAngle(state.airYaw, moveYaw, 1 - Math.exp(-8.0 * safeDt));
   }
 
-  const targetPitch = speedFrac * 0.19;
-  const crossTurn =
+  // Negative X rotation pitches local -Z nose downward into forward travel.
+  const targetPitch = -speedFrac * 0.19;
+  const lateralVel =
     speed > 0.45
-      ? (Math.sin(state.airYaw) * state.airVelZ - Math.cos(state.airYaw) * state.airVelX) /
+      ? (Math.cos(state.airYaw) * state.airVelX - Math.sin(state.airYaw) * state.airVelZ) /
         Math.max(1, maxSpeed)
       : 0;
-  const targetRoll = Math.max(-0.26, Math.min(0.26, crossTurn * 0.45));
+  // Dip local +X right wing downward (negative Z rotation) when banking right.
+  const targetRoll = Math.max(-0.26, Math.min(0.26, -lateralVel * 0.45));
   const tiltBlend = 1 - Math.exp(-7.0 * safeDt);
   state.airPitch += (targetPitch - state.airPitch) * tiltBlend;
   state.airRoll += (targetRoll - state.airRoll) * tiltBlend;
