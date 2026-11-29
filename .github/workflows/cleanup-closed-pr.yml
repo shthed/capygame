@@ -48,7 +48,7 @@ jobs:
           git push origin --delete "${BRANCH_NAME}" || echo "Branch deletion skipped (already removed or protected)."
 
   cleanup:
-    if: false # shthed/capygame enforces main-only github-pages (no pull/<N>/ previews deployed)
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment:
       name: github-pages

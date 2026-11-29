@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - beta
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -14,6 +15,7 @@ on:
   pull_request:
     branches:
       - main
+      - beta
     types:
       - opened
       - synchronize
@@ -36,8 +38,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.target_branch || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -80,7 +82,7 @@ jobs:
             const safeBranch = branch.replace(/[^a-zA-Z0-9._-]/g, '-');
 
             let prNumber = prFromPayload;
-            if (!prNumber && branch !== 'main') {
+            if (!prNumber && branch !== 'main' && branch !== 'beta') {
               try {
                 const { data: prs } = await github.rest.pulls.list({
                   owner: context.repo.owner,
@@ -121,17 +123,21 @@ jobs:
               }
             }
 
-            const targetDir = branch === 'main'
-              ? '.'
-              : prNumber
-                ? `pull/${prNumber}`
-                : `pull/${safeBranch}`;
+            const targetDir = isPullRequest
+              ? (prNumber ? `pull/${prNumber}` : `pull/${safeBranch}`)
+              : branch === 'main'
+                ? '.'
+                : branch === 'beta'
+                  ? 'beta'
+                  : prNumber
+                    ? `pull/${prNumber}`
+                    : `pull/${safeBranch}`;
 
             const previewUrl = targetDir === '.'
               ? `${basePreview}/`
               : `${basePreview}/${targetDir}/`;
 
-            const shouldSkip = isDocsOnlyPr || (branch !== 'main' && !prNumber && !allowWithoutPr);
+            const shouldSkip = isDocsOnlyPr || (branch !== 'main' && branch !== 'beta' && !prNumber && !allowWithoutPr);
 
             const checkoutRef = context.payload?.pull_request?.head?.sha || branchInput || context.sha;
 
@@ -212,7 +218,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: [build]
-    if: needs.build.outputs.skip != 'true' && github.event_name != 'pull_request' && needs.build.outputs.branch == 'main' && github.ref == 'refs/heads/main'
+    if: needs.build.outputs.skip != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -263,6 +269,7 @@ jobs:
             rsync -avc --delete \
               --exclude '.git/' \
               --exclude 'pull/' \
+              --exclude 'beta/' \
               staging/web/ "${DEST_DIR}/"
           else
             rm -rf "${DEST_DIR}"
@@ -336,14 +343,18 @@ jobs:
         with:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
-            const previewUrl = process.env.PREVIEW_URL || '';
+            const previewUrl = (process.env.PREVIEW_URL || '').trim();
+            if (!Number.isFinite(prNumber) || prNumber <= 0 || !previewUrl) {
+              core.info('Skipping PR preview comment (missing PR number or preview URL).');
+              return;
+            }
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const marker = '<!-- capy-pages-preview -->';
             const body = [
               marker,
-              '### Capy Web Preview Deployed',
+              '### CapyGame Web Preview Deployed',
+              `- **Preview**: [Open Preview](${previewUrl})`,
               `- **Workflow Run**: [${context.runId}](${runUrl})`,
-              `- **Web App (\`/\`)**: ${previewUrl}`,
             ].join('\n');
 
             const { data: comments } = await github.rest.issues.listComments({
