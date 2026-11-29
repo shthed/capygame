@@ -20,6 +20,30 @@ export type UfoFlightMode = 'orbit' | 'local_air';
 
 export type UfoLandingSiteId = 'sanctuary' | 'capytorio';
 
+export type PlanetHemisphereId = 'capytorio' | 'forest';
+
+export const PLANET_HEMISPHERE_YAW_CAPYTORIO = 0;
+export const PLANET_HEMISPHERE_YAW_FOREST = Math.PI;
+
+/**
+ * Classifies which side of Capy-Earth the orbital camera/UFO is currently positioned over.
+ * Capytorio occupies the near hemisphere (orbit yaw centered on 0 rad), while Forest World
+ * sits on the opposite side of the planet (orbit yaw centered on ±PI rad, 180° away).
+ */
+export function resolvePlanetHemisphereFromOrbitYaw(orbitYawRad: number): PlanetHemisphereId {
+  if (!Number.isFinite(orbitYawRad)) return 'capytorio';
+  let wrapped = ((orbitYawRad + Math.PI) % (Math.PI * 2));
+  if (wrapped < 0) wrapped += Math.PI * 2;
+  wrapped -= Math.PI;
+  return Math.abs(wrapped) > Math.PI * 0.5 ? 'forest' : 'capytorio';
+}
+
+export function getTargetOrbitYawForHemisphere(hemisphere: PlanetHemisphereId): number {
+  return hemisphere === 'forest'
+    ? PLANET_HEMISPHERE_YAW_FOREST
+    : PLANET_HEMISPHERE_YAW_CAPYTORIO;
+}
+
 export interface UfoLandingSiteSpec {
   id: UfoLandingSiteId;
   padX: number;

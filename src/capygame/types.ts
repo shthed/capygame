@@ -1851,6 +1851,8 @@ export interface UniverseScaleTelemetry {
   nearParkedUfo?: boolean;
   activeGame?: TopLevelGameMode;
   isCapytorioOrbitalFlight?: boolean;
+  planetHemisphere?: 'capytorio' | 'forest';
+  isPlanetaryUfoOrbit?: boolean;
 }
 
 export function findNearestScaleBandIndex(logMeters: number): number {

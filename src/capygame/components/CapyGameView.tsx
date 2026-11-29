@@ -6107,11 +6107,16 @@ export const CapyGameView: React.FC = () => {
             universeScale.bandId === 'leaf_fur_micro' && universeScale.forestSpecimenLabel
               ? `Leaf & Fur · ${universeScale.forestSpecimenLabel}`
               : universeScale.bandTitle || currentBand?.shortLabel || 'Infinite Zoom';
-          const mobileZoomLabel = isCapytorioOrbitalFlight
-            ? `Capytorio UFO · ${shortZoomName}`
+          const isPlanetaryUfoOrbit = Boolean(
+            isCapytorioOrbitalFlight || universeScale.isPlanetaryUfoOrbit
+          );
+          const isOverForestHemisphere = universeScale.planetHemisphere === 'forest';
+          const ufoOrbitPrefix = isOverForestHemisphere ? 'Forest UFO' : 'Capytorio UFO';
+          const mobileZoomLabel = isPlanetaryUfoOrbit
+            ? `${ufoOrbitPrefix} · ${shortZoomName}`
             : shortZoomName;
-          const desktopZoomLabel = isCapytorioOrbitalFlight
-            ? `Capytorio UFO · ${fullZoomName}`
+          const desktopZoomLabel = isPlanetaryUfoOrbit
+            ? `${ufoOrbitPrefix} · ${fullZoomName}`
             : fullZoomName;
 
           return (
@@ -6154,7 +6159,7 @@ export const CapyGameView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {!isCapytorioOrbitalFlight && universeScale.bandId === 'leaf_fur_micro' && (
+                  {!isPlanetaryUfoOrbit && universeScale.bandId === 'leaf_fur_micro' && (
                     <button
                       type="button"
                       data-testid="shuffle-forest-specimen-btn"
@@ -6173,27 +6178,85 @@ export const CapyGameView: React.FC = () => {
                     </button>
                   )}
 
-                  {isCapytorioOrbitalFlight ? (
-                    <button
-                      type="button"
-                      data-testid="chrono-land-capytorio-btn"
-                      disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
-                      onClick={() =>
-                        managerRef.current?.engageCapytorioLanding({
-                          rapidFromUniverse: true,
-                          deployLandingPadOnTouchdown: false,
-                        })
-                      }
-                      className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                        universeScale.ufoFlightPhase === 'orbital_descent'
-                          ? 'bg-amber-400/75 text-zinc-950 cursor-default'
-                          : 'bg-amber-400 hover:bg-amber-300 text-zinc-950 cursor-pointer'
-                      }`}
-                    >
-                      {universeScale.ufoFlightPhase === 'orbital_descent'
-                        ? 'Descending...'
-                        : 'Land in Capytorio'}
-                    </button>
+                  {isPlanetaryUfoOrbit ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="orbit-other-side-btn"
+                        disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                        onClick={() =>
+                          managerRef.current?.orbitToPlanetHemisphere(
+                            isOverForestHemisphere ? 'capytorio' : 'forest'
+                          )
+                        }
+                        title={
+                          isOverForestHemisphere
+                            ? 'Orbit 180° to the Capytorio hemisphere'
+                            : 'Orbit 180° to Forest World on the other side of the planet'
+                        }
+                        aria-label={
+                          isOverForestHemisphere
+                            ? 'Orbit to Capytorio Hemisphere'
+                            : 'Orbit to Forest World Hemisphere'
+                        }
+                        className={`h-8 px-2 sm:px-2.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                          isOverForestHemisphere
+                            ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border-amber-400/50 cursor-pointer'
+                            : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 cursor-pointer'
+                        }`}
+                      >
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span className="sm:hidden">
+                          {isOverForestHemisphere ? 'Capytorio Side' : 'Forest Side'}
+                        </span>
+                        <span className="hidden sm:inline">
+                          {isOverForestHemisphere ? 'Other Side · Capytorio' : 'Other Side · Forest'}
+                        </span>
+                      </button>
+
+                      {isOverForestHemisphere ? (
+                        <button
+                          type="button"
+                          data-testid="chrono-land-forest-btn"
+                          disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                          onClick={() =>
+                            managerRef.current?.engageForestLanding({
+                              rapidFromUniverse: false,
+                            })
+                          }
+                          className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                            universeScale.ufoFlightPhase === 'orbital_descent'
+                              ? 'bg-emerald-400/75 text-zinc-950 cursor-default'
+                              : 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950 cursor-pointer'
+                          }`}
+                        >
+                          {universeScale.ufoFlightPhase === 'orbital_descent'
+                            ? 'Descending...'
+                            : 'Land in Forest'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="chrono-land-capytorio-btn"
+                          disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                          onClick={() =>
+                            managerRef.current?.engageCapytorioLanding({
+                              rapidFromUniverse: true,
+                              deployLandingPadOnTouchdown: false,
+                            })
+                          }
+                          className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                            universeScale.ufoFlightPhase === 'orbital_descent'
+                              ? 'bg-amber-400/75 text-zinc-950 cursor-default'
+                              : 'bg-amber-400 hover:bg-amber-300 text-zinc-950 cursor-pointer'
+                          }`}
+                        >
+                          {universeScale.ufoFlightPhase === 'orbital_descent'
+                            ? 'Descending...'
+                            : 'Land in Capytorio'}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <>
                       <button

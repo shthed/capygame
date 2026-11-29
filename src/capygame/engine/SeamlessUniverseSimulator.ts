@@ -40,6 +40,8 @@ import {
   HOME_GALAXY_ARM_THETA,
   SANCTUARY_SURFACE_LAT_DEG,
   SANCTUARY_SURFACE_LON_DEG,
+  FOREST_FAR_HEMISPHERE_LAT_DEG,
+  FOREST_FAR_HEMISPHERE_LON_DEG,
   installFastMatrixCull,
 } from './gpu/FramePerformanceGovernor';
 import type {
@@ -150,8 +152,16 @@ const _sanctuaryDir = new THREE.Vector3(
   Math.sin(_sanctuaryLatRad),
   Math.cos(_sanctuaryLatRad) * Math.cos(_sanctuaryLonRad)
 ).normalize();
+const _forestLatRad = FOREST_FAR_HEMISPHERE_LAT_DEG * (Math.PI / 180);
+const _forestLonRad = FOREST_FAR_HEMISPHERE_LON_DEG * (Math.PI / 180);
+const _forestAntipodeDir = new THREE.Vector3(
+  Math.cos(_forestLatRad) * Math.sin(_forestLonRad),
+  Math.sin(_forestLatRad),
+  Math.cos(_forestLatRad) * Math.cos(_forestLonRad)
+).normalize();
 const _identityQuat = new THREE.Quaternion();
 const _sanctuaryUpQuat = new THREE.Quaternion().setFromUnitVectors(_sanctuaryDir, _upUnitVec);
+const _forestUpQuat = new THREE.Quaternion().setFromUnitVectors(_forestAntipodeDir, _upUnitVec);
 const _galaxyNavState = {
   focusBlend: 0,
   navActiveWeight: 0,
@@ -2880,20 +2890,43 @@ export class SeamlessUniverseSimulator {
     globeContainer.add(orbitalGlint);
     this.planetOrbitalGlint = orbitalGlint;
 
-    // 6. Sanctuary Archipelago Surface Landmass Anchor & Waypoint (22.5°N, 42.0°E)
-    const surfacePoint = new THREE.Object3D();
-    surfacePoint.position.copy(_sanctuaryDir).multiplyScalar(planetR);
-    globeContainer.add(surfacePoint);
+    // 6. Dual Opposite-Hemisphere Surface Anchors & Orbital Beacons:
+    //    - Near Hemisphere (22.5°N, 42.0°E): Capytorio Industrial Continent (amber beacon)
+    //    - Far Hemisphere  (22.5°N, 138.0°W): Forest World · Capybara Sanctuary (emerald beacon, orbit access only)
+    const capytorioPoint = new THREE.Object3D();
+    capytorioPoint.position.copy(_sanctuaryDir).multiplyScalar(planetR);
+    globeContainer.add(capytorioPoint);
 
-    const surfaceBeacon = this.createSinglePointGlint(0x34d399, 13.0, 0.35);
-    surfaceBeacon.position.copy(_sanctuaryDir).multiplyScalar(planetR * 1.001);
-    globeContainer.add(surfaceBeacon);
+    const capytorioBeacon = this.createSinglePointGlint(0xf59e0b, 13.5, 0.42);
+    capytorioBeacon.position.copy(_sanctuaryDir).multiplyScalar(planetR * 1.002);
+    globeContainer.add(capytorioBeacon);
+
+    this.registerMarkerAnchor({
+      id: 'marker_capytorio_continent',
+      label: 'Capytorio Industrial Continent',
+      sublabel: 'Near Hemisphere · 22.5°N 42.0°E',
+      node: capytorioPoint,
+      layerBandId: 'planet',
+      minLog: 4.8,
+      maxLog: 8.2,
+      targetLogMeters: 4.90,
+      colorCss: '#f59e0b',
+      physicalRadiusWorldAtOneToOne: 0.15,
+    });
+
+    const forestPoint = new THREE.Object3D();
+    forestPoint.position.copy(_forestAntipodeDir).multiplyScalar(planetR);
+    globeContainer.add(forestPoint);
+
+    const forestBeacon = this.createSinglePointGlint(0x34d399, 13.5, 0.42);
+    forestBeacon.position.copy(_forestAntipodeDir).multiplyScalar(planetR * 1.002);
+    globeContainer.add(forestBeacon);
 
     this.registerMarkerAnchor({
       id: 'marker_sanctuary_landmass',
-      label: 'Capybara Sanctuary Archipelago',
-      sublabel: 'Home Surface Landmass · 22.5°N 42.0°E',
-      node: surfacePoint,
+      label: 'Forest World · Capybara Sanctuary',
+      sublabel: 'Far Hemisphere · 22.5°N 138.0°W (Orbit Access)',
+      node: forestPoint,
       layerBandId: 'planet',
       minLog: 4.8,
       maxLog: 8.2,
@@ -4630,7 +4663,8 @@ export class SeamlessUniverseSimulator {
     showObjectMarkers: boolean = false,
     astrophysicsPalette: AstrophysicsPaletteMode = 'natural',
     suppressGladeForSurfaceLanding: boolean = false,
-    suppressWoodlandSurfaceLayers: boolean = false
+    suppressWoodlandSurfaceLayers: boolean = false,
+    targetHemisphere: 'capytorio' | 'forest' = 'capytorio'
   ): UniverseScaleBandSpec {
     this.ensureLayersBuilt();
     this.elapsed += dt;
@@ -5075,11 +5109,15 @@ export class SeamlessUniverseSimulator {
         }
       }
 
-      // Unified Single Planet multi-LOD update + horizon alignment toward Sanctuary Archipelago (22.5°N, 42.0°E)
+      // Unified Single Planet multi-LOD update + horizon alignment toward active hemisphere
+      // (Capytorio near hemisphere 22.5°N 42.0°E vs Forest World far hemisphere 22.5°N 138.0°W)
       if (layer.spec.id === 'planet' && this.planetGlobeContainer && this.planetSurfaceAlignGroup) {
+        const isForestHemisphere = targetHemisphere === 'forest';
         const planetFocus = computePlanetSurfaceLandmassFocusOffset(
           logScaleMeters,
-          PLANET_BASE_RADIUS
+          PLANET_BASE_RADIUS,
+          isForestHemisphere ? FOREST_FAR_HEMISPHERE_LAT_DEG : SANCTUARY_SURFACE_LAT_DEG,
+          isForestHemisphere ? FOREST_FAR_HEMISPHERE_LON_DEG : SANCTUARY_SURFACE_LON_DEG
         );
         const blend = planetFocus.surfaceFocusBlend;
         this.planetGlobeContainer.position.set(
@@ -5088,16 +5126,17 @@ export class SeamlessUniverseSimulator {
           planetFocus.planetOffsetZ
         );
         if (this.planetSurfaceAnchorGroup) {
+          this.planetSurfaceAnchorGroup.rotation.y = isForestHemisphere ? Math.PI : 0;
           this.planetSurfaceAnchorGroup.position.set(
             planetFocus.surfaceTargetX * (1 - blend),
             planetFocus.surfaceTargetY * (1 - blend),
             planetFocus.surfaceTargetZ * (1 - blend)
           );
         }
-        // Slerp Sanctuary normal smoothly to +Y as we enter the atmosphere so the curved horizon matches camera up
+        // Slerp active hemisphere normal smoothly to +Y as we enter the atmosphere so the curved horizon matches camera up
         this.planetSurfaceAlignGroup.quaternion.slerpQuaternions(
           _identityQuat,
-          _sanctuaryUpQuat,
+          isForestHemisphere ? _forestUpQuat : _sanctuaryUpQuat,
           blend
         );
 

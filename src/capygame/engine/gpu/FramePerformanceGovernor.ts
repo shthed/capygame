@@ -623,6 +623,8 @@ const _planetSurfaceFocusResult: PlanetSurfaceFocusResult = {
 
 export const SANCTUARY_SURFACE_LAT_DEG = 22.5;
 export const SANCTUARY_SURFACE_LON_DEG = 42.0;
+export const FOREST_FAR_HEMISPHERE_LAT_DEG = 22.5;
+export const FOREST_FAR_HEMISPHERE_LON_DEG = SANCTUARY_SURFACE_LON_DEG - 180.0;
 
 /**
  * Computes the planet-globe focal offset so zooming into Capy-Earth (logVal 7.3 down to 4.9)

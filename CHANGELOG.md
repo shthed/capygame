@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.21.0] - 2026-11-28
+
+- Completely separated Forest World from Capytorio's surface map and physics (`PlayStyleManager.ts`, `PhysicsWorldBridge.ts`, `ContiguousWorldTopology.ts`): removed the legacy coordinate-threshold visibility leak (`camera.position.x >= 680` / `< 450`) and isolated Capytorio continental ground physics so Forest islands, ocean, mountains, fluids, trees, and obstacle colliders never appear or interfere anywhere on Capytorio's map.
+- Placed Forest World on the opposite hemisphere of Capy-Earth (`FOREST_FAR_HEMISPHERE_LON_DEG` at `22.5°N 138.0°W`, 180 degrees opposite Capytorio at `22.5°N 42.0°E`) with dual glowing orbital beacons (`SeamlessUniverseSimulator.ts`, `FramePerformanceGovernor.ts`) and hemisphere-aware atmospheric descent alignment.
+- Enabled full bidirectional planetary orbital transit between hemispheres (`UfoFlightSequence.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`): players can orbit 360 degrees around the planet manually or use the new orbital `Other Side` maneuver button to swing between Capytorio and Forest World, launch into orbit from Forest World's UFO, and land smoothly on whichever hemisphere their UFO is orbiting over.
+
 ## [1.20.0] - 2026-11-28
 
 - Fixed UFO forward orientation in `UfoFlightSequence.ts` so the craft's `-Z` nose, windscreen, and pilot face strictly in the direction of flight with forward nose-down pitch and properly banked turns rather than flying backwards.

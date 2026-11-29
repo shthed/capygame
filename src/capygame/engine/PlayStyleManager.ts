@@ -167,11 +167,15 @@ import {
   createAirFlightCameraPoseScratch,
   createUfoFlightSample,
   createUfoFlightState,
+  PLANET_HEMISPHERE_YAW_CAPYTORIO,
+  PLANET_HEMISPHERE_YAW_FOREST,
   formatUfoAltitudeMeters,
+  getTargetOrbitYawForHemisphere,
   getUfoLandingSiteSpec,
   isNearParkedUfo,
   isUfoCloseEnoughToLand,
   isUfoHighEnoughForOrbit,
+  resolvePlanetHemisphereFromOrbitYaw,
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
   setParkedOnGroundImmediate,
@@ -179,6 +183,7 @@ import {
   stepAirFlightKinematics,
   stepUfoFlightSequence,
   type AirFlightCameraPoseScratch,
+  type PlanetHemisphereId,
   type UfoFlightPhase,
   type UfoFlightSample,
   type UfoFlightState,
@@ -674,6 +679,9 @@ export class PlayStyleManager {
   private cosmicCamLook = new THREE.Vector3(0, 0, 0);
   private cosmicOrbitYaw: number = 0;
   private cosmicOrbitPitch: number = 0.28;
+  private orbitalHemisphereSlewTargetYaw: number | null = null;
+  private launchedFromSurfaceOrbit: boolean = false;
+  private lastPublishedPlanetHemisphere: PlanetHemisphereId = 'capytorio';
   private surfaceCamYaw: number = Math.PI;
   private surfaceCamPitch: number = 0.44;
   private mouselookLastActiveTimeMs: number = -100000;
@@ -2966,7 +2974,7 @@ export class PlayStyleManager {
     const liveAltRadius = liveCamPose?.altitudeRadius ?? 28 * camDistScale;
     const isLowEnoughToLand = !isCapytorio || isUfoCloseEnoughToLand(liveAltRadius);
     const canLandNow = evalRes.canLand && isLowEnoughToLand;
-    const canEnterOrbitNow = isCapytorio ? isUfoHighEnoughForOrbit(liveAltRadius) : false;
+    const canEnterOrbitNow = isCapytorio ? isUfoHighEnoughForOrbit(liveAltRadius) : true;
 
     this.ufoAltitudeMetersCached = liveUfoRelY;
     this.ufoAltitudeTelemetryAccum += dt;
@@ -3153,7 +3161,56 @@ export class PlayStyleManager {
     if (this.autoLandAtForestPending && this.autoLandTargetMode === 'capytorio') {
       return true;
     }
+    if (this.autoLandAtForestPending && this.autoLandTargetMode === 'sanctuary') {
+      return false;
+    }
     return this.lastLaunchSourceMode === 'capytorio';
+  }
+
+  public isPlanetaryUfoOrbitActive(): boolean {
+    if (!this.seamlessZoomActive) return false;
+    return (
+      this.launchedFromSurfaceOrbit ||
+      this.isCapytorioOrbitalFlightActive() ||
+      (this.autoLandAtForestPending && this.autoLandTargetMode === 'sanctuary')
+    );
+  }
+
+  public getCurrentPlanetHemisphere(): PlanetHemisphereId {
+    if (this.autoLandAtForestPending) {
+      return this.autoLandTargetMode === 'sanctuary' ? 'forest' : 'capytorio';
+    }
+    return resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+  }
+
+  /**
+   * Smoothly orbits the UFO 180 degrees around Capy-Earth to the opposite hemisphere
+   * (Capytorio Industrial Continent <-> Forest World Sanctuary).
+   */
+  public orbitToPlanetHemisphere(target: PlanetHemisphereId): void {
+    if (this.disposed) return;
+    if (!this.seamlessZoomActive) {
+      this.launchIntoCosmos(
+        UFO_ORBIT_TARGET_LOG_METERS,
+        this.currentMode === 'capytorio' ? 'capytorio' : 'sanctuary'
+      );
+    }
+    this.autoLandAtForestPending = false;
+    this.autoZoomDirection = 0;
+    this.cruiseVelocityLogPerSec = 0;
+    this.targetCruiseVelocityLogPerSec = 0;
+    this.launchedFromSurfaceOrbit = true;
+    this.orbitalHemisphereSlewTargetYaw = getTargetOrbitYawForHemisphere(target);
+    if (this.currentLogScaleMeters < 6.45 || this.currentLogScaleMeters > 7.75) {
+      this.targetLogScaleMeters = UFO_ORBIT_TARGET_LOG_METERS;
+    }
+    AudioService.playUiClick('select');
+    this.callbacks.onModeNotification?.(
+      target === 'forest'
+        ? 'Orbiting to far hemisphere · Forest World (22.5°N 138.0°W)'
+        : 'Orbiting to near hemisphere · Capytorio (22.5°N 42.0°E)'
+    );
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
   }
 
   public getActiveTopLevelGame(): TopLevelGameMode {
@@ -3348,6 +3405,8 @@ export class PlayStyleManager {
     this.ufoFlyingHomeActive = false;
     this.capytorioWalkHomeActive = false;
     this.ufoCanEnterOrbitCached = false;
+    this.launchedFromSurfaceOrbit = false;
+    this.orbitalHemisphereSlewTargetYaw = null;
     this.ufoFlightState.phase = 'orbit_flight';
     this.ufoFlightState.phaseElapsedSec = 0;
     this.autoZoomDirection = 0;
@@ -3704,8 +3763,8 @@ export class PlayStyleManager {
     this.sanctuaryGroup.matrixWorldAutoUpdate = this.sanctuaryGroup.visible;
     this.sporeGroup.visible = showRemoteDistricts;
     this.sporeGroup.matrixWorldAutoUpdate = showRemoteDistricts;
-    this.capytorioGroup.visible = targetMode === 'capytorio' || showRemoteDistricts;
-    this.capytorioGroup.matrixWorldAutoUpdate = this.capytorioGroup.visible;
+    this.capytorioGroup.visible = isCapytorioTarget;
+    this.capytorioGroup.matrixWorldAutoUpdate = isCapytorioTarget;
     this.runnerGroup.visible = showRemoteDistricts;
     this.runnerGroup.matrixWorldAutoUpdate = showRemoteDistricts;
     this.fallGuysGroup.visible = showRemoteDistricts;
@@ -4481,8 +4540,7 @@ export class PlayStyleManager {
       (this.seamlessZoomActive &&
         (this.autoLandAtForestPending || this.orbitalAscentFromSurfaceActive) &&
         activeFlightMode === 'capytorio') ||
-      (this.currentMode === 'capytorio' &&
-        (this.isUfoSequenceActive() || this.camera.position.x >= 680));
+      this.currentMode === 'capytorio';
 
     const activeCapytorioAltRadius =
       this.ufoFlightState.phase === 'air_flight'
@@ -4571,13 +4629,12 @@ export class PlayStyleManager {
       if (this.worldEnv) {
         this.worldEnv.skyMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
         this.worldEnv.skyMesh.scale.setScalar(farInfo.skyScale);
-        // Keep Sanctuary's 220m alpine ring hidden when exploring the far-hemisphere Capytorio plain
+        // Forest World sits on the opposite hemisphere: never render Sanctuary's mountain ring on Capytorio's map
         this.worldEnv.mountainMesh.visible =
           isSurfaceVisible &&
           farInfo.showMountains &&
           !suppressArchipelagoForCapytorio &&
-          this.camera.position.x < 450 &&
-          (this.currentMode !== 'capytorio' || this.zoneTransition.active);
+          this.currentMode !== 'capytorio';
       }
 
       if (this.oceanMesh) {
@@ -5728,6 +5785,26 @@ export class PlayStyleManager {
     this.enterForestGames('sanctuary', true);
   }
 
+  public engageForestLanding(options?: { rapidFromUniverse?: boolean }): void {
+    if (
+      this.seamlessZoomActive &&
+      this.autoLandAtForestPending &&
+      this.autoLandTargetMode === 'sanctuary'
+    ) {
+      return;
+    }
+    const rapidFromUniverse = options?.rapidFromUniverse ?? false;
+    this.autoLandRapidUniverseActive = rapidFromUniverse;
+    this.autoLandTargetMode = 'sanctuary';
+    this.lastLaunchSourceMode = 'sanctuary';
+    this.launchedFromSurfaceOrbit = true;
+    this.orbitalHemisphereSlewTargetYaw = null;
+    if (resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw) !== 'forest') {
+      this.cosmicOrbitYaw = PLANET_HEMISPHERE_YAW_FOREST;
+    }
+    this.engageForestLandingDescent();
+  }
+
   public engageCapytorioLanding(options?: {
     rapidFromUniverse?: boolean;
     deployLandingPadOnTouchdown?: boolean;
@@ -5754,6 +5831,10 @@ export class PlayStyleManager {
     this.autoLandRapidUniverseActive = rapidFromUniverse;
     this.autoLandTargetMode = 'capytorio';
     this.lastLaunchSourceMode = 'capytorio';
+    this.orbitalHemisphereSlewTargetYaw = null;
+    if (resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw) !== 'capytorio') {
+      this.cosmicOrbitYaw = PLANET_HEMISPHERE_YAW_CAPYTORIO;
+    }
     void this.ensureCapytorioLoaded();
     this.engageForestLandingDescent();
   }
@@ -5821,6 +5902,8 @@ export class PlayStyleManager {
       MAX_UNIVERSE_LOG_METERS
     );
     this.lastLaunchSourceMode = sourceMode;
+    this.launchedFromSurfaceOrbit = true;
+    this.orbitalHemisphereSlewTargetYaw = null;
     this.capytorioPlanetFadeActive = false;
     if (!this.seamlessZoomActive) {
       this.seamlessZoomActive = true;
@@ -5843,14 +5926,14 @@ export class PlayStyleManager {
       }
       this.performanceLog.notifyTransitionWarmup(4);
       if (sourceMode === 'capytorio') {
-        this.cosmicOrbitYaw = 0;
+        this.cosmicOrbitYaw = PLANET_HEMISPHERE_YAW_CAPYTORIO;
         this.cosmicOrbitPitch =
           typeof startLogMeters === 'number' && Number.isFinite(startLogMeters)
             ? THREE.MathUtils.clamp(this.surfaceCamPitch, 0.25, 1.54)
             : 1.18;
       } else {
-        // Match departure orbit yaw cleanly to current player look heading so liftoff doesn't flip the camera
-        this.cosmicOrbitYaw = this.surfaceCamYaw - Math.PI;
+        // Forest World sits on the opposite hemisphere (180° around the planet from Capytorio)
+        this.cosmicOrbitYaw = PLANET_HEMISPHERE_YAW_FOREST;
         this.cosmicOrbitPitch = THREE.MathUtils.clamp(this.surfaceCamPitch, 0.16, 1.05);
       }
     }
@@ -10653,7 +10736,8 @@ export class PlayStyleManager {
       this.heroCapy.position.x,
       this.heroCapy.position.z,
       this.homePool ? _cachedPoolSpec : null,
-      this.physicsBridge?.getSeeSawTiltAngle() ?? 0
+      this.physicsBridge?.getSeeSawTiltAngle() ?? 0,
+      this.currentMode
     );
     this.profiler.startPhase('gpu_shadow_cascade');
     this.gpuEngine.updateLightingAndShadowCascade(
@@ -11082,20 +11166,21 @@ export class PlayStyleManager {
 
       if (t >= 0.40 && !this.storySurfaceRevealed) {
         this.storySurfaceRevealed = true;
+        const isCapytorioStory = this.currentMode === 'capytorio';
         this.worldBaseGroup.visible = true;
         this.worldBaseGroup.matrixWorldAutoUpdate = true;
-        this.sanctuaryGroup.visible = true;
-        this.sanctuaryGroup.matrixWorldAutoUpdate = true;
-        this.sporeGroup.visible = true;
-        this.sporeGroup.matrixWorldAutoUpdate = true;
-        this.capytorioGroup.visible = true;
-        this.capytorioGroup.matrixWorldAutoUpdate = true;
-        this.runnerGroup.visible = true;
-        this.runnerGroup.matrixWorldAutoUpdate = true;
-        this.fallGuysGroup.visible = true;
-        this.fallGuysGroup.matrixWorldAutoUpdate = true;
-        this.selectableCapyGroup.visible = true;
-        this.selectableCapyGroup.matrixWorldAutoUpdate = true;
+        this.sanctuaryGroup.visible = !isCapytorioStory;
+        this.sanctuaryGroup.matrixWorldAutoUpdate = !isCapytorioStory;
+        this.sporeGroup.visible = !isCapytorioStory;
+        this.sporeGroup.matrixWorldAutoUpdate = !isCapytorioStory;
+        this.capytorioGroup.visible = isCapytorioStory;
+        this.capytorioGroup.matrixWorldAutoUpdate = isCapytorioStory;
+        this.runnerGroup.visible = !isCapytorioStory;
+        this.runnerGroup.matrixWorldAutoUpdate = !isCapytorioStory;
+        this.fallGuysGroup.visible = !isCapytorioStory;
+        this.fallGuysGroup.matrixWorldAutoUpdate = !isCapytorioStory;
+        this.selectableCapyGroup.visible = !isCapytorioStory;
+        this.selectableCapyGroup.matrixWorldAutoUpdate = !isCapytorioStory;
         this.applySurfaceDrawDistanceAndCulling(true);
       }
 
@@ -14008,12 +14093,17 @@ export class PlayStyleManager {
       if (Math.abs(activeVelocity) > 0.02) {
         const nextLog = prevLogVal + activeVelocity * dt;
         if (
-          this.lastLaunchSourceMode === 'capytorio' &&
+          this.launchedFromSurfaceOrbit &&
           !this.autoLandAtForestPending &&
           activeVelocity < -0.02 &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          this.enterAirFlightFromOrbit(nextLog, activeVelocity);
+          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+          if (curHemisphere === 'forest') {
+            this.engageForestLanding({ rapidFromUniverse: false });
+          } else {
+            this.enterAirFlightFromOrbit(nextLog, activeVelocity);
+          }
           return;
         } else if (nextLog >= MAX_UNIVERSE_LOG_METERS) {
           this.currentLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
@@ -14043,13 +14133,18 @@ export class PlayStyleManager {
           STEADY_TARGET_GLIDE_MAX_LOG_PER_SEC * cruisePaceMult
         );
         if (
-          this.lastLaunchSourceMode === 'capytorio' &&
+          this.launchedFromSurfaceOrbit &&
           !this.autoLandAtForestPending &&
           nextLog < prevLogVal &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
-          this.enterAirFlightFromOrbit(nextLog, glideVel);
+          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+          if (curHemisphere === 'forest') {
+            this.engageForestLanding({ rapidFromUniverse: false });
+          } else {
+            const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
+            this.enterAirFlightFromOrbit(nextLog, glideVel);
+          }
           return;
         }
         this.currentLogScaleMeters = nextLog;
@@ -14107,39 +14202,51 @@ export class PlayStyleManager {
 
     const orbBlend = computeOrbitalSurfaceBlend(logVal, this.isSoftwareGl);
     const CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG;
+    const activeOrbitalHemisphere: PlanetHemisphereId = this.getCurrentPlanetHemisphere();
+    const isForestOrbitalLanding =
+      this.autoLandAtForestPending && this.autoLandTargetMode === 'sanctuary';
     const showCapytorioSurface =
       isCapytorioSurfaceFlight &&
+      !isForestOrbitalLanding &&
+      activeOrbitalHemisphere === 'capytorio' &&
       logVal >= -0.85 &&
       logVal <= CAPYTORIO_ORBITAL_SURFACE_MAX_LOG;
-    const showPlayableSurface = showCapytorioSurface;
+    const showForestLandingSurface =
+      isForestOrbitalLanding && logVal >= -0.85 && logVal <= 3.15;
+    const showPlayableSurface = showCapytorioSurface || showForestLandingSurface;
+
+    if (showForestLandingSurface) {
+      this.ensureSurfaceReadyForMode('sanctuary', 'playing');
+    }
 
     if (this.cosmicBuilder) {
       this.cosmicBuilder.setSuspended(true);
       this.cosmicBuilder.rootGroup.visible = false;
       this.cosmicBuilder.rootGroup.matrixWorldAutoUpdate = false;
     }
-    this.worldBaseGroup.visible = showCapytorioSurface;
-    this.worldBaseGroup.matrixWorldAutoUpdate = showCapytorioSurface;
+    this.worldBaseGroup.visible = showPlayableSurface;
+    this.worldBaseGroup.matrixWorldAutoUpdate = showPlayableSurface;
 
-    // Never show Forest islands, ocean, mountains, or woodland grove inside Infinite Zoom or Capytorio orbital flight
+    // Strictly isolate hemispheres during orbital flight & landing:
+    // Capytorio descent only reveals Capytorio; Forest descent only reveals Forest World!
     if (this.oceanMesh) {
-      this.oceanMesh.visible = false;
+      this.oceanMesh.visible = showForestLandingSurface;
     }
-    this.archipelagoStructuresGroup.visible = false;
-    this.archipelagoStructuresGroup.matrixWorldAutoUpdate = false;
+    this.archipelagoStructuresGroup.visible = showForestLandingSurface;
+    this.archipelagoStructuresGroup.matrixWorldAutoUpdate = showForestLandingSurface;
     if (this.worldEnv) {
-      this.worldEnv.mountainMesh.visible = false;
+      this.worldEnv.mountainMesh.visible = showForestLandingSurface;
     }
-    this.sanctuaryGroup.visible = false;
-    this.sanctuaryGroup.matrixWorldAutoUpdate = false;
-    this.seamlessUniverse.forestGroveGroup.visible = false;
-    this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
-    this.sporeGroup.visible = false;
-    this.sporeGroup.matrixWorldAutoUpdate = false;
-    this.runnerGroup.visible = false;
-    this.runnerGroup.matrixWorldAutoUpdate = false;
-    this.fallGuysGroup.visible = false;
-    this.fallGuysGroup.matrixWorldAutoUpdate = false;
+    this.sanctuaryGroup.visible = showForestLandingSurface;
+    this.sanctuaryGroup.matrixWorldAutoUpdate = showForestLandingSurface;
+    this.seamlessUniverse.forestGroveGroup.visible = showForestLandingSurface;
+    this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestLandingSurface;
+    this.sporeGroup.visible = showForestLandingSurface;
+    this.sporeGroup.matrixWorldAutoUpdate = showForestLandingSurface;
+    this.runnerGroup.visible = showForestLandingSurface;
+    this.runnerGroup.matrixWorldAutoUpdate = showForestLandingSurface;
+    this.fallGuysGroup.visible = showForestLandingSurface;
+    this.fallGuysGroup.matrixWorldAutoUpdate = showForestLandingSurface;
     this.capytorioGroup.visible = showCapytorioSurface;
     this.capytorioGroup.matrixWorldAutoUpdate = showCapytorioSurface;
 
@@ -14269,9 +14376,28 @@ export class PlayStyleManager {
     const idleLookMs = performance.now() - this.mouselookLastActiveTimeMs;
     const isBasicComfortMode = !this.settings.advancedMode;
     const idleSpaceDrift =
-      !isBasicComfortMode && !this.mouselookLocked && idleLookMs > 3200
+      !isBasicComfortMode &&
+      !this.mouselookLocked &&
+      !this.launchedFromSurfaceOrbit &&
+      idleLookMs > 3200
         ? 0.04 * approachDamping
         : 0;
+    if (this.orbitalHemisphereSlewTargetYaw !== null) {
+      if (Math.abs(this.moveInput.x) > 0.05) {
+        this.orbitalHemisphereSlewTargetYaw = null;
+      } else {
+        const diff = normalizeAngleSigned(this.orbitalHemisphereSlewTargetYaw - this.cosmicOrbitYaw);
+        // If exactly 180° opposite, sweep smoothly in positive longitude direction around the globe
+        const signedSweep = Math.abs(Math.abs(diff) - Math.PI) < 0.02 ? Math.PI : diff;
+        const maxStep = 1.95 * dt;
+        if (Math.abs(signedSweep) <= maxStep) {
+          this.cosmicOrbitYaw = this.orbitalHemisphereSlewTargetYaw;
+          this.orbitalHemisphereSlewTargetYaw = null;
+        } else {
+          this.cosmicOrbitYaw += Math.sign(signedSweep) * maxStep;
+        }
+      }
+    }
     this.cosmicOrbitYaw += (idleSpaceDrift - this.moveInput.x * 1.45) * dt;
     const maxOrbitPitchCap =
       isCapytorioSurfaceFlight && this.orbitalAscentFromSurfaceActive ? 1.54 : 1.18;
@@ -14281,7 +14407,11 @@ export class PlayStyleManager {
       maxOrbitPitchCap
     );
 
-    // Smooth yaw orientation stabilization during final orbital plunge & continuous ascent from air flight
+    // Smooth yaw/pitch orientation stabilization during final orbital plunge & continuous ascent from air flight.
+    // While orbiting freely in planetary orbit (`launchedFromSurfaceOrbit && !autoLandAtForestPending && logVal >= 5.5`),
+    // never pull yaw back to Capytorio so the player can orbit 360° around to Forest World on the other side.
+    const freePlanetaryOrbitActive =
+      this.launchedFromSurfaceOrbit && !this.autoLandAtForestPending && logVal >= 5.5;
     if (
       (isBasicComfortMode ||
         (isCapytorioSurfaceFlight &&
@@ -14309,21 +14439,30 @@ export class PlayStyleManager {
         );
       }
       if (
+        !freePlanetaryOrbitActive &&
+        this.orbitalHemisphereSlewTargetYaw === null &&
         (isCapytorioSurfaceFlight || this.flightTrajectory !== 'spiral' || approachDamping < 0.35) &&
         Math.abs(this.moveInput.x) < 0.05 &&
         logVal >= 0.4 &&
         logVal <= 14.8
       ) {
-        const signedYaw = normalizeAngleSigned(this.cosmicOrbitYaw);
-        const guideYaw = isCapytorioSurfaceFlight ? 0.22 : logVal <= 3.2 ? 0.15 : 0.06;
-        const dampedYaw = THREE.MathUtils.damp(
-          signedYaw,
-          guideYaw,
-          isCapytorioSurfaceFlight ? 2.8 : 1.8,
-          dt
-        );
-        this.cosmicOrbitYaw = dampedYaw;
+        const targetGuideYaw = isForestOrbitalLanding
+          ? PLANET_HEMISPHERE_YAW_FOREST
+          : isCapytorioSurfaceFlight
+            ? 0.22
+            : logVal <= 3.2
+              ? 0.15
+              : 0.06;
+        const yawDelta = normalizeAngleSigned(targetGuideYaw - this.cosmicOrbitYaw);
+        const dampRate = isCapytorioSurfaceFlight ? 2.8 : 1.8;
+        this.cosmicOrbitYaw += yawDelta * (1 - Math.exp(-dampRate * dt));
       }
+    }
+
+    const updatedHemisphere = this.getCurrentPlanetHemisphere();
+    if (updatedHemisphere !== this.lastPublishedPlanetHemisphere) {
+      this.lastPublishedPlanetHemisphere = updatedHemisphere;
+      this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
     }
 
     // Auto-discover active Forest Glade specimen when visiting Leaf & Fur scale
@@ -14442,6 +14581,8 @@ export class PlayStyleManager {
     const paletteMode: AstrophysicsPaletteMode =
       this.settings.astrophysicsPalette ?? 'natural';
 
+    const suppressWoodlandForCapytorio =
+      isCapytorioSurfaceFlight && updatedHemisphere === 'capytorio';
     this.seamlessUniverse.updateForLogScale(
       logVal,
       dt,
@@ -14451,8 +14592,9 @@ export class PlayStyleManager {
       effectiveGamma,
       effectiveMarkers,
       paletteMode,
-      isCapytorioSurfaceFlight,
-      isCapytorioSurfaceFlight
+      suppressWoodlandForCapytorio || showForestLandingSurface,
+      suppressWoodlandForCapytorio,
+      updatedHemisphere
     );
     AudioService.updateCosmicAmbient(logVal, this.seamlessZoomActive && !showPlayableSurface);
     this.seamlessUniverse.rootGroup.scale.setScalar(camRadius / canonicalRadius);
@@ -14481,9 +14623,14 @@ export class PlayStyleManager {
       this.flightTrajectory === 'spiral' && !isCapytorioSurfaceFlight
         ? 1.0 + Math.sin(spiralAngle * 2.0) * 0.07 * approachDamping
         : 1.0;
-    // Smoothly align camera overhead as the UFO descends toward Capytorio's atmospheric handoff
+    // Smoothly align camera overhead as the UFO descends toward the active hemisphere's atmospheric handoff
     // so crossing into `air_flight` at 234 km has zero camera pitch or yaw snap.
-    if (isCapytorioSurfaceFlight && logVal < 6.45 && logVal < prevLogVal) {
+    if (
+      isCapytorioSurfaceFlight &&
+      updatedHemisphere === 'capytorio' &&
+      logVal < 6.45 &&
+      logVal < prevLogVal
+    ) {
       const alignT = smoothstep01(6.45, CAPYTORIO_ORBIT_HANDOFF_LOG_METERS, logVal);
       const alignBlend = Math.min(1, dt * (2.6 + alignT * 5.4));
       this.cosmicOrbitPitch = THREE.MathUtils.lerp(this.cosmicOrbitPitch, 1.54, alignBlend);
@@ -14900,6 +15047,8 @@ export class PlayStyleManager {
       nearParkedUfo: this.nearParkedUfoCached,
       activeGame: this.getActiveTopLevelGame(),
       isCapytorioOrbitalFlight: this.isCapytorioOrbitalFlightActive(),
+      planetHemisphere: this.getCurrentPlanetHemisphere(),
+      isPlanetaryUfoOrbit: this.isPlanetaryUfoOrbitActive(),
     };
   }
 
@@ -15093,6 +15242,7 @@ export class PlayStyleManager {
         horizonMinPitch,
         1.18
       );
+      this.orbitalHemisphereSlewTargetYaw = null;
       this.cosmicOrbitYaw = res.yaw;
       this.cosmicOrbitPitch = res.pitch;
       this.mouselookBankX = THREE.MathUtils.clamp(

@@ -224,15 +224,15 @@ export function classifyDistrictAtWorldPos(
   wz: number,
   currentDistrict: PlayStyle
 ): PlayStyle {
+  // Capytorio and Forest World are on opposite sides of the planet (orbit-only transit, never overland).
+  if (currentDistrict === 'capytorio') {
+    return 'capytorio';
+  }
+
   // Spore Lagoon
   const dSpore = Math.hypot(wx - ZONE_LOCATIONS.spore.x, wz - ZONE_LOCATIONS.spore.z);
   if (dSpore < (currentDistrict === 'spore' ? 41.0 : 38.0)) {
     return 'spore';
-  }
-
-  // Capytorio Far-Hemisphere Frontier (unbounded plain for wx >= 500)
-  if (wx >= 500.0) {
-    return 'capytorio';
   }
 
   // Number Stampede
@@ -262,15 +262,21 @@ export function classifyDistrictAtWorldPos(
 
 /**
  * Evaluates continuous ground elevation across the unified Forest Games island,
- * sandy outer shoreline, elevated Yuzu Mountain platforms, basins, Capytorio plain,
- * and surrounding open ocean seabed.
+ * sandy outer shoreline, elevated Yuzu Mountain platforms, basins, and surrounding open ocean seabed.
+ * When `activeMode === 'capytorio'`, returns flat continental elevation (`0.0`) everywhere so
+ * Forest World features never leak into Capytorio's map at any coordinate.
  */
 export function sampleContiguousGroundY(
   wx: number,
   wz: number,
   homePoolCenter: { x: number; z: number; radius: number } | null,
-  seeSawTilt0: number
+  seeSawTilt0: number,
+  activeMode?: PlayStyle
 ): number {
+  if (activeMode === 'capytorio') {
+    return 0.0;
+  }
+
   // 1. Sanctuary Home Pool Basin (around -8.8, 3.0)
   if (homePoolCenter) {
     const dPool = Math.hypot(wx - homePoolCenter.x, wz - homePoolCenter.z);
@@ -318,13 +324,15 @@ export function sampleContiguousGroundY(
     return OPEN_OCEAN_SEABED_Y * beachT;
   }
 
-  // 5. Capytorio Standalone Far-Hemisphere Infinite Continental Terrain (wx >= 500 flat at y = 0)
-  if (wx >= 500.0) {
-    return 0.0;
-  }
-  if (wx >= 490.0) {
-    const shoreT = (500.0 - wx) / 10.0;
-    return OPEN_OCEAN_SEABED_Y * shoreT;
+  // 5. Legacy unbounded shelf only when called without activeMode (Forest modes keep pure open ocean)
+  if (activeMode === undefined) {
+    if (wx >= 500.0) {
+      return 0.0;
+    }
+    if (wx >= 490.0) {
+      const shoreT = (500.0 - wx) / 10.0;
+      return OPEN_OCEAN_SEABED_Y * shoreT;
+    }
   }
 
   // 6. Open Ocean Seabed outside the unified island shoreline

@@ -910,6 +910,121 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   assert.match(readoutSrc, /telemetry\.mode === 'capytorio' && telemetry\.ufoFlightPhase === 'parked_on_ground'/);
 });
 
+test('Forest World is completely separated from Capytorio map & physics and sits on the opposite hemisphere accessible from orbit', async () => {
+  const {
+    PLANET_HEMISPHERE_YAW_CAPYTORIO,
+    PLANET_HEMISPHERE_YAW_FOREST,
+    getTargetOrbitYawForHemisphere,
+    resolvePlanetHemisphereFromOrbitYaw,
+  } = await import('./UfoFlightSequence');
+  const {
+    FOREST_FAR_HEMISPHERE_LAT_DEG,
+    FOREST_FAR_HEMISPHERE_LON_DEG,
+    SANCTUARY_SURFACE_LAT_DEG,
+    SANCTUARY_SURFACE_LON_DEG,
+  } = await import('./gpu/FramePerformanceGovernor');
+  const {
+    OPEN_OCEAN_SEABED_Y,
+    classifyDistrictAtWorldPos,
+    sampleContiguousGroundY,
+  } = await import('./physics/ContiguousWorldTopology');
+  const { PhysicsWorldBridge } = await import('./physics/PhysicsWorldBridge');
+
+  // 1. Opposite-hemisphere planet coordinates are exactly 180 degrees longitude apart
+  assert.equal(FOREST_FAR_HEMISPHERE_LAT_DEG, SANCTUARY_SURFACE_LAT_DEG);
+  assert.equal(Math.abs(SANCTUARY_SURFACE_LON_DEG - FOREST_FAR_HEMISPHERE_LON_DEG), 180);
+
+  // 2. Orbit yaw hemisphere resolver cleanly maps near hemisphere (0 rad) to Capytorio and far hemisphere (±PI rad) to Forest
+  assert.equal(getTargetOrbitYawForHemisphere('capytorio'), PLANET_HEMISPHERE_YAW_CAPYTORIO);
+  assert.equal(getTargetOrbitYawForHemisphere('forest'), PLANET_HEMISPHERE_YAW_FOREST);
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(0), 'capytorio');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(0.8), 'capytorio');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-0.8), 'capytorio');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(Math.PI), 'forest');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-Math.PI), 'forest');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(2.4), 'forest');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-2.4), 'forest');
+  assert.equal(resolvePlanetHemisphereFromOrbitYaw(Math.PI * 3), 'forest');
+
+  // 3. Topology & district classification strictly isolate Capytorio and Forest World (zero overland crossing!)
+  const poolSpec = { x: -8.8, z: 3.0, radius: 5.5, waterY: -0.05 };
+  // Exact screenshot coordinate: Capytorio grid (-482, 17) => world (-5, 42.5) right over Sanctuary!
+  assert.equal(sampleContiguousGroundY(-5, 42.5, poolSpec, 0, 'capytorio'), 0.0);
+  assert.equal(sampleContiguousGroundY(-8.8, 3.0, poolSpec, 0, 'capytorio'), 0.0);
+  assert.equal(sampleContiguousGroundY(-110, -110, poolSpec, 0, 'capytorio'), 0.0);
+  assert.equal(sampleContiguousGroundY(-5000, 0, poolSpec, 0, 'capytorio'), 0.0);
+  assert.equal(classifyDistrictAtWorldPos(-5, 42.5, 'capytorio'), 'capytorio');
+  assert.equal(classifyDistrictAtWorldPos(-110, -110, 'capytorio'), 'capytorio');
+
+  // In Forest mode, walking/flying east past wx=500 stays open ocean with no Capytorio continent
+  assert.equal(sampleContiguousGroundY(1200, 0, poolSpec, 0, 'sanctuary'), OPEN_OCEAN_SEABED_Y);
+  assert.equal(classifyDistrictAtWorldPos(1200, 0, 'sanctuary'), 'sanctuary');
+
+  // 4. PhysicsWorldBridge in Capytorio mode at (-5, 42.5) and (-8.8, 3.0) has zero Forest fluid/tree/box interference
+  const bridge = new PhysicsWorldBridge();
+  bridge.setHomePoolSpec(poolSpec);
+  bridge.syncStaticWorldColliders(
+    [{ id: 'forest_tree_1', wx: -5, wz: 42.5, radius: 1.5, height: 4.5, restitution: 0.2, kind: 'tree' }],
+    [{ id: 'forest_wall_1', wx: -5, wy: 0.5, wz: 42.5, halfX: 2, halfY: 2, halfZ: 2, restitution: 0.1, friction: 0.5, kind: 'wall' }],
+    [{ id: 'yuzu_pad_1', wx: -5, wy: 0, wz: 42.5, radius: 3 }]
+  );
+  bridge.setActiveDistrict('capytorio');
+  const capyStep = bridge.stepContiguousCharacterAndWorld(
+    {
+      wx: -5,
+      wy: 0,
+      wz: 42.5,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      desiredMoveVx: 0,
+      desiredMoveVz: 0,
+      radius: 0.6,
+      halfHeight: 0.55,
+      gravityScale: 1,
+      jumpImpulseY: 0,
+      dt: 1 / 60,
+    },
+    0,
+    [{ wx: -5, wz: 42.5, angleY: 0, angularSpeed: 4, halfLen: 5 }]
+  );
+  assert.equal(capyStep.groundY, 0.0);
+  assert.equal(capyStep.inFluid, false);
+  assert.equal(capyStep.hitTreeId, null);
+  assert.equal(capyStep.trampolineBoostY, 0);
+  assert.equal(capyStep.hammerImpulseY, 0);
+  assert.equal(capyStep.activeDistrict, 'capytorio');
+
+  // 5. Verify PlayStyleManager has no legacy camera.position.x >= 680 / < 450 overlap leak & wires orbital hemisphere controls
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(managerSrc, /this\.camera\.position\.x >= 680/);
+  assert.doesNotMatch(managerSrc, /this\.camera\.position\.x < 450/);
+  assert.match(managerSrc, /public orbitToPlanetHemisphere\(target: PlanetHemisphereId\): void/);
+  assert.match(managerSrc, /public engageForestLanding\(/);
+
+  const simSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
+    'utf8'
+  );
+  assert.match(simSrc, /marker_capytorio_continent/);
+  assert.match(simSrc, /_forestAntipodeDir/);
+  assert.match(simSrc, /targetHemisphere:\s*'capytorio'\s*\|\s*'forest'\s*=\s*'capytorio'/);
+
+  const viewSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /data-testid="orbit-other-side-btn"/);
+  assert.match(viewSrc, /data-testid="chrono-land-forest-btn"/);
+  assert.match(viewSrc, /orbitToPlanetHemisphere\(/);
+  assert.match(viewSrc, /engageForestLanding\(/);
+});
+
+
 
 
 

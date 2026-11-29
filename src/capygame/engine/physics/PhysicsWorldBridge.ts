@@ -271,7 +271,8 @@ export class PhysicsWorldBridge {
         input.wx,
         input.wz,
         this.homePoolSpec,
-        this.seeSawTilt0
+        this.seeSawTilt0,
+        this.activeDistrict
       );
       _charStepOut.wx = input.wx;
       _charStepOut.wy = input.wy;
@@ -314,6 +315,48 @@ export class PhysicsWorldBridge {
     _charStepOut.hammerImpulseX = 0;
     _charStepOut.hammerImpulseY = 0;
     _charStepOut.hammerImpulseZ = 0;
+
+    // Standalone Capytorio continent physics: never run Forest pools, oceans, trees, walls,
+    // Yuzu hammers, see-saw, or trampoline pads anywhere on Capytorio's hemisphere.
+    if (this.activeDistrict === 'capytorio') {
+      wx += (input.desiredMoveVx + vx) * dt;
+      wz += (input.desiredMoveVz + vz) * dt;
+      vy -= 24.0 * input.gravityScale * dt;
+      const airDrag = Math.exp(-3.4 * dt);
+      vx *= airDrag;
+      vz *= airDrag;
+      if (input.jumpImpulseY > 0) {
+        vy = input.jumpImpulseY;
+      }
+      wy += vy * dt;
+      let grounded = false;
+      if (wy <= 0.0) {
+        wy = 0.0;
+        vy = 0;
+        vx *= 0.5;
+        vz *= 0.5;
+        grounded = true;
+      }
+      this.lastSubsteps = 1;
+      this.lastHeroWx = wx;
+      this.lastHeroWy = wy;
+      this.lastHeroWz = wz;
+      this.lastStepDurationMs = +(performance.now() - tStart).toFixed(3);
+
+      _charStepOut.wx = wx;
+      _charStepOut.wy = wy;
+      _charStepOut.wz = wz;
+      _charStepOut.vx = vx;
+      _charStepOut.vy = vy;
+      _charStepOut.vz = vz;
+      _charStepOut.grounded = grounded;
+      _charStepOut.groundY = 0.0;
+      _charStepOut.inFluid = false;
+      _charStepOut.fluidSubmergence = 0;
+      _charStepOut.ccdSubsteps = 1;
+      _charStepOut.activeDistrict = 'capytorio';
+      return _charStepOut;
+    }
 
     // 1. Sample Shallow-Water / SPH Fluid Field for Archimedes Buoyancy & Drag
     const fluid = this.fluidSolver.sampleFluid(wx, wy, wz, input.radius, this.homePoolSpec);
@@ -459,7 +502,8 @@ export class PhysicsWorldBridge {
       wx,
       wz,
       this.homePoolSpec,
-      this.seeSawTilt0
+      this.seeSawTilt0,
+      this.activeDistrict
     );
 
     const postFluid = this.fluidSolver.sampleFluid(wx, wy, wz, input.radius, this.homePoolSpec);
