@@ -5,11 +5,9 @@ import {
   ClipboardPaste,
   Copy,
   Cpu,
-  Eye,
   Flame,
   FlipHorizontal2,
   FlipVertical2,
-  Globe,
   Move,
   Redo2,
   RotateCcw,
@@ -89,6 +87,7 @@ import {
 } from './capytorio/CapytorioInventoryCraftDrawer';
 import { CapytorioTechDrawer } from './capytorio/CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './capytorio/CapytorioBlueprintLibraryDrawer';
+import type { LiveTelemetryStore } from './TelemetryReadout';
 
 export type CapytorioDrawerTab =
   | 'none'
@@ -104,6 +103,7 @@ export type CapytorioCraftGroupTab = CapytorioRecipeGroup | 'machines' | 'lua';
 export interface CapytorioHudProps {
   snap: CapytorioUiSnapshot;
   isTopBarVisible: boolean;
+  telemetryStore?: LiveTelemetryStore;
   onToggleTopBar: () => void;
   onOpenSettings: () => void;
   isPaused?: boolean;
@@ -178,6 +178,8 @@ export interface CapytorioHudProps {
   onFuelGenerator: (gx: number, gz: number) => void;
   onInsertInputs: (gx: number, gz: number) => void;
   onTakeOutputs: (gx: number, gz: number) => void;
+  onTakeLandingPadItems?: (itemId?: CapytorioItemId) => void;
+  onDepositLandingPadItems?: (itemId?: CapytorioItemId) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
   onSelectAssemblerRecipe: (recipeId: CapytorioRecipeId) => void;
   onToggleAltMode: () => void;
@@ -213,6 +215,8 @@ export interface CapytorioHudProps {
 export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   snap,
   isTopBarVisible,
+  telemetryStore,
+  onOpenAbout,
   pointerHoverActive,
   drawerTab,
   setDrawerTab,
@@ -261,9 +265,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onFuelGenerator,
   onInsertInputs,
   onTakeOutputs,
+  onTakeLandingPadItems,
+  onDepositLandingPadItems,
   onRotateMachineAt,
   onSelectAssemblerRecipe,
-  onToggleAltMode,
   onCopyEntitySettings,
   onPasteEntitySettings,
   onSetSplitterConfig,
@@ -453,12 +458,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
   return (
     <>
-      {/* TOP-LEFT COMPACT FACTORIO UNDO / REDO STRIP */}
+      {/* TOP-LEFT COMPACT FACTORIO UNDO / REDO STRIP (Alt moved into Menu & Capytorio Settings) */}
       <div
         data-testid="capytorio-history-bar"
         aria-label="Building Undo and Redo Controls"
         className={`fixed left-[calc(0.5rem+var(--sal))] z-30 pointer-events-auto ${
-          isTopBarVisible ? 'top-[calc(48px+var(--sat))]' : 'top-[calc(8px+var(--sat))]'
+          isTopBarVisible ? 'top-[calc(48px+var(--sat))]' : 'top-[calc(0.5rem+var(--sat))]'
         }`}
       >
         <div className={`${FACTORIO_PANEL_FRAME} p-0.5 flex items-center gap-1 text-[#e6e8ec]`}>
@@ -501,80 +506,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           >
             <Redo2 className="w-3.5 h-3.5 shrink-0" />
           </button>
-
-          <button
-            type="button"
-            data-testid="capytorio-alt-mode-btn"
-            aria-pressed={snap.altModeEnabled}
-            onClick={onToggleAltMode}
-            title={
-              snap.altModeEnabled
-                ? 'Alt-Mode ON — Tap [Alt] to hide 3D recipe/filter overlays'
-                : 'Alt-Mode OFF — Tap [Alt] to show 3D recipe/filter overlays'
-            }
-            className={`h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-              snap.altModeEnabled ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-            }`}
-          >
-            <Eye className="w-3 h-3 shrink-0" />
-            <span>Alt</span>
-          </button>
-        </div>
-      </div>
-
-      {/* TOP-RIGHT COMPACT FACTORIO MENU STRIP (Capytorio-specific Tech & Pedia only) */}
-      <div
-        data-testid="capytorio-top-right-menu"
-        aria-label="Factorio Top-Right Menu"
-        className={`fixed right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto ${
-          isTopBarVisible ? 'top-[calc(48px+var(--sat))]' : 'top-[calc(42px+var(--sat))]'
-        }`}
-      >
-        <div className={`${FACTORIO_PANEL_FRAME} p-0.5 flex items-center gap-1 text-[#e6e8ec]`}>
-          <button
-            type="button"
-            data-testid="capytorio-drawer-worldgen-btn"
-            title="Factorio World Generator (Seed, Exchange String, Biomes & 6 Resources)"
-            onClick={() => toggleTab('worldgen')}
-            className={`h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-              drawerTab === 'worldgen' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-            }`}
-          >
-            <Globe className="w-3 h-3 shrink-0" />
-            <span>World</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="capytorio-drawer-tech-btn"
-            title="Technology Research"
-            onClick={() => toggleTab('tech')}
-            className={`h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-              drawerTab === 'tech' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-            }`}
-          >
-            <span>Tech</span>
-            <span className="opacity-80">{Math.round(snap.activeTechProgress * 100)}%</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="capytorio-drawer-pedia-btn"
-            title="Capytoriopedia [Alt + Left-Click anything]"
-            aria-label="Open Capytoriopedia"
-            onClick={() => {
-              if (drawerTab === 'pedia') {
-                setDrawerTab('none');
-              } else {
-                onOpenPedia(pediaEntryId || 'drill', pediaContextInfo);
-              }
-            }}
-            className={`h-6 w-6 rounded-[2px] flex items-center justify-center cursor-pointer ${
-              drawerTab === 'pedia' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-          </button>
         </div>
       </div>
 
@@ -593,12 +524,14 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         </Suspense>
       )}
 
-      {/* CENTERED FACTORIO MODAL LAYER (sits above viewport, leaves bottom Quickbar directly clickable) */}
+      {/* CENTERED FACTORIO MODAL LAYER (sits cleanly below the single top line, leaves bottom Quickbar clickable) */}
       {drawerTab !== 'none' && drawerTab !== 'worldgen' && (
         <div
           className={`fixed inset-x-0 ${
-            isTopBarVisible ? 'top-[calc(2.5rem+var(--sat))]' : 'top-[var(--sat)]'
-          } bottom-[calc(124px+var(--sab))] sm:bottom-[calc(78px+var(--sab))] z-20 flex items-center justify-center pt-[46px] px-2 pb-2 sm:pt-[48px] sm:px-4 sm:pb-4 bg-black/55 pointer-events-auto`}
+            isTopBarVisible
+              ? 'top-[calc(2.5rem+var(--sat))] pt-2 sm:pt-3'
+              : 'top-[var(--sat)] pt-[44px] sm:pt-[46px]'
+          } bottom-[calc(124px+var(--sab))] sm:bottom-[calc(78px+var(--sab))] z-20 flex items-center justify-center px-2 pb-2 sm:px-4 sm:pb-4 bg-black/55 pointer-events-auto`}
           onClick={() => setDrawerTab('none')}
         >
           {/* CHARACTER INVENTORY & CRAFTING WINDOW */}
@@ -1337,7 +1270,78 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         })}
                       </div>
                     )}
-                    <div className="flex items-center gap-1.5 pt-1">
+                    {inspectedTile.landingPad && (
+                      <div
+                        data-testid="capytorio-landing-pad-chest"
+                        className="space-y-2 border-t border-[#2b2e35] pt-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[10px]">
+                          <span className="text-[#38bdf8] font-bold">
+                            Base Power: {inspectedTile.landingPad.powerSupplyMw.toFixed(1)} MW
+                            (Fuel-Free)
+                          </span>
+                          <span className="text-[#7ce680] font-bold">
+                            Chest: {inspectedTile.landingPad.storedTotal} /{' '}
+                            {inspectedTile.landingPad.capacity}
+                          </span>
+                        </div>
+                        {inspectedTile.landingPad.items.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {inspectedTile.landingPad.items.map((entry) => {
+                              const meta = getCapytorioItemMeta(entry.item);
+                              const shape =
+                                meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+                              return (
+                                <CapytorioSlotTile
+                                  key={entry.item}
+                                  compact
+                                  label={meta.shortName}
+                                  title={`Click to take ${entry.count} ${meta.name} into pocket`}
+                                  count={entry.count}
+                                  itemShape={shape}
+                                  color={meta.cssColor}
+                                  onClick={() =>
+                                    onTakeLandingPadItems
+                                      ? onTakeLandingPadItems(entry.item)
+                                      : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
+                                  }
+                                />
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-[#8e95a2]">
+                            Landing Pad chest is empty. Deposit items or point a Smart Inserter at
+                            (0, 0) to store items here.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {inspectedTile.landingPad && inspectedTile.landingPad.storedTotal > 0 && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-landing-pad-take-all-btn"
+                          onClick={() =>
+                            onTakeLandingPadItems
+                              ? onTakeLandingPadItems()
+                              : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
+                          }
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                        >
+                          Take All ({inspectedTile.landingPad.storedTotal})
+                        </button>
+                      )}
+                      {inspectedTile.landingPad && onDepositLandingPadItems && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-landing-pad-deposit-btn"
+                          onClick={() => onDepositLandingPadItems()}
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                        >
+                          Store Pocket Items
+                        </button>
+                      )}
                       {(inspectedTile.resource || inspectedTile.tree) && (
                         <button
                           type="button"
@@ -1599,6 +1603,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 onCraftMachine={onCraftMachine}
                 onCraftRecipe={onCraftRecipe}
                 onSelectTech={onSelectTech}
+                onOpenAbout={onOpenAbout}
               />
             </Suspense>
           )}
@@ -1612,6 +1617,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             info={activeInfoTarget}
             isPinned={isInfoPinned}
             isTopBarVisible={isTopBarVisible}
+            telemetryStore={telemetryStore}
             catalogVersion={luaCatalogInfo.version}
             entitySettingsClipboard={snap.entitySettingsClipboard}
             onClearPin={onClearInspection}
@@ -1639,7 +1645,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         <div
           data-testid="capytorio-craft-queue"
           aria-label="Hand-Crafting Queue"
-          className="fixed bottom-[calc(132px+var(--sab))] sm:bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] z-30 pointer-events-auto max-w-[calc(100vw-64px)]"
+          className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] z-30 pointer-events-auto max-w-[calc(100vw-64px)]"
         >
           <div className={`${FACTORIO_PANEL_FRAME} p-1 flex items-center gap-1 overflow-x-auto no-scrollbar`}>
             {snap.craftingQueue.slice(0, 8).map((q, idx) => {
@@ -1755,7 +1761,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         <div
           data-testid="capytorio-clipboard-bar"
           aria-label="Cut Copy Paste Blueprint Controls"
-          className="fixed bottom-[calc(132px+var(--sab))] sm:bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-64px)] text-[#e6e8ec]"
+          className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-64px)] text-[#e6e8ec]"
         >
           <div className={`${FACTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1`}>
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">

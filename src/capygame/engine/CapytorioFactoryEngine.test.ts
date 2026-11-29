@@ -171,8 +171,9 @@ test('Capytorio spawns as a blank starter ore field with generous starter kit', 
   assert.equal(engine.getPocketMachineCount('assembler'), 2);
   assert.equal(engine.getPocketMachineCount('generator'), 2);
   assert.equal(engine.getPocketMachineCount('lab'), 1);
-  assert.equal(engine.getPocketItemCount('iron_plate'), 24);
-  assert.equal(engine.getPocketItemCount('coal'), 16);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), 40);
+  assert.equal(engine.getLandingPadItemCount('coal'), 16);
+  assert.equal(engine.powerSupplyMw, 12);
 
   // Center landing tile is clean build ground; genuine factorio-mapgen Nauvis spawns all 4 starter resources around origin
   assert.equal(sampleCapytorioBaseResource(0, 0), null);
@@ -302,7 +303,7 @@ test('Capytorio hand-mining, full Drill -> Belt -> Furnace -> Chest automation, 
     chestGz * CAPYTORIO_TILE_SIZE
   );
   assert.ok(collected >= 1);
-  assert.ok(engine.getPocketItemCount('iron_plate') > 24);
+  assert.ok(engine.getPocketItemCount('iron_plate') >= 1);
 
   // Demolish returns the furnace to pocket cleanly (works from any sub-tile!)
   const prevFurnaces = engine.getPocketMachineCount('furnace');
@@ -405,12 +406,14 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   assert.equal(engine.machines.get(tileKey(2, 0))?.dir, 2, 'corner tile automatically points South');
   assert.equal(engine.machines.get(tileKey(2, 1))?.dir, 2, 'end tile faces South');
 
-  // 2. Place Generator & manual Coal feeding immediately ignites -> 6.0 MW
+  // 2. Landing Pad at (0, 0) provides 12.0 MW base power & holds starter materials; placing a
+  // Coal Steam Generator adds +1.5 MW idle and surges to +6.0 MW when fueled with Coal from the pad.
   assert.equal(engine.placeMachine('generator', 4, 0, 1).ok, true);
-  assert.equal(engine.powerSupplyMw, 1.5);
+  assert.equal(engine.powerSupplyMw, 13.5);
+  assert.ok(engine.takeLandingPadItemsToPocket() > 0, 'Starter supplies live in Landing Pad chest');
   const coalLoaded = engine.insertPocketFuelToGenerator(4, 0, 5);
   assert.equal(coalLoaded, 5);
-  assert.equal(engine.powerSupplyMw, 6.0);
+  assert.equal(engine.powerSupplyMw, 18.0);
   assert.ok((engine.machines.get(tileKey(4, 0))?.fuelTimer ?? 0) > 0);
 
   // 3. Place 3x3 Assembler at (8, 0) with 'copper_cable', test Smart Pipette [Q], manual Load Inputs [F], & Take Outputs
@@ -478,7 +481,8 @@ test('Capytorio citrus trees yield Fresh Oranges, fuel generators, and milestone
   assert.equal(engine.getPocketItemCount('orange'), 3);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), false);
 
-  // Fuel generator cleanly including oranges after starter coal
+  // Fuel generator cleanly including oranges after taking starter coal from Landing Pad chest
+  assert.ok(engine.takeLandingPadItemsToPocket('coal') >= 16);
   assert.equal(engine.placeMachine('generator', 0, 0, 1).ok, true);
   const loadedFuel = engine.insertPocketFuelToGenerator(0, 0, 20);
   assert.ok(loadedFuel >= 17, `expected coal + oranges loaded into generator, got ${loadedFuel}`);
@@ -566,7 +570,7 @@ test('Capytorio pocket crafting shared base machine IDs (inserter/splitter/lab) 
   const engine = new CapytorioFactoryEngine();
   const prevInserters = engine.getPlaceableToolCount('inserter');
   assert.equal(prevInserters, 8);
-  engine.addPocketItem('electronic_circuit', 2);
+  engine.takeLandingPadItemsToPocket();
   assert.equal(engine.pocketCraftRecipe('inserter', 1), true);
   assert.equal(engine.getPocketMachineCount('inserter'), prevInserters + 1);
   assert.equal(engine.getPlaceableToolCount('inserter'), prevInserters + 1);
@@ -1162,11 +1166,14 @@ test('Capytorio universal tile inspection reports belt item counts/lanes, ore ri
   assert.equal(spilledInfo.spilledTotalCount, 2);
   assert.deepEqual(spilledInfo.spilledItems, [{ item: 'iron_plate', count: 2 }]);
 
-  // 5. Inspect Drop-Pod Surveyor Beacon at (0, -3)
-  const beaconInfo = engine.inspectTileSnapshot(0, -3);
+  // 5. Inspect Home Landing Pad at (0, 0) on a clean pad tile
+  const padEngine = new CapytorioFactoryEngine();
+  const beaconInfo = padEngine.inspectTileSnapshot(0, 0);
   assert.equal(beaconInfo.primaryKind, 'beacon');
   assert.equal(beaconInfo.isBeacon, true);
-  assert.equal(beaconInfo.title, 'Surveyor Beacon');
+  assert.equal(beaconInfo.title, 'Landing Pad');
+  assert.equal(beaconInfo.landingPad?.powerSupplyMw, 12);
+  assert.ok((beaconInfo.landingPad?.storedTotal ?? 0) >= 100);
 
   // 6. Verify getUiSnapshot() exposes both inspectedTile and hoveredTileInfo cleanly
   engine.hoveredGx = 0;
@@ -1605,6 +1612,7 @@ test('Partial cut-paste keeps unplaced blueprint entries & Undo Cut intact until
   assert.equal(engine.clipboard?.entries.length, 4);
 
   // Occupy 3 of the 4 destination tiles around (0, 6) with 1x1 chests so only 1 slot fits cleanly
+  engine.takeLandingPadItemsToPocket('iron_plate');
   assert.equal(engine.placeMachine('chest', -2, 6, 0).ok, true);
   assert.equal(engine.placeMachine('chest', -1, 6, 0).ok, true);
   assert.equal(engine.placeMachine('chest', 0, 6, 0).ok, true);
@@ -1778,8 +1786,9 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
   const spilledInspect = engine.inspectTileSnapshot(2, 2);
   assert.equal(resolvePediaIdFromTileInspection(spilledInspect), 'iron_plate');
 
-  // Surveyor Beacon at (0, -3)
-  const beaconInspect = engine.inspectTileSnapshot(0, -3);
+  // Landing Pad at (0, 0)
+  const cleanPadEngine = new CapytorioFactoryEngine();
+  const beaconInspect = cleanPadEngine.inspectTileSnapshot(0, 0);
   assert.equal(resolvePediaIdFromTileInspection(beaconInspect), 'world:beacon');
 
   // Clean terrain at (3, 3) (ensure no tree or ore there)
@@ -1844,6 +1853,7 @@ test('Classic multi-tile footprints (3x3, 2x2, 2x1/1x2): O(1) occupancy lookup, 
   assert.equal(engine.placeMachine('furnace', 1, 2, 0).ok, false, 'Cannot place 2x2 furnace overlapping 3x3 corner');
 
   // 2. Perimeter loading: 3 inserters along the West edge (-1,0), (-1,1), (-1,2) all feed into the single 3x3 Assembler!
+  engine.takeLandingPadItemsToPocket('iron_plate');
   assert.equal(engine.placeMachine('chest', -2, 0, 1).ok, true);
   assert.equal(engine.placeMachine('chest', -2, 1, 1).ok, true);
   assert.equal(engine.placeMachine('chest', -2, 2, 1).ok, true);
@@ -1956,6 +1966,9 @@ test('Inserter Whitelist/Blacklist Filters, Stack Size Limit, Long-Handed 2-Tile
 
   // Switch to Blacklist copper_ore -> now moves iron_ore only
   dstChest.outputBuffer = {};
+  const filterIns = engine.machines.get(tileKey(1, 0))!;
+  filterIns.holdingItem = null;
+  filterIns.inserterPhase = 'idle_pickup';
   assert.equal(
     engine.setInserterConfigAt(1, 0, { filterMode: 'blacklist', filters: ['copper_ore'] }),
     true
@@ -1965,6 +1978,7 @@ test('Inserter Whitelist/Blacklist Filters, Stack Size Limit, Long-Handed 2-Tile
   assert.equal(dstChest.outputBuffer.copper_ore ?? 0, 0, 'Blacklisted copper_ore blocked');
 
   // 2. Long-Handed Inserter true 2-tile reach (skips intermediate belt tiles at x=1 and x=3!)
+  engine.takeLandingPadItemsToPocket('iron_plate');
   engine.addPocketItem('long_handed_inserter', 2);
   assert.equal(engine.placeMachine('chest', 0, 4, 1).ok, true);
   assert.equal(engine.placeMachine('belt', 1, 4, 0).ok, true);
@@ -3755,6 +3769,65 @@ test('Capytorio satin metal PBR calibration and icon-only Alt-Mode badge resolut
   assert.equal(spec.iconKind, 'warn_power');
   assert.equal(spec.warn, true);
 });
+
+test('Landing Pad at (0,0) replaces Surveyor Beacon with 12 MW starter power, starter supply chest, inserter logistics, and save round-trip', () => {
+  const engine = new CapytorioFactoryEngine();
+
+  // 1. Located at (0,0), not (0,-3), and supplies 12 MW initial power with zero generators built
+  assert.equal(engine.isLandingPadTile(0, 0), true);
+  assert.equal(engine.isBeaconTile(0, 0), true);
+  assert.equal(engine.isBeaconTile(0, -3), false);
+  assert.equal(engine.powerSupplyMw, 12);
+  assert.ok(engine.powerEfficiency >= 1.0, 'Starter factory must run at full power immediately');
+
+  // 2. Starter supplies live inside the Landing Pad storage chest (not empty, and inspectable)
+  const initialStored = engine.getLandingPadStoredCount();
+  assert.ok(initialStored >= 100, `Expected starter supplies in Landing Pad chest, got ${initialStored}`);
+  assert.ok(engine.getLandingPadItemCount('iron_plate') >= 40);
+  assert.ok(engine.getLandingPadItemCount('electronic_circuit') >= 12);
+  const padInfo = engine.inspectTileSnapshot(0, 0);
+  assert.equal(padInfo.title, 'Landing Pad');
+  assert.equal(padInfo.landingPad?.powerSupplyMw, 12);
+  assert.equal(padInfo.landingPad?.storedTotal, initialStored);
+
+  // 3. Electric machines run at full efficiency right away without building coal generators
+  assert.equal(engine.placeMachine('furnace', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('assembler', 8, 0, 1, 'iron_gear').ok, true);
+  assert.ok(engine.powerSupplyMw === 12 && engine.powerDemandMw < 12);
+  assert.ok(engine.powerEfficiency >= 1.0, 'Starter electric machines must be fully powered by Landing Pad');
+
+  // 4. Smart Inserter can pull starter items out of Landing Pad (0,0) onto an adjacent belt
+  assert.equal(engine.placeMachine('inserter', 1, 0, 1).ok, true); // East: picks from (0,0), drops at (2,0)
+  assert.equal(engine.placeMachine('belt', 2, 0, 1).ok, true);
+  for (let i = 0; i < 40; i++) engine.step(0.05);
+  const outBelt = engine.getMachineAt(2, 0)!;
+  assert.ok(outBelt.beltItems.length >= 1, 'Inserter should extract starter items from Landing Pad onto belt');
+  assert.ok(engine.getLandingPadStoredCount() < initialStored);
+
+  // 5. Smart Inserter can deposit items from a belt back into Landing Pad (0,0)
+  assert.equal(engine.placeMachine('belt', -2, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', -1, 0, 1).ok, true); // East: picks from (-2,0), drops into (0,0)
+  engine.getMachineAt(-2, 0)!.beltItems.push({ uid: 99991, item: 'rocket_fuel', progress: 0.5, lane: 0 });
+  for (let i = 0; i < 40; i++) engine.step(0.05);
+  assert.equal(engine.getLandingPadItemCount('rocket_fuel'), 1, 'Inserter should deposit items into Landing Pad chest');
+
+  // 6. Player take/deposit helpers & save serialization preserve Landing Pad storage cleanly
+  const takenIron = engine.takeLandingPadItemsToPocket('iron_plate');
+  assert.ok(takenIron > 0);
+  assert.equal(engine.getPocketItemCount('iron_plate'), takenIron);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), 0);
+
+  const depositedIron = engine.depositPocketItemsToLandingPad('iron_plate');
+  assert.equal(depositedIron, takenIron);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), takenIron);
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(restored.getLandingPadItemCount('iron_plate'), takenIron);
+  assert.equal(restored.getLandingPadItemCount('rocket_fuel'), 1);
+  assert.equal(restored.powerSupplyMw, 12);
+});
+
 
 
 

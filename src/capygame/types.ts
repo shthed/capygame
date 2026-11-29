@@ -263,6 +263,9 @@ export interface LiveModeTelemetry {
   ufoFlightPhase?: UfoFlightPhase;
   nearParkedUfo?: boolean;
   ufoCanLandHere?: boolean;
+  ufoCanEnterOrbit?: boolean;
+  ufoFlyingHome?: boolean;
+  ufoAltitudeMeters?: number;
 }
 
 export type AstrophysicsPaletteMode = 'natural' | 'hubble';

@@ -1738,6 +1738,9 @@ export class Capytorio3DRenderer {
   private lastTerrainFruitsEnabled = true;
   private readonly adaptiveLod: CapytorioAdaptiveLodState = createCapytorioAdaptiveLodState();
   private beaconPillarGroup = new THREE.Group();
+  private landingPadRoot: THREE.Group | null = null;
+  private landingPadPowerMat: THREE.MeshStandardMaterial | null = null;
+  private landingPadDeploy01 = 1.0;
 
   // Instanced meshes for high-density ores, continuous dual-lane belts, distinct-shape items, and tropical citrus trees
   private orePlateInstanced: THREE.InstancedMesh;
@@ -2919,98 +2922,152 @@ export class Capytorio3DRenderer {
   }
 
   private buildLandingBeaconLandmark(): void {
-    // Sculpted architectural Drop-Pod Surveyor Beacon slightly off spawn pad -> clear vista
-    const pylon = new THREE.Group();
-    pylon.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z - 6.8);
+    // Sculpted Home Landing Pad at origin (0, 0) combining an armored octagonal landing deck,
+    // glowing 12 MW starter power-core ring, and an integrated starter supply storage chest.
+    const pad = new THREE.Group();
+    pad.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
 
-    // Tiered octagonal armored base + anchor pads
-    const padLower = new THREE.CylinderGeometry(1.65, 1.95, 0.24, 8);
-    padLower.translate(0, 0.12, 0);
-    const padUpper = new THREE.CylinderGeometry(1.18, 1.42, 0.28, 8);
-    padUpper.translate(0, 0.36, 0);
-    const baseGeo = mergeSimpleIndexedGeometries([padLower, padUpper]);
+    // Low-profile octagonal armored landing deck + bevelled rim
+    const deckLower = new THREE.CylinderGeometry(2.38, 2.68, 0.14, 8);
+    deckLower.translate(0, 0.07, 0);
+    const deckUpper = new THREE.CylinderGeometry(2.02, 2.24, 0.08, 8);
+    deckUpper.translate(0, 0.18, 0);
+    const baseGeo = mergeSimpleIndexedGeometries([deckLower, deckUpper]);
     const base = new THREE.Mesh(baseGeo, this.matSteelDark);
     base.castShadow = true;
     base.receiveShadow = true;
-    pylon.add(base);
+    pad.add(base);
 
-    // Hazard-striped perimeter safety ring
-    const hazardRingGeo = new THREE.CylinderGeometry(1.48, 1.54, 0.09, 8);
-    const hazardRing = new THREE.Mesh(hazardRingGeo, this.matHazardYellow);
-    hazardRing.position.y = 0.27;
-    pylon.add(hazardRing);
+    // Hazard-striped perimeter safety trim + painted "H" landing pad bars
+    const hazardRing = new THREE.CylinderGeometry(2.14, 2.22, 0.04, 8);
+    hazardRing.translate(0, 0.16, 0);
+    const hLeft = new THREE.BoxGeometry(0.24, 0.03, 1.48);
+    hLeft.translate(-0.56, 0.23, 0.08);
+    const hRight = new THREE.BoxGeometry(0.24, 0.03, 1.48);
+    hRight.translate(0.56, 0.23, 0.08);
+    const hCross = new THREE.BoxGeometry(1.12, 0.03, 0.24);
+    hCross.translate(0, 0.23, 0.08);
+    const hazardGeo = mergeSimpleIndexedGeometries([hazardRing, hLeft, hRight, hCross]);
+    const hazardMesh = new THREE.Mesh(hazardGeo, this.matHazardYellow);
+    hazardMesh.receiveShadow = true;
+    pad.add(hazardMesh);
 
-    // Tapered central mast + 4 diagonal lattice support struts + parabolic surveyor dish
-    const mastParts: THREE.BufferGeometry[] = [];
-    const mastCore = new THREE.CylinderGeometry(0.2, 0.34, 4.45, 8);
-    mastCore.translate(0, 2.55, 0);
-    mastParts.push(mastCore);
+    // Integrated Starter Supply Storage Chest + 4 perimeter power pylons on pad rim
+    const steelParts: THREE.BufferGeometry[] = [];
+    const chestBody = new THREE.BoxGeometry(1.18, 0.62, 0.68);
+    chestBody.translate(0, 0.49, -1.62);
+    steelParts.push(chestBody);
+    const chestLid = new THREE.BoxGeometry(1.24, 0.14, 0.74);
+    chestLid.translate(0, 0.85, -1.62);
+    steelParts.push(chestLid);
     for (let i = 0; i < 4; i++) {
-      const ang = (i * Math.PI) * 0.5 + Math.PI * 0.25;
-      const strut = new THREE.CylinderGeometry(0.065, 0.085, 2.25, 6);
-      strut.rotateZ(0.46);
-      strut.rotateY(ang);
-      strut.translate(Math.cos(ang) * 0.62, 1.25, -Math.sin(ang) * 0.62);
-      mastParts.push(strut);
+      const ang = i * Math.PI * 0.5 + Math.PI * 0.25;
+      const post = new THREE.CylinderGeometry(0.11, 0.15, 0.42, 6);
+      post.translate(Math.cos(ang) * 2.15, 0.34, Math.sin(ang) * 2.15);
+      steelParts.push(post);
     }
-    const dishProfile = [
-      new THREE.Vector2(0.05, 0.0),
-      new THREE.Vector2(0.42, 0.06),
-      new THREE.Vector2(0.84, 0.26),
-      new THREE.Vector2(0.92, 0.32),
-      new THREE.Vector2(0.84, 0.35),
-      new THREE.Vector2(0.38, 0.13),
-      new THREE.Vector2(0.05, 0.07),
-    ];
-    const dishShell = new THREE.LatheGeometry(dishProfile, 16);
-    dishShell.rotateX(0.42);
-    dishShell.translate(0, 4.35, 0.22);
-    mastParts.push(dishShell);
-    const mastGeo = mergeSimpleIndexedGeometries(mastParts);
-    const mast = new THREE.Mesh(mastGeo, this.matSteelLight);
-    mast.castShadow = true;
-    pylon.add(mast);
+    const steelGeo = mergeSimpleIndexedGeometries(steelParts);
+    const steelMesh = new THREE.Mesh(steelGeo, this.matSteelLight);
+    steelMesh.castShadow = true;
+    steelMesh.receiveShadow = true;
+    pad.add(steelMesh);
 
-    // Copper telemetry feed horn & coil collar
-    const feedCollar = new THREE.TorusGeometry(0.36, 0.065, 8, 16);
-    feedCollar.rotateX(Math.PI * 0.5);
-    feedCollar.translate(0, 3.65, 0);
-    const feedSpike = new THREE.ConeGeometry(0.11, 0.55, 8);
-    feedSpike.translate(0, 4.78, 0.42);
-    feedSpike.rotateX(0.22);
-    const copperGeo = mergeSimpleIndexedGeometries([feedCollar, feedSpike]);
+    // Copper power bus conduits & chest brass clasps
+    const copperParts: THREE.BufferGeometry[] = [];
+    const claspL = new THREE.BoxGeometry(0.14, 0.16, 0.08);
+    claspL.translate(-0.34, 0.72, -1.26);
+    const claspR = new THREE.BoxGeometry(0.14, 0.16, 0.08);
+    claspR.translate(0.34, 0.72, -1.26);
+    const busL = new THREE.CylinderGeometry(0.06, 0.06, 0.95, 6);
+    busL.rotateZ(Math.PI * 0.5);
+    busL.translate(-1.05, 0.26, -1.55);
+    const busR = new THREE.CylinderGeometry(0.06, 0.06, 0.95, 6);
+    busR.rotateZ(Math.PI * 0.5);
+    busR.translate(1.05, 0.26, -1.55);
+    copperParts.push(claspL, claspR, busL, busR);
+    const copperGeo = mergeSimpleIndexedGeometries(copperParts);
     const copperMesh = new THREE.Mesh(copperGeo, this.matCopper);
-    pylon.add(copperMesh);
+    pad.add(copperMesh);
 
-    // Rotating brass telemetry gyro halo
-    const dishGeo = new THREE.TorusGeometry(0.92, 0.075, 8, 24);
-    const dish = new THREE.Mesh(dishGeo, this.matBrass);
-    dish.position.y = 5.38;
-    dish.rotation.x = Math.PI * 0.32;
-    pylon.add(dish);
-    this.beaconDishRing = dish;
-
-    const orbMat = new THREE.MeshStandardMaterial({
+    // Glowing cyan power-core perimeter ring (visualizes the 12 MW starter power grid)
+    const powerRingMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.25,
-      roughness: 0.14,
-      metalness: 0.22,
+      emissiveIntensity: 1.35,
+      roughness: 0.16,
+      metalness: 0.28,
     });
-    const orbGeo = new THREE.OctahedronGeometry(0.42, 0);
-    const orb = new THREE.Mesh(orbGeo, orbMat);
-    orb.position.y = 5.38;
-    pylon.add(orb);
+    const dishGeo = new THREE.TorusGeometry(1.56, 0.055, 8, 32);
+    dishGeo.rotateX(Math.PI * 0.5);
+    const dish = new THREE.Mesh(dishGeo, powerRingMat);
+    dish.position.y = 0.24;
+    pad.add(dish);
+    this.beaconDishRing = dish;
+
+    // Floating cyan power & supply hologram crystal above the starter chest locker
+    const orbGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const orb = new THREE.Mesh(orbGeo, powerRingMat);
+    orb.position.set(0, 1.32, -1.62);
+    pad.add(orb);
     this.beaconOrb = orb;
 
-    this.sharedGeometries.push(baseGeo, hazardRingGeo, mastGeo, copperGeo, dishGeo, orbGeo);
-    this.sharedMaterials.push(orbMat);
+    this.sharedGeometries.push(baseGeo, hazardGeo, steelGeo, copperGeo, dishGeo, orbGeo);
+    this.sharedMaterials.push(powerRingMat);
 
-    this.beaconPillarGroup.add(pylon);
+    this.landingPadRoot = pad;
+    this.landingPadPowerMat = powerRingMat;
+    this.beaconPillarGroup.add(pad);
     this.beaconPillarGroup.userData.__occluderRoot = this.beaconPillarGroup;
-    pylon.traverse((node) => {
+    pad.traverse((node) => {
       node.userData.__occluderRoot = this.beaconPillarGroup;
     });
+  }
+
+  /**
+   * Controls the smooth deployment animation [0..1] of the Home Landing Pad at (0, 0)
+   * when the UFO descends and places the pad on the surface. Zero heap allocations.
+   */
+  public setLandingPadDeployProgress(progress01: number): void {
+    const clamped = !Number.isFinite(progress01)
+      ? 1.0
+      : progress01 <= 0
+        ? 0
+        : progress01 >= 1
+          ? 1
+          : progress01;
+    this.landingPadDeploy01 = clamped;
+    this.applyLandingPadDeployTransform(true);
+  }
+
+  private applyLandingPadDeployTransform(allowVisible: boolean): void {
+    const p = this.landingPadDeploy01;
+    if (!allowVisible || p <= 0.002) {
+      this.beaconPillarGroup.visible = false;
+      return;
+    }
+    this.beaconPillarGroup.visible = true;
+    if (!this.landingPadRoot) return;
+    if (p >= 0.999) {
+      this.landingPadRoot.scale.set(1, 1, 1);
+      this.landingPadRoot.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
+      if (this.landingPadPowerMat) {
+        this.landingPadPowerMat.emissiveIntensity = 1.35;
+      }
+      return;
+    }
+    const u = 1 - p;
+    const easeOut = 1 - u * u * u;
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    const back = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+    const horizScale = Math.max(0.05, back);
+    const vertScale = 0.1 + 0.9 * easeOut;
+    const dropY = 0.48 * (1 - easeOut);
+    this.landingPadRoot.scale.set(horizScale, vertScale, horizScale);
+    this.landingPadRoot.position.set(CAPYTORIO_WORLD_ORIGIN_X, dropY, CAPYTORIO_WORLD_ORIGIN_Z);
+    if (this.landingPadPowerMat) {
+      this.landingPadPowerMat.emissiveIntensity = 1.35 + (1 - easeOut) * 3.1;
+    }
   }
 
   private getCachedMachineGeo(
@@ -4464,7 +4521,7 @@ export class Capytorio3DRenderer {
     this.groundDeck.visible = showGroundDeck;
     this.waterDeck.visible = showWaterDeck;
     this.groundEdgeStrip.visible = false;
-    this.beaconPillarGroup.visible = altitudeRadius <= 1_800;
+    this.applyLandingPadDeployTransform(altitudeRadius <= 1_800);
     if (showGroundDeck) {
       const wantTransparent = deckAlpha < 0.995;
       if (this.deckMat.transparent !== wantTransparent) {
@@ -4736,11 +4793,10 @@ export class Capytorio3DRenderer {
     this.matFurnaceHearthActive.emissiveIntensity = 1.65 + Math.sin(timeSec * 6.5) * 0.3;
     if (this.beaconOrb) {
       this.beaconOrb.rotation.y = timeSec * 1.15;
-      this.beaconOrb.position.y = 5.38 + Math.sin(timeSec * 2.2) * 0.14;
+      this.beaconOrb.position.y = 1.32 + Math.sin(timeSec * 2.4) * 0.08;
     }
     if (this.beaconDishRing) {
-      this.beaconDishRing.rotation.z = timeSec * 0.72;
-      this.beaconDishRing.rotation.y = timeSec * 0.38;
+      this.beaconDishRing.rotation.y = timeSec * 0.45;
     }
 
     // 3. Synchronize belt chevron UV scroll strictly 1:1 with CapytorioFactoryEngine.beltScrollPhase

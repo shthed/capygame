@@ -2,7 +2,6 @@ import React from 'react';
 import {
   ClipboardPaste,
   Copy,
-  Hammer,
   Package,
   Rocket,
   RotateCcw,
@@ -177,10 +176,10 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
 
         <div
           data-testid="capytorio-toolbar"
-          className="px-1.5 py-1 bg-[#1d1f24] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-1.5"
+          className="px-1.5 py-1 bg-[#1d1f24] flex flex-row items-center justify-between gap-1"
         >
-          {/* TOP (mobile) / LEFT (desktop): Compact 36x36px Item Slots */}
-          <div className="w-full sm:flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {/* LEFT: Compact 36x36px Scrollable Inventory Hotbar Slots */}
+          <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
             {recentSlots.map((toolId, slotIdx) => {
               const resolved = resolveCapytorioPlaceableSpec(toolId);
               if (!resolved) return null;
@@ -240,16 +239,33 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
           </div>
 
           <div
-            className="hidden sm:block w-[2px] h-7 bg-[#111216] border-r border-[#3b3f4a] shrink-0"
+            className="w-[2px] h-7 bg-[#111216] border-r border-[#3b3f4a] shrink-0"
             aria-hidden="true"
           />
 
-          {/* BOTTOM (mobile) / RIGHT (desktop): Core Commands with clear labels on mobile */}
-          <div
-            className={`w-full pt-1 border-t border-[#2c303a] grid ${
-              (snap.pocketItems.rocket_part ?? 0) > 0 ? 'grid-cols-6' : 'grid-cols-5'
-            } gap-1 sm:w-auto sm:pt-0 sm:border-t-0 sm:flex sm:items-center sm:shrink-0`}
-          >
+          {/* RIGHT: Compact Single-Row Icon-Only Commands (Character, Rotate, Inspect, Copy) */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="capytorio-drawer-inventory-btn"
+              title="Character (Inventory & Crafting) [I]"
+              aria-label="Character Inventory and Crafting"
+              onClick={() => {
+                if (drawerTab === 'inventory' || drawerTab === 'craft') {
+                  setDrawerTab('none');
+                } else {
+                  toggleTab('inventory');
+                }
+              }}
+              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
+                drawerTab === 'inventory' || drawerTab === 'craft'
+                  ? FACTORIO_BTN_ACTIVE
+                  : FACTORIO_BTN_IDLE
+              }`}
+            >
+              <Package className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               data-testid="capytorio-rotate-btn"
@@ -260,26 +276,20 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                     ? `Rotate Selected ${inspectedSpec?.shortName ?? 'Building'} (${dirLabel}) [R]`
                     : `Rotate Placement Direction (${dirLabel}) [R]`
               }
+              aria-label={
+                clip.toolState === 'paste' ? 'Rotate Blueprint 90°' : `Rotate (${dirLabel})`
+              }
               onClick={onRotateDir}
-              className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] font-mono font-semibold whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${FACTORIO_BTN_IDLE}`}
+              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_BTN_IDLE}`}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>
-                {clip.toolState === 'paste' ? (
-                  '90°'
-                ) : (
-                  <>
-                    <span className="sm:hidden">Rot </span>
-                    {dirLabel}
-                  </>
-                )}
-              </span>
+              <RotateCcw className="w-4 h-4" />
             </button>
 
             <button
               type="button"
               data-testid="capytorio-drawer-inspect-btn"
               title="Inspect Tile, Resource, Tree, or Building"
+              aria-label="Inspect"
               onClick={() => {
                 if (drawerTab === 'inspect') {
                   setDrawerTab('none');
@@ -291,46 +301,20 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   onSelectTool('mine');
                 }
               }}
-              className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] font-semibold whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${
+              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                 drawerTab === 'inspect' || (!isClipboardActive && snap.selectedTool === 'mine')
                   ? FACTORIO_BTN_ACTIVE
                   : FACTORIO_BTN_IDLE
               }`}
             >
-              <Search className="w-3.5 h-3.5" />
-              <span>Inspect</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="capytorio-drawer-inventory-btn"
-              title="Character Inventory [I]"
-              onClick={() => toggleTab('inventory')}
-              className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] font-semibold whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${
-                drawerTab === 'inventory' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" />
-              <span>Inv</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="capytorio-drawer-craft-btn"
-              title="Crafting Workbench"
-              onClick={() => toggleTab('craft')}
-              className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] font-semibold whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${
-                drawerTab === 'craft' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-              }`}
-            >
-              <Hammer className="w-3.5 h-3.5" />
-              <span>Craft</span>
+              <Search className="w-4 h-4" />
             </button>
 
             <button
               type="button"
               data-testid="capytorio-clipboard-btn"
               title="Cut / Copy / Paste & Blueprint Library [Ctrl+C / Ctrl+X / Ctrl+V / B]"
+              aria-label="Copy and Blueprints"
               onClick={() => {
                 if (isClipboardActive) {
                   onClearClipboard();
@@ -339,25 +323,25 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   onSetClipboardMode('select_copy', clip.selectionShape);
                 }
               }}
-              className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] font-semibold whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${
+              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                 isClipboardActive || drawerTab === 'blueprints'
                   ? FACTORIO_BTN_ACTIVE
                   : FACTORIO_BTN_IDLE
               }`}
             >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy</span>
+              <Copy className="w-4 h-4" />
             </button>
 
             {(snap.pocketItems.rocket_part ?? 0) > 0 && (
               <button
                 type="button"
                 data-testid="capytorio-launch-rocket-btn"
+                title="Launch Rocket"
+                aria-label="Launch Rocket"
                 onClick={onLaunchRocket}
-                className={`h-9 px-1 sm:px-2 rounded-[2px] text-[9px] whitespace-nowrap cursor-pointer flex flex-col items-center justify-center leading-tight ${FACTORIO_BTN_ACTIVE}`}
+                className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_BTN_ACTIVE}`}
               >
-                <Rocket className="w-3.5 h-3.5" />
-                <span>Launch</span>
+                <Rocket className="w-4 h-4" />
               </button>
             )}
           </div>

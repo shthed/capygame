@@ -107,6 +107,7 @@ const LazyCapyTutorialBanner = React.lazy(() =>
 const LazyCapyJsonConfigModal = React.lazy(() =>
   import('./CapyJsonConfigModal').then((m) => ({ default: m.CapyJsonConfigModal }))
 );
+import type { SettingsTabId } from './CapySettingsModal';
 const LazyCapySettingsModal = React.lazy(() =>
   import('./CapySettingsModal').then((m) => ({ default: m.CapySettingsModal }))
 );
@@ -163,11 +164,12 @@ import {
   Shuffle,
   Maximize2,
   Minimize2,
-  FastForward,
-  Rewind,
   Orbit,
   MoveRight,
   HelpCircle,
+  BookOpen,
+  Eye,
+  Globe,
 } from 'lucide-react';
 
 type DockTab = 'modes' | 'build' | 'dna' | 'upgrades' | 'wardrobe';
@@ -359,6 +361,11 @@ export const CapyGameView: React.FC = () => {
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('gameplay');
+  const openSettingsModal = useCallback((tab: SettingsTabId = 'gameplay') => {
+    setSettingsInitialTab(tab);
+    setIsSettingsOpen(true);
+  }, []);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState<boolean>(false);
   const [isTermsOpen, setIsTermsOpen] = useState<boolean>(false);
   const [isBountiesOpen, setIsBountiesOpen] = useState<boolean>(false);
@@ -884,6 +891,8 @@ export const CapyGameView: React.FC = () => {
     | 'onFuelGenerator'
     | 'onInsertInputs'
     | 'onTakeOutputs'
+    | 'onTakeLandingPadItems'
+    | 'onDepositLandingPadItems'
     | 'onRotateMachineAt'
     | 'onSelectAssemblerRecipe'
     | 'onToggleAltMode'
@@ -1200,7 +1209,27 @@ export const CapyGameView: React.FC = () => {
       onTakeOutputs: (gx, gz) => {
         const taken = managerRef.current?.takeOutputsCapytorioMachine(gx, gz) ?? 0;
         showToast(
-          taken > 0 ? `Collected +${taken} items from machine` : 'Machine output buffer is empty'
+          taken > 0
+            ? gx === 0 && gz === 0
+              ? `Collected +${taken} starter items from Landing Pad`
+              : `Collected +${taken} items from machine`
+            : 'Storage buffer is empty'
+        );
+      },
+      onTakeLandingPadItems: (itemId) => {
+        const taken = managerRef.current?.takeCapytorioLandingPadItems(itemId) ?? 0;
+        showToast(
+          taken > 0
+            ? `Collected +${taken} item${taken === 1 ? '' : 's'} from Landing Pad`
+            : 'Landing Pad chest is empty'
+        );
+      },
+      onDepositLandingPadItems: (itemId) => {
+        const moved = managerRef.current?.depositCapytorioLandingPadItems(itemId) ?? 0;
+        showToast(
+          moved > 0
+            ? `Stored +${moved} item${moved === 1 ? '' : 's'} in Landing Pad`
+            : 'No pocket items to store'
         );
       },
       onRotateMachineAt: (gx, gz) => {
@@ -3378,6 +3407,7 @@ export const CapyGameView: React.FC = () => {
     if (!isZoneUnlocked('capytorio')) {
       setAllFeaturesUnlocked(true);
     }
+    const curScale = mgr.getUniverseScaleTelemetry();
     AudioService.playUiClick('select');
     setActiveMode('capytorio');
     setStats((prev: PlayerStats) => {
@@ -3385,7 +3415,14 @@ export const CapyGameView: React.FC = () => {
       ProgressionService.saveStats(updated);
       return updated;
     });
-    mgr.enterCapytorio(true);
+    if (curScale.active) {
+      mgr.engageCapytorioLanding({
+        rapidFromUniverse: true,
+        deployLandingPadOnTouchdown: !curScale.isCapytorioOrbitalFlight,
+      });
+    } else {
+      mgr.enterCapytorio(true);
+    }
     setUniverseScale(mgr.getUniverseScaleTelemetry());
   };
 
@@ -4297,21 +4334,81 @@ export const CapyGameView: React.FC = () => {
           Hidden by default for a clean viewport; revealed from top-right Menu.
          ===================================================================== */}
       {!isTopBarVisible && (
-          <div className="fixed top-[calc(0.5rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-30 flex items-center gap-1.5 pointer-events-auto">
-            <button
-              type="button"
-              data-testid="quick-help-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                setIsAboutOpen(true);
-              }}
-              title="About CapyGame & Tutorials"
-              aria-label="Open About CapyGame and Tutorials"
-              className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer"
-            >
-              <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
-              <span>Help</span>
-            </button>
+          <div
+            data-testid="collapsed-top-right-bar"
+            className="fixed top-[calc(0.5rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-30 flex items-center gap-1.5 pointer-events-auto"
+          >
+            {isCapytorioGame &&
+            capytorioSnap &&
+            !webglError &&
+            !isSettingsOpen &&
+            !isAboutOpen &&
+            !isPrivacyOpen &&
+            !isTermsOpen &&
+            !isJsonEditorOpen ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="capytorio-drawer-tech-btn"
+                  title="Technology Research"
+                  onClick={() => {
+                    AudioService.playCapytorioUiClick('tool');
+                    setCapytorioDrawerTab((prev) => (prev === 'tech' ? 'none' : 'tech'));
+                  }}
+                  className={`h-7 px-2 rounded border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                    capytorioDrawerTab === 'tech'
+                      ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
+                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+                  }`}
+                >
+                  <span>Tech</span>
+                  <span className="opacity-80 tabular-nums">
+                    {Math.round(capytorioSnap.activeTechProgress * 100)}%
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-drawer-pedia-btn"
+                  title="Capytoriopedia & Help [Alt + Left-Click anything]"
+                  aria-label="Open Capytoriopedia and Help"
+                  onClick={() => {
+                    AudioService.playCapytorioUiClick('tool');
+                    if (capytorioDrawerTab === 'pedia') {
+                      setCapytorioDrawerTab('none');
+                    } else {
+                      openCapytorioPedia(capytorioPediaEntryId || 'drill', capytorioPediaContextInfo);
+                    }
+                  }}
+                  className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                    capytorioDrawerTab === 'pedia'
+                      ? 'bg-[#e58926] border-[#f8c173] text-[#151618] font-semibold'
+                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+                  }`}
+                >
+                  <BookOpen
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      capytorioDrawerTab === 'pedia' ? 'text-[#151618]' : 'text-amber-300'
+                    }`}
+                  />
+                  <span>Help</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                data-testid="quick-help-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setIsAboutOpen(true);
+                }}
+                title="About CapyGame & Tutorials"
+                aria-label="Open About CapyGame and Tutorials"
+                className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+                <span>Help</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="reveal-top-bar-btn"
@@ -4319,9 +4416,9 @@ export const CapyGameView: React.FC = () => {
                 AudioService.playUiClick('tap');
                 setIsTopBarVisible(true);
               }}
-              title="Show World & Scale Menu Bar"
+              title="Show Menu Bar"
               aria-label="Show Top Menu Bar"
-              className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1.5 shadow-lg cursor-pointer"
+              className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap"
             >
               <Menu className="w-3.5 h-3.5 text-sky-400" />
               <span>Menu</span>
@@ -4817,7 +4914,7 @@ export const CapyGameView: React.FC = () => {
             data-testid="open-settings-btn"
             onClick={() => {
               AudioService.playUiClick('tap');
-              setIsSettingsOpen(true);
+              openSettingsModal('gameplay');
             }}
             title="Settings"
             aria-label="Open Settings"
@@ -4924,6 +5021,75 @@ export const CapyGameView: React.FC = () => {
         </div>
       </nav>
       )}
+
+      {/* CAPYTORIO MENU STRIP (World & Alt tucked cleanly inside the Menu when expanded) */}
+      {isTopBarVisible &&
+        isCapytorioGame &&
+        !universeScale.active &&
+        capytorioSnap &&
+        capytorioDrawerTab === 'none' &&
+        !webglError &&
+        !isSettingsOpen &&
+        !isAboutOpen &&
+        !isPrivacyOpen &&
+        !isTermsOpen &&
+        !isJsonEditorOpen && (
+          <div
+            data-testid="capytorio-menu-strip"
+            aria-label="Capytorio Menu Actions"
+            className="fixed top-[calc(48px+var(--sat))] right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto flex items-center gap-1 p-1 rounded-lg bg-zinc-950/95 border border-white/15 shadow-xl"
+          >
+            <button
+              type="button"
+              data-testid="capytorio-drawer-worldgen-btn"
+              title="Factorio World Generator (Seed, Exchange String, Biomes & 6 Resources)"
+              onClick={() => {
+                AudioService.playCapytorioUiClick('tool');
+                setIsTopBarVisible(false);
+                setCapytorioDrawerTab('worldgen');
+              }}
+              className="h-7 px-2.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-zinc-100 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>World</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="capytorio-alt-mode-btn"
+              aria-pressed={capytorioSnap.altModeEnabled}
+              title={
+                capytorioSnap.altModeEnabled
+                  ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
+                  : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
+              }
+              onClick={capytorioHudActions.onToggleAltMode}
+              className={`h-7 px-2.5 rounded border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                capytorioSnap.altModeEnabled
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-zinc-900 hover:bg-zinc-800 border-white/12 text-zinc-300'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>Alt: {capytorioSnap.altModeEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="capytorio-menu-settings-btn"
+              title="Open Capytorio Settings"
+              onClick={() => {
+                AudioService.playCapytorioUiClick('tool');
+                setIsTopBarVisible(false);
+                openSettingsModal('capytorio');
+              }}
+              className="h-7 px-2.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-zinc-200 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Factory className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Factory Settings</span>
+            </button>
+          </div>
+        )}
 
       {/* TOP-ANCHORED PERFORMANCE LOG POPOVER (Lazily Loaded) */}
       {isPerfLogOpen && (
@@ -5392,7 +5558,7 @@ export const CapyGameView: React.FC = () => {
           />
         )}
 
-      {/* Compact Bottom-Right Zoom In / Zoom Out Controls (Continuous Ground -> Orbit -> Cosmos) */}
+      {/* Unified Bottom-Right Zoom, UFO & Space Control Rail (Anchored identically from Surface to Multiverse) */}
       {!isFirstRunSetupOpen &&
         !webglError &&
         !isJsonEditorOpen &&
@@ -5408,31 +5574,86 @@ export const CapyGameView: React.FC = () => {
           activeMode === 'capytorio' &&
           capytorioDrawerTab !== 'none'
         ) && (() => {
-          const isCapytorioCompactZoom =
-            cosmicStage === 'playing' && !universeScale.active && activeMode === 'capytorio';
-          let positionClass = 'bottom-[calc(0.75rem+var(--sab))] right-[calc(0.75rem+var(--sar))]';
-          if (universeScale.active) {
-            positionClass =
-              'bottom-[calc(150px+var(--sab))] sm:bottom-[calc(96px+var(--sab))] right-[calc(0.5rem+var(--sar))]';
-          } else if (isCapytorioCompactZoom) {
-            positionClass =
-              'bottom-[calc(132px+var(--sab))] sm:bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]';
-          } else if (showTouchDpad) {
-            positionClass = 'bottom-[calc(104px+var(--sab))] right-[calc(0.75rem+var(--sar))]';
-          } else if (gameSettings.touchControlsMode !== 'hidden') {
-            positionClass = 'bottom-[calc(68px+var(--sab))] right-[calc(0.75rem+var(--sar))]';
-          }
+          const showUfoRailActions =
+            cosmicStage === 'playing' &&
+            !universeScale.active &&
+            (isCapytorioGame || activeMode === 'sanctuary');
+          const showSpaceRailControls = universeScale.active;
+          const activeVel =
+            universeScale.autoZoomDir === 0 ? 0 : universeScale.cruiseVelocityLogPerSec;
+          const isSpacePaused = universeScale.autoZoomDir === 0 || Math.abs(activeVel) < 0.05;
+          const isSpiral =
+            (universeScale.flightTrajectory ?? gameSettings.flightTrajectory ?? 'spiral') ===
+            'spiral';
+
+          // Keep the bottom-right zoom rail locked at the exact same bottom/right anchor
+          // across Capytorio, Sanctuary, and Space so holding/tapping '-' never shifts position.
+          const positionClass =
+            !universeScale.active && showTouchDpad
+              ? 'bottom-[calc(104px+var(--sab))] right-[calc(0.5rem+var(--sar))]'
+              : 'bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]';
+
           return (
             <div
               data-testid="mobile-zoom-controls"
-              aria-label="Camera Zoom Controls"
-              className={`${
-                isCapytorioCompactZoom
-                  ? 'fixed z-30 pointer-events-auto flex flex-col gap-0.5 p-0.5 rounded-[3px] bg-[#1f2126]/95 border-2 border-[#3c4049] border-t-[#545966] border-l-[#4c515c] border-b-[#111216] border-r-[#111216] shadow-[0_8px_22px_rgba(0,0,0,0.65)] select-none'
-                  : 'lg:hidden fixed z-30 pointer-events-auto flex flex-col gap-1 p-1 rounded-xl bg-zinc-950/92 border border-white/15 shadow-xl select-none'
-              } ${positionClass}`}
+              aria-label={
+                showSpaceRailControls
+                  ? 'Space Zoom, Flight Path, and Playback Controls'
+                  : 'Camera Zoom and UFO Flight Controls'
+              }
+              className={`fixed z-30 pointer-events-auto flex flex-col gap-0.5 p-0.5 rounded-[3px] bg-[#1f2126]/95 border-2 border-[#3c4049] border-t-[#545966] border-l-[#4c515c] border-b-[#111216] border-r-[#111216] shadow-[0_8px_22px_rgba(0,0,0,0.65)] select-none ${positionClass}`}
             >
+              {showUfoRailActions && (
+                <TelemetryReadout
+                  variant="ufo_rail_actions"
+                  store={telemetryStore}
+                  compact={true}
+                  framed={false}
+                  onEnterOrbitFromUfo={() => {
+                    managerRef.current?.enterOrbitFromAirFlight();
+                  }}
+                  onFlyUfoHome={() => {
+                    managerRef.current?.flyAirFlightUfoHome();
+                  }}
+                />
+              )}
+
+              {showSpaceRailControls && (
+                <button
+                  key="trajectory"
+                  type="button"
+                  data-testid="toggle-flight-trajectory-btn"
+                  aria-pressed={isSpiral}
+                  onClick={() => {
+                    const next = isSpiral ? 'straight' : 'spiral';
+                    updateGameSettings({
+                      flightTrajectory: next,
+                      flightTrajectoryUserSelected: true,
+                    });
+                    managerRef.current?.setFlightTrajectory(next);
+                  }}
+                  title={
+                    isSpiral
+                      ? 'Spiral Flight: Curves 360° around each zoom level (tap for Straight)'
+                      : 'Straight Flight: Direct path (tap for 360° Spiral curve)'
+                  }
+                  aria-label={`Flight Path: ${isSpiral ? 'Spiral' : 'Straight'}`}
+                  className={`w-8 h-8 rounded-[2px] flex items-center justify-center cursor-pointer transition-colors ${
+                    isSpiral
+                      ? 'bg-[#2e2046] hover:bg-[#3c2a5c] border border-[#a78bfa]/75 border-b-[#140e21] border-r-[#140e21] text-[#ddd6fe]'
+                      : 'bg-[#2b2e35] hover:bg-[#393d46] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#7dd3fc]'
+                  }`}
+                >
+                  {isSpiral ? (
+                    <Orbit className="w-3.5 h-3.5" />
+                  ) : (
+                    <MoveRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
               <button
+                key="zoom-in"
                 type="button"
                 data-testid="mobile-zoom-in-btn"
                 aria-label="Zoom In"
@@ -5442,15 +5663,36 @@ export const CapyGameView: React.FC = () => {
                 onPointerUp={stopMobileZoomHold}
                 onPointerLeave={stopMobileZoomHold}
                 onPointerCancel={stopMobileZoomHold}
-                className={
-                  isCapytorioCompactZoom
-                    ? 'w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer'
-                    : 'w-10 h-10 rounded-lg bg-zinc-900 hover:bg-zinc-800 active:bg-sky-500/30 border border-white/12 text-zinc-100 flex items-center justify-center cursor-pointer'
-                }
+                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer"
               >
-                <Plus className={isCapytorioCompactZoom ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                <Plus className="w-3.5 h-3.5" />
               </button>
+
+              {showSpaceRailControls && (
+                <button
+                  key="space-play-pause"
+                  type="button"
+                  data-testid="speed-play-pause-btn"
+                  onClick={() => managerRef.current?.applyMediaSpeedControl('play_pause')}
+                  title={isSpacePaused ? 'Play' : 'Pause'}
+                  aria-label={isSpacePaused ? 'Play' : 'Pause'}
+                  aria-pressed={!isSpacePaused}
+                  className={`w-8 h-8 rounded-[2px] flex items-center justify-center cursor-pointer transition-colors ${
+                    !isSpacePaused
+                      ? 'bg-[#1a303a] hover:bg-[#22414f] border border-[#38bdf8]/75 border-b-[#0e1b22] border-r-[#0e1b22] text-[#7dd3fc]'
+                      : 'bg-[#193524] hover:bg-[#224731] border border-[#4ade80]/70 border-b-[#0d1c13] border-r-[#0d1c13] text-[#86efac]'
+                  }`}
+                >
+                  {isSpacePaused ? (
+                    <Play className="w-3.5 h-3.5" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
               <button
+                key="zoom-out"
                 type="button"
                 data-testid="mobile-zoom-out-btn"
                 aria-label="Zoom Out to Orbit"
@@ -5460,13 +5702,9 @@ export const CapyGameView: React.FC = () => {
                 onPointerUp={stopMobileZoomHold}
                 onPointerLeave={stopMobileZoomHold}
                 onPointerCancel={stopMobileZoomHold}
-                className={
-                  isCapytorioCompactZoom
-                    ? 'w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer'
-                    : 'w-10 h-10 rounded-lg bg-zinc-900 hover:bg-zinc-800 active:bg-sky-500/30 border border-white/12 text-zinc-100 flex items-center justify-center cursor-pointer'
-                }
+                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer"
               >
-                <Minus className={isCapytorioCompactZoom ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                <Minus className="w-3.5 h-3.5" />
               </button>
             </div>
           );
@@ -5530,6 +5768,7 @@ export const CapyGameView: React.FC = () => {
             <LazyCapytorioHud
               snap={capytorioSnap}
               isTopBarVisible={isTopBarVisible}
+              telemetryStore={telemetryStore}
               isPaused={isGamePaused}
               onTogglePause={toggleGamePause}
               pointerHoverActive={capytorioPointerHoverActive}
@@ -5620,7 +5859,7 @@ export const CapyGameView: React.FC = () => {
             onStartTutorial={handleStartTutorial}
             onOpenSettings={() => {
               setIsAboutOpen(false);
-              setIsSettingsOpen(true);
+              openSettingsModal('gameplay');
             }}
             onOpenPrivacy={() => {
               setIsAboutOpen(false);
@@ -5650,6 +5889,10 @@ export const CapyGameView: React.FC = () => {
             isSaveJsonPasteOpen={isSaveJsonPasteOpen}
             saveJsonDraft={saveJsonDraft}
             savePortabilityFeedback={savePortabilityFeedback}
+            initialTab={settingsInitialTab}
+            capytorioAltModeEnabled={capytorioSnap?.altModeEnabled ?? true}
+            capytorioMapPreset={capytorioSnap?.mapGen?.preset}
+            capytorioMapSeed={capytorioSnap?.mapGen?.seed}
             onClose={() => setIsSettingsOpen(false)}
             onUpdateGameSettings={updateGameSettings}
             onSwitchToBasicMode={() => {
@@ -5669,6 +5912,15 @@ export const CapyGameView: React.FC = () => {
             onSetCapytorioBeltEndSpill={(nextSpill) => {
               updateGameSettings({ capytorioBeltEndSpill: nextSpill });
               managerRef.current?.setCapytorioBeltEndSpill(nextSpill);
+            }}
+            onToggleCapytorioAltMode={capytorioHudActions.onToggleAltMode}
+            onOpenCapytorioWorldGen={() => {
+              setIsSettingsOpen(false);
+              setIsTopBarVisible(false);
+              if (activeMode !== 'capytorio') {
+                handleSwitchTopLevelGame('capytorio');
+              }
+              setCapytorioDrawerTab('worldgen');
             }}
             onReturnToCapytorioBeacon={() => {
               managerRef.current?.returnToCapytorioBeacon();
@@ -5739,121 +5991,6 @@ export const CapyGameView: React.FC = () => {
         </Suspense>
       )}
 
-      {/* =====================================================================
-          BOTTOM-RIGHT FLIGHT CONTROLS: STRAIGHT/SPIRAL TOGGLE + 3 SPEED BUTTONS
-          Just 3 speed buttons (Rewind, Play/Pause, Fast Forward) + Straight/Spiral toggle.
-         ===================================================================== */}
-      {universeScale.active &&
-        !isFirstRunSetupOpen &&
-        !webglError &&
-        !isJsonEditorOpen &&
-        !isSettingsOpen &&
-        !isAboutOpen &&
-        !isDebugReportOpen &&
-        !isMenuOpen &&
-        !isOpticsOpen && (() => {
-          const activeVel =
-            universeScale.autoZoomDir === 0 ? 0 : universeScale.cruiseVelocityLogPerSec;
-          const isPaused = universeScale.autoZoomDir === 0 || Math.abs(activeVel) < 0.05;
-          const isRewinding = !isPaused && activeVel > 0;
-          const isFastForward = !isPaused && activeVel < 0;
-          const isSpiral =
-            (universeScale.flightTrajectory ?? gameSettings.flightTrajectory ?? 'spiral') ===
-            'spiral';
-          return (
-            <aside
-              data-testid="right-flight-speed-panel"
-              aria-label="Flight Trajectory and Speed Controls"
-              className="fixed right-2 bottom-[62px] sm:bottom-2 hud-safe-flight-panel z-30 pointer-events-auto flex flex-col items-end gap-1.5 select-none"
-            >
-              <button
-                type="button"
-                data-testid="toggle-flight-trajectory-btn"
-                aria-pressed={isSpiral}
-                onClick={() => {
-                  const next = isSpiral ? 'straight' : 'spiral';
-                  updateGameSettings({
-                    flightTrajectory: next,
-                    flightTrajectoryUserSelected: true,
-                  });
-                  managerRef.current?.setFlightTrajectory(next);
-                }}
-                title={
-                  isSpiral
-                    ? 'Spiral Flight: Curves 360° around each zoom level (tap for Straight)'
-                    : 'Straight Flight: Direct path (tap for 360° Spiral curve)'
-                }
-                aria-label={`Flight Path: ${isSpiral ? 'Spiral' : 'Straight'}`}
-                className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] font-medium shadow-lg cursor-pointer transition-colors whitespace-nowrap ${
-                  isSpiral
-                    ? 'bg-violet-500/25 border-violet-400/60 text-violet-100'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-200'
-                }`}
-              >
-                {isSpiral ? (
-                  <Orbit className="w-3.5 h-3.5 text-violet-300 shrink-0" />
-                ) : (
-                  <MoveRight className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                )}
-                <span>{isSpiral ? 'Spiral' : 'Straight'}</span>
-              </button>
-
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950/92 border border-white/15 shadow-xl text-zinc-100">
-                <button
-                  type="button"
-                  data-testid="speed-rewind-btn"
-                  onClick={() => managerRef.current?.applyMediaSpeedControl('rewind')}
-                  title="Rewind"
-                  aria-label="Rewind"
-                  aria-pressed={isRewinding}
-                  className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                    isRewinding
-                      ? 'bg-amber-500/25 border-amber-400/65 text-amber-200'
-                      : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-200'
-                  }`}
-                >
-                  <Rewind className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="speed-play-pause-btn"
-                  onClick={() => managerRef.current?.applyMediaSpeedControl('play_pause')}
-                  title={isPaused ? 'Play' : 'Pause'}
-                  aria-label={isPaused ? 'Play' : 'Pause'}
-                  aria-pressed={!isPaused}
-                  className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                    !isPaused
-                      ? 'bg-cyan-500/25 border-cyan-400/65 text-cyan-200'
-                      : 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
-                  }`}
-                >
-                  {isPaused ? (
-                    <Play className="w-4 h-4" />
-                  ) : (
-                    <Pause className="w-4 h-4" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="speed-fast-forward-btn"
-                  onClick={() => managerRef.current?.applyMediaSpeedControl('fast_forward')}
-                  title="Fast Forward"
-                  aria-label="Fast Forward"
-                  aria-pressed={isFastForward}
-                  className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                    isFastForward
-                      ? 'bg-cyan-500/25 border-cyan-400/65 text-cyan-200'
-                      : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-200'
-                  }`}
-                >
-                  <FastForward className="w-4 h-4" />
-                </button>
-              </div>
-            </aside>
-          );
-        })()}
 
       {/* =====================================================================
           INFINITE ZOOM BOTTOM STATUS BAR & QUICK GAME-SKIP BUTTONS
@@ -5945,10 +6082,22 @@ export const CapyGameView: React.FC = () => {
                     <button
                       type="button"
                       data-testid="chrono-land-capytorio-btn"
-                      onClick={() => managerRef.current?.engageCapytorioLanding()}
-                      className="h-8 px-2.5 sm:px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                      disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                      onClick={() =>
+                        managerRef.current?.engageCapytorioLanding({
+                          rapidFromUniverse: true,
+                          deployLandingPadOnTouchdown: false,
+                        })
+                      }
+                      className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                        universeScale.ufoFlightPhase === 'orbital_descent'
+                          ? 'bg-amber-400/75 text-zinc-950 cursor-default'
+                          : 'bg-amber-400 hover:bg-amber-300 text-zinc-950 cursor-pointer'
+                      }`}
                     >
-                      Land in Capytorio
+                      {universeScale.ufoFlightPhase === 'orbital_descent'
+                        ? 'Descending...'
+                        : 'Land in Capytorio'}
                     </button>
                   ) : (
                     <>
@@ -5967,7 +6116,7 @@ export const CapyGameView: React.FC = () => {
                         type="button"
                         data-testid="flight-strip-go-capytorio-btn"
                         onClick={() => handleSwitchTopLevelGame('capytorio')}
-                        title="Skip straight to Capytorio"
+                        title="Rapid-zoom through the universe to Capytorio and deploy Landing Pad"
                         aria-label="Go to Capytorio"
                         className="h-8 px-2 sm:px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 active:bg-amber-500/40 text-amber-100 border border-amber-400/50 text-[11px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                       >

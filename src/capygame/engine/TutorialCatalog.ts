@@ -47,16 +47,16 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     steps: [
       {
         id: 'cosmic_speed',
-        title: 'Fly Forward & Rewind',
+        title: 'Zoom & Pause Across Scales',
         instruction:
-          'Use the Fast Forward, Play/Pause, and Rewind buttons at the bottom-right (or scroll your mouse wheel) to cruise smoothly across scales.',
-        controlHint: 'Wheel / Bottom-Right Controls',
+          'Use the +, Play/Pause, and - buttons at the bottom-right (or scroll your mouse wheel) to zoom smoothly from the surface all the way to the multiverse.',
+        controlHint: 'Wheel / Bottom-Right +, Pause, - Rail',
       },
       {
         id: 'cosmic_spiral',
         title: 'Switch Between Spiral & Straight',
         instruction:
-          'Tap the Spiral / Straight toggle above the speed buttons to orbit 360° around each cosmic band or fly straight through.',
+          'Tap the Spiral / Straight toggle above the + / - zoom buttons to orbit 360° around each cosmic band or fly straight through.',
         controlHint: 'Spiral Toggle · Drag or M to Look',
       },
       {

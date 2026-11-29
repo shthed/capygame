@@ -72,13 +72,17 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     throw new Error(`Expected advanced buttons hidden in Basic Mode (optics=${basicOpticsCount}, json=${basicJsonCount})`);
   }
 
-  // Verify top-right Fullscreen button, bottom-right Straight/Spiral toggle + 3 speed buttons (Rewind, Play/Pause, Fast Forward), and ZERO sliders/duplicate controls
+  // Verify top-right Fullscreen button, unified bottom-right rail (Straight/Spiral above +, Play/Pause between +/-), and ZERO duplicate rewind/fast-forward/sliders
   const fullscreenBtn = page.getByTestId('toggle-fullscreen-btn');
   await fullscreenBtn.waitFor({ state: 'visible', timeout: 5000 });
   const fullscreenBox = await fullscreenBtn.boundingBox();
-  const speedPanel = page.getByTestId('right-flight-speed-panel');
-  await speedPanel.waitFor({ state: 'visible', timeout: 5000 });
-  const speedPanelBox = await speedPanel.boundingBox();
+  const zoomRail = page.getByTestId('mobile-zoom-controls');
+  await zoomRail.waitFor({ state: 'visible', timeout: 5000 });
+  const zoomRailBox = await zoomRail.boundingBox();
+  const trajBox = await page.getByTestId('toggle-flight-trajectory-btn').boundingBox();
+  const zoomInBox = await page.getByTestId('mobile-zoom-in-btn').boundingBox();
+  const playPauseBox = await page.getByTestId('speed-play-pause-btn').boundingBox();
+  const zoomOutBox = await page.getByTestId('mobile-zoom-out-btn').boundingBox();
   const hudCounts = await page.evaluate(() => ({
     zoomOut: document.querySelectorAll('[data-testid="scale-zoom-out-btn"]').length,
     zoomIn: document.querySelectorAll('[data-testid="scale-zoom-in-btn"]').length,
@@ -101,12 +105,14 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     fullscreenBox.y >= 44 ||
     fullscreenBox.x < hudCounts.viewportW * 0.78 ||
     fullscreenBox.x + fullscreenBox.width > hudCounts.viewportW ||
-    !speedPanelBox ||
-    speedPanelBox.x < hudCounts.viewportW * 0.6 ||
-    speedPanelBox.x + speedPanelBox.width < hudCounts.viewportW - 16 ||
-    speedPanelBox.y < hudCounts.viewportH * 0.72 ||
+    !zoomRailBox ||
+    !trajBox ||
+    !zoomInBox ||
+    !playPauseBox ||
+    !zoomOutBox ||
+    !(trajBox.y < zoomInBox.y && zoomInBox.y < playPauseBox.y && playPauseBox.y < zoomOutBox.y) ||
     !flightStripBox ||
-    flightStripBox.x + flightStripBox.width > speedPanelBox.x - 4 ||
+    zoomRailBox.y + zoomRailBox.height > flightStripBox.y + 2 ||
     hudCounts.zoomOut !== 0 ||
     hudCounts.zoomIn !== 0 ||
     hudCounts.sliderCount !== 0 ||
@@ -115,22 +121,22 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     hudCounts.basicHover !== 0 ||
     hudCounts.basicFaster !== 0 ||
     hudCounts.advThrottle !== 0 ||
-    hudCounts.rewindBtn !== 1 ||
+    hudCounts.rewindBtn !== 0 ||
     hudCounts.playPauseBtn !== 1 ||
-    hudCounts.fastFwdBtn !== 1 ||
+    hudCounts.fastFwdBtn !== 0 ||
     hudCounts.trajBtn !== 1
   ) {
     throw new Error(
-      `Expected top-right Fullscreen, bottom-right Straight/Spiral + 3 speed buttons & zero sliders/duplicates, got fs=${JSON.stringify(fullscreenBox)}, speed=${JSON.stringify(speedPanelBox)}, strip=${JSON.stringify(flightStripBox)}, counts=${JSON.stringify(hudCounts)}`
+      `Expected unified bottom-right rail (Spiral/Straight -> + -> Pause -> -) with zero duplicate rewind/fast-forward, got fs=${JSON.stringify(fullscreenBox)}, rail=${JSON.stringify(zoomRailBox)}, strip=${JSON.stringify(flightStripBox)}, counts=${JSON.stringify(hudCounts)}`
     );
   }
 
-  // Test 3 speed buttons + Straight/Spiral toggle + 360-degree per-zoom-band spiral flight curve!
-  await page.getByTestId('speed-fast-forward-btn').click({ force: true });
+  // Test unified +, Play/Pause, - buttons + Straight/Spiral toggle + 360-degree per-zoom-band spiral flight curve!
+  await page.getByTestId('mobile-zoom-in-btn').click({ force: true });
   await page.waitForTimeout(80);
-  const ffVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
-  if (typeof ffVel !== 'number' || ffVel >= 0) {
-    throw new Error(`Expected Fast Forward button to set negative inward cruise velocity, got ${ffVel}`);
+  const inVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
+  if (typeof inVel !== 'number' || inVel >= 0) {
+    throw new Error(`Expected + zoom-in button to set negative inward cruise velocity, got ${inVel}`);
   }
   await page.getByTestId('speed-play-pause-btn').click({ force: true });
   await page.waitForTimeout(80);
@@ -138,11 +144,11 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   if (pausedVel !== 0) {
     throw new Error(`Expected Play/Pause button to pause cruise velocity to 0, got ${pausedVel}`);
   }
-  await page.getByTestId('speed-rewind-btn').click({ force: true });
+  await page.getByTestId('mobile-zoom-out-btn').click({ force: true });
   await page.waitForTimeout(80);
-  const rwVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
-  if (typeof rwVel !== 'number' || rwVel <= 0) {
-    throw new Error(`Expected Rewind button to set positive outward cruise velocity, got ${rwVel}`);
+  const outVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
+  if (typeof outVel !== 'number' || outVel <= 0) {
+    throw new Error(`Expected - zoom-out button to set positive outward cruise velocity, got ${outVel}`);
   }
   await page.getByTestId('speed-play-pause-btn').click({ force: true });
 
@@ -181,7 +187,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
   }
   console.log(
-    `✓ Basic Mode HUD verified: top-right Fullscreen, 3 speed buttons (Rewind/Play-Pause/Fast Forward) & Spiral 360° orbit (delta=${spiralSweep.yawDelta.toFixed(2)} rad)`
+    `✓ Basic Mode HUD verified: top-right Fullscreen, unified bottom-right rail (Spiral/Straight -> + -> Pause -> -) & Spiral 360° orbit (delta=${spiralSweep.yawDelta.toFixed(2)} rad)`
   );
 
   // Open Zoom Explorer and verify single-column scrollable list of 27 zoom levels with real thumbnails
@@ -1298,12 +1304,17 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('open-settings-btn').click({ force: true });
   const settingsModal = page.getByTestId('capygame-settings-modal');
   await settingsModal.waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('settings-tablist').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('settings-toggle-chase-cam').click({ force: true });
   await page.waitForTimeout(60);
   await page.getByTestId('settings-toggle-chase-cam').click({ force: true });
+  await page.getByTestId('settings-tab-capytorio').click({ force: true });
+  await page.getByTestId('settings-capytorio-camera-mode').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('settings-tab-graphics').click({ force: true });
   await page.getByTestId('settings-lod-tier-1').click({ force: true });
   await page.waitForTimeout(60);
   await page.getByTestId('settings-toggle-auto-lod').click({ force: true });
+  await page.getByTestId('settings-tab-world').click({ force: true });
   await page.getByTestId('settings-weather-storm').click({ force: true });
   await page.waitForTimeout(60);
   await page.getByTestId('settings-weather-rain').click({ force: true });
@@ -1312,9 +1323,13 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('settings-toggle-daynight').click({ force: true });
   await page.waitForTimeout(60);
   await page.getByTestId('settings-toggle-daynight').click({ force: true });
+  await page.getByTestId('settings-tab-audio').click({ force: true });
+  await page.getByTestId('settings-audio-mixer-panel').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('settings-tab-saves').click({ force: true });
+  await page.getByTestId('settings-pwa-panel').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('close-settings-btn').click({ force: true });
   await settingsModal.waitFor({ state: 'hidden', timeout: 5000 });
-  console.log('✓ Settings Page camera, 60 FPS Dynamic LOD, Day/Night & Weather controls verified and closed');
+  console.log('✓ Settings Page tabs (Gameplay, Graphics, World, Audio, Saves & App) verified and closed');
 
   // 11. Verify Overview / About modal opens with unified CapyGame branding & Privacy Policy viewer
   await page.getByTestId('open-about-btn').click({ force: true });
@@ -2173,6 +2188,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   }
   await page.getByTestId('open-settings-btn').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('open-settings-btn').click({ force: true, timeout: 10000 });
+  await page.getByTestId('settings-tab-graphics').click({ force: true });
   await page.getByTestId('settings-gpu-engine-panel').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('settings-gpu-filter-golden_hour').click({ force: true });
   await page.getByTestId('settings-tonemap-aces').click({ force: true });
@@ -2301,9 +2317,11 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('capytorio-drawer-inventory').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('capytorio-inv-machine-belt').click({ force: true });
 
-  // Switch Factorio Crafting tab -> Logistics & Production
-  await page.getByTestId('capytorio-drawer-craft-btn').click({ force: true });
-  await page.getByTestId('capytorio-drawer-craft').waitFor({ state: 'visible', timeout: 5000 });
+  // Switch Factorio Crafting tab -> Logistics & Production (same Character window)
+  const charCraftTab = page.getByTestId('capytorio-character-tab-craft');
+  if (await charCraftTab.isVisible().catch(() => false)) {
+    await charCraftTab.click({ force: true });
+  }
   await page.getByTestId('capytorio-craft-tab-logistics').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('capytorio-craft-tab-logistics').click({ force: true });
   await page.getByTestId('capytorio-craft-tab-production').click({ force: true });

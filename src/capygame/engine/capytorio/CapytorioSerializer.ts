@@ -47,6 +47,7 @@ export interface CapytorioSerializerHost {
   recentTools: string[];
   pocketItems: Partial<Record<CapytorioItemId, number>>;
   pocketMachines: Partial<Record<CapytorioMachineType, number>>;
+  landingPadStorage: Partial<Record<CapytorioItemId, number>>;
   unlockedTechs: Set<CapytorioTechId>;
   activeTechId: CapytorioTechId | null;
   techDelivered: Partial<Record<CapytorioItemId, number>>;
@@ -164,6 +165,7 @@ export function serializeCapytorioEngineState(
     recentTools: host.getRecentTools(),
     pocketItems: { ...host.pocketItems },
     pocketMachines: { ...host.pocketMachines },
+    landingPadStorage: { ...host.landingPadStorage },
     unlockedTechs: Array.from(host.unlockedTechs),
     activeTechId: host.activeTechId,
     techDelivered: { ...host.techDelivered },
@@ -198,6 +200,9 @@ export function hydrateCapytorioEngineState(
   for (const k of Object.keys(host.pocketItems) as CapytorioItemId[]) {
     delete host.pocketItems[k];
   }
+  for (const k of Object.keys(host.landingPadStorage) as CapytorioItemId[]) {
+    delete host.landingPadStorage[k];
+  }
   for (const m of CAPYTORIO_HOTBAR_ORDER) {
     host.pocketMachines[m] = 0;
   }
@@ -206,6 +211,13 @@ export function hydrateCapytorioEngineState(
     for (const [k, v] of Object.entries(raw.pocketItems) as Array<[CapytorioItemId, number]>) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
         host.pocketItems[k] = Math.round(v);
+      }
+    }
+  }
+  if (raw.landingPadStorage) {
+    for (const [k, v] of Object.entries(raw.landingPadStorage) as Array<[CapytorioItemId, number]>) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        host.landingPadStorage[k] = Math.round(v);
       }
     }
   }

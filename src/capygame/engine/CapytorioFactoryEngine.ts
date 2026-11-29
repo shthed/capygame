@@ -5,6 +5,11 @@ import {
   CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_HOTBAR_ORDER,
+  CAPYTORIO_LANDING_PAD_GX,
+  CAPYTORIO_LANDING_PAD_GZ,
+  CAPYTORIO_LANDING_PAD_POWER_MW,
+  CAPYTORIO_LANDING_PAD_STARTER_ITEMS,
+  CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
@@ -332,6 +337,7 @@ export interface CapytorioSerializedState {
   recentTools?: string[];
   pocketItems: Partial<Record<CapytorioItemId, number>>;
   pocketMachines: Partial<Record<CapytorioMachineType, number>>;
+  landingPadStorage?: Partial<Record<CapytorioItemId, number>>;
   unlockedTechs: CapytorioTechId[];
   activeTechId: CapytorioTechId | null;
   techDelivered: Partial<Record<CapytorioItemId, number>>;
@@ -434,6 +440,12 @@ export interface CapytorioTileInspection {
   spilledItems: CapytorioTileItemCount[];
   spilledTotalCount: number;
   isBeacon: boolean;
+  landingPad: {
+    powerSupplyMw: number;
+    storedTotal: number;
+    capacity: number;
+    items: CapytorioTileItemCount[];
+  } | null;
   terrainName: string;
   actionHint: string;
 }
@@ -556,6 +568,8 @@ export interface CapytorioUiSnapshot {
   };
   pocketItems: Partial<Record<CapytorioItemId, number>>;
   pocketMachines: Partial<Record<CapytorioMachineType, number>>;
+  landingPadStorage: Partial<Record<CapytorioItemId, number>>;
+  landingPadStoredCount: number;
   activeTechId: CapytorioTechId | null;
   activeTechName: string;
   activeTechProgress: number;
@@ -869,6 +883,7 @@ export class CapytorioFactoryEngine {
   private readonly harvestedTrees = new Set<string>();
   private readonly pocketItems: Partial<Record<CapytorioItemId, number>> = {};
   private readonly pocketMachines: Partial<Record<CapytorioMachineType, number>> = {};
+  public readonly landingPadStorage: Partial<Record<CapytorioItemId, number>> = {};
   private readonly unlockedTechs = new Set<CapytorioTechId>();
   private readonly completedMilestones = new Set<string>();
   private activeTechId: CapytorioTechId | null = getDefaultTechId();
@@ -1056,6 +1071,7 @@ export class CapytorioFactoryEngine {
       harvestedTrees: this.harvestedTrees,
       pocketItems: this.pocketItems,
       pocketMachines: this.pocketMachines,
+      landingPadStorage: this.landingPadStorage,
       unlockedTechs: this.unlockedTechs,
       completedMilestones: this.completedMilestones,
       craftingQueue: this.craftingQueue,
@@ -1323,14 +1339,21 @@ export class CapytorioFactoryEngine {
     for (const k of Object.keys(this.pocketItems) as CapytorioItemId[]) {
       delete this.pocketItems[k];
     }
+    for (const k of Object.keys(this.landingPadStorage) as CapytorioItemId[]) {
+      delete this.landingPadStorage[k];
+    }
     for (const m of CAPYTORIO_HOTBAR_ORDER) {
       this.pocketMachines[m] = CAPYTORIO_MACHINE_SPECS[m].starterCount;
     }
-    // Generous fun & easy starter kit materials!
-    this.pocketItems.iron_plate = 24;
-    this.pocketItems.copper_plate = 16;
-    this.pocketItems.coal = 16;
-    this.pocketItems.iron_gear = 8;
+    // Starter crafting supplies live inside the Landing Pad storage chest at (0, 0) so kids can
+    // inspect, grab, or feed them straight out of the powered home pad.
+    for (const [itemId, qty] of Object.entries(CAPYTORIO_LANDING_PAD_STARTER_ITEMS) as Array<
+      [CapytorioItemId, number]
+    >) {
+      if (qty > 0) {
+        this.landingPadStorage[itemId] = qty;
+      }
+    }
 
     this.unlockedTechs.clear();
     this.completedMilestones.clear();
@@ -3325,12 +3348,110 @@ export class CapytorioFactoryEngine {
     return 0;
   }
 
+  public getLandingPadStoredCount(): number {
+    let total = 0;
+    for (const k in this.landingPadStorage) {
+      const qty = this.landingPadStorage[k as CapytorioItemId] ?? 0;
+      if (qty > 0) total += qty;
+    }
+    return total;
+  }
+
+  public getLandingPadItemCount(item: CapytorioItemId): number {
+    return this.landingPadStorage[item] ?? 0;
+  }
+
+  public canLandingPadAcceptItem(): boolean {
+    return this.getLandingPadStoredCount() < CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY;
+  }
+
+  public tryAcceptItemIntoLandingPad(item: CapytorioItemId, count: number = 1): boolean {
+    if (count <= 0) return false;
+    const stored = this.getLandingPadStoredCount();
+    if (stored + count > CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY) return false;
+    this.landingPadStorage[item] = (this.landingPadStorage[item] ?? 0) + count;
+    return true;
+  }
+
+  public takeLandingPadItemsToPocket(itemId?: CapytorioItemId): number {
+    let taken = 0;
+    if (itemId) {
+      const qty = this.landingPadStorage[itemId] ?? 0;
+      if (qty > 0) {
+        this.addPocketItem(itemId, qty);
+        delete this.landingPadStorage[itemId];
+        taken = qty;
+      }
+    } else {
+      for (const [k, v] of Object.entries(this.landingPadStorage) as Array<
+        [CapytorioItemId, number]
+      >) {
+        if (v > 0) {
+          this.addPocketItem(k, v);
+          taken += v;
+          delete this.landingPadStorage[k];
+        }
+      }
+    }
+    if (
+      taken > 0 &&
+      this.inspectedTile?.gx === CAPYTORIO_LANDING_PAD_GX &&
+      this.inspectedTile?.gz === CAPYTORIO_LANDING_PAD_GZ
+    ) {
+      this.inspectTileAt(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ);
+    }
+    return taken;
+  }
+
+  public depositPocketItemsToLandingPad(itemId?: CapytorioItemId): number {
+    let deposited = 0;
+    let remainingSpace = Math.max(
+      0,
+      CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY - this.getLandingPadStoredCount()
+    );
+    if (remainingSpace <= 0) return 0;
+    if (itemId) {
+      const have = this.getPocketItemCount(itemId);
+      const move = Math.min(have, remainingSpace);
+      if (move > 0 && this.consumePocketItem(itemId, move)) {
+        this.landingPadStorage[itemId] = (this.landingPadStorage[itemId] ?? 0) + move;
+        deposited = move;
+      }
+    } else {
+      for (const [k, v] of Object.entries(this.pocketItems) as Array<[CapytorioItemId, number]>) {
+        if (remainingSpace <= 0) break;
+        if (v > 0) {
+          const move = Math.min(v, remainingSpace);
+          if (move > 0 && this.consumePocketItem(k, move)) {
+            this.landingPadStorage[k] = (this.landingPadStorage[k] ?? 0) + move;
+            deposited += move;
+            remainingSpace -= move;
+          }
+        }
+      }
+    }
+    if (
+      deposited > 0 &&
+      this.inspectedTile?.gx === CAPYTORIO_LANDING_PAD_GX &&
+      this.inspectedTile?.gz === CAPYTORIO_LANDING_PAD_GZ
+    ) {
+      this.inspectTileAt(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ);
+    }
+    return deposited;
+  }
+
   /**
    * Collects all output buffer items (or belt items) from a specific inspected machine into pocket.
+   * When invoked on the Landing Pad at (0, 0) with no machine on top, collects from the Landing Pad chest.
    */
   public takeMachineOutputsToPocket(gx: number, gz: number): number {
     const m = this.getMachineAt(gx, gz);
-    if (!m) return 0;
+    if (!m) {
+      if (this.isLandingPadTile(gx, gz)) {
+        return this.takeLandingPadItemsToPocket();
+      }
+      return 0;
+    }
     let taken = 0;
     for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
       if (v > 0) {
@@ -3387,6 +3508,20 @@ export class CapytorioFactoryEngine {
         this.spilledItems.splice(i, 1);
         total++;
         if (!source) source = 'floor';
+      }
+    }
+
+    if (!m && total === 0 && this.isLandingPadTile(gx, gz)) {
+      for (const [k, v] of Object.entries(this.landingPadStorage) as Array<
+        [CapytorioItemId, number]
+      >) {
+        if (v > 0) {
+          this.addPocketItem(k, v);
+          counts.set(k, (counts.get(k) ?? 0) + v);
+          total += v;
+          delete this.landingPadStorage[k];
+          if (!source) source = 'floor';
+        }
       }
     }
 
@@ -3713,7 +3848,9 @@ export class CapytorioFactoryEngine {
 
   private recomputePowerMetrics(): void {
     this.ensureMachineList();
-    let supply = 0;
+    // Landing Pad at (0, 0) provides continuous fuel-free base power so electric drills,
+    // inserters, furnaces, and assemblers work immediately without burner coal bootstrapping.
+    let supply = CAPYTORIO_LANDING_PAD_POWER_MW;
     let demand = 0;
     let activeGenerators = 0;
     const biofluxUnlocked = this.unlockedTechs.has('bioflux_chemistry');
@@ -4592,6 +4729,8 @@ export class CapytorioFactoryEngine {
         const dstGz = m.gz + iFwdDz * reach;
         const srcM = this.getMachineAt(srcGx, srcGz);
         const dstTarget = this.getMachineAt(dstGx, dstGz);
+        const srcIsLandingPad = !srcM && this.isLandingPadTile(srcGx, srcGz);
+        const dstIsLandingPad = !dstTarget && this.isLandingPadTile(dstGx, dstGz);
         const dropFromGx = dstGx - iFwdDx;
         const dropFromGz = dstGz - iFwdDz;
         const effectiveStack = this.getEffectiveInserterStack(m);
@@ -4634,14 +4773,16 @@ export class CapytorioFactoryEngine {
         if (m.inserterPhase === 'idle_pickup') {
           m.armSwing = 0;
           m.armExtend = Math.max(0, (m.armExtend ?? 0) - clampedDt * reachSpeed);
-          if (!m.holdingItem && dstTarget) {
+          if (!m.holdingItem && (dstTarget || dstIsLandingPad)) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 for (let bi = 0; bi < srcM.beltItems.length; bi++) {
                   const candItem = srcM.beltItems[bi];
                   if (
                     this.doesInserterAllowItem(m, candItem.item) &&
-                    this.wouldMachineAccept(dstTarget, candItem.item)
+                    (dstTarget
+                      ? this.wouldMachineAccept(dstTarget, candItem.item)
+                      : this.canLandingPadAcceptItem())
                   ) {
                     if (candItem.uid === undefined) candItem.uid = this.nextBeltItemUid++;
                     m.targetBeltUid = candItem.uid;
@@ -4662,7 +4803,9 @@ export class CapytorioFactoryEngine {
                   if (
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
-                    this.wouldMachineAccept(dstTarget, cand)
+                    (dstTarget
+                      ? this.wouldMachineAccept(dstTarget, cand)
+                      : this.canLandingPadAcceptItem())
                   ) {
                     m.targetBeltUid = undefined;
                     m.pickupLane = 0;
@@ -4672,6 +4815,25 @@ export class CapytorioFactoryEngine {
                     m.armExtend = 0.05;
                     break;
                   }
+                }
+              }
+            } else if (srcIsLandingPad) {
+              for (const k in this.landingPadStorage) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (this.landingPadStorage[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, cand)
+                    : this.canLandingPadAcceptItem())
+                ) {
+                  m.targetBeltUid = undefined;
+                  m.pickupLane = 0;
+                  m.pickupLocalX = 0;
+                  m.pickupLocalZ = defaultReachDist;
+                  m.inserterPhase = 'reaching';
+                  m.armExtend = 0.05;
+                  break;
                 }
               }
             } else if (this.spilledItems.length > 0) {
@@ -4685,7 +4847,9 @@ export class CapytorioFactoryEngine {
                   Math.abs(sp.lx - srcCenterX) <= halfTile &&
                   Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                   this.doesInserterAllowItem(m, sp.item) &&
-                  this.wouldMachineAccept(dstTarget, sp.item)
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, sp.item)
+                    : this.canLandingPadAcceptItem())
                 ) {
                   m.targetBeltUid = -sp.uid;
                   m.pickupLane = 0;
@@ -4711,7 +4875,7 @@ export class CapytorioFactoryEngine {
           m.armExtend = Math.min(1.0, (m.armExtend ?? 0) + clampedDt * reachSpeed);
           shouldGrabNow = (m.armExtend ?? 0) >= 1.0;
 
-          if (dstTarget) {
+          if (dstTarget || dstIsLandingPad) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 let foundIdx = -1;
@@ -4726,7 +4890,9 @@ export class CapytorioFactoryEngine {
                     const candItem = srcM.beltItems[bi].item;
                     if (
                       this.doesInserterAllowItem(m, candItem) &&
-                      this.wouldMachineAccept(dstTarget, candItem)
+                      (dstTarget
+                        ? this.wouldMachineAccept(dstTarget, candItem)
+                        : this.canLandingPadAcceptItem())
                     ) {
                       foundIdx = bi;
                       m.targetBeltUid = srcM.beltItems[bi].uid;
@@ -4738,7 +4904,9 @@ export class CapytorioFactoryEngine {
                   const bItem = srcM.beltItems[foundIdx];
                   if (
                     this.doesInserterAllowItem(m, bItem.item) &&
-                    this.wouldMachineAccept(dstTarget, bItem.item)
+                    (dstTarget
+                      ? this.wouldMachineAccept(dstTarget, bItem.item)
+                      : this.canLandingPadAcceptItem())
                   ) {
                     targetReady = true;
                     m.pickupLane = bItem.lane === 1 ? 1 : 0;
@@ -4772,7 +4940,9 @@ export class CapytorioFactoryEngine {
                   if (
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
-                    this.wouldMachineAccept(dstTarget, cand)
+                    (dstTarget
+                      ? this.wouldMachineAccept(dstTarget, cand)
+                      : this.canLandingPadAcceptItem())
                   ) {
                     targetReady = true;
                     if (shouldGrabNow) {
@@ -4782,6 +4952,27 @@ export class CapytorioFactoryEngine {
                     }
                     break;
                   }
+                }
+              }
+            } else if (srcIsLandingPad) {
+              m.pickupLocalX = 0;
+              m.pickupLocalZ = defaultReachDist;
+              for (const k in this.landingPadStorage) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (this.landingPadStorage[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, cand)
+                    : this.canLandingPadAcceptItem())
+                ) {
+                  targetReady = true;
+                  if (shouldGrabNow) {
+                    grabbedItem = cand;
+                    this.landingPadStorage[cand] = (this.landingPadStorage[cand] ?? 1) - 1;
+                    if (this.landingPadStorage[cand]! <= 0) delete this.landingPadStorage[cand];
+                  }
+                  break;
                 }
               }
             } else if (this.spilledItems.length > 0) {
@@ -4806,7 +4997,9 @@ export class CapytorioFactoryEngine {
                     Math.abs(sp.lx - srcCenterX) <= halfTile &&
                     Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                     this.doesInserterAllowItem(m, sp.item) &&
-                    this.wouldMachineAccept(dstTarget, sp.item)
+                    (dstTarget
+                      ? this.wouldMachineAccept(dstTarget, sp.item)
+                      : this.canLandingPadAcceptItem())
                   ) {
                     foundIdx = si;
                     m.targetBeltUid = -sp.uid;
@@ -4818,7 +5011,9 @@ export class CapytorioFactoryEngine {
                 const sp = this.spilledItems[foundIdx];
                 if (
                   this.doesInserterAllowItem(m, sp.item) &&
-                  this.wouldMachineAccept(dstTarget, sp.item)
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, sp.item)
+                    : this.canLandingPadAcceptItem())
                 ) {
                   targetReady = true;
                   const deltaX = sp.lx - m.gx * CAPYTORIO_TILE_SIZE;
@@ -4851,41 +5046,68 @@ export class CapytorioFactoryEngine {
           } else {
             m.armSwing = Math.min(1.0, m.armSwing + clampedDt * swingSpeed);
             m.armExtend = 1.0;
-            if (m.armSwing >= 1.0 && dstTarget) {
-              if (
-                this.tryAcceptItemIntoTarget(
-                  dstTarget,
-                  m.holdingItem,
-                  dropFromGx,
-                  dropFromGz,
-                  undefined,
-                  undefined,
-                  true
-                )
-              ) {
-                if (
-                  effectiveStack > 1 &&
-                  srcM &&
-                  (isCapytorioStorageChest(srcM) || srcM.type === 'furnace' || srcM.type === 'assembler' || srcM.type === 'drill')
-                ) {
-                  for (let extra = 1; extra < effectiveStack; extra++) {
-                    const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
-                    if (
-                      avail > 0 &&
-                      this.tryAcceptItemIntoTarget(
-                        dstTarget,
-                        m.holdingItem,
-                        dropFromGx,
-                        dropFromGz,
-                        undefined,
-                        undefined,
-                        true
-                      )
-                    ) {
-                      srcM.outputBuffer[m.holdingItem] = avail - 1;
-                      if (avail - 1 <= 0) delete srcM.outputBuffer[m.holdingItem];
-                    } else {
-                      break;
+            if (m.armSwing >= 1.0 && (dstTarget || dstIsLandingPad)) {
+              const delivered = dstTarget
+                ? this.tryAcceptItemIntoTarget(
+                    dstTarget,
+                    m.holdingItem,
+                    dropFromGx,
+                    dropFromGz,
+                    undefined,
+                    undefined,
+                    true
+                  )
+                : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1);
+              if (delivered) {
+                if (effectiveStack > 1) {
+                  if (
+                    srcM &&
+                    (isCapytorioStorageChest(srcM) || srcM.type === 'furnace' || srcM.type === 'assembler' || srcM.type === 'drill')
+                  ) {
+                    for (let extra = 1; extra < effectiveStack; extra++) {
+                      const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
+                      const extraDelivered =
+                        avail > 0 &&
+                        (dstTarget
+                          ? this.tryAcceptItemIntoTarget(
+                              dstTarget,
+                              m.holdingItem,
+                              dropFromGx,
+                              dropFromGz,
+                              undefined,
+                              undefined,
+                              true
+                            )
+                          : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1));
+                      if (extraDelivered) {
+                        srcM.outputBuffer[m.holdingItem] = avail - 1;
+                        if (avail - 1 <= 0) delete srcM.outputBuffer[m.holdingItem];
+                      } else {
+                        break;
+                      }
+                    }
+                  } else if (srcIsLandingPad) {
+                    for (let extra = 1; extra < effectiveStack; extra++) {
+                      const avail = this.landingPadStorage[m.holdingItem] ?? 0;
+                      const extraDelivered =
+                        avail > 0 &&
+                        (dstTarget
+                          ? this.tryAcceptItemIntoTarget(
+                              dstTarget,
+                              m.holdingItem,
+                              dropFromGx,
+                              dropFromGz,
+                              undefined,
+                              undefined,
+                              true
+                            )
+                          : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1));
+                      if (extraDelivered) {
+                        this.landingPadStorage[m.holdingItem] = avail - 1;
+                        if (avail - 1 <= 0) delete this.landingPadStorage[m.holdingItem];
+                      } else {
+                        break;
+                      }
                     }
                   }
                 }
@@ -5149,8 +5371,12 @@ export class CapytorioFactoryEngine {
     this.inspectedKey = null;
   }
 
+  public isLandingPadTile(gx: number, gz: number): boolean {
+    return gx === CAPYTORIO_LANDING_PAD_GX && gz === CAPYTORIO_LANDING_PAD_GZ;
+  }
+
   public isBeaconTile(gx: number, gz: number): boolean {
-    return gx === 0 && gz === -3;
+    return this.isLandingPadTile(gx, gz);
   }
 
   public getSpilledItemsAtTile(gx: number, gz: number): CapytorioTileItemCount[] {
@@ -5554,9 +5780,34 @@ export class CapytorioFactoryEngine {
       actionHint = 'Walk near, use an Inserter, or click Collect';
     } else if (isBeacon) {
       primaryKind = 'beacon';
-      title = 'Surveyor Beacon';
-      subtitle = 'Drop-Pod Landing Landmark';
-      actionHint = 'Press [H] anytime to warp back to base';
+      title = 'Landing Pad';
+      const padStored = this.getLandingPadStoredCount();
+      subtitle = `Base Power ${CAPYTORIO_LANDING_PAD_POWER_MW.toFixed(0)} MW · Chest ${padStored}/${CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY}`;
+      actionHint =
+        padStored > 0
+          ? 'Open or press [E] to collect starter items · Powers initial factory automatically'
+          : 'Supplies 12 MW starter power & accepts stored items via chest or Inserters';
+    }
+
+    let landingPadDetail: CapytorioTileInspection['landingPad'] = null;
+    if (isBeacon) {
+      const padItems: CapytorioTileItemCount[] = [];
+      let padTotal = 0;
+      for (const [itemKey, qty] of Object.entries(this.landingPadStorage) as Array<
+        [CapytorioItemId, number]
+      >) {
+        if (qty > 0) {
+          padItems.push({ item: itemKey, count: qty });
+          padTotal += qty;
+        }
+      }
+      padItems.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
+      landingPadDetail = {
+        powerSupplyMw: CAPYTORIO_LANDING_PAD_POWER_MW,
+        storedTotal: padTotal,
+        capacity: CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY,
+        items: padItems,
+      };
     }
 
     return {
@@ -5572,7 +5823,8 @@ export class CapytorioFactoryEngine {
       spilledItems,
       spilledTotalCount,
       isBeacon,
-      terrainName: isBeacon ? 'Surveyor Beacon Pad' : terrainInfo.name,
+      landingPad: landingPadDetail,
+      terrainName: isBeacon ? 'Landing Pad' : terrainInfo.name,
       actionHint,
     };
   }
@@ -5655,6 +5907,8 @@ export class CapytorioFactoryEngine {
       },
       pocketItems: { ...this.pocketItems },
       pocketMachines: { ...this.pocketMachines },
+      landingPadStorage: { ...this.landingPadStorage },
+      landingPadStoredCount: this.getLandingPadStoredCount(),
       activeTechId: this.activeTechId,
       activeTechName: activeTech ? activeTech.name : 'All Initial Techs Complete',
       activeTechProgress: +techFrac.toFixed(2),

@@ -2,6 +2,57 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.17.0] - 2026-11-28
+
+- Consolidated the surface and Infinite Zoom / space bottom-right zoom buttons into one unified, pixel-locked vertical rail (`CapyGameView.tsx`) anchored at `bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]` with identical `w-8 h-8` `+` and `-` buttons across surface and space so players can keep pressing or holding `-` from the surface all the way to the multiverse without the button moving or unmounting.
+- Moved the Straight / Spiral flight path toggle above the `+` / `-` zoom buttons as a compact icon-only button matching `Home` and `Orbit`, placed the Play / Pause button directly between `+` and `-` while in space, and removed the duplicate Fast Forward and Rewind speed buttons.
+- Updated Infinite Zoom tutorial copy (`TutorialCatalog.ts`), E2E assertions (`scripts/test-capygame.mjs`), and unit tests (`ProgressionAndPhysics.test.ts`) to cover the unified surface-to-space zoom rail.
+
+## [1.16.0] - 2026-11-28
+
+- Moved the live UFO flying altitude readout (`ufo-altitude-readout`) directly onto the coordinates line inside the top-right Capytorio info window (`CapytorioEntityInfoPanel.tsx`, `CapytorioHud.tsx`, `CapyGameView.tsx`) so coordinates and altitude appear cleanly together without a floating center banner.
+- Renamed the UFO return button to `Home` (removing `(0,0)`), moved both `Home` and `Enter Orbit` into the bottom-right control rail as compact icon-only buttons matching the `+`/`-` zoom controls (`TelemetryReadout.tsx`, `CapyGameView.tsx`), and removed the `"Tap Map to Fast-Travel · Pinch / +/- Zoom"` hint line.
+- Compacted the bottom Capytorio quickbar (`CapytorioQuickbar.tsx`) into a single horizontal line across all screen sizes with icon-only action buttons (no text labels) on the right side of the hotbar, combined the separate Inventory and Craft buttons into a single Character button opening the tabbed Inventory/Crafting drawer, and tightened bottom offsets for the zoom rail, crafting queue, clipboard bar, and `Land UFO` prompt.
+
+## [1.15.0] - 2026-11-28
+
+- Added a live flying altitude HUD readout (`ufo-altitude-readout`, `formatUfoAltitudeMeters` in `UfoFlightSequence.ts`, `LiveModeTelemetry.ufoAltitudeMeters` in `types.ts`, `TelemetryReadout.tsx`) above the in-flight UFO action buttons so players can see their exact current height above ground in meters or kilometers while flying.
+- Locked the flying UFO camera directly to the UFO's live smoothed position and altitude (`computeCameraPoseForUfoAltitude` and logarithmic climb smoothing in `UfoFlightSequence.ts`, `tickUfoAirFlight` in `PlayStyleManager.ts`) so the camera always follows the UFO cleanly without jumping ahead while the UFO catches up, and framed the UFO centrally across all altitudes (`6 m` to `234 km`) so it never disappears off the top of portrait or landscape screens.
+- Fixed missing `applySurfaceDrawDistanceAndCulling(true)` updates during active `air_flight` (`PlayStyleManager.ts`), keeping `camera.near` (`<= 4 m`), `camera.far`, and sky-dome scale synchronized at high altitudes so the sky dome never clips across the viewport and the UFO never near-clips.
+- Made entering orbit from air flight (`enterOrbitFromAirFlight`, `launchIntoCosmos`, `adjustZoom`, and `computeCapytorioOrbitHandoffLogForRadius`) hand off seamlessly from the UFO's exact live height and world coordinates all the way to planetary orbit with zero vertical or horizontal jump, and added unit test coverage in `UfoFlightSequence.test.ts`.
+
+## [1.14.0] - 2026-11-28
+
+- Centered the Capytorio UFO landing site directly on top of the Home Landing Pad at `(0, 0)` (`UFO_CAPYTORIO_PAD_SURFACE_Y = 0.22` in `UfoFlightSequence.ts`, `evaluateUfoLandingAt` and `landAirFlightUfo` in `PlayStyleManager.ts`) with automatic centering when landing near `(0, 0)` and clean ground spawn/disembark clearance at `(0, 4.35)`.
+- Updated pressing the `Capytorio` button from the initial cosmic loading scene (`CapyGameView.tsx`, `PlayStyleManager.ts`, `UfoFlightSequence.ts`) to rapid-zoom continuously all the way through the universe (Multiverse, Galaxies, Solar System, Planet, and Clouds) down to the Capytorio surface without snapping past space scales.
+- Added an elastic Landing Pad placement animation (`setLandingPadDeployProgress` in `CapytorioMeshBuilder.ts`, `computeLandingPadDeployProgress01` in `UfoFlightSequence.ts`) that deploys and locks the Home Landing Pad directly underneath the UFO during touchdown with a cyan power-core flare and particle burst, followed by the full Capybara disembark hop animation onto the grass in front of the pad.
+- Updated and expanded `UfoFlightSequence.test.ts` to cover centered Landing Pad touchdown, rapid universe-to-surface zoom timing, Landing Pad deployment progression, and Capybara disembark continuity.
+
+## [1.13.0] - 2026-11-28
+
+- Updated Capytorio high-altitude UFO flight (`computeAirFlightCameraPose` and `computeAirFlightAltitudeForCamera` in `UfoFlightSequence.ts`, `tickUfoAirFlight` in `PlayStyleManager.ts`) so the UFO stays close to the camera while the view transitions smoothly from oblique near ground toward top-down, keeping the UFO neatly framed on screen while showing the exact ground location directly underneath it, with `camera.near` clamped during air flight to prevent near-plane clipping.
+- Scaled UFO flight speed much higher at upper altitudes (`computeAirFlightSpeedForAltitude` in `UfoFlightSequence.ts`, up to `18,000 m/s` base speed) with speed-scaled autopilot deceleration so players can traverse distant continents rapidly and arrive cleanly at waypoints or `Home (0,0)`.
+- Replaced the Surveyor Beacon at `(0, -3)` with a sculpted **Landing Pad** at `(0, 0)` (`CapytorioData.ts`, `CapytorioFactoryEngine.ts`, `CapytorioSerializer.ts`, `CapytorioMeshBuilder.ts`, `CapytorioEntityInfoPanel.tsx`, `CapytorioHud.tsx`, `CapytorioPedia.ts`, `CapySettingsModal.tsx`) that stores starter supplies (`iron_plate`, `copper_plate`, `iron_gear`, `electronic_circuit`, `stone`, `coal`) inside an interactive 2,400-item chest compatible with `[E]`, UI transfer buttons, and Smart Inserters, while supplying `12.0 MW` of continuous fuel-free base power so electric starter machines run immediately without coal bootstrapping.
+- Added unit tests in `UfoFlightSequence.test.ts` and `CapytorioFactoryEngine.test.ts` covering high-altitude top-down framing, rapid altitude speed scaling, Landing Pad power/chest/inserter logistics, and save serialization round-trips.
+
+## [1.12.0] - 2026-11-28
+
+- Gated the Capytorio `Land UFO` button and ground landing reticle (`UfoFlightSequence.ts`, `PlayStyleManager.ts`, `TelemetryReadout.tsx`) so `Land UFO` only appears when flying close to the ground (`<= 140 m` camera altitude) over clear dry land, hiding when over water, buildings, or at higher altitudes.
+- Added a high-altitude `Enter Orbit` button (`enterOrbitFromAirFlight` in `PlayStyleManager.ts`, `isUfoHighEnoughForOrbit` in `UfoFlightSequence.ts`) that appears when soaring high in the sky (`>= 1,800 m` camera altitude) in Capytorio to launch cleanly into planetary orbit.
+- Synced the top-right Capytorio entity info window (`PlayStyleManager.ts`, `CapytorioEntityInfoPanel.tsx`) during UFO flight so it continuously tracks and displays the exact `(gx, gz)` coordinates and tile details directly underneath the UFO across terrain, water, ores, trees, and machines.
+- Added an in-flight `Home (0,0)` autopilot button (`flyAirFlightUfoHome` in `PlayStyleManager.ts`, `TelemetryReadout.tsx`, `CapyGameView.tsx`) that automatically flies the UFO back to Capytorio origin `(0, 0)` (or the Sanctuary home pad), cancelling cleanly on manual steering or tap-to-fly input, and added unit test coverage in `UfoFlightSequence.test.ts`.
+
+## [1.11.0] - 2026-11-28
+
+- Rationalised the Capytorio onscreen HUD into a single top line (`CapyGameView.tsx`, `CapytorioHud.tsx`) placing `Tech`, unified `Capytoriopedia/Help`, and `Menu` together on the top-right row and removing the overlapping second floating button row, while adding a direct `Tutorials` button inside the Capytoriopedia header (`CapytorioPediaView.tsx`).
+- Moved `World` (World Generator) and `Alt` (Alt-Mode overlays) off the main screen and into the expanded Capytorio Menu strip (`capytorio-menu-strip`) alongside a `Factory Settings` shortcut, and aligned `CapytorioEntityInfoPanel.tsx` and `CapytorioWorldGenDrawer.tsx` cleanly beneath the single top line.
+- Added a dedicated `Capytorio` tab (`settings-tab-capytorio`) to `CapySettingsModal.tsx` housing all Capytorio game settings (`Camera View`, `Alt-Mode Overlays`, `Belt End Item Spill`, `World Generator`, and `Survey Beacon Home`) and added unit and E2E test coverage.
+
+## [1.10.0] - 2026-11-28
+
+- Reorganized the settings menu (`CapySettingsModal.tsx`) into five accessible tabs (`Gameplay`, `Graphics`, `World`, `Audio`, and `Saves & App`) with keyboard navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`), ARIA `tablist`/`tab`/`tabpanel` semantics, and a pinned header housing the `Basic` / `Advanced` mode switch.
+- Updated `scripts/test-capygame.mjs` and added a unit test in `ProgressionAndPhysics.test.ts` verifying all five settings tabs, ARIA attributes, keyboard navigation, and mode switching.
+
 ## [1.9.1] - 2026-11-28
 
 - Fixed the mid-altitude Capytorio zoom band (`185 m` to `340 m`) turning dry land solid light blue by adding `waterDeckAlpha` to `CapytorioOrbitalLodMath.ts` so `waterDeck` fades out cleanly across `130 m` to `180 m` and hides completely before `groundDeck` disables `depthWrite` in `CapytorioMeshBuilder.ts`.

@@ -6,6 +6,7 @@ import {
   Cpu,
   FlaskConical,
   Hammer,
+  HelpCircle,
   Search,
   Sparkles,
   Wrench,
@@ -80,6 +81,7 @@ export interface CapytorioPediaViewProps {
   onCraftMachine: (mType: CapytorioMachineType) => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onSelectTech: (techId: CapytorioTechId) => void;
+  onOpenAbout?: () => void;
 }
 
 const EntryIconView: React.FC<{
@@ -126,6 +128,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   onCraftMachine,
   onCraftRecipe,
   onSelectTech,
+  onOpenAbout,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | CapytorioPediaCategory>('all');
@@ -294,7 +297,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       addLink(sp.item, `${getCapytorioItemMeta(sp.item).name} ×${sp.count}`, 'Floor');
     }
     if (contextInfo.isBeacon) {
-      addLink('world:beacon', 'Surveyor Beacon', 'Landmark');
+      addLink('world:beacon', 'Landing Pad', 'Base Hub');
     }
     return links;
   }, [contextInfo]);
@@ -425,6 +428,21 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          {onOpenAbout && (
+            <button
+              type="button"
+              data-testid="capytorio-pedia-tutorials-btn"
+              onClick={() => {
+                onClose();
+                onOpenAbout();
+              }}
+              title="Open CapyGame Tutorials & Controls Guide"
+              className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+            >
+              <HelpCircle className="w-3 h-3 text-[#f4b054] shrink-0" />
+              <span>Tutorials</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMobileShowIndex((prev) => !prev)}

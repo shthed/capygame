@@ -279,8 +279,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       onClick={(e) => e.stopPropagation()}
       className={`fixed z-20 pointer-events-auto flex flex-col overflow-hidden text-[#e6e8ec] ${FACTORIO_PANEL_FRAME} left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] bottom-[calc(126px+var(--sab))] max-h-[54vh] sm:left-auto sm:right-[calc(0.5rem+var(--sar))] ${
         isTopBarVisible
-          ? 'sm:top-[calc(82px+var(--sat))]'
-          : 'sm:top-[calc(76px+var(--sat))]'
+          ? 'sm:top-[calc(48px+var(--sat))]'
+          : 'sm:top-[calc(44px+var(--sat))]'
       } sm:bottom-[calc(84px+var(--sab))] sm:max-h-none sm:w-[364px]`}
     >
       {/* Header */}

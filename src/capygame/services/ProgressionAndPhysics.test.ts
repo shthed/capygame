@@ -2347,36 +2347,172 @@ test('v1.5.2 Window Title & Mobile HUD Layout Invariants: CapyBoop Game title, t
     'index.html apple-mobile-web-app-title must be CapyBoop Game'
   );
 
-  // 2. CapytorioQuickbar stacks tool slots and labeled commands into two clean rows on mobile
+  // 2. CapytorioQuickbar stays on one compact line with icon-only right-side action buttons and combined Character (Inventory+Craft) button
   assert.ok(
-    quickbarSrc.includes('flex-col sm:flex-row'),
-    'CapytorioQuickbar toolbar must reflow vertically on mobile so slots never clip against action buttons'
+    quickbarSrc.includes('flex flex-row items-center justify-between gap-1'),
+    'CapytorioQuickbar toolbar must remain a single compact horizontal line on all viewports'
+  );
+  assert.equal(
+    quickbarSrc.includes('capytorio-drawer-craft-btn'),
+    false,
+    'Separate Craft button must be combined into the Character (Inventory & Crafting) button'
   );
   assert.ok(
-    quickbarSrc.includes('grid-cols-5'),
-    'CapytorioQuickbar action row must distribute core commands evenly on mobile'
-  );
-
-  // 3. CapytorioEntityInfoPanel clears the Tech/Pedia menu bar with safe-area awareness
-  assert.ok(
-    infoPanelSrc.includes('top-[calc(78px+var(--sat))]'),
-    'CapytorioEntityInfoPanel must sit below Tech/Pedia when top bar is hidden'
-  );
-  assert.ok(
-    infoPanelSrc.includes('top-[calc(84px+var(--sat))]'),
-    'CapytorioEntityInfoPanel must sit below Tech/Pedia when top bar is visible'
+    quickbarSrc.includes("drawerTab === 'inventory' || drawerTab === 'craft'"),
+    'Combined Character quickbar button must track and toggle both inventory and craft tabs'
   );
 
-  // 4. Mobile zoom controls respect safe-area insets and clear the two-row Capytorio quickbar
+  // 3. CapytorioEntityInfoPanel clears the single top line (hidden) and Menu + Capytorio strip (visible)
   assert.ok(
-    viewSrc.includes('bottom-[calc(132px+var(--sab))] sm:bottom-[calc(86px+var(--sab))]'),
-    'Capytorio mobile zoom controls must clear the two-row mobile quickbar and gesture bar'
+    infoPanelSrc.includes('top-[calc(44px+var(--sat))]'),
+    'CapytorioEntityInfoPanel must sit cleanly below the single top line when Menu is hidden'
+  );
+  assert.ok(
+    infoPanelSrc.includes('top-[calc(88px+var(--sat))]'),
+    'CapytorioEntityInfoPanel must sit below the Menu bar and Capytorio menu strip when Menu is visible'
+  );
+  assert.ok(
+    infoPanelSrc.includes('data-testid="ufo-altitude-readout"') &&
+      infoPanelSrc.includes('<UfoInlineAltitude store={telemetryStore} />'),
+    'CapytorioEntityInfoPanel must render live UFO altitude inline alongside coordinates'
+  );
+
+  // 4. Unified bottom-right zoom, UFO & space rail stays pixel-locked from surface to multiverse
+  assert.ok(
+    viewSrc.includes("bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]"),
+    'Unified bottom-right zoom rail must clear the single-line quickbar and stay anchored across surface and space'
+  );
+  assert.ok(
+    viewSrc.includes('variant="ufo_rail_actions"'),
+    'CapyGameView must mount UFO Home and Orbit icon buttons inside the bottom-right zoom rail'
+  );
+  assert.equal(
+    viewSrc.includes('speed-rewind-btn') || viewSrc.includes('speed-fast-forward-btn'),
+    false,
+    'Duplicate Rewind and Fast Forward buttons must be removed in Infinite Zoom'
+  );
+  assert.equal(
+    viewSrc.includes('right-flight-speed-panel'),
+    false,
+    'Separate right-flight-speed-panel must be consolidated into the unified mobile-zoom-controls rail'
+  );
+  const trajIdx = viewSrc.indexOf('data-testid="toggle-flight-trajectory-btn"');
+  const zoomInIdx = viewSrc.indexOf('data-testid="mobile-zoom-in-btn"');
+  const playPauseIdx = viewSrc.indexOf('data-testid="speed-play-pause-btn"');
+  const zoomOutIdx = viewSrc.indexOf('data-testid="mobile-zoom-out-btn"');
+  assert.ok(
+    trajIdx > 0 &&
+      zoomInIdx > trajIdx &&
+      playPauseIdx > zoomInIdx &&
+      zoomOutIdx > playPauseIdx,
+    'Unified rail must order controls top-to-bottom as Straight/Spiral -> + -> Pause/Play -> - so - stays anchored'
   );
   assert.equal(
     /\.hud-safe-quickbar\s*\{[^}]*padding-bottom:\s*var\(--sab\)/.test(cssSrc),
     false,
     '.hud-safe-quickbar must not double-stack padding-bottom: var(--sab) on top of bottom safe-area offset'
   );
+});
+
+test('v1.10.0 Tabbed Settings Menu Invariants: 6 accessible tabs (including Capytorio), ARIA tablist/tabpanel, keyboard navigation, and Basic/Advanced header toggle', () => {
+  const settingsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapySettingsModal.tsx'),
+    'utf8'
+  );
+
+  for (const tabId of ['gameplay', 'capytorio', 'graphics', 'world', 'audio', 'saves']) {
+    assert.ok(
+      settingsSrc.includes(`id: '${tabId}'`),
+      `CapySettingsModal must define '${tabId}' settings tab`
+    );
+  }
+  assert.ok(
+    settingsSrc.includes('data-testid="settings-tablist"'),
+    'CapySettingsModal must expose settings-tablist test ID'
+  );
+  assert.ok(
+    settingsSrc.includes('data-testid={`settings-tab-${id}`}'),
+    'CapySettingsModal must expose per-tab settings-tab-<id> test IDs'
+  );
+  assert.ok(
+    settingsSrc.includes('role="tablist"') &&
+      settingsSrc.includes('role="tab"') &&
+      settingsSrc.includes('role="tabpanel"') &&
+      settingsSrc.includes('aria-selected={isActive}'),
+    'CapySettingsModal must implement accessible ARIA tablist, tab, and tabpanel roles'
+  );
+  assert.ok(
+    settingsSrc.includes("e.key === 'ArrowRight'") && settingsSrc.includes("e.key === 'ArrowLeft'"),
+    'CapySettingsModal must support ArrowLeft/ArrowRight keyboard tab navigation'
+  );
+  assert.ok(
+    settingsSrc.includes('data-testid="settings-mode-panel"') &&
+      settingsSrc.includes('data-testid="settings-mode-basic-btn"') &&
+      settingsSrc.includes('data-testid="settings-mode-advanced-btn"'),
+    'CapySettingsModal must preserve Basic/Advanced mode controls in the modal header'
+  );
+});
+
+test('v1.11.0 Rationalised Capytorio Top Line, Menu-Hidden World/Alt, and Dedicated Capytorio Settings Tab', () => {
+  const root = process.cwd();
+  const hudSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const viewSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const settingsSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapySettingsModal.tsx'),
+    'utf8'
+  );
+
+  // 1. CapytorioHud no longer renders a second floating top-right row or onscreen Alt button
+  assert.equal(
+    hudSrc.includes('data-testid="capytorio-top-right-menu"'),
+    false,
+    'CapytorioHud must not render a second floating top-right row'
+  );
+  assert.equal(
+    hudSrc.includes('data-testid="capytorio-alt-mode-btn"'),
+    false,
+    'CapytorioHud must not keep Alt-Mode floating onscreen in the history strip'
+  );
+  assert.equal(
+    hudSrc.includes('data-testid="capytorio-drawer-worldgen-btn"'),
+    false,
+    'CapytorioHud must not keep World floating onscreen outside the Menu'
+  );
+
+  // 2. CapyGameView places Tech, Capytoriopedia/Help, and Menu along the single top line, and hides World & Alt inside the expanded Menu
+  assert.ok(
+    viewSrc.includes('data-testid="collapsed-top-right-bar"') &&
+      viewSrc.includes('data-testid="capytorio-drawer-tech-btn"') &&
+      viewSrc.includes('data-testid="capytorio-drawer-pedia-btn"') &&
+      viewSrc.includes('data-testid="reveal-top-bar-btn"'),
+    'CapyGameView must render Tech, Capytoriopedia/Help, and Menu together along the single top line'
+  );
+  assert.ok(
+    viewSrc.includes('data-testid="capytorio-menu-strip"') &&
+      viewSrc.includes('data-testid="capytorio-drawer-worldgen-btn"') &&
+      viewSrc.includes('data-testid="capytorio-alt-mode-btn"'),
+    'CapyGameView must place World and Alt inside the expanded Menu strip'
+  );
+
+  // 3. Dedicated Capytorio tab in CapySettingsModal houses all Capytorio game settings
+  for (const testId of [
+    'settings-capytorio-camera-mode',
+    'settings-capytorio-alt-mode',
+    'settings-capytorio-belt-spill',
+    'settings-capytorio-worldgen-btn',
+    'settings-capytorio-beacon-btn',
+  ]) {
+    assert.ok(
+      settingsSrc.includes(`data-testid="${testId}"`),
+      `CapySettingsModal Capytorio tab must include ${testId}`
+    );
+  }
 });
 
 

@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   UFO_AIR_CRUISE_ALTITUDE_Y,
   UFO_AIR_LIFTOFF_DURATION_SEC,
   UFO_BOARDING_DURATION_SEC,
   UFO_BOARDING_PROXIMITY_RADIUS,
+  UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M,
+  UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M,
+  UFO_CAPYTORIO_PAD_SNAP_RADIUS,
+  UFO_CAPYTORIO_PAD_SURFACE_Y,
   UFO_DISEMBARK_DURATION_SEC,
   UFO_FOREST_APPROACH_LOG_METERS,
   UFO_LIFTOFF_DURATION_SEC,
@@ -18,16 +24,26 @@ import {
   beginFinalTouchdown,
   beginOrbitalDescent,
   computeAirFlightAltitudeForCamera,
+  computeAirFlightCameraPose,
   computeAirFlightSpeedForAltitude,
+  computeCameraPoseForUfoAltitude,
+  computeCapytorioOrbitHandoffLogForRadius,
+  computeLandingPadDeployProgress01,
   computeOrbitalAscentLogSpeed,
   computeOrbitalDescentLogSpeed,
+  computeRapidUniverseDescentLogSpeed,
   computeUfoApproachY,
   computeUfoCockpitSeatY,
   computeUfoRestingY,
+  createAirFlightCameraPoseScratch,
   createUfoFlightSample,
   createUfoFlightState,
+  formatUfoAltitudeMeters,
   getUfoLandingSiteSpec,
   isNearParkedUfo,
+  isUfoCloseEnoughToLand,
+  isUfoHighEnoughForOrbit,
+  resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
   setParkedOnGroundImmediate,
   stepAirFlightKinematics,
@@ -227,15 +243,16 @@ test('setParkedOnGroundImmediate puts UFO cleanly on ground and supports Capytor
   assert.equal(sample.vesselVisible, true);
   assert.equal(sample.pilotInVesselVisible, false);
   assert.equal(sample.landingGear01, 1);
-  assert.equal(sample.vesselX, capySite.padX);
-  assert.equal(sample.vesselZ, capySite.padZ);
-  assert.equal(sample.vesselY, computeUfoRestingY(0.0, 3.85));
+  assert.equal(sample.vesselX, 1200);
+  assert.equal(sample.vesselZ, 0);
+  assert.equal(sample.vesselY, computeUfoRestingY(UFO_CAPYTORIO_PAD_SURFACE_Y, 3.85));
 });
 
 test('SurfaceCollisionMath blocks capybara clipping through parked UFO and solid buildings while keeping belts walkable', () => {
   const push = createCirclePushScratch();
-  const padX = 1204.4;
-  const padZ = 5.2;
+  const capySite = getUfoLandingSiteSpec('capytorio');
+  const padX = capySite.padX;
+  const padZ = capySite.padZ;
 
   // Pushing directly into parked UFO center ejects capybara cleanly to rim separation (2.05 + 0.68 = 2.73 m)
   const hitCenter = resolveCircleCirclePush(
@@ -255,10 +272,14 @@ test('SurfaceCollisionMath blocks capybara clipping through parked UFO and solid
     `Expected exact rim separation, got ${sep}`
   );
 
-  // Touching-only boarding radius triggers strictly when touching the UFO rim, NOT at spawn/disembark (~4.4 m)
+  // Touching-only boarding radius triggers strictly when touching the UFO rim, NOT at spawn/disembark (4.35 m)
   assert.equal(isTouchingParkedUfo(push.x, push.z, padX, padZ), true);
   assert.equal(isTouchingParkedUfo(padX + 3.1, padZ, padX, padZ), true);
-  assert.equal(isTouchingParkedUfo(1200.0, 3.0, padX, padZ), false, 'Capytorio spawn must not show Board UFO');
+  assert.equal(
+    isTouchingParkedUfo(capySite.disembarkX, capySite.disembarkZ, padX, padZ),
+    false,
+    'Capytorio spawn/disembark in front of the Landing Pad must not trigger Board UFO'
+  );
   assert.equal(
     isTouchingParkedUfo(padX + UFO_TOUCH_BOARDING_RADIUS + 0.25, padZ, padX, padZ),
     false
@@ -353,7 +374,10 @@ test('local-air UFO fast-travel launches into air (never orbit), flies across ma
   const highCamHoverY = computeAirFlightAltitudeForCamera(1200);
   assert.ok(midCamHoverY > lowCamHoverY * 3, 'Zooming out must raise UFO higher into the sky');
   assert.ok(highCamHoverY > midCamHoverY * 4, 'Extreme zoom-out must continue raising UFO relative to camera');
-  assert.ok(highCamHoverY < 1200 * 0.66, 'UFO hover altitude must stay safely below the camera lens');
+  assert.ok(
+    1200 - highCamHoverY >= 12 && 1200 - highCamHoverY <= 60,
+    `High-altitude UFO must stay close below the camera lens (12m..60m gap), got ${(1200 - highCamHoverY).toFixed(1)}m`
+  );
 
   // Fly east-northeast across the map for 2 seconds while climbing to high-zoom target altitude
   for (let i = 0; i < 100; i++) {
@@ -397,3 +421,310 @@ test('local-air UFO fast-travel launches into air (never orbit), flies across ma
   assert.ok(Math.abs(sample.heroX - newDisembarkX) < 0.001);
   assert.ok(Math.abs(sample.heroZ - newDisembarkZ) < 0.001);
 });
+
+test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows Enter Orbit high in sky, tracks tile below UFO, and supports Home (0,0) autopilot', () => {
+  // 1. Altitude band invariants (strictly non-overlapping low landing band vs high-sky orbit band)
+  assert.ok(
+    UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M >= 83.2,
+    'Default UFO takeoff altitude (~83.2m) must be close enough to land on dry land'
+  );
+  assert.ok(
+    UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M > UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M * 4,
+    'Enter Orbit band must be well above the low-altitude landing band'
+  );
+
+  // Close to ground (26m..140m): eligible to land, NOT eligible for Enter Orbit
+  assert.equal(isUfoCloseEnoughToLand(26), true);
+  assert.equal(isUfoCloseEnoughToLand(83.2), true);
+  assert.equal(isUfoCloseEnoughToLand(UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M), true);
+  assert.equal(isUfoHighEnoughForOrbit(83.2), false);
+
+  // Mid-altitude cruising (e.g. 220m..1200m): neither Land UFO nor Enter Orbit
+  assert.equal(isUfoCloseEnoughToLand(220), false);
+  assert.equal(isUfoHighEnoughForOrbit(220), false);
+  assert.equal(isUfoCloseEnoughToLand(1200), false);
+  assert.equal(isUfoHighEnoughForOrbit(1200), false);
+
+  // Very high in the sky (>= 1800m): Enter Orbit visible, Land UFO hidden
+  assert.equal(isUfoCloseEnoughToLand(UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M), false);
+  assert.equal(isUfoHighEnoughForOrbit(UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M), true);
+  assert.equal(isUfoHighEnoughForOrbit(45_000), true);
+
+  // Non-finite values are safely rejected
+  assert.equal(isUfoCloseEnoughToLand(Number.NaN), false);
+  assert.equal(isUfoHighEnoughForOrbit(Number.NaN), false);
+
+  // 2. HUD & engine wiring invariants
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const telemetryReadoutSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+  assert.match(telemetryReadoutSrc, /if \(!canLand\) return null;/);
+  assert.match(telemetryReadoutSrc, /data-testid="land-ufo-btn"/);
+  assert.doesNotMatch(telemetryReadoutSrc, /Fly Over Dry Land to Land/);
+  assert.doesNotMatch(telemetryReadoutSrc, /Tap Map to Fast-Travel/);
+  assert.match(telemetryReadoutSrc, /variant === 'ufo_rail_actions'/);
+  assert.match(telemetryReadoutSrc, /data-testid="enter-orbit-ufo-btn"/);
+  assert.match(telemetryReadoutSrc, /aria-label="Enter Orbit"/);
+  assert.match(telemetryReadoutSrc, /data-testid="ufo-fly-home-btn"/);
+  assert.match(telemetryReadoutSrc, /aria-label="Home"/);
+  assert.doesNotMatch(telemetryReadoutSrc, /Home \(0,0\)/);
+
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.match(managerSrc, /public flyAirFlightUfoHome\(\): boolean/);
+  assert.match(managerSrc, /public enterOrbitFromAirFlight\(\): boolean/);
+  assert.match(managerSrc, /isUfoCloseEnoughToLand\(liveAltRadius\)/);
+  assert.match(managerSrc, /isUfoHighEnoughForOrbit\(liveAltRadius\)/);
+  assert.match(managerSrc, /const ufoGx = worldToCapytorioGridX\(state\.airPosX\)/);
+  assert.match(managerSrc, /const ufoGz = worldToCapytorioGridZ\(state\.airPosZ\)/);
+  assert.match(managerSrc, /if \(this\.ufoFlightState\.phase === 'air_flight'\) return;/);
+
+  const infoPanelSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  assert.match(infoPanelSrc, /data-testid="capytorio-info-coords"/);
+  assert.match(infoPanelSrc, /hasNonTerrainCompactDetails/);
+});
+
+test('high-altitude UFO flight transitions smoothly toward top-down, keeps UFO close & neatly on screen, and accelerates rapidly', () => {
+  const baseObliquePitchRad = (68 * Math.PI) / 180;
+  const pose = createAirFlightCameraPoseScratch();
+
+  // 1. Speed scales rapidly with altitude for fast map traversal
+  const speedLow = computeAirFlightSpeedForAltitude(40, false);
+  const speedMid = computeAirFlightSpeedForAltitude(400, false);
+  const speedHigh = computeAirFlightSpeedForAltitude(2500, false);
+  const speedStrato = computeAirFlightSpeedForAltitude(15_000, false);
+  assert.ok(speedMid > speedLow * 4, 'Mid altitude should travel >4x faster than low altitude');
+  assert.ok(speedHigh > 2500, `High altitude speed should exceed 2500 m/s, got ${speedHigh}`);
+  assert.ok(speedStrato >= 15_000, `Stratosphere speed should reach rapid traversal, got ${speedStrato}`);
+
+  // 2. Camera pitch smoothly rotates from oblique near ground toward top-down at high altitudes
+  computeAirFlightCameraPose(35, baseObliquePitchRad, pose);
+  const lowPitchDeg = (pose.pitchRad * 180) / Math.PI;
+  computeAirFlightCameraPose(200, baseObliquePitchRad, pose);
+  const midPitchDeg = (pose.pitchRad * 180) / Math.PI;
+  computeAirFlightCameraPose(1200, baseObliquePitchRad, pose);
+  const highPitchDeg = (pose.pitchRad * 180) / Math.PI;
+  assert.ok(lowPitchDeg < 78, `Near-ground pitch should stay oblique (<78 deg), got ${lowPitchDeg.toFixed(1)}`);
+  assert.ok(midPitchDeg > lowPitchDeg + 8, 'Mid altitude must tilt noticeably steeper toward top-down');
+  assert.ok(highPitchDeg > 89.0, `High altitude must become nearly top-down (>89 deg), got ${highPitchDeg.toFixed(2)}`);
+
+  // 3. Across all altitudes (35m..40km), UFO stays close to camera and neatly inside screen FOV
+  for (const alt of [35, 83, 200, 600, 1200, 5000, 20_000, 40_000]) {
+    computeAirFlightCameraPose(alt, baseObliquePitchRad, pose);
+    const camH = pose.camDy + 4.0;
+    const gap = camH - pose.ufoTargetRelY;
+    const camToUfoDist = Math.hypot(gap, pose.camDz);
+    const ufoDipRad = Math.atan2(gap, pose.camDz);
+    const screenOffsetDeg = ((pose.pitchRad - ufoDipRad) * 180) / Math.PI;
+    assert.ok(
+      camToUfoDist >= 15 && camToUfoDist <= 55,
+      `At alt=${alt}m, UFO must stay close to camera (15m..55m), got ${camToUfoDist.toFixed(1)}m`
+    );
+    assert.ok(
+      screenOffsetDeg >= 4.0 && screenOffsetDeg <= 13.0,
+      `At alt=${alt}m, UFO must sit neatly on screen above center (4..13 deg), got ${screenOffsetDeg.toFixed(2)} deg`
+    );
+  }
+});
+
+test('Capytorio rapid universe descent zooms all the way from Multiverse to planet surface, deploys Landing Pad under UFO at (0,0), and plays Capybara disembark', () => {
+  // 1. Default Capytorio landing site is centered directly on the Home Landing Pad at (0,0) deck y=0.22
+  const site = getUfoLandingSiteSpec('capytorio');
+  assert.equal(site.padX, 1200);
+  assert.equal(site.padZ, 0);
+  assert.equal(site.padSurfaceY, UFO_CAPYTORIO_PAD_SURFACE_Y);
+  assert.equal(site.disembarkX, 1200);
+  assert.equal(site.disembarkZ, 4.35);
+  assert.ok(UFO_CAPYTORIO_PAD_SNAP_RADIUS >= 2.0);
+
+  // 2. Rapid universe descent preserves deep cosmic starting scales (no snapping past galaxies/solar system)
+  assert.equal(resolveRapidUniverseDescentStartLog(30.0), 30.0);
+  assert.equal(resolveRapidUniverseDescentStartLog(22.0), 22.0);
+  assert.equal(resolveRapidUniverseDescentStartLog(7.1), 7.1);
+  assert.equal(resolveRapidUniverseDescentStartLog(-5.0), UFO_ORBIT_DESCENT_START_LOG);
+
+  // Simulate full rapid zoom from Multiverse (log 30) down to Capytorio surface approach (log 0.8)
+  let logVal = resolveRapidUniverseDescentStartLog(30.0);
+  let elapsedSec = 0;
+  let sawGalaxyBand = false;
+  let sawSolarSystemBand = false;
+  let sawPlanetOrbitBand = false;
+  const dt = 1 / 60;
+  while (logVal > UFO_FOREST_APPROACH_LOG_METERS + 0.02 && elapsedSec < 12) {
+    const speed = computeRapidUniverseDescentLogSpeed(logVal, UFO_FOREST_APPROACH_LOG_METERS);
+    logVal = Math.max(UFO_FOREST_APPROACH_LOG_METERS, logVal - speed * dt);
+    elapsedSec += dt;
+    if (logVal <= 21.5 && logVal >= 19.0) sawGalaxyBand = true;
+    if (logVal <= 13.5 && logVal >= 11.0) sawSolarSystemBand = true;
+    if (logVal <= 7.2 && logVal >= 5.5) sawPlanetOrbitBand = true;
+  }
+  assert.ok(sawGalaxyBand, 'Rapid universe descent must visibly pass through galaxy scales');
+  assert.ok(sawSolarSystemBand, 'Rapid universe descent must visibly pass through solar system scales');
+  assert.ok(sawPlanetOrbitBand, 'Rapid universe descent must visibly pass through planetary orbit');
+  assert.ok(
+    elapsedSec >= 2.2 && elapsedSec <= 6.0,
+    `Rapid universe zoom from log 30 to surface should take 2.2..6.0s, took ${elapsedSec.toFixed(2)}s`
+  );
+
+  // 3. Landing Pad deployment stays hidden during orbital descent, deploys during touchdown, and locks at 1 on disembark
+  assert.equal(computeLandingPadDeployProgress01('orbital_descent', 0.5, true), 0);
+  assert.equal(computeLandingPadDeployProgress01('touchdown', 0.1, true), 0);
+  const midDeploy = computeLandingPadDeployProgress01('touchdown', 0.52, true);
+  assert.ok(midDeploy > 0.3 && midDeploy < 0.7, `Mid touchdown deploy should animate smoothly, got ${midDeploy}`);
+  assert.equal(computeLandingPadDeployProgress01('touchdown', 0.88, true), 1);
+  assert.equal(computeLandingPadDeployProgress01('disembark', 0.2, true), 1);
+  assert.equal(computeLandingPadDeployProgress01('orbital_descent', 0.0, false), 1);
+
+  // 4. Full Capytorio touchdown -> disembark lands UFO squarely on Landing Pad deck and hops Capybara onto grass
+  const state = createUfoFlightState('orbital_descent', site, 3.85);
+  const sample = createUfoFlightSample();
+  beginFinalTouchdown(state, site, site.padX, computeUfoApproachY(site.padSurfaceY, 3.85), site.padZ, 0, 3.85);
+  let sawTouchdown = false;
+  let sawDisembarkFinish = false;
+  for (let i = 0; i < 240; i++) {
+    stepUfoFlightSequence(state, 0.02, sample);
+    if (sample.justTouchedDown) {
+      sawTouchdown = true;
+      assert.equal(
+        computeLandingPadDeployProgress01('touchdown', sample.phaseProgress01, true),
+        1,
+        'Landing Pad must be fully deployed by the moment the UFO touches down'
+      );
+    }
+    if (sample.justFinishedDisembark) {
+      sawDisembarkFinish = true;
+      break;
+    }
+  }
+  assert.equal(sawTouchdown, true);
+  assert.equal(sawDisembarkFinish, true);
+  assert.equal(state.phase, 'parked_on_ground');
+  assert.equal(sample.vesselX, 1200);
+  assert.equal(sample.vesselZ, 0);
+  assert.equal(sample.vesselY, computeUfoRestingY(UFO_CAPYTORIO_PAD_SURFACE_Y, 3.85));
+  assert.equal(sample.heroX, 1200);
+  assert.equal(sample.heroZ, 4.35);
+
+  // 5. Verify UI + Engine + MeshBuilder wiring invariants
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const viewSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /rapidFromUniverse:\s*true/);
+  assert.match(viewSrc, /deployLandingPadOnTouchdown:\s*!curScale\.isCapytorioOrbitalFlight/);
+
+  const meshSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/CapytorioMeshBuilder.ts'),
+    'utf8'
+  );
+  assert.match(meshSrc, /public setLandingPadDeployProgress\(progress01:\s*number\)/);
+});
+
+test('flying UFO HUD height readout, UFO-locked camera framing across all altitudes, and zero-jump continuous ascent to orbit', () => {
+  // 1. Compact height formatter handles ground, meters, kilometers, and non-finite inputs cleanly
+  assert.equal(formatUfoAltitudeMeters(0), '0 m');
+  assert.equal(formatUfoAltitudeMeters(-5), '0 m');
+  assert.equal(formatUfoAltitudeMeters(Number.NaN), '0 m');
+  assert.equal(formatUfoAltitudeMeters(14.2), '14 m');
+  assert.equal(formatUfoAltitudeMeters(842.7), '843 m');
+  assert.equal(formatUfoAltitudeMeters(1_850), '1.9 km');
+  assert.equal(formatUfoAltitudeMeters(14_520), '14.5 km');
+  assert.equal(formatUfoAltitudeMeters(185_400), '185 km');
+
+  // 2. Camera pose derived directly from LIVE UFO height keeps UFO centered & inside screen FOV at every height (6m..234km)
+  const baseObliquePitchRad = (68 * Math.PI) / 180;
+  const livePose = createAirFlightCameraPoseScratch();
+  for (const ufoY of [6, 14, 60, 250, 1_800, 5_000, 25_000, 100_000, 234_000]) {
+    computeCameraPoseForUfoAltitude(ufoY, baseObliquePitchRad, livePose);
+    const gap = livePose.camHeightAboveGround - ufoY;
+    assert.ok(
+      gap >= 19.5 && gap <= 36.5,
+      `Camera gap above UFO at y=${ufoY}m must stay tight (20..36m), got ${gap.toFixed(2)}m`
+    );
+    const camR = Math.hypot(livePose.camHeightAboveGround, livePose.camDz);
+    const ufoDipRad = Math.atan2(gap, livePose.camDz);
+    const screenOffsetDeg = ((livePose.pitchRad - ufoDipRad) * 180) / Math.PI;
+    // Portrait & landscape vertical half-FOV is ~29 deg (58 deg FOV); keep UFO safely inside [4..12.5 deg]
+    assert.ok(
+      screenOffsetDeg >= 4.0 && screenOffsetDeg <= 12.5,
+      `UFO at y=${ufoY}m (camR=${camR.toFixed(1)}m) must stay neatly inside screen FOV (4..12.5 deg), got ${screenOffsetDeg.toFixed(2)} deg`
+    );
+  }
+
+  // 3. Logarithmic climb in stepAirFlightKinematics smoothly ascends without sudden height jumps
+  const site = getUfoLandingSiteSpec('capytorio');
+  const state = createUfoFlightState('air_flight', site, 3.85);
+  state.airPosY = site.padSurfaceY + 14.0;
+  const sample = createUfoFlightSample();
+  const prevY = state.airPosY;
+  stepAirFlightKinematics(state, 0, 0, 50, 1 / 60, sample, site.padSurfaceY + 5_000);
+  const firstFrameClimb = state.airPosY - prevY;
+  assert.ok(
+    firstFrameClimb > 0 && firstFrameClimb < 25,
+    `Single 16ms frame climbing from 14m to 5km must smoothly accelerate without jumping hundreds of meters, climbed ${firstFrameClimb.toFixed(2)}m`
+  );
+
+  // 4. Orbital handoff log inversion reproduces the exact live camera radius with zero height jump
+  const chaseBaseDist = 11.4;
+  const minLogAlt = Math.log10(chaseBaseDist);
+  const maxSurfaceLog = 5.22;
+  for (const liveCamRadius of [1_800, 4_500, 18_000, 90_000, 150_000]) {
+    const startLog = computeCapytorioOrbitHandoffLogForRadius(
+      liveCamRadius,
+      chaseBaseDist,
+      UFO_FOREST_APPROACH_LOG_METERS,
+      maxSurfaceLog
+    );
+    const altFrac =
+      (startLog - UFO_FOREST_APPROACH_LOG_METERS) /
+      (maxSurfaceLog - UFO_FOREST_APPROACH_LOG_METERS);
+    const reconstructedRadius = Math.pow(
+      10,
+      minLogAlt + altFrac * (maxSurfaceLog - minLogAlt)
+    );
+    const relErr = Math.abs(reconstructedRadius - liveCamRadius) / liveCamRadius;
+    assert.ok(
+      relErr < 0.001,
+      `Orbital handoff at ${liveCamRadius}m must match exact live camera height (<0.1% error), got ${reconstructedRadius.toFixed(1)}m`
+    );
+  }
+
+  // 5. Verify inline altitude HUD in CapytorioEntityInfoPanel and PlayStyleManager air-flight culling + camera lock wiring
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const infoPanelSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  assert.match(infoPanelSrc, /data-testid="ufo-altitude-readout"/);
+  assert.match(infoPanelSrc, /formatUfoAltitudeMeters/);
+  const telemetrySrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(telemetrySrc, /data-testid="ufo-altitude-readout"/);
+  assert.doesNotMatch(telemetrySrc, /Tap Map to Fast-Travel/);
+
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.match(
+    managerSrc,
+    /this\.tickUfoAirFlight\(dt\);\s*this\.applySurfaceDrawDistanceAndCulling\(true\);/
+  );
+  assert.match(managerSrc, /computeCameraPoseForUfoAltitude\(/);
+  assert.match(managerSrc, /computeCapytorioOrbitHandoffLogForRadius\(/);
+  assert.match(managerSrc, /this\.launchIntoCosmos\(UFO_ORBIT_TARGET_LOG_METERS,\s*siteId,\s*liveStartLog\)/);
+});
+
+
+
+

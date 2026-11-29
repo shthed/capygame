@@ -1,5 +1,5 @@
 import React, { useSyncExternalStore } from 'react';
-import { ChevronDown, Rocket, Zap } from 'lucide-react';
+import { ChevronDown, Home, Orbit, Rocket, Zap } from 'lucide-react';
 import type { LiveModeTelemetry, PlayStyle } from '../types';
 
 export const DEFAULT_LIVE_TELEMETRY: LiveModeTelemetry = {
@@ -71,6 +71,14 @@ export type TelemetryReadoutProps =
       activeMode: PlayStyle;
       onBoardUfo: () => void;
       onLandUfo: () => void;
+    }
+  | {
+      variant: 'ufo_rail_actions';
+      store: LiveTelemetryStore;
+      compact: boolean;
+      framed?: boolean;
+      onEnterOrbitFromUfo?: () => void;
+      onFlyUfoHome?: () => void;
     };
 
 export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((props) => {
@@ -130,41 +138,97 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
     );
   }
 
+  if (props.variant === 'ufo_rail_actions') {
+    if (telemetry.ufoFlightPhase !== 'air_flight') return null;
+    const canEnterOrbit = telemetry.ufoCanEnterOrbit === true;
+    const isFlyingHome = telemetry.ufoFlyingHome === true;
+    const hasOrbitBtn = canEnterOrbit && Boolean(props.onEnterOrbitFromUfo);
+    const hasHomeBtn = Boolean(props.onFlyUfoHome);
+    if (!hasOrbitBtn && !hasHomeBtn) return null;
+
+    const btnSize = props.compact ? 'w-8 h-8 rounded-[2px]' : 'w-10 h-10 rounded-lg';
+    const iconSize = props.compact ? 'w-3.5 h-3.5' : 'w-4 h-4';
+    const buttons = (
+      <>
+        {hasOrbitBtn && (
+          <button
+            type="button"
+            data-testid="enter-orbit-ufo-btn"
+            onClick={props.onEnterOrbitFromUfo}
+            title="Enter Orbit"
+            aria-label="Enter Orbit"
+            className={`${btnSize} flex items-center justify-center cursor-pointer transition-colors ${
+              props.compact
+                ? 'bg-[#1a303a] hover:bg-[#22414f] active:bg-[#0891b2] border border-[#38bdf8]/75 border-b-[#0e1b22] border-r-[#0e1b22] text-[#7dd3fc]'
+                : 'bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-400/65 text-cyan-200'
+            }`}
+          >
+            <Orbit className={iconSize} />
+          </button>
+        )}
+        {hasHomeBtn && (
+          <button
+            type="button"
+            data-testid="ufo-fly-home-btn"
+            onClick={props.onFlyUfoHome}
+            title={isFlyingHome ? 'Flying Home…' : 'Home'}
+            aria-label="Home"
+            className={`${btnSize} flex items-center justify-center cursor-pointer transition-colors ${
+              isFlyingHome
+                ? props.compact
+                  ? 'bg-[#463116] hover:bg-[#593e1c] border border-[#f4b054] border-b-[#1a1208] border-r-[#1a1208] text-[#fde68a]'
+                  : 'bg-amber-950/90 hover:bg-amber-900 border border-amber-400/75 text-amber-200'
+                : props.compact
+                  ? 'bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#7dd3fc]'
+                  : 'bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-sky-300'
+            }`}
+          >
+            <Home className={iconSize} />
+          </button>
+        )}
+      </>
+    );
+
+    if (props.framed) {
+      return (
+        <div
+          data-testid="ufo-rail-controls"
+          className="flex flex-col gap-1 p-1 rounded-xl bg-zinc-950/92 border border-white/15 shadow-xl select-none"
+        >
+          {buttons}
+        </div>
+      );
+    }
+
+    return buttons;
+  }
+
   if (props.variant === 'ufo_prompt') {
     const bottomClass =
       props.activeMode === 'capytorio'
-        ? 'bottom-[calc(136px+var(--sab))] sm:bottom-[calc(92px+var(--sab))]'
+        ? 'bottom-[calc(86px+var(--sab))]'
         : 'bottom-[calc(1rem+var(--sab))]';
 
     if (telemetry.ufoFlightPhase === 'air_flight') {
-      const canLand = telemetry.ufoCanLandHere !== false;
+      const canLand = telemetry.ufoCanLandHere === true;
+      if (!canLand) return null;
       return (
         <div
           data-testid="ufo-air-flight-controls"
-          className={`fixed left-1/2 -translate-x-1/2 ${bottomClass} z-20 pointer-events-auto flex flex-col items-center gap-1.5`}
+          className={`fixed left-1/2 -translate-x-1/2 ${bottomClass} z-20 pointer-events-auto flex items-center justify-center`}
         >
           <button
             type="button"
             data-testid="land-ufo-btn"
             onClick={props.onLandUfo}
-            className={`min-h-11 px-4 py-2 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-              canLand
-                ? 'bg-zinc-950/95 hover:bg-zinc-900 border-emerald-400/75 text-emerald-100'
-                : 'bg-zinc-950/95 border-amber-400/60 text-amber-200'
-            }`}
+            className="min-h-11 px-4 py-2 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-zinc-950/95 hover:bg-zinc-900 border-emerald-400/75 text-emerald-100"
           >
-            <ChevronDown className={`w-4 h-4 shrink-0 ${canLand ? 'text-emerald-300' : 'text-amber-300'}`} />
-            <span>{canLand ? 'Land UFO' : 'Fly Over Dry Land to Land'}</span>
-            {canLand && (
-              <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-mono text-emerald-200">
-                E
-              </span>
-            )}
+            <ChevronDown className="w-4 h-4 shrink-0 text-emerald-300" />
+            <span>Land UFO</span>
+            <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-mono text-emerald-200">
+              E
+            </span>
           </button>
-          <span className="max-w-[calc(100vw-24px)] px-2.5 py-0.5 rounded-md bg-zinc-950/85 border border-white/10 text-[10px] font-mono text-zinc-300 pointer-events-none text-center truncate">
-            <span className="sm:hidden">Tap Map to Fast-Travel · Pinch / +/- Zoom</span>
-            <span className="hidden sm:inline">WASD / Tap Map to Fast-Travel · Shift Boost · Scroll Zoom</span>
-          </span>
         </div>
       );
     }

@@ -29,11 +29,31 @@ import type {
   CapytorioTileInspection,
 } from '../engine/CapytorioFactoryEngine';
 import { resolvePediaIdFromTileInspection } from '../engine/CapytorioPedia';
+import { formatUfoAltitudeMeters } from '../engine/UfoFlightSequence';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
   CapytorioWorldIcon,
 } from './CapytorioSlotIcon';
+import { useLiveTelemetry, type LiveTelemetryStore } from './TelemetryReadout';
+
+const UfoInlineAltitudeLive: React.FC<{ store: LiveTelemetryStore }> = React.memo(({ store }) => {
+  const telemetry = useLiveTelemetry(store);
+  if (telemetry.ufoFlightPhase !== 'air_flight') return null;
+  return (
+    <span
+      data-testid="ufo-altitude-readout"
+      className="text-[#7dd3fc] font-semibold shrink-0 whitespace-nowrap"
+    >
+      · {formatUfoAltitudeMeters(telemetry.ufoAltitudeMeters ?? 0)}
+    </span>
+  );
+});
+
+const UfoInlineAltitude: React.FC<{ store?: LiveTelemetryStore }> = React.memo(({ store }) => {
+  if (!store) return null;
+  return <UfoInlineAltitudeLive store={store} />;
+});
 
 const DIR_LABELS = ['N', 'E', 'S', 'W'] as const;
 
@@ -86,6 +106,7 @@ export interface CapytorioEntityInfoPanelProps {
   info: CapytorioTileInspection;
   isPinned: boolean;
   isTopBarVisible: boolean;
+  telemetryStore?: LiveTelemetryStore;
   catalogVersion?: number;
   entitySettingsClipboard?: {
     sourceType: 'assembler' | 'splitter' | 'inserter' | 'chest';
@@ -126,6 +147,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   info,
   isPinned,
   isTopBarVisible,
+  telemetryStore,
   catalogVersion = 0,
   entitySettingsClipboard,
   onClearPin,
@@ -423,15 +445,59 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       );
     }
 
+    if (!m && info.landingPad) {
+      return (
+        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
+          <span className="text-[#38bdf8] font-bold truncate">
+            {info.landingPad.powerSupplyMw.toFixed(0)}MW · Box {info.landingPad.storedTotal}
+          </span>
+          <div className="flex items-center gap-[2px] shrink-0">
+            {info.landingPad.storedTotal > 0 && (
+              <button
+                type="button"
+                data-testid="capytorio-info-take-pad-btn"
+                onClick={() => onTakeOutputs(info.gx, info.gz)}
+                title="Take all starter items from Landing Pad chest [E]"
+                className={`h-[18px] px-1.5 rounded-[1px] text-[8.5px] cursor-pointer flex items-center gap-0.5 ${FACTORIO_INFO_BTN_AMBER}`}
+              >
+                <Package className="w-2.5 h-2.5 shrink-0" />
+                <span>Take</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="capytorio-info-open-pad-btn"
+              onClick={() => onOpenMachineModal(info.gx, info.gz)}
+              title="Open Landing Pad Storage Chest"
+              className={`h-[18px] px-1.5 rounded-[1px] text-[8.5px] cursor-pointer flex items-center ${FACTORIO_INFO_BTN}`}
+            >
+              <span>Open</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const isWaterTile =
+      info.subtitle.includes('Water') || info.subtitle.includes('Unbuildable');
     return (
       <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] text-[#9aa0ac] leading-tight">
-        <span>
-          ({info.gx},{info.gz})
+        <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <span data-testid="capytorio-info-coords">
+            ({info.gx},{info.gz})
+          </span>
+          <UfoInlineAltitude store={telemetryStore} />
         </span>
-        <span className="truncate">{info.isBeacon ? 'Home [H]' : 'Buildable'}</span>
+        <span className="truncate text-right">
+          {info.isBeacon ? 'Landing Pad' : isWaterTile ? 'Water' : 'Buildable'}
+        </span>
       </div>
     );
   };
+
+  const hasNonTerrainCompactDetails = Boolean(
+    m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad
+  );
 
   return (
     <aside
@@ -439,8 +505,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       data-expanded={isExpanded ? 'true' : 'false'}
       aria-label="Factorio Entity Info Window"
       className={`fixed right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 ${
-        isTopBarVisible ? 'top-[calc(84px+var(--sat))]' : 'top-[calc(78px+var(--sat))]'
-      } ${isExpanded ? 'w-[200px] sm:w-[224px]' : 'w-[160px] sm:w-[164px]'}`}
+        isTopBarVisible ? 'top-[calc(88px+var(--sat))]' : 'top-[calc(44px+var(--sat))]'
+      } ${isExpanded ? 'w-[208px] sm:w-[232px]' : 'w-[172px] sm:w-[178px]'}`}
     >
       <div className={`${FACTORIO_INFO_FRAME} overflow-hidden`}>
         {/* Ultra-Compact Header Bar (Click anywhere on title to expand/collapse) */}
@@ -503,7 +569,24 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           </div>
         </div>
 
-        {/* COLLAPSED: Minimal single-line summary */}
+        {/* COLLAPSED: Live tile coordinates + compact single-line summary */}
+        {!isExpanded && hasNonTerrainCompactDetails && (
+          <div className="px-1.5 py-[1.5px] bg-[#15171b] border-t border-[#282b33] flex items-center justify-between gap-1 font-mono tabular-nums text-[8.5px] text-[#9aa0ac] leading-tight">
+            <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <span data-testid="capytorio-info-coords" className="shrink-0 whitespace-nowrap">
+                ({info.gx},{info.gz})
+              </span>
+              <UfoInlineAltitude store={telemetryStore} />
+            </span>
+            <span className="truncate text-right">
+              {info.landingPad
+                ? `Base · ${info.landingPad.powerSupplyMw.toFixed(0)}MW`
+                : info.isBeacon
+                  ? 'Landing Pad'
+                  : info.subtitle}
+            </span>
+          </div>
+        )}
         {!isExpanded && renderCompactSummary()}
 
         {/* EXPANDED: Tight high-density Factorio details with zero wasted padding */}
@@ -511,8 +594,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           <div className="border-t border-[#121317] divide-y divide-[#282b33] text-[9.5px] leading-tight">
             {/* Coords & Category */}
             <div className="px-1.5 py-0.5 bg-[#15171b] flex items-center justify-between gap-1.5 font-mono tabular-nums text-[8.5px] text-[#9aa0ac]">
-              <span className="shrink-0 whitespace-nowrap">
-                ({info.gx},{info.gz})
+              <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+                <span data-testid="capytorio-info-coords" className="shrink-0 whitespace-nowrap">
+                  ({info.gx},{info.gz})
+                </span>
+                <UfoInlineAltitude store={telemetryStore} />
               </span>
               <span className="truncate text-right">{info.subtitle}</span>
             </div>
@@ -1002,6 +1088,42 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               </div>
             )}
 
+            {/* Landing Pad Base Power & Starter Chest */}
+            {!m && info.landingPad && (
+              <div className="px-1.5 py-1 bg-[#14161a] space-y-1">
+                <div className="flex items-center justify-between text-[8.5px] font-mono tabular-nums">
+                  <span className="text-[#9aa0ac]">Base power</span>
+                  <span className="text-[#38bdf8] font-bold">
+                    {info.landingPad.powerSupplyMw.toFixed(1)} MW
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[8.5px] font-mono tabular-nums">
+                  <span className="text-[#9aa0ac]">Starter chest</span>
+                  <span className="text-[#7ce680] font-bold">
+                    {info.landingPad.storedTotal} / {info.landingPad.capacity}
+                  </span>
+                </div>
+                {info.landingPad.items.length > 0 && (
+                  <div className="pt-0.5 border-t border-[#242730] space-y-0.5">
+                    {info.landingPad.items.slice(0, 5).map((entry) => {
+                      const meta = getCapytorioItemMeta(entry.item);
+                      const shape =
+                        meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+                      return (
+                        <div key={entry.item} className="flex items-center justify-between text-[9px]">
+                          <span className="inline-flex items-center gap-1 truncate text-[#dce0e8]">
+                            <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                            <span className="truncate">{meta.shortName}</span>
+                          </span>
+                          <span className="font-mono font-bold text-[#7ce680]">×{entry.count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Spilled Ground Items */}
             {info.spilledTotalCount > 0 && (
               <div className="px-1.5 py-1 bg-[#14161a] space-y-0.5">
@@ -1068,7 +1190,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               )}
 
             {/* Compact Action Strip */}
-            {(m || info.resource || info.tree || info.spilledTotalCount > 0) && (
+            {(m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad) && (
               <div className="px-1.5 py-1 flex items-center gap-1">
                 {m && (
                   <>
@@ -1114,6 +1236,31 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     >
                       <Trash2 className="w-2.5 h-2.5 shrink-0" />
                     </button>
+                  </>
+                )}
+
+                {!m && info.landingPad && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="capytorio-info-open-pad-btn"
+                      onClick={() => onOpenMachineModal(info.gx, info.gz)}
+                      className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN}`}
+                    >
+                      <SlidersHorizontal className="w-2.5 h-2.5 shrink-0" />
+                      <span>Open Chest</span>
+                    </button>
+                    {info.landingPad.storedTotal > 0 && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-info-take-pad-btn"
+                        onClick={() => onTakeOutputs(info.gx, info.gz)}
+                        className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                      >
+                        <Package className="w-2.5 h-2.5 shrink-0" />
+                        <span>Take All</span>
+                      </button>
+                    )}
                   </>
                 )}
 

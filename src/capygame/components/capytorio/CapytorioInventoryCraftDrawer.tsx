@@ -200,6 +200,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
           <div className="flex lg:hidden items-center gap-1">
             <button
               type="button"
+              data-testid="capytorio-character-tab-inventory"
               onClick={() => setDrawerTab('inventory')}
               className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
                 drawerTab === 'inventory' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
@@ -209,6 +210,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             </button>
             <button
               type="button"
+              data-testid="capytorio-character-tab-craft"
               onClick={() => setDrawerTab('craft')}
               className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
                 drawerTab === 'craft' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
