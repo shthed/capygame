@@ -494,25 +494,22 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             <Undo2 className="w-3.5 h-3.5 shrink-0" />
           </button>
 
-          <button
-            type="button"
-            data-testid="capytorio-redo-btn"
-            disabled={!snap.history.canRedo}
-            onClick={onRedoAction}
-            title={
-              snap.history.canRedo && snap.history.nextRedoLabel
-                ? `Redo: ${snap.history.nextRedoLabel} [Ctrl+Y]`
-                : 'Nothing to redo [Ctrl+Y]'
-            }
-            aria-label="Redo building action"
-            className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 ${
-              snap.history.canRedo
-                ? `${FACTORIO_BTN_IDLE} cursor-pointer`
-                : 'bg-[#202228] border border-[#323640] text-[#5c6270] cursor-not-allowed'
-            }`}
-          >
-            <Redo2 className="w-3.5 h-3.5 shrink-0" />
-          </button>
+          {snap.history.canRedo && (
+            <button
+              type="button"
+              data-testid="capytorio-redo-btn"
+              onClick={onRedoAction}
+              title={
+                snap.history.nextRedoLabel
+                  ? `Redo: ${snap.history.nextRedoLabel} [Ctrl+Y]`
+                  : 'Redo building action [Ctrl+Y]'
+              }
+              aria-label="Redo building action"
+              className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 ${FACTORIO_BTN_IDLE} cursor-pointer`}
+            >
+              <Redo2 className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
         </div>
       </div>
 

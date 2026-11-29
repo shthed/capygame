@@ -2,8 +2,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeMachineFrontEjectTile,
+  computeOrthogonalDir,
   computePowerGridSatisfaction,
+  computeSmartBeltDragSteps,
   computeSplitterPorts,
+  isCapytorioBeltToolId,
+  oppositeCapytorioDir,
+  resolveSmartBeltDragFlowMode,
+  resolveSmartBeltStepTargetDir,
 } from './CapytorioLogisticsMath';
 
 describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
@@ -61,4 +67,59 @@ describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
     assert.equal(computePowerGridSatisfaction(450, 900), 0.5);
     assert.equal(computePowerGridSatisfaction(-20, 500), 0);
   });
+
+  it('interpolates gap-free orthogonal smart belt drag steps with axis inertia', () => {
+    assert.equal(isCapytorioBeltToolId('belt'), true);
+    assert.equal(isCapytorioBeltToolId('transport_belt'), true);
+    assert.equal(isCapytorioBeltToolId('fast_transport_belt'), true);
+    assert.equal(isCapytorioBeltToolId('express_transport_belt'), true);
+    assert.equal(isCapytorioBeltToolId('inserter'), false);
+
+    assert.equal(oppositeCapytorioDir(0), 2);
+    assert.equal(oppositeCapytorioDir(1), 3);
+    assert.equal(computeOrthogonalDir(0, 0, 0, 0), null);
+    assert.equal(computeOrthogonalDir(0, 0, 3, 1), 1);
+    assert.equal(computeOrthogonalDir(0, 0, 1, -4), 0);
+
+    // Fast horizontal jump fills every intermediate tile
+    assert.deepEqual(computeSmartBeltDragSteps(0, 0, 3, 0), [
+      { gx: 1, gz: 0, travelDir: 1 },
+      { gx: 2, gz: 0, travelDir: 1 },
+      { gx: 3, gz: 0, travelDir: 1 },
+    ]);
+
+    // Diagonal sweep preserves preferred axis first so L-corners stay clean
+    assert.deepEqual(computeSmartBeltDragSteps(0, 0, 2, 2, 1), [
+      { gx: 1, gz: 0, travelDir: 1 },
+      { gx: 2, gz: 0, travelDir: 1 },
+      { gx: 2, gz: 1, travelDir: 2 },
+      { gx: 2, gz: 2, travelDir: 2 },
+    ]);
+    assert.deepEqual(computeSmartBeltDragSteps(0, 0, 2, 2, 2), [
+      { gx: 0, gz: 1, travelDir: 2 },
+      { gx: 0, gz: 2, travelDir: 2 },
+      { gx: 1, gz: 2, travelDir: 1 },
+      { gx: 2, gz: 2, travelDir: 1 },
+    ]);
+  });
+
+  it('distinguishes forward flow vs tail reverse-pull mode accurately', () => {
+    // Empty start -> forward
+    assert.equal(resolveSmartBeltDragFlowMode(null, 1, null), 'forward');
+    // Rotated head belt (West) dragged West along East line -> forward (West)
+    assert.equal(resolveSmartBeltDragFlowMode(3, 3, 1), 'forward');
+    // Rotated tail belt (West) dragged East along East line -> reverse_pull (West)
+    assert.equal(resolveSmartBeltDragFlowMode(3, 1, 1), 'reverse_pull');
+    // Rotated tail belt (West) dragged East into South corner -> reverse_pull
+    assert.equal(resolveSmartBeltDragFlowMode(3, 1, 2), 'reverse_pull');
+    // Unrotated East line dragged West -> forward (flips all belts West)
+    assert.equal(resolveSmartBeltDragFlowMode(1, 3, 1), 'forward');
+    // Start on East belt dragged West into empty space -> forward
+    assert.equal(resolveSmartBeltDragFlowMode(1, 3, null), 'forward');
+
+    assert.equal(resolveSmartBeltStepTargetDir('forward', 1), 1);
+    assert.equal(resolveSmartBeltStepTargetDir('reverse_pull', 1), 3);
+    assert.equal(resolveSmartBeltStepTargetDir('reverse_pull', 2), 0);
+  });
 });
+

@@ -108,3 +108,137 @@ export function computePowerGridSatisfaction(supplyKw: number, demandKw: number)
   if (cleanDemand <= 0.0001) return 1.0;
   return Math.max(0, Math.min(1, +(cleanSupply / cleanDemand).toFixed(4)));
 }
+
+export type SmartBeltDragFlowMode = 'undecided' | 'forward' | 'reverse_pull';
+
+export interface SmartBeltDragStep {
+  gx: number;
+  gz: number;
+  travelDir: CapytorioGridDir;
+}
+
+/**
+ * Returns true if the given tool/item ID places a Transport Belt tier.
+ */
+export function isCapytorioBeltToolId(toolOrType: string): boolean {
+  return (
+    toolOrType === 'belt' ||
+    toolOrType === 'transport_belt' ||
+    toolOrType === 'fast_transport_belt' ||
+    toolOrType === 'express_transport_belt'
+  );
+}
+
+/**
+ * Returns the opposite cardinal grid direction (180 degrees).
+ */
+export function oppositeCapytorioDir(dir: CapytorioGridDir): CapytorioGridDir {
+  return ((dir + 2) & 3) as CapytorioGridDir;
+}
+
+/**
+ * Resolves the dominant cardinal direction from one grid tile to another.
+ * Returns null if both coordinates are identical.
+ */
+export function computeOrthogonalDir(
+  fromGx: number,
+  fromGz: number,
+  toGx: number,
+  toGz: number
+): CapytorioGridDir | null {
+  const dx = toGx - fromGx;
+  const dz = toGz - fromGz;
+  if (dx === 0 && dz === 0) return null;
+  if (Math.abs(dx) >= Math.abs(dz)) {
+    return dx > 0 ? 1 : 3;
+  }
+  return dz > 0 ? 2 : 0;
+}
+
+/**
+ * Generates a gap-free 4-connected orthogonal sequence of grid steps from (fromGx, fromGz)
+ * exclusive to (toGx, toGz) inclusive. Preserves the active axis first when `preferredAxisDir`
+ * is provided so straight belt runs and 90-degree L-corners stay crisp even on fast pointer sweeps.
+ */
+export function computeSmartBeltDragSteps(
+  fromGx: number,
+  fromGz: number,
+  toGx: number,
+  toGz: number,
+  preferredAxisDir: CapytorioGridDir | null = null,
+  maxSteps: number = 64
+): SmartBeltDragStep[] {
+  const dx = toGx - fromGx;
+  const dz = toGz - fromGz;
+  if (dx === 0 && dz === 0) return [];
+  const cap = Math.max(1, Math.floor(maxSteps));
+  const steps: SmartBeltDragStep[] = [];
+
+  const stepXFirst =
+    preferredAxisDir !== null
+      ? preferredAxisDir === 1 || preferredAxisDir === 3
+      : Math.abs(dx) >= Math.abs(dz);
+
+  let cx = fromGx;
+  let cz = fromGz;
+
+  const walkX = () => {
+    const dirX: CapytorioGridDir = dx > 0 ? 1 : 3;
+    const stepX = dx > 0 ? 1 : -1;
+    while (cx !== toGx && steps.length < cap) {
+      cx += stepX;
+      steps.push({ gx: cx, gz: cz, travelDir: dirX });
+    }
+  };
+
+  const walkZ = () => {
+    const dirZ: CapytorioGridDir = dz > 0 ? 2 : 0;
+    const stepZ = dz > 0 ? 1 : -1;
+    while (cz !== toGz && steps.length < cap) {
+      cz += stepZ;
+      steps.push({ gx: cx, gz: cz, travelDir: dirZ });
+    }
+  };
+
+  if (stepXFirst) {
+    walkX();
+    walkZ();
+  } else {
+    walkZ();
+    walkX();
+  }
+
+  return steps;
+}
+
+/**
+ * Determines whether a smart belt drag is flowing forward along the pointer motion ('forward')
+ * or pulling a rotated tail belt's reversed direction through an existing belt line ('reverse_pull').
+ */
+export function resolveSmartBeltDragFlowMode(
+  startBeltDir: CapytorioGridDir | null,
+  firstStepDir: CapytorioGridDir,
+  nextBeltDir: CapytorioGridDir | null
+): 'forward' | 'reverse_pull' {
+  if (
+    startBeltDir !== null &&
+    nextBeltDir !== null &&
+    firstStepDir === oppositeCapytorioDir(startBeltDir) &&
+    nextBeltDir !== startBeltDir
+  ) {
+    return 'reverse_pull';
+  }
+  return 'forward';
+}
+
+/**
+ * Resolves the belt orientation to apply on a drag step given the resolved flow mode and
+ * step travel direction.
+ */
+export function resolveSmartBeltStepTargetDir(
+  flowMode: 'forward' | 'reverse_pull',
+  travelDir: CapytorioGridDir
+): CapytorioGridDir {
+  return flowMode === 'reverse_pull' ? oppositeCapytorioDir(travelDir) : travelDir;
+}
+

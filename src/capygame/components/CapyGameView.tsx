@@ -765,6 +765,8 @@ export const CapyGameView: React.FC = () => {
     active: boolean;
     mode:
       | 'place'
+      | 'smart_belt'
+      | 'reorient_belt'
       | 'demolish'
       | 'select_box'
       | 'select_lasso'
@@ -781,6 +783,7 @@ export const CapyGameView: React.FC = () => {
     prevGx: number | null;
     prevGz: number | null;
     placedCount: number;
+    reorientedCount: number;
     originNdcX: number;
     originNdcY: number;
     startGx: number;
@@ -798,6 +801,7 @@ export const CapyGameView: React.FC = () => {
     prevGx: null,
     prevGz: null,
     placedCount: 0,
+    reorientedCount: 0,
     originNdcX: 0,
     originNdcY: 0,
     startGx: 0,
@@ -2427,11 +2431,23 @@ export const CapyGameView: React.FC = () => {
         releaseCanvasPointerCapture();
         g.pointerId = null;
         if (capytorioDragRef.current.active) {
+          const wasBatch = capytorioDragRef.current.batchStarted;
+          const prevMode = capytorioDragRef.current.mode;
           capytorioDragRef.current.active = false;
           capytorioDragRef.current.mode = 'none';
           capytorioDragRef.current.placedAny = false;
           capytorioDragRef.current.batchStarted = false;
+          capytorioDragRef.current.placedCount = 0;
+          capytorioDragRef.current.reorientedCount = 0;
           setCapytorioSelectionOverlay(null);
+          if (managerRef.current) {
+            if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
+              managerRef.current.endCapytorioSmartBeltDrag();
+            }
+            if (wasBatch) {
+              managerRef.current.commitCapytorioHistoryBatch();
+            }
+          }
         }
         if (syncMoveInputRef.current) {
           syncMoveInputRef.current();
@@ -2534,6 +2550,25 @@ export const CapyGameView: React.FC = () => {
           const dx = e.touches[0].clientX - e.touches[1].clientX;
           const dy = e.touches[0].clientY - e.touches[1].clientY;
           pointerGestureRef.current.pinchDist = Math.hypot(dx, dy);
+          if (capytorioDragRef.current.active) {
+            const wasBatch = capytorioDragRef.current.batchStarted;
+            const prevMode = capytorioDragRef.current.mode;
+            capytorioDragRef.current.active = false;
+            capytorioDragRef.current.mode = 'none';
+            capytorioDragRef.current.placedAny = false;
+            capytorioDragRef.current.batchStarted = false;
+            capytorioDragRef.current.placedCount = 0;
+            capytorioDragRef.current.reorientedCount = 0;
+            setCapytorioSelectionOverlay(null);
+            if (managerRef.current) {
+              if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
+                managerRef.current.endCapytorioSmartBeltDrag();
+              }
+              if (wasBatch) {
+                managerRef.current.commitCapytorioHistoryBatch();
+              }
+            }
+          }
         }
       };
       const handleTouchMove = (e: TouchEvent) => {
@@ -2740,6 +2775,7 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.prevGx = null;
     capytorioDragRef.current.prevGz = null;
     capytorioDragRef.current.placedCount = 0;
+    capytorioDragRef.current.reorientedCount = 0;
     capytorioDragRef.current.lassoGridPoints = [];
     capytorioDragRef.current.lassoScreenPoints = [];
 
@@ -2865,19 +2901,43 @@ export const CapyGameView: React.FC = () => {
       }
 
       if (
-        pointerType === 'mouse' &&
         managerRef.current.getCapytorioCameraMode() === 'oblique' &&
-        clipState === 'off'
+        clipState === 'off' &&
+        !managerRef.current.isUfoAirFlightActive()
       ) {
         const curTool = cSnap.selectedTool;
-        if (e.button === 2 || curTool === 'demolish') {
+        const isBeltTool = managerRef.current.isCapytorioBeltToolSelected();
+        if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';
           capytorioDragRef.current.originNdcX = ndcX;
           capytorioDragRef.current.originNdcY = ndcY;
           return;
         }
-        if (e.button === 0 && curTool !== 'mine') {
+        if (e.button === 0 && isBeltTool) {
+          if (managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, true)) {
+            capytorioDragRef.current.active = true;
+            capytorioDragRef.current.mode = 'smart_belt';
+            capytorioDragRef.current.originNdcX = ndcX;
+            capytorioDragRef.current.originNdcY = ndcY;
+            return;
+          }
+        }
+        if (e.button === 0 && curTool === 'mine') {
+          const beltHit = managerRef.current.canStartCapytorioBeltReorientDragAtNdc(
+            ndcX,
+            ndcY,
+            pointerType !== 'mouse'
+          );
+          if (beltHit.ok && managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, false)) {
+            capytorioDragRef.current.active = true;
+            capytorioDragRef.current.mode = 'reorient_belt';
+            capytorioDragRef.current.originNdcX = ndcX;
+            capytorioDragRef.current.originNdcY = ndcY;
+            return;
+          }
+        }
+        if (pointerType === 'mouse' && e.button === 0 && curTool !== 'mine') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'place';
           capytorioDragRef.current.originNdcX = ndcX;
@@ -3028,6 +3088,28 @@ export const CapyGameView: React.FC = () => {
             return;
           }
 
+          if (g.pinchDist !== null) {
+            return;
+          }
+
+          if (cDrag.mode === 'smart_belt' || cDrag.mode === 'reorient_belt') {
+            if (dist >= 10) {
+              if (!cDrag.batchStarted) {
+                managerRef.current.beginCapytorioHistoryBatch(
+                  cDrag.mode === 'reorient_belt' ? 'Reverse belts' : 'Smart belt line'
+                );
+                cDrag.batchStarted = true;
+              }
+              const stepRes = managerRef.current.stepCapytorioSmartBeltDrag(ndcX, ndcY);
+              if (stepRes.changed) {
+                cDrag.placedAny = true;
+                cDrag.placedCount += stepRes.placedDelta;
+                cDrag.reorientedCount += stepRes.reorientedDelta;
+              }
+            }
+            return;
+          }
+
           if (dist >= 12) {
             if (cDrag.mode === 'demolish') {
               if (!cDrag.batchStarted) {
@@ -3158,6 +3240,7 @@ export const CapyGameView: React.FC = () => {
     const wasDragPaint = wasCapytorioPress && capytorioDragRef.current.placedAny;
     const wasBatchStarted = capytorioDragRef.current.batchStarted;
     const dragCount = capytorioDragRef.current.placedCount;
+    const dragReorientedCount = capytorioDragRef.current.reorientedCount;
     const dragMode = capytorioDragRef.current.mode;
     const selStartGx = capytorioDragRef.current.startGx;
     const selStartGz = capytorioDragRef.current.startGz;
@@ -3172,16 +3255,35 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.prevGx = null;
     capytorioDragRef.current.prevGz = null;
     capytorioDragRef.current.placedCount = 0;
+    capytorioDragRef.current.reorientedCount = 0;
     capytorioDragRef.current.lassoGridPoints = [];
     capytorioDragRef.current.lassoScreenPoints = [];
     setCapytorioSelectionOverlay(null);
 
+    if (
+      wasCapytorioPress &&
+      (dragMode === 'smart_belt' || dragMode === 'reorient_belt') &&
+      managerRef.current
+    ) {
+      managerRef.current.endCapytorioSmartBeltDrag();
+    }
+
     if (wasBatchStarted && managerRef.current) {
-      managerRef.current.commitCapytorioHistoryBatch(
-        dragMode === 'demolish'
-          ? `Demolish ${dragCount} building${dragCount === 1 ? '' : 's'}`
-          : `Build ${dragCount} building${dragCount === 1 ? '' : 's'}`
-      );
+      let batchLabel: string;
+      if (dragMode === 'demolish') {
+        batchLabel = `Demolish ${dragCount} building${dragCount === 1 ? '' : 's'}`;
+      } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
+        if (dragCount > 0 && dragReorientedCount > 0) {
+          batchLabel = `Place ${dragCount} & reorient ${dragReorientedCount} belts`;
+        } else if (dragReorientedCount > 0) {
+          batchLabel = `Reorient ${dragReorientedCount} belt${dragReorientedCount === 1 ? '' : 's'}`;
+        } else {
+          batchLabel = `Place ${dragCount} belt${dragCount === 1 ? '' : 's'}`;
+        }
+      } else {
+        batchLabel = `Build ${dragCount} building${dragCount === 1 ? '' : 's'}`;
+      }
+      managerRef.current.commitCapytorioHistoryBatch(batchLabel);
     }
 
     if (wasCapytorioPress && dragMode === 'open_pedia' && managerRef.current) {
@@ -3298,12 +3400,20 @@ export const CapyGameView: React.FC = () => {
 
     g.pointerId = null;
     if (wasDragPaint) {
-      if (dragCount > 1) {
-        showToast(
-          dragMode === 'demolish'
-            ? `Demolished ${dragCount} structures (100% refunded)`
-            : `Drag-placed ${dragCount} structures cleanly`
-        );
+      if (dragMode === 'demolish' && dragCount > 1) {
+        showToast(`Demolished ${dragCount} structures (100% refunded)`);
+      } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
+        if (dragCount > 0 && dragReorientedCount > 0) {
+          showToast(`Placed ${dragCount} & reoriented ${dragReorientedCount} belts`);
+        } else if (dragReorientedCount > 0) {
+          showToast(
+            `Reoriented ${dragReorientedCount} belt${dragReorientedCount === 1 ? '' : 's'}`
+          );
+        } else if (dragCount > 1) {
+          showToast(`Placed ${dragCount} belts cleanly`);
+        }
+      } else if (dragCount > 1) {
+        showToast(`Drag-placed ${dragCount} structures cleanly`);
       }
       setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
       return;

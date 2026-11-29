@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.24.0] - 2026-11-29
+
+- Upgraded Capytorio smart belt placement (`CapytorioLogisticsMath.ts`, `CapytorioFactoryEngine.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`) so dragging across tiles with any Transport Belt tool on both desktop mouse and mobile touch smoothly interpolates gap-free orthogonal lines and auto-orients straight runs and 90-degree corners in a single undoable stroke.
+- Added bidirectional belt-line reversal: rotating either end belt of an existing line and dragging along the line (with a Belt tool or directly from the rotated/inspected belt in Inspect mode) reorients the entire straight or curved line in place with zero extra belt cost while preserving carried belt items cleanly across 180-degree flips.
+- Hid the Capytorio Redo button (`CapytorioHud.tsx`) until Undo has been pressed and an action is available to redo (`snap.history.canRedo`), and synchronized `package-lock.json` version and `AGPL-3.0-or-later` license metadata with expanded unit test coverage in `CapytorioLogisticsMath.test.ts` and `CapytorioFactoryEngine.test.ts`.
+
 ## [1.23.4] - 2026-11-29
 
 - Enabled dedicated `/beta/` and per-PR `/pull/<number>/` GitHub Pages preview deployments in `.github/workflows/deploy-branch.yml` for `push` and `pull_request` events targeting both `main` and `beta`, preserving `/beta/` and `/pull/` during root `main` `rsync` deploys, isolating `beta -> main` and `main -> beta` pull requests to `/pull/<number>/`, gating `pull_request` deployments strictly to same-repo PRs (`head.repo.full_name == github.repository`), and posting clickable `[Open Preview]` and workflow-run comments (`<!-- capy-pages-preview -->`) on open pull requests.

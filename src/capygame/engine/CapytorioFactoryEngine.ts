@@ -68,7 +68,13 @@ import {
 } from './capytorio/CapytorioCraftingQueue';
 import {
   computeMachineFrontEjectTile,
+  computeSmartBeltDragSteps,
   computeSplitterPorts,
+  isCapytorioBeltToolId,
+  oppositeCapytorioDir,
+  resolveSmartBeltDragFlowMode,
+  resolveSmartBeltStepTargetDir,
+  type SmartBeltDragFlowMode,
 } from './capytorio/CapytorioLogisticsMath';
 import {
   buildBlueprintLabel as buildBlueprintLabelPure,
@@ -112,6 +118,29 @@ export {
 export const MAX_RECENT_CAPYTORIO_TOOLS = 10;
 export const MAX_CAPYTORIO_BLUEPRINT_LIBRARY = 100;
 export const MAX_CAPYTORIO_UNDO_HISTORY = 100;
+
+export interface SmartBeltDragSession {
+  toolId: string;
+  allowPlace: boolean;
+  startGx: number;
+  startGz: number;
+  cursorGx: number;
+  cursorGz: number;
+  startBeltDir: CapytorioDirection | null;
+  originHandled: boolean;
+  flowMode: SmartBeltDragFlowMode;
+  lastTravelDir: CapytorioDirection | null;
+  placedCount: number;
+  reorientedCount: number;
+}
+
+export interface SmartBeltDragStepResult {
+  changed: boolean;
+  placedDelta: number;
+  reorientedDelta: number;
+  appliedDir: CapytorioDirection;
+  changedTiles: Array<{ gx: number; gz: number; kind: 'place' | 'reorient' }>;
+}
 
 export type CapytorioPlaceableToolId = CapytorioMachineType | CapytorioItemId;
 
@@ -936,6 +965,7 @@ export class CapytorioFactoryEngine {
   private redoStack: CapytorioHistoryEntry[] = [];
   private activeHistoryBatch: { label: string; deltas: CapytorioTileDelta[] } | null = null;
   private isReplayingHistory = false;
+  public lastRotatedBeltKey: string | null = null;
 
   // Power metrics (zero-allocation cached scalars updated every step)
   public powerSupplyMw = 0;
@@ -1857,6 +1887,12 @@ export class CapytorioFactoryEngine {
       }
     }
     this.topologyRevision++;
+    if (m.type === 'belt') {
+      const beltAnchorKey = tileKey(m.gx, m.gz);
+      this.lastRotatedBeltKey = beltAnchorKey;
+      this.inspectedKey = beltAnchorKey;
+      this.inspectedTile = { gx: m.gx, gz: m.gz };
+    }
     const resolved = resolveCapytorioPlaceableSpec(m.variantItemId ?? m.type);
     this.recordHistoryDelta(
       `Rotate ${resolved?.shortName ?? CAPYTORIO_MACHINE_SPECS[m.type].shortName}`,
@@ -2319,6 +2355,7 @@ export class CapytorioFactoryEngine {
     this.unregisterMachineOccupancy(m);
     this.machines.delete(anchorKey);
     if (this.inspectedKey === anchorKey) this.inspectedKey = null;
+    if (this.lastRotatedBeltKey === anchorKey) this.lastRotatedBeltKey = null;
     if (this.inspectedTile && this.inspectedTile.gx === gx && this.inspectedTile.gz === gz) {
       this.inspectedTile = { gx, gz };
     }
@@ -2384,6 +2421,226 @@ export class CapytorioFactoryEngine {
       ok: res.ok,
       machine: res.machine,
       appliedDir: targetDir,
+    };
+  }
+
+  public isBeltToolSelected(): boolean {
+    return isCapytorioBeltToolId(this.selectedTool);
+  }
+
+  public canStartBeltReorientDragAt(
+    gx: number,
+    gz: number,
+    requireInspectedOrRotated: boolean = false
+  ): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.type !== 'belt') return false;
+    if (!requireInspectedOrRotated) return true;
+    const key = tileKey(m.gx, m.gz);
+    return this.inspectedKey === key || this.lastRotatedBeltKey === key;
+  }
+
+  /**
+   * Reorients an existing Transport Belt to `targetDir` in-place (preserving buffered belt items
+   * and flipping item lane/progress on 180-degree reversals so items do not jump across the tile).
+   * Returns true only when the direction actually changed.
+   */
+  public setBeltDirectionAt(
+    gx: number,
+    gz: number,
+    targetDir: CapytorioDirection
+  ): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.type !== 'belt' || m.dir === targetDir) {
+      return false;
+    }
+    const beforeSnap = this.snapshotMachineForUndo(m);
+    const isReverse180 = targetDir === oppositeCapytorioDir(m.dir);
+    m.dir = targetDir;
+    if (isReverse180 && m.beltItems.length > 0) {
+      for (let i = 0; i < m.beltItems.length; i++) {
+        const bi = m.beltItems[i];
+        bi.lane = bi.lane === 0 ? 1 : 0;
+        const flipped = 1 - bi.progress;
+        bi.progress = flipped < 0 ? 0 : flipped > 1 ? 1 : flipped;
+      }
+    }
+    this.topologyRevision++;
+    this.recordHistoryDelta(
+      'Reorient Belt',
+      m.gx,
+      m.gz,
+      beforeSnap,
+      this.snapshotMachineForUndo(m)
+    );
+    return true;
+  }
+
+  /**
+   * Begins a stateful smart belt drag session anchored at (startGx, startGz).
+   * Supports gap-free straight/L-corner belt placement (`allowPlace = true`) and
+   * bidirectional existing belt-line reversal (both head-drag and tail reverse-pull).
+   */
+  public createSmartBeltDragSession(
+    toolId: string,
+    startGx: number,
+    startGz: number,
+    allowPlace: boolean = true
+  ): SmartBeltDragSession {
+    const startMachine = this.getMachineAt(startGx, startGz);
+    const startBeltDir =
+      startMachine && startMachine.type === 'belt' ? startMachine.dir : null;
+    return {
+      toolId: isCapytorioBeltToolId(toolId) ? toolId : 'belt',
+      allowPlace,
+      startGx,
+      startGz,
+      cursorGx: startGx,
+      cursorGz: startGz,
+      startBeltDir,
+      originHandled: false,
+      flowMode: 'undecided',
+      lastTravelDir: null,
+      placedCount: 0,
+      reorientedCount: 0,
+    };
+  }
+
+  /**
+   * Advances an active smart belt drag session to (targetGx, targetGz), interpolating
+   * any skipped orthogonal tiles so fast pointer sweeps produce continuous oriented lines,
+   * automatic 90-degree corners, and seamless belt-line reversal.
+   */
+  public stepSmartBeltDrag(
+    session: SmartBeltDragSession,
+    targetGx: number,
+    targetGz: number
+  ): SmartBeltDragStepResult {
+    const changedTiles: Array<{ gx: number; gz: number; kind: 'place' | 'reorient' }> = [];
+    if (targetGx === session.cursorGx && targetGz === session.cursorGz) {
+      return {
+        changed: false,
+        placedDelta: 0,
+        reorientedDelta: 0,
+        appliedDir: this.selectedDir,
+        changedTiles,
+      };
+    }
+
+    const steps = computeSmartBeltDragSteps(
+      session.cursorGx,
+      session.cursorGz,
+      targetGx,
+      targetGz,
+      session.lastTravelDir
+    );
+    if (steps.length === 0) {
+      return {
+        changed: false,
+        placedDelta: 0,
+        reorientedDelta: 0,
+        appliedDir: this.selectedDir,
+        changedTiles,
+      };
+    }
+
+    let placedDelta = 0;
+    let reorientedDelta = 0;
+
+    if (!session.originHandled) {
+      const firstStep = steps[0];
+      const nextM = this.getMachineAt(firstStep.gx, firstStep.gz);
+      const nextBeltDir = nextM && nextM.type === 'belt' ? nextM.dir : null;
+      const resolvedMode = resolveSmartBeltDragFlowMode(
+        session.startBeltDir,
+        firstStep.travelDir,
+        nextBeltDir
+      );
+      session.flowMode = resolvedMode;
+      const originTargetDir = resolveSmartBeltStepTargetDir(resolvedMode, firstStep.travelDir);
+      this.selectedDir = originTargetDir;
+
+      const originM = this.getMachineAt(session.startGx, session.startGz);
+      if (originM && originM.type === 'belt') {
+        if (resolvedMode === 'forward') {
+          if (this.setBeltDirectionAt(session.startGx, session.startGz, originTargetDir)) {
+            reorientedDelta++;
+            session.reorientedCount++;
+            changedTiles.push({ gx: session.startGx, gz: session.startGz, kind: 'reorient' });
+          }
+        }
+      } else if (!originM && session.allowPlace) {
+        const res = this.placeMachine(
+          session.toolId,
+          session.startGx,
+          session.startGz,
+          originTargetDir
+        );
+        if (res.ok) {
+          placedDelta++;
+          session.placedCount++;
+          changedTiles.push({ gx: session.startGx, gz: session.startGz, kind: 'place' });
+        }
+      }
+      session.originHandled = true;
+    }
+
+    const activeFlowMode: 'forward' | 'reverse_pull' =
+      session.flowMode === 'reverse_pull' ? 'reverse_pull' : 'forward';
+
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      const prevGx = session.cursorGx;
+      const prevGz = session.cursorGz;
+      const targetDir = resolveSmartBeltStepTargetDir(activeFlowMode, step.travelDir);
+      this.selectedDir = targetDir;
+
+      const existingM = this.getMachineAt(step.gx, step.gz);
+      let stepHasBelt = false;
+
+      if (existingM) {
+        if (existingM.type === 'belt') {
+          stepHasBelt = true;
+          if (this.setBeltDirectionAt(step.gx, step.gz, targetDir)) {
+            reorientedDelta++;
+            session.reorientedCount++;
+            changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'reorient' });
+          }
+        }
+      } else if (session.allowPlace) {
+        const placedRes = this.placeMachine(session.toolId, step.gx, step.gz, targetDir);
+        if (placedRes.ok) {
+          stepHasBelt = true;
+          placedDelta++;
+          session.placedCount++;
+          changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'place' });
+        }
+      }
+
+      if (
+        stepHasBelt &&
+        activeFlowMode === 'forward' &&
+        session.lastTravelDir !== null &&
+        step.travelDir !== session.lastTravelDir
+      ) {
+        if (this.setBeltDirectionAt(prevGx, prevGz, targetDir)) {
+          reorientedDelta++;
+          session.reorientedCount++;
+          changedTiles.push({ gx: prevGx, gz: prevGz, kind: 'reorient' });
+        }
+      }
+
+      session.cursorGx = step.gx;
+      session.cursorGz = step.gz;
+      session.lastTravelDir = step.travelDir;
+    }
+
+    return {
+      changed: placedDelta > 0 || reorientedDelta > 0,
+      placedDelta,
+      reorientedDelta,
+      appliedDir: this.selectedDir,
+      changedTiles,
     };
   }
 

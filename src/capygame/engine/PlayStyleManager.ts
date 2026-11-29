@@ -263,6 +263,7 @@ import type {
   CapytorioStepCallbacks,
   CapytorioTileInspection,
   CapytorioUiSnapshot,
+  SmartBeltDragSession,
 } from './CapytorioFactoryEngine';
 import type { Capytorio3DRenderer } from './CapytorioMeshBuilder';
 import type {
@@ -971,6 +972,7 @@ export class PlayStyleManager {
   private capytorioIdleSaveCancel: (() => void) | null = null;
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
+  private activeSmartBeltDragSession: SmartBeltDragSession | null = null;
   private unsubscribeCapytorioLua: (() => void) | null = null;
   private heroCapyBuilt: boolean = false;
   private isPausedState: boolean = false;
@@ -7780,6 +7782,10 @@ export class PlayStyleManager {
     if (!this.capytorioEngine) return null;
     const nextDir = this.capytorioEngine.rotateMachineAt(gx, gz);
     if (nextDir !== null) {
+      const m = this.capytorioEngine.getMachineAt(gx, gz);
+      if (m && m.type === 'belt') {
+        this.capytorioEngine.selectedDir = nextDir;
+      }
       AudioService.playCapytorioRotate();
       this.markCapytorioDirty();
     }
@@ -8203,6 +8209,129 @@ export class PlayStyleManager {
       return { placed: true, gx: anchor.gx, gz: anchor.gz, tool };
     }
     return { placed: false, gx: anchor.gx, gz: anchor.gz, tool };
+  }
+
+  public isCapytorioBeltToolSelected(): boolean {
+    if (!this.capytorioEngine) return false;
+    return this.capytorioEngine.isBeltToolSelected();
+  }
+
+  public canStartCapytorioBeltReorientDragAtNdc(
+    ndcX: number,
+    ndcY: number,
+    requireInspectedOrRotated: boolean = false
+  ): { ok: boolean; gx: number; gz: number } {
+    if (
+      !this.capytorioEngine ||
+      this.currentMode !== 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.isUfoAirFlightActive()
+    ) {
+      return { ok: false, gx: 0, gz: 0 };
+    }
+    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
+    if (!hit) return { ok: false, gx: 0, gz: 0 };
+    const ok = this.capytorioEngine.canStartBeltReorientDragAt(
+      hit.gx,
+      hit.gz,
+      requireInspectedOrRotated
+    );
+    return { ok, gx: hit.gx, gz: hit.gz };
+  }
+
+  public beginCapytorioSmartBeltDrag(
+    ndcX: number,
+    ndcY: number,
+    allowPlace: boolean = true
+  ): boolean {
+    if (
+      !this.capytorioEngine ||
+      !this.capytorioRuntime ||
+      this.currentMode !== 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.isUfoAirFlightActive()
+    ) {
+      this.activeSmartBeltDragSession = null;
+      return false;
+    }
+    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
+    if (!hit) {
+      this.activeSmartBeltDragSession = null;
+      return false;
+    }
+    this.capytorioEngine.hoveredGx = hit.gx;
+    this.capytorioEngine.hoveredGz = hit.gz;
+    this.activeSmartBeltDragSession = this.capytorioEngine.createSmartBeltDragSession(
+      this.capytorioEngine.selectedTool,
+      hit.gx,
+      hit.gz,
+      allowPlace
+    );
+    return true;
+  }
+
+  public stepCapytorioSmartBeltDrag(
+    ndcX: number,
+    ndcY: number
+  ): { changed: boolean; placedDelta: number; reorientedDelta: number } {
+    if (
+      !this.capytorioEngine ||
+      !this.capytorioRuntime ||
+      !this.activeSmartBeltDragSession ||
+      this.currentMode !== 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.isUfoAirFlightActive()
+    ) {
+      return { changed: false, placedDelta: 0, reorientedDelta: 0 };
+    }
+    this.updateCapytorioHoverFromNdc(ndcX, ndcY);
+    const res = this.capytorioEngine.stepSmartBeltDrag(
+      this.activeSmartBeltDragSession,
+      this.capytorioEngine.hoveredGx,
+      this.capytorioEngine.hoveredGz
+    );
+    if (res.changed) {
+      if (res.placedDelta > 0) {
+        AudioService.playCapytorioPlace('belt', true);
+      } else if (res.reorientedDelta > 0) {
+        AudioService.playCapytorioRotate();
+      }
+      const resolvedTool = this.capytorioRuntime.resolveCapytorioPlaceableSpec(
+        this.activeSmartBeltDragSession.toolId
+      );
+      const tintHex = resolvedTool?.tintHex ?? 0xfacc15;
+      const maxBursts = Math.min(4, res.changedTiles.length);
+      for (let i = 0; i < maxBursts; i++) {
+        const tile = res.changedTiles[i];
+        this.vfxEngine?.emitBurst(
+          capytorioGridToWorldX(tile.gx),
+          0.45,
+          capytorioGridToWorldZ(tile.gz),
+          'citrus_burst',
+          tile.kind === 'place' ? 4 : 3,
+          tile.kind === 'place' ? tintHex : 0x38bdf8
+        );
+      }
+      this.markCapytorioDirty();
+      this.emitTelemetry();
+    }
+    return {
+      changed: res.changed,
+      placedDelta: res.placedDelta,
+      reorientedDelta: res.reorientedDelta,
+    };
+  }
+
+  public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number } {
+    const session = this.activeSmartBeltDragSession;
+    this.activeSmartBeltDragSession = null;
+    if (!session) {
+      return { placedCount: 0, reorientedCount: 0 };
+    }
+    return {
+      placedCount: session.placedCount,
+      reorientedCount: session.reorientedCount,
+    };
   }
 
   public handleCapytorioDragDemolish(ndcX: number, ndcY: number): boolean {

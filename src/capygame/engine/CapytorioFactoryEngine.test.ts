@@ -3828,6 +3828,107 @@ test('Landing Pad at (0,0) replaces Surveyor Beacon with 12 MW starter power, st
   assert.equal(restored.powerSupplyMw, 12);
 });
 
+test('Smart belt drag places gap-free oriented lines/corners and reverses existing belt lines from either end', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  assert.ok(engine.getPocketMachineCount('belt') >= 12, 'Starter field provides belts for drag test');
+  engine.selectedTool = 'belt';
+  engine.selectedDir = 0; // Deliberately perpendicular to drag direction
+
+  // 1. Fast single-sweep L-drag from (-2, 2) -> (2, 2) -> (2, 4) fills every tile & turns corner cleanly
+  engine.beginHistoryBatch('Smart belt line');
+  const buildSession = engine.createSmartBeltDragSession('belt', -2, 2, true);
+  const sweep1 = engine.stepSmartBeltDrag(buildSession, 2, 2);
+  assert.equal(sweep1.changed, true);
+  assert.equal(sweep1.placedDelta, 5, 'Fast sweep interpolates all 5 East belts without gaps');
+  const sweep2 = engine.stepSmartBeltDrag(buildSession, 2, 4);
+  assert.equal(sweep2.changed, true);
+  assert.equal(sweep2.placedDelta, 2, 'Turn leg places 2 South belts');
+  engine.commitHistoryBatch('Place 7 belts');
+
+  assert.equal(engine.getMachineAt(-2, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(-1, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(0, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(1, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(2, 2)?.dir, 2, 'Corner belt automatically pivots South');
+  assert.equal(engine.getMachineAt(2, 3)?.dir, 2);
+  assert.equal(engine.getMachineAt(2, 4)?.dir, 2);
+
+  // Place an item on belt (0, 2) to verify 180-degree reversal preserves world position
+  const midBelt = engine.getMachineAt(0, 2)!;
+  midBelt.beltItems.push({ uid: 777, item: 'iron_ore', lane: 0, progress: 0.25 });
+
+  // 2. Rotate HEAD end belt (2, 4) from South (2) -> West (3) -> North (0), then drag back along line
+  const beltsBeforeReverse = engine.getPocketMachineCount('belt');
+  assert.equal(engine.rotateMachineAt(2, 4), 3);
+  assert.equal(engine.rotateMachineAt(2, 4), 0);
+  assert.equal(engine.canStartBeltReorientDragAt(2, 4, true), true, 'Just-rotated end belt is eligible for touch reorient drag');
+
+  engine.beginHistoryBatch('Reverse belts');
+  const headRevSession = engine.createSmartBeltDragSession('belt', 2, 4, false);
+  const revLeg1 = engine.stepSmartBeltDrag(headRevSession, 2, 2);
+  const revLeg2 = engine.stepSmartBeltDrag(headRevSession, -2, 2);
+  // Overshoot onto empty (-3, 2) and (-3, 3) in reorient-only mode must NOT place belts or pivot (-2, 2)
+  engine.stepSmartBeltDrag(headRevSession, -3, 2);
+  engine.stepSmartBeltDrag(headRevSession, -3, 3);
+  engine.commitHistoryBatch('Reverse belt line');
+
+  assert.equal(revLeg1.changed, true);
+  assert.equal(revLeg2.changed, true);
+  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeReverse, 'Reversing existing belts consumes zero pocket belts');
+  assert.equal(engine.getMachineAt(-3, 2), undefined, 'Reorient-only drag does not place belts on empty tiles');
+  assert.equal(engine.getMachineAt(2, 4)?.dir, 0);
+  assert.equal(engine.getMachineAt(2, 3)?.dir, 0);
+  assert.equal(engine.getMachineAt(2, 2)?.dir, 3, 'Corner belt reverses to West cleanly');
+  assert.equal(engine.getMachineAt(1, 2)?.dir, 3);
+  assert.equal(engine.getMachineAt(0, 2)?.dir, 3);
+  assert.equal(engine.getMachineAt(-1, 2)?.dir, 3);
+  assert.equal(engine.getMachineAt(-2, 2)?.dir, 3, 'Overshoot into empty tile keeps end belt facing West');
+  assert.equal(midBelt.beltItems.length, 1);
+  assert.equal(midBelt.beltItems[0].lane, 1, '180-degree reversal flips item lane to preserve world position');
+  assert.equal(midBelt.beltItems[0].progress, 0.75, '180-degree reversal flips item progress (1 - 0.25)');
+
+  // 3. Rotate TAIL end belt (2, 4) from North (0) -> East (1) -> South (2), then drag along the line
+  //    (reverse_pull mode: dragging North along (2,4)->(2,2)->(-2,2) pulls South/East flow through entire L-line!)
+  assert.equal(engine.rotateMachineAt(2, 4), 1);
+  assert.equal(engine.rotateMachineAt(2, 4), 2);
+  engine.beginHistoryBatch('Reverse pull belts');
+  const tailPullSession = engine.createSmartBeltDragSession('belt', 2, 4, true);
+  engine.stepSmartBeltDrag(tailPullSession, 2, 2);
+  engine.stepSmartBeltDrag(tailPullSession, -2, 2);
+  engine.commitHistoryBatch('Reverse pull belt line');
+
+  assert.equal(engine.getMachineAt(2, 4)?.dir, 2);
+  assert.equal(engine.getMachineAt(2, 3)?.dir, 2);
+  assert.equal(engine.getMachineAt(2, 2)?.dir, 2);
+  assert.equal(engine.getMachineAt(1, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(0, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(-1, 2)?.dir, 1);
+  assert.equal(engine.getMachineAt(-2, 2)?.dir, 1);
+  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeReverse, 'Tail reverse-pull consumes zero pocket belts');
+
+  // 4. Atomic Undo reverts the entire reverse-pull stroke in a single step and reveals Redo
+  assert.equal(engine.getUiSnapshot().history.canRedo, false);
+  const undoRev = engine.undoLastAction();
+  assert.equal(undoRev.ok, true);
+  assert.equal(engine.getUiSnapshot().history.canRedo, true);
+  assert.equal(engine.getMachineAt(-2, 2)?.dir, 3);
+  assert.equal(engine.getMachineAt(2, 2)?.dir, 3);
+  assert.equal(engine.getMachineAt(2, 3)?.dir, 0);
+
+  // 5. CapytorioHud hides Redo button until canRedo is true
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    hudSrc.includes('{snap.history.canRedo && (') &&
+      hudSrc.includes('data-testid="capytorio-redo-btn"'),
+    'CapytorioHud must conditionally render capytorio-redo-btn only when snap.history.canRedo is true'
+  );
+});
+
+
 
 
 
