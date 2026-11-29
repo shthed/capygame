@@ -2,6 +2,15 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.23.1] - 2026-11-29
+
+- Updated repository CI maintenance tooling and contributor pull request workflow guidelines.
+<!-- capy-dev-only:start -->
+- Added a manual `Open Bot PR` GitHub Actions workflow (`.github/workflows/open-pr.yml`) using `actions/github-script@v9` with strict branch and title validation, `env:`-only input passing, least-privilege permissions (`contents: read`, `pull-requests: write`, `issues: write`), and idempotent create-or-update support for both `main` and stacked feature bases so AI-opened pull requests are authored by `github-actions[bot]`.
+- Documented bot-authored pull request creation and version-free pull request title guidelines in contributor documentation, excluded `.github/workflows/open-pr.yml` from public mirror exports, and added `open-pr.yml` leak protection to `FORBIDDEN_PERSONA_REGEX`.
+- Added unit tests in `src/capygame/services/ProgressionAndPhysics.test.ts` verifying `.github/workflows/open-pr.yml` static security invariants, `FORBIDDEN_PERSONA_REGEX` enforcement, and workflow script execution against mocked GitHub REST API calls for create, stacked-base, update, and invalid-input rejection paths.
+<!-- capy-dev-only:end -->
+
 ## [1.23.0] - 2026-11-29
 
 - Added an anonymous in-game **Send Feedback** modal (`CapyFeedbackModal.tsx`, lazily loaded from `CapyGameView.tsx` and accessible from both **About** and **Settings -> Saves & App** alongside the direct **Report a Bug** link) so players can submit bug reports, feature requests, or general feedback to `capyboop/capygame` Issues without needing a GitHub account.

@@ -33,6 +33,7 @@ export const DEV_ONLY_RELATIVE_PATHS = new Set([
   '.github/workflows/deploy-cloudflare.yml',
   '.github/workflows/cleanup-branches.yml',
   '.github/workflows/cleanup-closed-pr.yml',
+  '.github/workflows/open-pr.yml',
   '.github/scripts',
   'docs/sync',
 ]);
@@ -79,7 +80,7 @@ const TEXT_FILENAMES = new Set([
 ]);
 
 export const FORBIDDEN_PERSONA_REGEX =
-  /shthed|hairy[\s_-]*dog[\s_-]*trumpet|381055\+|CAPYBOOP_SYNC_TOKEN|capyboop@gmail\.com|rebrand-persona|publish-capyboop|persona:capyboop|capy-dev-only|\/\.aistudio\/artifacts/i;
+  /shthed|hairy[\s_-]*dog[\s_-]*trumpet|381055\+|CAPYBOOP_SYNC_TOKEN|capyboop@gmail\.com|rebrand-persona|publish-capyboop|persona:capyboop|capy-dev-only|\/\.aistudio\/artifacts|open-pr\.yml/i;
 
 export function stripDevOnlyBlocks(content) {
   return content

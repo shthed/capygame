@@ -2525,5 +2525,452 @@ test('v1.11.0 Rationalised Capytorio Top Line, Menu-Hidden World/Alt, and Dedica
   }
 });
 
+/* capy-dev-only:start */
+test('open-pr.yml enforces bot-authored PR security invariants and executes cleanly against mocked GitHub API', async () => {
+  const root = process.cwd();
+  const wfPath = path.resolve(root, '.github/workflows/open-pr.yml');
+  assert.equal(fs.existsSync(wfPath), true, '.github/workflows/open-pr.yml must exist');
+
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  assert.equal(/^\t/m.test(wf), false, 'open-pr.yml must use spaces, never tab indentation');
+  assert.match(wf, /^name:\s*Open Bot PR\s*$/m, 'open-pr.yml must declare workflow name');
+  assert.match(wf, /^on:\s*$/m, 'open-pr.yml must declare on:');
+  assert.match(wf, /^\s+workflow_dispatch:\s*$/m, 'open-pr.yml must trigger on workflow_dispatch');
+  assert.match(wf, /^jobs:\s*$/m, 'open-pr.yml must declare jobs:');
+  assert.match(
+    wf,
+    /uses:\s*actions\/github-script@v9\b/,
+    'open-pr.yml must use actions/github-script@v9'
+  );
+
+  // Inputs and default base: main
+  const inputsSectionMatch = wf.match(/\n\s+inputs:\n([\s\S]*?)\npermissions:/);
+  assert.ok(inputsSectionMatch, 'open-pr.yml must declare workflow_dispatch inputs before permissions');
+  const inputsSection = inputsSectionMatch[1];
+  for (const inputName of ['head', 'base', 'title', 'body', 'draft', 'labels']) {
+    assert.match(
+      inputsSection,
+      new RegExp(`^\\s{6}${inputName}:\\s*$`, 'm'),
+      `open-pr.yml must declare workflow_dispatch input "${inputName}"`
+    );
+  }
+
+  const extractInputBlock = (name: string): string => {
+    const match = inputsSection.match(
+      new RegExp(`(?:^|\\n)\\s{6}${name}:\\n([\\s\\S]*?)(?=\\n\\s{6}[a-z_]+:\\n|$)`)
+    );
+    return match ? match[1] : '';
+  };
+
+  assert.match(extractInputBlock('head'), /^\s+required:\s*true\s*$/m, 'head input must be required');
+  assert.match(extractInputBlock('title'), /^\s+required:\s*true\s*$/m, 'title input must be required');
+  const baseBlock = extractInputBlock('base');
+  assert.match(baseBlock, /^\s+default:\s*['"]?main['"]?\s*$/m, 'base input must default to main');
+  assert.equal(
+    /^\s+default:\s*['"]?beta['"]?\s*$/m.test(baseBlock),
+    false,
+    'base input must never default to beta'
+  );
+
+  // Least-privilege permissions
+  assert.match(wf, /^\s+contents:\s*read\s*$/m, 'open-pr.yml must request contents: read');
+  assert.match(wf, /^\s+pull-requests:\s*write\s*$/m, 'open-pr.yml must request pull-requests: write');
+  assert.match(wf, /^\s+issues:\s*write\s*$/m, 'open-pr.yml must request issues: write');
+  assert.equal(/permissions:\s*write-all/i.test(wf), false, 'open-pr.yml must not use write-all permissions');
+  assert.equal(/^\s+contents:\s*write\s*$/m.test(wf), false, 'open-pr.yml must not request contents: write');
+
+  // Extract script: | block and ensure zero raw inputs interpolation in script: or run:
+  const scriptHeaderMatch = wf.match(/\n([ \t]+)script:\s*\|\s*\n/);
+  assert.ok(scriptHeaderMatch, 'open-pr.yml must include a script: | block');
+  const scriptStartIdx = (scriptHeaderMatch.index ?? 0) + scriptHeaderMatch[0].length;
+  const remainingLines = wf.slice(scriptStartIdx).split('\n');
+  const firstNonEmpty = remainingLines.find((line) => line.trim().length > 0);
+  assert.ok(firstNonEmpty, 'open-pr.yml script block must not be empty');
+  const scriptIndent = firstNonEmpty.match(/^(\s*)/)?.[1].length ?? 0;
+  const scriptLines: string[] = [];
+  for (const line of remainingLines) {
+    if (line.trim().length === 0) {
+      scriptLines.push('');
+      continue;
+    }
+    const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+    if (indent < scriptIndent) break;
+    scriptLines.push(line.slice(scriptIndent));
+  }
+  const scriptBody = scriptLines.join('\n').trim();
+  assert.ok(scriptBody.length > 200, 'Extracted open-pr.yml script body must contain workflow logic');
+
+  assert.equal(
+    /\$\{\{\s*(?:github\.event\.)?inputs\./i.test(scriptBody),
+    false,
+    'open-pr.yml script body must never interpolate ${{ inputs.* }} or ${{ github.event.inputs.* }}'
+  );
+  assert.equal(
+    /^\s+run:\s/m.test(wf),
+    false,
+    'open-pr.yml should rely on actions/github-script env mappings rather than shell run: blocks'
+  );
+
+  // Zero Capy-monorepo or persona leaks
+  for (const [label, pattern] of [
+    ['capyboop/paint', /capyboop\/paint/i],
+    ['capypaint', /capypaint/i],
+    ['shthed', /shthed/i],
+    ['beta', /\bbeta\b/i],
+    ['pr-review-gate', /pr-review-gate/i],
+    ['review:owner-required', /review:owner-required/i],
+    ['review:ai-approved', /review:ai-approved/i],
+    ['capy-dev-only', /capy-dev-only/i],
+  ] as const) {
+    assert.equal(pattern.test(wf), false, `open-pr.yml must not contain ${label}`);
+  }
+
+  // Verify rebrand-persona.mjs excludes open-pr.yml and blocks leaks via FORBIDDEN_PERSONA_REGEX
+  const rebrandSrc = fs.readFileSync(path.resolve(root, 'scripts/rebrand-persona.mjs'), 'utf8');
+  const devOnlyMatch = rebrandSrc.match(/DEV_ONLY_RELATIVE_PATHS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  assert.ok(devOnlyMatch, 'rebrand-persona.mjs must declare DEV_ONLY_RELATIVE_PATHS');
+  assert.ok(
+    devOnlyMatch[1].includes("'.github/workflows/open-pr.yml'"),
+    'DEV_ONLY_RELATIVE_PATHS must exclude .github/workflows/open-pr.yml'
+  );
+  const forbiddenRegexMatch = rebrandSrc.match(
+    /export const FORBIDDEN_PERSONA_REGEX\s*=\s*\n?\s*\/([^\n]+)\/([a-z]*);/
+  );
+  assert.ok(forbiddenRegexMatch, 'rebrand-persona.mjs must declare FORBIDDEN_PERSONA_REGEX');
+  const forbiddenRegex = new RegExp(forbiddenRegexMatch[1], forbiddenRegexMatch[2]);
+  assert.equal(
+    forbiddenRegex.test('.github/workflows/open-pr.yml'),
+    true,
+    'FORBIDDEN_PERSONA_REGEX must reject open-pr.yml leaks in public mirror exports'
+  );
+  assert.equal(
+    forbiddenRegex.test('open-pr.yml'),
+    true,
+    'FORBIDDEN_PERSONA_REGEX must reject bare open-pr.yml references in public mirror exports'
+  );
+
+  // Verify AGENTS.md documents bot-authored PRs and version-free titles
+  const agentsSrc = fs.readFileSync(path.resolve(root, 'AGENTS.md'), 'utf8');
+  assert.ok(agentsSrc.includes('open-pr.yml'), 'AGENTS.md must document open-pr.yml');
+  assert.ok(agentsSrc.includes('github-actions[bot]'), 'AGENTS.md must document github-actions[bot]');
+  assert.match(
+    agentsSrc,
+    /never include version numbers[\s\S]*PR titles/i,
+    'AGENTS.md must document omitting version numbers from PR titles'
+  );
+
+  // Execute the extracted workflow JS genuinely against mocked context, github, and core
+  type AsyncScriptRunner = (
+    context: { repo: { owner: string; repo: string } },
+    github: {
+      rest: {
+        pulls: {
+          list: (params: Record<string, unknown>) => Promise<{ data: Array<Record<string, unknown>> }>;
+          create: (params: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>;
+          update: (params: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>;
+        };
+        issues: {
+          addLabels: (params: Record<string, unknown>) => Promise<{ data: unknown[] }>;
+        };
+      };
+    },
+    core: {
+      info: (msg: string) => void;
+      warning: (msg: string) => void;
+      setFailed: (msg: string) => void;
+      setOutput: (name: string, value: string) => void;
+      summary: {
+        addRaw: (raw: string) => { write: () => Promise<void> };
+      };
+    }
+  ) => Promise<void>;
+
+  const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor as new (
+    ...args: string[]
+  ) => AsyncScriptRunner;
+  const runScript = new AsyncFunctionCtor('context', 'github', 'core', scriptBody);
+
+  const ENV_KEYS = [
+    'INPUT_HEAD',
+    'INPUT_BASE',
+    'INPUT_TITLE',
+    'INPUT_BODY',
+    'INPUT_DRAFT',
+    'INPUT_LABELS',
+  ] as const;
+
+  const executeWorkflow = async (
+    envValues: Partial<Record<(typeof ENV_KEYS)[number], string>>,
+    existingPrs: Array<Record<string, unknown>> = []
+  ) => {
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const key of ENV_KEYS) {
+      savedEnv[key] = process.env[key];
+      if (envValues[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = envValues[key];
+      }
+    }
+
+    const listCalls: Array<Record<string, unknown>> = [];
+    const createCalls: Array<Record<string, unknown>> = [];
+    const updateCalls: Array<Record<string, unknown>> = [];
+    const labelCalls: Array<Record<string, unknown>> = [];
+    const outputs: Record<string, string> = {};
+    const infos: string[] = [];
+    const warnings: string[] = [];
+    const failures: string[] = [];
+    const summaries: string[] = [];
+    let summaryWritten = false;
+
+    const context = { repo: { owner: 'example-owner', repo: 'capygame' } };
+    const github = {
+      rest: {
+        pulls: {
+          list: async (params: Record<string, unknown>) => {
+            listCalls.push(params);
+            return { data: existingPrs };
+          },
+          create: async (params: Record<string, unknown>) => {
+            createCalls.push(params);
+            return {
+              data: {
+                number: 42,
+                html_url: 'https://github.com/example-owner/capygame/pull/42',
+                draft: Boolean(params.draft),
+                user: { login: 'github-actions[bot]' },
+              },
+            };
+          },
+          update: async (params: Record<string, unknown>) => {
+            updateCalls.push(params);
+            const existing = existingPrs[0] ?? {};
+            return {
+              data: {
+                number: params.pull_number,
+                html_url: `https://github.com/example-owner/capygame/pull/${String(params.pull_number)}`,
+                draft: Boolean(existing.draft),
+                user: existing.user ?? { login: 'github-actions[bot]' },
+              },
+            };
+          },
+        },
+        issues: {
+          addLabels: async (params: Record<string, unknown>) => {
+            labelCalls.push(params);
+            return { data: [] };
+          },
+        },
+      },
+    };
+    const core = {
+      info: (msg: string) => {
+        infos.push(msg);
+      },
+      warning: (msg: string) => {
+        warnings.push(msg);
+      },
+      setFailed: (msg: string) => {
+        failures.push(msg);
+      },
+      setOutput: (name: string, value: string) => {
+        outputs[name] = value;
+      },
+      summary: {
+        addRaw: (raw: string) => {
+          summaries.push(raw);
+          return {
+            write: async () => {
+              summaryWritten = true;
+            },
+          };
+        },
+      },
+    };
+
+    try {
+      await runScript(context, github, core);
+    } finally {
+      for (const key of ENV_KEYS) {
+        if (savedEnv[key] === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = savedEnv[key];
+        }
+      }
+    }
+
+    return {
+      listCalls,
+      createCalls,
+      updateCalls,
+      labelCalls,
+      outputs,
+      infos,
+      warnings,
+      failures,
+      summaries,
+      summaryWritten,
+    };
+  };
+
+  // 1. Create a new draft PR targeting default main with deduped labels
+  const createdMain = await executeWorkflow({
+    INPUT_HEAD: 'feat/new-workflow',
+    INPUT_BASE: '',
+    INPUT_TITLE: 'ci: add bot-authored open-pr workflow',
+    INPUT_BODY: '## Summary\nAdds bot PR creation.',
+    INPUT_DRAFT: 'true',
+    INPUT_LABELS: 'ci, automation, ci ,  ',
+  });
+  assert.deepEqual(createdMain.failures, []);
+  assert.deepEqual(createdMain.warnings, []);
+  assert.equal(createdMain.listCalls.length, 1);
+  assert.equal(createdMain.listCalls[0].head, 'example-owner:feat/new-workflow');
+  assert.equal(createdMain.listCalls[0].base, 'main');
+  assert.equal(createdMain.createCalls.length, 1);
+  assert.deepEqual(createdMain.createCalls[0], {
+    owner: 'example-owner',
+    repo: 'capygame',
+    head: 'feat/new-workflow',
+    base: 'main',
+    title: 'ci: add bot-authored open-pr workflow',
+    body: '## Summary\nAdds bot PR creation.',
+    draft: true,
+  });
+  assert.equal(createdMain.updateCalls.length, 0);
+  assert.deepEqual(createdMain.labelCalls, [
+    {
+      owner: 'example-owner',
+      repo: 'capygame',
+      issue_number: 42,
+      labels: ['ci', 'automation'],
+    },
+  ]);
+  assert.deepEqual(createdMain.outputs, {
+    pr_number: '42',
+    pr_url: 'https://github.com/example-owner/capygame/pull/42',
+    action: 'created',
+  });
+  assert.equal(createdMain.summaryWritten, true);
+
+  // 2. Create a stacked PR targeting a feature branch base with refs/heads/ and owner-prefix normalization
+  const createdStacked = await executeWorkflow({
+    INPUT_HEAD: 'Example-Owner:refs/heads/feat/child-stack',
+    INPUT_BASE: 'refs/heads/feat/parent-stack',
+    INPUT_TITLE: 'feat: stack child module on parent branch',
+    INPUT_BODY: 'Stacked PR body',
+    INPUT_DRAFT: 'false',
+    INPUT_LABELS: '',
+  });
+  assert.deepEqual(createdStacked.failures, []);
+  assert.equal(createdStacked.createCalls.length, 1);
+  assert.equal(createdStacked.createCalls[0].head, 'feat/child-stack');
+  assert.equal(createdStacked.createCalls[0].base, 'feat/parent-stack');
+  assert.equal(createdStacked.createCalls[0].draft, false);
+  assert.equal(createdStacked.labelCalls.length, 0);
+  assert.equal(createdStacked.warnings.length, 1);
+  assert.match(createdStacked.warnings[0], /pull_request: opened/i);
+  assert.equal(createdStacked.outputs.action, 'created');
+
+  // 3. Update an existing open PR (preserves existing body when INPUT_BODY is empty, warns on non-bot author & draft mismatch)
+  const updatedExisting = await executeWorkflow(
+    {
+      INPUT_HEAD: 'refs/heads/feat/existing-pr',
+      INPUT_BASE: 'main',
+      INPUT_TITLE: 'feat: refreshed title without version',
+      INPUT_BODY: '   ',
+      INPUT_DRAFT: 'false',
+      INPUT_LABELS: 'needs-review',
+    },
+    [
+      {
+        number: 17,
+        draft: true,
+        user: { login: 'human-owner' },
+      },
+    ]
+  );
+  assert.deepEqual(updatedExisting.failures, []);
+  assert.equal(updatedExisting.createCalls.length, 0);
+  assert.equal(updatedExisting.updateCalls.length, 1);
+  assert.deepEqual(updatedExisting.updateCalls[0], {
+    owner: 'example-owner',
+    repo: 'capygame',
+    pull_number: 17,
+    title: 'feat: refreshed title without version',
+  });
+  assert.equal('body' in updatedExisting.updateCalls[0], false);
+  assert.equal('draft' in updatedExisting.updateCalls[0], false);
+  assert.equal(updatedExisting.warnings.length, 2);
+  assert.match(updatedExisting.warnings[0], /human-owner/i);
+  assert.match(updatedExisting.warnings[1], /gh pr ready 17/i);
+  assert.equal(updatedExisting.outputs.action, 'updated');
+  assert.equal(updatedExisting.outputs.pr_number, '17');
+
+  // 4. Reject invalid inputs cleanly via core.setFailed without calling GitHub API
+  const invalidCases: Array<{
+    name: string;
+    env: Partial<Record<(typeof ENV_KEYS)[number], string>>;
+    expectedError: RegExp;
+  }> = [
+    {
+      name: 'empty head',
+      env: { INPUT_HEAD: '   ', INPUT_BASE: 'main', INPUT_TITLE: 'valid title' },
+      expectedError: /head.*required/i,
+    },
+    {
+      name: 'empty title',
+      env: { INPUT_HEAD: 'feat/ok', INPUT_BASE: 'main', INPUT_TITLE: '   ' },
+      expectedError: /title.*required/i,
+    },
+    {
+      name: 'head === base',
+      env: { INPUT_HEAD: 'main', INPUT_BASE: 'main', INPUT_TITLE: 'valid title' },
+      expectedError: /cannot be the same as base/i,
+    },
+    {
+      name: 'cross-owner head',
+      env: { INPUT_HEAD: 'other:feat/x', INPUT_BASE: 'main', INPUT_TITLE: 'valid title' },
+      expectedError: /cross-owner/i,
+    },
+    {
+      name: 'shell metacharacters in head',
+      env: { INPUT_HEAD: 'feat/bad;rm', INPUT_BASE: 'main', INPUT_TITLE: 'valid title' },
+      expectedError: /valid git branch name/i,
+    },
+    {
+      name: 'multiline title',
+      env: { INPUT_HEAD: 'feat/ok', INPUT_BASE: 'main', INPUT_TITLE: 'line1\nline2' },
+      expectedError: /single line/i,
+    },
+    {
+      name: 'invalid draft value',
+      env: {
+        INPUT_HEAD: 'feat/ok',
+        INPUT_BASE: 'main',
+        INPUT_TITLE: 'valid title',
+        INPUT_DRAFT: 'maybe',
+      },
+      expectedError: /invalid "draft" value/i,
+    },
+  ];
+
+  for (const invalidCase of invalidCases) {
+    const res = await executeWorkflow(invalidCase.env);
+    assert.equal(
+      res.failures.length,
+      1,
+      `Expected core.setFailed once for invalid case: ${invalidCase.name}`
+    );
+    assert.match(res.failures[0], invalidCase.expectedError);
+    assert.equal(res.listCalls.length, 0, `No pulls.list call expected for ${invalidCase.name}`);
+    assert.equal(res.createCalls.length, 0, `No pulls.create call expected for ${invalidCase.name}`);
+    assert.equal(res.updateCalls.length, 0, `No pulls.update call expected for ${invalidCase.name}`);
+  }
+});
+/* capy-dev-only:end */
+
 
 

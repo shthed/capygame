@@ -1,0 +1,246 @@
+name: Open Bot PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: 'Source branch name (e.g. feat/my-change)'
+        required: true
+        type: string
+      base:
+        description: 'Target base branch (defaults to main; feature branches allowed for stacked PRs)'
+        required: false
+        type: string
+        default: 'main'
+      title:
+        description: 'Pull request title (omit version numbers)'
+        required: true
+        type: string
+      body:
+        description: 'Pull request body markdown (preserved on update if empty)'
+        required: false
+        type: string
+        default: ''
+      draft:
+        description: 'Create new PR as draft (defaults to true so gh pr ready triggers CI checks)'
+        required: false
+        type: boolean
+        default: true
+      labels:
+        description: 'Optional comma-separated GitHub label names'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: open-pr-${{ inputs.head }}-${{ inputs.base || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  open-pr:
+    name: Open or Update Bot PR
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      pr_number: ${{ steps.open_pr.outputs.pr_number }}
+      pr_url: ${{ steps.open_pr.outputs.pr_url }}
+      action: ${{ steps.open_pr.outputs.action }}
+    steps:
+      - name: Create or update bot-authored pull request
+        id: open_pr
+        uses: actions/github-script@v9
+        env:
+          INPUT_HEAD: ${{ inputs.head }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_BODY: ${{ inputs.body }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_LABELS: ${{ inputs.labels }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+            const isValidBranchName = (name) => {
+              if (!name || name.length > 255) return false;
+              if (!BRANCH_NAME_RE.test(name)) return false;
+              if (name.includes('..') || name.includes('//')) return false;
+              if (name.endsWith('/') || name.endsWith('.')) return false;
+              return name
+                .split('/')
+                .every((seg) => seg.length > 0 && !seg.startsWith('.') && !seg.endsWith('.lock'));
+            };
+
+            const rawHead = String(process.env.INPUT_HEAD ?? '').trim();
+            if (!rawHead) {
+              core.setFailed('Input "head" is required and cannot be empty.');
+              return;
+            }
+
+            let headBranch = rawHead.replace(/^refs\/heads\//i, '').trim();
+            const ownerPrefix = `${owner.toLowerCase()}:`;
+            if (headBranch.toLowerCase().startsWith(ownerPrefix)) {
+              headBranch = headBranch
+                .slice(ownerPrefix.length)
+                .trim()
+                .replace(/^refs\/heads\//i, '')
+                .trim();
+            } else if (headBranch.includes(':')) {
+              core.setFailed(
+                `Invalid "head" branch "${rawHead}": cross-owner head refs are not supported.`
+              );
+              return;
+            }
+            if (headBranch.includes(':')) {
+              core.setFailed(
+                `Invalid "head" branch "${rawHead}": branch name cannot contain ":".`
+              );
+              return;
+            }
+            if (!isValidBranchName(headBranch)) {
+              core.setFailed(
+                `Invalid "head" branch "${rawHead}": must be a valid git branch name.`
+              );
+              return;
+            }
+            const qualifiedHead = `${owner}:${headBranch}`;
+
+            const rawBase = String(process.env.INPUT_BASE ?? '').trim();
+            const baseBranch = (rawBase === '' ? 'main' : rawBase)
+              .replace(/^refs\/heads\//i, '')
+              .trim();
+            if (baseBranch.includes(':') || !isValidBranchName(baseBranch)) {
+              core.setFailed(
+                `Invalid "base" branch "${rawBase}": must be a valid git branch name.`
+              );
+              return;
+            }
+            if (headBranch === baseBranch) {
+              core.setFailed(
+                `Head branch "${headBranch}" cannot be the same as base branch "${baseBranch}".`
+              );
+              return;
+            }
+
+            const title = String(process.env.INPUT_TITLE ?? '').trim();
+            if (!title) {
+              core.setFailed('Input "title" is required and cannot be empty.');
+              return;
+            }
+            if (/[\r\n\x00-\x1f\x7f]/.test(title)) {
+              core.setFailed('Input "title" must be a single line without control characters.');
+              return;
+            }
+
+            const rawDraft = String(process.env.INPUT_DRAFT ?? '').trim().toLowerCase();
+            let draft = true;
+            if (rawDraft === '' || rawDraft === 'true') {
+              draft = true;
+            } else if (rawDraft === 'false') {
+              draft = false;
+            } else {
+              core.setFailed(
+                `Invalid "draft" value "${process.env.INPUT_DRAFT}": expected "true" or "false".`
+              );
+              return;
+            }
+
+            const bodyInput = String(process.env.INPUT_BODY ?? '');
+            const labels = [
+              ...new Set(
+                String(process.env.INPUT_LABELS ?? '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              ),
+            ];
+
+            const { data: openPrs } = await github.rest.pulls.list({
+              owner,
+              repo,
+              head: qualifiedHead,
+              base: baseBranch,
+              state: 'open',
+              per_page: 10,
+            });
+
+            let pr = null;
+            let action = '';
+            if (openPrs.length > 0) {
+              const existing = openPrs[0];
+              const existingAuthor = (existing.user?.login || '').toLowerCase();
+              if (existingAuthor !== 'github-actions[bot]') {
+                core.warning(
+                  `Existing PR #${existing.number} is authored by "${existing.user?.login || 'unknown'}" rather than "github-actions[bot]"; native Approve may remain disabled for the PR author.`
+                );
+              }
+              if (Boolean(existing.draft) !== draft) {
+                core.warning(
+                  `Existing PR #${existing.number} has draft=${Boolean(existing.draft)} while input draft=${draft}. REST pulls.update omits draft; run "gh pr ready ${existing.number}"${draft ? ' --undo' : ''} as the repository owner.`
+                );
+              }
+
+              const updateParams = {
+                owner,
+                repo,
+                pull_number: existing.number,
+                title,
+              };
+              if (bodyInput.trim().length > 0) {
+                updateParams.body = bodyInput;
+              }
+              const { data: updated } = await github.rest.pulls.update(updateParams);
+              pr = updated;
+              action = 'updated';
+            } else {
+              if (!draft) {
+                core.warning(
+                  `Creating ready PR for "${headBranch}" -> "${baseBranch}" with GITHUB_TOKEN will not emit pull_request: opened. Use draft=true followed by "gh pr ready" (or push a commit) if CI checks need to trigger automatically.`
+                );
+              }
+              const { data: created } = await github.rest.pulls.create({
+                owner,
+                repo,
+                head: headBranch,
+                base: baseBranch,
+                title,
+                body: bodyInput,
+                draft,
+              });
+              pr = created;
+              action = 'created';
+            }
+
+            if (labels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: pr.number,
+                labels,
+              });
+            }
+
+            core.setOutput('pr_number', String(pr.number));
+            core.setOutput('pr_url', pr.html_url);
+            core.setOutput('action', action);
+            core.info(
+              `PR #${pr.number} (${action}): ${pr.html_url} [head=${headBranch} -> base=${baseBranch}, draft=${Boolean(pr.draft)}, author=${pr.user?.login || 'github-actions[bot]'}]`
+            );
+
+            const summaryLines = [
+              `### Bot PR #${pr.number} (${action})`,
+              `- **URL**: ${pr.html_url}`,
+              `- **Branch**: \`${headBranch}\` -> \`${baseBranch}\``,
+              `- **Draft**: \`${Boolean(pr.draft)}\``,
+              `- **Author**: \`${pr.user?.login || 'github-actions[bot]'}\``,
+              ...(labels.length > 0
+                ? [`- **Labels**: ${labels.map((l) => `\`${l}\``).join(', ')}`]
+                : []),
+            ];
+            await core.summary.addRaw(`${summaryLines.join('\n')}\n`).write();
