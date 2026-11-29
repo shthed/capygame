@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.23.0] - 2026-11-29
+
+- Added an anonymous in-game **Send Feedback** modal (`CapyFeedbackModal.tsx`, lazily loaded from `CapyGameView.tsx` and accessible from both **About** and **Settings -> Saves & App** alongside the direct **Report a Bug** link) so players can submit bug reports, feature requests, or general feedback to `capyboop/capygame` Issues without needing a GitHub account.
+- Added the Cloudflare Worker feedback relay (`worker/index.ts`, `worker/feedbackProtocol.ts`, `wrangler.jsonc`) serving `POST /api/feedback` with strict origin allowlisting, isolated per-IP rate limiting (`FEEDBACK_RATE_LIMITER`, `namespace_id: "2001"`, 5 requests per 60 seconds), bounded 8 KiB streaming body enforcement, honeypot filtering, markdown/HTML/bidi/`@mention` sanitization, upstream timeout and URL validation, and graceful `503`/`502`/offline fallback links prefilled for GitHub YAML Issue Forms (`summary` for bugs, `proposal` for features, `body` for general feedback).
+- Added `/api/` bypass protection in `public/sw.js` and updated `public/privacy.html`, `public/terms.html`, `docs/ANDROID_PLAY_STORE.md`, `AGENTS.md`, `README.md`, and `TESTING.md` to disclose the optional anonymous feedback relay and cover all 14 unit test suites (including `src/capygame/services/FeedbackAndWorker.test.ts`).
+
 ## [1.22.0] - 2026-11-29
 
 - Added a warm **Capytorio Inspiration & Attribution** tribute card in the About CapyGame modal (`CapyAboutModal.tsx`) and a compact attribution footer in Capytoriopedia (`CapytorioPediaView.tsx`), backed by `CAPYTORIO_ATTRIBUTION_COPY` in `TutorialCatalog.ts`, thanking Wube Software for developing Factorio, linking directly to `https://github.com/wube/factorio-data`, and clarifying that Capytorio is an unofficial fan tribute not affiliated with Wube Software.

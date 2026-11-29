@@ -126,8 +126,9 @@ self.addEventListener('fetch', (event) => {
   if (!url.protocol.startsWith('http')) return;
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept Vite HMR ping or AI Studio proxy/auth endpoints
+  // Never intercept API routes, Vite HMR ping, or AI Studio proxy/auth endpoints
   if (
+    url.pathname.startsWith('/api/') ||
     url.pathname.includes('/__vite_ping') ||
     url.pathname.startsWith('/__aistudio') ||
     url.pathname.startsWith('/_aistudio') ||
