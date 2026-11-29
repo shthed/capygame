@@ -3042,6 +3042,43 @@ test('CI workflows run lint and test:unit concurrently with strict exit-code che
       cfWf.includes('find dist -type f -size +25M'),
       'deploy-cloudflare.yml must preserve the 25 MiB per-asset check'
     );
+    assert.ok(
+      cfWf.includes('cf-mitigated') &&
+        cfWf.includes('is_cloudflare_bot_challenge') &&
+        cfWf.includes('/workers/scripts/capygame/deployments'),
+      'deploy-cloudflare.yml must verify active Worker deployments via Cloudflare API when Bot Fight Mode challenges curl with HTTP 403'
+    );
+
+    // Behavioral check: only Cloudflare 403 bot challenges pass classification; 502, 404, and non-Cloudflare 403 must still fail
+    const classifyScript = [
+      'set -euo pipefail',
+      'header_value() {',
+      '  local file="$1"; local name="$2"',
+      '  tr -d "\\r" < "${file}" | awk -v target="${name}" \'index($0,":")>0 { key=substr($0,1,index($0,":")-1); if(tolower(key)==tolower(target)){ val=substr($0,index($0,":")+1); sub(/^[ \\t]+/,"",val); last=val } } END{ print last }\'',
+      '}',
+      'is_cloudflare_bot_challenge() {',
+      '  local status="$1"; local hdr_file="$2"; local body_file="$3"',
+      '  [ "${status}" = "403" ] || return 1',
+      '  local mitigated server',
+      '  mitigated="$(header_value "${hdr_file}" "cf-mitigated")"',
+      '  [ -n "${mitigated}" ] && return 0',
+      '  server="$(header_value "${hdr_file}" "server" | tr "[:upper:]" "[:lower:]")"',
+      '  if [ "${server}" = "cloudflare" ] && [ -s "${body_file}" ] && grep -Eiq "Just a moment|challenge-platform|cf-chl|Attention Required|Enable JavaScript and cookies" "${body_file}"; then return 0; fi',
+      '  return 1',
+      '}',
+      'HDR="$(mktemp)"; BODY="$(mktemp)"; trap \'rm -f "$HDR" "$BODY"\' EXIT',
+      'printf "HTTP/2 403\\r\\ncf-mitigated: challenge\\r\\nserver: cloudflare\\r\\n" > "$HDR"; : > "$BODY"',
+      'is_cloudflare_bot_challenge 403 "$HDR" "$BODY"',
+      'printf "HTTP/2 403\\r\\nserver: cloudflare\\r\\n" > "$HDR"; printf "<title>Just a moment...</title>" > "$BODY"',
+      'is_cloudflare_bot_challenge 403 "$HDR" "$BODY"',
+      'printf "HTTP/2 403\\r\\nserver: nginx\\r\\n" > "$HDR"; printf "Forbidden" > "$BODY"',
+      '! is_cloudflare_bot_challenge 403 "$HDR" "$BODY"',
+      'printf "HTTP/2 502\\r\\ncf-mitigated: challenge\\r\\nserver: cloudflare\\r\\n" > "$HDR"',
+      '! is_cloudflare_bot_challenge 502 "$HDR" "$BODY"',
+    ].join('\n');
+    execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', classifyScript], {
+      stdio: 'pipe',
+    });
   }
 
   // Genuine behavioral check of the exact parallel wait pattern under bash -eo pipefail

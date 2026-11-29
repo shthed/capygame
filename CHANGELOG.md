@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.25.3] - 2026-11-29
+
+- Hardened the post-deploy Cloudflare smoke test so Cloudflare edge bot challenges (`HTTP 403` with `cf-mitigated` / challenge markers) against CI `curl` probes fall back cleanly to verifying the active `capygame` Worker deployment via the authenticated Cloudflare API while keeping Cloudflare Bot Fight Mode enabled and still failing on real HTTP errors or misconfigured redirects.
+
 ## [1.25.2] - 2026-11-29
 
 - Fixed Smart Starter Factory Tutorial planning failures on close or inverted Nauvis resource layouts (including seed `5999915`) by upgrading `CapytorioStarterTutorialPlanner.ts` with multi-directional perimeter drill diversity, an ore-avoiding multi-anchor hub search, a binary-heap A* belt router with wider search bounds, and open top-corridor Copper approach protection.
