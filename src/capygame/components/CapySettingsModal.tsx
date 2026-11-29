@@ -11,6 +11,7 @@ import {
   Globe,
   HardDrive,
   HelpCircle,
+  MessageSquare,
   Monitor,
   Moon,
   RotateCcw,
@@ -92,6 +93,7 @@ export interface CapySettingsModalProps {
   onToggleFpsButton: (next: boolean) => void;
   onUnlockAllFeatures: () => void;
   onOpenAbout: () => void;
+  onOpenFeedback: () => void;
   onOpenPrivacy: () => void;
   onOpenTerms: () => void;
   onOpenJsonEditor: () => void;
@@ -133,6 +135,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onToggleFpsButton,
   onUnlockAllFeatures,
   onOpenAbout,
+  onOpenFeedback,
   onOpenPrivacy,
   onOpenTerms,
   onOpenJsonEditor,
@@ -1540,6 +1543,18 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
             >
               <HelpCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span>About &amp; Tutorials</span>
+            </button>
+            <button
+              type="button"
+              data-testid="open-feedback-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                onOpenFeedback();
+              }}
+              className="min-h-9 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Send Feedback</span>
             </button>
             <button
               type="button"
