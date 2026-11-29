@@ -48,6 +48,7 @@ import {
   type SaveSnapshotSummary,
   buildSaveSnapshotSummary,
 } from './SaveSyncMath';
+import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
 
 const SAVE_KEY = 'capy_game_save_v3';
 const LEGACY_SAVE_KEY_V2 = 'capy_game_save_v2';
@@ -705,6 +706,7 @@ export class ProgressionService {
   }
 
   public static resetStats(): PlayerStats {
+    clearPersistedLocationRoute();
     const fresh: PlayerStats = structuredClone(INITIAL_PLAYER_STATS);
     this.saveStats(fresh);
     return fresh;

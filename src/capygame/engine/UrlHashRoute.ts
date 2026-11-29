@@ -350,6 +350,91 @@ export function formatUrlHashRoute(route: UrlHashRoute): string {
   return `#forest,${route.subMode},${x},${z}`;
 }
 
+export const LAST_ROUTE_STORAGE_KEY = 'capy_game_last_route_v1';
+export const LAST_ROUTE_COOKIE_NAME = 'capy_last_route';
+const LAST_ROUTE_COOKIE_MAX_AGE_SEC = 60 * 60 * 24 * 365;
+
+export interface LocationStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface LocationStorageBackend {
+  local?: LocationStorageLike | null;
+  session?: LocationStorageLike | null;
+  readCookie?: () => string;
+  writeCookie?: (cookieString: string) => void;
+  isHttps?: boolean;
+}
+
+function getDefaultStorageBackend(): LocationStorageBackend {
+  let local: LocationStorageLike | null = null;
+  let session: LocationStorageLike | null = null;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      local = window.localStorage;
+    }
+  } catch {
+    local = null;
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      session = window.sessionStorage;
+    }
+  } catch {
+    session = null;
+  }
+  const isHttps =
+    typeof window !== 'undefined' &&
+    typeof window.location?.protocol === 'string' &&
+    window.location.protocol === 'https:';
+  return {
+    local,
+    session,
+    isHttps,
+    readCookie: () => {
+      if (typeof document === 'undefined') return '';
+      try {
+        return document.cookie || '';
+      } catch {
+        return '';
+      }
+    },
+    writeCookie: (cookieString: string) => {
+      if (typeof document === 'undefined') return;
+      try {
+        document.cookie = cookieString;
+      } catch {
+        // Ignore cookie write errors in restricted iframes
+      }
+    },
+  };
+}
+
+function readCookieValue(rawCookie: string, name: string): string | null {
+  if (!rawCookie) return null;
+  const parts = rawCookie.split(';');
+  const prefix = `${name}=`;
+  for (let i = 0; i < parts.length; i++) {
+    const trimmed = parts[i].trim();
+    if (trimmed.startsWith(prefix)) {
+      const encoded = trimmed.slice(prefix.length);
+      try {
+        return decodeURIComponent(encoded);
+      } catch {
+        return encoded;
+      }
+    }
+  }
+  return null;
+}
+
+function buildCookieAttributes(isHttps: boolean | undefined, maxAgeSec: number): string {
+  const sameSite = isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax';
+  return `path=/; max-age=${maxAgeSec}; ${sameSite}`;
+}
+
 export function isSurfaceUrlHashRoute(route: UrlHashRoute | null): boolean {
   return route !== null && (route.kind === 'factory' || route.kind === 'forest');
 }
@@ -362,3 +447,176 @@ export function readCurrentWindowHashRoute(): UrlHashRoute | null {
     return null;
   }
 }
+
+/**
+ * Persists a canonical route string (e.g. `#factory,24,-15`, `#zoom,planet`, `#forest,0,4`)
+ * across `localStorage`, `sessionStorage`, and a lightweight fallback cookie so reloads inside
+ * cross-origin preview iframes restore the exact last location even when the host resets the URL.
+ */
+export function persistLocationRoute(
+  routeOrHash: UrlHashRoute | string,
+  backend?: LocationStorageBackend
+): string | null {
+  const parsed =
+    typeof routeOrHash === 'string' ? parseUrlHashRoute(routeOrHash) : routeOrHash;
+  if (!parsed) return null;
+  const canonical = formatUrlHashRoute(parsed);
+  const store = backend ?? getDefaultStorageBackend();
+
+  if (store.local) {
+    try {
+      store.local.setItem(LAST_ROUTE_STORAGE_KEY, canonical);
+    } catch {
+      // Ignore storage quota / third-party frame restrictions
+    }
+  }
+  if (store.session) {
+    try {
+      store.session.setItem(LAST_ROUTE_STORAGE_KEY, canonical);
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+  }
+  if (store.writeCookie) {
+    try {
+      const attrs = buildCookieAttributes(store.isHttps, LAST_ROUTE_COOKIE_MAX_AGE_SEC);
+      store.writeCookie(`${LAST_ROUTE_COOKIE_NAME}=${encodeURIComponent(canonical)}; ${attrs}`);
+    } catch {
+      // Ignore cookie write errors
+    }
+  }
+  return canonical;
+}
+
+/**
+ * Reads the last saved location route from `localStorage` -> `sessionStorage` -> cookie,
+ * validating it strictly through `parseUrlHashRoute`.
+ */
+export function readPersistedLocationRoute(
+  backend?: LocationStorageBackend
+): UrlHashRoute | null {
+  const store = backend ?? getDefaultStorageBackend();
+
+  if (store.local) {
+    try {
+      const raw = store.local.getItem(LAST_ROUTE_STORAGE_KEY);
+      const parsed = parseUrlHashRoute(raw);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to sessionStorage
+    }
+  }
+
+  if (store.session) {
+    try {
+      const raw = store.session.getItem(LAST_ROUTE_STORAGE_KEY);
+      const parsed = parseUrlHashRoute(raw);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to cookie
+    }
+  }
+
+  if (store.readCookie) {
+    try {
+      const rawCookie = store.readCookie();
+      const rawValue = readCookieValue(rawCookie, LAST_ROUTE_COOKIE_NAME);
+      const parsed = parseUrlHashRoute(rawValue);
+      if (parsed) return parsed;
+    } catch {
+      // Ignore cookie read errors
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Clears the persisted location route across all storage tiers (e.g. when resetting save progress).
+ */
+export function clearPersistedLocationRoute(backend?: LocationStorageBackend): void {
+  const store = backend ?? getDefaultStorageBackend();
+
+  if (store.local) {
+    try {
+      store.local.removeItem(LAST_ROUTE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (store.session) {
+    try {
+      store.session.removeItem(LAST_ROUTE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (store.writeCookie) {
+    try {
+      const attrs = buildCookieAttributes(store.isHttps, 0);
+      store.writeCookie(`${LAST_ROUTE_COOKIE_NAME}=; ${attrs}`);
+    } catch {
+      // Ignore cookie errors
+    }
+  }
+}
+
+/**
+ * Resolves the startup route with hybrid precedence:
+ * 1. Explicit URL fragment (`window.location.hash`) always wins if valid.
+ * 2. Otherwise, restores the persisted route from browser storage (`localStorage` -> `sessionStorage` -> cookie).
+ * 3. Otherwise, returns `null` so the app uses its default boot experience.
+ */
+export function resolveInitialLocationRoute(
+  rawHash?: string | null,
+  backend?: LocationStorageBackend
+): { route: UrlHashRoute | null; source: 'hash' | 'storage' | 'none' } {
+  const hashCandidate =
+    rawHash !== undefined
+      ? rawHash
+      : typeof window !== 'undefined'
+        ? (() => {
+            try {
+              return window.location.hash;
+            } catch {
+              return '';
+            }
+          })()
+        : '';
+
+  const fromHash = parseUrlHashRoute(hashCandidate);
+  if (fromHash) {
+    return { route: fromHash, source: 'hash' };
+  }
+
+  const fromStorage = readPersistedLocationRoute(backend);
+  if (fromStorage) {
+    return { route: fromStorage, source: 'storage' };
+  }
+
+  return { route: null, source: 'none' };
+}
+
+/**
+ * Reads the initial route for the current window, respecting `?skip_cosmic=1`
+ * (an explicit URL hash still overrides everything, while bare `?skip_cosmic=1` skips stored zoom routes).
+ */
+export function readInitialLocationRoute(
+  options?: { ignoreStorageWhenSkipCosmic?: boolean }
+): UrlHashRoute | null {
+  const fromHash = readCurrentWindowHashRoute();
+  if (fromHash) return fromHash;
+
+  if (options?.ignoreStorageWhenSkipCosmic !== false && typeof window !== 'undefined') {
+    try {
+      if (new URLSearchParams(window.location.search).get('skip_cosmic') === '1') {
+        return null;
+      }
+    } catch {
+      // Ignore query parsing errors
+    }
+  }
+
+  return readPersistedLocationRoute();
+}
+

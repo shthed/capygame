@@ -8,11 +8,46 @@ import {
   UNIVERSE_SCALE_BANDS,
 } from '../types';
 import {
+  LAST_ROUTE_COOKIE_NAME,
+  LAST_ROUTE_STORAGE_KEY,
+  clearPersistedLocationRoute,
   formatUrlHashRoute,
   isSurfaceUrlHashRoute,
   parseUrlHashRoute,
+  persistLocationRoute,
+  readPersistedLocationRoute,
+  resolveInitialLocationRoute,
   resolveUniverseBandForLogMeters,
+  type LocationStorageBackend,
+  type LocationStorageLike,
 } from './UrlHashRoute';
+
+function createMemoryStorage(): LocationStorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key)! : null),
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+function createThrowingStorage(): LocationStorageLike {
+  return {
+    getItem: () => {
+      throw new Error('SecurityError: storage blocked');
+    },
+    setItem: () => {
+      throw new Error('SecurityError: storage blocked');
+    },
+    removeItem: () => {
+      throw new Error('SecurityError: storage blocked');
+    },
+  };
+}
 
 describe('UrlHashRoute', () => {
   it('parses and formats factory routes including /#factory,0,0 and signed grid coordinates', () => {
@@ -185,7 +220,104 @@ describe('UrlHashRoute', () => {
     assert.equal(parseUrlHashRoute('#unknown_route,1,2'), null);
   });
 
-  it('wires URL fragment direct boot, live history.replaceState, and chunk hygiene cleanly', () => {
+  it('enforces hybrid precedence: explicit URL hash overrides persisted storage, empty hash restores storage', () => {
+    const local = createMemoryStorage();
+    const session = createMemoryStorage();
+    let cookieJar = '';
+    const backend: LocationStorageBackend = {
+      local,
+      session,
+      isHttps: true,
+      readCookie: () => cookieJar,
+      writeCookie: (val) => {
+        cookieJar = val;
+      },
+    };
+
+    const saved = persistLocationRoute('#factory,32,-18', backend);
+    assert.equal(saved, '#factory,32,-18');
+    assert.equal(local.getItem(LAST_ROUTE_STORAGE_KEY), '#factory,32,-18');
+    assert.equal(session.getItem(LAST_ROUTE_STORAGE_KEY), '#factory,32,-18');
+    assert.match(cookieJar, new RegExp(`^${LAST_ROUTE_COOKIE_NAME}=`));
+    assert.match(cookieJar, /SameSite=None; Secure/);
+
+    // Empty hash (e.g. AI Studio preview iframe reload) restores persisted Factory location
+    const fromReload = resolveInitialLocationRoute('', backend);
+    assert.equal(fromReload.source, 'storage');
+    assert.deepEqual(fromReload.route, { kind: 'factory', gx: 32, gz: -18, hasCoords: true });
+
+    // Explicit URL hash always overrides persisted storage
+    const fromExplicitHash = resolveInitialLocationRoute('#zoom,galaxy', backend);
+    assert.equal(fromExplicitHash.source, 'hash');
+    assert.ok(fromExplicitHash.route && fromExplicitHash.route.kind === 'zoom');
+    assert.equal(fromExplicitHash.route.bandId, 'galaxy');
+
+    // Clearing removes persisted route across all tiers
+    clearPersistedLocationRoute(backend);
+    assert.equal(local.getItem(LAST_ROUTE_STORAGE_KEY), null);
+    assert.equal(session.getItem(LAST_ROUTE_STORAGE_KEY), null);
+    assert.match(cookieJar, /max-age=0/);
+    cookieJar = '';
+    assert.deepEqual(resolveInitialLocationRoute('', backend), { route: null, source: 'none' });
+  });
+
+  it('cascades cleanly from localStorage to sessionStorage to cookie when restricted or corrupted', () => {
+    const session = createMemoryStorage();
+    let cookieJar = '';
+
+    // localStorage throws, sessionStorage works
+    const sessionFallbackBackend: LocationStorageBackend = {
+      local: createThrowingStorage(),
+      session,
+      isHttps: false,
+      readCookie: () => cookieJar,
+      writeCookie: (val) => {
+        cookieJar = val;
+      },
+    };
+    persistLocationRoute('#forest,spore,14,-6', sessionFallbackBackend);
+    const fromSession = readPersistedLocationRoute(sessionFallbackBackend);
+    assert.deepEqual(fromSession, {
+      kind: 'forest',
+      subMode: 'spore',
+      x: 14,
+      z: -6,
+      hasCoords: true,
+    });
+    assert.match(cookieJar, /SameSite=Lax/);
+
+    // Both localStorage and sessionStorage throw -> falls back to cookie
+    const cookieOnlyBackend: LocationStorageBackend = {
+      local: createThrowingStorage(),
+      session: createThrowingStorage(),
+      isHttps: true,
+      readCookie: () => `${LAST_ROUTE_COOKIE_NAME}=${encodeURIComponent('#zoom,15.2')}`,
+      writeCookie: (val) => {
+        cookieJar = val;
+      },
+    };
+    const fromCookie = readPersistedLocationRoute(cookieOnlyBackend);
+    assert.ok(fromCookie && fromCookie.kind === 'zoom');
+    assert.equal(fromCookie.logMeters, 15.2);
+
+    // Corrupted values in localStorage fall through safely to valid sessionStorage
+    const corruptedLocal = createMemoryStorage();
+    corruptedLocal.setItem(LAST_ROUTE_STORAGE_KEY, 'not-a-valid-route');
+    const recoveryBackend: LocationStorageBackend = {
+      local: corruptedLocal,
+      session,
+      readCookie: () => '',
+    };
+    assert.deepEqual(readPersistedLocationRoute(recoveryBackend), {
+      kind: 'forest',
+      subMode: 'spore',
+      x: 14,
+      z: -6,
+      hasCoords: true,
+    });
+  });
+
+  it('wires URL fragment direct boot, browser storage persistence, and chunk hygiene cleanly', () => {
     const viewSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
       'utf8'
@@ -194,15 +326,23 @@ describe('UrlHashRoute', () => {
       path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
       'utf8'
     );
+    const progressionSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/services/ProgressionService.ts'),
+      'utf8'
+    );
     const viteSrc = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
 
+    assert.match(viewSrc, /readInitialLocationRoute\(/);
+    assert.match(viewSrc, /persistLocationRoute\(/);
     assert.match(viewSrc, /window\.history\.replaceState\(window\.history\.state,\s*'',\s*nextUrl\)/);
     assert.match(viewSrc, /addEventListener\('hashchange',\s*handleHashChange\)/);
     assert.match(viewSrc, /addEventListener\('pagehide',\s*handlePageLeaveFlushHash\)/);
     assert.match(viewSrc, /removeEventListener\('hashchange',\s*handleHashChange\)/);
+    assert.match(managerSrc, /readInitialLocationRoute\(/);
     assert.match(managerSrc, /public applyUrlHashRoute\(/);
     assert.match(managerSrc, /public getCurrentUrlHashRoute\(/);
     assert.match(managerSrc, /public setCapytorioLocation\(/);
+    assert.match(progressionSrc, /clearPersistedLocationRoute\(\)/);
     assert.match(viteSrc, /\/src\/capygame\/engine\/UrlHashRoute\.ts/);
   });
 });

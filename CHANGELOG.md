@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.19.0] - 2026-11-28
+
+- Added hybrid browser-storage location persistence (`persistLocationRoute`, `readPersistedLocationRoute`, `resolveInitialLocationRoute`, `readInitialLocationRoute`, `clearPersistedLocationRoute` in `UrlHashRoute.ts`) using `localStorage` (`capy_game_last_route_v1`) with automatic fallback to `sessionStorage` and a scoped cookie (`capy_last_route`) so reloads inside cross-origin preview iframes (such as AI Studio) restore the exact last mode and coordinates even when the host resets the iframe URL.
+- Enforced hash-over-storage precedence in `PlayStyleManager.ts` and `CapyGameView.tsx`: explicit URL fragments (`#factory,x,z`, `#zoom,level`, `#forest`) always override saved storage, while bare reloads without a fragment automatically restore the last Factory tile, Forest district/position, or Infinite Zoom scale level with zero extra UI chrome.
+- Flushed persisted location on `visibilitychange` (hidden) alongside mode switches, `pagehide`, and `beforeunload`, cleared saved location inside `ProgressionService.resetStats()`, and added unit test coverage for hybrid precedence and storage fallback cascades in `UrlHashRoute.test.ts`.
+
 ## [1.18.0] - 2026-11-28
 
 - Added deep-link URL fragment routing (`UrlHashRoute.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`) supporting `#factory,gx,gz` (e.g. `/#factory,0,0`), `#zoom,level` (named universe scale bands like `#zoom,planet` and `#zoom,galaxy`, aliases, or exact numeric log10 meters), and `#forest` (plus `#forest,x,z` and district routes like `#forest,spore`).

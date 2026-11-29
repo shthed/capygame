@@ -75,7 +75,8 @@ import {
   formatUrlHashRoute,
   isSurfaceUrlHashRoute,
   parseUrlHashRoute,
-  readCurrentWindowHashRoute,
+  persistLocationRoute,
+  readInitialLocationRoute,
   resolveUniverseBandForLogMeters,
 } from '../engine/UrlHashRoute';
 import type {
@@ -298,7 +299,7 @@ export const CapyGameView: React.FC = () => {
   });
   const wasPointerLockedRef = useRef<boolean>(false);
   const [activeMode, setActiveMode] = useState<PlayStyle>(() => {
-    const hashRoute = readCurrentWindowHashRoute();
+    const hashRoute = readInitialLocationRoute();
     if (hashRoute?.kind === 'factory') return 'capytorio';
     if (hashRoute?.kind === 'forest') return hashRoute.subMode;
     return stats.selectedPlayStyle || 'sanctuary';
@@ -365,7 +366,7 @@ export const CapyGameView: React.FC = () => {
   const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(false);
   const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(false);
   const [allFeaturesUnlocked, setAllFeaturesUnlocked] = useState<boolean>(() =>
-    isSurfaceUrlHashRoute(readCurrentWindowHashRoute())
+    isSurfaceUrlHashRoute(readInitialLocationRoute())
   );
   const lastSyncedUrlHashRef = useRef<string>('');
   const lastUrlHashSyncAtRef = useRef<number>(0);
@@ -377,13 +378,17 @@ export const CapyGameView: React.FC = () => {
     if (!force && now - lastUrlHashSyncAtRef.current < 250) {
       return;
     }
-    const nextHash = formatUrlHashRoute(mgr.getCurrentUrlHashRoute());
-    if (nextHash === lastSyncedUrlHashRef.current && window.location.hash === nextHash) {
+    const currentRoute = mgr.getCurrentUrlHashRoute();
+    const nextHash = formatUrlHashRoute(currentRoute);
+    const unchanged =
+      nextHash === lastSyncedUrlHashRef.current && window.location.hash === nextHash;
+    if (unchanged && !force) {
       lastUrlHashSyncAtRef.current = now;
       return;
     }
     lastSyncedUrlHashRef.current = nextHash;
     lastUrlHashSyncAtRef.current = now;
+    persistLocationRoute(currentRoute);
     try {
       const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
       window.history.replaceState(window.history.state, '', nextUrl);
@@ -641,7 +646,7 @@ export const CapyGameView: React.FC = () => {
     Partial<Record<UniverseScaleBandId, string>>
   >({});
   const [universeScale, setUniverseScale] = useState<UniverseScaleTelemetry>(() => {
-    const hashRoute = readCurrentWindowHashRoute();
+    const hashRoute = readInitialLocationRoute();
     let skipCosmicInit = isSurfaceUrlHashRoute(hashRoute);
     try {
       if (
@@ -2495,6 +2500,7 @@ export const CapyGameView: React.FC = () => {
 
       const handleDocumentVisibilityChange = () => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          syncUrlHash(true);
           isWindowFocusedRef.current = false;
           altTapCandidateRef.current = false;
           clearHeldInputs();

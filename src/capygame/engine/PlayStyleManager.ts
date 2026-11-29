@@ -276,7 +276,7 @@ import {
 } from './controllers/ForestPlacementMath';
 import {
   isSurfaceUrlHashRoute,
-  readCurrentWindowHashRoute,
+  readInitialLocationRoute,
   resolveUniverseBandForLogMeters,
   type UrlHashRoute,
 } from './UrlHashRoute';
@@ -1061,7 +1061,7 @@ export class PlayStyleManager {
     this.performanceLog.maxFpsLimit = initialSettings.maxFpsLimit ?? 60;
     this.flightTrajectory = initialSettings.flightTrajectory === 'straight' ? 'straight' : 'spiral';
 
-    const initialHashRoute = readCurrentWindowHashRoute();
+    const initialHashRoute = readInitialLocationRoute();
     const skipCosmicParam =
       typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('skip_cosmic') === '1';
