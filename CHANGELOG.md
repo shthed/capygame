@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.23.2] - 2026-11-29
+
+- Switched CapyGame to a standard dual FOSS license: canonical FSF **GNU AGPL-3.0-or-later** (`LICENSE`, `"license": "AGPL-3.0-or-later"` in `package.json` and `package-lock.json`) for all source code, **CC BY-SA 4.0** (`ASSETS_LICENSE.md`) for original art, audio, and creative assets, and a dedicated `THIRD_PARTY_LICENSES.md` linking Frank Hamand's [`frankh/factorio-mapgen`](https://github.com/frankh/factorio-mapgen) (`MIT License`, `Copyright (c) 2026 Frank Hamand`), Wube Software game-data notices, and dependency licenses.
+- Added warm MIT attribution and upstream links to **Frank Hamand**'s [`frankh/factorio-mapgen`](https://github.com/frankh/factorio-mapgen) WASM Nauvis terrain generator alongside Wube Software / Factorio in the About CapyGame modal (`CapyAboutModal.tsx`, `TutorialCatalog.ts`), `README.md`, and `THIRD_PARTY_LICENSES.md`, and corrected vendored header and documentation URLs across `src/capygame/engine/capytorio/factorioMapgen/` and `CapytorioTerrainGen.ts` to point to `https://github.com/frankh/factorio-mapgen`.
+- Removed the legacy `CC BY-NC-SA 4.0` `LICENSE.md` file and updated license notices and contributor agreements across `CONTRIBUTING.md`, `SUPPORT.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and `public/terms.html`.
+- Rewrote `README.md` into a concise, authentic indie-game overview covering Infinite Zoom, Forest Games, and Capytorio, removed unused debug/audit gallery PNGs (`audit_*.png`, `optics_*.png`) and unreferenced duplicate cosmic PNGs from `docs/gallery/`, excluded internal Android Play Store and roadmap checklists from public exports, and expanded unit test coverage in `TutorialCatalog.test.ts` (including a public-repo `AGENTS.md` existence guard and Frank Hamand attribution checks).
+
 ## [1.23.1] - 2026-11-29
 
 - Updated repository CI maintenance tooling and contributor pull request workflow guidelines.
@@ -130,7 +137,7 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 
 ## [1.7.0] - 2026-11-27
 
-- Replaced Capytorio's clean-room procedural terrain and resource approximation with the genuine `shthed/factorio-mapgen` Factorio 2.0 Nauvis generator (`src/capygame/engine/capytorio/factorioMapgen/`, bundled in its own lazy-loaded chunk `feature-capytorio-mapgen`), running its built-in WebAssembly SIMD noise engine and 32x32 chunk cache to generate authentic Nauvis terrain tiles, all 6 resources with exact Factorio richness, and all 18 Nauvis tree species with exact 1/16-tile placement and biome-matched canopy palettes.
+- Replaced Capytorio's clean-room procedural terrain and resource approximation with the genuine `frankh/factorio-mapgen` Factorio 2.0 Nauvis generator (`src/capygame/engine/capytorio/factorioMapgen/`, bundled in its own lazy-loaded chunk `feature-capytorio-mapgen`), running its built-in WebAssembly SIMD noise engine and 32x32 chunk cache to generate authentic Nauvis terrain tiles, all 6 resources with exact Factorio richness, and all 18 Nauvis tree species with exact 1/16-tile placement and biome-matched canopy palettes.
 - Massively expanded Capytorio's 3D visible render distance (up to a 112-tile radius / 225x225 tile view, 8,192 instanced trees, and 8,192 instanced ore deposits) and replaced row-by-row terrain scanning with concentric outward square-ring scanning so forests and ore fields extend symmetrically edge-to-edge without mid-screen clipping.
 - Added a zero-allocation FPS-driven adaptive LOD governor (`CapytorioAdaptiveLod.ts`) that renders full unrestricted view distance, fruit accents, and foliage shadows whenever frame rate is healthy and only steps down foliage quality or view distance during sustained low-FPS dips before recovering automatically.
 - Updated `FactorioMapGen.test.ts` and `CapytorioFactoryEngine.test.ts` to verify genuine `factorio-mapgen` WASM Nauvis generation, all 6 resources, tree species detail, and adaptive FPS throttling/recovery.

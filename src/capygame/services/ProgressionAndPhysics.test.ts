@@ -1716,15 +1716,15 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
     );
   }
 
-  // 4. GitHub Pages cleanup script protects 'data' directory
-  const cleanupScript = fs.readFileSync(
-    path.resolve(root, '.github/scripts/cleanup-gh-pages-previews.mjs'),
-    'utf8'
-  );
-  assert.ok(
-    cleanupScript.includes("'data'"),
-    "cleanup-gh-pages-previews.mjs must protect 'data' directory"
-  );
+  // 4. GitHub Pages cleanup script protects 'data' directory (present on dev repo; excluded from public mirror)
+  const cleanupScriptPath = path.resolve(root, '.github/scripts/cleanup-gh-pages-previews.mjs');
+  if (fs.existsSync(cleanupScriptPath)) {
+    const cleanupScript = fs.readFileSync(cleanupScriptPath, 'utf8');
+    assert.ok(
+      cleanupScript.includes("'data'"),
+      "cleanup-gh-pages-previews.mjs must protect 'data' directory"
+    );
+  }
 
   // 5. tsx is installed in devDependencies, test:unit uses local tsx, and bun.lock is absent
   const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {

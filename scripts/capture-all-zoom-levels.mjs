@@ -211,78 +211,7 @@ async function captureCdpPng(cdp) {
     console.log(`Captured [${idxStr}/${ALL_SCALE_BANDS.length}] ${filename} (${tInfo?.scientificLabel} — ${tInfo?.bandTitle})`);
   }
 
-  // 1B. Capture Exact Bug-Audit Scales (10^+13.7m / 326 AU & 10^+17.1m / 14.07 ly) + Unlockable Optics Showcases
-  const auditShots = [
-    { log: 13.7, file: 'audit_10e_pos13_7m_326au.png', yaw: 0.44, pitch: 0.32, hubble: false },
-    { log: 17.1, file: 'audit_10e_pos17_1m_14ly.png', yaw: 0.42, pitch: 0.28, hubble: false },
-    { log: 17.45, file: 'audit_nebula_hubble_sho.png', yaw: 0.48, pitch: 0.26, hubble: true },
-  ];
-  for (const shot of auditShots) {
-    await page.evaluate((s) => {
-      const mgr = window.__capyManager;
-      if (!mgr) return;
-      mgr.setAllFeaturesUnlocked(false);
-      mgr.setShowObjectMarkers(false);
-      mgr.setRealityScaleGamma(1.0);
-      mgr.setAstrophysicsPalette(s.hubble ? 'hubble' : 'natural');
-      mgr.cosmicOrbitYaw = s.yaw;
-      mgr.cosmicOrbitPitch = s.pitch;
-      mgr.setSeamlessLogScale(s.log, true);
-      mgr.tick(0.05);
-      mgr.tick(0.05, 0.06);
-    }, shot);
-    await page.waitForTimeout(60);
-    saveToGalleries(await captureCdpPng(cdp), shot.file);
-    console.log(`Captured audit comparison: ${shot.file}`);
-  }
-
-  // Capture 1:1 Solar System with Unlockable Object Finder Markers ON
-  await page.evaluate(() => {
-    const mgr = window.__capyManager;
-    if (!mgr) return;
-    mgr.setAstrophysicsPalette('natural');
-    mgr.setAllFeaturesUnlocked(true);
-    mgr.setRealityScaleGamma(1.0);
-    mgr.setShowObjectMarkers(true);
-    mgr.cosmicOrbitYaw = 0.52;
-    mgr.cosmicOrbitPitch = 0.38;
-    const spec = mgr.seamlessUniverse.getBandById('stellar_systems');
-    mgr.setSeamlessLogScale(spec.logMeters, true);
-    mgr.tick(0.09);
-    mgr.tick(0.05, 0.06);
-  });
-  await page.waitForTimeout(100);
-  saveToGalleries(await captureCdpPng(cdp), 'optics_solar_1to1_markers.png');
-  console.log('Captured 1:1 Object Finder Markers showcase: optics_solar_1to1_markers.png');
-
-  // Capture Solar System with Reality Rescaler (gamma = 0.30) + Cosmic Optics Popover Open
-  await page.evaluate(() => {
-    const mgr = window.__capyManager;
-    if (!mgr) return;
-    mgr.setAllFeaturesUnlocked(true);
-    mgr.setShowObjectMarkers(true);
-    mgr.setRealityScaleGamma(0.30);
-    mgr.cosmicOrbitYaw = 0.58;
-    mgr.cosmicOrbitPitch = 0.36;
-    const spec = mgr.seamlessUniverse.getBandById('stellar_systems');
-    mgr.setSeamlessLogScale(spec.logMeters, true);
-    mgr.tick(0.09);
-    mgr.tick(0.05, 0.06);
-  });
-  await page.getByTestId('toggle-optics-panel-btn').click({ force: true });
-  await page.waitForTimeout(110);
-  saveToGalleries(await captureCdpPng(cdp), 'optics_solar_rescaled_atlas.png');
-  await page.getByTestId('close-optics-panel-btn').click({ force: true });
-  await page.evaluate(() => {
-    const mgr = window.__capyManager;
-    if (!mgr) return;
-    mgr.setRealityScaleGamma(1.0);
-    mgr.setShowObjectMarkers(false);
-    mgr.setAllFeaturesUnlocked(false);
-  });
-  console.log('Captured Reality Rescaler showcase: optics_solar_rescaled_atlas.png');
-
-  // 1C. Capture Unified Stellar System Architecture (Rocky Planets, 3D Main Asteroid Belt, Gas Giants & Orbit Controls)
+  // 1B. Capture Unified Stellar System Architecture (Rocky Planets, 3D Main Asteroid Belt, Gas Giants & Orbit Controls)
   await page.evaluate(() => {
     const mgr = window.__capyManager;
     if (!mgr) return;
@@ -297,7 +226,6 @@ async function captureCdpPng(cdp) {
   });
   await page.waitForTimeout(140);
   saveToGalleries(await captureCdpPng(cdp), 'cosmic_star_system_unified.png');
-  saveToZoomGalleries(await captureCdpPng(cdp), 'zoom_cosmic_star_system_unified.png');
   console.log('Captured unified stellar system: cosmic_star_system_unified.png');
 
   // Fast-Forward Orbital Timescale (1 Orbit/sec Keplerian whirl)
@@ -310,7 +238,6 @@ async function captureCdpPng(cdp) {
   });
   await page.waitForTimeout(100);
   saveToGalleries(await captureCdpPng(cdp), 'cosmic_fastforward_orbits.png');
-  saveToZoomGalleries(await captureCdpPng(cdp), 'zoom_cosmic_fastforward_orbits.png');
   console.log('Captured fast-forward orbits: cosmic_fastforward_orbits.png');
 
   // Ringed Gas Giant View (Azure Ringworld Kronos)
@@ -325,7 +252,6 @@ async function captureCdpPng(cdp) {
   });
   await page.waitForTimeout(120);
   saveToGalleries(await captureCdpPng(cdp), 'cosmic_gas_giant_rings.png');
-  saveToZoomGalleries(await captureCdpPng(cdp), 'zoom_cosmic_gas_giant_rings.png');
   console.log('Captured ringed gas giant: cosmic_gas_giant_rings.png');
 
   // 2. Capture Active Surface Gameplay across all 5 Sectors + Compact Single-Line Top Bar Dropdown Showcase

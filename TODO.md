@@ -9,7 +9,9 @@ For subsystem references, see:
 - **Technical Architecture & Engine Reference**: [`GAME.md`](./GAME.md)
 - **Testing & Verification Guide**: [`TESTING.md`](./TESTING.md)
 - **Android Play Store & TWA Guide**: [`docs/ANDROID_PLAY_STORE.md`](./docs/ANDROID_PLAY_STORE.md)
+<!-- capy-dev-only:start -->
 - **Contributor & Operational Playbook**: [`AGENTS.md`](./AGENTS.md)
+<!-- capy-dev-only:end -->
 
 ---
 

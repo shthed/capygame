@@ -1,5 +1,5 @@
 /**
- * Genuine Factorio Nauvis world generator for Capytorio powered by shthed/factorio-mapgen
+ * Genuine Factorio Nauvis world generator for Capytorio powered by frankh/factorio-mapgen (https://github.com/frankh/factorio-mapgen)
  * (FactorioNoise WASM SIMD compiler + FactorioPreview exact tile, resource & tree autoplace).
  *
  * Every terrain tile (grass-1..4, dirt-1..7, dry-dirt, sand-1..3, red-desert-0..3, water,

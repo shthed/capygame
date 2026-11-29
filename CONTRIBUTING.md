@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to **CapyGame** ([`https://github.com/capyboop/capygame`](https://github.com/capyboop/capygame), live at [`https://capyboop.com/`](https://capyboop.com/)).
 
-**Related Guides**: [`README.md`](./README.md) | [`SUPPORT.md`](./SUPPORT.md) | [`SECURITY.md`](./SECURITY.md) | [`GAME.md`](./GAME.md) | [`TESTING.md`](./TESTING.md) | [`LICENSE.md`](./LICENSE.md)
+**Related Guides**: [`README.md`](./README.md) | [`SUPPORT.md`](./SUPPORT.md) | [`SECURITY.md`](./SECURITY.md) | [`GAME.md`](./GAME.md) | [`TESTING.md`](./TESTING.md) | [`LICENSE`](./LICENSE) | [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md) | [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)
 
 ---
 
@@ -34,7 +34,7 @@ npm run lint && npm run test:unit && npm run build
 ```
 
 - `npm run lint`: Runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`).
-- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all 6 test files (`ProgressionAndPhysics.test.ts`, `UniverseAndGpuMath.test.ts`, `CapytorioFactoryEngine.test.ts`, `forestMicroSpecimens.test.ts`, `UfoFlightSequence.test.ts`, and `TutorialCatalog.test.ts`).
+- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all 14 unit test suites covering progression, physics, cloud sync, audio DSP, anonymous feedback relay, universe/GPU math, Capytorio factory/logistics/mapgen, Forest placement/micro-specimens, UFO flight, tutorial catalog, focus guards, and URL hash routing.
 - `npm run build`: Builds the production Vite bundle into `dist/` with relative (`./`) asset paths.
 - `npm run test:game` / `npm run test:pwa`: Optional Playwright E2E and offline Service Worker checks when changing rendering, controls, factory gameplay, or PWA caching.
 
@@ -46,11 +46,11 @@ npm run lint && npm run test:unit && npm run build
 - Preserve zero per-frame allocations inside `requestAnimationFrame` loops, physics steps, and GPU/VFX updates.
 - Keep relative asset paths (`./assets/...` and `base: './'`) so builds work at both root domains and subpaths.
 - Add or update unit tests when changing engine, physics, Capytorio factory, or progression logic.
-- Keep relevant documentation in sync (`README.md`, `GAME.md`, `TESTING.md`, `TODO.md`) without emojis or ASCII box-drawing art.
+- Keep relevant documentation in sync (`README.md`, `GAME.md`, `TESTING.md`) without emojis or ASCII box-drawing art.
 - Never commit secrets, API tokens, or personal data.
 
 ---
 
 ## License and Contributor Agreement
 
-By submitting a contribution, you agree to the terms in [`LICENSE.md`](./LICENSE.md) (CC BY-NC-SA 4.0 and the Capybara Chill Preamble).
+By submitting a contribution, you agree that your source code contributions are licensed under **GNU AGPL-3.0-or-later** ([`LICENSE`](./LICENSE)) and any original art, audio, or creative asset contributions are licensed under **CC BY-SA 4.0** ([`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)).
