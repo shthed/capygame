@@ -16,6 +16,7 @@
 8. **Verify builds, unit tests & Play Store preflight before finishing**: Add or update unit tests for code changes and always run `npm run lint`, `npm run test:unit`, `npm run build`, and `npm run verify:playstore` cleanly before completing code changes. Keep `package-lock.json` synchronized as the single lockfile (never leave `bun.lock` behind).
 9. **SemVer & `CHANGELOG.md` synchronization**: For every non-doc code change, bump `package.json`, `package-lock.json`, `src/capygame/config/appVersion.ts`, `vite.config.ts`, and `twa-manifest.json` (`appVersionName` and `appVersionCode`) using SemVer (`patch` for fixes/perf/CI, `minor` for new features, `major` only when explicitly requested) and add a plain-English `## [X.Y.Z] - YYYY-MM-DD` entry at the top of `CHANGELOG.md` before running verification commands.
 10. **Cold-boot lazy chunk & cloud token hygiene**: Never allow `dist/index.html` to eagerly preload `vendor-three`, `feature-universe`, `feature-capytorio*`, or `accounts.google.com/gsi/client` (keep shared non-Three modules in `capy-shared-core`, keep every non-vendor feature chunk `<= 500 KB`, and lazy-load Google Identity Services only when the player initiates Google Drive sign-in). Keep Google Drive OAuth access tokens (`drive.file` scope via `VITE_GOOGLE_CLIENT_ID`, zero Firebase SDK or Google API keys) strictly in JavaScript memory (never `localStorage`/`sessionStorage`), revoke/clear tokens on sign-out or HTTP 401 expiry, and require explicit in-app side-by-side confirmation before any save overwrite, restore, or cloud deletion.
+11. **Bot-authored PRs & version-free PR titles**: Always open and update AI-authored pull requests as `github-actions[bot]` via `gh workflow run open-pr.yml -f head=<branch> -f base=main -f title="..." -f body="..."` (pass `-f base=<parent-branch>` for stacked PRs; default `-f draft=true` followed by `gh pr ready <number>` once verified so `deploy-branch.yml` CI checks trigger) rather than `gh pr create`, so the human repository owner can review and approve PRs natively on GitHub. Never include version numbers (such as `(v1.22.1)`) in PR titles so titles never go stale across rebases or merges, while continuing to bump SemVer across all 5 version files and `CHANGELOG.md` inside the commit per Rule 9.
 
 ---
 
@@ -49,3 +50,22 @@ npm run test:pwa             # Run offline PWA & Service Worker verification
 npm run gallery:capture      # Capture 3D district showcase screenshots
 npm run gallery:capture:zoom # Capture all 27 logarithmic universe scale screenshots
 ```
+
+---
+
+## 4. Pull Request Workflow
+
+After local verification passes (`npm run lint`, `npm run test:unit`, `npm run build`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run`), push your branch and open or update the PR as `github-actions[bot]`:
+
+```bash
+gh workflow run open-pr.yml \
+  -f head=<branch> \
+  -f base=main \
+  -f title="<type>: <concise summary without version numbers>" \
+  -f body="<markdown summary>" \
+  -f draft=true
+```
+
+- Pass `-f base=<parent-branch>` for stacked PRs and optional `-f labels="label1,label2"` when needed.
+- Because `GITHUB_TOKEN` PR creation does not emit `pull_request: opened`, leave `draft=true` when opening a PR and run `gh pr ready <pr-number>` once verified so `deploy-branch.yml` CI runs automatically.
+- Re-running `open-pr.yml` with the same `head` and `base` updates the existing open PR title, body (preserved if empty), and labels idempotently.
