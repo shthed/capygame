@@ -3084,5 +3084,490 @@ test('CI workflows run lint and test:unit concurrently with strict exit-code che
   }
 });
 
+test('deploy-branch.yml deploys main, beta, and same-repo PR previews while preserving /beta/ and /pull/', async () => {
+  const root = process.cwd();
+  const wfPath = path.resolve(root, '.github/workflows/deploy-branch.yml');
+  assert.equal(fs.existsSync(wfPath), true, 'deploy-branch.yml must exist');
+  const wf = fs.readFileSync(wfPath, 'utf8');
 
+  assert.equal(/^\t/m.test(wf), false, 'deploy-branch.yml must not contain tab indentation');
 
+  const pushBlockMatch = wf.match(/^  push:\n([\s\S]*?)^  pull_request:/m);
+  assert.ok(pushBlockMatch, 'deploy-branch.yml must define a push trigger block');
+  assert.match(pushBlockMatch[1], /^\s+- main\s*$/m, 'push.branches must include main');
+  assert.match(pushBlockMatch[1], /^\s+- beta\s*$/m, 'push.branches must include beta');
+
+  const prBlockMatch = wf.match(/^  pull_request:\n([\s\S]*?)^  workflow_dispatch:/m);
+  assert.ok(prBlockMatch, 'deploy-branch.yml must define a pull_request trigger block');
+  assert.match(prBlockMatch[1], /^\s+- main\s*$/m, 'pull_request.branches must include main');
+  assert.match(prBlockMatch[1], /^\s+- beta\s*$/m, 'pull_request.branches must include beta');
+
+  const topConcurrencyMatch = wf.match(/^concurrency:\n([\s\S]*?)^jobs:/m);
+  assert.ok(topConcurrencyMatch, 'deploy-branch.yml must define top-level concurrency');
+  assert.ok(
+    topConcurrencyMatch[1].includes('github.event.inputs.target_branch'),
+    'top-level concurrency.group must isolate manual workflow_dispatch target_branch runs'
+  );
+  assert.match(
+    topConcurrencyMatch[1],
+    /cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/,
+    'top-level cancel-in-progress must only cancel superseded pull_request runs'
+  );
+
+  const deployJobMatch = wf.match(/^  deploy:\n([\s\S]*)$/m);
+  assert.ok(deployJobMatch, 'deploy-branch.yml must define a deploy job');
+  const deployJob = deployJobMatch[1];
+
+  const deployIfMatch = deployJob.match(/^\s{4}if:\s*(.+)$/m);
+  assert.ok(deployIfMatch, 'deploy job must define an if: condition');
+  const deployIf = deployIfMatch[1].trim();
+  assert.ok(
+    deployIf.includes("needs.build.outputs.skip != 'true'"),
+    'deploy job must respect needs.build.outputs.skip'
+  );
+  assert.ok(
+    deployIf.includes(
+      "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
+    ),
+    'deploy job must gate pull_request deploys strictly to same-repo PRs'
+  );
+  assert.equal(
+    deployIf.includes("github.ref == 'refs/heads/main'"),
+    false,
+    'deploy job must not restrict deployments solely to refs/heads/main'
+  );
+  assert.match(
+    deployJob,
+    /group:\s*deploy-pages[\s\S]*?cancel-in-progress:\s*false/,
+    'deploy job must serialize gh-pages updates via deploy-pages concurrency group'
+  );
+
+  const rootRsyncMatch = deployJob.match(/if \[ "\$\{TARGET_DIR\}" = "\." \]; then([\s\S]*?)else/);
+  assert.ok(rootRsyncMatch, 'deploy job must have a TARGET_DIR = "." rsync branch');
+  assert.ok(rootRsyncMatch[1].includes("--exclude '.git/'"), 'root rsync must preserve .git/');
+  assert.ok(rootRsyncMatch[1].includes("--exclude 'pull/'"), 'root rsync must preserve pull/');
+  assert.ok(rootRsyncMatch[1].includes("--exclude 'beta/'"), 'root rsync must preserve beta/');
+
+  assert.match(
+    deployJob,
+    /- name: Comment PR with preview link\n\s+if: needs\.build\.outputs\.pr != ''/,
+    'Comment PR with preview link step must guard on non-empty PR output'
+  );
+
+  const extractGithubScriptBlock = (workflowYaml: string, stepName: string): string => {
+    const escaped = stepName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stepMatch = workflowYaml.match(
+      new RegExp(`- name:\\s*${escaped}\\s*\\n[\\s\\S]*?\\n([ \\t]+)script:\\s*\\|\\s*\\n`)
+    );
+    assert.ok(stepMatch, `Workflow must include step "${stepName}" with a script: | block`);
+    const startIdx = (stepMatch.index ?? 0) + stepMatch[0].length;
+    const remaining = workflowYaml.slice(startIdx).split('\n');
+    const firstNonEmpty = remaining.find((line) => line.trim().length > 0);
+    assert.ok(firstNonEmpty, `Step "${stepName}" script block must not be empty`);
+    const indent = firstNonEmpty.match(/^(\s*)/)?.[1].length ?? 0;
+    const lines: string[] = [];
+    for (const line of remaining) {
+      if (line.trim().length === 0) {
+        lines.push('');
+        continue;
+      }
+      const lineIndent = line.match(/^(\s*)/)?.[1].length ?? 0;
+      if (lineIndent < indent) break;
+      lines.push(line.slice(indent));
+    }
+    return lines.join('\n').trim();
+  };
+
+  const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor as new (
+    ...args: string[]
+  ) => (...callArgs: unknown[]) => Promise<void>;
+
+  const targetScript = extractGithubScriptBlock(wf, 'Determine deployment target');
+  assert.equal(
+    targetScript.includes('${{'),
+    false,
+    'Determine deployment target script must not inline raw GitHub expressions'
+  );
+  const runTargetScript = new AsyncFunctionCtor('context', 'github', 'core', targetScript);
+
+  const runTargetCase = async (options: {
+    eventName: string;
+    ref: string;
+    sha?: string;
+    payload?: Record<string, unknown>;
+    openPrs?: Array<{ number: number }>;
+    prFiles?: Array<{ filename: string }>;
+  }) => {
+    const prevBase = process.env.BASE_PREVIEW_URL;
+    process.env.BASE_PREVIEW_URL = 'https://example-owner.github.io/capygame';
+    const outputs: Record<string, string> = {};
+    const failed: string[] = [];
+    let pullsListCalls = 0;
+
+    const context = {
+      eventName: options.eventName,
+      ref: options.ref,
+      sha: options.sha ?? 'deadbeef1234',
+      repo: { owner: 'example-owner', repo: 'capygame' },
+      payload: options.payload ?? {},
+    };
+    const github = {
+      rest: {
+        pulls: {
+          list: async () => {
+            pullsListCalls += 1;
+            return { data: options.openPrs ?? [] };
+          },
+          listFiles: async () => ({ data: options.prFiles ?? [] }),
+        },
+      },
+      paginate: async () => options.prFiles ?? [],
+    };
+    const core = {
+      setOutput: (k: string, v: string) => {
+        outputs[k] = v;
+      },
+      setFailed: (msg: string) => {
+        failed.push(msg);
+      },
+      warning: () => {},
+      info: () => {},
+      summary: {
+        addRaw: () => ({ write: () => {} }),
+      },
+    };
+
+    try {
+      await runTargetScript(context, github, core);
+    } finally {
+      if (prevBase === undefined) delete process.env.BASE_PREVIEW_URL;
+      else process.env.BASE_PREVIEW_URL = prevBase;
+    }
+
+    assert.deepEqual(failed, [], 'Determine deployment target should not fail for valid inputs');
+    return { outputs, pullsListCalls };
+  };
+
+  // 1. Direct push to main -> root '.'
+  const pushMain = await runTargetCase({ eventName: 'push', ref: 'refs/heads/main' });
+  assert.equal(pushMain.outputs.target_dir, '.');
+  assert.equal(pushMain.outputs.preview_url, 'https://example-owner.github.io/capygame/');
+  assert.equal(pushMain.outputs.skip, 'false');
+  assert.equal(pushMain.outputs.pr, '');
+  assert.equal(pushMain.pullsListCalls, 0);
+
+  // 2. Direct push to beta -> 'beta' with ZERO pulls.list lookups (even if a beta->main PR is open)
+  const pushBeta = await runTargetCase({
+    eventName: 'push',
+    ref: 'refs/heads/beta',
+    openPrs: [{ number: 99 }],
+  });
+  assert.equal(pushBeta.outputs.target_dir, 'beta');
+  assert.equal(pushBeta.outputs.preview_url, 'https://example-owner.github.io/capygame/beta/');
+  assert.equal(pushBeta.outputs.skip, 'false');
+  assert.equal(pushBeta.outputs.pr, '');
+  assert.equal(pushBeta.pullsListCalls, 0, 'push to beta must not look up open beta->main PRs');
+
+  // 3. Feature PR targeting main -> pull/42
+  const prToMain = await runTargetCase({
+    eventName: 'pull_request',
+    ref: 'refs/pull/42/merge',
+    payload: { pull_request: { number: 42, head: { ref: 'feat/demo', sha: 'abc111' }, base: { ref: 'main' } } },
+    prFiles: [{ filename: 'src/App.tsx' }],
+  });
+  assert.equal(prToMain.outputs.target_dir, 'pull/42');
+  assert.equal(prToMain.outputs.preview_url, 'https://example-owner.github.io/capygame/pull/42/');
+  assert.equal(prToMain.outputs.skip, 'false');
+  assert.equal(prToMain.outputs.pr, '42');
+
+  // 4. Feature PR targeting beta -> pull/43
+  const prToBeta = await runTargetCase({
+    eventName: 'pull_request',
+    ref: 'refs/pull/43/merge',
+    payload: { pull_request: { number: 43, head: { ref: 'feat/beta-ui', sha: 'abc222' }, base: { ref: 'beta' } } },
+    prFiles: [{ filename: 'src/App.tsx' }],
+  });
+  assert.equal(prToBeta.outputs.target_dir, 'pull/43');
+  assert.equal(prToBeta.outputs.preview_url, 'https://example-owner.github.io/capygame/pull/43/');
+  assert.equal(prToBeta.outputs.skip, 'false');
+  assert.equal(prToBeta.outputs.pr, '43');
+
+  // 5. Promotion PR (beta -> main) isolates to pull/45 instead of overwriting /beta/
+  const betaToMainPr = await runTargetCase({
+    eventName: 'pull_request',
+    ref: 'refs/pull/45/merge',
+    payload: { pull_request: { number: 45, head: { ref: 'beta', sha: 'abc333' }, base: { ref: 'main' } } },
+    prFiles: [{ filename: 'src/App.tsx' }],
+  });
+  assert.equal(betaToMainPr.outputs.target_dir, 'pull/45');
+  assert.equal(betaToMainPr.outputs.preview_url, 'https://example-owner.github.io/capygame/pull/45/');
+  assert.equal(betaToMainPr.outputs.skip, 'false');
+  assert.equal(betaToMainPr.outputs.pr, '45');
+
+  // 6. Back-merge PR (main -> beta) isolates to pull/46 instead of overwriting live root /
+  const mainToBetaPr = await runTargetCase({
+    eventName: 'pull_request',
+    ref: 'refs/pull/46/merge',
+    payload: { pull_request: { number: 46, head: { ref: 'main', sha: 'abc444' }, base: { ref: 'beta' } } },
+    prFiles: [{ filename: 'src/App.tsx' }],
+  });
+  assert.equal(mainToBetaPr.outputs.target_dir, 'pull/46');
+  assert.equal(mainToBetaPr.outputs.preview_url, 'https://example-owner.github.io/capygame/pull/46/');
+  assert.equal(mainToBetaPr.outputs.skip, 'false');
+  assert.equal(mainToBetaPr.outputs.pr, '46');
+
+  // 7. Docs-only PR skips build and deploy
+  const docsPr = await runTargetCase({
+    eventName: 'pull_request',
+    ref: 'refs/pull/44/merge',
+    payload: { pull_request: { number: 44, head: { ref: 'docs/readme', sha: 'abc555' }, base: { ref: 'main' } } },
+    prFiles: [{ filename: 'README.md' }, { filename: 'TESTING.md' }],
+  });
+  assert.equal(docsPr.outputs.skip, 'true');
+
+  // 8. workflow_dispatch on feature branch without open PR respects allow_without_pr
+  const manualSkipped = await runTargetCase({
+    eventName: 'workflow_dispatch',
+    ref: 'refs/heads/main',
+    payload: { inputs: { target_branch: 'feat/manual', allow_without_pr: false } },
+    openPrs: [],
+  });
+  assert.equal(manualSkipped.outputs.skip, 'true');
+  assert.equal(manualSkipped.pullsListCalls, 1);
+
+  const manualAllowed = await runTargetCase({
+    eventName: 'workflow_dispatch',
+    ref: 'refs/heads/main',
+    payload: { inputs: { target_branch: 'feat/manual', allow_without_pr: true } },
+    openPrs: [],
+  });
+  assert.equal(manualAllowed.outputs.target_dir, 'pull/feat-manual');
+  assert.equal(
+    manualAllowed.outputs.preview_url,
+    'https://example-owner.github.io/capygame/pull/feat-manual/'
+  );
+  assert.equal(manualAllowed.outputs.skip, 'false');
+
+  // 9. workflow_dispatch targeting beta deploys to beta without needing a PR
+  const manualBeta = await runTargetCase({
+    eventName: 'workflow_dispatch',
+    ref: 'refs/heads/main',
+    payload: { inputs: { target_branch: 'beta', allow_without_pr: false } },
+    openPrs: [{ number: 99 }],
+  });
+  assert.equal(manualBeta.outputs.target_dir, 'beta');
+  assert.equal(manualBeta.outputs.preview_url, 'https://example-owner.github.io/capygame/beta/');
+  assert.equal(manualBeta.outputs.skip, 'false');
+  assert.equal(manualBeta.outputs.pr, '');
+  assert.equal(manualBeta.pullsListCalls, 0);
+
+  // Behavioral verification of Comment PR with preview link step
+  const commentScript = extractGithubScriptBlock(wf, 'Comment PR with preview link');
+  assert.equal(
+    commentScript.includes('${{'),
+    false,
+    'Comment PR with preview link script must not inline raw GitHub expressions'
+  );
+  const runCommentScript = new AsyncFunctionCtor('context', 'github', 'core', commentScript);
+
+  const runCommentCase = async (options: {
+    prNumber: string;
+    previewUrl: string;
+    existingComments?: Array<{ id: number; body: string }>;
+  }) => {
+    const prevPr = process.env.PR_NUMBER;
+    const prevUrl = process.env.PREVIEW_URL;
+    process.env.PR_NUMBER = options.prNumber;
+    process.env.PREVIEW_URL = options.previewUrl;
+    const createCalls: Array<{ issue_number: number; body: string }> = [];
+    const updateCalls: Array<{ comment_id: number; body: string }> = [];
+    const infoLogs: string[] = [];
+
+    const context = {
+      serverUrl: 'https://github.com',
+      runId: 98765,
+      repo: { owner: 'example-owner', repo: 'capygame' },
+    };
+    const github = {
+      rest: {
+        issues: {
+          listComments: async () => ({ data: options.existingComments ?? [] }),
+          createComment: async (args: { issue_number: number; body: string }) => {
+            createCalls.push(args);
+          },
+          updateComment: async (args: { comment_id: number; body: string }) => {
+            updateCalls.push(args);
+          },
+        },
+      },
+    };
+    const core = {
+      info: (msg: string) => {
+        infoLogs.push(msg);
+      },
+    };
+
+    try {
+      await runCommentScript(context, github, core);
+    } finally {
+      if (prevPr === undefined) delete process.env.PR_NUMBER;
+      else process.env.PR_NUMBER = prevPr;
+      if (prevUrl === undefined) delete process.env.PREVIEW_URL;
+      else process.env.PREVIEW_URL = prevUrl;
+    }
+
+    return { createCalls, updateCalls, infoLogs };
+  };
+
+  // Defensive skip when PR_NUMBER or PREVIEW_URL is missing
+  const commentSkipped = await runCommentCase({ prNumber: '', previewUrl: '' });
+  assert.equal(commentSkipped.createCalls.length, 0);
+  assert.equal(commentSkipped.updateCalls.length, 0);
+  assert.equal(commentSkipped.infoLogs.length, 1);
+
+  // Create new preview comment with clickable preview and workflow run links
+  const commentCreated = await runCommentCase({
+    prNumber: '42',
+    previewUrl: 'https://example-owner.github.io/capygame/pull/42/',
+    existingComments: [],
+  });
+  assert.equal(commentCreated.createCalls.length, 1);
+  assert.equal(commentCreated.updateCalls.length, 0);
+  assert.equal(commentCreated.createCalls[0].issue_number, 42);
+  assert.ok(commentCreated.createCalls[0].body.includes('<!-- capy-pages-preview -->'));
+  assert.ok(
+    commentCreated.createCalls[0].body.includes(
+      '[Open Preview](https://example-owner.github.io/capygame/pull/42/)'
+    )
+  );
+  assert.ok(
+    commentCreated.createCalls[0].body.includes(
+      '[98765](https://github.com/example-owner/capygame/actions/runs/98765)'
+    )
+  );
+
+  // Update existing preview comment idempotently
+  const commentUpdated = await runCommentCase({
+    prNumber: '42',
+    previewUrl: 'https://example-owner.github.io/capygame/pull/42/',
+    existingComments: [{ id: 555, body: '<!-- capy-pages-preview -->\nold body' }],
+  });
+  assert.equal(commentUpdated.createCalls.length, 0);
+  assert.equal(commentUpdated.updateCalls.length, 1);
+  assert.equal(commentUpdated.updateCalls[0].comment_id, 555);
+  assert.ok(
+    commentUpdated.updateCalls[0].body.includes(
+      '[Open Preview](https://example-owner.github.io/capygame/pull/42/)'
+    )
+  );
+});
+
+/* capy-dev-only:start */
+test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo PR cleanup while protecting beta', () => {
+  const root = process.cwd();
+  const cleanupWfPath = path.resolve(root, '.github/workflows/cleanup-closed-pr.yml');
+  assert.equal(fs.existsSync(cleanupWfPath), true, 'cleanup-closed-pr.yml must exist');
+  const wf = fs.readFileSync(cleanupWfPath, 'utf8');
+
+  assert.equal(/^\t/m.test(wf), false, 'cleanup-closed-pr.yml must not contain tab indentation');
+  assert.match(wf, /pull_request:\s*\n\s+types:\s*\[closed\]/, 'must trigger on closed pull_request');
+
+  const deleteJobMatch = wf.match(/^  delete-merged-branch:\n([\s\S]*?)^  cleanup:/m);
+  assert.ok(deleteJobMatch, 'cleanup-closed-pr.yml must define delete-merged-branch job');
+  assert.match(
+    deleteJobMatch[1],
+    /^\s{4}if:\s*github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
+    'delete-merged-branch must guard on same-repo PRs'
+  );
+  assert.ok(
+    deleteJobMatch[1].includes('"${BRANCH_NAME}" = "beta"') &&
+      deleteJobMatch[1].includes('"${BRANCH_NAME}" = "gh-pages"') &&
+      deleteJobMatch[1].includes('"${BRANCH_NAME}" = "${DEFAULT_BRANCH}"'),
+    'delete-merged-branch must protect default branch, beta, and gh-pages'
+  );
+
+  const cleanupJobMatch = wf.match(/^  cleanup:\n([\s\S]*)$/m);
+  assert.ok(cleanupJobMatch, 'cleanup-closed-pr.yml must define cleanup job');
+  const cleanupJob = cleanupJobMatch[1];
+  assert.equal(
+    /^\s+if:\s*false\b/m.test(cleanupJob),
+    false,
+    'cleanup job must be enabled (must not use if: false)'
+  );
+  assert.match(
+    cleanupJob,
+    /^\s{4}if:\s*github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
+    'cleanup job must be gated strictly to same-repo PRs'
+  );
+  assert.match(cleanupJob, /environment:\s*\n\s+name:\s*github-pages/, 'cleanup must use github-pages environment');
+  assert.ok(
+    cleanupJob.includes('node ./.github/scripts/cleanup-gh-pages-previews.mjs'),
+    'cleanup job must invoke cleanup-gh-pages-previews.mjs'
+  );
+  assert.ok(cleanupJob.includes('--pages-dir ./gh-pages'), 'cleanup job must pass --pages-dir ./gh-pages');
+  assert.ok(cleanupJob.includes('--target-pr "${TARGET_PR}"'), 'cleanup job must pass --target-pr');
+  assert.ok(cleanupJob.includes('--ignore-recency'), 'cleanup job must pass --ignore-recency');
+  assert.ok(cleanupJob.includes('actions/deploy-pages@v5'), 'cleanup job must deploy updated Pages snapshot');
+
+  const cleanupScriptPath = path.resolve(root, '.github/scripts/cleanup-gh-pages-previews.mjs');
+  assert.equal(fs.existsSync(cleanupScriptPath), true, 'cleanup-gh-pages-previews.mjs must exist');
+  execFileSync(process.execPath, ['--check', cleanupScriptPath], { stdio: 'pipe' });
+
+  const scriptSrc = fs.readFileSync(cleanupScriptPath, 'utf8');
+  const sanitizeMatch = scriptSrc.match(/^const sanitize = .+;$/m);
+  const protectedMatch = scriptSrc.match(/^const PROTECTED_ROOT_DIRS = new Set\(\[([^\]]+)\]\);$/m);
+  const findLegacyMatch = scriptSrc.match(
+    /^const findLegacyPreviewDirectories = \(rootDir\) => \{[\s\S]*?^\};$/m
+  );
+  assert.ok(sanitizeMatch, 'cleanup-gh-pages-previews.mjs must declare sanitize');
+  assert.ok(protectedMatch, 'cleanup-gh-pages-previews.mjs must declare PROTECTED_ROOT_DIRS');
+  assert.ok(findLegacyMatch, 'cleanup-gh-pages-previews.mjs must declare findLegacyPreviewDirectories');
+
+  const protectedNames = Array.from(protectedMatch[1].matchAll(/'([^']+)'/g), (m) => m[1]);
+  const protectedSet = new Set(protectedNames);
+  for (const requiredDir of ['.git', 'pull', 'beta', 'assets', 'data', 'icons', 'docs', '.well-known']) {
+    assert.ok(
+      protectedSet.has(requiredDir),
+      `PROTECTED_ROOT_DIRS must protect "${requiredDir}"`
+    );
+  }
+  assert.ok(
+    findLegacyMatch[0].includes('!PROTECTED_ROOT_DIRS.has(entry.name)'),
+    'findLegacyPreviewDirectories must filter out PROTECTED_ROOT_DIRS'
+  );
+
+  // Behavioral check: run real extracted sanitize + PROTECTED_ROOT_DIRS + findLegacyPreviewDirectories
+  // against a mocked filesystem containing beta/ alongside a stale legacy preview directory.
+  const evaluateLegacyDirs = new Function(
+    'fs',
+    'path',
+    `${sanitizeMatch[0]}\n${protectedMatch[0]}\n${findLegacyMatch[0]}\nreturn findLegacyPreviewDirectories('/mock-pages');`
+  ) as (mockFs: unknown, mockPath: typeof path) => Array<{ name: string; absolutePath: string }>;
+
+  const fakeEntries: Array<{ name: string; isDirectory: () => boolean }> = [
+    '.git',
+    'beta',
+    'pull',
+    'assets',
+    'data',
+    'icons',
+    'docs',
+    '.well-known',
+    'web1',
+    'stale-branch-preview',
+  ].map((name) => ({ name, isDirectory: () => true }));
+  fakeEntries.push({ name: 'index.html', isDirectory: () => false });
+
+  const mockFs = {
+    readdirSync: () => fakeEntries,
+    statSync: () => ({ mtimeMs: 0 }),
+  };
+
+  const legacyMatches = evaluateLegacyDirs(mockFs, path);
+  assert.deepEqual(
+    legacyMatches.map((entry) => entry.name),
+    ['stale-branch-preview'],
+    'findLegacyPreviewDirectories must never select beta or other protected root dirs for deletion'
+  );
+});
+/* capy-dev-only:end */

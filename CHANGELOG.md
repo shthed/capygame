@@ -2,6 +2,14 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.23.4] - 2026-11-29
+
+- Enabled dedicated `/beta/` and per-PR `/pull/<number>/` GitHub Pages preview deployments in `.github/workflows/deploy-branch.yml` for `push` and `pull_request` events targeting both `main` and `beta`, preserving `/beta/` and `/pull/` during root `main` `rsync` deploys, isolating `beta -> main` and `main -> beta` pull requests to `/pull/<number>/`, gating `pull_request` deployments strictly to same-repo PRs (`head.repo.full_name == github.repository`), and posting clickable `[Open Preview]` and workflow-run comments (`<!-- capy-pages-preview -->`) on open pull requests.
+<!-- capy-dev-only:start -->
+- Re-enabled closed-PR GitHub Pages preview cleanup for same-repo pull requests in `.github/workflows/cleanup-closed-pr.yml` (keeping `beta` protected from branch deletion) and added `'beta'` to `PROTECTED_ROOT_DIRS` in `.github/scripts/cleanup-gh-pages-previews.mjs` so automated preview cleanup never removes `gh-pages/beta/`.
+<!-- capy-dev-only:end -->
+- Added static and behavioral unit tests in `src/capygame/services/ProgressionAndPhysics.test.ts` verifying `deploy-branch.yml` target mapping, `/beta/` and `/pull/` exclusions, fork-PR deploy gating, and PR preview comment rendering, and updated `TESTING.md` with the beta and PR preview pipeline documentation.
+
 ## [1.23.3] - 2026-11-29
 
 - Fixed the Capytorio World Generator drawer (`CapytorioWorldGenDrawer.tsx`) resetting unsaved edits and closing its confirmation dialog on telemetry ticks by comparing `activeConfig` by value (`areCapytorioMapGenConfigsEqual` / `configsEqual`) rather than object reference, with self-echo tracking (`CapytorioWorldGenSync.ts`) so mid-drag previews never snap sliders backward.
