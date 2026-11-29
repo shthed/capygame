@@ -2,6 +2,19 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.26.1] - 2026-11-29
+
+- Upgraded the Capytorio Smart Starter Factory Tutorial iron smelting layout from 2 split foundries to a clean 4-in-a-row Electric Foundry manifold line with an optional second Iron Mining Drill, dedicated Iron Plate and Copper Plate Supply Chests, balanced Gear Assembler iron feed, and a Belt Supply Chest slot cap so starter plates stockpile rapidly without starving downstream Inserter production (`CapytorioStarterTutorialPlanner.ts`).
+- Upgraded `CapytorioStarterTutorialRunner.ts` and `PlayStyleManager.ts` to calculate full-phase material budgets, stock up strictly from Supply Chests in batched trips (zero direct belt pickups), pause proximity auto-pickup while autopilot is active, and batch-craft machines and belt lines cleanly per step instead of running back and forth for a few plates at a time.
+- Redesigned `CapytorioTutorialDirectorBar.tsx` to consolidate `1x`, `2x`, and `4x` into a single cycle-speed button and move all action controls onto a dedicated right-aligned row below the full-width status and metrics lines so mobile layouts never compress captions vertically.
+- Expanded `CapytorioStarterTutorial.test.ts` to assert the 4-in-a-row Iron Foundry layout, zero direct belt pickups, batched Supply Chest trips, and live production across all 25+ planner seeds and 5 full-simulation seeds.
+
+## [1.26.0] - 2026-11-29
+
+- Enabled direct fast-replacement of existing Transport Belts when placing any Splitter tier (single clicks, drag-placement, and blueprint pasting) without requiring manual belt deconstruction first, refunding replaced belts and their carried items to pocket stock with green placement previews and atomic single-step Undo/Redo support (`CapytorioFactoryEngine.ts`, `CapytorioBlueprintService.ts`, `CapytorioMeshBuilder.ts`, `PlayStyleManager.ts`).
+- Made Splitters passable to the player capybara (`SurfaceCollisionMath.ts`) and upgraded zero-allocation conveyor momentum (`CapytorioFactoryEngine.getBeltMomentumAtLocalPos`) so riding a belt into a splitter smoothly pulls the capybara inside and routes it through the splitter's Left/Right output lanes like an item (honoring tier speed, output priority, item filter exclusion, connected outgoing belts, and alternating 50/50 splitting).
+- Added unit tests in `CapytorioFactoryEngine.test.ts` and `UfoFlightSequence.test.ts` covering 1-belt and 2-belt splitter replacement, failure stock preservation, Undo/Redo restoration, splitter collision passability, and item-like hero splitter transit.
+
 ## [1.25.3] - 2026-11-29
 
 - Hardened the post-deploy Cloudflare smoke test so Cloudflare edge bot challenges (`HTTP 403` with `cf-mitigated` / challenge markers) against CI `curl` probes fall back cleanly to verifying the active `capygame` Worker deployment via the authenticated Cloudflare API while keeping Cloudflare Bot Fight Mode enabled and still failing on real HTTP errors or misconfigured redirects.

@@ -293,8 +293,9 @@ test('SurfaceCollisionMath blocks capybara clipping through parked UFO and solid
     false
   );
 
-  // Capytorio machine solidness: belts remain walkable, buildings are solid
+  // Capytorio machine solidness: belts and splitters remain passable, buildings are solid
   assert.equal(isCapytorioMachineSolid('belt'), false);
+  assert.equal(isCapytorioMachineSolid('splitter'), false);
   assert.equal(isCapytorioMachineSolid('assembler'), true);
   assert.equal(isCapytorioMachineSolid('furnace'), true);
   assert.equal(isCapytorioMachineSolid('drill'), true);

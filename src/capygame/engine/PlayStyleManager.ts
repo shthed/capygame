@@ -7793,7 +7793,9 @@ export class PlayStyleManager {
     }
 
     const resolvedTool = this.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
-    if (existing) {
+    const isSplitterReplacingBelt =
+      resolvedTool?.baseType === 'splitter' && existing?.type === 'belt';
+    if (existing && !isSplitterReplacingBelt) {
       const existingToolId = existing.variantItemId ?? existing.type;
       if (existingToolId !== tool) {
         const info = this.capytorioEngine.inspectTileAt(gx, gz);
@@ -7814,15 +7816,16 @@ export class PlayStyleManager {
       tool,
       this.capytorioEngine.selectedDir
     );
+    const rotatingExisting = Boolean(existing && !isSplitterReplacingBelt);
     const res = this.capytorioEngine.placeMachine(
       tool,
-      existing ? existing.gx : anchor.gx,
-      existing ? existing.gz : anchor.gz,
+      rotatingExisting ? existing!.gx : anchor.gx,
+      rotatingExisting ? existing!.gz : anchor.gz,
       this.capytorioEngine.selectedDir
     );
     if (res.ok) {
       this.pauseCapytorioStarterTutorialByInput();
-      if (existing) {
+      if (rotatingExisting) {
         AudioService.playCapytorioRotate();
       } else {
         AudioService.playCapytorioPlace(resolvedTool?.baseType ?? tool, false);
@@ -7839,7 +7842,7 @@ export class PlayStyleManager {
       this.emitTelemetry();
       return {
         ok: true,
-        message: existing
+        message: rotatingExisting
           ? `Rotated ${resolvedTool?.shortName ?? tool}`
           : `Placed ${resolvedTool?.name ?? tool}`,
       };
@@ -13825,8 +13828,8 @@ export class PlayStyleManager {
     }
 
     // Friendly auto-pickup from adjacent chests, furnaces & assemblers
-    // (paused during tutorial output verification so finished items visibly stock the Supply Chests)
-    if (!this.capytorioStarterTutorial?.isVerifyingOutput()) {
+    // (paused while autopilot is running so the tutorial collects deliberately from Supply Chests only)
+    if (!this.capytorioStarterTutorial?.isRunning()) {
       const pickedUp = this.capytorioEngine.collectFromNearbyChestsAndOutputs(
         this.heroLocalPos.x,
         this.heroLocalPos.z,

@@ -48,7 +48,8 @@ export interface CapytorioBlueprintHost {
     width: number,
     height: number,
     ignoreMachine?: CapytorioMachine,
-    allowWater?: boolean
+    allowWater?: boolean,
+    allowReplaceBelts?: boolean
   ): boolean;
   findFirstOreInFootprint(
     gx: number,
@@ -473,7 +474,9 @@ export function pasteBlueprintAt(
     const gz = originGz + entry.dz;
     const key = tileKey(gx, gz);
     const existing = host.machines.get(key);
-    if (existing) {
+    const canFastReplaceBelt =
+      entry.baseType === 'splitter' && existing !== undefined && existing.type === 'belt';
+    if (existing && !canFastReplaceBelt) {
       if (
         existing.type === 'assembler' &&
         entry.baseType === 'assembler' &&

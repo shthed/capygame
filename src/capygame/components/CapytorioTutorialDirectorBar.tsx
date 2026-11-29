@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  FastForward,
   Globe,
   Hand,
   Pause,
@@ -26,7 +27,12 @@ export interface CapytorioTutorialDirectorBarProps {
   onOpenWorldGen?: () => void;
 }
 
-const SPEED_OPTIONS: readonly StarterTutorialSpeed[] = [1, 2, 4];
+const SPEED_CYCLE: readonly StarterTutorialSpeed[] = [1, 2, 4];
+
+function getNextSpeed(current: StarterTutorialSpeed): StarterTutorialSpeed {
+  const idx = SPEED_CYCLE.indexOf(current);
+  return SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length];
+}
 
 export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBarProps> = ({
   snapshot,
@@ -46,6 +52,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCompleted = snapshot.status === 'completed';
   const isBlocked = snapshot.status === 'blocked';
   const pct = Math.round(Math.max(0, Math.min(1, snapshot.progress01)) * 100);
+  const nextSpeed = getNextSpeed(snapshot.speed);
 
   const statusLabel = isCompleted
     ? 'Complete'
@@ -69,7 +76,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
     <aside
       data-testid="capytorio-autopilot-bar"
       aria-label="Smart Starter Factory Tutorial Autopilot"
-      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[580px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
@@ -82,7 +89,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
       </div>
 
       <div className="px-3 py-2 space-y-1.5">
-        {/* Top line: clean unboxed typographic metadata + phases toggle + close */}
+        {/* Row 1: Top header — status, step index, phase title, steps toggle & close */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
             <span
@@ -150,197 +157,184 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           </div>
         </div>
 
-        {/* Live sub-action caption & controls row */}
-        <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2">
-          <div className="min-w-0 flex-1 space-y-1">
-            <p
-              data-testid="autopilot-action-detail"
-              className={
-                isBlocked || isPaused
-                  ? 'text-xs text-zinc-200 whitespace-normal leading-snug break-words'
-                  : 'text-xs text-zinc-200 truncate'
-              }
-              title={snapshot.actionDetail}
-            >
-              {snapshot.actionDetail}
-            </p>
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
-              <span>{pct}%</span>
-              <span aria-hidden="true">·</span>
-              <span>Crafted {snapshot.machinesCrafted}</span>
-              <span aria-hidden="true">·</span>
-              <span>Built {snapshot.machinesPlaced}</span>
-              {showOutputStrip && (
-                <>
-                  <span aria-hidden="true">·</span>
+        {/* Row 2: Full-width live caption & progress/production strip (never squished by buttons) */}
+        <div className="min-w-0 space-y-1">
+          <p
+            data-testid="autopilot-action-detail"
+            className="text-xs text-zinc-100 leading-snug break-words"
+            title={snapshot.actionDetail}
+          >
+            {snapshot.actionDetail}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
+            <span>{pct}%</span>
+            <span aria-hidden="true">·</span>
+            <span>Crafted {snapshot.machinesCrafted}</span>
+            <span aria-hidden="true">·</span>
+            <span>Built {snapshot.machinesPlaced}</span>
+            {showOutputStrip && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="autopilot-output-strip"
+                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                >
                   <span
-                    data-testid="autopilot-output-strip"
-                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                    className={
+                      snapshot.production.ironGear > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                    }
                   >
-                    <span
-                      className={
-                        snapshot.production.ironGear > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                      }
-                    >
-                      Gears {snapshot.production.ironGear}
-                    </span>
-                    <span
-                      className={
-                        snapshot.production.transportBelt > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                      }
-                    >
-                      Belts {snapshot.production.transportBelt}
-                    </span>
-                    <span
-                      className={
-                        snapshot.production.inserter > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                      }
-                    >
-                      Ins {snapshot.production.inserter}
-                    </span>
-                    <span
-                      className={
-                        snapshot.production.stoneBrick > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                      }
-                    >
-                      Bricks {snapshot.production.stoneBrick}
-                    </span>
+                    Gears {snapshot.production.ironGear}
                   </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Interactive Controls (single-line, accessible touch targets) */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isBlocked ? (
-              <>
-                {onRetry && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-retry-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onRetry();
-                    }}
-                    className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  <span
+                    className={
+                      snapshot.production.transportBelt > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                    }
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Retry</span>
-                  </button>
-                )}
-                {onOpenWorldGen && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-worldgen-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onOpenWorldGen();
-                    }}
-                    className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    Belts {snapshot.production.transportBelt}
+                  </span>
+                  <span
+                    className={
+                      snapshot.production.inserter > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                    }
                   >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>World Gen</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-testid="autopilot-takeover-btn"
-                  onClick={() => {
-                    AudioService.playUiClick('tap');
-                    onTakeOver();
-                  }}
-                  className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Dismiss</span>
-                </button>
-              </>
-            ) : (
-              <>
-                {!isCompleted && (
-                  <>
-                    <div
-                      role="group"
-                      aria-label="Autopilot playback speed"
-                      className="inline-flex items-center p-0.5 rounded-md bg-white/6 border border-white/10"
-                    >
-                      {SPEED_OPTIONS.map((spd) => {
-                        const active = snapshot.speed === spd;
-                        return (
-                          <button
-                            key={spd}
-                            type="button"
-                            data-testid={`autopilot-speed-${spd}x`}
-                            onClick={() => {
-                              AudioService.playUiClick('tap');
-                              onSetSpeed(spd);
-                            }}
-                            aria-pressed={active}
-                            className={`px-2 py-1 text-[11px] font-mono tabular-nums font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                              active
-                                ? 'bg-amber-400 text-zinc-950'
-                                : 'text-zinc-300 hover:text-zinc-100'
-                            }`}
-                          >
-                            {spd}x
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid="autopilot-pause-resume-btn"
-                      onClick={() => {
-                        AudioService.playUiClick('select');
-                        if (isRunning) onPause();
-                        else onResume();
-                      }}
-                      className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      {isRunning ? (
-                        <>
-                          <Pause className="w-3.5 h-3.5" />
-                          <span>Pause</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-3.5 h-3.5" />
-                          <span>Resume</span>
-                        </>
-                      )}
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  data-testid="autopilot-takeover-btn"
-                  onClick={() => {
-                    AudioService.playUiClick('select');
-                    onTakeOver();
-                  }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isCompleted
-                      ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
-                      : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                  }`}
-                >
-                  {isCompleted ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Keep Playing</span>
-                    </>
-                  ) : (
-                    <>
-                      <Hand className="w-3.5 h-3.5" />
-                      <span>Take Over</span>
-                    </>
-                  )}
-                </button>
+                    Ins {snapshot.production.inserter}
+                  </span>
+                  <span
+                    className={
+                      snapshot.production.stoneBrick > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                    }
+                  >
+                    Bricks {snapshot.production.stoneBrick}
+                  </span>
+                </span>
               </>
             )}
           </div>
+        </div>
+
+        {/* Row 3: Dedicated right-aligned controls row with single speed-cycle button */}
+        <div
+          data-testid="autopilot-controls-row"
+          className="pt-1.5 border-t border-white/8 flex items-center justify-end gap-1.5"
+        >
+          {isBlocked ? (
+            <>
+              {onRetry && (
+                <button
+                  type="button"
+                  data-testid="autopilot-retry-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('select');
+                    onRetry();
+                  }}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              )}
+              {onOpenWorldGen && (
+                <button
+                  type="button"
+                  data-testid="autopilot-worldgen-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('select');
+                    onOpenWorldGen();
+                  }}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>World Gen</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="autopilot-takeover-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onTakeOver();
+                }}
+                className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Dismiss</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {!isCompleted && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="autopilot-speed-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      onSetSpeed(nextSpeed);
+                    }}
+                    title={`Autopilot speed ${snapshot.speed}x — click to switch to ${nextSpeed}x`}
+                    aria-label={`Autopilot speed ${snapshot.speed}x, switch to ${nextSpeed}x`}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-mono tabular-nums font-semibold border inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      snapshot.speed > 1
+                        ? 'bg-amber-400/18 hover:bg-amber-400/28 text-amber-200 border-amber-400/40'
+                        : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-white/10'
+                    }`}
+                  >
+                    <FastForward className="w-3.5 h-3.5" />
+                    <span>{snapshot.speed}x</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="autopilot-pause-resume-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      if (isRunning) onPause();
+                      else onResume();
+                    }}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {isRunning ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Resume</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                data-testid="autopilot-takeover-btn"
+                onClick={() => {
+                  AudioService.playUiClick('select');
+                  onTakeOver();
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isCompleted
+                    ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
+                    : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                }`}
+              >
+                {isCompleted ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Keep Playing</span>
+                  </>
+                ) : (
+                  <>
+                    <Hand className="w-3.5 h-3.5" />
+                    <span>Take Over</span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
         </div>
 
         {/* Optional collapsible 9-phase checklist */}

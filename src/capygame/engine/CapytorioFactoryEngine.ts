@@ -993,6 +993,9 @@ export class CapytorioFactoryEngine {
   private powerDirty = true;
   private lastPowerTopologyRevision = -1;
   private lastPowerBiofluxUnlocked = false;
+  // Zero-allocation hero splitter-transit state (tracks which exit lane the capybara was dispatched to)
+  private heroSplitterRideId = -1;
+  private heroSplitterRideSide: 0 | 1 = 0;
   private lastActiveGeneratorCount = -1;
   private lastMilestoneTopoRev = -1;
   private lastMilestoneTotalProduced = -1;
@@ -1080,8 +1083,8 @@ export class CapytorioFactoryEngine {
       allocateBlueprintUid: () => this.nextBlueprintUid++,
       getMachineFootprint: (m) => this.getMachineFootprint(m),
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
-      canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater) =>
-        this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater),
+      canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts) =>
+        this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts),
       findFirstOreInFootprint: (gx, gz, width, height) =>
         this.findFirstOreInFootprint(gx, gz, width, height),
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
@@ -1285,14 +1288,19 @@ export class CapytorioFactoryEngine {
     width: number,
     height: number,
     ignoreMachine?: CapytorioMachine,
-    allowWater: boolean = false
+    allowWater: boolean = false,
+    allowReplaceBelts: boolean = false
   ): boolean {
     for (let dx = 0; dx < width; dx++) {
       for (let dz = 0; dz < height; dz++) {
         const tx = gx + dx;
         const tz = gz + dz;
         const occ = this.occupancyGrid.get(tileKey(tx, tz));
-        if (occ && occ !== ignoreMachine) return false;
+        if (occ && occ !== ignoreMachine) {
+          if (!(allowReplaceBelts && occ.type === 'belt')) {
+            return false;
+          }
+        }
         if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
           return false;
         }
@@ -1410,6 +1418,8 @@ export class CapytorioFactoryEngine {
     this.selectedTool = 'mine';
     this.selectedDir = 1;
     this.selectedRecipeId = getDefaultAssemblerRecipeId();
+    this.heroSplitterRideId = -1;
+    this.heroSplitterRideSide = 0;
     this.machineListDirty = true;
     this.recomputePowerMetrics();
   }
@@ -1712,6 +1722,7 @@ export class CapytorioFactoryEngine {
     const fp = getCapytorioFootprint(baseType, variantItemId, dir);
 
     const key = tileKey(gx, gz);
+    const allowReplaceBelts = baseType === 'splitter';
     const existingAnchor = this.machines.get(key);
     if (existingAnchor) {
       const sameTool =
@@ -1724,11 +1735,13 @@ export class CapytorioFactoryEngine {
         }
         return { ok: false, reason: 'Not enough room to rotate this building here' };
       }
-      return { ok: false, reason: 'Tile already occupied — Right-click or press X to demolish first' };
+      if (!(allowReplaceBelts && existingAnchor.type === 'belt')) {
+        return { ok: false, reason: 'Tile already occupied — Right-click or press X to demolish first' };
+      }
     }
 
     const allowWater = variantItemId === 'offshore_pump';
-    if (!this.canFootprintFit(gx, gz, fp.width, fp.height, undefined, allowWater)) {
+    if (!this.canFootprintFit(gx, gz, fp.width, fp.height, undefined, allowWater, allowReplaceBelts)) {
       let hasWater = false;
       if (!allowWater) {
         for (let dx = 0; dx < fp.width && !hasWater; dx++) {
@@ -1802,6 +1815,37 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    // Fast-replace any existing belts inside a splitter footprint cleanly (refunding belts & items)
+    // Order non-anchor belts first and anchor belt last so batched Undo/Redo replays without collisions.
+    const beltsToReplace: CapytorioMachine[] = [];
+    if (allowReplaceBelts) {
+      let anchorBelt: CapytorioMachine | null = null;
+      for (let dx = 0; dx < fp.width; dx++) {
+        for (let dz = 0; dz < fp.height; dz++) {
+          const occ = this.getMachineAt(gx + dx, gz + dz);
+          if (occ && occ.type === 'belt') {
+            if (occ.gx === gx && occ.gz === gz) {
+              anchorBelt = occ;
+            } else if (!beltsToReplace.includes(occ)) {
+              beltsToReplace.push(occ);
+            }
+          }
+        }
+      }
+      if (anchorBelt) {
+        beltsToReplace.push(anchorBelt);
+      }
+    }
+
+    const startedReplaceBatch =
+      beltsToReplace.length > 0 && !this.activeHistoryBatch && !this.isReplayingHistory;
+    if (startedReplaceBatch) {
+      this.beginHistoryBatch(`Place ${resolved.shortName}`);
+    }
+    for (let i = 0; i < beltsToReplace.length; i++) {
+      this.demolishAt(beltsToReplace[i].gx, beltsToReplace[i].gz);
+    }
+
     // Clear any citrus trees across the full footprint cleanly and award oranges!
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
@@ -1854,6 +1898,9 @@ export class CapytorioFactoryEngine {
       null,
       this.snapshotMachineForUndo(machine)
     );
+    if (startedReplaceBatch) {
+      this.commitHistoryBatch();
+    }
     return { ok: true, machine };
   }
 
@@ -2413,7 +2460,19 @@ export class CapytorioFactoryEngine {
       }
     }
     const fp = getCapytorioToolFootprint(toolOrType, targetDir);
-    if (!this.canFootprintFit(gx, gz, fp.width, fp.height, undefined, toolOrType === 'offshore_pump')) {
+    const resolvedDrag = resolveCapytorioPlaceableSpec(toolOrType);
+    const allowReplaceBelts = resolvedDrag?.baseType === 'splitter';
+    if (
+      !this.canFootprintFit(
+        gx,
+        gz,
+        fp.width,
+        fp.height,
+        undefined,
+        toolOrType === 'offshore_pump',
+        allowReplaceBelts
+      )
+    ) {
       return { ok: false, appliedDir: targetDir };
     }
     const res = this.placeMachine(toolOrType, gx, gz, targetDir);
@@ -4089,21 +4148,134 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Computes belt push velocity at local coordinates relative to CAPYTORIO_WORLD_ORIGIN
-   * into caller-owned `[0]=vx, [1]=vz` without heap allocation.
+   * Computes belt & splitter push velocity at local coordinates relative to CAPYTORIO_WORLD_ORIGIN
+   * into caller-owned `[0]=vx, [1]=vz` with zero heap allocations.
+   *
+   * When the capybara rides a belt into a splitter, it is sucked into the splitter and routed
+   * through its Left/Right exit ports just like an item on the belt (honoring output priority,
+   * item filter exclusion, connected outgoing belts, and alternating 50/50 split).
    */
   public getBeltMomentumAtLocalPos(localX: number, localZ: number, outVzVx: [number, number]): boolean {
     const gx = Math.round(localX / CAPYTORIO_TILE_SIZE);
     const gz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
     const m = this.getMachineAt(gx, gz);
     if (!m || (m.type !== 'belt' && m.type !== 'splitter')) {
+      this.heroSplitterRideId = -1;
       outVzVx[0] = 0;
       outVzVx[1] = 0;
       return false;
     }
-    const speed = this.getBeltSpeedTilesPerSec() * CAPYTORIO_TILE_SIZE * 0.65;
-    outVzVx[0] = DIR_DX[m.dir] * speed;
-    outVzVx[1] = DIR_DZ[m.dir] * speed;
+
+    const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
+    const baseSpeed = this.getBeltSpeedTilesPerSec() * CAPYTORIO_TILE_SIZE * 0.65 * tierMult;
+    const fwdDx = DIR_DX[m.dir];
+    const fwdDz = DIR_DZ[m.dir];
+
+    if (m.type === 'belt') {
+      this.heroSplitterRideId = -1;
+      // Check if this belt feeds directly into a same-direction splitter: gently center & suck hero in
+      const ahead = this.getMachineAt(gx + fwdDx, gz + fwdDz);
+      if (ahead && ahead.type === 'splitter' && ahead.dir === m.dir) {
+        const suctionSpeed = baseSpeed * 1.18;
+        const maxLat = suctionSpeed * 0.85;
+        if (fwdDx !== 0) {
+          const latErr = gz * CAPYTORIO_TILE_SIZE - localZ;
+          const latVel = latErr * (suctionSpeed * 0.9);
+          outVzVx[0] = fwdDx * suctionSpeed;
+          outVzVx[1] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
+        } else {
+          const latErr = gx * CAPYTORIO_TILE_SIZE - localX;
+          const latVel = latErr * (suctionSpeed * 0.9);
+          outVzVx[0] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
+          outVzVx[1] = fwdDz * suctionSpeed;
+        }
+        return true;
+      }
+
+      outVzVx[0] = fwdDx * baseSpeed;
+      outVzVx[1] = fwdDz * baseSpeed;
+      return true;
+    }
+
+    // Splitter transit: compute canonical Left (0) & Right (1) port tiles inline (zero allocations)
+    let leftGx = m.gx;
+    let leftGz = m.gz;
+    let rightGx = m.gx;
+    let rightGz = m.gz;
+    if (m.dir === 0) {
+      rightGx = m.gx + 1;
+    } else if (m.dir === 1) {
+      rightGz = m.gz + 1;
+    } else if (m.dir === 2) {
+      leftGx = m.gx + 1;
+    } else {
+      leftGz = m.gz + 1;
+    }
+
+    if (this.heroSplitterRideId !== m.id) {
+      const leftOutGx = leftGx + fwdDx;
+      const leftOutGz = leftGz + fwdDz;
+      const rightOutGx = rightGx + fwdDx;
+      const rightOutGz = rightGz + fwdDz;
+      const leftOutM = this.getMachineAt(leftOutGx, leftOutGz);
+      const rightOutM = this.getMachineAt(rightOutGx, rightOutGz);
+      const leftHasBelt =
+        leftOutM !== undefined &&
+        (leftOutM.type === 'belt' || leftOutM.type === 'splitter' || leftOutM.type === 'tunnel');
+      const rightHasBelt =
+        rightOutM !== undefined &&
+        (rightOutM.type === 'belt' || rightOutM.type === 'splitter' || rightOutM.type === 'tunnel');
+      const leftOpen = leftHasBelt || (!leftOutM && !this.isTileWater(leftOutGx, leftOutGz));
+      const rightOpen = rightHasBelt || (!rightOutM && !this.isTileWater(rightOutGx, rightOutGz));
+
+      const outPrio = m.splitterOutputPriority ?? 'none';
+      const filterItem = m.splitterFilterItem ?? null;
+      let useRight = false;
+
+      if (filterItem) {
+        // Treat capybara as a non-matching item: route to the non-filtered side unless blocked
+        const nonFilteredIsRight = outPrio !== 'right';
+        if (nonFilteredIsRight) {
+          useRight = rightOpen || !leftOpen;
+        } else {
+          useRight = !leftOpen && rightOpen;
+        }
+      } else if (outPrio === 'right') {
+        useRight = rightOpen || !leftOpen;
+      } else if (outPrio === 'left') {
+        useRight = !leftOpen && rightOpen;
+      } else if (leftHasBelt !== rightHasBelt) {
+        // When only one exit port has a continuing belt/logistics line, ride seamlessly onto it
+        useRight = rightHasBelt;
+      } else if (leftOpen !== rightOpen) {
+        useRight = rightOpen;
+      } else {
+        // Balanced 50/50 split matching item splitterToggle
+        useRight = (m.splitterToggle & 1) === 1;
+        m.splitterToggle = useRight ? 0 : 1;
+      }
+
+      this.heroSplitterRideId = m.id;
+      this.heroSplitterRideSide = useRight ? 1 : 0;
+    }
+
+    const targetPortGx = this.heroSplitterRideSide === 1 ? rightGx : leftGx;
+    const targetPortGz = this.heroSplitterRideSide === 1 ? rightGz : leftGz;
+    const suctionSpeed = baseSpeed * 1.25;
+    const maxLat = suctionSpeed * 1.6;
+    const latGain = suctionSpeed * 1.15;
+
+    if (fwdDx !== 0) {
+      const latErr = targetPortGz * CAPYTORIO_TILE_SIZE - localZ;
+      const latVel = latErr * latGain;
+      outVzVx[0] = fwdDx * suctionSpeed;
+      outVzVx[1] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
+    } else {
+      const latErr = targetPortGx * CAPYTORIO_TILE_SIZE - localX;
+      const latVel = latErr * latGain;
+      outVzVx[0] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
+      outVzVx[1] = fwdDz * suctionSpeed;
+    }
     return true;
   }
 

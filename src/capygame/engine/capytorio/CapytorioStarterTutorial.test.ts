@@ -106,6 +106,40 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
       }
 
       assert.equal(plan.phases.length, 9, 'Starter tutorial should contain 9 structured phases');
+
+      // Verify 4 Iron Electric Foundries in a straight row with no weird splitter
+      assert.equal(
+        plan.ironFurnaceTiles.length,
+        4,
+        `Seed ${seed}: should plan 4 Iron Electric Foundries in a row`
+      );
+      const rowGz = plan.ironFurnaceTiles[0].gz;
+      for (let i = 0; i < plan.ironFurnaceTiles.length; i++) {
+        assert.equal(
+          plan.ironFurnaceTiles[i].gz,
+          rowGz,
+          `Seed ${seed}: all 4 Iron Foundries must sit on the same straight row`
+        );
+        if (i > 0) {
+          assert.equal(
+            plan.ironFurnaceTiles[i].gx - plan.ironFurnaceTiles[i - 1].gx,
+            2,
+            `Seed ${seed}: Iron Foundries must be cleanly spaced 2 tiles apart in a row`
+          );
+        }
+      }
+      const ironPhase = plan.phases.find((p) => p.id === 'iron_mining_smelting');
+      assert.ok(ironPhase, `Seed ${seed}: missing iron_mining_smelting phase`);
+      const hasSplitter = ironPhase.actions.some(
+        (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
+      );
+      assert.equal(
+        hasSplitter,
+        false,
+        `Seed ${seed}: 4-smelter row should not use a splitter`
+      );
+      assert.ok(plan.supplyChests.ironPlate, `Seed ${seed}: must plan Iron Plate Supply Chest`);
+      assert.ok(plan.supplyChests.copperPlate, `Seed ${seed}: must plan Copper Plate Supply Chest`);
     }
 
     // Also validate all 5 map-gen presets on representative seeds
@@ -225,6 +259,26 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       runner.setSpeed(4);
       assert.equal(runner.getSpeed(), 4);
 
+      // Spy on direct belt pickups & Supply Chest collections to guarantee:
+      // 1) Autopilot NEVER grabs items directly off belts
+      // 2) Autopilot stocks up in full-phase batches from Supply Chests (not ping-ponging 1-2 plates at a time)
+      let directBeltPickups = 0;
+      const origPickup = engine.pickupItemsAtTile.bind(engine);
+      engine.pickupItemsAtTile = ((gx: number, gz: number) => {
+        directBeltPickups++;
+        return origPickup(gx, gz);
+      }) as typeof engine.pickupItemsAtTile;
+
+      let supplyChestTrips = 0;
+      const origTakeOut = engine.takeMachineOutputsToPocket.bind(engine);
+      engine.takeMachineOutputsToPocket = ((gx: number, gz: number) => {
+        const m = engine.getMachineAt(gx, gz);
+        if (m && m.type === 'chest') {
+          supplyChestTrips++;
+        }
+        return origTakeOut(gx, gz);
+      }) as typeof engine.takeMachineOutputsToPocket;
+
       const dt = 0.05;
       const maxSteps = 6000;
       for (let step = 0; step < maxSteps; step++) {
@@ -254,9 +308,20 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
       );
       assert.ok(completedSnap !== null, `Seed ${seed}: onCompleted callback must fire`);
 
+      // Never pick up directly from belts, and keep Supply Chest trips batched (not ping-ponging!)
+      assert.equal(
+        directBeltPickups,
+        0,
+        `Seed ${seed}: autopilot must NEVER collect items directly from belts, got ${directBeltPickups} belt pickups`
+      );
+      assert.ok(
+        supplyChestTrips >= 1 && supplyChestTrips <= 10,
+        `Seed ${seed}: expected batched Supply Chest trips in [1..10], got ${supplyChestTrips}`
+      );
+
       // Strict hand-mining & pocket-crafting assertions:
       assert.ok(strikes >= 10, `Seed ${seed}: expected real hand-mining strikes, got ${strikes}`);
-      assert.ok(placements >= 35, `Seed ${seed}: expected full starter factory machines placed, got ${placements}`);
+      assert.ok(placements >= 45, `Seed ${seed}: expected full 4-smelter starter factory machines placed, got ${placements}`);
       assert.ok(
         finalSnap.machinesCrafted >= finalSnap.machinesPlaced,
         `Seed ${seed}: every placed machine must be strictly pocket-crafted: crafted=${finalSnap.machinesCrafted}, placed=${finalSnap.machinesPlaced}`
@@ -268,8 +333,24 @@ test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts ever
         );
       }
 
-      // Verify the live factory actually produces ALL 4 starter items + Coal Steam Power!
+      // Verify all 4 Iron Foundries + Iron & Copper Plate Supply Chests + Coal Steam Power are live!
       const plan = runner.getPlan()!;
+      for (let fi = 0; fi < plan.ironFurnaceTiles.length; fi++) {
+        const ft = plan.ironFurnaceTiles[fi];
+        const fm = engine.getMachineAt(ft.gx, ft.gz);
+        assert.equal(fm?.type, 'furnace', `Seed ${seed}: Iron Foundry #${fi + 1} must be built`);
+      }
+      assert.equal(
+        engine.getMachineAt(plan.supplyChests.ironPlate.gx, plan.supplyChests.ironPlate.gz)?.type,
+        'chest',
+        `Seed ${seed}: Iron Plate Supply Chest must be built`
+      );
+      assert.equal(
+        engine.getMachineAt(plan.supplyChests.copperPlate.gx, plan.supplyChests.copperPlate.gz)?.type,
+        'chest',
+        `Seed ${seed}: Copper Plate Supply Chest must be built`
+      );
+
       const coalGen = engine.getMachineAt(plan.coalGeneratorTile.gx, plan.coalGeneratorTile.gz);
       assert.ok(coalGen && coalGen.type === 'generator', `Seed ${seed}: Coal Steam Generator must be built`);
       assert.ok(coalGen.fuelTimer > 0, `Seed ${seed}: Coal Steam Generator should be actively burning Coal`);

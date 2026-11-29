@@ -43,6 +43,8 @@ export interface PlannedMachineBuild {
   gz: number;
   dir: CapytorioDirection;
   recipeId?: CapytorioRecipeId;
+  /** Optional Factorio-style chest slot cap (1 slot = 10 items) applied when placing a Supply Chest */
+  chestSlotLimit?: number;
 }
 
 export interface PlannedBeltDrag {
@@ -111,6 +113,11 @@ export interface StarterTutorialPlan {
   copperFurnaceTile: GridCoord;
   coalGeneratorTile: GridCoord;
   stoneFurnaceTile: GridCoord;
+  /** Dedicated intermediate plate Supply Chests stocked by the smelting lines */
+  supplyChests: {
+    ironPlate: GridCoord;
+    copperPlate: GridCoord;
+  };
   outputChests: {
     ironGear: GridCoord;
     transportBelt: GridCoord;
@@ -965,10 +972,10 @@ export function planStarterFactoryForEngine(
     const hubReserved = new Set(baseReserved);
     reserveRect(hubReserved, hub.hx, hub.hz, HUB_WIDTH, HUB_HEIGHT);
 
-    // Unused top-corridor tiles adjacent to Copper intake (hx+7, hz) and (hx+9..10, hz)
-    // can safely serve as belt entry approaches so Copper & Iron never deadlock each other
+    // Unused top-corridor tiles adjacent to Copper intake (hx+7, hz) and (hx+10, hz)
+    // can safely serve as belt entry approaches so Copper & Iron never deadlock each other.
+    // (hx+9, hz) stays reserved for the Copper Plate Supply Chest.
     hubReserved.delete(tileKey(hub.hx + 7, hub.hz));
-    hubReserved.delete(tileKey(hub.hx + 9, hub.hz));
     hubReserved.delete(tileKey(hub.hx + 10, hub.hz));
 
     // Gather top 3 closest non-colliding Iron drills for this hub
@@ -1119,20 +1126,97 @@ export function planStarterFactoryForEngine(
   const hx = chosenHub.gx;
   const hz = chosenHub.gz;
 
-  // Split Iron Ore branches inside the hub:
-  // Splitter at (hx+1, hz+0, dir=1) splits incoming Iron Ore 50/50:
-  //   - Right branch (hx+2, hz+1) -> (hx+3, hz+1) -> (hx+3, hz+2) feeds Foundry #1 at (hx+0, hz+2) -> drops on dx=0 (Gear Assembler)
-  //   - Left branch  (hx+2, hz+0) -> (hx+3, hz+0) -> (hx+4, hz+0) feeds Foundry #2 at (hx+4, hz+2) -> drops directly on dx=4 (Belt Assembler + overflow to Inserter/Circuit)
-  const ironRightBranchBelt: GridCoord[] = [
-    { gx: hx + 2, gz: hz + 1 },
-    { gx: hx + 3, gz: hz + 1 },
-    { gx: hx + 3, gz: hz + 2 },
-  ];
-  const ironLeftBranchBelt: GridCoord[] = [
+  // Straight 4-in-a-row Iron Ore manifold belt across the north edge of the hub:
+  // Incoming Iron Ore from chosenIronPath enters (hx+0, hz+0) and runs straight East to (hx+6, hz+0)
+  // (final tile turns South into Inserter #4 so Iron Ore never touches the Copper corridor at hx+7).
+  const fullIronOreBelt: GridCoord[] = [
+    ...chosenIronPath,
+    { gx: hx + 1, gz: hz },
     { gx: hx + 2, gz: hz },
     { gx: hx + 3, gz: hz },
     { gx: hx + 4, gz: hz },
+    { gx: hx + 5, gz: hz },
+    { gx: hx + 6, gz: hz },
   ];
+
+  // Optional 2nd Iron Mining Drill on the same Iron patch to saturate the 4-foundry smelting row quickly!
+  // Finds a clean non-overlapping drill whose short belt side-loads at 90 degrees onto chosenIronPath.
+  let chosenIronDrill2: DrillCandidate | null = null;
+  let chosenIronBelt2: GridCoord[] | null = null;
+  let chosenIronBelt2FinalDir: CapytorioDirection = 1;
+  {
+    const fe2Candidates: DrillCandidate[] = [];
+    for (let i = 0; i < ironDrills.length; i++) {
+      const d = ironDrills[i];
+      if (!isRectAvailable(engine, allReserved, d.gx, d.gz, 3, 3)) continue;
+      if (!isTileAvailable(engine, allReserved, d.eject.gx, d.eject.gz)) continue;
+      fe2Candidates.push(d);
+    }
+
+    // Collect valid perpendicular T-junction approach tiles along chosenIronPath (index >= 1)
+    const mergeTargets: Array<{ approach: GridCoord; dirIntoMain: CapytorioDirection }> = [];
+    for (let k = 1; k < chosenIronPath.length; k++) {
+      const cur = chosenIronPath[k];
+      const prev = chosenIronPath[k - 1];
+      const stepDx = cur.gx - prev.gx;
+      const stepDz = cur.gz - prev.gz;
+      // Perpendicular offsets so the side-loading belt forms a clean T-junction without bending the main belt
+      const perpCandidates: Array<{ ox: number; oz: number; intoDir: CapytorioDirection }> =
+        stepDx !== 0
+          ? [
+              { ox: 0, oz: -1, intoDir: 2 },
+              { ox: 0, oz: 1, intoDir: 0 },
+            ]
+          : [
+              { ox: -1, oz: 0, intoDir: 1 },
+              { ox: 1, oz: 0, intoDir: 3 },
+            ];
+      for (let pi = 0; pi < perpCandidates.length; pi++) {
+        const pc = perpCandidates[pi];
+        const ax = cur.gx + pc.ox;
+        const az = cur.gz + pc.oz;
+        if (isTileAvailable(engine, allReserved, ax, az)) {
+          mergeTargets.push({ approach: { gx: ax, gz: az }, dirIntoMain: pc.intoDir });
+        }
+      }
+    }
+
+    if (fe2Candidates.length > 0 && mergeTargets.length > 0) {
+      fe2Candidates.sort(
+        (a, b) =>
+          Math.hypot(a.eject.gx - chosenIronDrill!.eject.gx, a.eject.gz - chosenIronDrill!.eject.gz) -
+          Math.hypot(b.eject.gx - chosenIronDrill!.eject.gx, b.eject.gz - chosenIronDrill!.eject.gz)
+      );
+      let bestLen = 15; // Only add 2nd drill if it connects cleanly within <= 14 belt tiles
+      for (let di = 0; di < Math.min(fe2Candidates.length, 6); di++) {
+        const cand = fe2Candidates[di];
+        const blockedFor2 = new Set(allReserved);
+        reserveRect(blockedFor2, cand.gx, cand.gz, 3, 3);
+        // Sort merge targets nearest to this drill's eject tile
+        mergeTargets.sort(
+          (a, b) =>
+            Math.hypot(a.approach.gx - cand.eject.gx, a.approach.gz - cand.eject.gz) -
+            Math.hypot(b.approach.gx - cand.eject.gx, b.approach.gz - cand.eject.gz)
+        );
+        for (let mi = 0; mi < Math.min(mergeTargets.length, 4); mi++) {
+          const mt = mergeTargets[mi];
+          const p2 = routeOrthogonalBeltPath(engine, cand.eject, mt.approach, blockedFor2);
+          if (p2 && p2.length < bestLen) {
+            bestLen = p2.length;
+            chosenIronDrill2 = cand;
+            chosenIronBelt2 = p2;
+            chosenIronBelt2FinalDir = mt.dirIntoMain;
+          }
+        }
+      }
+      if (chosenIronDrill2 && chosenIronBelt2) {
+        reserveRect(allReserved, chosenIronDrill2.gx, chosenIronDrill2.gz, 3, 3);
+        for (let i = 0; i < chosenIronBelt2.length; i++) {
+          allReserved.add(tileKey(chosenIronBelt2[i].gx, chosenIronBelt2[i].gz));
+        }
+      }
+    }
+  }
 
   // Iron Plate main bus: (hx+0, hz+4) -> ... -> (hx+11, hz+4) with final tile turning South (dir=2) so it never side-loads Copper Cable at (hx+12, hz+4)
   const ironPlateBus: GridCoord[] = [];
@@ -1181,6 +1265,11 @@ export function planStarterFactoryForEngine(
     },
   };
 
+  const supplyChests = {
+    ironPlate: { gx: hx + 10, gz: hz + 6 },
+    copperPlate: { gx: hx + 9, gz: hz },
+  };
+
   const outputChests = {
     ironGear: { gx: hx + 10, gz: hz + 10 },
     transportBelt: { gx: hx + 6, gz: hz + 7 },
@@ -1188,22 +1277,144 @@ export function planStarterFactoryForEngine(
     stoneBrick: stoneOutpost.chest,
   };
 
+  const ironFurnaceTiles: GridCoord[] = [
+    { gx: hx, gz: hz + 2 },
+    { gx: hx + 2, gz: hz + 2 },
+    { gx: hx + 4, gz: hz + 2 },
+    { gx: hx + 6, gz: hz + 2 },
+  ];
+
   // Pick a clean viewing vantage point south of the hub (outside 3.8m auto-pickup radius of chests)
   const standTile = findDryStandTileNear(engine, allReserved, hx + 5, hz + HUB_HEIGHT + 2);
+
+  const ironPhaseActions: StarterTutorialAction[] = [
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Mining Drill #1',
+      machineType: 'drill',
+      gx: chosenIronDrill.gx,
+      gz: chosenIronDrill.gz,
+      dir: chosenIronDrill.dir,
+    },
+    {
+      kind: 'drag_belt_line',
+      label: 'Dragging Iron Ore manifold belt across 4-smelter row',
+      path: fullIronOreBelt,
+      finalDirOverride: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Ore Inserter #1',
+      machineType: 'inserter',
+      gx: hx,
+      gz: hz + 1,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Electric Foundry #2',
+      machineType: 'furnace',
+      gx: hx + 2,
+      gz: hz + 2,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Electric Foundry #3',
+      machineType: 'furnace',
+      gx: hx + 4,
+      gz: hz + 2,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Electric Foundry #4',
+      machineType: 'furnace',
+      gx: hx + 6,
+      gz: hz + 2,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Ore Inserter #2',
+      machineType: 'inserter',
+      gx: hx + 2,
+      gz: hz + 1,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Ore Inserter #3',
+      machineType: 'inserter',
+      gx: hx + 4,
+      gz: hz + 1,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Ore Inserter #4',
+      machineType: 'inserter',
+      gx: hx + 6,
+      gz: hz + 1,
+      dir: 2,
+    },
+    {
+      kind: 'drag_belt_line',
+      label: 'Dragging main Iron Plate bus',
+      path: ironPlateBus,
+      finalDirOverride: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Plate Supply Chest Inserter',
+      machineType: 'inserter',
+      gx: hx + 10,
+      gz: hz + 5,
+      dir: 2,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Placing Iron Plate Supply Chest',
+      machineType: 'chest',
+      gx: supplyChests.ironPlate.gx,
+      gz: supplyChests.ironPlate.gz,
+      dir: 2,
+      chestSlotLimit: 5,
+    },
+  ];
+
+  if (chosenIronDrill2 && chosenIronBelt2) {
+    ironPhaseActions.push(
+      {
+        kind: 'place_machine',
+        label: 'Placing Iron Mining Drill #2 to boost smelting speed',
+        machineType: 'drill',
+        gx: chosenIronDrill2.gx,
+        gz: chosenIronDrill2.gz,
+        dir: chosenIronDrill2.dir,
+      },
+      {
+        kind: 'drag_belt_line',
+        label: 'Merging Iron Drill #2 onto the Iron Ore belt',
+        path: chosenIronBelt2,
+        finalDirOverride: chosenIronBelt2FinalDir,
+      }
+    );
+  }
 
   const phases: StarterTutorialPhase[] = [
     {
       id: 'hand_mine_bootstrap',
       title: 'Hand-Mine Stone & Iron + First Smelter',
       summary:
-        'Mine starter Stone and Iron Ore by hand, pocket-craft your first Electric Foundry, and start smelting Iron Plates.',
+        'Mine enough Stone for all 4 starter Foundries plus Iron Ore by hand, then pocket-craft and place Foundry #1.',
       actions: [
         {
           kind: 'hand_mine',
-          label: 'Hand-mining Stone for your first Foundry',
+          label: 'Hand-mining Stone for your 4-Foundry Iron line',
           resource: 'stone',
           tile: patches.stone.mineTile,
-          amount: 4,
+          amount: 8,
         },
         {
           kind: 'hand_mine',
@@ -1224,73 +1435,10 @@ export function planStarterFactoryForEngine(
     },
     {
       id: 'iron_mining_smelting',
-      title: 'Automate Iron Mining & Smelting',
+      title: 'Automate 4-Smelter Iron Line & Supply Chest',
       summary:
-        'Pocket-craft an Iron Mining Drill, split the Iron Ore belt across two Electric Foundries, and lay the main Iron Plate bus.',
-      actions: [
-        {
-          kind: 'place_machine',
-          label: 'Placing Iron Mining Drill',
-          machineType: 'drill',
-          gx: chosenIronDrill.gx,
-          gz: chosenIronDrill.gz,
-          dir: chosenIronDrill.dir,
-        },
-        {
-          kind: 'drag_belt_line',
-          label: 'Dragging Iron Ore Transport Belt line',
-          path: chosenIronPath,
-          finalDirOverride: 1,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Iron Ore Belt Splitter',
-          machineType: 'splitter',
-          gx: hx + 1,
-          gz: hz,
-          dir: 1,
-        },
-        {
-          kind: 'drag_belt_line',
-          label: 'Dragging Iron Ore branch to Foundry #1',
-          path: ironRightBranchBelt,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Iron Ore Inserter #1',
-          machineType: 'inserter',
-          gx: hx + 2,
-          gz: hz + 2,
-          dir: 3,
-        },
-        {
-          kind: 'drag_belt_line',
-          label: 'Dragging Iron Ore branch to Foundry #2',
-          path: ironLeftBranchBelt,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Iron Electric Foundry #2',
-          machineType: 'furnace',
-          gx: hx + 4,
-          gz: hz + 2,
-          dir: 2,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Iron Ore Inserter #2',
-          machineType: 'inserter',
-          gx: hx + 4,
-          gz: hz + 1,
-          dir: 2,
-        },
-        {
-          kind: 'drag_belt_line',
-          label: 'Dragging main Iron Plate bus',
-          path: ironPlateBus,
-          finalDirOverride: 2,
-        },
-      ],
+        'Build a 4-in-a-row Iron Electric Foundry smelting line fed by Iron Mining Drills and stockpile Iron Plates in a dedicated Supply Chest.',
+      actions: ironPhaseActions,
     },
     {
       id: 'stone_brick_smelter',
@@ -1342,9 +1490,9 @@ export function planStarterFactoryForEngine(
     },
     {
       id: 'copper_mining_smelting',
-      title: 'Copper Mining & Smelting',
+      title: 'Copper Mining, Smelting & Supply Chest',
       summary:
-        'Mine Copper Ore, route the Copper belt to the Starter Hub, and start smelting Copper Plates for generators and circuits.',
+        'Mine Copper Ore, route the Copper belt to the Starter Hub, and stockpile Copper Plates in a Supply Chest for generators and circuits.',
       actions: [
         {
           kind: 'hand_mine',
@@ -1382,6 +1530,23 @@ export function planStarterFactoryForEngine(
           gx: hx + 8,
           gz: hz + 2,
           dir: 1,
+        },
+        {
+          kind: 'place_machine',
+          label: 'Placing Copper Plate Supply Chest Inserter',
+          machineType: 'inserter',
+          gx: hx + 9,
+          gz: hz + 1,
+          dir: 0,
+        },
+        {
+          kind: 'place_machine',
+          label: 'Placing Copper Plate Supply Chest',
+          machineType: 'chest',
+          gx: supplyChests.copperPlate.gx,
+          gz: supplyChests.copperPlate.gz,
+          dir: 0,
+          chestSlotLimit: 2,
         },
       ],
     },
@@ -1458,7 +1623,7 @@ export function planStarterFactoryForEngine(
           kind: 'place_machine',
           label: 'Placing Iron Plate -> Gear Inserter',
           machineType: 'inserter',
-          gx: hx + 1,
+          gx: hx + 2,
           gz: hz + 5,
           dir: 2,
         },
@@ -1523,6 +1688,7 @@ export function planStarterFactoryForEngine(
           gx: hx + 6,
           gz: hz + 7,
           dir: 1,
+          chestSlotLimit: 1,
         },
       ],
     },
@@ -1646,15 +1812,13 @@ export function planStarterFactoryForEngine(
     plan: {
       patches,
       hubOrigin: chosenHub,
-      ironFurnaceTiles: [
-        { gx: hx, gz: hz + 2 },
-        { gx: hx + 4, gz: hz + 2 },
-      ],
+      ironFurnaceTiles,
       copperFurnaceTile: { gx: hx + 8, gz: hz + 2 },
       coalGeneratorTile: coalOutpost.generator,
       stoneFurnaceTile: stoneOutpost.furnace,
+      supplyChests,
       outputChests,
-      ironBeltPath: chosenIronPath,
+      ironBeltPath: fullIronOreBelt,
       copperBeltPath: chosenCopperPath,
       phases,
     },

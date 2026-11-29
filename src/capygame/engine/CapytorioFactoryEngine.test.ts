@@ -3928,6 +3928,162 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
   );
 });
 
+test('Capytorio splitter placement fast-replaces existing belts with full refund and atomic Undo/Redo', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('iron_plate', 40);
+  engine.addPocketItem('copper_plate', 20);
+  engine.addPocketItem('iron_gear', 20);
+  engine.addPocketItem('circuit', 20);
+  for (let i = 0; i < 4; i++) {
+    engine.craftMachineIntoPocket('splitter');
+    engine.craftMachineIntoPocket('chest');
+  }
+
+  // 1. Place two parallel East-facing belts at (4, 0) and (4, 1) and load an item onto one
+  assert.equal(engine.placeMachine('belt', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('belt', 4, 1, 1).ok, true);
+  const b0 = engine.getMachineAt(4, 0)!;
+  b0.beltItems.push({ uid: 5501, item: 'iron_ore', progress: 0.4, lane: 0 });
+  const beltsBefore = engine.getPocketMachineCount('belt');
+  const splittersBefore = engine.getPocketMachineCount('splitter');
+  const ironBefore = engine.getPocketItemCount('iron_ore');
+
+  // Footprint check allows replacing belts for splitters, but blocks non-splitter placement
+  assert.equal(engine.canFootprintFit(4, 0, 1, 2, undefined, false, false), false);
+  assert.equal(engine.canFootprintFit(4, 0, 1, 2, undefined, false, true), true);
+
+  // Place East-facing 1x2 splitter directly onto (4, 0) + (4, 1) without demolishing belts first
+  const placedDual = engine.placeMachine('splitter', 4, 0, 1);
+  assert.equal(placedDual.ok, true, `Splitter should replace 2 belts cleanly: ${placedDual.reason ?? ''}`);
+  assert.equal(engine.getMachineAt(4, 0)?.type, 'splitter');
+  assert.equal(engine.getMachineAt(4, 1)?.id, placedDual.machine!.id);
+  assert.equal(engine.getPocketMachineCount('belt'), beltsBefore + 2, 'Both replaced belts refunded to pocket');
+  assert.equal(engine.getPocketMachineCount('splitter'), splittersBefore - 1, '1 splitter consumed');
+  assert.equal(engine.getPocketItemCount('iron_ore'), ironBefore + 1, 'Belt item safely refunded to pocket');
+
+  // Atomic Undo restores BOTH original belts and refunds the splitter
+  const undoDual = engine.undoLastAction();
+  assert.equal(undoDual.ok, true);
+  assert.equal(engine.getMachineAt(4, 0)?.type, 'belt');
+  assert.equal(engine.getMachineAt(4, 1)?.type, 'belt');
+  assert.equal(engine.getPocketMachineCount('splitter'), splittersBefore);
+
+  // Atomic Redo re-replaces BOTH belts with the splitter cleanly
+  const redoDual = engine.redoLastAction();
+  assert.equal(redoDual.ok, true);
+  assert.equal(engine.getMachineAt(4, 0)?.type, 'splitter');
+  assert.equal(engine.getMachineAt(4, 1)?.type, 'splitter');
+  assert.equal(engine.getMachineAt(4, 0)?.id, engine.getMachineAt(4, 1)?.id);
+
+  // 2. Replace a single belt sitting on the non-anchor second tile of a splitter footprint
+  assert.equal(engine.placeMachine('belt', 7, 1, 1).ok, true);
+  const beltsBeforeSingle = engine.getPocketMachineCount('belt');
+  const placedSingle = engine.placeMachine('splitter', 7, 0, 1);
+  assert.equal(placedSingle.ok, true, 'Splitter should replace single belt on non-anchor tile');
+  assert.equal(engine.getMachineAt(7, 0)?.type, 'splitter');
+  assert.equal(engine.getMachineAt(7, 1)?.type, 'splitter');
+  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeSingle + 1);
+
+  assert.equal(engine.undoLastAction().ok, true);
+  assert.equal(engine.getMachineAt(7, 0), undefined, 'Empty anchor tile returns empty on Undo');
+  assert.equal(engine.getMachineAt(7, 1)?.type, 'belt', 'Non-anchor belt returns on Undo');
+  assert.equal(engine.redoLastAction().ok, true);
+  assert.equal(engine.getMachineAt(7, 0)?.type, 'splitter');
+  assert.equal(engine.getMachineAt(7, 1)?.type, 'splitter');
+
+  // 3. Rejecting a splitter overlapping a belt + solid building preserves the belt intact
+  assert.equal(engine.placeMachine('belt', 10, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('chest', 10, 1, 1).ok, true);
+  const blockedRes = engine.placeMachine('splitter', 10, 0, 1);
+  assert.equal(blockedRes.ok, false, 'Splitter cannot overwrite a solid chest');
+  assert.equal(engine.getMachineAt(10, 0)?.type, 'belt', 'Existing belt must not be destroyed on failed placement');
+  assert.equal(engine.getMachineAt(10, 1)?.type, 'chest');
+
+  // 4. Failing due to zero splitter stock/materials must NOT demolish existing belts
+  const emptyEngine = new CapytorioFactoryEngine();
+  // Spend all starter splitters elsewhere so pocket has 0 splitters and 0 raw materials
+  let spendX = -10;
+  while (emptyEngine.getPocketMachineCount('splitter') > 0) {
+    assert.equal(emptyEngine.placeMachine('splitter', spendX, 0, 1).ok, true);
+    spendX -= 2;
+  }
+  assert.equal(emptyEngine.placeMachine('belt', 4, 0, 1).ok, true);
+  const noStockRes = emptyEngine.placeMachine('splitter', 4, 0, 1);
+  assert.equal(noStockRes.ok, false);
+  assert.equal(emptyEngine.getMachineAt(4, 0)?.type, 'belt', 'Belt stays intact when player lacks splitter stock');
+});
+
+test('Capytorio hero riding a belt is sucked through splitters and dispatched across Left/Right lanes like an item', () => {
+  const engine = new CapytorioFactoryEngine();
+
+  // Build East-facing conveyor feeding a 1x2 splitter at (1, 0)/(1, 1) with BOTH exit belts (2, 0) & (2, 1)
+  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
+  const spRes = engine.placeMachine('splitter', 1, 0, 1);
+  assert.equal(spRes.ok, true);
+  assert.equal(engine.placeMachine('belt', 2, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('belt', 2, 1, 1).ok, true);
+
+  const vel: [number, number] = [0, 0];
+  const simulateRide = (startX: number, startZ: number): { x: number; z: number; gx: number; gz: number } => {
+    let hx = startX;
+    let hz = startZ;
+    const dt = 0.025;
+    for (let step = 0; step < 80; step++) {
+      const pushed = engine.getBeltMomentumAtLocalPos(hx, hz, vel);
+      assert.equal(pushed, true, `Hero must stay propelled while riding at (${hx.toFixed(2)}, ${hz.toFixed(2)})`);
+      hx += vel[0] * dt;
+      hz += vel[1] * dt;
+      if (Math.round(hx / CAPYTORIO_TILE_SIZE) >= 2 && hx >= 2 * CAPYTORIO_TILE_SIZE) {
+        break;
+      }
+    }
+    return {
+      x: hx,
+      z: hz,
+      gx: Math.round(hx / CAPYTORIO_TILE_SIZE),
+      gz: Math.round(hz / CAPYTORIO_TILE_SIZE),
+    };
+  };
+
+  // Approach belt feeding into splitter applies intake suction and lateral centering
+  const approachOk = engine.getBeltMomentumAtLocalPos(0, 0.4, vel);
+  assert.equal(approachOk, true);
+  assert.ok(vel[0] > 0, 'Approach belt pulls East into splitter');
+  assert.ok(vel[1] < 0, 'Approach belt gently centers hero toward lane centerline');
+
+  // Pass 1 (balanced 50/50 split): exits onto Left exit belt (2, 0)
+  const pass1 = simulateRide(0, 0);
+  assert.equal(pass1.gx, 2, 'Pass 1 must ride completely through splitter onto outgoing belt column');
+  assert.equal(pass1.gz, 0, 'Pass 1 exits via Left output belt (2, 0)');
+
+  // Pass 2 (balanced 50/50 split): toggles and exits onto Right exit belt (2, 1)
+  const pass2 = simulateRide(0, 0);
+  assert.equal(pass2.gx, 2, 'Pass 2 must ride completely through splitter onto outgoing belt column');
+  assert.equal(pass2.gz, 1, 'Pass 2 alternates to Right output belt (2, 1)');
+
+  // Output Priority = Right routes hero strictly to Right exit (2, 1)
+  engine.setSplitterConfigAt(1, 0, { outputPriority: 'right' });
+  const passPrioRight = simulateRide(0, 0);
+  assert.equal(passPrioRight.gz, 1, 'Right output priority dispatches hero to Right exit belt (2, 1)');
+
+  // Filter on Right output (iron_ore) treats capybara as non-matching item and routes to Left exit (2, 0)
+  engine.setSplitterConfigAt(1, 0, { outputPriority: 'right', filterItem: 'iron_ore' });
+  const passFiltered = simulateRide(0, 0);
+  assert.equal(
+    passFiltered.gz,
+    0,
+    'Filtered splitter treats capybara as non-matching item and dispatches to non-filtered Left exit'
+  );
+
+  // When only one exit belt is connected (Right only) with no priority/filter, hero rides onto that connected exit
+  engine.setSplitterConfigAt(1, 0, { outputPriority: 'none', filterItem: null });
+  engine.demolishAt(2, 0);
+  const passSingleExit = simulateRide(0, 0);
+  assert.equal(passSingleExit.gx, 2);
+  assert.equal(passSingleExit.gz, 1, 'Single connected outgoing belt receives hero seamlessly');
+});
+
+
 
 
 

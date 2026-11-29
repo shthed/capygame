@@ -209,11 +209,12 @@ export function resolveCircleRoundedAabbPush(
 }
 
 /**
- * Transport belts stay flat and walkable so Factorio-style conveyor riding works;
+ * Transport belts and splitters stay passable so Factorio-style conveyor riding
+ * (including riding belts straight through splitters like an item) works;
  * all other Capytorio buildings and structures are solid colliders.
  */
 export function isCapytorioMachineSolid(machineType: string): boolean {
-  return machineType !== 'belt';
+  return machineType !== 'belt' && machineType !== 'splitter';
 }
 
 /**

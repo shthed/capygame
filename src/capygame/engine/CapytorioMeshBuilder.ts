@@ -5630,13 +5630,15 @@ export class Capytorio3DRenderer {
       );
       this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       const allowWater = engine.selectedTool === 'offshore_pump';
+      const allowReplaceBelts = resolvedGhost?.baseType === 'splitter';
       const fits = engine.canFootprintFit(
         anchor.gx,
         anchor.gz,
         fp.width,
         fp.height,
         undefined,
-        allowWater
+        allowWater,
+        allowReplaceBelts
       );
       const validDrill =
         allowWater ||
@@ -5718,7 +5720,8 @@ export class Capytorio3DRenderer {
             efp.width,
             efp.height,
             undefined,
-            entry.toolId === 'offshore_pump'
+            entry.toolId === 'offshore_pump',
+            entry.baseType === 'splitter'
           )
         ) {
           valid = false;
