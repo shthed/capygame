@@ -3704,6 +3704,26 @@ export const CapyGameView: React.FC = () => {
     showToast('Starter Factory Autopilot starting...');
   };
 
+  useEffect(() => {
+    if (starterTutorialSnap?.status !== 'running') return;
+    if (
+      capytorioDrawerTab !== 'none' ||
+      isAboutOpen ||
+      isSettingsOpen ||
+      isMenuOpen ||
+      isGamePaused
+    ) {
+      managerRef.current?.pauseCapytorioStarterTutorialByInput();
+    }
+  }, [
+    starterTutorialSnap?.status,
+    capytorioDrawerTab,
+    isAboutOpen,
+    isSettingsOpen,
+    isMenuOpen,
+    isGamePaused,
+  ]);
+
   const handleStartTutorial = (tutorial: CapyTutorial) => {
     closeAllTopBarDrawers();
 
@@ -6594,6 +6614,14 @@ export const CapyGameView: React.FC = () => {
               onSetSpeed={(speed: StarterTutorialSpeed) =>
                 managerRef.current?.setCapytorioStarterTutorialSpeed(speed)
               }
+              onRetry={() => {
+                handleStartCapytorioStarterAutopilot();
+              }}
+              onOpenWorldGen={() => {
+                managerRef.current?.stopCapytorioStarterTutorial(false);
+                setStarterTutorialSnap(null);
+                setCapytorioDrawerTab('worldgen');
+              }}
               onTakeOver={() => {
                 managerRef.current?.stopCapytorioStarterTutorial(
                   starterTutorialSnap.status !== 'completed' &&

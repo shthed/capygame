@@ -1,5 +1,15 @@
-import React from 'react';
-import { Check, Hand, Pause, Play, X } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Globe,
+  Hand,
+  Pause,
+  Play,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import type {
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
@@ -12,6 +22,8 @@ export interface CapytorioTutorialDirectorBarProps {
   onResume: () => void;
   onSetSpeed: (speed: StarterTutorialSpeed) => void;
   onTakeOver: () => void;
+  onRetry?: () => void;
+  onOpenWorldGen?: () => void;
 }
 
 const SPEED_OPTIONS: readonly StarterTutorialSpeed[] = [1, 2, 4];
@@ -22,7 +34,11 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onResume,
   onSetSpeed,
   onTakeOver,
+  onRetry,
+  onOpenWorldGen,
 }) => {
+  const [showPhases, setShowPhases] = useState(false);
+
   if (snapshot.status === 'idle') return null;
 
   const isRunning = snapshot.status === 'running';
@@ -41,11 +57,19 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           ? 'Paused'
           : 'Autopilot';
 
+  const totalOutputs =
+    snapshot.production.ironGear +
+    snapshot.production.transportBelt +
+    snapshot.production.inserter +
+    snapshot.production.stoneBrick;
+  const showOutputStrip = !isBlocked && (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
+  const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
+
   return (
     <aside
       data-testid="capytorio-autopilot-bar"
       aria-label="Smart Starter Factory Tutorial Autopilot"
-      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[580px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
@@ -58,7 +82,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
       </div>
 
       <div className="px-3 py-2 space-y-1.5">
-        {/* Top line: clean unboxed typographic metadata + primary playback actions */}
+        {/* Top line: clean unboxed typographic metadata + phases toggle + close */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
             <span
@@ -90,45 +114,97 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             </span>
           </div>
 
-          <button
-            type="button"
-            data-testid="autopilot-close-btn"
-            onClick={() => {
-              AudioService.playUiClick('tap');
-              onTakeOver();
-            }}
-            aria-label="Close Starter Factory Tutorial"
-            className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {canTogglePhases && (
+              <button
+                type="button"
+                data-testid="autopilot-phases-toggle"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setShowPhases((prev) => !prev);
+                }}
+                aria-expanded={showPhases}
+                aria-label={showPhases ? 'Hide tutorial steps' : 'Show tutorial steps'}
+                className="px-1.5 py-0.5 rounded hover:bg-white/10 text-[11px] text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Steps</span>
+                {showPhases ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="autopilot-close-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                onTakeOver();
+              }}
+              aria-label="Close Starter Factory Tutorial"
+              className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Live sub-action caption & controls row */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-          <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
             <p
               data-testid="autopilot-action-detail"
-              className="text-xs text-zinc-200 truncate"
+              className={
+                isBlocked || isPaused
+                  ? 'text-xs text-zinc-200 whitespace-normal leading-snug break-words'
+                  : 'text-xs text-zinc-200 truncate'
+              }
               title={snapshot.actionDetail}
             >
               {snapshot.actionDetail}
             </p>
-            <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
               <span>{pct}%</span>
               <span aria-hidden="true">·</span>
               <span>Crafted {snapshot.machinesCrafted}</span>
               <span aria-hidden="true">·</span>
               <span>Built {snapshot.machinesPlaced}</span>
-              {snapshot.production.ironGear +
-                snapshot.production.transportBelt +
-                snapshot.production.inserter >
-                0 && (
+              {showOutputStrip && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-emerald-300 truncate">
-                    Gears {snapshot.production.ironGear} / Belts{' '}
-                    {snapshot.production.transportBelt} / Ins {snapshot.production.inserter}
+                  <span
+                    data-testid="autopilot-output-strip"
+                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                  >
+                    <span
+                      className={
+                        snapshot.production.ironGear > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Gears {snapshot.production.ironGear}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.transportBelt > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Belts {snapshot.production.transportBelt}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.inserter > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Ins {snapshot.production.inserter}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.stoneBrick > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Bricks {snapshot.production.stoneBrick}
+                    </span>
                   </span>
                 </>
               )}
@@ -137,89 +213,165 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
 
           {/* Interactive Controls (single-line, accessible touch targets) */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isCompleted && !isBlocked && (
+            {isBlocked ? (
               <>
-                <div
-                  role="group"
-                  aria-label="Autopilot playback speed"
-                  className="inline-flex items-center p-0.5 rounded-md bg-white/6 border border-white/10"
+                {onRetry && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-retry-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onRetry();
+                    }}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                )}
+                {onOpenWorldGen && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-worldgen-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onOpenWorldGen();
+                    }}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>World Gen</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="autopilot-takeover-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('tap');
+                    onTakeOver();
+                  }}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {SPEED_OPTIONS.map((spd) => {
-                    const active = snapshot.speed === spd;
-                    return (
-                      <button
-                        key={spd}
-                        type="button"
-                        data-testid={`autopilot-speed-${spd}x`}
-                        onClick={() => {
-                          AudioService.playUiClick('tap');
-                          onSetSpeed(spd);
-                        }}
-                        aria-pressed={active}
-                        className={`px-2 py-1 text-[11px] font-mono tabular-nums font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-amber-400 text-zinc-950'
-                            : 'text-zinc-300 hover:text-zinc-100'
-                        }`}
-                      >
-                        {spd}x
-                      </button>
-                    );
-                  })}
-                </div>
+                  <span>Dismiss</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {!isCompleted && (
+                  <>
+                    <div
+                      role="group"
+                      aria-label="Autopilot playback speed"
+                      className="inline-flex items-center p-0.5 rounded-md bg-white/6 border border-white/10"
+                    >
+                      {SPEED_OPTIONS.map((spd) => {
+                        const active = snapshot.speed === spd;
+                        return (
+                          <button
+                            key={spd}
+                            type="button"
+                            data-testid={`autopilot-speed-${spd}x`}
+                            onClick={() => {
+                              AudioService.playUiClick('tap');
+                              onSetSpeed(spd);
+                            }}
+                            aria-pressed={active}
+                            className={`px-2 py-1 text-[11px] font-mono tabular-nums font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-amber-400 text-zinc-950'
+                                : 'text-zinc-300 hover:text-zinc-100'
+                            }`}
+                          >
+                            {spd}x
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="autopilot-pause-resume-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('select');
+                        if (isRunning) onPause();
+                        else onResume();
+                      }}
+                      className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {isRunning ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Pause</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Resume</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
-                  data-testid="autopilot-pause-resume-btn"
+                  data-testid="autopilot-takeover-btn"
                   onClick={() => {
                     AudioService.playUiClick('select');
-                    if (isRunning) onPause();
-                    else onResume();
+                    onTakeOver();
                   }}
-                  className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isCompleted
+                      ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
+                      : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                  }`}
                 >
-                  {isRunning ? (
+                  {isCompleted ? (
                     <>
-                      <Pause className="w-3.5 h-3.5" />
-                      <span>Pause</span>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Keep Playing</span>
                     </>
                   ) : (
                     <>
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Resume</span>
+                      <Hand className="w-3.5 h-3.5" />
+                      <span>Take Over</span>
                     </>
                   )}
                 </button>
               </>
             )}
-
-            <button
-              type="button"
-              data-testid="autopilot-takeover-btn"
-              onClick={() => {
-                AudioService.playUiClick('select');
-                onTakeOver();
-              }}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isCompleted
-                  ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
-                  : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-              }`}
-            >
-              {isCompleted ? (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Keep Playing</span>
-                </>
-              ) : (
-                <>
-                  <Hand className="w-3.5 h-3.5" />
-                  <span>Take Over</span>
-                </>
-              )}
-            </button>
           </div>
         </div>
+
+        {/* Optional collapsible 9-phase checklist */}
+        {showPhases && canTogglePhases && (
+          <ol
+            data-testid="autopilot-phases-list"
+            className="pt-1.5 border-t border-white/8 grid grid-cols-1 sm:grid-cols-3 gap-x-3 gap-y-1 text-[11px]"
+          >
+            {snapshot.phaseTitles.map((title, idx) => {
+              const done = isCompleted || idx < snapshot.phaseIndex;
+              const active = !isCompleted && idx === snapshot.phaseIndex;
+              return (
+                <li
+                  key={`${idx}-${title}`}
+                  className={`flex items-center gap-1.5 min-w-0 ${
+                    done
+                      ? 'text-emerald-300'
+                      : active
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-zinc-500'
+                  }`}
+                >
+                  <span className="font-mono tabular-nums w-4 shrink-0 text-right">
+                    {done ? '✓' : `${idx + 1}.`}
+                  </span>
+                  <span className="truncate">{title}</span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
       </div>
     </aside>
   );

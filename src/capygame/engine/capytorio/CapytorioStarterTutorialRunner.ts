@@ -16,11 +16,14 @@ import {
 import {
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
+  worldToCapytorioGridX,
+  worldToCapytorioGridZ,
   type CapytorioFactoryEngine,
   type SmartBeltDragSession,
 } from '../CapytorioFactoryEngine';
 import {
   planStarterFactoryForEngine,
+  routeWalkableHeroPath,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
@@ -61,6 +64,7 @@ export interface StarterTutorialSnapshot {
   phaseCount: number;
   phaseTitle: string;
   phaseSummary: string;
+  phaseTitles: string[];
   actionDetail: string;
   progress01: number;
   targetBeacon: StarterTutorialTargetBeacon | null;
@@ -141,11 +145,13 @@ type ResourceSubGoal =
       furnaceTile: GridCoord;
       targetPocketCount: number;
       loadedOnce: boolean;
+      noOreWaitSec: number;
     }
   | {
       kind: 'wait_craft';
       machineType: CapytorioMachineType;
       expectedQty: number;
+      pocketBefore: number;
     };
 
 export class CapytorioStarterTutorialRunner {
@@ -205,6 +211,18 @@ export class CapytorioStarterTutorialRunner {
     arriveRadius: 2.2,
   };
   private hasWalkTarget = false;
+
+  // Obstacle-avoiding waypoint path cache & stuck-recovery state (zero per-frame allocations)
+  private walkWaypoints: GridCoord[] = [];
+  private walkWaypointIndex = 0;
+  private walkGoalGx = Number.NaN;
+  private walkGoalGz = Number.NaN;
+  private walkPathTopoRev = -1;
+  private stuckCheckTimerSec = 0;
+  private lastStuckCheckX = 0;
+  private lastStuckCheckZ = 0;
+  private stuckRetryCount = 0;
+  private currentTickDt = 0.05;
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
     this.engine = engine;
@@ -334,6 +352,7 @@ export class CapytorioStarterTutorialRunner {
           : this.status === 'blocked'
             ? (this.blockedReason ?? 'Check World Gen ore settings.')
             : (phase?.summary ?? ''),
+      phaseTitles: phases.map((p) => p.title),
       actionDetail: this.actionDetail,
       progress01,
       targetBeacon: this.getTargetBeacon(),
@@ -355,7 +374,8 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
-    const scaledDt = Math.min(0.25, Math.max(0.001, dt)) * this.speed;
+    this.currentTickDt = Math.min(0.25, Math.max(0.001, dt));
+    const scaledDt = this.currentTickDt * this.speed;
     if (this.actionCooldownSec > 0) {
       this.actionCooldownSec = Math.max(0, this.actionCooldownSec - scaledDt);
     }
@@ -408,6 +428,15 @@ export class CapytorioStarterTutorialRunner {
     this.snapshotEmitTimerSec = 0;
     this.snapshotDirty = false;
     this.hasWalkTarget = false;
+    this.walkWaypoints = [];
+    this.walkWaypointIndex = 0;
+    this.walkGoalGx = Number.NaN;
+    this.walkGoalGz = Number.NaN;
+    this.walkPathTopoRev = -1;
+    this.stuckCheckTimerSec = 0;
+    this.lastStuckCheckX = 0;
+    this.lastStuckCheckZ = 0;
+    this.stuckRetryCount = 0;
     this.machinesCrafted = 0;
     this.machinesPlaced = 0;
     this.oreHandMined = 0;
@@ -451,34 +480,127 @@ export class CapytorioStarterTutorialRunner {
     this.emitSnapshotNow();
   }
 
-  private finishTutorial(): void {
+  private finishTutorial(customDetail?: string): void {
     this.status = 'completed';
     this.hasWalkTarget = false;
     this.targetBeacon = null;
     this.actionDetail =
+      customDetail ??
       'Starter factory active — collect Gears, Belts, Inserters & Bricks from Supply Chests anytime.';
     this.host.setSelectedTool?.('inspect');
     this.emitSnapshotNow();
     this.host.onCompleted?.(this.getSnapshot());
   }
 
+  private clearWalkPath(): void {
+    this.walkWaypoints = [];
+    this.walkWaypointIndex = 0;
+    this.walkGoalGx = Number.NaN;
+    this.walkGoalGz = Number.NaN;
+    this.stuckCheckTimerSec = 0;
+    this.stuckRetryCount = 0;
+  }
+
   private setWalkGoalToGrid(
     gx: number,
     gz: number,
     arriveRadius: number,
-    beaconKind: StarterTutorialBeaconKind
+    beaconKind: StarterTutorialBeaconKind,
+    realDt: number = 0.05
   ): boolean {
-    const lx = gridToLocalX(gx);
-    const lz = gridToLocalZ(gz);
+    const goalLx = gridToLocalX(gx);
+    const goalLz = gridToLocalZ(gz);
     this.targetBeacon = { gx, gz, kind: beaconKind };
-    const dist = Math.hypot(lx - this.heroPosScratch.x, lz - this.heroPosScratch.z);
-    if (dist <= arriveRadius) {
+    const directDist = Math.hypot(goalLx - this.heroPosScratch.x, goalLz - this.heroPosScratch.z);
+    if (directDist <= arriveRadius) {
       this.hasWalkTarget = false;
+      this.clearWalkPath();
       return true;
     }
-    this.walkTargetScratch.localX = lx;
-    this.walkTargetScratch.localZ = lz;
-    this.walkTargetScratch.arriveRadius = arriveRadius;
+
+    // Recompute obstacle-avoiding waypoint path when destination changes or factory topology updates
+    const needsReplan =
+      this.walkGoalGx !== gx ||
+      this.walkGoalGz !== gz ||
+      this.walkPathTopoRev !== this.engine.topologyRevision ||
+      this.walkWaypointIndex >= this.walkWaypoints.length;
+
+    if (needsReplan) {
+      const startGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
+      const startGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
+      const arriveTiles = Math.max(1, Math.floor((arriveRadius * 0.75) / CAPYTORIO_TILE_SIZE));
+      this.walkWaypoints = routeWalkableHeroPath(
+        this.engine,
+        { gx: startGx, gz: startGz },
+        { gx, gz },
+        arriveTiles
+      );
+      this.walkWaypointIndex = 0;
+      this.walkGoalGx = gx;
+      this.walkGoalGz = gz;
+      this.walkPathTopoRev = this.engine.topologyRevision;
+      this.stuckCheckTimerSec = 0;
+      this.lastStuckCheckX = this.heroPosScratch.x;
+      this.lastStuckCheckZ = this.heroPosScratch.z;
+    }
+
+    // Advance past intermediate waypoints as the Capybara reaches them
+    while (this.walkWaypointIndex < this.walkWaypoints.length - 1) {
+      const wp = this.walkWaypoints[this.walkWaypointIndex];
+      const wpDist = Math.hypot(
+        gridToLocalX(wp.gx) - this.heroPosScratch.x,
+        gridToLocalZ(wp.gz) - this.heroPosScratch.z
+      );
+      if (wpDist <= 1.35) {
+        this.walkWaypointIndex++;
+      } else {
+        break;
+      }
+    }
+
+    // Stuck-recovery monitor: if collision stalls forward progress for >0.65s, replan from live position
+    this.stuckCheckTimerSec += this.currentTickDt;
+    if (this.stuckCheckTimerSec >= 0.65) {
+      const moved = Math.hypot(
+        this.heroPosScratch.x - this.lastStuckCheckX,
+        this.heroPosScratch.z - this.lastStuckCheckZ
+      );
+      this.lastStuckCheckX = this.heroPosScratch.x;
+      this.lastStuckCheckZ = this.heroPosScratch.z;
+      this.stuckCheckTimerSec = 0;
+      if (moved < 0.35) {
+        this.stuckRetryCount++;
+        if (this.stuckRetryCount >= 2 && directDist <= arriveRadius + 3.5) {
+          // Close enough to interact across an adjacent machine boundary
+          this.hasWalkTarget = false;
+          this.clearWalkPath();
+          return true;
+        }
+        // Force fresh path around current buildings
+        this.walkPathTopoRev = -1;
+        // Apply a small perpendicular sidestep waypoint to break head-on wall contact
+        const activeWp = this.walkWaypoints[this.walkWaypointIndex];
+        if (activeWp) {
+          const dx = gridToLocalX(activeWp.gx) - this.heroPosScratch.x;
+          const dz = gridToLocalZ(activeWp.gz) - this.heroPosScratch.z;
+          const len = Math.max(0.001, Math.hypot(dx, dz));
+          const sideSign = this.stuckRetryCount % 2 === 0 ? 1 : -1;
+          this.walkTargetScratch.localX = this.heroPosScratch.x + (-dz / len) * 2.6 * sideSign;
+          this.walkTargetScratch.localZ = this.heroPosScratch.z + (dx / len) * 2.6 * sideSign;
+          this.walkTargetScratch.arriveRadius = 0.8;
+          this.hasWalkTarget = true;
+          return false;
+        }
+      } else {
+        this.stuckRetryCount = 0;
+      }
+    }
+
+    const activeWp = this.walkWaypoints[this.walkWaypointIndex];
+    const isFinalWp = this.walkWaypointIndex >= this.walkWaypoints.length - 1;
+    this.walkTargetScratch.localX = activeWp ? gridToLocalX(activeWp.gx) : goalLx;
+    this.walkTargetScratch.localZ = activeWp ? gridToLocalZ(activeWp.gz) : goalLz;
+    this.walkTargetScratch.arriveRadius = isFinalWp ? arriveRadius : 1.1;
     this.hasWalkTarget = true;
     return false;
   }
@@ -546,6 +668,7 @@ export class CapytorioStarterTutorialRunner {
     const maxAff = this.engine.getMaxAffordableCraftBatches('machine', machineType, toCraft);
     if (maxAff > 0) {
       const batch = Math.min(toCraft, maxAff);
+      const pocketBefore = this.engine.getPocketMachineCount(machineType);
       const res = this.engine.enqueueMachineCraft(machineType, batch);
       if (res.ok && res.queuedBatches > 0) {
         const specName = CAPYTORIO_MACHINE_SPECS[machineType].shortName;
@@ -556,6 +679,7 @@ export class CapytorioStarterTutorialRunner {
           kind: 'wait_craft',
           machineType,
           expectedQty: res.queuedBatches,
+          pocketBefore,
         };
         this.hasWalkTarget = false;
         this.snapshotDirty = true;
@@ -579,9 +703,11 @@ export class CapytorioStarterTutorialRunner {
       return false;
     }
 
-    // Check Copper Plate shortfall
+    // Check Copper Plate shortfall (Electric Foundries can smelt copper even if copper foundry isn't up yet)
     if (req.copper_plate > 0 && this.engine.getPocketItemCount('copper_plate') < req.copper_plate) {
-      const furnaceTile = this.findActiveFurnaceTileFor('copper_plate');
+      const furnaceTile =
+        this.findActiveFurnaceTileFor('copper_plate') ??
+        this.findActiveFurnaceTileFor('iron_plate');
       if (furnaceTile) {
         this.subGoal = {
           kind: 'smelt_plate',
@@ -590,6 +716,7 @@ export class CapytorioStarterTutorialRunner {
           furnaceTile,
           targetPocketCount: req.copper_plate,
           loadedOnce: false,
+          noOreWaitSec: 0,
         };
         this.setDetail(`Smelting Copper Plates (need ${req.copper_plate})`);
         this.snapshotDirty = true;
@@ -601,6 +728,12 @@ export class CapytorioStarterTutorialRunner {
         this.snapshotDirty = true;
         return false;
       }
+      this.status = 'blocked';
+      this.blockedReason =
+        'No Furnace is available and no starter Copper Plates remain on the Landing Pad to continue crafting.';
+      this.actionDetail = this.blockedReason;
+      this.emitSnapshotNow();
+      return false;
     }
 
     // Check Iron Plate shortfall
@@ -614,6 +747,7 @@ export class CapytorioStarterTutorialRunner {
           furnaceTile,
           targetPocketCount: req.iron_plate,
           loadedOnce: false,
+          noOreWaitSec: 0,
         };
         this.setDetail(`Smelting Iron Plates (need ${req.iron_plate})`);
         this.snapshotDirty = true;
@@ -634,7 +768,67 @@ export class CapytorioStarterTutorialRunner {
       return false;
     }
 
+    // Defensive guard against any unexpected material mismatch so runner never silently stalls
+    const singleMaxAff = this.engine.getMaxAffordableCraftBatches('machine', machineType, 1);
+    if (singleMaxAff > 0) {
+      const pocketBefore = this.engine.getPocketMachineCount(machineType);
+      const res = this.engine.enqueueMachineCraft(machineType, 1);
+      if (res.ok && res.queuedBatches > 0) {
+        const specName = CAPYTORIO_MACHINE_SPECS[machineType].shortName;
+        this.setDetail(`Pocket-crafting ${specName}`);
+        this.subGoal = {
+          kind: 'wait_craft',
+          machineType,
+          expectedQty: res.queuedBatches,
+          pocketBefore,
+        };
+        this.hasWalkTarget = false;
+        this.snapshotDirty = true;
+        return false;
+      }
+    }
+
+    this.status = 'blocked';
+    this.blockedReason = `Unable to gather ingredients to pocket-craft ${CAPYTORIO_MACHINE_SPECS[machineType].name}.`;
+    this.actionDetail = this.blockedReason;
+    this.emitSnapshotNow();
     return false;
+  }
+
+  private isOrePipelineConnected(ore: 'iron_ore' | 'copper_ore'): boolean {
+    if (!this.plan) return false;
+    const hx = this.plan.hubOrigin.gx;
+    const hz = this.plan.hubOrigin.gz;
+    if (ore === 'iron_ore') {
+      const drill = this.engine.getMachineAt(
+        this.plan.patches.iron_ore.drillGx,
+        this.plan.patches.iron_ore.drillGz
+      );
+      const splitter = this.engine.getMachineAt(hx + 1, hz);
+      const ins1 = this.engine.getMachineAt(hx + 2, hz + 2);
+      const beltLast = this.plan.ironBeltPath[this.plan.ironBeltPath.length - 1];
+      const intakeBelt = beltLast ? this.engine.getMachineAt(beltLast.gx, beltLast.gz) : undefined;
+      return Boolean(
+        drill?.type === 'drill' &&
+          splitter?.type === 'splitter' &&
+          ins1?.type === 'inserter' &&
+          intakeBelt?.type === 'belt'
+      );
+    }
+    const drill = this.engine.getMachineAt(
+      this.plan.patches.copper_ore.drillGx,
+      this.plan.patches.copper_ore.drillGz
+    );
+    const cuIns = this.engine.getMachineAt(hx + 8, hz + 1);
+    const cuFurn = this.engine.getMachineAt(hx + 8, hz + 2);
+    const beltLast = this.plan.copperBeltPath[this.plan.copperBeltPath.length - 1];
+    const intakeBelt = beltLast ? this.engine.getMachineAt(beltLast.gx, beltLast.gz) : undefined;
+    return Boolean(
+      drill?.type === 'drill' &&
+        cuIns?.type === 'inserter' &&
+        cuFurn?.type === 'furnace' &&
+        intakeBelt?.type === 'belt'
+    );
   }
 
   private findActiveFurnaceTileFor(plate: 'iron_plate' | 'copper_plate'): GridCoord | null {
@@ -659,7 +853,7 @@ export class CapytorioStarterTutorialRunner {
     return null;
   }
 
-  private stepSubGoal(_scaledDt: number): void {
+  private stepSubGoal(scaledDt: number): void {
     const goal = this.subGoal;
     if (!goal || !this.plan) return;
 
@@ -668,9 +862,14 @@ export class CapytorioStarterTutorialRunner {
       const specName = CAPYTORIO_MACHINE_SPECS[goal.machineType].shortName;
       const qLen = this.engine.craftingQueue.length;
       if (qLen === 0) {
-        this.craftedBudget[goal.machineType] =
-          (this.craftedBudget[goal.machineType] ?? 0) + goal.expectedQty;
-        this.machinesCrafted += goal.expectedQty;
+        // Verify actual pocket gain so cancelling a craft during pause never drains pre-existing starter stock
+        const pocketAfter = this.engine.getPocketMachineCount(goal.machineType);
+        const actualCrafted = Math.min(goal.expectedQty, Math.max(0, pocketAfter - goal.pocketBefore));
+        if (actualCrafted > 0) {
+          this.craftedBudget[goal.machineType] =
+            (this.craftedBudget[goal.machineType] ?? 0) + actualCrafted;
+          this.machinesCrafted += actualCrafted;
+        }
         this.subGoal = null;
         this.snapshotDirty = true;
       } else {
@@ -747,14 +946,21 @@ export class CapytorioStarterTutorialRunner {
       const inFurnaceOutput = furnace.outputBuffer[goal.plate] ?? 0;
       const haveOre = this.engine.getPocketItemCount(goal.ore);
 
-      // Check if an automated drill for this ore is already placed and feeding the furnace
+      // Only skip hand-mining if the FULL automated ore delivery pipeline (drill + belt + inserter)
+      // is actually wired into this furnace AND ore hasn't stalled for >3s!
       const drillPatch =
         goal.ore === 'iron_ore' ? this.plan.patches.iron_ore : this.plan.patches.copper_ore;
-      const drillMachine = this.engine.getMachineAt(drillPatch.drillGx, drillPatch.drillGz);
-      const drillActive = Boolean(drillMachine && drillMachine.type === 'drill');
+      const pipelineConnected = this.isOrePipelineConnected(goal.ore);
+      if (inFurnaceInput > 0 || inFurnaceOutput > 0 || haveOre > 0) {
+        goal.noOreWaitSec = 0;
+      } else if (pipelineConnected) {
+        goal.noOreWaitSec += scaledDt;
+      }
+      const needsHandMinedOre =
+        (!pipelineConnected || goal.noOreWaitSec >= 3.0) &&
+        inFurnaceInput + inFurnaceOutput + haveOre < shortage;
 
-      // If furnace isn't fed by a drill and total ore in furnace + pocket is below shortage, hand-mine more ore!
-      if (!drillActive && inFurnaceInput + inFurnaceOutput + haveOre < shortage) {
+      if (needsHandMinedOre) {
         const oreNeeded = Math.max(4, shortage - inFurnaceInput - inFurnaceOutput);
         const arrivedMine = this.setWalkGoalToGrid(
           drillPatch.mineTile.gx,
@@ -772,6 +978,7 @@ export class CapytorioStarterTutorialRunner {
         const mined = this.engine.handMineAt(drillPatch.mineTile.gx, drillPatch.mineTile.gz, 2);
         if (mined) {
           this.oreHandMined += 2;
+          goal.noOreWaitSec = 0;
           this.host.onHandMineStrike?.(drillPatch.mineTile.gx, drillPatch.mineTile.gz, mined);
           this.actionCooldownSec = 0.36;
           this.snapshotDirty = true;
@@ -890,9 +1097,11 @@ export class CapytorioStarterTutorialRunner {
       this.actionCooldownSec = 0.34;
       this.advanceToNextAction();
     } else {
-      // If a tile was unexpectedly obstructed by the player during pause, skip gracefully instead of stalling
-      this.actionCooldownSec = 0.25;
-      this.advanceToNextAction();
+      // Pause with a clear explanation if a player-placed obstacle blocks a critical build tile
+      this.status = 'paused';
+      this.hasWalkTarget = false;
+      this.actionDetail = `Build tile blocked (${res.reason ?? 'obstructed'}) — clear tile and Resume, or Take Over.`;
+      this.emitSnapshotNow();
     }
   }
 
@@ -1014,9 +1223,17 @@ export class CapytorioStarterTutorialRunner {
 
     const allThreeLive =
       prod.ironGear >= 1 && prod.transportBelt >= 1 && prod.inserter >= 1;
-    // Finish once all 3 starter items have visibly reached their Supply Chests (with a generous safety timeout)
-    if (allThreeLive || this.verifyElapsedSec >= 45) {
+    // Finish once all 3 starter items have visibly reached their Supply Chests (with a truthful safety timeout)
+    if (allThreeLive) {
       this.finishTutorial();
+    } else if (this.verifyElapsedSec >= 65) {
+      const missing: string[] = [];
+      if (prod.ironGear < 1) missing.push('Gears');
+      if (prod.transportBelt < 1) missing.push('Belts');
+      if (prod.inserter < 1) missing.push('Inserters');
+      this.finishTutorial(
+        `Starter factory built — ${missing.join(', ')} still warming up. Take over and inspect the belts anytime.`
+      );
     }
   }
 

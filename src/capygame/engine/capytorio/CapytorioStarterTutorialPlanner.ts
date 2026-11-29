@@ -398,7 +398,7 @@ function collectDrillCandidates(
 ): DrillCandidate[] {
   const seenAnchors = new Set<string>();
   const candidates: DrillCandidate[] = [];
-  const sampleLimit = Math.min(oreTiles.length, 90);
+  const sampleLimit = Math.min(oreTiles.length, 180);
 
   for (let i = 0; i < sampleLimit; i++) {
     const ore = oreTiles[i];
@@ -419,7 +419,10 @@ function collectDrillCandidates(
           const dir = d as CapytorioDirection;
           const eject = computeMachineFrontEjectTile(gx, gz, 3, 3, dir);
           if (!isTileAvailable(engine, reserved, eject.targetGx, eject.targetGz)) continue;
-          const score = match.matchingTiles * 12 - centerDist * 1.4;
+          // Mildly prefer drills whose eject tile sits on clean ground (patch perimeter) so belts exit cleanly
+          const ejectIsOre = sampleCapytorioBaseResource(eject.targetGx, eject.targetGz) !== null;
+          const perimeterBonus = ejectIsOre ? 0 : 8;
+          const score = match.matchingTiles * 12 + perimeterBonus - centerDist * 1.1;
           candidates.push({
             gx,
             gz,
@@ -433,7 +436,30 @@ function collectDrillCandidates(
   }
 
   candidates.sort((a, b) => b.score - a.score);
-  return candidates.slice(0, maxCandidates);
+
+  // Preserve spatial & directional diversity across the patch perimeter so close hubs don't wipe out all candidates
+  const diverse: DrillCandidate[] = [];
+  const dirCounts = [0, 0, 0, 0];
+  const perDirQuota = Math.max(4, Math.floor(maxCandidates / 4));
+  const pickedKeys = new Set<string>();
+
+  for (let i = 0; i < candidates.length && diverse.length < maxCandidates; i++) {
+    const c = candidates[i];
+    if (dirCounts[c.dir] >= perDirQuota) continue;
+    const k = `${c.gx},${c.gz},${c.dir}`;
+    pickedKeys.add(k);
+    diverse.push(c);
+    dirCounts[c.dir]++;
+  }
+  for (let i = 0; i < candidates.length && diverse.length < maxCandidates; i++) {
+    const c = candidates[i];
+    const k = `${c.gx},${c.gz},${c.dir}`;
+    if (pickedKeys.has(k)) continue;
+    pickedKeys.add(k);
+    diverse.push(c);
+  }
+
+  return diverse;
 }
 
 function findBestCoalOutpost(
@@ -512,8 +538,53 @@ function findBestStoneOutpost(
   return best;
 }
 
+interface AStarNode {
+  gx: number;
+  gz: number;
+  dir: number; // -1 at start, 0..3 otherwise
+  g: number;
+  f: number;
+  parent: AStarNode | null;
+}
+
+function heapPush(heap: AStarNode[], node: AStarNode): void {
+  heap.push(node);
+  let idx = heap.length - 1;
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    if (heap[parent].f <= heap[idx].f) break;
+    const tmp = heap[parent];
+    heap[parent] = heap[idx];
+    heap[idx] = tmp;
+    idx = parent;
+  }
+}
+
+function heapPop(heap: AStarNode[]): AStarNode {
+  const top = heap[0];
+  const last = heap.pop()!;
+  if (heap.length > 0) {
+    heap[0] = last;
+    let idx = 0;
+    const len = heap.length;
+    while (true) {
+      const left = (idx << 1) + 1;
+      const right = left + 1;
+      let smallest = idx;
+      if (left < len && heap[left].f < heap[smallest].f) smallest = left;
+      if (right < len && heap[right].f < heap[smallest].f) smallest = right;
+      if (smallest === idx) break;
+      const tmp = heap[idx];
+      heap[idx] = heap[smallest];
+      heap[smallest] = tmp;
+      idx = smallest;
+    }
+  }
+  return top;
+}
+
 /**
- * Deterministic A* orthogonal belt router that avoids water, existing machines,
+ * Deterministic binary-heap A* orthogonal belt router that avoids water, existing machines,
  * Landing Pad apron, and reserved building footprints, with a mild turn penalty
  * so belts run cleanly along straight axes.
  */
@@ -522,7 +593,7 @@ export function routeOrthogonalBeltPath(
   start: GridCoord,
   goal: GridCoord,
   blocked: ReadonlySet<string>,
-  maxExpansions: number = 9500
+  maxExpansions: number = 22000
 ): GridCoord[] | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return [{ gx: start.gx, gz: start.gz }];
@@ -531,48 +602,31 @@ export function routeOrthogonalBeltPath(
   const startKey = tileKey(start.gx, start.gz);
   const goalKey = tileKey(goal.gx, goal.gz);
 
-  const minGx = Math.min(start.gx, goal.gx) - 24;
-  const maxGx = Math.max(start.gx, goal.gx) + 24;
-  const minGz = Math.min(start.gz, goal.gz) - 24;
-  const maxGz = Math.max(start.gz, goal.gz) + 24;
+  const minGx = Math.min(start.gx, goal.gx) - 48;
+  const maxGx = Math.max(start.gx, goal.gx) + 48;
+  const minGz = Math.min(start.gz, goal.gz) - 48;
+  const maxGz = Math.max(start.gz, goal.gz) + 48;
 
-  interface Node {
-    gx: number;
-    gz: number;
-    dir: number; // -1 at start, 0..3 otherwise
-    g: number;
-    f: number;
-    parent: Node | null;
-  }
-
-  const open: Node[] = [
-    {
-      gx: start.gx,
-      gz: start.gz,
-      dir: -1,
-      g: 0,
-      f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
-      parent: null,
-    },
-  ];
+  const open: AStarNode[] = [];
+  heapPush(open, {
+    gx: start.gx,
+    gz: start.gz,
+    dir: -1,
+    g: 0,
+    f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
+    parent: null,
+  });
   const bestG = new Map<string, number>();
   bestG.set(startKey, 0);
 
   let expansions = 0;
   while (open.length > 0 && expansions < maxExpansions) {
-    // Pop lowest f node
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i++) {
-      if (open[i].f < open[bestIdx].f) bestIdx = i;
-    }
-    const cur = open[bestIdx];
-    open[bestIdx] = open[open.length - 1];
-    open.pop();
+    const cur = heapPop(open);
     expansions++;
 
     if (cur.gx === goal.gx && cur.gz === goal.gz) {
       const path: GridCoord[] = [];
-      let n: Node | null = cur;
+      let n: AStarNode | null = cur;
       while (n) {
         path.push({ gx: n.gx, gz: n.gz });
         n = n.parent;
@@ -601,11 +655,126 @@ export function routeOrthogonalBeltPath(
       bestG.set(nKey, ng);
 
       const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
-      open.push({ gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+      heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
     }
   }
 
   return null;
+}
+
+function isHeroWalkTileSolid(engine: CapytorioFactoryEngine, gx: number, gz: number): boolean {
+  if (!isDryTile(gx, gz)) return true;
+  // Avoid walking straight through the parked UFO hull / Landing Pad center
+  if (Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 1 && Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 1) {
+    return true;
+  }
+  const m = engine.getMachineAt(gx, gz);
+  if (!m) return false;
+  // Belts, inserters, and underground tunnels are walkable without collision blocking
+  return m.type !== 'belt' && m.type !== 'inserter' && m.type !== 'tunnel';
+}
+
+/**
+ * Computes a simplified dry-land, obstacle-avoiding waypoint path for the autopilot Capybara
+ * so it steers cleanly around water, the parked UFO hull, and placed solid buildings.
+ */
+export function routeWalkableHeroPath(
+  engine: CapytorioFactoryEngine,
+  start: GridCoord,
+  goal: GridCoord,
+  arriveTileRadius: number = 1,
+  maxExpansions: number = 6500
+): GridCoord[] {
+  const startDist = Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz);
+  if (startDist <= arriveTileRadius) {
+    return [{ gx: goal.gx, gz: goal.gz }];
+  }
+
+  const minGx = Math.min(start.gx, goal.gx) - 32;
+  const maxGx = Math.max(start.gx, goal.gx) + 32;
+  const minGz = Math.min(start.gz, goal.gz) - 32;
+  const maxGz = Math.max(start.gz, goal.gz) + 32;
+
+  const open: AStarNode[] = [];
+  heapPush(open, {
+    gx: start.gx,
+    gz: start.gz,
+    dir: -1,
+    g: 0,
+    f: startDist,
+    parent: null,
+  });
+  const bestG = new Map<string, number>();
+  bestG.set(tileKey(start.gx, start.gz), 0);
+
+  let bestReached: AStarNode = open[0];
+  let bestReachedDist = startDist;
+  let expansions = 0;
+
+  while (open.length > 0 && expansions < maxExpansions) {
+    const cur = heapPop(open);
+    expansions++;
+
+    const distToGoal = Math.hypot(goal.gx - cur.gx, goal.gz - cur.gz);
+    if (distToGoal < bestReachedDist) {
+      bestReachedDist = distToGoal;
+      bestReached = cur;
+    }
+    if (distToGoal <= Math.max(0.5, arriveTileRadius)) {
+      bestReached = cur;
+      break;
+    }
+
+    for (let d = 0; d < 4; d++) {
+      const nx = cur.gx + CAPYTORIO_DIR_DX[d];
+      const nz = cur.gz + CAPYTORIO_DIR_DZ[d];
+      if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
+
+      const isGoal = nx === goal.gx && nz === goal.gz;
+      if (!isGoal && isHeroWalkTileSolid(engine, nx, nz)) continue;
+
+      const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.15 : 0;
+      const ng = cur.g + 1 + turnCost;
+      const nKey = tileKey(nx, nz);
+      const prevBest = bestG.get(nKey);
+      if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
+      bestG.set(nKey, ng);
+
+      const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
+      heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+    }
+  }
+
+  const raw: GridCoord[] = [];
+  let n: AStarNode | null = bestReached;
+  while (n) {
+    raw.push({ gx: n.gx, gz: n.gz });
+    n = n.parent;
+  }
+  raw.reverse();
+  if (raw.length <= 1) {
+    return [{ gx: goal.gx, gz: goal.gz }];
+  }
+
+  // Collapse collinear tiles into clean corner waypoints (skipping start tile)
+  const waypoints: GridCoord[] = [];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = raw[i - 1];
+    const cur = raw[i];
+    const next = raw[i + 1];
+    if (!next) {
+      waypoints.push(cur);
+    } else {
+      const dx1 = cur.gx - prev.gx;
+      const dz1 = cur.gz - prev.gz;
+      const dx2 = next.gx - cur.gx;
+      const dz2 = next.gz - cur.gz;
+      if (dx1 !== dx2 || dz1 !== dz2) {
+        waypoints.push(cur);
+      }
+    }
+  }
+  return waypoints.length > 0 ? waypoints : [{ gx: goal.gx, gz: goal.gz }];
 }
 
 function findDryStandTileNear(
@@ -682,9 +851,9 @@ export function planStarterFactoryForEngine(
   reserveRect(baseReserved, stoneOutpost.furnace.gx, stoneOutpost.furnace.gz, 2, 2);
   baseReserved.add(tileKey(stoneOutpost.chest.gx, stoneOutpost.chest.gz));
 
-  // 3. Collect top Iron & Copper drill candidates
-  const ironDrills = collectDrillCandidates(engine, oreTiles.iron_ore, 'iron_ore', baseReserved, 10);
-  const copperDrills = collectDrillCandidates(engine, oreTiles.copper_ore, 'copper_ore', baseReserved, 10);
+  // 3. Collect diverse Iron & Copper drill candidates across all 4 patch edges
+  const ironDrills = collectDrillCandidates(engine, oreTiles.iron_ore, 'iron_ore', baseReserved, 40);
+  const copperDrills = collectDrillCandidates(engine, oreTiles.copper_ore, 'copper_ore', baseReserved, 40);
   if (ironDrills.length === 0 || copperDrills.length === 0) {
     return {
       ok: false,
@@ -692,61 +861,92 @@ export function planStarterFactoryForEngine(
     };
   }
 
-  // 4. Search for the best dry, unobstructed 14x11 Starter Production Hub right between Iron & Copper
+  // 4. Search for the best dry, unobstructed 14x11 Starter Production Hub across midpoint, patches & Landing Pad
   const anchorIron = ironDrills[0];
   const anchorCopper = copperDrills[0];
   const idealCenterX = Math.round((anchorIron.gx + anchorCopper.gx) * 0.5);
   const idealCenterZ = Math.round((anchorIron.gz + anchorCopper.gz) * 0.5);
 
-  const candidateHubs: Array<{ hx: number; hz: number; priority: number }> = [];
-  for (let r = 0; r <= 40; r += 2) {
+  const candidateHubs: Array<{ hx: number; hz: number; priority: number; oreOverlap: number }> = [];
+  const seenHubs = new Set<string>();
+
+  const considerHub = (hx: number, hz: number): void => {
+    const key = tileKey(hx, hz);
+    if (seenHubs.has(key)) return;
+    seenHubs.add(key);
+    if (!isRectAvailable(engine, baseReserved, hx, hz, HUB_WIDTH, HUB_HEIGHT)) return;
+
+    // Strongly prefer clean ore-free ground so the hub never paves over close Iron/Copper patches
+    let oreOverlap = 0;
+    for (let ix = 0; ix < HUB_WIDTH; ix += 2) {
+      for (let iz = 0; iz < HUB_HEIGHT; iz += 2) {
+        if (sampleCapytorioBaseResource(hx + ix, hz + iz)) {
+          oreOverlap++;
+        }
+      }
+    }
+    const ironDist = Math.hypot(hx - anchorIron.gx, hz - anchorIron.gz);
+    const copperDist = Math.hypot(hx + 8 - anchorCopper.gx, hz - anchorCopper.gz);
+    const originDist = Math.hypot(hx + 6, hz + 5);
+    candidateHubs.push({
+      hx,
+      hz,
+      oreOverlap,
+      priority: ironDist + copperDist + originDist * 0.06 + oreOverlap * 28,
+    });
+  };
+
+  // Search around midpoint of Iron & Copper (wide enough to step cleanly outside close patches)
+  let cleanFound = 0;
+  for (let r = 0; r <= 56; r += 2) {
     for (let dz = -r; dz <= r; dz += 2) {
       for (let dx = -r; dx <= r; dx += 2) {
         if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
         const hx = idealCenterX + dx - Math.floor(HUB_WIDTH * 0.5);
         const hz = idealCenterZ + dz - Math.floor(HUB_HEIGHT * 0.5);
-        if (!isRectAvailable(engine, baseReserved, hx, hz, HUB_WIDTH, HUB_HEIGHT)) continue;
-        // Prefer hubs that don't pave over Iron/Copper ore tiles
-        let oreOverlapPenalty = 0;
-        for (let ix = 0; ix < HUB_WIDTH; ix += 2) {
-          for (let iz = 0; iz < HUB_HEIGHT; iz += 2) {
-            if (sampleCapytorioBaseResource(hx + ix, hz + iz)) {
-              oreOverlapPenalty += 6;
-            }
-          }
+        const prevLen = candidateHubs.length;
+        considerHub(hx, hz);
+        if (candidateHubs.length > prevLen && candidateHubs[candidateHubs.length - 1].oreOverlap === 0) {
+          cleanFound++;
         }
-        const ironDist = Math.hypot(hx - anchorIron.gx, hz - anchorIron.gz);
-        const copperDist = Math.hypot(hx + 8 - anchorCopper.gx, hz - anchorCopper.gz);
-        const originDist = Math.hypot(hx + 6, hz + 5);
-        candidateHubs.push({
-          hx,
-          hz,
-          priority: ironDist + copperDist + originDist * 0.05 + oreOverlapPenalty,
-        });
       }
     }
-    if (candidateHubs.length >= 28) break;
+    if (cleanFound >= 32 && candidateHubs.length >= 48) break;
   }
 
-  // Fallback with 1-tile step around origin if coarse grid was tight
-  if (candidateHubs.length === 0) {
-    for (let r = 3; r <= 34; r++) {
-      for (let dz = -r; dz <= r; dz++) {
-        for (let dx = -r; dx <= r; dx++) {
+  // Also search around Landing Pad (0, 0) and outside Iron/Copper if midpoint was cramped or watery
+  const fallbackCenters: GridCoord[] = [
+    { gx: 0, gz: 0 },
+    { gx: anchorIron.gx, gz: anchorIron.gz },
+    { gx: anchorCopper.gx, gz: anchorCopper.gz },
+  ];
+  for (let ci = 0; ci < fallbackCenters.length; ci++) {
+    const center = fallbackCenters[ci];
+    let addedHere = 0;
+    for (let r = 4; r <= 44 && addedHere < 18; r += 3) {
+      for (let dz = -r; dz <= r && addedHere < 18; dz += 3) {
+        for (let dx = -r; dx <= r && addedHere < 18; dx += 3) {
           if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-          const hx = dx - Math.floor(HUB_WIDTH * 0.5);
-          const hz = dz - Math.floor(HUB_HEIGHT * 0.5);
-          if (!isRectAvailable(engine, baseReserved, hx, hz, HUB_WIDTH, HUB_HEIGHT)) continue;
-          candidateHubs.push({
-            hx,
-            hz,
-            priority: Math.hypot(hx - anchorIron.gx, hz - anchorIron.gz) + Math.hypot(hx + 8 - anchorCopper.gx, hz - anchorCopper.gz),
-          });
-          if (candidateHubs.length >= 20) break;
+          const prevLen = candidateHubs.length;
+          considerHub(
+            center.gx + dx - Math.floor(HUB_WIDTH * 0.5),
+            center.gz + dz - Math.floor(HUB_HEIGHT * 0.5)
+          );
+          if (candidateHubs.length > prevLen) addedHere++;
         }
-        if (candidateHubs.length >= 20) break;
       }
-      if (candidateHubs.length >= 20) break;
+    }
+  }
+
+  // Fine 1-tile step fallback around origin if coarse rings were tight
+  if (candidateHubs.length === 0) {
+    for (let r = 3; r <= 42 && candidateHubs.length < 24; r++) {
+      for (let dz = -r; dz <= r && candidateHubs.length < 24; dz++) {
+        for (let dx = -r; dx <= r && candidateHubs.length < 24; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          considerHub(dx - Math.floor(HUB_WIDTH * 0.5), dz - Math.floor(HUB_HEIGHT * 0.5));
+        }
+      }
     }
   }
 
@@ -759,90 +959,135 @@ export function planStarterFactoryForEngine(
   let chosenCopperPath: GridCoord[] | null = null;
   let bestLayoutCost = Infinity;
 
-  const hubsToTest = candidateHubs.slice(0, 14);
+  const hubsToTest = candidateHubs.slice(0, 40);
   for (let hi = 0; hi < hubsToTest.length; hi++) {
     const hub = hubsToTest[hi];
     const hubReserved = new Set(baseReserved);
     reserveRect(hubReserved, hub.hx, hub.hz, HUB_WIDTH, HUB_HEIGHT);
 
-    // Pick closest compatible Iron & Copper drills that don't collide with this hub
-    let bestFe: DrillCandidate | null = null;
+    // Unused top-corridor tiles adjacent to Copper intake (hx+7, hz) and (hx+9..10, hz)
+    // can safely serve as belt entry approaches so Copper & Iron never deadlock each other
+    hubReserved.delete(tileKey(hub.hx + 7, hub.hz));
+    hubReserved.delete(tileKey(hub.hx + 9, hub.hz));
+    hubReserved.delete(tileKey(hub.hx + 10, hub.hz));
+
+    // Gather top 3 closest non-colliding Iron drills for this hub
+    const feCandidates: DrillCandidate[] = [];
     for (let i = 0; i < ironDrills.length; i++) {
       const d = ironDrills[i];
       if (!isRectAvailable(engine, hubReserved, d.gx, d.gz, 3, 3)) continue;
       if (!isTileAvailable(engine, hubReserved, d.eject.gx, d.eject.gz)) continue;
-      if (
-        !bestFe ||
-        Math.hypot(d.eject.gx - hub.hx, d.eject.gz - hub.hz) <
-          Math.hypot(bestFe.eject.gx - hub.hx, bestFe.eject.gz - hub.hz)
-      ) {
-        bestFe = d;
-      }
+      feCandidates.push(d);
     }
-    if (!bestFe) continue;
-
-    const withFe = new Set(hubReserved);
-    reserveRect(withFe, bestFe.gx, bestFe.gz, 3, 3);
-
-    let bestCu: DrillCandidate | null = null;
-    for (let i = 0; i < copperDrills.length; i++) {
-      const d = copperDrills[i];
-      if (!isRectAvailable(engine, withFe, d.gx, d.gz, 3, 3)) continue;
-      if (!isTileAvailable(engine, withFe, d.eject.gx, d.eject.gz)) continue;
-      if (
-        !bestCu ||
-        Math.hypot(d.eject.gx - (hub.hx + 8), d.eject.gz - hub.hz) <
-          Math.hypot(bestCu.eject.gx - (hub.hx + 8), bestCu.eject.gz - hub.hz)
-      ) {
-        bestCu = d;
-      }
-    }
-    if (!bestCu) continue;
-
-    const blockedAll = new Set(withFe);
-    reserveRect(blockedAll, bestCu.gx, bestCu.gz, 3, 3);
+    if (feCandidates.length === 0) continue;
+    feCandidates.sort(
+      (a, b) =>
+        Math.hypot(a.eject.gx - hub.hx, a.eject.gz - hub.hz) -
+        Math.hypot(b.eject.gx - hub.hx, b.eject.gz - hub.hz)
+    );
+    const topFe = feCandidates.slice(0, 3);
 
     const ironGoal: GridCoord = { gx: hub.hx, gz: hub.hz };
     const copperGoal: GridCoord = { gx: hub.hx + 8, gz: hub.hz };
 
-    // Try routing Iron first then Copper; if blocked, try Copper first then Iron
-    let fePath = routeOrthogonalBeltPath(engine, bestFe.eject, ironGoal, blockedAll);
-    let cuPath: GridCoord[] | null = null;
-    if (fePath) {
-      const blockedAfterFe = new Set(blockedAll);
-      for (let p = 0; p < fePath.length; p++) {
-        blockedAfterFe.add(tileKey(fePath[p].gx, fePath[p].gz));
+    let hubSucceeded = false;
+    for (let fi = 0; fi < topFe.length && !hubSucceeded; fi++) {
+      const bestFe = topFe[fi];
+      const withFe = new Set(hubReserved);
+      reserveRect(withFe, bestFe.gx, bestFe.gz, 3, 3);
+
+      const cuCandidates: DrillCandidate[] = [];
+      for (let i = 0; i < copperDrills.length; i++) {
+        const d = copperDrills[i];
+        if (!isRectAvailable(engine, withFe, d.gx, d.gz, 3, 3)) continue;
+        if (!isTileAvailable(engine, withFe, d.eject.gx, d.eject.gz)) continue;
+        cuCandidates.push(d);
       }
-      cuPath = routeOrthogonalBeltPath(engine, bestCu.eject, copperGoal, blockedAfterFe);
-    }
+      if (cuCandidates.length === 0) continue;
+      cuCandidates.sort(
+        (a, b) =>
+          Math.hypot(a.eject.gx - (hub.hx + 8), a.eject.gz - hub.hz) -
+          Math.hypot(b.eject.gx - (hub.hx + 8), b.eject.gz - hub.hz)
+      );
+      const topCu = cuCandidates.slice(0, 3);
 
-    if (!fePath || !cuPath) {
-      const cuFirst = routeOrthogonalBeltPath(engine, bestCu.eject, copperGoal, blockedAll);
-      if (cuFirst) {
-        const blockedAfterCu = new Set(blockedAll);
-        for (let p = 0; p < cuFirst.length; p++) {
-          blockedAfterCu.add(tileKey(cuFirst[p].gx, cuFirst[p].gz));
+      for (let ci = 0; ci < topCu.length && !hubSucceeded; ci++) {
+        const bestCu = topCu[ci];
+        const blockedAll = new Set(withFe);
+        reserveRect(blockedAll, bestCu.gx, bestCu.gz, 3, 3);
+
+        // Keep Copper's direct approach tile open when routing Iron first, and Iron's open when routing Copper first
+        const blockedForFeFirst = new Set(blockedAll);
+        if (bestFe.eject.gx !== hub.hx + 8 || bestFe.eject.gz !== hub.hz - 1) {
+          blockedForFeFirst.add(tileKey(hub.hx + 8, hub.hz - 1));
         }
-        const feSecond = routeOrthogonalBeltPath(engine, bestFe.eject, ironGoal, blockedAfterCu);
-        if (feSecond) {
-          fePath = feSecond;
-          cuPath = cuFirst;
+
+        let fePath = routeOrthogonalBeltPath(engine, bestFe.eject, ironGoal, blockedForFeFirst);
+        let cuPath: GridCoord[] | null = null;
+        if (fePath) {
+          const blockedAfterFe = new Set(blockedAll);
+          for (let p = 0; p < fePath.length; p++) {
+            blockedAfterFe.add(tileKey(fePath[p].gx, fePath[p].gz));
+          }
+          cuPath = routeOrthogonalBeltPath(engine, bestCu.eject, copperGoal, blockedAfterFe);
         }
+
+        // Try Copper-first while protecting Iron's approach tile
+        if (!fePath || !cuPath) {
+          const blockedForCuFirst = new Set(blockedAll);
+          if (bestCu.eject.gx !== hub.hx - 1 || bestCu.eject.gz !== hub.hz) {
+            blockedForCuFirst.add(tileKey(hub.hx - 1, hub.hz));
+          }
+          const cuFirst = routeOrthogonalBeltPath(engine, bestCu.eject, copperGoal, blockedForCuFirst);
+          if (cuFirst) {
+            const blockedAfterCu = new Set(blockedAll);
+            for (let p = 0; p < cuFirst.length; p++) {
+              blockedAfterCu.add(tileKey(cuFirst[p].gx, cuFirst[p].gz));
+            }
+            const feSecond = routeOrthogonalBeltPath(engine, bestFe.eject, ironGoal, blockedAfterCu);
+            if (feSecond) {
+              fePath = feSecond;
+              cuPath = cuFirst;
+            }
+          }
+        }
+
+        // Final unguarded fallback in case the protected tile itself was the only dry bridge
+        if (!fePath || !cuPath) {
+          const fePlain = routeOrthogonalBeltPath(engine, bestFe.eject, ironGoal, blockedAll);
+          if (fePlain) {
+            const blockedAfterFe = new Set(blockedAll);
+            for (let p = 0; p < fePlain.length; p++) {
+              blockedAfterFe.add(tileKey(fePlain[p].gx, fePlain[p].gz));
+            }
+            const cuPlain = routeOrthogonalBeltPath(engine, bestCu.eject, copperGoal, blockedAfterFe);
+            if (cuPlain) {
+              fePath = fePlain;
+              cuPath = cuPlain;
+            }
+          }
+        }
+
+        if (!fePath || !cuPath) continue;
+
+        const totalCost =
+          fePath.length +
+          cuPath.length +
+          hub.oreOverlap * 24 +
+          Math.hypot(hub.hx + 6, hub.hz + 5) * 0.25;
+        if (totalCost < bestLayoutCost) {
+          bestLayoutCost = totalCost;
+          chosenHub = { gx: hub.hx, gz: hub.hz };
+          chosenIronDrill = bestFe;
+          chosenCopperDrill = bestCu;
+          chosenIronPath = fePath;
+          chosenCopperPath = cuPath;
+        }
+        hubSucceeded = true;
       }
     }
-
-    if (!fePath || !cuPath) continue;
-
-    const totalCost =
-      fePath.length + cuPath.length + Math.hypot(hub.hx + 6, hub.hz + 5) * 0.25;
-    if (totalCost < bestLayoutCost) {
-      bestLayoutCost = totalCost;
-      chosenHub = { gx: hub.hx, gz: hub.hz };
-      chosenIronDrill = bestFe;
-      chosenCopperDrill = bestCu;
-      chosenIronPath = fePath;
-      chosenCopperPath = cuPath;
-    }
+    // Stop early once we have a crisp, short, ore-free layout
+    if (chosenHub && bestLayoutCost < 75) break;
   }
 
   if (
@@ -876,8 +1121,8 @@ export function planStarterFactoryForEngine(
 
   // Split Iron Ore branches inside the hub:
   // Splitter at (hx+1, hz+0, dir=1) splits incoming Iron Ore 50/50:
-  //   - Right branch (hx+2, hz+1) -> (hx+3, hz+1) -> (hx+3, hz+2) feeds Furnace #1 at (hx+0, hz+2)
-  //   - Left branch  (hx+2, hz+0) -> ... -> (hx+5, hz+0) feeds Furnace #2 at (hx+5, hz+2)
+  //   - Right branch (hx+2, hz+1) -> (hx+3, hz+1) -> (hx+3, hz+2) feeds Foundry #1 at (hx+0, hz+2) -> drops on dx=0 (Gear Assembler)
+  //   - Left branch  (hx+2, hz+0) -> (hx+3, hz+0) -> (hx+4, hz+0) feeds Foundry #2 at (hx+4, hz+2) -> drops directly on dx=4 (Belt Assembler + overflow to Inserter/Circuit)
   const ironRightBranchBelt: GridCoord[] = [
     { gx: hx + 2, gz: hz + 1 },
     { gx: hx + 3, gz: hz + 1 },
@@ -887,7 +1132,6 @@ export function planStarterFactoryForEngine(
     { gx: hx + 2, gz: hz },
     { gx: hx + 3, gz: hz },
     { gx: hx + 4, gz: hz },
-    { gx: hx + 5, gz: hz },
   ];
 
   // Iron Plate main bus: (hx+0, hz+4) -> ... -> (hx+11, hz+4) with final tile turning South (dir=2) so it never side-loads Copper Cable at (hx+12, hz+4)
@@ -1028,7 +1272,7 @@ export function planStarterFactoryForEngine(
           kind: 'place_machine',
           label: 'Placing Iron Electric Foundry #2',
           machineType: 'furnace',
-          gx: hx + 5,
+          gx: hx + 4,
           gz: hz + 2,
           dir: 2,
         },
@@ -1036,7 +1280,7 @@ export function planStarterFactoryForEngine(
           kind: 'place_machine',
           label: 'Placing Iron Ore Inserter #2',
           machineType: 'inserter',
-          gx: hx + 5,
+          gx: hx + 4,
           gz: hz + 1,
           dir: 2,
         },
@@ -1404,7 +1648,7 @@ export function planStarterFactoryForEngine(
       hubOrigin: chosenHub,
       ironFurnaceTiles: [
         { gx: hx, gz: hz + 2 },
-        { gx: hx + 5, gz: hz + 2 },
+        { gx: hx + 4, gz: hz + 2 },
       ],
       copperFurnaceTile: { gx: hx + 8, gz: hz + 2 },
       coalGeneratorTile: coalOutpost.generator,

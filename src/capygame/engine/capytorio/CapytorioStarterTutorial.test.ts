@@ -18,9 +18,14 @@ import {
   sampleCapytorioTerrain,
   setActiveCapytorioMapGen,
 } from './CapytorioTerrainGen';
-import { cloneCapytorioMapGenConfig } from './FactorioMapExchangeCodec';
+import {
+  cloneCapytorioMapGenConfig,
+  createCapytorioMapPreset,
+  type CapytorioMapPresetId,
+} from './FactorioMapExchangeCodec';
 import {
   planStarterFactoryForEngine,
+  routeWalkableHeroPath,
   STARTER_RESOURCE_TYPES,
 } from './CapytorioStarterTutorialPlanner';
 import {
@@ -28,14 +33,38 @@ import {
   computeRawMaterialsForMachine,
 } from './CapytorioStarterTutorialRunner';
 
-test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans water-free collision-free layouts across multiple Nauvis seeds', () => {
-  const seeds = [1337, 424242, 9876543, 20261129];
+function createEngineForSeed(
+  seed: number,
+  preset: CapytorioMapPresetId = 'default'
+): CapytorioFactoryEngine {
+  const engine = new CapytorioFactoryEngine();
+  const cfg = createCapytorioMapPreset(preset, seed);
+  engine.applyMapGenConfig(cfg, true);
+  return engine;
+}
+
+test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans water-free collision-free layouts across 25+ real Nauvis seeds and all 5 presets', () => {
+  const seeds = [
+    421337, 5999915, 1, 7, 42, 100, 1337, 2024, 7777, 12345,
+    54321, 99999, 123456, 314159, 424242, 654321, 777777, 999999,
+    1234567, 20261129, 3141592, 5555555, 8888888, 9876543, 13579246,
+  ];
+  const presets: CapytorioMapPresetId[] = [
+    'default',
+    'rich_resources',
+    'rail_world',
+    'island',
+    'desert_frontier',
+  ];
+
   try {
     for (const seed of seeds) {
-      const cfg = cloneCapytorioMapGenConfig(getActiveCapytorioMapGen());
-      cfg.seed = seed;
-      setActiveCapytorioMapGen(cfg);
-      const engine = new CapytorioFactoryEngine();
+      const engine = createEngineForSeed(seed, 'default');
+      assert.equal(
+        getActiveCapytorioMapGen().seed,
+        seed,
+        `Active map gen seed must actually be ${seed}`
+      );
 
       const res = planStarterFactoryForEngine(engine);
       assert.equal(res.ok, true, `Seed ${seed} should plan cleanly: ${res.reason ?? ''}`);
@@ -78,6 +107,48 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
 
       assert.equal(plan.phases.length, 9, 'Starter tutorial should contain 9 structured phases');
     }
+
+    // Also validate all 5 map-gen presets on representative seeds
+    for (const preset of presets) {
+      const engine = createEngineForSeed(421337, preset);
+      const res = planStarterFactoryForEngine(engine);
+      assert.equal(
+        res.ok,
+        true,
+        `Preset "${preset}" should plan cleanly: ${res.reason ?? ''}`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath navigates cleanly around solid buildings, water, and the UFO pad', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // Build a 3-building solid wall across z = 6 from x = -3 to x = 3
+    engine.placeMachine('assembler', -2, 6, 2);
+    engine.placeMachine('assembler', 1, 6, 2);
+
+    const path = routeWalkableHeroPath(engine, { gx: 0, gz: 3 }, { gx: 0, gz: 9 }, 0);
+    assert.ok(path && path.length >= 2, 'Should find a dry detour path around the solid wall');
+
+    for (const pt of path) {
+      assert.equal(
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(pt.gx, pt.gz)),
+        false,
+        `Waypoint (${pt.gx},${pt.gz}) must be on dry land`
+      );
+      const m = engine.getMachineAt(pt.gx, pt.gz);
+      assert.equal(
+        Boolean(m && (m.type === 'assembler' || m.type === 'furnace' || m.type === 'drill')),
+        false,
+        `Waypoint (${pt.gx},${pt.gz}) must not pass through solid machinery`
+      );
+    }
+    const last = path[path.length - 1];
+    assert.equal(last.gx, 0);
+    assert.equal(last.gz, 9);
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -99,135 +170,213 @@ test('CapytorioStarterTutorialPlanner: gracefully reports missing resource when 
   }
 });
 
-test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts every machine and builds a live factory producing gears, belts, inserters, stone bricks, and coal power', () => {
-  resetActiveCapytorioMapGenToDefault();
-  const engine = new CapytorioFactoryEngine();
+test('CapytorioStarterTutorialRunner: strictly hand-mines and pocket-crafts every machine and builds a live factory producing gears, belts, inserters, stone bricks, and coal power across multiple real seeds', () => {
+  // Covers default (421337), previously belt-starved (1), previously deadlocking (1337, 424242),
+  // and previously planner-blocked close/inverted patches (5999915).
+  const testSeeds = [421337, 5999915, 1, 1337, 424242];
 
-  // Record starter pocketMachines BEFORE running tutorial — strict hand-mine/pocket-craft
-  // must NEVER consume pre-existing starter machines without crafting replacements!
-  const starterMachinesBefore: Record<string, number> = {};
-  for (const m of CAPYTORIO_HOTBAR_ORDER) {
-    starterMachinesBefore[m] = engine.getPocketMachineCount(m);
-  }
+  try {
+    for (const seed of testSeeds) {
+      const engine = createEngineForSeed(seed, 'default');
 
-  // Simulate Capybara walking smoothly toward the autopilot's walkTarget
-  const hero = { x: 0, z: 4.35 };
-  let strikes = 0;
-  let placements = 0;
-  let completedSnap = null as ReturnType<CapytorioStarterTutorialRunner['getSnapshot']> | null;
-
-  const runner = new CapytorioStarterTutorialRunner(engine, {
-    getHeroLocalPos(out) {
-      out.x = hero.x;
-      out.z = hero.z;
-    },
-    onHandMineStrike() {
-      strikes++;
-    },
-    onMachinePlaced() {
-      placements++;
-    },
-    onCompleted(snap) {
-      completedSnap = snap;
-    },
-  });
-
-  // Verify pause, resume, speed, and manual-input pause transitions
-  const startSnap = runner.start();
-  assert.equal(startSnap.status, 'running');
-  runner.pause();
-  assert.equal(runner.getStatus(), 'paused');
-  runner.resume();
-  assert.equal(runner.getStatus(), 'running');
-  runner.pauseByManualInput();
-  assert.equal(runner.getStatus(), 'paused_by_input');
-  runner.resume();
-  runner.setSpeed(4);
-  assert.equal(runner.getSpeed(), 4);
-
-  // Step full simulation headlessly at 4x speed
-  const dt = 0.05;
-  const maxSteps = 5000;
-  for (let step = 0; step < maxSteps; step++) {
-    if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
-
-    const wt = runner.getWalkTarget();
-    if (wt) {
-      const dx = wt.localX - hero.x;
-      const dz = wt.localZ - hero.z;
-      const dist = Math.hypot(dx, dz);
-      const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
-      if (dist > 1e-4) {
-        hero.x += (dx / dist) * walkStep;
-        hero.z += (dz / dist) * walkStep;
+      // Record starter pocketMachines BEFORE running tutorial — strict hand-mine/pocket-craft
+      // must NEVER consume pre-existing starter machines without crafting replacements!
+      const starterMachinesBefore: Record<string, number> = {};
+      for (const m of CAPYTORIO_HOTBAR_ORDER) {
+        starterMachinesBefore[m] = engine.getPocketMachineCount(m);
       }
+
+      const hero = { x: 0, z: 4.35 };
+      let strikes = 0;
+      let placements = 0;
+      let completedSnap = null as ReturnType<CapytorioStarterTutorialRunner['getSnapshot']> | null;
+
+      const runner = new CapytorioStarterTutorialRunner(engine, {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+        onHandMineStrike() {
+          strikes++;
+        },
+        onMachinePlaced() {
+          placements++;
+        },
+        onCompleted(snap) {
+          completedSnap = snap;
+        },
+      });
+
+      const startSnap = runner.start();
+      assert.equal(startSnap.status, 'running', `Seed ${seed}: runner must start cleanly`);
+      assert.equal(startSnap.phaseTitles.length, 9, `Seed ${seed}: snapshot must expose all 9 phase titles`);
+
+      if (seed === 421337) {
+        // Verify pause, resume, speed, and manual-input pause transitions on default seed
+        runner.pause();
+        assert.equal(runner.getStatus(), 'paused');
+        runner.resume();
+        assert.equal(runner.getStatus(), 'running');
+        runner.pauseByManualInput();
+        assert.equal(runner.getStatus(), 'paused_by_input');
+        runner.resume();
+      }
+
+      runner.setSpeed(4);
+      assert.equal(runner.getSpeed(), 4);
+
+      const dt = 0.05;
+      const maxSteps = 6000;
+      for (let step = 0; step < maxSteps; step++) {
+        if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+
+        const wt = runner.getWalkTarget();
+        if (wt) {
+          const dx = wt.localX - hero.x;
+          const dz = wt.localZ - hero.z;
+          const dist = Math.hypot(dx, dz);
+          const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
+          if (dist > 1e-4) {
+            hero.x += (dx / dist) * walkStep;
+            hero.z += (dz / dist) * walkStep;
+          }
+        }
+
+        runner.tick(dt);
+        engine.step(dt * runner.getSpeed());
+      }
+
+      const finalSnap = runner.getSnapshot();
+      assert.equal(
+        finalSnap.status,
+        'completed',
+        `Seed ${seed}: expected autopilot to complete cleanly, got status=${finalSnap.status}, detail="${finalSnap.actionDetail}", reason="${finalSnap.blockedReason ?? ''}"`
+      );
+      assert.ok(completedSnap !== null, `Seed ${seed}: onCompleted callback must fire`);
+
+      // Strict hand-mining & pocket-crafting assertions:
+      assert.ok(strikes >= 10, `Seed ${seed}: expected real hand-mining strikes, got ${strikes}`);
+      assert.ok(placements >= 35, `Seed ${seed}: expected full starter factory machines placed, got ${placements}`);
+      assert.ok(
+        finalSnap.machinesCrafted >= finalSnap.machinesPlaced,
+        `Seed ${seed}: every placed machine must be strictly pocket-crafted: crafted=${finalSnap.machinesCrafted}, placed=${finalSnap.machinesPlaced}`
+      );
+      for (const m of CAPYTORIO_HOTBAR_ORDER) {
+        assert.ok(
+          engine.getPocketMachineCount(m as CapytorioMachineType) >= starterMachinesBefore[m],
+          `Seed ${seed}: pre-existing starter stock for ${m} should never be drained below ${starterMachinesBefore[m]}, got ${engine.getPocketMachineCount(m as CapytorioMachineType)}`
+        );
+      }
+
+      // Verify the live factory actually produces ALL 4 starter items + Coal Steam Power!
+      const plan = runner.getPlan()!;
+      const coalGen = engine.getMachineAt(plan.coalGeneratorTile.gx, plan.coalGeneratorTile.gz);
+      assert.ok(coalGen && coalGen.type === 'generator', `Seed ${seed}: Coal Steam Generator must be built`);
+      assert.ok(coalGen.fuelTimer > 0, `Seed ${seed}: Coal Steam Generator should be actively burning Coal`);
+      assert.ok(
+        engine.powerSupplyMw >= 17.5,
+        `Seed ${seed}: expected boosted power >= 17.5 MW, got ${engine.powerSupplyMw}`
+      );
+
+      // Run a short extra window to confirm steady-state supply chest production
+      for (let i = 0; i < 120; i++) {
+        engine.step(0.1);
+      }
+      const gearChest = engine.getMachineAt(plan.outputChests.ironGear.gx, plan.outputChests.ironGear.gz);
+      const beltChest = engine.getMachineAt(plan.outputChests.transportBelt.gx, plan.outputChests.transportBelt.gz);
+      const insChest = engine.getMachineAt(plan.outputChests.inserter.gx, plan.outputChests.inserter.gz);
+      const stoneChest = engine.getMachineAt(plan.outputChests.stoneBrick.gx, plan.outputChests.stoneBrick.gz);
+
+      assert.ok(
+        (gearChest?.outputBuffer.iron_gear ?? 0) >= 1,
+        `Seed ${seed}: Gear Supply Chest must accumulate iron_gear`
+      );
+      assert.ok(
+        (beltChest?.outputBuffer.transport_belt ?? 0) >= 1,
+        `Seed ${seed}: Belt Supply Chest must accumulate transport_belt`
+      );
+      assert.ok(
+        (insChest?.outputBuffer.inserter ?? 0) >= 1,
+        `Seed ${seed}: Inserter Supply Chest must accumulate inserter`
+      );
+      assert.ok(
+        (stoneChest?.outputBuffer.stone_brick ?? 0) >= 1,
+        `Seed ${seed}: Stone Brick Supply Chest must accumulate stone_brick`
+      );
+
+      // Verify stop / Take Over returns cleanly to idle while keeping the live factory intact
+      const machineCountBeforeStop = engine.machines.size;
+      runner.stop();
+      assert.equal(runner.getStatus(), 'idle');
+      assert.equal(
+        engine.machines.size,
+        machineCountBeforeStop,
+        `Seed ${seed}: factory stays live after Take Over`
+      );
     }
 
-    runner.tick(dt);
-    engine.step(dt * runner.getSpeed());
+    // Verify computeRawMaterialsForMachine helper sanity
+    const asmReq = computeRawMaterialsForMachine('assembler', 1);
+    assert.equal(asmReq.iron_plate, 5);
+    assert.equal(asmReq.copper_plate, 2);
+
+    // Sanity check world-to-local coordinate consistency
+    assert.equal(capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X, 0);
+    assert.equal(capytorioGridToWorldZ(0) - CAPYTORIO_WORLD_ORIGIN_Z, 0);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
   }
+});
 
-  const finalSnap = runner.getSnapshot();
-  assert.equal(
-    finalSnap.status,
-    'completed',
-    `Expected autopilot to complete cleanly, got status=${finalSnap.status}, detail="${finalSnap.actionDetail}", reason="${finalSnap.blockedReason ?? ''}"`
-  );
-  assert.ok(completedSnap !== null, 'onCompleted callback must fire');
+test('CapytorioStarterTutorialRunner: protects starter pocket stock if player cancels a queued craft mid-tutorial', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const starterDrillsBefore = engine.getPocketMachineCount('drill');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.start();
+    runner.setSpeed(4);
 
-  // Strict hand-mining & pocket-crafting assertions:
-  assert.ok(strikes >= 10, `Expected real hand-mining strikes, got ${strikes}`);
-  assert.ok(placements >= 35, `Expected full starter factory machines placed, got ${placements}`);
-  assert.ok(
-    finalSnap.machinesCrafted >= finalSnap.machinesPlaced,
-    `Every placed machine must be strictly pocket-crafted: crafted=${finalSnap.machinesCrafted}, placed=${finalSnap.machinesPlaced}`
-  );
-  for (const m of CAPYTORIO_HOTBAR_ORDER) {
+    let cancelledOnce = false;
+    const dt = 0.05;
+    for (let step = 0; step < 3000; step++) {
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        const dx = wt.localX - hero.x;
+        const dz = wt.localZ - hero.z;
+        const dist = Math.hypot(dx, dz);
+        const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
+        if (dist > 1e-4) {
+          hero.x += (dx / dist) * walkStep;
+          hero.z += (dz / dist) * walkStep;
+        }
+      }
+      runner.tick(dt);
+      // Cancel the very first drill craft in the queue to simulate player cancelling it manually
+      if (!cancelledOnce && engine.craftingQueue.length > 0) {
+        const drillCraft = engine.craftingQueue.find(
+          (q) => q.kind === 'machine' && q.machineType === 'drill'
+        );
+        if (drillCraft) {
+          engine.cancelCraftQueueItem(drillCraft.uid);
+          cancelledOnce = true;
+        }
+      }
+      engine.step(dt * runner.getSpeed());
+    }
+
+    assert.equal(cancelledOnce, true, 'Test should have cancelled at least one queued drill craft');
     assert.ok(
-      engine.getPocketMachineCount(m as CapytorioMachineType) >= starterMachinesBefore[m],
-      `Pre-existing starter stock for ${m} should never be drained below ${starterMachinesBefore[m]}, got ${engine.getPocketMachineCount(m as CapytorioMachineType)}`
+      engine.getPocketMachineCount('drill') >= starterDrillsBefore,
+      `Starter drill stock must remain >= ${starterDrillsBefore} even after a cancelled craft, got ${engine.getPocketMachineCount('drill')}`
     );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
   }
-
-  // Verify the live factory actually produces Gears, Belts, Inserters, Stone Bricks & Coal Steam Power!
-  const plan = runner.getPlan()!;
-  const coalGen = engine.getMachineAt(plan.coalGeneratorTile.gx, plan.coalGeneratorTile.gz);
-  assert.ok(coalGen && coalGen.type === 'generator', 'Coal Steam Generator must be built');
-  assert.ok(coalGen.fuelTimer > 0, 'Coal Steam Generator should be actively burning Coal');
-  assert.ok(engine.powerSupplyMw >= 17.5, `Expected boosted power >= 17.5 MW, got ${engine.powerSupplyMw}`);
-
-  // Run an extra 20 simulated seconds to verify steady-state supply chest production
-  for (let i = 0; i < 200; i++) {
-    engine.step(0.1);
-  }
-  const gearChest = engine.getMachineAt(plan.outputChests.ironGear.gx, plan.outputChests.ironGear.gz);
-  const beltChest = engine.getMachineAt(plan.outputChests.transportBelt.gx, plan.outputChests.transportBelt.gz);
-  const insChest = engine.getMachineAt(plan.outputChests.inserter.gx, plan.outputChests.inserter.gz);
-  const stoneChest = engine.getMachineAt(plan.outputChests.stoneBrick.gx, plan.outputChests.stoneBrick.gz);
-
-  assert.ok((gearChest?.outputBuffer.iron_gear ?? 0) >= 1, 'Gear Supply Chest must accumulate iron_gear');
-  assert.ok(
-    (beltChest?.outputBuffer.transport_belt ?? 0) >= 1,
-    'Belt Supply Chest must accumulate transport_belt'
-  );
-  assert.ok((insChest?.outputBuffer.inserter ?? 0) >= 1, 'Inserter Supply Chest must accumulate inserter');
-  assert.ok(
-    (stoneChest?.outputBuffer.stone_brick ?? 0) >= 1,
-    'Stone Brick Supply Chest must accumulate stone_brick'
-  );
-
-  // Verify computeRawMaterialsForMachine helper sanity
-  const asmReq = computeRawMaterialsForMachine('assembler', 1);
-  assert.equal(asmReq.iron_plate, 5);
-  assert.equal(asmReq.copper_plate, 2);
-
-  // Verify stop / Take Over returns cleanly to idle while keeping the live factory intact
-  const machineCountBeforeStop = engine.machines.size;
-  runner.stop();
-  assert.equal(runner.getStatus(), 'idle');
-  assert.equal(engine.machines.size, machineCountBeforeStop, 'Factory stays live after Take Over');
-
-  // Sanity check world-to-local coordinate consistency
-  assert.equal(capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X, 0);
-  assert.equal(capytorioGridToWorldZ(0) - CAPYTORIO_WORLD_ORIGIN_Z, 0);
 });

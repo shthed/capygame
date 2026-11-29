@@ -2,6 +2,15 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.25.2] - 2026-11-29
+
+- Fixed Smart Starter Factory Tutorial planning failures on close or inverted Nauvis resource layouts (including seed `5999915`) by upgrading `CapytorioStarterTutorialPlanner.ts` with multi-directional perimeter drill diversity, an ore-avoiding multi-anchor hub search, a binary-heap A* belt router with wider search bounds, and open top-corridor Copper approach protection.
+- Fixed starter smelting deadlocks in Phases 2 and 4 (`CapytorioStarterTutorialRunner.ts`) by requiring full drill-to-furnace belt connectivity before skipping hand-mining, adding a 3-second no-ore smelting watchdog, and adding a Copper-to-Electric-Foundry smelting fallback.
+- Fixed Transport Belt Assembler Iron Plate starvation by repositioning Iron Foundry #2 from `hx+5` to `hx+4` so Iron Plates land directly on the Belt Assembler feed tile and overflow to Inserter and Electronic Circuit production, ensuring all four starter outputs (Iron Gears, Transport Belts, Smart Inserters, and Stone Bricks) produce reliably across seeds.
+- Added obstacle-avoiding A* hero waypoint pathfinding (`routeWalkableHeroPath`) with stuck-recovery sidestepping, craft-cancellation starter-stock protection in `wait_craft`, paused-with-explanation handling on blocked build tiles, and automatic autopilot pause on manual build, mine, demolish, belt-drag, or drawer/modal interactions (`PlayStyleManager.ts`, `CapyGameView.tsx`).
+- Improved mobile readability and recovery in `CapytorioTutorialDirectorBar.tsx` with wrapped error/paused captions, `Retry` and `World Gen` recovery controls when blocked, live readiness counts for all four starter outputs, and a collapsible 9-step phase checklist.
+- Fixed real-seed map generation setup in `CapytorioStarterTutorial.test.ts` and expanded unit coverage across 25+ real Nauvis seeds, all 5 World Gen presets, multi-seed end-to-end 4-output factory runs, obstacle-avoiding hero pathfinding, and craft-cancellation protection.
+
 ## [1.25.1] - 2026-11-29
 
 - Fixed an uncaught `TypeError: Cannot read properties of undefined (reading 'isReady')` inside Three.js r182's `WebGLRenderer.compileAsync` (`checkMaterialsReady`) when a material or renderer is disposed or loses WebGL context while background shader prewarming timers are in flight.

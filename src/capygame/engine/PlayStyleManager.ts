@@ -7058,6 +7058,10 @@ export class PlayStyleManager {
     this.capytorioStarterTutorial?.pause();
   }
 
+  public pauseCapytorioStarterTutorialByInput(): void {
+    this.capytorioStarterTutorial?.pauseByManualInput();
+  }
+
   public resumeCapytorioStarterTutorial(): void {
     if (!this.capytorioStarterTutorial) return;
     this.capytorioWalkHomeActive = false;
@@ -7160,6 +7164,7 @@ export class PlayStyleManager {
     if (!this.capytorioEngine) return null;
     const mined = this.capytorioEngine.handMineAt(gx, gz, 2);
     if (mined) {
+      this.pauseCapytorioStarterTutorialByInput();
       const meta = this.capytorioRuntime?.getCapytorioItemMeta(mined);
       AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
       this.vfxEngine?.emitBurst(
@@ -7407,6 +7412,7 @@ export class PlayStyleManager {
     if (!this.capytorioEngine) return null;
     const removed = this.capytorioEngine.demolishAt(gx, gz);
     if (removed) {
+      this.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioDemolish();
       this.capytorioEngine.inspectTileAt(gx, gz);
       this.markCapytorioDirty();
@@ -7546,6 +7552,7 @@ export class PlayStyleManager {
     const res = this.capytorioEngine.pasteBlueprintAtAnchor();
     const totalApplied = res.placedCount + res.updatedRecipesCount;
     if (totalApplied > 0) {
+      this.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioBlueprint('paste', totalApplied);
       this.vfxEngine?.emitBurst(
         capytorioGridToWorldX(res.anchorGx),
@@ -7707,6 +7714,7 @@ export class PlayStyleManager {
     if (tool === 'demolish') {
       const removed = this.capytorioEngine.demolishAt(gx, gz);
       if (removed) {
+        this.pauseCapytorioStarterTutorialByInput();
         AudioService.playCapytorioDemolish();
         this.markCapytorioDirty();
         return {
@@ -7751,6 +7759,7 @@ export class PlayStyleManager {
 
       const mined = this.capytorioEngine.handMineAt(gx, gz, 2);
       if (mined) {
+        this.pauseCapytorioStarterTutorialByInput();
         const meta = this.capytorioRuntime.getCapytorioItemMeta(mined);
         const amt = mined === 'orange' ? 3 : 2;
         AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
@@ -7812,6 +7821,7 @@ export class PlayStyleManager {
       this.capytorioEngine.selectedDir
     );
     if (res.ok) {
+      this.pauseCapytorioStarterTutorialByInput();
       if (existing) {
         AudioService.playCapytorioRotate();
       } else {
@@ -7852,6 +7862,7 @@ export class PlayStyleManager {
       this.capytorioEngine.hoveredGz
     );
     if (removed) {
+      this.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioDemolish();
       this.markCapytorioDirty();
       this.emitTelemetry();
@@ -8099,6 +8110,7 @@ export class PlayStyleManager {
     // 2. Hand-mine ore or chop tree at hovered cursor
     const cursorOre = this.capytorioEngine.handMineAt(curGx, curGz, 2);
     if (cursorOre) {
+      this.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return {
@@ -8137,6 +8149,7 @@ export class PlayStyleManager {
       for (let dz = -1; dz <= 1; dz++) {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
+          this.pauseCapytorioStarterTutorialByInput();
           AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return {
@@ -8158,6 +8171,7 @@ export class PlayStyleManager {
       2
     );
     if (cursorOre) {
+      this.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return cursorOre;
@@ -8168,6 +8182,7 @@ export class PlayStyleManager {
       for (let dz = -1; dz <= 1; dz++) {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
+          this.pauseCapytorioStarterTutorialByInput();
           AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return ore;
@@ -8297,6 +8312,7 @@ export class PlayStyleManager {
     if (tool === 'demolish') {
       const removed = this.capytorioEngine.demolishAt(gx, gz);
       if (removed) {
+        this.pauseCapytorioStarterTutorialByInput();
         AudioService.playCapytorioDemolish();
         this.markCapytorioDirty();
         this.emitTelemetry();
@@ -8324,6 +8340,7 @@ export class PlayStyleManager {
       alignPrevTile
     );
     if (res.ok) {
+      this.pauseCapytorioStarterTutorialByInput();
       const resolvedTool = this.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
       AudioService.playCapytorioPlace(resolvedTool?.baseType ?? tool, true);
       this.vfxEngine?.emitBurst(
@@ -8421,6 +8438,7 @@ export class PlayStyleManager {
       this.capytorioEngine.hoveredGz
     );
     if (res.changed) {
+      this.pauseCapytorioStarterTutorialByInput();
       if (res.placedDelta > 0) {
         AudioService.playCapytorioPlace('belt', true);
       } else if (res.reorientedDelta > 0) {
