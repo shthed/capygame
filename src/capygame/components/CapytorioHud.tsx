@@ -45,7 +45,10 @@ import {
   type CapytorioUiSnapshot,
 } from '../engine/CapytorioFactoryEngine';
 import type { FactorioBlueprintImportResult } from '../engine/FactorioBlueprintCodec';
-import type { CapytorioMapGenConfig } from '../engine/capytorio/FactorioMapExchangeCodec';
+import type {
+  ApplyCapytorioMapGenOptions,
+  CapytorioMapGenConfig,
+} from '../engine/capytorio/FactorioMapExchangeCodec';
 import {
   canRequestProgrammaticFocus,
   readDocumentFocusState,
@@ -207,7 +210,11 @@ export interface CapytorioHudProps {
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
   onRepairMachine?: (gx: number, gz: number) => void;
-  onApplyMapGen?: (config: CapytorioMapGenConfig, resetFactory: boolean) => void;
+  onApplyMapGen?: (
+    config: CapytorioMapGenConfig,
+    resetFactory: boolean,
+    options?: ApplyCapytorioMapGenOptions
+  ) => void;
   onDownloadSaveBackup?: () => void;
   showToast: (msg: string) => void;
 }

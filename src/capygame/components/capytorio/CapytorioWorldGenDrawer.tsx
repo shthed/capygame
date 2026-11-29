@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -13,6 +13,7 @@ import {
 import {
   CAPYTORIO_MAP_PRESETS,
   FACTORIO_RESOURCE_IDS,
+  areCapytorioMapGenConfigsEqual,
   cloneCapytorioMapGenConfig,
   createCapytorioMapPreset,
   decodeFactorioMapExchangeString,
@@ -20,8 +21,10 @@ import {
   generateRandomCapytorioSeed,
   sanitizeCapytorioMapGenConfig,
   sanitizeSeed,
+  type ApplyCapytorioMapGenOptions,
   type CapytorioMapGenConfig,
   type CapytorioMapPresetId,
+  type CapytorioMapType,
   type FactorioAutoplaceControl,
   type FactorioResourceId,
 } from '../../engine/capytorio/FactorioMapExchangeCodec';
@@ -32,6 +35,13 @@ import {
   FACTORIO_PANEL_FRAME,
   FACTORIO_WELL,
 } from './CapytorioTooltip';
+import {
+  createWorldGenActiveSyncState,
+  createWorldGenSliderDebouncer,
+  recordWorldGenSelfApply,
+  reconcileWorldGenActiveProp,
+  type WorldGenSliderDebouncer,
+} from './CapytorioWorldGenSync';
 
 type WorldGenSubTab = 'seed' | 'terrain' | 'resources';
 
@@ -61,46 +71,32 @@ function formatBias(val: number): string {
   return `${pct > 0 ? '+' : ''}${pct}%`;
 }
 
-function configsEqual(a: CapytorioMapGenConfig, b: CapytorioMapGenConfig): boolean {
-  if (
-    a.seed !== b.seed ||
-    a.preset !== b.preset ||
-    a.mapType !== b.mapType ||
-    Math.abs(a.waterScale - b.waterScale) > 0.001 ||
-    Math.abs(a.waterCoverage - b.waterCoverage) > 0.001 ||
-    Math.abs(a.startingArea - b.startingArea) > 0.001 ||
-    Math.abs(a.moistureScale - b.moistureScale) > 0.001 ||
-    Math.abs(a.moistureBias - b.moistureBias) > 0.001 ||
-    Math.abs(a.auxScale - b.auxScale) > 0.001 ||
-    Math.abs(a.auxBias - b.auxBias) > 0.001 ||
-    Math.abs(a.treesFrequency - b.treesFrequency) > 0.001 ||
-    Math.abs(a.treesSize - b.treesSize) > 0.001
-  ) {
-    return false;
-  }
-  for (const id of FACTORIO_RESOURCE_IDS) {
-    const ra = a.resources[id];
-    const rb = b.resources[id];
-    if (
-      Math.abs(ra.frequency - rb.frequency) > 0.001 ||
-      Math.abs(ra.size - rb.size) > 0.001 ||
-      Math.abs(ra.richness - rb.richness) > 0.001
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
+const configsEqual = areCapytorioMapGenConfigsEqual;
 
 export interface CapytorioWorldGenDrawerProps {
   activeConfig: CapytorioMapGenConfig;
   machineCount: number;
   isTopBarVisible: boolean;
-  onApplyMapGen: (config: CapytorioMapGenConfig, resetFactory: boolean) => void;
+  onApplyMapGen: (
+    config: CapytorioMapGenConfig,
+    resetFactory: boolean,
+    options?: ApplyCapytorioMapGenOptions
+  ) => void;
   onDownloadSaveBackup: () => void;
   onClose: () => void;
   showToast: (msg: string) => void;
 }
+
+type TerrainSliderField =
+  | 'waterScale'
+  | 'waterCoverage'
+  | 'startingArea'
+  | 'moistureScale'
+  | 'moistureBias'
+  | 'auxScale'
+  | 'auxBias'
+  | 'treesFrequency'
+  | 'treesSize';
 
 export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = ({
   activeConfig,
@@ -128,42 +124,131 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   const hasBuiltFactory = machineCount > 0;
   const isDirty = !configsEqual(draft, activeConfig);
 
-  // Keep draft synced when activeConfig changes externally (e.g., save restore)
+  const activeSyncRef = useRef(createWorldGenActiveSyncState(activeConfig));
+  const draftRef = useRef<CapytorioMapGenConfig>(draft);
+  const hasBuiltFactoryRef = useRef<boolean>(hasBuiltFactory);
+  hasBuiltFactoryRef.current = hasBuiltFactory;
+  const onApplyMapGenRef = useRef(onApplyMapGen);
+  onApplyMapGenRef.current = onApplyMapGen;
+  const windowReleaseCleanupRef = useRef<(() => void) | null>(null);
+
+  const detachWindowReleaseListeners = useCallback(() => {
+    windowReleaseCleanupRef.current?.();
+    windowReleaseCleanupRef.current = null;
+  }, []);
+
+  const sliderDebouncerRef = useRef<WorldGenSliderDebouncer | null>(null);
+  if (!sliderDebouncerRef.current) {
+    sliderDebouncerRef.current = createWorldGenSliderDebouncer({
+      onApply: (cfg, options) => {
+        detachWindowReleaseListeners();
+        if (hasBuiltFactoryRef.current) return;
+        if (
+          activeSyncRef.current.inFlightSelfApplies.length === 0 &&
+          configsEqual(cfg, activeSyncRef.current.lastSyncedActive)
+        ) {
+          return;
+        }
+        recordWorldGenSelfApply(activeSyncRef.current, cfg);
+        onApplyMapGenRef.current(cfg, true, options);
+      },
+    });
+  }
+
+  const flushPendingSliderApply = useCallback(() => {
+    detachWindowReleaseListeners();
+    sliderDebouncerRef.current?.flush();
+  }, [detachWindowReleaseListeners]);
+
+  const cancelPendingSliderApply = useCallback(() => {
+    detachWindowReleaseListeners();
+    sliderDebouncerRef.current?.cancel();
+  }, [detachWindowReleaseListeners]);
+
+  const attachWindowReleaseListeners = useCallback(() => {
+    if (windowReleaseCleanupRef.current !== null || typeof window === 'undefined') return;
+    const handleRelease = () => {
+      flushPendingSliderApply();
+    };
+    window.addEventListener('pointerup', handleRelease, true);
+    window.addEventListener('pointercancel', handleRelease, true);
+    window.addEventListener('touchend', handleRelease, true);
+    windowReleaseCleanupRef.current = () => {
+      window.removeEventListener('pointerup', handleRelease, true);
+      window.removeEventListener('pointercancel', handleRelease, true);
+      window.removeEventListener('touchend', handleRelease, true);
+    };
+  }, [flushPendingSliderApply]);
+
+  const scheduleSliderApply = useCallback(
+    (clean: CapytorioMapGenConfig) => {
+      sliderDebouncerRef.current?.schedule(clean);
+      attachWindowReleaseListeners();
+    },
+    [attachWindowReleaseListeners]
+  );
+
+  // Only re-sync draft when activeConfig genuinely changes by value (not on telemetry object-ref ticks)
   useEffect(() => {
-    setDraft(cloneCapytorioMapGenConfig(activeConfig));
-    setSeedInput(String(activeConfig.seed));
+    const syncResult = reconcileWorldGenActiveProp(activeSyncRef.current, activeConfig);
+    if (!syncResult.shouldSyncDraft) return;
+    cancelPendingSliderApply();
+    draftRef.current = syncResult.syncedConfig;
+    setDraft(syncResult.syncedConfig);
+    setSeedInput(String(syncResult.syncedConfig.seed));
     setConfirmResetOpen(false);
-  }, [activeConfig]);
+  }, [activeConfig, cancelPendingSliderApply]);
+
+  // Cancel any pending live-preview timer immediately if buildings are placed
+  useEffect(() => {
+    if (hasBuiltFactory) {
+      cancelPendingSliderApply();
+    }
+  }, [hasBuiltFactory, cancelPendingSliderApply]);
+
+  // Guarantee zero leaked timers or window release listeners on unmount
+  useEffect(() => {
+    return () => {
+      cancelPendingSliderApply();
+    };
+  }, [cancelPendingSliderApply]);
+
+  const applyDiscreteMapGen = (clean: CapytorioMapGenConfig) => {
+    recordWorldGenSelfApply(activeSyncRef.current, clean);
+    onApplyMapGenRef.current(clean, true);
+  };
 
   const commitOrStage = (next: CapytorioMapGenConfig, forceInstantWhenEmpty = true) => {
+    cancelPendingSliderApply();
     const clean = sanitizeCapytorioMapGenConfig(next);
+    draftRef.current = clean;
     setDraft(clean);
     setSeedInput(String(clean.seed));
     setConfirmResetOpen(false);
-    if (!hasBuiltFactory && forceInstantWhenEmpty) {
-      onApplyMapGen(clean, true);
+    if (!hasBuiltFactoryRef.current && forceInstantWhenEmpty) {
+      applyDiscreteMapGen(clean);
     }
   };
 
   const handleSelectPreset = (presetId: CapytorioMapPresetId) => {
-    const next = createCapytorioMapPreset(presetId, draft.seed);
+    const next = createCapytorioMapPreset(presetId, draftRef.current.seed);
     setExchangeFeedback(null);
     commitOrStage(next, true);
   };
 
   const handleRandomizeSeed = () => {
     const nextSeed = generateRandomCapytorioSeed();
-    const next = cloneCapytorioMapGenConfig(draft);
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
     next.seed = nextSeed;
     setExchangeFeedback(null);
     commitOrStage(next, true);
   };
 
   const handleSeedCommit = () => {
-    const nextSeed = sanitizeSeed(seedInput, draft.seed);
+    const nextSeed = sanitizeSeed(seedInput, draftRef.current.seed);
     setSeedInput(String(nextSeed));
-    if (nextSeed === draft.seed) return;
-    const next = cloneCapytorioMapGenConfig(draft);
+    if (nextSeed === draftRef.current.seed) return;
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
     next.seed = nextSeed;
     commitOrStage(next, true);
   };
@@ -197,7 +282,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     setIsBusy(true);
     setExchangeFeedback(null);
     try {
-      const encoded = await encodeFactorioMapExchangeString(draft);
+      const encoded = await encodeFactorioMapExchangeString(draftRef.current);
       setExchangeInput(encoded);
       let copied = false;
       try {
@@ -225,14 +310,24 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     }
   };
 
-  const updateTerrainField = <K extends keyof CapytorioMapGenConfig>(
-    key: K,
-    value: CapytorioMapGenConfig[K]
-  ) => {
-    const next = cloneCapytorioMapGenConfig(draft);
-    next[key] = value;
+  const handleSelectMapType = (mode: CapytorioMapType) => {
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
+    next.mapType = mode;
     next.preset = 'custom';
     commitOrStage(next, true);
+  };
+
+  const updateTerrainSliderField = (key: TerrainSliderField, value: number) => {
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
+    next[key] = value;
+    next.preset = 'custom';
+    const clean = sanitizeCapytorioMapGenConfig(next);
+    draftRef.current = clean;
+    setDraft(clean);
+    setConfirmResetOpen(false);
+    if (!hasBuiltFactoryRef.current) {
+      scheduleSliderApply(clean);
+    }
   };
 
   const updateResourceField = (
@@ -240,24 +335,32 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     field: keyof FactorioAutoplaceControl,
     value: number
   ) => {
-    const next = cloneCapytorioMapGenConfig(draft);
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
     next.resources[resId] = {
       ...next.resources[resId],
       [field]: value,
     };
     next.preset = 'custom';
-    commitOrStage(next, true);
+    const clean = sanitizeCapytorioMapGenConfig(next);
+    draftRef.current = clean;
+    setDraft(clean);
+    setConfirmResetOpen(false);
+    if (!hasBuiltFactoryRef.current) {
+      scheduleSliderApply(clean);
+    }
   };
 
   const handleResetDefaults = () => {
-    const next = createCapytorioMapPreset('default', draft.seed);
+    const next = createCapytorioMapPreset('default', draftRef.current.seed);
     setExchangeFeedback(null);
     commitOrStage(next, true);
   };
 
   const handleApplyDraftClicked = () => {
-    if (!hasBuiltFactory) {
-      onApplyMapGen(draft, true);
+    cancelPendingSliderApply();
+    const clean = sanitizeCapytorioMapGenConfig(draftRef.current);
+    if (!hasBuiltFactoryRef.current) {
+      applyDiscreteMapGen(clean);
       return;
     }
     setBackupDownloaded(false);
@@ -265,8 +368,14 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   };
 
   const handleConfirmGenerate = () => {
+    cancelPendingSliderApply();
     setConfirmResetOpen(false);
-    onApplyMapGen(draft, true);
+    applyDiscreteMapGen(sanitizeCapytorioMapGenConfig(draftRef.current));
+  };
+
+  const handleCloseDrawer = () => {
+    cancelPendingSliderApply();
+    onClose();
   };
 
   const activePresetMeta = CAPYTORIO_MAP_PRESETS.find((p) => p.id === draft.preset);
@@ -297,7 +406,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
         <button
           type="button"
           data-testid="capytorio-worldgen-close-btn"
-          onClick={onClose}
+          onClick={handleCloseDrawer}
           aria-label="Close World Generator"
           className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
         >
@@ -499,7 +608,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     key={mode}
                     type="button"
                     data-testid={`capytorio-worldgen-maptype-${mode}`}
-                    onClick={() => updateTerrainField('mapType', mode)}
+                    onClick={() => handleSelectMapType(mode)}
                     className={`h-7 rounded-[2px] text-[10px] font-mono cursor-pointer ${
                       draft.mapType === mode ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
                     }`}
@@ -517,7 +626,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={3.0}
               step={0.05}
               value={draft.waterScale}
-              onChange={(v) => updateTerrainField('waterScale', v)}
+              onChange={(v) => updateTerrainSliderField('waterScale', v)}
+              onCommit={flushPendingSliderApply}
             />
             <SliderRow
               label="Water Coverage"
@@ -526,7 +636,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={3.0}
               step={0.05}
               value={draft.waterCoverage}
-              onChange={(v) => updateTerrainField('waterCoverage', v)}
+              onChange={(v) => updateTerrainSliderField('waterCoverage', v)}
+              onCommit={flushPendingSliderApply}
             />
             <SliderRow
               label="Starting Area"
@@ -535,7 +646,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={3.0}
               step={0.05}
               value={draft.startingArea}
-              onChange={(v) => updateTerrainField('startingArea', v)}
+              onChange={(v) => updateTerrainSliderField('startingArea', v)}
+              onCommit={flushPendingSliderApply}
             />
             <SliderRow
               label="Moisture Bias"
@@ -545,7 +657,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={0.5}
               step={0.02}
               value={draft.moistureBias}
-              onChange={(v) => updateTerrainField('moistureBias', v)}
+              onChange={(v) => updateTerrainSliderField('moistureBias', v)}
+              onCommit={flushPendingSliderApply}
             />
             <SliderRow
               label="Biome Contrast (Aux)"
@@ -555,7 +668,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={0.5}
               step={0.02}
               value={draft.auxBias}
-              onChange={(v) => updateTerrainField('auxBias', v)}
+              onChange={(v) => updateTerrainSliderField('auxBias', v)}
+              onCommit={flushPendingSliderApply}
             />
             <SliderRow
               label="Tree Coverage"
@@ -564,7 +678,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               max={3.0}
               step={0.05}
               value={draft.treesSize}
-              onChange={(v) => updateTerrainField('treesSize', v)}
+              onChange={(v) => updateTerrainSliderField('treesSize', v)}
+              onCommit={flushPendingSliderApply}
             />
           </div>
         )}
@@ -601,6 +716,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                       step={0.05}
                       value={ctrl.frequency}
                       onChange={(v) => updateResourceField(resId, 'frequency', v)}
+                      onCommit={flushPendingSliderApply}
                     />
                     <MiniSlider
                       label="Size"
@@ -610,6 +726,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                       step={0.05}
                       value={ctrl.size}
                       onChange={(v) => updateResourceField(resId, 'size', v)}
+                      onCommit={flushPendingSliderApply}
                     />
                     <MiniSlider
                       label="Rich"
@@ -619,6 +736,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                       step={0.05}
                       value={ctrl.richness}
                       onChange={(v) => updateResourceField(resId, 'richness', v)}
+                      onCommit={flushPendingSliderApply}
                     />
                   </div>
                 </div>
@@ -715,6 +833,7 @@ interface SliderRowProps {
   step: number;
   value: number;
   onChange: (val: number) => void;
+  onCommit?: () => void;
 }
 
 const SliderRow: React.FC<SliderRowProps> = ({
@@ -726,6 +845,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
   step,
   value,
   onChange,
+  onCommit,
 }) => (
   <div className="space-y-0.5">
     <div className="flex items-center justify-between text-[10px] font-mono">
@@ -739,6 +859,11 @@ const SliderRow: React.FC<SliderRowProps> = ({
       step={step}
       value={value}
       onChange={(e) => onChange(parseFloat(e.target.value))}
+      onPointerUp={onCommit}
+      onPointerCancel={onCommit}
+      onTouchEnd={onCommit}
+      onKeyUp={onCommit}
+      onBlur={onCommit}
       className="w-full h-1.5 accent-[#e58926] cursor-pointer"
     />
     {hint && <div className="text-[9px] font-mono text-[#7c8494]">{hint}</div>}
@@ -753,6 +878,7 @@ interface MiniSliderProps {
   step: number;
   value: number;
   onChange: (val: number) => void;
+  onCommit?: () => void;
 }
 
 const MiniSlider: React.FC<MiniSliderProps> = ({
@@ -763,6 +889,7 @@ const MiniSlider: React.FC<MiniSliderProps> = ({
   step,
   value,
   onChange,
+  onCommit,
 }) => (
   <div className="space-y-0.5">
     <div className="flex items-center justify-between text-[9px] font-mono">
@@ -776,6 +903,11 @@ const MiniSlider: React.FC<MiniSliderProps> = ({
       step={step}
       value={value}
       onChange={(e) => onChange(parseFloat(e.target.value))}
+      onPointerUp={onCommit}
+      onPointerCancel={onCommit}
+      onTouchEnd={onCommit}
+      onKeyUp={onCommit}
+      onBlur={onCommit}
       className="w-full h-1 accent-[#e58926] cursor-pointer"
     />
   </div>

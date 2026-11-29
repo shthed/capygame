@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   CAPYTORIO_MAP_PRESETS,
   DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
   FACTORIO_RESOURCE_IDS,
+  areCapytorioMapGenConfigsEqual,
+  cloneCapytorioMapGenConfig,
   computeCrc32,
   createCapytorioMapPreset,
   decodeFactorioMapExchangeString,
   encodeFactorioMapExchangeString,
   sanitizeCapytorioMapGenConfig,
+  type ApplyCapytorioMapGenOptions,
   type CapytorioMapGenConfig,
 } from './FactorioMapExchangeCodec';
 import {
@@ -24,6 +29,14 @@ import {
   sampleCapytorioTreeDetail,
   setActiveCapytorioMapGen,
 } from './CapytorioTerrainGen';
+import {
+  WORLDGEN_SLIDER_DEBOUNCE_MS,
+  createWorldGenActiveSyncState,
+  createWorldGenSliderDebouncer,
+  recordWorldGenSelfApply,
+  reconcileWorldGenActiveProp,
+  type WorldGenTimerHandle,
+} from '../../components/capytorio/CapytorioWorldGenSync';
 import {
   CAPYTORIO_CLIPMAP_RINGS,
   CAPYTORIO_CLOUD_LOWER_Y,
@@ -713,6 +726,649 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
       );
     } finally {
       renderer.dispose();
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('areCapytorioMapGenConfigsEqual compares all fields and float tolerance accurately', () => {
+  const base = createCapytorioMapPreset('default', 123456);
+  const clone = cloneCapytorioMapGenConfig(base);
+  assert.equal(areCapytorioMapGenConfigsEqual(base, clone), true);
+
+  // Within default epsilon (0.001)
+  const near = cloneCapytorioMapGenConfig(base);
+  near.waterScale += 0.0005;
+  near.resources.iron_ore.richness -= 0.0005;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, near), true);
+
+  // Outside epsilon or changed discrete fields
+  const mutateAndExpectDiff = (label: string, mutator: (cfg: CapytorioMapGenConfig) => void) => {
+    const mutated = cloneCapytorioMapGenConfig(base);
+    mutator(mutated);
+    assert.equal(
+      areCapytorioMapGenConfigsEqual(base, mutated),
+      false,
+      `Expected inequality when mutating ${label}`
+    );
+  };
+
+  mutateAndExpectDiff('seed', (c) => {
+    c.seed += 1;
+  });
+  mutateAndExpectDiff('preset', (c) => {
+    c.preset = 'custom';
+  });
+  mutateAndExpectDiff('mapType', (c) => {
+    c.mapType = 'island';
+  });
+  mutateAndExpectDiff('waterScale', (c) => {
+    c.waterScale += 0.01;
+  });
+  mutateAndExpectDiff('waterCoverage', (c) => {
+    c.waterCoverage += 0.01;
+  });
+  mutateAndExpectDiff('startingArea', (c) => {
+    c.startingArea += 0.01;
+  });
+  mutateAndExpectDiff('moistureScale', (c) => {
+    c.moistureScale += 0.01;
+  });
+  mutateAndExpectDiff('moistureBias', (c) => {
+    c.moistureBias += 0.01;
+  });
+  mutateAndExpectDiff('auxScale', (c) => {
+    c.auxScale += 0.01;
+  });
+  mutateAndExpectDiff('auxBias', (c) => {
+    c.auxBias += 0.01;
+  });
+  mutateAndExpectDiff('treesFrequency', (c) => {
+    c.treesFrequency += 0.01;
+  });
+  mutateAndExpectDiff('treesSize', (c) => {
+    c.treesSize += 0.01;
+  });
+  for (const resId of FACTORIO_RESOURCE_IDS) {
+    mutateAndExpectDiff(`${resId}.frequency`, (c) => {
+      c.resources[resId].frequency += 0.01;
+    });
+    mutateAndExpectDiff(`${resId}.size`, (c) => {
+      c.resources[resId].size += 0.01;
+    });
+    mutateAndExpectDiff(`${resId}.richness`, (c) => {
+      c.resources[resId].richness += 0.01;
+    });
+  }
+
+  // Non-finite values (NaN / Infinity / -Infinity) must NEVER compare equal
+  const nonFiniteTerrainA = cloneCapytorioMapGenConfig(base);
+  const nonFiniteTerrainB = cloneCapytorioMapGenConfig(base);
+  nonFiniteTerrainA.waterScale = Number.NaN;
+  nonFiniteTerrainB.waterScale = Number.NaN;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, nonFiniteTerrainA), false, 'NaN vs finite terrain must be false');
+  assert.equal(areCapytorioMapGenConfigsEqual(nonFiniteTerrainA, nonFiniteTerrainB), false, 'NaN vs NaN terrain must be false');
+
+  const infTerrainA = cloneCapytorioMapGenConfig(base);
+  const infTerrainB = cloneCapytorioMapGenConfig(base);
+  infTerrainA.moistureBias = Number.POSITIVE_INFINITY;
+  infTerrainB.moistureBias = Number.POSITIVE_INFINITY;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, infTerrainA), false, 'Infinity vs finite terrain must be false');
+  assert.equal(areCapytorioMapGenConfigsEqual(infTerrainA, infTerrainB), false, 'Infinity vs Infinity terrain must be false');
+
+  const negInfTerrainA = cloneCapytorioMapGenConfig(base);
+  const negInfTerrainB = cloneCapytorioMapGenConfig(base);
+  negInfTerrainA.auxBias = Number.NEGATIVE_INFINITY;
+  negInfTerrainB.auxBias = Number.NEGATIVE_INFINITY;
+  assert.equal(areCapytorioMapGenConfigsEqual(negInfTerrainA, negInfTerrainB), false, '-Infinity vs -Infinity must be false');
+
+  const nanResA = cloneCapytorioMapGenConfig(base);
+  const nanResB = cloneCapytorioMapGenConfig(base);
+  nanResA.resources.iron_ore.richness = Number.NaN;
+  nanResB.resources.iron_ore.richness = Number.NaN;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, nanResA), false, 'NaN vs finite resource must be false');
+  assert.equal(areCapytorioMapGenConfigsEqual(nanResA, nanResB), false, 'NaN vs NaN resource must be false');
+
+  const infResA = cloneCapytorioMapGenConfig(base);
+  const infResB = cloneCapytorioMapGenConfig(base);
+  infResA.resources.copper_ore.frequency = Number.POSITIVE_INFINITY;
+  infResB.resources.copper_ore.frequency = Number.POSITIVE_INFINITY;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, infResA), false, 'Infinity vs finite resource must be false');
+  assert.equal(areCapytorioMapGenConfigsEqual(infResA, infResB), false, 'Infinity vs Infinity resource must be false');
+
+  const nanSeedA = cloneCapytorioMapGenConfig(base);
+  const nanSeedB = cloneCapytorioMapGenConfig(base);
+  nanSeedA.seed = Number.NaN;
+  nanSeedB.seed = Number.NaN;
+  assert.equal(areCapytorioMapGenConfigsEqual(base, nanSeedA), false, 'NaN vs finite seed must be false');
+  assert.equal(areCapytorioMapGenConfigsEqual(nanSeedA, nanSeedB), false, 'NaN vs NaN seed must be false');
+});
+
+test('CapytorioWorldGenSync: telemetry invariance, self-echo suppression, and external sync', () => {
+  const initial = createCapytorioMapPreset('default', 421337);
+  const syncState = createWorldGenActiveSyncState(initial);
+
+  // Repeated 10 Hz telemetry clones with identical values must NOT trigger draft reset
+  for (let tick = 0; tick < 5; tick++) {
+    const res = reconcileWorldGenActiveProp(syncState, cloneCapytorioMapGenConfig(initial));
+    assert.equal(res.shouldSyncDraft, false);
+    assert.equal(res.wasSelfEcho, false);
+  }
+
+  // Mid-drag self-initiated preview echoes must NOT snap draft backward
+  const midDragA = cloneCapytorioMapGenConfig(initial);
+  midDragA.preset = 'custom';
+  midDragA.waterCoverage = 1.45;
+  recordWorldGenSelfApply(syncState, midDragA);
+
+  const midDragB = cloneCapytorioMapGenConfig(midDragA);
+  midDragB.waterCoverage = 1.95;
+  recordWorldGenSelfApply(syncState, midDragB);
+
+  const echoA = reconcileWorldGenActiveProp(syncState, cloneCapytorioMapGenConfig(midDragA));
+  assert.equal(echoA.shouldSyncDraft, false);
+  assert.equal(echoA.wasSelfEcho, true);
+
+  const echoB = reconcileWorldGenActiveProp(syncState, cloneCapytorioMapGenConfig(midDragB));
+  assert.equal(echoB.shouldSyncDraft, false);
+  assert.equal(echoB.wasSelfEcho, true);
+
+  // After self-echoes are drained, an external restore back to the original config MUST sync
+  const externalRestore = reconcileWorldGenActiveProp(
+    syncState,
+    cloneCapytorioMapGenConfig(initial)
+  );
+  assert.equal(externalRestore.shouldSyncDraft, true);
+  assert.equal(externalRestore.wasSelfEcho, false);
+  if (externalRestore.shouldSyncDraft) {
+    assert.equal(areCapytorioMapGenConfigsEqual(externalRestore.syncedConfig, initial), true);
+  }
+
+  // Genuine external switch to another preset MUST sync
+  const railWorld = createCapytorioMapPreset('rail_world', 998877);
+  const externalSwitch = reconcileWorldGenActiveProp(syncState, railWorld);
+  assert.equal(externalSwitch.shouldSyncDraft, true);
+  if (externalSwitch.shouldSyncDraft) {
+    assert.equal(externalSwitch.syncedConfig.seed, 998877);
+    assert.equal(externalSwitch.syncedConfig.preset, 'rail_world');
+  }
+
+  // Round-trip drag (initial -> C1 -> initial) coalesced telemetry MUST drain inFlightSelfApplies
+  // so a subsequent external restore to C1 is NOT swallowed as a stale self-echo.
+  const rtState = createWorldGenActiveSyncState(initial);
+  const dragC1 = cloneCapytorioMapGenConfig(initial);
+  dragC1.preset = 'custom';
+  dragC1.waterScale = 2.25;
+  recordWorldGenSelfApply(rtState, dragC1);
+
+  // Stale telemetry tick still showing `initial` while [C1] is in flight must NOT drop C1
+  const staleInitialTick = reconcileWorldGenActiveProp(rtState, cloneCapytorioMapGenConfig(initial));
+  assert.equal(staleInitialTick.shouldSyncDraft, false);
+  assert.equal(staleInitialTick.wasSelfEcho, false);
+  assert.equal(rtState.inFlightSelfApplies.length, 1, 'Stale initial tick must NOT drop pending C1');
+
+  // Now user drags back to initial before C1 telemetry arrives -> inFlight is [C1, initial]
+  recordWorldGenSelfApply(rtState, cloneCapytorioMapGenConfig(initial));
+  assert.equal(rtState.inFlightSelfApplies.length, 2);
+
+  // Coalesced telemetry delivers `initial` -> must match latest `initial` and splice both [C1, initial]
+  const coalescedBack = reconcileWorldGenActiveProp(rtState, cloneCapytorioMapGenConfig(initial));
+  assert.equal(coalescedBack.shouldSyncDraft, false);
+  assert.equal(coalescedBack.wasSelfEcho, true);
+  assert.equal(rtState.inFlightSelfApplies.length, 0, 'Round-trip coalesced echo must drain stale C1');
+
+  // Subsequent external restore to C1 must sync cleanly
+  const laterExternalC1 = reconcileWorldGenActiveProp(rtState, cloneCapytorioMapGenConfig(dragC1));
+  assert.equal(laterExternalC1.shouldSyncDraft, true, 'External restore to C1 must sync after round-trip drain');
+  assert.equal(laterExternalC1.wasSelfEcho, false);
+  if (laterExternalC1.shouldSyncDraft) {
+    assert.equal(areCapytorioMapGenConfigsEqual(laterExternalC1.syncedConfig, dragC1), true);
+  }
+
+  // Stale initial tick while [C1] is in flight followed by actual C1 echo drains C1 cleanly
+  const staleThenC1State = createWorldGenActiveSyncState(initial);
+  recordWorldGenSelfApply(staleThenC1State, dragC1);
+  const staleTick = reconcileWorldGenActiveProp(staleThenC1State, cloneCapytorioMapGenConfig(initial));
+  assert.equal(staleTick.shouldSyncDraft, false);
+  assert.equal(staleTick.wasSelfEcho, false);
+  assert.equal(staleThenC1State.inFlightSelfApplies.length, 1);
+  const c1Echo = reconcileWorldGenActiveProp(staleThenC1State, cloneCapytorioMapGenConfig(dragC1));
+  assert.equal(c1Echo.shouldSyncDraft, false);
+  assert.equal(c1Echo.wasSelfEcho, true);
+  assert.equal(staleThenC1State.inFlightSelfApplies.length, 0);
+});
+
+test('CapytorioWorldGenSync: 200ms slider debouncer coalesces drags, flushes on release, and cancels cleanly', () => {
+  assert.equal(WORLDGEN_SLIDER_DEBOUNCE_MS, 200);
+
+  let nowMs = 0;
+  let nextHandleId = 1;
+  const scheduled = new Map<number, { fireAt: number; fn: () => void }>();
+  const appliedCalls: Array<{ config: CapytorioMapGenConfig; options: ApplyCapytorioMapGenOptions }> =
+    [];
+
+  const advanceTime = (deltaMs: number) => {
+    nowMs += deltaMs;
+    for (const [id, task] of Array.from(scheduled.entries())) {
+      if (task.fireAt <= nowMs) {
+        scheduled.delete(id);
+        task.fn();
+      }
+    }
+  };
+
+  const debouncer = createWorldGenSliderDebouncer({
+    onApply: (config, options) => {
+      appliedCalls.push({ config: cloneCapytorioMapGenConfig(config), options: { ...options } });
+    },
+    setTimer: (fn, delayMs) => {
+      const id = nextHandleId++;
+      scheduled.set(id, { fireAt: nowMs + delayMs, fn });
+      return id as unknown as WorldGenTimerHandle;
+    },
+    clearTimer: (handle) => {
+      scheduled.delete(handle as unknown as number);
+    },
+  });
+
+  // Idle flush is a clean no-op
+  assert.equal(debouncer.hasPending(), false);
+  assert.equal(debouncer.flush(), false);
+  assert.equal(appliedCalls.length, 0);
+
+  // Rapid burst of 10 slider drag ticks (18ms apart) coalesces into 1 silent debounced apply at +200ms after last tick
+  const base = createCapytorioMapPreset('default', 421337);
+  for (let i = 1; i <= 10; i++) {
+    const next = cloneCapytorioMapGenConfig(base);
+    next.preset = 'custom';
+    next.waterScale = 0.5 + i * 0.15;
+    debouncer.schedule(next);
+    if (i < 10) {
+      advanceTime(18);
+    }
+  }
+  assert.equal(debouncer.hasPending(), true);
+  assert.equal(appliedCalls.length, 0, 'Must not apply before trailing 200ms debounce window');
+
+  advanceTime(199);
+  assert.equal(appliedCalls.length, 0, 'Must not fire early at 199ms');
+
+  advanceTime(1);
+  assert.equal(appliedCalls.length, 1, 'Must fire exactly once at 200ms');
+  assert.equal(debouncer.hasPending(), false);
+  assert.ok(Math.abs(appliedCalls[0].config.waterScale - 2.0) < 0.001);
+  assert.deepEqual(appliedCalls[0].options, { silent: true, flushAutosave: false });
+
+  // Pointer release flush applies immediately with flushAutosave: true and does not double-fire
+  const releaseCfg = cloneCapytorioMapGenConfig(base);
+  releaseCfg.preset = 'custom';
+  releaseCfg.treesSize = 2.4;
+  debouncer.schedule(releaseCfg);
+  advanceTime(50);
+  assert.equal(appliedCalls.length, 1);
+
+  assert.equal(debouncer.flush(), true);
+  assert.equal(debouncer.hasPending(), false);
+  assert.equal(appliedCalls.length, 2);
+  assert.ok(Math.abs(appliedCalls[1].config.treesSize - 2.4) < 0.001);
+  assert.deepEqual(appliedCalls[1].options, { silent: true, flushAutosave: true });
+
+  // Advancing well past 200ms must not double-fire
+  advanceTime(500);
+  assert.equal(appliedCalls.length, 2);
+
+  // Cancel (unmount, drawer close, discrete click, or machineCount > 0) suppresses pending apply
+  const cancelledCfg = cloneCapytorioMapGenConfig(base);
+  cancelledCfg.preset = 'custom';
+  cancelledCfg.moistureBias = 0.4;
+  debouncer.schedule(cancelledCfg);
+  assert.equal(debouncer.hasPending(), true);
+  assert.equal(debouncer.cancel(), true);
+  assert.equal(debouncer.hasPending(), false);
+  advanceTime(500);
+  assert.equal(appliedCalls.length, 2);
+
+  // Stale/racing callback from a cancelled T1 must NEVER prematurely fire a newly rescheduled T2
+  const capturedCallbacks: Array<() => void> = [];
+  const raceApplied: Array<{ config: CapytorioMapGenConfig; options: ApplyCapytorioMapGenOptions }> = [];
+  const raceDebouncer = createWorldGenSliderDebouncer({
+    onApply: (config, options) => {
+      raceApplied.push({ config: cloneCapytorioMapGenConfig(config), options: { ...options } });
+    },
+    setTimer: (fn) => {
+      capturedCallbacks.push(fn);
+      return capturedCallbacks.length as unknown as WorldGenTimerHandle;
+    },
+    clearTimer: () => {
+      // Simulate a racing host timer where T1 callback fires despite clearTimer
+    },
+  });
+  const cfgT1 = cloneCapytorioMapGenConfig(base);
+  cfgT1.preset = 'custom';
+  cfgT1.waterScale = 1.7;
+  const cfgT2 = cloneCapytorioMapGenConfig(base);
+  cfgT2.preset = 'custom';
+  cfgT2.waterScale = 2.9;
+
+  raceDebouncer.schedule(cfgT1);
+  raceDebouncer.cancel();
+  raceDebouncer.schedule(cfgT2);
+  assert.equal(capturedCallbacks.length, 2);
+  // Invoke stale T1 callback -> must be ignored by timerGeneration guard
+  capturedCallbacks[0]();
+  assert.equal(raceApplied.length, 0, 'Stale T1 callback after cancel()+schedule(c2) must NOT fire c2');
+  assert.equal(raceDebouncer.hasPending(), true, 'Pending c2 must remain scheduled after stale T1');
+  // Invoke live T2 callback -> applies c2 cleanly
+  capturedCallbacks[1]();
+  assert.equal(raceApplied.length, 1);
+  assert.ok(Math.abs(raceApplied[0].config.waterScale - 2.9) < 0.001);
+  assert.equal(raceDebouncer.hasPending(), false);
+});
+
+test('CapytorioWorldGenDrawer, PlayStyleManager, and CapyGameView wire value-sync and silent debounce options', () => {
+  const root = process.cwd();
+  const drawerSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx'),
+    'utf8'
+  );
+  const managerSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const viewSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+
+  assert.ok(
+    drawerSrc.includes('areCapytorioMapGenConfigsEqual') &&
+      drawerSrc.includes('reconcileWorldGenActiveProp') &&
+      drawerSrc.includes('createWorldGenSliderDebouncer'),
+    'CapytorioWorldGenDrawer must wire value-equality reconciliation and slider debouncer'
+  );
+  for (const evt of ['onPointerUp', 'onPointerCancel', 'onTouchEnd', 'onKeyUp', 'onBlur']) {
+    assert.ok(
+      drawerSrc.includes(evt),
+      `CapytorioWorldGenDrawer sliders must wire release/commit handler ${evt}`
+    );
+  }
+  assert.ok(
+    drawerSrc.includes("window.addEventListener('pointerup'") &&
+      drawerSrc.includes('cancelPendingSliderApply'),
+    'CapytorioWorldGenDrawer must wire window release fallback and unmount/close/factory-build cancellation'
+  );
+  assert.ok(
+    managerSrc.includes('const silent = options?.silent === true;') &&
+      managerSrc.includes('const flushAutosave = options?.flushAutosave ?? !silent;') &&
+      managerSrc.includes('this.markCapytorioDirty();') &&
+      managerSrc.includes('if (flushAutosave)') &&
+      managerSrc.includes('if (!silent)'),
+    'PlayStyleManager.applyCapytorioMapGenConfig must gate autosave flush and click SFX while keeping dirty mark unconditional'
+  );
+  assert.ok(
+    viewSrc.includes('if (applied && !options?.silent)'),
+    'CapyGameView onApplyMapGen must suppress toast spam for silent live slider previews'
+  );
+});
+
+test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap-reset gating, and deterministic re-sampling', () => {
+  try {
+    const cfgA = createCapytorioMapPreset('default', 701111);
+    const cfgB = createCapytorioMapPreset('rail_world', 702222);
+    const cfgC = createCapytorioMapPreset('island', 703333);
+    const cfgD = createCapytorioMapPreset('desert_frontier', 704444);
+
+    // Compile A (miss)
+    setActiveCapytorioMapGen(cfgA);
+    const revAfterA = getCapytorioMapGenRevision();
+    const diagAfterA = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterA.maxCachedKernels, 3);
+    assert.ok(diagAfterA.cachedKernels <= 3);
+
+    // 1. Same-config fast-path: cloned AND unsanitized-equivalent (-0, clamped, extra key) must no-op
+    setActiveCapytorioMapGen(cloneCapytorioMapGenConfig(cfgA));
+    const unsanitizedEquiv = {
+      ...cloneCapytorioMapGenConfig(cfgA),
+      moistureBias: -0,
+      waterScale: cfgA.waterScale,
+      resources: {
+        ...cloneCapytorioMapGenConfig(cfgA).resources,
+        iron_ore: { ...cfgA.resources.iron_ore, size: 1 },
+      },
+      extraIgnoredProp: 999,
+    } as CapytorioMapGenConfig;
+    setActiveCapytorioMapGen(unsanitizedEquiv);
+
+    const diagAfterSame = getFactorioMapGenDiagnostics();
+    assert.equal(
+      getCapytorioMapGenRevision(),
+      revAfterA,
+      'Same sanitized config must NOT increment mapGenRevision'
+    );
+    assert.equal(
+      diagAfterSame.heapResets,
+      diagAfterA.heapResets,
+      'Same sanitized config must NOT call FactorioNoise.resetHeap()'
+    );
+    assert.equal(
+      diagAfterSame.kernelCacheMisses,
+      diagAfterA.kernelCacheMisses,
+      'Same sanitized config must NOT trigger a cache miss'
+    );
+    assert.equal(
+      diagAfterSame.kernelSameConfigSkips,
+      diagAfterA.kernelSameConfigSkips + 2,
+      'Same sanitized config must increment kernelSameConfigSkips'
+    );
+
+    // 2. Preset metadata sensitivity: switching preset label updates active config & bumps revision
+    const cfgACustomLabel = cloneCapytorioMapGenConfig(cfgA);
+    cfgACustomLabel.preset = 'custom';
+    setActiveCapytorioMapGen(cfgACustomLabel);
+    assert.equal(getActiveCapytorioMapGen().preset, 'custom');
+    assert.equal(getCapytorioMapGenRevision(), revAfterA + 1);
+
+    // Switch back to cfgA (now cache HIT since cfgA is still in the 3-entry cache)
+    const diagBeforeHitA0 = getFactorioMapGenDiagnostics();
+    setActiveCapytorioMapGen(cfgA);
+    assert.equal(getActiveCapytorioMapGen().preset, 'default');
+    assert.equal(getCapytorioMapGenRevision(), revAfterA + 2);
+    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagBeforeHitA0.heapResets);
+
+    // Sample baseline cached tiles & clipmap on cfgA before compiling B and C
+    const baseA00 = sampleCapytorioTerrainDetail(0, 0).factorioTileName;
+    const baseA3m2 = sampleCapytorioTerrainDetail(96, -64).factorioTileName;
+    const baseAClip00 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(1, 0, 0));
+
+    // Compile B (miss -> resetHeap) and C (miss -> resetHeap)
+    const diagBeforeB = getFactorioMapGenDiagnostics();
+    const revBeforeB = getCapytorioMapGenRevision();
+    setActiveCapytorioMapGen(cfgB);
+    const diagAfterB = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterB.heapResets, diagBeforeB.heapResets + 1);
+    assert.equal(diagAfterB.kernelCacheMisses, diagBeforeB.kernelCacheMisses + 1);
+    assert.equal(getCapytorioMapGenRevision(), revBeforeB + 1);
+
+    const revBeforeC = getCapytorioMapGenRevision();
+    setActiveCapytorioMapGen(cfgC);
+    const diagAfterC = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterC.heapResets, diagAfterB.heapResets + 1);
+    assert.equal(diagAfterC.kernelCacheMisses, diagAfterB.kernelCacheMisses + 1);
+    assert.equal(diagAfterC.cachedKernels, 3, 'LRU cache must hold [A, B, C]');
+    assert.equal(getCapytorioMapGenRevision(), revBeforeC + 1);
+
+    // 3. Switch back to A -> LRU cache HIT: NO resetHeap(), YES mapGenRevision++!
+    const revBeforeHitA = getCapytorioMapGenRevision();
+    setActiveCapytorioMapGen(cfgA);
+    const diagAfterHitA = getFactorioMapGenDiagnostics();
+    assert.equal(
+      diagAfterHitA.kernelCacheHits,
+      diagAfterC.kernelCacheHits + 1,
+      'Switching back to A must hit the LRU kernel cache'
+    );
+    assert.equal(
+      diagAfterHitA.heapResets,
+      diagAfterC.heapResets,
+      'LRU cache hit must NOT call FactorioNoise.resetHeap()'
+    );
+    assert.equal(
+      diagAfterHitA.kernelCacheMisses,
+      diagAfterC.kernelCacheMisses,
+      'LRU cache hit must NOT increment kernelCacheMisses'
+    );
+    assert.equal(
+      getCapytorioMapGenRevision(),
+      revBeforeHitA + 1,
+      'LRU cache hit MUST increment mapGenRevision so 3D ground deck and clipmap repaint'
+    );
+
+    // Verify cached chunks AND brand-new uncached chunks/clipmap after intermediate resetHeap()
+    assert.equal(sampleCapytorioTerrainDetail(0, 0).factorioTileName, baseA00);
+    assert.equal(sampleCapytorioTerrainDetail(96, -64).factorioTileName, baseA3m2);
+    assert.deepEqual(
+      Array.from(getOrBakeCapytorioClipmapChunkRGBA(1, 0, 0)),
+      Array.from(baseAClip00)
+    );
+
+    // Sample brand-new uncached chunk (6, -5) and overview clipmaps scale 16 & scale 64 on cache-hit A
+    const hitUncachedTiles: Array<string | undefined> = [];
+    for (let dy = 0; dy < 8; dy++) {
+      for (let dx = 0; dx < 8; dx++) {
+        hitUncachedTiles.push(
+          sampleCapytorioTerrainDetail(6 * 32 + dx * 4, -5 * 32 + dy * 4).factorioTileName
+        );
+      }
+    }
+    const hitUncachedClip16 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(16, 1, -1));
+    const hitUncachedClip64 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(64, 0, 0));
+
+    // 4. LRU eviction order: cache order is currently [B, C, A]; compiling D evicts oldest (B)
+    const diagBeforeD = getFactorioMapGenDiagnostics();
+    setActiveCapytorioMapGen(cfgD);
+    const diagAfterD = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterD.heapResets, diagBeforeD.heapResets + 1);
+    assert.equal(diagAfterD.cachedKernels, 3, 'LRU cache must never exceed 3 entries');
+
+    // C and A must still be warm HITs (zero heapResets)
+    setActiveCapytorioMapGen(cfgC);
+    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterD.heapResets);
+    setActiveCapytorioMapGen(cfgA);
+    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterD.heapResets);
+
+    // B was evicted -> switching to B must be a MISS (heapResets + 1)
+    const diagBeforeMissB = getFactorioMapGenDiagnostics();
+    setActiveCapytorioMapGen(cfgB);
+    const diagAfterMissB = getFactorioMapGenDiagnostics();
+    assert.equal(
+      diagAfterMissB.heapResets,
+      diagBeforeMissB.heapResets + 1,
+      'Evicted oldest entry B must trigger a cache miss and resetHeap()'
+    );
+    assert.equal(diagAfterMissB.kernelCacheMisses, diagBeforeMissB.kernelCacheMisses + 1);
+
+    // Force fresh compile of A (evict A by pushing 3 other configs) and verify bit-identical match
+    setActiveCapytorioMapGen(cfgC);
+    setActiveCapytorioMapGen(cfgD);
+    setActiveCapytorioMapGen(createCapytorioMapPreset('rich_resources', 705555));
+    setActiveCapytorioMapGen(cfgA);
+    const freshUncachedTiles: Array<string | undefined> = [];
+    for (let dy = 0; dy < 8; dy++) {
+      for (let dx = 0; dx < 8; dx++) {
+        freshUncachedTiles.push(
+          sampleCapytorioTerrainDetail(6 * 32 + dx * 4, -5 * 32 + dy * 4).factorioTileName
+        );
+      }
+    }
+    const freshUncachedClip16 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(16, 1, -1));
+    const freshUncachedClip64 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(64, 0, 0));
+    assert.deepEqual(
+      hitUncachedTiles,
+      freshUncachedTiles,
+      'Cache-hit kernel must produce bit-identical uncached full-chunk tiles after intermediate resetHeap()'
+    );
+    assert.deepEqual(
+      Array.from(hitUncachedClip16),
+      Array.from(freshUncachedClip16),
+      'Cache-hit kernel must produce bit-identical uncached scale-16 overview clipmap RGBA after intermediate resetHeap()'
+    );
+    assert.deepEqual(
+      Array.from(hitUncachedClip64),
+      Array.from(freshUncachedClip64),
+      'Cache-hit kernel must produce bit-identical uncached scale-64 overview clipmap RGBA after intermediate resetHeap()'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioTerrainGen: quantized cache key absorbs IEEE-754 float noise and Factorio f32 exchange-string round-trips while separating distinct slider steps', async () => {
+  try {
+    // 1. IEEE-754 0.1 + 0.2 vs 0.3 hits the same-config fast-path cleanly
+    const cfg03 = createCapytorioMapPreset('default', 811223);
+    cfg03.preset = 'custom';
+    cfg03.moistureBias = 0.3;
+    setActiveCapytorioMapGen(cfg03);
+    const revBeforeNoise = getCapytorioMapGenRevision();
+    const diagBeforeNoise = getFactorioMapGenDiagnostics();
+
+    const cfg01Plus02 = cloneCapytorioMapGenConfig(cfg03);
+    cfg01Plus02.moistureBias = 0.1 + 0.2; // 0.30000000000000004
+    setActiveCapytorioMapGen(cfg01Plus02);
+    const diagAfterNoise = getFactorioMapGenDiagnostics();
+    assert.equal(getCapytorioMapGenRevision(), revBeforeNoise, '0.1+0.2 vs 0.3 must NOT bump mapGenRevision');
+    assert.equal(diagAfterNoise.heapResets, diagBeforeNoise.heapResets, '0.1+0.2 vs 0.3 must NOT reset WASM heap');
+    assert.equal(
+      diagAfterNoise.kernelSameConfigSkips,
+      diagBeforeNoise.kernelSameConfigSkips + 1,
+      '0.1+0.2 vs 0.3 must hit same-config fast-path'
+    );
+
+    // Distinct slider step (0.01) MUST still produce a distinct key and bump revision
+    const cfgDistinctStep = cloneCapytorioMapGenConfig(cfg03);
+    cfgDistinctStep.moistureBias = 0.31;
+    setActiveCapytorioMapGen(cfgDistinctStep);
+    assert.equal(
+      getCapytorioMapGenRevision(),
+      revBeforeNoise + 1,
+      'Distinct 0.01 slider step must remain distinct and bump mapGenRevision'
+    );
+
+    // 2. Factorio f32 exchange-string encode -> decode round-trip on desert_frontier & rail_world
+    for (const presetId of ['desert_frontier', 'rail_world'] as const) {
+      const customBase = createCapytorioMapPreset(presetId, presetId === 'desert_frontier' ? 812345 : 813456);
+      customBase.preset = 'custom';
+      setActiveCapytorioMapGen(customBase);
+      const revBeforeRoundTrip = getCapytorioMapGenRevision();
+      const diagBeforeRoundTrip = getFactorioMapGenDiagnostics();
+
+      const encoded = await encodeFactorioMapExchangeString(customBase);
+      const decoded = await decodeFactorioMapExchangeString(encoded);
+      assert.equal(decoded.ok, true, `${presetId} exchange string must decode cleanly`);
+      assert.ok(decoded.config, `${presetId} decoded config must exist`);
+      assert.equal(
+        areCapytorioMapGenConfigsEqual(customBase, decoded.config),
+        true,
+        `${presetId} decoded config must equal base config`
+      );
+
+      setActiveCapytorioMapGen(decoded.config);
+      const diagAfterRoundTrip = getFactorioMapGenDiagnostics();
+      assert.equal(
+        getCapytorioMapGenRevision(),
+        revBeforeRoundTrip,
+        `${presetId} f32 exchange round-trip must NOT bump mapGenRevision`
+      );
+      assert.equal(
+        diagAfterRoundTrip.heapResets,
+        diagBeforeRoundTrip.heapResets,
+        `${presetId} f32 exchange round-trip must NOT reset WASM heap`
+      );
+      assert.equal(
+        diagAfterRoundTrip.kernelSameConfigSkips,
+        diagBeforeRoundTrip.kernelSameConfigSkips + 1,
+        `${presetId} f32 exchange round-trip must hit same-config fast-path`
+      );
     }
   } finally {
     resetActiveCapytorioMapGenToDefault();

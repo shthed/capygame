@@ -85,6 +85,13 @@ export interface CapytorioMapGenConfig {
   resources: Record<FactorioResourceId, FactorioAutoplaceControl>;
 }
 
+export interface ApplyCapytorioMapGenOptions {
+  /** Suppresses UI click sound and "World loaded" toast for live slider previews. */
+  silent?: boolean;
+  /** Controls immediate autosave flush (defaults to `!silent`). */
+  flushAutosave?: boolean;
+}
+
 export interface FactorioMapExchangeDecodeResult {
   ok: boolean;
   config?: CapytorioMapGenConfig;
@@ -269,6 +276,47 @@ export function sanitizeCapytorioMapGenConfig(raw: unknown): CapytorioMapGenConf
     treesSize: clampFinite(r.treesSize, 0, 6, 1),
     resources,
   };
+}
+
+function floatDiffers(x: number, y: number, epsilon: number): boolean {
+  return !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x - y) > epsilon;
+}
+
+export function areCapytorioMapGenConfigsEqual(
+  a: CapytorioMapGenConfig,
+  b: CapytorioMapGenConfig,
+  epsilon = 0.001
+): boolean {
+  if (
+    !Number.isFinite(a.seed) ||
+    !Number.isFinite(b.seed) ||
+    a.seed !== b.seed ||
+    a.preset !== b.preset ||
+    a.mapType !== b.mapType ||
+    floatDiffers(a.waterScale, b.waterScale, epsilon) ||
+    floatDiffers(a.waterCoverage, b.waterCoverage, epsilon) ||
+    floatDiffers(a.startingArea, b.startingArea, epsilon) ||
+    floatDiffers(a.moistureScale, b.moistureScale, epsilon) ||
+    floatDiffers(a.moistureBias, b.moistureBias, epsilon) ||
+    floatDiffers(a.auxScale, b.auxScale, epsilon) ||
+    floatDiffers(a.auxBias, b.auxBias, epsilon) ||
+    floatDiffers(a.treesFrequency, b.treesFrequency, epsilon) ||
+    floatDiffers(a.treesSize, b.treesSize, epsilon)
+  ) {
+    return false;
+  }
+  for (const id of FACTORIO_RESOURCE_IDS) {
+    const ra = a.resources[id];
+    const rb = b.resources[id];
+    if (
+      floatDiffers(ra.frequency, rb.frequency, epsilon) ||
+      floatDiffers(ra.size, rb.size, epsilon) ||
+      floatDiffers(ra.richness, rb.richness, epsilon)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function generateRandomCapytorioSeed(): number {
