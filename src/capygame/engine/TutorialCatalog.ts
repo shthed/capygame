@@ -35,6 +35,21 @@ export const CAPYGAME_OVERVIEW_COPY = {
     'Move with WASD or Arrow keys (drag on touch), Space to jump, drag mouse or press M to look around, and scroll or pinch to zoom continuously between ground and deep space.',
 } as const;
 
+export const CAPYGAME_BUG_REPORT_URL =
+  'https://github.com/capyboop/capygame/issues/new/choose' as const;
+
+export const CAPYTORIO_ATTRIBUTION_COPY = {
+  heading: 'Capytorio Inspiration & Attribution',
+  tribute:
+    'Capytorio is lovingly inspired by Factorio, the landmark factory-automation game developed by Wube Software. Thank you to Wube Software for creating Factorio and sharing its open prototype reference data (wube/factorio-data) with the community.',
+  compactTribute:
+    'Inspired by Factorio by Wube Software — thank you to Wube Software for developing Factorio; Capytorio is an unofficial fan tribute and is not affiliated with Wube Software.',
+  repoLabel: 'wube/factorio-data',
+  repoUrl: 'https://github.com/wube/factorio-data',
+  disclaimer:
+    'Capytorio is an unofficial fan tribute and is not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.',
+} as const;
+
 export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
   {
     id: 'cosmic_tour',
