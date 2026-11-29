@@ -4239,7 +4239,7 @@ export const CapyGameView: React.FC = () => {
     managerRef.current?.refreshSanctuaryBuildings();
     managerRef.current?.resetCapytorioToBlankField();
     AudioService.playSplash();
-    showToast('Simulation state reset');
+    showToast('All save data deleted');
   };
 
   const applyImportedSaveBundle = (rawText: string): boolean => {

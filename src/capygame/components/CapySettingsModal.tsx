@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Bug,
   Code2,
   Download,
@@ -18,6 +19,7 @@ import {
   Settings as SettingsIcon,
   Shield,
   Sun,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -147,6 +149,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onApplyImportedSaveBundle,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [isConfirmDeleteSaveOpen, setIsConfirmDeleteSaveOpen] = useState(false);
 
   const handleTabSelect = (nextTab: SettingsTabId) => {
     if (nextTab === activeTab) return;
@@ -1596,10 +1599,15 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
 
           <button
             type="button"
-            onClick={onResetProgress}
-            className="min-h-9 px-3.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 text-xs font-semibold border border-rose-500/30 cursor-pointer whitespace-nowrap"
+            data-testid="settings-delete-save-btn"
+            onClick={() => {
+              AudioService.playUiClick('tap');
+              setIsConfirmDeleteSaveOpen(true);
+            }}
+            className="min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 text-xs font-semibold border border-rose-500/30 cursor-pointer whitespace-nowrap"
           >
-            {isAdvancedMode ? 'Reset State' : 'Start Over'}
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Delete all save data</span>
           </button>
         </div>
       </div>
@@ -1850,6 +1858,72 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
           {activeTab === 'audio' && renderAudioTab()}
           {activeTab === 'saves' && renderSavesTab()}
         </div>
+
+        {isConfirmDeleteSaveOpen && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-save-title"
+            aria-describedby="confirm-delete-save-desc"
+            data-testid="confirm-delete-save-dialog"
+            className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-zinc-950/85 backdrop-blur-sm"
+            onClick={() => {
+              AudioService.playUiClick('tap');
+              setIsConfirmDeleteSaveOpen(false);
+            }}
+          >
+            <div
+              className="w-full max-w-sm rounded-xl bg-zinc-900 border border-rose-500/35 shadow-2xl p-4 sm:p-5 space-y-3.5 text-zinc-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4.5 h-4.5 text-rose-400" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="confirm-delete-save-title"
+                    className="text-sm font-semibold text-zinc-100"
+                  >
+                    Delete all save data?
+                  </h3>
+                  <p
+                    id="confirm-delete-save-desc"
+                    className="text-xs text-zinc-300 mt-1 leading-relaxed"
+                  >
+                    This permanently clears your local progress, unlocks, Forest sanctuary buildings, and Capytorio factory on this device. Export a backup first if you want to keep a copy.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="cancel-delete-save-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('tap');
+                    setIsConfirmDeleteSaveOpen(false);
+                  }}
+                  className="min-h-9 px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-delete-save-btn"
+                  onClick={() => {
+                    setIsConfirmDeleteSaveOpen(false);
+                    onResetProgress();
+                  }}
+                  className="min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delete all save data</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

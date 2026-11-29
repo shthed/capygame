@@ -2462,6 +2462,16 @@ test('v1.10.0 Tabbed Settings Menu Invariants: 6 accessible tabs (including Capy
       settingsSrc.includes('data-testid="settings-mode-advanced-btn"'),
     'CapySettingsModal must preserve Basic/Advanced mode controls in the modal header'
   );
+  assert.ok(
+    settingsSrc.includes('Delete all save data') &&
+      !settingsSrc.includes('Reset State') &&
+      settingsSrc.includes('data-testid="settings-delete-save-btn"') &&
+      settingsSrc.includes('data-testid="confirm-delete-save-dialog"') &&
+      settingsSrc.includes('data-testid="confirm-delete-save-btn"') &&
+      settingsSrc.includes('data-testid="cancel-delete-save-btn"') &&
+      !settingsSrc.includes('window.confirm'),
+    'CapySettingsModal must label save deletion as "Delete all save data" and guard it behind an in-app confirmation dialog'
+  );
 });
 
 test('v1.11.0 Rationalised Capytorio Top Line, Menu-Hidden World/Alt, and Dedicated Capytorio Settings Tab', () => {

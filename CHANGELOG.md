@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.26.2] - 2026-11-29
+
+- Renamed the Settings "Reset State" / "Start Over" button to "Delete all save data" and guarded it behind an in-app confirmation dialog (`CapySettingsModal.tsx`, `CapyGameView.tsx`) so players cannot accidentally erase local progress, unlocks, sanctuary buildings, or their Capytorio factory in a single click.
+- Added regression coverage in `ProgressionAndPhysics.test.ts` verifying the "Delete all save data" button label and in-app confirmation dialog invariants.
+
 ## [1.26.1] - 2026-11-29
 
 - Upgraded the Capytorio Smart Starter Factory Tutorial iron smelting layout from 2 split foundries to a clean 4-in-a-row Electric Foundry manifold line with an optional second Iron Mining Drill, dedicated Iron Plate and Copper Plate Supply Chests, balanced Gear Assembler iron feed, and a Belt Supply Chest slot cap so starter plates stockpile rapidly without starving downstream Inserter production (`CapytorioStarterTutorialPlanner.ts`).
