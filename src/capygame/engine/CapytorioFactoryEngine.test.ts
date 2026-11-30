@@ -4384,6 +4384,8 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
     { label: 'Underground Tunnel', regex: /Underground Tunnel/i },
     { label: 'Supply Chest', regex: /Supply Chest/i },
     { label: 'standalone Mining Drill', regex: /(?<!Electric |Burner )Mining Drill/i },
+    { label: 'Starter Building', regex: /Starter (?:Quickbar )?Building/i },
+    { label: 'Base Machine', regex: /\bBase Machine\b/i },
   ];
   const pediaCatalog = buildCapytorioPediaCatalog();
   const textsToCheck: Array<{ source: string; text: string }> = [
@@ -4406,7 +4408,7 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
     })),
     ...pediaCatalog.map((e) => ({
       source: `pedia:${e.id}`,
-      text: `${e.title} | ${e.subtitle} | ${e.description} | ${e.sourceSummary ?? ''} | ${e.tips.join(' ')}`,
+      text: `${e.title} | ${e.subtitle} | ${e.description} | ${e.sourceSummary ?? ''} | ${e.stats.map((s) => `${s.label} ${s.value}`).join(' ')} | ${e.tips.join(' ')}`,
     })),
   ];
   for (const { source, text } of textsToCheck) {

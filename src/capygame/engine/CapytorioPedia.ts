@@ -11,6 +11,7 @@ import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
+  getCapytorioBaseFootprint,
   getCapytorioItemMeta,
   getCapytorioMachineBasePowerDemandMw,
   resolveCapytorioItemShape,
@@ -577,27 +578,26 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     let sourceSummary = 'Crafted in Assembling machine / Pocket';
     const tips: string[] = [];
 
-    if (placeable && baseSpec) {
+    const fp = placeable ? getCapytorioBaseFootprint(placeable.baseType, meta.id) : null;
+
+    if (placeable && baseSpec && fp) {
       description = isStarterHotbar
         ? VARIANT_DESCRIPTIONS[meta.id] ?? baseSpec.description
         : VARIANT_DESCRIPTIONS[meta.id] ??
           `${meta.name} is a ${placeable.tierMult.toFixed(2)}× tier ${baseSpec.name}. ${baseSpec.description}`;
-      sourceSummary = isStarterHotbar
-        ? meta.id === 'electric_furnace'
-          ? 'Stocked in Starter Kit (×4) & UFO Landing Pad (×16); craftable after Advanced material processing 2'
-          : 'Starter Quickbar building — craftable in Pocket or Assembling machine'
-        : producedByRecipes.length > 0
-          ? `Crafted via ${producedByRecipes[0].station === 'furnace' ? 'Furnace' : 'Assembling machine / Pocket'}`
-          : 'Equip from Inventory to place';
+      sourceSummary =
+        meta.id === 'electric_furnace'
+          ? 'Crafted in Assembling machine / Pocket (unlocked by Advanced material processing 2); ×4 in pocket & ×16 in UFO Landing Pad'
+          : producedByRecipes.length > 0
+            ? `Crafted via ${producedByRecipes[0].station === 'furnace' ? 'Furnace' : 'Assembling machine / Pocket'}`
+            : 'Equip from Inventory to place';
       const variantPowerDemand = getCapytorioMachineBasePowerDemandMw({
         type: placeable.baseType,
         variantItemId: meta.id,
       });
-      if (!isStarterHotbar) {
-        stats.push(
-          { label: 'Base Machine', value: baseSpec.name },
-          { label: 'Speed Tier', value: `${placeable.tierMult.toFixed(2)}×` }
-        );
+      stats.push({ label: 'Footprint', value: `${fp.width}×${fp.height}` });
+      if (placeable.tierMult !== 1.0) {
+        stats.push({ label: 'Speed Tier', value: `${placeable.tierMult.toFixed(2)}×` });
       }
       stats.push({
         label: 'Power',
@@ -639,7 +639,7 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       tips.push(
         isStarterHotbar
           ? 'Press [Q] while hovering a built machine to pipette it into hand, or [X] to demolish & refund 100%.'
-          : 'Equip from Inventory to assign this variant into Quickbar Slot 1.'
+          : 'Equip from Inventory to place, press [Q] to pipette a built machine, or [X] to demolish & refund 100%.'
       );
     } else if (meta.category === 'ore' || meta.id === 'orange' || meta.id === 'wood') {
       description =
@@ -710,11 +710,10 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       kind: placeable ? 'machine' : 'item',
       title: meta.name,
       shortName: meta.shortName,
-      subtitle: placeable
-        ? isStarterHotbar
-          ? `${getCategoryLabel(cat)} · Starter Building`
-          : `${getCategoryLabel(cat)} · ${placeable.tierMult.toFixed(2)}× Tier`
-        : `${getCategoryLabel(cat)}`,
+      subtitle:
+        placeable && fp
+          ? `${getCategoryLabel(cat)} · ${fp.width}×${fp.height}`
+          : `${getCategoryLabel(cat)}`,
       category: cat,
       categoryLabel: getCategoryLabel(cat),
       description,
