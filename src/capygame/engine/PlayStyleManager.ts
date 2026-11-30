@@ -4529,7 +4529,7 @@ export class PlayStyleManager {
         const prevCaster = this.worldEnv.activeShadowCaster;
         this.worldEnv.timeOfDayHours = ((newSettings.timeOfDayHours % 24) + 24) % 24;
         const nextPhaseIsNight =
-          this.worldEnv.timeOfDayHours < 6.0 || this.worldEnv.timeOfDayHours >= 18.2;
+          this.worldEnv.timeOfDayHours < 3.6 || this.worldEnv.timeOfDayHours >= 20.4;
         if ((prevCaster === 'sun') === nextPhaseIsNight) {
           this.performanceLog.notifyTransitionWarmup(4);
         }

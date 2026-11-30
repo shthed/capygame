@@ -784,6 +784,29 @@ const _dayNightRigResult: DayNightAtmosphereRig = {
   exposure: 1.02,
 };
 
+/**
+ * Canonical Factorio Nauvis day/night cycle (https://wiki.factorio.com/Time & base/prototypes/planet/planet.lua):
+ * - Total cycle: 7 minutes (420 seconds = 25,200 ticks at 60 UPS)
+ * - Full Day (50% = 210s = 3m 30s): 06:00..18:00 (12.0h)
+ * - Dusk     (20% =  84s = 1m 24s): 18:00..22:48 ( 4.8h)
+ * - Night    (10% =  42s = 0m 42s): 22:48..01:12 ( 2.4h)
+ * - Dawn     (20% =  84s = 1m 24s): 01:12..06:00 ( 4.8h)
+ */
+export const FACTORIO_DAY_CYCLE_SECONDS = 420;
+export const FACTORIO_DAY_HOURS_PER_SEC = 24 / FACTORIO_DAY_CYCLE_SECONDS;
+export const FACTORIO_DAWN_START_HOUR = 1.2; // 01:12 (daytime 0.55)
+export const FACTORIO_DAY_START_HOUR = 6.0;  // 06:00 (daytime 0.75)
+export const FACTORIO_DUSK_START_HOUR = 18.0; // 18:00 (daytime 0.25)
+export const FACTORIO_NIGHT_START_HOUR = 22.8; // 22:48 (daytime 0.45)
+
+export function getFactorioDayPhaseLabel(timeOfDayHours: number): string {
+  const h = ((timeOfDayHours % 24) + 24) % 24;
+  if (h >= FACTORIO_DAWN_START_HOUR && h < FACTORIO_DAY_START_HOUR) return 'Golden Dawn';
+  if (h >= FACTORIO_DAY_START_HOUR && h < FACTORIO_DUSK_START_HOUR) return 'Daylight';
+  if (h >= FACTORIO_DUSK_START_HOUR && h < FACTORIO_NIGHT_START_HOUR) return 'Crimson Dusk';
+  return 'Starlight Night';
+}
+
 export function computeDayNightAtmosphereRig(
   timeOfDayHours: number,
   cloudCover: number,
@@ -791,14 +814,44 @@ export function computeDayNightAtmosphereRig(
   lightningFlash: number = 0
 ): DayNightAtmosphereRig {
   const h = ((timeOfDayHours % 24) + 24) % 24;
-  let dayPhaseLabel = 'Starlight Night';
-  if (h >= 5.2 && h < 8.0) dayPhaseLabel = 'Golden Dawn';
-  else if (h >= 8.0 && h < 17.2) dayPhaseLabel = 'Daylight';
-  else if (h >= 17.2 && h < 20.2) dayPhaseLabel = 'Crimson Dusk';
+  const dayPhaseLabel = getFactorioDayPhaseLabel(h);
 
-  const sunPhase = ((h - 6.0) / 24.0) * Math.PI * 2.0;
-  const sunElev = Math.sin(sunPhase);
-  const sunAzimuth = Math.cos(sunPhase);
+  // Exact Factorio Nauvis daylight & dusk curves across 50% Day / 20% Dusk / 10% Night / 20% Dawn
+  let dayFactor: number;
+  let duskFactor = 0;
+  let sunElev: number;
+  let sunAzimuth: number;
+
+  if (h >= FACTORIO_DAY_START_HOUR && h < FACTORIO_DUSK_START_HOUR) {
+    // Full Day (06:00..18:00, 50% of 7m cycle = 210s)
+    const dayT = (h - FACTORIO_DAY_START_HOUR) / (FACTORIO_DUSK_START_HOUR - FACTORIO_DAY_START_HOUR);
+    dayFactor = 1.0;
+    sunElev = 0.22 + 0.78 * Math.sin(dayT * Math.PI);
+    sunAzimuth = Math.cos(dayT * Math.PI);
+  } else if (h >= FACTORIO_DUSK_START_HOUR && h < FACTORIO_NIGHT_START_HOUR) {
+    // Dusk (18:00..22:48, 20% of 7m cycle = 84s)
+    const duskT = (h - FACTORIO_DUSK_START_HOUR) / (FACTORIO_NIGHT_START_HOUR - FACTORIO_DUSK_START_HOUR);
+    dayFactor = 1.0 - duskT;
+    duskFactor = Math.sin(duskT * Math.PI);
+    sunElev = 0.22 - 0.44 * duskT;
+    sunAzimuth = -1.0;
+  } else if (h >= FACTORIO_DAWN_START_HOUR && h < FACTORIO_DAY_START_HOUR) {
+    // Dawn (01:12..06:00, 20% of 7m cycle = 84s)
+    const dawnT = (h - FACTORIO_DAWN_START_HOUR) / (FACTORIO_DAY_START_HOUR - FACTORIO_DAWN_START_HOUR);
+    dayFactor = dawnT;
+    duskFactor = Math.sin(dawnT * Math.PI);
+    sunElev = -0.22 + 0.44 * dawnT;
+    sunAzimuth = 1.0;
+  } else {
+    // Full Night (22:48..01:12, 10% of 7m cycle = 42s)
+    const nightOffset = h >= FACTORIO_NIGHT_START_HOUR ? h - FACTORIO_NIGHT_START_HOUR : h + (24 - FACTORIO_NIGHT_START_HOUR);
+    const nightT = nightOffset / 2.4;
+    dayFactor = 0.0;
+    sunElev = -0.22 - 0.58 * Math.sin(nightT * Math.PI);
+    sunAzimuth = -Math.cos(nightT * Math.PI);
+  }
+
+  const nightFactor = 1.0 - dayFactor;
 
   const rawSx = sunAzimuth * 0.85;
   const rawSy = sunElev;
@@ -816,15 +869,11 @@ export function computeDayNightAtmosphereRig(
   const moonDirY = rawMy / moonLen;
   const moonDirZ = rawMz / moonLen;
 
-  const dayFactor = smoothstepRange(-0.14, 0.28, sunElev);
-  const duskFactor = Math.max(0, 1.0 - Math.abs(sunElev - 0.04) * 4.2);
-  const nightFactor = 1.0 - dayFactor;
-
   const weatherDim = 1.0 - clamp01(cloudCover) * 0.48;
-  // Hand shadow caster cleanly to the Moon below +0.02 sun elevation so nocturnal shadows work smoothly!
-  const activeShadowCaster: 'sun' | 'moon' = sunElev >= 0.02 ? 'sun' : 'moon';
-  const sunShadowFade = smoothstepRange(0.02, 0.18, sunElev);
-  const moonShadowFade = smoothstepRange(0.02, -0.18, sunElev);
+  // Hand shadow caster cleanly to the Moon below 0.0 sun elevation (mid-dusk / mid-dawn)
+  const activeShadowCaster: 'sun' | 'moon' = sunElev >= 0.0 ? 'sun' : 'moon';
+  const sunShadowFade = smoothstepRange(0.0, 0.18, sunElev);
+  const moonShadowFade = smoothstepRange(0.0, -0.18, sunElev);
   const shadowIntensity =
     (activeShadowCaster === 'sun' ? sunShadowFade : moonShadowFade) *
     (1.0 - clamp01(cloudCover) * 0.35);

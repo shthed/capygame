@@ -7,6 +7,7 @@ import {
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
   filterCraftCatalog,
+  hasInspectModalDetails,
   resolveActiveDrawerPediaEntryId,
   resolveInspectedBuildingBuildState,
 } from './CapytorioInventoryLogic';
@@ -772,4 +773,50 @@ test('buildChestStorageSlots packs chest items into 12 slots with red-bar locks 
     'CapytorioPedia must not emit a Starter Kit stat card'
   );
 });
+
+test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe picker only renders for assemblers', () => {
+  assert.equal(hasInspectModalDetails(null), false);
+  assert.equal(hasInspectModalDetails(undefined), false);
+  // Bare terrain (e.g. Meadow Grass, Water) has no modal details
+  assert.equal(
+    hasInspectModalDetails({
+      machine: null,
+      landingPad: null,
+      resource: null,
+      tree: null,
+      spilledTotalCount: 0,
+    }),
+    false
+  );
+  // Tiles with a building, Landing Pad, ore seam, tree, or spilled items DO have modal details
+  assert.equal(hasInspectModalDetails({ machine: { type: 'furnace' } }), true);
+  assert.equal(hasInspectModalDetails({ landingPad: { storedTotal: 0 } }), true);
+  assert.equal(hasInspectModalDetails({ resource: { id: 'iron_ore' } }), true);
+  assert.equal(hasInspectModalDetails({ tree: { name: 'Grove Tree' } }), true);
+  assert.equal(hasInspectModalDetails({ spilledTotalCount: 2 }), true);
+
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const quickbarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioQuickbar.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !hudSrc.includes("(!inspected || inspected.type === 'assembler')"),
+    'CapytorioHud must never render Assembler Recipe on non-machine tiles'
+  );
+  assert.match(
+    hudSrc,
+    /\{inspected\?\.type === 'assembler' && \(/,
+    'CapytorioHud must restrict the Assembler Recipe picker strictly to assembling machines'
+  );
+  assert.match(
+    quickbarSrc,
+    /hasInspectModalDetails\(inspectedTile\)/,
+    'CapytorioQuickbar must not open the centered inspect modal for bare terrain tiles'
+  );
+});
+
 

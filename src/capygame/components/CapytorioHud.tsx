@@ -94,6 +94,7 @@ import {
   CapytorioInventoryCraftDrawer,
 } from './capytorio/CapytorioInventoryCraftDrawer';
 import {
+  hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
   type InspectedBuildingBuildState,
 } from './capytorio/CapytorioInventoryLogic';
@@ -556,7 +557,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       )}
 
       {/* CENTERED FACTORIO MODAL LAYER (sits cleanly below the single top line, leaves bottom Quickbar clickable) */}
-      {drawerTab !== 'none' && drawerTab !== 'worldgen' && (
+      {drawerTab !== 'none' &&
+        drawerTab !== 'worldgen' &&
+        (drawerTab !== 'inspect' || Boolean(inspected || hasInspectModalDetails(inspectedTile))) && (
         <div
           className={`fixed inset-x-0 ${
             isTopBarVisible
@@ -1693,7 +1696,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                   </p>
                 )}
 
-                {(!inspected || inspected.type === 'assembler') && (
+                {inspected?.type === 'assembler' && (
                   <div className={`flex flex-col justify-between gap-2 ${FACTORIO_WELL} p-2.5`}>
                     <div className="space-y-2">
                       {/* Header bar matching Crafting workbench */}

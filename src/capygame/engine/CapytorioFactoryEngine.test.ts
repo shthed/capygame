@@ -4155,6 +4155,16 @@ test('Capytorio hero riding a belt is sucked through splitters and dispatched ac
   assert.equal(pass2.gx, 2, 'Pass 2 must ride completely through splitter onto outgoing belt column');
   assert.equal(pass2.gz, 1, 'Pass 2 alternates to Right output belt (2, 1)');
 
+  // Even if live item traffic / backed-up belt pins m.splitterToggle to 0 between rides,
+  // hero transit must still strictly alternate Left -> Right -> Left -> Right!
+  const spMachine = engine.getMachineAt(1, 0)!;
+  spMachine.splitterToggle = 0;
+  const pass3 = simulateRide(0, 0);
+  assert.equal(pass3.gz, 0, 'Pass 3 alternates back to Left output belt (2, 0) despite item toggle reset');
+  spMachine.splitterToggle = 0;
+  const pass4 = simulateRide(0, 0);
+  assert.equal(pass4.gz, 1, 'Pass 4 alternates to Right output belt (2, 1) despite item toggle reset');
+
   // Output Priority = Right routes hero strictly to Right exit (2, 1)
   engine.setSplitterConfigAt(1, 0, { outputPriority: 'right' });
   const passPrioRight = simulateRide(0, 0);

@@ -95,6 +95,8 @@ import {
   computeVesselOneToOneTransform,
   doesSphereBlockPlayerSightline,
   evaluatePlayAreaCutoutSightlineAlpha,
+  FACTORIO_DAY_CYCLE_SECONDS,
+  FACTORIO_DAY_HOURS_PER_SEC,
   installFastMatrixCull,
   isLowMemoryEnvironment,
   measureSceneMemoryFootprint,
@@ -613,26 +615,43 @@ test('Chrono-Vessel 1:1 Physical Scale: keeps constant Capybara-proportioned phy
   assert.equal(scope.worldSpaceBlend, 0);
 });
 
-test('AAA Day/Night & Dual Sun+Moon Shadow Rig: clean handoff between Sun and Moon shadows across 24h cycle', () => {
+test('AAA Day/Night & Dual Sun+Moon Shadow Rig: Factorio 7-minute (420s) phases & clean Sun/Moon shadow handoff', () => {
+  // Exact Factorio Nauvis 7-minute cycle (420s): 50% Day (210s), 20% Dusk (84s), 10% Night (42s), 20% Dawn (84s)
+  assert.equal(FACTORIO_DAY_CYCLE_SECONDS, 420);
+  assert.ok(Math.abs(FACTORIO_DAY_HOURS_PER_SEC * 420 - 24) < 1e-9);
+
+  // Full Day [06:00..18:00): 50% of cycle = 210s
   const noon = computeDayNightAtmosphereRig(12.0, 0.0, 1.0, 0.0);
   assert.equal(noon.dayPhaseLabel, 'Daylight');
+  assert.equal(noon.dayFactor, 1.0);
+  assert.equal(noon.duskFactor, 0.0);
   assert.equal(noon.activeShadowCaster, 'sun');
   assert.ok(noon.sunIntensity > 3.0);
   assert.ok(noon.iblEnvIntensity <= 0.85, 'Midday sky IBL stays balanced so metals do not wash out');
   assert.ok(noon.ambientIntensity <= 0.12, 'Midday ambient fill stays low to preserve shadow depth');
   assert.equal(noon.moonIntensity, 0);
 
-  const dusk = computeDayNightAtmosphereRig(18.2, 0.1, 1.0, 0.0);
+  // Mid-Dusk (20:24 = 20.4h, middle of [18:00..22:48), 20% = 84s)
+  const dusk = computeDayNightAtmosphereRig(20.4, 0.1, 1.0, 0.0);
   assert.equal(dusk.dayPhaseLabel, 'Crimson Dusk');
-  assert.ok(dusk.duskFactor > 0.5);
+  assert.ok(Math.abs(dusk.dayFactor - 0.5) < 1e-6);
+  assert.ok(dusk.duskFactor > 0.95);
   assert.ok(dusk.lanternBoost > 0.5);
 
+  // Full Night [22:48..01:12): 10% of cycle = 42s
   const midnight = computeDayNightAtmosphereRig(23.5, 0.0, 1.0, 0.0);
   assert.equal(midnight.dayPhaseLabel, 'Starlight Night');
+  assert.equal(midnight.dayFactor, 0.0);
   assert.equal(midnight.activeShadowCaster, 'moon');
   assert.equal(midnight.sunIntensity, 0);
   assert.ok(midnight.moonIntensity > 0.7);
   assert.ok(midnight.shadowIntensity > 0.8);
+
+  // Mid-Dawn (03:36 = 3.6h, middle of [01:12..06:00), 20% = 84s)
+  const dawn = computeDayNightAtmosphereRig(3.6, 0.0, 1.0, 0.0);
+  assert.equal(dawn.dayPhaseLabel, 'Golden Dawn');
+  assert.ok(Math.abs(dawn.dayFactor - 0.5) < 1e-6);
+  assert.ok(dawn.duskFactor > 0.95);
 });
 
 test('PerformanceLogTracker: ignores startup/transition warmup stalls, caps readout at 60 FPS, and logs real lag drops', () => {

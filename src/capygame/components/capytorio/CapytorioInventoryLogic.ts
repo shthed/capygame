@@ -331,5 +331,34 @@ export function resolveInspectedBuildingBuildState(
   };
 }
 
+/**
+ * Returns true only when an inspected tile has actionable or rich details worth opening in the
+ * centered Entity Inspector modal (buildings, UFO Landing Pad, resource deposits, trees, or
+ * spilled floor items). Bare terrain tiles such as Meadow Grass or Water stay in the compact
+ * top-right info window only.
+ */
+export function hasInspectModalDetails(
+  tile:
+    | {
+        machine?: unknown | null;
+        landingPad?: unknown | null;
+        resource?: unknown | null;
+        tree?: unknown | null;
+        spilledTotalCount?: number;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!tile) return false;
+  return Boolean(
+    tile.machine ||
+      tile.landingPad ||
+      tile.resource ||
+      tile.tree ||
+      (tile.spilledTotalCount ?? 0) > 0
+  );
+}
+
+
 
 

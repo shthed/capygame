@@ -21,6 +21,7 @@ import {
 } from '../../engine/CapytorioFactoryEngine';
 import { CapytorioMachineIcon, CapytorioSlotTile } from '../CapytorioSlotIcon';
 import type { CapytorioDrawerTab } from '../CapytorioHud';
+import { hasInspectModalDetails } from './CapytorioInventoryLogic';
 import {
   DIR_LABELS,
   FACTORIO_BTN_ACTIVE,
@@ -297,7 +298,11 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   setDrawerTab('none');
                   return;
                 }
-                if (!isClipboardActive && snap.selectedTool === 'mine' && inspectedTile) {
+                if (
+                  !isClipboardActive &&
+                  snap.selectedTool === 'mine' &&
+                  hasInspectModalDetails(inspectedTile)
+                ) {
                   setDrawerTab('inspect');
                 } else {
                   onSelectTool('mine');

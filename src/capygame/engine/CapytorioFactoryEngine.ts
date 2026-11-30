@@ -295,6 +295,7 @@ export interface CapytorioMachine {
   targetBeltUid?: number;
   holdingItem: CapytorioItemId | null;
   splitterToggle: number;
+  splitterHeroToggle?: number;
   splitterInputToggle?: number;
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
@@ -4212,12 +4213,15 @@ export class CapytorioFactoryEngine {
       const rightOutGz = rightGz + fwdDz;
       const leftOutM = this.getMachineAt(leftOutGx, leftOutGz);
       const rightOutM = this.getMachineAt(rightOutGx, rightOutGz);
+      const oppDir = (m.dir + 2) & 3;
       const leftHasBelt =
         leftOutM !== undefined &&
-        (leftOutM.type === 'belt' || leftOutM.type === 'splitter' || leftOutM.type === 'tunnel');
+        (leftOutM.type === 'belt' || leftOutM.type === 'splitter' || leftOutM.type === 'tunnel') &&
+        leftOutM.dir !== oppDir;
       const rightHasBelt =
         rightOutM !== undefined &&
-        (rightOutM.type === 'belt' || rightOutM.type === 'splitter' || rightOutM.type === 'tunnel');
+        (rightOutM.type === 'belt' || rightOutM.type === 'splitter' || rightOutM.type === 'tunnel') &&
+        rightOutM.dir !== oppDir;
       const leftOpen = leftHasBelt || (!leftOutM && !this.isTileWater(leftOutGx, leftOutGz));
       const rightOpen = rightHasBelt || (!rightOutM && !this.isTileWater(rightOutGx, rightOutGz));
 
@@ -4243,9 +4247,10 @@ export class CapytorioFactoryEngine {
       } else if (leftOpen !== rightOpen) {
         useRight = rightOpen;
       } else {
-        // Balanced 50/50 split matching item splitterToggle
-        useRight = (m.splitterToggle & 1) === 1;
-        m.splitterToggle = useRight ? 0 : 1;
+        // Dedicated 50/50 hero toggle so live item traffic or a backed-up branch never pins the player to one side
+        const nextToggle = m.splitterHeroToggle ?? 0;
+        useRight = (nextToggle & 1) === 1;
+        m.splitterHeroToggle = useRight ? 0 : 1;
       }
 
       this.heroSplitterRideId = m.id;
@@ -4255,19 +4260,21 @@ export class CapytorioFactoryEngine {
     const targetPortGx = this.heroSplitterRideSide === 1 ? rightGx : leftGx;
     const targetPortGz = this.heroSplitterRideSide === 1 ? rightGz : leftGz;
     const suctionSpeed = baseSpeed * 1.25;
-    const maxLat = suctionSpeed * 1.6;
-    const latGain = suctionSpeed * 1.15;
+    const maxLat = suctionSpeed * 2.2;
+    const latGain = suctionSpeed * 2.6;
 
     if (fwdDx !== 0) {
       const latErr = targetPortGz * CAPYTORIO_TILE_SIZE - localZ;
+      const fwdSpeed = Math.abs(latErr) > 0.35 ? suctionSpeed * 0.45 : suctionSpeed;
       const latVel = latErr * latGain;
-      outVzVx[0] = fwdDx * suctionSpeed;
+      outVzVx[0] = fwdDx * fwdSpeed;
       outVzVx[1] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
     } else {
       const latErr = targetPortGx * CAPYTORIO_TILE_SIZE - localX;
+      const fwdSpeed = Math.abs(latErr) > 0.35 ? suctionSpeed * 0.45 : suctionSpeed;
       const latVel = latErr * latGain;
       outVzVx[0] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
-      outVzVx[1] = fwdDz * suctionSpeed;
+      outVzVx[1] = fwdDz * fwdSpeed;
     }
     return true;
   }

@@ -5,8 +5,10 @@ import {
   PbrTextureSynthesizer,
 } from './gpu/PbrTextureSynthesizer';
 import {
+  FACTORIO_DAY_HOURS_PER_SEC,
   computeDayNightAtmosphereRig,
   evaluatePlayAreaCutoutSightlineAlpha,
+  getFactorioDayPhaseLabel,
 } from './gpu/FramePerformanceGovernor';
 import { disposeObject3DTree } from './gpu/ThreeDisposal';
 import { enforceWeatherParticleCameraClearance } from './physics/QuadrupedGaitSolver';
@@ -2636,11 +2638,7 @@ export class RealisticWorldEnvironment {
   // CONTINUOUS DAY/NIGHT CYCLE & DYNAMIC WEATHER SIMULATION
   // ============================================================================
   public getDayPhaseLabel(): string {
-    const h = ((this.timeOfDayHours % 24) + 24) % 24;
-    if (h >= 5.2 && h < 8.0) return 'Golden Dawn';
-    if (h >= 8.0 && h < 17.2) return 'Daylight';
-    if (h >= 17.2 && h < 20.2) return 'Crimson Dusk';
-    return 'Starlight Night';
+    return getFactorioDayPhaseLabel(this.timeOfDayHours);
   }
 
   public getWeatherLabel(): string {
@@ -2686,9 +2684,10 @@ export class RealisticWorldEnvironment {
     waterNorms.secondary.offset.x = (-this.elapsedSeconds * 0.026) % 1;
     waterNorms.secondary.offset.y = (this.elapsedSeconds * 0.021) % 1;
 
-    // 1. Advance Day/Night solar clock
+    // 1. Advance Day/Night solar clock (Factorio 7-minute / 420s full cycle at dayCycleSpeed = 1.0)
     if (autoDayNight && dayCycleSpeed > 0.001) {
-      this.timeOfDayHours = (this.timeOfDayHours + dt * 0.165 * dayCycleSpeed) % 24;
+      this.timeOfDayHours =
+        (this.timeOfDayHours + dt * FACTORIO_DAY_HOURS_PER_SEC * dayCycleSpeed) % 24;
     } else {
       this.timeOfDayHours = ((manualTimeHours % 24) + 24) % 24;
     }
