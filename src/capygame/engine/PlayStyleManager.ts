@@ -7775,14 +7775,17 @@ export class PlayStyleManager {
 
     const tool = this.capytorioEngine.selectedTool;
     const existing = this.capytorioEngine.getMachineAt(gx, gz);
-    const isConfigurableMachine = (mType: CapytorioMachineType): boolean =>
-      mType === 'furnace' ||
-      mType === 'assembler' ||
-      mType === 'generator' ||
-      mType === 'lab' ||
-      mType === 'chest' ||
-      mType === 'splitter' ||
-      mType === 'inserter';
+    const alreadyInspectingMachine = Boolean(
+      existing &&
+        this.capytorioEngine.inspectedTile !== null &&
+        this.capytorioEngine.inspectedTile.gx === existing.gx &&
+        this.capytorioEngine.inspectedTile.gz === existing.gz
+    );
+    const alreadyInspectingPad = Boolean(
+      this.capytorioEngine.inspectedTile !== null &&
+        this.capytorioEngine.inspectedTile.gx === 0 &&
+        this.capytorioEngine.inspectedTile.gz === 0
+    );
 
     if (tool === 'demolish') {
       const removed = this.capytorioEngine.demolishAt(gx, gz);
@@ -7808,7 +7811,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: isConfigurableMachine(existing.type),
+          openInspectorModal: alreadyInspectingMachine,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -7822,7 +7825,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: true,
+          openInspectorModal: alreadyInspectingPad,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -7891,7 +7894,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: isConfigurableMachine(existing.type),
+          openInspectorModal: alreadyInspectingMachine,
           message: `Inspecting ${info.title}`,
         };
       }

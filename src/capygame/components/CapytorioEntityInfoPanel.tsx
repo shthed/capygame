@@ -282,18 +282,22 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             </span>
           </div>
           <div className="flex items-center gap-[2px] shrink-0">
-            {m.type === 'splitter' && (
-              <button
-                type="button"
-                data-testid="capytorio-info-configure-btn"
-                onClick={() => onOpenMachineModal(m.gx, m.gz)}
-                title="Configure Splitter Priority & Filter"
-                aria-label="Configure Splitter"
-                className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
-              >
-                <SlidersHorizontal className="w-2.5 h-2.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid={
+                m.type === 'splitter' ? 'capytorio-info-configure-btn' : 'capytorio-info-open-btn'
+              }
+              onClick={() => onOpenMachineModal(m.gx, m.gz)}
+              title={
+                m.type === 'splitter'
+                  ? 'Configure Splitter Priority & Filter'
+                  : 'Open full inspector'
+              }
+              aria-label={m.type === 'splitter' ? 'Configure Splitter' : 'Open full inspector'}
+              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <SlidersHorizontal className="w-2.5 h-2.5" />
+            </button>
             {m.beltItemCount > 0 && (
               <button
                 type="button"

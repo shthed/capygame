@@ -422,13 +422,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     : null;
   const dirLabel = DIR_LABELS[inspected ? inspected.dir : snap.selectedDir] ?? 'E';
   const inspectedTile = snap.inspectedTile;
-  const activeInfoTarget = pointerHoverActive
-    ? snap.hoveredTileInfo
-    : inspectedTile ?? snap.hoveredTileInfo;
+  const activeInfoTarget =
+    inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
   const activeInfoBuildState = activeInfoTarget?.machine
     ? resolveInspectedBuildingBuildState(snap, activeInfoTarget.machine)
     : null;
-  const isInfoPinned = !pointerHoverActive && inspectedTile !== null;
+  const isInfoPinned = inspectedTile !== null;
 
   const handlePlaceMoreBuilding = (state: InspectedBuildingBuildState) => {
     onSelectTool(state.toolId, true);
@@ -563,7 +562,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               ? 'top-[calc(2.5rem+var(--sat))] pt-2 sm:pt-3'
               : 'top-[var(--sat)] pt-[44px] sm:pt-[46px]'
           } bottom-[calc(124px+var(--sab))] sm:bottom-[calc(78px+var(--sab))] z-20 flex items-center justify-center px-2 pb-2 sm:px-4 sm:pb-4 bg-black/55 pointer-events-auto`}
-          onClick={() => setDrawerTab('none')}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setDrawerTab('none');
+            }
+          }}
         >
           {/* CHARACTER INVENTORY & CRAFTING WINDOW */}
           {(drawerTab === 'inventory' || drawerTab === 'craft') && (

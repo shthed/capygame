@@ -658,4 +658,46 @@ test('resolveInspectedBuildingBuildState computes unified pocketItems stock, rec
   assert.equal(lockedVariant.unavailableReason, 'Locked (Tech)');
 });
 
+test('Capytorio Inspect interaction guard: single tap pins any building in top-right info panel without backdrop click-through flicker', () => {
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const managerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const infoPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
 
+  // Backdrop must dismiss on direct-target pointerdown, never onClick (which self-dismisses after canvas pointerup)
+  assert.match(
+    hudSrc,
+    /onPointerDown=\{\(e\) => \{\s*if \(e\.target === e\.currentTarget\) \{\s*setDrawerTab\('none'\);\s*\}\s*\}\}/,
+    'CapytorioHud modal backdrop must close on direct-target pointerdown to prevent pointerup -> synthetic click flicker'
+  );
+  // Explicitly inspected tiles stay pinned in the top-right info window even when moving mouse toward the panel
+  assert.match(
+    hudSrc,
+    /const isInfoPinned = inspectedTile !== null;/,
+    'CapytorioHud must keep explicitly inspected tiles pinned in the top-right Entity Info panel'
+  );
+  // PlayStyleManager must treat all buildings uniformly (1st tap selects/pins in top-right, 2nd tap opens full modal)
+  assert.ok(
+    !managerSrc.includes('const isConfigurableMachine ='),
+    'PlayStyleManager must not split Inspect behavior via isConfigurableMachine'
+  );
+  assert.match(
+    managerSrc,
+    /openInspectorModal: alreadyInspectingMachine,/,
+    'PlayStyleManager must open the full inspector modal uniformly on a second tap of the already-selected building'
+  );
+  // Belt-like entities in top-right info panel must expose the same Open modal button as other machines
+  assert.match(
+    infoPanelSrc,
+    /m\.type === 'splitter' \? 'capytorio-info-configure-btn' : 'capytorio-info-open-btn'/,
+    'CapytorioEntityInfoPanel must expose the Open full inspector button on belts and underground belts'
+  );
+});
