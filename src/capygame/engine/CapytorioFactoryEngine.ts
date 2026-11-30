@@ -4194,7 +4194,13 @@ export class CapytorioFactoryEngine {
    * through its Left/Right exit ports just like an item on the belt (honoring output priority,
    * item filter exclusion, connected outgoing belts, and alternating 50/50 split).
    */
-  public getBeltMomentumAtLocalPos(localX: number, localZ: number, outVzVx: [number, number]): boolean {
+  public getBeltMomentumAtLocalPos(
+    localX: number,
+    localZ: number,
+    outVzVx: [number, number],
+    walkVx: number = 0,
+    walkVz: number = 0
+  ): boolean {
     const gx = Math.round(localX / CAPYTORIO_TILE_SIZE);
     const gz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
     const m = this.getMachineAt(gx, gz);
@@ -4209,12 +4215,14 @@ export class CapytorioFactoryEngine {
     const baseSpeed = this.getBeltSpeedTilesPerSec() * CAPYTORIO_TILE_SIZE * 0.65 * tierMult;
     const fwdDx = DIR_DX[m.dir];
     const fwdDz = DIR_DZ[m.dir];
+    const walkSpeedSq = walkVx * walkVx + walkVz * walkVz;
+    const isActivelyWalking = walkSpeedSq > 0.25;
 
     if (m.type === 'belt') {
       this.heroSplitterRideId = -1;
-      // Check if this belt feeds directly into a same-direction splitter: gently center & suck hero in
+      // Check if this belt feeds directly into a same-direction splitter: only suck hero in when riding passively
       const ahead = this.getMachineAt(gx + fwdDx, gz + fwdDz);
-      if (ahead && ahead.type === 'splitter' && ahead.dir === m.dir) {
+      if (!isActivelyWalking && ahead && ahead.type === 'splitter' && ahead.dir === m.dir) {
         const suctionSpeed = baseSpeed * 1.18;
         const maxLat = suctionSpeed * 0.85;
         if (fwdDx !== 0) {
@@ -4234,6 +4242,23 @@ export class CapytorioFactoryEngine {
       outVzVx[0] = fwdDx * baseSpeed;
       outVzVx[1] = fwdDz * baseSpeed;
       return true;
+    }
+
+    // Allow walking smoothly through splitters from any direction (front, back, side, diagonal)
+    // without opposing pushback or lateral port-suction yanking the player off course.
+    if (isActivelyWalking) {
+      this.heroSplitterRideId = -1;
+      const walkSpeed = Math.sqrt(walkSpeedSq);
+      const forwardAlign = (walkVx * fwdDx + walkVz * fwdDz) / walkSpeed;
+      if (forwardAlign >= 0.85) {
+        const assistSpeed = baseSpeed * 0.65;
+        outVzVx[0] = fwdDx * assistSpeed;
+        outVzVx[1] = fwdDz * assistSpeed;
+        return true;
+      }
+      outVzVx[0] = 0;
+      outVzVx[1] = 0;
+      return false;
     }
 
     // Splitter transit: compute canonical Left (0) & Right (1) port tiles inline (zero allocations)
@@ -6339,7 +6364,7 @@ export class CapytorioFactoryEngine {
       actionHint =
         padStored > 0
           ? 'Open or press [E] to collect starter items · Powers initial factory automatically'
-          : 'Supplies 12 MW starter power & accepts stored items via chest or Inserters';
+          : `Supplies ${CAPYTORIO_LANDING_PAD_POWER_MW.toFixed(0)} MW starter power & accepts stored items via chest or Inserters`;
     }
 
     let landingPadDetail: CapytorioTileInspection['landingPad'] = null;

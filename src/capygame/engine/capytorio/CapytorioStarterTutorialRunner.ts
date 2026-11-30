@@ -424,7 +424,7 @@ export class CapytorioStarterTutorialRunner {
             : (phase?.title ?? 'Smart Starter Factory'),
       phaseSummary:
         this.status === 'completed'
-          ? 'Iron Gears, Transport Belts, Smart Inserters, Stone Bricks, and Coal Power are running live.'
+          ? 'Iron Gears, Transport Belts, Smart Inserters, and Stone Bricks are running live on UFO starter power.'
           : this.status === 'blocked'
             ? (this.blockedReason ?? 'Check World Gen ore settings.')
             : (phase?.summary ?? ''),
@@ -923,89 +923,10 @@ export class CapytorioStarterTutorialRunner {
     if (!this.plan) return false;
     if (!forceImmediate && this.reactiveQueue.length > 0) return false;
 
-    // 1. Check if any existing Coal Steam Generator is unlit (fuelTimer <= 0.1) -> refuel it!
-    for (const m of this.engine.machines.values()) {
-      if (m.type === 'generator' && m.fuelTimer <= 0.1) {
-        this.reactiveQueue.unshift({
-          kind: 'refuel_generator',
-          gx: m.gx,
-          gz: m.gz,
-          amount: 4,
-          reason: 'Power low — refueling Coal Steam Generator',
-        });
-        this.reactivePowerInterventions++;
-        this.lowPowerSec = 0;
-        this.powerCheckCooldownSec = 4.0;
-        return true;
-      }
-    }
-
-    // 2. If our planned primary Coal Outpost hasn't been built yet, prioritize it early!
-    const primaryGen = this.engine.getMachineAt(
-      this.plan.coalGeneratorTile.gx,
-      this.plan.coalGeneratorTile.gz
-    );
-    if (!primaryGen && this.plan.coalOutpostBuilds.length > 0) {
-      const tasks: ReactiveTask[] = [];
-      for (let i = 0; i < this.plan.coalOutpostBuilds.length; i++) {
-        const b = this.plan.coalOutpostBuilds[i];
-        const existing = this.engine.getMachineAt(b.gx, b.gz);
-        if (!existing || existing.type !== b.machineType) {
-          tasks.push({
-            kind: 'repair_machine',
-            build: b,
-            reason: `Power low (${Math.round(this.engine.powerEfficiency * 100)}%) — prioritizing ${b.label}`,
-          });
-        }
-      }
-      tasks.push({
-        kind: 'refuel_generator',
-        gx: this.plan.coalGeneratorTile.gx,
-        gz: this.plan.coalGeneratorTile.gz,
-        amount: 4,
-        reason: 'Igniting Coal Steam Generator to restore 100% power',
-      });
-      this.reactiveQueue.unshift(...tasks);
-      this.reactivePowerInterventions++;
-      this.lowPowerSec = 0;
-      this.powerCheckCooldownSec = 6.0;
-      return true;
-    }
-
-    // 3. Primary Coal Generator is already burning, yet powerSatisfaction < 0.85 -> build a 2nd Coal Steam Generator!
-    if (this.extraGeneratorsBuilt < 2) {
-      const spot = this.findOpenExtraGeneratorSpot();
-      if (spot) {
-        this.extraGeneratorsBuilt++;
-        this.reactiveQueue.unshift(
-          {
-            kind: 'repair_machine',
-            build: {
-              kind: 'place_machine',
-              label: `Building extra Coal Steam Generator #${this.extraGeneratorsBuilt + 1}`,
-              machineType: 'generator',
-              gx: spot.gx,
-              gz: spot.gz,
-              dir: 2,
-            },
-            reason: `Grid dipped to ${Math.round(this.engine.powerEfficiency * 100)}% — adding Coal Steam Generator #${this.extraGeneratorsBuilt + 1}`,
-          },
-          {
-            kind: 'refuel_generator',
-            gx: spot.gx,
-            gz: spot.gz,
-            amount: 6,
-            reason: `Fueling extra Coal Steam Generator #${this.extraGeneratorsBuilt + 1}`,
-          }
-        );
-        this.reactivePowerInterventions++;
-        this.lowPowerSec = 0;
-        this.powerCheckCooldownSec = 8.0;
-        return true;
-      }
-    }
-
-    this.powerCheckCooldownSec = 5.0;
+    // Tutorial runs entirely on the UFO Landing Pad's 40 MW fuel-free starter power core
+    // and intentionally skips building coal miners or coal steam generators.
+    this.lowPowerSec = 0;
+    this.powerCheckCooldownSec = 8.0;
     return false;
   }
 

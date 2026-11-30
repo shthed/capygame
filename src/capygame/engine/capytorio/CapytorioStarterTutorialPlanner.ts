@@ -607,6 +607,9 @@ interface DirectStoneOutpostPlacement {
 
 interface StoneBootstrapOutpostPlacement {
   drills: StoneBootstrapDrillPlan[];
+  belt: GridCoord[];
+  beltDir: CapytorioDirection;
+  inserter: GridCoord;
   chest: GridCoord;
   score: number;
   adopted?: boolean;
@@ -809,6 +812,9 @@ function detectExistingPlayerFactory(
     if (!stoneBootstrap || entry.drills.length > stoneBootstrap.drills.length) {
       stoneBootstrap = {
         drills: entry.drills.slice(0, 2),
+        belt: [],
+        beltDir: 0,
+        inserter: entry.chest,
         chest: entry.chest,
         score: 999,
         adopted: true,
@@ -858,47 +864,13 @@ function detectExistingPlayerFactory(
   };
 }
 
-function findBestCoalOutpost(
-  engine: CapytorioFactoryEngine,
-  coalTiles: readonly GridCoord[],
-  reserved: ReadonlySet<string>
-): CoalOutpostPlacement | null {
-  const drills = collectDrillCandidates(engine, coalTiles, 'coal', reserved, 64);
-  let best: CoalOutpostPlacement | null = null;
-
-  for (let i = 0; i < drills.length; i++) {
-    const d = drills[i];
-    const dx = CAPYTORIO_DIR_DX[d.dir];
-    const dz = CAPYTORIO_DIR_DZ[d.dir];
-    const belt = d.eject;
-    const inserter = { gx: belt.gx + dx, gz: belt.gz + dz };
-    const drop = { gx: inserter.gx + dx, gz: inserter.gz + dz };
-    const generator = computeGeneratorAnchorForDrop(drop.gx, drop.gz, d.dir);
-
-    if (!isTileAvailable(engine, reserved, belt.gx, belt.gz)) continue;
-    if (!isTileAvailable(engine, reserved, inserter.gx, inserter.gz)) continue;
-    if (!isRectAvailable(engine, reserved, generator.gx, generator.gz, 3, 3)) continue;
-
-    if (!best || d.score > best.score) {
-      best = {
-        drillGx: d.gx,
-        drillGz: d.gz,
-        dir: d.dir,
-        belt,
-        inserter,
-        generator,
-        score: d.score,
-      };
-    }
-  }
-  return best;
-}
-
 /**
  * Bootstrap Stone Supply Outpost:
- * Tier 1 (Preferred): 2 opposing Stone Mining Drills (3x3) ejecting directly into 1 shared
- * Storage Chest (`Drill #1 -> Chest <- Drill #2`), zero belts and zero inserters.
- * Tier 2 (Fallback for tiny patches): 1 Stone Mining Drill ejecting directly into 1 Storage Chest.
+ * Tier 1a (Preferred): 2 opposing Stone Mining Drills (3x3) outputting onto a shared 2-tile belt ->
+ * Inserter -> Stone Storage Chest (`Drill #1 -> Belt <- Drill #2 -> Inserter -> Chest`).
+ * Tier 1b (Narrow-patch fallback): 2 side-by-side Stone Mining Drills feeding a 4-tile belt ->
+ * Inserter -> Stone Storage Chest.
+ * Tier 2 (Tiny-patch fallback): 1 Stone Mining Drill -> 1 Belt -> Inserter -> Stone Storage Chest.
  */
 function findBestStoneBootstrapOutpost(
   engine: CapytorioFactoryEngine,
@@ -909,19 +881,20 @@ function findBestStoneBootstrapOutpost(
   if (stoneTiles.length === 0) return null;
 
   if (preferTwoDrills) {
-    const seenChests = new Set<string>();
+    const seenOrigins = new Set<string>();
     let bestPair: StoneBootstrapOutpostPlacement | null = null;
     const sampleLimit = Math.min(stoneTiles.length, 160);
 
-    const tryOpposingPair = (
-      cx: number,
-      cz: number,
+    const tryOpposingBeltOutpost = (
+      bx: number,
+      bz: number,
       d1x: number,
       d1z: number,
       d1Dir: CapytorioDirection,
       d2x: number,
       d2z: number,
-      d2Dir: CapytorioDirection
+      d2Dir: CapytorioDirection,
+      exitDirs: readonly CapytorioDirection[]
     ): void => {
       if (!isRectAvailable(engine, reserved, d1x, d1z, 3, 3)) return;
       if (!isRectAvailable(engine, reserved, d2x, d2z, 3, 3)) return;
@@ -929,18 +902,37 @@ function findBestStoneBootstrapOutpost(
       if (!m1.valid) return;
       const m2 = evaluateDrillOreMatch(engine, d2x, d2z, 'stone');
       if (!m2.valid) return;
-      const chestOnOre = sampleCapytorioBaseResource(cx, cz) !== null;
-      const centerDist = Math.hypot(cx, cz);
-      const score = (m1.matchingTiles + m2.matchingTiles) * 14 + (chestOnOre ? 0 : 6) - centerDist * 1.1;
-      if (!bestPair || score > bestPair.score) {
-        bestPair = {
-          drills: [
-            { gx: d1x, gz: d1z, dir: d1Dir },
-            { gx: d2x, gz: d2z, dir: d2Dir },
-          ],
-          chest: { gx: cx, gz: cz },
-          score,
-        };
+
+      for (let ei = 0; ei < exitDirs.length; ei++) {
+        const beltDir = exitDirs[ei];
+        const dx = CAPYTORIO_DIR_DX[beltDir];
+        const dz = CAPYTORIO_DIR_DZ[beltDir];
+        const b1 = { gx: bx, gz: bz };
+        const b2 = { gx: bx + dx, gz: bz + dz };
+        const ins = { gx: bx + dx * 2, gz: bz + dz * 2 };
+        const chest = { gx: bx + dx * 3, gz: bz + dz * 3 };
+        if (!isTileAvailable(engine, reserved, b1.gx, b1.gz)) continue;
+        if (!isTileAvailable(engine, reserved, b2.gx, b2.gz)) continue;
+        if (!isTileAvailable(engine, reserved, ins.gx, ins.gz)) continue;
+        if (!isTileAvailable(engine, reserved, chest.gx, chest.gz)) continue;
+
+        const chestOnOre = sampleCapytorioBaseResource(chest.gx, chest.gz) !== null;
+        const centerDist = Math.hypot(chest.gx, chest.gz);
+        const score =
+          (m1.matchingTiles + m2.matchingTiles) * 14 + (chestOnOre ? 0 : 8) - centerDist * 1.1;
+        if (!bestPair || score > bestPair.score) {
+          bestPair = {
+            drills: [
+              { gx: d1x, gz: d1z, dir: d1Dir },
+              { gx: d2x, gz: d2z, dir: d2Dir },
+            ],
+            belt: [b1, b2],
+            beltDir,
+            inserter: ins,
+            chest,
+            score,
+          };
+        }
       }
     };
 
@@ -948,33 +940,93 @@ function findBestStoneBootstrapOutpost(
       const ore = stoneTiles[i];
       for (let ox = -1; ox <= 1; ox++) {
         for (let oz = -1; oz <= 1; oz++) {
-          const cx = ore.gx + ox;
-          const cz = ore.gz + oz;
-          const ck = tileKey(cx, cz);
-          if (seenChests.has(ck)) continue;
-          seenChests.add(ck);
-          if (!isTileAvailable(engine, reserved, cx, cz)) continue;
+          const bx = ore.gx + ox;
+          const bz = ore.gz + oz;
+          const bk = tileKey(bx, bz);
+          if (seenOrigins.has(bk)) continue;
+          seenOrigins.add(bk);
+          if (!isTileAvailable(engine, reserved, bx, bz)) continue;
 
-          // East-West opposing drills feeding (cx, cz): Left (dir=1) & Right (dir=3)
-          tryOpposingPair(cx, cz, cx - 3, cz - 1, 1, cx + 1, cz - 1, 3);
-          // North-South opposing drills feeding (cx, cz): Top (dir=2) & Bottom (dir=0)
-          tryOpposingPair(cx, cz, cx - 1, cz - 3, 2, cx - 1, cz + 1, 0);
+          // East-West opposing drills ejecting onto (bx, bz) with South/North belt exit
+          tryOpposingBeltOutpost(bx, bz, bx - 3, bz - 1, 1, bx + 1, bz - 1, 3, [2, 0]);
+          // North-South opposing drills ejecting onto (bx, bz) with East/West belt exit
+          tryOpposingBeltOutpost(bx, bz, bx - 1, bz - 3, 2, bx - 1, bz + 1, 0, [1, 3]);
         }
       }
     }
 
     if (bestPair) return bestPair;
+
+    // Tier 1b: 2 side-by-side Stone Drills feeding a shared 4-tile belt -> Inserter -> Chest
+    const drills = collectDrillCandidates(engine, stoneTiles, 'stone', reserved, 48);
+    for (let i = 0; i < drills.length; i++) {
+      const d1 = drills[i];
+      const perpDirs: CapytorioDirection[] =
+        d1.dir === 1 || d1.dir === 3 ? [2, 0] : [1, 3];
+      for (let pi = 0; pi < perpDirs.length; pi++) {
+        const beltDir = perpDirs[pi];
+        const dx = CAPYTORIO_DIR_DX[beltDir];
+        const dz = CAPYTORIO_DIR_DZ[beltDir];
+        const d2x = d1.gx + dx * 3;
+        const d2z = d1.gz + dz * 3;
+        if (!isRectAvailable(engine, reserved, d2x, d2z, 3, 3)) continue;
+        const m2 = evaluateDrillOreMatch(engine, d2x, d2z, 'stone');
+        if (!m2.valid) continue;
+
+        const belt: GridCoord[] = [
+          { gx: d1.eject.gx, gz: d1.eject.gz },
+          { gx: d1.eject.gx + dx, gz: d1.eject.gz + dz },
+          { gx: d1.eject.gx + dx * 2, gz: d1.eject.gz + dz * 2 },
+          { gx: d1.eject.gx + dx * 3, gz: d1.eject.gz + dz * 3 },
+        ];
+        const ins = { gx: d1.eject.gx + dx * 4, gz: d1.eject.gz + dz * 4 };
+        const chest = { gx: d1.eject.gx + dx * 5, gz: d1.eject.gz + dz * 5 };
+        if (
+          belt.every((pt) => isTileAvailable(engine, reserved, pt.gx, pt.gz)) &&
+          isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
+          isTileAvailable(engine, reserved, chest.gx, chest.gz)
+        ) {
+          return {
+            drills: [
+              { gx: d1.gx, gz: d1.gz, dir: d1.dir },
+              { gx: d2x, gz: d2z, dir: d1.dir },
+            ],
+            belt,
+            beltDir,
+            inserter: ins,
+            chest,
+            score: d1.score + m2.matchingTiles * 12,
+          };
+        }
+      }
+    }
   }
 
-  // Fallback for ultra-cramped Stone patches: single direct-to-chest Stone Drill
+  // Tier 2 fallback for ultra-cramped Stone patches: 1 Stone Drill -> 1 Belt -> Inserter -> Chest
   const drills = collectDrillCandidates(engine, stoneTiles, 'stone', reserved, 48);
-  if (drills.length === 0) return null;
-  const best = drills[0];
-  return {
-    drills: [{ gx: best.gx, gz: best.gz, dir: best.dir }],
-    chest: best.eject,
-    score: best.score,
-  };
+  for (let i = 0; i < drills.length; i++) {
+    const d = drills[i];
+    const dx = CAPYTORIO_DIR_DX[d.dir];
+    const dz = CAPYTORIO_DIR_DZ[d.dir];
+    const beltTile = d.eject;
+    const ins = { gx: beltTile.gx + dx, gz: beltTile.gz + dz };
+    const chest = { gx: beltTile.gx + dx * 2, gz: beltTile.gz + dz * 2 };
+    if (
+      isTileAvailable(engine, reserved, beltTile.gx, beltTile.gz) &&
+      isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
+      isTileAvailable(engine, reserved, chest.gx, chest.gz)
+    ) {
+      return {
+        drills: [{ gx: d.gx, gz: d.gz, dir: d.dir }],
+        belt: [beltTile],
+        beltDir: d.dir,
+        inserter: ins,
+        chest,
+        score: d.score,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -2192,47 +2244,31 @@ export function planStarterFactoryForEngine(
   scanRadius: number = DEFAULT_SCAN_RADIUS
 ): StarterTutorialPlanResult {
   const oreTiles = findNearestOreTiles(engine, scanRadius);
+  const requiredStarterResources: readonly StarterResourceType[] = ['iron_ore', 'copper_ore', 'stone'];
   const missing: StarterResourceType[] = [];
-  for (let i = 0; i < STARTER_RESOURCE_TYPES.length; i++) {
-    const r = STARTER_RESOURCE_TYPES[i];
+  for (let i = 0; i < requiredStarterResources.length; i++) {
+    const r = requiredStarterResources[i];
     if (oreTiles[r].length === 0) missing.push(r);
   }
   if (missing.length > 0) {
     return {
       ok: false,
       missingResources: missing,
-      reason: `Could not find nearby ${missing.map((m) => m.replace('_', ' ')).join(', ')} patches within ${scanRadius} tiles of the Landing Pad. Enable all four starter ores in World Gen to run the Starter Factory tutorial.`,
+      reason: `Could not find nearby ${missing.map((m) => m.replace('_', ' ')).join(', ')} patches within ${scanRadius} tiles of the Landing Pad. Enable Iron, Copper, and Stone in World Gen to run the Starter Factory tutorial.`,
     };
   }
 
   const adopted = detectExistingPlayerFactory(engine, oreTiles);
   const baseReserved = new Set<string>();
 
-  // 1. Coal Power Outpost (adopt player's existing Coal Steam Generator if already built)
-  let coalOutpost: CoalOutpostPlacement | null = null;
-  let coalGeneratorTile: GridCoord;
+  // 1. Starter Power comes directly from the UFO Landing Pad (40 MW) — tutorial skips Coal Power completely
+  const coalGeneratorTile: GridCoord = {
+    gx: CAPYTORIO_LANDING_PAD_GX,
+    gz: CAPYTORIO_LANDING_PAD_GZ,
+  };
   const adoptedCoalPower = adopted.coalGenerator !== null;
 
-  if (adopted.coalGenerator) {
-    coalGeneratorTile = { gx: adopted.coalGenerator.gx, gz: adopted.coalGenerator.gz };
-    reserveRect(baseReserved, coalGeneratorTile.gx, coalGeneratorTile.gz, 3, 3);
-  } else {
-    coalOutpost = findBestCoalOutpost(engine, oreTiles.coal, baseReserved);
-    if (!coalOutpost) {
-      return {
-        ok: false,
-        reason:
-          'Could not find a dry, unobstructed build site next to the Coal patch for the Coal Steam Generator.',
-      };
-    }
-    coalGeneratorTile = coalOutpost.generator;
-    reserveRect(baseReserved, coalOutpost.drillGx, coalOutpost.drillGz, 3, 3);
-    baseReserved.add(tileKey(coalOutpost.belt.gx, coalOutpost.belt.gz));
-    baseReserved.add(tileKey(coalOutpost.inserter.gx, coalOutpost.inserter.gz));
-    reserveRect(baseReserved, coalOutpost.generator.gx, coalOutpost.generator.gz, 3, 3);
-  }
-
-  // 2a. Bootstrap Stone Supply Outpost (2 opposing Drills -> 1 Storage Chest, or adopt player's)
+  // 2a. Bootstrap Stone Supply Outpost (2 Drills -> Belt -> Inserter -> Stone Storage Chest, or adopt player's)
   // 2b. Direct-Insertion Stone Brick Outpost (`Drill -> Foundry -> Supply Chest`, or adopt player's)
   const adoptedStoneOutpost = adopted.stoneOutpost !== null;
 
@@ -2254,6 +2290,10 @@ export function planStarterFactoryForEngine(
       for (let i = 0; i < boot.drills.length; i++) {
         reserveRect(tempReserved, boot.drills[i].gx, boot.drills[i].gz, 3, 3);
       }
+      for (let i = 0; i < boot.belt.length; i++) {
+        tempReserved.add(tileKey(boot.belt[i].gx, boot.belt[i].gz));
+      }
+      tempReserved.add(tileKey(boot.inserter.gx, boot.inserter.gz));
       tempReserved.add(tileKey(boot.chest.gx, boot.chest.gz));
     }
 
@@ -2267,6 +2307,10 @@ export function planStarterFactoryForEngine(
       for (let i = 0; i < boot.drills.length; i++) {
         reserveRect(baseReserved, boot.drills[i].gx, boot.drills[i].gz, 3, 3);
       }
+      for (let i = 0; i < boot.belt.length; i++) {
+        baseReserved.add(tileKey(boot.belt[i].gx, boot.belt[i].gz));
+      }
+      baseReserved.add(tileKey(boot.inserter.gx, boot.inserter.gz));
       baseReserved.add(tileKey(boot.chest.gx, boot.chest.gz));
     }
     if (!brick.adopted) {
@@ -2951,46 +2995,15 @@ export function planStarterFactoryForEngine(
   }
   upstreamCopperBuilds.push(copperChestInsBuild, copperSupplyChestBuild);
 
-  const coalOutpostBuilds: PlannedMachineBuild[] = coalOutpost
-    ? [
-        {
-          kind: 'place_machine',
-          label: 'Placing Coal Mining Drill',
-          machineType: 'drill',
-          gx: coalOutpost.drillGx,
-          gz: coalOutpost.drillGz,
-          dir: coalOutpost.dir,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Coal feed Belt',
-          machineType: 'belt',
-          gx: coalOutpost.belt.gx,
-          gz: coalOutpost.belt.gz,
-          dir: coalOutpost.dir,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Coal Generator Inserter',
-          machineType: 'inserter',
-          gx: coalOutpost.inserter.gx,
-          gz: coalOutpost.inserter.gz,
-          dir: coalOutpost.dir,
-        },
-        {
-          kind: 'place_machine',
-          label: 'Placing Coal Steam Generator',
-          machineType: 'generator',
-          gx: coalOutpost.generator.gx,
-          gz: coalOutpost.generator.gz,
-          dir: coalOutpost.dir,
-        },
-      ]
-    : [];
+  const coalOutpostBuilds: PlannedMachineBuild[] = [];
 
   // --- Patch metadata ---
   const firstFe = chosenIronArr.pairs[0];
   const firstCu = chosenCopperArr.pairs[0];
+  const coalFallbackTile: GridCoord = oreTiles.coal[0] ?? {
+    gx: CAPYTORIO_LANDING_PAD_GX,
+    gz: CAPYTORIO_LANDING_PAD_GZ,
+  };
   const patches: Record<StarterResourceType, StarterPatchDiscovery> = {
     iron_ore: {
       resource: 'iron_ore',
@@ -3010,11 +3023,11 @@ export function planStarterFactoryForEngine(
     },
     coal: {
       resource: 'coal',
-      mineTile: pickHandMineTile(engine, oreTiles.coal, allReserved) ?? oreTiles.coal[0],
-      drillGx: coalOutpost ? coalOutpost.drillGx : coalGeneratorTile.gx,
-      drillGz: coalOutpost ? coalOutpost.drillGz : coalGeneratorTile.gz,
-      drillDir: coalOutpost ? coalOutpost.dir : 2,
-      ejectTile: coalOutpost ? coalOutpost.belt : coalGeneratorTile,
+      mineTile: pickHandMineTile(engine, oreTiles.coal, allReserved) ?? coalFallbackTile,
+      drillGx: coalFallbackTile.gx,
+      drillGz: coalFallbackTile.gz,
+      drillDir: 2,
+      ejectTile: coalFallbackTile,
     },
     stone: {
       resource: 'stone',
@@ -3058,7 +3071,7 @@ export function planStarterFactoryForEngine(
     standAnchor.gz + CAPYTORIO_DIR_DZ[transformHubDir(2, symB.rot, symB.mirrorX)] * 3
   );
 
-  // --- Phase 1: Collect ALL starter items from UFO first -> 2 Stone Drills directly into Stone Storage Chest ---
+  // --- Phase 1: Collect ALL starter items from UFO first -> 2 Stone Drills -> Belt -> Inserter -> Stone Storage Chest ---
   const phase1Actions: StarterTutorialAction[] = [
     {
       kind: 'collect_ufo',
@@ -3076,22 +3089,38 @@ export function planStarterFactoryForEngine(
       const sd = stoneBootstrapOutpost.drills[si];
       phase1Actions.push({
         kind: 'place_machine',
-        label: `Placing Stone Mining Drill #${si + 1} (direct to chest)`,
+        label: `Placing Stone Mining Drill #${si + 1} (to belt)`,
         machineType: 'drill',
         gx: sd.gx,
         gz: sd.gz,
         dir: sd.dir,
       });
     }
-    phase1Actions.push({
-      kind: 'place_machine',
-      label: 'Placing Stone Storage Chest (collects Stone for Foundries)',
-      machineType: 'chest',
-      gx: stoneBootstrapOutpost.chest.gx,
-      gz: stoneBootstrapOutpost.chest.gz,
-      dir: 0,
-      chestSlotLimit: 5,
-    });
+    phase1Actions.push(
+      {
+        kind: 'drag_belt_line',
+        label: 'Laying Stone output belt from drills',
+        path: stoneBootstrapOutpost.belt,
+        finalDirOverride: stoneBootstrapOutpost.beltDir,
+      },
+      {
+        kind: 'place_machine',
+        label: 'Placing Stone Storage Chest Inserter',
+        machineType: 'inserter',
+        gx: stoneBootstrapOutpost.inserter.gx,
+        gz: stoneBootstrapOutpost.inserter.gz,
+        dir: stoneBootstrapOutpost.beltDir,
+      },
+      {
+        kind: 'place_machine',
+        label: 'Placing Stone Storage Chest (collects Stone for Foundries)',
+        machineType: 'chest',
+        gx: stoneBootstrapOutpost.chest.gx,
+        gz: stoneBootstrapOutpost.chest.gz,
+        dir: stoneBootstrapOutpost.beltDir,
+        chestSlotLimit: 5,
+      }
+    );
   }
 
   // --- Phase 2: Build ALL 4 Iron Drills/Foundries FIRST -> Inserter + Iron Plate Storage Chest -> Hub Belt & Splitter ---
@@ -3244,35 +3273,8 @@ export function planStarterFactoryForEngine(
     copperSupplyChestBuild
   );
 
-  // --- Phase 5: Coal Mining & Steam Power (or adopt player's existing Coal Generator) ---
-  const phase5Actions: StarterTutorialAction[] = adoptedCoalPower
-    ? [
-        {
-          kind: 'adopt_existing',
-          label: 'Adopting your existing Coal Steam Power Generator',
-          targetTile: coalGeneratorTile,
-        },
-      ]
-    : [
-        {
-          kind: 'hand_mine',
-          label: 'Hand-mining starter Coal for Steam Power',
-          resource: 'coal',
-          tile: patches.coal.mineTile,
-          amount: 4,
-        },
-        ...coalOutpostBuilds,
-        {
-          kind: 'fuel_generator',
-          label: 'Loading Coal to ignite Steam Generator',
-          gx: coalGeneratorTile.gx,
-          gz: coalGeneratorTile.gz,
-          amount: 4,
-        },
-      ];
-
-  // --- Phase 6: Extendable 3-Assembler Iron Gear Production Line (spatial column sweep!) ---
-  const phase6Actions: StarterTutorialAction[] = [
+  // --- Phase 5: Extendable 3-Assembler Iron Gear Production Line (spatial column sweep!) ---
+  const phase5Actions: StarterTutorialAction[] = [
     {
       kind: 'drag_belt_line',
       label: 'Dragging extendable Iron Gear input belt',
@@ -3302,8 +3304,8 @@ export function planStarterFactoryForEngine(
     gearSupplyChestBuild,
   ];
 
-  // --- Phase 7: Main Iron Plate Bus & Automate Transport Belts ---
-  const phase7Actions: StarterTutorialAction[] = [
+  // --- Phase 6: Main Iron Plate Bus & Automate Transport Belts ---
+  const phase6Actions: StarterTutorialAction[] = [
     {
       kind: 'drag_belt_line',
       label: 'Dragging Main Iron Plate Bus to Starter Mall',
@@ -3317,8 +3319,8 @@ export function planStarterFactoryForEngine(
     beltChestBuild,
   ];
 
-  // --- Phase 8: Automate Copper Cables, Circuits & Smart Inserters (spatial West-to-East sweep) ---
-  const phase8Actions: StarterTutorialAction[] = [
+  // --- Phase 7: Automate Copper Cables, Circuits & Smart Inserters (spatial West-to-East sweep) ---
+  const phase7Actions: StarterTutorialAction[] = [
     // Station 1: Copper Cable
     copperCableInsBuild,
     cableAsmBuild,
@@ -3339,7 +3341,7 @@ export function planStarterFactoryForEngine(
       id: 'ufo_salvage_and_stone_bootstrap',
       title: 'Salvage UFO & Stone Chest Bootstrap',
       summary:
-        'Collect all starter items from the UFO Landing Pad, then place 2 Stone Drills feeding directly into a Storage Chest to supply Stone for Foundries.',
+        'Collect all starter items from the UFO Landing Pad, then place 2 Stone Drills feeding a belt and Inserter into a Stone Storage Chest.',
       actions: phase1Actions,
     },
     {
@@ -3364,32 +3366,25 @@ export function planStarterFactoryForEngine(
       actions: phase4Actions,
     },
     {
-      id: 'coal_power_station',
-      title: 'Coal Mining & Steam Power',
-      summary:
-        'Automate a Coal Steam Generator (or adopt your existing power plant) to keep grid satisfaction at 100%.',
-      actions: phase5Actions,
-    },
-    {
       id: 'extendable_gear_line',
       title: 'Extendable Iron Gear Production Line',
       summary:
         'Branch Iron Plates off the Bus Splitter into an extendable 3-Assembler Iron Gear row with parallel input and output belts.',
-      actions: phase6Actions,
+      actions: phase5Actions,
     },
     {
       id: 'automate_belts',
       title: 'Main Iron Bus & Transport Belts',
       summary:
         'Run the Main Iron Plate Bus alongside the Gear output belt and automate Transport Belts into a capped Supply Chest.',
-      actions: phase7Actions,
+      actions: phase6Actions,
     },
     {
       id: 'automate_inserters',
       title: 'Automate Circuits & Smart Inserters',
       summary:
         'Sweep West-to-East across Copper Cables, Electronic Circuits, and Smart Inserters using clean direct insertion between assemblers.',
-      actions: phase8Actions,
+      actions: phase7Actions,
     },
     {
       id: 'verify_live_factory',

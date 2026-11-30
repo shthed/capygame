@@ -13830,9 +13830,18 @@ export class PlayStyleManager {
       this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
     }
 
+    const invDt = 1 / Math.max(0.001, dt);
+    const heroWalkVx = (this.heroLocalPos.x - prevLx) * invDt;
+    const heroWalkVz = (this.heroLocalPos.z - prevLz) * invDt;
     this.syncCapytorioConfigMultipliers();
     if (this.capytorioEngine) {
-      this.capytorioEngine.getBeltMomentumAtLocalPos(prevLx, prevLz, _beltVelScratch);
+      this.capytorioEngine.getBeltMomentumAtLocalPos(
+        prevLx,
+        prevLz,
+        _beltVelScratch,
+        heroWalkVx,
+        heroWalkVz
+      );
     } else {
       _beltVelScratch[0] = 0;
       _beltVelScratch[1] = 0;
@@ -13857,10 +13866,8 @@ export class PlayStyleManager {
         vx: 0,
         vy: this.heroVelocity.y,
         vz: 0,
-        desiredMoveVx:
-          (this.heroLocalPos.x - prevLx) / Math.max(0.001, dt) + dashVx + _beltVelScratch[0],
-        desiredMoveVz:
-          (this.heroLocalPos.z - prevLz) / Math.max(0.001, dt) + dashVz + _beltVelScratch[1],
+        desiredMoveVx: heroWalkVx + dashVx + _beltVelScratch[0],
+        desiredMoveVz: heroWalkVz + dashVz + _beltVelScratch[1],
         radius: 0.68,
         halfHeight: 0.25,
         jumpImpulseY: jumpImpCap,
