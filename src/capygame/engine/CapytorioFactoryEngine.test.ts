@@ -4156,19 +4156,47 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     }
   }
   asm.inputBuffer.iron_plate = 16;
+  // Multi-output iron_gear yields 2 per craft: starting at 19/20 must NOT overfill to 21/20
   asm.outputBuffer.iron_gear = 19;
+  for (let i = 0; i < 30; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(
+    asm.outputBuffer.iron_gear,
+    19,
+    'Assembler yielding x2 per craft must not overfill 19/20 to 21/20'
+  );
+  assert.equal(asm.craftProgress, 0, 'craftProgress stays 0 when next batch would exceed output cap');
+  assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Full');
 
+  // Drop to 18/20 with pending productivity bonus -> fills cleanly to exact 20/20 (never 22/20)
+  asm.outputBuffer.iron_gear = 18;
+  asm.productivityProgress = 0.99;
   for (let i = 0; i < 40; i++) {
     engine.step(0.1);
   }
   const outputAfterFull = asm.outputBuffer.iron_gear ?? 0;
-  assert.ok(outputAfterFull >= 20, `Assembler output buffer stops at >= cap 20 (got ${outputAfterFull})`);
+  assert.equal(outputAfterFull, 20, `Assembler output buffer stops at exact cap 20 (got ${outputAfterFull})`);
   assert.equal(asm.craftProgress, 0, 'craftProgress must reset to 0 immediately when output buffer hits full');
   const platesAfterFull = asm.inputBuffer.iron_plate ?? 0;
   const producedAfterFull = engine.serialize().totalProduced;
   const detailFull = engine.inspectTileSnapshot(10, 10);
   assert.equal(detailFull.machine?.status, 'Full', 'Inspected assembler must report Full status');
   assert.equal(detailFull.machine?.craftProgress, 0, 'Inspected assembler must report 0 craftProgress when Full');
+  assert.equal(detailFull.machine?.inputCapacity, 16, '1-ingredient iron_gear assembler reports inputCapacity 16');
+  assert.equal(detailFull.machine?.outputCapacity, 20, 'Assembler reports outputCapacity 20');
+  engine.inspectTileAt(10, 10);
+  const uiSnap = engine.getUiSnapshot();
+  assert.equal(uiSnap.inspectedMachine?.inputCapacity, 16, 'UI snapshot reports inputCapacity 16');
+  assert.equal(uiSnap.inspectedMachine?.outputCapacity, 20, 'UI snapshot reports outputCapacity 20');
+
+  // Switching to a 2-ingredient recipe scales inputCapacity to 32 (16 per ingredient slot)
+  assert.equal(engine.placeMachine('assembler', 10, 15, 1, 'electronic_circuit').ok, true);
+  assert.equal(
+    engine.inspectTileSnapshot(10, 15).machine?.inputCapacity,
+    32,
+    '2-ingredient electronic_circuit assembler reports inputCapacity 32'
+  );
 
   // Step 100 more ticks while belt stays blocked: zero further crafting or ingredient drain
   for (let i = 0; i < 100; i++) {

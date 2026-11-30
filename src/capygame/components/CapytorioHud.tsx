@@ -43,6 +43,7 @@ import {
   CAPYTORIO_ASSEMBLER_OUTPUT_CAP,
   CAPYTORIO_DRILL_OUTPUT_CAP,
   CAPYTORIO_FURNACE_OUTPUT_CAP,
+  CAPYTORIO_MACHINE_INPUT_SLOT_CAP,
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
   type CapytorioInserterFilterMode,
@@ -775,7 +776,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               : `Craft Progress: ${Math.round(inspected.craftProgress * 100)}%`}
                           </span>
                           <span>
-                            In {inspected.inputTotal} · Out {inspected.outputTotal}
+                            In {inspected.inputCapacity ? `${inspected.inputTotal}/${inspected.inputCapacity}` : inspected.inputTotal} · Out{' '}
+                            {inspected.outputCapacity ? `${inspected.outputTotal}/${inspected.outputCapacity}` : inspected.outputTotal}
                             {inspected.beltItemCount > 0 ? ` · Belt ${inspected.beltItemCount}` : ''}
                           </span>
                         </div>
@@ -826,17 +828,32 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           : hasBuffers
                             ? 'grid-cols-2'
                             : 'grid-cols-1';
-                      const outputCapLabel =
-                        inspected.type === 'assembler'
-                          ? `${inspected.outputTotal}/${CAPYTORIO_ASSEMBLER_OUTPUT_CAP}`
+                      const inputCap =
+                        inspected.inputCapacity ??
+                        inspectedTile?.machine?.inputCapacity ??
+                        (inspected.type === 'furnace' ||
+                        (inspected.type === 'generator' &&
+                          inspectedTile?.machine?.isFuelGenerator !== false)
+                          ? CAPYTORIO_MACHINE_INPUT_SLOT_CAP
+                          : undefined);
+                      const inputCapLabel = inputCap
+                        ? `${inspected.inputTotal}/${inputCap}`
+                        : `${inspected.inputTotal}`;
+                      const outputCap =
+                        inspected.outputCapacity ??
+                        inspectedTile?.machine?.outputCapacity ??
+                        (inspected.type === 'assembler'
+                          ? CAPYTORIO_ASSEMBLER_OUTPUT_CAP
                           : inspected.type === 'furnace'
-                            ? `${inspected.outputTotal}/${CAPYTORIO_FURNACE_OUTPUT_CAP}`
+                            ? CAPYTORIO_FURNACE_OUTPUT_CAP
                             : inspected.type === 'drill'
-                              ? `${inspected.outputTotal}/${CAPYTORIO_DRILL_OUTPUT_CAP}`
-                              : inspected.type === 'chest' &&
-                                  inspectedTile?.machine?.chestCapacityItems
-                                ? `${inspected.outputTotal}/${inspectedTile.machine.chestCapacityItems}`
-                                : `${inspected.outputTotal}`;
+                              ? CAPYTORIO_DRILL_OUTPUT_CAP
+                              : inspected.type === 'chest'
+                                ? inspectedTile?.machine?.chestCapacityItems
+                                : undefined);
+                      const outputCapLabel = outputCap
+                        ? `${inspected.outputTotal}/${outputCap}`
+                        : `${inspected.outputTotal}`;
 
                       return (
                         <div className="space-y-1.5">
@@ -849,7 +866,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1">
                                   <span className="truncate">Input</span>
                                   <span className="tabular-nums text-[#c4c9d4] shrink-0">
-                                    {inspected.inputTotal}
+                                    {inputCapLabel}
                                   </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1 min-h-[42px]">
@@ -868,7 +885,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             key={id}
                                             compact
                                             label={meta.shortName}
-                                            title={`${meta.name}: ${qty}`}
+                                            title={`${meta.name}: ${qty}/${CAPYTORIO_MACHINE_INPUT_SLOT_CAP}`}
                                             count={qty}
                                             itemShape={shape}
                                             color={meta.cssColor}
