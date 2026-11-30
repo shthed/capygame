@@ -3329,28 +3329,37 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.lassoScreenPoints = [];
     setCapytorioSelectionOverlay(null);
 
+    let finalDragCount = dragCount;
+    let finalReorientedCount = dragReorientedCount;
     if (
       wasCapytorioPress &&
       (dragMode === 'smart_belt' || dragMode === 'reorient_belt') &&
       managerRef.current
     ) {
-      managerRef.current.endCapytorioSmartBeltDrag();
+      const endRes = managerRef.current.endCapytorioSmartBeltDrag();
+      finalDragCount = Math.max(finalDragCount, endRes.placedCount);
+      finalReorientedCount = Math.max(finalReorientedCount, endRes.reorientedCount);
     }
 
     if (wasBatchStarted && managerRef.current) {
       let batchLabel: string;
       if (dragMode === 'demolish') {
-        batchLabel = `Demolish ${dragCount} building${dragCount === 1 ? '' : 's'}`;
+        batchLabel = `Demolish ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
-        if (dragCount > 0 && dragReorientedCount > 0) {
-          batchLabel = `Place ${dragCount} & reorient ${dragReorientedCount} belts`;
-        } else if (dragReorientedCount > 0) {
-          batchLabel = `Reorient ${dragReorientedCount} belt${dragReorientedCount === 1 ? '' : 's'}`;
+        const dragNoun = managerRef.current.isCapytorioPipeToolSelected()
+          ? 'pipe'
+          : managerRef.current.isCapytorioElectricPoleToolSelected()
+            ? 'pole'
+            : 'belt';
+        if (finalDragCount > 0 && finalReorientedCount > 0) {
+          batchLabel = `Place ${finalDragCount} & reorient ${finalReorientedCount} ${dragNoun}s`;
+        } else if (finalReorientedCount > 0) {
+          batchLabel = `Reorient ${finalReorientedCount} ${dragNoun}${finalReorientedCount === 1 ? '' : 's'}`;
         } else {
-          batchLabel = `Place ${dragCount} belt${dragCount === 1 ? '' : 's'}`;
+          batchLabel = `Place ${finalDragCount} ${dragNoun}${finalDragCount === 1 ? '' : 's'}`;
         }
       } else {
-        batchLabel = `Build ${dragCount} building${dragCount === 1 ? '' : 's'}`;
+        batchLabel = `Build ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       }
       managerRef.current.commitCapytorioHistoryBatch(batchLabel);
     }

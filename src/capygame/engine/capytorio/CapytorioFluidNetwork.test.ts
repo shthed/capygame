@@ -20,6 +20,11 @@ import {
   resolveOffshorePumpAutoDir,
 } from './CapytorioFluidNetwork.ts';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
+import {
+  SMART_DRAG_FOLLOW_DEADZONE_M,
+  computeSmartDragHeroFollowStep,
+  createSmartDragHeroFollowScratch,
+} from '../SurfaceCollisionMath.ts';
 
 // Load full Factorio 2.1.25 Lua catalog from disk so fluid recipes & techs match runtime
 const recipeLua = readFileSync(resolve('public/data/capytorio/recipe.lua'), 'utf8');
@@ -511,3 +516,47 @@ test('Clean v5 save schema persists fluid levels/temperatures and cleanly discar
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
   assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v5 save passes state guard');
 });
+
+test('Smart drag hero follow keeps Capybara up with belts and flanks beside solid pipes with edge-scroll boost', () => {
+  const scratch = createSmartDragHeroFollowScratch();
+
+  // 1. Inside deadzone -> stays stationary (no jitter on short local drags)
+  computeSmartDragHeroFollowStep(
+    0,
+    0,
+    SMART_DRAG_FOLLOW_DEADZONE_M - 0.5,
+    0,
+    0.2,
+    0,
+    14,
+    0.05,
+    scratch
+  );
+  assert.equal(scratch.shouldWalk, false);
+  assert.equal(scratch.moveDx, 0);
+  assert.equal(scratch.moveDz, 0);
+
+  // 2. Belt drag beyond deadzone -> walks straight toward cursor; edge NDC boosts speed
+  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.3, 0, 14, 0.05, scratch, 0, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0 && Math.abs(scratch.moveDz) < 1e-6);
+  const centerStep = scratch.moveDx;
+
+  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.9, 0, 14, 0.05, scratch, 0, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > centerStep * 1.25, 'Viewport edge NDC boosts follow speed');
+
+  // 3. Solid pipe drag East along z=0 with flankOffset=2.5m -> steers toward parallel flank (z=+2.5m)
+  // so hero trots right beside the pipeline instead of colliding with newly laid pipes
+  computeSmartDragHeroFollowStep(0, 0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0, 'Advances East along the pipeline');
+  assert.ok(scratch.moveDz > 0, 'Flanks smoothly to +Z side beside the Eastbound pipeline');
+
+  // Hero on -Z side stays on -Z flank
+  computeSmartDragHeroFollowStep(0, -0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0);
+  assert.ok(scratch.moveDz < 0, 'Flanks smoothly to -Z side when hero starts North of pipeline');
+});
+

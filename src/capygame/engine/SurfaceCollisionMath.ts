@@ -261,3 +261,87 @@ export function isTouchingParkedUfo(
   const dz = heroZ - padZ;
   return dx * dx + dz * dz <= touchRadius * touchRadius;
 }
+
+export const SMART_DRAG_FOLLOW_DEADZONE_M = 3.5;
+
+export interface SmartDragHeroFollowScratch {
+  moveDx: number;
+  moveDz: number;
+  yaw: number;
+  shouldWalk: boolean;
+}
+
+export function createSmartDragHeroFollowScratch(): SmartDragHeroFollowScratch {
+  return { moveDx: 0, moveDz: 0, yaw: 0, shouldWalk: false };
+}
+
+/**
+ * Computes a zero-allocation per-frame walk step for the hero Capybara to keep up
+ * while the player smart-drags pipes, belts, or electric poles.
+ *
+ * When `flankOffsetMeters > 0` (used for solid pipelines so the hero never collides
+ * with the pipes it is laying), the follow target is shifted perpendicular to the
+ * drag direction `(dragDirX, dragDirZ)` toward whichever side the hero is already on.
+ */
+export function computeSmartDragHeroFollowStep(
+  heroLocalX: number,
+  heroLocalZ: number,
+  cursorLocalX: number,
+  cursorLocalZ: number,
+  pointerNdcX: number,
+  pointerNdcY: number,
+  baseWalkSpeed: number,
+  dt: number,
+  out: SmartDragHeroFollowScratch,
+  flankOffsetMeters: number = 0,
+  dragDirX: number = 0,
+  dragDirZ: number = 0
+): SmartDragHeroFollowScratch {
+  out.moveDx = 0;
+  out.moveDz = 0;
+  out.shouldWalk = false;
+  if (!Number.isFinite(dt) || dt <= 0 || baseWalkSpeed <= 0) {
+    return out;
+  }
+
+  let targetX = cursorLocalX;
+  let targetZ = cursorLocalZ;
+  if (flankOffsetMeters > 0) {
+    const dirLen = Math.hypot(dragDirX, dragDirZ);
+    if (dirLen > 1e-4) {
+      // Perpendicular unit vector to drag direction
+      const perpX = -dragDirZ / dirLen;
+      const perpZ = dragDirX / dirLen;
+      const relX = heroLocalX - cursorLocalX;
+      const relZ = heroLocalZ - cursorLocalZ;
+      const sideSign = relX * perpX + relZ * perpZ < 0 ? -1 : 1;
+      targetX += perpX * flankOffsetMeters * sideSign;
+      targetZ += perpZ * flankOffsetMeters * sideSign;
+    }
+  }
+
+  const dx = targetX - heroLocalX;
+  const dz = targetZ - heroLocalZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= SMART_DRAG_FOLLOW_DEADZONE_M || dist <= 1e-4) {
+    return out;
+  }
+
+  const edgeMag = Math.min(1, Math.max(Math.abs(pointerNdcX), Math.abs(pointerNdcY)));
+  const edgeBoost = edgeMag > 0.5 ? Math.min(1, (edgeMag - 0.5) / 0.35) : 0;
+  const distRamp = Math.min(1, (dist - SMART_DRAG_FOLLOW_DEADZONE_M) / 5.0);
+  const speed = baseWalkSpeed * (0.65 + 0.55 * distRamp + 0.55 * edgeBoost);
+
+  const remaining = Math.max(0, dist - SMART_DRAG_FOLLOW_DEADZONE_M * 0.85);
+  const stepDist = Math.min(remaining, speed * dt);
+  if (stepDist <= 1e-4) {
+    return out;
+  }
+
+  out.moveDx = (dx / dist) * stepDist;
+  out.moveDz = (dz / dist) * stepDist;
+  out.yaw = Math.atan2(dx, dz);
+  out.shouldWalk = true;
+  return out;
+}
+
