@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Capytorio3DRenderer, populateCapytorioAltBadgeSpec } from './CapytorioMeshBuilder';
 import type { CapytorioAltBadgeSpec } from './CapytorioAltIconRenderer';
-import { resolveCapytorioClipboardPointerAction } from './capytorio/CapytorioStateGuard';
+import {
+  resolveCapytorioClipboardPointerAction,
+  sanitizeCapytorioStateShallow,
+} from './capytorio/CapytorioStateGuard';
 import {
   computeCapytorioAmbientMix,
   selectCapytorioPlacementProfile,
@@ -48,9 +51,13 @@ import {
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_ITEM_SHAPES,
+  CAPYTORIO_LANDING_PAD_STARTER_ITEMS,
+  CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_STARTER_POCKET_BUILDINGS,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
@@ -61,6 +68,7 @@ import {
   getCapytorioFootprint,
   getCapytorioItemMeta,
   getCapytorioSmeltSpec,
+  type CapytorioMachineType,
 } from './CapytorioData';
 import { DEDICATED_CAPYTORIO_VARIANT_MODELS } from './capytorio/CapytorioVariantModels';
 import { parseCapytorioLuaCatalog } from './CapytorioLuaParser';
@@ -71,16 +79,21 @@ import {
   getCapytorioPediaEntry,
   resolvePediaIdFromTileInspection,
 } from './CapytorioPedia';
+import { CAPYGAME_TUTORIALS } from './TutorialCatalog';
+import {
+  buildUnifiedInventory,
+  filterCraftCatalog,
+} from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.ok(CAPYTORIO_RECIPES.length >= 75, `expected >= 75 Factorio recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.ok(CAPYTORIO_TECHS.length >= 25, `expected >= 25 Factorio technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.ok(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length >= 40);
-  assert.equal(RECIPE_BY_ID.get('smelt_iron')?.station, 'furnace');
-  assert.equal(RECIPE_BY_ID.get('metallurgic_science')?.requiredTechId, 'automation_1');
-  assert.equal(RECIPE_BY_ID.get('metallurgic_science')?.unlockedByDefault, false);
-  assert.equal(RECIPE_BY_ID.get('rocket_part')?.requiredTechId, 'electromagnetics_stack');
-  assert.equal(TECH_BY_ID.get('rocket_silo_prod')?.repeatable, true);
+  assert.equal(CAPYTORIO_RECIPES.length, 106, `expected 106 Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 28, `expected 28 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 58);
+  assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
+  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
+  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
+  assert.equal(RECIPE_BY_ID.get('rocket_part')?.requiredTechId, 'rocket_silo');
+  assert.equal(TECH_BY_ID.get('rocket_part_productivity')?.repeatable, true);
   assert.equal(getCapytorioSmeltSpec('iron_ore')?.result, 'iron_plate');
 });
 
@@ -154,7 +167,7 @@ test('Capytorio Lua parser supports Factorio 1.1 & 2.0 data:extend mods and proc
     assert.equal(getCapytorioItemMeta('titanium_plate').category, 'plate');
     assert.equal(getCapytorioSmeltSpec('yuzu_sap')?.result, 'titanium_plate');
 
-    assert.equal(engine.placeMachine('furnace', 0, 0, 1).ok, true);
+    assert.equal(engine.placeMachine('electric_furnace', 0, 0, 1).ok, true);
     engine.machines.get(tileKey(0, 0))!.inputBuffer.yuzu_sap = 1;
     for (let i = 0; i < 120; i++) engine.step(0.05);
     assert.equal(engine.machines.get(tileKey(0, 0))!.outputBuffer.titanium_plate, 2);
@@ -166,19 +179,23 @@ test('Capytorio Lua parser supports Factorio 1.1 & 2.0 data:extend mods and proc
 test('Capytorio spawns as a blank starter ore field with generous starter kit', () => {
   const engine = new CapytorioFactoryEngine();
   assert.equal(engine.machines.size, 0, 'arrives on an empty field to build from scratch');
-  assert.equal(engine.getPocketMachineCount('drill'), 4);
-  assert.equal(engine.getPocketMachineCount('belt'), 24);
-  assert.equal(engine.getPocketMachineCount('inserter'), 8);
-  assert.equal(engine.getPocketMachineCount('furnace'), 4);
-  assert.equal(engine.getPocketMachineCount('assembler'), 2);
-  assert.equal(engine.getPocketMachineCount('generator'), 2);
-  assert.equal(engine.getPocketMachineCount('lab'), 1);
-  assert.equal(engine.getLandingPadItemCount('iron_plate'), 160);
-  assert.equal(engine.getLandingPadItemCount('copper_plate'), 40);
-  assert.equal(engine.getLandingPadItemCount('iron_gear'), 50);
-  assert.equal(engine.getLandingPadItemCount('electronic_circuit'), 20);
-  assert.equal(engine.getLandingPadItemCount('stone'), 24);
-  assert.equal(engine.getLandingPadItemCount('coal'), 16);
+  assert.equal(engine.getPocketItemCount('electric_mining_drill'), 4);
+  assert.equal(engine.getPocketItemCount('transport_belt'), 24);
+  assert.equal(engine.getPocketItemCount('inserter'), 8);
+  assert.equal(engine.getPocketItemCount('electric_furnace'), 4);
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), 2);
+  assert.equal(engine.getPocketItemCount('steam_engine'), 2);
+  assert.equal(engine.getPocketItemCount('lab'), 1);
+  assert.equal(engine.getPocketItemCount('splitter'), 2);
+  assert.equal(engine.getPocketItemCount('underground_belt'), 2);
+  assert.equal(engine.getPocketItemCount('iron_chest'), 2);
+  assert.equal(engine.getLandingPadItemCount('electric_furnace'), 16);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), 420);
+  assert.equal(engine.getLandingPadItemCount('copper_plate'), 140);
+  assert.equal(engine.getLandingPadItemCount('iron_gear_wheel'), 200);
+  assert.equal(engine.getLandingPadItemCount('electronic_circuit'), 140);
+  assert.equal(engine.getLandingPadItemCount('stone'), 40);
+  assert.equal(engine.getLandingPadItemCount('coal'), 20);
   assert.equal(engine.powerSupplyMw, 40);
 
   // Center landing tile is clean build ground; genuine factorio-mapgen Nauvis spawns all 4 starter resources around origin
@@ -244,8 +261,8 @@ test('Capytorio hand-mining, full Drill -> Belt -> Furnace -> Chest automation, 
     for (let gz = -48; gz <= 48 && !foundIron; gz++) {
       if (engine.getResourceAt(gx, gz)?.resource !== 'iron_ore') continue;
       let clearEast = true;
-      for (let ex = gx - 1; ex <= gx + 7 && clearEast; ex++) {
-        for (let ez = gz - 3; ez <= gz + 2 && clearEast; ez++) {
+      for (let ex = gx - 1; ex <= gx + 9 && clearEast; ex++) {
+        for (let ez = gz - 4; ez <= gz + 3 && clearEast; ez++) {
           if (isCapytorioWaterTerrain(sampleCapytorioTerrain(ex, ez))) clearEast = false;
         }
       }
@@ -264,26 +281,26 @@ test('Capytorio hand-mining, full Drill -> Belt -> Furnace -> Chest automation, 
   assert.equal(engine.getPocketItemCount('iron_ore'), 3);
 
   // Drill on non-ore tile fails gracefully with helpful message
-  const badDrill = engine.placeMachine('drill', 0, 0, 1);
+  const badDrill = engine.placeMachine('electric_mining_drill', 0, 0, 1);
   assert.equal(badDrill.ok, false);
 
-  // Build 3x3 Drill centered on (oreGx, oreGz) facing East (+X) -> ejects at (dGx+3, dGz+1)
-  // -> Belt -> Belt -> 2x2 Furnace -> Chest
+  // Build 3x3 Electric mining drill centered on (oreGx, oreGz) facing East (+X) -> ejects at (dGx+3, dGz+1)
+  // -> Belt -> Belt -> 3x3 Electric furnace (dGx+5, dGz) -> Iron chest (dGx+8, dGz+1)
   const dGx = oreGx - 1;
   const dGz = oreGz - 1;
   const belt1Gx = dGx + 3;
   const belt1Gz = dGz + 1;
-  const chestGx = dGx + 7;
+  const chestGx = dGx + 8;
   const chestGz = dGz + 1;
-  assert.equal(engine.placeMachine('drill', dGx, dGz, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', belt1Gx, belt1Gz, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', dGx + 4, dGz + 1, 1).ok, true);
-  assert.equal(engine.placeMachine('furnace', dGx + 5, dGz + 1, 1).ok, true);
-  assert.equal(engine.placeMachine('chest', chestGx, chestGz, 1).ok, true);
-  assert.equal(engine.placeMachine('generator', dGx + 5, dGz - 2, 1).ok, true);
+  assert.equal(engine.placeMachine('electric_mining_drill', dGx, dGz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', belt1Gx, belt1Gz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', dGx + 4, dGz + 1, 1).ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', dGx + 5, dGz, 1).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', chestGx, chestGz, 1).ok, true);
+  assert.equal(engine.placeMachine('steam_engine', dGx + 5, dGz - 3, 1).ok, true);
 
   // Clicking an existing belt rotates it instead of erroring
-  const rotateRes = engine.placeMachine('belt', belt1Gx, belt1Gz, 1);
+  const rotateRes = engine.placeMachine('transport_belt', belt1Gx, belt1Gz, 1);
   assert.equal(rotateRes.ok, true);
   assert.equal(rotateRes.machine?.dir, 2);
   // Rotate 3 more times back to East (1)
@@ -311,23 +328,23 @@ test('Capytorio hand-mining, full Drill -> Belt -> Furnace -> Chest automation, 
   assert.ok(collected >= 1);
   assert.ok(engine.getPocketItemCount('iron_plate') >= 1);
 
-  // Demolish returns the furnace to pocket cleanly (works from any sub-tile!)
-  const prevFurnaces = engine.getPocketMachineCount('furnace');
-  assert.equal(engine.demolishAt(dGx + 6, dGz + 2), 'furnace');
-  assert.equal(engine.getPocketMachineCount('furnace'), prevFurnaces + 1);
+  // Demolish returns the Electric furnace to pocket cleanly (works from any sub-tile!)
+  const prevFurnaces = engine.getPocketItemCount('electric_furnace');
+  assert.equal(engine.demolishAt(dGx + 6, dGz + 1), 'furnace');
+  assert.equal(engine.getPocketItemCount('electric_furnace'), prevFurnaces + 1);
 });
 
-test('Capytorio Splitters, Underground Tunnels, Smart Inserters, Labs & Tech Unlock', () => {
+test('Capytorio Splitters, Underground belts, Inserters, Labs & Tech Unlock', () => {
   const engine = new CapytorioFactoryEngine();
   const completedTechs: string[] = [];
 
-  // Test 2x1 (1x2 East-facing) Splitter dual-lane round-robin & Tunnel jump across 3 tiles
-  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('tunnel', 1, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('tunnel', 4, 0, 1).ok, true);
+  // Test 2x1 (1x2 East-facing) Splitter dual-lane round-robin & Underground belt jump across 3 tiles
+  assert.equal(engine.placeMachine('transport_belt', 0, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 1, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 4, 0, 1).ok, true);
   assert.equal(engine.placeMachine('splitter', 5, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('chest', 6, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('chest', 6, 1, 1).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 6, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 6, 1, 1).ok, true);
 
   // Seed 6 copper ores onto belt (0,0) and step
   for (let n = 0; n < 6; n++) {
@@ -339,19 +356,19 @@ test('Capytorio Splitters, Underground Tunnels, Smart Inserters, Labs & Tech Unl
   }
   const cLeft = engine.machines.get(tileKey(6, 0))!.outputBuffer.copper_ore ?? 0;
   const cRight = engine.machines.get(tileKey(6, 1))!.outputBuffer.copper_ore ?? 0;
-  assert.equal(cLeft + cRight, 6, 'all items jumped tunnel and split evenly across 2x1 outputs');
+  assert.equal(cLeft + cRight, 6, 'all items jumped underground belt and split evenly across 2x1 outputs');
   assert.equal(cLeft, 3, 'left output lane gets 3 items');
   assert.equal(cRight, 3, 'right output lane gets 3 items');
 
-  // Power with 3x3 Generator + Coal so 3x3 Assembler + Inserter + 3x3 Lab run at full efficiency
-  assert.equal(engine.placeMachine('generator', -7, 3, 1).ok, true);
+  // Power with 3x3 Steam engine + Coal so 3x3 Assembling machine + Inserter + 3x3 Lab run at full efficiency
+  assert.equal(engine.placeMachine('steam_engine', -7, 3, 1).ok, true);
   engine.machines.get(tileKey(-7, 3))!.inputBuffer.coal = 4;
 
-  // Test 3x3 Assembler (-3,3.. -1,5) -> Inserter (0,4) -> 3x3 Lab (1,3.. 3,5) -> Automation I completion
-  assert.equal(engine.placeMachine('assembler', -3, 3, 1, 'automation_science').ok, true);
+  // Test 3x3 Assembling machine (-3,3..-1,5) -> Inserter (0,4) -> 3x3 Lab (1,3..3,5) -> Automation completion
+  assert.equal(engine.placeMachine('assembling_machine_1', -3, 3, 1, 'automation_science_pack').ok, true);
   const asm = engine.machines.get(tileKey(-3, 3))!;
   asm.inputBuffer.copper_plate = 8;
-  asm.inputBuffer.iron_gear = 8;
+  asm.inputBuffer.iron_gear_wheel = 8;
 
   // Inserter picking from Assembler sub-tile (-1,4) into Lab sub-tile (1,4)
   assert.equal(engine.placeMachine('inserter', 0, 4, 1).ok, true);
@@ -367,9 +384,9 @@ test('Capytorio Splitters, Underground Tunnels, Smart Inserters, Labs & Tech Unl
     engine.step(0.05, callbacks);
   }
 
-  assert.ok(engine.powerSupplyMw >= 6.0, 'coal generator boosts supply to 6 MW');
-  assert.equal(completedTechs.includes('automation_1'), true);
-  assert.equal(engine.isRecipeUnlocked('metallurgic_science'), true);
+  assert.ok(engine.powerSupplyMw >= 6.0, 'steam engine boosts supply to 6 MW');
+  assert.equal(completedTechs.includes('automation'), true);
+  assert.equal(engine.isRecipeUnlocked('metallurgic_science_pack'), true);
 
   // Serialization & Hydration round trip
   const json = JSON.parse(JSON.stringify(engine.serialize()));
@@ -377,12 +394,12 @@ test('Capytorio Splitters, Underground Tunnels, Smart Inserters, Labs & Tech Unl
   assert.ok(sanitized);
   const restored = new CapytorioFactoryEngine(sanitized);
   assert.equal(restored.machines.size, engine.machines.size);
-  assert.equal(restored.isRecipeUnlocked('metallurgic_science'), true);
+  assert.equal(restored.isRecipeUnlocked('metallurgic_science_pack'), true);
 });
 
 test('Capytorio belt momentum pushes hero vector without allocation', () => {
   const engine = new CapytorioFactoryEngine();
-  engine.placeMachine('belt', 2, -1, 0); // North (-Z)
+  engine.placeMachine('transport_belt', 2, -1, 0); // North (-Z)
   const out: [number, number] = [0, 0];
   const onBelt = engine.getBeltMomentumAtLocalPos(2 * CAPYTORIO_TILE_SIZE, -1 * CAPYTORIO_TILE_SIZE, out);
   assert.equal(onBelt, true);
@@ -394,27 +411,27 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   const engine = new CapytorioFactoryEngine();
 
   // 1. Drag-place L-shaped belt line: (0,0) -> (1,0) -> (2,0) -> (2,1)
-  const d0 = engine.placeMachineDuringDrag('belt', 0, 0, null, null, false);
+  const d0 = engine.placeMachineDuringDrag('transport_belt', 0, 0, null, null, false);
   assert.equal(d0.ok, true);
-  const d1 = engine.placeMachineDuringDrag('belt', 1, 0, 0, 0, true);
+  const d1 = engine.placeMachineDuringDrag('transport_belt', 1, 0, 0, 0, true);
   assert.equal(d1.ok, true);
   assert.equal(engine.machines.get(tileKey(0, 0))?.dir, 1, 'origin belt turns East toward (1,0)');
   assert.equal(engine.machines.get(tileKey(1, 0))?.dir, 1, 'second belt faces East');
   // Attempting drag onto occupied tile skips cleanly without rotating existing belt
-  const dup = engine.placeMachineDuringDrag('belt', 1, 0, 0, 0, false);
+  const dup = engine.placeMachineDuringDrag('transport_belt', 1, 0, 0, 0, false);
   assert.equal(dup.ok, false);
   assert.equal(engine.machines.get(tileKey(1, 0))?.dir, 1, 'occupied belt dir stays intact');
   // Turn South from (2,0) -> (2,1)
-  const d2 = engine.placeMachineDuringDrag('belt', 2, 0, 1, 0, true);
+  const d2 = engine.placeMachineDuringDrag('transport_belt', 2, 0, 1, 0, true);
   assert.equal(d2.ok, true);
-  const d3 = engine.placeMachineDuringDrag('belt', 2, 1, 2, 0, true);
+  const d3 = engine.placeMachineDuringDrag('transport_belt', 2, 1, 2, 0, true);
   assert.equal(d3.ok, true);
   assert.equal(engine.machines.get(tileKey(2, 0))?.dir, 2, 'corner tile automatically points South');
   assert.equal(engine.machines.get(tileKey(2, 1))?.dir, 2, 'end tile faces South');
 
   // 2. Landing Pad at (0, 0) provides 40.0 MW base power & holds starter materials; placing a
-  // Coal Steam Generator adds +1.5 MW idle and surges to +6.0 MW when fueled with Coal from the pad.
-  assert.equal(engine.placeMachine('generator', 4, 0, 1).ok, true);
+  // Steam engine adds +1.5 MW idle and surges to +6.0 MW when fueled with Coal from the pad.
+  assert.equal(engine.placeMachine('steam_engine', 4, 0, 1).ok, true);
   assert.equal(engine.powerSupplyMw, 41.5);
   assert.ok(engine.takeLandingPadItemsToPocket() > 0, 'Starter supplies live in Landing Pad chest');
   const coalLoaded = engine.insertPocketFuelToGenerator(4, 0, 5);
@@ -422,12 +439,12 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   assert.equal(engine.powerSupplyMw, 46.0);
   assert.ok((engine.machines.get(tileKey(4, 0))?.fuelTimer ?? 0) > 0);
 
-  // 3. Place 3x3 Assembler at (8, 0) with 'copper_cable', test Smart Pipette [Q], manual Load Inputs [F], & Take Outputs
-  assert.equal(engine.placeMachine('assembler', 8, 0, 2, 'copper_cable').ok, true);
+  // 3. Place 3x3 Assembling machine at (8, 0) with 'copper_cable', test Smart Pipette [Q], manual Load Inputs [F], & Take Outputs
+  assert.equal(engine.placeMachine('assembling_machine_1', 8, 0, 2, 'copper_cable').ok, true);
   engine.selectedTool = 'mine';
   const pick = engine.pipetteAt(9, 1); // Sub-tile inside 3x3 assembler!
   assert.equal(pick.picked, true);
-  assert.equal(pick.tool, 'assembler');
+  assert.equal(pick.tool, 'assembling_machine_1');
   assert.equal(engine.selectedRecipeId, 'copper_cable');
 
   const emptyPick = engine.pipetteAt(99, 99);
@@ -461,7 +478,7 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   );
 });
 
-test('Capytorio citrus trees yield Fresh Oranges, fuel generators, and milestone/tech callbacks grant zero CapyCoins', () => {
+test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engines, and milestone/tech callbacks grant zero CapyCoins', () => {
   const engine = new CapytorioFactoryEngine();
 
   // Locate a deterministic factorio-mapgen tree around the Nauvis starting area
@@ -479,19 +496,22 @@ test('Capytorio citrus trees yield Fresh Oranges, fuel generators, and milestone
   }
   assert.equal(found, true, 'expected deterministic Nauvis trees');
   assert.equal(engine.hasTreeAt(treeGx, treeGz), true);
+  assert.equal(engine.getPocketItemCount('wood'), 0);
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
-  // Hand-mining tree awards +3 Fresh Oranges and removes tree
+  // Hand-mining tree awards +3 Wood + 1 bonus Fresh orange and removes tree
   const mined = engine.handMineAt(treeGx, treeGz, 2);
-  assert.equal(mined, 'orange');
-  assert.equal(engine.getPocketItemCount('orange'), 3);
+  assert.equal(mined, 'wood');
+  assert.equal(engine.getPocketItemCount('wood'), 3);
+  assert.equal(engine.getPocketItemCount('orange'), 1);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), false);
 
-  // Fuel generator cleanly including oranges after taking starter coal from Landing Pad chest
-  assert.ok(engine.takeLandingPadItemsToPocket('coal') >= 16);
-  assert.equal(engine.placeMachine('generator', 0, 0, 1).ok, true);
-  const loadedFuel = engine.insertPocketFuelToGenerator(0, 0, 20);
-  assert.ok(loadedFuel >= 17, `expected coal + oranges loaded into generator, got ${loadedFuel}`);
+  // Fuel Steam engine cleanly with coal + wood + orange after taking starter coal from Landing Pad chest
+  assert.ok(engine.takeLandingPadItemsToPocket('coal') >= 20);
+  assert.equal(engine.placeMachine('steam_engine', 4, 0, 1).ok, true);
+  const loadedFuel = engine.insertPocketFuelToGenerator(4, 0, 30);
+  assert.ok(loadedFuel >= 20, `expected 16 coal (slot cap) + 3 wood + 1 orange loaded into Steam engine, got ${loadedFuel}`);
+  assert.equal(engine.getPocketItemCount('wood'), 0);
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
   // Place a drill on a real starter iron tile & test tree auto-harvest on building placement
@@ -499,7 +519,7 @@ test('Capytorio citrus trees yield Fresh Oranges, fuel generators, and milestone
   for (let gx = -48; gx <= 48 && !drillPlaced; gx++) {
     for (let gz = -48; gz <= 48 && !drillPlaced; gz++) {
       if (engine.getResourceAt(gx, gz)?.resource === 'iron_ore') {
-        if (engine.placeMachine('drill', gx, gz, 1).ok) drillPlaced = true;
+        if (engine.placeMachine('electric_mining_drill', gx, gz, 1).ok) drillPlaced = true;
       }
     }
   }
@@ -517,9 +537,10 @@ test('Capytorio citrus trees yield Fresh Oranges, fuel generators, and milestone
     }
   }
   assert.equal(found2, true);
-  assert.equal(engine.placeMachine('belt', treeGx2, treeGz2, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', treeGx2, treeGz2, 1).ok, true);
   assert.equal(engine.hasTreeAt(treeGx2, treeGz2), false);
-  assert.equal(engine.getPocketItemCount('orange'), 3);
+  assert.equal(engine.getPocketItemCount('wood'), 3);
+  assert.equal(engine.getPocketItemCount('orange'), 1);
 
   const milestoneCoins: number[] = [];
   engine.evaluateMilestones({
@@ -545,9 +566,9 @@ test('Capytorio supports 10-slot Recent-Items Quickbar & Factorio placeable enti
   assert.equal(fastBeltSpec.baseType, 'belt');
   assert.equal(fastBeltSpec.tierMult, 2.0);
 
-  // Unlock logistic_science to craft & place fast_transport_belt
+  // Add raw items & place fast_transport_belt
   engine.addPocketItem('iron_plate', 20);
-  engine.addPocketItem('iron_gear', 20);
+  engine.addPocketItem('iron_gear_wheel', 20);
   // Equip directly after adding item to pocket
   engine.addPocketItem('fast_transport_belt', 2);
   assert.equal(engine.equipPlaceableTool('fast_transport_belt', true), true);
@@ -572,13 +593,13 @@ test('Capytorio supports 10-slot Recent-Items Quickbar & Factorio placeable enti
   assert.equal(roundTrip.machines.get(tileKey(2, 0))?.variantItemId, 'fast_transport_belt');
 });
 
-test('Capytorio pocket crafting shared base machine IDs (inserter/splitter/lab) credits buildable quickbar count', () => {
+test('Capytorio pocket crafting shared building IDs (inserter/splitter/lab) credits unified pocketItems quickbar count', () => {
   const engine = new CapytorioFactoryEngine();
   const prevInserters = engine.getPlaceableToolCount('inserter');
   assert.equal(prevInserters, 8);
   engine.takeLandingPadItemsToPocket();
   assert.equal(engine.pocketCraftRecipe('inserter', 1), true);
-  assert.equal(engine.getPocketMachineCount('inserter'), prevInserters + 1);
+  assert.equal(engine.getPocketItemCount('inserter'), prevInserters + 1);
   assert.equal(engine.getPlaceableToolCount('inserter'), prevInserters + 1);
   assert.equal(engine.getRecentTools()[0], 'inserter');
 });
@@ -639,14 +660,15 @@ test('Capytorio assigns distinct 3D shape archetypes and contrasting colors acro
   const sampleIds = [
     'iron_ore',
     'coal',
+    'wood',
     'iron_plate',
     'copper_plate',
-    'iron_gear',
+    'iron_gear_wheel',
     'copper_cable',
     'electronic_circuit',
     'advanced_circuit',
-    'automation_science',
-    'logistic_science',
+    'automation_science_pack',
+    'logistic_science_pack',
     'orange',
     'assembling_machine_1',
   ];
@@ -658,11 +680,12 @@ test('Capytorio assigns distinct 3D shape archetypes and contrasting colors acro
   }
 
   assert.equal(shapes.get('iron_ore'), 'ore');
+  assert.equal(shapes.get('wood'), 'brick');
   assert.equal(shapes.get('iron_plate'), 'plate');
-  assert.equal(shapes.get('iron_gear'), 'gear');
+  assert.equal(shapes.get('iron_gear_wheel'), 'gear');
   assert.equal(shapes.get('copper_cable'), 'coil');
   assert.equal(shapes.get('electronic_circuit'), 'circuit');
-  assert.equal(shapes.get('automation_science'), 'science');
+  assert.equal(shapes.get('automation_science_pack'), 'science');
   assert.equal(shapes.get('orange'), 'fruit');
   assert.equal(shapes.get('assembling_machine_1'), 'crate');
 
@@ -670,7 +693,7 @@ test('Capytorio assigns distinct 3D shape archetypes and contrasting colors acro
   assert.notEqual(colors.get('iron_ore'), colors.get('coal'));
   assert.notEqual(colors.get('iron_plate'), colors.get('copper_plate'));
   assert.notEqual(colors.get('electronic_circuit'), colors.get('advanced_circuit'));
-  assert.notEqual(colors.get('automation_science'), colors.get('logistic_science'));
+  assert.notEqual(colors.get('automation_science_pack'), colors.get('logistic_science_pack'));
 });
 
 test('Factorio belt 90-degree corner curving, dynamic T-merge un-curving, and concentric arc lane conservation', () => {
@@ -861,7 +884,7 @@ test('Capytorio optional belt-end spill-off tips items off open ends, bounces to
   assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
   const belt = engine.machines.get(tileKey(0, 0))!;
   belt.beltItems.push({ item: 'copper_plate', progress: 0.96, lane: 0 });
-  belt.beltItems.push({ item: 'iron_gear', progress: 0.52, lane: 0 });
+  belt.beltItems.push({ item: 'iron_gear_wheel', progress: 0.52, lane: 0 });
 
   // Step a little to verify overhang edgeProgress rises before detaching
   engine.step(0.05);
@@ -901,9 +924,9 @@ test('Capytorio optional belt-end spill-off tips items off open ends, bounces to
   const engine2 = new CapytorioFactoryEngine();
   engine2.beltEndSpillEnabled = true;
   // Open belt at (0,0) East spills onto tile (1,0); inserter at (2,0) East picks from (1,0) -> chest at (3,0)
-  assert.equal(engine2.placeMachine('belt', 0, 0, 1).ok, true);
+  assert.equal(engine2.placeMachine('transport_belt', 0, 0, 1).ok, true);
   assert.equal(engine2.placeMachine('inserter', 2, 0, 1).ok, true);
-  assert.equal(engine2.placeMachine('chest', 3, 0, 1).ok, true);
+  assert.equal(engine2.placeMachine('iron_chest', 3, 0, 1).ok, true);
   engine2.machines.get(tileKey(0, 0))!.beltItems.push({ item: 'iron_plate', progress: 0.99, lane: 0 });
   for (let i = 0; i < 90; i++) {
     engine2.step(0.05);
@@ -915,7 +938,7 @@ test('Capytorio optional belt-end spill-off tips items off open ends, bounces to
   // Verify Collect Outputs sweeps remaining spilled items
   const engine3 = new CapytorioFactoryEngine();
   engine3.beltEndSpillEnabled = true;
-  assert.equal(engine3.placeMachine('belt', 0, 0, 1).ok, true);
+  assert.equal(engine3.placeMachine('transport_belt', 0, 0, 1).ok, true);
   engine3.machines.get(tileKey(0, 0))!.beltItems.push({ item: 'coal', progress: 0.99, lane: 1 });
   for (let i = 0; i < 40; i++) {
     engine3.step(0.05);
@@ -932,12 +955,13 @@ test('Capytorio3DRenderer: low-profile machines are immune to camera-fade, share
   const engine = new CapytorioFactoryEngine();
 
   const rev0 = engine.topologyRevision;
-  assert.equal(engine.placeMachine('furnace', 0, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('furnace', 0, 2, 1).ok, true);
-  assert.equal(engine.placeMachine('furnace', 0, 4, 1).ok, true);
+  // Place 3 non-overlapping 3x3 electric furnaces spaced by 3 tiles along Z
+  assert.equal(engine.placeMachine('electric_furnace', 0, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', 0, 3, 1).ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', 0, 6, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', -1, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('inserter', -1, 2, 1).ok, true);
-  assert.equal(engine.placeMachine('inserter', 2, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', -1, 3, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', 3, 0, 1).ok, true);
   assert.ok(engine.topologyRevision >= rev0 + 6, 'topologyRevision increments on each placement');
 
   const revBeforeRotate = engine.topologyRevision;
@@ -1028,7 +1052,7 @@ test('Capytorio universal tile inspection reports belt item counts/lanes, ore ri
 
   const beltInfo = engine.inspectTileAt(0, 0);
   assert.equal(beltInfo.primaryKind, 'machine');
-  assert.equal(beltInfo.title, 'Transport Belt');
+  assert.equal(beltInfo.title, 'Transport belt');
   assert.ok(beltInfo.machine);
   assert.equal(beltInfo.machine!.beltItemCount, 5);
   assert.equal(beltInfo.machine!.beltCapacity, 8);
@@ -1093,11 +1117,11 @@ test('Capytorio universal tile inspection reports belt item counts/lanes, ore ri
       }
     }
   }
-  assert.equal(foundTree, true, 'Found a Wild Citrus Tree');
+  assert.equal(foundTree, true, 'Found a Wild Tree');
   const treeInfo = engine.inspectTileAt(treeGx, treeGz);
   assert.equal(treeInfo.primaryKind, 'tree');
-  assert.equal(treeInfo.title, 'Wild Citrus Tree');
-  assert.equal(treeInfo.tree?.yieldItem, 'orange');
+  assert.equal(treeInfo.title, 'Wild Tree');
+  assert.equal(treeInfo.tree?.yieldItem, 'wood');
   assert.equal(treeInfo.tree?.yieldCount, 3);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), true, 'Inspecting tree does not destroy it');
 
@@ -1194,24 +1218,18 @@ test('Capytorio universal tile inspection reports belt item counts/lanes, ore ri
 
 test('Capytorio Cut/Copy/Paste: Box & Freeform Lasso selection, 90-deg rotation, recipe copy, relocation, and Undo Cut', () => {
   const engine = new CapytorioFactoryEngine();
-  // Grant starter crafting materials and craft extra machines into pocket for copy-pasting
-  engine.addPocketItem('iron_plate', 80);
-  engine.addPocketItem('copper_plate', 40);
-  engine.addPocketItem('iron_gear', 40);
-  engine.addPocketItem('circuit', 20);
-  for (let i = 0; i < 4; i++) {
-    engine.craftMachineIntoPocket('belt');
-    engine.craftMachineIntoPocket('inserter');
-    engine.craftMachineIntoPocket('assembler');
-  }
+  // Grant extra starter buildings directly into unified pocketItems for copy-pasting
+  engine.addPocketItem('transport_belt', 4);
+  engine.addPocketItem('inserter', 4);
+  engine.addPocketItem('assembling_machine_1', 4);
 
   // Build an L-shaped cluster at (0,0)-(2,1) plus an outside furnace at (6, 6)
-  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', 1, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 0, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 1, 0, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', 1, 1, 2).ok, true);
-  assert.equal(engine.placeMachine('assembler', 2, 1, 0).ok, true);
-  assert.equal(engine.setAssemblerRecipeAt(2, 1, 'iron_gear'), true);
-  assert.equal(engine.placeMachine('furnace', 6, 6, 3).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 2, 1, 0).ok, true);
+  assert.equal(engine.setAssemblerRecipeAt(2, 1, 'iron_gear_wheel'), true);
+  assert.equal(engine.placeMachine('electric_furnace', 6, 6, 3).ok, true);
 
   // 1. Square Box Selection captures only the 4 buildings in (0,0)-(2,1)
   const boxMachines = engine.selectMachinesInBox(2, 1, 0, 0);
@@ -1264,32 +1282,32 @@ test('Capytorio Cut/Copy/Paste: Box & Freeform Lasso selection, 90-deg rotation,
   // Copy mode stays active for multi-stamping
   assert.equal(engine.clipboardToolState, 'paste');
 
-  // Verify rotated Assembler arrived with dir=1 (rotated from 0) and recipe 'iron_gear'
+  // Verify rotated Assembler arrived with dir=1 (rotated from 0) and recipe 'iron_gear_wheel'
   const pastedAssemblers = Array.from(engine.machines.values()).filter(
     (m) => m.type === 'assembler' && m.gz >= 6
   );
   assert.equal(pastedAssemblers.length, 1);
   assert.equal(pastedAssemblers[0].dir, 1, 'Assembler direction rotated 90° CW (0 -> 1)');
-  assert.equal(pastedAssemblers[0].recipeId, 'iron_gear', 'Assembler recipe preserved across copy/paste');
+  assert.equal(pastedAssemblers[0].recipeId, 'iron_gear_wheel', 'Assembler recipe preserved across copy/paste');
 
   // 4. Cut refunds 100% into pocket & enables Undo Cut
-  const beltsBeforeCut = engine.getPocketMachineCount('belt');
-  const insertersBeforeCut = engine.getPocketMachineCount('inserter');
-  const assemblersBeforeCut = engine.getPocketMachineCount('assembler');
+  const beltsBeforeCut = engine.getPocketItemCount('transport_belt');
+  const insertersBeforeCut = engine.getPocketItemCount('inserter');
+  const assemblersBeforeCut = engine.getPocketItemCount('assembling_machine_1');
   const cutRes = engine.captureBlueprint(boxMachines, 'cut');
   assert.equal(cutRes.count, 4);
   assert.equal(engine.machines.has(tileKey(0, 0)), false, 'Original cut tiles removed');
   assert.equal(engine.machines.has(tileKey(2, 1)), false);
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeCut + 2, 'Cut refunded 2 belts');
-  assert.equal(engine.getPocketMachineCount('inserter'), insertersBeforeCut + 1, 'Cut refunded 1 inserter');
-  assert.equal(engine.getPocketMachineCount('assembler'), assemblersBeforeCut + 1, 'Cut refunded 1 assembler');
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBeforeCut + 2, 'Cut refunded 2 belts');
+  assert.equal(engine.getPocketItemCount('inserter'), insertersBeforeCut + 1, 'Cut refunded 1 inserter');
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), assemblersBeforeCut + 1, 'Cut refunded 1 assembler');
   assert.equal(engine.getUiSnapshot().clipboard.canUndoCut, true);
 
   // Undo Cut restores all 4 buildings back to exact original positions & recipes!
   const undoRes = engine.undoCut();
   assert.equal(undoRes.restoredCount, 4);
   assert.equal(engine.machines.has(tileKey(0, 0)), true);
-  assert.equal(engine.machines.get(tileKey(2, 1))?.recipeId, 'iron_gear');
+  assert.equal(engine.machines.get(tileKey(2, 1))?.recipeId, 'iron_gear_wheel');
   assert.equal(engine.getUiSnapshot().clipboard.canUndoCut, false);
 
   // 5. Cut again and Paste to new location (-6, 8) -> clears clipboard after 1 move
@@ -1305,23 +1323,23 @@ test('Blueprint Library remembers last 100 Cut/Copy selections, persists across 
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
-  // Build an asymmetric L-shaped layout (starter kit has 24 belts, 8 inserters, 4 furnaces):
-  // (0,0) belt dir=1 (East) -> (1,0) belt dir=2 (South) -> (1,1) inserter dir=2 (South) -> (2,1) furnace dir=3 (West)
-  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', 1, 0, 2).ok, true);
+  // Build an asymmetric L-shaped layout (starter kit has 24 belts, 8 inserters, 4 electric furnaces):
+  // (0,0) belt dir=1 (East) -> (1,0) belt dir=2 (South) -> (1,1) inserter dir=2 (South) -> (2,1) 3x3 electric furnace dir=3 (West)
+  assert.equal(engine.placeMachine('transport_belt', 0, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 1, 0, 2).ok, true);
   assert.equal(engine.placeMachine('inserter', 1, 1, 2).ok, true);
-  assert.equal(engine.placeMachine('furnace', 2, 1, 3).ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', 2, 1, 3).ok, true);
 
   // 1. Copy saves to library and remains remembered even after clearClipboard (Esc)
-  // Furnace at (2,1) is 2x2 (x: 2..3, z: 1..2), so bounding box is width=4, height=3
-  const all = engine.selectMachinesInBox(0, 0, 3, 2);
+  // Electric furnace at (2,1) is 3x3 (x: 2..4, z: 1..3), so bounding box is width=5, height=4
+  const all = engine.selectMachinesInBox(0, 0, 4, 3);
   assert.equal(all.length, 4);
   engine.captureBlueprint(all, 'copy');
   assert.equal(engine.blueprintLibrary.length, 1);
   const firstBpId = engine.blueprintLibrary[0].id;
   assert.equal(engine.blueprintLibrary[0].sourceMode, 'copy');
-  assert.equal(engine.blueprintLibrary[0].width, 4);
-  assert.equal(engine.blueprintLibrary[0].height, 3);
+  assert.equal(engine.blueprintLibrary[0].width, 5);
+  assert.equal(engine.blueprintLibrary[0].height, 4);
 
   engine.clearClipboard();
   assert.equal(engine.clipboardToolState, 'off');
@@ -1338,7 +1356,7 @@ test('Blueprint Library remembers last 100 Cut/Copy selections, persists across 
     dx: e.dx,
     dz: e.dz,
     dir: e.dir,
-    w: e.baseType === 'furnace' ? 2 : 1,
+    w: getCapytorioFootprint(e.baseType, e.toolId, e.dir).width,
   }));
   assert.equal(engine.flipBlueprintHorizontal(), true);
   const afterFlipH = engine.clipboard!.entries;
@@ -1356,7 +1374,7 @@ test('Blueprint Library remembers last 100 Cut/Copy selections, persists across 
     dx: e.dx,
     dz: e.dz,
     dir: e.dir,
-    h: e.baseType === 'furnace' ? 2 : 1,
+    h: getCapytorioFootprint(e.baseType, e.toolId, e.dir).height,
   }));
   assert.equal(engine.flipBlueprintVertical(), true);
   const afterFlipV = engine.clipboard!.entries;
@@ -1502,21 +1520,21 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
   assert.equal(engine.getUiSnapshot().history.canRedo, false);
 
   // 1. Place assembler -> Undo removes & refunds -> Redo restores
-  const asmBefore = engine.getPocketMachineCount('assembler');
-  assert.equal(engine.placeMachine('assembler', 0, 0, 1).ok, true);
-  assert.equal(engine.getPocketMachineCount('assembler'), asmBefore - 1);
+  const asmBefore = engine.getPocketItemCount('assembling_machine_1');
+  assert.equal(engine.placeMachine('assembling_machine_1', 0, 0, 1).ok, true);
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), asmBefore - 1);
   assert.equal(engine.getUiSnapshot().history.canUndo, true);
 
   const undoPlace = engine.undoLastAction();
   assert.equal(undoPlace.ok, true);
   assert.equal(engine.machines.has(tileKey(0, 0)), false, 'Undo removed placed assembler');
-  assert.equal(engine.getPocketMachineCount('assembler'), asmBefore, 'Undo refunded assembler to pocket');
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), asmBefore, 'Undo refunded assembler to pocket');
   assert.equal(engine.getUiSnapshot().history.canRedo, true);
 
   const redoPlace = engine.redoLastAction();
   assert.equal(redoPlace.ok, true);
   assert.equal(engine.machines.get(tileKey(0, 0))?.dir, 1, 'Redo restored assembler with direction');
-  assert.equal(engine.getPocketMachineCount('assembler'), asmBefore - 1);
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), asmBefore - 1);
 
   // 2. Rotate & Set Recipe -> Undo reverts recipe then direction -> Redo reapplies both
   assert.equal(engine.rotateMachineAt(0, 0), 2);
@@ -1524,7 +1542,7 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
   assert.equal(engine.machines.get(tileKey(0, 0))?.recipeId, 'copper_cable');
 
   assert.equal(engine.undoLastAction().ok, true);
-  assert.equal(engine.machines.get(tileKey(0, 0))?.recipeId, 'iron_gear', 'Undo reverted assembler recipe');
+  assert.equal(engine.machines.get(tileKey(0, 0))?.recipeId, 'iron_gear_wheel', 'Undo reverted assembler recipe');
 
   assert.equal(engine.undoLastAction().ok, true);
   assert.equal(engine.machines.get(tileKey(0, 0))?.dir, 1, 'Undo reverted machine rotation');
@@ -1544,7 +1562,7 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
   // 4. Build 3-building cluster (3x3 Assembler at 0,0 + Belt at 3,0 + Inserter at 3,1), Copy,
   //    position ghost anchor at (8, 8), move hover away to (-9, -9),
   //    then place via pasteBlueprintAtAnchor() -> stamps at locked (8, 8), NOT (-9, -9)!
-  assert.equal(engine.placeMachine('belt', 3, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 3, 0, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', 3, 1, 2).ok, true);
   const cluster = engine.selectMachinesInBox(0, 0, 3, 2);
   assert.equal(cluster.length, 3);
@@ -1558,9 +1576,9 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
   engine.hoveredGx = -9;
   engine.hoveredGz = -9;
 
-  const beltsBeforePaste = engine.getPocketMachineCount('belt');
-  const insBeforePaste = engine.getPocketMachineCount('inserter');
-  const asmBeforePaste = engine.getPocketMachineCount('assembler');
+  const beltsBeforePaste = engine.getPocketItemCount('transport_belt');
+  const insBeforePaste = engine.getPocketItemCount('inserter');
+  const asmBeforePaste = engine.getPocketItemCount('assembling_machine_1');
 
   const anchorPaste = engine.pasteBlueprintAtAnchor();
   assert.equal(anchorPaste.placedCount, 3, 'All 3 blueprint buildings placed via Place button');
@@ -1582,9 +1600,9 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
     0,
     'All misplaced blueprint buildings removed'
   );
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforePaste);
-  assert.equal(engine.getPocketMachineCount('inserter'), insBeforePaste);
-  assert.equal(engine.getPocketMachineCount('assembler'), asmBeforePaste);
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBeforePaste);
+  assert.equal(engine.getPocketItemCount('inserter'), insBeforePaste);
+  assert.equal(engine.getPocketItemCount('assembling_machine_1'), asmBeforePaste);
 
   // Single Redo puts all 3 blueprint buildings right back with recipe intact
   const redoBlueprint = engine.redoLastAction();
@@ -1599,7 +1617,7 @@ test('Capytorio Undo/Redo covers place, rotate, recipe, demolish, cut, and atomi
   // 6. New building edit after Undo clears Redo stack
   assert.equal(engine.undoLastAction().ok, true);
   assert.equal(engine.getUiSnapshot().history.canRedo, true);
-  assert.equal(engine.placeMachine('furnace', -4, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', -4, 4, 0).ok, true);
   assert.equal(engine.getUiSnapshot().history.canRedo, false, 'New action clears Redo stack');
 });
 
@@ -1690,9 +1708,9 @@ test('pickupItemsAtTile scoops items from belts, splitters, tunnels, and floor w
   assert.equal(engine.getPocketItemCount('copper_plate'), cuBefore + 1);
   assert.equal(engine.inspectTileSnapshot(0, 0).machine?.beltItemCount, 0);
 
-  // Splitter and tunnel item pickup
+  // Splitter and underground belt item pickup
   const splitter = engine.machines.get(tileKey(1, 0))!;
-  splitter.beltItems.push({ item: 'iron_gear', lane: 0, progress: 0.4 });
+  splitter.beltItems.push({ item: 'iron_gear_wheel', lane: 0, progress: 0.4 });
   const pickupSplitter = engine.pickupItemsAtTile(1, 0);
   assert.equal(pickupSplitter.source, 'belt');
   assert.equal(pickupSplitter.total, 1);
@@ -1747,10 +1765,10 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
   const catalog = buildCapytorioPediaCatalog();
   assert.ok(catalog.length >= 60, `expected rich Capytoriopedia catalog, got ${catalog.length}`);
 
-  // Machine & upgraded variant
-  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
+  // Machine & upgraded variant resolve to canonical item IDs
+  assert.equal(engine.placeMachine('transport_belt', 0, 0, 1).ok, true);
   const beltInspect = engine.inspectTileSnapshot(0, 0);
-  assert.equal(resolvePediaIdFromTileInspection(beltInspect), 'belt');
+  assert.equal(resolvePediaIdFromTileInspection(beltInspect), 'transport_belt');
 
   // Ore seam (locate real factorio-mapgen starter iron_ore tile)
   let ironX = 0;
@@ -1806,7 +1824,7 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
   const terrainInspect = engine.inspectTileSnapshot(cleanGx, cleanGz);
   assert.equal(resolvePediaIdFromTileInspection(terrainInspect), 'world:terrain');
 
-  // Find a starter Wild Citrus Tree
+  // Find a starter Wild Tree
   let treeGx: number | null = null;
   let treeGz: number | null = null;
   for (let x = -80; x <= 80 && treeGx === null; x++) {
@@ -1818,21 +1836,22 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
       }
     }
   }
-  assert.ok(treeGx !== null && treeGz !== null, 'Found a procedural Wild Citrus Tree');
+  assert.ok(treeGx !== null && treeGz !== null, 'Found a procedural Wild Tree');
   const treeInspect = engine.inspectTileSnapshot(treeGx!, treeGz!);
   assert.equal(resolvePediaIdFromTileInspection(treeInspect), 'world:tree');
 
   // Check recipe & tech cross-links on entries
   const ironPlateEntry = getCapytorioPediaEntry('iron_plate', catalog);
   assert.ok(ironPlateEntry);
-  assert.ok(ironPlateEntry.producedByRecipes.length >= 1, 'Iron Plate has smelting recipe');
-  assert.ok(ironPlateEntry.usedInRecipes.length >= 3, 'Iron Plate used in multiple downstream recipes');
+  assert.ok(ironPlateEntry.producedByRecipes.length >= 1, 'Iron plate has smelting recipe');
+  assert.ok(ironPlateEntry.usedInRecipes.length >= 3, 'Iron plate used in multiple downstream recipes');
 
+  // Archetype alias 'drill' gracefully resolves to canonical 'electric_mining_drill'
   const drillEntry = getCapytorioPediaEntry('drill', catalog);
-  assert.ok(drillEntry && drillEntry.kind === 'machine');
+  assert.ok(drillEntry && drillEntry.id === 'electric_mining_drill');
   assert.ok(drillEntry.buildCost.length >= 2);
 
-  const techEntry = getCapytorioPediaEntry('tech:automation_1', catalog);
+  const techEntry = getCapytorioPediaEntry('tech:automation', catalog);
   assert.ok(techEntry && techEntry.kind === 'tech');
   assert.ok(techEntry.unlockedRecipesForTech.length >= 1, 'Tech entry lists unlocked recipes');
 
@@ -1885,8 +1904,8 @@ test('Classic multi-tile footprints (3x3, 2x2, 2x1/1x2): O(1) occupancy lookup, 
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
-  // 1. Place 3x3 Assembler at (0,0) -> covers x:0..2, z:0..2
-  assert.equal(engine.placeMachine('assembler', 0, 0, 0, 'electronic_circuit').ok, true);
+  // 1. Place 3x3 Assembling machine 1 at (0,0) -> covers x:0..2, z:0..2
+  assert.equal(engine.placeMachine('assembling_machine_1', 0, 0, 0, 'electronic_circuit').ok, true);
   const asm = engine.machines.get(tileKey(0, 0))!;
   const asmFp = engine.getMachineFootprint(asm);
   assert.equal(asmFp.width, 3);
@@ -1899,8 +1918,11 @@ test('Classic multi-tile footprints (3x3, 2x2, 2x1/1x2): O(1) occupancy lookup, 
     }
   }
   // Collision rejection on any overlapping sub-tile
-  assert.equal(engine.placeMachine('belt', 2, 2, 1).ok, false, 'Cannot place belt inside 3x3 sub-tile');
-  assert.equal(engine.placeMachine('furnace', 1, 2, 0).ok, false, 'Cannot place 2x2 furnace overlapping 3x3 corner');
+  assert.equal(engine.placeMachine('transport_belt', 2, 2, 1).ok, false, 'Cannot place belt inside 3x3 sub-tile');
+  assert.equal(engine.placeMachine('electric_furnace', 1, 2, 0).ok, false, 'Cannot place 3x3 electric furnace overlapping 3x3 corner');
+  assert.deepEqual(getCapytorioFootprint('furnace', 'electric_furnace', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioFootprint('furnace', 'stone_furnace', 0), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('furnace', 'steel_furnace', 0), { width: 2, height: 2 });
 
   // 2. Perimeter loading: 3 inserters along the West edge (-1,0), (-1,1), (-1,2) all feed into the single 3x3 Assembler!
   engine.takeLandingPadItemsToPocket('iron_plate');
@@ -2061,8 +2083,8 @@ test('Entity Settings Copy & Paste (Shift+RClick / Shift+LClick) works for assem
   engine.resetToBlankStarterField();
 
   // Assembler recipe copy/paste
-  assert.equal(engine.placeMachine('assembler', 0, 0, 0, 'copper_cable').ok, true);
-  assert.equal(engine.placeMachine('assembler', 4, 0, 0, 'iron_gear').ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 0, 0, 0, 'copper_cable').ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 4, 0, 0, 'iron_gear_wheel').ok, true);
   const copyAsm = engine.copyEntitySettingsAt(1, 1); // Sub-tile copy
   assert.equal(copyAsm.ok, true);
   const pasteAsm = engine.pasteEntitySettingsAt(5, 1); // Sub-tile paste
@@ -2071,7 +2093,7 @@ test('Entity Settings Copy & Paste (Shift+RClick / Shift+LClick) works for assem
 
   // Undo reverts pasted settings cleanly
   assert.equal(engine.undoLastAction().ok, true);
-  assert.equal(engine.machines.get(tileKey(4, 0))?.recipeId, 'iron_gear');
+  assert.equal(engine.machines.get(tileKey(4, 0))?.recipeId, 'iron_gear_wheel');
   assert.equal(engine.redoLastAction().ok, true);
   assert.equal(engine.machines.get(tileKey(4, 0))?.recipeId, 'copper_cable');
 
@@ -2091,19 +2113,19 @@ test('Entity Settings Copy & Paste (Shift+RClick / Shift+LClick) works for assem
   assert.equal(sp2.splitterFilterItem, 'iron_plate');
 
   // Chest red-bar slot limit copy/paste
-  assert.equal(engine.placeMachine('chest', 0, 8, 0).ok, true);
-  assert.equal(engine.placeMachine('chest', 2, 8, 0).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 0, 8, 0).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 2, 8, 0).ok, true);
   engine.setChestSlotLimitAt(0, 8, 3);
   assert.equal(engine.copyEntitySettingsAt(0, 8).ok, true);
   assert.equal(engine.pasteEntitySettingsAt(2, 8).ok, true);
   assert.equal(engine.machines.get(tileKey(2, 8))?.chestSlotLimit, 3);
 });
 
-test('Real-time recursive hand-crafting queue auto-queues intermediates, completes on step(), and refunds 100% on cancel', () => {
+test('Real-time recursive hand-crafting queue auto-queues intermediates, completes on step(), preserves surplus, and refunds 100% on cancel', () => {
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
-  // Isolate pocket inventory via public hydrate() so automation_science MUST recursively craft iron_gear
+  // Isolate pocket inventory via public hydrate() so automation_science_pack MUST recursively craft iron_gear_wheel
   const baseState = engine.serialize();
   baseState.pocketItems = { iron_plate: 20, copper_plate: 10 };
   engine.hydrate(baseState);
@@ -2113,60 +2135,77 @@ test('Real-time recursive hand-crafting queue auto-queues intermediates, complet
   assert.equal(ironInit, 20);
   assert.equal(copperInit, 10);
 
-  // Queue 1x Automation Science Pack (needs 1 copper_plate + 1 iron_gear; iron_gear needs 2 iron_plate)
-  const qRes = engine.enqueuePocketCraft('automation_science', 1);
-  assert.equal(qRes.ok, true, 'Recursive craft succeeds using raw iron plates for intermediate gear');
-  assert.equal(engine.craftingQueue.length, 2, 'Intermediate iron_gear queued before automation_science');
-  assert.equal(engine.craftingQueue[0].resultId, 'iron_gear');
-  assert.equal(engine.craftingQueue[1].resultId, 'automation_science');
+  // 1. Queue 1x Automation science pack (needs 1 copper_plate + 1 iron_gear_wheel; iron_gear_wheel needs 2 iron_plate -> yields 1)
+  const qSci = engine.enqueuePocketCraft('automation_science_pack', 1);
+  assert.equal(qSci.ok, true, 'Recursive craft succeeds using raw iron plates for intermediate iron_gear_wheel');
+  assert.equal(engine.craftingQueue.length, 2, 'Intermediate iron_gear_wheel queued before automation_science_pack');
+  assert.equal(engine.craftingQueue[0].resultId, 'iron_gear_wheel');
+  assert.equal(engine.craftingQueue[1].resultId, 'automation_science_pack');
   assert.equal(engine.getPocketItemCount('iron_plate'), ironInit - 2, '2 iron plates reserved upfront');
   assert.equal(engine.getPocketItemCount('copper_plate'), copperInit - 1, '1 copper plate reserved upfront');
 
-  // Step until queue drains completely
   for (let i = 0; i < 200; i++) engine.step(0.05);
   assert.equal(engine.craftingQueue.length, 0);
-  assert.equal(engine.getPocketItemCount('automation_science'), 1, 'Completed science pack added to pocket');
+  assert.equal(engine.getPocketItemCount('automation_science_pack'), 1, 'Completed science pack added to pocket');
+  assert.equal(engine.getPocketItemCount('iron_gear_wheel'), 0, 'Exact 1:1 iron_gear_wheel consumed by automation_science_pack');
+
+  // 2. Multi-output surplus test: 1x Electronic circuit needs 1 iron_plate + 3 copper_cable
+  //    (copper_cable yields 2 per 1 copper_plate -> 2 batches = 4 cables -> 1 surplus copper_cable!)
+  const ironBeforeCirc = engine.getPocketItemCount('iron_plate');
+  const copperBeforeCirc = engine.getPocketItemCount('copper_plate');
+  const qRes = engine.enqueuePocketCraft('electronic_circuit', 1);
+  assert.equal(qRes.ok, true);
+  assert.equal(engine.craftingQueue.length, 2, 'Intermediate copper_cable queued before electronic_circuit');
+  assert.equal(engine.craftingQueue[0].resultId, 'copper_cable');
+  assert.equal(engine.craftingQueue[1].resultId, 'electronic_circuit');
+  assert.equal(engine.getPocketItemCount('iron_plate'), ironBeforeCirc - 1);
+  assert.equal(engine.getPocketItemCount('copper_plate'), copperBeforeCirc - 2);
+
+  for (let i = 0; i < 200; i++) engine.step(0.05);
+  assert.equal(engine.craftingQueue.length, 0);
+  assert.equal(engine.getPocketItemCount('electronic_circuit'), 1, 'Completed electronic_circuit added to pocket');
   assert.equal(
-    engine.getPocketItemCount('iron_gear'),
+    engine.getPocketItemCount('copper_cable'),
     1,
-    'Surplus iron_gear (2 yielded - 1 consumed) delivered to pocket with zero loss'
+    'Surplus copper_cable (4 yielded - 3 consumed) delivered to pocket with zero loss'
   );
 
-  // Queue 2 independent orders: order #1 reuses the 1 surplus iron_gear (1 queue item),
-  // order #2 recursively queues [iron_gear -> automation_science] (2 queue items) = 3 total!
+  // Queue 2 independent electronic_circuit orders:
+  // order #1 reuses 1 surplus copper_cable + crafts 1 batch (2 cables) = 2 queue items [cable(1), circuit],
+  // order #2 crafts 2 batches (4 cables) = 2 queue items [cable(2), circuit] -> 4 total!
   const ironBefore = engine.getPocketItemCount('iron_plate');
   const copperBefore = engine.getPocketItemCount('copper_plate');
-  const q2 = engine.enqueuePocketCraft('automation_science', 2);
+  const q2 = engine.enqueuePocketCraft('electronic_circuit', 2);
   assert.equal(q2.ok, true);
-  assert.equal(engine.craftingQueue.length, 3);
-  assert.equal(engine.getPocketItemCount('iron_gear'), 0, 'Surplus iron_gear reserved by order #1');
+  assert.equal(engine.craftingQueue.length, 4);
+  assert.equal(engine.getPocketItemCount('copper_cable'), 0, 'Surplus copper_cable reserved by order #1');
   assert.equal(engine.getPocketItemCount('iron_plate'), ironBefore - 2);
-  assert.equal(engine.getPocketItemCount('copper_plate'), copperBefore - 2);
+  assert.equal(engine.getPocketItemCount('copper_plate'), copperBefore - 3);
 
-  // Cancel first order (science#1 using 1 gear + 1 copper) -> leaves second order intact
+  // Cancel first order (cable#1 + circuit#1) -> refunds 1 surplus copper_cable + 1 copper_plate + 1 iron_plate
   const cancel1 = engine.cancelCraftQueueItem(engine.craftingQueue[0].uid);
   assert.equal(cancel1.ok, true);
-  assert.equal(cancel1.cancelledCount, 1);
+  assert.equal(cancel1.cancelledCount, 2);
   assert.equal(engine.craftingQueue.length, 2);
-  assert.equal(engine.getPocketItemCount('iron_gear'), 1, 'Order #1 iron_gear refunded');
-  assert.equal(engine.getPocketItemCount('copper_plate'), copperBefore - 1);
+  assert.equal(engine.getPocketItemCount('copper_cable'), 1, 'Order #1 surplus copper_cable refunded');
+  assert.equal(engine.getPocketItemCount('copper_plate'), copperBefore - 2);
 
-  // Cancel second order (gear#2 + science#2) -> queue drains & 100% of raw ingredients are refunded!
+  // Cancel second order (cable#2 + circuit#2) -> queue drains & 100% of raw ingredients are refunded!
   const cancel2 = engine.cancelCraftQueueItem(engine.craftingQueue[0].uid);
   assert.equal(cancel2.ok, true);
   assert.equal(cancel2.cancelledCount, 2);
   assert.equal(engine.craftingQueue.length, 0);
   assert.equal(engine.getPocketItemCount('iron_plate'), ironBefore, '100% iron plates refunded on cancel');
   assert.equal(engine.getPocketItemCount('copper_plate'), copperBefore, '100% copper plates refunded on cancel');
-  assert.equal(engine.getPocketItemCount('iron_gear'), 1, 'Original surplus iron_gear preserved');
+  assert.equal(engine.getPocketItemCount('copper_cable'), 1, 'Original surplus copper_cable preserved');
 });
 
 test('Capytorio3DRenderer centers multi-tile models cleanly and syncs Alt-Mode overlay sprites without leaks', () => {
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
-  assert.equal(engine.placeMachine('assembler', 0, 0, 0, 'iron_gear').ok, true);
-  assert.equal(engine.placeMachine('furnace', 4, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 0, 0, 0, 'iron_gear_wheel').ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', 4, 0, 0).ok, true);
   assert.equal(engine.placeMachine('splitter', 0, 4, 0).ok, true);
   engine.setSplitterConfigAt(0, 4, { outputPriority: 'left', filterItem: 'iron_ore' });
 
@@ -2233,25 +2272,35 @@ test('Capytorio3DRenderer builds all 9 upgraded composite archetypes with live m
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
-  // Ensure every archetype has pocket stock available for placement
-  const pocket = (engine as unknown as { pocketMachines: Record<string, number> }).pocketMachines;
-  for (const mType of ['drill', 'furnace', 'assembler', 'generator', 'lab', 'splitter', 'tunnel', 'chest', 'inserter']) {
-    pocket[mType] = Math.max(pocket[mType] ?? 0, 5);
+  // Ensure every archetype starter building has pocket stock available for placement
+  const archetypes: CapytorioMachineType[] = [
+    'drill',
+    'furnace',
+    'assembler',
+    'generator',
+    'lab',
+    'splitter',
+    'tunnel',
+    'chest',
+    'inserter',
+  ];
+  for (const mType of archetypes) {
+    engine.addPocketItem(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[mType], 5);
   }
 
   // Place all remaining 8 composite machine types on non-overlapping guaranteed dry starter clearing coordinates
-  const placements: Array<['furnace' | 'assembler' | 'generator' | 'lab' | 'splitter' | 'tunnel' | 'chest' | 'inserter', number, number]> = [
-    ['furnace', 1, -2],
-    ['assembler', 5, -2],
-    ['generator', -4, -2],
+  const placements: Array<[string, number, number]> = [
+    ['electric_furnace', 1, -2],
+    ['assembling_machine_1', 5, -2],
+    ['steam_engine', -4, -2],
     ['lab', -8, -2],
     ['splitter', 0, 3],
-    ['tunnel', 3, 3],
-    ['chest', 5, 3],
+    ['underground_belt', 3, 3],
+    ['iron_chest', 5, 3],
     ['inserter', 7, 3],
   ];
-  for (const [type, gx, gz] of placements) {
-    assert.equal(engine.placeMachine(type, gx, gz, 0).ok, true, `Placed ${type}`);
+  for (const [toolId, gx, gz] of placements) {
+    assert.equal(engine.placeMachine(toolId, gx, gz, 0).ok, true, `Placed ${toolId}`);
   }
 
   // Locate a nearby ore tile that does not overlap the 8 placed buildings
@@ -2261,7 +2310,10 @@ test('Capytorio3DRenderer builds all 9 upgraded composite archetypes with live m
   for (let r = 0; r <= 32 && !foundOre; r++) {
     for (let dx = -r; dx <= r && !foundOre; dx++) {
       for (let dz = -r; dz <= r && !foundOre; dz++) {
-        if (engine.findFirstOreInFootprint(dx, dz, 3, 3) && engine.placeMachine('drill', dx, dz, 0).ok) {
+        if (
+          engine.findFirstOreInFootprint(dx, dz, 3, 3) &&
+          engine.placeMachine('electric_mining_drill', dx, dz, 0).ok
+        ) {
           oreGx = dx;
           oreGz = dz;
           foundOre = true;
@@ -2275,7 +2327,7 @@ test('Capytorio3DRenderer builds all 9 upgraded composite archetypes with live m
   const gen = engine.machines.get(tileKey(-4, -2))!;
   gen.fuelTimer = 25;
   const asm = engine.machines.get(tileKey(5, -2))!;
-  asm.recipeId = 'iron_gear';
+  asm.recipeId = 'iron_gear_wheel';
   asm.craftProgress = 0.45;
   const lab = engine.machines.get(tileKey(-8, -2))!;
   lab.craftProgress = 0.5;
@@ -2415,7 +2467,7 @@ test('Factorio blueprint codec round-trips single 0e... blueprints, settings, mu
       baseType: 'assembler' as const,
       toolId: 'assembling_machine_2',
       dir: 1 as const,
-      recipeId: 'iron_gear' as const,
+      recipeId: 'iron_gear_wheel' as const,
     },
     {
       dx: 3,
@@ -2475,7 +2527,7 @@ test('Factorio blueprint codec round-trips single 0e... blueprints, settings, mu
   assert.equal(asm.dx, 0);
   assert.equal(asm.dz, 0);
   assert.equal(asm.dir, 1);
-  assert.equal(asm.recipeId, 'iron_gear');
+  assert.equal(asm.recipeId, 'iron_gear_wheel');
 
   const ins = bp.entries.find((e) => e.toolId === 'fast_inserter');
   assert.ok(ins);
@@ -2526,7 +2578,7 @@ test('Factorio blueprint codec round-trips single 0e... blueprints, settings, mu
   assert.equal(dec20.blueprints[0].entries[0].dir, 1);
   assert.equal(dec20.blueprints[0].entries[1].dir, 2);
   assert.equal(dec20.blueprints[0].entries[2].dir, 3);
-  assert.deepEqual(dec20.blueprints[0].entries[2].inserterFilters, ['iron_gear']);
+  assert.deepEqual(dec20.blueprints[0].entries[2].inserterFilters, ['iron_gear_wheel']);
 });
 
 test('Factorio blueprint import uses exact matches only, warns on skipped entities, and rejects empty/corrupt strings', async () => {
@@ -2684,9 +2736,9 @@ test('Starter Mall sample factory builds cleanly on demand, produces Belts, Inse
     `Starter Mall coal power plant must supply >= 100% power (got ${engine.powerEfficiency})`
   );
 
-  // Step factory simulation forward 120 seconds (480 × 0.25s) and confirm automated outputs
-  for (let i = 0; i < 480; i++) {
-    engine.step(0.25);
+  // Step factory simulation forward 180 seconds (1800 × 0.1s) for Factorio 2.1.25 3.2s stone furnace smelting & 1:2 iron_gear_wheel ratio
+  for (let i = 0; i < 1800; i++) {
+    engine.step(0.1);
   }
 
   const beltChest = engine.getMachineAt(-3, 6);
@@ -2805,8 +2857,8 @@ test('100% of CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE entries (including steam_turbi
   assert.ok(turbineRec, 'steam_turbine recipe is loaded from recipe.lua');
   assert.equal(
     turbineRec.requiredTechId,
-    'production_science',
-    'production_science unlocks steam_turbine'
+    'production_science_pack',
+    'production_science_pack unlocks steam_turbine'
   );
 });
 
@@ -3197,66 +3249,64 @@ test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested in
   engine.hydrate({
     ...engine.serialize(),
     pocketItems: { iron_plate: 10, copper_plate: 10 },
-    pocketMachines: {},
     machines: [],
   });
 
-  // 1. Automation science needs 1 copper_plate + 1 iron_gear (iron_gear yields 2 per 2 iron_plate -> 1 surplus iron_gear).
-  const qRes = engine.enqueuePocketCraft('automation_science', 1);
+  // 1. Electronic circuit needs 1 iron_plate + 3 copper_cable (copper_cable yields 2 per 1 copper_plate -> 2 batches = 4 cables -> 1 surplus copper_cable).
+  const qRes = engine.enqueuePocketCraft('electronic_circuit', 1);
   assert.equal(qRes.ok, true);
-  assert.equal(engine.getPocketItemCount('iron_plate'), 8, '2 iron_plate reserved for iron_gear batch');
-  assert.equal(engine.getPocketItemCount('copper_plate'), 9, '1 copper_plate reserved for automation_science');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 9, '1 iron_plate reserved for electronic_circuit');
+  assert.equal(engine.getPocketItemCount('copper_plate'), 8, '2 copper_plate reserved for 2 copper_cable batches');
 
   // Complete all queued crafts
   for (let i = 0; i < 120; i++) engine.step(0.1);
   assert.equal(engine.getUiSnapshot().craftingQueue.length, 0);
-  assert.equal(engine.getPocketItemCount('automation_science'), 1, '1 automation_science crafted');
-  assert.equal(engine.getPocketItemCount('iron_gear'), 1, '1 surplus iron_gear delivered to pocket');
-  assert.equal(engine.getPocketItemCount('iron_plate'), 8);
-  assert.equal(engine.getPocketItemCount('copper_plate'), 9);
+  assert.equal(engine.getPocketItemCount('electronic_circuit'), 1, '1 electronic_circuit crafted');
+  assert.equal(engine.getPocketItemCount('copper_cable'), 1, '1 surplus copper_cable delivered to pocket');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 9);
+  assert.equal(engine.getPocketItemCount('copper_plate'), 8);
 
-  // 2. Queue 1 Lab machine (needs 4 iron_plate + 2 electronic_circuit -> 2 batches of copper_cable + 2 batches of electronic_circuit),
-  // complete 1 of 2 copper_cable batches, then cancel the root -> exact item mass conservation!
+  // 2. Queue 1 Lab (Factorio 2.1.25: 10 electronic_circuit + 10 iron_gear_wheel + 4 transport_belt = 40 iron_plate + 15 copper_plate),
+  // complete 1 of 15 copper_cable batches, then cancel the root -> exact item mass conservation!
   engine.hydrate({
     ...engine.serialize(),
-    pocketItems: { iron_plate: 10, copper_plate: 10 },
-    pocketMachines: {},
+    pocketItems: { iron_plate: 50, copper_plate: 20 },
     machines: [],
   });
-  assert.equal(engine.enqueueMachineCraft('lab', 1).ok, true);
-  // Step 4 x 0.1s = 0.4s (respecting 0.1s dt clamp) to finish 1 of 2 copper_cable batches (0.3s each)
+  assert.equal(engine.enqueuePocketCraft('lab', 1).ok, true);
+  // Step 4 x 0.1s = 0.4s to finish 1 copper_cable batch (0.5s * 0.5 pocket speed = 0.25s..0.35s)
   for (let i = 0; i < 4; i++) engine.step(0.1);
   const rootItem = engine.getUiSnapshot().craftingQueue.find((q) => !q.isIntermediate);
   assert.ok(rootItem, 'Root lab still queued');
   const cancelRes = engine.cancelCraftQueueItem(rootItem!.uid);
   assert.equal(cancelRes.ok, true);
   assert.equal(engine.getUiSnapshot().craftingQueue.length, 0);
-  // All iron plates must be 100% refunded; copper must be strictly conserved (10 plates = 20 cable-equivalents)
-  assert.equal(engine.getPocketItemCount('iron_plate'), 10, 'Iron plates 100% refunded');
+  // All iron plates must be 100% refunded; copper must be strictly conserved (20 plates = 40 cable-equivalents)
+  assert.equal(engine.getPocketItemCount('iron_plate'), 50, 'Iron plates 100% refunded');
   assert.equal(
     engine.getPocketItemCount('copper_plate') * 2 + engine.getPocketItemCount('copper_cable'),
-    20,
-    'Copper mass strictly conserved (10 plates = 20 cable-equivalents)'
+    40,
+    'Copper mass strictly conserved (20 plates = 40 cable-equivalents)'
   );
-  assert.equal(engine.getPocketItemCount('copper_cable'), 2, 'Completed intermediate batch refunded as 2 cables');
-  assert.equal(engine.getPocketMachineCount('lab'), 0, 'No lab created on cancel');
+  assert.ok(engine.getPocketItemCount('copper_cable') >= 2, 'Completed intermediate batch refunded as cables');
+  assert.equal(engine.getPocketItemCount('lab'), 0, 'No lab created on cancel');
 });
 
 test('Phase 2: feedPocketScienceToLabs completes technology immediately and fires onTechCompleted callback', () => {
   const engine = new CapytorioFactoryEngine();
-  engine.selectActiveTech('automation_1');
-  const tech = TECH_BY_ID.get('automation_1')!;
-  const autoCost = tech.cost.automation_science ?? 10;
-  engine.addPocketItem('automation_science', autoCost);
+  engine.selectActiveTech('automation');
+  const tech = TECH_BY_ID.get('automation')!;
+  const autoCost = tech.cost.automation_science_pack ?? 10;
+  engine.addPocketItem('automation_science_pack', autoCost);
   // Place a functional lab on a dry tile
   engine.hydrate({
     ...engine.serialize(),
-    pocketMachines: { ...engine.serialize().pocketMachines, lab: 2 },
+    pocketItems: { ...engine.serialize().pocketItems, lab: 2 },
   });
   let placed = false;
   for (let gx = 4; gx <= 20 && !placed; gx++) {
     for (let gz = -6; gz <= 10 && !placed; gz++) {
-      if (engine.canFootprintFit(gx, gz, 2, 2)) {
+      if (engine.canFootprintFit(gx, gz, 3, 3)) {
         placed = engine.placeMachine('lab', gx, gz, 0).ok;
       }
     }
@@ -3269,10 +3319,10 @@ test('Phase 2: feedPocketScienceToLabs completes technology immediately and fire
   });
   assert.equal(fed, autoCost);
   assert.ok(
-    engine.serialize().unlockedTechs.includes('automation_1'),
+    engine.serialize().unlockedTechs.includes('automation'),
     'Tech completed immediately without extra step()'
   );
-  assert.deepEqual(completed, ['automation_1']);
+  assert.deepEqual(completed, ['automation']);
 });
 
 test('Phase 2: Passive variant capabilities reject mismatched operations and report accurate power/status', () => {
@@ -3305,7 +3355,7 @@ test('Phase 2: Passive variant capabilities reject mismatched operations and rep
   const turretInfo = engine.inspectTileSnapshot(tx, tz);
   assert.equal(turretInfo.machine?.isFunctionalInserter, false);
 
-  const [sx, sz] = findSpot(2, 2);
+  const [sx, sz] = findSpot(3, 3);
   assert.equal(engine.placeMachine('solar_panel', sx, sz, 0).ok, true);
   assert.equal(engine.insertPocketFuelToGenerator(sx, sz), 0, 'Solar panel rejects fuel insertion');
   const solarInfo = engine.inspectTileSnapshot(sx, sz);
@@ -3313,18 +3363,18 @@ test('Phase 2: Passive variant capabilities reject mismatched operations and rep
   assert.equal(solarInfo.machine?.status, 'Working');
   assert.ok((solarInfo.machine?.powerSupplyMw ?? 0) > 0);
 
-  const [bx, bz] = findSpot(2, 2);
+  const [bx, bz] = findSpot(3, 3);
   assert.equal(engine.placeMachine('beacon', bx, bz, 0).ok, true);
   const beaconInfo = engine.inspectTileSnapshot(bx, bz);
   assert.equal(beaconInfo.machine?.isResearchLab, false);
   assert.ok((beaconInfo.machine?.powerDemandMw ?? 0) > 0);
 });
 
-test('Phase 2: Underground tunnel preserves lane and does not spill from hood when paired exit is full; opposing belts reject head-on merge', () => {
+test('Phase 2: Underground belt preserves lane and does not spill from hood when paired exit is full; opposing belts reject head-on merge', () => {
   const engine = new CapytorioFactoryEngine();
   engine.hydrate({
     ...engine.serialize(),
-    pocketMachines: { ...engine.serialize().pocketMachines, tunnel: 4, belt: 4 },
+    pocketItems: { ...engine.serialize().pocketItems, underground_belt: 4, transport_belt: 4 },
   });
   let rowGx = 8;
   let rowGz = 0;
@@ -3343,20 +3393,20 @@ test('Phase 2: Underground tunnel preserves lane and does not spill from hood wh
     }
   }
 
-  // Place East-facing (dir=1) entrance tunnel at (rowGx, rowGz), exit at (rowGx + 2, rowGz),
+  // Place East-facing (dir=1) entrance underground belt at (rowGx, rowGz), exit at (rowGx + 2, rowGz),
   // and receiving output belt at (rowGx + 3, rowGz) + a middle belt at (rowGx + 1, rowGz) to prove no front-hood spill
-  assert.equal(engine.placeMachine('tunnel', rowGx, rowGz, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', rowGx + 1, rowGz, 1).ok, true);
-  assert.equal(engine.placeMachine('tunnel', rowGx + 2, rowGz, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', rowGx + 3, rowGz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', rowGx, rowGz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', rowGx + 1, rowGz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', rowGx + 2, rowGz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', rowGx + 3, rowGz, 1).ok, true);
   const entry = engine.getMachineAt(rowGx, rowGz)!;
   const middleBelt = engine.getMachineAt(rowGx + 1, rowGz)!;
   const afterExitBelt = engine.getMachineAt(rowGx + 3, rowGz)!;
   // Place a single item on right lane (lane = 1) at entrance
   entry.beltItems.push({ item: 'iron_ore', progress: 0.96, lane: 1 });
   engine.step(0.15);
-  assert.equal(afterExitBelt.beltItems.length, 1, 'Item warped through underground tunnel to belt after exit');
-  assert.equal(afterExitBelt.beltItems[0].lane, 1, 'Right lane preserved across underground tunnel');
+  assert.equal(afterExitBelt.beltItems.length, 1, 'Item warped through underground belt to belt after exit');
+  assert.equal(afterExitBelt.beltItems[0].lane, 1, 'Right lane preserved across underground belt');
   assert.equal(middleBelt.beltItems.length, 0, 'Middle belt untouched during underground warp');
 
   // Fill afterExitBelt completely on lane 1 so warp is blocked; item must wait instead of ejecting onto middleBelt!
@@ -3368,16 +3418,16 @@ test('Phase 2: Underground tunnel preserves lane and does not spill from hood wh
   assert.equal(
     middleBelt.beltItems.length,
     0,
-    'Paired entrance tunnel does not spill onto middle tile when exit target is full'
+    'Paired entrance underground belt does not spill onto middle tile when exit target is full'
   );
-  assert.equal(entry.beltItems.length, 1, 'Blocked item waits safely in entrance tunnel');
+  assert.equal(entry.beltItems.length, 1, 'Blocked item waits safely in entrance underground belt');
 
   // Opposing head-on belts reject transfer
   const bGx = rowGx;
   const bGz = rowGz + 2;
   if (engine.canFootprintFit(bGx, bGz, 1, 1) && engine.canFootprintFit(bGx + 1, bGz, 1, 1)) {
-    assert.equal(engine.placeMachine('belt', bGx, bGz, 1).ok, true); // East
-    assert.equal(engine.placeMachine('belt', bGx + 1, bGz, 3).ok, true); // West (head-on)
+    assert.equal(engine.placeMachine('transport_belt', bGx, bGz, 1).ok, true); // East
+    assert.equal(engine.placeMachine('transport_belt', bGx + 1, bGz, 3).ok, true); // West (head-on)
     const eastBelt = engine.getMachineAt(bGx, bGz)!;
     const westBelt = engine.getMachineAt(bGx + 1, bGz)!;
     eastBelt.beltItems.push({ item: 'coal', progress: 0.99, lane: 0 });
@@ -3422,16 +3472,16 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
   let spot: [number, number] | null = null;
   for (let gx = 6; gx <= 24 && !spot; gx++) {
     for (let gz = -10; gz <= 10 && !spot; gz++) {
-      if (engine.canFootprintFit(gx, gz, 2, 2)) spot = [gx, gz];
+      if (engine.canFootprintFit(gx, gz, 3, 3)) spot = [gx, gz];
     }
   }
   assert.ok(spot);
   engine.hydrate({
     ...engine.serialize(),
-    pocketMachines: { ...engine.serialize().pocketMachines, assembler: 2 },
+    pocketItems: { ...engine.serialize().pocketItems, assembling_machine_1: 2 },
   });
   engine.addPocketItem('speed_module', 2);
-  assert.equal(engine.placeMachine('assembler', spot![0], spot![1], 0).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', spot![0], spot![1], 0).ok, true);
   assert.equal(engine.installModuleOnMachine(spot![0], spot![1], 'speed_module').ok, true);
   const asm = engine.getMachineAt(spot![0], spot![1])!;
   asm.integrity = 0.72;
@@ -3446,7 +3496,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   // 1. Save hydration sanitization
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 2,
+    version: 3,
     mapGen: engine.getMapGenConfig(),
     score: Number.NaN,
     techDelivered: -99,
@@ -3476,11 +3526,11 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   });
   assert.ok(sanitized);
   engine.hydrate(sanitized!);
-  assert.equal(engine.serialize().techDelivered.red_science ?? 0, 0, 'Negative techDelivered sanitized');
+  assert.equal(engine.serialize().techDelivered.automation_science_pack ?? 0, 0, 'Negative techDelivered sanitized');
   assert.equal(engine.machines.size, 1, 'Overlapping duplicate machine skipped during hydration');
   const hydrated = engine.getMachineAt(10, 0)!;
-  assert.equal(hydrated.variantItemId, undefined, 'Mismatched variantItemId cleared');
-  assert.equal(hydrated.tierMult, 1, 'Invalid negative tierMult clamped');
+  assert.equal(hydrated.variantItemId, 'iron_chest', 'Mismatched variantItemId normalized to canonical starter iron_chest');
+  assert.equal(hydrated.tierMult, 1.5, 'Invalid negative tierMult clamped to iron_chest default');
   assert.equal(hydrated.modules?.length ?? 0, 0, 'Chest has 0 module slots so invalid modules stripped');
   assert.equal(hydrated.beltItems[0].progress, 1, 'Belt progress clamped to [0, 1]');
   assert.equal(hydrated.inputBuffer.iron_ore, undefined, 'Negative inputBuffer entry dropped');
@@ -3766,9 +3816,9 @@ test('Capytorio satin metal PBR calibration and icon-only Alt-Mode badge resolut
   gen.fuelTimer = 60;
   engine.step(0.1);
 
-  assert.equal(engine.placeMachine('assembler', 0, 0, 0, 'iron_gear').ok, true);
-  assert.equal(engine.placeMachine('assembler', 4, 0, 0, 'transport_belt').ok, true);
-  assert.equal(engine.placeMachine('furnace', 8, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 0, 0, 0, 'iron_gear_wheel').ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 4, 0, 0, 'transport_belt').ok, true);
+  assert.equal(engine.placeMachine('electric_furnace', 8, 0, 0).ok, true);
   const furn = engine.getMachineAt(8, 0);
   assert.ok(furn);
   furn.outputBuffer.copper_plate = 2;
@@ -3840,22 +3890,22 @@ test('Landing Pad at (0,0) replaces Surveyor Beacon with 40 MW starter power, st
   assert.equal(padInfo.landingPad?.powerSupplyMw, 40);
   assert.equal(padInfo.landingPad?.storedTotal, initialStored);
 
-  // 3. Electric machines run at full efficiency right away without building coal generators
-  assert.equal(engine.placeMachine('furnace', 4, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('assembler', 8, 0, 1, 'iron_gear').ok, true);
+  // 3. Electric machines run at full efficiency right away without building steam engines
+  assert.equal(engine.placeMachine('electric_furnace', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 8, 0, 1, 'iron_gear_wheel').ok, true);
   assert.ok(engine.powerSupplyMw === 40 && engine.powerDemandMw < 40);
   assert.ok(engine.powerEfficiency >= 1.0, 'Starter electric machines must be fully powered by Landing Pad');
 
-  // 4. Smart Inserter can pull starter items out of Landing Pad (0,0) onto an adjacent belt
+  // 4. Inserter can pull starter items out of Landing Pad (0,0) onto an adjacent belt
   assert.equal(engine.placeMachine('inserter', 1, 0, 1).ok, true); // East: picks from (0,0), drops at (2,0)
-  assert.equal(engine.placeMachine('belt', 2, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 2, 0, 1).ok, true);
   for (let i = 0; i < 40; i++) engine.step(0.05);
   const outBelt = engine.getMachineAt(2, 0)!;
   assert.ok(outBelt.beltItems.length >= 1, 'Inserter should extract starter items from Landing Pad onto belt');
   assert.ok(engine.getLandingPadStoredCount() < initialStored);
 
-  // 5. Smart Inserter can deposit items from a belt back into Landing Pad (0,0)
-  assert.equal(engine.placeMachine('belt', -2, 0, 1).ok, true);
+  // 5. Inserter can deposit items from a belt back into Landing Pad (0,0)
+  assert.equal(engine.placeMachine('transport_belt', -2, 0, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', -1, 0, 1).ok, true); // East: picks from (-2,0), drops into (0,0)
   engine.getMachineAt(-2, 0)!.beltItems.push({ uid: 99991, item: 'rocket_fuel', progress: 0.5, lane: 0 });
   for (let i = 0; i < 40; i++) engine.step(0.05);
@@ -3881,13 +3931,13 @@ test('Landing Pad at (0,0) replaces Surveyor Beacon with 40 MW starter power, st
 test('Smart belt drag places gap-free oriented lines/corners and reverses existing belt lines from either end', () => {
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
-  assert.ok(engine.getPocketMachineCount('belt') >= 12, 'Starter field provides belts for drag test');
-  engine.selectedTool = 'belt';
+  assert.ok(engine.getPocketItemCount('transport_belt') >= 12, 'Starter field provides belts for drag test');
+  engine.selectedTool = 'transport_belt';
   engine.selectedDir = 0; // Deliberately perpendicular to drag direction
 
   // 1. Fast single-sweep L-drag from (-2, 2) -> (2, 2) -> (2, 4) fills every tile & turns corner cleanly
   engine.beginHistoryBatch('Smart belt line');
-  const buildSession = engine.createSmartBeltDragSession('belt', -2, 2, true);
+  const buildSession = engine.createSmartBeltDragSession('transport_belt', -2, 2, true);
   const sweep1 = engine.stepSmartBeltDrag(buildSession, 2, 2);
   assert.equal(sweep1.changed, true);
   assert.equal(sweep1.placedDelta, 5, 'Fast sweep interpolates all 5 East belts without gaps');
@@ -3909,13 +3959,13 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
   midBelt.beltItems.push({ uid: 777, item: 'iron_ore', lane: 0, progress: 0.25 });
 
   // 2. Rotate HEAD end belt (2, 4) from South (2) -> West (3) -> North (0), then drag back along line
-  const beltsBeforeReverse = engine.getPocketMachineCount('belt');
+  const beltsBeforeReverse = engine.getPocketItemCount('transport_belt');
   assert.equal(engine.rotateMachineAt(2, 4), 3);
   assert.equal(engine.rotateMachineAt(2, 4), 0);
   assert.equal(engine.canStartBeltReorientDragAt(2, 4, true), true, 'Just-rotated end belt is eligible for touch reorient drag');
 
   engine.beginHistoryBatch('Reverse belts');
-  const headRevSession = engine.createSmartBeltDragSession('belt', 2, 4, false);
+  const headRevSession = engine.createSmartBeltDragSession('transport_belt', 2, 4, false);
   const revLeg1 = engine.stepSmartBeltDrag(headRevSession, 2, 2);
   const revLeg2 = engine.stepSmartBeltDrag(headRevSession, -2, 2);
   // Overshoot onto empty (-3, 2) and (-3, 3) in reorient-only mode must NOT place belts or pivot (-2, 2)
@@ -3925,7 +3975,7 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
 
   assert.equal(revLeg1.changed, true);
   assert.equal(revLeg2.changed, true);
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeReverse, 'Reversing existing belts consumes zero pocket belts');
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBeforeReverse, 'Reversing existing belts consumes zero pocket belts');
   assert.equal(engine.getMachineAt(-3, 2), undefined, 'Reorient-only drag does not place belts on empty tiles');
   assert.equal(engine.getMachineAt(2, 4)?.dir, 0);
   assert.equal(engine.getMachineAt(2, 3)?.dir, 0);
@@ -3943,7 +3993,7 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
   assert.equal(engine.rotateMachineAt(2, 4), 1);
   assert.equal(engine.rotateMachineAt(2, 4), 2);
   engine.beginHistoryBatch('Reverse pull belts');
-  const tailPullSession = engine.createSmartBeltDragSession('belt', 2, 4, true);
+  const tailPullSession = engine.createSmartBeltDragSession('transport_belt', 2, 4, true);
   engine.stepSmartBeltDrag(tailPullSession, 2, 2);
   engine.stepSmartBeltDrag(tailPullSession, -2, 2);
   engine.commitHistoryBatch('Reverse pull belt line');
@@ -3955,7 +4005,7 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
   assert.equal(engine.getMachineAt(0, 2)?.dir, 1);
   assert.equal(engine.getMachineAt(-1, 2)?.dir, 1);
   assert.equal(engine.getMachineAt(-2, 2)?.dir, 1);
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeReverse, 'Tail reverse-pull consumes zero pocket belts');
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBeforeReverse, 'Tail reverse-pull consumes zero pocket belts');
 
   // 4. Atomic Undo reverts the entire reverse-pull stroke in a single step and reveals Redo
   assert.equal(engine.getUiSnapshot().history.canRedo, false);
@@ -3980,22 +4030,16 @@ test('Smart belt drag places gap-free oriented lines/corners and reverses existi
 
 test('Capytorio splitter placement fast-replaces existing belts with full refund and atomic Undo/Redo', () => {
   const engine = new CapytorioFactoryEngine();
-  engine.addPocketItem('iron_plate', 40);
-  engine.addPocketItem('copper_plate', 20);
-  engine.addPocketItem('iron_gear', 20);
-  engine.addPocketItem('circuit', 20);
-  for (let i = 0; i < 4; i++) {
-    engine.craftMachineIntoPocket('splitter');
-    engine.craftMachineIntoPocket('chest');
-  }
+  engine.addPocketItem('splitter', 4);
+  engine.addPocketItem('iron_chest', 4);
 
   // 1. Place two parallel East-facing belts at (4, 0) and (4, 1) and load an item onto one
-  assert.equal(engine.placeMachine('belt', 4, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', 4, 1, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 4, 1, 1).ok, true);
   const b0 = engine.getMachineAt(4, 0)!;
   b0.beltItems.push({ uid: 5501, item: 'iron_ore', progress: 0.4, lane: 0 });
-  const beltsBefore = engine.getPocketMachineCount('belt');
-  const splittersBefore = engine.getPocketMachineCount('splitter');
+  const beltsBefore = engine.getPocketItemCount('transport_belt');
+  const splittersBefore = engine.getPocketItemCount('splitter');
   const ironBefore = engine.getPocketItemCount('iron_ore');
 
   // Footprint check allows replacing belts for splitters, but blocks non-splitter placement
@@ -4007,8 +4051,8 @@ test('Capytorio splitter placement fast-replaces existing belts with full refund
   assert.equal(placedDual.ok, true, `Splitter should replace 2 belts cleanly: ${placedDual.reason ?? ''}`);
   assert.equal(engine.getMachineAt(4, 0)?.type, 'splitter');
   assert.equal(engine.getMachineAt(4, 1)?.id, placedDual.machine!.id);
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBefore + 2, 'Both replaced belts refunded to pocket');
-  assert.equal(engine.getPocketMachineCount('splitter'), splittersBefore - 1, '1 splitter consumed');
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBefore + 2, 'Both replaced belts refunded to pocket');
+  assert.equal(engine.getPocketItemCount('splitter'), splittersBefore - 1, '1 splitter consumed');
   assert.equal(engine.getPocketItemCount('iron_ore'), ironBefore + 1, 'Belt item safely refunded to pocket');
 
   // Atomic Undo restores BOTH original belts and refunds the splitter
@@ -4016,7 +4060,7 @@ test('Capytorio splitter placement fast-replaces existing belts with full refund
   assert.equal(undoDual.ok, true);
   assert.equal(engine.getMachineAt(4, 0)?.type, 'belt');
   assert.equal(engine.getMachineAt(4, 1)?.type, 'belt');
-  assert.equal(engine.getPocketMachineCount('splitter'), splittersBefore);
+  assert.equal(engine.getPocketItemCount('splitter'), splittersBefore);
 
   // Atomic Redo re-replaces BOTH belts with the splitter cleanly
   const redoDual = engine.redoLastAction();
@@ -4026,13 +4070,13 @@ test('Capytorio splitter placement fast-replaces existing belts with full refund
   assert.equal(engine.getMachineAt(4, 0)?.id, engine.getMachineAt(4, 1)?.id);
 
   // 2. Replace a single belt sitting on the non-anchor second tile of a splitter footprint
-  assert.equal(engine.placeMachine('belt', 7, 1, 1).ok, true);
-  const beltsBeforeSingle = engine.getPocketMachineCount('belt');
+  assert.equal(engine.placeMachine('transport_belt', 7, 1, 1).ok, true);
+  const beltsBeforeSingle = engine.getPocketItemCount('transport_belt');
   const placedSingle = engine.placeMachine('splitter', 7, 0, 1);
   assert.equal(placedSingle.ok, true, 'Splitter should replace single belt on non-anchor tile');
   assert.equal(engine.getMachineAt(7, 0)?.type, 'splitter');
   assert.equal(engine.getMachineAt(7, 1)?.type, 'splitter');
-  assert.equal(engine.getPocketMachineCount('belt'), beltsBeforeSingle + 1);
+  assert.equal(engine.getPocketItemCount('transport_belt'), beltsBeforeSingle + 1);
 
   assert.equal(engine.undoLastAction().ok, true);
   assert.equal(engine.getMachineAt(7, 0), undefined, 'Empty anchor tile returns empty on Undo');
@@ -4042,8 +4086,8 @@ test('Capytorio splitter placement fast-replaces existing belts with full refund
   assert.equal(engine.getMachineAt(7, 1)?.type, 'splitter');
 
   // 3. Rejecting a splitter overlapping a belt + solid building preserves the belt intact
-  assert.equal(engine.placeMachine('belt', 10, 0, 1).ok, true);
-  assert.equal(engine.placeMachine('chest', 10, 1, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 10, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 10, 1, 1).ok, true);
   const blockedRes = engine.placeMachine('splitter', 10, 0, 1);
   assert.equal(blockedRes.ok, false, 'Splitter cannot overwrite a solid chest');
   assert.equal(engine.getMachineAt(10, 0)?.type, 'belt', 'Existing belt must not be destroyed on failed placement');
@@ -4053,11 +4097,11 @@ test('Capytorio splitter placement fast-replaces existing belts with full refund
   const emptyEngine = new CapytorioFactoryEngine();
   // Spend all starter splitters elsewhere so pocket has 0 splitters and 0 raw materials
   let spendX = -10;
-  while (emptyEngine.getPocketMachineCount('splitter') > 0) {
+  while (emptyEngine.getPocketItemCount('splitter') > 0) {
     assert.equal(emptyEngine.placeMachine('splitter', spendX, 0, 1).ok, true);
     spendX -= 2;
   }
-  assert.equal(emptyEngine.placeMachine('belt', 4, 0, 1).ok, true);
+  assert.equal(emptyEngine.placeMachine('transport_belt', 4, 0, 1).ok, true);
   const noStockRes = emptyEngine.placeMachine('splitter', 4, 0, 1);
   assert.equal(noStockRes.ok, false);
   assert.equal(emptyEngine.getMachineAt(4, 0)?.type, 'belt', 'Belt stays intact when player lacks splitter stock');
@@ -4110,6 +4154,16 @@ test('Capytorio hero riding a belt is sucked through splitters and dispatched ac
   const pass2 = simulateRide(0, 0);
   assert.equal(pass2.gx, 2, 'Pass 2 must ride completely through splitter onto outgoing belt column');
   assert.equal(pass2.gz, 1, 'Pass 2 alternates to Right output belt (2, 1)');
+
+  // Even if live item traffic / backed-up belt pins m.splitterToggle to 0 between rides,
+  // hero transit must still strictly alternate Left -> Right -> Left -> Right!
+  const spMachine = engine.getMachineAt(1, 0)!;
+  spMachine.splitterToggle = 0;
+  const pass3 = simulateRide(0, 0);
+  assert.equal(pass3.gz, 0, 'Pass 3 alternates back to Left output belt (2, 0) despite item toggle reset');
+  spMachine.splitterToggle = 0;
+  const pass4 = simulateRide(0, 0);
+  assert.equal(pass4.gz, 1, 'Pass 4 alternates to Right output belt (2, 1) despite item toggle reset');
 
   // Output Priority = Right routes hero strictly to Right exit (2, 1)
   engine.setSplitterConfigAt(1, 0, { outputPriority: 'right' });
@@ -4173,36 +4227,37 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   const engine = new CapytorioFactoryEngine();
   engine.hydrate({
     ...engine.serialize(),
-    pocketMachines: {
-      ...engine.serialize().pocketMachines,
-      assembler: 4,
+    pocketItems: {
+      ...engine.serialize().pocketItems,
+      assembling_machine_1: 4,
       inserter: 4,
-      belt: 4,
-      furnace: 4,
+      transport_belt: 4,
+      electric_furnace: 4,
     },
   });
 
-  // Place Assembling Machine (3x3 footprint: gx=10..12, gz=10..12), output Inserter at (13, 11) facing East,
+  // Place Assembling machine 1 (3x3 footprint: gx=10..12, gz=10..12), output Inserter at (13, 11) facing East,
   // and a single dead-end output belt at (14, 11) facing East that is completely full.
-  assert.equal(engine.placeMachine('assembler', 10, 10, 1, 'iron_gear').ok, true);
+  // Use copper_cable (1 copper_plate -> 2 copper_cable) to verify multi-output x2 non-overfill & 1-ingredient inputCapacity 16.
+  assert.equal(engine.placeMachine('assembling_machine_1', 10, 10, 1, 'copper_cable').ok, true);
   assert.equal(engine.placeMachine('inserter', 13, 11, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', 14, 11, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 14, 11, 1).ok, true);
 
   const asm = engine.machines.get(tileKey(10, 10))!;
   const belt = engine.machines.get(tileKey(14, 11))!;
   for (let lane = 0; lane < 2; lane++) {
     for (let slot = 0; slot < 4; slot++) {
-      belt.beltItems.push({ item: 'iron_gear', progress: 0.12 + slot * 0.24, lane: lane as 0 | 1 });
+      belt.beltItems.push({ item: 'copper_cable', progress: 0.12 + slot * 0.24, lane: lane as 0 | 1 });
     }
   }
-  asm.inputBuffer.iron_plate = 16;
-  // Multi-output iron_gear yields 2 per craft: starting at 19/20 must NOT overfill to 21/20
-  asm.outputBuffer.iron_gear = 19;
+  asm.inputBuffer.copper_plate = 16;
+  // Multi-output copper_cable yields 2 per craft: starting at 19/20 must NOT overfill to 21/20
+  asm.outputBuffer.copper_cable = 19;
   for (let i = 0; i < 30; i++) {
     engine.step(0.1);
   }
   assert.equal(
-    asm.outputBuffer.iron_gear,
+    asm.outputBuffer.copper_cable,
     19,
     'Assembler yielding x2 per craft must not overfill 19/20 to 21/20'
   );
@@ -4210,20 +4265,20 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Full');
 
   // Drop to 18/20 with pending productivity bonus -> fills cleanly to exact 20/20 (never 22/20)
-  asm.outputBuffer.iron_gear = 18;
+  asm.outputBuffer.copper_cable = 18;
   asm.productivityProgress = 0.99;
   for (let i = 0; i < 40; i++) {
     engine.step(0.1);
   }
-  const outputAfterFull = asm.outputBuffer.iron_gear ?? 0;
+  const outputAfterFull = asm.outputBuffer.copper_cable ?? 0;
   assert.equal(outputAfterFull, 20, `Assembler output buffer stops at exact cap 20 (got ${outputAfterFull})`);
   assert.equal(asm.craftProgress, 0, 'craftProgress must reset to 0 immediately when output buffer hits full');
-  const platesAfterFull = asm.inputBuffer.iron_plate ?? 0;
+  const platesAfterFull = asm.inputBuffer.copper_plate ?? 0;
   const producedAfterFull = engine.serialize().totalProduced;
   const detailFull = engine.inspectTileSnapshot(10, 10);
   assert.equal(detailFull.machine?.status, 'Full', 'Inspected assembler must report Full status');
   assert.equal(detailFull.machine?.craftProgress, 0, 'Inspected assembler must report 0 craftProgress when Full');
-  assert.equal(detailFull.machine?.inputCapacity, 16, '1-ingredient iron_gear assembler reports inputCapacity 16');
+  assert.equal(detailFull.machine?.inputCapacity, 16, '1-ingredient copper_cable assembler reports inputCapacity 16');
   assert.equal(detailFull.machine?.outputCapacity, 20, 'Assembler reports outputCapacity 20');
   engine.inspectTileAt(10, 10);
   const uiSnap = engine.getUiSnapshot();
@@ -4231,7 +4286,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(uiSnap.inspectedMachine?.outputCapacity, 20, 'UI snapshot reports outputCapacity 20');
 
   // Switching to a 2-ingredient recipe scales inputCapacity to 32 (16 per ingredient slot)
-  assert.equal(engine.placeMachine('assembler', 10, 15, 1, 'electronic_circuit').ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 10, 15, 1, 'electronic_circuit').ok, true);
   assert.equal(
     engine.inspectTileSnapshot(10, 15).machine?.inputCapacity,
     32,
@@ -4242,8 +4297,8 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   for (let i = 0; i < 100; i++) {
     engine.step(0.1);
   }
-  assert.equal(asm.outputBuffer.iron_gear, outputAfterFull, 'Output buffer stays frozen while belt is full');
-  assert.equal(asm.inputBuffer.iron_plate, platesAfterFull, 'Input ingredients must not drain while output is full');
+  assert.equal(asm.outputBuffer.copper_cable, outputAfterFull, 'Output buffer stays frozen while belt is full');
+  assert.equal(asm.inputBuffer.copper_plate, platesAfterFull, 'Input ingredients must not drain while output is full');
   assert.equal(engine.serialize().totalProduced, producedAfterFull, 'totalProduced must not advance while output is full');
   assert.equal(asm.craftProgress, 0, 'craftProgress remains strictly 0 while output is full');
 
@@ -4269,7 +4324,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     assert.equal(statusLamp.material, matIdle, 'Assembler status lamp must switch to idle when output is full');
 
     // Clear space in output buffer -> assembler immediately resumes crafting and animating
-    asm.outputBuffer.iron_gear = 18;
+    asm.outputBuffer.copper_cable = 18;
     engine.step(0.1);
     assert.ok(asm.craftProgress > 0.01, 'Assembler resumes crafting once output buffer drops below cap');
     assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Working');
@@ -4282,15 +4337,15 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   }
 
   // Verify walk-by auto-pickup does NOT vacuum outputs out of Assembling Machines or Furnaces
-  const asmCountBeforeWalk = asm.outputBuffer.iron_gear ?? 0;
+  const asmCountBeforeWalk = asm.outputBuffer.copper_cable ?? 0;
   const asmLocalX = (10 + 1.5) * CAPYTORIO_TILE_SIZE;
   const asmLocalZ = (10 + 1.5) * CAPYTORIO_TILE_SIZE;
   const walkedNearAsm = engine.collectFromNearbyChestsAndOutputs(asmLocalX, asmLocalZ, 3.8);
   assert.equal(walkedNearAsm, 0, 'Walking near an Assembling Machine must not auto-vacuum its outputBuffer');
-  assert.equal(asm.outputBuffer.iron_gear, asmCountBeforeWalk, 'Assembler outputBuffer stays untouched while player stands next to it');
+  assert.equal(asm.outputBuffer.copper_cable, asmCountBeforeWalk, 'Assembler outputBuffer stays untouched while player stands next to it');
 
-  // Verify Furnace also resets craftProgress cleanly when output buffer hits cap 16 and is not auto-vacuumed
-  assert.equal(engine.placeMachine('furnace', 18, 10, 1).ok, true);
+  // Verify 3x3 Electric furnace also resets craftProgress cleanly when output buffer hits cap 16 and is not auto-vacuumed
+  assert.equal(engine.placeMachine('electric_furnace', 18, 10, 1).ok, true);
   const furnace = engine.machines.get(tileKey(18, 10))!;
   furnace.inputBuffer.iron_ore = 10;
   furnace.outputBuffer.iron_plate = 15;
@@ -4307,29 +4362,304 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   );
   assert.equal(furnace.outputBuffer.iron_plate, 16);
 
-  // Verify perpendicular belt far-lane backpressure: belt running South (dir=2, right=West) with East-facing inserter
-  // dropping from its right/West side onto the far/East lane (lane 0, 4/4 full while near lane 1 is empty)
-  assert.equal(engine.placeMachine('assembler', 24, 10, 1, 'iron_gear').ok, true);
+  // Verify perpendicular belt far-lane backpressure with iron_gear_wheel (2 iron_plate -> 1 iron_gear_wheel):
+  // belt running South (dir=2, right=West) with East-facing inserter dropping onto far/East lane (lane 0, 4/4 full)
+  assert.equal(engine.placeMachine('assembling_machine_1', 24, 10, 1, 'iron_gear_wheel').ok, true);
   assert.equal(engine.placeMachine('inserter', 27, 11, 1).ok, true);
-  assert.equal(engine.placeMachine('belt', 28, 11, 2).ok, true); // perpendicular South-bound belt
+  assert.equal(engine.placeMachine('transport_belt', 28, 11, 2).ok, true); // perpendicular South-bound belt
   const asmPerp = engine.machines.get(tileKey(24, 10))!;
   const insPerp = engine.machines.get(tileKey(27, 11))!;
   const beltPerp = engine.machines.get(tileKey(28, 11))!;
   // Fill only far lane (lane 0) to 4/4; leave near lane (lane 1) completely empty (beltItems.length === 4 < 8)
   for (let slot = 0; slot < 4; slot++) {
-    beltPerp.beltItems.push({ item: 'iron_gear', progress: 0.12 + slot * 0.24, lane: 0 });
+    beltPerp.beltItems.push({ item: 'iron_gear_wheel', progress: 0.12 + slot * 0.24, lane: 0 });
   }
   asmPerp.inputBuffer.iron_plate = 44;
   for (let i = 0; i < 160; i++) {
     engine.step(0.1);
   }
   assert.equal(insPerp.holdingItem, null, 'Inserter must not grab extra item when perpendicular belt far lane is full');
-  assert.ok((asmPerp.outputBuffer.iron_gear ?? 0) >= 20, 'Assembler fills output buffer to >= 20 behind full far belt lane');
+  assert.ok((asmPerp.outputBuffer.iron_gear_wheel ?? 0) >= 20, 'Assembler fills output buffer to >= 20 behind full far belt lane');
   assert.equal(asmPerp.craftProgress, 0, 'Assembler stops crafting once output buffer fills behind full far belt lane');
 });
 
+test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicates, no rocket_control_unit, exact footprints, v2 rejection, categories parser, UFO furnaces & wood fuel', () => {
+  // 1. Zero banned legacy strings across item, machine, recipe, tech, tutorial, and Capypedia catalogs
+  const bannedLegacyPatterns: Array<{ label: string; regex: RegExp }> = [
+    { label: 'Smart Inserter', regex: /Smart Inserter/i },
+    { label: 'Electric Foundry', regex: /Electric Foundry/i },
+    { label: 'Coal Steam Generator', regex: /Coal Steam Generator/i },
+    { label: 'Science Lab', regex: /Science Lab/i },
+    { label: 'Belt Splitter', regex: /Belt Splitter/i },
+    { label: 'Underground Tunnel', regex: /Underground Tunnel/i },
+    { label: 'Supply Chest', regex: /Supply Chest/i },
+    { label: 'standalone Mining Drill', regex: /(?<!Electric |Burner )Mining Drill/i },
+    { label: 'Starter Building', regex: /Starter (?:Quickbar )?Building/i },
+    { label: 'Base Machine', regex: /\bBase Machine\b/i },
+  ];
+  const pediaCatalog = buildCapytorioPediaCatalog();
+  const textsToCheck: Array<{ source: string; text: string }> = [
+    ...Object.entries(CAPYTORIO_ITEM_CATALOG).map(([id, meta]) => ({
+      source: `item:${id}`,
+      text: `${meta.name} | ${meta.shortName}`,
+    })),
+    ...Object.entries(CAPYTORIO_MACHINE_SPECS).map(([id, spec]) => ({
+      source: `machineSpec:${id}`,
+      text: `${spec.name} | ${spec.shortName} | ${spec.description}`,
+    })),
+    ...CAPYTORIO_RECIPES.map((r) => ({ source: `recipe:${r.id}`, text: r.name })),
+    ...CAPYTORIO_TECHS.map((t) => ({
+      source: `tech:${t.id}`,
+      text: `${t.name} | ${t.subtitle} | ${t.effectSummary}`,
+    })),
+    ...CAPYGAME_TUTORIALS.map((tut) => ({
+      source: `tutorial:${tut.id}`,
+      text: `${tut.title} | ${tut.summary} | ${tut.steps.map((s) => `${s.title} ${s.instruction} ${s.controlHint}`).join(' ')}`,
+    })),
+    ...pediaCatalog.map((e) => ({
+      source: `pedia:${e.id}`,
+      text: `${e.title} | ${e.subtitle} | ${e.description} | ${e.sourceSummary ?? ''} | ${e.stats.map((s) => `${s.label} ${s.value}`).join(' ')} | ${e.tips.join(' ')}`,
+    })),
+  ];
+  for (const { source, text } of textsToCheck) {
+    for (const { label, regex } of bannedLegacyPatterns) {
+      assert.equal(
+        regex.test(text),
+        false,
+        `Found banned legacy string "${label}" in ${source}: ${text}`
+      );
+    }
+  }
 
+  // 2. Zero duplicate IDs in buildUnifiedInventory (showAllItems: true) and filterCraftCatalog across all tabs
+  const freshEngine = new CapytorioFactoryEngine();
+  const invAll = buildUnifiedInventory(freshEngine.getUiSnapshot(), {
+    searchQuery: '',
+    showAllItems: true,
+  });
+  const invIds = invAll.entries.map((e) => e.id);
+  assert.equal(new Set(invIds).size, invIds.length, 'buildUnifiedInventory must have zero duplicate IDs');
 
+  const craftTabs = ['logistics', 'production', 'intermediate', 'combat', 'science', 'lua'] as const;
+  const seenRecipeIdsAcrossTabs = new Set<string>();
+  const pocketRecipes = CAPYTORIO_RECIPES.filter((r) => r.pocketCraftable);
+  for (const tab of craftTabs) {
+    const filtered = filterCraftCatalog(freshEngine.getUiSnapshot().pocketItems, pocketRecipes, {
+      craftGroup: tab,
+      searchQuery: '',
+      showOnlyCraftable: false,
+    });
+    const tabIds = filtered.recipes.map((r) => r.id);
+    assert.equal(new Set(tabIds).size, tabIds.length, `filterCraftCatalog(${tab}) must have zero duplicate IDs`);
+    for (const rid of tabIds) {
+      assert.equal(
+        seenRecipeIdsAcrossTabs.has(rid),
+        false,
+        `Recipe ${rid} appeared in multiple crafting tabs (duplicate in ${tab})`
+      );
+      seenRecipeIdsAcrossTabs.add(rid);
+    }
+  }
 
+  // 3. Zero rocket_control_unit / rocket-control-unit entries anywhere + exact Factorio 2.1.25 rocket_part recipe
+  assert.equal(Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, 'rocket_control_unit'), false);
+  assert.equal(RECIPE_BY_ID.has('rocket_control_unit'), false);
+  assert.equal(
+    CAPYTORIO_RECIPES.some(
+      (r) =>
+        r.result === 'rocket_control_unit' ||
+        r.ingredients.some((ing) => ing.item === 'rocket_control_unit')
+    ),
+    false
+  );
+  const recipeLuaRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/data/capytorio/recipe.lua'), 'utf8');
+  const techLuaRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/data/capytorio/technology.lua'), 'utf8');
+  assert.equal(/rocket[_-]control[_-]unit/i.test(recipeLuaRaw), false, 'recipe.lua must not contain rocket-control-unit');
+  assert.equal(/rocket[_-]control[_-]unit/i.test(techLuaRaw), false, 'technology.lua must not contain rocket-control-unit');
+  const rocketPart = RECIPE_BY_ID.get('rocket_part');
+  assert.ok(rocketPart, 'rocket_part recipe must exist');
+  assert.deepEqual(rocketPart.ingredients, [
+    { item: 'processing_unit', count: 10 },
+    { item: 'low_density_structure', count: 10 },
+    { item: 'rocket_fuel', count: 10 },
+  ]);
 
+  // 4. Exact footprints for Stage 1 aligned entities
+  assert.deepEqual(getCapytorioFootprint('furnace', 'electric_furnace', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioFootprint('furnace', 'stone_furnace', 0), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('furnace', 'steel_furnace', 0), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('drill', 'electric_mining_drill', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioFootprint('assembler', 'assembling_machine_1', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioFootprint('lab', 'lab', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioFootprint('splitter', 'splitter', 0), { width: 2, height: 1 });
+  assert.deepEqual(getCapytorioFootprint('splitter', 'splitter', 1), { width: 1, height: 2 });
 
+  // 5. Clean rejection of legacy version: 2 saves by BOTH shallow & full sanitizers + version: 3 acceptance
+  const validV3 = freshEngine.serialize();
+  assert.equal(validV3.version, 3);
+  assert.ok(sanitizeCapytorioStateShallow(validV3), 'Shallow guard accepts version 3');
+  assert.ok(sanitizeCapytorioState(validV3), 'Full sanitizer accepts version 3');
+  const legacyV2 = { ...validV3, version: 2 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
+  assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
+
+  // 6. parseCapytorioLuaCatalog handles Factorio 2.1 categories = {"smelting"} / {"rocket-building"} & 0.5s default energy_required
+  const f21Lua = `
+    data:extend({
+      {
+        type = "recipe",
+        name = "test-smelt-bar",
+        categories = { "smelting" },
+        ingredients = { { type = "item", name = "iron-ore", amount = 1 } },
+        results = { { type = "item", name = "iron-plate", amount = 1 } }
+      },
+      {
+        type = "recipe",
+        name = "test-rocket-stage",
+        categories = { "rocket-building" },
+        ingredients = { { type = "item", name = "iron-plate", amount = 2 } },
+        results = { { type = "item", name = "rocket-part", amount = 1 } }
+      }
+    })
+  `;
+  const parsedF21 = parseCapytorioLuaCatalog(f21Lua, 'data:extend({})');
+  assert.equal(parsedF21.recipes.length, 2);
+  assert.equal(parsedF21.recipes[0].station, 'furnace');
+  assert.equal(parsedF21.recipes[0].pocketCraftable, false);
+  assert.equal(parsedF21.recipes[0].craftTimeSec, 0.5);
+  assert.equal(parsedF21.recipes[1].pocketCraftable, false);
+  assert.equal(parsedF21.recipes[1].craftTimeSec, 0.5);
+
+  // 7. UFO Landing Pad electric_furnace stock (16 + 4 starter = 20), tech lock, & wood tree harvest/fuel
+  assert.equal(CAPYTORIO_LANDING_PAD_STARTER_ITEMS.electric_furnace, 16);
+  assert.equal(CAPYTORIO_STARTER_POCKET_BUILDINGS.electric_furnace, 4);
+  assert.equal(
+    freshEngine.getLandingPadItemCount('electric_furnace') + freshEngine.getPocketItemCount('electric_furnace'),
+    20
+  );
+  const efRecipe = RECIPE_BY_ID.get('electric_furnace');
+  assert.ok(efRecipe);
+  assert.equal(efRecipe.unlockedByDefault, false);
+  assert.equal(efRecipe.requiredTechId, 'advanced_material_processing_2');
+  assert.equal(freshEngine.isRecipeUnlocked('electric_furnace'), false);
+  assert.equal(CAPYTORIO_FUEL_BURN_SECONDS.wood, 5.0);
+
+  let sampleTree: [number, number] | null = null;
+  for (let gx = -80; gx <= 80 && !sampleTree; gx++) {
+    for (let gz = -80; gz <= 80 && !sampleTree; gz++) {
+      if (freshEngine.hasTreeAt(gx, gz)) sampleTree = [gx, gz];
+    }
+  }
+  assert.ok(sampleTree, 'Found tree for wood harvest & steam engine burn verification');
+  assert.equal(freshEngine.handMineAt(sampleTree![0], sampleTree![1], 2), 'wood');
+  assert.equal(freshEngine.getPocketItemCount('wood'), 3);
+  assert.equal(freshEngine.getPocketItemCount('orange'), 1);
+  assert.equal(freshEngine.placeMachine('steam_engine', 4, 0, 1).ok, true);
+  assert.equal(freshEngine.insertPocketFuelToGenerator(4, 0, 3), 3);
+  assert.equal(freshEngine.getPocketItemCount('wood'), 0);
+  const gen = freshEngine.getMachineAt(4, 0)!;
+  assert.ok(gen.fuelTimer > 0 && gen.fuelTimer <= CAPYTORIO_FUEL_BURN_SECONDS.wood + 0.01);
+});
+
+test('Factorio 2.1.25 Furnace Smelting Tech Lock: steel_plate requires steel_processing across pocket load, belt/inserter delivery, and step()', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+
+  assert.equal(engine.isRecipeUnlocked('steel_plate'), false, 'steel_plate starts locked');
+
+  // Power the test area with a fueled Steam engine
+  engine.addPocketItem('steam_engine', 1);
+  engine.addPocketItem('coal', 10);
+  assert.equal(engine.placeMachine('steam_engine', 0, 10, 0).ok, true);
+  assert.equal(engine.insertPocketFuelToGenerator(0, 10, 5), 5);
+
+  // Furnace #1 (pocket insertion test): 3x3 electric_furnace at (4, 0)
+  engine.addPocketItem('electric_furnace', 2);
+  assert.equal(engine.placeMachine('electric_furnace', 4, 0, 0).ok, true);
+  engine.addPocketItem('iron_plate', 20);
+
+  // Locked: preferred-item pocket insertion and auto-scan must both reject iron_plate
+  assert.equal(
+    engine.insertPocketInputsForMachine(4, 0, 1, 'iron_plate'),
+    0,
+    'insertPocketInputsForMachine(preferred=iron_plate) must reject locked steel_plate smelting'
+  );
+  assert.equal(
+    engine.insertPocketInputsForMachine(4, 0, 1),
+    0,
+    'insertPocketInputsForMachine(auto-scan) must reject locked steel_plate smelting'
+  );
+  assert.equal(engine.getMachineAt(4, 0)?.inputBuffer.iron_plate ?? 0, 0);
+
+  // Locked: belt -> inserter -> furnace delivery must also reject iron_plate
+  // Furnace #2 at (12, 0) (covers x=12..14, z=0..2), inserter at (11, 1) facing East (dir=1), belt at (10, 1)
+  assert.equal(engine.placeMachine('electric_furnace', 12, 0, 0).ok, true);
+  engine.addPocketItem('transport_belt', 1);
+  engine.addPocketItem('inserter', 1);
+  assert.equal(engine.placeMachine('transport_belt', 10, 1, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', 11, 1, 1).ok, true);
+
+  const belt = engine.getMachineAt(10, 1)!;
+  const ef2 = engine.getMachineAt(12, 0)!;
+  belt.beltItems.push({ item: 'iron_plate', progress: 0.5, lane: 0 });
+  belt.beltItems.push({ item: 'iron_plate', progress: 0.7, lane: 1 });
+
+  for (let i = 0; i < 100; i++) engine.step(0.1);
+  assert.equal(
+    ef2.inputBuffer.iron_plate ?? 0,
+    0,
+    'Inserter must not load iron_plate into electric_furnace while steel_processing is locked'
+  );
+  assert.equal(
+    ef2.outputBuffer.steel_plate ?? 0,
+    0,
+    'Furnace #2 must not smelt steel_plate while steel_processing is locked'
+  );
+  assert.equal(belt.beltItems.length, 2, 'Rejected iron_plate items remain safely on the belt');
+
+  // Defense-in-depth: even if iron_plate is already present in inputBuffer, step() must not smelt while locked
+  const ef1 = engine.getMachineAt(4, 0)!;
+  ef1.inputBuffer.iron_plate = 5;
+  for (let i = 0; i < 120; i++) engine.step(0.1);
+  assert.equal(
+    ef1.outputBuffer.steel_plate ?? 0,
+    0,
+    'step() furnace smelting loop must not produce steel_plate while steel_processing is locked'
+  );
+  assert.equal(ef1.inputBuffer.iron_plate, 5, 'Locked furnace must not consume buffered iron_plate');
+  delete ef1.inputBuffer.iron_plate;
+
+  // Unlock steel_processing via real lab research
+  engine.addPocketItem('lab', 1);
+  assert.equal(engine.placeMachine('lab', 0, 0, 0).ok, true);
+  assert.equal(engine.selectActiveTech('steel_processing'), true);
+  const steelTech = TECH_BY_ID.get('steel_processing')!;
+  const sciCost = steelTech.cost.automation_science_pack ?? 5;
+  engine.addPocketItem('automation_science_pack', sciCost);
+  assert.equal(engine.feedPocketScienceToLabs(), sciCost);
+  assert.equal(engine.isRecipeUnlocked('steel_plate'), true, 'steel_plate unlocked after steel_processing');
+
+  // Unlocked: pocket insertion succeeds and smelts steel_plate: 1
+  assert.equal(
+    engine.insertPocketInputsForMachine(4, 0, 1, 'iron_plate'),
+    5,
+    'Pocket insertion loads 5 iron_plate once steel_processing is unlocked'
+  );
+
+  // Unlocked: belt -> inserter delivery loads 5 iron_plate into furnace #2 and smelts steel_plate: 1
+  for (let i = 0; i < 3; i++) {
+    belt.beltItems.push({ item: 'iron_plate', progress: 0.2 + i * 0.2, lane: (i % 2) as 0 | 1 });
+  }
+  for (let i = 0; i < 200; i++) engine.step(0.1);
+
+  assert.equal(
+    ef1.outputBuffer.steel_plate ?? 0,
+    1,
+    'Furnace #1 smelts steel_plate: 1 via pocket insertion after steel_processing unlock'
+  );
+  assert.equal(
+    ef2.outputBuffer.steel_plate ?? 0,
+    1,
+    'Furnace #2 smelts steel_plate: 1 via belt/inserter delivery after steel_processing unlock'
+  );
+});

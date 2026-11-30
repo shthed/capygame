@@ -24,12 +24,10 @@ import {
 } from 'lucide-react';
 import { formatAppVersionLabel } from '../config/appVersion';
 import {
-  CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_RECIPES,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
   type CapytorioLuaCatalogInfo,
-  type CapytorioMachineType,
   type CapytorioRecipeSpec,
   type CapytorioTechId,
 } from '../engine/CapytorioData';
@@ -101,7 +99,6 @@ export interface CapytorioPediaViewProps {
   onNavigateEntry: (nextEntryId: string) => void;
   onClose: () => void;
   onSelectTool?: (toolId: string, promoteToRecent?: boolean) => void;
-  onCraftMachine?: (mType: CapytorioMachineType) => void;
   onCraftRecipe?: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onSelectTech?: (techId: CapytorioTechId) => void;
   onStartTutorial?: (tutorial: CapyTutorial) => void;
@@ -164,7 +161,6 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   onNavigateEntry,
   onClose,
   onSelectTool,
-  onCraftMachine,
   onCraftRecipe,
   onSelectTech,
   onStartTutorial,
@@ -279,11 +275,9 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   // Owned pocket count for current entry (only when Capytorio snapshot is active)
   const ownedCount = (() => {
     if (!entry || !snap) return 0;
-    if (entry.machineBaseType && entry.placeableToolId === entry.machineBaseType) {
-      return snap.pocketMachines[entry.machineBaseType] ?? 0;
-    }
-    if (entry.itemId) {
-      return snap.pocketItems[entry.itemId] ?? 0;
+    const lookupId = entry.itemId ?? entry.placeableToolId;
+    if (lookupId) {
+      return snap.pocketItems[lookupId] ?? 0;
     }
     return 0;
   })();
@@ -293,14 +287,6 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
         (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
       )
     : undefined;
-  const canCraftBaseMachine =
-    Boolean(snap && onCraftMachine) &&
-    entry?.kind === 'machine' &&
-    entry.machineBaseType !== undefined &&
-    entry.placeableToolId === entry.machineBaseType &&
-    Object.entries(CAPYTORIO_MACHINE_SPECS[entry.machineBaseType].craftCost).every(
-      ([id, amt]) => (snap?.pocketItems[id] ?? 0) >= (amt ?? 0)
-    );
   const canCraftRecipe =
     Boolean(snap && onCraftRecipe) &&
     firstPocketCraftableRecipe !== undefined &&
@@ -344,7 +330,8 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     }
     if (contextInfo.tree) {
       addLink('world:tree', contextInfo.tree.name, 'Flora');
-      addLink('orange', 'Fresh Orange (+3)', 'Yield');
+      addLink('wood', 'Wood (+3)', 'Yield');
+      addLink('orange', 'Fresh orange (+1 bonus)', 'Yield');
     }
     for (const sp of contextInfo.spilledItems) {
       addLink(sp.item, `${getCapytorioItemMeta(sp.item).name} ×${sp.count}`, 'Floor');
@@ -358,8 +345,8 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   const renderRecipeCard = (rec: CapytorioRecipeSpec, keyPrefix: string) => {
     const outMeta = getCapytorioItemMeta(rec.result);
     const outShape = outMeta.shape ?? resolveCapytorioItemShape(outMeta.id, outMeta.category);
-    const stationId = rec.station === 'furnace' ? 'furnace' : 'assembler';
-    const stationLabel = rec.station === 'furnace' ? 'Foundry' : 'Assembler';
+    const stationId = rec.station === 'furnace' ? 'electric_furnace' : 'assembling_machine_1';
+    const stationLabel = rec.station === 'furnace' ? 'Furnace' : 'Assembling machine';
     const techId = rec.requiredTechId;
     const isUnlocked = Boolean(snap?.unlockedRecipes.includes(rec.id));
 
@@ -887,7 +874,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               {contextInfo && tileContextLinks.length > 0 && (
                 <div className="p-2 rounded-[2px] bg-[#121822] border border-[#2a4361] space-y-1">
                   <div className="text-[9px] font-mono uppercase tracking-wider text-[#7dd3fc]">
-                    Scanned Tile ({contextInfo.gx}, {contextInfo.gz}) — Click any entity below
+                    Scanned Tile ({contextInfo.gx}, {contextInfo.gz})
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {tileContextLinks.map((lnk) => (
@@ -952,19 +939,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       </button>
                     )}
 
-                    {canCraftBaseMachine && entry.machineBaseType && onCraftMachine && (
-                      <button
-                        type="button"
-                        data-testid="capytorio-pedia-craft-btn"
-                        onClick={() => onCraftMachine(entry.machineBaseType!)}
-                        className="h-7 px-2.5 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] text-[10px] font-semibold cursor-pointer flex items-center gap-1"
-                      >
-                        <Hammer className="w-3 h-3 shrink-0" />
-                        <span>Craft ×1</span>
-                      </button>
-                    )}
-
-                    {!canCraftBaseMachine && canCraftRecipe && firstPocketCraftableRecipe && onCraftRecipe && (
+                    {canCraftRecipe && firstPocketCraftableRecipe && onCraftRecipe && (
                       <button
                         type="button"
                         data-testid="capytorio-pedia-craft-btn"
@@ -1176,7 +1151,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 </div>
               )}
 
-              {/* Station Recipes (for Foundry / Assembler) */}
+              {/* Station Recipes (for Furnace / Assembling machine) */}
               {entry.stationRecipes.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-[#c4c9d4] flex items-center gap-1">

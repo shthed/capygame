@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import {
-  CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   getCapytorioFootprint,
@@ -11,7 +10,6 @@ import {
   resolveCapytorioItemShape,
   setCustomCapytorioLuaSources,
   type CapytorioLuaCatalogInfo,
-  type CapytorioMachineType,
   type CapytorioRecipeSpec,
 } from '../../engine/CapytorioData';
 import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
@@ -28,7 +26,6 @@ import {
 } from './CapytorioTooltip';
 import {
   buildUnifiedInventory,
-  computeMaxCraftableForMachine,
   computeMaxCraftableForRecipe,
   filterCraftCatalog,
   resolveActiveDrawerPediaEntryId,
@@ -40,7 +37,6 @@ export const CAPYTORIO_CRAFT_GROUP_TABS: Array<{ id: CapytorioCraftGroupTab; lab
   { id: 'intermediate', label: 'Intermediates' },
   { id: 'combat', label: 'Combat' },
   { id: 'science', label: 'Science' },
-  { id: 'machines', label: 'Buildings' },
   { id: 'lua', label: 'Mod .lua' },
 ];
 
@@ -62,7 +58,6 @@ export interface CapytorioInventoryCraftDrawerProps {
   onCollectAllOutputs: () => void;
   onFeedScience: () => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
-  onCraftMachine: (mType: CapytorioMachineType, count?: number) => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onOpenPedia: (entryId: string) => void;
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
@@ -89,7 +84,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
   onCollectAllOutputs,
   onFeedScience,
   onSelectTool,
-  onCraftMachine,
   onCraftRecipe,
   onOpenPedia,
   onSelectedPediaEntryChange,
@@ -99,11 +93,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
 }) => {
   const recipeLuaInputRef = useRef<HTMLInputElement | null>(null);
   const techLuaInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedCraftMachineType, setSelectedCraftMachineType] =
-    useState<CapytorioMachineType>(CAPYTORIO_HOTBAR_ORDER[0]);
-  const [selectedCraftKind, setSelectedCraftKind] = useState<'machine' | 'recipe'>(
-    craftGroup === 'machines' ? 'machine' : 'recipe'
-  );
   const [selectedInventoryEntryId, setSelectedInventoryEntryId] = useState<string | null>(null);
   const [lastInteractedPane, setLastInteractedPane] = useState<'inventory' | 'craft' | null>(null);
   const [focusedInvText, setFocusedInvText] = useState<string | null>(null);
@@ -129,7 +118,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
         searchQuery: invSearchQuery,
         showAllItems: showAllInventoryItems,
       }),
-    [snap.pocketMachines, snap.pocketItems, invSearchQuery, showAllInventoryItems]
+    [snap.pocketItems, invSearchQuery, showAllInventoryItems]
   );
 
   const craftNeedle = craftSearchQuery.trim().toLowerCase();
@@ -143,32 +132,11 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
     [snap.pocketItems, pocketCraftableRecipes, craftGroup, craftSearchQuery, showOnlyCraftable]
   );
 
-  const effectiveCraftKind: 'machine' | 'recipe' = craftNeedle
-    ? selectedCraftKind === 'machine' && craftCatalog.machines.includes(selectedCraftMachineType)
-      ? 'machine'
-      : craftCatalog.recipes.length > 0
-        ? 'recipe'
-        : craftCatalog.machines.length > 0
-          ? 'machine'
-          : selectedCraftKind
-    : craftGroup === 'machines'
-      ? 'machine'
-      : 'recipe';
-
-  const detailMachineType: CapytorioMachineType | null =
-    effectiveCraftKind === 'machine'
-      ? craftCatalog.machines.includes(selectedCraftMachineType)
-        ? selectedCraftMachineType
-        : craftCatalog.machines[0] ?? selectedCraftMachineType
-      : null;
-
   const detailRecipe: CapytorioRecipeSpec | undefined =
-    effectiveCraftKind === 'recipe'
-      ? craftCatalog.recipes.find((r) => r.id === selectedCraftRecipeId) ??
-        pocketCraftableRecipes.find((r) => r.id === selectedCraftRecipeId) ??
-        craftCatalog.recipes[0] ??
-        pocketCraftableRecipes[0]
-      : undefined;
+    craftCatalog.recipes.find((r) => r.id === selectedCraftRecipeId) ??
+    pocketCraftableRecipes.find((r) => r.id === selectedCraftRecipeId) ??
+    craftCatalog.recipes[0] ??
+    pocketCraftableRecipes[0];
 
   const activePediaEntryId = useMemo(
     () =>
@@ -177,8 +145,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
         lastInteractedPane,
         selectedInventoryEntryId,
         selectedTool: snap.selectedTool ?? null,
-        effectiveCraftKind,
-        detailMachineType,
         detailRecipeResultId: detailRecipe?.result ?? null,
         isLuaTab: craftGroup === 'lua' && !craftNeedle,
       }),
@@ -187,8 +153,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
       lastInteractedPane,
       selectedInventoryEntryId,
       snap.selectedTool,
-      effectiveCraftKind,
-      detailMachineType,
       detailRecipe?.result,
       craftGroup,
       craftNeedle,
@@ -405,70 +369,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[44vh] overflow-y-auto pr-0.5"
               >
                 {unifiedInventory.entries.map((entry) => {
-                  if (entry.kind === 'machine') {
-                    const isActive = snap.selectedTool === entry.id;
-                    const isSelectedInv = selectedInventoryEntryId
-                      ? selectedInventoryEntryId === entry.id
-                      : isActive;
-                    const colorCss = hexToCss(entry.colorHex);
-                    const openTip = (el: HTMLElement) => {
-                      setFocusedInvText(`${entry.name} ×${entry.count}`);
-                      showSlotTooltip(el, {
-                        title: entry.name,
-                        subtitle: 'Building',
-                        description: entry.description,
-                        machineType: entry.id,
-                        color: colorCss,
-                        footprint: entry.footprint,
-                        stockCount: entry.count,
-                        hint: 'Tap Equip · Hold / Alt+Click Capypedia',
-                      });
-                    };
-                    return (
-                      <CapytorioSlotTile
-                        key={`machine-${entry.id}`}
-                        mini
-                        suppressNativeTitle
-                        testId={`capytorio-inv-machine-${entry.id}`}
-                        label={entry.shortName}
-                        title={`${entry.name} (×${entry.count})`}
-                        count={entry.count}
-                        selected={isSelectedInv}
-                        dimmed={entry.count === 0 && !isSelectedInv}
-                        machineType={entry.id}
-                        color={colorCss}
-                        onMouseEnter={(e) => openTip(e.currentTarget)}
-                        onFocus={(e) => openTip(e.currentTarget)}
-                        onMouseLeave={() => {
-                          setFocusedInvText(null);
-                          hideSlotTooltip();
-                        }}
-                        onBlur={() => {
-                          setFocusedInvText(null);
-                          hideSlotTooltip();
-                        }}
-                        onLongPress={() => {
-                          hideSlotTooltip();
-                          onOpenPedia(entry.id);
-                        }}
-                        onClick={(e) => {
-                          if (e.altKey) {
-                            e.preventDefault();
-                            hideSlotTooltip();
-                            onOpenPedia(entry.id);
-                            return;
-                          }
-                          setSelectedInventoryEntryId(entry.id);
-                          setLastInteractedPane('inventory');
-                          onSelectedPediaEntryChange?.(entry.id);
-                          setFocusedInvText(`${entry.name} ×${entry.count}`);
-                          onSelectTool(entry.id, true);
-                          showToast(`Equipped ${entry.name}`);
-                        }}
-                      />
-                    );
-                  }
-
                   const { meta, count: qty, placeable } = entry;
                   const isEquipped = snap.selectedTool === meta.id;
                   const isSelectedInv = selectedInventoryEntryId
@@ -634,11 +534,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     onClick={() => {
                       setCraftSearchQuery('');
                       setCraftGroup(tab.id);
-                      if (tab.id === 'machines') {
-                        setSelectedCraftKind('machine');
-                        setLastInteractedPane('craft');
-                      } else if (tab.id !== 'lua') {
-                        setSelectedCraftKind('recipe');
+                      if (tab.id !== 'lua') {
                         setLastInteractedPane('craft');
                       }
                     }}
@@ -745,69 +641,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
               </div>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto pr-0.5">
-                {craftCatalog.machines.map((mType) => {
-                  const spec = CAPYTORIO_MACHINE_SPECS[mType];
-                  const costEntries = Object.entries(spec.craftCost).map(([id, amt]) => ({
-                    id,
-                    name: getCapytorioItemMeta(id).name,
-                    have: snap.pocketItems[id] ?? 0,
-                    need: amt ?? 0,
-                  }));
-                  const canAffordMachine =
-                    computeMaxCraftableForMachine(snap.pocketItems, mType) > 0;
-                  const fp = getCapytorioFootprint(mType);
-                  const isSelected =
-                    effectiveCraftKind === 'machine' && detailMachineType === mType;
-                  const openTip = (el: HTMLElement) =>
-                    showSlotTooltip(el, {
-                      title: spec.name,
-                      subtitle: 'Building',
-                      description: spec.description,
-                      machineType: mType,
-                      color: hexToCss(spec.colorHex),
-                      footprint: `${fp.width}×${fp.height}`,
-                      stockCount: snap.pocketMachines[mType] ?? 0,
-                      outputCount: 1,
-                      craftTimeSec: 0.5,
-                      ingredients: costEntries,
-                      hint: 'Tap Select · Press Craft below · Hold / Alt+Click Capypedia',
-                    });
-                  return (
-                    <CapytorioSlotTile
-                      key={`craft-m-${mType}`}
-                      mini
-                      suppressNativeTitle
-                      testId={`capytorio-craft-machine-${mType}`}
-                      label={spec.shortName}
-                      title={`Select ${spec.name}`}
-                      count="×1"
-                      selected={isSelected}
-                      accent={canAffordMachine ? 'craftable' : 'missing'}
-                      machineType={mType}
-                      color={hexToCss(spec.colorHex)}
-                      onMouseEnter={(e) => openTip(e.currentTarget)}
-                      onFocus={(e) => openTip(e.currentTarget)}
-                      onMouseLeave={hideSlotTooltip}
-                      onBlur={hideSlotTooltip}
-                      onLongPress={() => {
-                        hideSlotTooltip();
-                        onOpenPedia(mType);
-                      }}
-                      onClick={(e) => {
-                        if (e.altKey) {
-                          e.preventDefault();
-                          hideSlotTooltip();
-                          onOpenPedia(mType);
-                          return;
-                        }
-                        setSelectedCraftKind('machine');
-                        setSelectedCraftMachineType(mType);
-                        setLastInteractedPane('craft');
-                        onSelectedPediaEntryChange?.(mType);
-                      }}
-                    />
-                  );
-                })}
                 {craftCatalog.recipes.map((rec) => {
                   const outMeta = getCapytorioItemMeta(rec.result);
                   const ingEntries = rec.ingredients.map((i) => ({
@@ -817,8 +650,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     need: i.count,
                   }));
                   const canAfford = computeMaxCraftableForRecipe(snap.pocketItems, rec) > 0;
-                  const isSelected =
-                    effectiveCraftKind === 'recipe' && detailRecipe?.id === rec.id;
+                  const isSelected = detailRecipe?.id === rec.id;
                   const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result];
                   const shape =
                     outMeta.shape ?? resolveCapytorioItemShape(outMeta.id, outMeta.category);
@@ -828,13 +660,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   const fp = placeable
                     ? getCapytorioFootprint(placeable.baseType, rec.result)
                     : null;
-                  const stockCount = Object.prototype.hasOwnProperty.call(
-                    CAPYTORIO_MACHINE_SPECS,
-                    rec.result
-                  )
-                    ? (snap.pocketMachines[rec.result as CapytorioMachineType] ?? 0) +
-                      (snap.pocketItems[rec.result] ?? 0)
-                    : snap.pocketItems[rec.result] ?? 0;
+                  const stockCount = snap.pocketItems[rec.result] ?? 0;
                   const openTip = (el: HTMLElement) =>
                     showSlotTooltip(el, {
                       title: rec.name,
@@ -883,7 +709,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                           onOpenPedia(rec.result);
                           return;
                         }
-                        setSelectedCraftKind('recipe');
                         setSelectedCraftRecipeId(rec.id);
                         setLastInteractedPane('craft');
                         onSelectedPediaEntryChange?.(rec.result);
@@ -891,7 +716,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     />
                   );
                 })}
-                {craftCatalog.machines.length === 0 && craftCatalog.recipes.length === 0 && (
+                {craftCatalog.recipes.length === 0 && (
                   <div className="col-span-full text-[10px] text-[#8e95a2] py-4 text-center space-y-1.5">
                     <div>
                       {craftNeedle
@@ -915,90 +740,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             )}
           </div>
 
-          {/* Selected Building Ingredient & Craft Action Bar */}
-          {effectiveCraftKind === 'machine' &&
-            detailMachineType &&
-            craftGroup !== 'lua' &&
-            (() => {
-              const spec = CAPYTORIO_MACHINE_SPECS[detailMachineType];
-              const maxCraftable = computeMaxCraftableForMachine(
-                snap.pocketItems,
-                detailMachineType
-              );
-              const canCraft = maxCraftable > 0;
-              return (
-                <div
-                  data-testid="capytorio-craft-detail-bar"
-                  className="pt-2 border-t border-[#2b2e35] flex flex-wrap items-center justify-between gap-2 text-[10px]"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="font-bold text-[#f4b054] truncate">{spec.name}</span>
-                    {Object.entries(spec.craftCost).map(([ingId, need]) => {
-                      const req = need ?? 0;
-                      const have = snap.pocketItems[ingId] ?? 0;
-                      const ok = have >= req;
-                      return (
-                        <span
-                          key={ingId}
-                          className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
-                            ok
-                              ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
-                              : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
-                          }`}
-                        >
-                          {have}/{req} {getCapytorioItemMeta(ingId).shortName}
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="capytorio-craft-btn-1"
-                      disabled={!canCraft}
-                      onClick={() => onCraftMachine(detailMachineType, 1)}
-                      className={`px-2.5 py-1 rounded-[2px] font-mono font-semibold border ${
-                        canCraft
-                          ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
-                          : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                      }`}
-                    >
-                      Craft
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="capytorio-craft-btn-5"
-                      disabled={!canCraft}
-                      onClick={() => onCraftMachine(detailMachineType, 5)}
-                      className={`px-2.5 py-1 rounded-[2px] font-mono ${
-                        canCraft
-                          ? `${FACTORIO_BTN_ACTIVE} cursor-pointer`
-                          : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                      }`}
-                    >
-                      ×5
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="capytorio-craft-btn-all"
-                      disabled={!canCraft}
-                      onClick={() => onCraftMachine(detailMachineType, 9999)}
-                      className={`px-2 py-1 rounded-[2px] font-mono ${
-                        canCraft
-                          ? `${FACTORIO_BTN_IDLE} cursor-pointer`
-                          : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                      }`}
-                    >
-                      All{maxCraftable > 0 ? ` (${maxCraftable})` : ''}
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-
           {/* Selected Recipe Ingredient & Craft Action Bar */}
-          {effectiveCraftKind === 'recipe' &&
-            detailRecipe &&
+          {detailRecipe &&
             craftGroup !== 'lua' &&
             (() => {
               const maxCraftable = computeMaxCraftableForRecipe(

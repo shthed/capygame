@@ -647,8 +647,8 @@ test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchr
       const next = {
         ...ProgressionService.loadStats(),
         capytorioFactory: {
-          version: 2,
-          machines: [{ type: 'assembler', gx: 2, gz: 2, outputBuffer: { iron_gear: 20 } }],
+          version: 3,
+          machines: [{ type: 'assembler', gx: 2, gz: 2, outputBuffer: { iron_gear_wheel: 20 } }],
         } as unknown as typeof initialStats.capytorioFactory,
       };
       ProgressionService.saveStats(next);
@@ -659,7 +659,7 @@ test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchr
     assert.equal(flushCalls, 1, 'beforeunload must invoke registered pre-unload flusher synchronously');
     const persisted = JSON.parse(env.store.get('capy_game_save_v3')!);
     assert.equal(
-      persisted.capytorioFactory.machines[0].outputBuffer.iron_gear,
+      persisted.capytorioFactory.machines[0].outputBuffer.iron_gear_wheel,
       20,
       'Filled output buffer must be written to localStorage before browser reload completes'
     );

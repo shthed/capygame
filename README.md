@@ -20,7 +20,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
   - **Spore Lagoon**: Swim straight into the glowing northwest lagoon, gather plankton, and unlock visible 3D mutations like flippers, glide wings, and a bioluminescent tail.
   - **Number Stampede**: Steer your capybara herd down the southwest track through math gates to beat your herd record.
   - **Yuzu Mountain**: Climb the southeast obstacle course past rotating hammers, tilting see-saws, and bouncy launch pads to grab the Golden Crown and race your ghost replay.
-- **Capytorio**: A cozy 3D factory-automation sandbox where you mine ore, harvest oranges, lay conveyor belts, wire up inserters, drills, furnaces, assemblers, and science labs, copy and paste blueprints, research technologies, and launch a Yuzu Rocket / UFO into orbit.
+- **Capytorio**: A cozy 3D factory-automation sandbox aligned with Factorio 2.1.25 where you mine ore, harvest wood and bonus fresh oranges, lay transport belts, wire up inserters, electric mining drills, `3x3` electric furnaces, assembling machines, and labs, copy and paste blueprints, research `28` technologies, and launch a Yuzu Rocket / UFO into orbit.
 
 ## Privacy-First Saves & Optional Cloud Sync
 
@@ -52,7 +52,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 | **Capytorio** | **Number Stampede** |
 | :---: | :---: |
 | <img src="./docs/gallery/capygame_capytorio.png" alt="Capytorio 3D Factory" width="100%" /> | <img src="./docs/gallery/capygame_runner.png" alt="Number Stampede" width="100%" /> |
-| *Build 3D belts, drills, inserters, foundries, and science labs* | *Guide your capybara herd through arithmetic gates* |
+| *Build 3D belts, electric mining drills, inserters, electric furnaces, and labs* | *Guide your capybara herd through arithmetic gates* |
 
 <p align="center">
   <img src="./docs/gallery/capygame_fallguys.png" alt="Yuzu Mountain Parkour" width="90%" />

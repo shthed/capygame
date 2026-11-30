@@ -1,10 +1,8 @@
 import {
-  CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
   RECIPE_BY_ID,
   type CapytorioItemId,
-  type CapytorioMachineType,
   type CapytorioRecipeSpec,
   type CapytorioRecipeId,
 } from '../CapytorioData';
@@ -26,7 +24,6 @@ export interface PlannedCraftStep {
 
 export interface CapytorioCraftingQueueHost {
   pocketItems: Partial<Record<CapytorioItemId, number>>;
-  pocketMachines: Partial<Record<CapytorioMachineType, number>>;
   craftingQueue: CapytorioCraftQueueItem[];
   totalProduced: number;
   score: number;
@@ -154,22 +151,12 @@ export function planRecursiveIngredients(
 
 export function getMaxAffordableCraftBatches(
   host: CapytorioCraftingQueueHost,
-  kind: 'recipe' | 'machine',
-  id: string,
+  recipeId: CapytorioRecipeId,
   cap: number = 25
 ): number {
-  let ingredients: Array<{ item: CapytorioItemId; count: number }> = [];
-  if (kind === 'recipe') {
-    const rec = RECIPE_BY_ID.get(id as CapytorioRecipeId);
-    if (!rec || !rec.pocketCraftable || !host.isRecipeUnlocked(rec.id)) return 0;
-    ingredients = rec.ingredients;
-  } else {
-    const spec = CAPYTORIO_MACHINE_SPECS[id as CapytorioMachineType];
-    if (!spec) return 0;
-    ingredients = (Object.entries(spec.craftCost) as Array<[CapytorioItemId, number]>).map(
-      ([item, count]) => ({ item, count })
-    );
-  }
+  const rec = RECIPE_BY_ID.get(recipeId);
+  if (!rec || !rec.pocketCraftable || !host.isRecipeUnlocked(rec.id)) return 0;
+  const ingredients = rec.ingredients;
 
   const simStock = new Map<CapytorioItemId, number>();
   for (const [k, v] of Object.entries(host.pocketItems) as Array<[CapytorioItemId, number]>) {
@@ -246,15 +233,6 @@ function takeHeldIntermediate(
 function getBatchIngredientsForQueueItem(
   q: CapytorioCraftQueueItem
 ): ReadonlyArray<{ item: CapytorioItemId; count: number }> {
-  if (q.kind === 'machine' && q.machineType) {
-    const spec = CAPYTORIO_MACHINE_SPECS[q.machineType];
-    if (!spec) return [];
-    const out: Array<{ item: CapytorioItemId; count: number }> = [];
-    for (const [item, count] of Object.entries(spec.craftCost) as Array<[CapytorioItemId, number]>) {
-      if (count > 0) out.push({ item, count });
-    }
-    return out;
-  }
   const rec = q.recipeId ? RECIPE_BY_ID.get(q.recipeId) : undefined;
   return rec ? rec.ingredients : [];
 }
@@ -342,85 +320,6 @@ export function enqueuePocketCraft(
   return { ok: queuedBatches > 0, queuedBatches, queuedIntermediates };
 }
 
-export function enqueueMachineCraft(
-  host: CapytorioCraftingQueueHost,
-  type: CapytorioMachineType,
-  count: number = 1
-): { ok: boolean; queuedBatches: number; queuedIntermediates: number } {
-  const spec = CAPYTORIO_MACHINE_SPECS[type];
-  if (!spec || count < 1) {
-    return { ok: false, queuedBatches: 0, queuedIntermediates: 0 };
-  }
-  const ingredients = (Object.entries(spec.craftCost) as Array<[CapytorioItemId, number]>).map(
-    ([item, amt]) => ({ item, count: amt })
-  );
-  let queuedBatches = 0;
-  let queuedIntermediates = 0;
-  const maxLoop = Math.min(50, Math.floor(count));
-  const checkUnlocked = (rId: CapytorioRecipeId) => host.isRecipeUnlocked(rId);
-
-  for (let b = 0; b < maxLoop; b++) {
-    const simStock = new Map<CapytorioItemId, number>();
-    for (const [k, v] of Object.entries(host.pocketItems) as Array<[CapytorioItemId, number]>) {
-      if (v > 0) simStock.set(k, v);
-    }
-    const subSteps: PlannedCraftStep[] = [];
-    const plan = planRecursiveIngredients(ingredients, simStock, new Set(), subSteps, checkUnlocked);
-    if (!plan.ok) break;
-
-    for (let s = 0; s < subSteps.length; s++) {
-      const dc = subSteps[s].directConsumed;
-      for (let k = 0; k < dc.length; k++) {
-        host.consumePocketItem(dc[k].item, dc[k].count);
-      }
-    }
-    for (let k = 0; k < plan.directConsumed.length; k++) {
-      host.consumePocketItem(plan.directConsumed[k].item, plan.directConsumed[k].count);
-    }
-
-    const parentUid = host.allocateCraftQueueUid();
-    for (let s = 0; s < subSteps.length; s++) {
-      const st = subSteps[s];
-      host.craftingQueue.push({
-        uid: host.allocateCraftQueueUid(),
-        kind: 'recipe',
-        recipeId: st.recipeId,
-        resultId: st.resultId,
-        resultName: st.resultName,
-        resultCountPerBatch: st.resultCountPerBatch,
-        batchesTotal: st.batches,
-        batchesRemaining: st.batches,
-        craftTimeSec: st.craftTimeSec,
-        progress: 0,
-        isIntermediate: true,
-        parentUid,
-        reservedPerBatch: st.directConsumed.map((e) => ({ item: e.item, count: e.count })),
-        surplusToPocket: st.surplusToPocket > 0 ? st.surplusToPocket : undefined,
-      });
-      queuedIntermediates += st.batches;
-    }
-
-    host.craftingQueue.push({
-      uid: parentUid,
-      kind: 'machine',
-      machineType: type,
-      resultId: type,
-      resultName: spec.name,
-      resultCountPerBatch: 1,
-      batchesTotal: 1,
-      batchesRemaining: 1,
-      craftTimeSec: 0.55,
-      progress: 0,
-      isIntermediate: false,
-      reservedPerBatch: plan.directConsumed.map((e) => ({ item: e.item, count: e.count })),
-      heldIntermediates: {},
-    });
-    queuedBatches++;
-  }
-
-  return { ok: queuedBatches > 0, queuedBatches, queuedIntermediates };
-}
-
 export function cancelCraftQueueItem(
   host: CapytorioCraftingQueueHost,
   uid: number
@@ -491,19 +390,9 @@ export function stepCraftingQueue(
   }
 
   if (!head.isIntermediate) {
-    if (head.kind === 'machine' && head.machineType) {
-      host.pocketMachines[head.machineType] =
-        (host.pocketMachines[head.machineType] ?? 0) + head.resultCountPerBatch;
-      host.recordRecentTool(head.machineType);
-    } else if (Object.prototype.hasOwnProperty.call(CAPYTORIO_MACHINE_SPECS, head.resultId)) {
-      const mType = head.resultId as CapytorioMachineType;
-      host.pocketMachines[mType] = (host.pocketMachines[mType] ?? 0) + head.resultCountPerBatch;
-      host.recordRecentTool(mType);
-    } else {
-      host.addPocketItem(head.resultId, head.resultCountPerBatch);
-      if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[head.resultId]) {
-        host.recordRecentTool(head.resultId);
-      }
+    host.addPocketItem(head.resultId, head.resultCountPerBatch);
+    if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[head.resultId]) {
+      host.recordRecentTool(head.resultId);
     }
     host.totalProduced += head.resultCountPerBatch;
     host.score += 5 * head.resultCountPerBatch;

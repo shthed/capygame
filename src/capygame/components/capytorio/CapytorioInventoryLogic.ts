@@ -4,6 +4,7 @@ import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   getCapytorioFootprint,
   getCapytorioItemMeta,
   type CapytorioItemMeta,
@@ -29,29 +30,21 @@ const INVENTORY_CATEGORY_ORDER: Record<string, number> = {
   rocket: 8,
 };
 
-export type UnifiedInventoryEntry =
-  | {
-      kind: 'machine';
-      id: CapytorioMachineType;
-      name: string;
-      shortName: string;
-      category: string;
-      description: string;
-      count: number;
-      colorHex: number;
-      footprint: string;
-    }
-  | {
-      kind: 'item';
-      id: string;
-      name: string;
-      shortName: string;
-      category: string;
-      meta: CapytorioItemMeta;
-      count: number;
-      placeable?: CapytorioPlaceableMapping;
-      footprint?: string;
-    };
+const HOTBAR_SORT_INDEX: ReadonlyMap<string, number> = new Map(
+  CAPYTORIO_HOTBAR_ORDER.map((id, index) => [id, index])
+);
+
+export interface UnifiedInventoryEntry {
+  kind: 'item';
+  id: string;
+  name: string;
+  shortName: string;
+  category: string;
+  meta: CapytorioItemMeta;
+  count: number;
+  placeable?: CapytorioPlaceableMapping;
+  footprint?: string;
+}
 
 export interface UnifiedInventoryResult {
   entries: UnifiedInventoryEntry[];
@@ -61,31 +54,11 @@ export interface UnifiedInventoryResult {
 }
 
 export function buildUnifiedInventory(
-  snap: Pick<CapytorioUiSnapshot, 'pocketMachines' | 'pocketItems'>,
+  snap: Pick<CapytorioUiSnapshot, 'pocketItems'>,
   options: { searchQuery: string; showAllItems: boolean }
 ): UnifiedInventoryResult {
   const unified: UnifiedInventoryEntry[] = [];
   const seenIds = new Set<string>();
-
-  for (let i = 0; i < CAPYTORIO_HOTBAR_ORDER.length; i++) {
-    const mType = CAPYTORIO_HOTBAR_ORDER[i];
-    const spec = CAPYTORIO_MACHINE_SPECS[mType];
-    if (!spec) continue;
-    seenIds.add(mType);
-    const count = (snap.pocketMachines[mType] ?? 0) + (snap.pocketItems[mType] ?? 0);
-    const fp = getCapytorioFootprint(mType);
-    unified.push({
-      kind: 'machine',
-      id: mType,
-      name: spec.name,
-      shortName: spec.shortName,
-      category: 'building',
-      description: spec.description,
-      count,
-      colorHex: spec.colorHex,
-      footprint: `${fp.width}×${fp.height}`,
-    });
-  }
 
   const catalogItems = Object.values(CAPYTORIO_ITEM_CATALOG);
   for (let i = 0; i < catalogItems.length; i++) {
@@ -139,14 +112,22 @@ export function buildUnifiedInventory(
     }
   }
 
-  // Sort owned items first so switching between Owned and All never jumps existing stacks around
+  // Sort owned items first so switching between Owned and All never jumps existing stacks around,
+  // with hotbar starter buildings and placeables prioritized ahead of raw materials and parts.
   unified.sort((a, b) => {
     const aOwned = a.count > 0 ? 0 : 1;
     const bOwned = b.count > 0 ? 0 : 1;
     if (aOwned !== bOwned) return aOwned - bOwned;
-    const ca = INVENTORY_CATEGORY_ORDER[a.category] ?? 9;
-    const cb = INVENTORY_CATEGORY_ORDER[b.category] ?? 9;
+    const ca = a.placeable ? INVENTORY_CATEGORY_ORDER.building : (INVENTORY_CATEGORY_ORDER[a.category] ?? 9);
+    const cb = b.placeable ? INVENTORY_CATEGORY_ORDER.building : (INVENTORY_CATEGORY_ORDER[b.category] ?? 9);
     if (ca !== cb) return ca - cb;
+    if (ca === INVENTORY_CATEGORY_ORDER.building) {
+      const ha = HOTBAR_SORT_INDEX.get(a.id);
+      const hb = HOTBAR_SORT_INDEX.get(b.id);
+      if (ha !== undefined && hb !== undefined) return ha - hb;
+      if (ha !== undefined) return -1;
+      if (hb !== undefined) return 1;
+    }
     return a.name.localeCompare(b.name);
   });
 
@@ -172,26 +153,6 @@ export function buildUnifiedInventory(
   };
 }
 
-export function computeMaxCraftableForMachine(
-  pocketItems: Partial<Record<string, number>>,
-  mType: CapytorioMachineType
-): number {
-  const spec = CAPYTORIO_MACHINE_SPECS[mType];
-  if (!spec) return 0;
-  const entries = Object.entries(spec.craftCost);
-  if (entries.length === 0) return 0;
-  let maxBatches = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < entries.length; i++) {
-    const [itemId, need] = entries[i];
-    const req = need ?? 0;
-    if (req <= 0) continue;
-    const have = pocketItems[itemId] ?? 0;
-    const possible = Math.floor(have / req);
-    if (possible < maxBatches) maxBatches = possible;
-  }
-  return Number.isFinite(maxBatches) ? Math.max(0, maxBatches) : 0;
-}
-
 export function computeMaxCraftableForRecipe(
   pocketItems: Partial<Record<string, number>>,
   recipe: CapytorioRecipeSpec
@@ -209,7 +170,6 @@ export function computeMaxCraftableForRecipe(
 }
 
 export interface FilteredCraftCatalog {
-  machines: CapytorioMachineType[];
   recipes: CapytorioRecipeSpec[];
   craftableCount: number;
   totalInViewCount: number;
@@ -226,19 +186,6 @@ export function filterCraftCatalog(
 ): FilteredCraftCatalog {
   const needle = options.searchQuery.trim().toLowerCase();
 
-  const rawMachines: CapytorioMachineType[] = needle
-    ? CAPYTORIO_HOTBAR_ORDER.filter((mType) => {
-        const spec = CAPYTORIO_MACHINE_SPECS[mType];
-        return (
-          spec.name.toLowerCase().includes(needle) ||
-          spec.shortName.toLowerCase().includes(needle) ||
-          mType.toLowerCase().includes(needle)
-        );
-      })
-    : options.craftGroup === 'machines'
-      ? [...CAPYTORIO_HOTBAR_ORDER]
-      : [];
-
   const rawRecipes: CapytorioRecipeSpec[] = needle
     ? pocketCraftableRecipes.filter((r) => {
         const outMeta = getCapytorioItemMeta(r.result);
@@ -250,22 +197,18 @@ export function filterCraftCatalog(
           outMeta.shortName.toLowerCase().includes(needle)
         );
       })
-    : options.craftGroup === 'machines' || options.craftGroup === 'lua'
+    : options.craftGroup === 'lua'
       ? []
       : pocketCraftableRecipes.filter((r) => r.group === options.craftGroup);
 
-  const craftableMachines = rawMachines.filter(
-    (mType) => computeMaxCraftableForMachine(pocketItems, mType) > 0
-  );
   const craftableRecipes = rawRecipes.filter(
     (rec) => computeMaxCraftableForRecipe(pocketItems, rec) > 0
   );
 
   return {
-    machines: options.showOnlyCraftable ? craftableMachines : rawMachines,
     recipes: options.showOnlyCraftable ? craftableRecipes : rawRecipes,
-    craftableCount: craftableMachines.length + craftableRecipes.length,
-    totalInViewCount: rawMachines.length + rawRecipes.length,
+    craftableCount: craftableRecipes.length,
+    totalInViewCount: rawRecipes.length,
   };
 }
 
@@ -274,8 +217,6 @@ export interface ActiveDrawerPediaSelectionInput {
   lastInteractedPane: 'inventory' | 'craft' | null;
   selectedInventoryEntryId: string | null;
   selectedTool: string | null;
-  effectiveCraftKind: 'machine' | 'recipe';
-  detailMachineType: string | null;
   detailRecipeResultId: string | null;
   isLuaTab: boolean;
 }
@@ -283,11 +224,7 @@ export interface ActiveDrawerPediaSelectionInput {
 export function resolveActiveDrawerPediaEntryId(
   params: ActiveDrawerPediaSelectionInput
 ): string | null {
-  const craftTarget = params.isLuaTab
-    ? null
-    : params.effectiveCraftKind === 'machine'
-      ? params.detailMachineType
-      : params.detailRecipeResultId;
+  const craftTarget = params.isLuaTab ? null : params.detailRecipeResultId;
   const inventoryTarget = params.selectedInventoryEntryId || params.selectedTool || null;
 
   if (params.lastInteractedPane === 'craft' && craftTarget) {
@@ -310,7 +247,7 @@ export interface InspectedBuildingBuildState {
   isVariant: boolean;
   stockCount: number;
   queuedCount: number;
-  craftKind: 'machine' | 'recipe' | 'unavailable';
+  craftKind: 'recipe' | 'unavailable';
   recipeId?: string;
   maxCraftable: number;
   canCraft: boolean;
@@ -321,19 +258,18 @@ export interface InspectedBuildingBuildState {
 export function resolveInspectedBuildingBuildState(
   snap: Pick<
     CapytorioUiSnapshot,
-    'pocketMachines' | 'pocketItems' | 'unlockedRecipes' | 'craftingQueue'
+    'pocketItems' | 'unlockedRecipes' | 'craftingQueue'
   >,
   machine: { type: CapytorioMachineType; variantItemId?: string }
 ): InspectedBuildingBuildState {
-  const isVariant = Boolean(machine.variantItemId && machine.variantItemId !== machine.type);
-  const toolId = isVariant ? machine.variantItemId! : machine.type;
+  const canonicalStarterId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machine.type];
+  const toolId = machine.variantItemId ?? canonicalStarterId;
+  const isVariant = toolId !== canonicalStarterId;
   const resolvedSpec = resolveCapytorioPlaceableSpec(toolId);
   const baseSpec = CAPYTORIO_MACHINE_SPECS[machine.type];
   const displayName = resolvedSpec?.name ?? baseSpec?.name ?? toolId;
 
-  const stockCount = isVariant
-    ? snap.pocketItems[toolId] ?? 0
-    : (snap.pocketMachines[machine.type] ?? 0) + (snap.pocketItems[machine.type] ?? 0);
+  const stockCount = snap.pocketItems[toolId] ?? 0;
 
   let queuedCount = 0;
   for (let i = 0; i < snap.craftingQueue.length; i++) {
@@ -341,29 +277,6 @@ export function resolveInspectedBuildingBuildState(
     if (q.resultId === toolId) {
       queuedCount += q.remainingCount;
     }
-  }
-
-  if (!isVariant) {
-    const costEntries = Object.entries(baseSpec?.craftCost ?? {}).filter(
-      ([, amt]) => (amt ?? 0) > 0
-    );
-    const costSummary = costEntries
-      .map(([id, amt]) => `${amt} ${getCapytorioItemMeta(id).shortName}`)
-      .join(' · ');
-    const maxCraftable = computeMaxCraftableForMachine(snap.pocketItems, machine.type);
-    return {
-      toolId,
-      machineType: machine.type,
-      displayName,
-      isVariant: false,
-      stockCount,
-      queuedCount,
-      craftKind: 'machine',
-      maxCraftable,
-      canCraft: maxCraftable > 0,
-      costSummary,
-      unavailableReason: maxCraftable > 0 ? undefined : costSummary ? `Need ${costSummary}` : 'Missing ingredients',
-    };
   }
 
   const matchingRecipes = CAPYTORIO_RECIPES.filter((r) => r.result === toolId);
@@ -385,7 +298,7 @@ export function resolveInspectedBuildingBuildState(
       toolId,
       machineType: machine.type,
       displayName,
-      isVariant: true,
+      isVariant,
       stockCount,
       queuedCount,
       craftKind: 'recipe',
@@ -407,7 +320,7 @@ export function resolveInspectedBuildingBuildState(
     toolId,
     machineType: machine.type,
     displayName,
-    isVariant: true,
+    isVariant,
     stockCount,
     queuedCount,
     craftKind: 'unavailable',
@@ -417,5 +330,35 @@ export function resolveInspectedBuildingBuildState(
     unavailableReason,
   };
 }
+
+/**
+ * Returns true only when an inspected tile has actionable or rich details worth opening in the
+ * centered Entity Inspector modal (buildings, UFO Landing Pad, resource deposits, trees, or
+ * spilled floor items). Bare terrain tiles such as Meadow Grass or Water stay in the compact
+ * top-right info window only.
+ */
+export function hasInspectModalDetails(
+  tile:
+    | {
+        machine?: unknown | null;
+        landingPad?: unknown | null;
+        resource?: unknown | null;
+        tree?: unknown | null;
+        spilledTotalCount?: number;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!tile) return false;
+  return Boolean(
+    tile.machine ||
+      tile.landingPad ||
+      tile.resource ||
+      tile.tree ||
+      (tile.spilledTotalCount ?? 0) > 0
+  );
+}
+
+
 
 

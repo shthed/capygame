@@ -333,6 +333,59 @@ export function isNearParkedUfo(
   return dx * dx + dz * dz <= maxRadius * maxRadius;
 }
 
+export const CAPYTORIO_WALK_HOME_STOP_RADIUS = 4.5;
+export const CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS = 4.85;
+
+export interface CapytorioWalkHomeTargetScratch {
+  targetLocalX: number;
+  targetLocalZ: number;
+  disembarkLocalX: number;
+  disembarkLocalZ: number;
+  isOnLandingPad: boolean;
+}
+
+export function createCapytorioWalkHomeTargetScratch(): CapytorioWalkHomeTargetScratch {
+  return {
+    targetLocalX: 0,
+    targetLocalZ: 0,
+    disembarkLocalX: 0,
+    disembarkLocalZ: 4.35,
+    isOnLandingPad: true,
+  };
+}
+
+/**
+ * Resolves the Capytorio local-space walk-home destination for the hero on foot:
+ * routes to wherever the UFO is currently landed (which equals the Landing Pad (0, 0)
+ * when parked on the pad, or the landed saucer's coordinates when parked elsewhere).
+ * In-flight UFO Home autopilot continues targeting the Landing Pad (0, 0) separately.
+ */
+export function resolveCapytorioWalkHomeTarget(
+  site: UfoLandingSiteSpec,
+  originX: number,
+  originZ: number,
+  out: CapytorioWalkHomeTargetScratch
+): CapytorioWalkHomeTargetScratch {
+  if (site.id === 'capytorio' && Number.isFinite(site.padX) && Number.isFinite(site.padZ)) {
+    const localX = site.padX - originX;
+    const localZ = site.padZ - originZ;
+    out.targetLocalX = localX;
+    out.targetLocalZ = localZ;
+    out.disembarkLocalX = Number.isFinite(site.disembarkX) ? site.disembarkX - originX : localX;
+    out.disembarkLocalZ = Number.isFinite(site.disembarkZ)
+      ? site.disembarkZ - originZ
+      : localZ + 4.35;
+    out.isOnLandingPad = Math.hypot(localX, localZ) <= UFO_CAPYTORIO_PAD_SNAP_RADIUS;
+    return out;
+  }
+  out.targetLocalX = 0;
+  out.targetLocalZ = 0;
+  out.disembarkLocalX = 0;
+  out.disembarkLocalZ = 4.35;
+  out.isOnLandingPad = true;
+  return out;
+}
+
 export function createUfoFlightState(
   initialPhase: UfoFlightPhase = 'orbit_flight',
   site: UfoLandingSiteSpec = getUfoLandingSiteSpec('sanctuary'),

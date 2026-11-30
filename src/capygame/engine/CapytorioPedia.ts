@@ -7,8 +7,10 @@ import {
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
+  getCapytorioBaseFootprint,
   getCapytorioItemMeta,
   getCapytorioMachineBasePowerDemandMw,
   resolveCapytorioItemShape,
@@ -88,45 +90,34 @@ export interface CapytorioPediaEntry {
   searchText: string;
 }
 
-const MACHINE_PRIMARY_ITEM_ALIAS: Record<CapytorioMachineType, string[]> = {
-  drill: ['burner_mining_drill', 'electric_mining_drill'],
-  belt: ['transport_belt'],
-  inserter: ['inserter'],
-  furnace: ['stone_furnace', 'steel_furnace', 'electric_furnace'],
-  assembler: ['assembling_machine_1', 'assembling_machine_2', 'assembling_machine_3'],
-  generator: ['boiler', 'steam_engine'],
-  lab: ['lab'],
-  splitter: ['splitter'],
-  tunnel: ['underground_belt'],
-  chest: ['wooden_chest', 'iron_chest'],
-};
-
 const RESOURCE_DESCRIPTIONS: Record<string, string> = {
   iron_ore:
-    'Primary metallic ore found in starter and outer deposits. Smelt in a Furnace to produce Iron Plates.',
+    'Primary metallic ore found in starter and outer deposits. Smelt in a furnace to produce iron plates.',
   copper_ore:
-    'Warm orange ore seam essential for Copper Plates, Electronic Circuits, Copper Cable, and Science Packs.',
+    'Warm orange ore seam essential for copper plates, electronic circuits, copper cable, and science packs.',
   coal:
-    'Combustible black mineral seam. Burns cleanly inside Steam Generators and combines with Crude Oil into Plastic Bars.',
+    'Combustible black mineral seam. Burns cleanly inside steam engines and combines with crude oil into plastic bars.',
   stone:
-    'Quarry mineral used for Stone Furnaces, Stone Bricks, Concrete foundations, Rail tracks, Sulfur, and defensive walls.',
+    'Quarry mineral used for stone furnaces, stone bricks, concrete foundations, rail tracks, sulfur, and defensive walls.',
+  wood:
+    'Raw timber harvested from grove trees [E]. Used for wooden chests and small electric poles, and burns in boilers and steam engines.',
   crude_oil:
-    'Pressurized dark hydrocarbon well clusters outside the starting area. Extract with a Pumpjack to refine Solid Fuel, Plastic, and Sulfur.',
+    'Pressurized dark hydrocarbon well clusters outside the starting area. Extract with a pumpjack to refine solid fuel, plastic, and sulfur.',
   uranium_ore:
-    'Luminous radioactive ore veins outside the starting area. Mine with Electric Drills and enrich in a Centrifuge for Nuclear Fuel Cells.',
+    'Luminous radioactive ore veins outside the starting area. Mine with electric mining drills and enrich in a centrifuge for uranium fuel cells.',
   uranium_235:
-    'Enriched fissile isotope produced by Uranium Enrichment in a Centrifuge for fabricating Uranium Fuel Cells.',
+    'Enriched fissile isotope produced by uranium processing in a centrifuge for fabricating uranium fuel cells.',
   uranium_fuel_cell:
     'High-density nuclear fuel assembly delivering 60s of sustained generator power per cell.',
   yuzu_sap:
-    'Golden citrus extract crafted from harvested Fresh Oranges. Serves as a renewable biofuel and bio-science reagent.',
+    'Golden citrus extract crafted from harvested fresh oranges. Serves as a renewable bio-fuel for steam engines.',
   orange:
-    'Fresh citrus harvested from Wild Citrus Trees [E]. Burns inside Steam Generators as renewable bio-fuel.',
+    'Fresh citrus harvested as a bonus yield from grove trees [E] alongside wood. Burns inside steam engines as renewable bio-fuel.',
 };
 
 const VARIANT_DESCRIPTIONS: Record<string, string> = {
-  pumpjack: 'Heavy 3×3 nodding-donkey derrick placed directly over Crude Oil wells to pump continuous Crude Oil onto your logistics network.',
-  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined Uranium Ore into fissile Uranium-235 and Uranium Fuel Cells.',
+  pumpjack: 'Heavy 3×3 nodding-donkey derrick placed directly over crude oil wells to pump continuous crude oil onto your logistics network.',
+  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined uranium ore into fissile uranium-235 and uranium fuel cells.',
   pipe: 'Pressurized industrial fluid conduit connecting offshore pumps, boilers, refineries, and chemical plants.',
   pipe_to_ground: 'Subterranean fluid conduit elbow that routes pipelines cleanly underneath belt buses and rail yards.',
   pump: 'High-pressure inline impeller booster pump that regulates and accelerates pipeline flow.',
@@ -136,18 +127,18 @@ const VARIANT_DESCRIPTIONS: Record<string, string> = {
   train_stop: 'Automated railway station beacon and signal mast that marks loading and unloading zones along rail lines.',
   locomotive: 'Heavy 1×2 diesel-electric Capytorio rail engine aligned with track sleepers, featuring dual roof radiator fans and a high-capacity freight bay.',
   cargo_wagon: 'Armored 1×2 railway freight car built to haul bulk plates, circuits, and ore shipments along rail corridors.',
-  roboport: '3×3 autonomous robotics hangar that launches hovering Logistic and Construction Robots to support factory automation.',
+  roboport: '3×3 autonomous robotics hangar that launches hovering logistic and construction robots to support factory automation.',
   steam_turbine: 'High-output 3×3 multi-stage steam turbine generator paired with nuclear reactors and high-temperature steam loops.',
   solar_panel: 'Clean 3×3 photovoltaic collector array delivering steady zero-fuel power to your factory grid.',
   accumulator: 'High-voltage 2×2 capacitor bank that buffers surplus electrical power and stabilizes peak demand.',
   nuclear_reactor: 'Containment-shielded 3×3 Cherenkov reactor core producing massive industrial grid power.',
-  beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed Speed and Efficiency module bonuses to nearby machines within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`,
+  beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed speed and efficiency module bonuses to nearby machines within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`,
   radar: '3×3 rotating long-range reconnaissance dish that continuously scans surrounding factory sectors.',
-  rocket_silo: '3×3 orbital launch bay with gantry arms and blast doors for assembling and launching the Capytorio Rocket.',
+  rocket_silo: '3×3 orbital launch bay with gantry arms and blast doors for assembling and launching the Capytorio rocket.',
   offshore_pump: 'Shoreline intake pump placed on coastal water tiles to supply cooling water to steam boilers and refineries.',
   substation: '2×2 high-voltage transformer bay distributing power cleanly across wide factory blocks.',
   stone_wall: 'Reinforced beveled masonry fortification block for securing factory perimeters.',
-  gate: 'Armored retractable blast gate that integrates seamlessly into Stone Wall defensive lines.',
+  gate: 'Armored retractable blast gate that integrates seamlessly into wall defensive lines.',
   gun_turret: 'Automated sentry plinth with twin rotating autocannons for perimeter defense.',
   laser_turret: 'High-energy ruby crystal emitter turret on an armored gimbal pedestal.',
   speed_module: `Socketable machine upgrade that boosts crafting and mining speed by +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module.speedDelta * 100)}% (with +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module.powerDelta * 100)}% power draw).`,
@@ -161,8 +152,8 @@ const VARIANT_DESCRIPTIONS: Record<string, string> = {
 
 const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
   drill: [
-    'Place directly on top of an Ore Seam tile. Its chute points toward the orange direction arrow.',
-    'Press [R] while hovering or inspecting to rotate its output chute into a Belt, Furnace, or Chest.',
+    'Place directly on top of an ore seam tile. Its chute points toward the orange direction arrow.',
+    'Press [R] while hovering or inspecting to rotate its output chute into a transport belt, furnace, or chest.',
     'If no belt or chest is in front, mined ore outputs to the drill buffer.',
   ],
   belt: [
@@ -172,40 +163,40 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
   ],
   inserter: [
     'Picks up items from the tile directly BEHIND the arrow and drops them onto the tile IN FRONT.',
-    'Smart Inserters only load ingredients that the target Furnace, Assembler, or Lab actually accepts.',
+    'Inserters only load ingredients that the target furnace, assembling machine, or lab actually accepts.',
     'Press [R] to reverse or rotate pickup/drop direction cleanly.',
   ],
   furnace: [
-    'Automatically detects smeltable ores loaded by hand [F], Inserters, or directly from Mining Drills.',
-    'Outputs Iron Plate, Copper Plate, Steel, Brick, and any smelting recipe from recipe.lua.',
-    'Connect an Inserter pointing out into a belt or Supply Chest so smelting never stalls at 20.',
+    'Automatically detects smeltable ores loaded by hand [F], inserters, or directly from electric mining drills.',
+    'Outputs iron plate, copper plate, steel plate, stone brick, and any smelting recipe from recipe.lua.',
+    'Connect an inserter pointing out into a belt or iron chest so smelting never stalls at 20.',
   ],
   assembler: [
     'Open [Inspect / Click] to assign any unlocked crafting recipe from Logistics, Intermediates, Combat, or Science.',
-    'Upgrade to Assembling Machine 2 or 3 for faster crafting throughput.',
-    'Feed ingredients from belts via Smart Inserters or press [F] to quick-load from your pocket.',
+    'Upgrade to Assembling machine 2 or 3 for faster crafting throughput.',
+    'Feed ingredients from belts via inserters or press [F] to quick-load from your pocket.',
   ],
   generator: [
-    'Supplies 1.5 MW idle trickle and surges to 6.0 MW when burning Coal, Fresh Orange, or Yuzu Sap.',
-    'Keep grid efficiency at 100% — brownouts slow down Drills, Furnaces, Assemblers, Inserters, and Labs.',
-    'Use an Inserter from a Coal belt or press [F] / Feed Fuel inside the Inspector.',
+    'Supplies 1.5 MW idle trickle and surges to 6.0 MW when burning wood, coal, solid fuel, fresh orange, or bio-yuzu nutrient.',
+    'Keep grid efficiency at 100% — brownouts slow down drills, furnaces, assembling machines, inserters, and labs.',
+    'Use an inserter from a fuel belt or press [F] / Feed Fuel inside the Inspector.',
   ],
   lab: [
-    'Consumes automated Science Packs to advance the active Technology in the Tech Tree.',
-    'You can also press Feed Sci inside Inventory or Tech panels to upload pocket Science Packs.',
-    'Completing Technologies unlocks new recipes and awards permanent DNA + Coins.',
+    'Consumes automated science packs to advance the active technology in the Tech Tree.',
+    'You can also press Feed Sci inside Inventory or Tech panels to upload pocket science packs.',
+    'Completing technologies unlocks new recipes and awards permanent DNA + Coins.',
   ],
   splitter: [
-    'Accepts items from incoming belts and alternates output evenly across Front, Left, and Right adjacent belts.',
-    'Great for feeding a Copper + Iron bus into multiple Assembler lanes without bottlenecks.',
+    'Accepts items from incoming belts and alternates output evenly across front, left, and right adjacent belts.',
+    'Great for feeding a copper + iron bus into multiple assembling machine lanes without bottlenecks.',
   ],
   tunnel: [
-    'Pair two Underground Tunnels facing the same direction (up to 6 tiles apart) to pass items beneath other lines.',
-    'Press [E] to scoop items cached inside a tunnel tile.',
+    'Pair two underground belts facing the same direction (up to 6 tiles apart) to pass items beneath other lines.',
+    'Press [E] to scoop items cached inside an underground belt tile.',
   ],
   chest: [
     'Stores up to 120 finished items buffered from belts, drills, or inserters.',
-    'Walking close to a Supply Chest automatically collects stored products straight into your pocket.',
+    'Walking close to an iron chest automatically collects stored products straight into your pocket.',
   ],
 };
 
@@ -248,7 +239,7 @@ function mapItemCategoryToPedia(itemId: string, itemCat: string): CapytorioPedia
     }
     return 'buildings';
   }
-  if (itemCat === 'ore' || itemId === 'orange') return 'resources';
+  if (itemCat === 'ore' || itemId === 'orange' || itemId === 'wood') return 'resources';
   if (itemCat === 'science' || itemCat === 'rocket') return 'science';
   if (itemCat === 'logistics') return 'logistics';
   if (itemCat === 'production') return 'buildings';
@@ -256,15 +247,35 @@ function mapItemCategoryToPedia(itemId: string, itemCat: string): CapytorioPedia
 }
 
 function buildFuelSummary(id: string): string | null {
-  if (id === 'coal') return `Generator Fuel (6.0 MW surge · ${CAPYTORIO_FUEL_BURN_SECONDS.coal.toFixed(1)}s burn)`;
-  if (id === 'yuzu_sap') return `Bio-Fuel (6.0 MW surge · ${CAPYTORIO_FUEL_BURN_SECONDS.yuzu_sap.toFixed(1)}s burn)`;
-  if (id === 'orange') return `Citrus Bio-Fuel (6.0 MW surge · ${CAPYTORIO_FUEL_BURN_SECONDS.orange.toFixed(1)}s burn)`;
-  return null;
+  const burnSec = CAPYTORIO_FUEL_BURN_SECONDS[id as keyof typeof CAPYTORIO_FUEL_BURN_SECONDS];
+  if (typeof burnSec !== 'number') return null;
+  if (id === 'uranium_fuel_cell') {
+    return `Nuclear Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  if (id === 'solid_fuel') {
+    return `Refined Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  if (id === 'coal') {
+    return `Generator Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  if (id === 'wood') {
+    return `Timber Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  if (id === 'yuzu_sap') {
+    return `Bio-Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  if (id === 'orange') {
+    return `Citrus Bio-Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  }
+  return `Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
 }
 
 export function resolvePediaIdFromTileInspection(info: CapytorioTileInspection): string {
   if (info.machine) {
-    return info.machine.variantItemId ?? info.machine.type;
+    return (
+      info.machine.variantItemId ??
+      CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[info.machine.type]
+    );
   }
   if (info.spilledItems.length > 0) {
     return info.spilledItems[0].item;
@@ -282,40 +293,40 @@ export function resolvePediaIdFromTileInspection(info: CapytorioTileInspection):
 }
 
 function buildWorldEntries(): CapytorioPediaEntry[] {
-  const orangeRecipes = CAPYTORIO_RECIPES.filter((r) =>
-    r.ingredients.some((i) => i.item === 'orange')
+  const treeYieldRecipes = CAPYTORIO_RECIPES.filter((r) =>
+    r.ingredients.some((i) => i.item === 'wood' || i.item === 'orange')
   );
   return [
     {
       id: 'world:tree',
       kind: 'world',
-      title: 'Wild Citrus Tree',
-      shortName: 'Citrus Tree',
+      title: 'Grove Tree',
+      shortName: 'Grove Tree',
       subtitle: 'Harvestable Meadow Flora',
       category: 'world',
       categoryLabel: 'World & Terrain',
       description:
-        'A fruit-bearing Capybara grove tree scattered across starter and procedural chunks. Harvesting yields Fresh Oranges that burn cleanly inside Coal Steam Generators.',
+        'A fruit-bearing Capybara grove tree scattered across starter and procedural chunks. Harvesting yields +3 Wood for wooden chests and electric poles plus +1 bonus Fresh orange, both burning cleanly inside steam engines.',
       sourceSummary: 'Grows naturally across procedural meadow chunks',
       tips: [
-        'Press [E] near a Wild Citrus Tree or click Chop in the Inspector to harvest +3 Fresh Oranges.',
-        'Trees clear space for expanding belts and Assemblers while fueling early-game power.',
+        'Press [E] near a grove tree or click Chop in the Inspector to harvest +3 Wood (+1 bonus Fresh orange).',
+        'Trees clear space for expanding belts and assembling machines while supplying early timber and fuel.',
       ],
       stats: [
-        { label: 'Yield', value: '+3 Fresh Orange' },
+        { label: 'Yield', value: '+3 Wood (+1 Fresh orange)' },
         { label: 'Fuel Value', value: '6.0 MW Steam Surge' },
         { label: 'Controls', value: '[E] or Click to Chop' },
       ],
       icon: { kind: 'world', worldKind: 'tree' },
       buildCost: [],
       producedByRecipes: [],
-      usedInRecipes: orangeRecipes,
+      usedInRecipes: treeYieldRecipes,
       stationRecipes: [],
       unlockedByTechs: [],
       usedAsTechCostIn: [],
       unlockedRecipesForTech: [],
       techPrerequisites: [],
-      searchText: 'world:tree wild citrus tree orange harvest chop flora wood fuel',
+      searchText: 'world:tree wild citrus grove tree wood orange harvest chop flora timber fuel',
     },
     {
       id: 'world:beacon',
@@ -326,11 +337,11 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       category: 'world',
       categoryLabel: 'World & Terrain',
       description:
-        'Your home Landing Pad at origin (0, 0). Doubles as a starter storage chest stocked with plates, gears, circuits, stone, and coal, and supplies 40.0 MW of continuous fuel-free base power so all starter electric drills, inserters, furnaces, and assemblers run at full speed right away.',
+        'Your home Landing Pad at origin (0, 0). Doubles as a starter storage chest stocked with 16 Electric furnaces plus starter iron plates, copper plates, iron gear wheels, electronic circuits, stone, and coal, and supplies 40.0 MW of continuous fuel-free base power so starter drills, inserters, furnaces, and assembling machines run at full speed right away.',
       sourceSummary: 'Anchored at Capytorio Base Origin (0, 0)',
       tips: [
-        'Click the Landing Pad at (0, 0) or press [E] over it to collect starter supplies into your pocket, or aim a Smart Inserter at it like a Supply Chest.',
-        'Its built-in 40.0 MW power core powers your entire starter factory automatically—build Steam Generators or Solar Panels later as your factory expands.',
+        'Click the Landing Pad at (0, 0) or press [E] over it to collect starter supplies into your pocket, or aim an inserter at it like an iron chest.',
+        'Its built-in 40.0 MW power core powers your entire starter factory automatically—build steam engines or solar panels later as your factory expands.',
         'Press [H] anytime while walking, or tap Home while flying the UFO, to return to the Landing Pad.',
       ],
       stats: [
@@ -348,7 +359,7 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       usedAsTechCostIn: [],
       unlockedRecipesForTech: [],
       techPrerequisites: [],
-      searchText: 'world:beacon landing pad surveyor beacon home warp power generator starter chest origin',
+      searchText: 'world:beacon landing pad surveyor beacon home warp power generator starter chest origin electric furnace',
     },
     {
       id: 'world:terrain',
@@ -359,10 +370,10 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       category: 'world',
       categoryLabel: 'World & Terrain',
       description:
-        'Firm, unobstructed 2.5m × 2.5m factory grid tiles ready for Belts, Inserters, Foundries, Assemblers, Power Generators, and Blueprint stamps.',
+        'Firm, unobstructed 2.5m × 2.5m factory grid tiles ready for transport belts, inserters, electric furnaces, assembling machines, steam engines, and blueprint stamps.',
       sourceSummary: 'Infinite procedural 16×16 terrain chunks',
       tips: [
-        'Drag across empty Meadow Grass tiles with Belts or Machines selected to build continuous lines.',
+        'Drag across empty Meadow Grass tiles with belts or machines selected to build continuous lines.',
         'Use [Ctrl+C] / [Ctrl+X] Box or Lasso selection to copy layouts and stamp them anywhere with ghosts.',
         'Alt + Left-Click any machine, belt, ore seam, or tree to jump straight to its Capypedia page.',
       ],
@@ -535,92 +546,21 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     return Array.from(techSet);
   };
 
-  // 1. Base starter machines (hotbar order)
-  for (const mType of CAPYTORIO_HOTBAR_ORDER) {
-    const spec = CAPYTORIO_MACHINE_SPECS[mType];
-    const aliases = MACHINE_PRIMARY_ITEM_ALIAS[mType] ?? [mType];
-    const producedSet = new Set<CapytorioRecipeSpec>();
-    const usedSet = new Set<CapytorioRecipeSpec>();
-    for (const a of aliases) {
-      for (const r of recipesByResult.get(a) ?? []) producedSet.add(r);
-      for (const r of recipesByIngredient.get(a) ?? []) usedSet.add(r);
-    }
-    for (const r of recipesByResult.get(mType) ?? []) producedSet.add(r);
-    for (const r of recipesByIngredient.get(mType) ?? []) usedSet.add(r);
+  // 1. Unified items & placeable buildings (hotbar starter buildings prioritized first)
+  const orderedCatalogItems = [
+    ...CAPYTORIO_HOTBAR_ORDER.map((id) => CAPYTORIO_ITEM_CATALOG[id]).filter(
+      (meta): meta is NonNullable<typeof meta> => Boolean(meta)
+    ),
+    ...Object.values(CAPYTORIO_ITEM_CATALOG),
+  ];
 
-    const producedByRecipes = Array.from(producedSet);
-    const usedInRecipes = Array.from(usedSet);
-    const stationRecipes =
-      mType === 'furnace' || mType === 'assembler'
-        ? (recipesByStation.get(mType) ?? []).slice(0, 24)
-        : [];
-
-    const stats: CapytorioPediaStat[] = [
-      { label: 'Hotkey', value: `[${spec.hotkey}]` },
-      {
-        label: 'Power',
-        value:
-          spec.powerSupplyMw > 0
-            ? `+${spec.powerSupplyMw.toFixed(1)} MW (Surge)`
-            : spec.powerDemandMw > 0
-              ? `-${spec.powerDemandMw.toFixed(2)} MW`
-              : '0 MW (Passive)',
-      },
-      { label: 'Starter Kit', value: `×${spec.starterCount}` },
-    ];
-    if (mType === 'belt' || mType === 'splitter' || mType === 'tunnel') {
-      stats.push({ label: 'Belt Lanes', value: '2 lanes (8 items/tile)' });
-    }
-    if (mType === 'chest') {
-      stats.push({ label: 'Capacity', value: '120 items' });
-    }
-
-    const buildCost = Object.entries(spec.craftCost)
-      .filter(([, cnt]) => (cnt ?? 0) > 0)
-      .map(([item, count]) => ({ item, count: count ?? 1 }));
-
-    const cat: CapytorioPediaCategory =
-      mType === 'belt' || mType === 'inserter' || mType === 'splitter' || mType === 'tunnel'
-        ? 'logistics'
-        : 'buildings';
-
-    const unlockedByTechs = collectUnlockTechs(producedByRecipes);
-    entries.push({
-      id: mType,
-      kind: 'machine',
-      title: spec.name,
-      shortName: spec.shortName,
-      subtitle: `${getCategoryLabel(cat)} · Starter Building`,
-      category: cat,
-      categoryLabel: getCategoryLabel(cat),
-      description: spec.description,
-      sourceSummary: 'Craft in Workbench [Buildings] or place from Starter Quickbar',
-      tips: [
-        ...(MACHINE_TIPS[mType] ?? []),
-        'Press [Q] while hovering a built machine to pipette it into hand, or [X] to demolish & refund 100%.',
-      ],
-      stats,
-      icon: { kind: 'machine', machineType: mType, color: hexToCss(spec.colorHex) },
-      placeableToolId: mType,
-      machineBaseType: mType,
-      buildCost,
-      producedByRecipes,
-      usedInRecipes,
-      stationRecipes,
-      unlockedByTechs,
-      usedAsTechCostIn: techCostUsersByItem.get(mType) ?? [],
-      unlockedRecipesForTech: [],
-      techPrerequisites: [],
-      searchText: `${mType} ${spec.name} ${spec.shortName} ${spec.description} ${aliases.join(' ')}`.toLowerCase(),
-    });
-    seenIds.add(mType);
-  }
-
-  // 2. All items & upgraded placeables from CAPYTORIO_ITEM_CATALOG
-  for (const meta of Object.values(CAPYTORIO_ITEM_CATALOG)) {
+  for (const meta of orderedCatalogItems) {
     if (seenIds.has(meta.id)) continue;
     const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id];
     const baseSpec = placeable ? CAPYTORIO_MACHINE_SPECS[placeable.baseType] : null;
+    const hotbarIndex = CAPYTORIO_HOTBAR_ORDER.indexOf(meta.id);
+    const isStarterHotbar = hotbarIndex >= 0;
+    const starterHotkey = isStarterHotbar ? (hotbarIndex === 9 ? '0' : String(hotbarIndex + 1)) : null;
     const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
     const cat = mapItemCategoryToPedia(meta.id, meta.category);
 
@@ -629,81 +569,106 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     const unlockedByTechs = collectUnlockTechs(producedByRecipes);
     const usedAsTechCostIn = techCostUsersByItem.get(meta.id) ?? [];
 
-    const stats: CapytorioPediaStat[] = [
-      { label: 'Category', value: getCategoryLabel(cat) },
-    ];
+    const stats: CapytorioPediaStat[] = isStarterHotbar && starterHotkey
+      ? [{ label: 'Hotkey', value: `[${starterHotkey}]` }]
+      : [{ label: 'Category', value: getCategoryLabel(cat) }];
     let description = '';
-    let sourceSummary = 'Crafted in Assembling Machine / Pocket';
+    let sourceSummary = 'Crafted in Assembling machine / Pocket';
     const tips: string[] = [];
 
-    if (placeable && baseSpec) {
-      description =
-        VARIANT_DESCRIPTIONS[meta.id] ??
-        `${meta.name} is a ${placeable.tierMult.toFixed(2)}× tier ${baseSpec.name}. ${baseSpec.description}`;
+    const fp = placeable ? getCapytorioBaseFootprint(placeable.baseType, meta.id) : null;
+
+    if (placeable && baseSpec && fp) {
+      description = isStarterHotbar
+        ? VARIANT_DESCRIPTIONS[meta.id] ?? baseSpec.description
+        : VARIANT_DESCRIPTIONS[meta.id] ??
+          `${meta.name} is a ${placeable.tierMult.toFixed(2)}× tier ${baseSpec.name}. ${baseSpec.description}`;
       sourceSummary =
-        producedByRecipes.length > 0
-          ? `Crafted via ${producedByRecipes[0].station === 'furnace' ? 'Foundry' : 'Assembler / Pocket'}`
-          : 'Equip from Inventory to place';
+        meta.id === 'electric_furnace'
+          ? 'Crafted in Assembling machine / Pocket (unlocked by Advanced material processing 2); ×4 in pocket & ×16 in UFO Landing Pad'
+          : producedByRecipes.length > 0
+            ? `Crafted via ${producedByRecipes[0].station === 'furnace' ? 'Furnace' : 'Assembling machine / Pocket'}`
+            : 'Equip from Inventory to place';
       const variantPowerDemand = getCapytorioMachineBasePowerDemandMw({
         type: placeable.baseType,
         variantItemId: meta.id,
       });
-      stats.push(
-        { label: 'Base Machine', value: baseSpec.name },
-        { label: 'Speed Tier', value: `${placeable.tierMult.toFixed(2)}×` },
-        {
-          label: 'Power',
-          value:
-            baseSpec.powerSupplyMw > 0
-              ? `+${(baseSpec.powerSupplyMw * placeable.tierMult).toFixed(1)} MW`
-              : variantPowerDemand > 0
-                ? `-${variantPowerDemand.toFixed(2)} MW`
-                : '0 MW',
-        }
-      );
+      stats.push({ label: 'Footprint', value: `${fp.width}×${fp.height}` });
+      if (placeable.tierMult !== 1.0) {
+        stats.push({ label: 'Speed Tier', value: `${placeable.tierMult.toFixed(2)}×` });
+      }
+      stats.push({
+        label: 'Power',
+        value:
+          baseSpec.powerSupplyMw > 0
+            ? `+${(baseSpec.powerSupplyMw * placeable.tierMult).toFixed(1)} MW${isStarterHotbar ? ' (Surge)' : ''}`
+            : variantPowerDemand > 0
+              ? `-${variantPowerDemand.toFixed(2)} MW`
+              : '0 MW (Passive)',
+      });
+      if (
+        placeable.baseType === 'belt' ||
+        placeable.baseType === 'splitter' ||
+        placeable.baseType === 'tunnel'
+      ) {
+        stats.push({ label: 'Belt Lanes', value: '2 lanes (8 items/tile)' });
+      }
+      if (placeable.baseType === 'chest' && (meta.id === 'wooden_chest' || meta.id === 'iron_chest' || meta.id === 'steel_chest')) {
+        stats.push({ label: 'Capacity', value: '120 items' });
+      }
       if (meta.id === 'roboport') {
-        tips.push('Store Logistic or Construction Robots in your pocket or roboport to see mini-drones hover and patrol overhead.');
+        tips.push('Store Logistic or Construction robots in your pocket or roboport to see mini-drones hover and patrol overhead.');
       } else if (meta.id === 'beacon') {
         tips.push(
-          `Socket Speed or Efficiency Modules into a Beacon to broadcast +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed and ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% module power within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`
+          `Socket Speed or Efficiency modules into a Beacon to broadcast +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed and ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% module power within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`
         );
       } else {
         tips.push(...(MACHINE_TIPS[placeable.baseType] ?? []));
       }
-      tips.push('Equip from Inventory to assign this variant into Quickbar Slot 1.');
-    } else if (meta.category === 'ore' || meta.id === 'orange') {
+      tips.push(
+        isStarterHotbar
+          ? 'Press [Q] while hovering a built machine to pipette it into hand, or [X] to demolish & refund 100%.'
+          : 'Equip from Inventory to place, press [Q] to pipette a built machine, or [X] to demolish & refund 100%.'
+      );
+    } else if (meta.category === 'ore' || meta.id === 'orange' || meta.id === 'wood') {
       description =
         RESOURCE_DESCRIPTIONS[meta.id] ??
-        `Raw resource item harvested across Capytorio terrain. Feed into Furnaces or Assemblers to refine.`;
-      sourceSummary =
-        meta.id === 'orange'
-          ? 'Harvested from Wild Citrus Trees [E]'
-          : 'Mined from Resource Seams [E] or Mining Drill';
-      if (meta.id !== 'orange') {
-        stats.push({ label: 'Hand Mine', value: '+2 / tap [E]' });
-      } else {
+        'Raw resource item harvested across Capytorio terrain. Feed into furnaces or assembling machines to refine.';
+      if (meta.id === 'wood') {
+        sourceSummary = 'Harvested from grove trees [E]';
         stats.push({ label: 'Tree Harvest', value: '+3 / tree [E]' });
+      } else if (meta.id === 'orange') {
+        sourceSummary = 'Bonus yield harvested from grove trees [E]';
+        stats.push({ label: 'Tree Harvest', value: '+1 bonus / tree [E]' });
+      } else {
+        sourceSummary = 'Mined from resource seams [E] or Electric mining drill';
+        stats.push({ label: 'Hand Mine', value: '+2 / tap [E]' });
       }
       const fuelInfo = buildFuelSummary(meta.id);
       if (fuelInfo) stats.push({ label: 'Fuel', value: fuelInfo });
-      tips.push('Stand near or point at a deposit and press [E] to hand-mine directly into your pocket.');
-      tips.push('Place a Mining Drill directly over the ore seam to automate continuous extraction.');
+      if (meta.id === 'wood' || meta.id === 'orange') {
+        tips.push('Stand near or point at a grove tree and press [E] to chop +3 Wood and +1 bonus Fresh orange.');
+        tips.push('Load into a Steam engine [F] for early-game 6.0 MW surge power.');
+      } else {
+        tips.push('Stand near or point at a deposit and press [E] to hand-mine directly into your pocket.');
+        tips.push('Place an Electric mining drill directly over the ore seam to automate continuous extraction.');
+      }
     } else {
       const fuelInfo = buildFuelSummary(meta.id);
       if (meta.category === 'science') {
-        description = `${meta.name} fuels Technology Research inside Science Labs and unlocks advanced factory tiers, DNA, and Coins.`;
-        sourceSummary = 'Automated in Assembling Machines -> Inserted into Labs';
+        description = `${meta.name} fuels technology research inside Labs and unlocks advanced factory tiers, DNA, and Coins.`;
+        sourceSummary = 'Automated in Assembling machines -> Inserted into Labs';
         stats.push({
           label: 'Researches',
           value: `${usedAsTechCostIn.length} Tech${usedAsTechCostIn.length === 1 ? '' : 's'}`,
         });
-        tips.push('Route Science Packs by belt + Smart Inserter into a powered Science Lab.');
+        tips.push('Route science packs by belt + inserter into a powered Lab.');
         tips.push('You can also click Feed Sci in the Tech or Character modal to upload pocket packs.');
       } else if (meta.id === 'rocket_part') {
         description =
-          'Final orbital payload component for launching the Capytorio Rocket Silo and earning massive milestone rewards.';
-        sourceSummary = 'Crafted after unlocking Electromagnetics / Rocket Silo Tech';
-        tips.push('Click the Launch button on the bottom toolbar once Rocket Parts are crafted.');
+          'Final orbital payload component for launching the Capytorio Rocket silo and earning massive milestone rewards.';
+        sourceSummary = 'Crafted after unlocking Rocket silo technology';
+        tips.push('Click the Launch button on the bottom toolbar once Rocket parts are crafted.');
       } else {
         description =
           VARIANT_DESCRIPTIONS[meta.id] ??
@@ -711,11 +676,11 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
         sourceSummary =
           producedByRecipes.length > 0
             ? producedByRecipes[0].station === 'furnace'
-              ? 'Smelted in Electric Foundry'
-              : 'Crafted in Assembling Machine / Workbench'
+              ? 'Smelted in Furnace'
+              : 'Crafted in Assembling machine / Pocket'
             : 'Catalog Component';
         if (fuelInfo) stats.push({ label: 'Fuel', value: fuelInfo });
-        tips.push('Click any recipe below to inspect ingredients, crafting speed, or Tech unlocks.');
+        tips.push('Click any recipe below to inspect ingredients, crafting speed, or tech unlocks.');
       }
     }
 
@@ -734,9 +699,10 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       kind: placeable ? 'machine' : 'item',
       title: meta.name,
       shortName: meta.shortName,
-      subtitle: placeable
-        ? `${getCategoryLabel(cat)} · ${placeable.tierMult.toFixed(2)}× Tier`
-        : `${getCategoryLabel(cat)}`,
+      subtitle:
+        placeable && fp
+          ? `${getCategoryLabel(cat)} · ${fp.width}×${fp.height}`
+          : `${getCategoryLabel(cat)}`,
       category: cat,
       categoryLabel: getCategoryLabel(cat),
       description,
@@ -768,12 +734,12 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       usedAsTechCostIn,
       unlockedRecipesForTech: [],
       techPrerequisites: [],
-      searchText: `${meta.id} ${meta.name} ${meta.shortName} ${cat} ${description}`.toLowerCase(),
+      searchText: `${meta.id} ${placeable?.baseType ?? ''} ${meta.name} ${meta.shortName} ${cat} ${description}`.toLowerCase(),
     });
     seenIds.add(meta.id);
   }
 
-  // 3. Technologies from technology.lua
+  // 2. Technologies from technology.lua
   for (const tech of CAPYTORIO_TECHS) {
     const pediaId = `tech:${tech.id}`;
     const unlockedRecipesForTech = recipesByTech.get(tech.id) ?? [];
@@ -798,14 +764,14 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       subtitle: tech.subtitle || 'Technology Research',
       category: 'tech',
       categoryLabel: 'Technology',
-      description: `${tech.effectSummary}. Research this node in a powered Science Lab by feeding the required Science Packs.`,
+      description: `${tech.effectSummary}. Research this node in a powered Lab by feeding the required science packs.`,
       sourceSummary:
         techPrerequisites.length > 0
           ? `Requires: ${techPrerequisites.map((p) => p.name).join(', ')}`
           : 'Starter Research (No prerequisites)',
       tips: [
-        'Select this Technology in the Tech window to make it active.',
-        'Automate Science Packs into Labs or click Feed Sci to research faster.',
+        'Select this technology in the Tech window to make it active.',
+        'Automate science packs into Labs or click Feed Sci to research faster.',
       ],
       stats,
       icon: { kind: 'tech', color: '#a855f7' },
@@ -823,7 +789,7 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     seenIds.add(pediaId);
   }
 
-  // 4. World Flora, Landmark & Terrain
+  // 3. World Flora, Landmark & Terrain
   for (const w of buildWorldEntries()) {
     entries.push(w);
     seenIds.add(w.id);
@@ -845,6 +811,13 @@ export function getCapytorioPediaEntry(
 
   const direct = list.find((e) => e.id === trimmedId);
   if (direct) return direct;
+
+  // Graceful fallback if a caller passes a simulation archetype ID (e.g. 'drill', 'furnace')
+  if (Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, trimmedId)) {
+    const canonicalId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[trimmedId as CapytorioMachineType];
+    const mapped = list.find((e) => e.id === canonicalId);
+    if (mapped) return mapped;
+  }
 
   // Fallback for procedurally introduced mod items already present in the catalog or active recipes.
   // Never call getCapytorioItemMeta on arbitrary unknown IDs, as it synthesizes & mutates CAPYTORIO_ITEM_CATALOG.

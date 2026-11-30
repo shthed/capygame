@@ -1877,20 +1877,21 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     mgr.heroLocalPos.set(0, 0, 10);
     mgr.resetDachshundTrail();
 
-    // Place a complete mini-factory: 3x3 Drill on NW Iron Ore (-6, -6) -> Belt (-3, -5) + 3x3 Generator (0,-2) + 3x3 Lab (4,-2)
-    const drillPlaced = mgr.capytorioEngine.placeMachine('drill', -6, -6, 1); // Mines Iron Ore -> East (-3,-5)
-    const beltPlaced = mgr.capytorioEngine.placeMachine('belt', -3, -5, 1);
-    const genPlaced = mgr.capytorioEngine.placeMachine('generator', 0, -2, 1);
+    // Place a complete mini-factory: 3x3 Electric mining drill on NW Iron Ore (-6, -6) -> Belt (-3, -5) + 3x3 Steam engine (0,-2) + 3x3 Lab (4,-2)
+    const drillPlaced = mgr.capytorioEngine.placeMachine('electric_mining_drill', -6, -6, 1); // Mines Iron Ore -> East (-3,-5)
+    const beltPlaced = mgr.capytorioEngine.placeMachine('transport_belt', -3, -5, 1);
+    const genPlaced = mgr.capytorioEngine.placeMachine('steam_engine', 0, -2, 1);
     const labPlaced = mgr.capytorioEngine.placeMachine('lab', 4, -2, 1);
     for (let s = 0; s < 90; s++) mgr.tick(0.05);
     const snapAfterAutomation = mgr.getCapytorioSnapshot();
-    const craftgearOk = mgr.pocketCraftCapytorioRecipe('iron_gear');
-    const craftRedSciOk = mgr.pocketCraftCapytorioRecipe('automation_science');
+    mgr.capytorioEngine.takeLandingPadItemsToPocket();
+    const craftgearOk = mgr.pocketCraftCapytorioRecipe('iron_gear_wheel');
+    const craftRedSciOk = mgr.pocketCraftCapytorioRecipe('automation_science_pack');
     const sciFed = mgr.feedScienceCapytorio();
-    // Demolish generator -> 100% machine refund!
-    const gensBeforeDemolish = mgr.getCapytorioSnapshot().pocketMachines.generator ?? 0;
+    // Demolish steam engine -> 100% machine refund into unified pocketItems!
+    const gensBeforeDemolish = mgr.getCapytorioSnapshot().pocketItems.steam_engine ?? 0;
     const demolishedType = mgr.capytorioEngine.demolishAt(0, -2);
-    const gensAfterDemolish = mgr.getCapytorioSnapshot().pocketMachines.generator ?? 0;
+    const gensAfterDemolish = mgr.getCapytorioSnapshot().pocketItems.steam_engine ?? 0;
     mgr.resetCapytorioToBlankField();
 
     // Walk back overland to Sanctuary
@@ -2327,14 +2328,17 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
   await page.getByTestId('capytorio-drawer-inventory-btn').click({ force: true });
   await page.getByTestId('capytorio-drawer-inventory').waitFor({ state: 'visible', timeout: 5000 });
-  await page.getByTestId('capytorio-inv-machine-belt').click({ force: true });
+  await page.getByTestId('capytorio-inv-item-transport_belt').click({ force: true });
 
-  // Switch Factorio Crafting tab -> Logistics & Production (same Character window)
+  // Switch Factorio Crafting tab -> Logistics & Production (same Character window; no Machines tab)
   const charCraftTab = page.getByTestId('capytorio-character-tab-craft');
   if (await charCraftTab.isVisible().catch(() => false)) {
     await charCraftTab.click({ force: true });
   }
   await page.getByTestId('capytorio-craft-tab-logistics').waitFor({ state: 'visible', timeout: 5000 });
+  const hasRemovedMachinesTab = await page.evaluate(
+    () => Boolean(document.querySelector('[data-testid="capytorio-craft-tab-machines"]'))
+  );
   await page.getByTestId('capytorio-craft-tab-logistics').click({ force: true });
   await page.getByTestId('capytorio-craft-tab-production').click({ force: true });
 
@@ -2345,7 +2349,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.evaluate(() => {
     const mgr = window.__capyManager;
     if (!mgr) return;
-    mgr.capytorioEngine.placeMachine('generator', 0, 0, 1);
+    mgr.capytorioEngine.takeLandingPadItemsToPocket('coal');
+    mgr.capytorioEngine.placeMachine('steam_engine', 0, 0, 1);
     mgr.markCapytorioDirty();
   });
   await page.getByTestId('capytorio-drawer-inspect-btn').click({ force: true });
@@ -2363,7 +2368,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     mgr.capytorioEngine.hoveredGz = 0;
     const picked = mgr.pipetteCapytorioAtCursor();
 
-    // Find a lush meadow citrus tree & hand-mine it for +3 Fresh Oranges
+    // Find a lush grove tree & hand-mine it for +3 Wood + 1 bonus Fresh orange
     let treeMined = null;
     for (let gx = -20; gx <= 20 && !treeMined; gx++) {
       for (let gz = -20; gz <= 20 && !treeMined; gz++) {
@@ -2372,6 +2377,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
         }
       }
     }
+    const woodAfterMine = mgr.capytorioEngine.getPocketItemCount('wood');
     const orangeAfterMine = mgr.capytorioEngine.getPocketItemCount('orange');
 
     mgr.heroLocalPos.set(120, 0, -90);
@@ -2380,6 +2386,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       pickedTool: picked.tool,
       pickedOk: picked.picked,
       treeMined,
+      woodAfterMine,
       orangeAfterMine,
       farDistBeforeBeacon: Math.hypot(mgr.heroLocalPos.x, mgr.heroLocalPos.z),
     };
@@ -2392,7 +2399,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
   await page.evaluate(() => {
     window.__capyManager?.resetCapytorioToBlankField();
-    window.__capyManager?.setCapytorioTool('belt');
+    window.__capyManager?.setCapytorioTool('transport_belt');
   });
 
   const camBeforeToggle = await page.evaluate(() => window.__capyManager?.getCapytorioCameraMode());
@@ -2415,29 +2422,31 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   }));
   if (
     !coinsHiddenInCapytorio ||
+    hasRemovedMachinesTab ||
     camBeforeToggle !== 'oblique' ||
     camAfterToggle !== 'chase' ||
     camRestored !== 'oblique' ||
-    mwBeforeFuel !== 1.5 ||
-    mwAfterFuel < 6.0 ||
+    mwBeforeFuel < 41.0 ||
+    mwAfterFuel < 46.0 ||
     !pipetteTreeAndBeacon?.pickedOk ||
-    pipetteTreeAndBeacon.pickedTool !== 'generator' ||
-    pipetteTreeAndBeacon.treeMined !== 'orange' ||
-    pipetteTreeAndBeacon.orangeAfterMine < 3 ||
+    pipetteTreeAndBeacon.pickedTool !== 'steam_engine' ||
+    pipetteTreeAndBeacon.treeMined !== 'wood' ||
+    pipetteTreeAndBeacon.woodAfterMine < 3 ||
+    pipetteTreeAndBeacon.orangeAfterMine < 1 ||
     distAfterBeacon > 6.0 ||
-    capytorioUiStats.toolSelected !== 'belt' ||
+    capytorioUiStats.toolSelected !== 'transport_belt' ||
     capytorioUiStats.recentQuickbarSlots !== 10 ||
-    capytorioUiStats.invMachines !== 10 ||
-    capytorioUiStats.invItems < 10 ||
+    capytorioUiStats.invMachines !== 0 ||
+    capytorioUiStats.invItems < 40 ||
     !capytorioUiStats.hasMilestoneBadge ||
     capytorioUiStats.mobileOverflow
   ) {
     throw new Error(
-      `Capytorio UI Toolbar/Inventory/Camera/Inspect verification failed: coinsHidden=${coinsHiddenInCapytorio}, cam=${camBeforeToggle}->${camAfterToggle}->${camRestored}, mw=${mwBeforeFuel}->${mwAfterFuel}, pipetteTree=${JSON.stringify(pipetteTreeAndBeacon)}, distAfterBeacon=${distAfterBeacon}, stats=${JSON.stringify(capytorioUiStats)}`
+      `Capytorio UI Toolbar/Inventory/Camera/Inspect verification failed: coinsHidden=${coinsHiddenInCapytorio}, hasRemovedMachinesTab=${hasRemovedMachinesTab}, cam=${camBeforeToggle}->${camAfterToggle}->${camRestored}, mw=${mwBeforeFuel}->${mwAfterFuel}, pipetteTree=${JSON.stringify(pipetteTreeAndBeacon)}, distAfterBeacon=${distAfterBeacon}, stats=${JSON.stringify(capytorioUiStats)}`
     );
   }
   console.log(
-    `✓ Capytorio Play CTA, 68° Oblique <-> 3D Chase (${camBeforeToggle}->${camAfterToggle}), 10-Slot Quickbar, Factorio Tabs, Citrus Tree Oranges (+${pipetteTreeAndBeacon.orangeAfterMine}), Coal Fueling (${mwBeforeFuel}->${mwAfterFuel}MW), Smart Pipette [Q], Zero CapyCoins & Beacon [H] verified!`
+    `✓ Capytorio Play CTA, 68° Oblique <-> 3D Chase (${camBeforeToggle}->${camAfterToggle}), 10-Slot Quickbar, Factorio Tabs, Grove Tree Wood (+${pipetteTreeAndBeacon.woodAfterMine} wood, +${pipetteTreeAndBeacon.orangeAfterMine} orange), Steam Engine Fueling (${mwBeforeFuel}->${mwAfterFuel}MW), Smart Pipette [Q], Zero CapyCoins & Beacon [H] verified!`
   );
 
   if (consoleErrors.length > 0) {

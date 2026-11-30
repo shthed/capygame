@@ -4,6 +4,7 @@ import {
   CAPYTORIO_CHEST_MAX_ITEMS,
   CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_FUEL_BURN_SECONDS,
+  CAPYTORIO_FUEL_PRIORITY_ORDER,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
@@ -14,6 +15,8 @@ import {
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_STARTER_POCKET_BUILDINGS,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
@@ -60,7 +63,6 @@ import {
 } from './capytorio/FactorioMapExchangeCodec';
 import {
   cancelCraftQueueItem as cancelCraftQueueItemInHost,
-  enqueueMachineCraft as enqueueMachineCraftInHost,
   enqueuePocketCraft as enqueuePocketCraftInHost,
   getMaxAffordableCraftBatches as getMaxAffordableCraftBatchesInHost,
   stepCraftingQueue as stepCraftingQueueInHost,
@@ -149,47 +151,43 @@ export interface SmartBeltDragStepResult {
 export type CapytorioPlaceableToolId = CapytorioMachineType | CapytorioItemId;
 
 export interface CapytorioPlaceableSpec {
-  id: string;
+  id: CapytorioItemId;
   baseType: CapytorioMachineType;
-  isBaseMachine: boolean;
   name: string;
   shortName: string;
   description: string;
   tierMult: number;
   tintHex: number;
+  hotkey: string;
 }
 
 export function resolveCapytorioPlaceableSpec(toolId: string): CapytorioPlaceableSpec | null {
-  if (Object.prototype.hasOwnProperty.call(CAPYTORIO_MACHINE_SPECS, toolId)) {
-    const mType = toolId as CapytorioMachineType;
-    const spec = CAPYTORIO_MACHINE_SPECS[mType];
-    return {
-      id: mType,
-      baseType: mType,
-      isBaseMachine: true,
-      name: spec.name,
-      shortName: spec.shortName,
-      description: spec.description,
-      tierMult: 1.0,
-      tintHex: spec.colorHex,
-    };
-  }
-  const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[toolId];
-  if (mapping) {
-    const baseSpec = CAPYTORIO_MACHINE_SPECS[mapping.baseType];
-    const meta = getCapytorioItemMeta(toolId);
-    return {
-      id: toolId,
-      baseType: mapping.baseType,
-      isBaseMachine: false,
-      name: meta.name,
-      shortName: meta.shortName,
-      description: `${meta.name} (${baseSpec.shortName} · ${mapping.tierMult.toFixed(1)}x speed)`,
-      tierMult: mapping.tierMult,
-      tintHex: mapping.tintHex ?? meta.colorHex,
-    };
-  }
-  return null;
+  const canonicalId = Object.prototype.hasOwnProperty.call(
+    CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+    toolId
+  )
+    ? toolId
+    : Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, toolId)
+      ? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[toolId as CapytorioMachineType]
+      : null;
+  if (!canonicalId) return null;
+  const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[canonicalId];
+  if (!mapping) return null;
+  const baseSpec = CAPYTORIO_MACHINE_SPECS[mapping.baseType];
+  const meta = getCapytorioItemMeta(canonicalId);
+  const isCanonicalStarter = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[mapping.baseType] === canonicalId;
+  return {
+    id: canonicalId,
+    baseType: mapping.baseType,
+    name: meta.name,
+    shortName: meta.shortName,
+    description: isCanonicalStarter
+      ? baseSpec.description
+      : `${meta.name} (${baseSpec.shortName} · ${mapping.tierMult.toFixed(1)}x speed)`,
+    tierMult: mapping.tierMult,
+    tintHex: mapping.tintHex ?? meta.colorHex,
+    hotkey: baseSpec.hotkey,
+  };
 }
 
 export type CapytorioBeltCurveShape = 'straight' | 'curve_from_left' | 'curve_from_right';
@@ -256,9 +254,8 @@ export interface CapytorioEntitySettingsClipboard {
 
 export interface CapytorioCraftQueueItem {
   uid: number;
-  kind: 'recipe' | 'machine';
+  kind: 'recipe';
   recipeId?: CapytorioRecipeId;
-  machineType?: CapytorioMachineType;
   resultId: string;
   resultName: string;
   resultCountPerBatch: number;
@@ -298,6 +295,7 @@ export interface CapytorioMachine {
   targetBeltUid?: number;
   holdingItem: CapytorioItemId | null;
   splitterToggle: number;
+  splitterHeroToggle?: number;
   splitterInputToggle?: number;
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
@@ -329,7 +327,7 @@ export interface CapytorioMilestoneStatus {
 }
 
 export interface CapytorioSerializedState {
-  version: 2;
+  version: 3;
   mapGen: CapytorioMapGenConfig;
   machines: Array<{
     type: CapytorioMachineType;
@@ -369,7 +367,6 @@ export interface CapytorioSerializedState {
   harvestedTrees?: string[];
   recentTools?: string[];
   pocketItems: Partial<Record<CapytorioItemId, number>>;
-  pocketMachines: Partial<Record<CapytorioMachineType, number>>;
   landingPadStorage?: Partial<Record<CapytorioItemId, number>>;
   unlockedTechs: CapytorioTechId[];
   activeTechId: CapytorioTechId | null;
@@ -604,7 +601,6 @@ export interface CapytorioUiSnapshot {
     variantItemId?: CapytorioItemId;
   };
   pocketItems: Partial<Record<CapytorioItemId, number>>;
-  pocketMachines: Partial<Record<CapytorioMachineType, number>>;
   landingPadStorage: Partial<Record<CapytorioItemId, number>>;
   landingPadStoredCount: number;
   activeTechId: CapytorioTechId | null;
@@ -653,7 +649,7 @@ export interface CapytorioUiSnapshot {
   mapGen: CapytorioMapGenConfig;
   craftingQueue: Array<{
     uid: number;
-    kind: 'recipe' | 'machine';
+    kind: 'recipe';
     resultId: string;
     resultName: string;
     remainingCount: number;
@@ -723,7 +719,7 @@ export function getCapytorioToolFootprint(
 ): { width: number; height: number } {
   const spec = resolveCapytorioPlaceableSpec(toolId);
   if (!spec) return { width: 1, height: 1 };
-  return getCapytorioFootprint(spec.baseType, spec.isBaseMachine ? undefined : spec.id, dir);
+  return getCapytorioFootprint(spec.baseType, spec.id, dir);
 }
 
 /**
@@ -864,7 +860,7 @@ function getDefaultTechId(): CapytorioTechId | null {
 }
 
 function getDefaultAssemblerRecipeId(): CapytorioRecipeId {
-  const ironGear = RECIPE_BY_ID.get('iron_gear');
+  const ironGear = RECIPE_BY_ID.get('iron_gear_wheel');
   if (ironGear && ironGear.station === 'assembler' && ironGear.unlockedByDefault) {
     return ironGear.id;
   }
@@ -872,7 +868,15 @@ function getDefaultAssemblerRecipeId(): CapytorioRecipeId {
     const r = CAPYTORIO_RECIPES[i];
     if (r.station === 'assembler' && r.unlockedByDefault) return r.id;
   }
-  return CAPYTORIO_RECIPES[0]?.id ?? 'iron_gear';
+  return CAPYTORIO_RECIPES[0]?.id ?? 'iron_gear_wheel';
+}
+
+function isCapytorioFuelItem(item: CapytorioItemId): boolean {
+  return Object.prototype.hasOwnProperty.call(CAPYTORIO_FUEL_BURN_SECONDS, item);
+}
+
+function getCapytorioFuelBurnSeconds(item: CapytorioItemId): number {
+  return (CAPYTORIO_FUEL_BURN_SECONDS as Record<string, number>)[item] ?? 0;
 }
 
 export interface CapytorioModuleModifiers {
@@ -919,7 +923,6 @@ export class CapytorioFactoryEngine {
   private readonly demoOreOverrides = new Map<string, { resource: CapytorioItemId; initialAmount: number }>();
   private readonly harvestedTrees = new Set<string>();
   private readonly pocketItems: Partial<Record<CapytorioItemId, number>> = {};
-  private readonly pocketMachines: Partial<Record<CapytorioMachineType, number>> = {};
   public readonly landingPadStorage: Partial<Record<CapytorioItemId, number>> = {};
   private readonly unlockedTechs = new Set<CapytorioTechId>();
   private readonly completedMilestones = new Set<string>();
@@ -1024,7 +1027,6 @@ export class CapytorioFactoryEngine {
     const self = this;
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
-      pocketMachines: this.pocketMachines,
       craftingQueue: this.craftingQueue,
       get totalProduced() {
         return self.totalProduced;
@@ -1049,7 +1051,6 @@ export class CapytorioFactoryEngine {
     this.blueprintHost = {
       machines: this.machines,
       pocketItems: this.pocketItems,
-      pocketMachines: this.pocketMachines,
       presetBlueprints: this.presetBlueprints,
       previewSelectedKeys: this.previewSelectedKeys,
       get clipboardToolState() {
@@ -1111,7 +1112,6 @@ export class CapytorioFactoryEngine {
       oreRemainingOverrides: this.oreRemainingOverrides,
       harvestedTrees: this.harvestedTrees,
       pocketItems: this.pocketItems,
-      pocketMachines: this.pocketMachines,
       landingPadStorage: this.landingPadStorage,
       unlockedTechs: this.unlockedTechs,
       completedMilestones: this.completedMilestones,
@@ -1232,7 +1232,7 @@ export class CapytorioFactoryEngine {
       },
     };
 
-    if (initialState && initialState.version === 2) {
+    if (initialState && initialState.version === 3) {
       this.hydrate(initialState);
     } else {
       this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
@@ -1388,10 +1388,14 @@ export class CapytorioFactoryEngine {
     for (const k of Object.keys(this.landingPadStorage) as CapytorioItemId[]) {
       delete this.landingPadStorage[k];
     }
-    for (const m of CAPYTORIO_HOTBAR_ORDER) {
-      this.pocketMachines[m] = CAPYTORIO_MACHINE_SPECS[m].starterCount;
+    for (const [itemId, qty] of Object.entries(CAPYTORIO_STARTER_POCKET_BUILDINGS) as Array<
+      [CapytorioItemId, number]
+    >) {
+      if (qty > 0) {
+        this.pocketItems[itemId] = qty;
+      }
     }
-    // Starter crafting supplies live inside the Landing Pad storage chest at (0, 0) so kids can
+    // Starter crafting supplies live inside the Landing Pad storage chest at (0, 0) so players can
     // inspect, grab, or feed them straight out of the powered home pad.
     for (const [itemId, qty] of Object.entries(CAPYTORIO_LANDING_PAD_STARTER_ITEMS) as Array<
       [CapytorioItemId, number]
@@ -1437,14 +1441,16 @@ export class CapytorioFactoryEngine {
   }
 
   public recordRecentTool(toolId: string): void {
-    if (!resolveCapytorioPlaceableSpec(toolId)) return;
-    if (this.recentTools[0] === toolId && this.recentTools.length === MAX_RECENT_CAPYTORIO_TOOLS) {
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+    if (!resolved) return;
+    const canonical = resolved.id;
+    if (this.recentTools[0] === canonical && this.recentTools.length === MAX_RECENT_CAPYTORIO_TOOLS) {
       return;
     }
-    const next: string[] = [toolId];
+    const next: string[] = [canonical];
     for (let i = 0; i < this.recentTools.length && next.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
-      const existing = this.recentTools[i];
-      if (existing !== toolId && resolveCapytorioPlaceableSpec(existing)) {
+      const existing = resolveCapytorioPlaceableSpec(this.recentTools[i])?.id;
+      if (existing && existing !== canonical && !next.includes(existing)) {
         next.push(existing);
       }
     }
@@ -1462,10 +1468,11 @@ export class CapytorioFactoryEngine {
       this.selectedTool = toolId;
       return true;
     }
-    if (!resolveCapytorioPlaceableSpec(toolId)) return false;
-    this.selectedTool = toolId;
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+    if (!resolved) return false;
+    this.selectedTool = resolved.id;
     if (promoteToRecent) {
-      this.recordRecentTool(toolId);
+      this.recordRecentTool(resolved.id);
     }
     return true;
   }
@@ -1483,7 +1490,8 @@ export class CapytorioFactoryEngine {
     if (!this.hasTreeAt(gx, gz)) return false;
     this.harvestedTrees.add(tileKey(gx, gz));
     this.topologyRevision++;
-    this.addPocketItem('orange', 3);
+    this.addPocketItem('wood', 3);
+    this.addPocketItem('orange', 1);
     this.score += 6;
     return true;
   }
@@ -1541,34 +1549,10 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
-  public getPocketMachineCount(type: CapytorioMachineType): number {
-    return this.pocketMachines[type] ?? 0;
-  }
-
-  public canAffordMachineCraft(type: CapytorioMachineType): boolean {
-    const cost = CAPYTORIO_MACHINE_SPECS[type].craftCost;
-    for (const [itemId, amt] of Object.entries(cost) as Array<[CapytorioItemId, number]>) {
-      if (this.getPocketItemCount(itemId) < amt) return false;
-    }
-    return true;
-  }
-
-  public craftMachineIntoPocket(type: CapytorioMachineType): boolean {
-    if (!this.canAffordMachineCraft(type)) return false;
-    const cost = CAPYTORIO_MACHINE_SPECS[type].craftCost;
-    for (const [itemId, amt] of Object.entries(cost) as Array<[CapytorioItemId, number]>) {
-      this.consumePocketItem(itemId, amt);
-    }
-    this.pocketMachines[type] = (this.pocketMachines[type] ?? 0) + 1;
-    this.recordRecentTool(type);
-    return true;
-  }
-
   public getPlaceableToolCount(toolId: string): number {
-    if (Object.prototype.hasOwnProperty.call(CAPYTORIO_MACHINE_SPECS, toolId)) {
-      return this.getPocketMachineCount(toolId as CapytorioMachineType);
-    }
-    return this.getPocketItemCount(toolId);
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+    if (!resolved) return this.getPocketItemCount(toolId);
+    return this.getPocketItemCount(resolved.id);
   }
 
   public isRecipeUnlocked(recipeId: CapytorioRecipeId): boolean {
@@ -1599,26 +1583,26 @@ export class CapytorioFactoryEngine {
 
   public getCraftSpeedMultiplier(): number {
     let mult = this.configCraftSpeedMult;
-    if (this.unlockedTechs.has('automation_1')) mult *= 1.25;
-    if (this.unlockedTechs.has('metallurgy_foundry')) mult *= 1.2;
+    if (this.unlockedTechs.has('automation')) mult *= 1.25;
+    if (this.unlockedTechs.has('advanced_material_processing_2')) mult *= 1.2;
     return mult;
   }
 
   public getBeltSpeedTilesPerSec(): number {
     let mult = 1.65 * this.configBeltSpeedMult;
-    if (this.unlockedTechs.has('logistics_turbo')) mult *= 1.45;
+    if (this.unlockedTechs.has('logistics_2')) mult *= 1.45;
     return mult;
   }
 
   public getInserterStackSize(): number {
-    if (this.unlockedTechs.has('electromagnetics_stack')) return 3;
-    if (this.unlockedTechs.has('logistics_turbo')) return 2;
+    if (this.unlockedTechs.has('rocket_silo')) return 3;
+    if (this.unlockedTechs.has('logistics_2')) return 2;
     return 1;
   }
 
   public getProductivityBonusFraction(): number {
     let bonus = 0;
-    if (this.unlockedTechs.has('metallurgy_foundry')) bonus += 0.25;
+    if (this.unlockedTechs.has('advanced_material_processing_2')) bonus += 0.25;
     bonus += this.rocketLaunches * 0.15;
     return bonus;
   }
@@ -1642,21 +1626,12 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < rec.ingredients.length; i++) {
         this.consumePocketItem(rec.ingredients[i].item, rec.ingredients[i].count);
       }
-      if (Object.prototype.hasOwnProperty.call(CAPYTORIO_MACHINE_SPECS, rec.result)) {
-        const mType = rec.result as CapytorioMachineType;
-        this.pocketMachines[mType] = (this.pocketMachines[mType] ?? 0) + rec.resultCount;
-      } else {
-        this.addPocketItem(rec.result, rec.resultCount);
-      }
+      this.addPocketItem(rec.result, rec.resultCount);
       this.totalProduced += rec.resultCount;
       this.score += 5 * rec.resultCount;
       craftedAny = true;
     }
-    if (
-      craftedAny &&
-      (Object.prototype.hasOwnProperty.call(CAPYTORIO_MACHINE_SPECS, rec.result) ||
-        CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result])
-    ) {
+    if (craftedAny && CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
       this.recordRecentTool(rec.result);
     }
     return craftedAny;
@@ -1672,11 +1647,10 @@ export class CapytorioFactoryEngine {
   }
 
   public getMaxAffordableCraftBatches(
-    kind: 'recipe' | 'machine',
-    id: string,
+    recipeId: CapytorioRecipeId,
     cap: number = 25
   ): number {
-    return getMaxAffordableCraftBatchesInHost(this.craftingQueueHost, kind, id, cap);
+    return getMaxAffordableCraftBatchesInHost(this.craftingQueueHost, recipeId, cap);
   }
 
   public enqueuePocketCraft(
@@ -1684,13 +1658,6 @@ export class CapytorioFactoryEngine {
     batches: number = 1
   ): { ok: boolean; queuedBatches: number; queuedIntermediates: number } {
     return enqueuePocketCraftInHost(this.craftingQueueHost, recipeId, batches);
-  }
-
-  public enqueueMachineCraft(
-    type: CapytorioMachineType,
-    count: number = 1
-  ): { ok: boolean; queuedBatches: number; queuedIntermediates: number } {
-    return enqueueMachineCraftInHost(this.craftingQueueHost, type, count);
   }
 
   public cancelCraftQueueItem(uid: number): { ok: boolean; cancelledCount: number } {
@@ -1709,7 +1676,7 @@ export class CapytorioFactoryEngine {
       return res;
     }
     if (this.harvestTreeAt(gx, gz)) {
-      return 'orange';
+      return 'wood';
     }
     return null;
   }
@@ -1726,16 +1693,16 @@ export class CapytorioFactoryEngine {
       return { ok: false, reason: `Unknown building: ${toolOrType}` };
     }
     const baseType = resolved.baseType;
-    const variantItemId = resolved.isBaseMachine ? undefined : resolved.id;
+    const variantItemId = resolved.id;
     const fp = getCapytorioFootprint(baseType, variantItemId, dir);
 
     const key = tileKey(gx, gz);
     const allowReplaceBelts = baseType === 'splitter';
     const existingAnchor = this.machines.get(key);
     if (existingAnchor) {
-      const sameTool =
-        existingAnchor.type === baseType &&
-        (existingAnchor.variantItemId ?? existingAnchor.type) === (variantItemId ?? baseType);
+      const existingVariant =
+        existingAnchor.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existingAnchor.type];
+      const sameTool = existingAnchor.type === baseType && existingVariant === variantItemId;
       if (sameTool) {
         const rotated = this.rotateMachineAt(existingAnchor.gx, existingAnchor.gz);
         if (rotated !== null) {
@@ -1780,46 +1747,35 @@ export class CapytorioFactoryEngine {
       );
       if (!ore) {
         if (isPumpjack) {
-          return { ok: false, reason: 'Pumpjacks must be placed over a Crude Oil spot' };
+          return { ok: false, reason: 'Pumpjacks must be placed over a crude oil spot' };
         }
         const oilOnly = this.findFirstOreInFootprint(gx, gz, fp.width, fp.height, 'oil');
         return {
           ok: false,
           reason: oilOnly
-            ? 'Use a Pumpjack to extract Crude Oil spots'
-            : 'Mining Drills must cover at least one solid ore tile',
+            ? 'Use a pumpjack to extract crude oil spots'
+            : 'Electric mining drills must cover at least one solid ore tile',
         };
       }
     }
 
-    if (resolved.isBaseMachine) {
-      const inPocket = this.getPocketMachineCount(baseType);
-      if (inPocket > 0) {
-        this.pocketMachines[baseType] = inPocket - 1;
-      } else if (!this.craftMachineIntoPocket(baseType)) {
-        return { ok: false, reason: `Need materials to craft ${resolved.name}` };
-      } else {
-        this.pocketMachines[baseType] = Math.max(0, (this.pocketMachines[baseType] ?? 1) - 1);
-      }
+    const itemQty = this.getPocketItemCount(resolved.id);
+    if (itemQty > 0) {
+      this.consumePocketItem(resolved.id, 1);
     } else {
-      const itemQty = this.getPocketItemCount(resolved.id);
-      if (itemQty > 0) {
-        this.consumePocketItem(resolved.id, 1);
-      } else {
-        let autoCrafted = false;
-        for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
-          const rec = CAPYTORIO_RECIPES[i];
-          if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
-            autoCrafted = this.pocketCraftRecipe(rec.id, 1);
-            if (autoCrafted) {
-              this.consumePocketItem(resolved.id, 1);
-            }
-            break;
+      let autoCrafted = false;
+      for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+        const rec = CAPYTORIO_RECIPES[i];
+        if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+          autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+          if (autoCrafted) {
+            this.consumePocketItem(resolved.id, 1);
           }
+          break;
         }
-        if (!autoCrafted) {
-          return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
-        }
+      }
+      if (!autoCrafted) {
+        return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
       }
     }
 
@@ -2410,13 +2366,10 @@ export class CapytorioFactoryEngine {
     if (!m) return null;
     const anchorKey = tileKey(m.gx, m.gz);
     const beforeSnap = this.snapshotMachineForUndo(m);
-    const resolved = resolveCapytorioPlaceableSpec(m.variantItemId ?? m.type);
-    // 100% friendly refund of machine/variant item + buffered items + belt items
-    if (m.variantItemId) {
-      this.addPocketItem(m.variantItemId, 1);
-    } else {
-      this.pocketMachines[m.type] = (this.pocketMachines[m.type] ?? 0) + 1;
-    }
+    const refundItemId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
+    const resolved = resolveCapytorioPlaceableSpec(refundItemId);
+    // 100% friendly refund of building item + buffered items + belt items
+    this.addPocketItem(refundItemId, 1);
     for (const [k, v] of Object.entries(m.inputBuffer) as Array<[CapytorioItemId, number]>) {
       if (v > 0) this.addPocketItem(k, v);
     }
@@ -2585,7 +2538,9 @@ export class CapytorioFactoryEngine {
     const startBeltDir =
       startMachine && startMachine.type === 'belt' ? startMachine.dir : null;
     return {
-      toolId: isCapytorioBeltToolId(toolId) ? toolId : 'belt',
+      toolId: isCapytorioBeltToolId(toolId)
+        ? (resolveCapytorioPlaceableSpec(toolId)?.id ?? 'transport_belt')
+        : 'transport_belt',
       allowPlace,
       startGx,
       startGz,
@@ -2742,7 +2697,7 @@ export class CapytorioFactoryEngine {
     return {
       gx: m.gx,
       gz: m.gz,
-      toolId: m.variantItemId ?? m.type,
+      toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
       baseType: m.type,
       dir: m.dir,
       recipeId: m.recipeId,
@@ -2849,17 +2804,16 @@ export class CapytorioFactoryEngine {
 
   private restoreMachineSnapshotFromPocket(snap: CapytorioMachineUndoSnapshot): boolean {
     const key = tileKey(snap.gx, snap.gz);
-    const snapFp = getCapytorioFootprint(
-      snap.baseType,
-      snap.toolId === snap.baseType ? undefined : snap.toolId,
-      snap.dir
-    );
-    const allowWater = snap.toolId === 'offshore_pump';
+    const snapVariantId =
+      resolveCapytorioPlaceableSpec(snap.toolId)?.id ??
+      CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[snap.baseType];
+    const snapFp = getCapytorioFootprint(snap.baseType, snapVariantId, snap.dir);
+    const allowWater = snapVariantId === 'offshore_pump';
     const existing = this.machines.get(key);
     if (existing) {
-      const sameTool =
-        existing.type === snap.baseType &&
-        (existing.variantItemId ?? existing.type) === snap.toolId;
+      const existingVariant =
+        existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
+      const sameTool = existing.type === snap.baseType && existingVariant === snapVariantId;
       if (sameTool) {
         // Check footprint clearance before rotating asymmetric buildings (e.g., 2x1 <-> 1x2)
         if (!this.canFootprintFit(existing.gx, existing.gz, snapFp.width, snapFp.height, existing, allowWater)) {
@@ -3283,23 +3237,12 @@ export class CapytorioFactoryEngine {
       });
 
       // 2. Provision exact kit counts needed so the sample mall builds completely on demand
-      const neededBase = new Map<CapytorioMachineType, number>();
       const neededItems = new Map<CapytorioItemId, number>();
       for (let i = 0; i < plan.length; i++) {
         const resolved = resolveCapytorioPlaceableSpec(plan[i].toolId);
         if (!resolved) continue;
-        if (resolved.isBaseMachine) {
-          neededBase.set(resolved.baseType, (neededBase.get(resolved.baseType) ?? 0) + 1);
-        } else {
-          neededItems.set(resolved.id, (neededItems.get(resolved.id) ?? 0) + 1);
-        }
+        neededItems.set(resolved.id, (neededItems.get(resolved.id) ?? 0) + 1);
       }
-      neededBase.forEach((reqCount, baseType) => {
-        const have = this.pocketMachines[baseType] ?? 0;
-        if (have < reqCount) {
-          this.pocketMachines[baseType] = reqCount;
-        }
-      });
       neededItems.forEach((reqCount, itemId) => {
         const have = this.getPocketItemCount(itemId);
         if (have < reqCount) {
@@ -3426,7 +3369,7 @@ export class CapytorioFactoryEngine {
 
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      const toolId = m.variantItemId ?? m.type;
+      const toolId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
       entries.push({
         dx: m.gx - anchorGx,
         dz: m.gz - anchorGz,
@@ -3553,7 +3496,7 @@ export class CapytorioFactoryEngine {
   } {
     const existing = this.getMachineAt(gx, gz);
     if (existing) {
-      const toolId = existing.variantItemId ?? existing.type;
+      const toolId = existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
       this.selectedTool = toolId;
       this.selectedDir = existing.dir;
       this.inspectedKey = tileKey(existing.gx, existing.gz);
@@ -3573,7 +3516,7 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Manually loads coal, yuzu_sap, or orange bio-fuel from pocket into a Steam Generator,
+   * Manually loads solid or nuclear fuel from pocket into a Steam engine,
    * igniting immediately if idle so power output surges from 1.5 MW -> 6.0 MW.
    */
   public insertPocketFuelToGenerator(gx: number, gz: number, maxAmount: number = 5): number {
@@ -3581,15 +3524,8 @@ export class CapytorioFactoryEngine {
     if (!m || !isCapytorioFuelGenerator(m)) return 0;
 
     let loaded = 0;
-    const fuels: readonly CapytorioItemId[] = [
-      'uranium_fuel_cell',
-      'solid_fuel',
-      'coal',
-      'yuzu_sap',
-      'orange',
-    ];
-    for (let f = 0; f < fuels.length && loaded < maxAmount; f++) {
-      const fuelId = fuels[f];
+    for (let f = 0; f < CAPYTORIO_FUEL_PRIORITY_ORDER.length && loaded < maxAmount; f++) {
+      const fuelId = CAPYTORIO_FUEL_PRIORITY_ORDER[f];
       const curBuf = m.inputBuffer[fuelId] ?? 0;
       const avail = this.getPocketItemCount(fuelId);
       const take = Math.min(maxAmount - loaded, 16 - curBuf, avail);
@@ -3600,26 +3536,15 @@ export class CapytorioFactoryEngine {
     }
 
     if (m.fuelTimer <= 0) {
-      if ((m.inputBuffer.uranium_fuel_cell ?? 0) > 0) {
-        m.inputBuffer.uranium_fuel_cell = (m.inputBuffer.uranium_fuel_cell ?? 1) - 1;
-        if (m.inputBuffer.uranium_fuel_cell <= 0) delete m.inputBuffer.uranium_fuel_cell;
-        m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.uranium_fuel_cell;
-      } else if ((m.inputBuffer.solid_fuel ?? 0) > 0) {
-        m.inputBuffer.solid_fuel = (m.inputBuffer.solid_fuel ?? 1) - 1;
-        if (m.inputBuffer.solid_fuel <= 0) delete m.inputBuffer.solid_fuel;
-        m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel;
-      } else if ((m.inputBuffer.coal ?? 0) > 0) {
-        m.inputBuffer.coal = (m.inputBuffer.coal ?? 1) - 1;
-        if (m.inputBuffer.coal <= 0) delete m.inputBuffer.coal;
-        m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.coal;
-      } else if ((m.inputBuffer.yuzu_sap ?? 0) > 0) {
-        m.inputBuffer.yuzu_sap = (m.inputBuffer.yuzu_sap ?? 1) - 1;
-        if (m.inputBuffer.yuzu_sap <= 0) delete m.inputBuffer.yuzu_sap;
-        m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.yuzu_sap;
-      } else if ((m.inputBuffer.orange ?? 0) > 0) {
-        m.inputBuffer.orange = (m.inputBuffer.orange ?? 1) - 1;
-        if (m.inputBuffer.orange <= 0) delete m.inputBuffer.orange;
-        m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.orange;
+      for (let f = 0; f < CAPYTORIO_FUEL_PRIORITY_ORDER.length; f++) {
+        const fuelId = CAPYTORIO_FUEL_PRIORITY_ORDER[f];
+        const cur = m.inputBuffer[fuelId] ?? 0;
+        if (cur > 0) {
+          if (cur <= 1) delete m.inputBuffer[fuelId];
+          else m.inputBuffer[fuelId] = cur - 1;
+          m.fuelTimer = getCapytorioFuelBurnSeconds(fuelId);
+          break;
+        }
       }
     }
     if (loaded > 0) {
@@ -3651,7 +3576,7 @@ export class CapytorioFactoryEngine {
       if (preferredItemId) {
         const qty = this.getPocketItemCount(preferredItemId);
         const spec = getCapytorioSmeltSpec(preferredItemId);
-        if (qty > 0 && spec) {
+        if (qty > 0 && spec && this.isRecipeUnlocked(spec.recipeId)) {
           const cur = m.inputBuffer[preferredItemId] ?? 0;
           const take = Math.min(qty, batches * spec.inputCount, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur);
           if (take > 0 && this.consumePocketItem(preferredItemId, take)) {
@@ -3663,7 +3588,7 @@ export class CapytorioFactoryEngine {
       for (const [itemId, qty] of Object.entries(this.pocketItems) as Array<[CapytorioItemId, number]>) {
         if (!qty || qty <= 0) continue;
         const spec = getCapytorioSmeltSpec(itemId);
-        if (!spec) continue;
+        if (!spec || !this.isRecipeUnlocked(spec.recipeId)) continue;
         const cur = m.inputBuffer[itemId] ?? 0;
         const take = Math.min(qty, batches * spec.inputCount, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur);
         if (take > 0 && this.consumePocketItem(itemId, take)) {
@@ -3939,7 +3864,7 @@ export class CapytorioFactoryEngine {
     if (!consumedPart) {
       return {
         ok: false,
-        reason: 'Assemble 1 Rocket Launch Core (rocket_part) or complete Rocket Productivity research to launch!',
+        reason: 'Assemble 1 Rocket part (rocket_part) or complete Rocket part productivity research to launch!',
         rocketLaunches: this.rocketLaunches,
       };
     }
@@ -3948,7 +3873,7 @@ export class CapytorioFactoryEngine {
     this.score += 500;
     this.evaluateMilestones(callbacks);
     callbacks?.onTechCompleted?.(
-      'rocket_silo_prod',
+      'rocket_part_productivity',
       'Orbital Yuzu Rocket Launch',
       15,
       0,
@@ -3958,6 +3883,21 @@ export class CapytorioFactoryEngine {
       ok: true,
       rocketLaunches: this.rocketLaunches,
     };
+  }
+
+  private countPocketSciencePacks(): number {
+    return (
+      (this.pocketItems.automation_science_pack ?? 0) +
+      (this.pocketItems.logistic_science_pack ?? 0) +
+      (this.pocketItems.military_science_pack ?? 0) +
+      (this.pocketItems.chemical_science_pack ?? 0) +
+      (this.pocketItems.production_science_pack ?? 0) +
+      (this.pocketItems.utility_science_pack ?? 0) +
+      (this.pocketItems.space_science_pack ?? 0) +
+      (this.pocketItems.metallurgic_science_pack ?? 0) +
+      (this.pocketItems.agricultural_science_pack ?? 0) +
+      (this.pocketItems.electromagnetic_science_pack ?? 0)
+    );
   }
 
   private hasAnyTechDelivered(): boolean {
@@ -3972,12 +3912,7 @@ export class CapytorioFactoryEngine {
     callbacks?: CapytorioStepCallbacks
   ): void {
     if (this.completedMilestones.size >= 6) return;
-    const totalSci =
-      (this.pocketItems.automation_science ?? 0) +
-      (this.pocketItems.logistic_science ?? 0) +
-      (this.pocketItems.metallurgic_science ?? 0) +
-      (this.pocketItems.agricultural_science ?? 0) +
-      (this.pocketItems.electromagnetic_science ?? 0);
+    const totalSci = this.countPocketSciencePacks();
     const totalOreMined =
       (this.pocketItems.iron_ore ?? 0) +
       (this.pocketItems.copper_ore ?? 0) +
@@ -4029,12 +3964,7 @@ export class CapytorioFactoryEngine {
       } else if (isCapytorioResearchLab(m)) labCount++;
     }
 
-    const totalSci =
-      (this.pocketItems.automation_science ?? 0) +
-      (this.pocketItems.logistic_science ?? 0) +
-      (this.pocketItems.metallurgic_science ?? 0) +
-      (this.pocketItems.agricultural_science ?? 0) +
-      (this.pocketItems.electromagnetic_science ?? 0);
+    const totalSci = this.countPocketSciencePacks();
     const totalOreMined =
       (this.pocketItems.iron_ore ?? 0) +
       (this.pocketItems.copper_ore ?? 0) +
@@ -4046,34 +3976,34 @@ export class CapytorioFactoryEngine {
     const defs: Array<{ id: string; label: string; hint: string; met: boolean }> = [
       {
         id: 'mine_ore',
-        label: 'Mine Starter Ore',
+        label: 'Mine starter ore',
         hint: 'Press [E] over a glowing ore seam or drill it',
         met: this.completedMilestones.has('mine_ore') || totalOreMined >= 2 || drillCount >= 1,
       },
       {
         id: 'place_drill',
-        label: 'Place Mining Drill',
-        hint: 'Equip Drill [1] and click on NW Iron or NE Copper',
+        label: 'Place electric mining drill',
+        hint: 'Equip Electric mining drill [1] and click on iron or copper ore',
         met: this.completedMilestones.has('place_drill') || drillCount >= 1,
       },
       {
         id: 'lay_belts',
-        label: 'Run Conveyor Line',
-        hint: 'Select Belt [2] & drag across 3 tiles from a drill',
+        label: 'Run conveyor line',
+        hint: 'Select Transport belt [2] & drag across 3 tiles from a drill',
         met: this.completedMilestones.has('lay_belts') || beltCount >= 3,
       },
       {
         id: 'smelt_power',
-        label: 'Smelt & Power Grid',
-        hint: 'Place a Furnace [4] or fuel Coal Generator [6]',
+        label: 'Smelt & power grid',
+        hint: 'Place an Electric furnace [4] or fuel Steam engine [6]',
         met:
           this.completedMilestones.has('smelt_power') ||
           (furnaceOrGenActive && this.totalProduced >= 2),
       },
       {
         id: 'research_lab',
-        label: 'Automate Science Lab',
-        hint: 'Craft Science Packs, place Lab [7] & click Feed Sci',
+        label: 'Automate lab research',
+        hint: 'Craft science packs, place Lab [7] & click Feed Sci',
         met:
           this.completedMilestones.has('research_lab') ||
           this.unlockedTechs.size >= 1 ||
@@ -4081,8 +4011,8 @@ export class CapytorioFactoryEngine {
       },
       {
         id: 'launch_rocket',
-        label: 'Launch Yuzu Rocket',
-        hint: 'Reach Rocket Productivity & launch into orbit',
+        label: 'Launch orbital rocket',
+        hint: 'Reach Rocket part productivity & launch into orbit',
         met: this.completedMilestones.has('launch_rocket') || this.rocketLaunches >= 1,
       },
     ];
@@ -4283,12 +4213,15 @@ export class CapytorioFactoryEngine {
       const rightOutGz = rightGz + fwdDz;
       const leftOutM = this.getMachineAt(leftOutGx, leftOutGz);
       const rightOutM = this.getMachineAt(rightOutGx, rightOutGz);
+      const oppDir = (m.dir + 2) & 3;
       const leftHasBelt =
         leftOutM !== undefined &&
-        (leftOutM.type === 'belt' || leftOutM.type === 'splitter' || leftOutM.type === 'tunnel');
+        (leftOutM.type === 'belt' || leftOutM.type === 'splitter' || leftOutM.type === 'tunnel') &&
+        leftOutM.dir !== oppDir;
       const rightHasBelt =
         rightOutM !== undefined &&
-        (rightOutM.type === 'belt' || rightOutM.type === 'splitter' || rightOutM.type === 'tunnel');
+        (rightOutM.type === 'belt' || rightOutM.type === 'splitter' || rightOutM.type === 'tunnel') &&
+        rightOutM.dir !== oppDir;
       const leftOpen = leftHasBelt || (!leftOutM && !this.isTileWater(leftOutGx, leftOutGz));
       const rightOpen = rightHasBelt || (!rightOutM && !this.isTileWater(rightOutGx, rightOutGz));
 
@@ -4314,9 +4247,10 @@ export class CapytorioFactoryEngine {
       } else if (leftOpen !== rightOpen) {
         useRight = rightOpen;
       } else {
-        // Balanced 50/50 split matching item splitterToggle
-        useRight = (m.splitterToggle & 1) === 1;
-        m.splitterToggle = useRight ? 0 : 1;
+        // Dedicated 50/50 hero toggle so live item traffic or a backed-up branch never pins the player to one side
+        const nextToggle = m.splitterHeroToggle ?? 0;
+        useRight = (nextToggle & 1) === 1;
+        m.splitterHeroToggle = useRight ? 0 : 1;
       }
 
       this.heroSplitterRideId = m.id;
@@ -4326,19 +4260,21 @@ export class CapytorioFactoryEngine {
     const targetPortGx = this.heroSplitterRideSide === 1 ? rightGx : leftGx;
     const targetPortGz = this.heroSplitterRideSide === 1 ? rightGz : leftGz;
     const suctionSpeed = baseSpeed * 1.25;
-    const maxLat = suctionSpeed * 1.6;
-    const latGain = suctionSpeed * 1.15;
+    const maxLat = suctionSpeed * 2.2;
+    const latGain = suctionSpeed * 2.6;
 
     if (fwdDx !== 0) {
       const latErr = targetPortGz * CAPYTORIO_TILE_SIZE - localZ;
+      const fwdSpeed = Math.abs(latErr) > 0.35 ? suctionSpeed * 0.45 : suctionSpeed;
       const latVel = latErr * latGain;
-      outVzVx[0] = fwdDx * suctionSpeed;
+      outVzVx[0] = fwdDx * fwdSpeed;
       outVzVx[1] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
     } else {
       const latErr = targetPortGx * CAPYTORIO_TILE_SIZE - localX;
+      const fwdSpeed = Math.abs(latErr) > 0.35 ? suctionSpeed * 0.45 : suctionSpeed;
       const latVel = latErr * latGain;
       outVzVx[0] = latVel < -maxLat ? -maxLat : latVel > maxLat ? maxLat : latVel;
-      outVzVx[1] = fwdDz * suctionSpeed;
+      outVzVx[1] = fwdDz * fwdSpeed;
     }
     return true;
   }
@@ -4363,7 +4299,7 @@ export class CapytorioFactoryEngine {
     let supply = CAPYTORIO_LANDING_PAD_POWER_MW;
     let demand = 0;
     let activeGenerators = 0;
-    const biofluxUnlocked = this.unlockedTechs.has('bioflux_chemistry');
+    const biofluxUnlocked = this.unlockedTechs.has('logistics_3');
     const genBonus = biofluxUnlocked ? 1.25 : 1.0;
 
     for (let i = 0; i < this.machineStepList.length; i++) {
@@ -4595,7 +4531,8 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.type === 'furnace') {
-      if (!getCapytorioSmeltSpec(item)) return false;
+      const spec = getCapytorioSmeltSpec(item);
+      if (!spec || !this.isRecipeUnlocked(spec.recipeId)) return false;
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= 16) return false;
       target.inputBuffer[item] = cur + 1;
@@ -4621,13 +4558,7 @@ export class CapytorioFactoryEngine {
     }
 
     if (isCapytorioFuelGenerator(target)) {
-      if (
-        item !== 'uranium_fuel_cell' &&
-        item !== 'solid_fuel' &&
-        item !== 'coal' &&
-        item !== 'yuzu_sap' &&
-        item !== 'orange'
-      ) {
+      if (!isCapytorioFuelItem(item)) {
         return false;
       }
       const cur = target.inputBuffer[item] ?? 0;
@@ -4686,10 +4617,10 @@ export class CapytorioFactoryEngine {
     this.score += 150;
     let isRocketLaunch = false;
 
-    if (tech.id === 'automation_1') {
-      this.pocketMachines.drill = (this.pocketMachines.drill ?? 0) + 2;
-      this.pocketMachines.belt = (this.pocketMachines.belt ?? 0) + 8;
-    } else if (tech.id === 'rocket_silo_prod') {
+    if (tech.id === 'automation') {
+      this.addPocketItem('electric_mining_drill', 2);
+      this.addPocketItem('transport_belt', 8);
+    } else if (tech.id === 'rocket_part_productivity') {
       this.rocketLaunches += 1;
       isRocketLaunch = true;
     }
@@ -4739,38 +4670,23 @@ export class CapytorioFactoryEngine {
         if (m.fuelTimer <= 0) anyFuelChanged = true;
       }
       if (m.fuelTimer <= 0) {
-        if ((m.inputBuffer.uranium_fuel_cell ?? 0) > 0) {
-          m.inputBuffer.uranium_fuel_cell = (m.inputBuffer.uranium_fuel_cell ?? 1) - 1;
-          if (m.inputBuffer.uranium_fuel_cell <= 0) delete m.inputBuffer.uranium_fuel_cell;
-          m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.uranium_fuel_cell;
-          anyFuelChanged = true;
-        } else if ((m.inputBuffer.solid_fuel ?? 0) > 0) {
-          m.inputBuffer.solid_fuel = (m.inputBuffer.solid_fuel ?? 1) - 1;
-          if (m.inputBuffer.solid_fuel <= 0) delete m.inputBuffer.solid_fuel;
-          m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel;
-          anyFuelChanged = true;
-        } else if ((m.inputBuffer.coal ?? 0) > 0) {
-          m.inputBuffer.coal = (m.inputBuffer.coal ?? 1) - 1;
-          if (m.inputBuffer.coal <= 0) delete m.inputBuffer.coal;
-          m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.coal;
-          anyFuelChanged = true;
-        } else if ((m.inputBuffer.yuzu_sap ?? 0) > 0) {
-          m.inputBuffer.yuzu_sap = (m.inputBuffer.yuzu_sap ?? 1) - 1;
-          if (m.inputBuffer.yuzu_sap <= 0) delete m.inputBuffer.yuzu_sap;
-          m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.yuzu_sap;
-          anyFuelChanged = true;
-        } else if ((m.inputBuffer.orange ?? 0) > 0) {
-          m.inputBuffer.orange = (m.inputBuffer.orange ?? 1) - 1;
-          if (m.inputBuffer.orange <= 0) delete m.inputBuffer.orange;
-          m.fuelTimer = CAPYTORIO_FUEL_BURN_SECONDS.orange;
-          anyFuelChanged = true;
+        for (let f = 0; f < CAPYTORIO_FUEL_PRIORITY_ORDER.length; f++) {
+          const fuelId = CAPYTORIO_FUEL_PRIORITY_ORDER[f];
+          const cur = m.inputBuffer[fuelId] ?? 0;
+          if (cur > 0) {
+            if (cur <= 1) delete m.inputBuffer[fuelId];
+            else m.inputBuffer[fuelId] = cur - 1;
+            m.fuelTimer = getCapytorioFuelBurnSeconds(fuelId);
+            anyFuelChanged = true;
+            break;
+          }
         }
       }
       if (m.fuelTimer > 0) {
         activeGenerators++;
       }
     }
-    const biofluxNow = this.unlockedTechs.has('bioflux_chemistry');
+    const biofluxNow = this.unlockedTechs.has('logistics_3');
     if (
       anyFuelChanged ||
       this.powerDirty ||
@@ -4858,7 +4774,7 @@ export class CapytorioFactoryEngine {
         for (const k in m.inputBuffer) {
           const id = k as CapytorioItemId;
           const spec = getCapytorioSmeltSpec(id);
-          if (spec && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
+          if (spec && this.isRecipeUnlocked(spec.recipeId) && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
             activeInput = id;
             smeltSpec = spec;
             break;
@@ -5893,7 +5809,11 @@ export class CapytorioFactoryEngine {
       return this.countMapValues(target.outputBuffer) < this.getEffectiveChestCapacity(target);
     }
     if (target.type === 'furnace') {
-      return Boolean(getCapytorioSmeltSpec(item)) && (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+      const spec = getCapytorioSmeltSpec(item);
+      return (
+        Boolean(spec && this.isRecipeUnlocked(spec.recipeId)) &&
+        (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP
+      );
     }
     if (target.type === 'assembler') {
       const rec = RECIPE_BY_ID.get(target.recipeId ?? getDefaultAssemblerRecipeId());
@@ -5907,11 +5827,7 @@ export class CapytorioFactoryEngine {
     }
     if (isCapytorioFuelGenerator(target)) {
       return (
-        (item === 'uranium_fuel_cell' ||
-          item === 'solid_fuel' ||
-          item === 'coal' ||
-          item === 'yuzu_sap' ||
-          item === 'orange') &&
+        isCapytorioFuelItem(item) &&
         (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP
       );
     }
@@ -6042,7 +5958,7 @@ export class CapytorioFactoryEngine {
       const mods = this.computeMachineModuleModifiers(machine, _moduleModScratch);
       const baseDemandMw = getCapytorioMachineBasePowerDemandMw(machine);
       const effectiveDemandMw = baseDemandMw > 0 ? +(baseDemandMw * mods.powerMult).toFixed(2) : 0;
-      const genBonus = this.unlockedTechs.has('bioflux_chemistry') ? 1.25 : 1.0;
+      const genBonus = this.unlockedTechs.has('logistics_3') ? 1.25 : 1.0;
       const effectiveSupplyMw = +getCapytorioMachinePowerSupplyMw(machine, genBonus).toFixed(2);
 
       let status: CapytorioInspectedMachineDetail['status'] = 'Idle';
@@ -6201,8 +6117,8 @@ export class CapytorioFactoryEngine {
 
     const treeDetail = hasTree
       ? {
-          name: 'Wild Citrus Tree',
-          yieldItem: 'orange' as CapytorioItemId,
+          name: 'Wild Tree',
+          yieldItem: 'wood' as CapytorioItemId,
           yieldCount: 3,
         }
       : null;
@@ -6230,7 +6146,7 @@ export class CapytorioFactoryEngine {
       sand: {
         name: 'Golden Sand',
         subtitle: 'Buildable Desert & Shore',
-        hint: 'Build along dunes or place an Offshore Pump by the shore',
+        hint: 'Build along dunes or place an Offshore pump by the shore',
       },
       red_desert: {
         name: 'Red Desert',
@@ -6240,17 +6156,17 @@ export class CapytorioFactoryEngine {
       shallow_water: {
         name: 'Coastal Shallows',
         subtitle: 'Shallow Shoreline Water',
-        hint: 'Place an Offshore Pump here or route tunnels underneath',
+        hint: 'Place an Offshore pump here or route underground belts beneath',
       },
       river: {
         name: 'Flowing River',
         subtitle: 'Meandering Waterway · Unbuildable',
-        hint: 'Use Underground Tunnels to cross belts or place an Offshore Pump',
+        hint: 'Use Underground belts to cross rivers or place an Offshore pump',
       },
       lake: {
         name: 'Freshwater Lake',
         subtitle: 'Inland Lake · Water Source',
-        hint: 'Place an Offshore Pump along the lake shore',
+        hint: 'Place an Offshore pump along the lake shore',
       },
       ocean: {
         name: 'Deep Ocean',
@@ -6291,7 +6207,7 @@ export class CapytorioFactoryEngine {
         } else {
           subtitle = resourceDetail
             ? `${fpLabel} Mining ${resourceDetail.shortName} · ${machineDetail.tierMult.toFixed(1)}x`
-            : `${fpLabel} Mining Drill · No Resource Below`;
+            : `${fpLabel} Electric mining drill · No Resource Below`;
           actionHint = 'Outputs directly onto front-center belt, chest, or furnace';
         }
       } else if (machineDetail.type === 'inserter') {
@@ -6318,7 +6234,7 @@ export class CapytorioFactoryEngine {
       } else if (machineDetail.type === 'generator') {
         subtitle = `${fpLabel} Power · ${machineDetail.powerSupplyMw.toFixed(1)} MW`;
         actionHint = machineDetail.isFuelGenerator
-          ? 'Feed Coal, Yuzu Sap, or Fresh Orange for peak output'
+          ? 'Feed Coal, Wood, Solid fuel, or Bio-yuzu nutrient for peak output'
           : 'Fuel-free continuous power generation';
       } else if (machineDetail.variantItemId === 'beacon') {
         subtitle = `${fpLabel} Aura Beacon · ${CAPYTORIO_BEACON_SPEC.rangeTiles}-Tile Range · ${machineDetail.powerDemandMw.toFixed(1)} MW`;
@@ -6334,19 +6250,19 @@ export class CapytorioFactoryEngine {
       primaryKind = 'tree';
       title = treeDetail.name;
       subtitle = 'Harvestable Flora · Generator Fuel';
-      actionHint = 'Chop [E] or click Chop for +3 Fresh Orange';
+      actionHint = 'Chop [E] or click Chop for +3 Wood (+1 Fresh orange)';
     } else if (resourceDetail) {
       primaryKind = 'resource';
       title = resourceDetail.name;
       if (resourceDetail.id === 'crude_oil') {
         subtitle = 'Pressurized Crude Oil Well';
-        actionHint = 'Place a Pumpjack over this oil spot to extract Crude Oil';
+        actionHint = 'Place a Pumpjack over this oil spot to extract Crude oil';
       } else if (resourceDetail.id === 'uranium_ore') {
         subtitle = 'Radioactive Uranium Deposit';
-        actionHint = 'Mine [E] or place an Electric Mining Drill, then enrich in a Centrifuge';
+        actionHint = 'Mine [E] or place an Electric mining drill, then enrich in a Centrifuge';
       } else {
         subtitle = 'Minable Resource Deposit';
-        actionHint = 'Mine [E] by hand or place a Mining Drill';
+        actionHint = 'Mine [E] by hand or place an Electric mining drill';
       }
     } else if (spilledTotalCount > 0) {
       primaryKind = 'spilled';
@@ -6486,7 +6402,6 @@ export class CapytorioFactoryEngine {
         variantItemId: hoveredMachine?.variantItemId,
       },
       pocketItems: { ...this.pocketItems },
-      pocketMachines: { ...this.pocketMachines },
       landingPadStorage: { ...this.landingPadStorage },
       landingPadStoredCount: this.getLandingPadStoredCount(),
       activeTechId: this.activeTechId,

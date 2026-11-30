@@ -84,7 +84,6 @@ import {
 } from '../engine/UrlHashRoute';
 import type {
   CapytorioLuaCatalogInfo,
-  CapytorioRecipeGroup,
   CapytorioRecipeId,
 } from '../engine/CapytorioData';
 import type {
@@ -101,7 +100,11 @@ import {
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
 } from '../engine/capytorio/CapytorioStateGuard';
-import type { CapytorioDrawerTab, CapytorioHudProps } from './CapytorioHud';
+import type {
+  CapytorioCraftGroupTab,
+  CapytorioDrawerTab,
+  CapytorioHudProps,
+} from './CapytorioHud';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
 import { CapySaveConflictBanner } from './hud/CapySaveConflictBanner';
@@ -239,7 +242,7 @@ const PLAY_STYLE_LIST: Array<{
     compass: 'Far East (+1200, 0)',
     accentColor: '#f59e0b',
     description:
-      'Land on the untouched far hemisphere mineral plains, deploy mining drills, transport belts, inserters, foundries, assemblers, and science labs with infinite room to build.',
+      'Land on the untouched far hemisphere mineral plains, deploy electric mining drills, transport belts, inserters, electric furnaces, assembling machines, and labs with infinite room to build.',
     requiredDna: 12,
   },
   {
@@ -345,11 +348,10 @@ export const CapyGameView: React.FC = () => {
   const [isPediaOpen, setIsPediaOpen] = useState<boolean>(false);
   const isPediaOpenRef = useRef<boolean>(false);
   isPediaOpenRef.current = isPediaOpen;
-  const [capytorioCraftGroup, setCapytorioCraftGroup] = useState<
-    CapytorioRecipeGroup | 'machines' | 'lua'
-  >('logistics');
+  const [capytorioCraftGroup, setCapytorioCraftGroup] =
+    useState<CapytorioCraftGroupTab>('logistics');
   const [selectedCraftRecipeId, setSelectedCraftRecipeId] =
-    useState<CapytorioRecipeId>('iron_gear');
+    useState<CapytorioRecipeId>('iron_gear_wheel');
   const [capytorioPointerHoverActive, setCapytorioPointerHoverActive] = useState<boolean>(false);
   const [capytorioClipboardMoveMode, setCapytorioClipboardMoveMode] = useState<boolean>(false);
   const capytorioClipboardMoveModeRef = useRef<boolean>(false);
@@ -377,7 +379,7 @@ export const CapyGameView: React.FC = () => {
     currentY: number;
     points: Array<{ x: number; y: number }>;
   } | null>(null);
-  const lastCapytorioMachineRef = useRef<string>('drill');
+  const lastCapytorioMachineRef = useRef<string>('electric_mining_drill');
   const capytorioDrawerTabRef = useRef<CapytorioDrawerTab>('none');
   capytorioDrawerTabRef.current = capytorioDrawerTab;
 
@@ -989,7 +991,6 @@ export const CapyGameView: React.FC = () => {
     | 'onCollectAllOutputs'
     | 'onFeedScience'
     | 'onLaunchRocket'
-    | 'onCraftMachine'
     | 'onCraftRecipe'
     | 'onCancelCraftQueueItem'
     | 'onSelectTech'
@@ -1031,11 +1032,13 @@ export const CapyGameView: React.FC = () => {
       onMineTileAt: (gx, gz) => {
         const mined = managerRef.current?.mineCapytorioTileAt(gx, gz);
         if (mined) {
-          const amt = mined === 'orange' ? 3 : 2;
+          const amt = mined === 'wood' ? 3 : 2;
           const rt = getLoadedCapytorioRuntime();
           const itemName = rt ? rt.getCapytorioItemMeta(mined).name : mined;
           showToast(
-            mined === 'orange' ? `Harvested +${amt} ${itemName}` : `Mined +${amt} ${itemName}`
+            mined === 'wood'
+              ? `Harvested +${amt} ${itemName} (+1 Fresh orange)`
+              : `Mined +${amt} ${itemName}`
           );
         }
       },
@@ -1220,9 +1223,9 @@ export const CapyGameView: React.FC = () => {
       onFeedScience: () => {
         const fed = managerRef.current?.feedScienceCapytorio() ?? 0;
         if (fed > 0) {
-          showToast(`Delivered ${fed} Science Pack${fed === 1 ? '' : 's'} to Lab`);
+          showToast(`Delivered ${fed} science pack${fed === 1 ? '' : 's'} to Lab`);
         } else {
-          showToast('Craft Science Packs & place a Science Lab first');
+          showToast('Craft science packs & place a Lab first');
         }
       },
       onLaunchRocket: () => {
@@ -1231,23 +1234,6 @@ export const CapyGameView: React.FC = () => {
           showToast(`ORBITAL YUZU ROCKET #${res.rocketLaunches} LAUNCHED!`);
         } else if (res?.reason) {
           showToast(res.reason);
-        }
-      },
-      onCraftMachine: (mType, count = 1) => {
-        const rt = getLoadedCapytorioRuntime();
-        const spec = rt?.CAPYTORIO_MACHINE_SPECS[mType];
-        const res = managerRef.current?.enqueueCapytorioMachineCraft(mType, count);
-        if (res?.ok) {
-          const name = spec?.name ?? mType;
-          showToast(res.queuedCount > 1 ? `Queued ${res.queuedCount}× ${name}` : `Queued +1 ${name}`);
-        } else {
-          const costLabel =
-            spec && rt
-              ? Object.entries(spec.craftCost)
-                  .map(([id, amt]) => `${amt} ${rt.getCapytorioItemMeta(id).shortName}`)
-                  .join(' · ')
-              : 'ingredients';
-          showToast(res?.reason ?? `Need ${costLabel}`);
         }
       },
       onCraftRecipe: (recipeId, count, autoEquipResult = false) => {
@@ -1295,8 +1281,8 @@ export const CapyGameView: React.FC = () => {
         const loaded = managerRef.current?.fuelCapytorioGenerator(gx, gz, 5) ?? 0;
         showToast(
           loaded > 0
-            ? `Loaded +${loaded} fuel into Generator (6.0 MW active)`
-            : 'Need Coal, Sap, or Orange in pocket to fuel Generator'
+            ? `Loaded +${loaded} fuel into Steam engine (6.0 MW active)`
+            : 'Need Wood, Coal, or fuel in pocket to fuel Steam engine'
         );
       },
       onInsertInputs: (gx, gz) => {
@@ -2343,8 +2329,8 @@ export const CapyGameView: React.FC = () => {
               } else if (act.itemId) {
                 const itemName = capyRt?.getCapytorioItemMeta(act.itemId).name ?? act.itemId;
                 showToast(
-                  act.itemId === 'orange'
-                    ? `Harvested +${act.total} ${itemName} from Citrus Tree`
+                  act.kind === 'chop' || act.itemId === 'wood'
+                    ? `Harvested +${act.total} ${itemName} (+1 Fresh orange)`
                     : `Mined +${act.total} ${itemName}`
                 );
               } else {
@@ -3250,6 +3236,15 @@ export const CapyGameView: React.FC = () => {
       g.maxDist = dist;
     }
 
+    if (
+      dist > 6 &&
+      managerRef.current.currentMode === 'capytorio' &&
+      managerRef.current.cosmicStage === 'playing' &&
+      !managerRef.current.getUniverseScaleTelemetry().active
+    ) {
+      managerRef.current.setCapytorioInspectDragActive(true);
+    }
+
     if (g.pointerType === 'mouse' && gameSettingsRef.current.mouselookEnabled !== false) {
       if (!isFreeMouselookRef.current && (stepDx !== 0 || stepDy !== 0)) {
         managerRef.current.applyMouseLookDelta(stepDx, stepDy);
@@ -3288,6 +3283,7 @@ export const CapyGameView: React.FC = () => {
   const handleCanvasPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = pointerGestureRef.current;
     if (g.pointerId !== e.pointerId) return;
+    managerRef.current?.setCapytorioInspectDragActive(false);
     if (activePointerCaptureIdRef.current === e.pointerId) {
       activePointerCaptureIdRef.current = null;
     }
@@ -6360,7 +6356,6 @@ export const CapyGameView: React.FC = () => {
               }}
               onClose={closeCapytorioPedia}
               onSelectTool={isCapytorioGame ? capytorioHudActions.onSelectTool : undefined}
-              onCraftMachine={isCapytorioGame ? capytorioHudActions.onCraftMachine : undefined}
               onCraftRecipe={isCapytorioGame ? capytorioHudActions.onCraftRecipe : undefined}
               onSelectTech={isCapytorioGame ? capytorioHudActions.onSelectTech : undefined}
               onStartTutorial={handleStartTutorial}

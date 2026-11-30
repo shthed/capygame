@@ -89,8 +89,8 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   steel_chest: { baseType: 'chest', tierMult: 2.0, tintHex: 0x475569 },
   passive_provider_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0xef4444 },
   requester_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0x3b82f6 },
-  stone_furnace: { baseType: 'furnace', tierMult: 0.85, tintHex: 0x78716c },
-  steel_furnace: { baseType: 'furnace', tierMult: 1.5, tintHex: 0x64748b },
+  stone_furnace: { baseType: 'furnace', tierMult: 1.0, tintHex: 0x78716c },
+  steel_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0x64748b },
   electric_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0xf97316 },
   assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x60a5fa },
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
@@ -140,6 +140,63 @@ export const CAPYTORIO_CHEST_SLOTS = 12;
 export const CAPYTORIO_CHEST_ITEMS_PER_SLOT = 10;
 export const CAPYTORIO_CHEST_MAX_ITEMS = CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
 
+export interface CapytorioChestSlotCell {
+  slotNum: number;
+  itemId: CapytorioItemId | null;
+  count: number;
+  locked: boolean;
+}
+
+/**
+ * Packs a storage chest's item buffer into fixed Factorio-style slots (default 12 slots × 10 items/slot)
+ * and marks slots past `slotLimit` as red-bar locked. Any overflow past `totalSlots` merges into the
+ * last matching slot (or final slot) so stored items are never visually hidden.
+ */
+export function buildChestStorageSlots(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS,
+  itemsPerSlot: number = CAPYTORIO_CHEST_ITEMS_PER_SLOT
+): CapytorioChestSlotCell[] {
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const safePerSlot = Math.max(1, Math.floor(itemsPerSlot));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+
+  const cells: CapytorioChestSlotCell[] = [];
+  for (let i = 0; i < safeSlots; i++) {
+    cells.push({
+      slotNum: i + 1,
+      itemId: null,
+      count: 0,
+      locked: i + 1 > activeLimit,
+    });
+  }
+
+  let cursor = 0;
+  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+    let rem = Math.floor(rawQty ?? 0);
+    if (rem <= 0) continue;
+    let lastItemSlotIdx = -1;
+    while (rem > 0 && cursor < safeSlots) {
+      const take = Math.min(safePerSlot, rem);
+      cells[cursor].itemId = rawId;
+      cells[cursor].count = take;
+      lastItemSlotIdx = cursor;
+      cursor++;
+      rem -= take;
+    }
+    if (rem > 0) {
+      const targetIdx = lastItemSlotIdx >= 0 ? lastItemSlotIdx : safeSlots - 1;
+      cells[targetIdx].count += rem;
+    }
+  }
+
+  return cells;
+}
+
 export interface CapytorioModuleEffectSpec {
   speedDelta: number;
   powerDelta: number;
@@ -178,11 +235,21 @@ export const CAPYTORIO_BEACON_SPEC = {
 
 export const CAPYTORIO_FUEL_BURN_SECONDS = {
   coal: 10.0,
+  wood: 5.0,
   solid_fuel: 22.0,
   uranium_fuel_cell: 60.0,
   yuzu_sap: 6.5,
   orange: 5.0,
 } as const;
+
+export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
+  'uranium_fuel_cell',
+  'solid_fuel',
+  'coal',
+  'yuzu_sap',
+  'wood',
+  'orange',
+];
 
 const STORAGE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',
@@ -290,12 +357,12 @@ export function getCapytorioMachinePowerSupplyMw(
 
 /**
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
- * Classic Factorio proportions:
- * - 1x1: Transport Belts, Underground Tunnels, Inserters, Chests, Poles, Walls, Pipes, Pumps, Rails, Train Stops
- * - 2x1: Belt Splitters (rotate to 1x2 when facing East/West)
- * - 1x2: Locomotives, Cargo Wagons aligned along Z-axis rails when facing North/South (rotate to 2x1 when facing East/West)
- * - 2x2: Furnaces (Stone / Steel / Electric), Burner Mining Drill, Boiler, Accumulator, Substation
- * - 3x3: Electric Mining Drill, Assembling Machines, Oil Refinery, Chemical Plant, Roboport, Labs, Generators, Solar, Nuclear, Rocket Silo
+ * Factorio 2.1.25 proportions (with intentional Stage 1 compact footprints for late-game megastructures):
+ * - 1x1: Transport belts, Underground belts, Inserters, Chests, Electric poles, Walls, Pipes, Pumps, Rails, Train stops
+ * - 2x1: Splitters (rotate to 1x2 when facing East/West)
+ * - 1x2: Locomotives, Cargo wagons aligned along Z-axis rails when facing North/South (rotate to 2x1 when facing East/West)
+ * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Boiler, Accumulator, Substation
+ * - 3x3: Electric furnace, Electric mining drill, Assembling machines, Oil refinery, Chemical plant, Centrifuge, Roboport, Labs, Generators, Solar, Nuclear, Rocket silo
  */
 export function getCapytorioBaseFootprint(
   baseType: CapytorioMachineType,
@@ -318,11 +385,14 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'boiler' ||
     variantItemId === 'accumulator' ||
-    variantItemId === 'substation'
+    variantItemId === 'substation' ||
+    variantItemId === 'stone_furnace' ||
+    variantItemId === 'steel_furnace'
   ) {
     return { width: 2, height: 2 };
   }
   if (
+    variantItemId === 'electric_furnace' ||
     variantItemId === 'oil_refinery' ||
     variantItemId === 'chemical_plant' ||
     variantItemId === 'centrifuge' ||
@@ -334,9 +404,8 @@ export function getCapytorioBaseFootprint(
   switch (baseType) {
     case 'splitter':
       return { width: 2, height: 1 };
-    case 'furnace':
-      return { width: 2, height: 2 };
     case 'drill':
+    case 'furnace':
     case 'assembler':
     case 'lab':
     case 'generator':
@@ -352,7 +421,7 @@ export function getCapytorioBaseFootprint(
 
 /**
  * Returns the world-grid (X width, Z height) footprint for a machine facing `dir`.
- * Non-square machines (such as 2x1 Belt Splitters or 1x2 Locomotives) swap width/height when facing East (1) or West (3).
+ * Non-square machines (such as 2x1 splitters or 1x2 locomotives) swap width/height when facing East (1) or West (3).
  */
 export function getCapytorioFootprint(
   baseType: CapytorioMachineType,
@@ -367,7 +436,7 @@ export function getCapytorioFootprint(
 }
 
 /**
- * Returns pickup/drop tile reach for an inserter variant (2 tiles for Long-Handed Inserter, 1 otherwise).
+ * Returns pickup/drop tile reach for an inserter variant (2 tiles for Long-handed inserter, 1 otherwise).
  */
 export function getCapytorioInserterReach(variantItemId?: string): 1 | 2 {
   return variantItemId === 'long_handed_inserter' ? 2 : 1;
@@ -381,132 +450,147 @@ export interface CapytorioMachineSpec {
   description: string;
   powerDemandMw: number;
   powerSupplyMw: number;
-  craftCost: Partial<Record<CapytorioItemId, number>>;
   colorHex: number;
   starterCount: number;
 }
+
+export const CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: Readonly<Record<CapytorioMachineType, CapytorioItemId>> = {
+  drill: 'electric_mining_drill',
+  belt: 'transport_belt',
+  inserter: 'inserter',
+  furnace: 'electric_furnace',
+  assembler: 'assembling_machine_1',
+  generator: 'steam_engine',
+  lab: 'lab',
+  splitter: 'splitter',
+  tunnel: 'underground_belt',
+  chest: 'iron_chest',
+};
 
 export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMachineSpec> = {
   drill: {
     type: 'drill',
     hotkey: '1',
-    name: 'Mining Drill',
+    name: 'Electric mining drill',
     shortName: 'Drill',
     description: 'Place over ore seams to mine automatically and push ore out its front chute.',
     powerDemandMw: 0.9,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 3, iron_gear: 2 },
     colorHex: 0x0ea5e9,
     starterCount: 4,
   },
   belt: {
     type: 'belt',
     hotkey: '2',
-    name: 'Transport Belt',
+    name: 'Transport belt',
     shortName: 'Belt',
-    description: 'Carries items continuously along its chevron direction and glides your Capybara!',
+    description: 'Carries items continuously along its chevron direction and glides your capybara.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 1 },
     colorHex: 0xfacc15,
     starterCount: 24,
   },
   inserter: {
     type: 'inserter',
     hotkey: '3',
-    name: 'Smart Inserter',
+    name: 'Inserter',
     shortName: 'Inserter',
-    description: 'Swings items from the tile behind it into belts, chests, furnaces, assemblers & labs.',
+    description: 'Swings items from the tile behind it into belts, chests, furnaces, assembling machines, and labs.',
     powerDemandMw: 0.35,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 1, iron_gear: 1 },
     colorHex: 0xf59e0b,
     starterCount: 8,
   },
   furnace: {
     type: 'furnace',
     hotkey: '4',
-    name: 'Electric Foundry',
+    name: 'Electric furnace',
     shortName: 'Furnace',
-    description: 'Auto-smelts Iron Ore, Copper Ore, Calcite, Steel & any smelting recipes from recipe.lua.',
+    description: 'Auto-smelts iron ore, copper ore, stone, iron plate, and any smelting recipes from recipe.lua.',
     powerDemandMw: 1.2,
     powerSupplyMw: 0,
-    craftCost: { stone: 2, iron_plate: 2 },
     colorHex: 0xf97316,
     starterCount: 4,
   },
   assembler: {
     type: 'assembler',
     hotkey: '5',
-    name: 'Assembling Machine',
+    name: 'Assembling machine 1',
     shortName: 'Assembler',
-    description: 'Automates gears, circuits, science packs, rocket fuel & custom .lua recipes.',
+    description: 'Automates iron gear wheels, electronic circuits, science packs, rocket fuel, and custom .lua recipes.',
     powerDemandMw: 1.4,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 3, iron_gear: 2, copper_plate: 2 },
     colorHex: 0x3b82f6,
     starterCount: 2,
   },
   generator: {
     type: 'generator',
     hotkey: '6',
-    name: 'Coal Steam Generator',
-    shortName: 'Generator',
-    description: 'Generates 1.5 MW idle thermal trickle + surges to 6.0 MW when fed Coal or Yuzu Sap.',
+    name: 'Steam engine',
+    shortName: 'Steam eng',
+    description: 'Generates 1.5 MW idle thermal trickle and surges to 6.0 MW when fed coal, wood, solid fuel, or bio-yuzu nutrient.',
     powerDemandMw: 0,
     powerSupplyMw: 6.0,
-    craftCost: { iron_plate: 4, copper_plate: 2 },
     colorHex: 0xef4444,
     starterCount: 2,
   },
   lab: {
     type: 'lab',
     hotkey: '7',
-    name: 'Science Lab',
+    name: 'Lab',
     shortName: 'Lab',
-    description: 'Consumes automated Science Packs to unlock technology.lua Tech Tree bonuses, DNA & Coins.',
+    description: 'Consumes automated science packs to unlock technology.lua research bonuses, DNA, and coins.',
     powerDemandMw: 1.5,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 4, electronic_circuit: 2 },
     colorHex: 0xa855f7,
     starterCount: 1,
   },
   splitter: {
     type: 'splitter',
     hotkey: '8',
-    name: 'Belt Splitter',
+    name: 'Splitter',
     shortName: 'Splitter',
-    description: 'Alternates incoming belt items evenly to front, left & right output lanes.',
+    description: 'Alternates incoming belt items evenly to front, left, and right output lanes.',
     powerDemandMw: 0.1,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 2, iron_gear: 1 },
     colorHex: 0x06b6d4,
     starterCount: 2,
   },
   tunnel: {
     type: 'tunnel',
     hotkey: '9',
-    name: 'Underground Tunnel',
-    shortName: 'Tunnel',
+    name: 'Underground belt',
+    shortName: 'UG belt',
     description: 'Subterranean belt lane jumping up to 6 tiles in its arrow direction.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 3, iron_gear: 1 },
     colorHex: 0xeab308,
     starterCount: 2,
   },
   chest: {
     type: 'chest',
     hotkey: '0',
-    name: 'Supply Chest',
+    name: 'Iron chest',
     shortName: 'Chest',
-    description: 'Stores up to 120 items and auto-transfers finished loot straight to your pocket!',
+    description: 'Stores up to 120 items and auto-transfers finished loot straight to your pocket.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
-    craftCost: { iron_plate: 2 },
     colorHex: 0x22c55e,
     starterCount: 2,
   },
+};
+
+export const CAPYTORIO_STARTER_POCKET_BUILDINGS: Readonly<Partial<Record<CapytorioItemId, number>>> = {
+  electric_mining_drill: 4,
+  transport_belt: 24,
+  inserter: 8,
+  electric_furnace: 4,
+  assembling_machine_1: 2,
+  steam_engine: 2,
+  lab: 1,
+  splitter: 2,
+  underground_belt: 2,
+  iron_chest: 2,
 };
 
 export const CAPYTORIO_LANDING_PAD_GX = 0;
@@ -514,25 +598,26 @@ export const CAPYTORIO_LANDING_PAD_GZ = 0;
 export const CAPYTORIO_LANDING_PAD_POWER_MW = 40.0;
 export const CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY = 2400;
 export const CAPYTORIO_LANDING_PAD_STARTER_ITEMS: Partial<Record<CapytorioItemId, number>> = {
-  iron_plate: 160,
-  copper_plate: 40,
-  iron_gear: 50,
-  electronic_circuit: 20,
-  stone: 24,
-  coal: 16,
+  electric_furnace: 16,
+  iron_plate: 420,
+  copper_plate: 140,
+  iron_gear_wheel: 200,
+  electronic_circuit: 140,
+  stone: 40,
+  coal: 20,
 };
 
-export const CAPYTORIO_HOTBAR_ORDER: CapytorioMachineType[] = [
-  'drill',
-  'belt',
+export const CAPYTORIO_HOTBAR_ORDER: readonly CapytorioItemId[] = [
+  'electric_mining_drill',
+  'transport_belt',
   'inserter',
-  'furnace',
-  'assembler',
-  'generator',
+  'electric_furnace',
+  'assembling_machine_1',
+  'steam_engine',
   'lab',
   'splitter',
-  'tunnel',
-  'chest',
+  'underground_belt',
+  'iron_chest',
 ];
 
 export type CapytorioRecipeId = string;

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS,
+  CAPYTORIO_WALK_HOME_STOP_RADIUS,
   UFO_AIR_CRUISE_ALTITUDE_Y,
   UFO_AIR_LIFTOFF_DURATION_SEC,
   UFO_BOARDING_DURATION_SEC,
@@ -40,6 +42,7 @@ import {
   computeUfoCockpitSeatY,
   computeUfoRestingY,
   createAirFlightCameraPoseScratch,
+  createCapytorioWalkHomeTargetScratch,
   createUfoFlightSample,
   createUfoFlightState,
   formatUfoAltitudeMeters,
@@ -48,6 +51,7 @@ import {
   isNearParkedUfo,
   isUfoCloseEnoughToLand,
   isUfoHighEnoughForOrbit,
+  resolveCapytorioWalkHomeTarget,
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
   setParkedOnGroundImmediate,
@@ -1010,8 +1014,8 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   // 5. Inspect tool ('mine') is activated by default on fresh start and reset
   const factory = new CapytorioFactoryEngine();
   assert.equal(factory.selectedTool, 'mine');
-  factory.equipPlaceableTool('belt');
-  assert.equal(factory.selectedTool, 'belt');
+  factory.equipPlaceableTool('transport_belt');
+  assert.equal(factory.selectedTool, 'transport_belt');
   factory.resetToBlankStarterField();
   assert.equal(factory.selectedTool, 'mine');
 
@@ -1185,6 +1189,83 @@ test('Parked UFO never auto-boards on click or [E] key; only the Board UFO butto
   assert.match(readoutSrc, /data-testid="board-ufo-btn"/);
   assert.match(readoutSrc, /<span>Board UFO<\/span>/);
 });
+
+test('on-foot Home walks back to wherever the UFO is landed while in-flight Home still returns to the Landing Pad', () => {
+  const originX = 1200;
+  const originZ = 0;
+  const scratch = createCapytorioWalkHomeTargetScratch();
+
+  // 1. Default parked UFO on Landing Pad (0, 0)
+  const padSite = getUfoLandingSiteSpec('capytorio', 0, 0, originX, originZ);
+  resolveCapytorioWalkHomeTarget(padSite, originX, originZ, scratch);
+  assert.equal(scratch.targetLocalX, 0);
+  assert.equal(scratch.targetLocalZ, 0);
+  assert.equal(scratch.disembarkLocalX, 0);
+  assert.equal(scratch.disembarkLocalZ, 4.35);
+  assert.equal(scratch.isOnLandingPad, true);
+
+  // 2. UFO flown away and landed out in the field at local (100, -50)
+  const state = createUfoFlightState('parked_on_ground', padSite, 3.85);
+  beginAirFlightBoarding(state, padSite.disembarkX, 0, padSite.disembarkZ, 0);
+  const sample = createUfoFlightSample();
+  for (let i = 0; i < 60 && state.phase !== 'air_flight'; i++) {
+    stepUfoFlightSequence(state, 0.1, sample);
+  }
+  assert.equal(state.phase, 'air_flight');
+  const fieldPadX = originX + 100;
+  const fieldPadZ = originZ - 50;
+  const fieldDisembarkX = fieldPadX + 4.35;
+  const fieldDisembarkZ = fieldPadZ;
+  assert.equal(
+    beginAirFlightTouchdown(state, fieldPadX, 0, fieldPadZ, fieldDisembarkX, 0, fieldDisembarkZ),
+    true
+  );
+  for (let i = 0; i < 80 && String(state.phase) !== 'parked_on_ground'; i++) {
+    stepUfoFlightSequence(state, 0.1, sample);
+  }
+  assert.equal(String(state.phase), 'parked_on_ground');
+
+  resolveCapytorioWalkHomeTarget(state.site, originX, originZ, scratch);
+  assert.ok(Math.abs(scratch.targetLocalX - 100) < 0.001, 'Walk-home target X must match landed UFO');
+  assert.ok(Math.abs(scratch.targetLocalZ - -50) < 0.001, 'Walk-home target Z must match landed UFO');
+  assert.ok(Math.abs(scratch.disembarkLocalX - 104.35) < 0.001);
+  assert.ok(Math.abs(scratch.disembarkLocalZ - -50) < 0.001);
+  assert.equal(scratch.isOnLandingPad, false, 'Field-landed UFO must not be classified as Landing Pad');
+
+  // 3. Stop radius sits cleanly outside saucer hull collision and inside boarding proximity
+  const hullContactRadius = HERO_COLLISION_RADIUS + UFO_HULL_COLLISION_RADIUS;
+  assert.ok(
+    CAPYTORIO_WALK_HOME_STOP_RADIUS > hullContactRadius + 1.0,
+    'Stop radius must stay comfortably outside UFO hull collision radius'
+  );
+  assert.ok(
+    CAPYTORIO_WALK_HOME_STOP_RADIUS < UFO_BOARDING_PROXIMITY_RADIUS,
+    'Stop radius must land inside UFO boarding proximity so Board UFO appears'
+  );
+  assert.ok(
+    CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS >= CAPYTORIO_WALK_HOME_STOP_RADIUS &&
+      CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS < UFO_BOARDING_PROXIMITY_RADIUS,
+    'Already-at radius must avoid jittering when freshly disembarked'
+  );
+
+  // 4. PlayStyleManager uses resolveCapytorioWalkHomeTarget on foot and keeps Landing Pad target in air_flight
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.match(
+    managerSrc,
+    /if \(this\.ufoFlightState\.phase === 'air_flight'\) \{\s*const isCapytorio = this\.ufoFlightState\.site\.id === 'capytorio';\s*this\.ufoAirFlightTargetX = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;\s*this\.ufoAirFlightTargetZ = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_Z : CHRONO_PAD_Z;/,
+    'Flying-UFO Home autopilot must still fly back to the Landing Pad (0, 0)'
+  );
+  const resolveCalls = managerSrc.match(/resolveCapytorioWalkHomeTarget\(/g) ?? [];
+  assert.ok(
+    resolveCalls.length >= 2,
+    `PlayStyleManager must use resolveCapytorioWalkHomeTarget in both flyAirFlightUfoHome and tick loop (found ${resolveCalls.length})`
+  );
+});
+
 
 
 

@@ -18,6 +18,8 @@ import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
   CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_ITEM_CATALOG,
+  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  buildChestStorageSlots,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
   type CapytorioItemId,
@@ -282,18 +284,22 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             </span>
           </div>
           <div className="flex items-center gap-[2px] shrink-0">
-            {m.type === 'splitter' && (
-              <button
-                type="button"
-                data-testid="capytorio-info-configure-btn"
-                onClick={() => onOpenMachineModal(m.gx, m.gz)}
-                title="Configure Splitter Priority & Filter"
-                aria-label="Configure Splitter"
-                className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
-              >
-                <SlidersHorizontal className="w-2.5 h-2.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid={
+                m.type === 'splitter' ? 'capytorio-info-configure-btn' : 'capytorio-info-open-btn'
+              }
+              onClick={() => onOpenMachineModal(m.gx, m.gz)}
+              title={
+                m.type === 'splitter'
+                  ? 'Configure Splitter Priority & Filter'
+                  : 'Open full inspector'
+              }
+              aria-label={m.type === 'splitter' ? 'Configure Splitter' : 'Open full inspector'}
+              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <SlidersHorizontal className="w-2.5 h-2.5" />
+            </button>
             {m.beltItemCount > 0 && (
               <button
                 type="button"
@@ -424,7 +430,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
     if (info.tree) {
       return (
         <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
-          <span className="text-[#ffe4b5] truncate">+{info.tree.yieldCount} Orange</span>
+          <span className="text-[#ffe4b5] truncate">+{info.tree.yieldCount} Wood</span>
           <button
             type="button"
             data-testid="capytorio-info-chop-btn"
@@ -973,56 +979,118 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
-                {m.type === 'chest' && m.isStorageChest !== false && onSetChestSlotLimit && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between font-mono tabular-nums text-[8.5px]">
-                      <span className="text-[#9aa0ac]">Slot Limit (Red Bar)</span>
-                      <span
-                        data-testid="capytorio-chest-slot-limit-val"
-                        className="text-[#f4b054] font-bold"
-                      >
-                        {m.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS}/{CAPYTORIO_CHEST_SLOTS} ·{' '}
-                        {m.chestCapacityItems ??
-                          CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-6 gap-0.5">
-                      {Array.from({ length: CAPYTORIO_CHEST_SLOTS }, (_, idx) => {
-                        const slotNum = idx + 1;
-                        const activeLimit = m.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
-                        const locked = slotNum > activeLimit;
-                        return (
-                          <button
-                            key={slotNum}
-                            type="button"
-                            data-testid={`capytorio-chest-slot-${slotNum}`}
-                            onClick={() =>
-                              onSetChestSlotLimit(
-                                m.gx,
-                                m.gz,
-                                slotNum === CAPYTORIO_CHEST_SLOTS ? null : slotNum
-                              )
-                            }
-                            title={`Allow up to ${slotNum} slots (${slotNum * CAPYTORIO_CHEST_ITEMS_PER_SLOT} items)`}
-                            className={`h-4 rounded-[1px] text-[8px] font-mono tabular-nums cursor-pointer border ${
-                              locked
-                                ? 'bg-[#451414] border-[#b91c1c] text-[#fca5a5]'
-                                : 'bg-[#252932] border-[#4a4f5b] text-[#cbd5e1] hover:border-[#f4b054]'
-                            }`}
+                {m.type === 'chest' && m.isStorageChest !== false && (
+                  (() => {
+                    const activeLimit = m.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
+                    const chestMax =
+                      m.chestCapacityItems ?? activeLimit * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+                    const slotCells = buildChestStorageSlots(m.outputBuffer, m.chestSlotLimit);
+                    return (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between font-mono tabular-nums text-[8.5px]">
+                          <span className="text-[#9aa0ac]">Storage · Red Bar</span>
+                          <span
+                            data-testid="capytorio-chest-slot-limit-val"
+                            className="text-[#f4b054] font-bold"
                           >
-                            {locked ? '×' : slotNum}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                            {totalStored}/{chestMax} ({activeLimit}/{CAPYTORIO_CHEST_SLOTS})
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-6 gap-0.5">
+                          {slotCells.map((cell) => {
+                            const meta = cell.itemId ? getCapytorioItemMeta(cell.itemId) : null;
+                            const placeable = cell.itemId
+                              ? CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[cell.itemId]
+                              : undefined;
+                            const shape = meta
+                              ? meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category)
+                              : 'plate';
+                            const slotTitle = meta
+                              ? `${meta.name} (×${cell.count}) — Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS}${
+                                  onSetChestSlotLimit
+                                    ? ` · Tap to limit to ${cell.slotNum} slots`
+                                    : ''
+                                }`
+                              : `Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS} (${
+                                  cell.locked ? 'Locked' : 'Empty'
+                                })${
+                                  onSetChestSlotLimit
+                                    ? ` · Tap to allow up to ${cell.slotNum} slots (${
+                                        cell.slotNum * CAPYTORIO_CHEST_ITEMS_PER_SLOT
+                                      } items)`
+                                    : ''
+                                }`;
+                            return (
+                              <button
+                                key={cell.slotNum}
+                                type="button"
+                                data-testid={`capytorio-chest-slot-${cell.slotNum}`}
+                                disabled={!onSetChestSlotLimit}
+                                onClick={() =>
+                                  onSetChestSlotLimit?.(
+                                    m.gx,
+                                    m.gz,
+                                    cell.slotNum === CAPYTORIO_CHEST_SLOTS ? null : cell.slotNum
+                                  )
+                                }
+                                title={slotTitle}
+                                className={`relative h-7 rounded-[1px] font-mono tabular-nums border flex items-center justify-center ${
+                                  onSetChestSlotLimit ? 'cursor-pointer' : 'cursor-default'
+                                } ${
+                                  cell.locked
+                                    ? 'bg-[#451414]/85 border-[#b91c1c] text-[#fca5a5]'
+                                    : cell.itemId
+                                      ? 'bg-[#252932] border-[#4a4f5b] text-[#e2e8f0] hover:border-[#f4b054]'
+                                      : 'bg-[#1a1d24] border-[#343946] text-[#6d7380] hover:border-[#f4b054]'
+                                }`}
+                              >
+                                {meta ? (
+                                  <>
+                                    <span className={cell.locked ? 'opacity-45' : ''}>
+                                      {placeable ? (
+                                        <CapytorioMachineIcon
+                                          machineType={placeable.baseType}
+                                          variantItemId={meta.id}
+                                          color={hexToCss(placeable.tintHex ?? meta.colorHex)}
+                                          size={14}
+                                        />
+                                      ) : (
+                                        <CapytorioItemIcon
+                                          shape={shape}
+                                          color={meta.cssColor}
+                                          size={14}
+                                        />
+                                      )}
+                                    </span>
+                                    <span className="absolute bottom-0 right-0.5 text-[7px] font-bold leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+                                      {cell.count}
+                                    </span>
+                                    {cell.locked && (
+                                      <span className="absolute top-0 right-0.5 text-[7px] leading-none text-[#fca5a5] font-bold">
+                                        ×
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="text-[7.5px]">
+                                    {cell.locked ? '×' : cell.slotNum}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()
                 )}
 
-                {(m.type === 'assembler' ||
-                  m.type === 'furnace' ||
-                  m.type === 'lab' ||
-                  (m.type === 'generator' && m.isFuelGenerator !== false) ||
-                  inputEntries.length > 0) && (
+                {m.type !== 'chest' &&
+                  (m.type === 'assembler' ||
+                    m.type === 'furnace' ||
+                    m.type === 'lab' ||
+                    (m.type === 'generator' && m.isFuelGenerator !== false) ||
+                    inputEntries.length > 0) && (
                   <div className="flex items-center justify-between gap-1 text-[9px] min-h-[16px]">
                     <span className="text-[#8e95a2] font-mono">In</span>
                     <div className="flex items-center gap-1 flex-wrap justify-end">
@@ -1048,15 +1116,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
-                {(m.type === 'assembler' ||
-                  m.type === 'furnace' ||
-                  m.type === 'drill' ||
-                  (m.type === 'chest' && m.isStorageChest !== false) ||
-                  outputEntries.length > 0) && (
+                {!(m.type === 'chest' && m.isStorageChest !== false) &&
+                  (m.type === 'assembler' ||
+                    m.type === 'furnace' ||
+                    m.type === 'drill' ||
+                    outputEntries.length > 0) && (
                   <div className="flex items-center justify-between gap-1 text-[9px] min-h-[16px]">
-                    <span className="text-[#8e95a2] font-mono">
-                      {m.type === 'chest' ? 'Box' : 'Out'}
-                    </span>
+                    <span className="text-[#8e95a2] font-mono">Out</span>
                     <div className="flex items-center gap-1 flex-wrap justify-end">
                       {outputEntries.length > 0 ? (
                         outputEntries.slice(0, 4).map(([id, qty]) => {
@@ -1113,7 +1179,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   <span>Fuel yield</span>
                 </span>
                 <span className="font-mono font-bold text-[#ffe4b5]">
-                  ×{info.tree.yieldCount} Orange
+                  ×{info.tree.yieldCount} Wood
                 </span>
               </div>
             )}

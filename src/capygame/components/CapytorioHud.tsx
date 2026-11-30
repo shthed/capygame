@@ -29,12 +29,12 @@ import {
   CAPYTORIO_MODULE_IDS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  buildChestStorageSlots,
   getCapytorioFootprint,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
   type CapytorioItemId,
   type CapytorioLuaCatalogInfo,
-  type CapytorioMachineType,
   type CapytorioRecipeGroup,
   type CapytorioRecipeId,
   type CapytorioTechId,
@@ -94,6 +94,7 @@ import {
   CapytorioInventoryCraftDrawer,
 } from './capytorio/CapytorioInventoryCraftDrawer';
 import {
+  hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
   type InspectedBuildingBuildState,
 } from './capytorio/CapytorioInventoryLogic';
@@ -113,7 +114,7 @@ export type CapytorioDrawerTab =
   | 'inspect'
   | 'blueprints'
   | 'worldgen';
-export type CapytorioCraftGroupTab = CapytorioRecipeGroup | 'machines' | 'lua';
+export type CapytorioCraftGroupTab = CapytorioRecipeGroup | 'lua';
 
 export interface CapytorioHudProps {
   snap: CapytorioUiSnapshot;
@@ -184,7 +185,6 @@ export interface CapytorioHudProps {
   onCollectAllOutputs: () => void;
   onFeedScience: () => void;
   onLaunchRocket: () => void;
-  onCraftMachine: (mType: CapytorioMachineType, count?: number) => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onCancelCraftQueueItem: (uid: number) => void;
   onSelectTech: (techId: CapytorioTechId) => void;
@@ -273,7 +273,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onCollectAllOutputs,
   onFeedScience,
   onLaunchRocket,
-  onCraftMachine,
   onCraftRecipe,
   onCancelCraftQueueItem,
   onSelectTech,
@@ -425,13 +424,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     : null;
   const dirLabel = DIR_LABELS[inspected ? inspected.dir : snap.selectedDir] ?? 'E';
   const inspectedTile = snap.inspectedTile;
-  const activeInfoTarget = pointerHoverActive
-    ? snap.hoveredTileInfo
-    : inspectedTile ?? snap.hoveredTileInfo;
+  const activeInfoTarget =
+    inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
   const activeInfoBuildState = activeInfoTarget?.machine
     ? resolveInspectedBuildingBuildState(snap, activeInfoTarget.machine)
     : null;
-  const isInfoPinned = !pointerHoverActive && inspectedTile !== null;
+  const isInfoPinned = inspectedTile !== null;
 
   const handlePlaceMoreBuilding = (state: InspectedBuildingBuildState) => {
     onSelectTool(state.toolId, true);
@@ -440,10 +438,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   };
 
   const handleCraftMoreBuilding = (state: InspectedBuildingBuildState) => {
-    if (state.craftKind === 'machine') {
-      onCraftMachine(state.machineType, 1);
-      onSelectTool(state.toolId, true);
-    } else if (state.craftKind === 'recipe' && state.recipeId) {
+    if (state.craftKind === 'recipe' && state.recipeId) {
       onCraftRecipe(state.recipeId, 1, true);
     }
   };
@@ -455,7 +450,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     inspected?.type === 'assembler' ? inspected.recipeId : snap.selectedRecipeId;
   const assemblerGroupTabs = CAPYTORIO_CRAFT_GROUP_TABS.filter(
     (tab): tab is { id: CapytorioRecipeGroup; label: string } =>
-      tab.id !== 'machines' &&
       tab.id !== 'lua' &&
       assemblerRecipes.some((r) => r.group === tab.id)
   );
@@ -563,14 +557,20 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       )}
 
       {/* CENTERED FACTORIO MODAL LAYER (sits cleanly below the single top line, leaves bottom Quickbar clickable) */}
-      {drawerTab !== 'none' && drawerTab !== 'worldgen' && (
+      {drawerTab !== 'none' &&
+        drawerTab !== 'worldgen' &&
+        (drawerTab !== 'inspect' || Boolean(inspected || hasInspectModalDetails(inspectedTile))) && (
         <div
           className={`fixed inset-x-0 ${
             isTopBarVisible
               ? 'top-[calc(2.5rem+var(--sat))] pt-2 sm:pt-3'
               : 'top-[var(--sat)] pt-[44px] sm:pt-[46px]'
           } bottom-[calc(124px+var(--sab))] sm:bottom-[calc(78px+var(--sab))] z-20 flex items-center justify-center px-2 pb-2 sm:px-4 sm:pb-4 bg-black/55 pointer-events-auto`}
-          onClick={() => setDrawerTab('none')}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setDrawerTab('none');
+            }
+          }}
         >
           {/* CHARACTER INVENTORY & CRAFTING WINDOW */}
           {(drawerTab === 'inventory' || drawerTab === 'craft') && (
@@ -592,7 +592,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onCollectAllOutputs={onCollectAllOutputs}
               onFeedScience={onFeedScience}
               onSelectTool={onSelectTool}
-              onCraftMachine={onCraftMachine}
               onCraftRecipe={onCraftRecipe}
               onOpenPedia={(entryId) => onOpenPedia(entryId)}
               onSelectedPediaEntryChange={onSelectedPediaEntryChange}
@@ -763,6 +762,42 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </div>
                         )}
                       </div>
+                    ) : inspected.type === 'chest' &&
+                      inspectedTile?.machine?.isStorageChest !== false ? (
+                      (() => {
+                        const activeLimit =
+                          inspectedTile?.machine?.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
+                        const chestMax =
+                          inspectedTile?.machine?.chestCapacityItems ??
+                          activeLimit * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+                        const fillPct =
+                          chestMax > 0
+                            ? Math.min(100, Math.round((inspected.outputTotal / chestMax) * 100))
+                            : 0;
+                        return (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#c4c9d4]">
+                              <span>
+                                Storage:{' '}
+                                <strong className="text-[#7ce680]">
+                                  {inspected.outputTotal}/{chestMax}
+                                </strong>
+                              </span>
+                              <span className="text-[#f4b054]">
+                                {activeLimit}/{CAPYTORIO_CHEST_SLOTS} slots
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-[1px] bg-[#0e1013] border border-[#30343d] overflow-hidden">
+                              <div
+                                className={
+                                  fillPct >= 100 ? 'h-full bg-[#e58926]' : 'h-full bg-[#45b649]'
+                                }
+                                style={{ width: `${fillPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()
                     ) : (
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#c4c9d4]">
@@ -772,7 +807,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 ? `Active · ${(inspectedTile.machine.powerSupplyMw ?? 0).toFixed(1)} MW (Fuel-Free)`
                                 : inspected.fuelTimer > 0
                                   ? `Burning Fuel · ${(inspectedTile?.machine?.powerSupplyMw ?? 6.0).toFixed(1)} MW (${inspected.fuelTimer.toFixed(1)}s)`
-                                  : `Idle · ${(inspectedTile?.machine?.powerSupplyMw ?? 1.5).toFixed(1)} MW (Feed Coal/Orange)`
+                                  : `Idle · ${(inspectedTile?.machine?.powerSupplyMw ?? 1.5).toFixed(1)} MW (Feed Wood/Coal)`
                               : `Craft Progress: ${Math.round(inspected.craftProgress * 100)}%`}
                           </span>
                           <span>
@@ -800,17 +835,19 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
                     {/* Compact Horizontal Input / Output / Modules Row (always displayed at static height so layout never jumps) */}
                     {(() => {
+                      const isStorageChest =
+                        inspected.type === 'chest' &&
+                        inspectedTile?.machine?.isStorageChest !== false;
                       const hasBuffers =
-                        inspected.type === 'assembler' ||
-                        inspected.type === 'furnace' ||
-                        inspected.type === 'drill' ||
-                        inspected.type === 'lab' ||
-                        (inspected.type === 'generator' &&
-                          inspectedTile?.machine?.isFuelGenerator !== false) ||
-                        (inspected.type === 'chest' &&
-                          inspectedTile?.machine?.isStorageChest !== false) ||
-                        inspected.inputTotal > 0 ||
-                        inspected.outputTotal > 0;
+                        !isStorageChest &&
+                        (inspected.type === 'assembler' ||
+                          inspected.type === 'furnace' ||
+                          inspected.type === 'drill' ||
+                          inspected.type === 'lab' ||
+                          (inspected.type === 'generator' &&
+                            inspectedTile?.machine?.isFuelGenerator !== false) ||
+                          inspected.inputTotal > 0 ||
+                          inspected.outputTotal > 0);
                       const totalSlots = inspectedTile?.machine?.moduleSlots ?? 0;
                       const hasModuleSockets = Boolean(
                         inspectedTile?.machine &&
@@ -1238,46 +1275,124 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
                     {inspectedTile?.machine?.type === 'chest' &&
                       inspectedTile.machine.isStorageChest !== false && (
-                      <div className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33] space-y-1.5 text-[10px]">
-                        <div className="flex items-center justify-between font-mono tabular-nums">
-                          <span className="text-[#9aa0ac]">Chest Slot Limit (Red Bar)</span>
-                          <span className="text-[#f4b054] font-bold">
-                            {inspectedTile.machine.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS}/
-                            {CAPYTORIO_CHEST_SLOTS} slots ·{' '}
-                            {inspectedTile.machine.chestCapacityItems ??
-                              CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT}{' '}
-                            max
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-6 sm:grid-cols-12 gap-1">
-                          {Array.from({ length: CAPYTORIO_CHEST_SLOTS }, (_, idx) => {
-                            const slotNum = idx + 1;
-                            const activeLimit =
-                              inspectedTile.machine?.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
-                            const locked = slotNum > activeLimit;
-                            return (
-                              <button
-                                key={slotNum}
-                                type="button"
-                                onClick={() =>
-                                  onSetChestSlotLimit(
-                                    inspected.gx,
-                                    inspected.gz,
-                                    slotNum === CAPYTORIO_CHEST_SLOTS ? null : slotNum
-                                  )
-                                }
-                                className={`h-6 rounded-[2px] font-mono tabular-nums cursor-pointer border ${
-                                  locked
-                                    ? 'bg-[#451414] border-[#b91c1c] text-[#fca5a5]'
-                                    : 'bg-[#252932] border-[#4a4f5b] text-[#e2e8f0] hover:border-[#f4b054]'
-                                }`}
-                              >
-                                {locked ? '×' : slotNum}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                      (() => {
+                        const activeLimit =
+                          inspectedTile.machine?.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
+                        const chestMax =
+                          inspectedTile.machine?.chestCapacityItems ??
+                          activeLimit * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+                        const slotCells = buildChestStorageSlots(
+                          inspected.outputBuffer,
+                          inspectedTile.machine?.chestSlotLimit
+                        );
+                        return (
+                          <div
+                            data-testid="capytorio-chest-storage-grid"
+                            className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33] space-y-2 text-[10px]"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
+                              <span className="text-[#9aa0ac] uppercase text-[9px] tracking-wide">
+                                Storage Slots (Red Bar)
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {activeLimit < CAPYTORIO_CHEST_SLOTS && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSetChestSlotLimit(inspected.gx, inspected.gz, null)
+                                    }
+                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                  >
+                                    Unlock All
+                                  </button>
+                                )}
+                                <span className="text-[#f4b054] font-bold">
+                                  {activeLimit}/{CAPYTORIO_CHEST_SLOTS} slots · {chestMax} max
+                                </span>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-6 gap-1.5">
+                              {slotCells.map((cell) => {
+                                const meta = cell.itemId ? getCapytorioItemMeta(cell.itemId) : null;
+                                const placeable = cell.itemId
+                                  ? CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[cell.itemId]
+                                  : undefined;
+                                const shape = meta
+                                  ? meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category)
+                                  : 'plate';
+                                const slotTitle = meta
+                                  ? `${meta.name} (×${cell.count}) — Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS} · Tap to set red-bar limit to ${cell.slotNum} slots`
+                                  : `Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS} (${
+                                      cell.locked ? 'Red-bar locked' : 'Empty'
+                                    }) · Tap to allow up to ${cell.slotNum} slots (${
+                                      cell.slotNum * CAPYTORIO_CHEST_ITEMS_PER_SLOT
+                                    } max)`;
+                                return (
+                                  <button
+                                    key={cell.slotNum}
+                                    type="button"
+                                    data-testid={`capytorio-chest-modal-slot-${cell.slotNum}`}
+                                    onClick={() =>
+                                      onSetChestSlotLimit(
+                                        inspected.gx,
+                                        inspected.gz,
+                                        cell.slotNum === CAPYTORIO_CHEST_SLOTS ? null : cell.slotNum
+                                      )
+                                    }
+                                    title={slotTitle}
+                                    className={`relative h-12 rounded-[2px] font-mono tabular-nums cursor-pointer border flex items-center justify-center transition-colors ${
+                                      cell.locked
+                                        ? 'bg-[#451414]/85 border-[#b91c1c] text-[#fca5a5] hover:border-[#f87171]'
+                                        : cell.itemId
+                                          ? 'bg-[#252932] border-[#4a4f5b] text-[#e2e8f0] hover:border-[#f4b054]'
+                                          : 'bg-[#1a1d24] border-[#343946] text-[#6d7380] hover:border-[#f4b054]'
+                                    }`}
+                                  >
+                                    <span className="absolute top-0.5 left-1 text-[8px] leading-none opacity-60">
+                                      {cell.slotNum}
+                                    </span>
+                                    {meta ? (
+                                      <>
+                                        <span className={cell.locked ? 'opacity-45' : ''}>
+                                          {placeable ? (
+                                            <CapytorioMachineIcon
+                                              machineType={placeable.baseType}
+                                              variantItemId={meta.id}
+                                              color={hexToCss(placeable.tintHex ?? meta.colorHex)}
+                                              size={22}
+                                            />
+                                          ) : (
+                                            <CapytorioItemIcon
+                                              shape={shape}
+                                              color={meta.cssColor}
+                                              size={22}
+                                            />
+                                          )}
+                                        </span>
+                                        <span className="absolute bottom-0.5 right-1 text-[10px] font-bold leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+                                          {cell.count}
+                                        </span>
+                                        {cell.locked && (
+                                          <span className="absolute top-0.5 right-1 text-[9px] leading-none text-[#fca5a5] font-bold">
+                                            ×
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="text-xs font-bold">
+                                        {cell.locked ? '×' : ''}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="text-[9px] font-mono text-[#7c8392]">
+                              Tap any slot to set the red-bar capacity limit ({CAPYTORIO_CHEST_ITEMS_PER_SLOT} items/slot).
+                            </div>
+                          </div>
+                        );
+                      })()
                     )}
 
                     {/* Maintenance / Integrity / Overclock */}
@@ -1354,7 +1469,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           onClick={() => onTakeOutputs(inspected.gx, inspected.gz)}
                           className="px-2.5 py-1 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] font-semibold cursor-pointer"
                         >
-                          Take Outputs ({inspected.outputTotal + inspected.beltItemCount})
+                          {inspected.type === 'chest' &&
+                          inspectedTile?.machine?.isStorageChest !== false
+                            ? `Take All (${inspected.outputTotal})`
+                            : `Take Outputs (${inspected.outputTotal + inspected.beltItemCount})`}
                         </button>
                       )}
 
@@ -1456,7 +1574,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       <div className="flex items-center justify-between font-mono tabular-nums">
                         <span className="text-[#9aa0ac]">Harvest Yield:</span>
                         <span className="text-[#ffe4b5] font-bold">
-                          +{inspectedTile.tree.yieldCount} Fresh Orange
+                          +{inspectedTile.tree.yieldCount} Wood (+1 Fresh orange)
                         </span>
                       </div>
                     )}
@@ -1521,8 +1639,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </div>
                         ) : (
                           <p className="text-[10px] text-[#8e95a2]">
-                            Landing Pad chest is empty. Deposit items or point a Smart Inserter at
-                            (0, 0) to store items here.
+                            Landing Pad chest is empty. Deposit items or point an Inserter at (0,
+                            0) to store items here.
                           </p>
                         )}
                       </div>
@@ -1558,7 +1676,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           onClick={() => onMineTileAt(inspectedTile.gx, inspectedTile.gz)}
                           className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
                         >
-                          {inspectedTile.tree ? 'Chop Tree (+3 Orange)' : 'Hand Mine (+2 Ore)'}
+                          {inspectedTile.tree ? 'Chop Tree (+3 Wood)' : 'Hand Mine (+2 Ore)'}
                         </button>
                       )}
                       {inspectedTile.spilledTotalCount > 0 && (
@@ -1574,11 +1692,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                   </div>
                 ) : (
                   <p className="text-[11px] text-[#9aa0ac] px-1">
-                    Click or hover any building, belt, ore seam, citrus tree, or tile on the meadow to inspect it.
+                    Click or hover any building, belt, ore seam, grove tree, or tile on the meadow to inspect it.
                   </p>
                 )}
 
-                {(!inspected || inspected.type === 'assembler') && (
+                {inspected?.type === 'assembler' && (
                   <div className={`flex flex-col justify-between gap-2 ${FACTORIO_WELL} p-2.5`}>
                     <div className="space-y-2">
                       {/* Header bar matching Crafting workbench */}
@@ -1659,12 +1777,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           const fp = placeable
                             ? getCapytorioFootprint(placeable.baseType, rec.result)
                             : null;
-                          const stockCount = Object.prototype.hasOwnProperty.call(
-                            CAPYTORIO_MACHINE_SPECS,
-                            rec.result
-                          )
-                            ? snap.pocketMachines[rec.result as CapytorioMachineType] ?? 0
-                            : snap.pocketItems[rec.result] ?? 0;
+                          const stockCount = snap.pocketItems[rec.result] ?? 0;
                           const ingEntries = rec.ingredients.map((i) => ({
                             id: i.item,
                             name: getCapytorioItemMeta(i.item).name,
@@ -1858,22 +1971,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         >
           <div className={`${FACTORIO_PANEL_FRAME} p-1 flex items-center gap-1 overflow-x-auto no-scrollbar`}>
             {snap.craftingQueue.slice(0, 8).map((q, idx) => {
-              const isMachine = q.kind === 'machine';
-              const machineSpec = isMachine
-                ? CAPYTORIO_MACHINE_SPECS[q.resultId as CapytorioMachineType]
-                : null;
-              const placeable = !isMachine
-                ? CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[q.resultId]
-                : undefined;
-              const meta = !isMachine ? getCapytorioItemMeta(q.resultId) : null;
-              const shape = meta
-                ? meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category)
-                : 'crate';
-              const color = machineSpec
-                ? hexToCss(machineSpec.colorHex)
-                : placeable?.tintHex
-                  ? hexToCss(placeable.tintHex)
-                  : meta?.cssColor ?? '#f4b054';
+              const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[q.resultId];
+              const meta = getCapytorioItemMeta(q.resultId);
+              const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+              const color = placeable?.tintHex
+                ? hexToCss(placeable.tintHex)
+                : meta.cssColor ?? '#f4b054';
               const pct = idx === 0 ? Math.max(0, Math.min(100, Math.round(q.progress * 100))) : 0;
               const queueSubtitle = idx === 0
                 ? `Crafting · ${pct}%`
@@ -1894,11 +1997,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       title: `${q.resultName} ×${q.remainingCount}`,
                       subtitle: queueSubtitle,
                       color,
-                      machineType: isMachine
-                        ? (q.resultId as CapytorioMachineType)
-                        : placeable?.baseType,
-                      variantItemId: !isMachine && placeable ? q.resultId : undefined,
-                      itemShape: !isMachine && !placeable ? shape : undefined,
+                      machineType: placeable?.baseType,
+                      variantItemId: placeable ? q.resultId : undefined,
+                      itemShape: !placeable ? shape : undefined,
                       hint: 'Click to cancel & refund ingredients',
                     })
                   }
@@ -1908,11 +2009,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       title: `${q.resultName} ×${q.remainingCount}`,
                       subtitle: queueSubtitle,
                       color,
-                      machineType: isMachine
-                        ? (q.resultId as CapytorioMachineType)
-                        : placeable?.baseType,
-                      variantItemId: !isMachine && placeable ? q.resultId : undefined,
-                      itemShape: !isMachine && !placeable ? shape : undefined,
+                      machineType: placeable?.baseType,
+                      variantItemId: placeable ? q.resultId : undefined,
+                      itemShape: !placeable ? shape : undefined,
                       hint: 'Click to cancel & refund ingredients',
                     })
                   }
@@ -1933,13 +2032,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     />
                   )}
                   <div className="relative z-10 pointer-events-none">
-                    {isMachine && machineSpec ? (
-                      <CapytorioMachineIcon
-                        machineType={q.resultId as CapytorioMachineType}
-                        color={color}
-                        size={28}
-                      />
-                    ) : placeable ? (
+                    {placeable ? (
                       <CapytorioMachineIcon
                         machineType={placeable.baseType}
                         variantItemId={q.resultId}

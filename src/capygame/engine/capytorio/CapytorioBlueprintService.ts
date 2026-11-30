@@ -1,9 +1,9 @@
 import {
   CAPYTORIO_MACHINE_SPECS,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   RECIPE_BY_ID,
   type CapytorioDirection,
   type CapytorioItemId,
-  type CapytorioMachineType,
   type CapytorioRecipeId,
 } from '../CapytorioData';
 import {
@@ -30,7 +30,6 @@ import {
 export interface CapytorioBlueprintHost {
   machines: Map<string, CapytorioMachine>;
   pocketItems: Partial<Record<CapytorioItemId, number>>;
-  pocketMachines: Partial<Record<CapytorioMachineType, number>>;
   clipboardToolState: CapytorioClipboardToolState;
   clipboard: CapytorioBlueprintClipboard | null;
   pasteAnchor: { gx: number; gz: number } | null;
@@ -427,14 +426,10 @@ export function evaluateBlueprintPlacementAt(
       results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
       continue;
     }
-    const stockKey = resolved.isBaseMachine
-      ? `m:${resolved.baseType}`
-      : `i:${resolved.id}`;
+    const stockKey = resolved.id;
     let avail = remainingStock.get(stockKey);
     if (avail === undefined) {
-      avail = resolved.isBaseMachine
-        ? host.pocketMachines[resolved.baseType] ?? 0
-        : host.pocketItems[resolved.id] ?? 0;
+      avail = host.pocketItems[resolved.id] ?? 0;
     }
     if (avail <= 0) {
       results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
@@ -666,7 +661,7 @@ export async function exportFactoryToFactorioStringFromHost(
   const entries: CapytorioBlueprintEntry[] = allMachines.map((m) => ({
     dx: m.gx - minGx,
     dz: m.gz - minGz,
-    toolId: m.variantItemId ?? m.type,
+    toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
     baseType: m.type,
     dir: m.dir,
     recipeId: m.recipeId,

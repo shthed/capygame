@@ -1522,16 +1522,25 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_elec_furn_chassis', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const hull = chamferedBox(1.86, 1.12, 1.78, 0.12);
-          hull.translate(0, 0.8, 0);
+          const hull = chamferedBox(1.88, 0.96, 1.8, 0.12);
+          hull.translate(0, 0.72, 0);
           parts.push(hull);
           // Side radiator fins
           for (const sx of [-0.96, 0.96]) {
             for (const fz of [-0.48, 0, 0.48]) {
-              const fin = new THREE.BoxGeometry(0.14, 0.84, 0.16);
-              fin.translate(sx, 0.82, fz);
+              const fin = new THREE.BoxGeometry(0.14, 0.72, 0.16);
+              fin.translate(sx, 0.74, fz);
               parts.push(fin);
             }
+          }
+          // Front output chute apron indicating eject direction (-Z)
+          const chuteDeck = new THREE.BoxGeometry(0.96, 0.14, 0.34);
+          chuteDeck.translate(0, 0.36, -1.04);
+          parts.push(chuteDeck);
+          for (const sx of [-0.44, 0.44]) {
+            const lip = new THREE.BoxGeometry(0.1, 0.24, 0.3);
+            lip.translate(sx, 0.44, -1.02);
+            parts.push(lip);
           }
           return mergeGeos(parts);
         }),
@@ -1545,12 +1554,12 @@ export function buildDedicatedVariantModel(
         getCachedGeo('var_elec_furn_coils', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-0.52, 0.52]) {
-            const col = new THREE.CylinderGeometry(0.24, 0.28, 0.62, 10);
-            col.translate(sx, 1.62, 0.12);
+            const col = new THREE.CylinderGeometry(0.24, 0.28, 0.5, 10);
+            col.translate(sx, 1.42, 0.12);
             parts.push(col);
             const ring = new THREE.TorusGeometry(0.32, 0.055, 6, 14);
             ring.rotateX(Math.PI * 0.5);
-            ring.translate(sx, 1.56, 0.12);
+            ring.translate(sx, 1.38, 0.12);
             parts.push(ring);
           }
           return mergeGeos(parts);
@@ -1567,7 +1576,7 @@ export function buildDedicatedVariantModel(
           for (const sx of [-0.52, 0.52]) {
             const topRing = new THREE.TorusGeometry(0.28, 0.048, 6, 14);
             topRing.rotateX(Math.PI * 0.5);
-            topRing.translate(sx, 1.82, 0.12);
+            topRing.translate(sx, 1.6, 0.12);
             parts.push(topRing);
           }
           return mergeGeos(parts);
@@ -1580,10 +1589,10 @@ export function buildDedicatedVariantModel(
     g.add(inductionGlow);
 
     const hearth = new THREE.Mesh(
-      getCachedGeo('var_elec_furn_hearth', () => new THREE.BoxGeometry(0.92, 0.48, 0.16)),
+      getCachedGeo('var_elec_furn_hearth', () => new THREE.BoxGeometry(0.92, 0.44, 0.16)),
       mats.furnaceHearthIdle
     );
-    hearth.position.set(0, 0.72, -0.92);
+    hearth.position.set(0, 0.68, -0.92);
     g.add(hearth);
     g.userData.hearthMesh = hearth;
     return true;

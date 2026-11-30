@@ -3,6 +3,7 @@ import {
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   RECIPE_BY_ID,
   TECH_BY_ID,
@@ -11,7 +12,6 @@ import {
   isCapytorioStorageChest,
   type CapytorioDirection,
   type CapytorioItemId,
-  type CapytorioMachineType,
   type CapytorioTechId,
 } from '../CapytorioData';
 import {
@@ -46,7 +46,6 @@ export interface CapytorioSerializerHost {
   harvestedTrees: Set<string>;
   recentTools: string[];
   pocketItems: Partial<Record<CapytorioItemId, number>>;
-  pocketMachines: Partial<Record<CapytorioMachineType, number>>;
   landingPadStorage: Partial<Record<CapytorioItemId, number>>;
   unlockedTechs: Set<CapytorioTechId>;
   activeTechId: CapytorioTechId | null;
@@ -93,7 +92,7 @@ export function serializeCapytorioEngineState(
   for (const m of host.machines.values()) {
     machinesOut.push({
       type: m.type,
-      variantItemId: m.variantItemId,
+      variantItemId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
       tierMult: m.tierMult,
       gx: m.gx,
       gz: m.gz,
@@ -156,7 +155,7 @@ export function serializeCapytorioEngineState(
         }))
       : undefined;
   return {
-    version: 2,
+    version: 3,
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     spilledItems: spilledOut,
@@ -164,7 +163,6 @@ export function serializeCapytorioEngineState(
     harvestedTrees: Array.from(host.harvestedTrees.values()),
     recentTools: host.getRecentTools(),
     pocketItems: { ...host.pocketItems },
-    pocketMachines: { ...host.pocketMachines },
     landingPadStorage: { ...host.landingPadStorage },
     unlockedTechs: Array.from(host.unlockedTechs),
     activeTechId: host.activeTechId,
@@ -203,9 +201,6 @@ export function hydrateCapytorioEngineState(
   for (const k of Object.keys(host.landingPadStorage) as CapytorioItemId[]) {
     delete host.landingPadStorage[k];
   }
-  for (const m of CAPYTORIO_HOTBAR_ORDER) {
-    host.pocketMachines[m] = 0;
-  }
 
   if (raw.pocketItems) {
     for (const [k, v] of Object.entries(raw.pocketItems) as Array<[CapytorioItemId, number]>) {
@@ -219,13 +214,6 @@ export function hydrateCapytorioEngineState(
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
         host.landingPadStorage[k] = Math.round(v);
       }
-    }
-  }
-  if (raw.pocketMachines) {
-    for (const m of CAPYTORIO_HOTBAR_ORDER) {
-      const val = raw.pocketMachines[m];
-      host.pocketMachines[m] =
-        typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0;
     }
   }
   if (Array.isArray(raw.depletions)) {
@@ -247,8 +235,9 @@ export function hydrateCapytorioEngineState(
     const cleaned: string[] = [];
     for (let i = 0; i < raw.recentTools.length && cleaned.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
       const tid = raw.recentTools[i];
-      if (typeof tid === 'string' && resolveCapytorioPlaceableSpec(tid) && !cleaned.includes(tid)) {
-        cleaned.push(tid);
+      const resolved = typeof tid === 'string' ? resolveCapytorioPlaceableSpec(tid) : null;
+      if (resolved && !cleaned.includes(resolved.id)) {
+        cleaned.push(resolved.id);
       }
     }
     for (
@@ -345,8 +334,8 @@ export function hydrateCapytorioEngineState(
         continue;
       }
       if (!CAPYTORIO_MACHINE_SPECS[sm.type]) continue;
-      let cleanVariant: CapytorioItemId | undefined = undefined;
-      let defaultTierMult = 1.0;
+      let cleanVariant: CapytorioItemId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[sm.type];
+      let defaultTierMult = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[cleanVariant]?.tierMult ?? 1.0;
       if (typeof sm.variantItemId === 'string' && sm.variantItemId.length > 0) {
         const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[sm.variantItemId];
         if (mapping && mapping.baseType === sm.type) {
@@ -623,7 +612,7 @@ export function sanitizeCapytorioSerializedState(
 ): CapytorioSerializedState | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as CapytorioSerializedState;
-  if (candidate.version !== 2 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
+  if (candidate.version !== 3 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
     return undefined;
   }
   const eng = createEngine(candidate);

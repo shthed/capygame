@@ -1,6 +1,7 @@
 import {
   CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   RECIPE_BY_ID,
   getCapytorioFootprint,
   type CapytorioDirection,
@@ -120,28 +121,15 @@ const BASE_MACHINE_TO_FACTORIO_ENTITY: Record<CapytorioMachineType, string> = {
   tunnel: 'underground-belt',
   splitter: 'splitter',
   inserter: 'inserter',
-  furnace: 'stone-furnace',
+  furnace: 'electric-furnace',
   assembler: 'assembling-machine-1',
-  chest: 'wooden-chest',
+  chest: 'iron-chest',
   generator: 'steam-engine',
   lab: 'lab',
 };
 
-/** Exact bidirectional exceptions where Factorio's hyphenated ID differs from Capytorio's underscored ID. */
-const FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS: Record<string, string> = {
-  'iron-gear-wheel': 'iron_gear',
-  wood: 'orange',
-  'automation-science-pack': 'automation_science',
-  'logistic-science-pack': 'logistic_science',
-  'military-science-pack': 'military_science',
-  'chemical-science-pack': 'chemical_science',
-  'production-science-pack': 'production_science',
-  'utility-science-pack': 'utility_science',
-  'space-science-pack': 'space_science',
-  'metallurgic-science-pack': 'metallurgic_science',
-  'agricultural-science-pack': 'agricultural_science',
-  'electromagnetic-science-pack': 'electromagnetic_science',
-};
+/** Exact bidirectional exceptions where Factorio's hyphenated ID differs from Capytorio's underscored ID (none in Stage 1 Factorio 2.1.25 alignment). */
+const FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS: Record<string, string> = {};
 
 const CAPYTORIO_ITEM_TO_FACTORIO_EXCEPTIONS: Record<string, string> = {};
 for (const [fName, cId] of Object.entries(FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS)) {
@@ -748,7 +736,9 @@ function buildFactorioBlueprintPayload(input: {
     const e = input.entries[i];
     const name = mapCapytorioEntryToFactorioEntityName(e);
     iconCounts.set(name, (iconCounts.get(name) ?? 0) + 1);
-    const variantItemId = e.toolId !== e.baseType ? e.toolId : undefined;
+    const variantItemId = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[e.toolId]
+      ? e.toolId
+      : CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[e.baseType];
     const fp = getCapytorioFootprint(e.baseType, variantItemId, e.dir);
 
     const ent: FactorioRawEntity = {
@@ -970,9 +960,9 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: -3, gz: 6, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
   { gx: -2, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 3, recipeId: 'transport_belt' },
 
-  // Direct-insertion Iron Gear Assembler feeding both Belt & Inserter assemblers
+  // Direct-insertion Iron gear wheel Assembler feeding both Belt & Inserter assemblers
   { gx: 1, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 3 },
-  { gx: 2, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 1, recipeId: 'iron_gear' },
+  { gx: 2, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 1, recipeId: 'iron_gear_wheel' },
   { gx: 5, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 1 },
 
   // Inserter Assembler -> Iron Chest (south), fed Electronic Circuits from (10,6)

@@ -9,7 +9,10 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { getCapytorioFootprint } from '../../engine/CapytorioData';
+import {
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  getCapytorioFootprint,
+} from '../../engine/CapytorioData';
 import {
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
@@ -18,6 +21,7 @@ import {
 } from '../../engine/CapytorioFactoryEngine';
 import { CapytorioMachineIcon, CapytorioSlotTile } from '../CapytorioSlotIcon';
 import type { CapytorioDrawerTab } from '../CapytorioHud';
+import { hasInspectModalDetails } from './CapytorioInventoryLogic';
 import {
   DIR_LABELS,
   FACTORIO_BTN_ACTIVE,
@@ -64,7 +68,9 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
   const isClipboardActive = clip.toolState !== 'off';
   const inspected = snap.inspectedMachine;
   const inspectedSpec = inspected
-    ? resolveCapytorioPlaceableSpec(inspected.variantItemId ?? inspected.type)
+    ? resolveCapytorioPlaceableSpec(
+        inspected.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[inspected.type]
+      )
     : null;
   const inspectedTile = snap.inspectedTile;
 
@@ -75,14 +81,12 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
       ? resolveCapytorioPlaceableSpec(snap.selectedTool)
       : null;
   const selectedStock = selectedPlaceable
-    ? selectedPlaceable.isBaseMachine
-      ? snap.pocketMachines[selectedPlaceable.baseType] ?? 0
-      : snap.pocketItems[selectedPlaceable.id] ?? 0
+    ? snap.pocketItems[selectedPlaceable.id] ?? 0
     : null;
   const selectedFp = selectedPlaceable
     ? getCapytorioFootprint(
         selectedPlaceable.baseType,
-        selectedPlaceable.isBaseMachine ? undefined : selectedPlaceable.id,
+        selectedPlaceable.id,
         snap.selectedDir
       )
     : null;
@@ -134,7 +138,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             ) : selectedPlaceable ? (
               <CapytorioMachineIcon
                 machineType={selectedPlaceable.baseType}
-                variantItemId={selectedPlaceable.isBaseMachine ? undefined : selectedPlaceable.id}
+                variantItemId={selectedPlaceable.id}
                 color={hexToCss(selectedPlaceable.tintHex)}
                 size={14}
                 className="shrink-0"
@@ -184,21 +188,16 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               const resolved = resolveCapytorioPlaceableSpec(toolId);
               if (!resolved) return null;
               const hotkey = slotIdx === 9 ? '0' : String(slotIdx + 1);
-              const count = resolved.isBaseMachine
-                ? snap.pocketMachines[resolved.baseType] ?? 0
-                : snap.pocketItems[resolved.id] ?? 0;
+              const count = snap.pocketItems[resolved.id] ?? 0;
               const selected = !isClipboardActive && snap.selectedTool === toolId;
-              const fp = getCapytorioFootprint(
-                resolved.baseType,
-                resolved.isBaseMachine ? undefined : resolved.id
-              );
+              const fp = getCapytorioFootprint(resolved.baseType, resolved.id);
               const openBarTip = (el: HTMLElement) =>
                 showSlotTooltip(el, {
                   title: resolved.name,
                   subtitle: `Quickbar [${hotkey}]`,
                   description: resolved.description,
                   machineType: resolved.baseType,
-                  variantItemId: resolved.isBaseMachine ? undefined : resolved.id,
+                  variantItemId: resolved.id,
                   color: hexToCss(resolved.tintHex),
                   footprint: `${fp.width}×${fp.height}`,
                   stockCount: count,
@@ -218,7 +217,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   selected={selected}
                   dimmed={count === 0 && !selected}
                   machineType={resolved.baseType}
-                  variantItemId={resolved.isBaseMachine ? undefined : resolved.id}
+                  variantItemId={resolved.id}
                   color={hexToCss(resolved.tintHex)}
                   onMouseEnter={(e) => openBarTip(e.currentTarget)}
                   onFocus={(e) => openBarTip(e.currentTarget)}
@@ -299,7 +298,11 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   setDrawerTab('none');
                   return;
                 }
-                if (!isClipboardActive && snap.selectedTool === 'mine' && inspectedTile) {
+                if (
+                  !isClipboardActive &&
+                  snap.selectedTool === 'mine' &&
+                  hasInspectModalDetails(inspectedTile)
+                ) {
                   setDrawerTab('inspect');
                 } else {
                   onSelectTool('mine');

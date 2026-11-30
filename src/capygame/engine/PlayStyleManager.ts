@@ -142,6 +142,8 @@ import {
 } from './ChronoVesselRig';
 import type { ForestBuilderHost } from './ForestDistrictBuilders';
 import {
+  CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS,
+  CAPYTORIO_WALK_HOME_STOP_RADIUS,
   UFO_AIR_CRUISE_ALTITUDE_Y,
   UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
   UFO_CAPYTORIO_PAD_SNAP_RADIUS,
@@ -169,6 +171,7 @@ import {
   computeUfoApproachY,
   computeUfoRestingY,
   createAirFlightCameraPoseScratch,
+  createCapytorioWalkHomeTargetScratch,
   createUfoFlightSample,
   createUfoFlightState,
   PLANET_HEMISPHERE_YAW_CAPYTORIO,
@@ -179,6 +182,7 @@ import {
   isNearParkedUfo,
   isUfoCloseEnoughToLand,
   isUfoHighEnoughForOrbit,
+  resolveCapytorioWalkHomeTarget,
   resolvePlanetHemisphereFromOrbitYaw,
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
@@ -187,6 +191,7 @@ import {
   stepAirFlightKinematics,
   stepUfoFlightSequence,
   type AirFlightCameraPoseScratch,
+  type CapytorioWalkHomeTargetScratch,
   type PlanetHemisphereId,
   type UfoFlightPhase,
   type UfoFlightSample,
@@ -614,6 +619,8 @@ export class PlayStyleManager {
   private ufoCanEnterOrbitCached: boolean = false;
   private ufoFlyingHomeActive: boolean = false;
   private capytorioWalkHomeActive: boolean = false;
+  private readonly capytorioWalkHomeTargetScratch: CapytorioWalkHomeTargetScratch =
+    createCapytorioWalkHomeTargetScratch();
   private ufoAltitudeMetersCached: number = 0;
   private ufoLastPublishedAltLabel: string = '';
   private ufoAltitudeTelemetryAccum: number = 0;
@@ -736,6 +743,8 @@ export class PlayStyleManager {
   private lastCapytorioPointerNdcX: number = 0;
   private lastCapytorioPointerNdcY: number = 0;
   private hasCapytorioPointerNdc: boolean = false;
+  private capytorioInspectDragActive: boolean = false;
+  private readonly capytorioUfoHitScratch: THREE.Intersection[] = [];
   private selectableCapyGroup = new THREE.Group();
   private selectableCapyRings: THREE.Mesh[] = [];
   private selectableCapyHitMeshes: THREE.Object3D[] = [];
@@ -2322,16 +2331,32 @@ export class PlayStyleManager {
       return true;
     }
 
-    // While walking on foot in Capytorio, Home quickly sprints the Capybara back to the Landing Pad
+    // While walking on foot in Capytorio, Home sprints the Capybara back to wherever the UFO is landed
+    // (which matches the Landing Pad when parked at (0, 0), or the field landing spot when parked away)
     if (
       this.currentMode === 'capytorio' &&
       !this.seamlessZoomActive &&
       !this.isUfoSequenceActive()
     ) {
-      const distHome = Math.hypot(this.heroLocalPos.x, this.heroLocalPos.z - 4.35);
-      if (distHome <= 1.4) {
+      const target = resolveCapytorioWalkHomeTarget(
+        this.ufoFlightState.site,
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        this.capytorioWalkHomeTargetScratch
+      );
+      const distToUfo = Math.hypot(
+        this.heroLocalPos.x - target.targetLocalX,
+        this.heroLocalPos.z - target.targetLocalZ
+      );
+      const distToDisembark = Math.hypot(
+        this.heroLocalPos.x - target.disembarkLocalX,
+        this.heroLocalPos.z - target.disembarkLocalZ
+      );
+      if (distToUfo <= CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS || distToDisembark <= 1.4) {
         this.capytorioWalkHomeActive = false;
-        this.callbacks.onModeNotification?.('Already at Home Landing Pad.');
+        this.callbacks.onModeNotification?.(
+          target.isOnLandingPad ? 'Already at Home Landing Pad.' : 'Already at landed UFO.'
+        );
         return true;
       }
       this.capytorioWalkHomeActive = true;
@@ -2339,7 +2364,9 @@ export class PlayStyleManager {
       NativeBridge.haptic('tick');
       this.syncUfoDomDataset();
       this.emitTelemetry();
-      this.callbacks.onModeNotification?.('Running back to Home Landing Pad…');
+      this.callbacks.onModeNotification?.(
+        target.isOnLandingPad ? 'Running back to Home Landing Pad…' : 'Running back to landed UFO…'
+      );
       return true;
     }
 
@@ -4527,7 +4554,7 @@ export class PlayStyleManager {
         const prevCaster = this.worldEnv.activeShadowCaster;
         this.worldEnv.timeOfDayHours = ((newSettings.timeOfDayHours % 24) + 24) % 24;
         const nextPhaseIsNight =
-          this.worldEnv.timeOfDayHours < 6.0 || this.worldEnv.timeOfDayHours >= 18.2;
+          this.worldEnv.timeOfDayHours < 3.6 || this.worldEnv.timeOfDayHours >= 20.4;
         if ((prevCaster === 'sun') === nextPhaseIsNight) {
           this.performanceLog.notifyTransitionWarmup(4);
         }
@@ -7144,20 +7171,25 @@ export class PlayStyleManager {
     _raycaster.setFromCamera(_capyPointerNdc, this.camera);
     let nextGx: number;
     let nextGz: number;
-    const hitUfoOnPad = (() => {
-      if (
-        this.ufoFlightState.phase !== 'parked_on_ground' ||
-        !this.chronoVessel?.root.visible ||
-        !this.chronoVessel.hitMesh
-      ) {
-        return false;
-      }
+    let hitUfoOnPad = false;
+    if (
+      this.ufoFlightState.phase === 'parked_on_ground' &&
+      this.chronoVessel?.root.visible &&
+      this.chronoVessel.hitMesh
+    ) {
       const site = this.ufoFlightState.site;
       const ufoGx = worldToCapytorioGridX(site.padX);
       const ufoGz = worldToCapytorioGridZ(site.padZ);
-      if (Math.abs(ufoGx) > 1 || Math.abs(ufoGz) > 1) return false;
-      return _raycaster.intersectObject(this.chronoVessel.hitMesh, false).length > 0;
-    })();
+      if (Math.abs(ufoGx) <= 1 && Math.abs(ufoGz) <= 1) {
+        this.capytorioUfoHitScratch.length = 0;
+        _raycaster.intersectObject(this.chronoVessel.hitMesh, false, this.capytorioUfoHitScratch);
+        hitUfoOnPad = this.capytorioUfoHitScratch.length > 0;
+      }
+    }
+    const isInspectHover =
+      !this.capytorioEngine.selectedTool ||
+      this.capytorioEngine.selectedTool === 'mine' ||
+      this.capytorioEngine.selectedTool === 'inspect';
     if (hitUfoOnPad) {
       nextGx = 0;
       nextGz = 0;
@@ -7166,10 +7198,6 @@ export class PlayStyleManager {
       if (!hit) return;
       nextGx = worldToCapytorioGridX(_capyGroundHit.x);
       nextGz = worldToCapytorioGridZ(_capyGroundHit.z);
-      const isInspectHover =
-        !this.capytorioEngine.selectedTool ||
-        this.capytorioEngine.selectedTool === 'mine' ||
-        this.capytorioEngine.selectedTool === 'inspect';
       if (
         isInspectHover &&
         Math.abs(nextGx) <= 1 &&
@@ -7180,18 +7208,64 @@ export class PlayStyleManager {
         nextGz = 0;
       }
     }
-    if (
+    const hoveredChanged =
       nextGx !== this.capytorioEngine.hoveredGx ||
-      nextGz !== this.capytorioEngine.hoveredGz
-    ) {
+      nextGz !== this.capytorioEngine.hoveredGz;
+    if (hoveredChanged) {
       this.capytorioEngine.hoveredGx = nextGx;
       this.capytorioEngine.hoveredGz = nextGz;
+    }
+    let inspectChanged = false;
+    if (
+      this.capytorioInspectDragActive &&
+      isInspectHover &&
+      this.capytorioEngine.clipboardToolState === 'off'
+    ) {
+      const targetMachine = this.capytorioEngine.getMachineAt(nextGx, nextGz);
+      const targetGx = targetMachine ? targetMachine.gx : nextGx;
+      const targetGz = targetMachine ? targetMachine.gz : nextGz;
+      const curInsp = this.capytorioEngine.inspectedTile;
+      if (!curInsp || curInsp.gx !== targetGx || curInsp.gz !== targetGz) {
+        this.capytorioEngine.inspectTileAt(nextGx, nextGz);
+        inspectChanged = true;
+      }
+    }
+    if (hoveredChanged || inspectChanged) {
+      this.emitCapytorioSnapshot();
+    }
+  }
+
+  public setCapytorioInspectDragActive(active: boolean): void {
+    if (this.capytorioInspectDragActive === active) return;
+    this.capytorioInspectDragActive = active;
+    if (
+      !active ||
+      !this.capytorioEngine ||
+      this.currentMode !== 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.ufoFlightState.phase === 'air_flight' ||
+      this.capytorioEngine.clipboardToolState !== 'off'
+    ) {
+      return;
+    }
+    const tool = this.capytorioEngine.selectedTool;
+    const isInspectMode = !tool || tool === 'mine' || tool === 'inspect';
+    if (!isInspectMode) return;
+    const gx = this.capytorioEngine.hoveredGx;
+    const gz = this.capytorioEngine.hoveredGz;
+    const targetMachine = this.capytorioEngine.getMachineAt(gx, gz);
+    const targetGx = targetMachine ? targetMachine.gx : gx;
+    const targetGz = targetMachine ? targetMachine.gz : gz;
+    const curInsp = this.capytorioEngine.inspectedTile;
+    if (!curInsp || curInsp.gx !== targetGx || curInsp.gz !== targetGz) {
+      this.capytorioEngine.inspectTileAt(gx, gz);
       this.emitCapytorioSnapshot();
     }
   }
 
   public clearCapytorioPointerHover(): void {
     this.hasCapytorioPointerNdc = false;
+    this.capytorioInspectDragActive = false;
   }
 
   public isNdcInsideCapytorioBlueprint(
@@ -7235,7 +7309,7 @@ export class PlayStyleManager {
     if (mined) {
       this.pauseCapytorioStarterTutorialByInput();
       const meta = this.capytorioRuntime?.getCapytorioItemMeta(mined);
-      AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(mined === 'wood' ? 'tree' : 'ore');
       this.vfxEngine?.emitBurst(
         capytorioGridToWorldX(gx),
         0.4,
@@ -7775,14 +7849,17 @@ export class PlayStyleManager {
 
     const tool = this.capytorioEngine.selectedTool;
     const existing = this.capytorioEngine.getMachineAt(gx, gz);
-    const isConfigurableMachine = (mType: CapytorioMachineType): boolean =>
-      mType === 'furnace' ||
-      mType === 'assembler' ||
-      mType === 'generator' ||
-      mType === 'lab' ||
-      mType === 'chest' ||
-      mType === 'splitter' ||
-      mType === 'inserter';
+    const alreadyInspectingMachine = Boolean(
+      existing &&
+        this.capytorioEngine.inspectedTile !== null &&
+        this.capytorioEngine.inspectedTile.gx === existing.gx &&
+        this.capytorioEngine.inspectedTile.gz === existing.gz
+    );
+    const alreadyInspectingPad = Boolean(
+      this.capytorioEngine.inspectedTile !== null &&
+        this.capytorioEngine.inspectedTile.gx === 0 &&
+        this.capytorioEngine.inspectedTile.gz === 0
+    );
 
     if (tool === 'demolish') {
       const removed = this.capytorioEngine.demolishAt(gx, gz);
@@ -7808,7 +7885,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: isConfigurableMachine(existing.type),
+          openInspectorModal: alreadyInspectingMachine,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -7822,7 +7899,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: true,
+          openInspectorModal: alreadyInspectingPad,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -7848,8 +7925,8 @@ export class PlayStyleManager {
       if (mined) {
         this.pauseCapytorioStarterTutorialByInput();
         const meta = this.capytorioRuntime.getCapytorioItemMeta(mined);
-        const amt = mined === 'orange' ? 3 : 2;
-        AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
+        const amt = mined === 'wood' ? 3 : 2;
+        AudioService.playCapytorioMine(mined === 'wood' ? 'tree' : 'ore');
         this.vfxEngine?.emitBurst(
           capytorioGridToWorldX(gx),
           0.4,
@@ -7864,8 +7941,8 @@ export class PlayStyleManager {
           ok: true,
           inspected: true,
           message:
-            mined === 'orange'
-              ? `Harvested +${amt} ${meta.name} from Citrus Tree`
+            mined === 'wood'
+              ? `Harvested +${amt} ${meta.name} (+1 Fresh orange) from tree`
               : `Mined +${amt} ${meta.name}`,
         };
       }
@@ -7891,7 +7968,7 @@ export class PlayStyleManager {
         return {
           ok: true,
           inspected: true,
-          openInspectorModal: isConfigurableMachine(existing.type),
+          openInspectorModal: alreadyInspectingMachine,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -8201,11 +8278,11 @@ export class PlayStyleManager {
     const cursorOre = this.capytorioEngine.handMineAt(curGx, curGz, 2);
     if (cursorOre) {
       this.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(cursorOre === 'wood' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return {
-        kind: cursorOre === 'orange' ? 'chop' : 'mine',
-        total: cursorOre === 'orange' ? 3 : 2,
+        kind: cursorOre === 'wood' ? 'chop' : 'mine',
+        total: cursorOre === 'wood' ? 3 : 2,
         itemId: cursorOre,
       };
     }
@@ -8240,11 +8317,11 @@ export class PlayStyleManager {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
           this.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
+          AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return {
-            kind: ore === 'orange' ? 'chop' : 'mine',
-            total: ore === 'orange' ? 3 : 2,
+            kind: ore === 'wood' ? 'chop' : 'mine',
+            total: ore === 'wood' ? 3 : 2,
             itemId: ore,
           };
         }
@@ -8262,7 +8339,7 @@ export class PlayStyleManager {
     );
     if (cursorOre) {
       this.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(cursorOre === 'wood' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return cursorOre;
     }
@@ -8273,7 +8350,7 @@ export class PlayStyleManager {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
           this.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
+          AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return ore;
         }
@@ -8292,16 +8369,6 @@ export class PlayStyleManager {
       AudioService.playCapytorioCraftQueue('complete');
       this.markCapytorioDirty();
       this.emitTelemetry();
-    }
-    return ok;
-  }
-
-  public craftCapytorioMachine(type: CapytorioMachineType): boolean {
-    if (!this.capytorioEngine) return false;
-    const ok = this.capytorioEngine.craftMachineIntoPocket(type);
-    if (ok) {
-      AudioService.playCapytorioCraftQueue('complete');
-      this.markCapytorioDirty();
     }
     return ok;
   }
@@ -8822,21 +8889,6 @@ export class PlayStyleManager {
       AudioService.playCapytorioError();
     }
     return res;
-  }
-
-  public enqueueCapytorioMachineCraft(
-    type: CapytorioMachineType,
-    count: number = 1
-  ): { ok: boolean; queuedCount: number; reason?: string } {
-    if (!this.capytorioEngine) return { ok: false, queuedCount: 0, reason: 'Capytorio loading' };
-    const res = this.capytorioEngine.enqueueMachineCraft(type, count);
-    if (res.ok) {
-      AudioService.playCapytorioCraftQueue('start');
-      this.markCapytorioDirty();
-    } else {
-      AudioService.playCapytorioError();
-    }
-    return { ok: res.ok, queuedCount: res.queuedBatches };
   }
 
   public cancelCapytorioCraftQueueItem(uid: number): boolean {
@@ -13805,22 +13857,33 @@ export class PlayStyleManager {
         this.emitTelemetry();
         this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
       } else {
-        const homeX = 0;
-        const homeZ = 4.35;
-        const dx = homeX - this.heroLocalPos.x;
-        const dz = homeZ - this.heroLocalPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist <= 1.2) {
+        const target = resolveCapytorioWalkHomeTarget(
+          this.ufoFlightState.site,
+          CAPYTORIO_WORLD_ORIGIN_X,
+          CAPYTORIO_WORLD_ORIGIN_Z,
+          this.capytorioWalkHomeTargetScratch
+        );
+        const dx = target.targetLocalX - this.heroLocalPos.x;
+        const dz = target.targetLocalZ - this.heroLocalPos.z;
+        const distToUfo = Math.hypot(dx, dz);
+        const distToDisembark = Math.hypot(
+          target.disembarkLocalX - this.heroLocalPos.x,
+          target.disembarkLocalZ - this.heroLocalPos.z
+        );
+        if (distToUfo <= CAPYTORIO_WALK_HOME_STOP_RADIUS || distToDisembark <= 1.2) {
           this.capytorioWalkHomeActive = false;
           this.resetCapyLegs(this.heroCapy, dt);
           this.syncUfoDomDataset();
           this.emitTelemetry();
-          this.callbacks.onModeNotification?.('Arrived at Home Landing Pad.');
+          this.callbacks.onModeNotification?.(
+            target.isOnLandingPad ? 'Arrived at Home Landing Pad.' : 'Arrived at landed UFO.'
+          );
         } else {
           const runHomeSpeed = Math.max(moveSpeed * 1.9, 26.0);
-          const stepDist = Math.min(dist, runHomeSpeed * dt);
-          this.heroLocalPos.x += (dx / dist) * stepDist;
-          this.heroLocalPos.z += (dz / dist) * stepDist;
+          const remainingToRim = Math.max(0.05, distToUfo - 4.35);
+          const stepDist = Math.min(remainingToRim, runHomeSpeed * dt);
+          this.heroLocalPos.x += (dx / distToUfo) * stepDist;
+          this.heroLocalPos.z += (dz / distToUfo) * stepDist;
           this.heroYaw = Math.atan2(dx, dz);
           this.heroCapy.rotation.y = this.heroYaw;
           this.animateCapyLegs(this.heroCapy, dt, 18, 1);
@@ -13921,8 +13984,20 @@ export class PlayStyleManager {
       this.capytorioEngine.syncPasteGhostForHeroMovement(heroGx, heroGz, ptrGx, ptrGz);
     }
 
+    if (
+      this.capytorioInspectDragActive &&
+      this.hasCapytorioPointerNdc &&
+      this.capytorioEngine.clipboardToolState === 'off' &&
+      heroMoveDx * heroMoveDx + heroMoveDz * heroMoveDz > 0.0001
+    ) {
+      this.updateCapytorioHoverFromNdc(
+        this.lastCapytorioPointerNdcX,
+        this.lastCapytorioPointerNdcY
+      );
+    }
+
     // Friendly auto-pickup from adjacent chests, furnaces & assemblers
-    // (paused while autopilot is running so the tutorial collects deliberately from Supply Chests only)
+    // (paused while autopilot is running so the tutorial collects deliberately from Iron chests only)
     if (!this.capytorioStarterTutorial?.isRunning()) {
       const pickedUp = this.capytorioEngine.collectFromNearbyChestsAndOutputs(
         this.heroLocalPos.x,
