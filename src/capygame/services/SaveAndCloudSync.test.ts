@@ -629,3 +629,99 @@ test('Privacy Policy documents capy_game_save_meta_v1 and route storage keys in 
     `privacy.html Section 2 must document ${LAST_ROUTE_COOKIE_NAME}`
   );
 });
+
+test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchronously flush live factory state while respecting multi-tab revision guards', () => {
+  const env = installMockMultiTabBrowserEnv();
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_reload' });
+    const initialStats = { ...structuredClone(INITIAL_PLAYER_STATS), coins: 300 };
+    assert.equal(ProgressionService.saveStats(initialStats), true);
+
+    // Simulate a live Capytorio factory whose assembler output buffer filled passively to 20/20
+    let liveSimDirty = true;
+    let flushCalls = 0;
+    const unregister = ProgressionService.registerBeforeUnloadFlush(() => {
+      if (!liveSimDirty) return;
+      liveSimDirty = false;
+      flushCalls++;
+      const next = {
+        ...ProgressionService.loadStats(),
+        capytorioFactory: {
+          version: 2,
+          machines: [{ type: 'assembler', gx: 2, gz: 2, outputBuffer: { iron_gear: 20 } }],
+        } as unknown as typeof initialStats.capytorioFactory,
+      };
+      ProgressionService.saveStats(next);
+    });
+
+    // Browser reload triggers beforeunload -> must synchronously persist the 20/20 output buffer
+    env.dispatchWindowEvent('beforeunload');
+    assert.equal(flushCalls, 1, 'beforeunload must invoke registered pre-unload flusher synchronously');
+    const persisted = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(
+      persisted.capytorioFactory.machines[0].outputBuffer.iron_gear,
+      20,
+      'Filled output buffer must be written to localStorage before browser reload completes'
+    );
+
+    // Follow-up pagehide/visibilitychange milliseconds later must be an O(1) no-op once clean
+    env.setVisibilityState('hidden');
+    env.dispatchDocumentEvent('visibilitychange');
+    env.dispatchWindowEvent('pagehide');
+    assert.equal(flushCalls, 1, 'Back-to-back unload lifecycle events must not redundantly re-serialize clean state');
+
+    // Now simulate passive progress again, while another tab resets storage (rev bumped)
+    liveSimDirty = true;
+    const revBeforeReset = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+    env.store.set('capy_game_save_v3', JSON.stringify(INITIAL_PLAYER_STATS));
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({
+        rev: revBeforeReset + 1,
+        tabId: 'tab_other_resetter',
+        updatedAtMs: Date.now(),
+        kind: 'reset',
+      })
+    );
+
+    // Reloading this stale tab must skip the flusher and never resurrect the wiped factory
+    env.dispatchWindowEvent('beforeunload');
+    assert.equal(flushCalls, 1, 'Stale tab beforeunload must skip pre-unload flusher when another tab advanced revision');
+    assert.equal(
+      JSON.parse(env.store.get('capy_game_save_v3')!).capytorioFactory,
+      undefined,
+      'Stale tab beforeunload must never resurrect deleted factory data'
+    );
+
+    unregister();
+
+    // Source contract: PlayStyleManager tracks passive simulation dirty state and CapyGameView flushes synchronously
+    const managerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    );
+    const viewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      managerSrc.includes('private noteCapytorioSimulationStepped(dt: number): void'),
+      'PlayStyleManager must track passive Capytorio simulation stepping for autosave and unload flush'
+    );
+    assert.ok(
+      managerSrc.includes('this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), true)'),
+      'flushCapytorioAutosave must request immediate synchronous persistence'
+    );
+    assert.ok(
+      viewSrc.includes('ProgressionService.registerBeforeUnloadFlush('),
+      'CapyGameView must register a synchronous pre-unload flusher with ProgressionService'
+    );
+    assert.ok(
+      viewSrc.includes('if (immediate) {\n            ProgressionService.saveStats(next);'),
+      'onCapytorioFactorySaved must call ProgressionService.saveStats(next) synchronously on immediate flushes'
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+

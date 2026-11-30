@@ -164,7 +164,9 @@ export class ProgressionService {
   private static pendingExternalMeta: SaveMetaRecord | null = null;
   private static conflictState: CrossTabConflictState | null = null;
   private static syncListeners: Set<(event: CrossTabSyncEvent) => void> = new Set();
+  private static beforeUnloadFlushers: Set<() => void> = new Set();
   private static broadcastChannel: BroadcastChannel | null = null;
+  private static beforeUnloadListener: (() => void) | null = null;
   private static pagehideListener: (() => void) | null = null;
   private static visibilityListener: (() => void) | null = null;
   private static focusListener: (() => void) | null = null;
@@ -491,6 +493,9 @@ export class ProgressionService {
       this.saveTimerId = null;
     }
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      if (this.beforeUnloadListener) {
+        window.removeEventListener('beforeunload', this.beforeUnloadListener);
+      }
       if (this.pagehideListener) {
         window.removeEventListener('pagehide', this.pagehideListener);
       }
@@ -514,6 +519,7 @@ export class ProgressionService {
       // Ignore close errors
     }
     this.broadcastChannel = null;
+    this.beforeUnloadListener = null;
     this.pagehideListener = null;
     this.visibilityListener = null;
     this.focusListener = null;
@@ -533,10 +539,35 @@ export class ProgressionService {
     this.conflictState = null;
     if (options?.clearListeners !== false) {
       this.syncListeners.clear();
+      this.beforeUnloadFlushers.clear();
     }
     if (options?.rehook) {
       this.ensureLifecycleHooks();
     }
+  }
+
+  public static registerBeforeUnloadFlush(handler: () => void): () => void {
+    this.ensureLifecycleHooks();
+    this.beforeUnloadFlushers.add(handler);
+    return () => {
+      this.beforeUnloadFlushers.delete(handler);
+    };
+  }
+
+  public static flushOnPageLifecycle(): boolean {
+    if (this.beforeUnloadFlushers.size > 0 && !this.autosavePaused) {
+      const storedMeta = this.readStoredSaveMeta();
+      if (!this.isStoredMetaConflicting(storedMeta)) {
+        for (const flusher of this.beforeUnloadFlushers) {
+          try {
+            flusher();
+          } catch (e) {
+            console.warn('Failed to run pre-unload state flusher', e);
+          }
+        }
+      }
+    }
+    return this.flushPendingSave();
   }
 
   private static ensureLifecycleHooks(): void {
@@ -545,8 +576,11 @@ export class ProgressionService {
 
     const hasWindowEvents = typeof window.addEventListener === 'function';
     if (hasWindowEvents) {
+      this.beforeUnloadListener = () => {
+        this.flushOnPageLifecycle();
+      };
       this.pagehideListener = () => {
-        this.flushPendingSave();
+        this.flushOnPageLifecycle();
       };
       this.focusListener = () => {
         this.handleWindowFocus();
@@ -574,6 +608,7 @@ export class ProgressionService {
         }
       };
 
+      window.addEventListener('beforeunload', this.beforeUnloadListener);
       window.addEventListener('pagehide', this.pagehideListener);
       window.addEventListener('focus', this.focusListener);
       window.addEventListener('storage', this.storageListener);
@@ -582,7 +617,7 @@ export class ProgressionService {
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       this.visibilityListener = () => {
         if (document.visibilityState === 'hidden') {
-          this.flushPendingSave();
+          this.flushOnPageLifecycle();
         } else if (document.visibilityState === 'visible') {
           this.handleWindowFocus();
         }

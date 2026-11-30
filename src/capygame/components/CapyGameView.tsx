@@ -1763,12 +1763,16 @@ export const CapyGameView: React.FC = () => {
         onCapytorioChange: (snap: CapytorioUiSnapshot) => {
           setCapytorioSnap(snap);
         },
-        onCapytorioFactorySaved: (serialized) => {
-          setStats((prev: PlayerStats) => {
-            const next: PlayerStats = { ...prev, capytorioFactory: serialized };
+        onCapytorioFactorySaved: (serialized, immediate = false) => {
+          const baseStats = ProgressionService.loadStats();
+          const next: PlayerStats = { ...baseStats, capytorioFactory: serialized };
+          statsRef.current = next;
+          if (immediate) {
+            ProgressionService.saveStats(next);
+          } else {
             ProgressionService.scheduleSaveStats(next);
-            return next;
-          });
+          }
+          setStats(next);
         },
         onCapytorioStarterTutorialUpdate: (snap) => {
           setStarterTutorialSnap(snap.status === 'idle' ? null : snap);
@@ -2587,6 +2591,8 @@ export const CapyGameView: React.FC = () => {
       const handleDocumentVisibilityChange = () => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
           syncUrlHash(true);
+          managerRef.current?.flushCapytorioAutosave();
+          ProgressionService.flushPendingSave();
           isWindowFocusedRef.current = false;
           altTapCandidateRef.current = false;
           clearHeldInputs();
@@ -2704,7 +2710,13 @@ export const CapyGameView: React.FC = () => {
 
       const handlePageLeaveFlushHash = () => {
         syncUrlHash(true);
+        managerRef.current?.flushCapytorioAutosave();
+        ProgressionService.flushPendingSave();
       };
+      const unregisterBeforeUnloadFlush = ProgressionService.registerBeforeUnloadFlush(() => {
+        syncUrlHash(true);
+        managerRef.current?.flushCapytorioAutosave();
+      });
 
       syncUrlHash(true);
 
@@ -2724,6 +2736,7 @@ export const CapyGameView: React.FC = () => {
       document.addEventListener('visibilitychange', handleDocumentVisibilityChange);
 
       cleanupFn = () => {
+        unregisterBeforeUnloadFlush();
         clearHeldInputs();
         releaseCanvasPointerCapture();
         clearHeldInputsRef.current = null;
