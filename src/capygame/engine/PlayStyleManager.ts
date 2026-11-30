@@ -7235,7 +7235,7 @@ export class PlayStyleManager {
     if (mined) {
       this.pauseCapytorioStarterTutorialByInput();
       const meta = this.capytorioRuntime?.getCapytorioItemMeta(mined);
-      AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(mined === 'wood' ? 'tree' : 'ore');
       this.vfxEngine?.emitBurst(
         capytorioGridToWorldX(gx),
         0.4,
@@ -7848,8 +7848,8 @@ export class PlayStyleManager {
       if (mined) {
         this.pauseCapytorioStarterTutorialByInput();
         const meta = this.capytorioRuntime.getCapytorioItemMeta(mined);
-        const amt = mined === 'orange' ? 3 : 2;
-        AudioService.playCapytorioMine(mined === 'orange' ? 'tree' : 'ore');
+        const amt = mined === 'wood' ? 3 : 2;
+        AudioService.playCapytorioMine(mined === 'wood' ? 'tree' : 'ore');
         this.vfxEngine?.emitBurst(
           capytorioGridToWorldX(gx),
           0.4,
@@ -7864,8 +7864,8 @@ export class PlayStyleManager {
           ok: true,
           inspected: true,
           message:
-            mined === 'orange'
-              ? `Harvested +${amt} ${meta.name} from Citrus Tree`
+            mined === 'wood'
+              ? `Harvested +${amt} ${meta.name} (+1 Fresh orange) from tree`
               : `Mined +${amt} ${meta.name}`,
         };
       }
@@ -8201,11 +8201,11 @@ export class PlayStyleManager {
     const cursorOre = this.capytorioEngine.handMineAt(curGx, curGz, 2);
     if (cursorOre) {
       this.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(cursorOre === 'wood' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return {
-        kind: cursorOre === 'orange' ? 'chop' : 'mine',
-        total: cursorOre === 'orange' ? 3 : 2,
+        kind: cursorOre === 'wood' ? 'chop' : 'mine',
+        total: cursorOre === 'wood' ? 3 : 2,
         itemId: cursorOre,
       };
     }
@@ -8240,11 +8240,11 @@ export class PlayStyleManager {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
           this.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
+          AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return {
-            kind: ore === 'orange' ? 'chop' : 'mine',
-            total: ore === 'orange' ? 3 : 2,
+            kind: ore === 'wood' ? 'chop' : 'mine',
+            total: ore === 'wood' ? 3 : 2,
             itemId: ore,
           };
         }
@@ -8262,7 +8262,7 @@ export class PlayStyleManager {
     );
     if (cursorOre) {
       this.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioMine(cursorOre === 'orange' ? 'tree' : 'ore');
+      AudioService.playCapytorioMine(cursorOre === 'wood' ? 'tree' : 'ore');
       this.markCapytorioDirty();
       return cursorOre;
     }
@@ -8273,7 +8273,7 @@ export class PlayStyleManager {
         const ore = this.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
         if (ore) {
           this.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioMine(ore === 'orange' ? 'tree' : 'ore');
+          AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
           this.markCapytorioDirty();
           return ore;
         }
@@ -8292,16 +8292,6 @@ export class PlayStyleManager {
       AudioService.playCapytorioCraftQueue('complete');
       this.markCapytorioDirty();
       this.emitTelemetry();
-    }
-    return ok;
-  }
-
-  public craftCapytorioMachine(type: CapytorioMachineType): boolean {
-    if (!this.capytorioEngine) return false;
-    const ok = this.capytorioEngine.craftMachineIntoPocket(type);
-    if (ok) {
-      AudioService.playCapytorioCraftQueue('complete');
-      this.markCapytorioDirty();
     }
     return ok;
   }
@@ -8822,21 +8812,6 @@ export class PlayStyleManager {
       AudioService.playCapytorioError();
     }
     return res;
-  }
-
-  public enqueueCapytorioMachineCraft(
-    type: CapytorioMachineType,
-    count: number = 1
-  ): { ok: boolean; queuedCount: number; reason?: string } {
-    if (!this.capytorioEngine) return { ok: false, queuedCount: 0, reason: 'Capytorio loading' };
-    const res = this.capytorioEngine.enqueueMachineCraft(type, count);
-    if (res.ok) {
-      AudioService.playCapytorioCraftQueue('start');
-      this.markCapytorioDirty();
-    } else {
-      AudioService.playCapytorioError();
-    }
-    return { ok: res.ok, queuedCount: res.queuedBatches };
   }
 
   public cancelCapytorioCraftQueueItem(uid: number): boolean {
@@ -13922,7 +13897,7 @@ export class PlayStyleManager {
     }
 
     // Friendly auto-pickup from adjacent chests, furnaces & assemblers
-    // (paused while autopilot is running so the tutorial collects deliberately from Supply Chests only)
+    // (paused while autopilot is running so the tutorial collects deliberately from Iron chests only)
     if (!this.capytorioStarterTutorial?.isRunning()) {
       const pickedUp = this.capytorioEngine.collectFromNearbyChestsAndOutputs(
         this.heroLocalPos.x,

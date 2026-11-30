@@ -11,6 +11,7 @@ export interface CapytorioRuntimeBundle {
   CAPYTORIO_HOTBAR_ORDER: typeof import('../CapytorioData').CAPYTORIO_HOTBAR_ORDER;
   CAPYTORIO_MACHINE_SPECS: typeof import('../CapytorioData').CAPYTORIO_MACHINE_SPECS;
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: typeof import('../CapytorioData').CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE;
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: typeof import('../CapytorioData').CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE;
   CAPYTORIO_RECIPES: typeof import('../CapytorioData').CAPYTORIO_RECIPES;
   TECH_BY_ID: typeof import('../CapytorioData').TECH_BY_ID;
   ensureLiveCapytorioLuaSync: typeof import('../CapytorioData').ensureLiveCapytorioLuaSync;
@@ -51,6 +52,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           CAPYTORIO_HOTBAR_ORDER: dataMod.CAPYTORIO_HOTBAR_ORDER,
           CAPYTORIO_MACHINE_SPECS: dataMod.CAPYTORIO_MACHINE_SPECS,
           CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: dataMod.CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+          CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: dataMod.CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
           CAPYTORIO_RECIPES: dataMod.CAPYTORIO_RECIPES,
           TECH_BY_ID: dataMod.TECH_BY_ID,
           ensureLiveCapytorioLuaSync: dataMod.ensureLiveCapytorioLuaSync,

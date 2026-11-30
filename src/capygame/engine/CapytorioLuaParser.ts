@@ -26,144 +26,10 @@ function isTable(v: LuaVal | undefined): v is LuaTableValue {
   return typeof v === 'object' && v !== null && v.kind === 'table';
 }
 
-const FACTORIO_NAME_ALIASES: Record<string, string> = {
-  'iron-ore': 'iron_ore',
-  'copper-ore': 'copper_ore',
-  coal: 'coal',
-  stone: 'stone',
-  calcite: 'stone',
-  'crude-oil': 'crude_oil',
-  'uranium-ore': 'uranium_ore',
-  'uranium-235': 'uranium_235',
-  'uranium-238': 'uranium_238',
-  'uranium-fuel-cell': 'uranium_fuel_cell',
-  pumpjack: 'pumpjack',
-  wood: 'orange',
-  orange: 'orange',
-  'yuzu-sap': 'yuzu_sap',
-  'iron-plate': 'iron_plate',
-  'copper-plate': 'copper_plate',
-  'steel-plate': 'steel_plate',
-  'stone-brick': 'stone_brick',
-  concrete: 'concrete',
-  'hazard-concrete': 'hazard_concrete',
-  'iron-stick': 'iron_stick',
-  'iron-gear-wheel': 'iron_gear',
-  'iron-gear': 'iron_gear',
-  'copper-cable': 'copper_cable',
-  'electronic-circuit': 'electronic_circuit',
-  'plastic-bar': 'plastic_bar',
-  sulfur: 'sulfur',
-  battery: 'battery',
-  explosives: 'explosives',
-  'engine-unit': 'engine_unit',
-  'electric-engine-unit': 'electric_engine_unit',
-  'flying-robot-frame': 'flying_robot_frame',
-  'advanced-circuit': 'advanced_circuit',
-  'low-density-structure': 'low_density_structure',
-  'solid-fuel': 'solid_fuel',
-  'rocket-fuel': 'rocket_fuel',
-  'rocket-control-unit': 'rocket_control_unit',
-  'processing-unit': 'processing_unit',
-  'rocket-part': 'rocket_part',
-  pipe: 'pipe',
-  'pipe-to-ground': 'pipe_to_ground',
-  pump: 'pump',
-  'wooden-chest': 'wooden_chest',
-  'iron-chest': 'iron_chest',
-  'steel-chest': 'steel_chest',
-  'passive-provider-chest': 'passive_provider_chest',
-  'requester-chest': 'requester_chest',
-  'transport-belt': 'transport_belt',
-  'fast-transport-belt': 'fast_transport_belt',
-  'express-transport-belt': 'express_transport_belt',
-  'underground-belt': 'underground_belt',
-  'fast-underground-belt': 'fast_underground_belt',
-  'express-underground-belt': 'express_underground_belt',
-  splitter: 'splitter',
-  'fast-splitter': 'fast_splitter',
-  'express-splitter': 'express_splitter',
-  'burner-inserter': 'burner_inserter',
-  inserter: 'inserter',
-  'long-handed-inserter': 'long_handed_inserter',
-  'fast-inserter': 'fast_inserter',
-  'bulk-inserter': 'bulk_inserter',
-  'small-electric-pole': 'small_electric_pole',
-  'medium-electric-pole': 'medium_electric_pole',
-  'big-electric-pole': 'big_electric_pole',
-  substation: 'substation',
-  rail: 'rail',
-  'train-stop': 'train_stop',
-  locomotive: 'locomotive',
-  'cargo-wagon': 'cargo_wagon',
-  'logistic-robot': 'logistic_robot',
-  'construction-robot': 'construction_robot',
-  roboport: 'roboport',
-  'burner-mining-drill': 'burner_mining_drill',
-  'electric-mining-drill': 'electric_mining_drill',
-  'offshore-pump': 'offshore_pump',
-  'stone-furnace': 'stone_furnace',
-  'steel-furnace': 'steel_furnace',
-  'electric-furnace': 'electric_furnace',
-  'assembling-machine-1': 'assembling_machine_1',
-  'assembling-machine-2': 'assembling_machine_2',
-  'assembling-machine-3': 'assembling_machine_3',
-  'oil-refinery': 'oil_refinery',
-  'chemical-plant': 'chemical_plant',
-  centrifuge: 'centrifuge',
-  boiler: 'boiler',
-  'steam-engine': 'steam_engine',
-  'steam-turbine': 'steam_turbine',
-  'solar-panel': 'solar_panel',
-  accumulator: 'accumulator',
-  'nuclear-reactor': 'nuclear_reactor',
-  'heat-exchanger': 'heat_exchanger',
-  'heat-pipe': 'heat_pipe',
-  lab: 'lab',
-  beacon: 'beacon',
-  'rocket-silo': 'rocket_silo',
-  'repair-pack': 'repair_pack',
-  'speed-module': 'speed_module',
-  'speed-module-2': 'speed_module_2',
-  'efficiency-module': 'efficiency_module',
-  'efficiency-module-2': 'efficiency_module_2',
-  'productivity-module': 'productivity_module',
-  'productivity-module-2': 'productivity_module_2',
-  'firearm-magazine': 'firearm_magazine',
-  'piercing-rounds-magazine': 'piercing_rounds_magazine',
-  grenade: 'grenade',
-  'stone-wall': 'stone_wall',
-  gate: 'gate',
-  'gun-turret': 'gun_turret',
-  'laser-turret': 'laser_turret',
-  radar: 'radar',
-  'light-armor': 'light_armor',
-  'heavy-armor': 'heavy_armor',
-  'modular-armor': 'modular_armor',
-  'power-armor': 'power_armor',
-  'automation-science-pack': 'automation_science',
-  'logistic-science-pack': 'logistic_science',
-  'military-science-pack': 'military_science',
-  'chemical-science-pack': 'chemical_science',
-  'production-science-pack': 'production_science',
-  'utility-science-pack': 'utility_science',
-  'space-science-pack': 'space_science',
-  'metallurgic-science-pack': 'metallurgic_science',
-  'agricultural-science-pack': 'agricultural_science',
-  'electromagnetic-science-pack': 'electromagnetic_science',
-};
-
 export function normalizeFactorioId(rawName: string): string {
   const trimmed = rawName.trim();
   if (!trimmed) return '';
-  if (FACTORIO_NAME_ALIASES[trimmed]) {
-    return FACTORIO_NAME_ALIASES[trimmed];
-  }
-  const lower = trimmed.toLowerCase();
-  if (FACTORIO_NAME_ALIASES[lower]) {
-    return FACTORIO_NAME_ALIASES[lower];
-  }
-  return lower.replace(/[\s-]+/g, '_');
+  return trimmed.toLowerCase().replace(/[\s-]+/g, '_');
 }
 
 function readLongBracket(src: string, startPos: number): { text: string; nextPos: number } | null {
@@ -595,7 +461,7 @@ function formatProceduralTitle(id: string): string {
   return id
     .split(/[_-]+/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part, idx) => (idx === 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
     .join(' ');
 }
 
@@ -616,7 +482,7 @@ function inferProceduralCategory(id: string): CapytorioItemMeta['category'] {
     id.endsWith('_ore') ||
     id === 'coal' ||
     id === 'stone' ||
-    id === 'calcite' ||
+    id === 'wood' ||
     id === 'crude_oil' ||
     id === 'yuzu_sap' ||
     id === 'orange'
@@ -770,6 +636,7 @@ export function resolveCapytorioItemShape(
     id === 'hazard_concrete' ||
     id === 'stone_wall' ||
     id === 'plastic_bar' ||
+    id === 'wood' ||
     id.includes('brick') ||
     id.includes('concrete')
   ) {
@@ -777,13 +644,12 @@ export function resolveCapytorioItemShape(
   }
   if (
     id.includes('module') ||
-    id === 'rocket_control_unit' ||
     id === 'rocket_part' ||
     id === 'repair_pack'
   ) {
     return 'module';
   }
-  if (id === 'iron_gear' || id.includes('gear')) {
+  if (id === 'iron_gear_wheel' || id.includes('gear')) {
     return 'gear';
   }
   if (
@@ -801,7 +667,6 @@ export function resolveCapytorioItemShape(
     category === 'ore' ||
     id === 'coal' ||
     id === 'stone' ||
-    id === 'calcite' ||
     id === 'crude_oil' ||
     id === 'uranium_ore' ||
     id === 'sulfur' ||
@@ -841,140 +706,140 @@ export function createProceduralItemMeta(id: CapytorioItemId): CapytorioItemMeta
 }
 
 export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
-  // Raw Factorio Resources & Citrus Harvest
-  iron_ore: { id: 'iron_ore', name: 'Iron Ore', shortName: 'Fe Ore', category: 'ore', shape: 'ore', colorHex: 0x60a5fa, cssColor: '#60a5fa' },
-  copper_ore: { id: 'copper_ore', name: 'Copper Ore', shortName: 'Cu Ore', category: 'ore', shape: 'ore', colorHex: 0xc2410c, cssColor: '#c2410c' },
+  // Raw Factorio Resources & Grove Harvest
+  iron_ore: { id: 'iron_ore', name: 'Iron ore', shortName: 'Fe Ore', category: 'ore', shape: 'ore', colorHex: 0x60a5fa, cssColor: '#60a5fa' },
+  copper_ore: { id: 'copper_ore', name: 'Copper ore', shortName: 'Cu Ore', category: 'ore', shape: 'ore', colorHex: 0xc2410c, cssColor: '#c2410c' },
   coal: { id: 'coal', name: 'Coal', shortName: 'Coal', category: 'ore', shape: 'ore', colorHex: 0x18181b, cssColor: '#3f3f46' },
   stone: { id: 'stone', name: 'Stone', shortName: 'Stone', category: 'ore', shape: 'ore', colorHex: 0xd6d3d1, cssColor: '#d6d3d1' },
-  crude_oil: { id: 'crude_oil', name: 'Crude Oil', shortName: 'Crude Oil', category: 'ore', shape: 'ore', colorHex: 0x1f142b, cssColor: '#6d28d9' },
-  uranium_ore: { id: 'uranium_ore', name: 'Uranium Ore', shortName: 'U-Ore', category: 'ore', shape: 'ore', colorHex: 0x4ade80, cssColor: '#4ade80' },
+  wood: { id: 'wood', name: 'Wood', shortName: 'Wood', category: 'ore', shape: 'brick', colorHex: 0x92400e, cssColor: '#a16207' },
+  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', category: 'ore', shape: 'ore', colorHex: 0x1f142b, cssColor: '#6d28d9' },
+  uranium_ore: { id: 'uranium_ore', name: 'Uranium ore', shortName: 'U-Ore', category: 'ore', shape: 'ore', colorHex: 0x4ade80, cssColor: '#4ade80' },
   uranium_235: { id: 'uranium_235', name: 'Uranium-235', shortName: 'U-235', category: 'intermediate', shape: 'ore', colorHex: 0x22c55e, cssColor: '#22c55e' },
   uranium_238: { id: 'uranium_238', name: 'Uranium-238', shortName: 'U-238', category: 'intermediate', shape: 'ore', colorHex: 0x15803d, cssColor: '#15803d' },
-  uranium_fuel_cell: { id: 'uranium_fuel_cell', name: 'Uranium Fuel Cell', shortName: 'U-Cell', category: 'intermediate', shape: 'module', colorHex: 0x84cc16, cssColor: '#84cc16' },
-  orange: { id: 'orange', name: 'Fresh Orange', shortName: 'Orange', category: 'ore', shape: 'fruit', colorHex: 0xf97316, cssColor: '#fb923c' },
-  yuzu_sap: { id: 'yuzu_sap', name: 'Bio-Yuzu Nutrient', shortName: 'Yuzu Sap', category: 'ore', shape: 'fruit', colorHex: 0xfacc15, cssColor: '#facc15' },
+  uranium_fuel_cell: { id: 'uranium_fuel_cell', name: 'Uranium fuel cell', shortName: 'U-Cell', category: 'intermediate', shape: 'module', colorHex: 0x84cc16, cssColor: '#84cc16' },
+  orange: { id: 'orange', name: 'Fresh orange', shortName: 'Orange', category: 'ore', shape: 'fruit', colorHex: 0xf97316, cssColor: '#fb923c' },
+  yuzu_sap: { id: 'yuzu_sap', name: 'Bio-yuzu nutrient', shortName: 'Yuzu sap', category: 'ore', shape: 'fruit', colorHex: 0xfacc15, cssColor: '#facc15' },
 
   // Plates & Bricks
-  iron_plate: { id: 'iron_plate', name: 'Iron Plate', shortName: 'Fe Plate', category: 'plate', shape: 'plate', colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
-  copper_plate: { id: 'copper_plate', name: 'Copper Plate', shortName: 'Cu Plate', category: 'plate', shape: 'plate', colorHex: 0xfb923c, cssColor: '#fb923c' },
-  steel_plate: { id: 'steel_plate', name: 'Steel Plate', shortName: 'Steel', category: 'plate', shape: 'plate', colorHex: 0x64748b, cssColor: '#94a3b8' },
-  stone_brick: { id: 'stone_brick', name: 'Stone Brick', shortName: 'Brick', category: 'plate', shape: 'brick', colorHex: 0xd6d3d1, cssColor: '#d6d3d1' },
+  iron_plate: { id: 'iron_plate', name: 'Iron plate', shortName: 'Fe Plate', category: 'plate', shape: 'plate', colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
+  copper_plate: { id: 'copper_plate', name: 'Copper plate', shortName: 'Cu Plate', category: 'plate', shape: 'plate', colorHex: 0xfb923c, cssColor: '#fb923c' },
+  steel_plate: { id: 'steel_plate', name: 'Steel plate', shortName: 'Steel', category: 'plate', shape: 'plate', colorHex: 0x64748b, cssColor: '#94a3b8' },
+  stone_brick: { id: 'stone_brick', name: 'Stone brick', shortName: 'Brick', category: 'plate', shape: 'brick', colorHex: 0xd6d3d1, cssColor: '#d6d3d1' },
   concrete: { id: 'concrete', name: 'Concrete', shortName: 'Concrete', category: 'plate', shape: 'brick', colorHex: 0x9ca3af, cssColor: '#9ca3af' },
-  hazard_concrete: { id: 'hazard_concrete', name: 'Hazard Concrete', shortName: 'Haz-Conc', category: 'plate', shape: 'brick', colorHex: 0xeab308, cssColor: '#eab308' },
+  hazard_concrete: { id: 'hazard_concrete', name: 'Hazard concrete', shortName: 'Haz-Conc', category: 'plate', shape: 'brick', colorHex: 0xeab308, cssColor: '#eab308' },
 
   // Logistics (packaged buildings use 'crate'; robots use 'engine')
-  wooden_chest: { id: 'wooden_chest', name: 'Wooden Chest', shortName: 'Wood Chst', category: 'logistics', shape: 'crate', colorHex: 0xb45309, cssColor: '#b45309' },
-  iron_chest: { id: 'iron_chest', name: 'Iron Chest', shortName: 'Iron Chst', category: 'logistics', shape: 'crate', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
-  steel_chest: { id: 'steel_chest', name: 'Steel Chest', shortName: 'Steel Chst', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
-  passive_provider_chest: { id: 'passive_provider_chest', name: 'Passive Provider Chest', shortName: 'Prov Chst', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
-  requester_chest: { id: 'requester_chest', name: 'Requester Chest', shortName: 'Req Chst', category: 'logistics', shape: 'crate', colorHex: 0x2563eb, cssColor: '#2563eb' },
-  transport_belt: { id: 'transport_belt', name: 'Transport Belt', shortName: 'Belt T1', category: 'logistics', shape: 'crate', colorHex: 0xfacc15, cssColor: '#facc15' },
-  fast_transport_belt: { id: 'fast_transport_belt', name: 'Fast Transport Belt', shortName: 'Fast Belt', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
-  express_transport_belt: { id: 'express_transport_belt', name: 'Express Transport Belt', shortName: 'Exp Belt', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
-  underground_belt: { id: 'underground_belt', name: 'Underground Belt', shortName: 'UG Belt', category: 'logistics', shape: 'crate', colorHex: 0xeab308, cssColor: '#eab308' },
-  fast_underground_belt: { id: 'fast_underground_belt', name: 'Fast Underground Belt', shortName: 'Fast UG', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
-  express_underground_belt: { id: 'express_underground_belt', name: 'Express Underground Belt', shortName: 'Exp UG', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
+  wooden_chest: { id: 'wooden_chest', name: 'Wooden chest', shortName: 'Wood chst', category: 'logistics', shape: 'crate', colorHex: 0xb45309, cssColor: '#b45309' },
+  iron_chest: { id: 'iron_chest', name: 'Iron chest', shortName: 'Iron chst', category: 'logistics', shape: 'crate', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
+  steel_chest: { id: 'steel_chest', name: 'Steel chest', shortName: 'Steel chst', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
+  passive_provider_chest: { id: 'passive_provider_chest', name: 'Passive provider chest', shortName: 'Prov chst', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
+  requester_chest: { id: 'requester_chest', name: 'Requester chest', shortName: 'Req chst', category: 'logistics', shape: 'crate', colorHex: 0x2563eb, cssColor: '#2563eb' },
+  transport_belt: { id: 'transport_belt', name: 'Transport belt', shortName: 'Belt T1', category: 'logistics', shape: 'crate', colorHex: 0xfacc15, cssColor: '#facc15' },
+  fast_transport_belt: { id: 'fast_transport_belt', name: 'Fast transport belt', shortName: 'Fast belt', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  express_transport_belt: { id: 'express_transport_belt', name: 'Express transport belt', shortName: 'Exp belt', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
+  underground_belt: { id: 'underground_belt', name: 'Underground belt', shortName: 'UG belt', category: 'logistics', shape: 'crate', colorHex: 0xeab308, cssColor: '#eab308' },
+  fast_underground_belt: { id: 'fast_underground_belt', name: 'Fast underground belt', shortName: 'Fast UG', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  express_underground_belt: { id: 'express_underground_belt', name: 'Express underground belt', shortName: 'Exp UG', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
   splitter: { id: 'splitter', name: 'Splitter', shortName: 'Splitter', category: 'logistics', shape: 'crate', colorHex: 0xeab308, cssColor: '#eab308' },
-  fast_splitter: { id: 'fast_splitter', name: 'Fast Splitter', shortName: 'Fast Spl', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
-  express_splitter: { id: 'express_splitter', name: 'Express Splitter', shortName: 'Exp Spl', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
-  burner_inserter: { id: 'burner_inserter', name: 'Burner Inserter', shortName: 'Brn Ins', category: 'logistics', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
+  fast_splitter: { id: 'fast_splitter', name: 'Fast splitter', shortName: 'Fast spl', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  express_splitter: { id: 'express_splitter', name: 'Express splitter', shortName: 'Exp spl', category: 'logistics', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
+  burner_inserter: { id: 'burner_inserter', name: 'Burner inserter', shortName: 'Brn ins', category: 'logistics', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
   inserter: { id: 'inserter', name: 'Inserter', shortName: 'Inserter', category: 'logistics', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  long_handed_inserter: { id: 'long_handed_inserter', name: 'Long-Handed Inserter', shortName: 'Long Ins', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
-  fast_inserter: { id: 'fast_inserter', name: 'Fast Inserter', shortName: 'Fast Ins', category: 'logistics', shape: 'crate', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
-  bulk_inserter: { id: 'bulk_inserter', name: 'Bulk Inserter', shortName: 'Bulk Ins', category: 'logistics', shape: 'crate', colorHex: 0x22c55e, cssColor: '#22c55e' },
-  small_electric_pole: { id: 'small_electric_pole', name: 'Small Electric Pole', shortName: 'Sm Pole', category: 'logistics', shape: 'crate', colorHex: 0xa16207, cssColor: '#a16207' },
-  medium_electric_pole: { id: 'medium_electric_pole', name: 'Medium Electric Pole', shortName: 'Med Pole', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
-  big_electric_pole: { id: 'big_electric_pole', name: 'Big Electric Pole', shortName: 'Big Pole', category: 'logistics', shape: 'crate', colorHex: 0x475569, cssColor: '#475569' },
+  long_handed_inserter: { id: 'long_handed_inserter', name: 'Long-handed inserter', shortName: 'Long ins', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
+  fast_inserter: { id: 'fast_inserter', name: 'Fast inserter', shortName: 'Fast ins', category: 'logistics', shape: 'crate', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
+  bulk_inserter: { id: 'bulk_inserter', name: 'Bulk inserter', shortName: 'Bulk ins', category: 'logistics', shape: 'crate', colorHex: 0x22c55e, cssColor: '#22c55e' },
+  small_electric_pole: { id: 'small_electric_pole', name: 'Small electric pole', shortName: 'Sm pole', category: 'logistics', shape: 'crate', colorHex: 0xa16207, cssColor: '#a16207' },
+  medium_electric_pole: { id: 'medium_electric_pole', name: 'Medium electric pole', shortName: 'Med pole', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
+  big_electric_pole: { id: 'big_electric_pole', name: 'Big electric pole', shortName: 'Big pole', category: 'logistics', shape: 'crate', colorHex: 0x475569, cssColor: '#475569' },
   substation: { id: 'substation', name: 'Substation', shortName: 'Substation', category: 'logistics', shape: 'crate', colorHex: 0x0284c7, cssColor: '#0284c7' },
   pipe: { id: 'pipe', name: 'Pipe', shortName: 'Pipe', category: 'logistics', shape: 'crate', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
-  pipe_to_ground: { id: 'pipe_to_ground', name: 'Pipe to Ground', shortName: 'UG Pipe', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
+  pipe_to_ground: { id: 'pipe_to_ground', name: 'Pipe to ground', shortName: 'UG pipe', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
   pump: { id: 'pump', name: 'Pump', shortName: 'Pump', category: 'logistics', shape: 'crate', colorHex: 0x0ea5e9, cssColor: '#0ea5e9' },
   rail: { id: 'rail', name: 'Rail', shortName: 'Rail', category: 'logistics', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
-  train_stop: { id: 'train_stop', name: 'Train Stop', shortName: 'Train Stop', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  train_stop: { id: 'train_stop', name: 'Train stop', shortName: 'Train stop', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
   locomotive: { id: 'locomotive', name: 'Locomotive', shortName: 'Locomotive', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
-  cargo_wagon: { id: 'cargo_wagon', name: 'Cargo Wagon', shortName: 'Wagon', category: 'logistics', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  logistic_robot: { id: 'logistic_robot', name: 'Logistic Robot', shortName: 'Logi Bot', category: 'logistics', shape: 'engine', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
-  construction_robot: { id: 'construction_robot', name: 'Construction Robot', shortName: 'Con Bot', category: 'logistics', shape: 'engine', colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
+  cargo_wagon: { id: 'cargo_wagon', name: 'Cargo wagon', shortName: 'Wagon', category: 'logistics', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  logistic_robot: { id: 'logistic_robot', name: 'Logistic robot', shortName: 'Logi bot', category: 'logistics', shape: 'engine', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
+  construction_robot: { id: 'construction_robot', name: 'Construction robot', shortName: 'Con bot', category: 'logistics', shape: 'engine', colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
   roboport: { id: 'roboport', name: 'Roboport', shortName: 'Roboport', category: 'logistics', shape: 'crate', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
 
   // Production & Power
-  burner_mining_drill: { id: 'burner_mining_drill', name: 'Burner Mining Drill', shortName: 'Brn Drill', category: 'production', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
-  electric_mining_drill: { id: 'electric_mining_drill', name: 'Electric Mining Drill', shortName: 'El Drill', category: 'production', shape: 'crate', colorHex: 0x0ea5e9, cssColor: '#0ea5e9' },
+  burner_mining_drill: { id: 'burner_mining_drill', name: 'Burner mining drill', shortName: 'Brn drill', category: 'production', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
+  electric_mining_drill: { id: 'electric_mining_drill', name: 'Electric mining drill', shortName: 'El drill', category: 'production', shape: 'crate', colorHex: 0x0ea5e9, cssColor: '#0ea5e9' },
   pumpjack: { id: 'pumpjack', name: 'Pumpjack', shortName: 'Pumpjack', category: 'production', shape: 'crate', colorHex: 0x334155, cssColor: '#475569' },
-  offshore_pump: { id: 'offshore_pump', name: 'Offshore Pump', shortName: 'Water Pump', category: 'production', shape: 'crate', colorHex: 0x0284c7, cssColor: '#0284c7' },
-  stone_furnace: { id: 'stone_furnace', name: 'Stone Furnace', shortName: 'Stn Furn', category: 'production', shape: 'crate', colorHex: 0xa8a29e, cssColor: '#a8a29e' },
-  steel_furnace: { id: 'steel_furnace', name: 'Steel Furnace', shortName: 'Stl Furn', category: 'production', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
-  electric_furnace: { id: 'electric_furnace', name: 'Electric Furnace', shortName: 'El Furn', category: 'production', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
-  assembling_machine_1: { id: 'assembling_machine_1', name: 'Assembling Machine 1', shortName: 'Asmb 1', category: 'production', shape: 'crate', colorHex: 0x60a5fa, cssColor: '#60a5fa' },
-  assembling_machine_2: { id: 'assembling_machine_2', name: 'Assembling Machine 2', shortName: 'Asmb 2', category: 'production', shape: 'crate', colorHex: 0x2563eb, cssColor: '#2563eb' },
-  assembling_machine_3: { id: 'assembling_machine_3', name: 'Assembling Machine 3', shortName: 'Asmb 3', category: 'production', shape: 'crate', colorHex: 0xeab308, cssColor: '#eab308' },
-  oil_refinery: { id: 'oil_refinery', name: 'Oil Refinery', shortName: 'Refinery', category: 'production', shape: 'crate', colorHex: 0x334155, cssColor: '#334155' },
-  chemical_plant: { id: 'chemical_plant', name: 'Chemical Plant', shortName: 'Chem Plnt', category: 'production', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
+  offshore_pump: { id: 'offshore_pump', name: 'Offshore pump', shortName: 'Water pump', category: 'production', shape: 'crate', colorHex: 0x0284c7, cssColor: '#0284c7' },
+  stone_furnace: { id: 'stone_furnace', name: 'Stone furnace', shortName: 'Stn furn', category: 'production', shape: 'crate', colorHex: 0xa8a29e, cssColor: '#a8a29e' },
+  steel_furnace: { id: 'steel_furnace', name: 'Steel furnace', shortName: 'Stl furn', category: 'production', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
+  electric_furnace: { id: 'electric_furnace', name: 'Electric furnace', shortName: 'El furn', category: 'production', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
+  assembling_machine_1: { id: 'assembling_machine_1', name: 'Assembling machine 1', shortName: 'Asmb 1', category: 'production', shape: 'crate', colorHex: 0x60a5fa, cssColor: '#60a5fa' },
+  assembling_machine_2: { id: 'assembling_machine_2', name: 'Assembling machine 2', shortName: 'Asmb 2', category: 'production', shape: 'crate', colorHex: 0x2563eb, cssColor: '#2563eb' },
+  assembling_machine_3: { id: 'assembling_machine_3', name: 'Assembling machine 3', shortName: 'Asmb 3', category: 'production', shape: 'crate', colorHex: 0xeab308, cssColor: '#eab308' },
+  oil_refinery: { id: 'oil_refinery', name: 'Oil refinery', shortName: 'Refinery', category: 'production', shape: 'crate', colorHex: 0x334155, cssColor: '#334155' },
+  chemical_plant: { id: 'chemical_plant', name: 'Chemical plant', shortName: 'Chem plnt', category: 'production', shape: 'crate', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
   centrifuge: { id: 'centrifuge', name: 'Centrifuge', shortName: 'Centrifuge', category: 'production', shape: 'crate', colorHex: 0x22c55e, cssColor: '#22c55e' },
   boiler: { id: 'boiler', name: 'Boiler', shortName: 'Boiler', category: 'production', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
-  steam_engine: { id: 'steam_engine', name: 'Steam Engine', shortName: 'Steam Eng', category: 'production', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
-  steam_turbine: { id: 'steam_turbine', name: 'Steam Turbine', shortName: 'Turbine', category: 'production', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  solar_panel: { id: 'solar_panel', name: 'Solar Panel', shortName: 'Solar', category: 'production', shape: 'crate', colorHex: 0x1d4ed8, cssColor: '#1d4ed8' },
+  steam_engine: { id: 'steam_engine', name: 'Steam engine', shortName: 'Steam eng', category: 'production', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  steam_turbine: { id: 'steam_turbine', name: 'Steam turbine', shortName: 'Turbine', category: 'production', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  solar_panel: { id: 'solar_panel', name: 'Solar panel', shortName: 'Solar', category: 'production', shape: 'crate', colorHex: 0x1d4ed8, cssColor: '#1d4ed8' },
   accumulator: { id: 'accumulator', name: 'Accumulator', shortName: 'Accum', category: 'production', shape: 'crate', colorHex: 0x0ea5e9, cssColor: '#0ea5e9' },
-  nuclear_reactor: { id: 'nuclear_reactor', name: 'Nuclear Reactor', shortName: 'Reactor', category: 'production', shape: 'crate', colorHex: 0x16a34a, cssColor: '#16a34a' },
-  heat_exchanger: { id: 'heat_exchanger', name: 'Heat Exchanger', shortName: 'Heat Exch', category: 'production', shape: 'crate', colorHex: 0xea580c, cssColor: '#ea580c' },
-  heat_pipe: { id: 'heat_pipe', name: 'Heat Pipe', shortName: 'Heat Pipe', category: 'production', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
+  nuclear_reactor: { id: 'nuclear_reactor', name: 'Nuclear reactor', shortName: 'Reactor', category: 'production', shape: 'crate', colorHex: 0x16a34a, cssColor: '#16a34a' },
+  heat_exchanger: { id: 'heat_exchanger', name: 'Heat exchanger', shortName: 'Heat exch', category: 'production', shape: 'crate', colorHex: 0xea580c, cssColor: '#ea580c' },
+  heat_pipe: { id: 'heat_pipe', name: 'Heat pipe', shortName: 'Heat pipe', category: 'production', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
   lab: { id: 'lab', name: 'Lab', shortName: 'Lab', category: 'production', shape: 'crate', colorHex: 0xa855f7, cssColor: '#a855f7' },
   beacon: { id: 'beacon', name: 'Beacon', shortName: 'Beacon', category: 'production', shape: 'crate', colorHex: 0x38bdf8, cssColor: '#38bdf8' },
-  rocket_silo: { id: 'rocket_silo', name: 'Rocket Silo', shortName: 'Silo', category: 'rocket', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  repair_pack: { id: 'repair_pack', name: 'Repair Pack', shortName: 'Repair', category: 'production', shape: 'module', colorHex: 0xeab308, cssColor: '#eab308' },
-  speed_module: { id: 'speed_module', name: 'Speed Module', shortName: 'Spd Mod', category: 'production', shape: 'module', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
-  speed_module_2: { id: 'speed_module_2', name: 'Speed Module 2', shortName: 'Spd Mod 2', category: 'production', shape: 'module', colorHex: 0x1d4ed8, cssColor: '#1d4ed8' },
-  efficiency_module: { id: 'efficiency_module', name: 'Efficiency Module', shortName: 'Eff Mod', category: 'production', shape: 'module', colorHex: 0x22c55e, cssColor: '#22c55e' },
-  efficiency_module_2: { id: 'efficiency_module_2', name: 'Efficiency Module 2', shortName: 'Eff Mod 2', category: 'production', shape: 'module', colorHex: 0x15803d, cssColor: '#15803d' },
-  productivity_module: { id: 'productivity_module', name: 'Productivity Module', shortName: 'Prd Mod', category: 'production', shape: 'module', colorHex: 0xef4444, cssColor: '#ef4444' },
-  productivity_module_2: { id: 'productivity_module_2', name: 'Productivity Module 2', shortName: 'Prd Mod 2', category: 'production', shape: 'module', colorHex: 0xb91c1c, cssColor: '#b91c1c' },
+  rocket_silo: { id: 'rocket_silo', name: 'Rocket silo', shortName: 'Silo', category: 'rocket', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  repair_pack: { id: 'repair_pack', name: 'Repair pack', shortName: 'Repair', category: 'production', shape: 'module', colorHex: 0xeab308, cssColor: '#eab308' },
+  speed_module: { id: 'speed_module', name: 'Speed module', shortName: 'Spd mod', category: 'production', shape: 'module', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
+  speed_module_2: { id: 'speed_module_2', name: 'Speed module 2', shortName: 'Spd mod 2', category: 'production', shape: 'module', colorHex: 0x1d4ed8, cssColor: '#1d4ed8' },
+  efficiency_module: { id: 'efficiency_module', name: 'Efficiency module', shortName: 'Eff mod', category: 'production', shape: 'module', colorHex: 0x22c55e, cssColor: '#22c55e' },
+  efficiency_module_2: { id: 'efficiency_module_2', name: 'Efficiency module 2', shortName: 'Eff mod 2', category: 'production', shape: 'module', colorHex: 0x15803d, cssColor: '#15803d' },
+  productivity_module: { id: 'productivity_module', name: 'Productivity module', shortName: 'Prd mod', category: 'production', shape: 'module', colorHex: 0xef4444, cssColor: '#ef4444' },
+  productivity_module_2: { id: 'productivity_module_2', name: 'Productivity module 2', shortName: 'Prd mod 2', category: 'production', shape: 'module', colorHex: 0xb91c1c, cssColor: '#b91c1c' },
 
   // Intermediates
-  iron_stick: { id: 'iron_stick', name: 'Iron Stick', shortName: 'Fe Stick', category: 'intermediate', shape: 'coil', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
-  iron_gear: { id: 'iron_gear', name: 'Iron Gear Wheel', shortName: 'Gear', category: 'intermediate', shape: 'gear', colorHex: 0xcbd5e1, cssColor: '#cbd5e1' },
-  copper_cable: { id: 'copper_cable', name: 'Copper Cable', shortName: 'Cable', category: 'intermediate', shape: 'coil', colorHex: 0xf97316, cssColor: '#f97316' },
-  electronic_circuit: { id: 'electronic_circuit', name: 'Electronic Circuit', shortName: 'G-Circuit', category: 'intermediate', shape: 'circuit', colorHex: 0x22c55e, cssColor: '#22c55e' },
-  plastic_bar: { id: 'plastic_bar', name: 'Plastic Bar', shortName: 'Plastic', category: 'intermediate', shape: 'brick', colorHex: 0xf8fafc, cssColor: '#f8fafc' },
+  iron_stick: { id: 'iron_stick', name: 'Iron stick', shortName: 'Fe stick', category: 'intermediate', shape: 'coil', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
+  iron_gear_wheel: { id: 'iron_gear_wheel', name: 'Iron gear wheel', shortName: 'Gear', category: 'intermediate', shape: 'gear', colorHex: 0xcbd5e1, cssColor: '#cbd5e1' },
+  copper_cable: { id: 'copper_cable', name: 'Copper cable', shortName: 'Cable', category: 'intermediate', shape: 'coil', colorHex: 0xf97316, cssColor: '#f97316' },
+  electronic_circuit: { id: 'electronic_circuit', name: 'Electronic circuit', shortName: 'G-Circuit', category: 'intermediate', shape: 'circuit', colorHex: 0x22c55e, cssColor: '#22c55e' },
+  plastic_bar: { id: 'plastic_bar', name: 'Plastic bar', shortName: 'Plastic', category: 'intermediate', shape: 'brick', colorHex: 0xf8fafc, cssColor: '#f8fafc' },
   sulfur: { id: 'sulfur', name: 'Sulfur', shortName: 'Sulfur', category: 'intermediate', shape: 'ore', colorHex: 0xfde047, cssColor: '#fde047' },
   battery: { id: 'battery', name: 'Battery', shortName: 'Battery', category: 'intermediate', shape: 'battery', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
   explosives: { id: 'explosives', name: 'Explosives', shortName: 'Explosiv', category: 'intermediate', shape: 'barrel', colorHex: 0xef4444, cssColor: '#ef4444' },
-  engine_unit: { id: 'engine_unit', name: 'Engine Unit', shortName: 'Engine', category: 'intermediate', shape: 'engine', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  electric_engine_unit: { id: 'electric_engine_unit', name: 'Electric Engine Unit', shortName: 'El Eng', category: 'intermediate', shape: 'engine', colorHex: 0xef4444, cssColor: '#ef4444' },
-  flying_robot_frame: { id: 'flying_robot_frame', name: 'Flying Robot Frame', shortName: 'Bot Frm', category: 'intermediate', shape: 'engine', colorHex: 0xeab308, cssColor: '#eab308' },
-  advanced_circuit: { id: 'advanced_circuit', name: 'Advanced Circuit', shortName: 'R-Circuit', category: 'intermediate', shape: 'circuit', colorHex: 0xef4444, cssColor: '#ef4444' },
-  low_density_structure: { id: 'low_density_structure', name: 'Low Density Structure', shortName: 'LDS', category: 'intermediate', shape: 'plate', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
-  solid_fuel: { id: 'solid_fuel', name: 'Solid Fuel', shortName: 'Solid Fl', category: 'intermediate', shape: 'barrel', colorHex: 0x334155, cssColor: '#64748b' },
-  rocket_fuel: { id: 'rocket_fuel', name: 'Rocket Fuel', shortName: 'Rkt Fuel', category: 'intermediate', shape: 'barrel', colorHex: 0xf43f5e, cssColor: '#f43f5e' },
-  rocket_control_unit: { id: 'rocket_control_unit', name: 'Rocket Control Unit', shortName: 'RCU', category: 'intermediate', shape: 'module', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
-  processing_unit: { id: 'processing_unit', name: 'Processing Unit', shortName: 'Blue CPU', category: 'intermediate', shape: 'circuit', colorHex: 0x2563eb, cssColor: '#2563eb' },
-  rocket_part: { id: 'rocket_part', name: 'Rocket Part', shortName: 'Rocket Core', category: 'rocket', shape: 'module', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  engine_unit: { id: 'engine_unit', name: 'Engine unit', shortName: 'Engine', category: 'intermediate', shape: 'engine', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  electric_engine_unit: { id: 'electric_engine_unit', name: 'Electric engine unit', shortName: 'El eng', category: 'intermediate', shape: 'engine', colorHex: 0xef4444, cssColor: '#ef4444' },
+  flying_robot_frame: { id: 'flying_robot_frame', name: 'Flying robot frame', shortName: 'Bot frm', category: 'intermediate', shape: 'engine', colorHex: 0xeab308, cssColor: '#eab308' },
+  advanced_circuit: { id: 'advanced_circuit', name: 'Advanced circuit', shortName: 'R-Circuit', category: 'intermediate', shape: 'circuit', colorHex: 0xef4444, cssColor: '#ef4444' },
+  low_density_structure: { id: 'low_density_structure', name: 'Low density structure', shortName: 'LDS', category: 'intermediate', shape: 'plate', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
+  solid_fuel: { id: 'solid_fuel', name: 'Solid fuel', shortName: 'Solid fl', category: 'intermediate', shape: 'barrel', colorHex: 0x334155, cssColor: '#64748b' },
+  rocket_fuel: { id: 'rocket_fuel', name: 'Rocket fuel', shortName: 'Rkt fuel', category: 'intermediate', shape: 'barrel', colorHex: 0xf43f5e, cssColor: '#f43f5e' },
+  processing_unit: { id: 'processing_unit', name: 'Processing unit', shortName: 'Blue CPU', category: 'intermediate', shape: 'circuit', colorHex: 0x2563eb, cssColor: '#2563eb' },
+  rocket_part: { id: 'rocket_part', name: 'Rocket part', shortName: 'Rocket part', category: 'rocket', shape: 'module', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
 
   // Combat & Defense
-  firearm_magazine: { id: 'firearm_magazine', name: 'Firearm Magazine', shortName: 'Ammo', category: 'combat', shape: 'ammo', colorHex: 0xeab308, cssColor: '#eab308' },
-  piercing_rounds_magazine: { id: 'piercing_rounds_magazine', name: 'Piercing Rounds Mag', shortName: 'AP Ammo', category: 'combat', shape: 'ammo', colorHex: 0xef4444, cssColor: '#ef4444' },
+  firearm_magazine: { id: 'firearm_magazine', name: 'Firearm magazine', shortName: 'Ammo', category: 'combat', shape: 'ammo', colorHex: 0xeab308, cssColor: '#eab308' },
+  piercing_rounds_magazine: { id: 'piercing_rounds_magazine', name: 'Piercing rounds magazine', shortName: 'AP ammo', category: 'combat', shape: 'ammo', colorHex: 0xef4444, cssColor: '#ef4444' },
   grenade: { id: 'grenade', name: 'Grenade', shortName: 'Grenade', category: 'combat', shape: 'grenade', colorHex: 0x4d7c0f, cssColor: '#65a30d' },
   stone_wall: { id: 'stone_wall', name: 'Wall', shortName: 'Wall', category: 'combat', shape: 'brick', colorHex: 0xa8a29e, cssColor: '#a8a29e' },
   gate: { id: 'gate', name: 'Gate', shortName: 'Gate', category: 'combat', shape: 'crate', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
-  gun_turret: { id: 'gun_turret', name: 'Gun Turret', shortName: 'Gun Tur', category: 'combat', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
-  laser_turret: { id: 'laser_turret', name: 'Laser Turret', shortName: 'Las Tur', category: 'combat', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
+  gun_turret: { id: 'gun_turret', name: 'Gun turret', shortName: 'Gun tur', category: 'combat', shape: 'crate', colorHex: 0xf97316, cssColor: '#f97316' },
+  laser_turret: { id: 'laser_turret', name: 'Laser turret', shortName: 'Las tur', category: 'combat', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
   radar: { id: 'radar', name: 'Radar', shortName: 'Radar', category: 'combat', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
-  light_armor: { id: 'light_armor', name: 'Light Armor', shortName: 'Lt Armor', category: 'combat', shape: 'armor', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
-  heavy_armor: { id: 'heavy_armor', name: 'Heavy Armor', shortName: 'Hv Armor', category: 'combat', shape: 'armor', colorHex: 0x475569, cssColor: '#475569' },
-  modular_armor: { id: 'modular_armor', name: 'Modular Armor', shortName: 'Mod Armor', category: 'combat', shape: 'armor', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
-  power_armor: { id: 'power_armor', name: 'Power Armor', shortName: 'Pwr Armor', category: 'combat', shape: 'armor', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  light_armor: { id: 'light_armor', name: 'Light armor', shortName: 'Lt armor', category: 'combat', shape: 'armor', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
+  heavy_armor: { id: 'heavy_armor', name: 'Heavy armor', shortName: 'Hv armor', category: 'combat', shape: 'armor', colorHex: 0x475569, cssColor: '#475569' },
+  modular_armor: { id: 'modular_armor', name: 'Modular armor', shortName: 'Mod armor', category: 'combat', shape: 'armor', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
+  power_armor: { id: 'power_armor', name: 'Power armor', shortName: 'Pwr armor', category: 'combat', shape: 'armor', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
 
   // Science Packs
-  automation_science: { id: 'automation_science', name: 'Automation Science Pack', shortName: 'Red Sci', category: 'science', shape: 'science', colorHex: 0xef4444, cssColor: '#ef4444' },
-  logistic_science: { id: 'logistic_science', name: 'Logistic Science Pack', shortName: 'Green Sci', category: 'science', shape: 'science', colorHex: 0x22c55e, cssColor: '#22c55e' },
-  military_science: { id: 'military_science', name: 'Military Science Pack', shortName: 'Gray Sci', category: 'science', shape: 'science', colorHex: 0x64748b, cssColor: '#94a3b8' },
-  chemical_science: { id: 'chemical_science', name: 'Chemical Science Pack', shortName: 'Blue Sci', category: 'science', shape: 'science', colorHex: 0x38bdf8, cssColor: '#38bdf8' },
-  production_science: { id: 'production_science', name: 'Production Science Pack', shortName: 'Purple Sci', category: 'science', shape: 'science', colorHex: 0xa855f7, cssColor: '#a855f7' },
-  utility_science: { id: 'utility_science', name: 'Utility Science Pack', shortName: 'Yellow Sci', category: 'science', shape: 'science', colorHex: 0xfacc15, cssColor: '#facc15' },
-  space_science: { id: 'space_science', name: 'Space Science Pack', shortName: 'White Sci', category: 'science', shape: 'science', colorHex: 0xf8fafc, cssColor: '#f8fafc' },
-  metallurgic_science: { id: 'metallurgic_science', name: 'Metallurgic Science Pack', shortName: 'Orange Sci', category: 'science', shape: 'science', colorHex: 0xf97316, cssColor: '#f97316' },
-  agricultural_science: { id: 'agricultural_science', name: 'Agricultural Science Pack', shortName: 'Lime Sci', category: 'science', shape: 'science', colorHex: 0xa3e635, cssColor: '#a3e635' },
-  electromagnetic_science: { id: 'electromagnetic_science', name: 'Electromagnetic Science Pack', shortName: 'Cyan Sci', category: 'science', shape: 'science', colorHex: 0xe879f9, cssColor: '#e879f9' },
+  automation_science_pack: { id: 'automation_science_pack', name: 'Automation science pack', shortName: 'Red sci', category: 'science', shape: 'science', colorHex: 0xef4444, cssColor: '#ef4444' },
+  logistic_science_pack: { id: 'logistic_science_pack', name: 'Logistic science pack', shortName: 'Green sci', category: 'science', shape: 'science', colorHex: 0x22c55e, cssColor: '#22c55e' },
+  military_science_pack: { id: 'military_science_pack', name: 'Military science pack', shortName: 'Gray sci', category: 'science', shape: 'science', colorHex: 0x64748b, cssColor: '#94a3b8' },
+  chemical_science_pack: { id: 'chemical_science_pack', name: 'Chemical science pack', shortName: 'Blue sci', category: 'science', shape: 'science', colorHex: 0x38bdf8, cssColor: '#38bdf8' },
+  production_science_pack: { id: 'production_science_pack', name: 'Production science pack', shortName: 'Purple sci', category: 'science', shape: 'science', colorHex: 0xa855f7, cssColor: '#a855f7' },
+  utility_science_pack: { id: 'utility_science_pack', name: 'Utility science pack', shortName: 'Yellow sci', category: 'science', shape: 'science', colorHex: 0xfacc15, cssColor: '#facc15' },
+  space_science_pack: { id: 'space_science_pack', name: 'Space science pack', shortName: 'White sci', category: 'science', shape: 'science', colorHex: 0xf8fafc, cssColor: '#f8fafc' },
+  metallurgic_science_pack: { id: 'metallurgic_science_pack', name: 'Metallurgic science pack', shortName: 'Orange sci', category: 'science', shape: 'science', colorHex: 0xf97316, cssColor: '#f97316' },
+  agricultural_science_pack: { id: 'agricultural_science_pack', name: 'Agricultural science pack', shortName: 'Lime sci', category: 'science', shape: 'science', colorHex: 0xa3e635, cssColor: '#a3e635' },
+  electromagnetic_science_pack: { id: 'electromagnetic_science_pack', name: 'Electromagnetic science pack', shortName: 'Cyan sci', category: 'science', shape: 'science', colorHex: 0xe879f9, cssColor: '#e879f9' },
 };
 
 export interface ParsedCapytorioLuaCatalog {
@@ -1065,12 +930,12 @@ export function parseCapytorioLuaCatalog(
         getString(protoVal, 'subtitle') ??
         (unlockedList.length > 0
           ? `Unlocks ${unlockedList.map(formatProceduralTitle).join(', ')}`
-          : 'Factorio Prototype Research');
+          : 'Factorio prototype research');
       const effectSummary =
         getString(protoVal, 'effect_summary') ??
         (unlockedList.length > 0
           ? `Unlocks ${unlockedList.map(formatProceduralTitle).join(', ')}`
-          : `+${Math.round(getNumber(protoVal, 'reward_dna') ?? 8)} DNA Reward`);
+          : `+${Math.round(getNumber(protoVal, 'reward_dna') ?? 8)} DNA reward`);
 
       techs.push({
         id,
@@ -1086,7 +951,7 @@ export function parseCapytorioLuaCatalog(
     }
   }
 
-  // 2. Parse recipes (handles top-level and Factorio `normal` nested variants, plus 1.1 & 2.0 shapes)
+  // 2. Parse recipes (handles top-level and Factorio `normal` nested variants, plus 1.1, 2.0 & 2.1 shapes)
   const recParser = new LuaDataExtendParser(tokenizeLua(recipeLuaSource));
   const recExtendTables = recParser.extractExtendTables();
   const recipes: CapytorioRecipeSpec[] = [];
@@ -1138,11 +1003,29 @@ export function parseCapytorioLuaCatalog(
       if (!result) continue;
       ensureItem(result);
 
-      const category = getString(protoVal, 'category') ?? 'crafting';
-      const station: 'furnace' | 'assembler' = category === 'smelting' ? 'furnace' : 'assembler';
+      const categoriesTbl = getTable(normalTbl, 'categories') ?? getTable(protoVal, 'categories');
+      const categories: string[] = [];
+      if (categoriesTbl) {
+        for (const cv of categoriesTbl.array) {
+          if (typeof cv === 'string' && cv.trim()) {
+            categories.push(cv.trim().toLowerCase());
+          }
+        }
+      }
+      const legacyCategory = (
+        getString(normalTbl, 'category') ?? getString(protoVal, 'category')
+      )
+        ?.trim()
+        .toLowerCase();
+      if (categories.length === 0) {
+        categories.push(legacyCategory || 'crafting');
+      }
+      const isSmelting = categories.includes('smelting');
+      const isRocketBuilding = categories.includes('rocket-building');
+      const station: 'furnace' | 'assembler' = isSmelting ? 'furnace' : 'assembler';
       const energyRequired = Math.max(
         0.2,
-        getNumber(normalTbl, 'energy_required') ?? getNumber(protoVal, 'energy_required') ?? 1.5
+        getNumber(normalTbl, 'energy_required') ?? getNumber(protoVal, 'energy_required') ?? 0.5
       );
       const requiredTechId = recipeUnlockedByTech.get(id);
       const explicitEnabled = getBoolean(normalTbl, 'enabled') ?? getBoolean(protoVal, 'enabled');
@@ -1152,7 +1035,7 @@ export function parseCapytorioLuaCatalog(
       const pocketCraftable =
         explicitPocket !== undefined
           ? explicitPocket
-          : station === 'assembler' && category !== 'rocket-building' && id !== 'rocket_part';
+          : station === 'assembler' && !isRocketBuilding && id !== 'rocket_part';
 
       const name =
         getString(protoVal, 'capytorio_label') ??

@@ -586,8 +586,8 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
                         {bp.label}
                       </div>
                       <div className="text-[10px] text-[#b4bac6]">
-                        Coal Steam Power · Iron &amp; Copper Smelting · Automated Belts, Inserters
-                        &amp; Circuits
+                        Steam Power · Iron &amp; Copper Smelting · Automated Belts, Inserters &amp;
+                        Circuits
                       </div>
                       <div className="text-[10px] font-mono tabular-nums text-[#8f97a6]">
                         {bp.width}×{bp.height} · {bp.entries.length} entities · Preset

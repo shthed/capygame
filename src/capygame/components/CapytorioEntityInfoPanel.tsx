@@ -424,7 +424,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
     if (info.tree) {
       return (
         <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
-          <span className="text-[#ffe4b5] truncate">+{info.tree.yieldCount} Orange</span>
+          <span className="text-[#ffe4b5] truncate">+{info.tree.yieldCount} Wood</span>
           <button
             type="button"
             data-testid="capytorio-info-chop-btn"
@@ -1113,7 +1113,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   <span>Fuel yield</span>
                 </span>
                 <span className="font-mono font-bold text-[#ffe4b5]">
-                  ×{info.tree.yieldCount} Orange
+                  ×{info.tree.yieldCount} Wood
                 </span>
               </div>
             )}

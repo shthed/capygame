@@ -4,6 +4,7 @@
 import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   type CapytorioDirection,
   type CapytorioItemId,
   type CapytorioMachineType,
@@ -57,20 +58,22 @@ export interface PlannedMachineBuild {
   kind: 'place_machine';
   label: string;
   machineType: CapytorioMachineType;
+  /** Canonical Factorio 2.1 placeable item ID (defaults to CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType]) */
+  toolId?: CapytorioItemId;
   gx: number;
   gz: number;
   dir: CapytorioDirection;
   recipeId?: CapytorioRecipeId;
-  /** Optional Factorio-style chest slot cap (1 slot = 10 items) applied when placing a Supply Chest */
+  /** Optional Factorio-style chest slot cap (1 slot = 10 items) applied when placing an Iron chest */
   chestSlotLimit?: number;
 }
 
 export interface PlannedBeltDrag {
   kind: 'drag_belt_line';
   label: string;
-  /** Ordered surface tiles to construct (entry & exit tiles of tunnels are included; underground spans are omitted) */
+  /** Ordered surface tiles to construct (entry & exit tiles of underground belts are included; underground spans are omitted) */
   path: GridCoord[];
-  /** Optional underground tunnel pairs embedded along `path` */
+  /** Optional underground belt pairs embedded along `path` */
   tunnels?: PlannedTunnelPair[];
   /** Optional override direction for the final tile (e.g. dead-end turn into an inserter) */
   finalDirOverride?: CapytorioDirection;
@@ -134,6 +137,8 @@ export interface DirectSmelterPairPlan {
   drillGz: number;
   furnaceGx: number;
   furnaceGz: number;
+  furnaceWidth?: number;
+  furnaceHeight?: number;
   dir: CapytorioDirection;
   ejectTile: GridCoord;
   adopted?: boolean;
@@ -163,7 +168,7 @@ export interface StarterTutorialPlan {
   copperFurnaceTile: GridCoord;
   coalGeneratorTile: GridCoord;
   stoneFurnaceTile: GridCoord;
-  /** Dedicated intermediate Supply Chests (single Stone chest, single Iron Plate chest, single Copper Plate chest) */
+  /** Dedicated intermediate Iron chests (single Stone chest, single Iron plate chest, single Copper plate chest) */
   supplyChests: {
     stone: GridCoord;
     ironPlate: GridCoord;
@@ -281,11 +286,14 @@ export function computeMachineSizeForDir(
   machineType: CapytorioMachineType,
   dir: CapytorioDirection
 ): { w: number; h: number } {
-  if (machineType === 'drill' || machineType === 'assembler' || machineType === 'generator') {
+  if (
+    machineType === 'drill' ||
+    machineType === 'furnace' ||
+    machineType === 'assembler' ||
+    machineType === 'generator' ||
+    machineType === 'lab'
+  ) {
     return { w: 3, h: 3 };
-  }
-  if (machineType === 'furnace' || machineType === 'lab') {
-    return { w: 2, h: 2 };
   }
   if (machineType === 'splitter') {
     return dir === 0 || dir === 2 ? { w: 2, h: 1 } : { w: 1, h: 2 };
@@ -381,6 +389,7 @@ export function transformHubMachine(
     kind: 'place_machine',
     label,
     machineType,
+    toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType],
     gx: Math.min(a.gx, b.gx),
     gz: Math.min(a.gz, b.gz),
     dir: transformHubDir(dir, t.rot, t.mirrorX),
@@ -424,8 +433,9 @@ function evaluateDrillOreMatch(
 }
 
 /**
- * Exact direct-insertion Foundry (2x2) anchor fed directly by a 3x3 Drill at `(drillGx, drillGz, dir)`,
- * plus the Foundry's plate eject tile (zero belts and zero inserters between Drill and Foundry).
+ * Exact direct-insertion Electric furnace (3x3) anchor fed directly by a 3x3 Electric mining drill at
+ * `(drillGx, drillGz, dir)`, plus the furnace's center-row plate eject tile (zero belts and zero
+ * inserters between drill and furnace).
  */
 export function computeDirectInsertionFoundryForDrill(
   drillGx: number,
@@ -436,7 +446,7 @@ export function computeDirectInsertionFoundryForDrill(
   let furnaceGz = drillGz;
   if (dir === 0) {
     furnaceGx = drillGx;
-    furnaceGz = drillGz - 2;
+    furnaceGz = drillGz - 3;
   } else if (dir === 1) {
     furnaceGx = drillGx + 3;
     furnaceGz = drillGz;
@@ -444,10 +454,10 @@ export function computeDirectInsertionFoundryForDrill(
     furnaceGx = drillGx;
     furnaceGz = drillGz + 3;
   } else {
-    furnaceGx = drillGx - 2;
+    furnaceGx = drillGx - 3;
     furnaceGz = drillGz;
   }
-  const fEject = computeMachineFrontEjectTile(furnaceGx, furnaceGz, 2, 2, dir);
+  const fEject = computeMachineFrontEjectTile(furnaceGx, furnaceGz, 3, 3, dir);
   return {
     furnaceGx,
     furnaceGz,
@@ -714,7 +724,7 @@ function detectExistingPlayerFactory(
   const stoneAnchor = oreTiles.stone[0];
 
   for (const m of engine.machines.values()) {
-    // 1. Adopt an already-working player Coal Steam Generator (actively burning or fed near Coal)
+    // 1. Adopt an already-working player Steam engine (actively burning or fed near Coal)
     if (m.type === 'generator' && !coalGenerator) {
       const nearCoal =
         coalAnchor && Math.hypot(m.gx - coalAnchor.gx, m.gz - coalAnchor.gz) <= 28;
@@ -745,16 +755,17 @@ function detectExistingPlayerFactory(
       }
     }
 
-    // 2. Adopt existing direct-insertion Drill -> Foundry pairs on Iron, Copper, or Stone
+    // 2. Adopt existing direct-insertion Drill -> Electric furnace pairs on Iron, Copper, or Stone
     if (m.type === 'drill') {
       const eject = computeMachineFrontEjectTile(m.gx, m.gz, 3, 3, m.dir);
       const target = engine.getMachineAt(eject.targetGx, eject.targetGz);
       if (target && target.type === 'furnace') {
+        const targetFp = engine.getMachineFootprint(target);
         const fEject = computeMachineFrontEjectTile(
           target.gx,
           target.gz,
-          2,
-          2,
+          targetFp.width,
+          targetFp.height,
           target.dir
         );
         const feMatch = evaluateDrillOreMatch(engine, m.gx, m.gz, 'iron_ore');
@@ -767,6 +778,8 @@ function detectExistingPlayerFactory(
             drillGz: m.gz,
             furnaceGx: target.gx,
             furnaceGz: target.gz,
+            furnaceWidth: targetFp.width,
+            furnaceHeight: targetFp.height,
             dir: m.dir,
             ejectTile: { gx: fEject.targetGx, gz: fEject.targetGz },
             adopted: true,
@@ -778,6 +791,8 @@ function detectExistingPlayerFactory(
             drillGz: m.gz,
             furnaceGx: target.gx,
             furnaceGz: target.gz,
+            furnaceWidth: targetFp.width,
+            furnaceHeight: targetFp.height,
             dir: m.dir,
             ejectTile: { gx: fEject.targetGx, gz: fEject.targetGz },
             adopted: true,
@@ -836,12 +851,13 @@ function detectExistingPlayerFactory(
     adoptedCount += stoneBootstrap.drills.length + 1;
   }
 
-  // Also detect a player-built belt/inserter Stone Brick furnace+chest near Stone patch
+  // Also detect a player-built belt/inserter Stone brick furnace+chest near Stone patch
   if (!stoneOutpost && stoneAnchor) {
     for (const m of engine.machines.values()) {
       if (m.type !== 'furnace') continue;
       if (Math.hypot(m.gx - stoneAnchor.gx, m.gz - stoneAnchor.gz) > 20) continue;
-      const fEject = computeMachineFrontEjectTile(m.gx, m.gz, 2, 2, m.dir);
+      const mFp = engine.getMachineFootprint(m);
+      const fEject = computeMachineFrontEjectTile(m.gx, m.gz, mFp.width, mFp.height, m.dir);
       const chest = engine.getMachineAt(fEject.targetGx, fEject.targetGz);
       if (
         chest &&
@@ -876,8 +892,8 @@ function detectExistingPlayerFactory(
 }
 
 /**
- * Helper: attaches a Stone Brick Electric Foundry -> Brick Output Belt -> Brick Inserter ->
- * Stone Brick Storage Chest perpendicular to a Stone belt tap tile `tapTile` (testing both sides
+ * Helper: attaches a Stone brick Electric furnace -> Brick output belt -> Inserter ->
+ * Iron chest perpendicular to a Stone belt tap tile `tapTile` (testing both sides
  * and 2-tile or 1-tile brick output belts so it fits cleanly on any terrain).
  */
 function findStoneBrickBranchFromBelt(
@@ -905,26 +921,26 @@ function findStoneBrickBranchFromBelt(
       const foundryInserter: GridCoord = { gx: tapTile.gx + px, gz: tapTile.gz + pz };
       if (!isTileAvailable(engine, localReserved, foundryInserter.gx, foundryInserter.gz)) continue;
 
-      // 2x2 Electric Foundry anchor so `foundryInserter` drops cleanly into its footprint
-      // and `computeMachineFrontEjectTile(fx, fz, 2, 2, sideDir)` aligns directly with `px, pz`!
+      // 3x3 Electric furnace anchor centered (-1 perpendicular) so `foundryInserter` drops cleanly
+      // into its center tile and `computeMachineFrontEjectTile(fx, fz, 3, 3, sideDir)` aligns directly with `px, pz`!
       let fx = tapTile.gx;
       let fz = tapTile.gz;
       if (sideDir === 1) {
         fx = tapTile.gx + 2;
-        fz = tapTile.gz;
+        fz = tapTile.gz - 1;
       } else if (sideDir === 3) {
-        fx = tapTile.gx - 3;
-        fz = tapTile.gz;
+        fx = tapTile.gx - 4;
+        fz = tapTile.gz - 1;
       } else if (sideDir === 2) {
-        fx = tapTile.gx;
+        fx = tapTile.gx - 1;
         fz = tapTile.gz + 2;
       } else {
-        fx = tapTile.gx;
-        fz = tapTile.gz - 3;
+        fx = tapTile.gx - 1;
+        fz = tapTile.gz - 4;
       }
-      if (!isRectAvailable(engine, localReserved, fx, fz, 2, 2)) continue;
+      if (!isRectAvailable(engine, localReserved, fx, fz, 3, 3)) continue;
 
-      const fEject = computeMachineFrontEjectTile(fx, fz, 2, 2, sideDir);
+      const fEject = computeMachineFrontEjectTile(fx, fz, 3, 3, sideDir);
       const brickBelt: GridCoord[] = [];
       let beltOk = true;
       for (let bi = 0; bi < brickBeltLen; bi++) {
@@ -963,12 +979,12 @@ function findStoneBrickBranchFromBelt(
 }
 
 /**
- * Unified Stone Mining + Stone Storage + Stone Brick Smelter Outpost (built once in Phase 1!):
- * - Tier 1a (Preferred): 2 opposing Stone Drills -> 3-tile Stone belt ->
- *     (a) straight Inserter -> Raw Stone Storage Chest (cap 50), AND
- *     (b) side Inserter -> Electric Foundry -> Stone Brick Belt -> Brick Inserter -> Stone Brick Storage Chest.
- * - Tier 1b (Narrow-patch fallback): 2 side-by-side Stone Drills -> 4-tile Stone belt -> same dual branch.
- * - Tier 2 (Tiny-patch fallback): 1 Stone Drill -> 2-tile Stone belt -> same dual branch.
+ * Unified Stone Mining + Stone Storage + Stone brick Smelter Outpost (built once in Phase 1!):
+ * - Tier 1a (Preferred): 2 opposing Stone Electric mining drills -> 4-tile Stone belt (clears 3x3 Electric furnace) ->
+ *     (a) straight Inserter -> Raw Stone Iron chest (cap 50), AND
+ *     (b) side Inserter -> Electric furnace -> Stone brick belt -> Brick Inserter -> Stone brick Iron chest.
+ * - Tier 1b (Narrow-patch fallback): 2 side-by-side Stone Electric mining drills -> 5-tile Stone belt -> same dual branch.
+ * - Tier 2 (Tiny-patch fallback): 1 Stone Electric mining drill -> 2-tile Stone belt -> same dual branch.
  */
 function findBestStoneBootstrapOutpost(
   engine: CapytorioFactoryEngine,
@@ -996,7 +1012,7 @@ function findBestStoneBootstrapOutpost(
     localRes.add(tileKey(inserter.gx, inserter.gz));
     localRes.add(tileKey(chest.gx, chest.gz));
 
-    // Try tapping the end belt tile first (clears all drills), then second-to-last if needed
+    // Try tapping the end belt tile first (clears all drills for 3x3 Electric furnace), then second-to-last if needed
     for (let ti = belt.length - 1; ti >= Math.max(0, belt.length - 2); ti--) {
       const branch = findStoneBrickBranchFromBelt(engine, localRes, belt[ti], beltDir);
       if (branch) {
@@ -1049,11 +1065,13 @@ function findBestStoneBootstrapOutpost(
         const b0 = { gx: bx, gz: bz };
         const b1 = { gx: bx + dx, gz: bz + dz };
         const b2 = { gx: bx + dx * 2, gz: bz + dz * 2 };
-        const ins = { gx: bx + dx * 3, gz: bz + dz * 3 };
-        const chest = { gx: bx + dx * 4, gz: bz + dz * 4 };
+        const b3 = { gx: bx + dx * 3, gz: bz + dz * 3 };
+        const ins = { gx: bx + dx * 4, gz: bz + dz * 4 };
+        const chest = { gx: bx + dx * 5, gz: bz + dz * 5 };
         if (!isTileAvailable(engine, reserved, b0.gx, b0.gz)) continue;
         if (!isTileAvailable(engine, reserved, b1.gx, b1.gz)) continue;
         if (!isTileAvailable(engine, reserved, b2.gx, b2.gz)) continue;
+        if (!isTileAvailable(engine, reserved, b3.gx, b3.gz)) continue;
         if (!isTileAvailable(engine, reserved, ins.gx, ins.gz)) continue;
         if (!isTileAvailable(engine, reserved, chest.gx, chest.gz)) continue;
 
@@ -1068,7 +1086,7 @@ function findBestStoneBootstrapOutpost(
             { gx: d1x, gz: d1z, dir: d1Dir },
             { gx: d2x, gz: d2z, dir: d2Dir },
           ],
-          [b0, b1, b2],
+          [b0, b1, b2, b3],
           beltDir,
           ins,
           chest,
@@ -1101,7 +1119,7 @@ function findBestStoneBootstrapOutpost(
 
     if (bestPair) return bestPair;
 
-    // Tier 1b: 2 side-by-side Stone Drills feeding a shared 4-tile belt -> dual Stone Chest + Brick Foundry
+    // Tier 1b: 2 side-by-side Stone Electric mining drills feeding a shared 5-tile belt -> dual Stone Chest + Brick Electric furnace
     const drills = collectDrillCandidates(engine, stoneTiles, 'stone', reserved, 48);
     for (let i = 0; i < drills.length; i++) {
       const d1 = drills[i];
@@ -1148,7 +1166,7 @@ function findBestStoneBootstrapOutpost(
     }
   }
 
-  // Tier 2 fallback for ultra-cramped Stone patches: 1 Stone Drill -> 2-tile belt -> dual Stone Chest + Brick Foundry
+  // Tier 2 fallback for ultra-cramped Stone patches: 1 Stone Electric mining drill -> 2-tile belt -> dual Stone Chest + Brick Electric furnace
   const drills = collectDrillCandidates(engine, stoneTiles, 'stone', reserved, 64);
   for (let i = 0; i < drills.length; i++) {
     const d = drills[i];
@@ -1179,9 +1197,9 @@ function findBestStoneBootstrapOutpost(
 }
 
 /**
- * Picks the earliest unobstructed Inserter + Storage Chest side-tap off the 4-pair Iron Smelter
- * output belt so the tutorial uses a SINGLE Iron Plate Storage Chest right at the initial Iron
- * mining site (never building a duplicate second Iron Plate Supply Chest at the Starter Hub).
+ * Picks the earliest unobstructed Inserter + Iron chest side-tap off the 4-pair Iron Smelter
+ * output belt so the tutorial uses a SINGLE Iron plate Iron chest right at the initial Iron
+ * mining site (never building a duplicate second Iron plate chest at the Starter Hub).
  */
 function findIronSmelterPickupChestSite(
   engine: CapytorioFactoryEngine,
@@ -1222,7 +1240,7 @@ function findIronSmelterPickupChestSite(
 }
 
 /**
- * Finds candidate direct-insertion `Drill -> Electric Foundry -> Central Plate Belt` arrays
+ * Finds candidate direct-insertion `Electric mining drill -> Electric furnace -> Central plate belt` arrays
  * directly on an Iron or Copper patch.
  *
  * Tier 1 (Preferred for Iron): Exact symmetric 2-sided 2+2 array facing a central Plate Belt
@@ -1267,7 +1285,7 @@ function findDirectSmelterArrayCandidates(
     const match = evaluateDrillOreMatch(engine, drillGx, drillGz, targetResource);
     if (!match.valid) return null;
     const direct = computeDirectInsertionFoundryForDrill(drillGx, drillGz, dir);
-    if (!isRectAvailable(engine, localReserved, direct.furnaceGx, direct.furnaceGz, 2, 2)) {
+    if (!isRectAvailable(engine, localReserved, direct.furnaceGx, direct.furnaceGz, 3, 3)) {
       return null;
     }
     return {
@@ -1276,6 +1294,8 @@ function findDirectSmelterArrayCandidates(
         drillGz,
         furnaceGx: direct.furnaceGx,
         furnaceGz: direct.furnaceGz,
+        furnaceWidth: 3,
+        furnaceHeight: 3,
         dir,
         ejectTile: direct.ejectTile,
       },
@@ -1283,36 +1303,36 @@ function findDirectSmelterArrayCandidates(
     };
   };
 
-  // --- Tier 1: Exact symmetric 2-sided 2+2 direct-insertion array (for targetPairs >= 4) ---
+  // --- Tier 1: Exact symmetric 2-sided 2+2 direct-insertion 3x3 array (for targetPairs >= 4) ---
   if (targetPairs >= 4) {
-    // Vertical central belt (x = beltX, z = z0..z0+3, exiting South z0+4 or North z0-1)
-    for (let beltX = minX - 2; beltX <= maxX + 2; beltX++) {
+    // Vertical central belt (x = beltX, z = z0+1..z0+4, exiting South z0+5 or North z0)
+    for (let beltX = minX - 3; beltX <= maxX + 3; beltX++) {
       for (let z0 = minZ - 3; z0 <= maxZ; z0++) {
         // Check 4 symmetric pairs: L1, R1, L2, R2
         const localRes = new Set(reserved);
-        const l1 = validateSinglePair(beltX - 5, z0, 1, localRes);
+        const l1 = validateSinglePair(beltX - 6, z0, 1, localRes);
         if (!l1) continue;
         reserveRect(localRes, l1.pair.drillGx, l1.pair.drillGz, 3, 3);
-        reserveRect(localRes, l1.pair.furnaceGx, l1.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, l1.pair.furnaceGx, l1.pair.furnaceGz, 3, 3);
 
-        const r1 = validateSinglePair(beltX + 3, z0, 3, localRes);
+        const r1 = validateSinglePair(beltX + 4, z0, 3, localRes);
         if (!r1) continue;
         reserveRect(localRes, r1.pair.drillGx, r1.pair.drillGz, 3, 3);
-        reserveRect(localRes, r1.pair.furnaceGx, r1.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, r1.pair.furnaceGx, r1.pair.furnaceGz, 3, 3);
 
-        const l2 = validateSinglePair(beltX - 5, z0 + 3, 1, localRes);
+        const l2 = validateSinglePair(beltX - 6, z0 + 3, 1, localRes);
         if (!l2) continue;
         reserveRect(localRes, l2.pair.drillGx, l2.pair.drillGz, 3, 3);
-        reserveRect(localRes, l2.pair.furnaceGx, l2.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, l2.pair.furnaceGx, l2.pair.furnaceGz, 3, 3);
 
-        const r2 = validateSinglePair(beltX + 3, z0 + 3, 3, localRes);
+        const r2 = validateSinglePair(beltX + 4, z0 + 3, 3, localRes);
         if (!r2) continue;
         reserveRect(localRes, r2.pair.drillGx, r2.pair.drillGz, 3, 3);
-        reserveRect(localRes, r2.pair.furnaceGx, r2.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, r2.pair.furnaceGx, r2.pair.furnaceGz, 3, 3);
 
-        // Verify shared spine (z0..z0+3) is dry & open
+        // Verify shared spine (z0+1..z0+4) is dry & open
         let spineOk = true;
-        for (let z = z0; z <= z0 + 3; z++) {
+        for (let z = z0 + 1; z <= z0 + 4; z++) {
           if (!isTileAvailable(engine, localRes, beltX, z)) {
             spineOk = false;
             break;
@@ -1321,16 +1341,16 @@ function findDirectSmelterArrayCandidates(
         if (!spineOk) continue;
 
         const matchSum = l1.matchTiles + r1.matchTiles + l2.matchTiles + r2.matchTiles;
-        const centerDist = Math.hypot(beltX, z0 + 2);
+        const centerDist = Math.hypot(beltX, z0 + 2.5);
 
         // Exit South (dir = 2)
-        if (isTileAvailable(engine, localRes, beltX, z0 + 4)) {
+        if (isTileAvailable(engine, localRes, beltX, z0 + 5)) {
           const belt: GridCoord[] = [
-            { gx: beltX, gz: z0 },
             { gx: beltX, gz: z0 + 1 },
             { gx: beltX, gz: z0 + 2 },
             { gx: beltX, gz: z0 + 3 },
             { gx: beltX, gz: z0 + 4 },
+            { gx: beltX, gz: z0 + 5 },
           ];
           const k = `V-S:${beltX},${z0}`;
           if (!seenKeys.has(k)) {
@@ -1346,13 +1366,13 @@ function findDirectSmelterArrayCandidates(
           }
         }
         // Exit North (dir = 0)
-        if (isTileAvailable(engine, localRes, beltX, z0 - 1)) {
+        if (isTileAvailable(engine, localRes, beltX, z0)) {
           const belt: GridCoord[] = [
+            { gx: beltX, gz: z0 + 4 },
             { gx: beltX, gz: z0 + 3 },
             { gx: beltX, gz: z0 + 2 },
             { gx: beltX, gz: z0 + 1 },
             { gx: beltX, gz: z0 },
-            { gx: beltX, gz: z0 - 1 },
           ];
           const k = `V-N:${beltX},${z0}`;
           if (!seenKeys.has(k)) {
@@ -1370,32 +1390,32 @@ function findDirectSmelterArrayCandidates(
       }
     }
 
-    // Horizontal central belt (z = beltZ, x = x0..x0+3, exiting East x0+4 or West x0-1)
-    for (let beltZ = minZ - 2; beltZ <= maxZ + 2; beltZ++) {
+    // Horizontal central belt (z = beltZ, x = x0+1..x0+4, exiting East x0+5 or West x0)
+    for (let beltZ = minZ - 3; beltZ <= maxZ + 3; beltZ++) {
       for (let x0 = minX - 3; x0 <= maxX; x0++) {
         const localRes = new Set(reserved);
-        const t1 = validateSinglePair(x0, beltZ - 5, 2, localRes);
+        const t1 = validateSinglePair(x0, beltZ - 6, 2, localRes);
         if (!t1) continue;
         reserveRect(localRes, t1.pair.drillGx, t1.pair.drillGz, 3, 3);
-        reserveRect(localRes, t1.pair.furnaceGx, t1.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, t1.pair.furnaceGx, t1.pair.furnaceGz, 3, 3);
 
-        const b1 = validateSinglePair(x0, beltZ + 3, 0, localRes);
+        const b1 = validateSinglePair(x0, beltZ + 4, 0, localRes);
         if (!b1) continue;
         reserveRect(localRes, b1.pair.drillGx, b1.pair.drillGz, 3, 3);
-        reserveRect(localRes, b1.pair.furnaceGx, b1.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, b1.pair.furnaceGx, b1.pair.furnaceGz, 3, 3);
 
-        const t2 = validateSinglePair(x0 + 3, beltZ - 5, 2, localRes);
+        const t2 = validateSinglePair(x0 + 3, beltZ - 6, 2, localRes);
         if (!t2) continue;
         reserveRect(localRes, t2.pair.drillGx, t2.pair.drillGz, 3, 3);
-        reserveRect(localRes, t2.pair.furnaceGx, t2.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, t2.pair.furnaceGx, t2.pair.furnaceGz, 3, 3);
 
-        const b2 = validateSinglePair(x0 + 3, beltZ + 3, 0, localRes);
+        const b2 = validateSinglePair(x0 + 3, beltZ + 4, 0, localRes);
         if (!b2) continue;
         reserveRect(localRes, b2.pair.drillGx, b2.pair.drillGz, 3, 3);
-        reserveRect(localRes, b2.pair.furnaceGx, b2.pair.furnaceGz, 2, 2);
+        reserveRect(localRes, b2.pair.furnaceGx, b2.pair.furnaceGz, 3, 3);
 
         let spineOk = true;
-        for (let x = x0; x <= x0 + 3; x++) {
+        for (let x = x0 + 1; x <= x0 + 4; x++) {
           if (!isTileAvailable(engine, localRes, x, beltZ)) {
             spineOk = false;
             break;
@@ -1404,16 +1424,16 @@ function findDirectSmelterArrayCandidates(
         if (!spineOk) continue;
 
         const matchSum = t1.matchTiles + b1.matchTiles + t2.matchTiles + b2.matchTiles;
-        const centerDist = Math.hypot(x0 + 2, beltZ);
+        const centerDist = Math.hypot(x0 + 2.5, beltZ);
 
         // Exit East (dir = 1)
-        if (isTileAvailable(engine, localRes, x0 + 4, beltZ)) {
+        if (isTileAvailable(engine, localRes, x0 + 5, beltZ)) {
           const belt: GridCoord[] = [
-            { gx: x0, gz: beltZ },
             { gx: x0 + 1, gz: beltZ },
             { gx: x0 + 2, gz: beltZ },
             { gx: x0 + 3, gz: beltZ },
             { gx: x0 + 4, gz: beltZ },
+            { gx: x0 + 5, gz: beltZ },
           ];
           const k = `H-E:${x0},${beltZ}`;
           if (!seenKeys.has(k)) {
@@ -1429,13 +1449,13 @@ function findDirectSmelterArrayCandidates(
           }
         }
         // Exit West (dir = 3)
-        if (isTileAvailable(engine, localRes, x0 - 1, beltZ)) {
+        if (isTileAvailable(engine, localRes, x0, beltZ)) {
           const belt: GridCoord[] = [
+            { gx: x0 + 4, gz: beltZ },
             { gx: x0 + 3, gz: beltZ },
             { gx: x0 + 2, gz: beltZ },
             { gx: x0 + 1, gz: beltZ },
             { gx: x0, gz: beltZ },
-            { gx: x0 - 1, gz: beltZ },
           ];
           const k = `H-W:${x0},${beltZ}`;
           if (!seenKeys.has(k)) {
@@ -1454,32 +1474,32 @@ function findDirectSmelterArrayCandidates(
     }
   }
 
-  // --- Tier 2: Adaptive line-packed direct-insertion pairs along straight N/E/S/W belts ---
+  // --- Tier 2: Adaptive line-packed direct-insertion 3x3 pairs along straight N/E/S/W belts ---
   // Always generated for Copper (targetPairs=2) and as fallback for cramped Iron patches.
   if (results.length < 8) {
-    // Vertical belt lines x = beltX
-    for (let beltX = minX - 4; beltX <= maxX + 4; beltX++) {
+    // Vertical belt lines x = beltX (loop variable z is the exact 3x3 center-row eject tile)
+    for (let beltX = minX - 6; beltX <= maxX + 6; beltX++) {
       const localRes = new Set(reserved);
       const picked: Array<{ pair: DirectSmelterPairPlan; z: number; matchTiles: number }> = [];
       let lastLeftZ = -999999;
       let lastRightZ = -999999;
 
-      for (let z = minZ - 2; z <= maxZ + 1 && picked.length < targetPairs; z++) {
+      for (let z = minZ - 2; z <= maxZ + 2 && picked.length < targetPairs; z++) {
         if (!isTileAvailable(engine, localRes, beltX, z)) continue;
         if (z - lastLeftZ >= 3 && picked.length < targetPairs) {
-          const left = validateSinglePair(beltX - 5, z, 1, localRes);
+          const left = validateSinglePair(beltX - 6, z - 1, 1, localRes);
           if (left) {
             reserveRect(localRes, left.pair.drillGx, left.pair.drillGz, 3, 3);
-            reserveRect(localRes, left.pair.furnaceGx, left.pair.furnaceGz, 2, 2);
+            reserveRect(localRes, left.pair.furnaceGx, left.pair.furnaceGz, 3, 3);
             picked.push({ pair: left.pair, z, matchTiles: left.matchTiles });
             lastLeftZ = z;
           }
         }
         if (z - lastRightZ >= 3 && picked.length < targetPairs) {
-          const right = validateSinglePair(beltX + 3, z, 3, localRes);
+          const right = validateSinglePair(beltX + 4, z - 1, 3, localRes);
           if (right) {
             reserveRect(localRes, right.pair.drillGx, right.pair.drillGz, 3, 3);
-            reserveRect(localRes, right.pair.furnaceGx, right.pair.furnaceGz, 2, 2);
+            reserveRect(localRes, right.pair.furnaceGx, right.pair.furnaceGz, 3, 3);
             picked.push({ pair: right.pair, z, matchTiles: right.matchTiles });
             lastRightZ = z;
           }
@@ -1531,29 +1551,29 @@ function findDirectSmelterArrayCandidates(
       }
     }
 
-    // Horizontal belt lines z = beltZ
-    for (let beltZ = minZ - 4; beltZ <= maxZ + 4; beltZ++) {
+    // Horizontal belt lines z = beltZ (loop variable x is the exact 3x3 center-column eject tile)
+    for (let beltZ = minZ - 6; beltZ <= maxZ + 6; beltZ++) {
       const localRes = new Set(reserved);
       const picked: Array<{ pair: DirectSmelterPairPlan; x: number; matchTiles: number }> = [];
       let lastTopX = -999999;
       let lastBotX = -999999;
 
-      for (let x = minX - 2; x <= maxX + 1 && picked.length < targetPairs; x++) {
+      for (let x = minX - 2; x <= maxX + 2 && picked.length < targetPairs; x++) {
         if (!isTileAvailable(engine, localRes, x, beltZ)) continue;
         if (x - lastTopX >= 3 && picked.length < targetPairs) {
-          const top = validateSinglePair(x, beltZ - 5, 2, localRes);
+          const top = validateSinglePair(x - 1, beltZ - 6, 2, localRes);
           if (top) {
             reserveRect(localRes, top.pair.drillGx, top.pair.drillGz, 3, 3);
-            reserveRect(localRes, top.pair.furnaceGx, top.pair.furnaceGz, 2, 2);
+            reserveRect(localRes, top.pair.furnaceGx, top.pair.furnaceGz, 3, 3);
             picked.push({ pair: top.pair, x, matchTiles: top.matchTiles });
             lastTopX = x;
           }
         }
         if (x - lastBotX >= 3 && picked.length < targetPairs) {
-          const bot = validateSinglePair(x, beltZ + 3, 0, localRes);
+          const bot = validateSinglePair(x - 1, beltZ + 4, 0, localRes);
           if (bot) {
             reserveRect(localRes, bot.pair.drillGx, bot.pair.drillGz, 3, 3);
-            reserveRect(localRes, bot.pair.furnaceGx, bot.pair.furnaceGz, 2, 2);
+            reserveRect(localRes, bot.pair.furnaceGx, bot.pair.furnaceGz, 3, 3);
             picked.push({ pair: bot.pair, x, matchTiles: bot.matchTiles });
             lastBotX = x;
           }
@@ -1689,8 +1709,8 @@ function isSurfaceTileClearForBelt(
 }
 
 /**
- * Deterministic binary-heap A* orthogonal belt router with Underground Tunnel (`tunnel`) support!
- * Automatically weaves Underground Tunnel pairs (spanning 1..4 skipped tiles) cleanly under
+ * Deterministic binary-heap A* orthogonal belt router with Underground belt (`underground_belt`) support!
+ * Automatically weaves Underground belt pairs (spanning 1..4 skipped tiles) cleanly under
  * narrow 1-4 tile water channels or existing perpendicular belts whenever a clean surface path
  * is blocked or significantly longer.
  */
@@ -1776,7 +1796,7 @@ export function routeBeltWithTunnels(
         }
       }
 
-      // 2. Underground Tunnel jump over 1..4 blocked/water tiles (entry at `cur`, exit at `cur + (gap+1)*dir`,
+      // 2. Underground belt jump over 1..4 blocked/water tiles (entry at `cur`, exit at `cur + (gap+1)*dir`,
       //    surface continuation at `afterExit = cur + (gap+2)*dir`).
       //    Never place a tunnel entry directly on `start` or immediately on `afterExit` of a prior tunnel
       //    (keeps start belts & tunnel pairing 100% unambiguous).
@@ -2170,7 +2190,7 @@ function reserveDirectSmelterArray(
   for (let i = 0; i < arr.pairs.length; i++) {
     const p = arr.pairs[i];
     reserveRect(reserved, p.drillGx, p.drillGz, 3, 3);
-    reserveRect(reserved, p.furnaceGx, p.furnaceGz, 2, 2);
+    reserveRect(reserved, p.furnaceGx, p.furnaceGz, p.furnaceWidth ?? 3, p.furnaceHeight ?? 3);
   }
   for (let i = 0; i < arr.plateBelt.length; i++) {
     reserved.add(tileKey(arr.plateBelt[i].gx, arr.plateBelt[i].gz));
@@ -2186,7 +2206,18 @@ function isDirectSmelterArrayAvailable(
     const p = arr.pairs[i];
     if (!p.adopted) {
       if (!isRectAvailable(engine, reserved, p.drillGx, p.drillGz, 3, 3)) return false;
-      if (!isRectAvailable(engine, reserved, p.furnaceGx, p.furnaceGz, 2, 2)) return false;
+      if (
+        !isRectAvailable(
+          engine,
+          reserved,
+          p.furnaceGx,
+          p.furnaceGz,
+          p.furnaceWidth ?? 3,
+          p.furnaceHeight ?? 3
+        )
+      ) {
+        return false;
+      }
     }
   }
   for (let i = 0; i < arr.plateBelt.length; i++) {
@@ -2350,10 +2381,10 @@ function searchBoxSymmetrySites(
  * of iron_ore, copper_ore, coal, and stone, adopts already-working player machines when present,
  * and computes a collision-free starter factory plan featuring:
  *  - UFO starter salvage collection first
- *  - Direct-insertion Miner -> Electric Foundry arrays for Iron (4 pairs), Copper (1-2 pairs), and Stone (pure direct to chest)
- *  - Rotatable & mirrorable (8-symmetry) Starter Production Hub with an extendable 3-Assembler Iron Gear line
- *    branched off the Main Iron Plate Bus via a Belt Splitter (plus automatic 2-block split fallback on cramped seeds)
- *  - Underground Tunnel-capable A* belt routing and spatial column-sweep build order
+ *  - Direct-insertion Electric mining drill -> Electric furnace (3x3) arrays for Iron (4 pairs), Copper (1-2 pairs), and Stone
+ *  - Rotatable & mirrorable (8-symmetry) Starter Production Hub with an extendable 3-Assembler Iron gear wheel line
+ *    branched off the Main Iron Plate Bus via a Splitter (plus automatic 2-block split fallback on cramped seeds)
+ *  - Underground belt-capable A* belt routing and spatial column-sweep build order
  */
 export function planStarterFactoryForEngine(
   engine: CapytorioFactoryEngine,
@@ -2384,7 +2415,7 @@ export function planStarterFactoryForEngine(
   };
   const adoptedCoalPower = adopted.coalGenerator !== null;
 
-  // 2. Unified Stone Mining + Stone Storage + Stone Brick Outpost (built once in Phase 1 — never returns for a 2nd Stone miner!)
+  // 2. Unified Stone Mining + Stone Storage + Stone brick Outpost (built once in Phase 1 — never returns for a 2nd Stone miner!)
   const adoptedStoneOutpost = adopted.stoneBootstrap !== null && adopted.stoneOutpost !== null;
   const stoneBootstrapOutpost =
     (adopted.stoneBootstrap && adopted.stoneOutpost ? adopted.stoneBootstrap : null) ??
@@ -2394,7 +2425,7 @@ export function planStarterFactoryForEngine(
     return {
       ok: false,
       reason:
-        'Could not find a dry, unobstructed build site next to the Stone patch for the Stone Drills, Stone Storage Chest, and Stone Brick Foundry.',
+        'Could not find a dry, unobstructed build site next to the Stone patch for the Stone drills, Stone iron chest, and Stone brick electric furnace.',
     };
   }
   if (!stoneBootstrapOutpost.adopted) {
@@ -2409,7 +2440,7 @@ export function planStarterFactoryForEngine(
     baseReserved.add(
       tileKey(stoneBootstrapOutpost.foundryInserter.gx, stoneBootstrapOutpost.foundryInserter.gz)
     );
-    reserveRect(baseReserved, stoneBootstrapOutpost.furnace.gx, stoneBootstrapOutpost.furnace.gz, 2, 2);
+    reserveRect(baseReserved, stoneBootstrapOutpost.furnace.gx, stoneBootstrapOutpost.furnace.gz, 3, 3);
     for (let i = 0; i < stoneBootstrapOutpost.brickBelt.length; i++) {
       baseReserved.add(
         tileKey(stoneBootstrapOutpost.brickBelt[i].gx, stoneBootstrapOutpost.brickBelt[i].gz)
@@ -2474,7 +2505,7 @@ export function planStarterFactoryForEngine(
     return {
       ok: false,
       reason:
-        'Could not find clear direct-insertion Drill + Foundry sites on both the Iron and Copper starter patches.',
+        'Could not find clear direct-insertion Electric mining drill + Electric furnace sites on both the Iron and Copper starter patches.',
     };
   }
 
@@ -2645,7 +2676,7 @@ export function planStarterFactoryForEngine(
   }
 
   // 5. Automatic 2-Block Split Hub Fallback on cramped/watery seeds:
-  //    Block A (16x9): Iron Intake + Splitter + Iron Chest + 3-Assembler Extendable Gear Line + Gear Chest
+  //    Block A (16x9): Iron Intake + Splitter + Iron Chest + 3-Assembler Extendable Gear Line + Gear Splitter & Chest
   //    Block B (16x7): Mall (Cable, Circuit, Inserter, Belt Assemblers) + Copper Intake & Chest
   if (!chosenUnifiedSym) {
     const sitesA = searchBoxSymmetrySites(
@@ -2788,106 +2819,144 @@ export function planStarterFactoryForEngine(
     14,
     1,
     2,
-    'Placing Iron Plate Bus Belt Splitter'
+    'Placing Iron plate bus Splitter'
   );
 
-  // Extendable 3-Assembler Iron Gear Production Line (spatial sweep East -> West from Splitter)
-  const gearCol1In = transformHubMachine(symA, 'inserter', 9, 3, 2, 'Placing Gear Input Inserter #1');
+  // Extendable 3-Assembler Iron gear wheel production line (spatial sweep East -> West from Splitter)
+  const gearCol1In = transformHubMachine(symA, 'inserter', 9, 3, 2, 'Placing Gear input Inserter #1');
   const gearCol1Asm = transformHubMachine(
     symA,
     'assembler',
     8,
     4,
     2,
-    'Placing Iron Gear Assembler #1',
-    'iron_gear'
+    'Placing Iron gear wheel Assembling machine #1',
+    'iron_gear_wheel'
   );
-  const gearCol1Out = transformHubMachine(symA, 'inserter', 9, 7, 2, 'Placing Gear Output Inserter #1');
+  const gearCol1Out = transformHubMachine(symA, 'inserter', 9, 7, 2, 'Placing Gear output Inserter #1');
 
-  const gearCol2In = transformHubMachine(symA, 'inserter', 5, 3, 2, 'Placing Gear Input Inserter #2');
+  const gearCol2In = transformHubMachine(symA, 'inserter', 5, 3, 2, 'Placing Gear input Inserter #2');
   const gearCol2Asm = transformHubMachine(
     symA,
     'assembler',
     4,
     4,
     2,
-    'Placing Iron Gear Assembler #2',
-    'iron_gear'
+    'Placing Iron gear wheel Assembling machine #2',
+    'iron_gear_wheel'
   );
-  const gearCol2Out = transformHubMachine(symA, 'inserter', 5, 7, 2, 'Placing Gear Output Inserter #2');
+  const gearCol2Out = transformHubMachine(symA, 'inserter', 5, 7, 2, 'Placing Gear output Inserter #2');
 
-  const gearCol3In = transformHubMachine(symA, 'inserter', 1, 3, 2, 'Placing Gear Input Inserter #3');
+  const gearCol3In = transformHubMachine(symA, 'inserter', 1, 3, 2, 'Placing Gear input Inserter #3');
   const gearCol3Asm = transformHubMachine(
     symA,
     'assembler',
     0,
     4,
     2,
-    'Placing Iron Gear Assembler #3',
-    'iron_gear'
+    'Placing Iron gear wheel Assembling machine #3',
+    'iron_gear_wheel'
   );
-  const gearCol3Out = transformHubMachine(symA, 'inserter', 1, 7, 2, 'Placing Gear Output Inserter #3');
+  const gearCol3Out = transformHubMachine(symA, 'inserter', 1, 7, 2, 'Placing Gear output Inserter #3');
 
-  const gearChestInsBuild = isSplitHub
-    ? transformHubMachine(symA, 'inserter', 11, 7, 0, 'Placing Gear Chest Inserter')
-    : transformHubMachine(symA, 'inserter', 13, 8, 1, 'Placing Gear Chest Inserter');
-  const gearSupplyChestBuild = isSplitHub
-    ? transformHubMachine(symA, 'chest', 11, 6, 0, 'Placing Iron Gear Supply Chest')
-    : transformHubMachine(symA, 'chest', 14, 8, 1, 'Placing Iron Gear Supply Chest');
+  // 50/50 Gear Bus Splitter at (11, 7..8) facing East (dir=1) in both Unified Hub and Split Hub Block A:
+  //   - North output (12, 7) -> Gear chest Inserter (13, 7) -> Iron gear wheel Iron chest (14, 7)
+  //   - South output (12, 8) -> gearToBeltArm (12, 9) in Unified Hub, or Split Gear Link -> Block B in Split Hub
+  // Eliminates shared-tile contention and guarantees zero starvation in either direction.
+  const gearBusSplitterBuild = transformHubMachine(
+    symA,
+    'splitter',
+    11,
+    7,
+    1,
+    'Placing Iron gear wheel bus Splitter'
+  );
+  const gearChestBranchBeltBuild = transformHubMachine(
+    symA,
+    'belt',
+    12,
+    7,
+    1,
+    'Placing Gear chest branch belt'
+  );
+  const gearBeltBranchBuild = transformHubMachine(
+    symA,
+    'belt',
+    12,
+    8,
+    1,
+    'Placing Gear -> Belt feed belt'
+  );
+  const gearChestInsBuild = transformHubMachine(
+    symA,
+    'inserter',
+    13,
+    7,
+    1,
+    'Placing Gear chest Inserter'
+  );
+  const gearSupplyChestBuild = transformHubMachine(
+    symA,
+    'chest',
+    14,
+    7,
+    1,
+    'Placing Iron gear wheel Iron chest'
+  );
 
-  // Copper Intake & Priority Supply Chest (inside Mall block)
+  // Copper Intake & Priority Iron chest (inside Mall block)
   const copperIntakeInternalBelt = buildStraightTransformedBelt(symB, [
     [0, 14 + mallRowOffset],
     [1, 14 + mallRowOffset],
     [2, 14 + mallRowOffset],
     [3, 14 + mallRowOffset],
   ]);
-  const copperCableInsBuild = mallMachine('inserter', 1, 13, 0, 'Placing Copper Plate -> Cable Inserter');
-  const copperChestInsBuild = mallMachine('inserter', 3, 13, 0, 'Placing Copper Plate Supply Chest Inserter');
+  const copperCableInsBuild = mallMachine('inserter', 1, 13, 0, 'Placing Copper plate -> Cable Inserter');
+  const copperChestInsBuild = mallMachine('inserter', 3, 13, 0, 'Placing Copper plate chest Inserter');
   const copperSupplyChestBuild = mallMachine(
     'chest',
     3,
     12,
     0,
-    'Placing Copper Plate Supply Chest',
+    'Placing Copper plate Iron chest',
     undefined,
     2
   );
 
-  // Starter Mall Row (Cable -> Circuit -> Smart Inserter -> Transport Belt)
-  const cableAsmBuild = mallMachine('assembler', 0, 10, 1, 'Placing Copper Cable Assembler', 'copper_cable');
-  const cableToCircuitIns = mallMachine('inserter', 3, 11, 1, 'Placing Copper Cable -> Circuit Direct Arm');
+  // Starter Mall Row (Copper cable -> Electronic circuit -> Inserter -> Transport belt)
+  const cableAsmBuild = mallMachine('assembler', 0, 10, 1, 'Placing Copper cable Assembling machine', 'copper_cable');
+  const cableToCircuitIns = mallMachine('inserter', 3, 11, 1, 'Placing Copper cable -> Circuit direct Inserter');
   const circuitAsmBuild = mallMachine(
     'assembler',
     4,
     10,
     1,
-    'Placing Electronic Circuit Assembler',
+    'Placing Electronic circuit Assembling machine',
     'electronic_circuit'
   );
-  const ironToCircuitIns = mallMachine('inserter', 5, 13, 0, 'Placing Iron Plate -> Circuit Inserter');
-  const circuitToInsArm = mallMachine('inserter', 7, 11, 1, 'Placing Circuit -> Inserter Direct Arm');
-  const inserterAsmBuild = mallMachine('assembler', 8, 10, 0, 'Placing Smart Inserter Assembler', 'inserter');
-  const gearToInsArm = mallMachine('inserter', 8, 9, 2, 'Placing Iron Gear -> Inserter Arm');
-  const ironToInsArm = mallMachine('inserter', 9, 13, 0, 'Placing Iron Plate -> Inserter Arm');
-  const inserterChestBuild = mallMachine('chest', 9, 9, 0, 'Placing Smart Inserter Supply Chest');
+  const ironToCircuitIns = mallMachine('inserter', 5, 13, 0, 'Placing Iron plate -> Circuit Inserter');
+  const circuitToInsArm = mallMachine('inserter', 7, 11, 1, 'Placing Circuit -> Inserter direct Inserter');
+  const inserterAsmBuild = mallMachine('assembler', 8, 10, 0, 'Placing Inserter Assembling machine', 'inserter');
+  const gearToInsArm = mallMachine('inserter', 8, 9, 2, 'Placing Iron gear wheel -> Inserter arm');
+  const ironToInsArm = mallMachine('inserter', 9, 13, 0, 'Placing Iron plate -> Inserter arm');
+  const inserterChestBuild = mallMachine('chest', 9, 9, 0, 'Placing Inserter Iron chest');
 
   const beltAsmBuild = mallMachine(
     'assembler',
     12,
     10,
     3,
-    'Placing Transport Belt Assembler',
+    'Placing Transport belt Assembling machine',
     'transport_belt'
   );
-  const gearToBeltArm = mallMachine('inserter', 12, 9, 2, 'Placing Iron Gear -> Belt Inserter');
-  const ironToBeltArm = mallMachine('inserter', 13, 13, 0, 'Placing Iron Plate -> Belt Inserter');
+  const gearToBeltArm = mallMachine('inserter', 12, 9, 2, 'Placing Iron gear wheel -> Belt Inserter');
+  const ironToBeltArm = mallMachine('inserter', 13, 13, 0, 'Placing Iron plate -> Belt Inserter');
   const beltChestBuild = mallMachine(
     'chest',
     11,
     11,
     3,
-    'Placing Transport Belt Supply Chest',
+    'Placing Transport belt Iron chest',
     undefined,
     1
   );
@@ -2897,8 +2966,8 @@ export function planStarterFactoryForEngine(
   const fullIronPlateBelt = concatBeltPaths(chosenIronArr.plateBelt, chosenIronRoute.path);
   const ironIntakeFinalDir = transformHubDir(2, symA.rot, symA.mirrorX);
 
-  // Side-tap Inserter + Iron Plate Storage Chest right at the 4-smelter spine exit so plates
-  // accumulate into a chest immediately after building the 4 Iron Drills/Foundries!
+  // Side-tap Inserter + Iron plate Iron chest right at the 4-smelter spine exit so plates
+  // accumulate into a chest immediately after building the 4 Iron drills & electric furnaces!
   const ironSmelterPickup = findIronSmelterPickupChestSite(
     engine,
     fullIronPlateBelt,
@@ -2919,16 +2988,18 @@ export function planStarterFactoryForEngine(
     allReserved.add(tileKey(ironSmelterPickup.chest.gx, ironSmelterPickup.chest.gz));
     ironSmelterInsBuild = {
       kind: 'place_machine',
-      label: 'Placing Iron Smelter Output Inserter',
+      label: 'Placing Iron smelter output Inserter',
       machineType: 'inserter',
+      toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
       gx: ironSmelterPickup.inserter.gx,
       gz: ironSmelterPickup.inserter.gz,
       dir: ironSmelterPickup.dir,
     };
     ironSmelterChestBuild = {
       kind: 'place_machine',
-      label: 'Placing Iron Plate Storage Chest (4-smelter buffer)',
+      label: 'Placing Iron plate Iron chest (4-smelter buffer)',
       machineType: 'chest',
+      toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
       gx: ironSmelterPickup.chest.gx,
       gz: ironSmelterPickup.chest.gz,
       dir: ironSmelterPickup.dir,
@@ -2960,12 +3031,16 @@ export function planStarterFactoryForEngine(
   const gearInputBelt = buildStraightTransformedBelt(symA, gearInputBeltPoints);
   const gearInputFinalDir = transformHubDir(3, symA.rot, symA.mirrorX);
 
-  // 3. Extendable Gear Line Output Belt (1, 8) -> (12, 8) (+ split link into Block B if split)
+  // 3. Extendable Gear Line Output Belt (1, 8) -> (10, 8) into 50/50 Gear Bus Splitter at (11, 7..8).
+  //    Splitter South output (12, 8) feeds Transport belt assembler (Unified) or Block B gear bus (Split);
+  //    Splitter North output (12, 7) feeds Iron gear wheel Iron chest (14, 7).
   const gearOutputPts: Array<[number, number]> = [];
-  for (let x = 1; x <= 12; x++) gearOutputPts.push([x, 8]);
-  let gearOutputBelt = buildStraightTransformedBelt(symA, gearOutputPts);
-  let gearOutputTunnels: PlannedTunnelPair[] = [];
-  let gearOutputFinalDir = transformHubDir(1, symA.rot, symA.mirrorX);
+  for (let x = 1; x <= 10; x++) gearOutputPts.push([x, 8]);
+  const gearOutputBelt = buildStraightTransformedBelt(symA, gearOutputPts);
+  const gearOutputFinalDir = transformHubDir(1, symA.rot, symA.mirrorX);
+  let gearSplitBranchBelt: GridCoord[] | null = null;
+  let gearSplitBranchTunnels: PlannedTunnelPair[] = [];
+  let gearSplitBranchFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
   if (isSplitHub && chosenSplitGearLink) {
     const blockBGearBus = buildStraightTransformedBelt(symB, [
       [8, 0],
@@ -2974,12 +3049,9 @@ export function planStarterFactoryForEngine(
       [11, 0],
       [12, 0],
     ]);
-    gearOutputBelt = concatBeltPaths(
-      concatBeltPaths(gearOutputBelt, chosenSplitGearLink.path),
-      blockBGearBus
-    );
-    gearOutputTunnels = chosenSplitGearLink.tunnels;
-    gearOutputFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
+    gearSplitBranchBelt = concatBeltPaths(chosenSplitGearLink.path, blockBGearBus);
+    gearSplitBranchTunnels = chosenSplitGearLink.tunnels;
+    gearSplitBranchFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
   }
 
   // 4. Main Iron Plate Bus: (15, 2) -> (15, 14) -> (5, 14) (or Block A -> link -> Block B)
@@ -3010,14 +3082,14 @@ export function planStarterFactoryForEngine(
   );
   const copperFinalDir = transformHubDir(0, symB.rot, symB.mirrorX);
 
-  // Fallback Hub Iron Plate Supply Chest ONLY if the entire Iron belt was completely walled-in with zero side-tap
+  // Fallback Hub Iron plate Iron chest ONLY if the entire Iron belt was completely walled-in with zero side-tap
   const fallbackHubIronInsBuild = transformHubMachine(
     symA,
     'inserter',
     13,
     1,
     0,
-    'Placing Iron Plate Supply Chest Inserter'
+    'Placing Iron plate chest Inserter'
   );
   const fallbackHubIronChestBuild = transformHubMachine(
     symA,
@@ -3025,7 +3097,7 @@ export function planStarterFactoryForEngine(
     13,
     0,
     0,
-    'Placing Iron Plate Supply Chest',
+    'Placing Iron plate Iron chest',
     undefined,
     5
   );
@@ -3033,23 +3105,25 @@ export function planStarterFactoryForEngine(
   const canonicalIronChestBuild = ironSmelterChestBuild ?? fallbackHubIronChestBuild;
 
   // --- Upstream repair manifests for Runner empty-chest self-repair ---
-  // Last two entries are ALWAYS the canonical Iron Plate Supply Chest's Inserter and Chest!
+  // Last two entries are ALWAYS the canonical Iron plate chest's Inserter and Iron chest!
   const upstreamIronBuilds: PlannedMachineBuild[] = [];
   for (let i = 0; i < chosenIronArr.pairs.length; i++) {
     const p = chosenIronArr.pairs[i];
     upstreamIronBuilds.push(
       {
         kind: 'place_machine',
-        label: `Iron Mining Drill #${i + 1}`,
+        label: `Iron Electric mining drill #${i + 1}`,
         machineType: 'drill',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
         gx: p.drillGx,
         gz: p.drillGz,
         dir: p.dir,
       },
       {
         kind: 'place_machine',
-        label: `Iron Electric Foundry #${i + 1}`,
+        label: `Iron Electric furnace #${i + 1}`,
         machineType: 'furnace',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
         gx: p.furnaceGx,
         gz: p.furnaceGz,
         dir: p.dir,
@@ -3064,16 +3138,18 @@ export function planStarterFactoryForEngine(
     upstreamCopperBuilds.push(
       {
         kind: 'place_machine',
-        label: `Copper Mining Drill #${i + 1}`,
+        label: `Copper Electric mining drill #${i + 1}`,
         machineType: 'drill',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
         gx: p.drillGx,
         gz: p.drillGz,
         dir: p.dir,
       },
       {
         kind: 'place_machine',
-        label: `Copper Electric Foundry #${i + 1}`,
+        label: `Copper Electric furnace #${i + 1}`,
         machineType: 'furnace',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
         gx: p.furnaceGx,
         gz: p.furnaceGz,
         dir: p.dir,
@@ -3160,7 +3236,7 @@ export function planStarterFactoryForEngine(
     standAnchor.gz + CAPYTORIO_DIR_DZ[transformHubDir(2, symB.rot, symB.mirrorX)] * 3
   );
 
-  // --- Phase 1: Collect UFO salvage -> Unified Stone Mining, Raw Stone Chest & Stone Brick Smelter (Single Visit!) ---
+  // --- Phase 1: Collect UFO salvage -> Unified Stone Mining, Raw Stone Chest & Stone brick Smelter (Single Visit!) ---
   const phase1Actions: StarterTutorialAction[] = [
     {
       kind: 'collect_ufo',
@@ -3170,7 +3246,7 @@ export function planStarterFactoryForEngine(
   if (stoneBootstrapOutpost.adopted) {
     phase1Actions.push({
       kind: 'adopt_existing',
-      label: 'Adopting your existing Stone Mining & Stone Brick Outpost',
+      label: 'Adopting your existing Stone mining & Stone brick outpost',
       targetTile: stoneBootstrapOutpost.chest,
     });
   } else {
@@ -3178,8 +3254,9 @@ export function planStarterFactoryForEngine(
       const sd = stoneBootstrapOutpost.drills[si];
       phase1Actions.push({
         kind: 'place_machine',
-        label: `Placing Stone Mining Drill #${si + 1} (to belt)`,
+        label: `Placing Stone Electric mining drill #${si + 1} (to belt)`,
         machineType: 'drill',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
         gx: sd.gx,
         gz: sd.gz,
         dir: sd.dir,
@@ -3194,16 +3271,18 @@ export function planStarterFactoryForEngine(
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone Storage Chest Inserter',
+        label: 'Placing Stone chest Inserter',
         machineType: 'inserter',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.inserter.gx,
         gz: stoneBootstrapOutpost.inserter.gz,
         dir: stoneBootstrapOutpost.beltDir,
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone Storage Chest (collects Stone for Foundries)',
+        label: 'Placing Stone Iron chest (collects Stone)',
         machineType: 'chest',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
         gx: stoneBootstrapOutpost.chest.gx,
         gz: stoneBootstrapOutpost.chest.gz,
         dir: stoneBootstrapOutpost.beltDir,
@@ -3211,38 +3290,42 @@ export function planStarterFactoryForEngine(
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone -> Brick Foundry Inserter',
+        label: 'Placing Stone -> Electric furnace Inserter',
         machineType: 'inserter',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.foundryInserter.gx,
         gz: stoneBootstrapOutpost.foundryInserter.gz,
         dir: stoneBootstrapOutpost.foundryDir,
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone Brick Electric Foundry',
+        label: 'Placing Stone brick Electric furnace',
         machineType: 'furnace',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
         gx: stoneBootstrapOutpost.furnace.gx,
         gz: stoneBootstrapOutpost.furnace.gz,
         dir: stoneBootstrapOutpost.foundryDir,
       },
       {
         kind: 'drag_belt_line',
-        label: 'Laying Stone Brick output belt',
+        label: 'Laying Stone brick output belt',
         path: stoneBootstrapOutpost.brickBelt,
         finalDirOverride: stoneBootstrapOutpost.foundryDir,
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone Brick Chest Inserter',
+        label: 'Placing Stone brick chest Inserter',
         machineType: 'inserter',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.brickInserter.gx,
         gz: stoneBootstrapOutpost.brickInserter.gz,
         dir: stoneBootstrapOutpost.foundryDir,
       },
       {
         kind: 'place_machine',
-        label: 'Placing Stone Brick Storage Chest',
+        label: 'Placing Stone brick Iron chest',
         machineType: 'chest',
+        toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
         gx: stoneBootstrapOutpost.brickChest.gx,
         gz: stoneBootstrapOutpost.brickChest.gz,
         dir: stoneBootstrapOutpost.foundryDir,
@@ -3250,7 +3333,7 @@ export function planStarterFactoryForEngine(
     );
   }
 
-  // --- Phase 2: Build ALL 4 Iron Drills/Foundries FIRST -> Single Iron Plate Storage Chest -> Hub Bus & Splitter ---
+  // --- Phase 2: Build ALL 4 Iron Drills/Electric furnaces FIRST -> Single Iron plate Iron chest -> Hub Bus & Splitter ---
   const phase2Actions: StarterTutorialAction[] = [];
   for (let pi = 0; pi < chosenIronArr.pairs.length; pi++) {
     const p = chosenIronArr.pairs[pi];
@@ -3264,16 +3347,18 @@ export function planStarterFactoryForEngine(
       phase2Actions.push(
         {
           kind: 'place_machine',
-          label: `Placing Iron Mining Drill #${pi + 1} (direct insertion)`,
+          label: `Placing Iron Electric mining drill #${pi + 1} (direct insertion)`,
           machineType: 'drill',
+          toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
           gx: p.drillGx,
           gz: p.drillGz,
           dir: p.dir,
         },
         {
           kind: 'place_machine',
-          label: `Placing Iron Electric Foundry #${pi + 1} (direct insertion)`,
+          label: `Placing Iron Electric furnace #${pi + 1} (direct insertion)`,
           machineType: 'furnace',
+          toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
           gx: p.furnaceGx,
           gz: p.furnaceGz,
           dir: p.dir,
@@ -3285,7 +3370,7 @@ export function planStarterFactoryForEngine(
     phase2Actions.push(
       {
         kind: 'drag_belt_line',
-        label: 'Laying central Iron Smelter output belt',
+        label: 'Laying central Iron smelter output belt',
         path: smelterSpineBelt,
         tunnels: smelterSpineTunnels.length > 0 ? smelterSpineTunnels : undefined,
         finalDirOverride: smelterSpineFinalDir,
@@ -3294,7 +3379,7 @@ export function planStarterFactoryForEngine(
       ironSmelterChestBuild,
       {
         kind: 'drag_belt_line',
-        label: 'Dragging Iron Plate output belt to Starter Hub',
+        label: 'Dragging Iron plate output belt to Starter Hub',
         path: ironToHubBelt,
         tunnels: ironToHubTunnels.length > 0 ? ironToHubTunnels : undefined,
         finalDirOverride: ironIntakeFinalDir,
@@ -3305,7 +3390,7 @@ export function planStarterFactoryForEngine(
     phase2Actions.push(
       {
         kind: 'drag_belt_line',
-        label: 'Dragging Iron Plate output belt to Starter Hub',
+        label: 'Dragging Iron plate output belt to Starter Hub',
         path: fullIronPlateBelt,
         tunnels: chosenIronRoute.tunnels.length > 0 ? chosenIronRoute.tunnels : undefined,
         finalDirOverride: ironIntakeFinalDir,
@@ -3313,7 +3398,7 @@ export function planStarterFactoryForEngine(
       ironSplitterBuild,
       {
         kind: 'drag_belt_line',
-        label: 'Connecting Splitter branch to Iron Plate Supply Chest',
+        label: 'Connecting Splitter branch to Iron plate Iron chest',
         path: buildStraightTransformedBelt(symA, [
           [14, 2],
           [13, 2],
@@ -3325,30 +3410,32 @@ export function planStarterFactoryForEngine(
     );
   }
 
-  // --- Phase 3: Direct-Insertion Copper Smelting & Supply Chest ---
+  // --- Phase 3: Direct-Insertion Copper Smelting & Iron chest ---
   const phase3Actions: StarterTutorialAction[] = [];
   for (let pi = 0; pi < chosenCopperArr.pairs.length; pi++) {
     const p = chosenCopperArr.pairs[pi];
     if (p.adopted) {
       phase3Actions.push({
         kind: 'adopt_existing',
-        label: `Adopting your existing Copper Direct Smelter #${pi + 1}`,
+        label: `Adopting your existing Copper direct smelter #${pi + 1}`,
         targetTile: { gx: p.furnaceGx, gz: p.furnaceGz },
       });
     } else {
       phase3Actions.push(
         {
           kind: 'place_machine',
-          label: `Placing Copper Mining Drill #${pi + 1} (direct insertion)`,
+          label: `Placing Copper Electric mining drill #${pi + 1} (direct insertion)`,
           machineType: 'drill',
+          toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
           gx: p.drillGx,
           gz: p.drillGz,
           dir: p.dir,
         },
         {
           kind: 'place_machine',
-          label: `Placing Copper Electric Foundry #${pi + 1} (direct insertion)`,
+          label: `Placing Copper Electric furnace #${pi + 1} (direct insertion)`,
           machineType: 'furnace',
+          toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
           gx: p.furnaceGx,
           gz: p.furnaceGz,
           dir: p.dir,
@@ -3359,7 +3446,7 @@ export function planStarterFactoryForEngine(
   phase3Actions.push(
     {
       kind: 'drag_belt_line',
-      label: 'Dragging Copper Plate belt to Starter Hub',
+      label: 'Dragging Copper plate belt to Starter Hub',
       path: fullCopperPlateBelt,
       tunnels: chosenCopperRoute.tunnels.length > 0 ? chosenCopperRoute.tunnels : undefined,
       finalDirOverride: copperFinalDir,
@@ -3368,11 +3455,11 @@ export function planStarterFactoryForEngine(
     copperSupplyChestBuild
   );
 
-  // --- Phase 4: Extendable 3-Assembler Iron Gear Production Line (spatial column sweep!) ---
+  // --- Phase 4: Extendable 3-Assembler Iron gear wheel production line (spatial column sweep!) ---
   const phase4Actions: StarterTutorialAction[] = [
     {
       kind: 'drag_belt_line',
-      label: 'Dragging extendable Iron Gear input belt',
+      label: 'Dragging extendable Iron gear wheel input belt',
       path: gearInputBelt,
       finalDirOverride: gearInputFinalDir,
     },
@@ -3390,20 +3477,32 @@ export function planStarterFactoryForEngine(
     gearCol3Out,
     {
       kind: 'drag_belt_line',
-      label: 'Dragging extendable Iron Gear output belt',
+      label: 'Dragging extendable Iron gear wheel output belt',
       path: gearOutputBelt,
-      tunnels: gearOutputTunnels.length > 0 ? gearOutputTunnels : undefined,
       finalDirOverride: gearOutputFinalDir,
     },
+    gearBusSplitterBuild,
+    gearChestBranchBeltBuild,
     gearChestInsBuild,
     gearSupplyChestBuild,
+    ...(gearSplitBranchBelt
+      ? [
+          {
+            kind: 'drag_belt_line' as const,
+            label: 'Dragging Iron gear wheel bus to Starter Mall',
+            path: gearSplitBranchBelt,
+            tunnels: gearSplitBranchTunnels.length > 0 ? gearSplitBranchTunnels : undefined,
+            finalDirOverride: gearSplitBranchFinalDir,
+          },
+        ]
+      : [gearBeltBranchBuild]),
   ];
 
-  // --- Phase 5: Main Iron Plate Bus & Automate Transport Belts ---
+  // --- Phase 5: Main Iron Plate Bus & Automate Transport belts ---
   const phase5Actions: StarterTutorialAction[] = [
     {
       kind: 'drag_belt_line',
-      label: 'Dragging Main Iron Plate Bus to Starter Mall',
+      label: 'Dragging Main Iron plate bus to Starter Mall',
       path: mainIronBusPath,
       tunnels: mainIronBusTunnels.length > 0 ? mainIronBusTunnels : undefined,
       finalDirOverride: mainIronBusFinalDir,
@@ -3414,17 +3513,17 @@ export function planStarterFactoryForEngine(
     beltChestBuild,
   ];
 
-  // --- Phase 6: Automate Copper Cables, Circuits & Smart Inserters (spatial West-to-East sweep) ---
+  // --- Phase 6: Automate Copper cables, Electronic circuits & Inserters (spatial West-to-East sweep) ---
   const phase6Actions: StarterTutorialAction[] = [
-    // Station 1: Copper Cable
+    // Station 1: Copper cable
     copperCableInsBuild,
     cableAsmBuild,
     cableToCircuitIns,
-    // Station 2: Electronic Circuits
+    // Station 2: Electronic circuits
     ironToCircuitIns,
     circuitAsmBuild,
     circuitToInsArm,
-    // Station 3: Smart Inserters + Supply Chest
+    // Station 3: Inserters + Iron chest
     gearToInsArm,
     ironToInsArm,
     inserterAsmBuild,
@@ -3434,55 +3533,55 @@ export function planStarterFactoryForEngine(
   const phases: StarterTutorialPhase[] = [
     {
       id: 'ufo_salvage_and_stone_outpost',
-      title: 'Salvage UFO, Stone Chest & Brick Smelter',
+      title: 'Salvage UFO, Stone chest & Brick smelter',
       summary:
-        'Collect starter supplies from the UFO Landing Pad, place 2 Stone Drills onto a belt feeding both a Raw Stone Storage Chest and a Stone Brick Foundry -> Brick Belt -> Stone Brick Storage Chest.',
+        'Collect starter supplies from the UFO Landing Pad, place 2 Stone electric mining drills onto a belt feeding both a Stone iron chest and a Stone brick electric furnace -> brick belt -> Stone brick iron chest.',
       actions: phase1Actions,
     },
     {
       id: 'iron_direct_smelting',
-      title: '4 Iron Smelters, Plate Chest & Hub Bus',
+      title: '4 Iron smelters, Plate chest & Hub bus',
       summary:
-        'Build 4 direct-insertion Iron Drill -> Foundry pairs first, tap their central belt with an Inserter into a single Iron Plate Storage Chest, then route the Iron Bus to the Hub Splitter.',
+        'Build 4 direct-insertion Iron drill -> Electric furnace pairs first, tap their central belt with an Inserter into a single Iron plate iron chest, then route the Iron bus to the Hub Splitter.',
       actions: phase2Actions,
     },
     {
       id: 'copper_direct_smelting',
-      title: 'Direct-Insertion Copper Smelting & Chest',
+      title: 'Direct-insertion Copper smelting & chest',
       summary:
-        'Build direct-insertion Copper Drill -> Foundry smelters and route Copper Plates straight to the Starter Mall and Copper Supply Chest.',
+        'Build direct-insertion Copper drill -> Electric furnace smelters and route Copper plates straight to the Starter Mall and Copper iron chest.',
       actions: phase3Actions,
     },
     {
       id: 'extendable_gear_line',
-      title: 'Extendable Iron Gear Production Line',
+      title: 'Extendable Iron gear wheel production line',
       summary:
-        'Branch Iron Plates off the Bus Splitter into an extendable 3-Assembler Iron Gear row with parallel input and output belts.',
+        'Branch Iron plates off the bus Splitter into an extendable 3-assembler Iron gear wheel row with parallel input and output belts.',
       actions: phase4Actions,
     },
     {
       id: 'automate_belts',
-      title: 'Main Iron Bus & Transport Belts',
+      title: 'Main Iron bus & Transport belts',
       summary:
-        'Run the Main Iron Plate Bus alongside the Gear output belt and automate Transport Belts into a capped Supply Chest.',
+        'Run the Main Iron plate bus alongside the gear output belt and automate Transport belts into a capped Iron chest.',
       actions: phase5Actions,
     },
     {
       id: 'automate_inserters',
-      title: 'Automate Circuits & Smart Inserters',
+      title: 'Automate Electronic circuits & Inserters',
       summary:
-        'Sweep West-to-East across Copper Cables, Electronic Circuits, and Smart Inserters using clean direct insertion between assemblers.',
+        'Sweep West-to-East across Copper cables, Electronic circuits, and Inserters using clean direct insertion between assembling machines.',
       actions: phase6Actions,
     },
     {
       id: 'verify_live_factory',
       title: 'Starter Factory Online',
       summary:
-        'Step back and watch Iron Gears, Transport Belts, Smart Inserters, and Stone Bricks flow into their Supply Chests.',
+        'Step back and watch Iron gear wheels, Transport belts, Inserters, and Stone bricks flow into their Iron chests.',
       actions: [
         {
           kind: 'verify_output',
-          label: 'Waiting for Gears, Belts & Inserters to reach Supply Chests',
+          label: 'Waiting for Iron gear wheels, Transport belts & Inserters to reach Iron chests',
           standTile,
           chestTiles: outputChests,
         },

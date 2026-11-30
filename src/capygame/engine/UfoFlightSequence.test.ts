@@ -1010,8 +1010,8 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   // 5. Inspect tool ('mine') is activated by default on fresh start and reset
   const factory = new CapytorioFactoryEngine();
   assert.equal(factory.selectedTool, 'mine');
-  factory.equipPlaceableTool('belt');
-  assert.equal(factory.selectedTool, 'belt');
+  factory.equipPlaceableTool('transport_belt');
+  assert.equal(factory.selectedTool, 'transport_belt');
   factory.resetToBlankStarterField();
   assert.equal(factory.selectedTool, 'mine');
 

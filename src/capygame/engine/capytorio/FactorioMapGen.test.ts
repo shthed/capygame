@@ -392,7 +392,7 @@ test('CapytorioAdaptiveLod: full unrestricted view distance at healthy FPS, thro
   assert.equal(lod.enableTreeShadows, true);
 });
 
-test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fuels, v2 mapGen persistence, and legacy v1 save removal', () => {
+test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fuels, v3 mapGen persistence, and legacy v1 save removal', () => {
   try {
     // Use high oil/uranium frequency seed so test locates both wells quickly without scanning 1M tiles
     const testCfg = createCapytorioMapPreset('rich_resources', 421337);
@@ -446,14 +446,14 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.ok(pumpAnchor, 'Found dry 3x3 footprint for pumpjack');
     const [px, pz] = pumpAnchor!;
 
-    const drillOnOil = engine.placeMachine('drill', px, pz, 0);
+    const drillOnOil = engine.placeMachine('electric_mining_drill', px, pz, 0);
     assert.equal(drillOnOil.ok, false, 'Standard mining drill rejected on crude_oil');
     assert.match(drillOnOil.reason ?? '', /pumpjack/i);
 
     const pumpRes = engine.placeMachine('pumpjack', px, pz, 0);
     assert.equal(pumpRes.ok, true, `Pumpjack should place on crude_oil: ${pumpRes.reason}`);
 
-    // Power the grid with a generator on a verified dry 2x2 spot and step simulation -> pumpjack outputs crude_oil
+    // Power the grid with a steam engine on a verified dry 3x3 spot and step simulation -> pumpjack outputs crude_oil
     let genX = 0;
     let genZ = 0;
     let foundGenSpot = false;
@@ -477,9 +477,9 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
         }
       }
     }
-    assert.equal(foundGenSpot, true, 'Found dry 3x3 spot for generator');
-    const genPlace = engine.placeMachine('generator', genX, genZ, 0);
-    assert.equal(genPlace.ok, true, `Generator placement failed: ${genPlace.reason}`);
+    assert.equal(foundGenSpot, true, 'Found dry 3x3 spot for steam engine');
+    const genPlace = engine.placeMachine('steam_engine', genX, genZ, 0);
+    assert.equal(genPlace.ok, true, `Steam engine placement failed: ${genPlace.reason}`);
     engine.insertPocketFuelToGenerator(genX, genZ, 4);
     for (let i = 0; i < 120; i++) engine.step(0.05);
     const pumpMachine = engine.getMachineAt(px, pz)!;
@@ -493,8 +493,9 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'uranium_fuel_cell'));
     assert.ok(CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel > CAPYTORIO_FUEL_BURN_SECONDS.coal);
     assert.ok(CAPYTORIO_FUEL_BURN_SECONDS.uranium_fuel_cell > CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel);
+    assert.equal(CAPYTORIO_FUEL_BURN_SECONDS.wood, CAPYTORIO_FUEL_BURN_SECONDS.coal * 0.5);
 
-    // Generator burns uranium_fuel_cell for extended duration
+    // Steam engine burns uranium_fuel_cell for extended duration
     engine.addPocketItem('uranium_fuel_cell', 2);
     const gen = engine.getMachineAt(genX, genZ)!;
     gen.fuelTimer = 0;
@@ -502,7 +503,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     engine.step(0.1);
     assert.ok(gen.fuelTimer > 40, `Expected extended uranium fuel cell burn timer, got ${gen.fuelTimer}`);
 
-    // Legacy v1 saves are cleanly dropped (no legacy migration)
+    // Legacy v1 and v2 saves are cleanly dropped (no legacy migration)
     const legacyV1 = {
       version: 1,
       score: 500,
@@ -511,8 +512,17 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(sanitizeCapytorioStateShallow(legacyV1), undefined, 'Shallow guard drops v1 saves');
     assert.equal(sanitizeCapytorioState(legacyV1), undefined, 'Full serializer drops v1 saves');
 
-    // v2 save persists mapGen and restores it cleanly on hydration + updates 3D renderer immediately
     const customMap: CapytorioMapGenConfig = createCapytorioMapPreset('rail_world', 654321);
+    const legacyV2 = {
+      version: 2,
+      score: 500,
+      mapGen: customMap,
+      machines: [{ id: 1, type: 'belt', gx: 0, gz: 0, dir: 1 }],
+    };
+    assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard drops legacy v2 saves');
+    assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full serializer drops legacy v2 saves');
+
+    // v3 save persists mapGen and restores it cleanly on hydration + updates 3D renderer immediately
     const rev0 = getCapytorioMapGenRevision();
     engine.applyMapGenConfig(customMap, true);
     assert.equal(engine.machines.size, 0, 'applyMapGenConfig(..., true) starts a fresh factory');
@@ -520,16 +530,16 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(engine.getMapGenConfig().preset, 'rail_world');
     assert.ok(getCapytorioMapGenRevision() > rev0);
 
-    const savedV2 = engine.serialize();
-    assert.equal(savedV2.version, 2);
-    assert.equal(savedV2.mapGen.seed, 654321);
-    assert.equal(savedV2.mapGen.preset, 'rail_world');
-    assert.ok(sanitizeCapytorioStateShallow(savedV2), 'Shallow guard accepts v2 saves');
+    const savedV3 = engine.serialize();
+    assert.equal(savedV3.version, 3);
+    assert.equal(savedV3.mapGen.seed, 654321);
+    assert.equal(savedV3.mapGen.preset, 'rail_world');
+    assert.ok(sanitizeCapytorioStateShallow(savedV3), 'Shallow guard accepts v3 saves');
 
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();
     assert.equal(getActiveCapytorioMapGen().seed, DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
-    const restoredEngine = new CapytorioFactoryEngine(savedV2);
+    const restoredEngine = new CapytorioFactoryEngine(savedV3);
     assert.equal(restoredEngine.getMapGenConfig().seed, 654321);
     assert.equal(getActiveCapytorioMapGen().seed, 654321);
 
@@ -689,7 +699,7 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
 
       engine.addPocketItem('assembling_machine_1', 2);
       engine.addPocketItem('transport_belt', 4);
-      const placed = engine.placeMachine('assembler', placeX, placeZ, 0);
+      const placed = engine.placeMachine('assembling_machine_1', placeX, placeZ, 0);
       assert.ok(placed, 'Assembler should place cleanly on dry Nauvis land');
 
       const camX = 1200 + placeX * 2.5;

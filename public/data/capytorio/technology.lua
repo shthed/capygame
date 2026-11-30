@@ -1,23 +1,24 @@
--- Capytorio Procedural Technology Tree (Factorio data:extend format)
+-- Capytorio Procedural Technology Tree (Factorio 2.1.25 data:extend format)
+-- Aligned to wube/factorio-data v2.1.25 (28 technologies, canonical kebab-case IDs & Sentence case labels).
 -- External parties can update tech costs, prerequisites, unlock effects, or add new technologies directly here.
 
 data:extend({
   {
     type = "technology",
-    name = "automation_1",
-    capytorio_label = "Automation I",
-    subtitle = "Assembling Machine 1, Long Inserters & Metallurgic Science",
-    effect_summary = "+25% Craft Speed · Unlocks Orange Science · +2 Drills & +8 Belts",
+    name = "automation",
+    capytorio_label = "Automation",
+    subtitle = "Assembling machine 1, long-handed inserters, and metallurgic science",
+    effect_summary = "+25% craft speed · Unlocks metallurgic science pack · +2 electric mining drills & +8 transport belts",
     reward_dna = 4,
     prerequisites = {},
     effects = {
-      { type = "unlock-recipe", recipe = "metallurgic_science" },
+      { type = "unlock-recipe", recipe = "metallurgic-science-pack" },
       { type = "unlock-recipe", recipe = "long-handed-inserter" },
     },
     unit = {
       count = 4,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 10,
     },
@@ -26,8 +27,8 @@ data:extend({
     type = "technology",
     name = "logistics",
     capytorio_label = "Logistics",
-    subtitle = "Splitters & Underground Belt routing",
-    effect_summary = "Unlocks Fast Belt prep, Splitters & Underground Belts",
+    subtitle = "Splitters and underground belt routing",
+    effect_summary = "Unlocks splitters and underground belts",
     reward_dna = 4,
     prerequisites = {},
     effects = {
@@ -37,7 +38,7 @@ data:extend({
     unit = {
       count = 4,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 10,
     },
@@ -45,18 +46,19 @@ data:extend({
   {
     type = "technology",
     name = "steel-processing",
-    capytorio_label = "Steel Processing",
-    subtitle = "Steel Chests & Heavy Structural Plates",
-    effect_summary = "Unlocks Steel Chests",
+    capytorio_label = "Steel processing",
+    subtitle = "Steel plates and heavy structural steel chests",
+    effect_summary = "Unlocks steel plate and steel chest",
     reward_dna = 4,
     prerequisites = {},
     effects = {
+      { type = "unlock-recipe", recipe = "steel-plate" },
       { type = "unlock-recipe", recipe = "steel-chest" },
     },
     unit = {
       count = 5,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 12,
     },
@@ -64,9 +66,9 @@ data:extend({
   {
     type = "technology",
     name = "stone-wall",
-    capytorio_label = "Stone Wall",
+    capytorio_label = "Stone wall",
     subtitle = "Perimeter defense bricks and reinforced barriers",
-    effect_summary = "Unlocks Stone Walls",
+    effect_summary = "Unlocks wall",
     reward_dna = 3,
     prerequisites = {},
     effects = {
@@ -75,7 +77,7 @@ data:extend({
     unit = {
       count = 3,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 10,
     },
@@ -83,18 +85,18 @@ data:extend({
   {
     type = "technology",
     name = "gun-turret",
-    capytorio_label = "Gun Turret",
+    capytorio_label = "Gun turret",
     subtitle = "Automated bullet turret defense",
-    effect_summary = "Unlocks Gun Turrets",
+    effect_summary = "Unlocks gun turret",
     reward_dna = 4,
-    prerequisites = { "automation_1" },
+    prerequisites = { "automation" },
     effects = {
       { type = "unlock-recipe", recipe = "gun-turret" },
     },
     unit = {
       count = 4,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 10,
     },
@@ -103,8 +105,8 @@ data:extend({
     type = "technology",
     name = "military",
     capytorio_label = "Military",
-    subtitle = "Firearms, magazines & personal defense",
-    effect_summary = "Unlocks Grenades & Military Prep",
+    subtitle = "Firearms, magazines, and personal defense",
+    effect_summary = "Unlocks grenade",
     reward_dna = 4,
     prerequisites = {},
     effects = {
@@ -113,32 +115,32 @@ data:extend({
     unit = {
       count = 4,
       ingredients = {
-        { "automation_science", 1 },
+        { "automation-science-pack", 1 },
       },
       time = 10,
     },
   },
   {
     type = "technology",
-    name = "logistics_turbo",
-    capytorio_label = "Logistics II & Bioplastics",
-    subtitle = "Fast Belts, Plastics, Sulfur & Agricultural Science",
-    effect_summary = "+45% Belt Speed · Inserter Stack 2 · Unlocks Fast Belts, Plastic, Sulfur & Lime Science",
+    name = "logistics-2",
+    capytorio_label = "Logistics 2",
+    subtitle = "Fast transport belts, plastics, sulfur, and agricultural science",
+    effect_summary = "+45% belt speed · Inserter stack 2 · Unlocks fast belts, plastic bar, sulfur, and agricultural science pack",
     reward_dna = 6,
-    prerequisites = { "automation_1" },
+    prerequisites = { "automation", "logistics" },
     effects = {
       { type = "unlock-recipe", recipe = "fast-transport-belt" },
       { type = "unlock-recipe", recipe = "fast-underground-belt" },
       { type = "unlock-recipe", recipe = "fast-splitter" },
-      { type = "unlock-recipe", recipe = "plastic_bar" },
+      { type = "unlock-recipe", recipe = "plastic-bar" },
       { type = "unlock-recipe", recipe = "sulfur" },
-      { type = "unlock-recipe", recipe = "agricultural_science" },
+      { type = "unlock-recipe", recipe = "agricultural-science-pack" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 4 },
       },
       time = 15,
     },
@@ -146,19 +148,19 @@ data:extend({
   {
     type = "technology",
     name = "automation-2",
-    capytorio_label = "Automation II",
-    subtitle = "Assembling Machine 2 upgrade",
-    effect_summary = "Unlocks Assembling Machine 2 (1.5x craft speed)",
+    capytorio_label = "Automation 2",
+    subtitle = "Assembling machine 2 upgrade",
+    effect_summary = "Unlocks assembling machine 2 (1.5x craft speed)",
     reward_dna = 5,
-    prerequisites = { "automation_1", "steel-processing" },
+    prerequisites = { "automation", "steel-processing" },
     effects = {
       { type = "unlock-recipe", recipe = "assembling-machine-2" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 5 },
-        { "logistic_science", 5 },
+        { "automation-science-pack", 5 },
+        { "logistic-science-pack", 5 },
       },
       time = 15,
     },
@@ -166,9 +168,9 @@ data:extend({
   {
     type = "technology",
     name = "fast-inserter",
-    capytorio_label = "Fast Inserter",
-    subtitle = "High-speed smart electric inserter arms",
-    effect_summary = "Unlocks Fast Inserters",
+    capytorio_label = "Fast inserter",
+    subtitle = "High-speed electric inserter arms",
+    effect_summary = "Unlocks fast inserter",
     reward_dna = 4,
     prerequisites = { "logistics" },
     effects = {
@@ -177,8 +179,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 4 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 4 },
+        { "logistic-science-pack", 4 },
       },
       time = 12,
     },
@@ -186,9 +188,9 @@ data:extend({
   {
     type = "technology",
     name = "electric-energy-distribution-1",
-    capytorio_label = "Electric Energy Distribution I",
-    subtitle = "Medium & Big Electric Poles for wide power grids",
-    effect_summary = "Unlocks Medium & Big Electric Poles",
+    capytorio_label = "Electric energy distribution 1",
+    subtitle = "Medium and big electric poles for wide power grids",
+    effect_summary = "Unlocks medium electric pole and big electric pole",
     reward_dna = 5,
     prerequisites = { "steel-processing" },
     effects = {
@@ -198,8 +200,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 4 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 4 },
+        { "logistic-science-pack", 4 },
       },
       time = 14,
     },
@@ -207,19 +209,19 @@ data:extend({
   {
     type = "technology",
     name = "solar-energy",
-    capytorio_label = "Solar Energy",
+    capytorio_label = "Solar energy",
     subtitle = "Clean zero-fuel photovoltaic arrays",
-    effect_summary = "Unlocks Solar Panels",
+    effect_summary = "Unlocks solar panel",
     reward_dna = 6,
-    prerequisites = { "steel-processing", "automation_1" },
+    prerequisites = { "steel-processing", "automation" },
     effects = {
       { type = "unlock-recipe", recipe = "solar-panel" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 4 },
       },
       time = 15,
     },
@@ -227,9 +229,9 @@ data:extend({
   {
     type = "technology",
     name = "advanced-material-processing",
-    capytorio_label = "Advanced Material Processing",
-    subtitle = "High-throughput Steel Furnaces",
-    effect_summary = "Unlocks Steel Furnaces",
+    capytorio_label = "Advanced material processing",
+    subtitle = "High-throughput steel furnaces",
+    effect_summary = "Unlocks steel furnace",
     reward_dna = 5,
     prerequisites = { "steel-processing" },
     effects = {
@@ -238,8 +240,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 5 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 5 },
+        { "logistic-science-pack", 4 },
       },
       time = 14,
     },
@@ -248,8 +250,8 @@ data:extend({
     type = "technology",
     name = "engine",
     capytorio_label = "Engine",
-    subtitle = "Combustion engines, Pumps & Oil Refineries",
-    effect_summary = "Unlocks Engine Units, Pumps, Refineries & Chemical Plants",
+    subtitle = "Combustion engines, pumps, oil refineries, and chemical plants",
+    effect_summary = "Unlocks engine unit, pump, oil refinery, and chemical plant",
     reward_dna = 6,
     prerequisites = { "steel-processing" },
     effects = {
@@ -261,8 +263,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 5 },
-        { "logistic_science", 5 },
+        { "automation-science-pack", 5 },
+        { "logistic-science-pack", 5 },
       },
       time = 15,
     },
@@ -270,9 +272,9 @@ data:extend({
   {
     type = "technology",
     name = "military-2",
-    capytorio_label = "Military II",
-    subtitle = "Armor-piercing rounds, Gates, Heavy Armor & Gray Science",
-    effect_summary = "Unlocks Military Science Packs, Piercing Ammo, Gates & Heavy Armor",
+    capytorio_label = "Military 2",
+    subtitle = "Piercing rounds magazines, gates, heavy armor, and military science",
+    effect_summary = "Unlocks military science pack, piercing rounds magazine, gate, and heavy armor",
     reward_dna = 6,
     prerequisites = { "military", "steel-processing", "stone-wall" },
     effects = {
@@ -284,8 +286,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 5 },
-        { "logistic_science", 4 },
+        { "automation-science-pack", 5 },
+        { "logistic-science-pack", 4 },
       },
       time = 15,
     },
@@ -294,8 +296,8 @@ data:extend({
     type = "technology",
     name = "railway",
     capytorio_label = "Railway",
-    subtitle = "Rail tracks, Train Stops, Locomotives & Cargo Wagons",
-    effect_summary = "Unlocks Rail, Train Stops, Locomotives & Cargo Wagons",
+    subtitle = "Rail tracks, train stops, locomotives, and cargo wagons",
+    effect_summary = "Unlocks rail, train stop, locomotive, and cargo wagon",
     reward_dna = 6,
     prerequisites = { "engine" },
     effects = {
@@ -307,31 +309,31 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 5 },
-        { "logistic_science", 5 },
+        { "automation-science-pack", 5 },
+        { "logistic-science-pack", 5 },
       },
       time = 15,
     },
   },
   {
     type = "technology",
-    name = "metallurgy_foundry",
-    capytorio_label = "Vulcanus Calcite & Red Circuits",
-    subtitle = "Productivity-boosted smelting, Red Circuits & LDS",
-    effect_summary = "+25% Drill & Smelt Yield · Unlocks Red Circuits, Electric Furnaces & LDS",
+    name = "advanced-material-processing-2",
+    capytorio_label = "Advanced material processing 2",
+    subtitle = "Electric furnaces, advanced circuits, and low density structures",
+    effect_summary = "+20% craft speed · +25% drill & smelt yield · Unlocks electric furnace, advanced circuit, and low density structure",
     reward_dna = 8,
-    prerequisites = { "logistics_turbo" },
+    prerequisites = { "logistics-2", "advanced-material-processing" },
     effects = {
-      { type = "unlock-recipe", recipe = "advanced_circuit" },
-      { type = "unlock-recipe", recipe = "low_density_structure" },
+      { type = "unlock-recipe", recipe = "advanced-circuit" },
+      { type = "unlock-recipe", recipe = "low-density-structure" },
       { type = "unlock-recipe", recipe = "electric-furnace" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 8 },
-        { "logistic_science", 6 },
-        { "metallurgic_science", 4 },
+        { "automation-science-pack", 8 },
+        { "logistic-science-pack", 6 },
+        { "metallurgic-science-pack", 4 },
       },
       time = 20,
     },
@@ -340,10 +342,10 @@ data:extend({
     type = "technology",
     name = "battery",
     capytorio_label = "Battery",
-    subtitle = "Electrochemical cells & Accumulators",
-    effect_summary = "Unlocks Batteries, Accumulators & Explosives",
+    subtitle = "Electrochemical cells, accumulators, and explosives",
+    effect_summary = "Unlocks battery, accumulator, and explosives",
     reward_dna = 6,
-    prerequisites = { "logistics_turbo" },
+    prerequisites = { "logistics-2" },
     effects = {
       { type = "unlock-recipe", recipe = "battery" },
       { type = "unlock-recipe", recipe = "accumulator" },
@@ -352,8 +354,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 5 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 5 },
       },
       time = 18,
     },
@@ -361,19 +363,19 @@ data:extend({
   {
     type = "technology",
     name = "chemical-science-pack",
-    capytorio_label = "Chemical Science Pack",
-    subtitle = "Blue Science unlock for high-tech manufacturing",
-    effect_summary = "Unlocks Blue Chemical Science Packs",
+    capytorio_label = "Chemical science pack",
+    subtitle = "Chemical science for high-tech manufacturing",
+    effect_summary = "Unlocks chemical science pack",
     reward_dna = 7,
-    prerequisites = { "metallurgy_foundry", "engine" },
+    prerequisites = { "advanced-material-processing-2", "engine" },
     effects = {
       { type = "unlock-recipe", recipe = "chemical-science-pack" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 6 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
       },
       time = 18,
     },
@@ -381,11 +383,11 @@ data:extend({
   {
     type = "technology",
     name = "laser-turret",
-    capytorio_label = "Laser Turret",
-    subtitle = "High-energy automated beam defense",
-    effect_summary = "Unlocks Laser Turrets & Modular Armor",
+    capytorio_label = "Laser turret",
+    subtitle = "High-energy automated beam defense and modular armor",
+    effect_summary = "Unlocks laser turret and modular armor",
     reward_dna = 7,
-    prerequisites = { "battery", "metallurgy_foundry" },
+    prerequisites = { "battery", "advanced-material-processing-2" },
     effects = {
       { type = "unlock-recipe", recipe = "laser-turret" },
       { type = "unlock-recipe", recipe = "modular-armor" },
@@ -393,8 +395,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 5 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 5 },
         { "military-science-pack", 4 },
       },
       time = 20,
@@ -404,10 +406,10 @@ data:extend({
     type = "technology",
     name = "modules",
     capytorio_label = "Modules",
-    subtitle = "Speed, Efficiency & Productivity Modules + Beacons",
-    effect_summary = "Unlocks Modules & Effect Transmission Beacons",
+    subtitle = "Speed, efficiency, and productivity modules with beacons and substations",
+    effect_summary = "Unlocks speed, efficiency, and productivity modules, beacon, and substation",
     reward_dna = 7,
-    prerequisites = { "metallurgy_foundry" },
+    prerequisites = { "advanced-material-processing-2" },
     effects = {
       { type = "unlock-recipe", recipe = "speed-module" },
       { type = "unlock-recipe", recipe = "efficiency-module" },
@@ -418,8 +420,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 6 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
       },
       time = 20,
     },
@@ -427,13 +429,33 @@ data:extend({
   {
     type = "technology",
     name = "electric-engine",
-    capytorio_label = "Electric Engine & Robotics",
-    subtitle = "Electric motors, Flying Robot Frames, Roboports & Bots",
-    effect_summary = "Unlocks Electric Engines, Robot Frames, Logistic & Construction Bots",
-    reward_dna = 8,
+    capytorio_label = "Electric engine",
+    subtitle = "High-torque electric motors for robotics and rocket silos",
+    effect_summary = "Unlocks electric engine unit",
+    reward_dna = 7,
     prerequisites = { "chemical-science-pack", "battery" },
     effects = {
       { type = "unlock-recipe", recipe = "electric-engine-unit" },
+    },
+    unit = {
+      count = 1,
+      ingredients = {
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
+        { "chemical-science-pack", 4 },
+      },
+      time = 20,
+    },
+  },
+  {
+    type = "technology",
+    name = "robotics",
+    capytorio_label = "Robotics",
+    subtitle = "Flying robot frames, roboports, logistic robots, and construction robots",
+    effect_summary = "Unlocks flying robot frame, roboport, logistic and construction robots, and logistic chests",
+    reward_dna = 8,
+    prerequisites = { "electric-engine" },
+    effects = {
       { type = "unlock-recipe", recipe = "flying-robot-frame" },
       { type = "unlock-recipe", recipe = "roboport" },
       { type = "unlock-recipe", recipe = "logistic-robot" },
@@ -444,8 +466,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 6 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
         { "chemical-science-pack", 4 },
       },
       time = 22,
@@ -453,15 +475,15 @@ data:extend({
   },
   {
     type = "technology",
-    name = "bioflux_chemistry",
-    capytorio_label = "Bioflux Rocket Fuel & Blue Belts",
-    subtitle = "Yuzu-sourced bio-fuel, Express Belts & Electromagnetic Science",
-    effect_summary = "+25% Generator Output · Unlocks Rocket Fuel, Express Belts & Cyan Science",
+    name = "logistics-3",
+    capytorio_label = "Logistics 3",
+    subtitle = "Express belts, rocket fuel, and electromagnetic science",
+    effect_summary = "+25% generator output · Unlocks express belts, rocket fuel, and electromagnetic science pack",
     reward_dna = 10,
-    prerequisites = { "metallurgy_foundry" },
+    prerequisites = { "advanced-material-processing-2" },
     effects = {
-      { type = "unlock-recipe", recipe = "rocket_fuel" },
-      { type = "unlock-recipe", recipe = "electromagnetic_science" },
+      { type = "unlock-recipe", recipe = "rocket-fuel" },
+      { type = "unlock-recipe", recipe = "electromagnetic-science-pack" },
       { type = "unlock-recipe", recipe = "express-transport-belt" },
       { type = "unlock-recipe", recipe = "express-underground-belt" },
       { type = "unlock-recipe", recipe = "express-splitter" },
@@ -469,9 +491,9 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "logistic_science", 8 },
-        { "metallurgic_science", 6 },
-        { "agricultural_science", 4 },
+        { "logistic-science-pack", 8 },
+        { "metallurgic-science-pack", 6 },
+        { "agricultural-science-pack", 4 },
       },
       time = 25,
     },
@@ -479,9 +501,9 @@ data:extend({
   {
     type = "technology",
     name = "production-science-pack",
-    capytorio_label = "Production Science Pack",
-    subtitle = "Purple Science for Automation III & Nuclear Power",
-    effect_summary = "Unlocks Purple Production Science Packs & Assembling Machine 3",
+    capytorio_label = "Production science pack",
+    subtitle = "Production science for assembling machine 3 and nuclear power",
+    effect_summary = "Unlocks production science pack, assembling machine 3, centrifuge, and nuclear power",
     reward_dna = 10,
     prerequisites = { "modules", "railway", "chemical-science-pack" },
     effects = {
@@ -496,8 +518,8 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 8 },
-        { "logistic_science", 8 },
+        { "automation-science-pack", 8 },
+        { "logistic-science-pack", 8 },
         { "chemical-science-pack", 6 },
       },
       time = 25,
@@ -505,50 +527,91 @@ data:extend({
   },
   {
     type = "technology",
-    name = "electromagnetics_stack",
-    capytorio_label = "Fulgora Processing Units & Rocket Core",
-    subtitle = "Blue processing units, Bulk Inserters & Rocket assembly",
-    effect_summary = "Inserter Stack 3 · Unlocks Processing Units, Bulk Inserters, Utility Sci & Rocket Part",
-    reward_dna = 12,
-    prerequisites = { "bioflux_chemistry" },
+    name = "utility-science-pack",
+    capytorio_label = "Utility science pack",
+    subtitle = "Processing units, bulk inserters, and utility science",
+    effect_summary = "Unlocks processing unit, bulk inserter, and utility science pack",
+    reward_dna = 11,
+    prerequisites = { "robotics", "logistics-3" },
     effects = {
-      { type = "unlock-recipe", recipe = "processing_unit" },
+      { type = "unlock-recipe", recipe = "processing-unit" },
       { type = "unlock-recipe", recipe = "bulk-inserter" },
-      { type = "unlock-recipe", recipe = "rocket-control-unit" },
       { type = "unlock-recipe", recipe = "utility-science-pack" },
-      { type = "unlock-recipe", recipe = "rocket_part" },
-      { type = "unlock-recipe", recipe = "rocket-silo" },
-      { type = "unlock-recipe", recipe = "space-science-pack" },
     },
     unit = {
       count = 1,
       ingredients = {
-        { "metallurgic_science", 8 },
-        { "agricultural_science", 6 },
-        { "electromagnetic_science", 5 },
+        { "automation-science-pack", 8 },
+        { "logistic-science-pack", 8 },
+        { "chemical-science-pack", 6 },
+      },
+      time = 25,
+    },
+  },
+  {
+    type = "technology",
+    name = "rocket-silo",
+    capytorio_label = "Rocket silo",
+    subtitle = "Orbital launch silo and rocket part assembly",
+    effect_summary = "Inserter stack 3 · Unlocks rocket part and rocket silo",
+    reward_dna = 12,
+    prerequisites = { "logistics-3", "utility-science-pack" },
+    effects = {
+      { type = "unlock-recipe", recipe = "rocket-part" },
+      { type = "unlock-recipe", recipe = "rocket-silo" },
+    },
+    unit = {
+      count = 1,
+      ingredients = {
+        { "metallurgic-science-pack", 8 },
+        { "agricultural-science-pack", 6 },
+        { "electromagnetic-science-pack", 5 },
       },
       time = 30,
     },
   },
   {
     type = "technology",
-    name = "rocket_silo_prod",
-    capytorio_label = "Infinite Rocket Productivity",
-    subtitle = "Endless Space Age scaling bonus (+15% factory yield per level)",
-    effect_summary = "+15% Factory Productivity & Launches Orbital Payload (+15 DNA)",
+    name = "space-science-pack",
+    capytorio_label = "Space science pack",
+    subtitle = "Orbital research packs for infinite productivity upgrades",
+    effect_summary = "Unlocks space science pack",
+    reward_dna = 12,
+    prerequisites = { "rocket-silo" },
+    effects = {
+      { type = "unlock-recipe", recipe = "space-science-pack" },
+    },
+    unit = {
+      count = 1,
+      ingredients = {
+        { "automation-science-pack", 8 },
+        { "logistic-science-pack", 8 },
+        { "chemical-science-pack", 6 },
+        { "production-science-pack", 4 },
+        { "utility-science-pack", 4 },
+      },
+      time = 30,
+    },
+  },
+  {
+    type = "technology",
+    name = "rocket-part-productivity",
+    capytorio_label = "Rocket part productivity",
+    subtitle = "Repeatable orbital productivity bonus (+15% factory yield per level)",
+    effect_summary = "+15% factory productivity & launches orbital payload (+15 DNA)",
     reward_dna = 15,
-    prerequisites = { "electromagnetics_stack" },
+    prerequisites = { "space-science-pack" },
     effects = {},
     upgrade = true,
     max_level = "infinite",
     unit = {
       count = 1,
       ingredients = {
-        { "automation_science", 6 },
-        { "logistic_science", 6 },
-        { "metallurgic_science", 4 },
-        { "agricultural_science", 4 },
-        { "electromagnetic_science", 4 },
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
+        { "metallurgic-science-pack", 4 },
+        { "agricultural-science-pack", 4 },
+        { "electromagnetic-science-pack", 4 },
       },
       time = 30,
     },

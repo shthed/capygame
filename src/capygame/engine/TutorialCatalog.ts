@@ -69,14 +69,14 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'autopilot_bootstrap',
         title: 'Survey Patches & Bootstrap Smelting',
         instruction:
-          'Your Capybara finds Iron, Copper, Coal, and Stone patches on the current map seed, hand-mines starter ore, and pocket-crafts the first Electric Foundry.',
+          'Your Capybara finds Iron, Copper, and Stone patches on the current map seed, collects starter Electric furnaces from the UFO Landing Pad, and brings automated smelting online.',
         controlHint: 'Pause / 1x·2x·4x / Take Over Anytime',
       },
       {
         id: 'autopilot_mall',
         title: 'Automate Gears, Belts & Inserters',
         instruction:
-          'Watch automated drills, smelters, coal steam power, and assemblers come online — then take over and keep expanding the live factory.',
+          'Watch automated drills, Electric furnaces, UFO power, and assembling machines come online — then take over and keep expanding the live factory.',
         controlHint: 'WASD Pauses · Free Zoom · Keep Live Factory',
       },
     ],
@@ -150,15 +150,15 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     title: 'Capytorio Factory Tutorial',
     badge: 'Factory',
     summary:
-      'Mine ore and fresh oranges, lay transport belts, power generators, and automate science packs.',
+      'Mine ore, chop wood and fresh oranges, lay transport belts, power steam engines, and automate science packs.',
     durationLabel: '4 steps · ~2 min',
     launchTarget: 'capytorio',
     steps: [
       {
         id: 'capytorio_mine',
-        title: 'Harvest Ores & Citrus Trees',
+        title: 'Harvest Ores & Grove Trees',
         instruction:
-          'Walk near Iron, Copper, Coal, Stone, or Orange trees and press E (or click/tap) to gather starter materials into your pocket.',
+          'Walk near Iron, Copper, Coal, Stone, or grove trees and press E (or click/tap) to gather starter materials, Wood, and bonus Fresh oranges into your pocket.',
         controlHint: 'WASD Move · E / Click Mine',
       },
       {
@@ -172,7 +172,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'capytorio_power',
         title: 'Craft, Fuel & Inspect Machines',
         instruction:
-          'Press I to open Crafting & Inventory, stand near a Generator and press F to load Coal or Oranges, or click any placed machine to inspect buffers.',
+          'Press I to open Crafting & Inventory, stand near a Steam engine and press F to load Wood, Coal, or Oranges, or click any placed machine to inspect buffers.',
         controlHint: 'I Craft/Bag · F Fuel · V Toggle Camera',
       },
       {

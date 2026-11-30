@@ -5713,7 +5713,7 @@ export class Capytorio3DRenderer {
             }
           }
         }
-        const entryVariant = entry.toolId === entry.baseType ? undefined : entry.toolId;
+        const entryVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
         const canOverlayExisting =
           Boolean(existingAt) &&
           existingAt!.type === entry.baseType &&
@@ -5753,11 +5753,9 @@ export class Capytorio3DRenderer {
             if (!spec) {
               valid = false;
             } else {
-              const stockKey = spec.isBaseMachine ? `m:${spec.baseType}` : `i:${spec.id}`;
+              const stockKey = spec.id;
               const used = _blueprintStockScratch.get(stockKey) ?? 0;
-              const avail = spec.isBaseMachine
-                ? engine.getPocketMachineCount(spec.baseType)
-                : engine.getPocketItemCount(spec.id);
+              const avail = engine.getPocketItemCount(spec.id);
               if (avail - used < 1) {
                 valid = false;
               } else {

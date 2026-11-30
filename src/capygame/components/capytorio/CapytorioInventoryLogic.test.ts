@@ -5,7 +5,6 @@ import path from 'node:path';
 import { CAPYTORIO_RECIPES } from '../../engine/CapytorioData';
 import {
   buildUnifiedInventory,
-  computeMaxCraftableForMachine,
   computeMaxCraftableForRecipe,
   filterCraftCatalog,
   resolveActiveDrawerPediaEntryId,
@@ -18,24 +17,16 @@ import {
 } from './CapytorioLongPress';
 import { resolveContextualHelpPediaTarget } from '../../engine/capytorio/CapytorioStateGuard';
 
-test('Unified Inventory merges buildings and regular items with no duplicates and honors Owned vs All toggle', () => {
+test('Unified Inventory lists buildings and regular items in one pocketItems pool with no duplicates and honors Owned vs All toggle', () => {
   const snap = {
-    pocketMachines: {
-      drill: 4,
-      belt: 24,
-      inserter: 6,
-      furnace: 0,
-      assembler: 0,
-      generator: 2,
-      lab: 0,
-      splitter: 1,
-      tunnel: 0,
-      chest: 0,
-    },
     pocketItems: {
+      electric_mining_drill: 4,
+      transport_belt: 24,
+      inserter: 8,
+      steam_engine: 2,
+      splitter: 1,
       iron_plate: 40,
       copper_plate: 12,
-      inserter: 2, // overlaps with machine ID 'inserter' -> must merge into a single slot (6 + 2 = 8)
       iron_ore: 0,
     },
   };
@@ -50,13 +41,21 @@ test('Unified Inventory merges buildings and regular items with no duplicates an
   );
   assert.equal(ownedRes.ownedCount, ownedRes.entries.length);
 
-  // Deduplication: 'inserter' appears once with combined count 8
+  // Deduplication: 'inserter' appears once with unified pocketItems count 8
   const inserterEntries = ownedRes.entries.filter((e) => e.id === 'inserter');
   assert.equal(inserterEntries.length, 1);
   assert.equal(inserterEntries[0].count, 8);
 
-  // Both machines (e.g. belt) and regular items (e.g. iron_plate) live in the same unified list
-  assert.ok(ownedRes.entries.some((e) => e.kind === 'machine' && e.id === 'belt' && e.count === 24));
+  // Both placeable buildings (e.g. transport_belt) and regular items (e.g. iron_plate) live in the same unified list
+  assert.ok(
+    ownedRes.entries.some(
+      (e) =>
+        e.kind === 'item' &&
+        e.id === 'transport_belt' &&
+        e.placeable?.baseType === 'belt' &&
+        e.count === 24
+    )
+  );
   assert.ok(ownedRes.entries.some((e) => e.kind === 'item' && e.id === 'iron_plate' && e.count === 40));
 
   // All Items toggle: shows all possible catalog items + buildings, with owned items sorted first
@@ -73,13 +72,13 @@ test('Unified Inventory merges buildings and regular items with no duplicates an
     true
   );
 
-  // Search works across both machines and items seamlessly
+  // Search works across both placeable buildings and items seamlessly
   const searchIron = buildUnifiedInventory(snap, { searchQuery: 'iron', showAllItems: false });
   assert.ok(searchIron.entries.some((e) => e.id === 'iron_plate'));
   assert.ok(searchIron.entries.every((e) => e.count > 0));
 });
 
-test('Crafting filter toggles between All unlocked items and currently Craftable items', () => {
+test('Crafting filter toggles between All unlocked items and currently Craftable items across Logistics, Production, and Intermediate tabs', () => {
   const pocketCraftable = CAPYTORIO_RECIPES.filter((r) => r.pocketCraftable && r.unlockedByDefault);
   const pocketItems = {
     iron_plate: 10,
@@ -87,29 +86,44 @@ test('Crafting filter toggles between All unlocked items and currently Craftable
     stone: 0,
   };
 
-  // Iron Gear Wheel requires 2 iron_plate -> craftable (max 5)
-  const gearRecipe = pocketCraftable.find((r) => r.id === 'iron_gear' || r.result === 'iron_gear');
-  assert.ok(gearRecipe, 'iron_gear pocket recipe must exist');
+  // Iron gear wheel requires 2 iron_plate -> craftable (max 5)
+  const gearRecipe = pocketCraftable.find(
+    (r) => r.id === 'iron_gear_wheel' || r.result === 'iron_gear_wheel'
+  );
+  assert.ok(gearRecipe, 'iron_gear_wheel pocket recipe must exist');
   assert.equal(computeMaxCraftableForRecipe(pocketItems, gearRecipe!), 5);
 
-  // Supply Chest requires 2 iron_plate -> craftable (max 5); Generator requires copper_plate -> 0
-  assert.equal(computeMaxCraftableForMachine(pocketItems, 'chest'), 5);
-  assert.equal(computeMaxCraftableForMachine(pocketItems, 'generator'), 0);
+  // Iron chest requires 8 iron_plate -> craftable (max 1); Splitter requires electronic_circuit -> 0
+  const ironChestRecipe = pocketCraftable.find((r) => r.id === 'iron_chest');
+  const splitterRecipe = pocketCraftable.find((r) => r.id === 'splitter');
+  assert.ok(ironChestRecipe && splitterRecipe, 'iron_chest and splitter recipes must exist');
+  assert.equal(computeMaxCraftableForRecipe(pocketItems, ironChestRecipe!), 1);
+  assert.equal(computeMaxCraftableForRecipe(pocketItems, splitterRecipe!), 0);
 
-  const allBuildings = filterCraftCatalog(pocketItems, pocketCraftable, {
-    craftGroup: 'machines',
+  const allLogistics = filterCraftCatalog(pocketItems, pocketCraftable, {
+    craftGroup: 'logistics',
     searchQuery: '',
     showOnlyCraftable: false,
   });
-  const onlyCraftableBuildings = filterCraftCatalog(pocketItems, pocketCraftable, {
-    craftGroup: 'machines',
+  const onlyCraftableLogistics = filterCraftCatalog(pocketItems, pocketCraftable, {
+    craftGroup: 'logistics',
     searchQuery: '',
     showOnlyCraftable: true,
   });
-  assert.equal(allBuildings.machines.length, 10);
-  assert.ok(onlyCraftableBuildings.machines.includes('chest'));
-  assert.ok(!onlyCraftableBuildings.machines.includes('generator'));
-  assert.ok(onlyCraftableBuildings.machines.length < allBuildings.machines.length);
+  assert.ok(allLogistics.recipes.some((r) => r.id === 'iron_chest'));
+  assert.ok(allLogistics.recipes.some((r) => r.id === 'splitter'));
+  assert.ok(onlyCraftableLogistics.recipes.some((r) => r.id === 'iron_chest'));
+  assert.ok(!onlyCraftableLogistics.recipes.some((r) => r.id === 'splitter'));
+  assert.ok(onlyCraftableLogistics.recipes.length < allLogistics.recipes.length);
+
+  const allProduction = filterCraftCatalog(pocketItems, pocketCraftable, {
+    craftGroup: 'production',
+    searchQuery: '',
+    showOnlyCraftable: false,
+  });
+  assert.ok(allProduction.recipes.some((r) => r.id === 'electric_mining_drill'));
+  assert.ok(allProduction.recipes.some((r) => r.id === 'assembling_machine_1'));
+  assert.ok(allProduction.recipes.some((r) => r.id === 'steam_engine'));
 
   const allIntermediate = filterCraftCatalog(pocketItems, pocketCraftable, {
     craftGroup: 'intermediate',
@@ -130,7 +144,7 @@ test('Crafting filter toggles between All unlocked items and currently Craftable
   );
 });
 
-test('CapytorioInventoryCraftDrawer UI guard: no Starter Buildings section and tapping tiles selects without auto-crafting', () => {
+test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machines tab, and tapping tiles selects without auto-crafting', () => {
   const drawerPath = path.resolve(
     process.cwd(),
     'src/capygame/components/capytorio/CapytorioInventoryCraftDrawer.tsx'
@@ -140,6 +154,14 @@ test('CapytorioInventoryCraftDrawer UI guard: no Starter Buildings section and t
   assert.ok(
     !src.includes('Starter Buildings'),
     'Inventory drawer must not separate Starter Buildings from regular inventory'
+  );
+  assert.ok(
+    !src.includes('onCraftMachine'),
+    'Inventory drawer must not reference removed onCraftMachine handler'
+  );
+  assert.ok(
+    !src.includes("id: 'machines'"),
+    'Crafting drawer must not expose a separate machines tab'
   );
   assert.ok(
     src.includes('capytorio-inv-filter-owned') && src.includes('capytorio-inv-filter-all'),
@@ -154,12 +176,12 @@ test('CapytorioInventoryCraftDrawer UI guard: no Starter Buildings section and t
     'Crafting tiles must not auto-craft on context menu / long-press'
   );
 
-  // Verify onCraftMachine / onCraftRecipe are only invoked from explicit Craft buttons, not tile clicks
-  const tileSectionEnd = src.indexOf('Selected Building Ingredient & Craft Action Bar');
+  // Verify onCraftRecipe is only invoked from explicit Craft buttons, not tile clicks
+  const tileSectionEnd = src.indexOf('Selected Recipe Ingredient & Craft Action Bar');
   assert.ok(tileSectionEnd > 0);
   const gridSection = src.slice(0, tileSectionEnd);
   assert.ok(
-    !gridSection.includes('onCraftMachine(') && !gridSection.includes('onCraftRecipe('),
+    !gridSection.includes('onCraftRecipe('),
     'Tapping crafting grid tiles must only select the item and never auto-craft'
   );
   assert.ok(
@@ -334,10 +356,8 @@ test('resolveActiveDrawerPediaEntryId picks the active selected inventory or cra
       drawerTab: 'inventory',
       lastInteractedPane: 'inventory',
       selectedInventoryEntryId: 'iron_plate',
-      selectedTool: 'belt',
-      effectiveCraftKind: 'recipe',
-      detailMachineType: null,
-      detailRecipeResultId: 'iron_gear',
+      selectedTool: 'transport_belt',
+      detailRecipeResultId: 'iron_gear_wheel',
       isLuaTab: false,
     }),
     'iron_plate'
@@ -349,13 +369,11 @@ test('resolveActiveDrawerPediaEntryId picks the active selected inventory or cra
       drawerTab: 'inventory',
       lastInteractedPane: null,
       selectedInventoryEntryId: null,
-      selectedTool: 'drill',
-      effectiveCraftKind: 'recipe',
-      detailMachineType: null,
-      detailRecipeResultId: 'iron_gear',
+      selectedTool: 'electric_mining_drill',
+      detailRecipeResultId: 'iron_gear_wheel',
       isLuaTab: false,
     }),
-    'drill'
+    'electric_mining_drill'
   );
 
   // Mobile Crafting tab resolves selected recipe result
@@ -364,28 +382,24 @@ test('resolveActiveDrawerPediaEntryId picks the active selected inventory or cra
       drawerTab: 'craft',
       lastInteractedPane: null,
       selectedInventoryEntryId: 'iron_plate',
-      selectedTool: 'drill',
-      effectiveCraftKind: 'recipe',
-      detailMachineType: null,
+      selectedTool: 'electric_mining_drill',
       detailRecipeResultId: 'copper_cable',
       isLuaTab: false,
     }),
     'copper_cable'
   );
 
-  // Desktop dual-pane (drawerTab='inventory') after selecting a crafting building
+  // Desktop dual-pane (drawerTab='inventory') after selecting a crafting building recipe
   assert.equal(
     resolveActiveDrawerPediaEntryId({
       drawerTab: 'inventory',
       lastInteractedPane: 'craft',
       selectedInventoryEntryId: 'iron_plate',
-      selectedTool: 'drill',
-      effectiveCraftKind: 'machine',
-      detailMachineType: 'furnace',
-      detailRecipeResultId: null,
+      selectedTool: 'electric_mining_drill',
+      detailRecipeResultId: 'stone_furnace',
       isLuaTab: false,
     }),
-    'furnace'
+    'stone_furnace'
   );
 
   // Mod .lua tab has no crafting entry so falls back to inventory selection
@@ -394,39 +408,37 @@ test('resolveActiveDrawerPediaEntryId picks the active selected inventory or cra
       drawerTab: 'craft',
       lastInteractedPane: 'craft',
       selectedInventoryEntryId: 'copper_plate',
-      selectedTool: 'belt',
-      effectiveCraftKind: 'recipe',
-      detailMachineType: null,
-      detailRecipeResultId: 'iron_gear',
+      selectedTool: 'transport_belt',
+      detailRecipeResultId: 'iron_gear_wheel',
       isLuaTab: true,
     }),
     'copper_plate'
   );
 });
 
-test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (base or variant), pinned building, or selected inventory/craft item', () => {
-  const genTile = { machine: { type: 'generator' } };
-  // 1. Building Inspector modal open on Coal Steam Generator
+test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (starter or variant), pinned building, or selected inventory/craft item', () => {
+  const genTile = { machine: { type: 'generator', variantItemId: 'steam_engine' } };
+  // 1. Building Inspector modal open on Steam engine
   const inspectGen = resolveContextualHelpPediaTarget({
     drawerTab: 'inspect',
     activeDrawerPediaEntryId: null,
-    inspectedMachine: { type: 'generator' },
+    inspectedMachine: { type: 'generator', variantItemId: 'steam_engine' },
     inspectedTile: genTile,
-    fallbackEntryId: 'drill',
+    fallbackEntryId: 'electric_mining_drill',
     fallbackContextInfo: null,
   });
-  assert.equal(inspectGen.entryId, 'generator');
+  assert.equal(inspectGen.entryId, 'steam_engine');
   assert.equal(inspectGen.contextInfo, genTile);
   assert.equal(inspectGen.isContextual, true);
 
-  // 2. Building Inspector modal open on a variant building (Steel Furnace)
+  // 2. Building Inspector modal open on a variant building (Steel furnace)
   const variantTile = { machine: { type: 'furnace', variantItemId: 'steel_furnace' } };
   const inspectVariant = resolveContextualHelpPediaTarget({
     drawerTab: 'inspect',
     activeDrawerPediaEntryId: null,
     inspectedMachine: { type: 'furnace', variantItemId: 'steel_furnace' },
     inspectedTile: variantTile,
-    fallbackEntryId: 'drill',
+    fallbackEntryId: 'electric_mining_drill',
     fallbackContextInfo: null,
   });
   assert.equal(inspectVariant.entryId, 'steel_furnace');
@@ -437,21 +449,21 @@ test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (b
   const pinnedInspect = resolveContextualHelpPediaTarget({
     drawerTab: 'none',
     activeDrawerPediaEntryId: null,
-    inspectedMachine: { type: 'assembler' },
-    inspectedTile: { machine: { type: 'assembler' } },
-    fallbackEntryId: 'drill',
+    inspectedMachine: { type: 'assembler', variantItemId: 'assembling_machine_1' },
+    inspectedTile: { machine: { type: 'assembler', variantItemId: 'assembling_machine_1' } },
+    fallbackEntryId: 'electric_mining_drill',
     fallbackContextInfo: null,
   });
-  assert.equal(pinnedInspect.entryId, 'assembler');
+  assert.equal(pinnedInspect.entryId, 'assembling_machine_1');
   assert.equal(pinnedInspect.isContextual, true);
 
   // 4. Character drawer selected item still wins when inventory/craft is open
   const invSelected = resolveContextualHelpPediaTarget({
     drawerTab: 'inventory',
     activeDrawerPediaEntryId: 'iron_plate',
-    inspectedMachine: { type: 'generator' },
+    inspectedMachine: { type: 'generator', variantItemId: 'steam_engine' },
     inspectedTile: genTile,
-    fallbackEntryId: 'drill',
+    fallbackEntryId: 'electric_mining_drill',
     fallbackContextInfo: null,
   });
   assert.equal(invSelected.entryId, 'iron_plate');
@@ -489,10 +501,10 @@ test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (b
     activeDrawerPediaEntryId: null,
     inspectedMachine: null,
     inspectedTile: null,
-    fallbackEntryId: 'belt',
+    fallbackEntryId: 'transport_belt',
     fallbackContextInfo: genTile,
   });
-  assert.equal(fallback.entryId, 'belt');
+  assert.equal(fallback.entryId, 'transport_belt');
   assert.equal(fallback.contextInfo, genTile);
   assert.equal(fallback.isContextual, false);
 
@@ -550,34 +562,25 @@ test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (b
   assert.equal(staleTutorialsFallback.isContextual, false);
 });
 
-test('resolveInspectedBuildingBuildState computes inventory stock, craftability, queued count, and variant recipe state', () => {
+test('resolveInspectedBuildingBuildState computes unified pocketItems stock, recipe craftability, queued count, and locked tech state', () => {
   const baseSnap = {
-    pocketMachines: {
-      drill: 0,
-      belt: 12,
-      inserter: 2,
-      furnace: 0,
-      assembler: 0,
-      generator: 0,
-      lab: 0,
-      splitter: 0,
-      tunnel: 0,
-      chest: 0,
-    },
     pocketItems: {
+      transport_belt: 12,
+      inserter: 3,
       iron_plate: 20,
+      iron_gear_wheel: 10,
+      pipe: 10,
       copper_plate: 10,
       stone: 10,
-      inserter: 1,
       steel_furnace: 2,
     },
-    unlockedRecipes: ['iron_gear', 'steel_furnace', 'solar_panel'],
+    unlockedRecipes: ['iron_gear_wheel', 'steel_furnace', 'solar_panel', 'steam_engine', 'inserter'],
     craftingQueue: [
       {
         uid: 1,
-        kind: 'machine' as const,
-        resultId: 'generator',
-        resultName: 'Coal Steam Generator',
+        kind: 'recipe' as const,
+        resultId: 'steam_engine',
+        resultName: 'Steam engine',
         remainingCount: 2,
         batchesRemaining: 2,
         progress: 0.2,
@@ -586,29 +589,38 @@ test('resolveInspectedBuildingBuildState computes inventory stock, craftability,
     ],
   };
 
-  // Base building with stock across pocketMachines + pocketItems -> Place More (×3)
-  const inserterState = resolveInspectedBuildingBuildState(baseSnap, { type: 'inserter' });
+  // Starter building with stock in unified pocketItems -> Place More (×3)
+  const inserterState = resolveInspectedBuildingBuildState(baseSnap, {
+    type: 'inserter',
+    variantItemId: 'inserter',
+  });
   assert.equal(inserterState.toolId, 'inserter');
   assert.equal(inserterState.stockCount, 3);
-  assert.equal(inserterState.isVariant, false);
+  assert.equal(inserterState.craftKind, 'recipe');
 
-  // Base building with 0 stock, sufficient ingredients, and 2 queued -> Craft +1 enabled
-  const genState = resolveInspectedBuildingBuildState(baseSnap, { type: 'generator' });
-  assert.equal(genState.toolId, 'generator');
+  // Starter building (Steam engine) with 0 stock, sufficient ingredients, and 2 queued -> Craft +1 enabled
+  const genState = resolveInspectedBuildingBuildState(baseSnap, {
+    type: 'generator',
+    variantItemId: 'steam_engine',
+  });
+  assert.equal(genState.toolId, 'steam_engine');
   assert.equal(genState.stockCount, 0);
   assert.equal(genState.queuedCount, 2);
-  assert.equal(genState.craftKind, 'machine');
+  assert.equal(genState.craftKind, 'recipe');
   assert.equal(genState.canCraft, true);
   assert.ok(genState.maxCraftable >= 1);
   assert.ok(genState.costSummary.length > 0);
 
-  // Base building with 0 stock and 0 ingredients -> Craft disabled with clear Need reason
+  // Starter building with 0 stock and 0 ingredients -> Craft disabled with clear Need reason
   const emptySnap = {
     ...baseSnap,
     pocketItems: {},
     craftingQueue: [],
   };
-  const emptyGenState = resolveInspectedBuildingBuildState(emptySnap, { type: 'generator' });
+  const emptyGenState = resolveInspectedBuildingBuildState(emptySnap, {
+    type: 'generator',
+    variantItemId: 'steam_engine',
+  });
   assert.equal(emptyGenState.stockCount, 0);
   assert.equal(emptyGenState.canCraft, false);
   assert.ok(emptyGenState.unavailableReason?.startsWith('Need '));
@@ -621,6 +633,20 @@ test('resolveInspectedBuildingBuildState computes inventory stock, craftability,
   assert.equal(steelFurnaceInStock.toolId, 'steel_furnace');
   assert.equal(steelFurnaceInStock.isVariant, true);
   assert.equal(steelFurnaceInStock.stockCount, 2);
+
+  // Locked out-of-stock Electric furnace (before advanced_material_processing_2) -> Locked (Tech)
+  const lockedElectricFurnace = resolveInspectedBuildingBuildState(
+    {
+      ...baseSnap,
+      pocketItems: { steel_plate: 20, advanced_circuit: 10, stone_brick: 20 },
+      unlockedRecipes: ['iron_gear_wheel'],
+    },
+    { type: 'furnace', variantItemId: 'electric_furnace' }
+  );
+  assert.equal(lockedElectricFurnace.toolId, 'electric_furnace');
+  assert.equal(lockedElectricFurnace.stockCount, 0);
+  assert.equal(lockedElectricFurnace.canCraft, false);
+  assert.equal(lockedElectricFurnace.unavailableReason, 'Locked (Tech)');
 
   // Variant building with 0 stock and locked tech -> Craft disabled with Locked (Tech)
   const lockedVariant = resolveInspectedBuildingBuildState(
