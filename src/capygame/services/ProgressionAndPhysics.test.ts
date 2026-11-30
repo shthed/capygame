@@ -3662,3 +3662,57 @@ test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo P
   );
 });
 /* capy-dev-only:end */
+
+test('Modular test scripts and scripts/test-changed.mjs map changed files to minimal unit test suites', async () => {
+  const pkgPath = path.resolve(process.cwd(), 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.['test:changed']?.includes('scripts/test-changed.mjs'));
+  assert.ok(pkg.scripts?.['test:unit:core']?.startsWith('tsx --test '));
+  assert.ok(pkg.scripts?.['test:unit:universe']?.startsWith('tsx --test '));
+  assert.ok(pkg.scripts?.['test:unit:capytorio']?.startsWith('tsx --test '));
+  assert.ok(pkg.scripts?.['test:unit:tutorial:soak']?.includes('CAPY_TUTORIAL_FULL_SEEDS=1'));
+
+  const modPath = path.resolve(process.cwd(), 'scripts/test-changed.mjs');
+  const { ALL_UNIT_SUITES, selectTestSuitesForFiles } = (await import(
+    `file://${modPath}`
+  )) as {
+    ALL_UNIT_SUITES: string[];
+    selectTestSuitesForFiles: (files: string[]) => { suites: string[]; reason: string };
+  };
+
+  // Every suite in package.json test:unit must be represented in ALL_UNIT_SUITES
+  const pkgUnitSuites = (pkg.scripts?.['test:unit'] ?? '')
+    .replace(/^tsx --test\s+/, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  assert.deepEqual(
+    [...ALL_UNIT_SUITES].sort(),
+    [...pkgUnitSuites].sort(),
+    'ALL_UNIT_SUITES in scripts/test-changed.mjs must stay synchronized with package.json test:unit'
+  );
+
+  // Audio-only change runs only AudioSynthesisMath.test.ts
+  assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
+    'src/capygame/services/AudioSynthesisMath.test.ts',
+  ]);
+
+  // Starter tutorial change runs only CapytorioStarterTutorial.test.ts
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'])
+      .suites,
+    ['src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts']
+  );
+
+  // Privacy Policy edit runs only SaveAndCloudSync.test.ts
+  assert.deepEqual(selectTestSuitesForFiles(['public/privacy.html']).suites, [
+    'src/capygame/services/SaveAndCloudSync.test.ts',
+  ]);
+
+  // Pure prose doc edit skips unit suites completely
+  assert.deepEqual(selectTestSuitesForFiles(['GAME.md', 'CAPYTORIO.md']).suites, []);
+
+  // Empty diff falls back safely to all suites
+  assert.equal(selectTestSuitesForFiles([]).suites.length, ALL_UNIT_SUITES.length);
+});
+

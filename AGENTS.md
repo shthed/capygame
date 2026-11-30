@@ -13,7 +13,7 @@
 5. **Zero per-frame allocations in hot paths**: Never instantiate `THREE.Vector3`, `THREE.Matrix4`, `THREE.Color`, objects, or arrays inside `requestAnimationFrame` loops, `PlayStyleManager.tick()`, or GPU particle/physics substeps. Reuse module-scoped scratch structs and typed arrays (`Float32Array`).
 6. **Never leave completed items in `TODO.md`**: Remove completed tasks from [`TODO.md`](./TODO.md) immediately rather than checking them off with `[x]`.
 7. **Clear status updates & mobile-friendly formatting**: Give concise live status updates explaining what is being inspected or modified and why (include complexity and ETA for multi-step work). Prefer structured bullet lists over wide multi-column tables in chat and docs so content reads cleanly on mobile screens.
-8. **Verify builds, unit tests, Play Store preflight & clean-room mirror before finishing**: Add or update unit tests for code changes and always run `npm run lint`, `npm run test:unit`, `npm run build`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run` cleanly before opening or updating PRs. Keep `package-lock.json` synchronized as the single lockfile (never leave `bun.lock` behind, and never downgrade `version` or drop `"license"`).
+8. **Verify builds, modular unit tests, Play Store preflight & clean-room mirror before finishing**: Add or update unit tests for code changes. During local iteration, run targeted tests (`npm run test:changed`, `npm run test:unit:capytorio`, `npm run test:unit:core`, or `npm run test:unit:universe`). Before opening or updating PRs, run `npm run lint` and `npm run test:changed` (or full `npm run test:unit` for cross-cutting changes) concurrently, followed by `npm run build:vite` (avoids running `tsc` twice), `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run` (GitHub Actions CI always runs the complete 16-suite `npm run test:unit`). Keep `package-lock.json` synchronized as the single lockfile (never leave `bun.lock` behind, and never downgrade `version` or drop `"license"`).
 9. **Node.js 22 unit-test event-loop hygiene**: Any browser API that keeps Node.js 22's event loop alive when `globalThis.window` is mocked in unit tests (`BroadcastChannel`, `setInterval`, `setTimeout`, `MessageChannel`) MUST call `.unref?.()` and/or be explicitly closed in a `finally` block (e.g., `ProgressionService.resetMultiTabSyncStateForTest()`) so `npm run test:unit` and CI never hang after tests pass.
 10. **SemVer & `CHANGELOG.md` synchronization**: For every non-doc code change, bump `package.json`, `package-lock.json`, `src/capygame/config/appVersion.ts`, `vite.config.ts`, and `twa-manifest.json` (`appVersionName` and `appVersionCode`) using SemVer (`patch` for fixes/perf/CI, `minor` for new features, `major` only when explicitly requested) and add a plain-English `## [X.Y.Z] - YYYY-MM-DD` entry at the top of `CHANGELOG.md` before running verification commands.
 11. **Cold-boot lazy chunk isolation, multi-tab save safety & cloud/privacy hygiene**:
@@ -41,7 +41,7 @@
 | **Multiphysics Engine** | `src/capygame/engine/physics/*.ts` | `@dimforge/rapier3d-compat` Wasm worker, `ContiguousWorldTopology` unified Forest island & Capytorio terrain, XPBD soft-body pads, shallow-water buoyancy |
 | **Audio, Progression, Multi-Tab Sync & Cloud** | `src/capygame/services/*.ts`, `src/services/*.ts` | 3-bus studio Web Audio synthesizer (`AudioService.ts`, `AudioSynthesisMath.ts`), full-profile `capygame-save-bundle-v2` + optimistic multi-tab `capy_game_save_meta_v1` revision guard (`ProgressionService.ts`, `SaveSyncMath.ts`), lazy-loaded GIS Google Drive sync (`CloudSyncService.ts`), Android Play Games bridge & hardware Back sentinel (`NativeBridge.ts`), offline PWA service worker (`public/sw.js`) |
 | **Cloudflare Worker Feedback Relay** | `worker/index.ts`, `worker/feedbackProtocol.ts`, `wrangler.jsonc` | Stateless `POST /api/feedback` relay with isolated `FEEDBACK_RATE_LIMITER` (`namespace_id: "2001"`) creating anonymous issues on `capyboop/capygame` |
-| **E2E, Play Store, CI & Clean Mirror** | `scripts/*.mjs`, `.github/workflows/*.yml`, `twa-manifest.json`, `public/.well-known/assetlinks.json` | Play Store & cold-boot preflight (`verify-playstore-readiness.mjs`), clean-room mirror export (`rebrand-persona.mjs`), headless Playwright 3D E2E (`test-capygame.mjs`), PWA offline test (`test-pwa-offline.mjs`), bot-authored PRs (`open-pr.yml`), Pages `/beta/` & `/pull/<N>/` previews (`deploy-branch.yml`), Cloudflare deploy (`deploy-cloudflare.yml`) |
+| **E2E, Play Store, CI & Clean Mirror** | `scripts/*.mjs`, `.github/workflows/*.yml`, `twa-manifest.json`, `public/.well-known/assetlinks.json` | Play Store & cold-boot preflight (`verify-playstore-readiness.mjs`), smart changed-file test runner (`test-changed.mjs`), clean-room mirror export (`rebrand-persona.mjs`), headless Playwright 3D E2E (`test-capygame.mjs`), PWA offline test (`test-pwa-offline.mjs`), bot-authored PRs (`open-pr.yml`), Pages `/beta/` & `/pull/<N>/` previews (`deploy-branch.yml`), Cloudflare deploy (`deploy-cloudflare.yml`) |
 
 ---
 
@@ -52,8 +52,14 @@ From the repository root:
 ```bash
 npm ci                                  # Clean dependency install
 npm run lint                            # Strict TypeScript check (tsc -p tsconfig.json --noEmit)
-npm run test:unit                       # Fast deterministic unit tests (node:test via tsx, 16 suites)
-npm run build                           # Compile production bundle into dist/
+npm run test:changed                    # Fast modular runner: executes only unit suites matching git-changed files
+npm run test:unit:core                  # Core services & physics unit suites (4 suites)
+npm run test:unit:universe              # Universe, forest, GPU math, routing & tutorial catalog suites (7 suites)
+npm run test:unit:capytorio             # Capytorio factory, logistics, inventory, mapgen & single random-seed tutorial (5 suites; override via CAPY_TUTORIAL_SEED=<N>)
+npm run test:unit                       # Full deterministic unit suite (all 16 suites; single random-seed tutorial by default)
+npm run test:unit:tutorial:soak         # Opt-in 25-seed + 5-preset starter tutorial soak (CAPY_TUTORIAL_FULL_SEEDS=1)
+npm run build:vite                      # Compile production bundle into dist/ without duplicate tsc (after npm run lint)
+npm run build                           # Full tsc + vite production build into dist/
 npm run verify:playstore                # Validate TWA/PWA manifests, assets, <=500 KB chunk budgets & cold-boot preload diet
 node scripts/rebrand-persona.mjs --dry-run # Verify clean-room public mirror export with zero persona leaks
 npm run dev                             # Start Vite dev server on http://localhost:3000
@@ -68,7 +74,7 @@ npm run gallery:capture:zoom            # Capture all 27 logarithmic universe sc
 
 ## 4. Pull Request Workflow
 
-After local verification passes (`npm run lint`, `npm run test:unit`, `npm run build`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run`), push your branch and open or update the PR as `github-actions[bot]`:
+After local verification passes (`npm run lint` + `npm run test:changed` or `npm run test:unit`, `npm run build:vite`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run`), push your branch and open or update the PR as `github-actions[bot]`:
 
 ```bash
 gh workflow run open-pr.yml \
