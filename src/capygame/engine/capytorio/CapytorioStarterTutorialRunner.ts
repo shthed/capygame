@@ -39,6 +39,7 @@ import {
   type StarterTutorialAction,
   type StarterTutorialPlan,
 } from './CapytorioStarterTutorialPlanner';
+import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from './CapytorioLogisticsMath';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 
 export type StarterTutorialSpeed = 1 | 2 | 4;
@@ -156,7 +157,7 @@ type ResourceSubGoal =
   | { kind: 'collect_pad' }
   | {
       kind: 'collect_chest';
-      item: 'iron_plate' | 'copper_plate';
+      item: 'iron_plate' | 'copper_plate' | 'stone';
       chestTile: GridCoord;
       targetPocketCount: number;
       lastChestCount: number;
@@ -171,6 +172,8 @@ type ResourceSubGoal =
       targetPocketCount: number;
       loadedOnce: boolean;
       noOreWaitSec: number;
+      plateStallSec: number;
+      lastPocketPlate: number;
     }
   | {
       kind: 'wait_craft';
@@ -1286,8 +1289,11 @@ export class CapytorioStarterTutorialRunner {
         stopAfterIronChest &&
         act.kind === 'place_machine' &&
         act.machineType === 'chest' &&
-        act.gx === this.plan.supplyChests.ironPlate.gx &&
-        act.gz === this.plan.supplyChests.ironPlate.gz
+        ((act.gx === this.plan.supplyChests.ironPlate.gx &&
+          act.gz === this.plan.supplyChests.ironPlate.gz) ||
+          (this.plan.supplyChests.ironSmelterPlate !== null &&
+            act.gx === this.plan.supplyChests.ironSmelterPlate.gx &&
+            act.gz === this.plan.supplyChests.ironSmelterPlate.gz))
       ) {
         break;
       }
@@ -1362,8 +1368,11 @@ export class CapytorioStarterTutorialRunner {
         !ironChestOnline &&
         act.kind === 'place_machine' &&
         act.machineType === 'chest' &&
-        act.gx === this.plan.supplyChests.ironPlate.gx &&
-        act.gz === this.plan.supplyChests.ironPlate.gz
+        ((act.gx === this.plan.supplyChests.ironPlate.gx &&
+          act.gz === this.plan.supplyChests.ironPlate.gz) ||
+          (this.plan.supplyChests.ironSmelterPlate !== null &&
+            act.gx === this.plan.supplyChests.ironSmelterPlate.gx &&
+            act.gz === this.plan.supplyChests.ironSmelterPlate.gz))
       ) {
         break;
       }
@@ -1402,14 +1411,33 @@ export class CapytorioStarterTutorialRunner {
     return null;
   }
 
-  private getActiveSupplyChestFor(item: 'iron_plate' | 'copper_plate'): GridCoord | null {
+  private getActiveSupplyChestFor(item: 'iron_plate' | 'copper_plate' | 'stone'): GridCoord | null {
     if (!this.plan) return null;
-    const tile =
-      item === 'iron_plate'
-        ? this.plan.supplyChests.ironPlate
-        : this.plan.supplyChests.copperPlate;
-    const m = this.engine.getMachineAt(tile.gx, tile.gz);
-    if (m && isCapytorioStorageChest(m)) return tile;
+    if (item === 'stone') {
+      const stoneTile = this.plan.supplyChests.stone;
+      const sm = this.engine.getMachineAt(stoneTile.gx, stoneTile.gz);
+      if (sm && isCapytorioStorageChest(sm)) return stoneTile;
+    } else if (item === 'iron_plate') {
+      const hubTile = this.plan.supplyChests.ironPlate;
+      const hm = this.engine.getMachineAt(hubTile.gx, hubTile.gz);
+      if (hm && isCapytorioStorageChest(hm)) return hubTile;
+      const smelterTile = this.plan.supplyChests.ironSmelterPlate;
+      if (smelterTile) {
+        const sm = this.engine.getMachineAt(smelterTile.gx, smelterTile.gz);
+        if (sm && isCapytorioStorageChest(sm)) return smelterTile;
+      }
+    } else {
+      const cuTile = this.plan.supplyChests.copperPlate;
+      const cm = this.engine.getMachineAt(cuTile.gx, cuTile.gz);
+      if (cm && isCapytorioStorageChest(cm)) return cuTile;
+    }
+
+    // Also adopt any pre-existing player Storage Chest already stocked with `item`
+    for (const m of this.engine.machines.values()) {
+      if (isCapytorioStorageChest(m) && (m.outputBuffer[item] ?? 0) > 0) {
+        return { gx: m.gx, gz: m.gz };
+      }
+    }
     return null;
   }
 
@@ -1464,8 +1492,27 @@ export class CapytorioStarterTutorialRunner {
     const targetCopper = Math.max(actionReq.copper_plate, phaseReq.copper_plate);
     const targetIron = Math.max(actionReq.iron_plate, phaseReq.iron_plate);
 
-    // Check Stone shortfall first
-    if (targetStone > 0 && this.engine.getPocketItemCount('stone') < targetStone) {
+    // Check Stone shortfall first — collect from our 2-drill Stone Storage Chest once built!
+    const pocketStone = this.engine.getPocketItemCount('stone');
+    if (targetStone > 0 && pocketStone < targetStone) {
+      const stoneChestTile = this.getActiveSupplyChestFor('stone');
+      if (stoneChestTile) {
+        const chestM = this.engine.getMachineAt(stoneChestTile.gx, stoneChestTile.gz)!;
+        const chestCap = Math.max(10, this.engine.getEffectiveChestCapacity(chestM));
+        const cappedTarget = Math.min(targetStone, pocketStone + chestCap);
+        const curChestCount = chestM.outputBuffer.stone ?? 0;
+        this.subGoal = {
+          kind: 'collect_chest',
+          item: 'stone',
+          chestTile: stoneChestTile,
+          targetPocketCount: cappedTarget,
+          lastChestCount: curChestCount,
+          stallSec: 0,
+        };
+        this.setDetail(`Walking to Stone Storage Chest (need ${cappedTarget})`);
+        this.snapshotDirty = true;
+        return false;
+      }
       this.subGoal = {
         kind: 'mine_ore',
         resource: 'stone',
@@ -1519,6 +1566,8 @@ export class CapytorioStarterTutorialRunner {
           targetPocketCount: targetCopper,
           loadedOnce: false,
           noOreWaitSec: 0,
+          plateStallSec: 0,
+          lastPocketPlate: pocketCopper,
         };
         this.setDetail(`Smelting Copper Plates (need ${targetCopper})`);
         this.snapshotDirty = true;
@@ -1589,6 +1638,8 @@ export class CapytorioStarterTutorialRunner {
           targetPocketCount: targetIron,
           loadedOnce: false,
           noOreWaitSec: 0,
+          plateStallSec: 0,
+          lastPocketPlate: pocketIron,
         };
         this.setDetail(`Smelting Iron Plates for this step (need ${targetIron})`);
         this.snapshotDirty = true;
@@ -1653,27 +1704,49 @@ export class CapytorioStarterTutorialRunner {
     return false;
   }
 
+  private isFurnaceDrainedToBelt(gx: number, gz: number): boolean {
+    const m = this.engine.getMachineAt(gx, gz);
+    if (!m || m.type !== 'furnace') return false;
+    const eject = this.engine.getMachineFrontEjectTile(m);
+    const target = this.engine.getMachineAt(eject.targetGx, eject.targetGz);
+    return Boolean(
+      target &&
+        (target.type === 'belt' || target.type === 'splitter' || target.type === 'tunnel')
+    );
+  }
+
   private findActiveFurnaceTileFor(plate: 'iron_plate' | 'copper_plate'): GridCoord | null {
     if (!this.plan) return null;
+    const candidates: GridCoord[] = [];
     if (plate === 'copper_plate') {
       for (let i = 0; i < this.plan.copperSmelterPairs.length; i++) {
         const p = this.plan.copperSmelterPairs[i];
         const m = this.engine.getMachineAt(p.furnaceGx, p.furnaceGz);
-        if (m && m.type === 'furnace') return { gx: p.furnaceGx, gz: p.furnaceGz };
+        if (m && m.type === 'furnace') candidates.push({ gx: p.furnaceGx, gz: p.furnaceGz });
       }
-      return null;
-    }
-    for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
-      const t = this.plan.ironFurnaceTiles[i];
-      const m = this.engine.getMachineAt(t.gx, t.gz);
-      if (m && m.type === 'furnace') return t;
-    }
-    for (const m of this.engine.machines.values()) {
-      if (m.type === 'furnace') {
-        return { gx: m.gx, gz: m.gz };
+    } else {
+      for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
+        const t = this.plan.ironFurnaceTiles[i];
+        const m = this.engine.getMachineAt(t.gx, t.gz);
+        if (m && m.type === 'furnace') candidates.push(t);
+      }
+      for (const m of this.engine.machines.values()) {
+        if (m.type === 'furnace') {
+          candidates.push({ gx: m.gx, gz: m.gz });
+        }
       }
     }
-    return null;
+    if (candidates.length === 0) return null;
+
+    // Strongly prefer a furnace with plates already buffered or NOT draining directly onto a belt
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const m = this.engine.getMachineAt(c.gx, c.gz);
+      if (m && ((m.outputBuffer[plate] ?? 0) > 0 || !this.isFurnaceDrainedToBelt(c.gx, c.gz))) {
+        return c;
+      }
+    }
+    return candidates[0];
   }
 
   private stepSubGoal(scaledDt: number): void {
@@ -1731,12 +1804,26 @@ export class CapytorioStarterTutorialRunner {
       }
       const chest = this.engine.getMachineAt(goal.chestTile.gx, goal.chestTile.gz);
       if (!chest || !isCapytorioStorageChest(chest)) {
-        // Chest itself was removed — trigger upstream repair immediately!
+        // Chest itself was removed — fall back to hand-mining Stone or trigger upstream repair for plates!
         this.subGoal = null;
-        this.diagnoseAndRepairUpstream(goal.item);
+        if (goal.item === 'stone') {
+          this.subGoal = {
+            kind: 'mine_ore',
+            resource: 'stone',
+            tile: this.plan.patches.stone.mineTile,
+            targetPocketCount: goal.targetPocketCount,
+          };
+        } else {
+          this.diagnoseAndRepairUpstream(goal.item);
+        }
         return;
       }
-      const labelName = goal.item === 'iron_plate' ? 'Iron Plate' : 'Copper Plate';
+      const labelName =
+        goal.item === 'stone'
+          ? 'Stone'
+          : goal.item === 'iron_plate'
+            ? 'Iron Plate'
+            : 'Copper Plate';
       const arrived = this.setWalkGoalToGrid(goal.chestTile.gx, goal.chestTile.gz, 4.5, 'smelt');
       if (!arrived) {
         this.setDetail(`Walking to ${labelName} Supply Chest (need ${goal.targetPocketCount})`);
@@ -1762,11 +1849,47 @@ export class CapytorioStarterTutorialRunner {
       // and repair broken links or fall back to direct foundry smelting/hand-mining!
       if (chestCount === 0 && goal.stallSec >= 10) {
         this.subGoal = null;
+        if (goal.item === 'stone') {
+          this.subGoal = {
+            kind: 'mine_ore',
+            resource: 'stone',
+            tile: this.plan.patches.stone.mineTile,
+            targetPocketCount: goal.targetPocketCount,
+          };
+          this.setDetail('Empty Stone chest fallback — hand-mining Stone directly');
+          this.snapshotDirty = true;
+          return;
+        }
         const repaired = this.diagnoseAndRepairUpstream(goal.item);
         if (repaired) {
           this.setDetail(`Empty ${labelName} chest stall — repairing upstream chain`);
           this.snapshotDirty = true;
           return;
+        }
+        // If Hub Iron Chest stalled empty and unrepairable, try the 4-smelter Iron Plate chest first
+        if (
+          goal.item === 'iron_plate' &&
+          this.plan.supplyChests.ironSmelterPlate &&
+          (goal.chestTile.gx !== this.plan.supplyChests.ironSmelterPlate.gx ||
+            goal.chestTile.gz !== this.plan.supplyChests.ironSmelterPlate.gz)
+        ) {
+          const alt = this.engine.getMachineAt(
+            this.plan.supplyChests.ironSmelterPlate.gx,
+            this.plan.supplyChests.ironSmelterPlate.gz
+          );
+          if (alt && isCapytorioStorageChest(alt) && (alt.outputBuffer.iron_plate ?? 0) > 0) {
+            this.subGoal = {
+              kind: 'collect_chest',
+              item: 'iron_plate',
+              chestTile: this.plan.supplyChests.ironSmelterPlate,
+              targetPocketCount: goal.targetPocketCount,
+              lastChestCount: alt.outputBuffer.iron_plate ?? 0,
+              stallSec: 0,
+            };
+            this.setDetail('Collecting Iron Plates from 4-smelter Storage Chest');
+            this.snapshotDirty = true;
+            return;
+          }
         }
         // Fallback: if all links look present or unrepairable without plates, smelt directly!
         const fallbackFurnace =
@@ -1781,6 +1904,8 @@ export class CapytorioStarterTutorialRunner {
             targetPocketCount: goal.targetPocketCount,
             loadedOnce: false,
             noOreWaitSec: 3.0, // Immediately trigger hand-mining if furnace is dry
+            plateStallSec: 0,
+            lastPocketPlate: pocketHave,
           };
           this.setDetail(`Empty ${labelName} chest fallback — smelting plates directly`);
           this.snapshotDirty = true;
@@ -1859,6 +1984,23 @@ export class CapytorioStarterTutorialRunner {
         return;
       }
 
+      // If an active Supply Chest for this plate now exists (e.g. player-built or 4-smelter chest), collect from it!
+      const livePlateChest = this.getActiveSupplyChestFor(goal.plate);
+      if (livePlateChest) {
+        const cm = this.engine.getMachineAt(livePlateChest.gx, livePlateChest.gz);
+        if (cm && isCapytorioStorageChest(cm) && (cm.outputBuffer[goal.plate] ?? 0) > 0) {
+          this.subGoal = {
+            kind: 'collect_chest',
+            item: goal.plate,
+            chestTile: livePlateChest,
+            targetPocketCount: goal.targetPocketCount,
+            lastChestCount: cm.outputBuffer[goal.plate] ?? 0,
+            stallSec: 0,
+          };
+          return;
+        }
+      }
+
       const furnace = this.engine.getMachineAt(goal.furnaceTile.gx, goal.furnaceTile.gz);
       if (!furnace || furnace.type !== 'furnace') {
         this.subGoal = null;
@@ -1873,13 +2015,16 @@ export class CapytorioStarterTutorialRunner {
       const drillPatch =
         goal.ore === 'iron_ore' ? this.plan.patches.iron_ore : this.plan.patches.copper_ore;
       const pipelineConnected = this.isOrePipelineConnected(goal.ore);
-      if (inFurnaceInput > 0 || inFurnaceOutput > 0 || haveOre > 0) {
+      const furnaceHasLiveFeed =
+        inFurnaceInput > 0 || inFurnaceOutput > 0 || haveOre > 0 || furnace.craftProgress > 0;
+      if (furnaceHasLiveFeed) {
         goal.noOreWaitSec = 0;
       } else if (pipelineConnected) {
         goal.noOreWaitSec += scaledDt;
       }
       const needsHandMinedOre =
         (!pipelineConnected || goal.noOreWaitSec >= 3.0) &&
+        !furnaceHasLiveFeed &&
         inFurnaceInput + inFurnaceOutput + haveOre < shortage;
 
       if (needsHandMinedOre) {
@@ -1936,8 +2081,13 @@ export class CapytorioStarterTutorialRunner {
         }
       }
 
-      // Collect smelted plates strictly from bootstrap foundry output buffers (NEVER off belts!)
+      // Collect smelted plates from furnace output buffers (and any direct-eject Storage Chest in front!)
       this.engine.takeMachineOutputsToPocket(goal.furnaceTile.gx, goal.furnaceTile.gz);
+      const eject = this.engine.getMachineFrontEjectTile(furnace);
+      const ejectTarget = this.engine.getMachineAt(eject.targetGx, eject.targetGz);
+      if (ejectTarget && isCapytorioStorageChest(ejectTarget)) {
+        this.engine.takeMachineOutputsToPocket(ejectTarget.gx, ejectTarget.gz);
+      }
       if (goal.plate === 'iron_plate') {
         for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
           const ft = this.plan.ironFurnaceTiles[i];
@@ -1950,7 +2100,51 @@ export class CapytorioStarterTutorialRunner {
         }
       }
 
-      const nowHave = this.engine.getPocketItemCount(goal.plate);
+      let nowHave = this.engine.getPocketItemCount(goal.plate);
+      if (nowHave > goal.lastPocketPlate) {
+        goal.lastPocketPlate = nowHave;
+        goal.plateStallSec = 0;
+      } else {
+        goal.plateStallSec += scaledDt;
+      }
+
+      // Anti-stall recovery for pre-existing player belt-draining furnaces: if a player's furnace
+      // immediately ejects every smelted plate straight onto a belt (leaving furnace outputBuffer at 0),
+      // collect the freshly ejected plates along its immediate output belt instead of freezing at 0/N!
+      if (
+        goal.plateStallSec >= 2.5 &&
+        (furnace.outputBuffer[goal.plate] ?? 0) === 0 &&
+        ejectTarget &&
+        (ejectTarget.type === 'belt' || ejectTarget.type === 'splitter' || ejectTarget.type === 'tunnel')
+      ) {
+        let curGx = ejectTarget.gx;
+        let curGz = ejectTarget.gz;
+        const visited = new Set<string>();
+        for (let step = 0; step < 10 && nowHave < goal.targetPocketCount; step++) {
+          const k = tileKey(curGx, curGz);
+          if (visited.has(k)) break;
+          visited.add(k);
+          const bm = this.engine.getMachineAt(curGx, curGz);
+          if (!bm) break;
+          if (isCapytorioStorageChest(bm)) {
+            this.engine.takeMachineOutputsToPocket(bm.gx, bm.gz);
+            nowHave = this.engine.getPocketItemCount(goal.plate);
+            break;
+          }
+          if (bm.beltItems.some((bi) => bi.item === goal.plate)) {
+            this.engine.pickupItemsAtTile(bm.gx, bm.gz);
+            nowHave = this.engine.getPocketItemCount(goal.plate);
+          }
+          if (bm.type !== 'belt' && bm.type !== 'splitter' && bm.type !== 'tunnel') break;
+          curGx = bm.gx + CAPYTORIO_DIR_DX[bm.dir];
+          curGz = bm.gz + CAPYTORIO_DIR_DZ[bm.dir];
+        }
+        if (nowHave > goal.lastPocketPlate) {
+          goal.lastPocketPlate = nowHave;
+          goal.plateStallSec = 0;
+        }
+      }
+
       this.setDetail(
         `Smelting ${goal.plate.replace('_', ' ')}s (${Math.min(nowHave, goal.targetPocketCount)}/${goal.targetPocketCount})`
       );
