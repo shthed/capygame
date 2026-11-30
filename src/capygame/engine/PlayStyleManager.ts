@@ -497,7 +497,7 @@ export interface GameEventCallbacks {
   onForestSpecimenDiscovered?: (specimenId: ForestMicroSpecimenId, label: string) => void;
   onBountyEvent?: (eventType: BountyEventType, amount?: number) => void;
   onCapytorioChange?: (snap: CapytorioUiSnapshot) => void;
-  onCapytorioFactorySaved?: (serialized: CapytorioSerializedState) => void;
+  onCapytorioFactorySaved?: (serialized: CapytorioSerializedState, immediate?: boolean) => void;
   onCapytorioStarterTutorialUpdate?: (snapshot: StarterTutorialSnapshot) => void;
 }
 
@@ -982,6 +982,8 @@ export class PlayStyleManager {
   private capytorioUiAccum: number = 0;
   private capytorioAutoSaveDirty: boolean = false;
   private capytorioAutoSaveTimer: number = 0;
+  private capytorioSimDirty: boolean = false;
+  private capytorioSimSaveTimer: number = 0;
   private capytorioIdleSaveCancel: (() => void) | null = null;
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
@@ -1088,6 +1090,7 @@ export class PlayStyleManager {
       },
       onCraftQueueCompleted: () => {
         AudioService.playCapytorioCraftQueue('complete');
+        this.markCapytorioDirty();
       },
       onScoreChanged: (score) => {
         this.awardProgress(0, 'capytorio', score);
@@ -3087,6 +3090,7 @@ export class PlayStyleManager {
         }
         this.syncCapytorioConfigMultipliers();
         this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+        this.noteCapytorioSimulationStepped(dt);
         this.ensureCapytorioRenderer()?.sync(
           this.capytorioEngine,
           state.airPosX,
@@ -3242,11 +3246,19 @@ export class PlayStyleManager {
     }
   }
 
+  private noteCapytorioSimulationStepped(dt: number): void {
+    if (!this.capytorioEngine) return;
+    if (this.capytorioEngine.machines.size > 0 || this.capytorioEngine.craftingQueue.length > 0) {
+      this.capytorioSimDirty = true;
+      this.capytorioSimSaveTimer += dt;
+    }
+  }
+
   private scheduleIdleCapytorioAutosave(): void {
     if (
       this.disposed ||
       !this.capytorioEngine ||
-      !this.capytorioAutoSaveDirty ||
+      (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
       ProgressionService.isAutosavePaused()
     ) {
       return;
@@ -3259,14 +3271,16 @@ export class PlayStyleManager {
       if (
         this.disposed ||
         !this.capytorioEngine ||
-        !this.capytorioAutoSaveDirty ||
+        (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
         ProgressionService.isAutosavePaused()
       ) {
         return;
       }
       this.capytorioAutoSaveDirty = false;
       this.capytorioAutoSaveTimer = 0;
-      this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize());
+      this.capytorioSimDirty = false;
+      this.capytorioSimSaveTimer = 0;
+      this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), false);
     };
     const win = typeof window !== 'undefined' ? window : null;
     const reqIdle =
@@ -3298,14 +3312,16 @@ export class PlayStyleManager {
     this.cancelIdleCapytorioAutosave();
     if (
       !this.capytorioEngine ||
-      !this.capytorioAutoSaveDirty ||
+      (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
       ProgressionService.isAutosavePaused()
     ) {
       return false;
     }
     this.capytorioAutoSaveDirty = false;
     this.capytorioAutoSaveTimer = 0;
-    this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize());
+    this.capytorioSimDirty = false;
+    this.capytorioSimSaveTimer = 0;
+    this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), true);
     return true;
   }
 
@@ -3318,6 +3334,8 @@ export class PlayStyleManager {
     this.cancelIdleCapytorioAutosave();
     this.capytorioAutoSaveDirty = false;
     this.capytorioAutoSaveTimer = 0;
+    this.capytorioSimDirty = false;
+    this.capytorioSimSaveTimer = 0;
   }
 
   private ensureCosmicBuilderLoaded(): Promise<CosmicUniverseBuilder | null> {
@@ -3867,6 +3885,7 @@ export class PlayStyleManager {
       if (this.capytorioEngine) {
         this.syncCapytorioConfigMultipliers();
         this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+        this.noteCapytorioSimulationStepped(dt);
         const padDeploy01 = computeLandingPadDeployProgress01(
           sample.phase,
           sample.phaseProgress01,
@@ -13884,6 +13903,7 @@ export class PlayStyleManager {
       ? this.capytorioStarterTutorial.getSpeed()
       : 1;
     this.capytorioEngine.step(dt * activeTutorialSimSpeed, this.capytorioStepCallbacks);
+    this.noteCapytorioSimulationStepped(dt);
     const activeAltitudeRadius =
       this.getCapytorioCameraMode() === 'oblique'
         ? evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist).altitudeRadius
@@ -13924,6 +13944,9 @@ export class PlayStyleManager {
         this.capytorioAutoSaveTimer = 0;
         this.scheduleIdleCapytorioAutosave();
       }
+    } else if (this.capytorioSimDirty && this.capytorioSimSaveTimer >= 10.0) {
+      this.capytorioSimSaveTimer = 0;
+      this.scheduleIdleCapytorioAutosave();
     }
   }
 

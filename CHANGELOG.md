@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.5] - 2026-11-30
+
+- Guaranteed live game and Capytorio factory state (including filled machine output buffers, input buffers, belt items, and craft queues) are persisted synchronously to `localStorage` before the browser reloads or unloads (`beforeunload`, `pagehide`, and `visibilitychange` when hidden), while preserving optimistic multi-tab revision protection so stale tabs never overwrite newer saves or resurrect deleted data (`ProgressionService.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`).
+- Added passive Capytorio factory simulation dirty tracking with zero per-frame allocations and automatic 10-second off-frame checkpoints (`requestIdleCallback`), fixed `onCapytorioFactorySaved` to write synchronously on immediate unload flushes instead of deferring inside an async React state updater, and marked completed pocket crafts dirty immediately.
+
 ## [1.31.4] - 2026-11-30
 
 - Added modular unit-test scripts (`test:unit:core`, `test:unit:universe`, `test:unit:capytorio`, `test:unit:tutorial:soak`) and a smart changed-file test runner (`npm run test:changed` via `scripts/test-changed.mjs`) so local development only runs relevant suites while keeping full CI coverage intact.
