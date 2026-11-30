@@ -37,6 +37,7 @@ export const DEV_ONLY_RELATIVE_PATHS = new Set([
   '.github/workflows/cleanup-closed-pr.yml',
   '.github/workflows/open-pr.yml',
   '.github/scripts',
+  'docs/ai',
   'docs/sync',
 ]);
 

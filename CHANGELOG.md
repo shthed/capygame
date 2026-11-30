@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.2] - 2026-11-30
+
+- Added internal development roadmap documentation and excluded internal dev planning files from public mirror exports.
+
 ## [1.31.1] - 2026-11-30
 
 - Added dedicated [`CAPYTORIO.md`](./CAPYTORIO.md) documenting the complete Capytorio subgame architecture, lazy-loaded Vite chunk boundaries, Factorio Lua recipes/techs, WASM Nauvis mapgen, Smart Starter-Factory Autopilot tutorial, unified Capypedia/HUD drawers, controls, persistence, and unit tests.
