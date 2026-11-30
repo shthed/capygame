@@ -736,6 +736,8 @@ export class PlayStyleManager {
   private lastCapytorioPointerNdcX: number = 0;
   private lastCapytorioPointerNdcY: number = 0;
   private hasCapytorioPointerNdc: boolean = false;
+  private capytorioInspectDragActive: boolean = false;
+  private readonly capytorioUfoHitScratch: THREE.Intersection[] = [];
   private selectableCapyGroup = new THREE.Group();
   private selectableCapyRings: THREE.Mesh[] = [];
   private selectableCapyHitMeshes: THREE.Object3D[] = [];
@@ -7144,20 +7146,25 @@ export class PlayStyleManager {
     _raycaster.setFromCamera(_capyPointerNdc, this.camera);
     let nextGx: number;
     let nextGz: number;
-    const hitUfoOnPad = (() => {
-      if (
-        this.ufoFlightState.phase !== 'parked_on_ground' ||
-        !this.chronoVessel?.root.visible ||
-        !this.chronoVessel.hitMesh
-      ) {
-        return false;
-      }
+    let hitUfoOnPad = false;
+    if (
+      this.ufoFlightState.phase === 'parked_on_ground' &&
+      this.chronoVessel?.root.visible &&
+      this.chronoVessel.hitMesh
+    ) {
       const site = this.ufoFlightState.site;
       const ufoGx = worldToCapytorioGridX(site.padX);
       const ufoGz = worldToCapytorioGridZ(site.padZ);
-      if (Math.abs(ufoGx) > 1 || Math.abs(ufoGz) > 1) return false;
-      return _raycaster.intersectObject(this.chronoVessel.hitMesh, false).length > 0;
-    })();
+      if (Math.abs(ufoGx) <= 1 && Math.abs(ufoGz) <= 1) {
+        this.capytorioUfoHitScratch.length = 0;
+        _raycaster.intersectObject(this.chronoVessel.hitMesh, false, this.capytorioUfoHitScratch);
+        hitUfoOnPad = this.capytorioUfoHitScratch.length > 0;
+      }
+    }
+    const isInspectHover =
+      !this.capytorioEngine.selectedTool ||
+      this.capytorioEngine.selectedTool === 'mine' ||
+      this.capytorioEngine.selectedTool === 'inspect';
     if (hitUfoOnPad) {
       nextGx = 0;
       nextGz = 0;
@@ -7166,10 +7173,6 @@ export class PlayStyleManager {
       if (!hit) return;
       nextGx = worldToCapytorioGridX(_capyGroundHit.x);
       nextGz = worldToCapytorioGridZ(_capyGroundHit.z);
-      const isInspectHover =
-        !this.capytorioEngine.selectedTool ||
-        this.capytorioEngine.selectedTool === 'mine' ||
-        this.capytorioEngine.selectedTool === 'inspect';
       if (
         isInspectHover &&
         Math.abs(nextGx) <= 1 &&
@@ -7180,18 +7183,64 @@ export class PlayStyleManager {
         nextGz = 0;
       }
     }
-    if (
+    const hoveredChanged =
       nextGx !== this.capytorioEngine.hoveredGx ||
-      nextGz !== this.capytorioEngine.hoveredGz
-    ) {
+      nextGz !== this.capytorioEngine.hoveredGz;
+    if (hoveredChanged) {
       this.capytorioEngine.hoveredGx = nextGx;
       this.capytorioEngine.hoveredGz = nextGz;
+    }
+    let inspectChanged = false;
+    if (
+      this.capytorioInspectDragActive &&
+      isInspectHover &&
+      this.capytorioEngine.clipboardToolState === 'off'
+    ) {
+      const targetMachine = this.capytorioEngine.getMachineAt(nextGx, nextGz);
+      const targetGx = targetMachine ? targetMachine.gx : nextGx;
+      const targetGz = targetMachine ? targetMachine.gz : nextGz;
+      const curInsp = this.capytorioEngine.inspectedTile;
+      if (!curInsp || curInsp.gx !== targetGx || curInsp.gz !== targetGz) {
+        this.capytorioEngine.inspectTileAt(nextGx, nextGz);
+        inspectChanged = true;
+      }
+    }
+    if (hoveredChanged || inspectChanged) {
+      this.emitCapytorioSnapshot();
+    }
+  }
+
+  public setCapytorioInspectDragActive(active: boolean): void {
+    if (this.capytorioInspectDragActive === active) return;
+    this.capytorioInspectDragActive = active;
+    if (
+      !active ||
+      !this.capytorioEngine ||
+      this.currentMode !== 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.ufoFlightState.phase === 'air_flight' ||
+      this.capytorioEngine.clipboardToolState !== 'off'
+    ) {
+      return;
+    }
+    const tool = this.capytorioEngine.selectedTool;
+    const isInspectMode = !tool || tool === 'mine' || tool === 'inspect';
+    if (!isInspectMode) return;
+    const gx = this.capytorioEngine.hoveredGx;
+    const gz = this.capytorioEngine.hoveredGz;
+    const targetMachine = this.capytorioEngine.getMachineAt(gx, gz);
+    const targetGx = targetMachine ? targetMachine.gx : gx;
+    const targetGz = targetMachine ? targetMachine.gz : gz;
+    const curInsp = this.capytorioEngine.inspectedTile;
+    if (!curInsp || curInsp.gx !== targetGx || curInsp.gz !== targetGz) {
+      this.capytorioEngine.inspectTileAt(gx, gz);
       this.emitCapytorioSnapshot();
     }
   }
 
   public clearCapytorioPointerHover(): void {
     this.hasCapytorioPointerNdc = false;
+    this.capytorioInspectDragActive = false;
   }
 
   public isNdcInsideCapytorioBlueprint(
@@ -13897,6 +13946,18 @@ export class PlayStyleManager {
         }
       }
       this.capytorioEngine.syncPasteGhostForHeroMovement(heroGx, heroGz, ptrGx, ptrGz);
+    }
+
+    if (
+      this.capytorioInspectDragActive &&
+      this.hasCapytorioPointerNdc &&
+      this.capytorioEngine.clipboardToolState === 'off' &&
+      heroMoveDx * heroMoveDx + heroMoveDz * heroMoveDz > 0.0001
+    ) {
+      this.updateCapytorioHoverFromNdc(
+        this.lastCapytorioPointerNdcX,
+        this.lastCapytorioPointerNdcY
+      );
     }
 
     // Friendly auto-pickup from adjacent chests, furnaces & assemblers

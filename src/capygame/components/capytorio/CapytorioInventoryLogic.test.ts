@@ -700,4 +700,29 @@ test('Capytorio Inspect interaction guard: single tap pins any building in top-r
     /m\.type === 'splitter' \? 'capytorio-info-configure-btn' : 'capytorio-info-open-btn'/,
     'CapytorioEntityInfoPanel must expose the Open full inspector button on belts and underground belts'
   );
+  // Hold-and-drag with Inspect tool continuously selects tiles under pointer while walking
+  const viewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(
+    viewSrc,
+    /setCapytorioInspectDragActive\(true\)/,
+    'CapyGameView must enable live inspect drag-selection when dragging past the 6px threshold'
+  );
+  assert.match(
+    viewSrc,
+    /setCapytorioInspectDragActive\(false\)/,
+    'CapyGameView must clear inspect drag-selection on pointer release'
+  );
+  assert.match(
+    managerSrc,
+    /this\.capytorioInspectDragActive &&\s*isInspectHover &&/,
+    'PlayStyleManager must update inspectedTile live during Inspect hold-and-drag'
+  );
+  assert.match(
+    managerSrc,
+    /this\.capytorioInspectDragActive &&\s*this\.hasCapytorioPointerNdc &&/,
+    'PlayStyleManager must continuously re-raycast and select tiles while walking with Inspect held'
+  );
 });

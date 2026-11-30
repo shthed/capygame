@@ -3236,6 +3236,15 @@ export const CapyGameView: React.FC = () => {
       g.maxDist = dist;
     }
 
+    if (
+      dist > 6 &&
+      managerRef.current.currentMode === 'capytorio' &&
+      managerRef.current.cosmicStage === 'playing' &&
+      !managerRef.current.getUniverseScaleTelemetry().active
+    ) {
+      managerRef.current.setCapytorioInspectDragActive(true);
+    }
+
     if (g.pointerType === 'mouse' && gameSettingsRef.current.mouselookEnabled !== false) {
       if (!isFreeMouselookRef.current && (stepDx !== 0 || stepDy !== 0)) {
         managerRef.current.applyMouseLookDelta(stepDx, stepDy);
@@ -3274,6 +3283,7 @@ export const CapyGameView: React.FC = () => {
   const handleCanvasPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = pointerGestureRef.current;
     if (g.pointerId !== e.pointerId) return;
+    managerRef.current?.setCapytorioInspectDragActive(false);
     if (activePointerCaptureIdRef.current === e.pointerId) {
       activePointerCaptureIdRef.current = null;
     }
