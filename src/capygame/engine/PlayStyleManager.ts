@@ -142,6 +142,8 @@ import {
 } from './ChronoVesselRig';
 import type { ForestBuilderHost } from './ForestDistrictBuilders';
 import {
+  CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS,
+  CAPYTORIO_WALK_HOME_STOP_RADIUS,
   UFO_AIR_CRUISE_ALTITUDE_Y,
   UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
   UFO_CAPYTORIO_PAD_SNAP_RADIUS,
@@ -169,6 +171,7 @@ import {
   computeUfoApproachY,
   computeUfoRestingY,
   createAirFlightCameraPoseScratch,
+  createCapytorioWalkHomeTargetScratch,
   createUfoFlightSample,
   createUfoFlightState,
   PLANET_HEMISPHERE_YAW_CAPYTORIO,
@@ -179,6 +182,7 @@ import {
   isNearParkedUfo,
   isUfoCloseEnoughToLand,
   isUfoHighEnoughForOrbit,
+  resolveCapytorioWalkHomeTarget,
   resolvePlanetHemisphereFromOrbitYaw,
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
@@ -187,6 +191,7 @@ import {
   stepAirFlightKinematics,
   stepUfoFlightSequence,
   type AirFlightCameraPoseScratch,
+  type CapytorioWalkHomeTargetScratch,
   type PlanetHemisphereId,
   type UfoFlightPhase,
   type UfoFlightSample,
@@ -614,6 +619,8 @@ export class PlayStyleManager {
   private ufoCanEnterOrbitCached: boolean = false;
   private ufoFlyingHomeActive: boolean = false;
   private capytorioWalkHomeActive: boolean = false;
+  private readonly capytorioWalkHomeTargetScratch: CapytorioWalkHomeTargetScratch =
+    createCapytorioWalkHomeTargetScratch();
   private ufoAltitudeMetersCached: number = 0;
   private ufoLastPublishedAltLabel: string = '';
   private ufoAltitudeTelemetryAccum: number = 0;
@@ -2324,16 +2331,32 @@ export class PlayStyleManager {
       return true;
     }
 
-    // While walking on foot in Capytorio, Home quickly sprints the Capybara back to the Landing Pad
+    // While walking on foot in Capytorio, Home sprints the Capybara back to wherever the UFO is landed
+    // (which matches the Landing Pad when parked at (0, 0), or the field landing spot when parked away)
     if (
       this.currentMode === 'capytorio' &&
       !this.seamlessZoomActive &&
       !this.isUfoSequenceActive()
     ) {
-      const distHome = Math.hypot(this.heroLocalPos.x, this.heroLocalPos.z - 4.35);
-      if (distHome <= 1.4) {
+      const target = resolveCapytorioWalkHomeTarget(
+        this.ufoFlightState.site,
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        this.capytorioWalkHomeTargetScratch
+      );
+      const distToUfo = Math.hypot(
+        this.heroLocalPos.x - target.targetLocalX,
+        this.heroLocalPos.z - target.targetLocalZ
+      );
+      const distToDisembark = Math.hypot(
+        this.heroLocalPos.x - target.disembarkLocalX,
+        this.heroLocalPos.z - target.disembarkLocalZ
+      );
+      if (distToUfo <= CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS || distToDisembark <= 1.4) {
         this.capytorioWalkHomeActive = false;
-        this.callbacks.onModeNotification?.('Already at Home Landing Pad.');
+        this.callbacks.onModeNotification?.(
+          target.isOnLandingPad ? 'Already at Home Landing Pad.' : 'Already at landed UFO.'
+        );
         return true;
       }
       this.capytorioWalkHomeActive = true;
@@ -2341,7 +2364,9 @@ export class PlayStyleManager {
       NativeBridge.haptic('tick');
       this.syncUfoDomDataset();
       this.emitTelemetry();
-      this.callbacks.onModeNotification?.('Running back to Home Landing Pad…');
+      this.callbacks.onModeNotification?.(
+        target.isOnLandingPad ? 'Running back to Home Landing Pad…' : 'Running back to landed UFO…'
+      );
       return true;
     }
 
@@ -13832,22 +13857,33 @@ export class PlayStyleManager {
         this.emitTelemetry();
         this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
       } else {
-        const homeX = 0;
-        const homeZ = 4.35;
-        const dx = homeX - this.heroLocalPos.x;
-        const dz = homeZ - this.heroLocalPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist <= 1.2) {
+        const target = resolveCapytorioWalkHomeTarget(
+          this.ufoFlightState.site,
+          CAPYTORIO_WORLD_ORIGIN_X,
+          CAPYTORIO_WORLD_ORIGIN_Z,
+          this.capytorioWalkHomeTargetScratch
+        );
+        const dx = target.targetLocalX - this.heroLocalPos.x;
+        const dz = target.targetLocalZ - this.heroLocalPos.z;
+        const distToUfo = Math.hypot(dx, dz);
+        const distToDisembark = Math.hypot(
+          target.disembarkLocalX - this.heroLocalPos.x,
+          target.disembarkLocalZ - this.heroLocalPos.z
+        );
+        if (distToUfo <= CAPYTORIO_WALK_HOME_STOP_RADIUS || distToDisembark <= 1.2) {
           this.capytorioWalkHomeActive = false;
           this.resetCapyLegs(this.heroCapy, dt);
           this.syncUfoDomDataset();
           this.emitTelemetry();
-          this.callbacks.onModeNotification?.('Arrived at Home Landing Pad.');
+          this.callbacks.onModeNotification?.(
+            target.isOnLandingPad ? 'Arrived at Home Landing Pad.' : 'Arrived at landed UFO.'
+          );
         } else {
           const runHomeSpeed = Math.max(moveSpeed * 1.9, 26.0);
-          const stepDist = Math.min(dist, runHomeSpeed * dt);
-          this.heroLocalPos.x += (dx / dist) * stepDist;
-          this.heroLocalPos.z += (dz / dist) * stepDist;
+          const remainingToRim = Math.max(0.05, distToUfo - 4.35);
+          const stepDist = Math.min(remainingToRim, runHomeSpeed * dt);
+          this.heroLocalPos.x += (dx / distToUfo) * stepDist;
+          this.heroLocalPos.z += (dz / distToUfo) * stepDist;
           this.heroYaw = Math.atan2(dx, dz);
           this.heroCapy.rotation.y = this.heroYaw;
           this.animateCapyLegs(this.heroCapy, dt, 18, 1);
