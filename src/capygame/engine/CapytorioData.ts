@@ -55,9 +55,123 @@ export interface CapytorioItemMeta {
     | 'science'
     | 'rocket';
   shape?: CapytorioItemShape;
+  isFluid?: boolean;
   colorHex: number;
   cssColor: string;
 }
+
+export const CAPYTORIO_FLUID_IDS = [
+  'water',
+  'steam',
+  'crude_oil',
+  'heavy_oil',
+  'light_oil',
+  'petroleum_gas',
+  'lubricant',
+  'sulfuric_acid',
+] as const;
+
+export type CapytorioFluidId = (typeof CAPYTORIO_FLUID_IDS)[number];
+
+export interface CapytorioFluidSpec {
+  id: CapytorioFluidId;
+  name: string;
+  shortName: string;
+  defaultTemperature: number;
+  maxTemperature: number;
+  colorHex: number;
+  cssColor: string;
+}
+
+export const CAPYTORIO_FLUID_SPECS: Readonly<Record<CapytorioFluidId, CapytorioFluidSpec>> = {
+  water: {
+    id: 'water',
+    name: 'Water',
+    shortName: 'Water',
+    defaultTemperature: 15,
+    maxTemperature: 100,
+    colorHex: 0x0088cc,
+    cssColor: '#0088cc',
+  },
+  steam: {
+    id: 'steam',
+    name: 'Steam',
+    shortName: 'Steam',
+    defaultTemperature: 165,
+    maxTemperature: 500,
+    colorHex: 0xe2e8f0,
+    cssColor: '#e2e8f0',
+  },
+  crude_oil: {
+    id: 'crude_oil',
+    name: 'Crude oil',
+    shortName: 'Crude oil',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0x1e1b24,
+    cssColor: '#4c1d95',
+  },
+  heavy_oil: {
+    id: 'heavy_oil',
+    name: 'Heavy oil',
+    shortName: 'Heavy oil',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0xb45309,
+    cssColor: '#b45309',
+  },
+  light_oil: {
+    id: 'light_oil',
+    name: 'Light oil',
+    shortName: 'Light oil',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0xd97706,
+    cssColor: '#d97706',
+  },
+  petroleum_gas: {
+    id: 'petroleum_gas',
+    name: 'Petroleum gas',
+    shortName: 'Petrol gas',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0x9333ea,
+    cssColor: '#9333ea',
+  },
+  lubricant: {
+    id: 'lubricant',
+    name: 'Lubricant',
+    shortName: 'Lubricant',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0x16a34a,
+    cssColor: '#16a34a',
+  },
+  sulfuric_acid: {
+    id: 'sulfuric_acid',
+    name: 'Sulfuric acid',
+    shortName: 'Sulf acid',
+    defaultTemperature: 25,
+    maxTemperature: 100,
+    colorHex: 0xeab308,
+    cssColor: '#eab308',
+  },
+};
+
+export function isCapytorioFluidId(id: string | null | undefined): id is CapytorioFluidId {
+  return Boolean(id && Object.prototype.hasOwnProperty.call(CAPYTORIO_FLUID_SPECS, id));
+}
+
+export function getCapytorioFluidSpec(id: string | null | undefined): CapytorioFluidSpec | null {
+  return isCapytorioFluidId(id) ? CAPYTORIO_FLUID_SPECS[id] : null;
+}
+
+export const CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN = 10; // Center-to-center max distance (9-tile gap)
+export const CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN: Readonly<Record<string, number>> = {
+  underground_belt: 5,
+  fast_underground_belt: 7,
+  express_underground_belt: 9,
+};
 
 export interface CapytorioPlaceableMapping {
   baseType: CapytorioMachineType;
@@ -117,6 +231,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
   pipe_to_ground: { baseType: 'chest', tierMult: 1.0, tintHex: 0x64748b },
   pump: { baseType: 'chest', tierMult: 1.5, tintHex: 0x0ea5e9 },
+  storage_tank: { baseType: 'chest', tierMult: 1.5, tintHex: 0x0284c7 },
   oil_refinery: { baseType: 'assembler', tierMult: 2.0, tintHex: 0x334155 },
   chemical_plant: { baseType: 'assembler', tierMult: 1.8, tintHex: 0x06b6d4 },
   centrifuge: { baseType: 'assembler', tierMult: 2.2, tintHex: 0x22c55e },
@@ -271,11 +386,36 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'substation',
   'pipe',
   'pipe_to_ground',
+  'storage_tank',
   'rail',
   'train_stop',
   'offshore_pump',
   'gun_turret',
 ]);
+
+const FLUID_ENTITY_VARIANTS = new Set<string>([
+  'pipe',
+  'pipe_to_ground',
+  'pump',
+  'storage_tank',
+  'offshore_pump',
+  'boiler',
+  'steam_engine',
+  'steam_turbine',
+  'pumpjack',
+  'oil_refinery',
+  'chemical_plant',
+  'assembling_machine_2',
+  'assembling_machine_3',
+]);
+
+export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'pipe';
+}
+
+export function isCapytorioFluidEntityVariant(variantItemId: string | null | undefined): boolean {
+  return Boolean(variantItemId && FLUID_ENTITY_VARIANTS.has(variantItemId));
+}
 
 const FUEL_FREE_GENERATOR_VARIANTS = new Set<string>([
   'solar_panel',
@@ -450,12 +590,18 @@ export function getCapytorioMachinePowerSupplyMw(
     variantItemId?: string;
     tierMult?: number;
     fuelTimer?: number;
+    steamSupplyMw?: number;
+    hasSteamConnection?: boolean;
   },
   genBonus: number = 1.0,
   solarOutput01: number = 1.0
 ): number {
   if (m.type !== 'generator') return 0;
   const v = m.variantItemId;
+  if (v === 'boiler') {
+    // Boilers convert water + solid fuel into 165°C steam; Steam engines generate electricity
+    return 0;
+  }
   if (v === 'solar_panel') {
     return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(1, solarOutput01)) * genBonus;
   }
@@ -467,7 +613,18 @@ export function getCapytorioMachinePowerSupplyMw(
     return 40.0 * genBonus;
   }
   if (v === 'steam_turbine') {
+    if (m.hasSteamConnection) {
+      return Math.max(0, m.steamSupplyMw ?? 0) * genBonus;
+    }
     return ((m.fuelTimer ?? 0) > 0 ? 5.82 : 0.9) * genBonus;
+  }
+  if (v === 'steam_engine' || !v) {
+    if (m.hasSteamConnection) {
+      return Math.max(0, m.steamSupplyMw ?? 0) * genBonus;
+    }
+    const spec = CAPYTORIO_MACHINE_SPECS.generator;
+    const tierMult = m.tierMult ?? 1.0;
+    return ((m.fuelTimer ?? 0) > 0 ? spec.powerSupplyMw : 0.25) * tierMult * genBonus;
   }
   const spec = CAPYTORIO_MACHINE_SPECS.generator;
   const tierMult = m.tierMult ?? 1.0;
@@ -480,11 +637,14 @@ export function getCapytorioMachinePowerSupplyMw(
 /**
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
  * Factorio 2.1.25 proportions:
- * - 1x1: Transport belts, Underground belts, Inserters, Chests, Small/Medium electric poles, Walls, Pipes, Pumps, Rails, Train stops
+ * - 1x1: Transport belts, Underground belts, Inserters, Chests, Small/Medium electric poles, Walls, Pipes, Pipe to ground, Offshore pump, Rails, Train stops
  * - 2x1: Splitters (rotate to 1x2 when facing East/West)
- * - 1x2: Locomotives, Cargo wagons aligned along Z-axis rails when facing North/South (rotate to 2x1 when facing East/West)
- * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Boiler, Accumulator, Big electric pole, Substation
- * - 3x3: Electric furnace, Electric mining drill, Assembling machines, Oil refinery, Chemical plant, Centrifuge, Roboport, Labs, Generators, Solar, Nuclear, Rocket silo
+ * - 1x2: Pump, Locomotives, Cargo wagons (rotate to 2x1 when facing East/West)
+ * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Accumulator, Big electric pole, Substation
+ * - 3x2: Boiler (rotates to 2x3 when facing East/West)
+ * - 3x3: Electric furnace, Electric mining drill, Assembling machines, Storage tank, Chemical plant, Pumpjack, Centrifuge, Roboport, Labs, Solar, Nuclear, Rocket silo
+ * - 3x5: Steam engine, Steam turbine (rotate to 5x3 when facing East/West)
+ * - 5x5: Oil refinery
  */
 export function getCapytorioBaseFootprint(
   baseType: CapytorioMachineType,
@@ -494,18 +654,16 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'offshore_pump' ||
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
-    variantItemId === 'pump' ||
     variantItemId === 'rail' ||
     variantItemId === 'train_stop'
   ) {
     return { width: 1, height: 1 };
   }
-  if (variantItemId === 'locomotive' || variantItemId === 'cargo_wagon') {
+  if (variantItemId === 'pump' || variantItemId === 'locomotive' || variantItemId === 'cargo_wagon') {
     return { width: 1, height: 2 };
   }
   if (
     variantItemId === 'burner_mining_drill' ||
-    variantItemId === 'boiler' ||
     variantItemId === 'accumulator' ||
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
@@ -514,9 +672,18 @@ export function getCapytorioBaseFootprint(
   ) {
     return { width: 2, height: 2 };
   }
+  if (variantItemId === 'boiler') {
+    return { width: 3, height: 2 };
+  }
+  if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
+    return { width: 3, height: 5 };
+  }
+  if (variantItemId === 'oil_refinery') {
+    return { width: 5, height: 5 };
+  }
   if (
     variantItemId === 'electric_furnace' ||
-    variantItemId === 'oil_refinery' ||
+    variantItemId === 'storage_tank' ||
     variantItemId === 'chemical_plant' ||
     variantItemId === 'centrifuge' ||
     variantItemId === 'pumpjack' ||
@@ -755,14 +922,28 @@ export type CapytorioRecipeGroup =
   | 'combat'
   | 'science';
 
+export interface CapytorioFluidIngredient {
+  fluid: CapytorioFluidId;
+  amount: number;
+}
+
+export interface CapytorioFluidResult {
+  fluid: CapytorioFluidId;
+  amount: number;
+  temperature?: number;
+}
+
 export interface CapytorioRecipeSpec {
   id: CapytorioRecipeId;
   name: string;
   station: 'furnace' | 'assembler';
+  craftingCategory?: string;
   group: CapytorioRecipeGroup;
   ingredients: Array<{ item: CapytorioItemId; count: number }>;
+  fluidIngredients?: CapytorioFluidIngredient[];
   result: CapytorioItemId;
   resultCount: number;
+  fluidResults?: CapytorioFluidResult[];
   craftTimeSec: number;
   unlockedByDefault: boolean;
   requiredTechId?: CapytorioTechId;

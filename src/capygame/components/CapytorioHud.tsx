@@ -220,6 +220,7 @@ export interface CapytorioHudProps {
     }
   ) => void;
   onSetChestSlotLimit: (gx: number, gz: number, slotLimit: number | null) => void;
+  onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
   onRepairMachine?: (gx: number, gz: number) => void;
@@ -440,6 +441,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onFlushFluidAt,
   onInstallModule,
   onRemoveModule,
   onRepairMachine,
@@ -564,10 +566,29 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const pocketCraftableRecipes = CAPYTORIO_RECIPES.filter(
     (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
   );
-  const assemblerRecipes = CAPYTORIO_RECIPES.filter(
-    (r) => r.station === 'assembler' && snap.unlockedRecipes.includes(r.id)
-  );
   const inspected = snap.inspectedMachine;
+  const inspectedVariant = inspected?.variantItemId;
+  const assemblerRecipes = CAPYTORIO_RECIPES.filter((r) => {
+    if (r.station !== 'assembler' || !snap.unlockedRecipes.includes(r.id)) return false;
+    if (!inspected || inspected.type !== 'assembler') return true;
+    const cat = r.craftingCategory ?? 'crafting';
+    if (inspectedVariant === 'oil_refinery') {
+      return cat === 'oil-processing';
+    }
+    if (inspectedVariant === 'chemical_plant') {
+      return cat === 'chemistry';
+    }
+    if (cat === 'oil-processing' || cat === 'chemistry') {
+      return false;
+    }
+    if (
+      cat === 'crafting-with-fluid' &&
+      inspectedVariant === 'assembling_machine_1'
+    ) {
+      return false;
+    }
+    return true;
+  });
   const inspectedSpec = inspected
     ? resolveCapytorioPlaceableSpec(inspected.variantItemId ?? inspected.type)
     : null;
@@ -1620,6 +1641,96 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
 
+                    {/* Fluid System Gauges & Flush Fluid Controls */}
+                    {inspectedTile?.machine?.fluidBoxes &&
+                      inspectedTile.machine.fluidBoxes.length > 0 && (
+                        <div
+                          data-testid="capytorio-modal-fluid-boxes"
+                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                        >
+                          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
+                            <span>Fluid System</span>
+                            <span className="font-mono text-[8.5px] text-[#7dd3fc]">
+                              {inspectedTile.machine.fluidBoxes.length}{' '}
+                              {inspectedTile.machine.fluidBoxes.length === 1 ? 'box' : 'boxes'}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {inspectedTile.machine.fluidBoxes.map((fb) => {
+                              const pct =
+                                fb.capacity > 0
+                                  ? Math.max(
+                                      0,
+                                      Math.min(100, Math.round((fb.amount / fb.capacity) * 100))
+                                    )
+                                  : 0;
+                              const roleLabel =
+                                fb.role === 'input'
+                                  ? 'Input'
+                                  : fb.role === 'output'
+                                    ? 'Output'
+                                    : fb.role === 'passthrough'
+                                      ? 'Passthrough'
+                                      : 'Pipe';
+                              return (
+                                <div key={fb.boxIndex} className="space-y-0.5">
+                                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/60"
+                                        style={{ backgroundColor: fb.fluidColor }}
+                                      />
+                                      <span className="text-[#eef0f4] font-semibold truncate">
+                                        {fb.fluidName}
+                                      </span>
+                                      <span className="text-[8.5px] text-[#8e95a2] shrink-0">
+                                        ({roleLabel})
+                                      </span>
+                                    </div>
+                                    <span className="text-[#c4c9d4] shrink-0">
+                                      {Math.round(fb.amount)} / {Math.round(fb.capacity)}
+                                      {fb.fluidId ? ` · ${fb.temperature}°C` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="h-2 w-full bg-[#090b0e] border border-[#2c303a] overflow-hidden">
+                                    <div
+                                      className="h-full transition-[width] duration-150"
+                                      style={{
+                                        width: `${pct}%`,
+                                        backgroundColor: fb.fluidColor,
+                                      }}
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 text-[9px] font-mono tabular-nums text-[#8e95a2]">
+                                    <span
+                                      className={
+                                        fb.overExtent ? 'text-[#f2857c] font-bold' : ''
+                                      }
+                                    >
+                                      {fb.overExtent
+                                        ? 'Pipeline exceeds 320×320! Add an inline Pump'
+                                        : `Segment total: ${Math.round(fb.segmentAmount)} / ${Math.round(fb.segmentCapacity)}`}
+                                    </span>
+                                    {onFlushFluidAt && fb.segmentAmount > 0 && (
+                                      <button
+                                        type="button"
+                                        data-testid={`capytorio-modal-flush-fluid-btn-${fb.boxIndex}`}
+                                        onClick={() =>
+                                          onFlushFluidAt(inspected.gx, inspected.gz, fb.boxIndex)
+                                        }
+                                        className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                      >
+                                        Flush Fluid
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                     {/* Action Controls */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {inspected.type === 'generator' &&
@@ -1972,15 +2083,28 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             ? getCapytorioFootprint(placeable.baseType, rec.result)
                             : null;
                           const stockCount = snap.pocketItems[rec.result] ?? 0;
-                          const ingEntries = rec.ingredients.map((i) => ({
-                            id: i.item,
-                            name: getCapytorioItemMeta(i.item).name,
-                            have:
-                              (inspected?.type === 'assembler'
-                                ? inspected.inputBuffer[i.item] ?? 0
-                                : 0) + (snap.pocketItems[i.item] ?? 0),
-                            need: i.count,
-                          }));
+                          const ingEntries = [
+                            ...rec.ingredients.map((i) => ({
+                              id: i.item,
+                              name: getCapytorioItemMeta(i.item).name,
+                              have:
+                                (inspected?.type === 'assembler'
+                                  ? inspected.inputBuffer[i.item] ?? 0
+                                  : 0) + (snap.pocketItems[i.item] ?? 0),
+                              need: i.count,
+                            })),
+                            ...(rec.fluidIngredients?.map((f) => {
+                              const fBox = inspectedTile?.machine?.fluidBoxes?.find(
+                                (fb) => fb.fluidId === f.fluid
+                              );
+                              return {
+                                id: f.fluid,
+                                name: `${getCapytorioItemMeta(f.fluid).name} (Fluid)`,
+                                have: Math.round(fBox?.segmentAmount ?? 0),
+                                need: f.amount,
+                              };
+                            }) ?? []),
+                          ];
                           const hasInputs = ingEntries.every((i) => i.have >= i.need);
                           const openTip = (el: HTMLElement) =>
                             showSlotTooltip(el, {
@@ -2077,6 +2201,42 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               </span>
                             );
                           })}
+                          {activeAssemblerRecipe.fluidIngredients?.map((fIng) => {
+                            const fMeta = getCapytorioItemMeta(fIng.fluid);
+                            const fBox = inspectedTile?.machine?.fluidBoxes?.find(
+                              (fb) => fb.fluidId === fIng.fluid
+                            );
+                            const have = Math.round(fBox?.segmentAmount ?? 0);
+                            const ok = have >= fIng.amount;
+                            return (
+                              <span
+                                key={`f-in-${fIng.fluid}`}
+                                className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border flex items-center gap-1 ${
+                                  ok
+                                    ? 'bg-[#122634] border-[#38bdf8]/75 text-[#7dd3fc]'
+                                    : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: fMeta.cssColor }}
+                                />
+                                {have}/{fIng.amount} {fMeta.shortName}
+                              </span>
+                            );
+                          })}
+                          {activeAssemblerRecipe.fluidResults &&
+                            activeAssemblerRecipe.fluidResults.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums bg-[#13222e] border border-[#38bdf8]/50 text-[#bae6fd]">
+                                Out:{' '}
+                                {activeAssemblerRecipe.fluidResults
+                                  .map(
+                                    (fr) =>
+                                      `${fr.amount} ${getCapytorioItemMeta(fr.fluid).shortName}`
+                                  )
+                                  .join(' · ')}
+                              </span>
+                            )}
                         </div>
                         {inspected?.type === 'assembler' && (
                           <span className="px-1.5 py-0.5 rounded-[2px] bg-[#2a2216] border border-[#e58926]/65 text-[#f4b054] font-mono font-semibold shrink-0">
@@ -2137,6 +2297,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSplitterConfig={onSetSplitterConfig}
             onSetInserterConfig={onSetInserterConfig}
             onSetChestSlotLimit={onSetChestSlotLimit}
+            onFlushFluidAt={onFlushFluidAt}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}

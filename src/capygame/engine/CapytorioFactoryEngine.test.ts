@@ -86,9 +86,9 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 106, `expected 106 Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 30, `expected 30 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 58);
+  assert.equal(CAPYTORIO_RECIPES.length, 114, `expected 114 Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 41, `expected 41 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 59);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
@@ -360,8 +360,8 @@ test('Capytorio Splitters, Underground belts, Inserters, Labs & Tech Unlock', ()
   assert.equal(cLeft, 3, 'left output lane gets 3 items');
   assert.equal(cRight, 3, 'right output lane gets 3 items');
 
-  // Power with 3x3 Steam engine + Coal so 3x3 Assembling machine + Inserter + 3x3 Lab run at full efficiency
-  assert.equal(engine.placeMachine('steam_engine', -7, 3, 1).ok, true);
+  // Power with 3x5 Steam engine + Coal so 3x3 Assembling machine + Inserter + 3x3 Lab run at full efficiency
+  assert.equal(engine.placeMachine('steam_engine', -7, 3, 0).ok, true);
   engine.machines.get(tileKey(-7, 3))!.inputBuffer.coal = 4;
 
   // Test 3x3 Assembling machine (-3,3..-1,5) -> Inserter (0,4) -> 3x3 Lab (1,3..3,5) -> Automation completion
@@ -431,7 +431,7 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
 
   // 2. Landing Pad at (0, 0) provides 40.0 MW base power & holds starter materials; placing a
   // Steam engine adds +0.25 MW idle and surges to Factorio 0.9 MW when fueled with Coal from the pad.
-  assert.equal(engine.placeMachine('steam_engine', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('steam_engine', 4, 0, 0).ok, true);
   assert.equal(engine.powerSupplyMw, 40.25);
   assert.ok(engine.takeLandingPadItemsToPocket() > 0, 'Starter supplies live in Landing Pad chest');
   const coalLoaded = engine.insertPocketFuelToGenerator(4, 0, 5);
@@ -2435,8 +2435,24 @@ test('Capytorio terrain generator creates lakes, rivers, and oceans while keepin
   const blockedAsm = engine.placeMachine('assembler', oceanX, oceanZ, 0);
   assert.equal(blockedAsm.ok, false, 'Assembler cannot be placed on ocean water');
 
-  const okPump = engine.placeMachine('offshore_pump', lakeX, lakeZ, 0);
-  assert.equal(okPump.ok, true, 'Offshore pump can be placed on water');
+  // Authentic Factorio shoreline rule: Offshore pump places on a dry shoreline tile adjacent to water
+  let shoreTile: [number, number] | null = null;
+  for (let gx = -120; gx <= 120 && !shoreTile; gx++) {
+    for (let gz = -120; gz <= 120 && !shoreTile; gz++) {
+      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) continue;
+      if (
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz - 1)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + 1, gz)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz + 1)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx - 1, gz))
+      ) {
+        shoreTile = [gx, gz];
+      }
+    }
+  }
+  assert.ok(shoreTile, 'Found shoreline tile adjacent to water');
+  const okPump = engine.placeMachine('offshore_pump', shoreTile![0], shoreTile![1], 0);
+  assert.equal(okPump.ok, true, 'Offshore pump can be placed on shoreline adjacent to water');
 
   // 4. Tile inspection reports accurate hydrology labels
   const lakeInspect = engine.inspectTileSnapshot(lakeX, lakeZ);
@@ -2876,8 +2892,8 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
   }> = [
     { id: 'pipe', expectedW: 1, expectedH: 1, factorioName: 'pipe' },
     { id: 'pipe_to_ground', expectedW: 1, expectedH: 1, factorioName: 'pipe-to-ground' },
-    { id: 'pump', expectedW: 1, expectedH: 1, factorioName: 'pump' },
-    { id: 'oil_refinery', expectedW: 3, expectedH: 3, factorioName: 'oil-refinery' },
+    { id: 'pump', expectedW: 1, expectedH: 2, factorioName: 'pump' },
+    { id: 'oil_refinery', expectedW: 5, expectedH: 5, factorioName: 'oil-refinery' },
     { id: 'chemical_plant', expectedW: 3, expectedH: 3, factorioName: 'chemical-plant' },
     { id: 'rail', expectedW: 1, expectedH: 1, factorioName: 'straight-rail' },
     { id: 'train_stop', expectedW: 1, expectedH: 1, factorioName: 'train-stop' },
@@ -3041,8 +3057,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 29 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 29);
+    // 1. All 31 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 31);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
@@ -3443,19 +3459,27 @@ test('Phase 2: Underground belt preserves lane and does not spill from hood when
 test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is read-only, and undo preserves modules & checks footprint', () => {
   const engine = new CapytorioFactoryEngine();
 
-  // 1. Offshore pump drag placement on water tile
-  let waterSpot: [number, number] | null = null;
-  for (let gx = -80; gx <= 80 && !waterSpot; gx++) {
-    for (let gz = -80; gz <= 80 && !waterSpot; gz++) {
-      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)) && !engine.getMachineAt(gx, gz)) {
-        waterSpot = [gx, gz];
+  // 1. Offshore pump drag placement on shoreline tile adjacent to water
+  let shoreSpot: [number, number] | null = null;
+  for (let gx = -120; gx <= 120 && !shoreSpot; gx++) {
+    for (let gz = -120; gz <= 120 && !shoreSpot; gz++) {
+      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)) || engine.getMachineAt(gx, gz)) {
+        continue;
+      }
+      if (
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz - 1)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + 1, gz)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz + 1)) ||
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx - 1, gz))
+      ) {
+        shoreSpot = [gx, gz];
       }
     }
   }
-  assert.ok(waterSpot, 'Found a water tile on the Capytorio meadow');
+  assert.ok(shoreSpot, 'Found a shoreline tile on the Capytorio meadow');
   engine.addPocketItem('offshore_pump', 2);
-  const dragRes = engine.placeMachineDuringDrag('offshore_pump', waterSpot![0], waterSpot![1], null, null);
-  assert.equal(dragRes.ok, true, 'placeMachineDuringDrag succeeds for offshore_pump on water');
+  const dragRes = engine.placeMachineDuringDrag('offshore_pump', shoreSpot![0], shoreSpot![1], null, null);
+  assert.equal(dragRes.ok, true, 'placeMachineDuringDrag succeeds for offshore_pump on shoreline');
 
   // 2. getUiSnapshot is strictly read-only on milestones and score
   const beforeSer = engine.serialize();
@@ -3500,7 +3524,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   // 1. Save hydration sanitization
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 4,
+    version: 5,
     mapGen: engine.getMapGenConfig(),
     score: Number.NaN,
     techDelivered: -99,
@@ -4507,15 +4531,18 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.deepEqual(getCapytorioFootprint('chest', 'big_electric_pole', 0), { width: 2, height: 2 });
   assert.deepEqual(getCapytorioFootprint('chest', 'substation', 0), { width: 2, height: 2 });
 
-  // 5. Clean rejection of legacy version: 2 & 3 saves by BOTH shallow & full sanitizers + version: 4 acceptance
-  const validV4 = freshEngine.serialize();
-  assert.equal(validV4.version, 4);
-  assert.ok(sanitizeCapytorioStateShallow(validV4), 'Shallow guard accepts version 4');
-  assert.ok(sanitizeCapytorioState(validV4), 'Full sanitizer accepts version 4');
-  const legacyV3 = { ...validV4, version: 3 };
+  // 5. Clean rejection of legacy version: 2, 3, & 4 saves by BOTH shallow & full sanitizers + version: 5 acceptance
+  const validV5 = freshEngine.serialize();
+  assert.equal(validV5.version, 5);
+  assert.ok(sanitizeCapytorioStateShallow(validV5), 'Shallow guard accepts version 5');
+  assert.ok(sanitizeCapytorioState(validV5), 'Full sanitizer accepts version 5');
+  const legacyV4 = { ...validV5, version: 4 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard rejects legacy version 4');
+  assert.equal(sanitizeCapytorioState(legacyV4), undefined, 'Full sanitizer rejects legacy version 4');
+  const legacyV3 = { ...validV5, version: 3 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard rejects legacy version 3');
   assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full sanitizer rejects legacy version 3');
-  const legacyV2 = { ...validV4, version: 2 };
+  const legacyV2 = { ...validV5, version: 2 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
   assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
 

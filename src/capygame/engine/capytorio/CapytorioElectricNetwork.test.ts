@@ -155,14 +155,14 @@ test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discha
   assert.equal(asmRes.machine!.powerSatisfaction01, 1, 'Assembler must stay 100% satisfied via accumulator at night');
   assert.ok((asmRes.machine!.outputBuffer.iron_gear_wheel ?? 0) > gearsBeforeNight, 'Assembler must continue crafting at night on accumulator power');
 
-  // Verify v4 save round-trip preserves accumulatorEnergyMj and rejects legacy v3 saves
+  // Verify v5 save round-trip preserves accumulatorEnergyMj and rejects legacy v3/v4 saves
   const serialized = engine.serialize();
-  assert.equal(serialized.version, 4);
+  assert.equal(serialized.version, 5);
   const accSaved = serialized.machines.find((m) => m.variantItemId === 'accumulator');
-  assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized v4 state must persist accumulatorEnergyMj');
+  assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized v5 state must persist accumulatorEnergyMj');
 
-  const legacyV3 = { ...serialized, version: 3 };
-  assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard must reject legacy v3 saves');
+  const legacyV4 = { ...serialized, version: 4 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard must reject legacy v4 saves');
 });
 
 test('Smart electric pole drag auto-spaces poles at max wire reach and drops poles to cover unpowered machines', () => {

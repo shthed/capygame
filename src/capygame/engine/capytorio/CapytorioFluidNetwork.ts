@@ -1,0 +1,1438 @@
+/**
+ * Factorio 2.0 / 2.1 Segment-Based Fluid Network for Capytorio.
+ *
+ * Pure TypeScript (zero Three.js imports) — executes deterministic O(segments) fluid
+ * equalization with zero per-frame heap allocations in `step()`:
+ * - Contiguous connected fluidboxes (`pipe`, `pipe_to_ground` linked pairs up to 10 tiles,
+ *   `storage_tank` 25,000 cap, pass-through `boiler` water ports, pass-through `steam_engine`
+ *   steam ports, and machine input/output fluid ports) merge into a `FluidSegment`
+ *   (bounded at 320x320 extent with over-extent warning, matching Factorio 2.0/2.1).
+ * - Directional `pump` (`1x2`, 29 kW, 1200/s) bridges two segments cleanly.
+ * - `offshore_pump` (`1x1`, land tile + adjacent water intake) pumps 1200/s `water` (15 C).
+ * - `boiler` (`3x2`, burner) converts up to 60/s `water` -> 60/s `steam` (165 C).
+ * - `steam_engine` (`3x5`, 30/s steam -> 900 kW) and `steam_turbine` (`3x5`, 60/s -> 5.82 MW)
+ *   compute live available steam power for `CapytorioElectricNetwork` and throttle steam
+ *   consumption proportionally to real electric load.
+ * - Fluid-mixing prevention blocks placements/recipe changes that would merge two distinct
+ *   non-empty fluids, and `flushSegment` / `flushMachineFluid` clear fluids on demand.
+ */
+
+import {
+  CAPYTORIO_FLUID_SPECS,
+  CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+  RECIPE_BY_ID,
+  getCapytorioBaseFootprint,
+  getCapytorioFluidSpec,
+  type CapytorioDirection,
+  type CapytorioFluidId,
+  type CapytorioMachineType,
+  type CapytorioRecipeId,
+} from '../CapytorioData';
+
+export const CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320;
+export const CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC = 1200;
+export const CAPYTORIO_PUMP_RATE_PER_SEC = 1200;
+export const CAPYTORIO_BOILER_STEAM_RATE_PER_SEC = 60;
+export const CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC = 30;
+export const CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW = 0.9;
+export const CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC = 60;
+export const CAPYTORIO_STEAM_TURBINE_MAX_POWER_MW = 5.82;
+export const CAPYTORIO_PUMPJACK_OIL_RATE_PER_SEC = 10;
+
+export type FluidPortRole = 'omni' | 'input' | 'output' | 'passthrough';
+
+export interface CapytorioFluidBoxState {
+  fluidId: CapytorioFluidId | null;
+  amount: number;
+  temperature: number;
+}
+
+export interface FluidMachineRef {
+  id: number;
+  type: CapytorioMachineType;
+  variantItemId?: string;
+  gx: number;
+  gz: number;
+  dir: CapytorioDirection;
+  tierMult?: number;
+  recipeId?: CapytorioRecipeId;
+  fuelTimer: number;
+  powerSatisfaction01?: number;
+  fluidBoxes?: CapytorioFluidBoxState[];
+  fluidSegmentIds?: number[];
+  steamSupplyMw?: number;
+  hasSteamConnection?: boolean;
+}
+
+export interface FluidBoxTemplate {
+  boxIndex: number;
+  volume: number;
+  role: FluidPortRole;
+  filterFluidId: CapytorioFluidId | null;
+  ports: Array<{
+    gx: number;
+    gz: number;
+    outDir: CapytorioDirection;
+    role: FluidPortRole;
+  }>;
+}
+
+export interface UndergroundPipeLink {
+  machineIdA: number;
+  machineIdB: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  dirA: CapytorioDirection;
+  fluidId: CapytorioFluidId | null;
+}
+
+export interface FluidSegmentRuntime {
+  segmentId: number;
+  fluidId: CapytorioFluidId | null;
+  amount: number;
+  capacity: number;
+  temperature: number;
+  boxCount: number;
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  overExtent: boolean;
+}
+
+export interface CapytorioFluidBoxUiSnapshot {
+  boxIndex: number;
+  role: FluidPortRole;
+  segmentId: number;
+  fluidId: CapytorioFluidId | null;
+  fluidName: string;
+  fluidColor: string;
+  amount: number;
+  capacity: number;
+  segmentAmount: number;
+  segmentCapacity: number;
+  temperature: number;
+  filterFluidId: CapytorioFluidId | null;
+  overExtent: boolean;
+}
+
+export interface FluidMixingCheckResult {
+  ok: boolean;
+  reason?: string;
+  conflictFluidA?: CapytorioFluidId;
+  conflictFluidB?: CapytorioFluidId;
+}
+
+interface BuiltFluidBoxNode {
+  nodeIdx: number;
+  machine: FluidMachineRef;
+  boxIndex: number;
+  volume: number;
+  role: FluidPortRole;
+  filterFluidId: CapytorioFluidId | null;
+  segmentId: number;
+  ports: Array<{
+    gx: number;
+    gz: number;
+    outDir: CapytorioDirection;
+    role: FluidPortRole;
+  }>;
+}
+
+interface PumpLinkRuntime {
+  machine: FluidMachineRef;
+  inBoxIdx: number;
+  outBoxIdx: number;
+}
+
+interface BoilerLinkRuntime {
+  machine: FluidMachineRef;
+  waterBoxIdx: number;
+  steamBoxIdx: number;
+}
+
+interface SteamGenRuntime {
+  machine: FluidMachineRef;
+  steamBoxIdx: number;
+  maxSteamPerSec: number;
+  maxPowerMw: number;
+  hasExternalConnection: boolean;
+  availableSteamThisTick: number;
+  lastPotentialMw: number;
+}
+
+const DIR_DX = [0, 1, 0, -1] as const;
+const DIR_DZ = [-1, 0, 1, 0] as const;
+
+export function oppositeFluidDir(dir: CapytorioDirection): CapytorioDirection {
+  return ((dir + 2) & 3) as CapytorioDirection;
+}
+
+function rotateLocalPort(
+  lx: number,
+  lz: number,
+  localDir: CapytorioDirection,
+  baseW: number,
+  baseH: number,
+  dir: CapytorioDirection
+): { rx: number; rz: number; outDir: CapytorioDirection } {
+  if (dir === 0) {
+    return { rx: lx, rz: lz, outDir: localDir };
+  }
+  if (dir === 1) {
+    return { rx: baseH - 1 - lz, rz: lx, outDir: ((localDir + 1) & 3) as CapytorioDirection };
+  }
+  if (dir === 2) {
+    return {
+      rx: baseW - 1 - lx,
+      rz: baseH - 1 - lz,
+      outDir: ((localDir + 2) & 3) as CapytorioDirection,
+    };
+  }
+  return { rx: lz, rz: baseW - 1 - lx, outDir: ((localDir + 3) & 3) as CapytorioDirection };
+}
+
+function portEdgeKey(gx: number, gz: number, outDir: CapytorioDirection): string {
+  return `${gx},${gz},${outDir}`;
+}
+
+/**
+ * Returns the authentic Factorio 2.1.25 rotated fluidbox & port layout for any entity.
+ */
+export function getMachineFluidBoxTemplates(
+  type: CapytorioMachineType,
+  variantItemId: string | undefined,
+  gx: number,
+  gz: number,
+  dir: CapytorioDirection,
+  recipeId?: CapytorioRecipeId
+): FluidBoxTemplate[] {
+  const v = variantItemId;
+  if (!v) return [];
+
+  if (v === 'pipe') {
+    return [
+      {
+        boxIndex: 0,
+        volume: 100,
+        role: 'omni',
+        filterFluidId: null,
+        ports: [
+          { gx, gz, outDir: 0, role: 'omni' },
+          { gx, gz, outDir: 1, role: 'omni' },
+          { gx, gz, outDir: 2, role: 'omni' },
+          { gx, gz, outDir: 3, role: 'omni' },
+        ],
+      },
+    ];
+  }
+
+  if (v === 'pipe_to_ground') {
+    // `dir` points along the underground tunnel direction toward the partner;
+    // the surface opening faces opposite(dir) so dragging connects seamlessly.
+    const surfaceDir = oppositeFluidDir(dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 100,
+        role: 'omni',
+        filterFluidId: null,
+        ports: [{ gx, gz, outDir: surfaceDir, role: 'omni' }],
+      },
+    ];
+  }
+
+  if (v === 'offshore_pump') {
+    return [
+      {
+        boxIndex: 0,
+        volume: 100,
+        role: 'output',
+        filterFluidId: 'water',
+        ports: [{ gx, gz, outDir: dir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'pump') {
+    const base = getCapytorioBaseFootprint(type, v); // 1x2
+    const inP = rotateLocalPort(0, 1, 2, base.width, base.height, dir);
+    const outP = rotateLocalPort(0, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 400,
+        role: 'input',
+        filterFluidId: null,
+        ports: [{ gx: gx + inP.rx, gz: gz + inP.rz, outDir: inP.outDir, role: 'input' }],
+      },
+      {
+        boxIndex: 1,
+        volume: 400,
+        role: 'output',
+        filterFluidId: null,
+        ports: [{ gx: gx + outP.rx, gz: gz + outP.rz, outDir: outP.outDir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'storage_tank') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x3
+    // Factorio Storage tank: 4 corner flanges (2 opposite corners, 2 perpendicular ports each)
+    const p1 = rotateLocalPort(0, 0, 0, base.width, base.height, dir);
+    const p2 = rotateLocalPort(0, 0, 3, base.width, base.height, dir);
+    const p3 = rotateLocalPort(2, 2, 2, base.width, base.height, dir);
+    const p4 = rotateLocalPort(2, 2, 1, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 25000,
+        role: 'omni',
+        filterFluidId: null,
+        ports: [
+          { gx: gx + p1.rx, gz: gz + p1.rz, outDir: p1.outDir, role: 'omni' },
+          { gx: gx + p2.rx, gz: gz + p2.rz, outDir: p2.outDir, role: 'omni' },
+          { gx: gx + p3.rx, gz: gz + p3.rz, outDir: p3.outDir, role: 'omni' },
+          { gx: gx + p4.rx, gz: gz + p4.rz, outDir: p4.outDir, role: 'omni' },
+        ],
+      },
+    ];
+  }
+
+  if (v === 'boiler') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x2
+    // Water pass-through on West/East ends (row 1), Steam output on North center (row 0, col 1)
+    const wLeft = rotateLocalPort(0, 1, 3, base.width, base.height, dir);
+    const wRight = rotateLocalPort(2, 1, 1, base.width, base.height, dir);
+    const sOut = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 200,
+        role: 'passthrough',
+        filterFluidId: 'water',
+        ports: [
+          { gx: gx + wLeft.rx, gz: gz + wLeft.rz, outDir: wLeft.outDir, role: 'passthrough' },
+          { gx: gx + wRight.rx, gz: gz + wRight.rz, outDir: wRight.outDir, role: 'passthrough' },
+        ],
+      },
+      {
+        boxIndex: 1,
+        volume: 200,
+        role: 'output',
+        filterFluidId: 'steam',
+        ports: [{ gx: gx + sOut.rx, gz: gz + sOut.rz, outDir: sOut.outDir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'steam_engine' || v === 'steam_turbine') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x5
+    const sNorth = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    const sSouth = rotateLocalPort(1, 4, 2, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 200,
+        role: 'passthrough',
+        filterFluidId: 'steam',
+        ports: [
+          { gx: gx + sNorth.rx, gz: gz + sNorth.rz, outDir: sNorth.outDir, role: 'passthrough' },
+          { gx: gx + sSouth.rx, gz: gz + sSouth.rz, outDir: sSouth.outDir, role: 'passthrough' },
+        ],
+      },
+    ];
+  }
+
+  if (v === 'pumpjack') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x3
+    const outP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: 'crude_oil',
+        ports: [{ gx: gx + outP.rx, gz: gz + outP.rz, outDir: outP.outDir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'oil_refinery') {
+    const base = getCapytorioBaseFootprint(type, v); // 5x5
+    const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
+    const fIns = rec?.fluidIngredients ?? [];
+    const fOuts = rec?.fluidResults ?? [];
+
+    const inA = rotateLocalPort(1, 4, 2, base.width, base.height, dir);
+    const inB = rotateLocalPort(3, 4, 2, base.width, base.height, dir);
+    const out0 = rotateLocalPort(0, 0, 0, base.width, base.height, dir);
+    const out1 = rotateLocalPort(2, 0, 0, base.width, base.height, dir);
+    const out2 = rotateLocalPort(4, 0, 0, base.width, base.height, dir);
+
+    const boxes: FluidBoxTemplate[] = [];
+    if (fIns.length <= 1) {
+      boxes.push({
+        boxIndex: 0,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0]?.fluid ?? 'crude_oil',
+        ports: [
+          { gx: gx + inA.rx, gz: gz + inA.rz, outDir: inA.outDir, role: 'input' },
+          { gx: gx + inB.rx, gz: gz + inB.rz, outDir: inB.outDir, role: 'input' },
+        ],
+      });
+    } else {
+      boxes.push({
+        boxIndex: 0,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [{ gx: gx + inA.rx, gz: gz + inA.rz, outDir: inA.outDir, role: 'input' }],
+      });
+      boxes.push({
+        boxIndex: 1,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[1].fluid,
+        ports: [{ gx: gx + inB.rx, gz: gz + inB.rz, outDir: inB.outDir, role: 'input' }],
+      });
+    }
+
+    if (fOuts.length <= 1) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0]?.fluid ?? 'petroleum_gas',
+        ports: [
+          { gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' },
+          { gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' },
+          { gx: gx + out2.rx, gz: gz + out2.rz, outDir: out2.outDir, role: 'output' },
+        ],
+      });
+    } else {
+      const outPorts = [out0, out1, out2];
+      for (let i = 0; i < Math.min(3, fOuts.length); i++) {
+        const p = outPorts[i];
+        boxes.push({
+          boxIndex: boxes.length,
+          volume: 1000,
+          role: 'output',
+          filterFluidId: fOuts[i].fluid,
+          ports: [{ gx: gx + p.rx, gz: gz + p.rz, outDir: p.outDir, role: 'output' }],
+        });
+      }
+    }
+    return boxes;
+  }
+
+  if (v === 'chemical_plant') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x3
+    const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
+    const fIns = rec?.fluidIngredients ?? [];
+    const fOuts = rec?.fluidResults ?? [];
+
+    const in0 = rotateLocalPort(0, 2, 2, base.width, base.height, dir);
+    const in1 = rotateLocalPort(2, 2, 2, base.width, base.height, dir);
+    const out0 = rotateLocalPort(0, 0, 0, base.width, base.height, dir);
+    const out1 = rotateLocalPort(2, 0, 0, base.width, base.height, dir);
+
+    const boxes: FluidBoxTemplate[] = [];
+    if (fIns.length === 1) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [
+          { gx: gx + in0.rx, gz: gz + in0.rz, outDir: in0.outDir, role: 'input' },
+          { gx: gx + in1.rx, gz: gz + in1.rz, outDir: in1.outDir, role: 'input' },
+        ],
+      });
+    } else if (fIns.length >= 2) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [{ gx: gx + in0.rx, gz: gz + in0.rz, outDir: in0.outDir, role: 'input' }],
+      });
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[1].fluid,
+        ports: [{ gx: gx + in1.rx, gz: gz + in1.rz, outDir: in1.outDir, role: 'input' }],
+      });
+    }
+
+    if (fOuts.length === 1) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0].fluid,
+        ports: [
+          { gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' },
+          { gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' },
+        ],
+      });
+    } else if (fOuts.length >= 2) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0].fluid,
+        ports: [{ gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' }],
+      });
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[1].fluid,
+        ports: [{ gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' }],
+      });
+    }
+    return boxes;
+  }
+
+  if (v === 'assembling_machine_2' || v === 'assembling_machine_3') {
+    const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
+    const fIns = rec?.fluidIngredients ?? [];
+    if (fIns.length === 0) return [];
+    const base = getCapytorioBaseFootprint(type, v); // 3x3
+    const inP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [{ gx: gx + inP.rx, gz: gz + inP.rz, outDir: inP.outDir, role: 'input' }],
+      },
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * Validates Offshore pump shoreline placement:
+ * - Pump tile `(gx, gz)` must be dry land (`!isWater(gx, gz)`).
+ * - Intake tile directly behind `dir` (`opposite(dir)`) must be water (`isWater`).
+ */
+export function isValidOffshorePumpShoreline(
+  gx: number,
+  gz: number,
+  dir: CapytorioDirection,
+  isWaterTile: (tx: number, tz: number) => boolean
+): boolean {
+  if (isWaterTile(gx, gz)) return false;
+  const backDir = oppositeFluidDir(dir);
+  const wx = gx + DIR_DX[backDir];
+  const wz = gz + DIR_DZ[backDir];
+  return isWaterTile(wx, wz);
+}
+
+/**
+ * Finds the best Shoreline facing direction for an Offshore pump hovered at `(gx, gz)`.
+ * Returns `preferredDir` if valid, otherwise scans cardinal neighbors for adjacent water.
+ */
+export function resolveOffshorePumpAutoDir(
+  gx: number,
+  gz: number,
+  preferredDir: CapytorioDirection,
+  isWaterTile: (tx: number, tz: number) => boolean
+): CapytorioDirection | null {
+  if (isWaterTile(gx, gz)) return null;
+  if (isValidOffshorePumpShoreline(gx, gz, preferredDir, isWaterTile)) {
+    return preferredDir;
+  }
+  for (let d = 0; d < 4; d++) {
+    const cand = d as CapytorioDirection;
+    if (isValidOffshorePumpShoreline(gx, gz, cand, isWaterTile)) {
+      return cand;
+    }
+  }
+  return null;
+}
+
+export class CapytorioFluidNetwork {
+  public revision: number = 1;
+  private dirty: boolean = true;
+
+  public readonly segments: FluidSegmentRuntime[] = [];
+  public readonly undergroundLinks: UndergroundPipeLink[] = [];
+  private readonly segmentById = new Map<number, FluidSegmentRuntime>();
+  private readonly segmentPool: FluidSegmentRuntime[] = [];
+
+  private readonly boxes: BuiltFluidBoxNode[] = [];
+  private readonly boxIndicesByMachineId = new Map<number, number[]>();
+  private readonly portLookup = new Map<string, number>(); // "gx,gz,outDir" -> box nodeIdx
+  private readonly pipeNeighborMaskByMachineId = new Map<number, number>();
+  private readonly ufParent: number[] = [];
+
+  private readonly pumps: PumpLinkRuntime[] = [];
+  private readonly boilers: BoilerLinkRuntime[] = [];
+  private readonly steamGens: SteamGenRuntime[] = [];
+  private readonly offshorePumps: Array<{ machine: FluidMachineRef; boxIdx: number }> = [];
+  private readonly pumpjacks: Array<{ machine: FluidMachineRef; boxIdx: number }> = [];
+
+  public markDirty(): void {
+    this.dirty = true;
+  }
+
+  public isDirty(): boolean {
+    return this.dirty;
+  }
+
+  private ufFind(i: number): number {
+    let root = i;
+    while (this.ufParent[root] !== root) {
+      root = this.ufParent[root];
+    }
+    let cur = i;
+    while (this.ufParent[cur] !== root) {
+      const next = this.ufParent[cur];
+      this.ufParent[cur] = root;
+      cur = next;
+    }
+    return root;
+  }
+
+  private ufUnion(a: number, b: number): void {
+    const ra = this.ufFind(a);
+    const rb = this.ufFind(b);
+    if (ra !== rb) {
+      this.ufParent[rb] = ra;
+    }
+  }
+
+  /**
+   * Flushes current segment amounts back onto each machine's `fluidBoxes` before rebuilding
+   * or serializing so removing/adding pipes preserves existing fluid proportionally.
+   */
+  public syncFluidBoxesToMachines(): void {
+    for (let i = 0; i < this.boxes.length; i++) {
+      const box = this.boxes[i];
+      const seg = this.segmentById.get(box.segmentId);
+      const m = box.machine;
+      if (!m.fluidBoxes) m.fluidBoxes = [];
+      while (m.fluidBoxes.length <= box.boxIndex) {
+        m.fluidBoxes.push({ fluidId: null, amount: 0, temperature: 15 });
+      }
+      const target = m.fluidBoxes[box.boxIndex];
+      if (!seg || !seg.fluidId || seg.capacity <= 0 || seg.amount <= 1e-6) {
+        target.fluidId = null;
+        target.amount = 0;
+        target.temperature = 15;
+      } else {
+        const ratio = Math.max(0, Math.min(1, seg.amount / seg.capacity));
+        target.fluidId = seg.fluidId;
+        target.amount = box.volume * ratio;
+        target.temperature = seg.temperature;
+      }
+    }
+  }
+
+  /**
+   * Rebuilds all contiguous fluid segments, underground pipe links, and 4-way pipe neighbor bitmasks.
+   */
+  public rebuild(machines: readonly FluidMachineRef[]): void {
+    if (this.boxes.length > 0 && this.segments.length > 0) {
+      this.syncFluidBoxesToMachines();
+    }
+
+    this.boxes.length = 0;
+    this.boxIndicesByMachineId.clear();
+    this.portLookup.clear();
+    this.pipeNeighborMaskByMachineId.clear();
+    this.undergroundLinks.length = 0;
+    this.pumps.length = 0;
+    this.boilers.length = 0;
+    this.steamGens.length = 0;
+    this.offshorePumps.length = 0;
+    this.pumpjacks.length = 0;
+
+    // 1. Collect all fluidbox nodes & index ports
+    const pipeToGroundList: Array<{ machine: FluidMachineRef; boxIdx: number }> = [];
+
+    for (let mi = 0; mi < machines.length; mi++) {
+      const m = machines[mi];
+      const templates = getMachineFluidBoxTemplates(
+        m.type,
+        m.variantItemId,
+        m.gx,
+        m.gz,
+        m.dir,
+        m.recipeId
+      );
+      if (templates.length === 0) {
+        m.fluidSegmentIds = undefined;
+        m.hasSteamConnection = false;
+        m.steamSupplyMw = undefined;
+        continue;
+      }
+
+      const indices: number[] = [];
+      for (let ti = 0; ti < templates.length; ti++) {
+        const tpl = templates[ti];
+        const nodeIdx = this.boxes.length;
+        const node: BuiltFluidBoxNode = {
+          nodeIdx,
+          machine: m,
+          boxIndex: tpl.boxIndex,
+          volume: tpl.volume,
+          role: tpl.role,
+          filterFluidId: tpl.filterFluidId,
+          segmentId: 0,
+          ports: tpl.ports,
+        };
+        this.boxes.push(node);
+        indices.push(nodeIdx);
+
+        for (let pi = 0; pi < tpl.ports.length; pi++) {
+          const p = tpl.ports[pi];
+          this.portLookup.set(portEdgeKey(p.gx, p.gz, p.outDir), nodeIdx);
+        }
+      }
+      this.boxIndicesByMachineId.set(m.id, indices);
+
+      const v = m.variantItemId;
+      if (v === 'pipe_to_ground') {
+        pipeToGroundList.push({ machine: m, boxIdx: indices[0] });
+      } else if (v === 'pump' && indices.length >= 2) {
+        this.pumps.push({ machine: m, inBoxIdx: indices[0], outBoxIdx: indices[1] });
+      } else if (v === 'boiler' && indices.length >= 2) {
+        this.boilers.push({ machine: m, waterBoxIdx: indices[0], steamBoxIdx: indices[1] });
+      } else if (v === 'steam_engine' || v === 'steam_turbine') {
+        const isTurbine = v === 'steam_turbine';
+        this.steamGens.push({
+          machine: m,
+          steamBoxIdx: indices[0],
+          maxSteamPerSec: isTurbine
+            ? CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC
+            : CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC,
+          maxPowerMw: isTurbine
+            ? CAPYTORIO_STEAM_TURBINE_MAX_POWER_MW
+            : CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW,
+          hasExternalConnection: false,
+          availableSteamThisTick: 0,
+          lastPotentialMw: 0,
+        });
+      } else if (v === 'offshore_pump') {
+        this.offshorePumps.push({ machine: m, boxIdx: indices[0] });
+      } else if (v === 'pumpjack') {
+        this.pumpjacks.push({ machine: m, boxIdx: indices[0] });
+      }
+    }
+
+    // 2. Initialize Union-Find over fluidboxes
+    const nBoxes = this.boxes.length;
+    this.ufParent.length = nBoxes;
+    for (let i = 0; i < nBoxes; i++) {
+      this.ufParent[i] = i;
+    }
+
+    const canConnectBoxes = (a: BuiltFluidBoxNode, b: BuiltFluidBoxNode): boolean => {
+      if (a.nodeIdx === b.nodeIdx) return false;
+      if (a.machine.id === b.machine.id) return false;
+      // Respect strict filter compatibility (e.g. water box never links to steam box)
+      if (a.filterFluidId && b.filterFluidId && a.filterFluidId !== b.filterFluidId) {
+        return false;
+      }
+      return true;
+    };
+
+    // 3. Connect adjacent facing surface ports & compute 4-way neighbor bitmasks for pipes
+    for (let i = 0; i < nBoxes; i++) {
+      const box = this.boxes[i];
+      let pipeMask = 0;
+      for (let pi = 0; pi < box.ports.length; pi++) {
+        const p = box.ports[pi];
+        const nx = p.gx + DIR_DX[p.outDir];
+        const nz = p.gz + DIR_DZ[p.outDir];
+        const oppDir = oppositeFluidDir(p.outDir);
+        const otherIdx = this.portLookup.get(portEdgeKey(nx, nz, oppDir));
+        if (otherIdx === undefined) continue;
+        const other = this.boxes[otherIdx];
+        if (!canConnectBoxes(box, other)) continue;
+        this.ufUnion(i, otherIdx);
+        pipeMask |= 1 << p.outDir;
+      }
+      if (box.machine.variantItemId === 'pipe' || box.machine.variantItemId === 'pipe_to_ground') {
+        this.pipeNeighborMaskByMachineId.set(box.machine.id, pipeMask);
+      }
+    }
+
+    // 4. Pair `pipe_to_ground` underground links (up to CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN = 10 tiles)
+    const pipeByTile = new Map<string, { machine: FluidMachineRef; boxIdx: number }>();
+    for (let i = 0; i < pipeToGroundList.length; i++) {
+      const entry = pipeToGroundList[i];
+      pipeByTile.set(`${entry.machine.gx},${entry.machine.gz}`, entry);
+    }
+    const pairedUndergroundIds = new Set<number>();
+    for (let i = 0; i < pipeToGroundList.length; i++) {
+      const entry = pipeToGroundList[i];
+      const mA = entry.machine;
+      if (pairedUndergroundIds.has(mA.id)) continue;
+      const dx = DIR_DX[mA.dir];
+      const dz = DIR_DZ[mA.dir];
+      const oppDir = oppositeFluidDir(mA.dir);
+      for (let step = 1; step <= CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN; step++) {
+        const tx = mA.gx + dx * step;
+        const tz = mA.gz + dz * step;
+        const cand = pipeByTile.get(`${tx},${tz}`);
+        if (!cand) continue;
+        if (cand.machine.dir === oppDir) {
+          if (!pairedUndergroundIds.has(cand.machine.id)) {
+            this.ufUnion(entry.boxIdx, cand.boxIdx);
+            pairedUndergroundIds.add(mA.id);
+            pairedUndergroundIds.add(cand.machine.id);
+            this.undergroundLinks.push({
+              machineIdA: mA.id,
+              machineIdB: cand.machine.id,
+              ax: mA.gx,
+              az: mA.gz,
+              bx: cand.machine.gx,
+              bz: cand.machine.gz,
+              dirA: mA.dir,
+              fluidId: null,
+            });
+          }
+          break;
+        }
+        if (cand.machine.dir === mA.dir) {
+          // Same-direction underground pipe interrupts the tunnel span
+          break;
+        }
+      }
+    }
+
+    // 5. Build pooled FluidSegmentRuntime objects from Union-Find roots
+    this.segments.length = 0;
+    this.segmentById.clear();
+    const rootToSeg = new Map<number, FluidSegmentRuntime>();
+    let nextSegId = 1;
+
+    for (let i = 0; i < nBoxes; i++) {
+      const box = this.boxes[i];
+      const root = this.ufFind(i);
+      let seg = rootToSeg.get(root);
+      if (!seg) {
+        const idx = this.segments.length;
+        if (idx < this.segmentPool.length) {
+          seg = this.segmentPool[idx];
+        } else {
+          seg = {
+            segmentId: 0,
+            fluidId: null,
+            amount: 0,
+            capacity: 0,
+            temperature: 15,
+            boxCount: 0,
+            minGx: 0,
+            maxGx: 0,
+            minGz: 0,
+            maxGz: 0,
+            overExtent: false,
+          };
+          this.segmentPool.push(seg);
+        }
+        seg.segmentId = nextSegId++;
+        seg.fluidId = null;
+        seg.amount = 0;
+        seg.capacity = 0;
+        seg.temperature = 15;
+        seg.boxCount = 0;
+        seg.minGx = Number.POSITIVE_INFINITY;
+        seg.maxGx = Number.NEGATIVE_INFINITY;
+        seg.minGz = Number.POSITIVE_INFINITY;
+        seg.maxGz = Number.NEGATIVE_INFINITY;
+        seg.overExtent = false;
+        rootToSeg.set(root, seg);
+        this.segments.push(seg);
+        this.segmentById.set(seg.segmentId, seg);
+      }
+
+      box.segmentId = seg.segmentId;
+      seg.capacity += box.volume;
+      seg.boxCount += 1;
+      for (let pi = 0; pi < box.ports.length; pi++) {
+        const p = box.ports[pi];
+        if (p.gx < seg.minGx) seg.minGx = p.gx;
+        if (p.gx > seg.maxGx) seg.maxGx = p.gx;
+        if (p.gz < seg.minGz) seg.minGz = p.gz;
+        if (p.gz > seg.maxGz) seg.maxGz = p.gz;
+      }
+
+      // Restore persisted/snapshotted fluid from machine.fluidBoxes[boxIndex]
+      const savedBox = box.machine.fluidBoxes?.[box.boxIndex];
+      const filterId = box.filterFluidId;
+      if (savedBox && savedBox.fluidId && savedBox.amount > 1e-6) {
+        if (!filterId || filterId === savedBox.fluidId) {
+          if (!seg.fluidId) {
+            seg.fluidId = savedBox.fluidId;
+            seg.amount = savedBox.amount;
+            seg.temperature = savedBox.temperature;
+          } else if (seg.fluidId === savedBox.fluidId) {
+            const totalAmt = seg.amount + savedBox.amount;
+            if (totalAmt > 1e-6) {
+              seg.temperature =
+                (seg.temperature * seg.amount + savedBox.temperature * savedBox.amount) / totalAmt;
+            }
+            seg.amount = totalAmt;
+          }
+        }
+      } else if (filterId && !seg.fluidId) {
+        // Leave amount 0; fluidId remains null until fluid enters, or keep null so UI reads clean
+      }
+    }
+
+    // Clamp segment amounts, check 320x320 extent, and tag machines with segment IDs
+    for (let si = 0; si < this.segments.length; si++) {
+      const seg = this.segments[si];
+      if (seg.amount > seg.capacity) {
+        seg.amount = seg.capacity;
+      }
+      if (seg.boxCount > 0) {
+        const spanX = seg.maxGx - seg.minGx + 1;
+        const spanZ = seg.maxGz - seg.minGz + 1;
+        seg.overExtent =
+          spanX > CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT || spanZ > CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT;
+      }
+    }
+
+    for (const [mId, indices] of this.boxIndicesByMachineId.entries()) {
+      const m = this.boxes[indices[0]].machine;
+      if (!m.fluidSegmentIds || m.fluidSegmentIds.length !== indices.length) {
+        m.fluidSegmentIds = new Array<number>(indices.length);
+      }
+      for (let i = 0; i < indices.length; i++) {
+        m.fluidSegmentIds[i] = this.boxes[indices[i]].segmentId;
+      }
+    }
+
+    // Determine which Steam engines/turbines are externally connected to a boiler/pipe/tank
+    for (let i = 0; i < this.steamGens.length; i++) {
+      const sg = this.steamGens[i];
+      const seg = this.segmentById.get(this.boxes[sg.steamBoxIdx].segmentId);
+      sg.hasExternalConnection = Boolean(seg && seg.boxCount > 1);
+      sg.machine.hasSteamConnection = sg.hasExternalConnection;
+      if (!sg.hasExternalConnection) {
+        sg.machine.steamSupplyMw = undefined;
+      }
+    }
+
+    // Refresh underground link fluid colors
+    for (let i = 0; i < this.undergroundLinks.length; i++) {
+      const link = this.undergroundLinks[i];
+      const segId = this.getPrimarySegmentIdForMachine(link.machineIdA);
+      const seg = segId ? this.segmentById.get(segId) : undefined;
+      link.fluidId = seg?.fluidId ?? null;
+    }
+
+    this.dirty = false;
+    this.revision++;
+  }
+
+  public getPipeNeighborMask(machineId: number): number {
+    return this.pipeNeighborMaskByMachineId.get(machineId) ?? 0;
+  }
+
+  public getSegmentById(segmentId: number): FluidSegmentRuntime | null {
+    return this.segmentById.get(segmentId) ?? null;
+  }
+
+  public getPrimarySegmentIdForMachine(machineId: number): number {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return 0;
+    return this.boxes[indices[0]].segmentId;
+  }
+
+  public getPrimaryFluidIdForMachine(machineId: number): CapytorioFluidId | null {
+    const segId = this.getPrimarySegmentIdForMachine(machineId);
+    const seg = segId ? this.segmentById.get(segId) : undefined;
+    return seg && seg.amount > 1e-4 ? seg.fluidId : null;
+  }
+
+  public getMachineBoxSegment(machineId: number, boxIndex: number): FluidSegmentRuntime | null {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || boxIndex < 0 || boxIndex >= indices.length) return null;
+    return this.segmentById.get(this.boxes[indices[boxIndex]].segmentId) ?? null;
+  }
+
+  /**
+   * Injects fluid into a specific segment (used by Offshore pumps, Boilers, Pumpjacks, Refineries, Chemical plants).
+   * Returns exact amount actually inserted.
+   */
+  public pushFluidToSegment(
+    segmentId: number,
+    fluidId: CapytorioFluidId,
+    amount: number,
+    temperature?: number
+  ): number {
+    if (amount <= 0) return 0;
+    const seg = this.segmentById.get(segmentId);
+    if (!seg || seg.capacity <= 0) return 0;
+    if (seg.overExtent) return 0;
+    if (seg.fluidId && seg.fluidId !== fluidId && seg.amount > 1e-4) {
+      return 0;
+    }
+    const free = Math.max(0, seg.capacity - seg.amount);
+    if (free <= 1e-6) return 0;
+    const add = Math.min(amount, free);
+    const spec = CAPYTORIO_FLUID_SPECS[fluidId];
+    const inTemp = temperature ?? spec.defaultTemperature;
+    if (!seg.fluidId || seg.amount <= 1e-6) {
+      seg.fluidId = fluidId;
+      seg.amount = add;
+      seg.temperature = inTemp;
+    } else {
+      const nextAmt = seg.amount + add;
+      seg.temperature = (seg.temperature * seg.amount + inTemp * add) / nextAmt;
+      seg.amount = nextAmt;
+    }
+    return add;
+  }
+
+  /**
+   * Pulls up to `amount` of `fluidId` from a segment. Returns exact amount withdrawn.
+   */
+  public pullFluidFromSegment(
+    segmentId: number,
+    fluidId: CapytorioFluidId,
+    amount: number
+  ): number {
+    if (amount <= 0) return 0;
+    const seg = this.segmentById.get(segmentId);
+    if (!seg || seg.fluidId !== fluidId || seg.amount <= 1e-6) return 0;
+    const take = Math.min(amount, seg.amount);
+    seg.amount -= take;
+    if (seg.amount <= 1e-6) {
+      seg.amount = 0;
+      seg.fluidId = null;
+    }
+    return take;
+  }
+
+  /**
+   * Checks whether a machine has all required fluid ingredients available in its input segments.
+   */
+  public hasMachineFluidIngredients(
+    machineId: number,
+    fluidIngredients: readonly { fluid: CapytorioFluidId; amount: number }[]
+  ): boolean {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return false;
+    for (let i = 0; i < fluidIngredients.length; i++) {
+      const req = fluidIngredients[i];
+      let foundEnough = false;
+      for (let bi = 0; bi < indices.length; bi++) {
+        const box = this.boxes[indices[bi]];
+        if (box.role !== 'input' && box.role !== 'omni' && box.role !== 'passthrough') continue;
+        if (box.filterFluidId && box.filterFluidId !== req.fluid) continue;
+        const seg = this.segmentById.get(box.segmentId);
+        if (seg && seg.fluidId === req.fluid && seg.amount >= req.amount - 1e-5) {
+          foundEnough = true;
+          break;
+        }
+      }
+      if (!foundEnough) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Checks whether a machine's output segments have room for all fluid results of a recipe.
+   */
+  public hasMachineFluidOutputRoom(
+    machineId: number,
+    fluidResults: readonly { fluid: CapytorioFluidId; amount: number }[]
+  ): boolean {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return false;
+    for (let i = 0; i < fluidResults.length; i++) {
+      const res = fluidResults[i];
+      let hasRoom = false;
+      for (let bi = 0; bi < indices.length; bi++) {
+        const box = this.boxes[indices[bi]];
+        if (box.role !== 'output' && box.role !== 'omni') continue;
+        if (box.filterFluidId && box.filterFluidId !== res.fluid) continue;
+        const seg = this.segmentById.get(box.segmentId);
+        if (!seg || seg.overExtent) continue;
+        if (seg.fluidId && seg.fluidId !== res.fluid && seg.amount > 1e-4) continue;
+        if (seg.capacity - seg.amount >= res.amount - 1e-5) {
+          hasRoom = true;
+          break;
+        }
+      }
+      if (!hasRoom) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Consumes fluid ingredients for a recipe craft on `machineId`.
+   */
+  public consumeMachineFluidIngredients(
+    machineId: number,
+    fluidIngredients: readonly { fluid: CapytorioFluidId; amount: number }[]
+  ): void {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices) return;
+    for (let i = 0; i < fluidIngredients.length; i++) {
+      const req = fluidIngredients[i];
+      for (let bi = 0; bi < indices.length; bi++) {
+        const box = this.boxes[indices[bi]];
+        if (box.role !== 'input' && box.role !== 'omni' && box.role !== 'passthrough') continue;
+        if (box.filterFluidId && box.filterFluidId !== req.fluid) continue;
+        const seg = this.segmentById.get(box.segmentId);
+        if (seg && seg.fluidId === req.fluid && seg.amount >= req.amount - 1e-5) {
+          this.pullFluidFromSegment(seg.segmentId, req.fluid, req.amount);
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * Emits fluid results for a recipe craft on `machineId`.
+   */
+  public emitMachineFluidResults(
+    machineId: number,
+    fluidResults: readonly { fluid: CapytorioFluidId; amount: number; temperature?: number }[]
+  ): void {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices) return;
+    for (let i = 0; i < fluidResults.length; i++) {
+      const res = fluidResults[i];
+      for (let bi = 0; bi < indices.length; bi++) {
+        const box = this.boxes[indices[bi]];
+        if (box.role !== 'output' && box.role !== 'omni') continue;
+        if (box.filterFluidId && box.filterFluidId !== res.fluid) continue;
+        const seg = this.segmentById.get(box.segmentId);
+        if (!seg || seg.overExtent) continue;
+        if (seg.fluidId && seg.fluidId !== res.fluid && seg.amount > 1e-4) continue;
+        this.pushFluidToSegment(seg.segmentId, res.fluid, res.amount, res.temperature);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Factorio 2.0/2.1 Fluid-Mixing Prevention:
+   * Checks whether placing an entity (or changing its recipe) at `(gx, gz, dir)` would merge
+   * two segments holding different fluids or connect an incompatible fluid to a locked filter port.
+   */
+  public checkFluidMixingForPlacement(
+    type: CapytorioMachineType,
+    variantItemId: string | undefined,
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection,
+    recipeId?: CapytorioRecipeId,
+    ignoreMachineId?: number
+  ): FluidMixingCheckResult {
+    const templates = getMachineFluidBoxTemplates(type, variantItemId, gx, gz, dir, recipeId);
+    if (templates.length === 0) return { ok: true };
+
+    for (let ti = 0; ti < templates.length; ti++) {
+      const tpl = templates[ti];
+      let detectedFluid: CapytorioFluidId | null = tpl.filterFluidId;
+
+      for (let pi = 0; pi < tpl.ports.length; pi++) {
+        const p = tpl.ports[pi];
+        const nx = p.gx + DIR_DX[p.outDir];
+        const nz = p.gz + DIR_DZ[p.outDir];
+        const oppDir = oppositeFluidDir(p.outDir);
+        const otherIdx = this.portLookup.get(portEdgeKey(nx, nz, oppDir));
+        if (otherIdx === undefined) continue;
+        const other = this.boxes[otherIdx];
+        if (ignoreMachineId !== undefined && other.machine.id === ignoreMachineId) continue;
+
+        const seg = this.segmentById.get(other.segmentId);
+        const neighborFluid: CapytorioFluidId | null =
+          seg && seg.fluidId && seg.amount > 1e-4
+            ? seg.fluidId
+            : other.filterFluidId;
+        if (!neighborFluid) continue;
+
+        if (detectedFluid && detectedFluid !== neighborFluid) {
+          const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
+          const nameB = getCapytorioFluidSpec(neighborFluid)?.name ?? neighborFluid;
+          return {
+            ok: false,
+            reason: `Cannot mix ${nameA} and ${nameB}`,
+            conflictFluidA: detectedFluid,
+            conflictFluidB: neighborFluid,
+          };
+        }
+        detectedFluid = neighborFluid;
+      }
+
+      // Also check underground partner for pipe_to_ground
+      if (variantItemId === 'pipe_to_ground') {
+        const dx = DIR_DX[dir];
+        const dz = DIR_DZ[dir];
+        const oppDir = oppositeFluidDir(dir);
+        for (let step = 1; step <= CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN; step++) {
+          const tx = gx + dx * step;
+          const tz = gz + dz * step;
+          // Look up a pipe_to_ground at (tx, tz) via its surface port at opposite(oppDir) = dir
+          const partnerIdx = this.portLookup.get(portEdgeKey(tx, tz, dir));
+          if (partnerIdx === undefined) continue;
+          const partner = this.boxes[partnerIdx];
+          if (partner.machine.variantItemId !== 'pipe_to_ground') continue;
+          if (ignoreMachineId !== undefined && partner.machine.id === ignoreMachineId) continue;
+          if (partner.machine.dir !== oppDir) continue;
+          const seg = this.segmentById.get(partner.segmentId);
+          const pFluid = seg && seg.fluidId && seg.amount > 1e-4 ? seg.fluidId : null;
+          if (pFluid && detectedFluid && detectedFluid !== pFluid) {
+            const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
+            const nameB = getCapytorioFluidSpec(pFluid)?.name ?? pFluid;
+            return {
+              ok: false,
+              reason: `Cannot mix ${nameA} and ${nameB}`,
+              conflictFluidA: detectedFluid,
+              conflictFluidB: pFluid,
+            };
+          }
+          break;
+        }
+      }
+    }
+
+    return { ok: true };
+  }
+
+  /**
+   * Flushes an entire fluid segment (clears `fluidId = null, amount = 0`).
+   */
+  public flushSegment(segmentId: number): boolean {
+    const seg = this.segmentById.get(segmentId);
+    if (!seg) return false;
+    seg.fluidId = null;
+    seg.amount = 0;
+    seg.temperature = 15;
+    this.syncFluidBoxesToMachines();
+    this.revision++;
+    return true;
+  }
+
+  /**
+   * Flushes all fluid segments connected to a machine (or a specific boxIndex).
+   */
+  public flushMachineFluid(machineId: number, boxIndex?: number): boolean {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return false;
+    let flushed = false;
+    for (let i = 0; i < indices.length; i++) {
+      if (boxIndex !== undefined && i !== boxIndex) continue;
+      const segId = this.boxes[indices[i]].segmentId;
+      if (this.flushSegment(segId)) flushed = true;
+    }
+    return flushed;
+  }
+
+  /**
+   * Returns a UI snapshot of all fluidboxes attached to `machineId`.
+   */
+  public getMachineFluidSnapshots(machineId: number): CapytorioFluidBoxUiSnapshot[] {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return [];
+    const out: CapytorioFluidBoxUiSnapshot[] = [];
+    for (let i = 0; i < indices.length; i++) {
+      const box = this.boxes[indices[i]];
+      const seg = this.segmentById.get(box.segmentId);
+      const fluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+      const spec = fluidId ? CAPYTORIO_FLUID_SPECS[fluidId] : null;
+      const ratio = seg && seg.capacity > 0 ? Math.max(0, Math.min(1, seg.amount / seg.capacity)) : 0;
+      out.push({
+        boxIndex: box.boxIndex,
+        role: box.role,
+        segmentId: box.segmentId,
+        fluidId,
+        fluidName: spec?.name ?? (box.filterFluidId ? `Empty (${CAPYTORIO_FLUID_SPECS[box.filterFluidId].name})` : 'Empty'),
+        fluidColor: spec?.cssColor ?? (box.filterFluidId ? CAPYTORIO_FLUID_SPECS[box.filterFluidId].cssColor : '#64748b'),
+        amount: +(box.volume * ratio).toFixed(1),
+        capacity: box.volume,
+        segmentAmount: +(seg?.amount ?? 0).toFixed(1),
+        segmentCapacity: seg?.capacity ?? box.volume,
+        temperature: Math.round(seg?.temperature ?? (spec?.defaultTemperature ?? 15)),
+        filterFluidId: box.filterFluidId,
+        overExtent: Boolean(seg?.overExtent),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Finds any matching partner `pipe_to_ground` within 10 tiles when hovering/placing a `pipe_to_ground`.
+   */
+  public findUndergroundPipePartnerPreview(
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection
+  ): { bx: number; bz: number; fluidId: CapytorioFluidId | null } | null {
+    const dx = DIR_DX[dir];
+    const dz = DIR_DZ[dir];
+    const oppDir = oppositeFluidDir(dir);
+    for (let step = 1; step <= CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN; step++) {
+      const tx = gx + dx * step;
+      const tz = gz + dz * step;
+      const partnerIdx = this.portLookup.get(portEdgeKey(tx, tz, dir));
+      if (partnerIdx === undefined) continue;
+      const partner = this.boxes[partnerIdx];
+      if (partner.machine.variantItemId !== 'pipe_to_ground') continue;
+      if (partner.machine.dir === oppDir) {
+        const seg = this.segmentById.get(partner.segmentId);
+        return {
+          bx: tx,
+          bz: tz,
+          fluidId: seg && seg.amount > 1e-4 ? seg.fluidId : null,
+        };
+      }
+      if (partner.machine.dir === dir) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Steps all fluid producers, boilers, directional pumps, and computes available steam power
+   * for Steam engines / Steam turbines BEFORE `CapytorioElectricNetwork.step()`.
+   * Zero per-frame heap allocations.
+   */
+  public step(
+    dt: number,
+    machines: readonly FluidMachineRef[],
+    isWaterTile?: (gx: number, gz: number) => boolean
+  ): void {
+    if (this.dirty) {
+      this.rebuild(machines);
+    }
+    const safeDt = Math.max(0, Math.min(0.5, dt));
+    if (safeDt <= 0) return;
+
+    // 1. Offshore pumps produce 1200/s Water (15 C) when positioned on valid shoreline
+    for (let i = 0; i < this.offshorePumps.length; i++) {
+      const op = this.offshorePumps[i];
+      const m = op.machine;
+      if (isWaterTile && !isValidOffshorePumpShoreline(m.gx, m.gz, m.dir, isWaterTile)) {
+        continue;
+      }
+      const segId = this.boxes[op.boxIdx].segmentId;
+      this.pushFluidToSegment(segId, 'water', CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt, 15);
+    }
+
+    // 2. Pumpjacks extract Crude oil into their fluid output segment when electrically powered
+    for (let i = 0; i < this.pumpjacks.length; i++) {
+      const pj = this.pumpjacks[i];
+      const sat = pj.machine.powerSatisfaction01 ?? 0;
+      if (sat <= 0.001) continue;
+      const tier = pj.machine.tierMult ?? 1.0;
+      const segId = this.boxes[pj.boxIdx].segmentId;
+      this.pushFluidToSegment(
+        segId,
+        'crude_oil',
+        CAPYTORIO_PUMPJACK_OIL_RATE_PER_SEC * tier * sat * safeDt,
+        25
+      );
+    }
+
+    // 3. Directional Pumps actively transfer up to 1200/s * satisfaction01 from upstream to downstream
+    for (let i = 0; i < this.pumps.length; i++) {
+      const p = this.pumps[i];
+      const sat = p.machine.powerSatisfaction01 ?? 0;
+      if (sat <= 0.001) continue;
+      const inSeg = this.segmentById.get(this.boxes[p.inBoxIdx].segmentId);
+      const outSeg = this.segmentById.get(this.boxes[p.outBoxIdx].segmentId);
+      if (!inSeg || !outSeg || inSeg.segmentId === outSeg.segmentId) continue;
+      if (!inSeg.fluidId || inSeg.amount <= 1e-5) continue;
+      if (outSeg.overExtent) continue;
+      if (outSeg.fluidId && outSeg.fluidId !== inSeg.fluidId && outSeg.amount > 1e-4) continue;
+
+      const maxMove = CAPYTORIO_PUMP_RATE_PER_SEC * sat * safeDt;
+      const freeOut = Math.max(0, outSeg.capacity - outSeg.amount);
+      const moved = Math.min(maxMove, inSeg.amount, freeOut);
+      if (moved > 1e-6) {
+        const fluidId = inSeg.fluidId;
+        const temp = inSeg.temperature;
+        this.pullFluidFromSegment(inSeg.segmentId, fluidId, moved);
+        this.pushFluidToSegment(outSeg.segmentId, fluidId, moved, temp);
+      }
+    }
+
+    // 4. Boilers burn solid fuel to heat up to 60/s Water -> 60/s Steam (165 C)
+    for (let i = 0; i < this.boilers.length; i++) {
+      const b = this.boilers[i];
+      if (b.machine.fuelTimer <= 0) continue;
+      const wSeg = this.segmentById.get(this.boxes[b.waterBoxIdx].segmentId);
+      const sSeg = this.segmentById.get(this.boxes[b.steamBoxIdx].segmentId);
+      if (!wSeg || !sSeg || wSeg.fluidId !== 'water' || wSeg.amount <= 1e-5) continue;
+      if (sSeg.overExtent) continue;
+      if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
+
+      const maxBoil = CAPYTORIO_BOILER_STEAM_RATE_PER_SEC * safeDt;
+      const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
+      const boiled = Math.min(maxBoil, wSeg.amount, freeSteam);
+      if (boiled > 1e-6) {
+        this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled);
+        this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
+      }
+    }
+
+    // 5. Evaluate available steam power on every connected Steam engine / Steam turbine
+    for (let i = 0; i < this.steamGens.length; i++) {
+      const sg = this.steamGens[i];
+      if (!sg.hasExternalConnection) {
+        sg.availableSteamThisTick = 0;
+        sg.lastPotentialMw = 0;
+        continue;
+      }
+      const sSeg = this.segmentById.get(this.boxes[sg.steamBoxIdx].segmentId);
+      const maxNeed = sg.maxSteamPerSec * safeDt;
+      if (!sSeg || sSeg.fluidId !== 'steam' || sSeg.amount <= 1e-5 || maxNeed <= 0) {
+        sg.availableSteamThisTick = 0;
+        sg.lastPotentialMw = 0;
+        sg.machine.steamSupplyMw = 0;
+      } else {
+        const avail = Math.min(maxNeed, sSeg.amount);
+        const ratio = avail / maxNeed;
+        // Scale thermal power by Factorio steam temperature ((temp - 15) / (165 - 15), clamped 0.1..1.0)
+        const tempScale = Math.max(0.1, Math.min(1.0, (sSeg.temperature - 15) / 150));
+        sg.availableSteamThisTick = avail;
+        sg.lastPotentialMw = sg.maxPowerMw * ratio * tempScale;
+        sg.machine.steamSupplyMw = sg.lastPotentialMw;
+      }
+    }
+
+    // Keep underground link fluid colors synced (zero allocations)
+    for (let i = 0; i < this.undergroundLinks.length; i++) {
+      const link = this.undergroundLinks[i];
+      const segId = this.getPrimarySegmentIdForMachine(link.machineIdA);
+      const seg = segId ? this.segmentById.get(segId) : undefined;
+      link.fluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+    }
+  }
+
+  /**
+   * Called right AFTER `CapytorioElectricNetwork.step()` to throttle Steam engine / Steam turbine
+   * steam consumption proportionally to actual electric network load (0..1).
+   */
+  public consumeSteamForElectricLoad(getGeneratorLoad01: (machineId: number) => number): void {
+    for (let i = 0; i < this.steamGens.length; i++) {
+      const sg = this.steamGens[i];
+      if (!sg.hasExternalConnection || sg.availableSteamThisTick <= 1e-6) continue;
+      const load01 = Math.max(0, Math.min(1, getGeneratorLoad01(sg.machine.id)));
+      if (load01 <= 1e-5) continue;
+      const sSegId = this.boxes[sg.steamBoxIdx].segmentId;
+      this.pullFluidFromSegment(sSegId, 'steam', sg.availableSteamThisTick * load01);
+    }
+  }
+}

@@ -497,10 +497,22 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const recipesByTech = new Map<string, CapytorioRecipeSpec[]>();
 
   for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
-    const r = CAPYTORIO_RECIPES[i];
+    const r: CapytorioRecipeSpec = CAPYTORIO_RECIPES[i];
     const resList = recipesByResult.get(r.result) ?? [];
-    resList.push(r);
-    recipesByResult.set(r.result, resList);
+    if (!resList.includes(r)) {
+      resList.push(r);
+      recipesByResult.set(r.result, resList);
+    }
+    if (r.fluidResults) {
+      for (let fi = 0; fi < r.fluidResults.length; fi++) {
+        const fId: string = r.fluidResults[fi].fluid;
+        const fList: CapytorioRecipeSpec[] = recipesByResult.get(fId) ?? [];
+        if (!fList.includes(r)) {
+          fList.push(r);
+          recipesByResult.set(fId, fList);
+        }
+      }
+    }
 
     const stList = recipesByStation.get(r.station) ?? [];
     stList.push(r);
@@ -518,6 +530,16 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       if (!ingList.includes(r)) {
         ingList.push(r);
         recipesByIngredient.set(ingId, ingList);
+      }
+    }
+    if (r.fluidIngredients) {
+      for (let fj = 0; fj < r.fluidIngredients.length; fj++) {
+        const fIngId: string = r.fluidIngredients[fj].fluid;
+        const fIngList: CapytorioRecipeSpec[] = recipesByIngredient.get(fIngId) ?? [];
+        if (!fIngList.includes(r)) {
+          fIngList.push(r);
+          recipesByIngredient.set(fIngId, fIngList);
+        }
       }
     }
   }
@@ -691,8 +713,13 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       });
     }
 
-    const firstCost =
-      producedByRecipes[0]?.ingredients.map((i) => ({ item: i.item, count: i.count })) ?? [];
+    const firstCost = [
+      ...(producedByRecipes[0]?.ingredients.map((i) => ({ item: i.item, count: i.count })) ?? []),
+      ...(producedByRecipes[0]?.fluidIngredients?.map((f) => ({
+        item: f.fluid,
+        count: f.amount,
+      })) ?? []),
+    ];
 
     entries.push({
       id: meta.id,

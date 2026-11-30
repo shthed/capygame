@@ -144,6 +144,7 @@ export interface CapytorioEntityInfoPanelProps {
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
+  onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
   buildingCanCraft?: boolean;
@@ -173,6 +174,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onFlushFluidAt,
   buildingStockCount,
   buildingQueuedCount = 0,
   buildingCanCraft = false,
@@ -193,6 +195,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       building: 5,
     };
     return Object.values(CAPYTORIO_ITEM_CATALOG)
+      .filter((it) => !it.isFluid)
       .slice()
       .sort(
         (a, b) =>
@@ -916,6 +919,76 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {/* Fluid System Gauges (Factorio 2.0/2.1 Segments) */}
+                {m.fluidBoxes && m.fluidBoxes.length > 0 && (
+                  <div
+                    data-testid="capytorio-info-fluid-boxes"
+                    className="pt-1 border-t border-[#242730] space-y-1"
+                  >
+                    {m.fluidBoxes.map((fb) => {
+                      const pct =
+                        fb.capacity > 0
+                          ? Math.max(0, Math.min(100, Math.round((fb.amount / fb.capacity) * 100)))
+                          : 0;
+                      const roleTag =
+                        fb.role === 'input'
+                          ? 'IN'
+                          : fb.role === 'output'
+                            ? 'OUT'
+                            : fb.role === 'passthrough'
+                              ? 'PASS'
+                              : 'PIPE';
+                      return (
+                        <div key={fb.boxIndex} className="space-y-0.5">
+                          <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0 border border-black/50"
+                                style={{ backgroundColor: fb.fluidColor }}
+                              />
+                              <span className="text-[#dce0e8] truncate">{fb.fluidName}</span>
+                              <span className="text-[7.5px] text-[#8e95a2] shrink-0">
+                                {roleTag}
+                              </span>
+                            </div>
+                            <span className="text-[#c4c9d4] shrink-0">
+                              {Math.round(fb.amount)}/{Math.round(fb.capacity)}
+                              {fb.fluidId ? ` · ${fb.temperature}°C` : ''}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">
+                            <div
+                              className="h-full transition-[width] duration-150"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: fb.fluidColor,
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-1 text-[8px] font-mono tabular-nums text-[#8e95a2]">
+                            <span className={fb.overExtent ? 'text-[#f2857c] font-bold' : ''}>
+                              {fb.overExtent
+                                ? 'Extent > 320×320! Add Pump'
+                                : `Seg ${Math.round(fb.segmentAmount)}/${Math.round(fb.segmentCapacity)}`}
+                            </span>
+                            {onFlushFluidAt && fb.segmentAmount > 0 && (
+                              <button
+                                type="button"
+                                data-testid={`capytorio-flush-fluid-btn-${fb.boxIndex}`}
+                                onClick={() => onFlushFluidAt(m.gx, m.gz, fb.boxIndex)}
+                                title="Flush connected fluid segment"
+                                className={`h-4 px-1.5 rounded-[1px] text-[8px] font-mono cursor-pointer ${FACTORIO_INFO_BTN}`}
+                              >
+                                Flush
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 

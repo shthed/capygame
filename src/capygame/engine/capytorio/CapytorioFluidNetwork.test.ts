@@ -1,0 +1,620 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  CAPYTORIO_FLUID_IDS,
+  CAPYTORIO_FLUID_SPECS,
+  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
+  CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+  RECIPE_BY_ID,
+  TECH_BY_ID,
+  applyCapytorioLuaSources,
+  getCapytorioBaseFootprint,
+  isCapytorioFluidId,
+} from '../CapytorioData.ts';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine.ts';
+import {
+  isValidOffshorePumpShoreline,
+  resolveOffshorePumpAutoDir,
+} from './CapytorioFluidNetwork.ts';
+import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
+import {
+  SMART_DRAG_FOLLOW_DEADZONE_M,
+  computeSmartDragHeroFollowStep,
+  createSmartDragHeroFollowScratch,
+} from '../SurfaceCollisionMath.ts';
+
+// Load full Factorio 2.1.25 Lua catalog from disk so fluid recipes & techs match runtime
+const recipeLua = readFileSync(resolve('public/data/capytorio/recipe.lua'), 'utf8');
+const techLua = readFileSync(resolve('public/data/capytorio/technology.lua'), 'utf8');
+applyCapytorioLuaSources(recipeLua, techLua, 'bundled');
+
+function givePocketItems(engine: CapytorioFactoryEngine, items: Record<string, number>): void {
+  const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  for (const [k, v] of Object.entries(items)) {
+    pocket[k] = (pocket[k] ?? 0) + v;
+  }
+}
+
+function unlockAllTechs(engine: CapytorioFactoryEngine): void {
+  const unlocked = (engine as unknown as { unlockedTechs: Set<string> }).unlockedTechs;
+  for (const tid of TECH_BY_ID.keys()) {
+    unlocked.add(tid);
+  }
+}
+
+function findShorelineTile(engine: CapytorioFactoryEngine): { gx: number; gz: number } | null {
+  for (let r = 4; r <= 120; r += 1) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (const dz of [-r, r]) {
+        if (
+          !engine.isTileWater(dx, dz) &&
+          resolveOffshorePumpAutoDir(dx, dz, 0, (tx, tz) => engine.isTileWater(tx, tz)) !== null
+        ) {
+          return { gx: dx, gz: dz };
+        }
+      }
+    }
+    for (let dz = -r + 1; dz <= r - 1; dz++) {
+      for (const dx of [-r, r]) {
+        if (
+          !engine.isTileWater(dx, dz) &&
+          resolveOffshorePumpAutoDir(dx, dz, 0, (tx, tz) => engine.isTileWater(tx, tz)) !== null
+        ) {
+          return { gx: dx, gz: dz };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+test('Factorio 2.1.25 fluid catalog, authentic building footprints, 11 fluid techs, and 11 converted fluid recipes', () => {
+  assert.equal(CAPYTORIO_FLUID_IDS.length, 8);
+  for (const fid of [
+    'water',
+    'steam',
+    'crude_oil',
+    'heavy_oil',
+    'light_oil',
+    'petroleum_gas',
+    'lubricant',
+    'sulfuric_acid',
+  ] as const) {
+    assert.equal(isCapytorioFluidId(fid), true);
+    assert.ok(CAPYTORIO_FLUID_SPECS[fid].name.length > 0);
+  }
+  assert.ok(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE.storage_tank, 'storage_tank must be placeable');
+
+  // Authentic Stage 2B footprints
+  assert.deepEqual(getCapytorioBaseFootprint('generator', 'boiler'), { width: 3, height: 2 });
+  assert.deepEqual(getCapytorioBaseFootprint('generator', 'steam_engine'), { width: 3, height: 5 });
+  assert.deepEqual(getCapytorioBaseFootprint('generator', 'steam_turbine'), { width: 3, height: 5 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'storage_tank'), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioBaseFootprint('assembler', 'oil_refinery'), { width: 5, height: 5 });
+  assert.deepEqual(getCapytorioBaseFootprint('assembler', 'chemical_plant'), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'pump'), { width: 1, height: 2 });
+  assert.deepEqual(getCapytorioBaseFootprint('drill', 'pumpjack'), { width: 3, height: 3 });
+
+  // Underground span limits
+  assert.equal(CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN, 10);
+  assert.equal(CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.underground_belt, 5);
+  assert.equal(CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.fast_underground_belt, 7);
+  assert.equal(CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.express_underground_belt, 9);
+
+  // All 11 fluid technologies registered
+  for (const tid of [
+    'fluid_handling',
+    'oil_processing',
+    'plastics',
+    'sulfur_processing',
+    'flammables',
+    'explosives',
+    'concrete',
+    'advanced_oil_processing',
+    'lubricant',
+    'processing_unit',
+    'rocket_fuel',
+  ]) {
+    assert.ok(TECH_BY_ID.has(tid), `Missing fluid technology: ${tid}`);
+  }
+
+  // All 11 converted Stage 1 placeholder recipes now require real fluids and disallow pocket crafting
+  const convertedFluidRecipes = [
+    'plastic_bar',
+    'sulfur',
+    'battery',
+    'explosives',
+    'concrete',
+    'processing_unit',
+    'electric_engine_unit',
+    'rocket_fuel',
+    'express_transport_belt',
+    'express_underground_belt',
+    'express_splitter',
+  ];
+  for (const rid of convertedFluidRecipes) {
+    const rec = RECIPE_BY_ID.get(rid);
+    assert.ok(rec, `Missing converted recipe: ${rid}`);
+    assert.equal(rec.pocketCraftable, false, `${rid} must not be pocket craftable`);
+    assert.ok(
+      rec.fluidIngredients && rec.fluidIngredients.length > 0,
+      `${rid} must declare fluidIngredients`
+    );
+  }
+
+  // Multi-fluid output recipes
+  const advOil = RECIPE_BY_ID.get('advanced_oil_processing');
+  assert.ok(advOil, 'advanced_oil_processing must exist');
+  assert.equal(advOil.fluidResults?.length, 3, 'Advanced oil processing produces 3 fluid outputs');
+  assert.equal(RECIPE_BY_ID.get('solid_fuel_from_coal'), undefined, 'Placeholder solid_fuel_from_coal removed');
+});
+
+test('Segment equalization across pipes, 10-tile underground pipes, storage tanks, and 4-way pipe neighbor bitmask', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, { pipe: 20, pipe_to_ground: 6, storage_tank: 2 });
+
+  // Place a T-junction of pipes at (10,10), (11,10), (10,11)
+  const pCenter = engine.placeMachine('pipe', 10, 10, 0);
+  const pEast = engine.placeMachine('pipe', 11, 10, 0);
+  const pSouth = engine.placeMachine('pipe', 10, 11, 0);
+  assert.equal(pCenter.ok, true);
+  assert.equal(pEast.ok, true);
+  assert.equal(pSouth.ok, true);
+
+  // Underground pipe pair spanning 10 tiles East from (12,10) to (22,10):
+  // Entry at (12,10) dir=1 (E) has surface port West (11,10) and tunnels East to (22,10) dir=3 (W)
+  const ugA = engine.placeMachine('pipe_to_ground', 12, 10, 1);
+  const ugB = engine.placeMachine('pipe_to_ground', 22, 10, 3);
+  const pExit = engine.placeMachine('pipe', 23, 10, 0);
+  assert.equal(ugA.ok, true);
+  assert.equal(ugB.ok, true);
+  assert.equal(pExit.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+  // Verify neighbor bitmask on pCenter: East (bit 1 = 2) | South (bit 2 = 4) => 6
+  assert.equal(engine.fluidNetwork.getPipeNeighborMask(pCenter.machine!.id), (1 << 1) | (1 << 2));
+  assert.equal(engine.fluidNetwork.undergroundLinks.length, 1);
+
+  // All pipes & underground pair must share the exact same unified fluid segment!
+  const segA = engine.fluidNetwork.getPrimarySegmentIdForMachine(pCenter.machine!.id);
+  const segExit = engine.fluidNetwork.getPrimarySegmentIdForMachine(pExit.machine!.id);
+  assert.ok(segA > 0);
+  assert.equal(segA, segExit, '10-tile underground pipe must link into the same segment');
+
+  // Inject water into the unified segment and verify instant O(1) segment equalization
+  engine.fluidNetwork.pushFluidToSegment(segA, 'water', 300, 15);
+  const snapExit = engine.fluidNetwork.getMachineFluidSnapshots(pExit.machine!.id);
+  assert.equal(snapExit.length, 1);
+  assert.equal(snapExit[0].fluidId, 'water');
+  assert.ok(snapExit[0].amount > 0, 'Exit pipe immediately equalizes with segment');
+});
+
+test('Directional Pump transfers 1200/s when powered, halts when unpowered, and separates segments', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    pipe: 10,
+    storage_tank: 2,
+    pump: 2,
+    small_electric_pole: 6,
+  });
+
+  // Upstream pipe at (4, 6), Pump (1x2) at (4, 4) facing North (dir=0: input South (4,5)->(4,6), output North (4,4)->(4,3))
+  // All within UFO Landing Pad 18x18 supply zone (-8..+8) -> 100% electric power!
+  const upPipe = engine.placeMachine('pipe', 4, 6, 0);
+  const pumpRes = engine.placeMachine('pump', 4, 4, 0);
+  const downPipe = engine.placeMachine('pipe', 4, 3, 0);
+  assert.equal(upPipe.ok, true);
+  assert.equal(pumpRes.ok, true);
+  assert.equal(downPipe.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+  const upSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(upPipe.machine!.id);
+  const downSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(downPipe.machine!.id);
+  assert.notEqual(upSegId, downSegId, 'Pump must split upstream and downstream segments');
+
+  engine.fluidNetwork.pushFluidToSegment(upSegId, 'water', 100, 15);
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05);
+  }
+  const downSeg = engine.fluidNetwork.getSegmentById(downSegId);
+  assert.ok(downSeg && downSeg.fluidId === 'water' && downSeg.amount > 50, 'Powered pump moves water downstream');
+
+  // Now place an unpowered pump far away at (40, 40) (no electric poles!)
+  const farUp = engine.placeMachine('pipe', 40, 42, 0);
+  const farPump = engine.placeMachine('pump', 40, 40, 0);
+  const farDown = engine.placeMachine('pipe', 40, 39, 0);
+  assert.equal(farUp.ok, true);
+  assert.equal(farPump.ok, true);
+  assert.equal(farDown.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+  const farUpSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(farUp.machine!.id);
+  const farDownSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(farDown.machine!.id);
+  engine.fluidNetwork.pushFluidToSegment(farUpSeg, 'crude_oil', 100, 25);
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05);
+  }
+  const farDownAfter = engine.fluidNetwork.getSegmentById(farDownSeg);
+  assert.equal(farDownAfter?.amount ?? 0, 0, 'Unpowered pump must not transfer fluid');
+});
+
+test('Fluid mixing prevention blocks connecting Water & Crude oil pipes, and Flush Fluid unblocks', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, { pipe: 10 });
+
+  const pWater = engine.placeMachine('pipe', 12, 12, 0);
+  const pOil = engine.placeMachine('pipe', 14, 12, 0);
+  assert.equal(pWater.ok, true);
+  assert.equal(pOil.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+  engine.fluidNetwork.pushFluidToSegment(
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(pWater.machine!.id),
+    'water',
+    50,
+    15
+  );
+  engine.fluidNetwork.pushFluidToSegment(
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(pOil.machine!.id),
+    'crude_oil',
+    50,
+    25
+  );
+
+  // Attempting to place bridging pipe at (13, 12) must fail with mixing error
+  const mixAttempt = engine.placeMachine('pipe', 13, 12, 0);
+  assert.equal(mixAttempt.ok, false, 'Bridging Water and Crude oil segments must be rejected');
+  assert.match(mixAttempt.reason ?? '', /Cannot mix/i);
+
+  // Flush the Crude oil segment -> bridging pipe now succeeds cleanly!
+  const flushed = engine.flushFluidAt(14, 12);
+  assert.equal(flushed, true);
+  const retry = engine.placeMachine('pipe', 13, 12, 0);
+  assert.equal(retry.ok, true, 'After flushing segment, pipes connect cleanly');
+});
+
+test('Offshore pump shoreline validation & auto-orientation + end-to-end Boiler -> 165 C Steam -> Steam engine -> Electric Network', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    offshore_pump: 4,
+    boiler: 2,
+    steam_engine: 2,
+    pipe: 20,
+    small_electric_pole: 10,
+    electric_furnace: 2,
+    coal: 40,
+    iron_ore: 20,
+  });
+
+  // Synthetic shoreline validator unit check
+  const mockWater = (x: number, z: number) => z < 0;
+  assert.equal(isValidOffshorePumpShoreline(0, 0, 2, mockWater), true, 'South-facing pump on z=0 draws water from z=-1');
+  assert.equal(isValidOffshorePumpShoreline(0, 0, 0, mockWater), false, 'North-facing pump on z=0 has dry intake at z=+1');
+  assert.equal(resolveOffshorePumpAutoDir(0, 0, 0, mockWater), 2, 'Auto-orients away from North water to face South');
+
+  // Dry inland tile near origin rejects Offshore pump
+  const inlandRes = engine.placeMachine('offshore_pump', 5, 5, 0);
+  assert.equal(inlandRes.ok, false);
+  assert.match(inlandRes.reason ?? '', /shoreline/i);
+
+  // Find a real shoreline tile on the Nauvis map and verify placement succeeds & pumps water
+  const shore = findShorelineTile(engine);
+  if (shore) {
+    const shoreRes = engine.placeMachine('offshore_pump', shore.gx, shore.gz, 0);
+    assert.equal(shoreRes.ok, true, 'Offshore pump places cleanly on real Nauvis shoreline');
+    engine.step(0.1);
+    const snap = engine.fluidNetwork.getMachineFluidSnapshots(shoreRes.machine!.id);
+    assert.equal(snap[0]?.fluidId, 'water');
+    assert.ok((snap[0]?.amount ?? 0) > 0, 'Shoreline offshore pump produces water');
+  }
+
+  // Build isolated remote Steam Power Plant at (45, 45) far from UFO Landing Pad:
+  // Water Pipe at (44, 46) -> Boiler (3x2) at (45, 45) dir=0 -> Steam out North at (46, 44)
+  // -> Steam engine (3x5) at (45, 40) dir=0 (steam ports at (46,44) South & (46,40) North!)
+  const wPipe = engine.placeMachine('pipe', 44, 46, 0);
+  const boilerRes = engine.placeMachine('boiler', 45, 45, 0);
+  const steamEngRes = engine.placeMachine('steam_engine', 45, 40, 0);
+  const poleRes = engine.placeMachine('small_electric_pole', 48, 42, 0);
+  const furnaceRes = engine.placeMachine('electric_furnace', 49, 41, 0);
+  assert.equal(wPipe.ok, true);
+  assert.equal(boilerRes.ok, true);
+  assert.equal(steamEngRes.ok, true);
+  assert.equal(poleRes.ok, true);
+  assert.equal(furnaceRes.ok, true);
+
+  // Feed coal into boiler, iron_ore into electric furnace, and supply water to boiler water pipe
+  boilerRes.machine!.inputBuffer.coal = 10;
+  furnaceRes.machine!.inputBuffer.iron_ore = 10;
+  engine.ensureFluidNetworkSynced();
+  assert.equal(steamEngRes.machine!.hasSteamConnection, true, 'Steam engine detects connected Boiler');
+
+  const waterSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(wPipe.machine!.id);
+  for (let i = 0; i < 40; i++) {
+    engine.fluidNetwork.pushFluidToSegment(waterSegId, 'water', 20, 15);
+    engine.step(0.1);
+  }
+
+  // Verify Boiler heated 165 C Steam, Steam engine generated 900 kW into the isolated electric network,
+  // and the distant Electric furnace smelted Iron plates!
+  const boilerSnaps = engine.fluidNetwork.getMachineFluidSnapshots(boilerRes.machine!.id);
+  const steamSnap = boilerSnaps.find((b) => b.boxIndex === 1);
+  assert.ok(steamSnap && steamSnap.fluidId === 'steam', 'Boiler outputs Steam');
+  assert.equal(steamSnap.temperature, 165, 'Boiler Steam temperature is 165 C');
+
+  assert.ok((steamEngRes.machine!.steamSupplyMw ?? 0) > 0.5, 'Steam engine supplies up to 0.9 MW from steam');
+  assert.ok((furnaceRes.machine!.powerSatisfaction01 ?? 0) > 0.9, 'Electric furnace runs at 100% power from Steam engine');
+  assert.ok((furnaceRes.machine!.outputBuffer.iron_plate ?? 0) >= 1, 'Electric furnace smelted Iron plates via steam power');
+});
+
+test('Oil Refinery multi-fluid outputs, Chemical Plant fluid recipes, and Assembling machine 2 fluid input', () => {
+  const engine = new CapytorioFactoryEngine();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    oil_refinery: 2,
+    chemical_plant: 4,
+    assembling_machine_2: 2,
+    storage_tank: 6,
+    pipe: 24,
+    coal: 20,
+    electronic_circuit: 40,
+    advanced_circuit: 10,
+  });
+
+  // Place Oil refinery (5x5) inside UFO Landing Pad supply zone at (1, 2) dir=0:
+  // Inputs on South edge (z=6): (2,6) water, (4,6) crude_oil
+  // Outputs on North edge (z=2): (1,2) heavy_oil, (3,2) light_oil, (5,2) petroleum_gas
+  const refRes = engine.placeMachine('oil_refinery', 1, 2, 0);
+  assert.equal(refRes.ok, true);
+  const setAdv = engine.setAssemblerRecipeAt(1, 2, 'advanced_oil_processing');
+  assert.equal(setAdv, true);
+
+  // Connect input pipes on South (z=7) and output pipes on North (z=1)
+  const inWater = engine.placeMachine('pipe', 2, 7, 0);
+  const inOil = engine.placeMachine('pipe', 4, 7, 0);
+  const outHeavy = engine.placeMachine('pipe', 1, 1, 0);
+  const outLight = engine.placeMachine('pipe', 3, 1, 0);
+  const outPetro = engine.placeMachine('pipe', 5, 1, 0);
+  assert.equal(inWater.ok, true);
+  assert.equal(inOil.ok, true);
+  assert.equal(outHeavy.ok, true);
+  assert.equal(outLight.ok, true);
+  assert.equal(outPetro.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+  const wSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(inWater.machine!.id);
+  const oSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(inOil.machine!.id);
+  for (let i = 0; i < 65; i++) {
+    engine.fluidNetwork.pushFluidToSegment(wSeg, 'water', 20, 15);
+    engine.fluidNetwork.pushFluidToSegment(oSeg, 'crude_oil', 40, 25);
+    engine.step(0.1);
+  }
+
+  assert.equal(engine.fluidNetwork.getPrimaryFluidIdForMachine(outHeavy.machine!.id), 'heavy_oil');
+  assert.equal(engine.fluidNetwork.getPrimaryFluidIdForMachine(outLight.machine!.id), 'light_oil');
+  assert.equal(engine.fluidNetwork.getPrimaryFluidIdForMachine(outPetro.machine!.id), 'petroleum_gas');
+
+  // Chemical plant (3x3) at (-6, 2) dir=0 crafting Plastic bar (coal + petroleum_gas)
+  const chemRes = engine.placeMachine('chemical_plant', -6, 2, 0);
+  assert.equal(chemRes.ok, true);
+  assert.equal(engine.setAssemblerRecipeAt(-6, 2, 'plastic_bar'), true);
+  // Chem plant input ports at (-6, 4) and (-4, 4) facing South -> pipe at (-6, 5)
+  const chemInPipe = engine.placeMachine('pipe', -6, 5, 0);
+  assert.equal(chemInPipe.ok, true);
+  chemRes.machine!.inputBuffer.coal = 10;
+  engine.ensureFluidNetworkSynced();
+  engine.fluidNetwork.pushFluidToSegment(
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(chemInPipe.machine!.id),
+    'petroleum_gas',
+    100,
+    25
+  );
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.1);
+  }
+  assert.ok((chemRes.machine!.outputBuffer.plastic_bar ?? 0) >= 2, 'Chemical plant crafted Plastic bars from Coal + Petroleum gas');
+
+  // Assembling machine 2 (3x3) at (-6, -6) dir=0 crafting Processing unit (circuits + sulfuric_acid)
+  const asm2Res = engine.placeMachine('assembling_machine_2', -6, -6, 0);
+  assert.equal(asm2Res.ok, true);
+  assert.equal(engine.setAssemblerRecipeAt(-6, -6, 'processing_unit'), true);
+  // Assembling machine 2 fluid input port is center North (-5, -6) -> pipe at (-5, -7)
+  const acidPipe = engine.placeMachine('pipe', -5, -7, 0);
+  assert.equal(acidPipe.ok, true);
+  asm2Res.machine!.inputBuffer.electronic_circuit = 40;
+  asm2Res.machine!.inputBuffer.advanced_circuit = 4;
+  engine.ensureFluidNetworkSynced();
+  engine.fluidNetwork.pushFluidToSegment(
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(acidPipe.machine!.id),
+    'sulfuric_acid',
+    50,
+    25
+  );
+  for (let i = 0; i < 150; i++) {
+    engine.step(0.1);
+  }
+  assert.ok(
+    (asm2Res.machine!.outputBuffer.processing_unit ?? 0) >= 1,
+    'Assembling machine 2 crafted Processing unit using Sulfuric acid fluid input'
+  );
+});
+
+test('Unified Smart Pipe Drag & Smart Belt Drag automatically jump obstacles with underground variants', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    pipe: 30,
+    pipe_to_ground: 6,
+    transport_belt: 30,
+    underground_belt: 6,
+    stone_furnace: 4,
+  });
+
+  // 1. Place a 2x2 Stone furnace obstacle at (12, 10)
+  assert.equal(engine.placeMachine('stone_furnace', 12, 10, 0).ok, true);
+
+  // Drag Pipe East from (10, 10) straight through the obstacle to (16, 10)
+  const pipeSession = engine.createSmartPipeDragSession('pipe', 10, 10);
+  assert.ok(pipeSession);
+  engine.stepSmartPipeDrag(pipeSession!, 16, 10);
+
+  const entryUgPipe = engine.getMachineAt(11, 10);
+  const exitUgPipe = engine.getMachineAt(14, 10);
+  const tailPipe = engine.getMachineAt(15, 10);
+  assert.equal(entryUgPipe?.variantItemId, 'pipe_to_ground', 'Smart Pipe Drag placed entry Pipe to ground before obstacle');
+  assert.equal(entryUgPipe?.dir, 1, 'Entry Pipe to ground tunnels East');
+  assert.equal(exitUgPipe?.variantItemId, 'pipe_to_ground', 'Smart Pipe Drag placed exit Pipe to ground after obstacle');
+  assert.equal(exitUgPipe?.dir, 3, 'Exit Pipe to ground tunnels back West to pair');
+  assert.equal(tailPipe?.variantItemId, 'pipe', 'Smart Pipe Drag resumed straight pipes after obstacle');
+
+  engine.ensureFluidNetworkSynced();
+  const segStart = engine.fluidNetwork.getPrimarySegmentIdForMachine(engine.getMachineAt(10, 10)!.id);
+  const segEnd = engine.fluidNetwork.getPrimarySegmentIdForMachine(tailPipe!.id);
+  assert.equal(segStart, segEnd, 'Smart-dragged pipe line is a single continuous segment across obstacle');
+
+  // 2. Place a 2x2 Stone furnace obstacle at (12, 16) and drag Transport belt East from (10, 16) to (16, 16)
+  assert.equal(engine.placeMachine('stone_furnace', 12, 16, 0).ok, true);
+  const beltSession = engine.createSmartBeltDragSession('transport_belt', 10, 16, true);
+  engine.stepSmartBeltDrag(beltSession, 16, 16);
+
+  const entryUgBelt = engine.getMachineAt(11, 16);
+  const exitUgBelt = engine.getMachineAt(14, 16);
+  const tailBelt = engine.getMachineAt(15, 16);
+  assert.equal(entryUgBelt?.type, 'tunnel', 'Smart Belt Drag placed entry Underground belt before obstacle');
+  assert.equal(entryUgBelt?.dir, 1);
+  assert.equal(exitUgBelt?.type, 'tunnel', 'Smart Belt Drag placed exit Underground belt after obstacle');
+  assert.equal(exitUgBelt?.dir, 1);
+  assert.equal(tailBelt?.type, 'belt', 'Smart Belt Drag resumed straight belt after obstacle');
+});
+
+test('Clean v5 save schema persists fluid levels/temperatures and cleanly discards legacy v4 saves', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, { storage_tank: 2, pipe: 4 });
+
+  const tankRes = engine.placeMachine('storage_tank', 8, 8, 0);
+  assert.equal(tankRes.ok, true);
+  engine.ensureFluidNetworkSynced();
+  const segId = engine.fluidNetwork.getPrimarySegmentIdForMachine(tankRes.machine!.id);
+  engine.fluidNetwork.pushFluidToSegment(segId, 'steam', 12500, 165);
+
+  const saved = engine.serialize();
+  assert.equal(saved.version, 5, 'Serialized save version must be 5');
+
+  const restored = new CapytorioFactoryEngine();
+  restored.hydrate(saved);
+  restored.ensureFluidNetworkSynced();
+  const restoredTank = restored.getMachineAt(8, 8);
+  assert.ok(restoredTank, 'Storage tank restored from v5 save');
+  const snaps = restored.fluidNetwork.getMachineFluidSnapshots(restoredTank.id);
+  assert.equal(snaps[0]?.fluidId, 'steam');
+  assert.ok(Math.abs((snaps[0]?.amount ?? 0) - 12500) < 1, 'Steam volume round-trips cleanly');
+  assert.equal(snaps[0]?.temperature, 165, 'Steam temperature round-trips cleanly');
+
+  // Legacy v4 save is cleanly discarded by sanitizeCapytorioStateShallow
+  const legacyV4 = { ...saved, version: 4 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
+  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v5 save passes state guard');
+});
+
+test('Smart drag hero follow keeps Capybara up with belts and flanks beside solid pipes with edge-scroll boost', () => {
+  const scratch = createSmartDragHeroFollowScratch();
+
+  // 1. Inside deadzone -> stays stationary (no jitter on short local drags)
+  computeSmartDragHeroFollowStep(
+    0,
+    0,
+    SMART_DRAG_FOLLOW_DEADZONE_M - 0.5,
+    0,
+    0.2,
+    0,
+    14,
+    0.05,
+    scratch
+  );
+  assert.equal(scratch.shouldWalk, false);
+  assert.equal(scratch.moveDx, 0);
+  assert.equal(scratch.moveDz, 0);
+
+  // 2. Belt drag beyond deadzone -> walks straight toward cursor; edge NDC boosts speed
+  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.3, 0, 14, 0.05, scratch, 0, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0 && Math.abs(scratch.moveDz) < 1e-6);
+  const centerStep = scratch.moveDx;
+
+  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.9, 0, 14, 0.05, scratch, 0, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > centerStep * 1.25, 'Viewport edge NDC boosts follow speed');
+
+  // 3. Solid pipe drag East along z=0 with flankOffset=2.5m -> steers toward parallel flank (z=+2.5m)
+  // so hero trots right beside the pipeline instead of colliding with newly laid pipes
+  computeSmartDragHeroFollowStep(0, 0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0, 'Advances East along the pipeline');
+  assert.ok(scratch.moveDz > 0, 'Flanks smoothly to +Z side beside the Eastbound pipeline');
+
+  // Hero on -Z side stays on -Z flank
+  computeSmartDragHeroFollowStep(0, -0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
+  assert.equal(scratch.shouldWalk, true);
+  assert.ok(scratch.moveDx > 0);
+  assert.ok(scratch.moveDz < 0, 'Flanks smoothly to -Z side when hero starts North of pipeline');
+});
+
+test('Smart dragging auto-crafts pipes, underground pipes, belts, and electric poles from pocket materials without bypassing fluid recipes', () => {
+  const engine = new CapytorioFactoryEngine();
+  unlockAllTechs(engine);
+
+  // Clear pocket so exact ingredient conservation is verified
+  const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  for (const k of Object.keys(pocket)) delete pocket[k];
+
+  // 1. Pipe drag with 0 pipes in stock and 25 iron_plate + Stone furnace obstacle at (12, 10)
+  // Expects: 1 pipe at (10,10), 1 pipe at (11,10) -> demolished & replaced with 2 pipe_to_ground (10 pipe + 5 iron = 15 iron total, minus 1 refunded pipe = 14 iron)
+  // plus 2 straight pipes at (15,10) & (16,10) -> total iron spent = 1 + 1 + 14 + 2 = 18 iron (7 iron remaining)
+  pocket.stone_furnace = 1;
+  pocket.iron_plate = 25;
+  assert.equal(engine.placeMachine('stone_furnace', 12, 10, 0).ok, true);
+
+  const pipeSession = engine.createSmartPipeDragSession('pipe', 10, 10);
+  assert.ok(pipeSession);
+  assert.equal(engine.getMachineAt(10, 10)?.variantItemId, 'pipe', 'Auto-crafted starting pipe from iron_plate');
+  engine.stepSmartPipeDrag(pipeSession!, 16, 10);
+
+  assert.equal(engine.getMachineAt(11, 10)?.variantItemId, 'pipe_to_ground', 'Auto-crafted entry pipe_to_ground to jump obstacle');
+  assert.equal(engine.getMachineAt(14, 10)?.variantItemId, 'pipe_to_ground', 'Auto-crafted exit pipe_to_ground to jump obstacle');
+  assert.equal(engine.getMachineAt(15, 10)?.variantItemId, 'pipe', 'Auto-crafted continuing straight pipe');
+  assert.equal(engine.getMachineAt(16, 10)?.variantItemId, 'pipe', 'Auto-crafted final straight pipe');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 7, 'Exact iron_plate conservation across recursive pipe + pipe_to_ground auto-craft');
+
+  // 2. Transport belt drag with 0 belts and 9 iron_plate (each batch: 3 iron_plate -> 2 transport_belt => 6 belts total)
+  for (const k of Object.keys(pocket)) delete pocket[k];
+  pocket.iron_plate = 9;
+  const beltSession = engine.createSmartBeltDragSession('transport_belt', 10, 16, true);
+  engine.stepSmartBeltDrag(beltSession, 17, 16); // asks for 8 tiles, can afford 6 belts (tiles 10..15)
+  assert.equal(beltSession.placedCount, 6, 'Auto-crafted exactly 6 transport belts from 9 iron_plate (3 batches x 2)');
+  assert.equal(engine.getMachineAt(15, 16)?.type, 'belt');
+  assert.equal(engine.getMachineAt(16, 16), undefined, 'Stops cleanly once pocket iron_plate runs out');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 0);
+
+  // 3. Express transport belt requires piped Lubricant (pocketCraftable=false) -> must NOT auto-craft in pocket
+  pocket.iron_plate = 100;
+  pocket.fast_transport_belt = 10;
+  pocket.iron_gear_wheel = 50;
+  const expSession = engine.createSmartBeltDragSession('express_transport_belt', 10, 20, true);
+  engine.stepSmartBeltDrag(expSession, 14, 20);
+  assert.equal(expSession.placedCount, 0, 'Must never pocket auto-craft fluid-only Express transport belt');
+
+  // 4. Small electric pole drag with 0 poles, 2 wood & 2 copper_plate -> recursively crafts Copper cable + 2 Small electric poles
+  for (const k of Object.keys(pocket)) delete pocket[k];
+  pocket.wood = 2;
+  pocket.copper_plate = 2;
+  const poleSession = engine.createSmartPoleDragSession('small_electric_pole', 20, 20);
+  assert.ok(poleSession);
+  assert.equal(poleSession!.placedCount, 1, 'Auto-crafted initial Small electric pole from wood + copper_plate');
+  engine.stepSmartPoleDrag(poleSession!, 28, 20);
+  assert.equal(poleSession!.placedCount, 2, 'Placed second pole from batch yield');
+  assert.equal(engine.getPocketItemCount('wood'), 1, 'Consumed 1 wood for 1 batch (2 poles)');
+  assert.equal(engine.getPocketItemCount('copper_plate'), 1, 'Consumed 1 copper_plate -> 2 copper_cable for 1 batch (2 poles)');
+});
+
+
