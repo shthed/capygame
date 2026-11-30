@@ -118,6 +118,7 @@ export {
 export const MAX_RECENT_CAPYTORIO_TOOLS = 10;
 export const MAX_CAPYTORIO_BLUEPRINT_LIBRARY = 100;
 export const MAX_CAPYTORIO_UNDO_HISTORY = 100;
+export const CAPYTORIO_MACHINE_INPUT_SLOT_CAP = 16;
 export const CAPYTORIO_DRILL_OUTPUT_CAP = 4;
 export const CAPYTORIO_FURNACE_OUTPUT_CAP = 16;
 export const CAPYTORIO_ASSEMBLER_OUTPUT_CAP = 20;
@@ -417,7 +418,9 @@ export interface CapytorioInspectedMachineDetail {
   chestSlotLimit?: number | null;
   chestCapacityItems?: number;
   inputTotal: number;
+  inputCapacity?: number;
   outputTotal: number;
+  outputCapacity?: number;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
   beltItemCount: number;
@@ -582,7 +585,9 @@ export interface CapytorioUiSnapshot {
     fuelTimer: number;
     beltItemCount: number;
     inputTotal: number;
+    inputCapacity?: number;
     outputTotal: number;
+    outputCapacity?: number;
     inputBuffer: Partial<Record<CapytorioItemId, number>>;
     outputBuffer: Partial<Record<CapytorioItemId, number>>;
     holdingItem: CapytorioItemId | null;
@@ -2103,6 +2108,33 @@ export class CapytorioFactoryEngine {
     return slots * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
   }
 
+  public getMachineInputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.type === 'assembler') {
+      const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
+      return Math.max(1, rec?.ingredients.length ?? 1) * CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
+    if (m.type === 'furnace') {
+      return CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
+    if (isCapytorioFuelGenerator(m)) {
+      return CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
+    if (isCapytorioResearchLab(m)) {
+      const activeTech = this.activeTechId ? TECH_BY_ID.get(this.activeTechId) : null;
+      const packSlots = activeTech ? Math.max(1, Object.keys(activeTech.cost).length) : 1;
+      return packSlots * CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
+    return undefined;
+  }
+
+  public getMachineOutputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.type === 'assembler') return CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
+    if (m.type === 'furnace') return CAPYTORIO_FURNACE_OUTPUT_CAP;
+    if (m.type === 'drill' && m.variantItemId !== 'offshore_pump') return CAPYTORIO_DRILL_OUTPUT_CAP;
+    if (isCapytorioStorageChest(m)) return this.getEffectiveChestCapacity(m);
+    return undefined;
+  }
+
   public doesInserterAllowItem(m: CapytorioMachine, item: CapytorioItemId): boolean {
     const filters = m.inserterFilters;
     if (!filters || filters.length === 0) return true;
@@ -3621,7 +3653,7 @@ export class CapytorioFactoryEngine {
         const spec = getCapytorioSmeltSpec(preferredItemId);
         if (qty > 0 && spec) {
           const cur = m.inputBuffer[preferredItemId] ?? 0;
-          const take = Math.min(qty, batches * spec.inputCount, 16 - cur);
+          const take = Math.min(qty, batches * spec.inputCount, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur);
           if (take > 0 && this.consumePocketItem(preferredItemId, take)) {
             m.inputBuffer[preferredItemId] = cur + take;
             return take;
@@ -3633,7 +3665,7 @@ export class CapytorioFactoryEngine {
         const spec = getCapytorioSmeltSpec(itemId);
         if (!spec) continue;
         const cur = m.inputBuffer[itemId] ?? 0;
-        const take = Math.min(qty, batches * spec.inputCount, 16 - cur);
+        const take = Math.min(qty, batches * spec.inputCount, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur);
         if (take > 0 && this.consumePocketItem(itemId, take)) {
           m.inputBuffer[itemId] = cur + take;
           transferred += take;
@@ -3652,7 +3684,7 @@ export class CapytorioFactoryEngine {
         const take = Math.min(
           this.getPocketItemCount(ing.item),
           batches * ing.count,
-          Math.max(0, 16 - cur)
+          Math.max(0, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur)
         );
         if (take > 0 && this.consumePocketItem(ing.item, take)) {
           m.inputBuffer[ing.item] = cur + take;
@@ -3672,7 +3704,11 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < targetScienceIds.length; i++) {
         const sciId = targetScienceIds[i];
         const cur = m.inputBuffer[sciId] ?? 0;
-        const take = Math.min(this.getPocketItemCount(sciId), batches, Math.max(0, 16 - cur));
+        const take = Math.min(
+          this.getPocketItemCount(sciId),
+          batches,
+          Math.max(0, CAPYTORIO_MACHINE_INPUT_SLOT_CAP - cur)
+        );
         if (take > 0 && this.consumePocketItem(sciId, take)) {
           m.inputBuffer[sciId] = cur + take;
           transferred += take;
@@ -4760,9 +4796,13 @@ export class CapytorioFactoryEngine {
               this.score += 1;
               m.productivityProgress += prodBonus + mods.prodBonus;
               if (m.productivityProgress >= 1.0) {
-                m.productivityProgress -= 1.0;
-                m.outputBuffer[mined] = (m.outputBuffer[mined] ?? 0) + 1;
-                this.totalProduced += 1;
+                if (this.countMapValues(m.outputBuffer) + 1 <= CAPYTORIO_DRILL_OUTPUT_CAP) {
+                  m.productivityProgress -= 1.0;
+                  m.outputBuffer[mined] = (m.outputBuffer[mined] ?? 0) + 1;
+                  this.totalProduced += 1;
+                } else {
+                  m.productivityProgress = Math.min(m.productivityProgress, 1.0);
+                }
               }
             }
             if (this.countMapValues(m.outputBuffer) >= CAPYTORIO_DRILL_OUTPUT_CAP) {
@@ -4799,9 +4839,10 @@ export class CapytorioFactoryEngine {
             break;
           }
         }
+        const rec = activeInput && smeltSpec ? RECIPE_BY_ID.get(smeltSpec.recipeId) : undefined;
+        const resultCount = rec?.resultCount ?? 1;
         const outCount = this.countMapValues(m.outputBuffer);
-        if (activeInput && smeltSpec && outCount < CAPYTORIO_FURNACE_OUTPUT_CAP) {
-          const rec = RECIPE_BY_ID.get(smeltSpec.recipeId);
+        if (activeInput && smeltSpec && outCount + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
           const craftSec = rec?.craftTimeSec ?? 1.6;
           const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
           m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / craftSec;
@@ -4809,17 +4850,21 @@ export class CapytorioFactoryEngine {
             m.craftProgress -= 1.0;
             m.inputBuffer[activeInput] = (m.inputBuffer[activeInput] ?? smeltSpec.inputCount) - smeltSpec.inputCount;
             if (m.inputBuffer[activeInput]! <= 0) delete m.inputBuffer[activeInput];
-            m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + (rec?.resultCount ?? 1);
-            this.totalProduced += rec?.resultCount ?? 1;
-            this.score += 3 * (rec?.resultCount ?? 1);
+            m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + resultCount;
+            this.totalProduced += resultCount;
+            this.score += 3 * resultCount;
             m.productivityProgress += prodBonus + mods.prodBonus;
             if (m.productivityProgress >= 1.0) {
-              m.productivityProgress -= 1.0;
-              m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + (rec?.resultCount ?? 1);
-              this.totalProduced += rec?.resultCount ?? 1;
+              if (this.countMapValues(m.outputBuffer) + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
+                m.productivityProgress -= 1.0;
+                m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + resultCount;
+                this.totalProduced += resultCount;
+              } else {
+                m.productivityProgress = Math.min(m.productivityProgress, 1.0);
+              }
             }
             if (
-              this.countMapValues(m.outputBuffer) >= CAPYTORIO_FURNACE_OUTPUT_CAP ||
+              this.countMapValues(m.outputBuffer) + resultCount > CAPYTORIO_FURNACE_OUTPUT_CAP ||
               (m.inputBuffer[activeInput] ?? 0) < smeltSpec.inputCount
             ) {
               m.craftProgress = 0;
@@ -4862,7 +4907,7 @@ export class CapytorioFactoryEngine {
             }
           }
           const outCount = this.countMapValues(m.outputBuffer);
-          if (hasAll && outCount < CAPYTORIO_ASSEMBLER_OUTPUT_CAP) {
+          if (hasAll && outCount + rec.resultCount <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP) {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / rec.craftTimeSec;
             if (m.craftProgress >= 1.0) {
@@ -4883,12 +4928,16 @@ export class CapytorioFactoryEngine {
 
               m.productivityProgress += prodBonus + mods.prodBonus;
               if (m.productivityProgress >= 1.0) {
-                m.productivityProgress -= 1.0;
-                m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
-                this.totalProduced += rec.resultCount;
+                if (this.countMapValues(m.outputBuffer) + rec.resultCount <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP) {
+                  m.productivityProgress -= 1.0;
+                  m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
+                  this.totalProduced += rec.resultCount;
+                } else {
+                  m.productivityProgress = Math.min(m.productivityProgress, 1.0);
+                }
               }
               if (
-                this.countMapValues(m.outputBuffer) >= CAPYTORIO_ASSEMBLER_OUTPUT_CAP ||
+                this.countMapValues(m.outputBuffer) + rec.resultCount > CAPYTORIO_ASSEMBLER_OUTPUT_CAP ||
                 !stillHasAll
               ) {
                 m.craftProgress = 0;
@@ -5819,14 +5868,14 @@ export class CapytorioFactoryEngine {
       return this.countMapValues(target.outputBuffer) < this.getEffectiveChestCapacity(target);
     }
     if (target.type === 'furnace') {
-      return Boolean(getCapytorioSmeltSpec(item)) && (target.inputBuffer[item] ?? 0) < 16;
+      return Boolean(getCapytorioSmeltSpec(item)) && (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
     }
     if (target.type === 'assembler') {
       const rec = RECIPE_BY_ID.get(target.recipeId ?? getDefaultAssemblerRecipeId());
       if (!rec) return false;
       for (let i = 0; i < rec.ingredients.length; i++) {
         if (rec.ingredients[i].item === item) {
-          return (target.inputBuffer[item] ?? 0) < 16;
+          return (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
         }
       }
       return false;
@@ -5838,12 +5887,12 @@ export class CapytorioFactoryEngine {
           item === 'coal' ||
           item === 'yuzu_sap' ||
           item === 'orange') &&
-        (target.inputBuffer[item] ?? 0) < 16
+        (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP
       );
     }
     if (isCapytorioResearchLab(target)) {
       const meta = getCapytorioItemMeta(item);
-      return meta.category === 'science' && (target.inputBuffer[item] ?? 0) < 16;
+      return meta.category === 'science' && (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
     }
     return false;
   }
@@ -6021,8 +6070,9 @@ export class CapytorioFactoryEngine {
             }
           }
         }
+        const assemblerOutputBatch = recipeMeta?.resultCount ?? 1;
         status =
-          outputTotal >= CAPYTORIO_ASSEMBLER_OUTPUT_CAP
+          outputTotal + assemblerOutputBatch > CAPYTORIO_ASSEMBLER_OUTPUT_CAP
             ? 'Full'
             : machine.craftProgress > 0.01 || hasAllRecipeInputs
               ? 'Working'
@@ -6083,7 +6133,9 @@ export class CapytorioFactoryEngine {
           storageChest ? (machine.chestSlotLimit ?? null) : undefined,
         chestCapacityItems: storageChest ? chestCap : undefined,
         inputTotal,
+        inputCapacity: this.getMachineInputCapacity(machine),
         outputTotal,
+        outputCapacity: this.getMachineOutputCapacity(machine),
         inputBuffer: { ...machine.inputBuffer },
         outputBuffer: { ...machine.outputBuffer },
         beltItemCount: machine.beltItems.length,
@@ -6389,7 +6441,9 @@ export class CapytorioFactoryEngine {
             fuelTimer: +inspected.fuelTimer.toFixed(1),
             beltItemCount: inspected.beltItems.length,
             inputTotal: this.countMapValues(inspected.inputBuffer),
+            inputCapacity: this.getMachineInputCapacity(inspected),
             outputTotal: this.countMapValues(inspected.outputBuffer),
+            outputCapacity: this.getMachineOutputCapacity(inspected),
             inputBuffer: { ...inspected.inputBuffer },
             outputBuffer: { ...inspected.outputBuffer },
             holdingItem: inspected.holdingItem,

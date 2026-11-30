@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.6] - 2026-11-30
+
+- Fixed Capytorio Assembling Machine, Furnace, and Mining Drill output buffers overfilling past capacity (such as `21/20` on `×2` recipes like Iron Gear Wheel or when productivity bonuses trigger): machines now require `output + batchSize <= cap` before starting a craft or emitting productivity bonuses (`CapytorioFactoryEngine.ts`).
+- Added live input buffer capacity display (`X/Y`, e.g. `16/16` for 1-ingredient recipes, `X/32` for 2-ingredient recipes, `X/16` for Furnaces/Generators) alongside output capacity in both the Machine Info Window progress summary and `INPUT` buffer header (`CapytorioFactoryEngine.ts`, `CapytorioHud.tsx`).
+
 ## [1.31.5] - 2026-11-30
 
 - Guaranteed live game and Capytorio factory state (including filled machine output buffers, input buffers, belt items, and craft queues) are persisted synchronously to `localStorage` before the browser reloads or unloads (`beforeunload`, `pagehide`, and `visibilitychange` when hidden), while preserving optimistic multi-tab revision protection so stale tabs never overwrite newer saves or resurrect deleted data (`ProgressionService.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`).
