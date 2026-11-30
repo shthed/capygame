@@ -560,3 +560,61 @@ test('Smart drag hero follow keeps Capybara up with belts and flanks beside soli
   assert.ok(scratch.moveDz < 0, 'Flanks smoothly to -Z side when hero starts North of pipeline');
 });
 
+test('Smart dragging auto-crafts pipes, underground pipes, belts, and electric poles from pocket materials without bypassing fluid recipes', () => {
+  const engine = new CapytorioFactoryEngine();
+  unlockAllTechs(engine);
+
+  // Clear pocket so exact ingredient conservation is verified
+  const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  for (const k of Object.keys(pocket)) delete pocket[k];
+
+  // 1. Pipe drag with 0 pipes in stock and 25 iron_plate + Stone furnace obstacle at (12, 10)
+  // Expects: 1 pipe at (10,10), 1 pipe at (11,10) -> demolished & replaced with 2 pipe_to_ground (10 pipe + 5 iron = 15 iron total, minus 1 refunded pipe = 14 iron)
+  // plus 2 straight pipes at (15,10) & (16,10) -> total iron spent = 1 + 1 + 14 + 2 = 18 iron (7 iron remaining)
+  pocket.stone_furnace = 1;
+  pocket.iron_plate = 25;
+  assert.equal(engine.placeMachine('stone_furnace', 12, 10, 0).ok, true);
+
+  const pipeSession = engine.createSmartPipeDragSession('pipe', 10, 10);
+  assert.ok(pipeSession);
+  assert.equal(engine.getMachineAt(10, 10)?.variantItemId, 'pipe', 'Auto-crafted starting pipe from iron_plate');
+  engine.stepSmartPipeDrag(pipeSession!, 16, 10);
+
+  assert.equal(engine.getMachineAt(11, 10)?.variantItemId, 'pipe_to_ground', 'Auto-crafted entry pipe_to_ground to jump obstacle');
+  assert.equal(engine.getMachineAt(14, 10)?.variantItemId, 'pipe_to_ground', 'Auto-crafted exit pipe_to_ground to jump obstacle');
+  assert.equal(engine.getMachineAt(15, 10)?.variantItemId, 'pipe', 'Auto-crafted continuing straight pipe');
+  assert.equal(engine.getMachineAt(16, 10)?.variantItemId, 'pipe', 'Auto-crafted final straight pipe');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 7, 'Exact iron_plate conservation across recursive pipe + pipe_to_ground auto-craft');
+
+  // 2. Transport belt drag with 0 belts and 9 iron_plate (each batch: 3 iron_plate -> 2 transport_belt => 6 belts total)
+  for (const k of Object.keys(pocket)) delete pocket[k];
+  pocket.iron_plate = 9;
+  const beltSession = engine.createSmartBeltDragSession('transport_belt', 10, 16, true);
+  engine.stepSmartBeltDrag(beltSession, 17, 16); // asks for 8 tiles, can afford 6 belts (tiles 10..15)
+  assert.equal(beltSession.placedCount, 6, 'Auto-crafted exactly 6 transport belts from 9 iron_plate (3 batches x 2)');
+  assert.equal(engine.getMachineAt(15, 16)?.type, 'belt');
+  assert.equal(engine.getMachineAt(16, 16), undefined, 'Stops cleanly once pocket iron_plate runs out');
+  assert.equal(engine.getPocketItemCount('iron_plate'), 0);
+
+  // 3. Express transport belt requires piped Lubricant (pocketCraftable=false) -> must NOT auto-craft in pocket
+  pocket.iron_plate = 100;
+  pocket.fast_transport_belt = 10;
+  pocket.iron_gear_wheel = 50;
+  const expSession = engine.createSmartBeltDragSession('express_transport_belt', 10, 20, true);
+  engine.stepSmartBeltDrag(expSession, 14, 20);
+  assert.equal(expSession.placedCount, 0, 'Must never pocket auto-craft fluid-only Express transport belt');
+
+  // 4. Small electric pole drag with 0 poles, 2 wood & 2 copper_plate -> recursively crafts Copper cable + 2 Small electric poles
+  for (const k of Object.keys(pocket)) delete pocket[k];
+  pocket.wood = 2;
+  pocket.copper_plate = 2;
+  const poleSession = engine.createSmartPoleDragSession('small_electric_pole', 20, 20);
+  assert.ok(poleSession);
+  assert.equal(poleSession!.placedCount, 1, 'Auto-crafted initial Small electric pole from wood + copper_plate');
+  engine.stepSmartPoleDrag(poleSession!, 28, 20);
+  assert.equal(poleSession!.placedCount, 2, 'Placed second pole from batch yield');
+  assert.equal(engine.getPocketItemCount('wood'), 1, 'Consumed 1 wood for 1 batch (2 poles)');
+  assert.equal(engine.getPocketItemCount('copper_plate'), 1, 'Consumed 1 copper_plate -> 2 copper_cable for 1 batch (2 poles)');
+});
+
+

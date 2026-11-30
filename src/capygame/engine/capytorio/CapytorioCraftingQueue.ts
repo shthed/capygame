@@ -432,3 +432,100 @@ export function stepCraftingQueue(
     host.craftingQueue.shift();
   }
 }
+
+function planAutoCraftForStock(
+  host: CapytorioCraftingQueueHost,
+  itemId: CapytorioItemId,
+  minRequired: number
+): {
+  rec: CapytorioRecipeSpec;
+  batches: number;
+  batchYield: number;
+  steps: PlannedCraftStep[];
+  directConsumed: Array<{ item: CapytorioItemId; count: number }>;
+} | null {
+  const have = host.pocketItems[itemId] ?? 0;
+  if (have >= minRequired) return null;
+  const checkUnlocked = (rId: CapytorioRecipeId) => host.isRecipeUnlocked(rId);
+  const rec = findPocketRecipeForItem(itemId, checkUnlocked);
+  if (
+    !rec ||
+    !rec.pocketCraftable ||
+    (rec.fluidIngredients && rec.fluidIngredients.length > 0)
+  ) {
+    return null;
+  }
+
+  const batchYield = Math.max(1, rec.resultCount);
+  const batches = Math.ceil((minRequired - have) / batchYield);
+  const simStock = new Map<CapytorioItemId, number>();
+  for (const [k, v] of Object.entries(host.pocketItems) as Array<[CapytorioItemId, number]>) {
+    if (v > 0) simStock.set(k, v);
+  }
+  const scaledIngs = rec.ingredients.map((i) => ({
+    item: i.item,
+    count: i.count * batches,
+  }));
+  const steps: PlannedCraftStep[] = [];
+  const visiting = new Set<CapytorioItemId>([rec.result]);
+  const surplusStock = new Map<CapytorioItemId, number>();
+  const plan = planRecursiveIngredients(
+    scaledIngs,
+    simStock,
+    visiting,
+    steps,
+    checkUnlocked,
+    surplusStock
+  );
+  if (!plan.ok) return null;
+  return { rec, batches, batchYield, steps, directConsumed: plan.directConsumed };
+}
+
+/**
+ * Pure read-only check: returns true if `host` already has `>= minRequired` of `itemId`
+ * OR can recursively pocket-craft enough batches from available pocket materials.
+ */
+export function canInstantAutoCraftStockInHost(
+  host: CapytorioCraftingQueueHost,
+  itemId: CapytorioItemId,
+  minRequired: number = 1
+): boolean {
+  if ((host.pocketItems[itemId] ?? 0) >= minRequired) return true;
+  return planAutoCraftForStock(host, itemId, minRequired) !== null;
+}
+
+/**
+ * If `host.pocketItems[itemId] < minRequired`, immediately crafts the minimal unlocked
+ * pocket-craftable batch count (recursively crafting intermediates like Iron gear wheels
+ * or Copper cables, conserving exact ingredients and crediting any surplus).
+ * Returns the number of `itemId` units crafted (0 if already stocked or unable to craft).
+ */
+export function tryInstantAutoCraftStockInHost(
+  host: CapytorioCraftingQueueHost,
+  itemId: CapytorioItemId,
+  minRequired: number = 1
+): number {
+  const planned = planAutoCraftForStock(host, itemId, minRequired);
+  if (!planned) return 0;
+
+  for (let i = 0; i < planned.steps.length; i++) {
+    const st = planned.steps[i];
+    for (let ci = 0; ci < st.directConsumed.length; ci++) {
+      const c = st.directConsumed[ci];
+      host.consumePocketItem(c.item, c.count);
+    }
+    if (st.surplusToPocket > 0) {
+      host.addPocketItem(st.resultId, st.surplusToPocket);
+    }
+  }
+  for (let ci = 0; ci < planned.directConsumed.length; ci++) {
+    const c = planned.directConsumed[ci];
+    host.consumePocketItem(c.item, c.count);
+  }
+
+  const craftedCount = planned.batches * planned.batchYield;
+  host.addPocketItem(planned.rec.result, craftedCount);
+  host.totalProduced += craftedCount;
+  return craftedCount;
+}
+

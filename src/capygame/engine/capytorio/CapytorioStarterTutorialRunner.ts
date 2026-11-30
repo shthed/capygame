@@ -2757,7 +2757,8 @@ export class CapytorioStarterTutorialRunner {
         'transport_belt',
         tile.gx,
         tile.gz,
-        true
+        true,
+        false
       );
       this.beltDragStepIndex++;
       this.actionCooldownSec = 0.14;

@@ -93,9 +93,11 @@ import {
 } from './capytorio/FactorioMapExchangeCodec';
 import {
   cancelCraftQueueItem as cancelCraftQueueItemInHost,
+  canInstantAutoCraftStockInHost,
   enqueuePocketCraft as enqueuePocketCraftInHost,
   getMaxAffordableCraftBatches as getMaxAffordableCraftBatchesInHost,
   stepCraftingQueue as stepCraftingQueueInHost,
+  tryInstantAutoCraftStockInHost,
   type CapytorioCraftingQueueHost,
 } from './capytorio/CapytorioCraftingQueue';
 import {
@@ -158,6 +160,7 @@ export const CAPYTORIO_ASSEMBLER_OUTPUT_CAP = 20;
 export interface SmartBeltDragSession {
   toolId: string;
   allowPlace: boolean;
+  autoCraft?: boolean;
   startGx: number;
   startGz: number;
   cursorGx: number;
@@ -2654,11 +2657,20 @@ export class CapytorioFactoryEngine {
    * Supports gap-free straight/L-corner belt placement (`allowPlace = true`) and
    * bidirectional existing belt-line reversal (both head-drag and tail reverse-pull).
    */
+  private canAutoCraftSmartDragStock(itemId: CapytorioItemId, minRequired: number = 1): boolean {
+    return canInstantAutoCraftStockInHost(this.craftingQueueHost, itemId, minRequired);
+  }
+
+  private ensureAutoCraftSmartDragStock(itemId: CapytorioItemId, minRequired: number = 1): number {
+    return tryInstantAutoCraftStockInHost(this.craftingQueueHost, itemId, minRequired);
+  }
+
   public createSmartBeltDragSession(
     toolId: string,
     startGx: number,
     startGz: number,
-    allowPlace: boolean = true
+    allowPlace: boolean = true,
+    autoCraft: boolean = true
   ): SmartBeltDragSession {
     const startMachine = this.getMachineAt(startGx, startGz);
     const startBeltDir =
@@ -2668,6 +2680,7 @@ export class CapytorioFactoryEngine {
         ? (resolveCapytorioPlaceableSpec(toolId)?.id ?? 'transport_belt')
         : 'transport_belt',
       allowPlace,
+      autoCraft,
       startGx,
       startGz,
       cursorGx: startGx,
@@ -2721,6 +2734,7 @@ export class CapytorioFactoryEngine {
 
     let placedDelta = 0;
     let reorientedDelta = 0;
+    const allowAutoCraft = session.autoCraft !== false;
 
     if (!session.originHandled) {
       const firstStep = steps[0];
@@ -2745,6 +2759,9 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (!originM && session.allowPlace) {
+        if (allowAutoCraft && this.canFootprintFit(session.startGx, session.startGz, 1, 1)) {
+          this.ensureAutoCraftSmartDragStock(session.toolId, 1);
+        }
         const res = this.placeMachine(
           session.toolId,
           session.startGx,
@@ -2813,6 +2830,14 @@ export class CapytorioFactoryEngine {
               const candEz = step.gz + backDz * span;
               const candM = this.getMachineAt(candEx, candEz);
               if (candM && candM.type === 'belt' && candM.dir === targetDir) {
+                const ugStock = this.getPocketItemCount(beltJumpMap.undergroundToolId);
+                const ugAvailable =
+                  ugStock >= 2
+                    ? ugStock
+                    : allowAutoCraft &&
+                        this.canAutoCraftSmartDragStock(beltJumpMap.undergroundToolId, 2)
+                      ? 2
+                      : ugStock;
                 const jump = evaluateUndergroundObstacleJump({
                   mapping: beltJumpMap,
                   entryGx: candEx,
@@ -2820,13 +2845,16 @@ export class CapytorioFactoryEngine {
                   exitGx: step.gx,
                   exitGz: step.gz,
                   travelDir: step.travelDir,
-                  undergroundAvailableCount: this.getPocketItemCount(beltJumpMap.undergroundToolId),
+                  undergroundAvailableCount: ugAvailable,
                   canPlaceEntry: () => true,
                   canPlaceExit: (ex, ez) => this.canFootprintFit(ex, ez, 1, 1),
                 });
                 if (jump) {
                   // Demolish the pre-obstacle straight belt (100% refund) and install matched entry+exit tunnels
                   this.demolishAt(jump.entryGx, jump.entryGz);
+                  if (allowAutoCraft) {
+                    this.ensureAutoCraftSmartDragStock(jump.undergroundToolId, 2);
+                  }
                   const rEntry = this.placeMachine(
                     jump.undergroundToolId,
                     jump.entryGx,
@@ -2857,6 +2885,9 @@ export class CapytorioFactoryEngine {
         }
 
         if (!jumpedUnderground) {
+          if (allowAutoCraft && this.canFootprintFit(step.gx, step.gz, 1, 1)) {
+            this.ensureAutoCraftSmartDragStock(session.toolId, 1);
+          }
           const placedRes = this.placeMachine(session.toolId, step.gx, step.gz, targetDir);
           if (placedRes.ok) {
             stepHasBelt = true;
@@ -2959,6 +2990,20 @@ export class CapytorioFactoryEngine {
       return session;
     }
 
+    if (this.canFootprintFit(startGx, startGz, 1, 1)) {
+      this.ensureFluidNetworkSynced();
+      if (
+        this.fluidNetwork.checkFluidMixingForPlacement(
+          'chest',
+          'pipe',
+          startGx,
+          startGz,
+          0
+        ).ok
+      ) {
+        this.ensureAutoCraftSmartDragStock(mapping.straightToolId, 1);
+      }
+    }
     const res = this.placeMachine(mapping.straightToolId, startGx, startGz, this.selectedDir);
     if (res.ok) {
       session.lastPlacedGx = startGx;
@@ -3056,6 +3101,13 @@ export class CapytorioFactoryEngine {
         const entryExisting = this.getMachineAt(entryGx, entryGz);
         if (entryExisting && entryExisting.variantItemId === 'pipe') {
           this.ensureFluidNetworkSynced();
+          const ugStock = this.getPocketItemCount(mapping.undergroundToolId);
+          const ugAvailable =
+            ugStock >= 2
+              ? ugStock
+              : this.canAutoCraftSmartDragStock(mapping.undergroundToolId, 2)
+                ? 2
+                : ugStock;
           const jump = evaluateUndergroundObstacleJump({
             mapping,
             entryGx,
@@ -3063,7 +3115,7 @@ export class CapytorioFactoryEngine {
             exitGx: step.gx,
             exitGz: step.gz,
             travelDir: step.travelDir,
-            undergroundAvailableCount: this.getPocketItemCount(mapping.undergroundToolId),
+            undergroundAvailableCount: ugAvailable,
             canPlaceEntry: (ex, ez, eDir) =>
               this.fluidNetwork.checkFluidMixingForPlacement(
                 'chest',
@@ -3086,6 +3138,7 @@ export class CapytorioFactoryEngine {
           });
           if (jump) {
             this.demolishAt(jump.entryGx, jump.entryGz);
+            this.ensureAutoCraftSmartDragStock(jump.undergroundToolId, 2);
             const rEntry = this.placeMachine(
               jump.undergroundToolId,
               jump.entryGx,
@@ -3122,6 +3175,9 @@ export class CapytorioFactoryEngine {
       }
 
       if (!didJump) {
+        if (this.canFootprintFit(step.gx, step.gz, 1, 1)) {
+          this.ensureAutoCraftSmartDragStock(session.toolId, 1);
+        }
         const res = this.placeMachine(session.toolId, step.gx, step.gz, step.travelDir);
         if (res.ok) {
           placedDelta++;
@@ -3202,6 +3258,9 @@ export class CapytorioFactoryEngine {
       return session;
     }
 
+    if (this.canFootprintFit(startGx, startGz, fp.width, fp.height)) {
+      this.ensureAutoCraftSmartDragStock(toolId, 1);
+    }
     const res = this.placeMachine(toolId, startGx, startGz, this.selectedDir);
     if (res.ok && res.machine) {
       session.anchorCx = res.machine.gx + (fp.width - 1) * 0.5;
@@ -3259,6 +3318,9 @@ export class CapytorioFactoryEngine {
     }
 
     const tryPlaceAnchorAt = (gx: number, gz: number): boolean => {
+      if (this.canFootprintFit(gx, gz, session.width, session.height)) {
+        this.ensureAutoCraftSmartDragStock(session.toolId, 1);
+      }
       const res = this.placeMachine(session.toolId, gx, gz, this.selectedDir);
       if (res.ok && res.machine) {
         session.anchorCx = res.machine.gx + (session.width - 1) * 0.5;
