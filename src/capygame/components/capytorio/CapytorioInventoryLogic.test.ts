@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CAPYTORIO_RECIPES } from '../../engine/CapytorioData';
+import { CAPYTORIO_RECIPES, buildChestStorageSlots } from '../../engine/CapytorioData';
 import {
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
@@ -726,3 +726,50 @@ test('Capytorio Inspect interaction guard: single tap pins any building in top-r
     'PlayStyleManager must continuously re-raycast and select tiles while walking with Inspect held'
   );
 });
+
+test('buildChestStorageSlots packs chest items into 12 slots with red-bar locks and UI hides chest Input buffer & Capypedia clutter', () => {
+  // 65 transport belts pack into 6 slots of 10 + 1 slot of 5 + 5 empty slots
+  const slots65 = buildChestStorageSlots({ transport_belt: 65 }, null);
+  assert.equal(slots65.length, 12);
+  for (let i = 0; i < 6; i++) {
+    assert.equal(slots65[i].itemId, 'transport_belt');
+    assert.equal(slots65[i].count, 10);
+    assert.equal(slots65[i].locked, false);
+  }
+  assert.equal(slots65[6].itemId, 'transport_belt');
+  assert.equal(slots65[6].count, 5);
+  assert.equal(slots65[7].itemId, null);
+  assert.equal(slots65[11].locked, false);
+
+  // Red-bar limit of 4 locks slots 5..12 while preserving existing items in slots 5..7
+  const limited = buildChestStorageSlots({ transport_belt: 65 }, 4);
+  assert.equal(limited[3].locked, false);
+  assert.equal(limited[4].locked, true);
+  assert.equal(limited[4].itemId, 'transport_belt');
+  assert.equal(limited[4].count, 10);
+  assert.equal(limited[11].locked, true);
+
+  // Multi-item + overflow safety: total displayed count always equals total buffered count
+  const multi = buildChestStorageSlots({ iron_plate: 75, copper_plate: 65 }, 12);
+  const sum = multi.reduce((acc, c) => acc + c.count, 0);
+  assert.equal(sum, 140);
+
+  // Capypedia UI guards: no "Click any entity below" and no "Starter Kit" stat card
+  const pediaViewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioPediaView.tsx'),
+    'utf8'
+  );
+  const pediaSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/CapytorioPedia.ts'),
+    'utf8'
+  );
+  assert.ok(
+    !pediaViewSrc.includes('Click any entity below'),
+    'CapytorioPediaView must omit "Click any entity below" from the scanned tile banner'
+  );
+  assert.ok(
+    !pediaSrc.includes("label: 'Starter Kit'"),
+    'CapytorioPedia must not emit a Starter Kit stat card'
+  );
+});
+

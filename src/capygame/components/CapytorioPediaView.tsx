@@ -874,7 +874,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               {contextInfo && tileContextLinks.length > 0 && (
                 <div className="p-2 rounded-[2px] bg-[#121822] border border-[#2a4361] space-y-1">
                   <div className="text-[9px] font-mono uppercase tracking-wider text-[#7dd3fc]">
-                    Scanned Tile ({contextInfo.gx}, {contextInfo.gz}) — Click any entity below
+                    Scanned Tile ({contextInfo.gx}, {contextInfo.gz})
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {tileContextLinks.map((lnk) => (

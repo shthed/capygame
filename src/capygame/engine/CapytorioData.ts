@@ -140,6 +140,63 @@ export const CAPYTORIO_CHEST_SLOTS = 12;
 export const CAPYTORIO_CHEST_ITEMS_PER_SLOT = 10;
 export const CAPYTORIO_CHEST_MAX_ITEMS = CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
 
+export interface CapytorioChestSlotCell {
+  slotNum: number;
+  itemId: CapytorioItemId | null;
+  count: number;
+  locked: boolean;
+}
+
+/**
+ * Packs a storage chest's item buffer into fixed Factorio-style slots (default 12 slots × 10 items/slot)
+ * and marks slots past `slotLimit` as red-bar locked. Any overflow past `totalSlots` merges into the
+ * last matching slot (or final slot) so stored items are never visually hidden.
+ */
+export function buildChestStorageSlots(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS,
+  itemsPerSlot: number = CAPYTORIO_CHEST_ITEMS_PER_SLOT
+): CapytorioChestSlotCell[] {
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const safePerSlot = Math.max(1, Math.floor(itemsPerSlot));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+
+  const cells: CapytorioChestSlotCell[] = [];
+  for (let i = 0; i < safeSlots; i++) {
+    cells.push({
+      slotNum: i + 1,
+      itemId: null,
+      count: 0,
+      locked: i + 1 > activeLimit,
+    });
+  }
+
+  let cursor = 0;
+  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+    let rem = Math.floor(rawQty ?? 0);
+    if (rem <= 0) continue;
+    let lastItemSlotIdx = -1;
+    while (rem > 0 && cursor < safeSlots) {
+      const take = Math.min(safePerSlot, rem);
+      cells[cursor].itemId = rawId;
+      cells[cursor].count = take;
+      lastItemSlotIdx = cursor;
+      cursor++;
+      rem -= take;
+    }
+    if (rem > 0) {
+      const targetIdx = lastItemSlotIdx >= 0 ? lastItemSlotIdx : safeSlots - 1;
+      cells[targetIdx].count += rem;
+    }
+  }
+
+  return cells;
+}
+
 export interface CapytorioModuleEffectSpec {
   speedDelta: number;
   powerDelta: number;

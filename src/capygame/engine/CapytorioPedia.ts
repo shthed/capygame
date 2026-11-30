@@ -7,7 +7,6 @@ import {
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
-  CAPYTORIO_STARTER_POCKET_BUILDINGS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
@@ -562,7 +561,6 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     const hotbarIndex = CAPYTORIO_HOTBAR_ORDER.indexOf(meta.id);
     const isStarterHotbar = hotbarIndex >= 0;
     const starterHotkey = isStarterHotbar ? (hotbarIndex === 9 ? '0' : String(hotbarIndex + 1)) : null;
-    const starterPocketCount = CAPYTORIO_STARTER_POCKET_BUILDINGS[meta.id] ?? 0;
     const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
     const cat = mapItemCategoryToPedia(meta.id, meta.category);
 
@@ -608,15 +606,6 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
               ? `-${variantPowerDemand.toFixed(2)} MW`
               : '0 MW (Passive)',
       });
-      if (isStarterHotbar && starterPocketCount > 0) {
-        stats.push({
-          label: 'Starter Kit',
-          value:
-            meta.id === 'electric_furnace'
-              ? `×${starterPocketCount} (+16 in UFO Landing Pad)`
-              : `×${starterPocketCount}`,
-        });
-      }
       if (
         placeable.baseType === 'belt' ||
         placeable.baseType === 'splitter' ||
