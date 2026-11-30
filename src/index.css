@@ -102,3 +102,18 @@
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
 }
+
+@keyframes capy-long-press-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.capy-long-press-bar {
+  transform-origin: left center;
+  animation: capy-long-press-fill 340ms linear forwards;
+}
+

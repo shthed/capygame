@@ -593,6 +593,7 @@ export class ProgressionService {
     if (typeof BroadcastChannel === 'function') {
       try {
         const channel = new BroadcastChannel(SAVE_SYNC_CHANNEL_NAME);
+        (channel as unknown as { unref?: () => void }).unref?.();
         channel.onmessage = (event: MessageEvent) => {
           const payload = event?.data as { type?: unknown; meta?: unknown } | null;
           if (!payload || payload.type !== 'save_meta' || !payload.meta) return;

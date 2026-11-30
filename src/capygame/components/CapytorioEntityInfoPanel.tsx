@@ -141,6 +141,13 @@ export interface CapytorioEntityInfoPanelProps {
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
+  buildingStockCount?: number;
+  buildingQueuedCount?: number;
+  buildingCanCraft?: boolean;
+  buildingCostSummary?: string;
+  buildingUnavailableReason?: string;
+  onSelectBuildingToPlace?: () => void;
+  onCraftBuilding?: () => void;
 }
 
 export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> = React.memo(({
@@ -163,6 +170,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  buildingStockCount,
+  buildingQueuedCount = 0,
+  buildingCanCraft = false,
+  buildingCostSummary,
+  buildingUnavailableReason,
+  onSelectBuildingToPlace,
+  onCraftBuilding,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
 
@@ -1188,6 +1202,52 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </button>
                 </div>
               )}
+
+            {/* Place More / Craft More Building Strip */}
+            {m && (onSelectBuildingToPlace || onCraftBuilding) && (
+              <div className="px-1.5 py-1 flex items-center gap-1">
+                {(buildingStockCount ?? 0) > 0 && onSelectBuildingToPlace ? (
+                  <button
+                    type="button"
+                    data-testid="capytorio-info-place-more-btn"
+                    onClick={onSelectBuildingToPlace}
+                    title={`Select ${info.title} from inventory to place more (×${buildingStockCount})`}
+                    className="flex-1 h-5 px-1.5 rounded-[1px] text-[9px] font-semibold cursor-pointer flex items-center justify-center gap-1 bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92]"
+                  >
+                    <Package className="w-2.5 h-2.5 shrink-0" />
+                    <span>Place More (×{buildingStockCount})</span>
+                  </button>
+                ) : onCraftBuilding ? (
+                  <button
+                    type="button"
+                    data-testid="capytorio-info-craft-more-btn"
+                    disabled={!buildingCanCraft}
+                    onClick={onCraftBuilding}
+                    title={
+                      buildingCanCraft
+                        ? `Craft 1× ${info.title}${buildingCostSummary ? ` (${buildingCostSummary})` : ''}`
+                        : buildingUnavailableReason ?? 'Missing ingredients'
+                    }
+                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] font-semibold flex items-center justify-center gap-1 border ${
+                      buildingCanCraft
+                        ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
+                        : 'bg-[#1a1d22] border-[#2f333d] text-[#7c8391] cursor-not-allowed'
+                    }`}
+                  >
+                    <Hammer className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">
+                      {buildingCanCraft
+                        ? buildingQueuedCount > 0
+                          ? `Craft +1 (${buildingQueuedCount} queued)`
+                          : 'Craft +1'
+                        : buildingQueuedCount > 0
+                          ? `Crafting (${buildingQueuedCount} queued)`
+                          : `Craft (${buildingUnavailableReason ?? 'No Ingredients'})`}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            )}
 
             {/* Compact Action Strip */}
             {(m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad) && (

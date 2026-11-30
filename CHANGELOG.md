@@ -2,11 +2,26 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.30.1] - 2026-11-29
+
+- Moved the About CapyGame action buttons (Settings, Send Feedback, Privacy Policy, Terms of Service, Report a Bug, and Resume Game) inside the scrollable modal body (`CapyAboutModal.tsx`) so they appear cleanly at the bottom after scrolling down instead of occupying persistent vertical space on mobile screens.
+
+## [1.30.0] - 2026-11-29
+
+- Updated the Capytorio **Help** button (`CapyGameView.tsx`, `CapytorioStateGuard.ts`) and Building Inspector header (`CapytorioHud.tsx`) so pressing Help while inspecting any base or variant building (either in the Building Inspector modal or pinned in the Entity Info panel) opens that building's Capypedia entry directly along with its live inspection context.
+- Added **Place More (`×N`)** and **Craft +1** action buttons to both the Building Inspector window (`CapytorioHud.tsx`) and the expanded Entity Info panel (`CapytorioEntityInfoPanel.tsx`, backed by `resolveInspectedBuildingBuildState` in `CapytorioInventoryLogic.ts`) so players can immediately equip more of the inspected building from inventory, or craft more directly if none remain in inventory.
+
+## [1.29.0] - 2026-11-29
+
+- Added mobile-friendly long-press support (`CapytorioLongPress.ts`, `CapytorioSlotIcon.tsx`, `CapytorioInventoryCraftDrawer.tsx`, `CapytorioQuickbar.tsx`, `CapytorioHud.tsx`) so pressing and holding any inventory item, crafting recipe/building, quickbar slot, or assembler recipe for 450 ms opens its Capypedia entry without needing an Alt key, complete with a golden hold progress bar, touch vibration feedback, scroll-movement cancellation, and post-trigger ghost-click/context-menu suppression so lifting your finger never dismisses Capypedia.
+- Updated the Capytorio **Help** button (`CapyGameView.tsx`, `CapytorioInventoryCraftDrawer.tsx`, `CapytorioInventoryLogic.ts`) to automatically open the Capypedia entry for whichever inventory item (including non-placeable materials like Iron Plate) or crafting recipe/building is currently selected inside the Character drawer.
+
 ## [1.28.0] - 2026-11-29
 
 - Added multi-tab local save conflict protection in `ProgressionService.ts` using an optimistic save revision and per-tab ownership marker (`capy_game_save_meta_v1`) alongside `capy_game_save_v3` and `capy_game_settings_v1`, preventing stale browser tabs from silently overwriting newer progress in `flushPendingSave()` or `saveSettings()`.
 - Added live cross-tab synchronization via `window` `storage` events and `BroadcastChannel` (with graceful fallback) that immediately pauses autosaving in older background tabs, seamlessly refreshes tabs with no unsaved local changes on focus, and surfaces a mobile-friendly in-app banner (`CapySaveConflictBanner.tsx`) with **Load Latest Save** and **Keep Playing Here** (with explicit inline replacement confirmation) whenever local state diverges.
 - Updated `resetStats()` ("Delete all save data") and `importSaveBundleJson()` (Save Import / Cloud Restore) to advance the save revision and broadcast immediately so stale tabs never resurrect deleted or older data on `pagehide` or `visibilitychange`, documented `capy_game_save_meta_v1` in Section 2 of `public/privacy.html`, and added deterministic multi-tab unit tests in `SaveAndCloudSync.test.ts`.
+- Unified the Capytorio Character Inventory (`CapytorioInventoryCraftDrawer.tsx`, `CapytorioInventoryLogic.ts`) to remove the separation between starter buildings and regular inventory contents (merging and deduplicating into one grid), added **Owned / All Items** and **All / Craftable** visibility toggles, and changed crafting menu tiles so tapping selects the item first instead of auto-crafting before pressing **Craft**.
 
 ## [1.27.0] - 2026-11-29
 

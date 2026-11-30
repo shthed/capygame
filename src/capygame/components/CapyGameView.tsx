@@ -95,7 +95,10 @@ import {
   getLoadedCapytorioRuntime,
   loadCapytorioRuntime,
 } from '../engine/capytorio/CapytorioModuleLoader';
-import { resolveCapytorioClipboardPointerAction } from '../engine/capytorio/CapytorioStateGuard';
+import {
+  resolveCapytorioClipboardPointerAction,
+  resolveContextualHelpPediaTarget,
+} from '../engine/capytorio/CapytorioStateGuard';
 import type { CapytorioDrawerTab, CapytorioHudProps } from './CapytorioHud';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
@@ -369,6 +372,11 @@ export const CapyGameView: React.FC = () => {
   const lastCapytorioMachineRef = useRef<string>('drill');
   const capytorioDrawerTabRef = useRef<CapytorioDrawerTab>('none');
   capytorioDrawerTabRef.current = capytorioDrawerTab;
+
+  const activeDrawerPediaEntryIdRef = useRef<string | null>(null);
+  const handleDrawerSelectedPediaEntryChange = useCallback((entryId: string | null) => {
+    activeDrawerPediaEntryIdRef.current = entryId;
+  }, []);
 
   const openCapytorioPedia = useCallback(
     (entryId: string, contextInfo?: CapytorioTileInspection | null) => {
@@ -4248,10 +4256,19 @@ export const CapyGameView: React.FC = () => {
         settings: CapyGameSettings;
         proceduralConfig: ProceduralGameConfig;
       },
-      toastMsg: string
+      toastMsg: string,
+      options?: { settingsOnly?: boolean }
     ) => {
-      setStats(reloaded.stats);
       setGameSettings(reloaded.settings);
+      managerRef.current?.updateSettings(reloaded.settings);
+      if (options?.settingsOnly) {
+        if (managerRef.current) {
+          setGpuTelemetry(managerRef.current.getGpuEngineTelemetry());
+        }
+        showToast(toastMsg);
+        return;
+      }
+      setStats(reloaded.stats);
       const prevCfg = proceduralConfigRef.current;
       const nextCfg = reloaded.proceduralConfig;
       setProceduralConfig(nextCfg);
@@ -4262,7 +4279,6 @@ export const CapyGameView: React.FC = () => {
         managerRef.current?.applyProceduralConfig(nextCfg, true);
       }
       managerRef.current?.updateStats(reloaded.stats);
-      managerRef.current?.updateSettings(reloaded.settings);
       managerRef.current?.refreshSanctuaryBuildings();
       managerRef.current?.hydrateCapytorioFromStats(reloaded.stats, { markDirty: false });
       managerRef.current?.reloadYuzuBestGhostFromStorage();
@@ -4282,15 +4298,19 @@ export const CapyGameView: React.FC = () => {
         setSaveConflict(event.conflict);
       } else if (event.type === 'auto_refreshed') {
         setSaveConflict(null);
+        const settingsOnly = event.remoteMeta.kind === 'settings';
         applyReloadedLocalSave(
           {
             stats: event.stats,
             settings: event.settings,
             proceduralConfig: event.proceduralConfig,
           },
-          event.remoteMeta.kind === 'reset'
-            ? 'Synced reset save from another tab'
-            : 'Synced latest save from another tab'
+          settingsOnly
+            ? 'Synced latest settings from another tab'
+            : event.remoteMeta.kind === 'reset'
+              ? 'Synced reset save from another tab'
+              : 'Synced latest save from another tab',
+          { settingsOnly }
         );
       } else if (event.type === 'resolved') {
         setSaveConflict(null);
@@ -4741,7 +4761,15 @@ export const CapyGameView: React.FC = () => {
                     if (capytorioDrawerTab === 'pedia') {
                       setCapytorioDrawerTab('none');
                     } else {
-                      openCapytorioPedia(capytorioPediaEntryId || 'drill', capytorioPediaContextInfo);
+                      const target = resolveContextualHelpPediaTarget({
+                        drawerTab: capytorioDrawerTab,
+                        activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
+                        inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
+                        inspectedTile: capytorioSnap?.inspectedTile ?? null,
+                        fallbackEntryId: capytorioPediaEntryId || 'drill',
+                        fallbackContextInfo: capytorioPediaContextInfo,
+                      });
+                      openCapytorioPedia(target.entryId, target.contextInfo);
                     }
                   }}
                   className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
@@ -5292,6 +5320,21 @@ export const CapyGameView: React.FC = () => {
             type="button"
             data-testid="open-about-btn"
             onClick={() => {
+              if (isCapytorioGame) {
+                const target = resolveContextualHelpPediaTarget({
+                  drawerTab: capytorioDrawerTab,
+                  activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
+                  inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
+                  inspectedTile: capytorioSnap?.inspectedTile ?? null,
+                  fallbackEntryId: capytorioPediaEntryId || 'drill',
+                  fallbackContextInfo: capytorioPediaContextInfo,
+                });
+                if (target.isContextual) {
+                  AudioService.playCapytorioUiClick('tool');
+                  openCapytorioPedia(target.entryId, target.contextInfo);
+                  return;
+                }
+              }
               AudioService.playUiClick('tap');
               setIsAboutOpen(true);
             }}
@@ -6166,6 +6209,7 @@ export const CapyGameView: React.FC = () => {
               pediaContextInfo={capytorioPediaContextInfo}
               searchFocusNonce={capytorioSearchFocusNonce}
               onOpenPedia={openCapytorioPedia}
+              onSelectedPediaEntryChange={handleDrawerSelectedPediaEntryChange}
               onDownloadSaveBackup={handleExportSaveBundleFile}
               showToast={showToast}
               {...capytorioHudActions}

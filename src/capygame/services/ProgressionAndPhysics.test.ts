@@ -1604,6 +1604,7 @@ test('Phase 4 Hardening: ProgressionService whitelist sanitization, corrupt save
     assert.equal(JSON.parse(savedRaw!).dna, 999);
     assert.equal(JSON.parse(savedRaw!).capytorioFactory, undefined);
   } finally {
+    ProgressionService.resetMultiTabSyncStateForTest();
     if (origWindow === undefined) {
       delete (globalThis as Record<string, unknown>).window;
     } else {

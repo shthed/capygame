@@ -101,3 +101,93 @@ export function resolveCapytorioClipboardPointerAction(
   return 'none';
 }
 
+export interface ContextualHelpTileLike {
+  machine?: { type: string; variantItemId?: string } | null;
+  spilledItems?: ReadonlyArray<{ item: string }>;
+  tree?: unknown | null;
+  resource?: { id: string } | null;
+  isBeacon?: boolean;
+}
+
+export interface ContextualHelpPediaInput<
+  TTile extends ContextualHelpTileLike = ContextualHelpTileLike,
+> {
+  drawerTab: string;
+  activeDrawerPediaEntryId: string | null;
+  inspectedMachine: { type: string; variantItemId?: string } | null;
+  inspectedTile: TTile | null;
+  fallbackEntryId: string;
+  fallbackContextInfo: TTile | null;
+}
+
+export function resolveTilePediaEntryId(tile: ContextualHelpTileLike): string {
+  if (tile.machine) {
+    return tile.machine.variantItemId ?? tile.machine.type;
+  }
+  if (tile.spilledItems && tile.spilledItems.length > 0) {
+    return tile.spilledItems[0].item;
+  }
+  if (tile.tree) {
+    return 'world:tree';
+  }
+  if (tile.resource) {
+    return tile.resource.id;
+  }
+  if (tile.isBeacon) {
+    return 'world:beacon';
+  }
+  return 'world:terrain';
+}
+
+export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTileLike>(
+  input: ContextualHelpPediaInput<TTile>
+): { entryId: string; contextInfo: TTile | null; isContextual: boolean } {
+  if (
+    (input.drawerTab === 'inventory' || input.drawerTab === 'craft') &&
+    input.activeDrawerPediaEntryId
+  ) {
+    return { entryId: input.activeDrawerPediaEntryId, contextInfo: null, isContextual: true };
+  }
+
+  if (input.drawerTab === 'inspect') {
+    if (input.inspectedMachine) {
+      return {
+        entryId: input.inspectedMachine.variantItemId ?? input.inspectedMachine.type,
+        contextInfo: input.inspectedTile,
+        isContextual: true,
+      };
+    }
+    if (input.inspectedTile) {
+      return {
+        entryId: resolveTilePediaEntryId(input.inspectedTile),
+        contextInfo: input.inspectedTile,
+        isContextual: true,
+      };
+    }
+  }
+
+  if (input.drawerTab === 'none') {
+    if (input.inspectedMachine) {
+      return {
+        entryId: input.inspectedMachine.variantItemId ?? input.inspectedMachine.type,
+        contextInfo: input.inspectedTile,
+        isContextual: true,
+      };
+    }
+    if (input.inspectedTile?.machine) {
+      return {
+        entryId: input.inspectedTile.machine.variantItemId ?? input.inspectedTile.machine.type,
+        contextInfo: input.inspectedTile,
+        isContextual: true,
+      };
+    }
+  }
+
+  return {
+    entryId: input.fallbackEntryId || 'drill',
+    contextInfo: input.fallbackContextInfo,
+    isContextual: false,
+  };
+}
+
+

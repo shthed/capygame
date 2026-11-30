@@ -78,7 +78,10 @@ export const CapyAboutModal: React.FC<CapyAboutModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+        <div
+          data-testid="about-scroll-body"
+          className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0"
+        >
           <div className="p-3.5 rounded-lg bg-zinc-950/80 border border-white/10 space-y-2">
             <p className="text-xs sm:text-[13px] text-zinc-200 leading-relaxed">
               {CAPYGAME_OVERVIEW_COPY.summary}
@@ -178,83 +181,86 @@ export const CapyAboutModal: React.FC<CapyAboutModalProps> = ({
               {CAPYTORIO_ATTRIBUTION_COPY.disclaimer}
             </p>
           </div>
-        </div>
 
-        <div className="bg-zinc-950 px-4 sm:px-5 py-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="about-open-settings-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                onOpenSettings();
-              }}
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
-            >
-              <SettingsIcon className="w-3.5 h-3.5 text-sky-400" />
-              <span>Settings</span>
-            </button>
-            <button
-              type="button"
-              data-testid="open-feedback-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                onOpenFeedback();
-              }}
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Send Feedback</span>
-            </button>
-            <button
-              type="button"
-              data-testid="open-privacy-policy-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                onOpenPrivacy();
-              }}
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
-            >
-              <Shield className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Privacy Policy</span>
-            </button>
-            <button
-              type="button"
-              data-testid="open-terms-of-service-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                onOpenTerms();
-              }}
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 text-sky-400" />
-              <span>Terms of Service</span>
-            </button>
-            <a
-              href={CAPYGAME_BUG_REPORT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="about-report-bug-btn"
-              onClick={() => AudioService.playUiClick('tap')}
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
-            >
-              <Bug className="w-3.5 h-3.5 text-amber-400" />
-              <span>Report a Bug</span>
-              <ExternalLink className="w-3 h-3 text-zinc-400" />
-            </a>
-          </div>
-          <button
-            type="button"
-            data-testid="close-about-btn"
-            onClick={() => {
-              AudioService.playUiClick('tap');
-              onClose();
-            }}
-            className="flex items-center gap-1.5 bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs px-4 py-2 rounded-lg transition-colors cursor-pointer"
+          <div
+            data-testid="about-footer-actions"
+            className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2"
           >
-            <Check className="w-3.5 h-3.5" />
-            <span>Resume Game</span>
-          </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="about-open-settings-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onOpenSettings();
+                }}
+                className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
+              >
+                <SettingsIcon className="w-3.5 h-3.5 text-sky-400" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                data-testid="open-feedback-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onOpenFeedback();
+                }}
+                className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>Send Feedback</span>
+              </button>
+              <button
+                type="button"
+                data-testid="open-privacy-policy-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onOpenPrivacy();
+                }}
+                className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Privacy Policy</span>
+              </button>
+              <button
+                type="button"
+                data-testid="open-terms-of-service-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onOpenTerms();
+                }}
+                className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-sky-400" />
+                <span>Terms of Service</span>
+              </button>
+              <a
+                href={CAPYGAME_BUG_REPORT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="about-report-bug-btn"
+                onClick={() => AudioService.playUiClick('tap')}
+                className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-3 py-2 rounded-lg border border-white/10 transition-colors cursor-pointer"
+              >
+                <Bug className="w-3.5 h-3.5 text-amber-400" />
+                <span>Report a Bug</span>
+                <ExternalLink className="w-3 h-3 text-zinc-400" />
+              </a>
+            </div>
+            <button
+              type="button"
+              data-testid="close-about-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                onClose();
+              }}
+              className="flex items-center gap-1.5 bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs px-4 py-2 rounded-lg transition-colors cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Resume Game</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

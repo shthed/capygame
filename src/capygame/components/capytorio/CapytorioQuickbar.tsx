@@ -202,7 +202,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   color: hexToCss(resolved.tintHex),
                   footprint: `${fp.width}×${fp.height}`,
                   stockCount: count,
-                  hint: 'Click Equip · Alt+Click Pedia',
+                  hint: 'Tap Equip · Hold / Alt+Click Pedia',
                 });
               return (
                 <CapytorioSlotTile
@@ -224,6 +224,10 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   onFocus={(e) => openBarTip(e.currentTarget)}
                   onMouseLeave={hideSlotTooltip}
                   onBlur={hideSlotTooltip}
+                  onLongPress={() => {
+                    hideSlotTooltip();
+                    onOpenPedia(toolId);
+                  }}
                   onClick={(e) => {
                     if (e.altKey) {
                       e.preventDefault();

@@ -1,5 +1,9 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CapytorioItemShape, CapytorioMachineType } from '../engine/CapytorioData';
+import {
+  createLongPressController,
+  installPostLongPressWindowGuard,
+} from './capytorio/CapytorioLongPress';
 
 interface CapytorioMachineIconProps {
   machineType: CapytorioMachineType;
@@ -604,6 +608,7 @@ export interface CapytorioSlotTileProps {
   itemShape?: CapytorioItemShape;
   color: string;
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onLongPress?: () => void;
   onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onMouseEnter?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onMouseLeave?: (e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -629,6 +634,7 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
   itemShape = 'crate',
   color,
   onClick,
+  onLongPress,
   onContextMenu,
   onMouseEnter,
   onMouseLeave,
@@ -639,6 +645,38 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
   compact = false,
   mini = false,
 }) => {
+  const [isLongPressing, setIsLongPressing] = useState(false);
+  const onLongPressRef = useRef(onLongPress);
+  onLongPressRef.current = onLongPress;
+
+  const longPressCtrl = useMemo(
+    () =>
+      createLongPressController({
+        onFeedbackChange: (active) => setIsLongPressing(active),
+        onInstallPostTriggerGuard: () => installPostLongPressWindowGuard(),
+        onTrigger: (pointerType) => {
+          if (
+            pointerType === 'touch' &&
+            typeof navigator !== 'undefined' &&
+            typeof navigator.vibrate === 'function'
+          ) {
+            try {
+              navigator.vibrate(18);
+            } catch {
+              // Ignore vibration restrictions when unsupported
+            }
+          }
+          onLongPressRef.current?.();
+        },
+      }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      longPressCtrl.dispose();
+    };
+  }, [longPressCtrl]);
   const isSquareCompact = compact || mini;
   const accentBorder = selected
     ? 'bg-[#3c2a14] border-[#e58926] border-t-[#f6be68] border-l-[#f6be68] shadow-[inset_0_0_0_1px_rgba(229,137,38,0.45)]'
@@ -657,21 +695,82 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
       data-capytorio-recent-slot={recentSlot ? 'true' : undefined}
       title={suppressNativeTitle ? undefined : title ?? label}
       aria-label={title ?? label}
-      onClick={onClick}
-      onContextMenu={onContextMenu}
+      onPointerDown={
+        onLongPress
+          ? (e) => {
+              longPressCtrl.onPointerDown({
+                pointerId: e.pointerId,
+                pointerType: e.pointerType,
+                button: e.button,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                altKey: e.altKey,
+              });
+            }
+          : undefined
+      }
+      onPointerMove={
+        onLongPress
+          ? (e) => {
+              longPressCtrl.onPointerMove({
+                pointerId: e.pointerId,
+                clientX: e.clientX,
+                clientY: e.clientY,
+              });
+            }
+          : undefined
+      }
+      onPointerUp={
+        onLongPress
+          ? (e) => {
+              longPressCtrl.onPointerEnd({ pointerId: e.pointerId });
+            }
+          : undefined
+      }
+      onPointerCancel={
+        onLongPress
+          ? (e) => {
+              longPressCtrl.onPointerEnd({ pointerId: e.pointerId });
+            }
+          : undefined
+      }
+      onPointerLeave={
+        onLongPress
+          ? (e) => {
+              longPressCtrl.onPointerEnd({ pointerId: e.pointerId });
+            }
+          : undefined
+      }
+      onClick={(e) => {
+        if (onLongPress && longPressCtrl.shouldSuppressClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        onClick?.(e);
+      }}
+      onContextMenu={(e) => {
+        if (onLongPress && longPressCtrl.shouldSuppressContextMenu()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        onContextMenu?.(e);
+      }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onFocus={onFocus}
       onBlur={onBlur}
-      className={`relative select-none rounded-[2px] border flex flex-col items-center justify-center shrink-0 transition-colors overflow-hidden ${
+      data-long-pressing={isLongPressing ? 'true' : undefined}
+      className={`relative select-none [-webkit-touch-callout:none] rounded-[2px] border flex flex-col items-center justify-center shrink-0 transition-colors overflow-hidden ${
         mini
           ? 'w-9 h-9'
           : compact
             ? 'w-11 h-11'
             : 'w-full h-[52px] px-0.5 pt-0.5 pb-0.5 justify-between'
-      } ${onClick ? 'cursor-pointer' : 'cursor-default'} ${accentBorder} ${
-        dimmed ? 'opacity-50' : ''
-      }`}
+      } ${onClick || onLongPress ? 'cursor-pointer' : 'cursor-default'} ${accentBorder} ${
+        isLongPressing ? 'ring-1 ring-[#f4b054] border-[#f4b054]' : ''
+      } ${dimmed ? 'opacity-50' : ''}`}
     >
       {hotkey && (
         <span
@@ -720,6 +819,13 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
         >
           {count}
         </span>
+      )}
+
+      {isLongPressing && (
+        <span
+          aria-hidden="true"
+          className="capy-long-press-bar pointer-events-none z-20 absolute inset-x-0 bottom-0 h-[3px] bg-[#f4b054] shadow-[0_0_6px_rgba(244,176,84,0.9)]"
+        />
       )}
     </button>
   );

@@ -7059,10 +7059,12 @@ export class PlayStyleManager {
       onHandMineStrike: () => {
         AudioService.playCapytorioMine('ore');
         this.capytorioAutoSaveDirty = true;
+        ProgressionService.markLocalStateDirty();
       },
       onMachinePlaced: (_gx, _gz, machineType) => {
         AudioService.playCapytorioPlace(machineType);
         this.capytorioAutoSaveDirty = true;
+        ProgressionService.markLocalStateDirty();
         this.emitCapytorioSnapshot();
       },
       onPhaseAdvanced: (_idx, phaseTitle) => {
@@ -7075,6 +7077,7 @@ export class PlayStyleManager {
       onCompleted: () => {
         AudioService.playCapytorioTechComplete();
         this.capytorioAutoSaveDirty = true;
+        ProgressionService.markLocalStateDirty();
         this.flushCapytorioAutosave();
         this.emitCapytorioSnapshot();
         this.callbacks.onModeNotification?.(

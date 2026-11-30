@@ -2392,6 +2392,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   const camRestored = await page.evaluate(() => window.__capyManager?.getCapytorioCameraMode());
   await page.getByTestId('capytorio-drawer-inventory-btn').click({ force: true });
   await page.getByTestId('capytorio-drawer-inventory').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('capytorio-inv-filter-all').click({ force: true });
   const capytorioUiStats = await page.evaluate(() => ({
     toolSelected: window.__capyManager?.getCapytorioSnapshot().selectedTool,
     recentQuickbarSlots: document.querySelectorAll('[data-capytorio-recent-slot="true"]').length,

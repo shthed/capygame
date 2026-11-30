@@ -116,6 +116,28 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
   assert.ok(!aboutModalSrc.includes('Surface Sectors'));
   assert.ok(aboutModalSrc.includes('formatAppVersionLabel'));
   assert.ok(aboutModalSrc.includes('CAPYGAME_TUTORIALS'));
+
+  // Verify About modal action buttons live inside the scrollable body (no pinned bottom footer)
+  const aboutComponentEnd = aboutModalSrc.indexOf('export interface CapyPrivacyModalProps');
+  const aboutComponentSrc = aboutModalSrc.slice(0, aboutComponentEnd);
+  const scrollBodyIdx = aboutComponentSrc.indexOf('data-testid="about-scroll-body"');
+  const footerActionsIdx = aboutComponentSrc.indexOf('data-testid="about-footer-actions"');
+  const resumeBtnIdx = aboutComponentSrc.indexOf('data-testid="close-about-btn"');
+  const attributionIdx = aboutComponentSrc.indexOf('data-testid="about-wube-attribution"');
+  assert.ok(scrollBodyIdx !== -1, 'CapyAboutModal must render data-testid="about-scroll-body"');
+  assert.ok(footerActionsIdx > attributionIdx, 'about-footer-actions must appear after attribution');
+  assert.ok(resumeBtnIdx > footerActionsIdx, 'close-about-btn must live inside about-footer-actions');
+  assert.ok(
+    aboutComponentSrc.includes('overflow-y-auto flex-1 min-h-0'),
+    'about-scroll-body must be the vertical scroll container'
+  );
+  // After close-about-btn, only closing container tags remain (no pinned sibling footer)
+  const trailingAfterResume = aboutComponentSrc.slice(resumeBtnIdx);
+  assert.equal(
+    trailingAfterResume.includes('shrink-0'),
+    false,
+    'CapyAboutModal must not render a fixed shrink-0 footer after the scrollable body'
+  );
 });
 
 test('Wube Software / Factorio attribution and CapyGame bug-report links stay synchronized across UI and README.md', () => {

@@ -8,7 +8,9 @@ import {
   Flame,
   FlipHorizontal2,
   FlipVertical2,
+  Hammer,
   Move,
+  Package,
   Redo2,
   RotateCcw,
   Scissors,
@@ -88,6 +90,11 @@ import {
   CAPYTORIO_CRAFT_GROUP_TABS,
   CapytorioInventoryCraftDrawer,
 } from './capytorio/CapytorioInventoryCraftDrawer';
+import {
+  resolveInspectedBuildingBuildState,
+  type InspectedBuildingBuildState,
+} from './capytorio/CapytorioInventoryLogic';
+import { resolveTilePediaEntryId } from '../engine/capytorio/CapytorioStateGuard';
 import { CapytorioTechDrawer } from './capytorio/CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './capytorio/CapytorioBlueprintLibraryDrawer';
 import type { LiveTelemetryStore } from './TelemetryReadout';
@@ -125,6 +132,7 @@ export interface CapytorioHudProps {
   pediaContextInfo: CapytorioTileInspection | null;
   searchFocusNonce?: number;
   onOpenPedia: (entryId: string, contextInfo?: CapytorioTileInspection | null) => void;
+  onSelectedPediaEntryChange?: (entryId: string | null) => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onInspectTileAt: (gx: number, gz: number) => void;
@@ -237,6 +245,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   pediaContextInfo,
   searchFocusNonce = 0,
   onOpenPedia,
+  onSelectedPediaEntryChange,
   onSelectTool,
   onMineTileAt,
   onInspectTileAt,
@@ -407,12 +416,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const inspectedSpec = inspected
     ? resolveCapytorioPlaceableSpec(inspected.variantItemId ?? inspected.type)
     : null;
+  const inspectedBuildState = inspected
+    ? resolveInspectedBuildingBuildState(snap, inspected)
+    : null;
   const dirLabel = DIR_LABELS[inspected ? inspected.dir : snap.selectedDir] ?? 'E';
   const inspectedTile = snap.inspectedTile;
   const activeInfoTarget = pointerHoverActive
     ? snap.hoveredTileInfo
     : inspectedTile ?? snap.hoveredTileInfo;
+  const activeInfoBuildState = activeInfoTarget?.machine
+    ? resolveInspectedBuildingBuildState(snap, activeInfoTarget.machine)
+    : null;
   const isInfoPinned = !pointerHoverActive && inspectedTile !== null;
+
+  const handlePlaceMoreBuilding = (state: InspectedBuildingBuildState) => {
+    onSelectTool(state.toolId, true);
+    setDrawerTab('none');
+    showToast(`Equipped ${state.displayName} (×${state.stockCount})`);
+  };
+
+  const handleCraftMoreBuilding = (state: InspectedBuildingBuildState) => {
+    if (state.craftKind === 'machine') {
+      onCraftMachine(state.machineType, 1);
+      onSelectTool(state.toolId, true);
+    } else if (state.craftKind === 'recipe' && state.recipeId) {
+      onCraftRecipe(state.recipeId, 1, true);
+    }
+  };
   const clip = snap.clipboard;
   const isClipboardActive = clip.toolState !== 'off';
   const recentSlots = snap.recentTools.slice(0, 10);
@@ -561,6 +591,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onCraftMachine={onCraftMachine}
               onCraftRecipe={onCraftRecipe}
               onOpenPedia={(entryId) => onOpenPedia(entryId)}
+              onSelectedPediaEntryChange={onSelectedPediaEntryChange}
               showSlotTooltip={showSlotTooltip}
               hideSlotTooltip={hideSlotTooltip}
               showToast={showToast}
@@ -633,14 +664,35 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab('none')}
-                  aria-label="Close Entity Inspector"
-                  className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {(inspected || inspectedTile) && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-inspect-pedia-btn"
+                      onClick={() => {
+                        const entryId = inspected
+                          ? inspected.variantItemId ?? inspected.type
+                          : inspectedTile
+                            ? resolveTilePediaEntryId(inspectedTile)
+                            : 'drill';
+                        onOpenPedia(entryId, inspectedTile);
+                      }}
+                      title="Open in Capypedia"
+                      aria-label="Open inspected entity in Capypedia"
+                      className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[#f4b054]" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('none')}
+                    aria-label="Close Entity Inspector"
+                    className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-2.5 space-y-2.5 overflow-y-auto">
@@ -1233,6 +1285,49 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       >
                         Rotate
                       </button>
+
+                      {inspectedBuildState && inspectedBuildState.stockCount > 0 && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-inspect-place-more-btn"
+                          onClick={() => handlePlaceMoreBuilding(inspectedBuildState)}
+                          title={`Select ${inspectedBuildState.displayName} from inventory to place more (×${inspectedBuildState.stockCount})`}
+                          className="px-2.5 py-1 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] font-semibold cursor-pointer flex items-center gap-1"
+                        >
+                          <Package className="w-3 h-3 shrink-0" />
+                          <span>Place More (×{inspectedBuildState.stockCount})</span>
+                        </button>
+                      )}
+
+                      {inspectedBuildState && inspectedBuildState.stockCount === 0 && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-inspect-craft-more-btn"
+                          disabled={!inspectedBuildState.canCraft}
+                          onClick={() => handleCraftMoreBuilding(inspectedBuildState)}
+                          title={
+                            inspectedBuildState.canCraft
+                              ? `Craft 1× ${inspectedBuildState.displayName}${inspectedBuildState.costSummary ? ` (${inspectedBuildState.costSummary})` : ''}`
+                              : inspectedBuildState.unavailableReason ?? 'Missing ingredients'
+                          }
+                          className={`px-2.5 py-1 rounded-[2px] font-semibold flex items-center gap-1 border ${
+                            inspectedBuildState.canCraft
+                              ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
+                              : 'bg-[#1a1d22] border-[#2f333d] text-[#7c8391] cursor-not-allowed'
+                          }`}
+                        >
+                          <Hammer className="w-3 h-3 shrink-0" />
+                          <span>
+                            {inspectedBuildState.canCraft
+                              ? inspectedBuildState.queuedCount > 0
+                                ? `Craft +1 (${inspectedBuildState.queuedCount} queued)`
+                                : 'Craft +1'
+                              : inspectedBuildState.queuedCount > 0
+                                ? `Crafting (${inspectedBuildState.queuedCount} queued)`
+                                : `Craft (${inspectedBuildState.unavailableReason ?? 'No Ingredients'})`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : inspectedTile ? (
@@ -1506,6 +1601,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               onFocus={(e) => openTip(e.currentTarget)}
                               onMouseLeave={hideSlotTooltip}
                               onBlur={hideSlotTooltip}
+                              onLongPress={() => {
+                                hideSlotTooltip();
+                                onOpenPedia(rec.result);
+                              }}
                               onClick={(e) => {
                                 if (e.altKey) {
                                   e.preventDefault();
@@ -1640,6 +1739,21 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSplitterConfig={onSetSplitterConfig}
             onSetInserterConfig={onSetInserterConfig}
             onSetChestSlotLimit={onSetChestSlotLimit}
+            buildingStockCount={activeInfoBuildState?.stockCount}
+            buildingQueuedCount={activeInfoBuildState?.queuedCount}
+            buildingCanCraft={activeInfoBuildState?.canCraft}
+            buildingCostSummary={activeInfoBuildState?.costSummary}
+            buildingUnavailableReason={activeInfoBuildState?.unavailableReason}
+            onSelectBuildingToPlace={
+              activeInfoBuildState
+                ? () => handlePlaceMoreBuilding(activeInfoBuildState)
+                : undefined
+            }
+            onCraftBuilding={
+              activeInfoBuildState
+                ? () => handleCraftMoreBuilding(activeInfoBuildState)
+                : undefined
+            }
           />
         </Suspense>
       )}
