@@ -3,15 +3,26 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Bug,
+  Check,
+  ChevronRight,
   Cpu,
+  ExternalLink,
+  Factory,
+  FileText,
   FlaskConical,
+  GraduationCap,
   Hammer,
-  HelpCircle,
+  Info,
+  MessageSquare,
   Search,
+  Settings as SettingsIcon,
+  Shield,
   Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
+import { formatAppVersionLabel } from '../config/appVersion';
 import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_RECIPES,
@@ -27,16 +38,26 @@ import type {
   CapytorioUiSnapshot,
 } from '../engine/CapytorioFactoryEngine';
 import {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
   type CapytorioPediaCategory,
   type CapytorioPediaEntry,
 } from '../engine/CapytorioPedia';
 import {
+  CAPYGAME_BUG_REPORT_URL,
+  CAPYGAME_OVERVIEW_COPY,
+  CAPYGAME_TUTORIALS,
+  CAPYTORIO_ATTRIBUTION_COPY,
+  type CapyTutorial,
+} from '../engine/TutorialCatalog';
+import {
   canRequestProgrammaticFocus,
   readDocumentFocusState,
   shouldRunDeferredSearchFocus,
 } from '../engine/FocusGuard';
+import { AudioService } from '../services/AudioService';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -60,6 +81,7 @@ const FACTORIO_BTN_ACTIVE =
 
 const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'guide', label: 'Guide' },
   { id: 'buildings', label: 'Buildings' },
   { id: 'logistics', label: 'Logistics' },
   { id: 'resources', label: 'Ores' },
@@ -71,17 +93,22 @@ const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: strin
 
 export interface CapytorioPediaViewProps {
   entryId: string;
-  contextInfo: CapytorioTileInspection | null;
-  snap: CapytorioUiSnapshot;
-  luaCatalogInfo: CapytorioLuaCatalogInfo;
+  contextInfo?: CapytorioTileInspection | null;
+  snap?: CapytorioUiSnapshot | null;
+  luaCatalogInfo?: CapytorioLuaCatalogInfo;
   searchFocusNonce?: number;
+  isCapytorioMode?: boolean;
   onNavigateEntry: (nextEntryId: string) => void;
   onClose: () => void;
-  onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
-  onCraftMachine: (mType: CapytorioMachineType) => void;
-  onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
-  onSelectTech: (techId: CapytorioTechId) => void;
-  onOpenAbout?: () => void;
+  onSelectTool?: (toolId: string, promoteToRecent?: boolean) => void;
+  onCraftMachine?: (mType: CapytorioMachineType) => void;
+  onCraftRecipe?: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
+  onSelectTech?: (techId: CapytorioTechId) => void;
+  onStartTutorial?: (tutorial: CapyTutorial) => void;
+  onOpenSettings?: () => void;
+  onOpenFeedback?: () => void;
+  onOpenPrivacy?: () => void;
+  onOpenTerms?: () => void;
 }
 
 const EntryIconView: React.FC<{
@@ -89,6 +116,17 @@ const EntryIconView: React.FC<{
   size: number;
   className?: string;
 }> = ({ icon, size, className = '' }) => {
+  if (icon.kind === 'about') {
+    return <Info style={{ width: size, height: size, color: icon.color }} className={className} />;
+  }
+  if (icon.kind === 'tutorials') {
+    return (
+      <GraduationCap
+        style={{ width: size, height: size, color: icon.color }}
+        className={className}
+      />
+    );
+  }
   if (icon.kind === 'machine') {
     return (
       <CapytorioMachineIcon
@@ -118,41 +156,52 @@ const EntryIconView: React.FC<{
 
 export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(({
   entryId,
-  contextInfo,
-  snap,
+  contextInfo = null,
+  snap = null,
   luaCatalogInfo,
   searchFocusNonce = 0,
+  isCapytorioMode = false,
   onNavigateEntry,
   onClose,
   onSelectTool,
   onCraftMachine,
   onCraftRecipe,
   onSelectTech,
-  onOpenAbout,
+  onStartTutorial,
+  onOpenSettings,
+  onOpenFeedback,
+  onOpenPrivacy,
+  onOpenTerms,
 }) => {
+  const effectiveEntryId =
+    typeof entryId === 'string' && entryId.trim().length > 0
+      ? entryId.trim()
+      : CAPYPEDIA_ABOUT_ENTRY_ID;
+
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | CapytorioPediaCategory>('all');
   const [mobileShowIndex, setMobileShowIndex] = useState(false);
-  const [history, setHistory] = useState<string[]>([entryId]);
+  const [history, setHistory] = useState<string[]>([effectiveEntryId]);
   const [historyCursor, setHistoryCursor] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const catalogVersion = luaCatalogInfo?.version ?? 0;
   const catalog = useMemo(
     () => buildCapytorioPediaCatalog(),
-    [luaCatalogInfo.version]
+    [catalogVersion]
   );
 
-  // Push externally selected entryIds (e.g., new Alt+Left-Click) into history stack
+  // Push externally selected entryIds (e.g., new Alt+Left-Click or About -> Tutorials link) into history stack
   useEffect(() => {
     setHistory((prev) => {
-      if (prev[historyCursor] === entryId) return prev;
+      if (prev[historyCursor] === effectiveEntryId) return prev;
       const truncated = prev.slice(0, historyCursor + 1);
-      const next = [...truncated, entryId].slice(-40);
+      const next = [...truncated, effectiveEntryId].slice(-40);
       setHistoryCursor(next.length - 1);
       return next;
     });
     setMobileShowIndex(false);
-  }, [entryId]);
+  }, [effectiveEntryId]);
 
   const lastHandledSearchFocusNonceRef = useRef<number>(searchFocusNonce);
 
@@ -192,8 +241,8 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   }, [searchFocusNonce]);
 
   const entry = useMemo(
-    () => getCapytorioPediaEntry(entryId, catalog),
-    [entryId, catalog]
+    () => getCapytorioPediaEntry(effectiveEntryId, catalog),
+    [effectiveEntryId, catalog]
   );
 
   const filteredCatalog = useMemo(() => {
@@ -227,9 +276,9 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     onNavigateEntry(history[nextIdx]);
   };
 
-  // Owned pocket count for current entry
+  // Owned pocket count for current entry (only when Capytorio snapshot is active)
   const ownedCount = (() => {
-    if (!entry) return 0;
+    if (!entry || !snap) return 0;
     if (entry.machineBaseType && entry.placeableToolId === entry.machineBaseType) {
       return snap.pocketMachines[entry.machineBaseType] ?? 0;
     }
@@ -239,25 +288,29 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     return 0;
   })();
 
-  const firstPocketCraftableRecipe = entry?.producedByRecipes.find(
-    (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
-  );
+  const firstPocketCraftableRecipe = snap
+    ? entry?.producedByRecipes.find(
+        (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
+      )
+    : undefined;
   const canCraftBaseMachine =
+    Boolean(snap && onCraftMachine) &&
     entry?.kind === 'machine' &&
     entry.machineBaseType !== undefined &&
     entry.placeableToolId === entry.machineBaseType &&
     Object.entries(CAPYTORIO_MACHINE_SPECS[entry.machineBaseType].craftCost).every(
-      ([id, amt]) => (snap.pocketItems[id] ?? 0) >= (amt ?? 0)
+      ([id, amt]) => (snap?.pocketItems[id] ?? 0) >= (amt ?? 0)
     );
   const canCraftRecipe =
+    Boolean(snap && onCraftRecipe) &&
     firstPocketCraftableRecipe !== undefined &&
     firstPocketCraftableRecipe.ingredients.every(
-      (i) => (snap.pocketItems[i.item] ?? 0) >= i.count
+      (i) => (snap?.pocketItems[i.item] ?? 0) >= i.count
     );
 
   // Scanned contextual entities from Alt+Click tile (cargo on belt, ore under drill, active recipe, ground drops)
   const tileContextLinks = useMemo(() => {
-    if (!contextInfo) return [];
+    if (!contextInfo || entry?.kind === 'about' || entry?.kind === 'tutorials') return [];
     const links: Array<{ pediaId: string; label: string; tag: string }> = [];
     const pushed = new Set<string>();
     const addLink = (pediaId: string, label: string, tag: string) => {
@@ -300,7 +353,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       addLink('world:beacon', 'Landing Pad', 'Base Hub');
     }
     return links;
-  }, [contextInfo]);
+  }, [contextInfo, entry?.kind]);
 
   const renderRecipeCard = (rec: CapytorioRecipeSpec, keyPrefix: string) => {
     const outMeta = getCapytorioItemMeta(rec.result);
@@ -308,7 +361,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     const stationId = rec.station === 'furnace' ? 'furnace' : 'assembler';
     const stationLabel = rec.station === 'furnace' ? 'Foundry' : 'Assembler';
     const techId = rec.requiredTechId;
-    const isUnlocked = snap.unlockedRecipes.includes(rec.id);
+    const isUnlocked = Boolean(snap?.unlockedRecipes.includes(rec.id));
 
     return (
       <div
@@ -382,7 +435,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       role="dialog"
       aria-label="Capypedia Encyclopedia and Help"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
+      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[86vh] sm:max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
       {/* HEADER */}
       <div className={`${FACTORIO_HEADER_BAR} flex-wrap shrink-0`}>
@@ -422,31 +475,18 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054] whitespace-nowrap">
             Capypedia
           </span>
-          <span className="hidden sm:inline text-[10px] font-mono text-[#9aa0ac] px-1.5 py-0.5 rounded-[2px] bg-[#181a1f] border border-[#30343e] whitespace-nowrap">
-            Alt + Left-Click anything
-          </span>
+          {isCapytorioMode && (
+            <span className="hidden lg:inline text-[10px] font-mono text-[#9aa0ac] px-1.5 py-0.5 rounded-[2px] bg-[#181a1f] border border-[#30343e] whitespace-nowrap">
+              Alt + Left-Click anything
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          {onOpenAbout && (
-            <button
-              type="button"
-              data-testid="capytorio-pedia-tutorials-btn"
-              onClick={() => {
-                onClose();
-                onOpenAbout();
-              }}
-              title="Open CapyGame Tutorials & Controls Guide"
-              className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
-            >
-              <HelpCircle className="w-3 h-3 text-[#f4b054] shrink-0" />
-              <span>Tutorials</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setMobileShowIndex((prev) => !prev)}
-            className={`md:hidden h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
+            className={`md:hidden h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
               mobileShowIndex ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
             }`}
           >
@@ -480,7 +520,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               data-testid="capytorio-pedia-search"
-              placeholder="Search items, machines, ores, tech..."
+              placeholder="Search about, tutorials, items, tech..."
               aria-label="Search Capypedia"
               className="w-full h-7 pl-7 pr-6 rounded-[2px] bg-[#111317] border border-[#323640] focus:border-[#e58926] outline-none text-[11px] text-[#eef1f5] placeholder-[#6c7382]"
             />
@@ -552,9 +592,296 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
           data-testid="capytorio-pedia-detail"
           className={`${
             mobileShowIndex ? 'hidden md:flex' : 'flex'
-          } md:col-span-8 flex-col gap-2.5 min-h-0 overflow-y-auto ${FACTORIO_WELL} p-3`}
+          } md:col-span-8 flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 ${FACTORIO_WELL} p-3`}
         >
-          {entry ? (
+          {entry?.kind === 'about' ? (
+            <div data-testid="capygame-about-modal" className="space-y-3.5">
+              {/* About Hero Header */}
+              <div className="flex items-start gap-3 pb-2.5 border-b border-[#2b2e35]">
+                <div className="w-11 h-11 rounded-[2px] bg-[#111317] border border-[#3c4049] flex items-center justify-center shrink-0">
+                  <EntryIconView icon={entry.icon} size={26} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      data-testid="capytorio-pedia-title"
+                      className="text-sm sm:text-base font-bold tracking-wide text-[#f4b054]"
+                    >
+                      {CAPYGAME_OVERVIEW_COPY.heading}
+                    </h2>
+                    <span
+                      data-testid="about-version-label"
+                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35"
+                    >
+                      {formatAppVersionLabel()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#9aa0ac] mt-0.5">
+                    {CAPYGAME_OVERVIEW_COPY.subtitle}
+                  </p>
+                </div>
+              </div>
+
+              <div data-testid="about-scroll-body" className="space-y-3.5">
+                {/* Overview & Quick Controls */}
+                <div className="p-3 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-2">
+                  <p className="text-xs sm:text-[13px] text-[#e4e6eb] leading-relaxed">
+                    {CAPYGAME_OVERVIEW_COPY.summary}
+                  </p>
+                  <p className="text-[11px] text-[#a3aab7] leading-relaxed border-t border-white/8 pt-2">
+                    <span className="text-[#e4e6eb] font-medium">Quick Controls:</span>{' '}
+                    {CAPYGAME_OVERVIEW_COPY.controlsSummary}
+                  </p>
+                </div>
+
+                {/* Direct Link to Tutorials Capypedia Entry */}
+                <button
+                  type="button"
+                  data-testid="about-open-tutorials-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('tap');
+                    jumpTo(CAPYPEDIA_TUTORIALS_ENTRY_ID);
+                  }}
+                  className="w-full p-3 rounded-[2px] bg-[#1a1812] hover:bg-[#242016] border border-[#e58926]/55 hover:border-[#f4b054] text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-[2px] bg-[#2a2114] border border-[#e58926]/50 flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-5 h-5 text-amber-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5 flex-wrap">
+                        <span>Interactive Tutorials</span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                          {CAPYGAME_TUTORIALS.length} Guides
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#b8bfcc] leading-snug mt-0.5">
+                        Open step-by-step walkthroughs for Infinite Zoom, Forest Games, Capytorio, and Starter Factory Autopilot.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-300 inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                    <span>Tutorials</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+
+                {/* Wube Software / Factorio & Frank Hamand / factorio-mapgen Attribution */}
+                <div
+                  data-testid="about-wube-attribution"
+                  className="p-3 rounded-[2px] bg-amber-950/20 border border-amber-400/25 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Factory className="w-3.5 h-3.5 shrink-0" />
+                      <span>{CAPYTORIO_ATTRIBUTION_COPY.heading}</span>
+                    </h3>
+                    <a
+                      href={CAPYTORIO_ATTRIBUTION_COPY.repoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="about-wube-repo-link"
+                      onClick={() => AudioService.playUiClick('tap')}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35 transition-colors"
+                    >
+                      <span>{CAPYTORIO_ATTRIBUTION_COPY.repoLabel}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  </div>
+                  <p className="text-xs text-zinc-200 leading-relaxed">
+                    {CAPYTORIO_ATTRIBUTION_COPY.tribute}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-2">
+                    <p className="text-xs text-zinc-200 leading-relaxed flex-1 min-w-[200px]">
+                      {CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit}
+                    </p>
+                    <a
+                      href={CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="about-frankh-mapgen-link"
+                      onClick={() => AudioService.playUiClick('tap')}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35 transition-colors shrink-0 whitespace-nowrap"
+                    >
+                      <span>{CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoLabel}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed border-t border-white/8 pt-2">
+                    {CAPYTORIO_ATTRIBUTION_COPY.disclaimer}
+                  </p>
+                </div>
+
+                {/* Scrollable Action Bar (Settings, Feedback, Legal, Bug Report, Resume Game) */}
+                <div
+                  data-testid="about-footer-actions"
+                  className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        data-testid="about-open-settings-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          onOpenSettings();
+                        }}
+                        className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors cursor-pointer"
+                      >
+                        <SettingsIcon className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Settings</span>
+                      </button>
+                    )}
+                    {onOpenFeedback && (
+                      <button
+                        type="button"
+                        data-testid="open-feedback-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          onOpenFeedback();
+                        }}
+                        className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Send Feedback</span>
+                      </button>
+                    )}
+                    {onOpenPrivacy && (
+                      <button
+                        type="button"
+                        data-testid="open-privacy-policy-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          onOpenPrivacy();
+                        }}
+                        className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors cursor-pointer"
+                      >
+                        <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Privacy Policy</span>
+                      </button>
+                    )}
+                    {onOpenTerms && (
+                      <button
+                        type="button"
+                        data-testid="open-terms-of-service-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          onOpenTerms();
+                        }}
+                        className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Terms of Service</span>
+                      </button>
+                    )}
+                    <a
+                      href={CAPYGAME_BUG_REPORT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="about-report-bug-btn"
+                      onClick={() => AudioService.playUiClick('tap')}
+                      className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors cursor-pointer"
+                    >
+                      <Bug className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Report a Bug</span>
+                      <ExternalLink className="w-3 h-3 text-zinc-400" />
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="close-about-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      onClose();
+                    }}
+                    className="flex items-center gap-1.5 bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Resume Game</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : entry?.kind === 'tutorials' ? (
+            <div data-testid="capypedia-tutorials-entry" className="space-y-3">
+              {/* Tutorials Header & Quick Link Back to About */}
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-[#2b2e35]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-[2px] bg-[#111317] border border-[#3c4049] flex items-center justify-center shrink-0">
+                    <EntryIconView icon={entry.icon} size={26} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2
+                        data-testid="capytorio-pedia-title"
+                        className="text-sm sm:text-base font-bold text-[#f4b054] truncate"
+                      >
+                        {entry.title}
+                      </h2>
+                      <span className="px-1.5 py-0.5 rounded-[2px] bg-[#242832] border border-[#3b404d] text-[9px] font-mono uppercase text-[#b8bfcc]">
+                        {entry.categoryLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#9aa0ac] mt-0.5">{entry.subtitle}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="tutorials-open-about-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('tap');
+                    jumpTo(CAPYPEDIA_ABOUT_ENTRY_ID);
+                  }}
+                  className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
+                >
+                  <Info className="w-3 h-3 text-sky-400 shrink-0" />
+                  <span>About CapyGame</span>
+                </button>
+              </div>
+
+              <p className="text-xs text-[#dce0e8] leading-relaxed">{entry.description}</p>
+
+              {/* Interactive Tutorials Grid */}
+              <div
+                data-testid="about-tutorials-list"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              >
+                {CAPYGAME_TUTORIALS.map((tut) => (
+                  <button
+                    key={tut.id}
+                    type="button"
+                    data-testid={`start-tutorial-${tut.id}`}
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      onStartTutorial?.(tut);
+                    }}
+                    className="flex flex-col justify-between p-3 rounded-[2px] bg-[#121418] border border-[#2c303a] hover:border-amber-400/60 hover:bg-[#191d24] text-left transition-colors cursor-pointer gap-2"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-zinc-100">
+                          {tut.title}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30 shrink-0">
+                          {tut.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        {tut.summary}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-white/8">
+                      <span className="text-zinc-500 font-mono">{tut.durationLabel}</span>
+                      <span className="text-sky-300 font-medium inline-flex items-center gap-0.5">
+                        <span>Start Tutorial</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : entry ? (
             <>
               {/* Live Tile Scan Context Bar (when Alt+Left-Clicked on the factory grid) */}
               {contextInfo && tileContextLinks.length > 0 && (
@@ -600,7 +927,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       </span>
                     </div>
                     <p className="text-[11px] text-[#9aa0ac] mt-0.5">{entry.subtitle}</p>
-                    {(ownedCount > 0 || entry.kind === 'machine' || entry.kind === 'item') && (
+                    {snap && (ownedCount > 0 || entry.kind === 'machine' || entry.kind === 'item') && (
                       <p className="text-[10px] font-mono text-[#7ce680] mt-0.5">
                         In pocket: ×{ownedCount}
                       </p>
@@ -608,60 +935,62 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {entry.placeableToolId && (
-                    <button
-                      type="button"
-                      data-testid="capytorio-pedia-equip-btn"
-                      onClick={() => {
-                        onSelectTool(entry.placeableToolId!, true);
-                        onClose();
-                      }}
-                      className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
-                    >
-                      <Wrench className="w-3 h-3 shrink-0" />
-                      <span>Equip</span>
-                    </button>
-                  )}
+                {snap && (
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {entry.placeableToolId && onSelectTool && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-pedia-equip-btn"
+                        onClick={() => {
+                          onSelectTool(entry.placeableToolId!, true);
+                          onClose();
+                        }}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                      >
+                        <Wrench className="w-3 h-3 shrink-0" />
+                        <span>Equip</span>
+                      </button>
+                    )}
 
-                  {canCraftBaseMachine && entry.machineBaseType && (
-                    <button
-                      type="button"
-                      data-testid="capytorio-pedia-craft-btn"
-                      onClick={() => onCraftMachine(entry.machineBaseType!)}
-                      className="h-7 px-2.5 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] text-[10px] font-semibold cursor-pointer flex items-center gap-1"
-                    >
-                      <Hammer className="w-3 h-3 shrink-0" />
-                      <span>Craft ×1</span>
-                    </button>
-                  )}
+                    {canCraftBaseMachine && entry.machineBaseType && onCraftMachine && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-pedia-craft-btn"
+                        onClick={() => onCraftMachine(entry.machineBaseType!)}
+                        className="h-7 px-2.5 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] text-[10px] font-semibold cursor-pointer flex items-center gap-1"
+                      >
+                        <Hammer className="w-3 h-3 shrink-0" />
+                        <span>Craft ×1</span>
+                      </button>
+                    )}
 
-                  {!canCraftBaseMachine && canCraftRecipe && firstPocketCraftableRecipe && (
-                    <button
-                      type="button"
-                      data-testid="capytorio-pedia-craft-btn"
-                      onClick={() => onCraftRecipe(firstPocketCraftableRecipe.id, 1, false)}
-                      className="h-7 px-2.5 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] text-[10px] font-semibold cursor-pointer flex items-center gap-1"
-                    >
-                      <Hammer className="w-3 h-3 shrink-0" />
-                      <span>Craft ×{firstPocketCraftableRecipe.resultCount}</span>
-                    </button>
-                  )}
+                    {!canCraftBaseMachine && canCraftRecipe && firstPocketCraftableRecipe && onCraftRecipe && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-pedia-craft-btn"
+                        onClick={() => onCraftRecipe(firstPocketCraftableRecipe.id, 1, false)}
+                        className="h-7 px-2.5 rounded-[2px] bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] text-[10px] font-semibold cursor-pointer flex items-center gap-1"
+                      >
+                        <Hammer className="w-3 h-3 shrink-0" />
+                        <span>Craft ×{firstPocketCraftableRecipe.resultCount}</span>
+                      </button>
+                    )}
 
-                  {entry.techId && (
-                    <button
-                      type="button"
-                      data-testid="capytorio-pedia-research-btn"
-                      onClick={() => onSelectTech(entry.techId!)}
-                      className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
-                    >
-                      <FlaskConical className="w-3 h-3 shrink-0" />
-                      <span>
-                        {snap.activeTechId === entry.techId ? 'Researching' : 'Set Active Research'}
-                      </span>
-                    </button>
-                  )}
-                </div>
+                    {entry.techId && onSelectTech && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-pedia-research-btn"
+                        onClick={() => onSelectTech(entry.techId!)}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                      >
+                        <FlaskConical className="w-3 h-3 shrink-0" />
+                        <span>
+                          {snap.activeTechId === entry.techId ? 'Researching' : 'Set Active Research'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Description & Key Telemetry Stats */}
@@ -715,7 +1044,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     {entry.buildCost.map((c) => {
                       const cMeta = getCapytorioItemMeta(c.item);
                       const cShape = cMeta.shape ?? resolveCapytorioItemShape(cMeta.id, cMeta.category);
-                      const have = snap.pocketItems[c.item] ?? 0;
+                      const have = snap?.pocketItems[c.item] ?? 0;
                       return (
                         <button
                           key={c.item}
@@ -727,7 +1056,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           <span className="text-[#eef1f5]">
                             {c.count}× {cMeta.name}
                           </span>
-                          {entry.kind !== 'tech' && (
+                          {snap && entry.kind !== 'tech' && (
                             <span className={have >= c.count ? 'text-[#7ce680]' : 'text-[#f2857c]'}>
                               ({have})
                             </span>
@@ -747,7 +1076,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {entry.unlockedByTechs.map((t) => {
-                      const done = snap.unlockedTechs.includes(t.id);
+                      const done = Boolean(snap?.unlockedTechs.includes(t.id));
                       return (
                         <button
                           key={t.id}
@@ -877,7 +1206,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             </>
           ) : (
             <div className="text-xs text-[#9aa0ac] p-6 text-center">
-              Select any item, building, resource, or technology from the index.
+              Select any entry from the Capypedia index.
             </div>
           )}
         </div>

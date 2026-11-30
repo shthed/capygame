@@ -1973,6 +1973,14 @@ test('Cold-load LCP & lazy-boot optimization: GPU presets, lazy Alpine mountains
     viteConfigSrc.includes('/src/capygame/engine/FocusGuard.ts'),
     'vite.config.ts manualChunks must isolate FocusGuard.ts from feature-capytorio'
   );
+  const tutorialChunkIdx = viteConfigSrc.indexOf("return 'capy-tutorial-catalog';");
+  const catalogChunkIdx = viteConfigSrc.indexOf("return 'feature-capytorio-catalog';");
+  assert.ok(
+    viteConfigSrc.includes('/src/capygame/engine/TutorialCatalog.ts') &&
+      tutorialChunkIdx > 0 &&
+      catalogChunkIdx > tutorialChunkIdx,
+    'vite.config.ts manualChunks must route TutorialCatalog.ts into capy-tutorial-catalog before feature-capytorio-catalog so CapyAboutModal and CapySettingsModal never pull Capypedia catalog'
+  );
   assert.equal(
     viewSrc.includes('WEBGL_lose_context'),
     false,
@@ -2093,10 +2101,21 @@ test('Phase 6 Runtime Performance Invariants: Mode-Scoped Lazy Surface Build, Le
     'ensureLiveCapytorioLuaSync must guard automatic network .lua fetches behind DEV mode'
   );
 
-  // 5. About & JSON Config modals are lazily split out of CapyGameView cold-boot bundle
+  // 5. Unified Capypedia, Legal/Tutorial & JSON Config modals are lazily split out of CapyGameView cold-boot bundle
+  assert.ok(
+    viewSrc.includes("import('./CapytorioPediaView')"),
+    'CapyGameView must lazy-load CapytorioPediaView'
+  );
+  assert.equal(
+    /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"](\.\/CapytorioPediaView|\.\.\/engine\/CapytorioPedia)['"]/m.test(
+      viewSrc
+    ),
+    false,
+    'CapyGameView must never statically import CapytorioPediaView or CapytorioPedia on cold boot'
+  );
   assert.ok(
     viewSrc.includes("import('./CapyAboutModal')"),
-    'CapyGameView must lazy-load CapyAboutModal'
+    'CapyGameView must lazy-load CapyPrivacyModal/CapyTermsModal/CapyTutorialBanner from CapyAboutModal'
   );
   assert.ok(
     viewSrc.includes("import('./CapyJsonConfigModal')"),

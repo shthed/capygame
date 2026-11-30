@@ -65,6 +65,8 @@ import {
 import { DEDICATED_CAPYTORIO_VARIANT_MODELS } from './capytorio/CapytorioVariantModels';
 import { parseCapytorioLuaCatalog } from './CapytorioLuaParser';
 import {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
   resolvePediaIdFromTileInspection,
@@ -1829,6 +1831,50 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
   const techEntry = getCapytorioPediaEntry('tech:automation_1', catalog);
   assert.ok(techEntry && techEntry.kind === 'tech');
   assert.ok(techEntry.unlockedRecipesForTech.length >= 1, 'Tech entry lists unlocked recipes');
+
+  // Guide entries (About at index 0, Tutorials at index 1) and non-mutating fallback
+  assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(catalog[0]?.category, 'guide');
+  assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID);
+  assert.equal(catalog[1]?.category, 'guide');
+  assert.ok(
+    catalog[0]?.relatedEntryIds?.some((r) => r.id === CAPYPEDIA_TUTORIALS_ENTRY_ID),
+    'About entry links to Tutorials'
+  );
+
+  const unknownTestId = 'nonexistent_capypedia_probe_xyz_999';
+  const prototypeProbes = ['toString', 'constructor', '__proto__', 'hasOwnProperty'] as const;
+  const catalogKeysBefore = Object.keys(CAPYTORIO_ITEM_CATALOG).length;
+  assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(getCapytorioPediaEntry(unknownTestId, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  for (const probe of prototypeProbes) {
+    assert.equal(
+      getCapytorioPediaEntry(probe, catalog)?.id,
+      CAPYPEDIA_ABOUT_ENTRY_ID,
+      `getCapytorioPediaEntry('${probe}') must safely fall back to About without prototype lookup`
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, probe),
+      false,
+      `getCapytorioPediaEntry must never mutate CAPYTORIO_ITEM_CATALOG for prototype key '${probe}'`
+    );
+  }
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, unknownTestId),
+    false,
+    'getCapytorioPediaEntry must never synthesize or mutate CAPYTORIO_ITEM_CATALOG for unknown IDs'
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, ''),
+    false,
+    'getCapytorioPediaEntry must never mutate CAPYTORIO_ITEM_CATALOG for empty IDs'
+  );
+  assert.equal(
+    Object.keys(CAPYTORIO_ITEM_CATALOG).length,
+    catalogKeysBefore,
+    'CAPYTORIO_ITEM_CATALOG key count must remain unchanged after unknown Capypedia lookups'
+  );
 });
 
 test('Classic multi-tile footprints (3x3, 2x2, 2x1/1x2): O(1) occupancy lookup, collision guard, splitter rotation, and 3-inserter perimeter loading', () => {

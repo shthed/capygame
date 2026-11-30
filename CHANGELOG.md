@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.0] - 2026-11-30
+
+- Combined the **About CapyGame** and **Interactive Tutorials** pages directly into **Capypedia** as native entries under a new **Guide** category (`CapytorioPedia.ts`, `CapytorioPediaView.tsx`, `CapytorioStateGuard.ts`), accessible across Infinite Zoom, Forest Games, and Capytorio from a single lazily loaded Capypedia modal in `CapyGameView.tsx`.
+- Made **About CapyGame** (`about`) the default Capypedia page whenever you first press **Help** or open Capypedia with nothing selected/inspected (and as a safe, non-mutating fallback for empty or unknown entry IDs), with a prominent in-Capypedia link on the About page that opens the **Interactive Tutorials** (`tutorials`) entry with full Back/Forward navigation.
+- Preserved all About content (version badge, quick controls, Wube Software / Factorio and Frank Hamand / `factorio-mapgen` attribution, Settings, Send Feedback, Privacy Policy, Terms of Service, Report a Bug, and Resume Game) and all 5 interactive tutorial cards inside Capypedia, wired the active Tutorial Banner's **All Tutorials** button directly to the Tutorials entry, and split Capypedia's pure-data catalog (`feature-capytorio-catalog`) and SVG icons (`feature-capytorio-icons`) in `vite.config.ts` so opening Help in Infinite Zoom or Forest Games never downloads Three.js, WASM mapgen, or the Capytorio factory engine.
+
 ## [1.30.3] - 2026-11-29
 
 - Hardened `.github/workflows/deploy-branch.yml` with explicit job timeouts (`timeout-minutes: 15` on `Build & Test`, `timeout-minutes: 10` on `Deploy to GitHub Pages`) and moved `cancel-in-progress: true` onto the `build` job so newer commits immediately cancel superseded or stuck builds while keeping the short `deploy` job serialized (`deploy-pages`, `cancel-in-progress: false`) to prevent half-aborted Pages publishes.

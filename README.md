@@ -26,7 +26,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 - **Local by Default**: All saves, settings, factory layouts, blueprints, and parkour replays stay on your device, with one-click JSON export and import in Settings.
 - **Optional Google Drive Backup**: If you opt in, CapyGame syncs directly from your browser to a single file (`CapyGame-Cloud-Save.json`) in your personal Google Drive using the minimal `drive.file` permission, with zero developer-hosted game servers.
-- **Optional Anonymous Feedback**: Use **Send Feedback** in About or Settings to share bug reports or feature ideas on [capyboop/capygame](https://github.com/capyboop/capygame/issues/new/choose) without needing a GitHub account.
+- **Optional Anonymous Feedback**: Use **Send Feedback** in Capypedia (About) or Settings to share bug reports or feature ideas on [capyboop/capygame](https://github.com/capyboop/capygame/issues/new/choose) without needing a GitHub account.
 
 ---
 

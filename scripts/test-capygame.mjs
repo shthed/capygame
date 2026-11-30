@@ -437,13 +437,14 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await capySelectorBar.waitFor({ state: 'hidden', timeout: 10000 });
 
   // Verify clean gameplay HUD: modals/dropdowns hidden, single-line top bar inline Capy-Snake status visible
+  const pediaCount = await page.getByTestId('capytorio-drawer-pedia').count();
   const aboutCount = await page.getByTestId('capygame-about-modal').count();
   const headerCount = await page.getByTestId('capygame-top-header').count();
   const dockCount = await page.getByTestId('capygame-top-dock').count();
   const dpadCount = await page.getByTestId('touch-dpad-controls').count();
-  if (aboutCount !== 0 || headerCount !== 0 || dockCount !== 0 || dpadCount !== 0) {
+  if (pediaCount !== 0 || aboutCount !== 0 || headerCount !== 0 || dockCount !== 0 || dpadCount !== 0) {
     throw new Error(
-      `Expected clean playing state with zero open dropdowns or bottom D-pad, got about=${aboutCount}, header=${headerCount}, dock=${dockCount}, dpad=${dpadCount}`
+      `Expected clean playing state with zero open dropdowns or bottom D-pad, got pedia=${pediaCount}, about=${aboutCount}, header=${headerCount}, dock=${dockCount}, dpad=${dpadCount}`
     );
   }
 
@@ -1331,14 +1332,25 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await settingsModal.waitFor({ state: 'hidden', timeout: 5000 });
   console.log('✓ Settings Page tabs (Gameplay, Graphics, World, Audio, Saves & App) verified and closed');
 
-  // 11. Verify Overview / About modal opens with unified CapyGame branding & Privacy Policy viewer
+  // 11. Verify unified Capypedia opens on About by default, links to Tutorials, & opens Privacy Policy viewer
   await page.getByTestId('open-about-btn').click({ force: true });
+  const pediaDialog = page.getByTestId('capytorio-drawer-pedia');
+  await pediaDialog.waitFor({ state: 'visible', timeout: 5000 });
   const aboutModal = page.getByTestId('capygame-about-modal');
   await aboutModal.waitFor({ state: 'visible', timeout: 5000 });
   const aboutText = (await aboutModal.innerText()) || '';
   if (!aboutText.toLowerCase().includes('capygame')) {
-    throw new Error(`Expected unified 'CapyGame' branding in About modal, got: ${aboutText}`);
+    throw new Error(`Expected unified 'CapyGame' branding in Capypedia About entry, got: ${aboutText}`);
   }
+  await aboutModal.getByTestId('about-open-tutorials-btn').click({ force: true });
+  const tutorialsEntry = page.getByTestId('capypedia-tutorials-entry');
+  await tutorialsEntry.waitFor({ state: 'visible', timeout: 5000 });
+  const tutorialsCount = await tutorialsEntry.locator('[data-testid^="start-tutorial-"]').count();
+  if (tutorialsCount < 4) {
+    throw new Error(`Expected interactive tutorial cards inside Capypedia Tutorials entry, got ${tutorialsCount}`);
+  }
+  await pediaDialog.getByTestId('capytorio-pedia-back-btn').click({ force: true });
+  await aboutModal.waitFor({ state: 'visible', timeout: 5000 });
   await aboutModal.getByTestId('open-privacy-policy-btn').click({ force: true });
   const privacyModal = page.getByTestId('privacy-policy-modal');
   await privacyModal.waitFor({ state: 'visible', timeout: 5000 });
@@ -1348,8 +1360,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   }
   await page.getByTestId('close-privacy-policy-btn').click({ force: true });
   await privacyModal.waitFor({ state: 'hidden', timeout: 5000 });
-  await aboutModal.waitFor({ state: 'hidden', timeout: 5000 });
-  console.log('✓ Unified CapyGame About modal & embedded Privacy Policy modal opened and closed cleanly');
+  await pediaDialog.waitFor({ state: 'hidden', timeout: 5000 });
+  console.log('✓ Unified Capypedia (About default, Tutorials link + Back, & Privacy Policy modal) verified cleanly');
 
   // 12. Progressive Unlock & Transit across all 5 World Sectors
   const modes = ['spore', 'capytorio', 'runner', 'fallguys', 'sanctuary'];

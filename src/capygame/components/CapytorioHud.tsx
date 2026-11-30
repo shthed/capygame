@@ -65,9 +65,6 @@ import {
 const LazyCapytorioEntityInfoPanel = React.lazy(() =>
   import('./CapytorioEntityInfoPanel').then((m) => ({ default: m.CapytorioEntityInfoPanel }))
 );
-const LazyCapytorioPediaView = React.lazy(() =>
-  import('./CapytorioPediaView').then((m) => ({ default: m.CapytorioPediaView }))
-);
 const LazyCapytorioWorldGenDrawer = React.lazy(() =>
   import('./capytorio/CapytorioWorldGenDrawer').then((m) => ({
     default: m.CapytorioWorldGenDrawer,
@@ -94,7 +91,10 @@ import {
   resolveInspectedBuildingBuildState,
   type InspectedBuildingBuildState,
 } from './capytorio/CapytorioInventoryLogic';
-import { resolveTilePediaEntryId } from '../engine/capytorio/CapytorioStateGuard';
+import {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  resolveTilePediaEntryId,
+} from '../engine/capytorio/CapytorioStateGuard';
 import { CapytorioTechDrawer } from './capytorio/CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './capytorio/CapytorioBlueprintLibraryDrawer';
 import type { LiveTelemetryStore } from './TelemetryReadout';
@@ -106,7 +106,6 @@ export type CapytorioDrawerTab =
   | 'tech'
   | 'inspect'
   | 'blueprints'
-  | 'pedia'
   | 'worldgen';
 export type CapytorioCraftGroupTab = CapytorioRecipeGroup | 'machines' | 'lua';
 
@@ -118,7 +117,6 @@ export interface CapytorioHudProps {
   onOpenSettings: () => void;
   isPaused?: boolean;
   onTogglePause?: () => void;
-  onOpenAbout?: () => void;
   pointerHoverActive: boolean;
   drawerTab: CapytorioDrawerTab;
   setDrawerTab: React.Dispatch<React.SetStateAction<CapytorioDrawerTab>>;
@@ -128,8 +126,6 @@ export interface CapytorioHudProps {
   setSelectedCraftRecipeId: (id: string) => void;
   luaCatalogInfo: CapytorioLuaCatalogInfo;
   setLuaCatalogInfo: (info: CapytorioLuaCatalogInfo) => void;
-  pediaEntryId: string;
-  pediaContextInfo: CapytorioTileInspection | null;
   searchFocusNonce?: number;
   onOpenPedia: (entryId: string, contextInfo?: CapytorioTileInspection | null) => void;
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
@@ -231,7 +227,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   snap,
   isTopBarVisible,
   telemetryStore,
-  onOpenAbout,
   pointerHoverActive,
   drawerTab,
   setDrawerTab,
@@ -241,8 +236,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   setSelectedCraftRecipeId,
   luaCatalogInfo,
   setLuaCatalogInfo,
-  pediaEntryId,
-  pediaContextInfo,
   searchFocusNonce = 0,
   onOpenPedia,
   onSelectedPediaEntryChange,
@@ -674,7 +667,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           ? inspected.variantItemId ?? inspected.type
                           : inspectedTile
                             ? resolveTilePediaEntryId(inspectedTile)
-                            : 'drill';
+                            : CAPYPEDIA_ABOUT_ENTRY_ID;
                         onOpenPedia(entryId, inspectedTile);
                       }}
                       title="Open in Capypedia"
@@ -1689,26 +1682,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onExportBlueprintBookString={onExportBlueprintBookString}
               showToast={showToast}
             />
-          )}
-
-          {/* CAPYTORIOPEDIA ENCYCLOPEDIA & HELP WINDOW (Alt + Left-Click anywhere) */}
-          {drawerTab === 'pedia' && (
-            <Suspense fallback={null}>
-              <LazyCapytorioPediaView
-                entryId={pediaEntryId}
-                contextInfo={pediaContextInfo}
-                snap={snap}
-                luaCatalogInfo={luaCatalogInfo}
-                searchFocusNonce={searchFocusNonce}
-                onNavigateEntry={(nextId) => onOpenPedia(nextId, pediaContextInfo)}
-                onClose={() => setDrawerTab('none')}
-                onSelectTool={onSelectTool}
-                onCraftMachine={onCraftMachine}
-                onCraftRecipe={onCraftRecipe}
-                onSelectTech={onSelectTech}
-                onOpenAbout={onOpenAbout}
-              />
-            </Suspense>
           )}
         </div>
       )}

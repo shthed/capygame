@@ -101,6 +101,9 @@ export function resolveCapytorioClipboardPointerAction(
   return 'none';
 }
 
+export const CAPYPEDIA_ABOUT_ENTRY_ID = 'about' as const;
+export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
+
 export interface ContextualHelpTileLike {
   machine?: { type: string; variantItemId?: string } | null;
   spilledItems?: ReadonlyArray<{ item: string }>;
@@ -116,7 +119,7 @@ export interface ContextualHelpPediaInput<
   activeDrawerPediaEntryId: string | null;
   inspectedMachine: { type: string; variantItemId?: string } | null;
   inspectedTile: TTile | null;
-  fallbackEntryId: string;
+  fallbackEntryId?: string | null;
   fallbackContextInfo: TTile | null;
 }
 
@@ -142,11 +145,19 @@ export function resolveTilePediaEntryId(tile: ContextualHelpTileLike): string {
 export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTileLike>(
   input: ContextualHelpPediaInput<TTile>
 ): { entryId: string; contextInfo: TTile | null; isContextual: boolean } {
+  const trimmedDrawerId =
+    typeof input.activeDrawerPediaEntryId === 'string'
+      ? input.activeDrawerPediaEntryId.trim()
+      : '';
   if (
     (input.drawerTab === 'inventory' || input.drawerTab === 'craft') &&
-    input.activeDrawerPediaEntryId
+    trimmedDrawerId.length > 0
   ) {
-    return { entryId: input.activeDrawerPediaEntryId, contextInfo: null, isContextual: true };
+    return {
+      entryId: trimmedDrawerId,
+      contextInfo: null,
+      isContextual: true,
+    };
   }
 
   if (input.drawerTab === 'inspect') {
@@ -183,9 +194,18 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
     }
   }
 
+  const fallbackId =
+    typeof input.fallbackEntryId === 'string' && input.fallbackEntryId.trim().length > 0
+      ? input.fallbackEntryId.trim()
+      : CAPYPEDIA_ABOUT_ENTRY_ID;
+
+  const isGuideFallback =
+    fallbackId === CAPYPEDIA_ABOUT_ENTRY_ID ||
+    fallbackId === CAPYPEDIA_TUTORIALS_ENTRY_ID;
+
   return {
-    entryId: input.fallbackEntryId || 'drill',
-    contextInfo: input.fallbackContextInfo,
+    entryId: fallbackId,
+    contextInfo: isGuideFallback ? null : input.fallbackContextInfo,
     isContextual: false,
   };
 }
