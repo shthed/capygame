@@ -5202,29 +5202,45 @@ export class Capytorio3DRenderer {
           }
         } else if (m.type === 'drill' && group.userData.spinPart) {
           const auger = group.userData.spinPart as THREE.Object3D;
-          const drillSpeed = engine.powerEfficiency;
-          auger.rotation.y = timeSec * 5.8 * drillSpeed;
-          auger.position.y = 0.88 + (drillSpeed > 0.05 ? Math.sin(timeSec * 14.0) * 0.045 * drillSpeed : 0);
+          const animDt = Math.min(0.1, Math.max(0, dt));
+          const drillWorking = m.craftProgress > 0.005 && engine.powerEfficiency > 0.05;
+          if (drillWorking) {
+            const drillSpeed = engine.powerEfficiency;
+            const augerAngle = ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillSpeed;
+            group.userData.augerAngle = augerAngle;
+            auger.rotation.y = augerAngle;
+            auger.position.y = 0.88 + Math.sin(timeSec * 14.0) * 0.045 * drillSpeed;
+          } else {
+            auger.position.y = 0.88;
+          }
           const lamp = group.userData.statusLamp as THREE.Mesh | undefined;
           if (lamp) {
-            const desiredLamp = drillSpeed > 0.05 ? this.matStatusLampOn : this.matStatusLampIdle;
+            const desiredLamp = drillWorking ? this.matStatusLampOn : this.matStatusLampIdle;
             if (lamp.material !== desiredLamp) lamp.material = desiredLamp;
           }
         } else if (m.type === 'assembler') {
-          const isWorking = m.craftProgress > 0.005;
+          const animDt = Math.min(0.1, Math.max(0, dt));
           const speedMult = engine.getCraftSpeedMultiplier() * engine.powerEfficiency;
-          const spin = timeSec * 3.2 * speedMult * (isWorking ? 1.0 : 0.25);
-          if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.y = spin;
-          // Exact 10:8 gear tooth meshing ratio
-          if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.y = -spin * 1.25 + 0.24;
-          if (group.userData.pressHead) {
-            const pressObj = group.userData.pressHead as THREE.Object3D;
-            const stroke = isWorking && speedMult > 0.05 ? Math.pow(Math.max(0, Math.sin(timeSec * 5.2 * speedMult)), 2) : 0;
-            pressObj.position.y = 1.66 - stroke * 0.16;
+          const isWorking = m.craftProgress > 0.005 && speedMult > 0.05;
+          if (isWorking) {
+            const gearAngle = ((group.userData.gearAngle as number) || 0) + animDt * 3.2 * speedMult;
+            const pressPhase = ((group.userData.pressPhase as number) || 0) + animDt * 5.2 * speedMult;
+            group.userData.gearAngle = gearAngle;
+            group.userData.pressPhase = pressPhase;
+            if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.y = gearAngle;
+            // Exact 10:8 gear tooth meshing ratio
+            if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.y = -gearAngle * 1.25 + 0.24;
+            if (group.userData.pressHead) {
+              const pressObj = group.userData.pressHead as THREE.Object3D;
+              const stroke = Math.pow(Math.max(0, Math.sin(pressPhase)), 2);
+              pressObj.position.y = 1.66 - stroke * 0.16;
+            }
+          } else if (group.userData.pressHead) {
+            (group.userData.pressHead as THREE.Object3D).position.y = 1.66;
           }
           const lamp = group.userData.statusLamp as THREE.Mesh | undefined;
           if (lamp) {
-            const desiredLamp = isWorking && speedMult > 0.05 ? this.matStatusLampOn : this.matStatusLampIdle;
+            const desiredLamp = isWorking ? this.matStatusLampOn : this.matStatusLampIdle;
             if (lamp.material !== desiredLamp) lamp.material = desiredLamp;
           }
         } else if (m.type === 'generator') {

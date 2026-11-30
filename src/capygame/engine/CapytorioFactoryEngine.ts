@@ -118,6 +118,9 @@ export {
 export const MAX_RECENT_CAPYTORIO_TOOLS = 10;
 export const MAX_CAPYTORIO_BLUEPRINT_LIBRARY = 100;
 export const MAX_CAPYTORIO_UNDO_HISTORY = 100;
+export const CAPYTORIO_DRILL_OUTPUT_CAP = 4;
+export const CAPYTORIO_FURNACE_OUTPUT_CAP = 16;
+export const CAPYTORIO_ASSEMBLER_OUTPUT_CAP = 20;
 
 export interface SmartBeltDragSession {
   toolId: string;
@@ -4097,7 +4100,7 @@ export class CapytorioFactoryEngine {
     this.ensureMachineList();
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
-      if (!isCapytorioStorageChest(m) && m.type !== 'furnace' && m.type !== 'assembler') continue;
+      if (!isCapytorioStorageChest(m)) continue;
       const fp = this.getMachineFootprint(m);
       const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
       const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
@@ -4745,7 +4748,7 @@ export class CapytorioFactoryEngine {
             ? null
             : this.findFirstOreInFootprint(m.gx, m.gz, fp.width, fp.height, drillMode);
         const bufferedOut = this.countMapValues(m.outputBuffer);
-        if (oreTile && bufferedOut < 4) {
+        if (oreTile && bufferedOut < CAPYTORIO_DRILL_OUTPUT_CAP) {
           const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
           m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / 2.2;
           if (m.craftProgress >= 1.0) {
@@ -4762,7 +4765,12 @@ export class CapytorioFactoryEngine {
                 this.totalProduced += 1;
               }
             }
+            if (this.countMapValues(m.outputBuffer) >= CAPYTORIO_DRILL_OUTPUT_CAP) {
+              m.craftProgress = 0;
+            }
           }
+        } else {
+          m.craftProgress = 0;
         }
         const eject = this.getMachineFrontEjectTile(m);
         const ejectTarget = this.getMachineAt(eject.targetGx, eject.targetGz);
@@ -4792,7 +4800,7 @@ export class CapytorioFactoryEngine {
           }
         }
         const outCount = this.countMapValues(m.outputBuffer);
-        if (activeInput && smeltSpec && outCount < 16) {
+        if (activeInput && smeltSpec && outCount < CAPYTORIO_FURNACE_OUTPUT_CAP) {
           const rec = RECIPE_BY_ID.get(smeltSpec.recipeId);
           const craftSec = rec?.craftTimeSec ?? 1.6;
           const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
@@ -4810,8 +4818,14 @@ export class CapytorioFactoryEngine {
               m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + (rec?.resultCount ?? 1);
               this.totalProduced += rec?.resultCount ?? 1;
             }
+            if (
+              this.countMapValues(m.outputBuffer) >= CAPYTORIO_FURNACE_OUTPUT_CAP ||
+              (m.inputBuffer[activeInput] ?? 0) < smeltSpec.inputCount
+            ) {
+              m.craftProgress = 0;
+            }
           }
-        } else if (!activeInput) {
+        } else {
           m.craftProgress = 0;
         }
         // Friendly auto-eject onto front-center belt or chest
@@ -4848,15 +4862,19 @@ export class CapytorioFactoryEngine {
             }
           }
           const outCount = this.countMapValues(m.outputBuffer);
-          if (hasAll && outCount < 20) {
+          if (hasAll && outCount < CAPYTORIO_ASSEMBLER_OUTPUT_CAP) {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / rec.craftTimeSec;
             if (m.craftProgress >= 1.0) {
               m.craftProgress -= 1.0;
+              let stillHasAll = true;
               for (let j = 0; j < rec.ingredients.length; j++) {
                 const ing = rec.ingredients[j];
                 m.inputBuffer[ing.item] = (m.inputBuffer[ing.item] ?? ing.count) - ing.count;
                 if (m.inputBuffer[ing.item]! <= 0) delete m.inputBuffer[ing.item];
+                if ((m.inputBuffer[ing.item] ?? 0) < ing.count) {
+                  stillHasAll = false;
+                }
               }
               m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
               this.totalProduced += rec.resultCount;
@@ -4869,10 +4887,18 @@ export class CapytorioFactoryEngine {
                 m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
                 this.totalProduced += rec.resultCount;
               }
+              if (
+                this.countMapValues(m.outputBuffer) >= CAPYTORIO_ASSEMBLER_OUTPUT_CAP ||
+                !stillHasAll
+              ) {
+                m.craftProgress = 0;
+              }
             }
-          } else if (!hasAll) {
+          } else {
             m.craftProgress = 0;
           }
+        } else {
+          m.craftProgress = 0;
         }
         const eject = this.getMachineFrontEjectTile(m);
         const ejectTarget = this.getMachineAt(eject.targetGx, eject.targetGz);
@@ -5227,7 +5253,7 @@ export class CapytorioFactoryEngine {
                   if (
                     this.doesInserterAllowItem(m, candItem.item) &&
                     (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, candItem.item)
+                      ? this.wouldMachineAccept(dstTarget, candItem.item, dropFromGx, dropFromGz, true)
                       : this.canLandingPadAcceptItem())
                   ) {
                     if (candItem.uid === undefined) candItem.uid = this.nextBeltItemUid++;
@@ -5250,7 +5276,7 @@ export class CapytorioFactoryEngine {
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
                     (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, cand)
+                      ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
                       : this.canLandingPadAcceptItem())
                   ) {
                     m.targetBeltUid = undefined;
@@ -5270,7 +5296,7 @@ export class CapytorioFactoryEngine {
                   (this.landingPadStorage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
                   (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand)
+                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
                     : this.canLandingPadAcceptItem())
                 ) {
                   m.targetBeltUid = undefined;
@@ -5294,7 +5320,7 @@ export class CapytorioFactoryEngine {
                   Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                   this.doesInserterAllowItem(m, sp.item) &&
                   (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, sp.item)
+                    ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
                     : this.canLandingPadAcceptItem())
                 ) {
                   m.targetBeltUid = -sp.uid;
@@ -5337,7 +5363,7 @@ export class CapytorioFactoryEngine {
                     if (
                       this.doesInserterAllowItem(m, candItem) &&
                       (dstTarget
-                        ? this.wouldMachineAccept(dstTarget, candItem)
+                        ? this.wouldMachineAccept(dstTarget, candItem, dropFromGx, dropFromGz, true)
                         : this.canLandingPadAcceptItem())
                     ) {
                       foundIdx = bi;
@@ -5351,7 +5377,7 @@ export class CapytorioFactoryEngine {
                   if (
                     this.doesInserterAllowItem(m, bItem.item) &&
                     (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, bItem.item)
+                      ? this.wouldMachineAccept(dstTarget, bItem.item, dropFromGx, dropFromGz, true)
                       : this.canLandingPadAcceptItem())
                   ) {
                     targetReady = true;
@@ -5387,7 +5413,7 @@ export class CapytorioFactoryEngine {
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
                     (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, cand)
+                      ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
                       : this.canLandingPadAcceptItem())
                   ) {
                     targetReady = true;
@@ -5409,7 +5435,7 @@ export class CapytorioFactoryEngine {
                   (this.landingPadStorage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
                   (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand)
+                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
                     : this.canLandingPadAcceptItem())
                 ) {
                   targetReady = true;
@@ -5444,7 +5470,7 @@ export class CapytorioFactoryEngine {
                     Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                     this.doesInserterAllowItem(m, sp.item) &&
                     (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, sp.item)
+                      ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
                       : this.canLandingPadAcceptItem())
                   ) {
                     foundIdx = si;
@@ -5458,7 +5484,7 @@ export class CapytorioFactoryEngine {
                 if (
                   this.doesInserterAllowItem(m, sp.item) &&
                   (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, sp.item)
+                    ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
                     : this.canLandingPadAcceptItem())
                 ) {
                   targetReady = true;
@@ -5753,11 +5779,40 @@ export class CapytorioFactoryEngine {
     }
   }
 
-  private wouldMachineAccept(target: CapytorioMachine, item: CapytorioItemId): boolean {
+  private wouldMachineAccept(
+    target: CapytorioMachine,
+    item: CapytorioItemId,
+    dropFromGx?: number,
+    dropFromGz?: number,
+    isInserterDrop: boolean = false
+  ): boolean {
     if (target.type === 'splitter') {
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2;
     }
-    if (target.type === 'belt' || target.type === 'tunnel') {
+    if (target.type === 'belt') {
+      if (isInserterDrop && dropFromGx !== undefined && dropFromGz !== undefined) {
+        const tDx = DIR_DX[target.dir];
+        const tDz = DIR_DZ[target.dir];
+        const relX = dropFromGx - target.gx;
+        const relZ = dropFromGz - target.gz;
+        const tRightDx = -tDz;
+        const tRightDz = tDx;
+        const isLeftSide = relX === -tRightDx && relZ === -tRightDz;
+        const isRightSide = relX === tRightDx && relZ === tRightDz;
+        if (isLeftSide || isRightSide) {
+          const targetLane: 0 | 1 = isLeftSide ? 1 : 0;
+          const targetCurve = getBeltCurveShape(this.occupancyGrid, target);
+          const laneCap = getBeltLaneCapacity(targetCurve, targetLane);
+          let laneCount = 0;
+          for (let i = 0; i < target.beltItems.length; i++) {
+            if ((target.beltItems[i].lane ?? 0) === targetLane) laneCount++;
+          }
+          return laneCount < laneCap;
+        }
+      }
+      return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
+    }
+    if (target.type === 'tunnel') {
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
     }
     if (isCapytorioStorageChest(target)) {
@@ -5939,7 +5994,7 @@ export class CapytorioFactoryEngine {
         if (machine.variantItemId === 'offshore_pump') {
           status = 'Working';
         } else {
-          status = !oreTile ? 'No Resource' : outputTotal >= 4 ? 'Full' : 'Working';
+          status = !oreTile ? 'No Resource' : outputTotal >= CAPYTORIO_DRILL_OUTPUT_CAP ? 'Full' : 'Working';
         }
       } else if (machine.type === 'inserter') {
         if (!functionalInserter) {
@@ -5949,7 +6004,7 @@ export class CapytorioFactoryEngine {
         }
       } else if (machine.type === 'furnace') {
         status =
-          outputTotal >= 16
+          outputTotal >= CAPYTORIO_FURNACE_OUTPUT_CAP
             ? 'Full'
             : machine.craftProgress > 0.01 || inputTotal > 0
               ? 'Working'
@@ -5967,7 +6022,7 @@ export class CapytorioFactoryEngine {
           }
         }
         status =
-          outputTotal >= 20
+          outputTotal >= CAPYTORIO_ASSEMBLER_OUTPUT_CAP
             ? 'Full'
             : machine.craftProgress > 0.01 || hasAllRecipeInputs
               ? 'Working'

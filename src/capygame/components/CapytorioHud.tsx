@@ -2,6 +2,8 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   Copy,
   Cpu,
@@ -38,6 +40,9 @@ import {
   type CapytorioTechId,
 } from '../engine/CapytorioData';
 import {
+  CAPYTORIO_ASSEMBLER_OUTPUT_CAP,
+  CAPYTORIO_DRILL_OUTPUT_CAP,
+  CAPYTORIO_FURNACE_OUTPUT_CAP,
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
   type CapytorioInserterFilterMode,
@@ -316,10 +321,15 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const [assemblerRecipeGroup, setAssemblerRecipeGroup] =
     useState<CapytorioRecipeGroup>('logistics');
   const [hoverTooltip, setHoverTooltip] = useState<CapytorioHoverTooltipState | null>(null);
+  const [modulesExpanded, setModulesExpanded] = useState(false);
 
   useEffect(() => {
     setHoverTooltip(null);
   }, [drawerTab]);
+
+  useEffect(() => {
+    setModulesExpanded(false);
+  }, [snap.inspectedMachine?.gx, snap.inspectedMachine?.gz]);
 
   const showSlotTooltip = (el: HTMLElement, data: CapytorioSlotTooltipData) => {
     const r = el.getBoundingClientRect();
@@ -786,68 +796,247 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Input / Output Slot Wells */}
-                    {(inspected.inputTotal > 0 || inspected.outputTotal > 0) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33]">
-                          <div className="text-[9px] font-mono uppercase text-[#8e95a2] mb-1">
-                            Input Buffer
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {Object.entries(inspected.inputBuffer).filter(([, v]) => (v ?? 0) > 0).length > 0 ? (
-                              Object.entries(inspected.inputBuffer)
-                                .filter(([, v]) => (v ?? 0) > 0)
-                                .map(([id, qty]) => {
-                                  const meta = getCapytorioItemMeta(id);
-                                  const shape = meta.shape ?? resolveCapytorioItemShape(id, meta.category);
-                                  return (
-                                    <CapytorioSlotTile
-                                      key={id}
-                                      compact
-                                      label={meta.shortName}
-                                      title={`${meta.name}: ${qty}`}
-                                      count={qty}
-                                      itemShape={shape}
-                                      color={meta.cssColor}
-                                    />
-                                  );
-                                })
-                            ) : (
-                              <span className="text-[10px] text-[#6d7380]">Empty</span>
-                            )}
-                          </div>
-                        </div>
+                    {/* Compact Horizontal Input / Output / Modules Row (always displayed at static height so layout never jumps) */}
+                    {(() => {
+                      const hasBuffers =
+                        inspected.type === 'assembler' ||
+                        inspected.type === 'furnace' ||
+                        inspected.type === 'drill' ||
+                        inspected.type === 'lab' ||
+                        (inspected.type === 'generator' &&
+                          inspectedTile?.machine?.isFuelGenerator !== false) ||
+                        (inspected.type === 'chest' &&
+                          inspectedTile?.machine?.isStorageChest !== false) ||
+                        inspected.inputTotal > 0 ||
+                        inspected.outputTotal > 0;
+                      const totalSlots = inspectedTile?.machine?.moduleSlots ?? 0;
+                      const hasModuleSockets = Boolean(
+                        inspectedTile?.machine &&
+                          totalSlots > 0 &&
+                          onInstallModule &&
+                          onRemoveModule
+                      );
+                      if (!hasBuffers && !hasModuleSockets) return null;
 
-                        <div className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33]">
-                          <div className="text-[9px] font-mono uppercase text-[#8e95a2] mb-1">
-                            Output Buffer
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {Object.entries(inspected.outputBuffer).filter(([, v]) => (v ?? 0) > 0).length > 0 ? (
-                              Object.entries(inspected.outputBuffer)
-                                .filter(([, v]) => (v ?? 0) > 0)
-                                .map(([id, qty]) => {
-                                  const meta = getCapytorioItemMeta(id);
-                                  const shape = meta.shape ?? resolveCapytorioItemShape(id, meta.category);
-                                  return (
-                                    <CapytorioSlotTile
-                                      key={id}
-                                      compact
-                                      label={meta.shortName}
-                                      title={`${meta.name}: ${qty}`}
-                                      count={qty}
-                                      itemShape={shape}
-                                      color={meta.cssColor}
-                                    />
-                                  );
-                                })
-                            ) : (
-                              <span className="text-[10px] text-[#6d7380]">Empty</span>
+                      const installedModules = inspectedTile?.machine?.modules ?? [];
+                      const showModuleDetails = installedModules.length > 0 || modulesExpanded;
+                      const gridColsClass =
+                        hasBuffers && hasModuleSockets
+                          ? 'grid-cols-3'
+                          : hasBuffers
+                            ? 'grid-cols-2'
+                            : 'grid-cols-1';
+                      const outputCapLabel =
+                        inspected.type === 'assembler'
+                          ? `${inspected.outputTotal}/${CAPYTORIO_ASSEMBLER_OUTPUT_CAP}`
+                          : inspected.type === 'furnace'
+                            ? `${inspected.outputTotal}/${CAPYTORIO_FURNACE_OUTPUT_CAP}`
+                            : inspected.type === 'drill'
+                              ? `${inspected.outputTotal}/${CAPYTORIO_DRILL_OUTPUT_CAP}`
+                              : inspected.type === 'chest' &&
+                                  inspectedTile?.machine?.chestCapacityItems
+                                ? `${inspected.outputTotal}/${inspectedTile.machine.chestCapacityItems}`
+                                : `${inspected.outputTotal}`;
+
+                      return (
+                        <div className="space-y-1.5">
+                          <div
+                            data-testid="capytorio-inspect-buffers"
+                            className={`grid ${gridColsClass} gap-1.5`}
+                          >
+                            {hasBuffers && (
+                              <div className="p-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] min-w-0">
+                                <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1">
+                                  <span className="truncate">Input</span>
+                                  <span className="tabular-nums text-[#c4c9d4] shrink-0">
+                                    {inspected.inputTotal}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 min-h-[42px]">
+                                  {Object.entries(inspected.inputBuffer).filter(
+                                    ([, v]) => (v ?? 0) > 0
+                                  ).length > 0 ? (
+                                    Object.entries(inspected.inputBuffer)
+                                      .filter(([, v]) => (v ?? 0) > 0)
+                                      .map(([id, qty]) => {
+                                        const meta = getCapytorioItemMeta(id);
+                                        const shape =
+                                          meta.shape ??
+                                          resolveCapytorioItemShape(id, meta.category);
+                                        return (
+                                          <CapytorioSlotTile
+                                            key={id}
+                                            compact
+                                            label={meta.shortName}
+                                            title={`${meta.name}: ${qty}`}
+                                            count={qty}
+                                            itemShape={shape}
+                                            color={meta.cssColor}
+                                          />
+                                        );
+                                      })
+                                  ) : (
+                                    <span className="text-[9.5px] text-[#6d7380]">Empty</span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {hasBuffers && (
+                              <div className="p-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] min-w-0">
+                                <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1">
+                                  <span className="truncate">
+                                    {inspected.type === 'chest' ? 'Storage' : 'Output'}
+                                  </span>
+                                  <span className="tabular-nums text-[#7ce680] shrink-0">
+                                    {outputCapLabel}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 min-h-[42px]">
+                                  {Object.entries(inspected.outputBuffer).filter(
+                                    ([, v]) => (v ?? 0) > 0
+                                  ).length > 0 ? (
+                                    Object.entries(inspected.outputBuffer)
+                                      .filter(([, v]) => (v ?? 0) > 0)
+                                      .map(([id, qty]) => {
+                                        const meta = getCapytorioItemMeta(id);
+                                        const shape =
+                                          meta.shape ??
+                                          resolveCapytorioItemShape(id, meta.category);
+                                        return (
+                                          <CapytorioSlotTile
+                                            key={id}
+                                            compact
+                                            label={meta.shortName}
+                                            title={`${meta.name}: ${qty}`}
+                                            count={qty}
+                                            itemShape={shape}
+                                            color={meta.cssColor}
+                                          />
+                                        );
+                                      })
+                                  ) : (
+                                    <span className="text-[9.5px] text-[#6d7380]">Empty</span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {hasModuleSockets && (
+                              <button
+                                type="button"
+                                data-testid="capytorio-inspect-modules-toggle"
+                                aria-expanded={showModuleDetails}
+                                onClick={() => setModulesExpanded((prev) => !prev)}
+                                className="p-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] hover:border-[#4b505c] min-w-0 text-left flex flex-col cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1 w-full">
+                                  <span className="inline-flex items-center gap-0.5 truncate">
+                                    {showModuleDetails ? (
+                                      <ChevronDown className="w-2.5 h-2.5 text-[#8e95a2] shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="w-2.5 h-2.5 text-[#8e95a2] shrink-0" />
+                                    )}
+                                    <Cpu className="w-2.5 h-2.5 text-[#38bdf8] shrink-0" />
+                                    <span className="truncate">Mods</span>
+                                  </span>
+                                  <span className="tabular-nums text-[#f4b054] font-bold shrink-0">
+                                    {installedModules.length}/{totalSlots}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 min-h-[42px] w-full">
+                                  {installedModules.length > 0 ? (
+                                    installedModules.map((modId, idx) => {
+                                      const meta = getCapytorioItemMeta(modId);
+                                      return (
+                                        <span
+                                          key={`${modId}-${idx}`}
+                                          className="px-1 py-0.5 rounded-[2px] bg-[#1f2937] border border-[#38bdf8]/65 font-mono text-[8.5px] text-[#e6e8ec] truncate max-w-full"
+                                        >
+                                          {meta.shortName}
+                                        </span>
+                                      );
+                                    })
+                                  ) : (
+                                    <span className="text-[9.5px] text-[#6d7380]">None</span>
+                                  )}
+                                </div>
+                              </button>
                             )}
                           </div>
+
+                          {hasModuleSockets && showModuleDetails && (
+                            <div
+                              data-testid="capytorio-inspect-modules"
+                              className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33] space-y-1.5 text-[10px]"
+                            >
+                              <div className="flex flex-wrap items-center gap-1">
+                                {Array.from({ length: totalSlots }, (_, idx) => {
+                                  const modId = installedModules[idx];
+                                  if (modId) {
+                                    const meta = getCapytorioItemMeta(modId);
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        data-testid={`capytorio-module-slot-remove-${idx}`}
+                                        onClick={() =>
+                                          onRemoveModule!(inspected.gx, inspected.gz, idx)
+                                        }
+                                        title={`Remove ${meta.name} to pocket`}
+                                        className="h-6 px-2 rounded-[2px] bg-[#1f2937] hover:bg-[#3a1a1a] border border-[#38bdf8]/65 font-mono text-[10px] text-[#e6e8ec] flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <span>{meta.shortName}</span>
+                                        <X className="w-2.5 h-2.5 text-[#f2857c]" />
+                                      </button>
+                                    );
+                                  }
+                                  return (
+                                    <span
+                                      key={idx}
+                                      className="h-6 px-2 rounded-[2px] bg-[#0e1013] border border-dashed border-[#3b404c] font-mono text-[9px] text-[#6d7380] flex items-center"
+                                    >
+                                      Empty
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                              {installedModules.length < totalSlots && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {CAPYTORIO_MODULE_IDS.map((modId) => {
+                                    const stock = snap.pocketItems[modId] ?? 0;
+                                    const meta = getCapytorioItemMeta(modId);
+                                    return (
+                                      <button
+                                        key={modId}
+                                        type="button"
+                                        data-testid={`capytorio-module-install-${modId}`}
+                                        disabled={stock <= 0}
+                                        onClick={() =>
+                                          onInstallModule!(inspected.gx, inspected.gz, modId)
+                                        }
+                                        title={
+                                          stock > 0
+                                            ? `Install ${meta.name} (${stock} in pocket)`
+                                            : `Craft ${meta.name} first`
+                                        }
+                                        className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] ${
+                                          stock > 0
+                                            ? `cursor-pointer ${FACTORIO_BTN_IDLE}`
+                                            : 'opacity-40 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
+                                        }`}
+                                      >
+                                        + {meta.shortName} ({stock})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Logistics & Storage Configuration Controls (Splitter / Inserter / Chest) */}
                     {inspectedTile?.machine?.type === 'splitter' && (
@@ -1073,94 +1262,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         </div>
                       </div>
                     )}
-
-                    {/* Module Sockets (Speed / Efficiency / Productivity) */}
-                    {inspectedTile?.machine &&
-                      (inspectedTile.machine.moduleSlots ?? 0) > 0 &&
-                      onInstallModule &&
-                      onRemoveModule && (
-                        <div
-                          data-testid="capytorio-inspect-modules"
-                          className="p-2 rounded-[2px] bg-[#121417] border border-[#282b33] space-y-1.5 text-[10px]"
-                        >
-                          <div className="flex items-center justify-between font-mono tabular-nums">
-                            <span className="text-[#9aa0ac] flex items-center gap-1">
-                              <Cpu className="w-3 h-3 text-[#38bdf8]" />
-                              <span>Module Sockets</span>
-                            </span>
-                            <span className="text-[#f4b054] font-bold">
-                              {(inspectedTile.machine.modules ?? []).length}/
-                              {inspectedTile.machine.moduleSlots ?? 0}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1">
-                            {Array.from(
-                              { length: inspectedTile.machine.moduleSlots ?? 0 },
-                              (_, idx) => {
-                                const modId = inspectedTile.machine?.modules?.[idx];
-                                if (modId) {
-                                  const meta = getCapytorioItemMeta(modId);
-                                  return (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      data-testid={`capytorio-module-slot-remove-${idx}`}
-                                      onClick={() =>
-                                        onRemoveModule(inspected.gx, inspected.gz, idx)
-                                      }
-                                      title={`Remove ${meta.name} to pocket`}
-                                      className="h-6 px-2 rounded-[2px] bg-[#1f2937] hover:bg-[#3a1a1a] border border-[#38bdf8]/65 font-mono text-[10px] text-[#e6e8ec] flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <span>{meta.shortName}</span>
-                                      <X className="w-2.5 h-2.5 text-[#f2857c]" />
-                                    </button>
-                                  );
-                                }
-                                return (
-                                  <span
-                                    key={idx}
-                                    className="h-6 px-2 rounded-[2px] bg-[#0e1013] border border-dashed border-[#3b404c] font-mono text-[9px] text-[#6d7380] flex items-center"
-                                  >
-                                    Empty
-                                  </span>
-                                );
-                              }
-                            )}
-                          </div>
-                          {(inspectedTile.machine.modules ?? []).length <
-                            (inspectedTile.machine.moduleSlots ?? 0) && (
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              {CAPYTORIO_MODULE_IDS.map((modId) => {
-                                const stock = snap.pocketItems[modId] ?? 0;
-                                const meta = getCapytorioItemMeta(modId);
-                                return (
-                                  <button
-                                    key={modId}
-                                    type="button"
-                                    data-testid={`capytorio-module-install-${modId}`}
-                                    disabled={stock <= 0}
-                                    onClick={() =>
-                                      onInstallModule(inspected.gx, inspected.gz, modId)
-                                    }
-                                    title={
-                                      stock > 0
-                                        ? `Install ${meta.name} (${stock} in pocket)`
-                                        : `Craft ${meta.name} first`
-                                    }
-                                    className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] ${
-                                      stock > 0
-                                        ? `cursor-pointer ${FACTORIO_BTN_IDLE}`
-                                        : 'opacity-40 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
-                                    }`}
-                                  >
-                                    + {meta.shortName} ({stock})
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
 
                     {/* Maintenance / Integrity / Overclock */}
                     {inspectedTile?.machine && (
