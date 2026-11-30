@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.7] - 2026-11-30
+
+- Made inspecting the parked UFO on the Capytorio Launch Pad 100% consistent and removed automatic UFO boarding on click/tap or `[E]` key (`PlayStyleManager.ts`, `CapyGameView.tsx`, `TelemetryReadout.tsx`): tapping the parked UFO mesh or anywhere on the 3x3 Launch Pad opens the Landing Pad Inspector Modal cleanly, while boarding now occurs strictly when pressing the explicit `Board UFO` button.
+- Upgraded Interactive Starter Tutorial hero pathfinding (`CapytorioStarterTutorialPlanner.ts`, `CapytorioStarterTutorialRunner.ts`) from 4-way horizontal/vertical L-paths to 8-directional Octile A* with thick-ray line-of-sight smoothing, exact physical solid-collider matching (`isCapytorioMachineSolid`, including Inserters and Underground Tunnels), wall-clearance preference, and persistent walkable stuck-escape detours so the Capybara walks directly toward destinations and smoothly steers around obstacles without getting stuck.
+- Added streaming belt placement during the Interactive Starter Tutorial (`CapytorioStarterTutorialRunner.ts`) so the Capybara begins laying transport belts as soon as the first crafted belt completes while remaining belts keep crafting in the pocket queue.
+- Hardened Interactive Tutorial startup (`CapyGameView.tsx`, `PlayStyleManager.ts`) by closing open drawers, unpausing, clearing residual movement inputs, clearing stale autopilot banners when launching other tutorials, and recovering cleanly from stale lazy-chunk errors after a fresh deploy.
+
 ## [1.31.6] - 2026-11-30
 
 - Fixed Capytorio Assembling Machine, Furnace, and Mining Drill output buffers overfilling past capacity (such as `21/20` on `×2` recipes like Iron Gear Wheel or when productivity bonuses trigger): machines now require `output + batchSize <= cap` before starting a craft or emitting productivity bonuses (`CapytorioFactoryEngine.ts`).

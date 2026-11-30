@@ -20,6 +20,7 @@ import {
   sampleCapytorioBaseResource,
   sampleCapytorioTerrain,
 } from './CapytorioTerrainGen';
+import { isCapytorioMachineSolid } from '../SurfaceCollisionMath';
 
 export type StarterResourceType = 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
 
@@ -1531,19 +1532,131 @@ export function routeOrthogonalBeltPath(
   return res ? res.path : null;
 }
 
-function isHeroWalkTileSolid(engine: CapytorioFactoryEngine, gx: number, gz: number): boolean {
+const HERO_DIR_DX = [0, 1, 0, -1, 1, 1, -1, -1] as const;
+const HERO_DIR_DZ = [-1, 0, 1, 0, -1, 1, 1, -1] as const;
+const HERO_DIR_COST = [
+  1,
+  1,
+  1,
+  1,
+  Math.SQRT2,
+  Math.SQRT2,
+  Math.SQRT2,
+  Math.SQRT2,
+] as const;
+
+export function isHeroWalkTileSolid(
+  engine: CapytorioFactoryEngine,
+  gx: number,
+  gz: number
+): boolean {
   if (!isDryTile(gx, gz)) return true;
   if (isLandingPadCenter(gx, gz)) {
     return true;
   }
   const m = engine.getMachineAt(gx, gz);
   if (!m) return false;
-  return m.type !== 'belt' && m.type !== 'inserter' && m.type !== 'tunnel';
+  return isCapytorioMachineSolid(m.type);
 }
 
 /**
- * Computes a simplified dry-land, obstacle-avoiding waypoint path for the autopilot Capybara
- * so it steers cleanly around water, the parked UFO hull, and placed solid buildings.
+ * Checks whether a straight line-of-sight corridor between two grid coordinates
+ * stays clear of water, solid factory machinery, and the parked UFO hull with
+ * lateral body clearance matching the Capybara's physical collision radius.
+ */
+export function hasClearHeroLineOfSight(
+  engine: CapytorioFactoryEngine,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  clearanceTiles: number = 0.42
+): boolean {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return true;
+
+  const nx = -dz / dist;
+  const nz = dx / dist;
+  const steps = Math.max(2, Math.ceil(dist * 4));
+  const checkRails = clearanceTiles > 0.05;
+
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = x0 + dx * t;
+    const pz = z0 + dz * t;
+    const cgx = Math.round(px);
+    const cgz = Math.round(pz);
+    if (isHeroWalkTileSolid(engine, cgx, cgz)) {
+      return false;
+    }
+    if (checkRails && i < steps) {
+      const lx = Math.round(px + nx * clearanceTiles);
+      const lz = Math.round(pz + nz * clearanceTiles);
+      if ((lx !== cgx || lz !== cgz) && isHeroWalkTileSolid(engine, lx, lz)) {
+        return false;
+      }
+      const rx = Math.round(px - nx * clearanceTiles);
+      const rz = Math.round(pz - nz * clearanceTiles);
+      if ((rx !== cgx || rz !== cgz) && isHeroWalkTileSolid(engine, rx, rz)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Finds the nearest dry, non-solid tile around `(originGx, originGz)`, preferring tiles
+ * with open neighboring clearance so a wedged hero can cleanly step out of tight corners.
+ */
+export function findNearestWalkableHeroTile(
+  engine: CapytorioFactoryEngine,
+  originGx: number,
+  originGz: number,
+  preferredDx: number = 0,
+  preferredDz: number = 0,
+  maxRadius: number = 4
+): GridCoord | null {
+  let best: GridCoord | null = null;
+  let bestScore = Infinity;
+  const prefLen = Math.hypot(preferredDx, preferredDz);
+  const pnx = prefLen > 1e-4 ? preferredDx / prefLen : 0;
+  const pnz = prefLen > 1e-4 ? preferredDz / prefLen : 0;
+
+  for (let r = 1; r <= maxRadius; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        const gx = originGx + dx;
+        const gz = originGz + dz;
+        if (isHeroWalkTileSolid(engine, gx, gz)) continue;
+        let solidNeighbors = 0;
+        for (let d = 0; d < 4; d++) {
+          if (isHeroWalkTileSolid(engine, gx + CAPYTORIO_DIR_DX[d], gz + CAPYTORIO_DIR_DZ[d])) {
+            solidNeighbors++;
+          }
+        }
+        const dist = Math.hypot(dx, dz);
+        const alignBonus = prefLen > 1e-4 ? -0.45 * ((dx / dist) * pnx + (dz / dist) * pnz) : 0;
+        const score = dist + solidNeighbors * 0.4 + alignBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          best = { gx, gz };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+/**
+ * Computes an any-angle, obstacle-avoiding waypoint path for the autopilot Capybara using
+ * 8-directional Octile A* (no corner-cutting, wall-clearance preference) followed by thick-ray
+ * line-of-sight string-pulling so it walks directly toward destinations and curves cleanly
+ * around water, the parked UFO hull, and placed solid buildings without getting stuck.
  */
 export function routeWalkableHeroPath(
   engine: CapytorioFactoryEngine,
@@ -1552,15 +1665,25 @@ export function routeWalkableHeroPath(
   arriveTileRadius: number = 1,
   maxExpansions: number = 6500
 ): GridCoord[] {
-  const startDist = Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz);
-  if (startDist <= arriveTileRadius) {
+  const startEuclid = Math.hypot(goal.gx - start.gx, goal.gz - start.gz);
+  const goalIsSolid = isHeroWalkTileSolid(engine, goal.gx, goal.gz);
+
+  if (startEuclid <= arriveTileRadius && (!goalIsSolid || arriveTileRadius > 0)) {
+    return goalIsSolid ? [{ gx: start.gx, gz: start.gz }] : [{ gx: goal.gx, gz: goal.gz }];
+  }
+
+  // Fast-path: walk in a single direct any-angle straight line whenever line-of-sight is clear
+  if (
+    !goalIsSolid &&
+    hasClearHeroLineOfSight(engine, start.gx, start.gz, goal.gx, goal.gz, 0.42)
+  ) {
     return [{ gx: goal.gx, gz: goal.gz }];
   }
 
-  const minGx = Math.min(start.gx, goal.gx) - 32;
-  const maxGx = Math.max(start.gx, goal.gx) + 32;
-  const minGz = Math.min(start.gz, goal.gz) - 32;
-  const maxGz = Math.max(start.gz, goal.gz) + 32;
+  const minGx = Math.min(start.gx, goal.gx) - 36;
+  const maxGx = Math.max(start.gx, goal.gx) + 36;
+  const minGz = Math.min(start.gz, goal.gz) - 36;
+  const maxGz = Math.max(start.gz, goal.gz) + 36;
 
   const open: AStarNode[] = [];
   heapPush(open, {
@@ -1568,46 +1691,73 @@ export function routeWalkableHeroPath(
     gz: start.gz,
     dir: -1,
     g: 0,
-    f: startDist,
+    f: startEuclid,
     parent: null,
   });
   const bestG = new Map<string, number>();
   bestG.set(tileKey(start.gx, start.gz), 0);
 
   let bestReached: AStarNode = open[0];
-  let bestReachedDist = startDist;
+  let bestReachedDist = startEuclid;
   let expansions = 0;
+  const stopRadius = Math.max(0.5, arriveTileRadius);
 
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = heapPop(open);
     expansions++;
 
     const distToGoal = Math.hypot(goal.gx - cur.gx, goal.gz - cur.gz);
-    if (distToGoal < bestReachedDist) {
+    const curIsStart = cur.gx === start.gx && cur.gz === start.gz;
+    if ((!curIsStart || !isHeroWalkTileSolid(engine, cur.gx, cur.gz)) && distToGoal < bestReachedDist) {
       bestReachedDist = distToGoal;
       bestReached = cur;
     }
-    if (distToGoal <= Math.max(0.5, arriveTileRadius)) {
+    if (!curIsStart && distToGoal <= stopRadius && (!isHeroWalkTileSolid(engine, cur.gx, cur.gz) || (cur.gx === goal.gx && cur.gz === goal.gz))) {
       bestReached = cur;
       break;
     }
 
-    for (let d = 0; d < 4; d++) {
-      const nx = cur.gx + CAPYTORIO_DIR_DX[d];
-      const nz = cur.gz + CAPYTORIO_DIR_DZ[d];
+    for (let d = 0; d < 8; d++) {
+      const stepDx = HERO_DIR_DX[d];
+      const stepDz = HERO_DIR_DZ[d];
+      const nx = cur.gx + stepDx;
+      const nz = cur.gz + stepDz;
       if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
 
-      const isGoal = nx === goal.gx && nz === goal.gz;
-      if (!isGoal && isHeroWalkTileSolid(engine, nx, nz)) continue;
+      const isExactGoal = nx === goal.gx && nz === goal.gz;
+      const targetSolid = isHeroWalkTileSolid(engine, nx, nz);
+      if (targetSolid && !(isExactGoal && arriveTileRadius === 0 && !goalIsSolid)) continue;
 
-      const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.15 : 0;
-      const ng = cur.g + 1 + turnCost;
+      // Prevent diagonal corner-cutting across solid buildings, water edges, or the UFO hull
+      if (d >= 4) {
+        if (
+          isHeroWalkTileSolid(engine, cur.gx + stepDx, cur.gz) ||
+          isHeroWalkTileSolid(engine, cur.gx, cur.gz + stepDz)
+        ) {
+          continue;
+        }
+      }
+
+      // Soft wall-clearance preference so the hero naturally gives obstacles comfortable room
+      let clearancePenalty = 0;
+      if (!isExactGoal) {
+        for (let c = 0; c < 4; c++) {
+          if (isHeroWalkTileSolid(engine, nx + CAPYTORIO_DIR_DX[c], nz + CAPYTORIO_DIR_DZ[c])) {
+            clearancePenalty = 0.22;
+            break;
+          }
+        }
+      }
+
+      const ng = cur.g + HERO_DIR_COST[d] + clearancePenalty;
       const nKey = tileKey(nx, nz);
       const prevBest = bestG.get(nKey);
       if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
       bestG.set(nKey, ng);
 
-      const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
+      const adx = Math.abs(goal.gx - nx);
+      const adz = Math.abs(goal.gz - nz);
+      const h = Math.max(adx, adz) + (Math.SQRT2 - 1) * Math.min(adx, adz);
       heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
     }
   }
@@ -1620,27 +1770,30 @@ export function routeWalkableHeroPath(
   }
   raw.reverse();
   if (raw.length <= 1) {
+    if (goalIsSolid) {
+      const safe = findNearestWalkableHeroTile(engine, start.gx, start.gz, goal.gx - start.gx, goal.gz - start.gz, 4);
+      return safe ? [safe] : [{ gx: goal.gx, gz: goal.gz }];
+    }
     return [{ gx: goal.gx, gz: goal.gz }];
   }
 
-  const waypoints: GridCoord[] = [];
-  for (let i = 1; i < raw.length; i++) {
-    const prev = raw[i - 1];
-    const cur = raw[i];
-    const next = raw[i + 1];
-    if (!next) {
-      waypoints.push(cur);
-    } else {
-      const dx1 = cur.gx - prev.gx;
-      const dz1 = cur.gz - prev.gz;
-      const dx2 = next.gx - cur.gx;
-      const dz2 = next.gz - cur.gz;
-      if (dx1 !== dx2 || dz1 !== dz2) {
-        waypoints.push(cur);
+  // Thick-ray line-of-sight string-pulling: replace stair-steps with direct any-angle tangents
+  const smoothed: GridCoord[] = [];
+  let anchorIdx = 0;
+  while (anchorIdx < raw.length - 1) {
+    let nextIdx = anchorIdx + 1;
+    const anchor = raw[anchorIdx];
+    for (let j = raw.length - 1; j > anchorIdx + 1; j--) {
+      if (hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.42)) {
+        nextIdx = j;
+        break;
       }
     }
+    smoothed.push(raw[nextIdx]);
+    anchorIdx = nextIdx;
   }
-  return waypoints.length > 0 ? waypoints : [{ gx: goal.gx, gz: goal.gz }];
+
+  return smoothed.length > 0 ? smoothed : [raw[raw.length - 1]];
 }
 
 function findDryStandTileNear(

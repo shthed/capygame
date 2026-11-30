@@ -25,6 +25,8 @@ import {
 } from '../CapytorioFactoryEngine';
 import {
   computeMachineSizeForDir,
+  findNearestWalkableHeroTile,
+  hasClearHeroLineOfSight,
   planStarterFactoryForEngine,
   routeBeltWithTunnels,
   routeWalkableHeroPath,
@@ -246,6 +248,9 @@ export class CapytorioStarterTutorialRunner {
   private activeBeltPath: GridCoord[] = [];
   private activeBeltTunnels: PlannedTunnelPair[] = [];
   private activeTunnelByTile = new Map<string, { role: 'entry' | 'exit'; pair: PlannedTunnelPair }>();
+  private streamingBeltPocketBaseline: number | null = null;
+  private streamingBeltCraftedExpected = 0;
+  private streamingBeltCraftedCredited = 0;
 
   // Hand-mining explicit action counter
   private handMineRemaining = 0;
@@ -273,6 +278,9 @@ export class CapytorioStarterTutorialRunner {
   private lastStuckCheckX = 0;
   private lastStuckCheckZ = 0;
   private stuckRetryCount = 0;
+  private stuckDetourTimerSec = 0;
+  private stuckDetourX = 0;
+  private stuckDetourZ = 0;
   private currentTickDt = 0.05;
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
@@ -446,6 +454,7 @@ export class CapytorioStarterTutorialRunner {
     }
 
     this.host.getHeroLocalPos(this.heroPosScratch);
+    this.syncStreamingBeltCraftProgress();
 
     // 0. Continuous reactive power monitoring (`powerSatisfaction < 0.85`)
     this.monitorPowerSatisfaction(scaledDt);
@@ -512,6 +521,9 @@ export class CapytorioStarterTutorialRunner {
     this.activeBeltPath = [];
     this.activeBeltTunnels = [];
     this.activeTunnelByTile.clear();
+    this.streamingBeltPocketBaseline = null;
+    this.streamingBeltCraftedExpected = 0;
+    this.streamingBeltCraftedCredited = 0;
     this.handMineRemaining = 0;
     this.actionCooldownSec = 0;
     this.verifyElapsedSec = 0;
@@ -602,6 +614,7 @@ export class CapytorioStarterTutorialRunner {
     this.walkGoalGz = Number.NaN;
     this.stuckCheckTimerSec = 0;
     this.stuckRetryCount = 0;
+    this.stuckDetourTimerSec = 0;
   }
 
   private setWalkGoalToGrid(
@@ -620,6 +633,31 @@ export class CapytorioStarterTutorialRunner {
       return true;
     }
 
+    // If executing an active stuck-escape detour, commit to reaching the clear escape tile
+    // before replanning so the sidestep isn't overwritten on the very next frame.
+    if (this.stuckDetourTimerSec > 0) {
+      const detourDist = Math.hypot(
+        this.stuckDetourX - this.heroPosScratch.x,
+        this.stuckDetourZ - this.heroPosScratch.z
+      );
+      this.stuckDetourTimerSec -= this.currentTickDt;
+      if (detourDist > 0.85 && this.stuckDetourTimerSec > 0) {
+        this.walkTargetScratch.localX = this.stuckDetourX;
+        this.walkTargetScratch.localZ = this.stuckDetourZ;
+        this.walkTargetScratch.arriveRadius = 0.75;
+        this.hasWalkTarget = true;
+        return false;
+      }
+      this.stuckDetourTimerSec = 0;
+      this.walkPathTopoRev = -1;
+      this.stuckCheckTimerSec = 0;
+      this.lastStuckCheckX = this.heroPosScratch.x;
+      this.lastStuckCheckZ = this.heroPosScratch.z;
+    }
+
+    const startGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
+    const startGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
+
     const needsReplan =
       this.walkGoalGx !== gx ||
       this.walkGoalGz !== gz ||
@@ -627,8 +665,6 @@ export class CapytorioStarterTutorialRunner {
       this.walkWaypointIndex >= this.walkWaypoints.length;
 
     if (needsReplan) {
-      const startGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
-      const startGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
       const arriveTiles = Math.max(1, Math.floor((arriveRadius * 0.75) / CAPYTORIO_TILE_SIZE));
       this.walkWaypoints = routeWalkableHeroPath(
         this.engine,
@@ -645,16 +681,26 @@ export class CapytorioStarterTutorialRunner {
       this.lastStuckCheckZ = this.heroPosScratch.z;
     }
 
+    // Advance past reached waypoints and smoothly look ahead to the farthest visible waypoint
     while (this.walkWaypointIndex < this.walkWaypoints.length - 1) {
       const wp = this.walkWaypoints[this.walkWaypointIndex];
       const wpDist = Math.hypot(
         gridToLocalX(wp.gx) - this.heroPosScratch.x,
         gridToLocalZ(wp.gz) - this.heroPosScratch.z
       );
-      if (wpDist <= 1.35) {
+      if (wpDist <= 1.55) {
         this.walkWaypointIndex++;
       } else {
         break;
+      }
+    }
+    if (this.walkWaypointIndex < this.walkWaypoints.length - 1) {
+      for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIndex; j--) {
+        const cand = this.walkWaypoints[j];
+        if (hasClearHeroLineOfSight(this.engine, startGx, startGz, cand.gx, cand.gz, 0.42)) {
+          this.walkWaypointIndex = j;
+          break;
+        }
       }
     }
 
@@ -674,19 +720,37 @@ export class CapytorioStarterTutorialRunner {
           this.clearWalkPath();
           return true;
         }
-        this.walkPathTopoRev = -1;
         const activeWp = this.walkWaypoints[this.walkWaypointIndex];
-        if (activeWp) {
-          const dx = gridToLocalX(activeWp.gx) - this.heroPosScratch.x;
-          const dz = gridToLocalZ(activeWp.gz) - this.heroPosScratch.z;
-          const len = Math.max(0.001, Math.hypot(dx, dz));
-          const sideSign = this.stuckRetryCount % 2 === 0 ? 1 : -1;
-          this.walkTargetScratch.localX = this.heroPosScratch.x + (-dz / len) * 2.6 * sideSign;
-          this.walkTargetScratch.localZ = this.heroPosScratch.z + (dx / len) * 2.6 * sideSign;
-          this.walkTargetScratch.arriveRadius = 0.8;
-          this.hasWalkTarget = true;
-          return false;
+        const targetLx = activeWp ? gridToLocalX(activeWp.gx) : goalLx;
+        const targetLz = activeWp ? gridToLocalZ(activeWp.gz) : goalLz;
+        const dx = targetLx - this.heroPosScratch.x;
+        const dz = targetLz - this.heroPosScratch.z;
+        const len = Math.max(0.001, Math.hypot(dx, dz));
+        const sideSign = this.stuckRetryCount % 2 === 0 ? 1 : -1;
+        // Prefer a verified dry, non-solid escape tile perpendicular to the blocked direction
+        const perpDx = (-dz / len) * sideSign;
+        const perpDz = (dx / len) * sideSign;
+        const escapeTile = findNearestWalkableHeroTile(
+          this.engine,
+          startGx,
+          startGz,
+          perpDx,
+          perpDz,
+          Math.min(5, 2 + this.stuckRetryCount)
+        );
+        if (escapeTile) {
+          this.stuckDetourX = gridToLocalX(escapeTile.gx);
+          this.stuckDetourZ = gridToLocalZ(escapeTile.gz);
+        } else {
+          this.stuckDetourX = this.heroPosScratch.x + perpDx * 2.8;
+          this.stuckDetourZ = this.heroPosScratch.z + perpDz * 2.8;
         }
+        this.stuckDetourTimerSec = 0.45;
+        this.walkTargetScratch.localX = this.stuckDetourX;
+        this.walkTargetScratch.localZ = this.stuckDetourZ;
+        this.walkTargetScratch.arriveRadius = 0.75;
+        this.hasWalkTarget = true;
+        return false;
       } else {
         this.stuckRetryCount = 0;
       }
@@ -2172,7 +2236,45 @@ export class CapytorioStarterTutorialRunner {
         const m = this.engine.getMachineAt(pt.gx, pt.gz);
         if (!m || m.type !== 'belt') remainingNeeded++;
       }
-      if (!this.ensureCraftedMachineBudget('belt', Math.max(1, remainingNeeded))) {
+      const queuedBelts = this.getQueuedBeltCraftCount();
+      const totalPlannedBelts = (this.craftedBudget.belt ?? 0) + queuedBelts;
+      if (totalPlannedBelts < remainingNeeded) {
+        const shortfall = remainingNeeded - totalPlannedBelts;
+        const maxAff = this.engine.getMaxAffordableCraftBatches('machine', 'belt', shortfall);
+        if (maxAff > 0) {
+          const toEnqueue = Math.min(shortfall, maxAff);
+          const pocketBefore = this.engine.getPocketMachineCount('belt');
+          const res = this.engine.enqueueMachineCraft('belt', toEnqueue);
+          if (res.ok && res.queuedBatches > 0) {
+            if (this.streamingBeltPocketBaseline === null) {
+              this.streamingBeltPocketBaseline = pocketBefore;
+              this.streamingBeltCraftedExpected = res.queuedBatches;
+              this.streamingBeltCraftedCredited = 0;
+            } else {
+              this.streamingBeltCraftedExpected += res.queuedBatches;
+            }
+            this.snapshotDirty = true;
+          }
+        } else if ((this.craftedBudget.belt ?? 0) <= 0 && queuedBelts === 0) {
+          // Zero belts ready and zero crafting: go gather/smelt Iron Plates & Gears first
+          if (!this.ensureCraftedMachineBudget('belt', Math.max(1, remainingNeeded))) {
+            return;
+          }
+        }
+      }
+
+      this.syncStreamingBeltCraftProgress();
+
+      // If no belt has finished crafting yet, walk toward the belt tile while the first belt crafts
+      if ((this.craftedBudget.belt ?? 0) < 1) {
+        this.host.setSelectedTool?.('belt');
+        this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build');
+        const stillQueued = this.getQueuedBeltCraftCount();
+        this.setDetail(
+          stillQueued > 0
+            ? `Pocket-crafting belts (${stillQueued} queued) · ${action.label} (${this.beltDragStepIndex}/${path.length})`
+            : `${action.label} (${this.beltDragStepIndex}/${path.length})`
+        );
         return;
       }
     }
@@ -2215,6 +2317,7 @@ export class CapytorioStarterTutorialRunner {
         const placed = this.engine.placeMachine('belt', tile.gx, tile.gz, segDir);
         if (placed.ok) {
           this.craftedBudget.belt = Math.max(0, (this.craftedBudget.belt ?? 1) - 1);
+          this.noteStreamingBeltsPlaced(1);
           this.machinesPlaced++;
           this.host.onMachinePlaced?.(tile.gx, tile.gz, 'belt');
         }
@@ -2231,12 +2334,52 @@ export class CapytorioStarterTutorialRunner {
     const stepRes = this.engine.stepSmartBeltDrag(this.beltDragSession, tile.gx, tile.gz);
     if (stepRes.placedDelta > 0) {
       this.craftedBudget.belt = Math.max(0, (this.craftedBudget.belt ?? 1) - stepRes.placedDelta);
+      this.noteStreamingBeltsPlaced(stepRes.placedDelta);
       this.machinesPlaced += stepRes.placedDelta;
       this.host.onMachinePlaced?.(tile.gx, tile.gz, 'belt');
     }
     this.beltDragStepIndex++;
     this.actionCooldownSec = 0.14;
     this.snapshotDirty = true;
+  }
+
+  private getQueuedBeltCraftCount(): number {
+    let total = 0;
+    for (let i = 0; i < this.engine.craftingQueue.length; i++) {
+      const q = this.engine.craftingQueue[i];
+      if (!q.isIntermediate && q.kind === 'machine' && q.machineType === 'belt') {
+        total += q.batchesRemaining;
+      }
+    }
+    return total;
+  }
+
+  private syncStreamingBeltCraftProgress(): void {
+    if (this.streamingBeltPocketBaseline === null) return;
+    const pocketNow = this.engine.getPocketMachineCount('belt');
+    const remainingExpected = Math.max(
+      0,
+      this.streamingBeltCraftedExpected - this.streamingBeltCraftedCredited
+    );
+    const delta = Math.min(remainingExpected, Math.max(0, pocketNow - this.streamingBeltPocketBaseline));
+    if (delta > 0) {
+      this.craftedBudget.belt = (this.craftedBudget.belt ?? 0) + delta;
+      this.machinesCrafted += delta;
+      this.streamingBeltCraftedCredited += delta;
+      this.streamingBeltPocketBaseline += delta;
+      this.snapshotDirty = true;
+    }
+    if (this.getQueuedBeltCraftCount() === 0) {
+      this.streamingBeltPocketBaseline = null;
+      this.streamingBeltCraftedExpected = 0;
+      this.streamingBeltCraftedCredited = 0;
+    }
+  }
+
+  private noteStreamingBeltsPlaced(count: number): void {
+    if (this.streamingBeltPocketBaseline !== null && count > 0) {
+      this.streamingBeltPocketBaseline = Math.max(0, this.streamingBeltPocketBaseline - count);
+    }
   }
 
   private stepFuelGeneratorAction(

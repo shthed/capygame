@@ -1143,6 +1143,49 @@ test('Forest World is completely separated from Capytorio map & physics and sits
   assert.match(viewSrc, /engageForestLanding\(/);
 });
 
+test('Parked UFO never auto-boards on click or [E] key; only the Board UFO button boards, and clicking the UFO on the Launch Pad consistently inspects it', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const viewSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const readoutSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+
+  // PlayStyleManager must never auto-board on click/tap
+  assert.doesNotMatch(
+    managerSrc,
+    /this\.boardParkedUfoForAirFlight\(\)/,
+    'PlayStyleManager must not auto-board the UFO on surface or Capytorio clicks'
+  );
+  assert.match(
+    managerSrc,
+    /const parkedOnLaunchPad = Math\.abs\(ufoGx\) <= 1 && Math\.abs\(ufoGz\) <= 1;/,
+    'Clicking the parked UFO on the Launch Pad must resolve cleanly to Landing Pad (0, 0)'
+  );
+  assert.match(
+    managerSrc,
+    /openInspectorModal: parkedOnLaunchPad/,
+    'Clicking the parked UFO on the Launch Pad must open the Landing Pad inspector modal'
+  );
+
+  // CapyGameView must only call boardParkedUfoForAirFlight() from the explicit onBoardUfo button callback
+  const boardCalls = viewSrc.match(/boardParkedUfoForAirFlight\(/g) ?? [];
+  assert.equal(
+    boardCalls.length,
+    1,
+    `boardParkedUfoForAirFlight() must only be called by the Board UFO button (found ${boardCalls.length} call sites)`
+  );
+  assert.match(readoutSrc, /data-testid="board-ufo-btn"/);
+  assert.match(readoutSrc, /<span>Board UFO<\/span>/);
+});
+
 
 
 

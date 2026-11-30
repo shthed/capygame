@@ -277,11 +277,24 @@ test('CapytorioStarterTutorialPlanner: routeBeltWithTunnels weaves Underground T
   }
 });
 
-test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath navigates cleanly around solid buildings, water, and the UFO pad', () => {
+test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath paths directly on open ground and routes smoothly around solid buildings, inserters, water, and the UFO pad', () => {
   try {
     const engine = createEngineForSeed(421337, 'default');
+
+    // 1. Open diagonal ground: must walk in a single direct any-angle line (NOT horizontal+vertical L-shape)
+    const directPath = routeWalkableHeroPath(engine, { gx: 3, gz: 4 }, { gx: 14, gz: 13 }, 0);
+    assert.equal(
+      directPath.length,
+      1,
+      `Open diagonal walk should be a single direct line to goal, got ${JSON.stringify(directPath)}`
+    );
+    assert.equal(directPath[0].gx, 14);
+    assert.equal(directPath[0].gz, 13);
+
+    // 2. Solid wall of Assemblers + Inserter: must detour cleanly without clipping any solid machine
     engine.placeMachine('assembler', -2, 6, 2);
     engine.placeMachine('assembler', 1, 6, 2);
+    engine.placeMachine('inserter', 4, 7, 1);
 
     const path = routeWalkableHeroPath(engine, { gx: 0, gz: 3 }, { gx: 0, gz: 9 }, 0);
     assert.ok(path && path.length >= 2, 'Should find a dry detour path around the solid wall');
@@ -294,9 +307,9 @@ test('CapytorioStarterTutorialPlanner: routeWalkableHeroPath navigates cleanly a
       );
       const m = engine.getMachineAt(pt.gx, pt.gz);
       assert.equal(
-        Boolean(m && (m.type === 'assembler' || m.type === 'furnace' || m.type === 'drill')),
+        Boolean(m && m.type !== 'belt' && m.type !== 'splitter'),
         false,
-        `Waypoint (${pt.gx},${pt.gz}) must not pass through solid machinery`
+        `Waypoint (${pt.gx},${pt.gz}) must not pass through solid machinery or inserters`
       );
     }
     const last = path[path.length - 1];
@@ -365,6 +378,7 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
       const hero = { x: 0, z: 4.35 };
       let strikes = 0;
       let placements = 0;
+      let beltsPlacedWhileCrafting = 0;
       let walkedWhileCraftingCount = 0;
       let ufoEmptiedBeforeFirstPlacement = false;
       let completedSnap = null as ReturnType<CapytorioStarterTutorialRunner['getSnapshot']> | null;
@@ -377,9 +391,17 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
         onHandMineStrike() {
           strikes++;
         },
-        onMachinePlaced() {
+        onMachinePlaced(_gx, _gz, machineType) {
           if (placements === 0) {
             ufoEmptiedBeforeFirstPlacement = engine.getLandingPadStoredCount() === 0;
+          }
+          if (
+            machineType === 'belt' &&
+            engine.craftingQueue.some(
+              (q) => !q.isIntermediate && q.kind === 'machine' && q.machineType === 'belt'
+            )
+          ) {
+            beltsPlacedWhileCrafting++;
           }
           placements++;
         },
@@ -449,10 +471,14 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
         `Seed ${seed}: all starter items must be collected from the UFO Landing Pad before first machine placement`
       );
 
-      // Verify walk-while-pocket-crafting happened naturally during the run!
+      // Verify walk-while-pocket-crafting and streaming belt placement happened naturally during the run!
       assert.ok(
         walkedWhileCraftingCount >= 5,
         `Seed ${seed}: Capybara should walk toward build sites while pocket-crafting, saw ${walkedWhileCraftingCount} ticks`
+      );
+      assert.ok(
+        beltsPlacedWhileCrafting >= 1,
+        `Seed ${seed}: autopilot should start placing belts while remaining belts are still crafting, saw ${beltsPlacedWhileCrafting}`
       );
 
       // Never pick up directly from belts, and keep Supply Chest trips batched

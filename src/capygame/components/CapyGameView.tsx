@@ -2331,8 +2331,6 @@ export const CapyGameView: React.FC = () => {
           } else if (key === 'e' && !e.repeat) {
             if (managerRef.current.isUfoAirFlightActive()) {
               managerRef.current.landAirFlightUfo();
-            } else if (managerRef.current.isHeroNearParkedUfo()) {
-              managerRef.current.boardParkedUfoForAirFlight();
             } else {
               const act = managerRef.current.mineOrPickupCapytorioAtCursorOrHero();
               if (act.kind === 'belt_pickup' || act.kind === 'floor_pickup') {
@@ -2379,14 +2377,10 @@ export const CapyGameView: React.FC = () => {
           !modalOpenRef.current &&
           !menuOpenRef.current &&
           !firstRunSetupOpenRef.current &&
-          (managerRef.current.isUfoAirFlightActive() || managerRef.current.isHeroNearParkedUfo())
+          managerRef.current.isUfoAirFlightActive()
         ) {
           e.preventDefault();
-          if (managerRef.current.isUfoAirFlightActive()) {
-            managerRef.current.landAirFlightUfo();
-          } else {
-            managerRef.current.boardParkedUfoForAirFlight();
-          }
+          managerRef.current.landAirFlightUfo();
         }
         if (key === '=' || key === '+' || key === ']') {
           managerRef.current.adjustZoom(0.18);
@@ -3753,10 +3747,60 @@ export const CapyGameView: React.FC = () => {
 
   const handleStartCapytorioStarterAutopilot = () => {
     closeAllTopBarDrawers();
+    setCapytorioDrawerTab('none');
+    setCapytorioClipboardMoveMode(false);
+    setGamePaused(false);
+    clearHeldInputsRef.current?.();
     setActiveTutorial(null);
-    handleSwitchTopLevelGame('capytorio');
-    void managerRef.current?.startCapytorioStarterTutorial();
+    if (!isZoneUnlocked('capytorio')) {
+      setAllFeaturesUnlocked(true);
+    }
+    setActiveMode('capytorio');
+    setStats((prev: PlayerStats) => {
+      if (prev.selectedPlayStyle === 'capytorio') return prev;
+      const updated = { ...prev, selectedPlayStyle: 'capytorio' as PlayStyle };
+      ProgressionService.saveStats(updated);
+      return updated;
+    });
+
+    const mgr = managerRef.current;
+    if (!mgr) {
+      showToast('Game engine is still loading — please try again in a moment.');
+      return;
+    }
+
     showToast('Starter Factory Autopilot starting...');
+    void mgr
+      .startCapytorioStarterTutorial()
+      .then((snap) => {
+        if (snap && snap.status !== 'idle') {
+          setStarterTutorialSnap(snap);
+          setUniverseScale(mgr.getUniverseScaleTelemetry());
+          syncUrlHash(true);
+          if (snap.status === 'blocked') {
+            showToast(snap.blockedReason ?? 'Starter Factory Autopilot blocked on this map.');
+          }
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to start Starter Factory Autopilot:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        const isChunkLoadErr =
+          /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk/i.test(
+            msg
+          );
+        if (isChunkLoadErr && typeof window !== 'undefined') {
+          ProgressionService.flushOnPageLifecycle();
+          if (typeof performance !== 'undefined' && performance.now() > 15_000) {
+            showToast('New update deployed — refreshing to start Interactive Tutorial...');
+            window.location.reload();
+            return;
+          }
+          showToast('New update detected — please reload the page to start the tutorial.');
+        } else {
+          showToast('Unable to start Interactive Tutorial — please retry.');
+        }
+      });
   };
 
   useEffect(() => {
@@ -3781,11 +3825,16 @@ export const CapyGameView: React.FC = () => {
 
   const handleStartTutorial = (tutorial: CapyTutorial) => {
     closeAllTopBarDrawers();
+    setCapytorioDrawerTab('none');
+    setGamePaused(false);
 
     if (tutorial.launchTarget === 'capytorio_autopilot') {
       handleStartCapytorioStarterAutopilot();
       return;
     }
+
+    managerRef.current?.stopCapytorioStarterTutorial(false);
+    setStarterTutorialSnap(null);
 
     if (tutorial.launchTarget === 'cosmos') {
       if (managerRef.current) {
