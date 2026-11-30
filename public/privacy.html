@@ -58,8 +58,9 @@
 
       <p>
         CapyGame is a standalone 3D universe simulator, world builder, and multiphysics game
-        archipelago designed for players of all ages. CapyGame runs with <strong>zero backend servers</strong>
-        and zero developer-hosted databases.
+        archipelago designed for players of all ages. CapyGame runs with
+        <strong>zero game or account backend servers</strong> and zero developer-hosted databases
+        (only an optional stateless anonymous feedback relay when you submit Send Feedback).
       </p>
 
       <h2>1. Data We Collect</h2>
@@ -88,6 +89,12 @@
           <strong>Procedural World &amp; Setup Preferences:</strong> Saved locally under
           <code>capy_game_procedural_config_v1</code> and <code>capy_game_onboarding_v1</code> (custom simulation
           parameters, seed presets, and first-run setup state).
+        </li>
+        <li>
+          <strong>Last Visited Mode &amp; Location:</strong> Saved strictly on-device under
+          <code>capy_game_last_route_v1</code> (<code>localStorage</code> and <code>sessionStorage</code>)
+          and a functional first-party cookie named <code>capy_last_route</code> so reloading the page
+          resumes your last active mode and coordinates (never used for advertising or cross-site tracking).
         </li>
         <li>
           <strong>Best Parkour Ghost Recording:</strong> Saved locally under

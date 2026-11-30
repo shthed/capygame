@@ -1,0 +1,118 @@
+# Capytorio Subgame Technical & Design Reference
+
+**Capytorio** is CapyGame's standalone 3D factory-automation subgame, lovingly inspired by Factorio (by Wube Software). Players land on an unbounded Nauvis-inspired mineral frontier, harvest citrus orchards and ore patches, wire up drills, belts, inserters, furnaces, assemblers, power networks, and research labs, blueprint factory blocks, follow the optional Smart Starter-Factory Autopilot tutorial, and launch an orbital Yuzu Rocket / UFO.
+
+For overall multi-mode engine architecture, rendering, physics, and settings, see [`GAME.md`](./GAME.md). For full test commands and CI gates, see [`TESTING.md`](./TESTING.md).
+
+---
+
+## 1. World Isolation & Lazy-Loaded Chunk Architecture
+
+Capytorio is isolated both spatially (`wx >= 500`, anchored at `CAPYTORIO_WORLD_ORIGIN_X = 1200`, `CAPYTORIO_WORLD_ORIGIN_Z = 0`, tile size `2.5 m`, `16x16` chunks) and at the bundle level in [`vite.config.ts`](./vite.config.ts). Entering **Infinite Zoom** or **Forest Games** never downloads the Capytorio 3D renderer, simulation engine, WASM terrain generator, or starter tutorial planner.
+
+- **`capy-tutorial-catalog`** ([`src/capygame/engine/TutorialCatalog.ts`](./src/capygame/engine/TutorialCatalog.ts)): Loaded when opening Help/Capypedia or starting any tutorial across all 3 modes (kept lightweight with zero Capytorio data imports).
+- **`feature-capytorio-catalog`** ([`CapytorioPedia.ts`](./src/capygame/engine/CapytorioPedia.ts), [`CapytorioData.ts`](./src/capygame/engine/CapytorioData.ts), [`CapytorioLuaParser.ts`](./src/capygame/engine/CapytorioLuaParser.ts), [`capytorioLuaDefaults.ts`](./src/capygame/engine/capytorioLuaDefaults.ts)): Loaded on demand when opening **Capypedia** (`? Help`) or entering Capytorio mode. Pure data only (zero Three.js or WASM imports).
+- **`feature-capytorio-icons`** ([`CapytorioSlotIcon.tsx`](./src/capygame/components/CapytorioSlotIcon.tsx), [`capytorio/CapytorioLongPress.ts`](./src/capygame/components/capytorio/CapytorioLongPress.ts)): Loaded on demand with Capypedia or the Capytorio HUD for shared SVG item/machine icons and mobile 450 ms long-press inspection.
+- **`feature-capytorio-hud`** ([`CapytorioHud.tsx`](./src/capygame/components/CapytorioHud.tsx), [`components/capytorio/`](./src/capygame/components/capytorio) — Inventory/Craft, Quickbar, Tech, Blueprint Library, Tooltip): Loaded only when entering **Capytorio** mode.
+- **`feature-capytorio-sim`** ([`CapytorioFactoryEngine.ts`](./src/capygame/engine/CapytorioFactoryEngine.ts), [`FactorioBlueprintCodec.ts`](./src/capygame/engine/FactorioBlueprintCodec.ts), [`capytorio/CapytorioLogisticsMath.ts`](./src/capygame/engine/capytorio/CapytorioLogisticsMath.ts), [`CapytorioBlueprintService.ts`](./src/capygame/engine/capytorio/CapytorioBlueprintService.ts), [`CapytorioCraftingQueue.ts`](./src/capygame/engine/capytorio/CapytorioCraftingQueue.ts), [`CapytorioSerializer.ts`](./src/capygame/engine/capytorio/CapytorioSerializer.ts), [`CapytorioTerrainGen.ts`](./src/capygame/engine/capytorio/CapytorioTerrainGen.ts), [`CapytorioAdaptiveLod.ts`](./src/capygame/engine/capytorio/CapytorioAdaptiveLod.ts), [`FactorioMapExchangeCodec.ts`](./src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts)): Loaded via [`CapytorioModuleLoader.ts`](./src/capygame/engine/capytorio/CapytorioModuleLoader.ts) (`loadCapytorioRuntime()`) only when entering **Capytorio** mode.
+- **`feature-capytorio-3d`** ([`CapytorioMeshBuilder.ts`](./src/capygame/engine/CapytorioMeshBuilder.ts), [`CapytorioAltIconRenderer.ts`](./src/capygame/engine/CapytorioAltIconRenderer.ts), [`capytorio/CapytorioPlanetarySurfaceLayer.ts`](./src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts)): Loaded with the Capytorio runtime for pooled 3D factory meshes, Alt-Mode icons, and orbital surface textures.
+- **`feature-capytorio-mapgen`** ([`src/capygame/engine/capytorio/factorioMapgen/`](./src/capygame/engine/capytorio/factorioMapgen)): Lazy-loaded WebAssembly Nauvis terrain and resource noise-expression generator.
+- **`feature-capytorio-tutorial`** ([`CapytorioStarterTutorialPlanner.ts`](./src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts), [`CapytorioStarterTutorialRunner.ts`](./src/capygame/engine/capytorio/CapytorioStarterTutorialRunner.ts)): Loaded only when launching the **Smart Starter Factory Autopilot** tutorial.
+
+Non-bundled entry shims ([`CapytorioStateGuard.ts`](./src/capygame/engine/capytorio/CapytorioStateGuard.ts), [`CapytorioModuleLoader.ts`](./src/capygame/engine/capytorio/CapytorioModuleLoader.ts), [`CapytorioPediaView.tsx`](./src/capygame/components/CapytorioPediaView.tsx), [`CapytorioEntityInfoPanel.tsx`](./src/capygame/components/CapytorioEntityInfoPanel.tsx), [`CapytorioWorldGenDrawer.tsx`](./src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx), [`CapytorioWorldGenSync.ts`](./src/capygame/components/capytorio/CapytorioWorldGenSync.ts), [`CapytorioTutorialDirectorBar.tsx`](./src/capygame/components/CapytorioTutorialDirectorBar.tsx)) stay split as standalone lazy imports so the core React shell ([`CapyGameView.tsx`](./src/capygame/components/CapyGameView.tsx)) never pulls `feature-capytorio-*` into initial page loads.
+
+---
+
+## 2. Module Inventory
+
+### Core Data, Lua Parser & Encyclopedia
+
+- **[`public/data/capytorio/recipe.lua`](./public/data/capytorio/recipe.lua)**: Canonical Factorio `data:extend` crafting recipe table (`78` recipes) embedded via Vite plugin ([`capytorioLuaDefaults.ts`](./src/capygame/engine/capytorioLuaDefaults.ts)) and hot-reloadable at runtime.
+- **[`public/data/capytorio/technology.lua`](./public/data/capytorio/technology.lua)**: Canonical Factorio `data:extend` technology tree (`25` technologies) defining unlock prerequisites and science pack requirements.
+- **[`src/capygame/engine/CapytorioLuaParser.ts`](./src/capygame/engine/CapytorioLuaParser.ts)**: Zero-dependency Lua `data:extend` parser supporting crafting subgroups, ingredients, results, energy costs, and runtime external `.lua` mods.
+- **[`src/capygame/engine/CapytorioData.ts`](./src/capygame/engine/CapytorioData.ts)**: Placeable entity registry (`44` placeable entities mapped to machine specs), fuel burn tables, chest slot constants (`12` slots x `10` items = `120` max), module/beacon effects, Landing Pad starter kit (`12.0 MW`, `2400` storage), and hotbar ordering.
+- **[`src/capygame/engine/CapytorioPedia.ts`](./src/capygame/engine/CapytorioPedia.ts)**: Pure-data **Capypedia** catalog indexing native Guide entries (`about`, `tutorials`) alongside all Capytorio items, machines, recipes, and technologies with cross-linked ingredient/product/unlock navigation.
+- **[`src/capygame/engine/capytorio/CapytorioStateGuard.ts`](./src/capygame/engine/capytorio/CapytorioStateGuard.ts)**: Lightweight coordinate helpers, shallow save sanitization, blueprint clipboard pointer resolution, and contextual Help target resolution (`resolveContextualHelpPediaTarget`, defaulting safely to `'about'`).
+
+### Simulation, Logistics, Blueprints & Terrain
+
+- **[`src/capygame/engine/CapytorioFactoryEngine.ts`](./src/capygame/engine/CapytorioFactoryEngine.ts)**: Deterministic factory simulation stepping infinite `16x16` chunks, ore/citrus harvesting, drills, belts, splitters, underground tunnels, inserters, furnaces, assemblers, power generators, beacons/modules, research labs, 10-slot Recent-Items Quickbar MRU, undo/redo, and 100% demolish refunds.
+- **[`src/capygame/engine/capytorio/CapytorioLogisticsMath.ts`](./src/capygame/engine/capytorio/CapytorioLogisticsMath.ts)**: Pure directional vectors (`CAPYTORIO_DIR_DX`/`DZ`), front eject tile math, belt turning/lane transfer helpers, and tunnel/splitter routing utilities.
+- **[`src/capygame/engine/capytorio/CapytorioCraftingQueue.ts`](./src/capygame/engine/capytorio/CapytorioCraftingQueue.ts)**: Deterministic hand-crafting queue resolving intermediate sub-recipes and refunding canceled ingredients accurately.
+- **[`src/capygame/engine/capytorio/CapytorioBlueprintService.ts`](./src/capygame/engine/capytorio/CapytorioBlueprintService.ts)**: Blueprint box/polygon selection, 90-degree rotation, horizontal/vertical flipping, placement validation, pasting, and persistent Blueprint Library CRUD.
+- **[`src/capygame/engine/FactorioBlueprintCodec.ts`](./src/capygame/engine/FactorioBlueprintCodec.ts)**: Factorio-compatible base64/zlib blueprint string encoder and decoder for importing/exporting shareable blueprints.
+- **[`src/capygame/engine/capytorio/CapytorioTerrainGen.ts`](./src/capygame/engine/capytorio/CapytorioTerrainGen.ts)**: Infinite chunk biome, water, citrus grove, and ore patch generator wired to the WASM [`factorioMapgen/`](./src/capygame/engine/capytorio/factorioMapgen) backend.
+- **[`src/capygame/engine/capytorio/factorioMapgen/`](./src/capygame/engine/capytorio/factorioMapgen)**: WebAssembly Nauvis noise-expression map generator ([`nauvisNoiseData.js`](./src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js), [`noise.js`](./src/capygame/engine/capytorio/factorioMapgen/noise.js), [`preview.js`](./src/capygame/engine/capytorio/factorioMapgen/preview.js)) adapted from `frankh/factorio-mapgen` (`MIT`).
+- **[`src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts`](./src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts)**: Factorio Map Exchange String encoder/decoder synced with [`CapytorioWorldGenDrawer.tsx`](./src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx) and [`CapytorioWorldGenSync.ts`](./src/capygame/components/capytorio/CapytorioWorldGenSync.ts).
+- **[`src/capygame/engine/capytorio/CapytorioSerializer.ts`](./src/capygame/engine/capytorio/CapytorioSerializer.ts)**: Version-safe serialization, hydration, and sanitization (`serializeCapytorioEngineState`, `hydrateCapytorioEngineState`, `sanitizeCapytorioSerializedState`) persisted inside `capy_game_save_v3`.
+- **[`src/capygame/engine/capytorio/CapytorioModuleLoader.ts`](./src/capygame/engine/capytorio/CapytorioModuleLoader.ts)**: Memoized async loader (`loadCapytorioRuntime()`) fetching simulation and 3D factory modules on first entry.
+
+### 3D Rendering, Adaptive LOD & Orbital Launch
+
+- **[`src/capygame/engine/CapytorioMeshBuilder.ts`](./src/capygame/engine/CapytorioMeshBuilder.ts)**: Pooled Three.js 3D factory renderer (`Capytorio3DRenderer`) with brushed satin PBR metals, riveted enamel housings, instanced belts/items/trees/ore tiles, placement ghosts, and Drop-Pod Surveyor beacon.
+- **[`src/capygame/engine/capytorio/CapytorioVariantModels.ts`](./src/capygame/engine/capytorio/CapytorioVariantModels.ts)**: Tiered 3D machine geometry variants across burner, electric, steel, fast, and express tiers.
+- **[`src/capygame/engine/CapytorioAltIconRenderer.ts`](./src/capygame/engine/CapytorioAltIconRenderer.ts)**: Sprite atlas renderer for **Alt-Mode** overlays showing active recipes, chest contents, fuel alerts, and power warnings above machines.
+- **[`src/capygame/engine/capytorio/CapytorioAdaptiveLod.ts`](./src/capygame/engine/capytorio/CapytorioAdaptiveLod.ts)**: Zero-allocation view-radius (`36`–`112` tiles) and instanced prop budget governor (`8192` trees, `8192` ore tiles, `3072` oranges) keeping large factories smooth at 60 FPS.
+- **[`src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts`](./src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts)**: High-altitude planetary surface texture projection connecting orbital descent/launch views to the Capytorio terrain seed.
+- **[`src/capygame/engine/UfoFlightSequence.ts`](./src/capygame/engine/UfoFlightSequence.ts)**: Deterministic orbital-to-surface drop pod and Yuzu Rocket / UFO launch animation sequence.
+
+### Smart Starter-Factory Autopilot Tutorial
+
+- **[`src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts`](./src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts)**: Pure, zero-Three.js deterministic spatial planner usable across any Nauvis map seed. Surveys nearby iron, copper, coal, and stone patches plus UFO crash salvage, adopts compatible player-built machines, and plans extendable 2+2 direct-insertion Iron/Copper/Stone arrays plus a 3-Assembler Gear line with optional chest slot caps and underground tunnels.
+- **[`src/capygame/engine/capytorio/CapytorioStarterTutorialRunner.ts`](./src/capygame/engine/capytorio/CapytorioStarterTutorialRunner.ts)**: Step-by-step autopilot runtime executing planned walk, harvest, salvage, craft, place, and fuel steps with live player narration and `markLocalStateDirty()` save synchronization.
+- **[`src/capygame/components/CapytorioTutorialDirectorBar.tsx`](./src/capygame/components/CapytorioTutorialDirectorBar.tsx)**: Non-blocking director HUD bar for pausing, stepping, resuming, or stopping the Smart Starter-Factory Autopilot.
+
+### Capytorio HUD, Drawers & Unified Capypedia
+
+- **[`src/capygame/components/CapytorioHud.tsx`](./src/capygame/components/CapytorioHud.tsx)**: Primary Capytorio HUD shell hosting toolbars, power/research status, camera toggle (`68° Oblique [V]` / `3D Chase`), Alt-Mode toggle, compact Undo/Redo, and blueprint controls.
+- **[`src/capygame/components/capytorio/CapytorioInventoryCraftDrawer.tsx`](./src/capygame/components/capytorio/CapytorioInventoryCraftDrawer.tsx)**: Unified Inventory + Hand-Crafting drawer ([`CapytorioInventoryLogic.ts`](./src/capygame/components/capytorio/CapytorioInventoryLogic.ts) pure filtering, category tabs, craftability counts, and `+1` / `+5` / `All` actions).
+- **[`src/capygame/components/capytorio/CapytorioQuickbar.tsx`](./src/capygame/components/capytorio/CapytorioQuickbar.tsx)**: `10`-slot Recent-Items Quickbar with MRU promotion and direct placement selection.
+- **[`src/capygame/components/CapytorioEntityInfoPanel.tsx`](./src/capygame/components/CapytorioEntityInfoPanel.tsx)**: Lazy-loaded entity inspector modal for checking machine status, feeding fuel, switching recipes, toggling chest slot caps, and jumping directly to the entity's Capypedia entry.
+- **[`src/capygame/components/CapytorioPediaView.tsx`](./src/capygame/components/CapytorioPediaView.tsx)**: Unified **Capypedia** viewer accessible in all 3 modes; in Capytorio, contextual **Help** opens the hovered/selected item or machine directly (with **Place More** / **Craft +1** shortcuts), and defaults to **About CapyGame** when nothing is selected.
+- **[`src/capygame/components/capytorio/CapytorioLongPress.ts`](./src/capygame/components/capytorio/CapytorioLongPress.ts)**: Mobile `450 ms` touch long-press recognizer opening Capypedia directly for any inventory, crafting, or quickbar tile without breaking scroll gestures.
+- **[`src/capygame/components/capytorio/CapytorioTechDrawer.tsx`](./src/capygame/components/capytorio/CapytorioTechDrawer.tsx)**: Technology tree drawer displaying prerequisites, science pack costs, unlocked recipes, and active research progress.
+- **[`src/capygame/components/capytorio/CapytorioBlueprintLibraryDrawer.tsx`](./src/capygame/components/capytorio/CapytorioBlueprintLibraryDrawer.tsx)**: Blueprint Library drawer for saving, renaming, selecting, deleting, and importing/exporting Factorio blueprint strings.
+- **[`src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx`](./src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx)**: New-world generator and Factorio Map Exchange String preview modal ([`CapytorioWorldGenSync.ts`](./src/capygame/components/capytorio/CapytorioWorldGenSync.ts)) for customizing seeds, ore frequency/size/richness, water, and biome presets.
+- **[`src/capygame/components/capytorio/CapytorioTooltip.tsx`](./src/capygame/components/capytorio/CapytorioTooltip.tsx)**: Compact hover tooltip for items, recipes, and placeable machines.
+
+---
+
+## 3. Controls & Gameplay Highlights
+
+- **Camera Modes**: Defaults to steep **68-degree Oblique (`[V]`)** Factorio-style overhead view with mouse-wheel / `+/-` zoom (`0.55x`–`2.20x`) and toggles live to **3D Chase** view (`capytorioCameraMode` in `capy_game_settings_v1`).
+- **Building & Logistics**:
+  - Click or drag-paint belts with automatic corner turning; press **`[R]`** to rotate placements or blueprints.
+  - **`[Q]`** Pipette picks up the hovered machine type straight into the cursor.
+  - **`[H]`** focuses/pings the Drop-Pod / Landing Pad beacon.
+  - **Alt-Mode** overlays active recipes, contents, and power/fuel alerts cleanly above machines.
+  - **Belt End Spill** (`capytorioBeltEndSpill`, default `false`) lets players toggle whether open belt ends back up cleanly or spill items onto the ground.
+- **Blueprints & Undo/Redo**: Box or polygon select machines to copy/cut/paste with live move-while-pasting ghosts, 90-degree rotation, horizontal/vertical flipping, persistent Blueprint Library storage, and compact Undo/Redo history.
+- **Mobile & Touch Support**: On-screen quickbar, unified Inventory & Crafting drawer, contextual Help, and `450 ms` long-press on slots to open the matching Capypedia entry.
+- **URL Hash Deep-Linking**: Capytorio supports `#capytorio,<gx>,<gz>` URL hashes and persists the last visited mode/coordinates strictly on-device (`capy_game_last_route_v1` and `capy_last_route`).
+
+---
+
+## 4. Persistence & Multi-Tab Safety
+
+- Factory machines, belts, inventories, crafting queue, unlocked technologies, quickbar MRU slots, blueprint library, and world-gen settings serialize via [`CapytorioSerializer.ts`](./src/capygame/engine/capytorio/CapytorioSerializer.ts) into the unified `capy_game_save_v3` profile managed by [`ProgressionService.ts`](./src/capygame/services/ProgressionService.ts).
+- Leaving Capytorio mode flushes pending factory saves immediately; idle autosaves run periodically while playing.
+- All factory saves automatically participate in multi-tab revision protection (`capy_game_save_meta_v1`), full-profile `capygame-save-bundle-v2` JSON export/import, and optional Google Drive / Google Play Games cloud sync.
+
+---
+
+## 5. Dedicated Capytorio Unit Tests
+
+Run `npm run test:unit` to execute all 16 CapyGame suites, including these 5 Capytorio-specific suites:
+
+- **[`src/capygame/engine/CapytorioFactoryEngine.test.ts`](./src/capygame/engine/CapytorioFactoryEngine.test.ts)**: Core factory simulation, Lua recipe/tech parsing, belts, inserters, power, crafting, blueprints, serialization, Capypedia, and contextual Help routing.
+- **[`src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts`](./src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts)**: Directional vectors, front eject geometry, belt curves, splitters, and underground tunnels.
+- **[`src/capygame/engine/capytorio/FactorioMapGen.test.ts`](./src/capygame/engine/capytorio/FactorioMapGen.test.ts)**: Deterministic WASM Nauvis terrain/ore generation and Factorio Map Exchange String round-trips.
+- **[`src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts`](./src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts)**: Spatial planner and runner verification across seeds (UFO salvage, 2+2 smelting arrays, 3-Assembler Gear line, adoption of existing buildings, dirty-save marking).
+- **[`src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts`](./src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts)**: Unified Inventory & Crafting filtering, craftability math, mobile long-press logic, and quickbar helpers.
+
+---
+
+## 6. Credits & Attribution
+
+- **Factorio & Wube Software**: Capytorio is an unofficial fan tribute inspired by Factorio (by Wube Software), referencing open prototype structure from [wube/factorio-data](https://github.com/wube/factorio-data). CapyGame is not affiliated with or endorsed by Wube Software.
+- **`factorio-mapgen` & Frank Hamand**: Nauvis WASM terrain and ore autoplace generation is powered by [frankh/factorio-mapgen](https://github.com/frankh/factorio-mapgen) (`MIT License`, Copyright (c) 2026 Frank Hamand). See [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) for complete notices.

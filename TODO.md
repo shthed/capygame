@@ -1,6 +1,6 @@
 # CapyGame -- Active Roadmap & Production TODO
 
-This document tracks remaining Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, current codebase `v1.8.0`).
+This document tracks remaining Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
 
 > [!NOTE]
 > **Task Hygiene Rule**: Do not leave completed items in `TODO.md`. When a task or milestone is finished, remove it immediately rather than checking it off. Never use emojis or ASCII art in documentation files.
@@ -18,7 +18,7 @@ For subsystem references, see:
 ## Roadmap Overview
 
 - **Phase 1 (`P0` | Play Store Blocker) -- Signed Android `.aab`, Asset Links & Production Auth Domain**: Generate upload keystore, build signed TWA `.aab` from `twa-manifest.json`, publish the Play App Signing SHA-256 fingerprint in `public/.well-known/assetlinks.json`, and verify production Google Sign-In popup compatibility.
-- **Phase 2 (`P0` | Play Store Blocker) -- Play Console Policy, Data Safety & Store Upload**: Submit `https://capyboop.com/privacy.html`, Data Safety declarations for optional Google Drive / Play Games sync, IARC rating, and store listing assets.
+- **Phase 2 (`P0` | Play Store Blocker) -- Play Console Policy, Data Safety & Store Upload**: Submit `https://capyboop.com/privacy.html`, Data Safety declarations for optional Google Drive / Play Games sync and anonymous feedback, IARC rating, and store listing assets.
 - **Phase 3 (`P1` | Play Store Blocker) -- Physical Android Device QA, Cloud Sync & Lifecycle Resilience**: Profile hardware GPU thermals, Wasm/COOP headers, live Google Drive sync flows, audio focus, and WebGL context recovery on real Android hardware.
 - **Phase 4 (`P1` | Recommended) -- Release CI Gates & Staged Rollout**: Automate full release gates (`verify:playstore`, E2E, PWA) and progress through Internal, Closed, and Staged Production tracks.
 
@@ -41,7 +41,7 @@ For subsystem references, see:
 ### Phase 2: Google Play Console Policy, Hosting & Store Upload (`P0`)
 
 - **Verify Production HTTPS Privacy URL**:
-  - Confirm `https://capyboop.com/privacy.html` serves the current `v1.4.0` privacy policy over HTTPS and submit it in Play Console (`App content -> Privacy policy`).
+  - Confirm `https://capyboop.com/privacy.html` and `https://capyboop.com/terms.html` serve the current policies over HTTPS and submit the privacy policy URL in Play Console (`App content -> Privacy policy`).
 - **Complete Data Safety, Play Games Config, Permissions & IARC Rating**:
   - Submit the Play Console Data Safety questionnaire declaring optional Google Account info (User ID / Email) and In-game save files (encrypted in transit, never shared with third parties, user-deletable in Settings or Google Drive) using [`docs/ANDROID_PLAY_STORE.md`](./docs/ANDROID_PLAY_STORE.md).
   - If shipping a native Capacitor/WebView wrapper alongside or instead of a pure TWA, configure Play Games Services v2 (`APP_ID`, Play App Signing SHA-1, Saved Games enabled) and wire `window.Capacitor.Plugins.PlayGames` / `window.CapyPlayGamesBridge`.

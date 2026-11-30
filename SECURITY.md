@@ -25,7 +25,7 @@ Please include:
 
 - A clear description of the vulnerability and potential impact.
 - Steps to reproduce or a minimal proof of concept.
-- Affected subsystem (React HUD, Three.js / WebGL2 renderer, Rapier3D physics worker, Capytorio Lua parser, or PWA Service Worker).
+- Affected subsystem (React HUD, Three.js / WebGL2 renderer, Rapier3D physics worker, Capytorio Lua parser, PWA Service Worker, or Cloudflare Worker anonymous feedback relay).
 
 We will acknowledge receipt, investigate, and coordinate a fix before public disclosure.
 
@@ -33,6 +33,7 @@ We will acknowledge receipt, investigate, and coordinate a fix before public dis
 
 ## Security Architecture Notes
 
-- **100% Local-First Execution**: All 3D rendering, physics simulation (`physics.worker.ts`), procedural world generation, and Capytorio Lua parsing execute locally in your browser.
-- **No Accounts or External Telemetry**: Saves (`capy_game_save_v3`), settings (`capy_game_settings_v1`), and world configs (`capy_game_procedural_config_v1`) remain strictly in on-device browser storage.
+- **100% Local-First Gameplay**: All 3D rendering, physics simulation (`physics.worker.ts`), procedural world generation, and Capytorio Lua parsing execute locally in your browser.
+- **No Accounts or External Telemetry**: Saves (`capy_game_save_v3`, `capy_game_save_meta_v1`), settings (`capy_game_settings_v1`), route state (`capy_game_last_route_v1`), and world configs (`capy_game_procedural_config_v1`) remain strictly in on-device browser storage. Optional Google Drive OAuth access tokens stay strictly in JavaScript memory.
+- **Stateless Anonymous Feedback Relay**: The optional `POST /api/feedback` Cloudflare Worker (`worker/index.ts`) validates strict payload bounds, enforces per-IP rate limits (`FEEDBACK_RATE_LIMITER`), collects no PII or accounts, and keeps its scoped issue-creation token strictly in Cloudflare Worker secrets.
 - **Custom Lua Parsing**: Capytorio `recipe.lua` and `technology.lua` imports are parsed by a pure static table parser (`CapytorioLuaParser.ts`) without executing arbitrary Lua or JavaScript code.

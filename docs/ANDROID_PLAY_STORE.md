@@ -24,12 +24,12 @@ Explore three hardware-accelerated 3D Capybara worlds in one lightweight, offlin
 
 Built for smooth 60 FPS mobile and desktop play with WebGL2 PBR graphics, touch and keyboard controls, full offline support, full-profile JSON save backups, optional zero-server cloud sync, and zero ads or tracking.
 
-### Release Notes (`v1.4.2`)
+### Release Notes
 
-- Full-profile v2 Save Export/Import in both Basic and Advanced Settings with drag-and-drop JSON support and side-by-side restore confirmation.
-- Direct client-side Google Drive cloud save sync via Google Identity Services (`VITE_GOOGLE_CLIENT_ID`, `drive.file` minimal scope, in-memory token caching, zero Firebase SDK or API keys) with `Cross-Origin-Opener-Policy: same-origin-allow-popups` for popup callbacks and Google profile avatars, plus native Android Google Play Games Services v2 bridge support.
-- Instant first-interaction resume and clean host-window focus handoff when embedded in preview iframes.
-- Android home-screen shortcuts for Infinite Zoom, Forest Games, and Capytorio.
+- Unified **Capypedia** Help & Encyclopedia across Infinite Zoom, Forest Games, and Capytorio (combining About CapyGame, all 5 Interactive Tutorials, and the full Capytorio item/recipe/machine/tech catalog with instant search and Back/Forward history).
+- Smart Starter-Factory Autopilot tutorial, unified Inventory & Crafting drawer, mobile 450 ms long-press Capypedia inspection, and contextual Help actions.
+- Multi-tab local save conflict protection (`capy_game_save_meta_v1`), full-profile v2 JSON Save Export/Import with drag-and-drop and side-by-side confirmation, and optional zero-server Google Drive / Play Games cloud sync.
+- Optional anonymous in-game **Send Feedback** form, instant first-interaction resume, and Android home-screen shortcuts for Infinite Zoom, Forest Games, and Capytorio.
 
 ---
 
@@ -78,7 +78,7 @@ Pure Chrome TWAs cannot call Android's native `com.google.android.gms:play-servi
 
 ## 4. Data Safety & Privacy Declarations
 
-CapyGame runs 100% client-side with zero developer backend servers, analytics SDKs, or ad networks.
+CapyGame runs 100% client-side with zero game or account backend servers, zero analytics SDKs, and zero ad networks (only an optional stateless anonymous feedback relay when a player submits **Send Feedback**).
 
 | Build Configuration | Play Console Data Safety Declaration |
 | :--- | :--- |

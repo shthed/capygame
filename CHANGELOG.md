@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.1] - 2026-11-30
+
+- Added dedicated [`CAPYTORIO.md`](./CAPYTORIO.md) documenting the complete Capytorio subgame architecture, lazy-loaded Vite chunk boundaries, Factorio Lua recipes/techs, WASM Nauvis mapgen, Smart Starter-Factory Autopilot tutorial, unified Capypedia/HUD drawers, controls, persistence, and unit tests.
+- Upgraded `AGENTS.md` with Node 22 `.unref?.()` test hygiene, cross-chunk modal isolation rules, clean-room `capyboop/capygame` mirror guardrails, `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0` licensing policy, multi-tab save safety, lockfile hygiene, and task-sizing guidance.
+- Audited and synchronized all CapyGame project documentation (`GAME.md`, `TESTING.md`, `TODO.md`, `CONTRIBUTING.md`, `SUPPORT.md`, `SECURITY.md`, `README.md`, `docs/ANDROID_PLAY_STORE.md`, and `public/privacy.html`), fixing modal filenames, adding missing module/settings rows (`masterVolume`, `sfxVolume`, `musicVolume`, `uiSoundsEnabled`, `'mist'`, `gpuBloomStrength`), updating CI timeout/concurrency docs, and documenting `capy_game_last_route_v1` and `capy_last_route` in Privacy Policy Section 2 with matching regression tests in `SaveAndCloudSync.test.ts`.
+
 ## [1.31.0] - 2026-11-30
 
 - Combined the **About CapyGame** and **Interactive Tutorials** pages directly into **Capypedia** as native entries under a new **Guide** category (`CapytorioPedia.ts`, `CapytorioPediaView.tsx`, `CapytorioStateGuard.ts`), accessible across Infinite Zoom, Forest Games, and Capytorio from a single lazily loaded Capypedia modal in `CapyGameView.tsx`.
