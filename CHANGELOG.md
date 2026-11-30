@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.4] - 2026-11-30
+
+- Added modular unit-test scripts (`test:unit:core`, `test:unit:universe`, `test:unit:capytorio`, `test:unit:tutorial:soak`) and a smart changed-file test runner (`npm run test:changed` via `scripts/test-changed.mjs`) so local development only runs relevant suites while keeping full CI coverage intact.
+- Sped up `CapytorioStarterTutorial.test.ts` by running a single fresh random Nauvis seed per execution (logged for reproducibility and overridable deterministically via `CAPY_TUTORIAL_SEED=<N>`), with the full 25-seed / 5-preset soak available on demand via `npm run test:unit:tutorial:soak` (`CAPY_TUTORIAL_FULL_SEEDS=1`).
+
 ## [1.31.3] - 2026-11-30
 
 - Fixed Capytorio Assembling Machines (as well as Furnaces and Mining Drills) appearing to keep working indefinitely when their output buffer is full due to a backed-up belt (`CapytorioFactoryEngine.ts`, `CapytorioMeshBuilder.ts`): stopped walk-by auto-pickup (`collectFromNearbyChestsAndOutputs`) from silently draining Assembling Machine and Furnace outputs while standing nearby, made output inserters check the exact perpendicular far belt lane before picking up items, reset `craftProgress` cleanly to `0` as soon as the output buffer hits capacity, and froze 3D gears, press heads, drill augers, and status lamps until space opens up.
