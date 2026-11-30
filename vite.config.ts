@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.32.0';
+      : '1.33.0';
   } catch {
-    return '1.32.0';
+    return '1.33.0';
   }
 })();
 
@@ -155,7 +155,9 @@ export default defineConfig(({ command }) => {
             if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||
               norm.includes('/src/capygame/engine/CapytorioAltIconRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioVariantModels.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioPowerWireRenderer.ts')
             ) {
               return 'feature-capytorio-3d';
             }

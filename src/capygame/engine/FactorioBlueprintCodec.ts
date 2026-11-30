@@ -970,7 +970,7 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: 9, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 3 },
   { gx: 7, gz: 8, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
 
-  // 5. SW Coal Power Plant (covers coal around -5.5, 5.5 -> feeds 4 Steam Engines = 24 MW)
+  // 5. SW Coal Power Plant (covers coal around -5.5, 5.5 -> feeds 4 Steam Engines = 3.6 MW wired into the UFO Hub)
   { gx: -8, gz: 4, toolId: 'electric_mining_drill', baseType: 'drill', dir: 2 },
   { gx: -7, gz: 7, toolId: 'transport_belt', baseType: 'belt', dir: 2 },
   { gx: -7, gz: 8, toolId: 'transport_belt', baseType: 'belt', dir: 1 },
@@ -987,8 +987,10 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: 4, gz: 8, toolId: 'transport_belt', baseType: 'belt', dir: 1 },
   { gx: 5, gz: 8, toolId: 'transport_belt', baseType: 'belt', dir: 1 },
   { gx: -4, gz: 9, toolId: 'inserter', baseType: 'inserter', dir: 2 },
+  { gx: -3, gz: 9, toolId: 'small_electric_pole', baseType: 'chest', dir: 0 },
   { gx: -1, gz: 9, toolId: 'inserter', baseType: 'inserter', dir: 2 },
   { gx: 2, gz: 9, toolId: 'inserter', baseType: 'inserter', dir: 2 },
+  { gx: 3, gz: 9, toolId: 'small_electric_pole', baseType: 'chest', dir: 0 },
   { gx: 5, gz: 9, toolId: 'inserter', baseType: 'inserter', dir: 2 },
   { gx: -5, gz: 10, toolId: 'steam_engine', baseType: 'generator', dir: 2 },
   { gx: -2, gz: 10, toolId: 'steam_engine', baseType: 'generator', dir: 2 },

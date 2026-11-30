@@ -20,6 +20,7 @@ import {
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   buildChestStorageSlots,
+  formatCapytorioPowerMw,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
   type CapytorioItemId,
@@ -339,11 +340,18 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (m) {
       let compactStat: string = m.status;
-      if (m.type === 'generator') {
-        compactStat =
-          m.isFuelGenerator === false || m.fuelTimer > 0
-            ? `${m.powerSupplyMw.toFixed(1)}MW`
-            : 'No Fuel';
+      if (m.isElectricPole) {
+        const satPct = info.electricNetwork ? Math.round(info.electricNetwork.satisfaction01 * 100) : 0;
+        compactStat = `${m.poleSupplyArea ?? '5×5'} · ${satPct}%`;
+      } else if (m.type === 'generator') {
+        if (m.variantItemId === 'accumulator') {
+          compactStat = `${(m.accumulatorEnergyMj ?? 0).toFixed(1)}/${(m.accumulatorCapacityMj ?? 5).toFixed(0)} MJ`;
+        } else {
+          compactStat =
+            m.isFuelGenerator === false || m.fuelTimer > 0
+              ? formatCapytorioPowerMw(m.powerSupplyMw)
+              : 'No Fuel';
+        }
       } else if (m.type === 'inserter' && m.isFunctionalInserter !== false) {
         compactStat = m.holdingItem
           ? getCapytorioItemMeta(m.holdingItem).shortName
@@ -637,12 +645,56 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 </div>
                 <span className="text-[#a3aab7] shrink-0 text-[9px]">
                   {m.width}×{m.height} · {DIR_LABELS[m.dir] ?? 'E'}
-                  {m.type === 'generator'
-                    ? ` · ${m.powerSupplyMw.toFixed(1)}MW`
-                    : m.powerDemandMw > 0
-                      ? ` · ${m.powerDemandMw.toFixed(1)}MW`
-                      : ''}
+                  {m.isElectricPole
+                    ? ` · ${m.poleSupplyArea ?? '5×5'}`
+                    : m.type === 'generator'
+                      ? m.variantItemId === 'accumulator'
+                        ? ` · ${(m.accumulatorEnergyMj ?? 0).toFixed(1)}MJ`
+                        : ` · ${formatCapytorioPowerMw(m.powerSupplyMw)}`
+                      : m.powerDemandMw > 0
+                        ? ` · ${formatCapytorioPowerMw(m.powerDemandMw)}`
+                        : ''}
                 </span>
+              </div>
+            )}
+
+            {/* Electric Pole Network Compact Summary */}
+            {m && m.isElectricPole && info.electricNetwork && (
+              <div className="px-1.5 py-1 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#c4c9d4]">
+                  <span>Net #{info.electricNetwork.networkId}</span>
+                  <span className="text-[#7dd3fc]">
+                    {m.poleSupplyArea ?? '5×5'} · {m.poleWireReach ?? 7.5}m wire
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[8.5px]">
+                  <span className="text-[#9aa0ac]">Satisfaction</span>
+                  <span
+                    className={
+                      info.electricNetwork.satisfaction01 >= 0.99
+                        ? 'text-[#7ce680] font-bold'
+                        : info.electricNetwork.satisfaction01 >= 0.5
+                          ? 'text-[#f4b054] font-bold'
+                          : 'text-[#fca5a5] font-bold'
+                    }
+                  >
+                    {Math.round(info.electricNetwork.satisfaction01 * 100)}% (
+                    {formatCapytorioPowerMw(info.electricNetwork.totalDemandMw)}/
+                    {formatCapytorioPowerMw(info.electricNetwork.maxCapacityMw)})
+                  </span>
+                </div>
+                <div className="h-1 w-full bg-[#0b0d10] overflow-hidden">
+                  <div
+                    className={
+                      info.electricNetwork.satisfaction01 >= 0.99
+                        ? 'h-full bg-[#45b649]'
+                        : info.electricNetwork.satisfaction01 >= 0.5
+                          ? 'h-full bg-[#e58926]'
+                          : 'h-full bg-[#ef4444]'
+                    }
+                    style={{ width: `${Math.round(info.electricNetwork.satisfaction01 * 100)}%` }}
+                  />
+                </div>
               </div>
             )}
 
@@ -818,28 +870,47 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     <div className="flex items-center justify-between font-mono tabular-nums text-[8.5px] text-[#c4c9d4]">
                       <span className="truncate">
                         {m.type === 'generator'
-                          ? m.isFuelGenerator === false
-                            ? 'Fuel-Free'
-                            : m.fuelTimer > 0
-                              ? `Burn ${m.fuelTimer.toFixed(1)}s`
-                              : 'Needs fuel'
+                          ? m.variantItemId === 'accumulator'
+                            ? 'Charge'
+                            : m.isFuelGenerator === false
+                              ? 'Fuel-Free'
+                              : m.fuelTimer > 0
+                                ? `Burn ${m.fuelTimer.toFixed(1)}s`
+                                : 'Needs fuel'
                           : m.recipeName ?? m.type}
                       </span>
                       <span className="shrink-0">
                         {m.type === 'generator'
-                          ? `${m.powerSupplyMw.toFixed(1)}MW`
+                          ? m.variantItemId === 'accumulator'
+                            ? `${(m.accumulatorEnergyMj ?? 0).toFixed(1)}/${(m.accumulatorCapacityMj ?? 5).toFixed(0)} MJ`
+                            : formatCapytorioPowerMw(m.powerSupplyMw)
                           : `${Math.round(m.craftProgress * 100)}%`}
                       </span>
                     </div>
                     <div className="h-1 w-full bg-[#0b0d10] overflow-hidden">
                       <div
-                        className={m.type === 'generator' ? 'h-full bg-[#e58926]' : 'h-full bg-[#45b649]'}
+                        className={
+                          m.variantItemId === 'accumulator'
+                            ? 'h-full bg-[#38bdf8]'
+                            : m.type === 'generator'
+                              ? 'h-full bg-[#e58926]'
+                              : 'h-full bg-[#45b649]'
+                        }
                         style={{
                           width: `${
                             m.type === 'generator'
-                              ? m.isFuelGenerator === false
-                                ? 100
-                                : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
+                              ? m.variantItemId === 'accumulator'
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      ((m.accumulatorEnergyMj ?? 0) /
+                                        Math.max(0.1, m.accumulatorCapacityMj ?? 5)) *
+                                        100
+                                    )
+                                  )
+                                : m.isFuelGenerator === false
+                                  ? 100
+                                  : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
                               : Math.round(m.craftProgress * 100)
                           }%`,
                         }}

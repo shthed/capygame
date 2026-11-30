@@ -109,6 +109,7 @@ interface RawMaterialRequirement {
   iron_plate: number;
   copper_plate: number;
   stone: number;
+  wood: number;
 }
 
 function resolveTutorialToolId(
@@ -119,7 +120,7 @@ function resolveTutorialToolId(
 }
 
 /**
- * Expands the exact raw materials (`iron_plate`, `copper_plate`, `stone`) needed to pocket-craft
+ * Expands the exact raw materials (`iron_plate`, `copper_plate`, `stone`, `wood`) needed to pocket-craft
  * `count` units of `itemId` recursively from Factorio 2.1.25 `RECIPE_BY_ID`, honoring exact batch
  * outputs (`transport_belt` x2, `underground_belt` x2, `copper_cable` x2 surplus, `iron_gear_wheel` 2:1).
  */
@@ -127,7 +128,7 @@ export function computeRawMaterialsForItem(
   itemId: CapytorioItemId,
   count: number = 1
 ): RawMaterialRequirement {
-  const req: RawMaterialRequirement = { iron_plate: 0, copper_plate: 0, stone: 0 };
+  const req: RawMaterialRequirement = { iron_plate: 0, copper_plate: 0, stone: 0, wood: 0 };
   if (count <= 0) return req;
   const surplus = new Map<CapytorioItemId, number>();
   const visiting = new Set<CapytorioItemId>();
@@ -153,6 +154,10 @@ export function computeRawMaterialsForItem(
     }
     if (id === 'stone') {
       req.stone += needed;
+      return;
+    }
+    if (id === 'wood') {
+      req.wood += needed;
       return;
     }
 
@@ -205,6 +210,7 @@ type ResourceSubGoal =
       stallSec: number;
     }
   | { kind: 'mine_ore'; resource: StarterResourceType; tile: GridCoord; targetPocketCount: number }
+  | { kind: 'harvest_wood'; tile: GridCoord; targetPocketCount: number }
   | {
       kind: 'smelt_plate';
       ore: 'iron_ore' | 'copper_ore';
@@ -1285,7 +1291,7 @@ export class CapytorioStarterTutorialRunner {
    * so the Capybara stocks up once per phase from Iron chests instead of ping-ponging!
    */
   private computeRemainingPhaseMaterialNeeds(): RawMaterialRequirement {
-    const totalReq: RawMaterialRequirement = { iron_plate: 0, copper_plate: 0, stone: 0 };
+    const totalReq: RawMaterialRequirement = { iron_plate: 0, copper_plate: 0, stone: 0, wood: 0 };
     if (!this.plan) return totalReq;
     const phase = this.plan.phases[this.phaseIndex];
     if (!phase) return totalReq;
@@ -1364,9 +1370,29 @@ export class CapytorioStarterTutorialRunner {
       totalReq.iron_plate += req.iron_plate;
       totalReq.copper_plate += req.copper_plate;
       totalReq.stone += req.stone;
+      totalReq.wood += req.wood;
     }
 
     return totalReq;
+  }
+
+  private findNearestTreeTile(originGx: number, originGz: number, maxRadius: number = 80): GridCoord | null {
+    if (this.engine.hasTreeAt(originGx, originGz)) {
+      return { gx: originGx, gz: originGz };
+    }
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const gx = originGx + dx;
+          const gz = originGz + dz;
+          if (this.engine.hasTreeAt(gx, gz)) {
+            return { gx, gz };
+          }
+        }
+      }
+    }
+    return null;
   }
 
   private findNearbyOreTile(resource: StarterResourceType, origin: GridCoord): GridCoord | null {
@@ -1425,10 +1451,10 @@ export class CapytorioStarterTutorialRunner {
       return true;
     }
 
-    // Pre-looted UFO fallback for tech-locked buildings (e.g. Electric furnace):
-    // If the player already emptied the UFO Landing Pad before clicking Start, adopt pocket stock
-    // instead of deadlocking trying to craft a locked recipe.
-    if (!this.engine.isRecipeUnlocked(toolId)) {
+    // Pre-looted UFO fallback for tech-locked or UFO-stocked buildings (Electric furnace, Small electric pole):
+    // Collect UFO stock or adopt pocket stock first; if Small electric poles still run out on a sprawling seed,
+    // fall through seamlessly to harvest Wood from nearby grove trees and pocket-craft extra poles.
+    if (!this.engine.isRecipeUnlocked(toolId) || toolId === 'small_electric_pole') {
       if (this.engine.getLandingPadItemCount(toolId) > 0) {
         this.subGoal = { kind: 'collect_pad' };
         this.setDetail(`Collecting ${getCapytorioItemMeta(toolId).name} from UFO Landing Pad`);
@@ -1448,11 +1474,13 @@ export class CapytorioStarterTutorialRunner {
       if (haveBudget >= neededQty) {
         return true;
       }
-      this.status = 'blocked';
-      this.blockedReason = `No ${getCapytorioItemMeta(toolId).name} available in pocket or UFO Landing Pad.`;
-      this.actionDetail = this.blockedReason;
-      this.emitSnapshotNow();
-      return false;
+      if (!this.engine.isRecipeUnlocked(toolId)) {
+        this.status = 'blocked';
+        this.blockedReason = `No ${getCapytorioItemMeta(toolId).name} available in pocket or UFO Landing Pad.`;
+        this.actionDetail = this.blockedReason;
+        this.emitSnapshotNow();
+        return false;
+      }
     }
 
     const shortfallUnits = neededQty - haveBudget;
@@ -1522,9 +1550,29 @@ export class CapytorioStarterTutorialRunner {
       skipSupplyChestItem !== undefined || this.reactiveQueue.length > 0
         ? actionReq
         : this.computeRemainingPhaseMaterialNeeds();
+    const targetWood = Math.max(actionReq.wood, phaseReq.wood);
     const targetStone = Math.max(actionReq.stone, phaseReq.stone);
     const targetCopper = Math.max(actionReq.copper_plate, phaseReq.copper_plate);
     const targetIron = Math.max(actionReq.iron_plate, phaseReq.iron_plate);
+
+    // Check Wood shortfall first (for extra Small electric poles on sprawling Nauvis seeds)
+    const pocketWood = this.engine.getPocketItemCount('wood');
+    if (targetWood > 0 && pocketWood < targetWood) {
+      this.host.getHeroLocalPos(this.heroPosScratch);
+      const heroGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
+      const heroGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
+      const treeTile = this.findNearestTreeTile(heroGx, heroGz, 96);
+      if (treeTile) {
+        this.subGoal = {
+          kind: 'harvest_wood',
+          tile: treeTile,
+          targetPocketCount: targetWood,
+        };
+        this.setDetail(`Harvesting Wood from nearby grove tree (need ${targetWood})`);
+        this.snapshotDirty = true;
+        return false;
+      }
+    }
 
     // Check Stone shortfall first — collect from our 2-drill Stone Iron chest once built!
     const pocketStone = this.engine.getPocketItemCount('stone');
@@ -1800,7 +1848,28 @@ export class CapytorioStarterTutorialRunner {
     }
     if (candidates.length === 0) return null;
 
-    // Strongly prefer a furnace with plates already buffered or NOT draining directly onto a belt
+    const isPoweredFurnace = (gx: number, gz: number): boolean => {
+      const m = this.engine.getMachineAt(gx, gz);
+      if (!m) return false;
+      if (m.variantItemId === 'stone_furnace' || m.variantItemId === 'steel_furnace') return true;
+      return (m.powerSatisfaction01 ?? 0) > 0.01;
+    };
+
+    // Pass 1: Powered furnace with plates already buffered or NOT draining directly onto a belt
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (!isPoweredFurnace(c.gx, c.gz)) continue;
+      const m = this.engine.getMachineAt(c.gx, c.gz);
+      if (m && ((m.outputBuffer[plate] ?? 0) > 0 || !this.isFurnaceDrainedToBelt(c.gx, c.gz))) {
+        return c;
+      }
+    }
+    // Pass 2: Any powered furnace
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (isPoweredFurnace(c.gx, c.gz)) return c;
+    }
+    // Pass 3: Fallback to any furnace with buffered output or non-belt-draining
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
       const m = this.engine.getMachineAt(c.gx, c.gz);
@@ -2014,6 +2083,45 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
+    if (goal.kind === 'harvest_wood') {
+      const haveWood = this.engine.getPocketItemCount('wood');
+      if (haveWood >= goal.targetPocketCount) {
+        this.subGoal = null;
+        return;
+      }
+      if (!this.engine.hasTreeAt(goal.tile.gx, goal.tile.gz)) {
+        const nextTree = this.findNearestTreeTile(goal.tile.gx, goal.tile.gz, 96);
+        if (!nextTree) {
+          this.subGoal = null;
+          return;
+        }
+        goal.tile = nextTree;
+      }
+      this.host.setSelectedTool?.('mine');
+      const arrived = this.setWalkGoalToGrid(goal.tile.gx, goal.tile.gz, 4.2, 'mine');
+      if (!arrived) {
+        this.setDetail(`Walking to grove tree for Wood (${haveWood}/${goal.targetPocketCount})`);
+        return;
+      }
+      this.setDetail(`Harvesting Wood (${haveWood}/${goal.targetPocketCount})`);
+      if (this.actionCooldownSec > 0) return;
+      const mined = this.engine.handMineAt(goal.tile.gx, goal.tile.gz, 2);
+      if (mined) {
+        this.oreHandMined += 2;
+        this.host.onHandMineStrike?.(goal.tile.gx, goal.tile.gz, mined);
+        this.actionCooldownSec = 0.36;
+        this.snapshotDirty = true;
+      } else {
+        const nextTree = this.findNearestTreeTile(goal.tile.gx, goal.tile.gz, 96);
+        if (nextTree) {
+          goal.tile = nextTree;
+        } else {
+          this.subGoal = null;
+        }
+      }
+      return;
+    }
+
     if (goal.kind === 'smelt_plate') {
       const havePlate = this.engine.getPocketItemCount(goal.plate);
       if (havePlate >= goal.targetPocketCount) {
@@ -2042,6 +2150,56 @@ export class CapytorioStarterTutorialRunner {
       if (!furnace || furnace.type !== 'furnace') {
         this.subGoal = null;
         return;
+      }
+
+      // If borrowing an unpowered pre-existing Electric furnace, wire Small electric poles to power it
+      if (
+        furnace.variantItemId !== 'stone_furnace' &&
+        furnace.variantItemId !== 'steel_furnace' &&
+        (furnace.powerSatisfaction01 ?? 0) <= 0.01 &&
+        this.engine.getPocketItemCount('small_electric_pole') > 0
+      ) {
+        const net = this.engine.electricNetwork;
+        const fCx = furnace.gx + 1;
+        const fCz = furnace.gz + 1;
+        let bestNode = net.nodes[0];
+        let bestMargin = Infinity;
+        for (let ni = 0; ni < net.nodes.length; ni++) {
+          const nd = net.nodes[ni];
+          if (nd.networkId !== 1) continue;
+          const reach = nd.nodeId < 0 ? nd.maxWireDistance : Math.min(nd.maxWireDistance, 7.5);
+          const margin = Math.hypot(fCx - nd.cx, fCz - nd.cz) - reach;
+          if (margin < bestMargin) {
+            bestMargin = margin;
+            bestNode = nd;
+          }
+        }
+        if (bestNode) {
+          const reach = bestNode.nodeId < 0 ? bestNode.maxWireDistance : Math.min(bestNode.maxWireDistance, 7.5);
+          const dist = Math.hypot(fCx - bestNode.cx, fCz - bestNode.cz);
+          const stepDist = Math.min(Math.max(1, dist - 2.0), reach - 0.35);
+          const targetGx = Math.round(bestNode.cx + ((fCx - bestNode.cx) / Math.max(0.01, dist)) * stepDist);
+          const targetGz = Math.round(bestNode.cz + ((fCz - bestNode.cz) / Math.max(0.01, dist)) * stepDist);
+          let placed = false;
+          for (let rad = 0; rad <= 3 && !placed; rad++) {
+            for (let dx = -rad; dx <= rad && !placed; dx++) {
+              for (let dz = -rad; dz <= rad && !placed; dz++) {
+                const px = targetGx + dx;
+                const pz = targetGz + dz;
+                if (Math.hypot(px - bestNode.cx, pz - bestNode.cz) > reach - 0.1) continue;
+                const res = this.engine.placeMachine('small_electric_pole', px, pz, 0);
+                if (res.ok) {
+                  placed = true;
+                  this.acquiredBudget.small_electric_pole = Math.max(
+                    0,
+                    (this.acquiredBudget.small_electric_pole ?? 1) - 1
+                  );
+                }
+              }
+            }
+          }
+          if (placed) return;
+        }
       }
 
       const shortage = goal.targetPocketCount - havePlate;

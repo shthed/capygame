@@ -7,6 +7,7 @@ import {
 import {
   FACTORIO_DAY_HOURS_PER_SEC,
   computeDayNightAtmosphereRig,
+  computeFactorioSolarOutput01,
   evaluatePlayAreaCutoutSightlineAlpha,
   getFactorioDayPhaseLabel,
 } from './gpu/FramePerformanceGovernor';
@@ -2639,6 +2640,10 @@ export class RealisticWorldEnvironment {
   // ============================================================================
   public getDayPhaseLabel(): string {
     return getFactorioDayPhaseLabel(this.timeOfDayHours);
+  }
+
+  public getSolarOutput01(): number {
+    return computeFactorioSolarOutput01(this.timeOfDayHours);
   }
 
   public getWeatherLabel(): string {

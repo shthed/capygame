@@ -807,6 +807,27 @@ export function getFactorioDayPhaseLabel(timeOfDayHours: number): string {
   return 'Starlight Night';
 }
 
+/**
+ * Exact Factorio 2.1.25 solar panel output multiplier [0..1] across the 7-minute (420s) Nauvis cycle:
+ * - Full Day (06:00..18:00): 1.0 (100% output)
+ * - Dusk     (18:00..22:48): linear ramp 1.0 -> 0.0
+ * - Night    (22:48..01:12): 0.0 (0% output)
+ * - Dawn     (01:12..06:00): linear ramp 0.0 -> 1.0
+ */
+export function computeFactorioSolarOutput01(timeOfDayHours: number): number {
+  const h = ((timeOfDayHours % 24) + 24) % 24;
+  if (h >= FACTORIO_DAY_START_HOUR && h < FACTORIO_DUSK_START_HOUR) {
+    return 1.0;
+  }
+  if (h >= FACTORIO_DUSK_START_HOUR && h < FACTORIO_NIGHT_START_HOUR) {
+    return 1.0 - (h - FACTORIO_DUSK_START_HOUR) / (FACTORIO_NIGHT_START_HOUR - FACTORIO_DUSK_START_HOUR);
+  }
+  if (h >= FACTORIO_DAWN_START_HOUR && h < FACTORIO_DAY_START_HOUR) {
+    return (h - FACTORIO_DAWN_START_HOUR) / (FACTORIO_DAY_START_HOUR - FACTORIO_DAWN_START_HOUR);
+  }
+  return 0.0;
+}
+
 export function computeDayNightAtmosphereRig(
   timeOfDayHours: number,
   cloudCover: number,

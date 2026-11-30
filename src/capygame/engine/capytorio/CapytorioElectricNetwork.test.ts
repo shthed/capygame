@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
+  CAPYTORIO_ELECTRIC_POLE_SPECS,
+  CAPYTORIO_LANDING_PAD_STARTER_ITEMS,
+  TECH_BY_ID,
+  formatCapytorioPowerMw,
+  getCapytorioBaseFootprint,
+  isCapytorioElectricPoleVariant,
+} from '../CapytorioData.ts';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine.ts';
+import { computePoleSupplyBounds } from './CapytorioElectricNetwork.ts';
+import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
+import { computeFactorioSolarOutput01 } from '../gpu/FramePerformanceGovernor.ts';
+
+test('Factorio 2.1.25 pole specs, 2x2 big electric pole footprint, supply bounds, and power techs', () => {
+  assert.equal(isCapytorioElectricPoleVariant('small_electric_pole'), true);
+  assert.equal(isCapytorioElectricPoleVariant('medium_electric_pole'), true);
+  assert.equal(isCapytorioElectricPoleVariant('big_electric_pole'), true);
+  assert.equal(isCapytorioElectricPoleVariant('substation'), true);
+  assert.equal(isCapytorioElectricPoleVariant('iron_chest'), false);
+
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'small_electric_pole'), { width: 1, height: 1 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'medium_electric_pole'), { width: 1, height: 1 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'big_electric_pole'), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'substation'), { width: 2, height: 2 });
+
+  const b = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0, cx: 0, cz: 0 };
+  computePoleSupplyBounds(10, 10, 1, 1, CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.supplyAreaDistance, b);
+  assert.equal(b.maxGx - b.minGx + 1, 5, 'Small electric pole must cover 5x5 tiles');
+  assert.equal(b.maxGz - b.minGz + 1, 5);
+
+  computePoleSupplyBounds(10, 10, 1, 1, CAPYTORIO_ELECTRIC_POLE_SPECS.medium_electric_pole.supplyAreaDistance, b);
+  assert.equal(b.maxGx - b.minGx + 1, 7, 'Medium electric pole must cover 7x7 tiles');
+
+  computePoleSupplyBounds(10, 10, 2, 2, CAPYTORIO_ELECTRIC_POLE_SPECS.big_electric_pole.supplyAreaDistance, b);
+  assert.equal(b.maxGx - b.minGx + 1, 4, 'Big electric pole must cover 4x4 tiles');
+
+  computePoleSupplyBounds(10, 10, 2, 2, CAPYTORIO_ELECTRIC_POLE_SPECS.substation.supplyAreaDistance, b);
+  assert.equal(b.maxGx - b.minGx + 1, 18, 'Substation must cover 18x18 tiles');
+
+  assert.ok((CAPYTORIO_LANDING_PAD_STARTER_ITEMS.small_electric_pole ?? 0) >= 24);
+  assert.ok(TECH_BY_ID.has('electric_energy_distribution_2'), 'Must include electric-energy-distribution-2 tech');
+  assert.ok(TECH_BY_ID.has('electric_energy_accumulators'), 'Must include electric-energy-accumulators tech');
+  assert.equal(formatCapytorioPowerMw(0.09), '90 kW');
+  assert.equal(formatCapytorioPowerMw(0.9), '900 kW');
+  assert.equal(formatCapytorioPowerMw(40), '40.0 MW');
+});
+
+function givePocketItems(engine: CapytorioFactoryEngine, items: Record<string, number>): void {
+  const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  for (const [k, v] of Object.entries(items)) {
+    pocket[k] = (pocket[k] ?? 0) + v;
+  }
+}
+
+test('UFO Landing Pad acts as 18x18 built-in Substation hub; distant machines halt with No Power until wired by poles', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    electric_furnace: 10,
+    stone_furnace: 4,
+    small_electric_pole: 20,
+  });
+
+  // 1. Electric furnace inside UFO Landing Pad 18x18 supply zone (at x=5, z=0) runs at 100% power
+  const nearRes = engine.placeMachine('electric_furnace', 5, 0, 2);
+  assert.equal(nearRes.ok, true);
+  const nearFurnace = nearRes.machine!;
+  nearFurnace.inputBuffer.iron_ore = 4;
+
+  // 2. Electric furnace far outside UFO supply zone (at x=24, z=0) halts with No Power
+  const farRes = engine.placeMachine('electric_furnace', 24, 0, 2);
+  assert.equal(farRes.ok, true);
+  const farFurnace = farRes.machine!;
+  farFurnace.inputBuffer.iron_ore = 4;
+
+  // 3. Burner Stone furnace far outside pole coverage (at x=28, z=0) still smelts with zero electricity
+  const stoneRes = engine.placeMachine('stone_furnace', 28, 0, 2);
+  assert.equal(stoneRes.ok, true);
+  const stoneFurnace = stoneRes.machine!;
+  stoneFurnace.inputBuffer.iron_ore = 4;
+
+  for (let i = 0; i < 40; i++) engine.step(0.1);
+  assert.ok((nearFurnace.outputBuffer.iron_plate ?? 0) >= 1, 'Near electric furnace inside UFO hub must smelt');
+  assert.equal(farFurnace.outputBuffer.iron_plate ?? 0, 0, 'Unpowered distant electric furnace must halt');
+  assert.equal(farFurnace.craftProgress, 0);
+  assert.equal(engine.inspectTileSnapshot(24, 0).machine?.status, 'No Power');
+  assert.ok(engine.unpoweredMachineCount >= 1);
+  assert.ok((stoneFurnace.outputBuffer.iron_plate ?? 0) >= 1, 'Burner stone furnace must smelt without electric power');
+
+  // 4. Wire Small electric poles from UFO hub (18-tile reach) to the distant furnace at (24, 0)
+  assert.equal(engine.placeMachine('small_electric_pole', 16, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('small_electric_pole', 22, 0, 0).ok, true);
+  assert.ok(engine.electricNetwork.wires.length >= 2, 'Poles must auto-wire to UFO hub and each other');
+
+  for (let i = 0; i < 40; i++) engine.step(0.1);
+  assert.ok((farFurnace.outputBuffer.iron_plate ?? 0) >= 1, 'Distant electric furnace must smelt once wired');
+  assert.equal(engine.unpoweredMachineCount, 0);
+
+  const netSnap = engine.getElectricNetworkSnapshot(1);
+  assert.ok(netSnap !== null);
+  assert.equal(netSnap!.hasLandingPad, true);
+  assert.equal(netSnap!.poleCount, 2);
+  assert.equal(netSnap!.satisfaction01, 1);
+  assert.ok(netSnap!.producers.some((p) => p.variantId === 'landing_pad'));
+  assert.ok(netSnap!.consumers.some((c) => c.variantId === 'electric_furnace'));
+});
+
+test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discharge on isolated network', () => {
+  // Verify Factorio 2.1.25 solar curve at exact cycle phases
+  assert.equal(computeFactorioSolarOutput01(12.0), 1.0, 'Noon must be 100% solar');
+  assert.ok(Math.abs(computeFactorioSolarOutput01(20.4) - 0.5) < 0.01, 'Mid-Dusk (20:24) must be 50% solar');
+  assert.equal(computeFactorioSolarOutput01(23.5), 0.0, 'Night must be 0% solar');
+  assert.ok(Math.abs(computeFactorioSolarOutput01(3.6) - 0.5) < 0.01, 'Mid-Dawn (03:36) must be 50% solar');
+
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    substation: 2,
+    solar_panel: 10,
+    accumulator: 2,
+    assembling_machine_1: 2,
+  });
+
+  // Build isolated network #2 far from UFO Landing Pad (at x=60, z=0)
+  const sub = engine.placeMachine('substation', 60, 0, 0);
+  assert.equal(sub.ok, true);
+  const subId = sub.machine!.id;
+
+  // 4 Solar panels = 240 kW daytime peak; 1 Accumulator = 5 MJ / 300 kW; 1 Assembler = 75 kW load
+  assert.equal(engine.placeMachine('solar_panel', 54, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 54, 3, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 54, -3, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 57, 3, 0).ok, true);
+  const accRes = engine.placeMachine('accumulator', 63, 0, 0);
+  assert.equal(accRes.ok, true);
+  const asmRes = engine.placeMachine('assembling_machine_1', 63, 3, 0, 'iron_gear_wheel');
+  assert.equal(asmRes.ok, true);
+  asmRes.machine!.inputBuffer.iron_plate = 20;
+
+  // Daylight: 240 kW solar covers 75 kW assembler + charges accumulator at 165 kW surplus
+  engine.solarOutput01 = 1.0;
+  for (let i = 0; i < 40; i++) engine.step(0.1); // 4 seconds -> ~0.66 MJ charged
+  const netId = engine.electricNetwork.getNodeById(subId)!.networkId;
+  assert.ok(netId > 1, 'Isolated substation at x=60 must form its own electric network');
+  const dayCharge = accRes.machine!.accumulatorEnergyMj ?? 0;
+  assert.ok(dayCharge > 0.5 && dayCharge <= CAPYTORIO_ACCUMULATOR_CAPACITY_MJ, `Accumulator must charge from solar surplus, got ${dayCharge}`);
+
+  // Night: 0% solar -> Accumulator seamlessly discharges to keep assembler at 100% satisfaction
+  engine.solarOutput01 = 0.0;
+  const gearsBeforeNight = asmRes.machine!.outputBuffer.iron_gear_wheel ?? 0;
+  for (let i = 0; i < 20; i++) engine.step(0.1);
+  const nightCharge = accRes.machine!.accumulatorEnergyMj ?? 0;
+  assert.ok(nightCharge < dayCharge, 'Accumulator must discharge during night');
+  assert.equal(asmRes.machine!.powerSatisfaction01, 1, 'Assembler must stay 100% satisfied via accumulator at night');
+  assert.ok((asmRes.machine!.outputBuffer.iron_gear_wheel ?? 0) > gearsBeforeNight, 'Assembler must continue crafting at night on accumulator power');
+
+  // Verify v4 save round-trip preserves accumulatorEnergyMj and rejects legacy v3 saves
+  const serialized = engine.serialize();
+  assert.equal(serialized.version, 4);
+  const accSaved = serialized.machines.find((m) => m.variantItemId === 'accumulator');
+  assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized v4 state must persist accumulatorEnergyMj');
+
+  const legacyV3 = { ...serialized, version: 3 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard must reject legacy v3 saves');
+});
+
+test('Smart electric pole drag auto-spaces poles at max wire reach and drops poles to cover unpowered machines', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    small_electric_pole: 20,
+    electric_furnace: 2,
+  });
+
+  // Place an unpowered electric furnace at (13, 2)
+  assert.equal(engine.placeMachine('electric_furnace', 13, 2, 2).ok, true);
+  engine.step(0.05);
+  assert.equal(engine.unpoweredMachineCount, 1);
+
+  // Drag Small electric pole east from (8, 0) to (26, 0)
+  const session = engine.createSmartPoleDragSession('small_electric_pole', 8, 0);
+  assert.ok(session !== null);
+  assert.equal(session!.placedCount, 1, 'Drag start must place initial pole at (8, 0)');
+
+  const res = engine.stepSmartPoleDrag(session!, 26, 0);
+  assert.equal(res.changed, true);
+  assert.ok(session!.placedCount >= 3 && session!.placedCount <= 5, `Expected auto-spaced chain of 3..5 poles across 18 tiles, got ${session!.placedCount}`);
+
+  engine.step(0.05);
+  assert.equal(engine.unpoweredMachineCount, 0, 'Auto-spaced pole drag must cover passed unpowered electric furnace');
+  assert.equal(engine.electricNetwork.networks.length, 1, 'All auto-spaced poles must remain connected in a single network');
+});

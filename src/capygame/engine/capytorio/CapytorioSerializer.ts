@@ -107,6 +107,10 @@ export function serializeCapytorioEngineState(
       chestSlotLimit: m.chestSlotLimit,
       modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
       integrity: typeof m.integrity === 'number' && m.integrity < 100 ? m.integrity : undefined,
+      accumulatorEnergyMj:
+        m.variantItemId === 'accumulator' && typeof m.accumulatorEnergyMj === 'number' && m.accumulatorEnergyMj > 0
+          ? +m.accumulatorEnergyMj.toFixed(3)
+          : undefined,
       inputBuffer: { ...m.inputBuffer },
       outputBuffer: { ...m.outputBuffer },
       beltItems: m.beltItems.map((bi) => ({
@@ -155,7 +159,7 @@ export function serializeCapytorioEngineState(
         }))
       : undefined;
   return {
-    version: 3,
+    version: 4,
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     spilledItems: spilledOut,
@@ -466,6 +470,14 @@ export function hydrateCapytorioEngineState(
           typeof sm.integrity === 'number' && Number.isFinite(sm.integrity)
             ? Math.max(10, Math.min(100, Math.round(sm.integrity)))
             : undefined,
+        accumulatorEnergyMj:
+          cleanVariant === 'accumulator' &&
+          typeof sm.accumulatorEnergyMj === 'number' &&
+          Number.isFinite(sm.accumulatorEnergyMj)
+            ? Math.max(0, Math.min(5.0, sm.accumulatorEnergyMj))
+            : cleanVariant === 'accumulator'
+              ? 0
+              : undefined,
         inputBuffer: sanitizeItemBuffer(sm.inputBuffer),
         outputBuffer: sanitizeItemBuffer(sm.outputBuffer),
         beltItems: cleanBeltItems,
@@ -612,7 +624,7 @@ export function sanitizeCapytorioSerializedState(
 ): CapytorioSerializedState | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as CapytorioSerializedState;
-  if (candidate.version !== 3 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
+  if (candidate.version !== 4 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
     return undefined;
   }
   const eng = createEngine(candidate);

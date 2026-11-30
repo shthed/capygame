@@ -20,6 +20,7 @@ import {
   Undo2,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
@@ -30,6 +31,7 @@ import {
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
   buildChestStorageSlots,
+  formatCapytorioPowerMw,
   getCapytorioFootprint,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
@@ -39,6 +41,7 @@ import {
   type CapytorioRecipeId,
   type CapytorioTechId,
 } from '../engine/CapytorioData';
+import type { ElectricNetworkInfoSnapshot } from '../engine/capytorio/CapytorioElectricNetwork';
 import {
   CAPYTORIO_ASSEMBLER_OUTPUT_CAP,
   CAPYTORIO_DRILL_OUTPUT_CAP,
@@ -228,6 +231,155 @@ export interface CapytorioHudProps {
   onDownloadSaveBackup?: () => void;
   showToast: (msg: string) => void;
 }
+
+const formatElectricEntityName = (variantId: string): string => {
+  if (variantId === 'landing_pad') return 'UFO Landing Pad';
+  const meta = getCapytorioItemMeta(variantId as CapytorioItemId);
+  return meta?.name ?? variantId.replace(/_/g, ' ');
+};
+
+const ElectricNetworkInfoCard: React.FC<{
+  network: ElectricNetworkInfoSnapshot;
+  poleSupplyArea?: string;
+  poleWireReach?: number;
+}> = React.memo(({ network, poleSupplyArea, poleWireReach }) => {
+  const satPct = Math.round(network.satisfaction01 * 100);
+  const satBarColor =
+    satPct >= 99 ? 'bg-[#45b649]' : satPct >= 50 ? 'bg-[#e58926]' : 'bg-[#ef4444]';
+  const satTextColor =
+    satPct >= 99 ? 'text-[#7ce680]' : satPct >= 50 ? 'text-[#f4b054]' : 'text-[#fca5a5]';
+  const accPct =
+    network.accumulatorCapacityMj > 0
+      ? Math.min(100, Math.round((network.accumulatorChargeMj / network.accumulatorCapacityMj) * 100))
+      : 0;
+
+  return (
+    <div
+      data-testid="capytorio-electric-network-panel"
+      className="p-2 rounded-[2px] bg-[#121417] border border-[#2b303a] space-y-2 text-[10px]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#242830] pb-1">
+        <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-[#38bdf8]">
+          <Zap className="w-3 h-3 text-[#facc15]" />
+          Electric Network #{network.networkId}
+        </span>
+        <span className="font-mono tabular-nums text-[9.5px] text-[#9aa0ac]">
+          {network.poleCount} pole{network.poleCount === 1 ? '' : 's'}
+          {network.hasLandingPad ? ' + Hub' : ''} · {network.connectedMachineCount} linked
+        </span>
+      </div>
+
+      {(poleSupplyArea || poleWireReach) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[9.5px] text-[#c4c9d4]">
+          {poleSupplyArea && (
+            <span>
+              Supply Area: <strong className="text-[#7dd3fc]">{poleSupplyArea}</strong>
+            </span>
+          )}
+          {poleWireReach && (
+            <span>
+              Wire Reach: <strong className="text-[#f4b054]">{poleWireReach} tiles</strong>
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Satisfaction bar */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between font-mono tabular-nums">
+          <span className="text-[#9aa0ac]">Satisfaction</span>
+          <span className={`font-bold ${satTextColor}`}>
+            {satPct}% · {formatCapytorioPowerMw(network.totalDemandMw)} /{' '}
+            {formatCapytorioPowerMw(network.maxCapacityMw)}
+          </span>
+        </div>
+        <div className="h-2 w-full rounded-[1px] bg-[#0b0d10] border border-[#2b2f38] overflow-hidden">
+          <div className={`h-full ${satBarColor}`} style={{ width: `${satPct}%` }} />
+        </div>
+      </div>
+
+      {/* Accumulator & Solar telemetry */}
+      {(network.accumulatorCount > 0 || network.solarMaxMw > 0) && (
+        <div className="space-y-1 pt-0.5">
+          {network.accumulatorCount > 0 && (
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between font-mono tabular-nums text-[9.5px]">
+                <span className="text-[#9aa0ac]">
+                  Accumulators (×{network.accumulatorCount})
+                </span>
+                <span className="text-[#7dd3fc] font-bold">
+                  {network.accumulatorChargeMj.toFixed(1)} / {network.accumulatorCapacityMj.toFixed(0)}{' '}
+                  MJ ({accPct}%)
+                  {Math.abs(network.accumulatorFlowMw) >= 0.001
+                    ? network.accumulatorFlowMw > 0
+                      ? ` · -${formatCapytorioPowerMw(network.accumulatorFlowMw)}`
+                      : ` · +${formatCapytorioPowerMw(-network.accumulatorFlowMw)}`
+                    : ''}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-[1px] bg-[#0b0d10] border border-[#2b2f38] overflow-hidden">
+                <div className="h-full bg-[#38bdf8]" style={{ width: `${accPct}%` }} />
+              </div>
+            </div>
+          )}
+          {network.solarMaxMw > 0 && (
+            <div className="flex items-center justify-between font-mono tabular-nums text-[9.5px] text-[#fde68a]">
+              <span>Solar Daylight Output</span>
+              <span>
+                {Math.round(network.solarOutput01 * 100)}% sun ·{' '}
+                {formatCapytorioPowerMw(network.solarMaxMw)}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Production & Consumption breakdown */}
+      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#242830]">
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[9px] font-mono uppercase tracking-wider text-[#7ce680]">
+            Production ({formatCapytorioPowerMw(network.totalSupplyMw)})
+          </div>
+          {network.producers.length > 0 ? (
+            network.producers.slice(0, 5).map((p) => (
+              <div
+                key={p.variantId}
+                className="flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#dce0e8]"
+              >
+                <span className="truncate">
+                  {formatElectricEntityName(p.variantId)} ×{p.count}
+                </span>
+                <span className="text-[#7ce680] shrink-0">{formatCapytorioPowerMw(p.maxMw)}</span>
+              </div>
+            ))
+          ) : (
+            <div className="text-[9px] text-[#6d7380]">No generators connected</div>
+          )}
+        </div>
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[9px] font-mono uppercase tracking-wider text-[#f4b054]">
+            Consumption ({formatCapytorioPowerMw(network.totalDemandMw)})
+          </div>
+          {network.consumers.length > 0 ? (
+            network.consumers.slice(0, 5).map((c) => (
+              <div
+                key={c.variantId}
+                className="flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#dce0e8]"
+              >
+                <span className="truncate">
+                  {formatElectricEntityName(c.variantId)} ×{c.count}
+                </span>
+                <span className="text-[#f4b054] shrink-0">{formatCapytorioPowerMw(c.maxMw)}</span>
+              </div>
+            ))
+          ) : (
+            <div className="text-[9px] text-[#6d7380]">No active load</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   snap,
@@ -798,16 +950,49 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </div>
                         );
                       })()
+                    ) : inspectedTile?.machine?.isElectricPole && inspectedTile.electricNetwork ? (
+                      <ElectricNetworkInfoCard
+                        network={inspectedTile.electricNetwork}
+                        poleSupplyArea={inspectedTile.machine.poleSupplyArea}
+                        poleWireReach={inspectedTile.machine.poleWireReach}
+                      />
+                    ) : inspectedTile?.machine?.variantItemId === 'accumulator' ? (
+                      (() => {
+                        const curMj = inspectedTile.machine.accumulatorEnergyMj ?? 0;
+                        const capMj = inspectedTile.machine.accumulatorCapacityMj ?? 5.0;
+                        const pct = capMj > 0 ? Math.min(100, Math.round((curMj / capMj) * 100)) : 0;
+                        return (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#7dd3fc]">
+                              <span>
+                                Stored Charge: {curMj.toFixed(2)} / {capMj.toFixed(0)} MJ ({pct}%)
+                              </span>
+                              <span>300 kW max</span>
+                            </div>
+                            <div className="h-2 w-full rounded-[1px] bg-[#0e1013] border border-[#30343d] overflow-hidden">
+                              <div className="h-full bg-[#38bdf8]" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })()
                     ) : (
                       <div className="space-y-1">
+                        {inspectedTile?.machine?.status === 'No Power' && (
+                          <div className="px-2 py-1 rounded-[2px] bg-[#3a1616] border border-[#ef4444]/75 text-[#fca5a5] font-mono text-[10px] flex items-center gap-1.5">
+                            <Zap className="w-3 h-3 text-[#facc15] shrink-0" />
+                            <span>No Power — place an Electric pole nearby wired to a power source.</span>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#c4c9d4]">
                           <span>
                             {inspected.type === 'generator'
-                              ? inspectedTile?.machine?.isFuelGenerator === false
-                                ? `Active · ${(inspectedTile.machine.powerSupplyMw ?? 0).toFixed(1)} MW (Fuel-Free)`
-                                : inspected.fuelTimer > 0
-                                  ? `Burning Fuel · ${(inspectedTile?.machine?.powerSupplyMw ?? 6.0).toFixed(1)} MW (${inspected.fuelTimer.toFixed(1)}s)`
-                                  : `Idle · ${(inspectedTile?.machine?.powerSupplyMw ?? 1.5).toFixed(1)} MW (Feed Wood/Coal)`
+                              ? inspectedTile?.machine?.variantItemId === 'solar_panel'
+                                ? `Solar · ${formatCapytorioPowerMw(inspectedTile.machine.powerSupplyMw ?? 0)} (${Math.round((snap.solarOutput01 ?? 1) * 100)}% sun)`
+                                : inspectedTile?.machine?.isFuelGenerator === false
+                                  ? `Active · ${formatCapytorioPowerMw(inspectedTile.machine.powerSupplyMw ?? 0)} (Fuel-Free)`
+                                  : inspected.fuelTimer > 0
+                                    ? `Burning Fuel · ${formatCapytorioPowerMw(inspectedTile?.machine?.powerSupplyMw ?? 0.9)} (${inspected.fuelTimer.toFixed(1)}s)`
+                                    : `Idle · ${formatCapytorioPowerMw(inspectedTile?.machine?.powerSupplyMw ?? 0.25)} (Feed Wood/Coal)`
                               : `Craft Progress: ${Math.round(inspected.craftProgress * 100)}%`}
                           </span>
                           <span>
@@ -822,9 +1007,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             style={{
                               width: `${
                                 inspected.type === 'generator'
-                                  ? inspectedTile?.machine?.isFuelGenerator === false
-                                    ? 100
-                                    : Math.min(100, Math.round((inspected.fuelTimer / 14) * 100))
+                                  ? inspectedTile?.machine?.variantItemId === 'solar_panel'
+                                    ? Math.round((snap.solarOutput01 ?? 1) * 100)
+                                    : inspectedTile?.machine?.isFuelGenerator === false
+                                      ? 100
+                                      : Math.min(100, Math.round((inspected.fuelTimer / 14) * 100))
                                   : Math.round(inspected.craftProgress * 100)
                               }%`,
                             }}
@@ -1644,6 +1831,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </p>
                         )}
                       </div>
+                    )}
+                    {inspectedTile.landingPad && inspectedTile.electricNetwork && (
+                      <ElectricNetworkInfoCard
+                        network={inspectedTile.electricNetwork}
+                        poleSupplyArea="18×18"
+                        poleWireReach={18}
+                      />
                     )}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {inspectedTile.landingPad && inspectedTile.landingPad.storedTotal > 0 && (

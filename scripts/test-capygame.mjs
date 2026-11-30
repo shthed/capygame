@@ -2426,8 +2426,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     camBeforeToggle !== 'oblique' ||
     camAfterToggle !== 'chase' ||
     camRestored !== 'oblique' ||
-    mwBeforeFuel < 41.0 ||
-    mwAfterFuel < 46.0 ||
+    mwBeforeFuel < 40.2 ||
+    mwAfterFuel < 40.85 ||
     !pipetteTreeAndBeacon?.pickedOk ||
     pipetteTreeAndBeacon.pickedTool !== 'steam_engine' ||
     pipetteTreeAndBeacon.treeMined !== 'wood' ||
