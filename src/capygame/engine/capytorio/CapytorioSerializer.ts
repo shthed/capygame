@@ -8,9 +8,11 @@ import {
   RECIPE_BY_ID,
   TECH_BY_ID,
   getCapytorioFootprint,
+  isCapytorioFluidId,
   isCapytorioFunctionalInserter,
   isCapytorioStorageChest,
   type CapytorioDirection,
+  type CapytorioFluidId,
   type CapytorioItemId,
   type CapytorioTechId,
 } from '../CapytorioData';
@@ -111,6 +113,14 @@ export function serializeCapytorioEngineState(
         m.variantItemId === 'accumulator' && typeof m.accumulatorEnergyMj === 'number' && m.accumulatorEnergyMj > 0
           ? +m.accumulatorEnergyMj.toFixed(3)
           : undefined,
+      fluidBoxes:
+        m.fluidBoxes && m.fluidBoxes.some((fb) => fb.fluidId && fb.amount > 1e-4)
+          ? m.fluidBoxes.map((fb) => ({
+              fluidId: fb.fluidId,
+              amount: +Math.max(0, fb.amount).toFixed(2),
+              temperature: +Math.max(15, Math.min(1000, fb.temperature)).toFixed(1),
+            }))
+          : undefined,
       inputBuffer: { ...m.inputBuffer },
       outputBuffer: { ...m.outputBuffer },
       beltItems: m.beltItems.map((bi) => ({
@@ -159,7 +169,7 @@ export function serializeCapytorioEngineState(
         }))
       : undefined;
   return {
-    version: 4,
+    version: 5,
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     spilledItems: spilledOut,
@@ -478,6 +488,23 @@ export function hydrateCapytorioEngineState(
             : cleanVariant === 'accumulator'
               ? 0
               : undefined,
+        fluidBoxes: Array.isArray(sm.fluidBoxes)
+          ? sm.fluidBoxes.slice(0, 6).map((fb) => {
+              const validFluid: CapytorioFluidId | null =
+                fb && typeof fb.fluidId === 'string' && isCapytorioFluidId(fb.fluidId)
+                  ? fb.fluidId
+                  : null;
+              const amt =
+                validFluid && fb && typeof fb.amount === 'number' && Number.isFinite(fb.amount)
+                  ? Math.max(0, Math.min(50000, fb.amount))
+                  : 0;
+              const temp =
+                fb && typeof fb.temperature === 'number' && Number.isFinite(fb.temperature)
+                  ? Math.max(15, Math.min(1000, fb.temperature))
+                  : 15;
+              return { fluidId: amt > 1e-4 ? validFluid : null, amount: amt, temperature: temp };
+            })
+          : undefined,
         inputBuffer: sanitizeItemBuffer(sm.inputBuffer),
         outputBuffer: sanitizeItemBuffer(sm.outputBuffer),
         beltItems: cleanBeltItems,
@@ -624,7 +651,7 @@ export function sanitizeCapytorioSerializedState(
 ): CapytorioSerializedState | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as CapytorioSerializedState;
-  if (candidate.version !== 4 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
+  if (candidate.version !== 5 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
     return undefined;
   }
   const eng = createEngine(candidate);

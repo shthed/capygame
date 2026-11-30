@@ -453,33 +453,33 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     const pumpRes = engine.placeMachine('pumpjack', px, pz, 0);
     assert.equal(pumpRes.ok, true, `Pumpjack should place on crude_oil: ${pumpRes.reason}`);
 
-    // Power the oil outpost with a local Steam Engine + Substation on dry ground near the Pumpjack
+    // Power the oil outpost with a local Steam Engine (3x5) + Substation on dry ground near the Pumpjack
     let genX = 0;
     let genZ = 0;
     let foundGenSpot = false;
-    for (let dxSearch = -7; dxSearch <= 7 && !foundGenSpot; dxSearch++) {
-      for (let dzSearch = -7; dzSearch <= 7 && !foundGenSpot; dzSearch++) {
+    for (let dxSearch = -8; dxSearch <= 8 && !foundGenSpot; dxSearch++) {
+      for (let dzSearch = -8; dzSearch <= 8 && !foundGenSpot; dzSearch++) {
         const gx = px + dxSearch;
         const gz = pz + dzSearch;
-        let ok3x3 = true;
-        for (let dx = 0; dx < 3 && ok3x3; dx++) {
-          for (let dz = 0; dz < 3 && ok3x3; dz++) {
+        let ok3x5 = true;
+        for (let dx = 0; dx < 3 && ok3x5; dx++) {
+          for (let dz = 0; dz < 5 && ok3x5; dz++) {
             if (
               sampleCapytorioTerrainDetail(gx + dx, gz + dz).isWater ||
               engine.getMachineAt(gx + dx, gz + dz)
             ) {
-              ok3x3 = false;
+              ok3x5 = false;
             }
           }
         }
-        if (ok3x3) {
+        if (ok3x5) {
           genX = gx;
           genZ = gz;
           foundGenSpot = true;
         }
       }
     }
-    assert.equal(foundGenSpot, true, 'Found dry 3x3 spot near oil well for steam engine');
+    assert.equal(foundGenSpot, true, 'Found dry 3x5 spot near oil well for steam engine');
     const genPlace = engine.placeMachine('steam_engine', genX, genZ, 0);
     assert.equal(genPlace.ok, true, `Steam engine placement failed: ${genPlace.reason}`);
     engine.addPocketItem('substation', 1);
@@ -497,12 +497,17 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     engine.insertPocketFuelToGenerator(genX, genZ, 4);
     for (let i = 0; i < 120; i++) engine.step(0.05);
     const pumpMachine = engine.getMachineAt(px, pz)!;
-    assert.ok((pumpMachine.outputBuffer.crude_oil ?? 0) >= 1, 'Pumpjack extracts crude_oil');
+    const pumpSnaps = engine.fluidNetwork.getMachineFluidSnapshots(pumpMachine.id);
+    assert.ok(
+      pumpSnaps[0]?.fluidId === 'crude_oil' && (pumpSnaps[0]?.amount ?? 0) >= 1,
+      'Pumpjack extracts fluid crude_oil into its output fluidbox'
+    );
 
     // Verify full Factorio Oil & Uranium recipes and high-energy fuel burn times
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'pumpjack'));
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'centrifuge'));
-    assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'solid_fuel_from_crude_oil'));
+    assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'basic_oil_processing'));
+    assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'solid_fuel_from_petroleum_gas'));
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'uranium_processing'));
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'uranium_fuel_cell'));
     assert.ok(CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel > CAPYTORIO_FUEL_BURN_SECONDS.coal);
@@ -517,7 +522,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     engine.step(0.1);
     assert.ok(gen.fuelTimer > 40, `Expected extended uranium fuel cell burn timer, got ${gen.fuelTimer}`);
 
-    // Legacy v1, v2, and v3 saves are cleanly dropped (no legacy migration)
+    // Legacy v1, v2, v3, and v4 saves are cleanly dropped (no legacy migration)
     const legacyV1 = {
       version: 1,
       score: 500,
@@ -536,16 +541,16 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard drops legacy v2 saves');
     assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full serializer drops legacy v2 saves');
 
-    const legacyV3 = {
-      version: 3,
+    const legacyV4 = {
+      version: 4,
       score: 500,
       mapGen: customMap,
       machines: [{ id: 1, type: 'belt', gx: 0, gz: 0, dir: 1 }],
     };
-    assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard drops legacy v3 saves');
-    assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full serializer drops legacy v3 saves');
+    assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard drops legacy v4 saves');
+    assert.equal(sanitizeCapytorioState(legacyV4), undefined, 'Full serializer drops legacy v4 saves');
 
-    // v4 save persists mapGen and restores it cleanly on hydration + updates 3D renderer immediately
+    // v5 save persists mapGen and restores it cleanly on hydration + updates 3D renderer immediately
     const rev0 = getCapytorioMapGenRevision();
     engine.applyMapGenConfig(customMap, true);
     assert.equal(engine.machines.size, 0, 'applyMapGenConfig(..., true) starts a fresh factory');
@@ -553,16 +558,16 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(engine.getMapGenConfig().preset, 'rail_world');
     assert.ok(getCapytorioMapGenRevision() > rev0);
 
-    const savedV4 = engine.serialize();
-    assert.equal(savedV4.version, 4);
-    assert.equal(savedV4.mapGen.seed, 654321);
-    assert.equal(savedV4.mapGen.preset, 'rail_world');
-    assert.ok(sanitizeCapytorioStateShallow(savedV4), 'Shallow guard accepts v4 saves');
+    const savedV5 = engine.serialize();
+    assert.equal(savedV5.version, 5);
+    assert.equal(savedV5.mapGen.seed, 654321);
+    assert.equal(savedV5.mapGen.preset, 'rail_world');
+    assert.ok(sanitizeCapytorioStateShallow(savedV5), 'Shallow guard accepts v5 saves');
 
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();
     assert.equal(getActiveCapytorioMapGen().seed, DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
-    const restoredEngine = new CapytorioFactoryEngine(savedV4);
+    const restoredEngine = new CapytorioFactoryEngine(savedV5);
     assert.equal(restoredEngine.getMapGenConfig().seed, 654321);
     assert.equal(getActiveCapytorioMapGen().seed, 654321);
 

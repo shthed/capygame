@@ -7,6 +7,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
+  getCapytorioBaseFootprint,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
   getCapytorioMachineBasePowerDemandMw,
@@ -60,6 +61,7 @@ import {
   type CapytorioVariantMaterials,
 } from './capytorio/CapytorioVariantModels';
 import { CapytorioPowerWireRenderer } from './capytorio/CapytorioPowerWireRenderer';
+import { CapytorioFluidPipeRenderer } from './capytorio/CapytorioFluidPipeRenderer';
 import {
   createCapytorioAltitudeLodState,
   evaluateCapytorioAltitudeLod,
@@ -218,6 +220,20 @@ export function populateCapytorioAltBadgeSpec(
       out.machineType = 'generator';
       out.variantItemId = 'nuclear_reactor';
       out.accentCss = '#34d399';
+      return true;
+    }
+    if (
+      (m.variantItemId === 'steam_engine' || m.variantItemId === 'steam_turbine') &&
+      m.hasSteamConnection
+    ) {
+      if ((m.steamSupplyMw ?? 0) <= 0.001) {
+        out.key = 'warn:nosteam';
+        out.iconKind = 'warn_fuel';
+        out.accentCss = '#38bdf8';
+        out.warn = true;
+        return true;
+      }
+      populateAltBadgeForItem('steam', 'gen', false, out);
       return true;
     }
     if (m.fuelTimer <= 0) {
@@ -385,24 +401,35 @@ function resolveMachineVisualScale(
 ): void {
   if (
     type === 'splitter' ||
+    variantItemId === 'boiler' ||
+    variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon'
   ) {
-    // Splitter, locomotive, and cargo wagon meshes are constructed natively at 2x1 local proportions
+    // Constructed natively at exact local tile proportions (2x1, 3x2, 1x2)
     out[0] = 1.0;
     out[1] = 1.0;
     out[2] = 1.0;
     return;
   }
-  const span = Math.max(width, height);
+  const baseFp = getCapytorioBaseFootprint(type, variantItemId);
+  const bw = baseFp.width;
+  const bh = baseFp.height;
+  if (bw >= 5 || bh >= 5) {
+    out[0] = bw >= 5 ? 4.72 : bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
+    out[1] = bw >= 5 && bh >= 5 ? 2.35 : 1.78;
+    out[2] = bh >= 5 ? 4.72 : bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
+    return;
+  }
+  const span = Math.max(width, height, bw, bh);
   if (span >= 3) {
-    out[0] = 2.86;
+    out[0] = bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
     out[1] = 1.72;
-    out[2] = 2.86;
+    out[2] = bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
   } else if (span === 2) {
-    out[0] = 1.92;
+    out[0] = bw === 2 ? 1.92 : 1.0;
     out[1] = 1.44;
-    out[2] = 1.92;
+    out[2] = bh === 2 ? 1.92 : 1.0;
   } else {
     out[0] = 1.0;
     out[1] = 1.0;
@@ -1873,6 +1900,7 @@ export class Capytorio3DRenderer {
   private readonly altitudeLod = createCapytorioAltitudeLodState();
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
   public readonly powerWireRenderer: CapytorioPowerWireRenderer;
+  public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
   private lastProxyTopoRev = -1;
@@ -2512,6 +2540,8 @@ export class Capytorio3DRenderer {
     this.root.add(this.planetarySurfaceLayer.root);
     this.powerWireRenderer = new CapytorioPowerWireRenderer();
     this.root.add(this.powerWireRenderer.root);
+    this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
+    this.root.add(this.fluidPipeRenderer.root);
 
     // 3c. Simplified Single-Draw-Call 3D Proxies for Regional/High-Altitude Factory View (280 m - 6.5 km)
     const proxyMachineGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -4581,6 +4611,13 @@ export class Capytorio3DRenderer {
       this.powerWireRenderer.sync(engine, dt, cameraQuat);
     }
 
+    // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays
+    const showFluidPipes = altitudeRadius <= 340;
+    this.fluidPipeRenderer.root.visible = showFluidPipes;
+    if (showFluidPipes) {
+      this.fluidPipeRenderer.sync(engine, camX, camZ, 340);
+    }
+
     // Close-range tile-exact 128x128 3D groundDeck & animated waterDeck (10 m - 340 m),
     // seamlessly handing off to Ring 0's 1-tile-per-pixel GPU clipmap right underneath.
     // waterDeck relies on groundDeck's depth buffer to mask tucked dry-land vertices (-8 m),
@@ -5124,7 +5161,7 @@ export class Capytorio3DRenderer {
           }
         }
         }
-      } else if (useDetailedMachines) {
+      } else if (useDetailedMachines && m.variantItemId !== 'pipe') {
         _activeKeysScratch.add(k);
         const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
         let group = this.activeMachineGroups.get(k);
@@ -5256,8 +5293,11 @@ export class Capytorio3DRenderer {
             if (lamp.material !== desiredLamp) lamp.material = desiredLamp;
           }
         } else if (m.type === 'generator') {
+          const genActive = m.hasSteamConnection
+            ? (m.steamSupplyMw ?? 0) > 0.001
+            : m.fuelTimer > 0;
           if (group.userData.flywheel) {
-            const genRate = m.fuelTimer > 0 ? 7.5 : 1.4;
+            const genRate = genActive ? 7.5 : 1.4;
             const fw = group.userData.flywheel as THREE.Object3D;
             if (group.userData.flywheelAxisZ) {
               fw.rotation.z = timeSec * genRate;
@@ -5269,7 +5309,9 @@ export class Capytorio3DRenderer {
             const pulse = 1 + Math.sin(timeSec * 2.8 + m.id) * 0.032;
             (group.userData.nuclearCore as THREE.Object3D).scale.set(pulse, 1, pulse);
           }
-          const fireboxMesh = group.userData.fireboxMesh as THREE.Mesh | undefined;
+          const fireboxMesh = (group.userData.fireboxMesh ?? group.userData.hearthMesh) as
+            | THREE.Mesh
+            | undefined;
           if (fireboxMesh) {
             const desiredMat =
               m.fuelTimer > 0 ? this.matGeneratorFireboxActive : this.matGeneratorFireboxIdle;
@@ -6071,6 +6113,7 @@ export class Capytorio3DRenderer {
     this.heldItemMatCache.clear();
     this.planetarySurfaceLayer.dispose();
     this.powerWireRenderer.dispose();
+    this.fluidPipeRenderer.dispose();
     this.root.clear();
   }
 }

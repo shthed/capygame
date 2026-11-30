@@ -1007,6 +1007,7 @@ export const CapyGameView: React.FC = () => {
     | 'onSetSplitterConfig'
     | 'onSetInserterConfig'
     | 'onSetChestSlotLimit'
+    | 'onFlushFluidAt'
     | 'onInstallModule'
     | 'onRemoveModule'
     | 'onRepairMachine'
@@ -1356,6 +1357,12 @@ export const CapyGameView: React.FC = () => {
       },
       onSetChestSlotLimit: (gx, gz, slotLimit) => {
         managerRef.current?.setCapytorioChestSlotLimit(gx, gz, slotLimit);
+      },
+      onFlushFluidAt: (gx, gz, boxIndex) => {
+        const flushed = managerRef.current?.flushCapytorioFluidAt(gx, gz, boxIndex);
+        if (flushed) {
+          showToast('Flushed fluid segment');
+        }
       },
       onInstallModule: (gx, gz, moduleItemId) => {
         const res = managerRef.current?.installCapytorioModule(gx, gz, moduleItemId);
@@ -2957,7 +2964,8 @@ export const CapyGameView: React.FC = () => {
         const curTool = cSnap.selectedTool;
         const isBeltTool =
           managerRef.current.isCapytorioBeltToolSelected() ||
-          managerRef.current.isCapytorioElectricPoleToolSelected();
+          managerRef.current.isCapytorioElectricPoleToolSelected() ||
+          managerRef.current.isCapytorioPipeToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';

@@ -1,4 +1,7 @@
 import type {
+  CapytorioFluidId,
+  CapytorioFluidIngredient,
+  CapytorioFluidResult,
   CapytorioItemId,
   CapytorioItemMeta,
   CapytorioRecipeId,
@@ -439,12 +442,17 @@ function getTable(tbl: LuaTableValue, key: string): LuaTableValue | undefined {
   return isTable(v) ? v : undefined;
 }
 
-function parseItemAmountEntry(entry: LuaVal): { item: CapytorioItemId; count: number } | null {
+function parseItemAmountEntry(
+  entry: LuaVal
+): { item: CapytorioItemId; count: number; entryType: 'item' | 'fluid'; temperature?: number } | null {
   if (!isTable(entry)) return null;
   const rawName = getString(entry, 'name') ?? (typeof entry.array[0] === 'string' ? entry.array[0] : undefined);
   if (!rawName) return null;
   const item = normalizeFactorioId(rawName);
   if (!item) return null;
+  const rawType = getString(entry, 'type')?.trim().toLowerCase();
+  const entryType: 'item' | 'fluid' = rawType === 'fluid' ? 'fluid' : 'item';
+  const temperature = getNumber(entry, 'temperature');
   let amt = getNumber(entry, 'amount') ?? (typeof entry.array[1] === 'number' ? entry.array[1] : undefined);
   if (amt === undefined) {
     const minAmt = getNumber(entry, 'amount_min');
@@ -454,7 +462,9 @@ function parseItemAmountEntry(entry: LuaVal): { item: CapytorioItemId; count: nu
     }
   }
   const count = Math.max(1, Math.round(amt ?? 1));
-  return { item, count };
+  return temperature !== undefined
+    ? { item, count, entryType, temperature }
+    : { item, count, entryType };
 }
 
 function formatProceduralTitle(id: string): string {
@@ -712,7 +722,15 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   coal: { id: 'coal', name: 'Coal', shortName: 'Coal', category: 'ore', shape: 'ore', colorHex: 0x18181b, cssColor: '#3f3f46' },
   stone: { id: 'stone', name: 'Stone', shortName: 'Stone', category: 'ore', shape: 'ore', colorHex: 0xd6d3d1, cssColor: '#d6d3d1' },
   wood: { id: 'wood', name: 'Wood', shortName: 'Wood', category: 'ore', shape: 'brick', colorHex: 0x92400e, cssColor: '#a16207' },
-  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', category: 'ore', shape: 'ore', colorHex: 0x1f142b, cssColor: '#6d28d9' },
+  // 8 Base Factorio 2.1.25 Fluids
+  water: { id: 'water', name: 'Water', shortName: 'Water', category: 'ore', shape: 'barrel', isFluid: true, colorHex: 0x0088cc, cssColor: '#0088cc' },
+  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
+  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', category: 'ore', shape: 'barrel', isFluid: true, colorHex: 0x1e1b24, cssColor: '#4c1d95' },
+  heavy_oil: { id: 'heavy_oil', name: 'Heavy oil', shortName: 'Heavy oil', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0xb45309, cssColor: '#b45309' },
+  light_oil: { id: 'light_oil', name: 'Light oil', shortName: 'Light oil', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0xd97706, cssColor: '#d97706' },
+  petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0x9333ea, cssColor: '#9333ea' },
+  lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0x16a34a, cssColor: '#16a34a' },
+  sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0xeab308, cssColor: '#eab308' },
   uranium_ore: { id: 'uranium_ore', name: 'Uranium ore', shortName: 'U-Ore', category: 'ore', shape: 'ore', colorHex: 0x4ade80, cssColor: '#4ade80' },
   uranium_235: { id: 'uranium_235', name: 'Uranium-235', shortName: 'U-235', category: 'intermediate', shape: 'ore', colorHex: 0x22c55e, cssColor: '#22c55e' },
   uranium_238: { id: 'uranium_238', name: 'Uranium-238', shortName: 'U-238', category: 'intermediate', shape: 'ore', colorHex: 0x15803d, cssColor: '#15803d' },
@@ -755,6 +773,7 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   pipe: { id: 'pipe', name: 'Pipe', shortName: 'Pipe', category: 'logistics', shape: 'crate', colorHex: 0x94a3b8, cssColor: '#94a3b8' },
   pipe_to_ground: { id: 'pipe_to_ground', name: 'Pipe to ground', shortName: 'UG pipe', category: 'logistics', shape: 'crate', colorHex: 0x64748b, cssColor: '#64748b' },
   pump: { id: 'pump', name: 'Pump', shortName: 'Pump', category: 'logistics', shape: 'crate', colorHex: 0x0ea5e9, cssColor: '#0ea5e9' },
+  storage_tank: { id: 'storage_tank', name: 'Storage tank', shortName: 'Tank', category: 'logistics', shape: 'crate', colorHex: 0x0284c7, cssColor: '#0284c7' },
   rail: { id: 'rail', name: 'Rail', shortName: 'Rail', category: 'logistics', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
   train_stop: { id: 'train_stop', name: 'Train stop', shortName: 'Train stop', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
   locomotive: { id: 'locomotive', name: 'Locomotive', shortName: 'Locomotive', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
@@ -971,23 +990,46 @@ export function parseCapytorioLuaCatalog(
       if (!ingTbl) continue;
 
       const ingredients: Array<{ item: CapytorioItemId; count: number }> = [];
+      const fluidIngredients: CapytorioFluidIngredient[] = [];
       for (const ingEntry of ingTbl.array) {
         const parsed = parseItemAmountEntry(ingEntry);
         if (!parsed) continue;
         ensureItem(parsed.item);
-        ingredients.push(parsed);
+        if (parsed.entryType === 'fluid') {
+          fluidIngredients.push({
+            fluid: parsed.item as CapytorioFluidId,
+            amount: parsed.count,
+          });
+        } else {
+          ingredients.push({ item: parsed.item, count: parsed.count });
+        }
       }
-      if (ingredients.length === 0) continue;
+      if (ingredients.length === 0 && fluidIngredients.length === 0) continue;
 
-      // Extract primary result item + count
+      // Extract solid primary result + any fluid results (supporting multi-fluid oil processing)
       let result: CapytorioItemId | undefined;
       let resultCount = 1;
+      const fluidResults: CapytorioFluidResult[] = [];
       const resultsTbl = getTable(normalTbl, 'results') ?? getTable(protoVal, 'results');
       if (resultsTbl && resultsTbl.array.length > 0) {
-        const firstRes = parseItemAmountEntry(resultsTbl.array[0]);
-        if (firstRes) {
-          result = firstRes.item;
-          resultCount = firstRes.count;
+        for (const resEntry of resultsTbl.array) {
+          const parsedRes = parseItemAmountEntry(resEntry);
+          if (!parsedRes) continue;
+          ensureItem(parsedRes.item);
+          if (parsedRes.entryType === 'fluid') {
+            fluidResults.push({
+              fluid: parsedRes.item as CapytorioFluidId,
+              amount: parsedRes.count,
+              ...(parsedRes.temperature !== undefined ? { temperature: parsedRes.temperature } : {}),
+            });
+          } else if (!result) {
+            result = parsedRes.item;
+            resultCount = parsedRes.count;
+          }
+        }
+        if (!result && fluidResults.length > 0) {
+          result = fluidResults[0].fluid;
+          resultCount = fluidResults[0].amount;
         }
       }
       if (!result) {
@@ -1020,8 +1062,10 @@ export function parseCapytorioLuaCatalog(
       if (categories.length === 0) {
         categories.push(legacyCategory || 'crafting');
       }
+      const primaryCategory = categories[0] || 'crafting';
       const isSmelting = categories.includes('smelting');
       const isRocketBuilding = categories.includes('rocket-building');
+      const hasFluidIO = fluidIngredients.length > 0 || fluidResults.length > 0;
       const station: 'furnace' | 'assembler' = isSmelting ? 'furnace' : 'assembler';
       const energyRequired = Math.max(
         0.2,
@@ -1032,8 +1076,9 @@ export function parseCapytorioLuaCatalog(
       const unlockedByDefault =
         explicitEnabled !== undefined ? explicitEnabled : requiredTechId ? false : true;
       const explicitPocket = getBoolean(protoVal, 'pocket_craftable');
-      const pocketCraftable =
-        explicitPocket !== undefined
+      const pocketCraftable = hasFluidIO
+        ? false
+        : explicitPocket !== undefined
           ? explicitPocket
           : station === 'assembler' && !isRocketBuilding && id !== 'rocket_part';
 
@@ -1066,10 +1111,13 @@ export function parseCapytorioLuaCatalog(
         id,
         name,
         station,
+        craftingCategory: primaryCategory,
         group,
         ingredients,
+        ...(fluidIngredients.length > 0 ? { fluidIngredients } : {}),
         result,
         resultCount,
+        ...(fluidResults.length > 0 ? { fluidResults } : {}),
         craftTimeSec: +energyRequired.toFixed(2),
         unlockedByDefault,
         requiredTechId,

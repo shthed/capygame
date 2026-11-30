@@ -98,6 +98,7 @@ export interface ElectricNetworkRuntime {
   /** Positive when discharging into the grid, negative when charging from surplus. */
   accumulatorFlowMw: number;
   solarOutput01: number;
+  secondaryLoadRatio: number;
   /** Internal scratch lists (reused across ticks for zero allocations). */
   readonly machines: ElectricMachineRef[];
   readonly solarMachines: ElectricMachineRef[];
@@ -280,6 +281,7 @@ export class CapytorioElectricNetwork {
         accumulatorCapacityMj: 0,
         accumulatorFlowMw: 0,
         solarOutput01: 1,
+        secondaryLoadRatio: 0,
         machines: [],
         solarMachines: [],
         generatorMachines: [],
@@ -303,6 +305,7 @@ export class CapytorioElectricNetwork {
       rt.accumulatorChargeMj = 0;
       rt.accumulatorCapacityMj = 0;
       rt.accumulatorFlowMw = 0;
+      rt.secondaryLoadRatio = 0;
       rt.solarOutput01 = 1;
       rt.machines.length = 0;
       rt.solarMachines.length = 0;
@@ -564,7 +567,9 @@ export class CapytorioElectricNetwork {
       if (!rt) continue;
 
       if (isGen) {
-        if (m.variantItemId === 'solar_panel') {
+        if (m.variantItemId === 'boiler') {
+          // Thermal Boiler produces steam rather than electricity
+        } else if (m.variantItemId === 'solar_panel') {
           rt.solarMachines.push(m);
         } else if (m.variantItemId === 'accumulator') {
           if (!Number.isFinite(m.accumulatorEnergyMj)) {
@@ -721,6 +726,7 @@ export class CapytorioElectricNetwork {
       const secondaryNeeded = Math.max(0, totalLoadPlusCharge - rt.solarActualMw);
       const secondaryCap = padMaxMw + genMaxMw;
       const secondaryRatio = secondaryCap > 1e-6 ? Math.min(1, secondaryNeeded / secondaryCap) : 0;
+      rt.secondaryLoadRatio = secondaryRatio;
       rt.generatorActualMw = genMaxMw * secondaryRatio;
       rt.totalSupplyMw =
         rt.solarActualMw + padMaxMw * secondaryRatio + rt.generatorActualMw + Math.max(0, accFlowMw);
@@ -782,6 +788,11 @@ export class CapytorioElectricNetwork {
 
   public getNetworkById(networkId: number): ElectricNetworkRuntime | undefined {
     return this.networkById.get(networkId);
+  }
+
+  public getNetworkSecondaryLoad01(networkId: number): number {
+    const rt = this.networkById.get(networkId);
+    return rt ? rt.secondaryLoadRatio : 0;
   }
 
   /**

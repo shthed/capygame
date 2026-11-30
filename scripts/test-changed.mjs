@@ -29,6 +29,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/CapytorioFactoryEngine.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
+    'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
     'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts',
     'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
     'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
@@ -99,6 +100,17 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
+    if (
+      file.includes('CapytorioFluidNetwork') ||
+      file.includes('CapytorioFluidPipeRenderer') ||
+      file.includes('CapytorioSmartDragPlanner')
+    ) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
     if (file.includes('factorioMapgen') || file.includes('FactorioMapExchange') || file.includes('CapytorioTerrainGen')) {
       add(
         'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
@@ -132,6 +144,7 @@ export function selectTestSuitesForFiles(changedFiles) {
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
+        'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
         'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts'
       );
       continue;

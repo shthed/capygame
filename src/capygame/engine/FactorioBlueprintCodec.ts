@@ -98,6 +98,7 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   pipe: 'pipe',
   'pipe-to-ground': 'pipe_to_ground',
   pump: 'pump',
+  'storage-tank': 'storage_tank',
   'oil-refinery': 'oil_refinery',
   'chemical-plant': 'chemical_plant',
   centrifuge: 'centrifuge',
