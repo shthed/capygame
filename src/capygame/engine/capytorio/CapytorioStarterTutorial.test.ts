@@ -121,12 +121,18 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
       observedRotations.add(plan.hubRotation);
 
       // Verify Action #1 of Phase 1 is ALWAYS collecting ALL starter items from UFO Landing Pad,
-      // followed immediately by Stone Bootstrap Drill(s) -> Belt -> Inserter -> Stone Storage Chest!
-      assert.equal(plan.phases.length, 8, 'Starter tutorial should contain 8 structured phases (skipping Coal)');
+      // followed immediately by the unified Stone outpost (Drills -> Belt -> Raw Stone Chest +
+      // belt-fed Stone Brick Foundry -> Brick Belt -> Brick Inserter -> Stone Brick Storage Chest)!
+      assert.equal(plan.phases.length, 7, 'Starter tutorial should contain 7 structured phases (skipping Coal, unified Stone+Bricks)');
       assert.equal(
         plan.phases.some((p) => p.id === 'coal_power_station'),
         false,
         `Seed ${seed}: Starter tutorial must skip the Coal Power phase completely`
+      );
+      assert.equal(
+        plan.phases.some((p) => p.id === 'stone_brick_smelter'),
+        false,
+        `Seed ${seed}: Starter tutorial must NOT revisit Stone in a separate stone_brick_smelter phase`
       );
       assert.equal(
         plan.phases[0].actions[0]?.kind,
@@ -138,20 +144,33 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         `Seed ${seed}: Phase 1 must plan Stone Bootstrap drill(s)`
       );
       const phase1Machines = plan.phases[0].actions.filter((a) => a.kind === 'place_machine');
-      const phase1HasStoneBelt = plan.phases[0].actions.some((a) => a.kind === 'drag_belt_line');
+      const phase1BeltLines = plan.phases[0].actions.filter((a) => a.kind === 'drag_belt_line');
       assert.ok(
         phase1Machines.some((a) => a.machineType === 'drill') &&
-          phase1HasStoneBelt &&
-          phase1Machines.some((a) => a.machineType === 'inserter') &&
+          phase1BeltLines.length >= 2 &&
+          phase1Machines.filter((a) => a.machineType === 'inserter').length >= 3 &&
+          phase1Machines.some(
+            (a) =>
+              a.machineType === 'furnace' &&
+              a.gx === plan.stoneFurnaceTile.gx &&
+              a.gz === plan.stoneFurnaceTile.gz
+          ) &&
           phase1Machines.some(
             (a) =>
               a.machineType === 'chest' &&
               a.gx === plan.supplyChests.stone.gx &&
               a.gz === plan.supplyChests.stone.gz
+          ) &&
+          phase1Machines.some(
+            (a) =>
+              a.machineType === 'chest' &&
+              a.gx === plan.outputChests.stoneBrick.gx &&
+              a.gz === plan.outputChests.stoneBrick.gz
           ),
-        `Seed ${seed}: Phase 1 must place Stone Drill(s) -> Belt -> Inserter -> Stone Storage Chest`
+        `Seed ${seed}: Phase 1 must build Stone Drill(s) -> Stone Belt -> Stone Chest AND belt-fed Stone Brick Foundry -> Brick Belt -> Brick Inserter -> Stone Brick Chest in one visit`
       );
-      // Verify Phase 2 builds ALL Iron Drill+Foundry pairs before laying belts or placing the smelter Iron Plate chest
+      // Verify Phase 2 builds ALL Iron Drill+Foundry pairs before laying belts,
+      // and places EXACTLY ONE Iron Plate Storage Chest (no duplicate Hub chest)!
       const phase2 = plan.phases[1];
       const firstBeltIdx = phase2.actions.findIndex((a) => a.kind === 'drag_belt_line');
       const ironPairsBeforeBelt = phase2.actions
@@ -162,19 +181,25 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         plan.ironSmelterPairs.length,
         `Seed ${seed}: Phase 2 must build all ${plan.ironSmelterPairs.length} Iron Foundries before laying belts`
       );
-      if (plan.supplyChests.ironSmelterPlate) {
-        const smelterChestIdx = phase2.actions.findIndex(
-          (a) =>
-            a.kind === 'place_machine' &&
-            a.machineType === 'chest' &&
-            a.gx === plan.supplyChests.ironSmelterPlate!.gx &&
-            a.gz === plan.supplyChests.ironSmelterPlate!.gz
-        );
-        assert.ok(
-          smelterChestIdx > firstBeltIdx,
-          `Seed ${seed}: Iron Plate Storage Chest must be placed right after the smelter spine belt`
-        );
-      }
+      const phase2Chests = phase2.actions.filter(
+        (a) => a.kind === 'place_machine' && a.machineType === 'chest'
+      );
+      assert.equal(
+        phase2Chests.length,
+        1,
+        `Seed ${seed}: Phase 2 must build exactly ONE Iron Plate Storage Chest (no duplicate Hub chest), got ${phase2Chests.length}`
+      );
+      const canonicalIronChestIdx = phase2.actions.findIndex(
+        (a) =>
+          a.kind === 'place_machine' &&
+          a.machineType === 'chest' &&
+          a.gx === plan.supplyChests.ironPlate.gx &&
+          a.gz === plan.supplyChests.ironPlate.gz
+      );
+      assert.ok(
+        canonicalIronChestIdx > firstBeltIdx,
+        `Seed ${seed}: Canonical Iron Plate Storage Chest must be placed right after the Iron smelter spine belt`
+      );
 
       // Verify all 3 required starter resource patches (Iron, Copper, Stone) were discovered
       for (const r of ['iron_ore', 'copper_ore', 'stone'] as const) {
@@ -214,20 +239,6 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         assert.equal(pair.furnaceGx, expected.furnaceGx);
         assert.equal(pair.furnaceGz, expected.furnaceGz);
       }
-
-      // Verify direct-insertion Stone Brick phase (only Drill -> Foundry -> Supply Chest, zero belts/inserters!)
-      const stonePhase = plan.phases.find((p) => p.id === 'stone_brick_smelter');
-      assert.ok(stonePhase, `Seed ${seed}: missing stone_brick_smelter phase`);
-      const stoneHasBeltOrIns = stonePhase.actions.some(
-        (a) =>
-          a.kind === 'place_machine' &&
-          (a.machineType === 'belt' || a.machineType === 'inserter')
-      );
-      assert.equal(
-        stoneHasBeltOrIns,
-        false,
-        `Seed ${seed}: direct-insertion Stone outpost must not use belts or inserters`
-      );
 
       // Verify extendable 3-Assembler Iron Gear production line + Bus Splitter
       assert.equal(
@@ -377,7 +388,7 @@ test('CapytorioStarterTutorialPlanner: skips Coal phase completely and plans cle
 
     const res = planStarterFactoryForEngine(engine);
     assert.equal(res.ok, true, `Plan with Coal disabled must succeed: ${res.reason ?? ''}`);
-    assert.equal(res.plan!.phases.length, 8);
+    assert.equal(res.plan!.phases.length, 7);
     assert.equal(
       res.plan!.phases.some((p) => p.id === 'coal_power_station'),
       false,
@@ -452,7 +463,7 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
 
       const startSnap = runner.start();
       assert.equal(startSnap.status, 'running', `Seed ${seed}: runner must start cleanly (repro: CAPY_TUTORIAL_SEED=${seed})`);
-      assert.equal(startSnap.phaseTitles.length, 8, `Seed ${seed}: snapshot must expose all 8 phase titles`);
+      assert.equal(startSnap.phaseTitles.length, 7, `Seed ${seed}: snapshot must expose all 7 phase titles`);
 
       if (seed === testSeeds[0]) {
         runner.pause();
@@ -545,8 +556,8 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
         );
       }
 
-      // Verify Stone Bootstrap Chest, 4-Smelter Iron Plate Chest, Iron Foundries, 3 Gear Assemblers,
-      // ZERO Coal Steam Generators, and 100% power purely from the 40 MW UFO Landing Pad!
+      // Verify unified Phase 1 Stone + Stone Brick outpost, single Iron Plate Storage Chest,
+      // Iron Foundries, 3 Gear Assemblers, ZERO Coal Steam Generators, and 100% power from the 40 MW UFO!
       const plan = runner.getPlan()!;
       const stoneBootChest = engine.getMachineAt(plan.supplyChests.stone.gx, plan.supplyChests.stone.gz);
       assert.equal(
@@ -554,17 +565,21 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
         'chest',
         `Seed ${seed}: Phase 1 Stone Storage Chest must be built`
       );
-      if (plan.supplyChests.ironSmelterPlate) {
-        const smelterPlateChest = engine.getMachineAt(
-          plan.supplyChests.ironSmelterPlate.gx,
-          plan.supplyChests.ironSmelterPlate.gz
-        );
-        assert.equal(
-          smelterPlateChest?.type,
-          'chest',
-          `Seed ${seed}: Phase 2 4-smelter Iron Plate Storage Chest must be built`
-        );
-      }
+      const stoneBrickFurnace = engine.getMachineAt(plan.stoneFurnaceTile.gx, plan.stoneFurnaceTile.gz);
+      assert.equal(
+        stoneBrickFurnace?.type,
+        'furnace',
+        `Seed ${seed}: Phase 1 belt-fed Stone Brick Foundry must be built`
+      );
+      const ironPlateChest = engine.getMachineAt(
+        plan.supplyChests.ironPlate.gx,
+        plan.supplyChests.ironPlate.gz
+      );
+      assert.equal(
+        ironPlateChest?.type,
+        'chest',
+        `Seed ${seed}: Phase 2 canonical Iron Plate Storage Chest must be built`
+      );
       for (let fi = 0; fi < plan.ironFurnaceTiles.length; fi++) {
         const ft = plan.ironFurnaceTiles[fi];
         assert.equal(
@@ -697,8 +712,8 @@ test('CapytorioStarterTutorialRunner: recovers from empty-chest stall by self-re
 
     for (let step = 0; step < 7500; step++) {
       if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
-      // Once Phase 5 (Gear Line) starts, demolish the Iron Chest Inserter and empty the Iron Supply Chest!
-      if (!sabotaged && runner.getSnapshot().phaseIndex === 4) {
+      // Once Phase 4 (Gear Line) starts, demolish the Iron Chest Inserter and empty the Iron Supply Chest!
+      if (!sabotaged && runner.getSnapshot().phaseIndex === 3) {
         const chest = engine.getMachineAt(ironChestTile.gx, ironChestTile.gz);
         const ins = engine.getMachineAt(chestInsBuild.gx, chestInsBuild.gz);
         if (chest && ins) {
@@ -784,7 +799,7 @@ test('CapytorioStarterTutorialPlanner: falls back cleanly to a linked 2-block sp
     assert.equal(res.ok, true, `Cramped map should still plan cleanly via 2-block split fallback: ${res.reason ?? ''}`);
     assert.equal(res.plan!.splitHub, true, 'Planner should activate 2-block split hub fallback on cramped terrain');
     assert.equal(res.plan!.assemblerTiles.ironGear.length, 3, 'Split hub must preserve 3-assembler extendable Gear line');
-    assert.equal(res.plan!.phases.length, 8);
+    assert.equal(res.plan!.phases.length, 7);
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -800,8 +815,9 @@ test('CapytorioStarterTutorialRunner: never stalls smelting iron plates when exi
     // Simulate an existing player save: UFO pad emptied, 0 iron plates & gears in pocket,
     // and 2 pre-existing Iron Drill -> Foundry pairs ejecting straight onto a belt (no chest yet!)
     engine.takeLandingPadItemsToPocket();
-    for (let i = 0; i < 8; i++) engine.craftMachineIntoPocket('furnace');
-    for (let i = 0; i < 8; i++) engine.craftMachineIntoPocket('drill');
+    for (let i = 0; i < 12; i++) engine.craftMachineIntoPocket('furnace');
+    for (let i = 0; i < 25; i++) engine.craftMachineIntoPocket('drill');
+    for (let i = 0; i < 61; i++) engine.craftMachineIntoPocket('belt');
     assert.equal(engine.getPocketItemCount('iron_plate'), 0);
     assert.equal(engine.getPocketItemCount('iron_gear'), 0);
     assert.equal(engine.getPocketItemCount('stone'), 0);

@@ -173,7 +173,11 @@ test('Capytorio spawns as a blank starter ore field with generous starter kit', 
   assert.equal(engine.getPocketMachineCount('assembler'), 2);
   assert.equal(engine.getPocketMachineCount('generator'), 2);
   assert.equal(engine.getPocketMachineCount('lab'), 1);
-  assert.equal(engine.getLandingPadItemCount('iron_plate'), 40);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), 160);
+  assert.equal(engine.getLandingPadItemCount('copper_plate'), 40);
+  assert.equal(engine.getLandingPadItemCount('iron_gear'), 50);
+  assert.equal(engine.getLandingPadItemCount('electronic_circuit'), 20);
+  assert.equal(engine.getLandingPadItemCount('stone'), 24);
   assert.equal(engine.getLandingPadItemCount('coal'), 16);
   assert.equal(engine.powerSupplyMw, 40);
 

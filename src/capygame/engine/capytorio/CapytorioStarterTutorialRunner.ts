@@ -1210,11 +1210,8 @@ export class CapytorioStarterTutorialRunner {
         stopAfterIronChest &&
         act.kind === 'place_machine' &&
         act.machineType === 'chest' &&
-        ((act.gx === this.plan.supplyChests.ironPlate.gx &&
-          act.gz === this.plan.supplyChests.ironPlate.gz) ||
-          (this.plan.supplyChests.ironSmelterPlate !== null &&
-            act.gx === this.plan.supplyChests.ironSmelterPlate.gx &&
-            act.gz === this.plan.supplyChests.ironSmelterPlate.gz))
+        act.gx === this.plan.supplyChests.ironPlate.gx &&
+        act.gz === this.plan.supplyChests.ironPlate.gz
       ) {
         break;
       }
@@ -1289,11 +1286,8 @@ export class CapytorioStarterTutorialRunner {
         !ironChestOnline &&
         act.kind === 'place_machine' &&
         act.machineType === 'chest' &&
-        ((act.gx === this.plan.supplyChests.ironPlate.gx &&
-          act.gz === this.plan.supplyChests.ironPlate.gz) ||
-          (this.plan.supplyChests.ironSmelterPlate !== null &&
-            act.gx === this.plan.supplyChests.ironSmelterPlate.gx &&
-            act.gz === this.plan.supplyChests.ironSmelterPlate.gz))
+        act.gx === this.plan.supplyChests.ironPlate.gx &&
+        act.gz === this.plan.supplyChests.ironPlate.gz
       ) {
         break;
       }
@@ -1334,29 +1328,19 @@ export class CapytorioStarterTutorialRunner {
 
   private getActiveSupplyChestFor(item: 'iron_plate' | 'copper_plate' | 'stone'): GridCoord | null {
     if (!this.plan) return null;
-    if (item === 'stone') {
-      const stoneTile = this.plan.supplyChests.stone;
-      const sm = this.engine.getMachineAt(stoneTile.gx, stoneTile.gz);
-      if (sm && isCapytorioStorageChest(sm)) return stoneTile;
-    } else if (item === 'iron_plate') {
-      const hubTile = this.plan.supplyChests.ironPlate;
-      const hm = this.engine.getMachineAt(hubTile.gx, hubTile.gz);
-      if (hm && isCapytorioStorageChest(hm)) return hubTile;
-      const smelterTile = this.plan.supplyChests.ironSmelterPlate;
-      if (smelterTile) {
-        const sm = this.engine.getMachineAt(smelterTile.gx, smelterTile.gz);
-        if (sm && isCapytorioStorageChest(sm)) return smelterTile;
-      }
-    } else {
-      const cuTile = this.plan.supplyChests.copperPlate;
-      const cm = this.engine.getMachineAt(cuTile.gx, cuTile.gz);
-      if (cm && isCapytorioStorageChest(cm)) return cuTile;
-    }
+    const tile =
+      item === 'stone'
+        ? this.plan.supplyChests.stone
+        : item === 'iron_plate'
+          ? this.plan.supplyChests.ironPlate
+          : this.plan.supplyChests.copperPlate;
+    const m = this.engine.getMachineAt(tile.gx, tile.gz);
+    if (m && isCapytorioStorageChest(m)) return tile;
 
     // Also adopt any pre-existing player Storage Chest already stocked with `item`
-    for (const m of this.engine.machines.values()) {
-      if (isCapytorioStorageChest(m) && (m.outputBuffer[item] ?? 0) > 0) {
-        return { gx: m.gx, gz: m.gz };
+    for (const pm of this.engine.machines.values()) {
+      if (isCapytorioStorageChest(pm) && (pm.outputBuffer[item] ?? 0) > 0) {
+        return { gx: pm.gx, gz: pm.gz };
       }
     }
     return null;
@@ -1786,31 +1770,6 @@ export class CapytorioStarterTutorialRunner {
           this.setDetail(`Empty ${labelName} chest stall — repairing upstream chain`);
           this.snapshotDirty = true;
           return;
-        }
-        // If Hub Iron Chest stalled empty and unrepairable, try the 4-smelter Iron Plate chest first
-        if (
-          goal.item === 'iron_plate' &&
-          this.plan.supplyChests.ironSmelterPlate &&
-          (goal.chestTile.gx !== this.plan.supplyChests.ironSmelterPlate.gx ||
-            goal.chestTile.gz !== this.plan.supplyChests.ironSmelterPlate.gz)
-        ) {
-          const alt = this.engine.getMachineAt(
-            this.plan.supplyChests.ironSmelterPlate.gx,
-            this.plan.supplyChests.ironSmelterPlate.gz
-          );
-          if (alt && isCapytorioStorageChest(alt) && (alt.outputBuffer.iron_plate ?? 0) > 0) {
-            this.subGoal = {
-              kind: 'collect_chest',
-              item: 'iron_plate',
-              chestTile: this.plan.supplyChests.ironSmelterPlate,
-              targetPocketCount: goal.targetPocketCount,
-              lastChestCount: alt.outputBuffer.iron_plate ?? 0,
-              stallSec: 0,
-            };
-            this.setDetail('Collecting Iron Plates from 4-smelter Storage Chest');
-            this.snapshotDirty = true;
-            return;
-          }
         }
         // Fallback: if all links look present or unrepairable without plates, smelt directly!
         const fallbackFurnace =
