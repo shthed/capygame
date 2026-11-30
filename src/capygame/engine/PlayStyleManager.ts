@@ -6366,32 +6366,6 @@ export class PlayStyleManager {
       }
     }
 
-    // Click/tap directly on the parked UFO to board for local-air fast travel (only when touching!)
-    if (
-      this.cosmicStage === 'playing' &&
-      !this.seamlessZoomActive &&
-      this.ufoFlightState.phase === 'parked_on_ground' &&
-      this.chronoVessel?.root.visible &&
-      this.chronoVessel.hitMesh
-    ) {
-      const ufoHits = _raycaster.intersectObject(this.chronoVessel.hitMesh, false);
-      if (ufoHits.length > 0) {
-        const site = this.ufoFlightState.site;
-        const dist = Math.hypot(
-          this.heroCapy.position.x - site.padX,
-          this.heroCapy.position.z - site.padZ
-        );
-        if (dist <= UFO_TOUCH_BOARDING_RADIUS + 0.45) {
-          this.boardParkedUfoForAirFlight();
-        } else {
-          this.callbacks.onModeNotification?.(
-            'Walk right up to touch your parked UFO to board and fly!'
-          );
-        }
-        return true;
-      }
-    }
-
     return false;
   }
 
@@ -7105,6 +7079,10 @@ export class PlayStyleManager {
       },
     });
 
+    this.moveInput.x = 0;
+    this.moveInput.z = 0;
+    this.pointerTargetX = null;
+    engine.clearInspection();
     this.capytorioStarterTutorial = runner;
     const snap = runner.start();
     this.emitCapytorioSnapshot();
@@ -7164,10 +7142,44 @@ export class PlayStyleManager {
     if (this.ufoFlightState.phase === 'air_flight') return;
     _capyPointerNdc.set(ndcX, ndcY);
     _raycaster.setFromCamera(_capyPointerNdc, this.camera);
-    const hit = _raycaster.ray.intersectPlane(_capyGroundPlane, _capyGroundHit);
-    if (!hit) return;
-    const nextGx = worldToCapytorioGridX(_capyGroundHit.x);
-    const nextGz = worldToCapytorioGridZ(_capyGroundHit.z);
+    let nextGx: number;
+    let nextGz: number;
+    const hitUfoOnPad = (() => {
+      if (
+        this.ufoFlightState.phase !== 'parked_on_ground' ||
+        !this.chronoVessel?.root.visible ||
+        !this.chronoVessel.hitMesh
+      ) {
+        return false;
+      }
+      const site = this.ufoFlightState.site;
+      const ufoGx = worldToCapytorioGridX(site.padX);
+      const ufoGz = worldToCapytorioGridZ(site.padZ);
+      if (Math.abs(ufoGx) > 1 || Math.abs(ufoGz) > 1) return false;
+      return _raycaster.intersectObject(this.chronoVessel.hitMesh, false).length > 0;
+    })();
+    if (hitUfoOnPad) {
+      nextGx = 0;
+      nextGz = 0;
+    } else {
+      const hit = _raycaster.ray.intersectPlane(_capyGroundPlane, _capyGroundHit);
+      if (!hit) return;
+      nextGx = worldToCapytorioGridX(_capyGroundHit.x);
+      nextGz = worldToCapytorioGridZ(_capyGroundHit.z);
+      const isInspectHover =
+        !this.capytorioEngine.selectedTool ||
+        this.capytorioEngine.selectedTool === 'mine' ||
+        this.capytorioEngine.selectedTool === 'inspect';
+      if (
+        isInspectHover &&
+        Math.abs(nextGx) <= 1 &&
+        Math.abs(nextGz) <= 1 &&
+        !this.capytorioEngine.getMachineAt(nextGx, nextGz)
+      ) {
+        nextGx = 0;
+        nextGz = 0;
+      }
+    }
     if (
       nextGx !== this.capytorioEngine.hoveredGx ||
       nextGz !== this.capytorioEngine.hoveredGz
@@ -7683,8 +7695,8 @@ export class PlayStyleManager {
       return { ok: false };
     }
 
-    // Click/tap directly on the parked UFO in Capytorio to board for local-air fast travel (only when touching!)
-    // Only intercept in Hand/Inspect ('mine') mode so armed build/demolish tools never get hijacked near the pad.
+    // Click/tap directly on the parked UFO in Capytorio ALWAYS inspects (never auto-boards;
+    // boarding happens strictly when pressing the explicit "Board UFO" button).
     const activeTool = this.capytorioEngine.selectedTool;
     const isInspectHandMode = !activeTool || activeTool === 'mine' || activeTool === 'inspect';
     if (
@@ -7699,17 +7711,21 @@ export class PlayStyleManager {
       const ufoHits = _raycaster.intersectObject(this.chronoVessel.hitMesh, false);
       if (ufoHits.length > 0) {
         const site = this.ufoFlightState.site;
-        const dist = Math.hypot(
-          this.heroCapy.position.x - site.padX,
-          this.heroCapy.position.z - site.padZ
-        );
-        if (dist <= UFO_TOUCH_BOARDING_RADIUS + 0.45) {
-          this.boardParkedUfoForAirFlight();
-          return { ok: true, inspected: true };
-        }
+        const ufoGx = worldToCapytorioGridX(site.padX);
+        const ufoGz = worldToCapytorioGridZ(site.padZ);
+        const parkedOnLaunchPad = Math.abs(ufoGx) <= 1 && Math.abs(ufoGz) <= 1;
+        const inspectGx = parkedOnLaunchPad ? 0 : ufoGx;
+        const inspectGz = parkedOnLaunchPad ? 0 : ufoGz;
+        const info = this.capytorioEngine.inspectTileAt(inspectGx, inspectGz);
+        AudioService.playCapytorioUiClick('tool');
+        this.emitCapytorioSnapshot();
         return {
           ok: true,
-          message: 'Walk right up to touch your parked UFO to board and fly!',
+          inspected: true,
+          openInspectorModal: parkedOnLaunchPad,
+          message: parkedOnLaunchPad
+            ? `Inspecting ${info.title}`
+            : `Inspecting Parked UFO (${inspectGx}, ${inspectGz}) — use Board UFO button to fly`,
         };
       }
     }
@@ -7784,7 +7800,7 @@ export class PlayStyleManager {
       return { ok: false, message: 'Nothing to demolish at cursor', inspected: true };
     }
 
-    if (tool === 'mine') {
+    if (isInspectHandMode) {
       if (existing) {
         const info = this.capytorioEngine.inspectTileAt(gx, gz);
         AudioService.playCapytorioUiClick('tool');
@@ -7793,6 +7809,20 @@ export class PlayStyleManager {
           ok: true,
           inspected: true,
           openInspectorModal: isConfigurableMachine(existing.type),
+          message: `Inspecting ${info.title}`,
+        };
+      }
+      if (
+        this.capytorioEngine.isLandingPadTile(gx, gz) ||
+        (Math.abs(gx) <= 1 && Math.abs(gz) <= 1)
+      ) {
+        const info = this.capytorioEngine.inspectTileAt(0, 0);
+        AudioService.playCapytorioUiClick('tool');
+        this.emitCapytorioSnapshot();
+        return {
+          ok: true,
+          inspected: true,
+          openInspectorModal: true,
           message: `Inspecting ${info.title}`,
         };
       }
@@ -13800,9 +13830,18 @@ export class PlayStyleManager {
       this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
     }
 
+    const invDt = 1 / Math.max(0.001, dt);
+    const heroWalkVx = (this.heroLocalPos.x - prevLx) * invDt;
+    const heroWalkVz = (this.heroLocalPos.z - prevLz) * invDt;
     this.syncCapytorioConfigMultipliers();
     if (this.capytorioEngine) {
-      this.capytorioEngine.getBeltMomentumAtLocalPos(prevLx, prevLz, _beltVelScratch);
+      this.capytorioEngine.getBeltMomentumAtLocalPos(
+        prevLx,
+        prevLz,
+        _beltVelScratch,
+        heroWalkVx,
+        heroWalkVz
+      );
     } else {
       _beltVelScratch[0] = 0;
       _beltVelScratch[1] = 0;
@@ -13827,10 +13866,8 @@ export class PlayStyleManager {
         vx: 0,
         vy: this.heroVelocity.y,
         vz: 0,
-        desiredMoveVx:
-          (this.heroLocalPos.x - prevLx) / Math.max(0.001, dt) + dashVx + _beltVelScratch[0],
-        desiredMoveVz:
-          (this.heroLocalPos.z - prevLz) / Math.max(0.001, dt) + dashVz + _beltVelScratch[1],
+        desiredMoveVx: heroWalkVx + dashVx + _beltVelScratch[0],
+        desiredMoveVz: heroWalkVz + dashVz + _beltVelScratch[1],
         radius: 0.68,
         halfHeight: 0.25,
         jumpImpulseY: jumpImpCap,

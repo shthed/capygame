@@ -511,14 +511,14 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
 
 export const CAPYTORIO_LANDING_PAD_GX = 0;
 export const CAPYTORIO_LANDING_PAD_GZ = 0;
-export const CAPYTORIO_LANDING_PAD_POWER_MW = 12.0;
+export const CAPYTORIO_LANDING_PAD_POWER_MW = 40.0;
 export const CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY = 2400;
 export const CAPYTORIO_LANDING_PAD_STARTER_ITEMS: Partial<Record<CapytorioItemId, number>> = {
-  iron_plate: 40,
-  copper_plate: 24,
-  iron_gear: 16,
-  electronic_circuit: 12,
-  stone: 16,
+  iron_plate: 160,
+  copper_plate: 40,
+  iron_gear: 50,
+  electronic_circuit: 20,
+  stone: 24,
   coal: 16,
 };
 

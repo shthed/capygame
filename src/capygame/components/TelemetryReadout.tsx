@@ -252,9 +252,6 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
         >
           <Rocket className="w-4 h-4 text-cyan-300 shrink-0" />
           <span>Board UFO</span>
-          <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-mono text-cyan-200">
-            E
-          </span>
         </button>
       </div>
     );

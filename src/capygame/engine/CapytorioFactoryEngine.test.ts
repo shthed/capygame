@@ -173,9 +173,13 @@ test('Capytorio spawns as a blank starter ore field with generous starter kit', 
   assert.equal(engine.getPocketMachineCount('assembler'), 2);
   assert.equal(engine.getPocketMachineCount('generator'), 2);
   assert.equal(engine.getPocketMachineCount('lab'), 1);
-  assert.equal(engine.getLandingPadItemCount('iron_plate'), 40);
+  assert.equal(engine.getLandingPadItemCount('iron_plate'), 160);
+  assert.equal(engine.getLandingPadItemCount('copper_plate'), 40);
+  assert.equal(engine.getLandingPadItemCount('iron_gear'), 50);
+  assert.equal(engine.getLandingPadItemCount('electronic_circuit'), 20);
+  assert.equal(engine.getLandingPadItemCount('stone'), 24);
   assert.equal(engine.getLandingPadItemCount('coal'), 16);
-  assert.equal(engine.powerSupplyMw, 12);
+  assert.equal(engine.powerSupplyMw, 40);
 
   // Center landing tile is clean build ground; genuine factorio-mapgen Nauvis spawns all 4 starter resources around origin
   assert.equal(sampleCapytorioBaseResource(0, 0), null);
@@ -408,14 +412,14 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   assert.equal(engine.machines.get(tileKey(2, 0))?.dir, 2, 'corner tile automatically points South');
   assert.equal(engine.machines.get(tileKey(2, 1))?.dir, 2, 'end tile faces South');
 
-  // 2. Landing Pad at (0, 0) provides 12.0 MW base power & holds starter materials; placing a
+  // 2. Landing Pad at (0, 0) provides 40.0 MW base power & holds starter materials; placing a
   // Coal Steam Generator adds +1.5 MW idle and surges to +6.0 MW when fueled with Coal from the pad.
   assert.equal(engine.placeMachine('generator', 4, 0, 1).ok, true);
-  assert.equal(engine.powerSupplyMw, 13.5);
+  assert.equal(engine.powerSupplyMw, 41.5);
   assert.ok(engine.takeLandingPadItemsToPocket() > 0, 'Starter supplies live in Landing Pad chest');
   const coalLoaded = engine.insertPocketFuelToGenerator(4, 0, 5);
   assert.equal(coalLoaded, 5);
-  assert.equal(engine.powerSupplyMw, 18.0);
+  assert.equal(engine.powerSupplyMw, 46.0);
   assert.ok((engine.machines.get(tileKey(4, 0))?.fuelTimer ?? 0) > 0);
 
   // 3. Place 3x3 Assembler at (8, 0) with 'copper_cable', test Smart Pipette [Q], manual Load Inputs [F], & Take Outputs
@@ -1174,7 +1178,7 @@ test('Capytorio universal tile inspection reports belt item counts/lanes, ore ri
   assert.equal(beaconInfo.primaryKind, 'beacon');
   assert.equal(beaconInfo.isBeacon, true);
   assert.equal(beaconInfo.title, 'Landing Pad');
-  assert.equal(beaconInfo.landingPad?.powerSupplyMw, 12);
+  assert.equal(beaconInfo.landingPad?.powerSupplyMw, 40);
   assert.ok((beaconInfo.landingPad?.storedTotal ?? 0) >= 100);
 
   // 6. Verify getUiSnapshot() exposes both inspectedTile and hoveredTileInfo cleanly
@@ -3816,14 +3820,14 @@ test('Capytorio satin metal PBR calibration and icon-only Alt-Mode badge resolut
   assert.equal(spec.warn, true);
 });
 
-test('Landing Pad at (0,0) replaces Surveyor Beacon with 12 MW starter power, starter supply chest, inserter logistics, and save round-trip', () => {
+test('Landing Pad at (0,0) replaces Surveyor Beacon with 40 MW starter power, starter supply chest, inserter logistics, and save round-trip', () => {
   const engine = new CapytorioFactoryEngine();
 
-  // 1. Located at (0,0), not (0,-3), and supplies 12 MW initial power with zero generators built
+  // 1. Located at (0,0), not (0,-3), and supplies 40 MW initial power with zero generators built
   assert.equal(engine.isLandingPadTile(0, 0), true);
   assert.equal(engine.isBeaconTile(0, 0), true);
   assert.equal(engine.isBeaconTile(0, -3), false);
-  assert.equal(engine.powerSupplyMw, 12);
+  assert.equal(engine.powerSupplyMw, 40);
   assert.ok(engine.powerEfficiency >= 1.0, 'Starter factory must run at full power immediately');
 
   // 2. Starter supplies live inside the Landing Pad storage chest (not empty, and inspectable)
@@ -3833,13 +3837,13 @@ test('Landing Pad at (0,0) replaces Surveyor Beacon with 12 MW starter power, st
   assert.ok(engine.getLandingPadItemCount('electronic_circuit') >= 12);
   const padInfo = engine.inspectTileSnapshot(0, 0);
   assert.equal(padInfo.title, 'Landing Pad');
-  assert.equal(padInfo.landingPad?.powerSupplyMw, 12);
+  assert.equal(padInfo.landingPad?.powerSupplyMw, 40);
   assert.equal(padInfo.landingPad?.storedTotal, initialStored);
 
   // 3. Electric machines run at full efficiency right away without building coal generators
   assert.equal(engine.placeMachine('furnace', 4, 0, 1).ok, true);
   assert.equal(engine.placeMachine('assembler', 8, 0, 1, 'iron_gear').ok, true);
-  assert.ok(engine.powerSupplyMw === 12 && engine.powerDemandMw < 12);
+  assert.ok(engine.powerSupplyMw === 40 && engine.powerDemandMw < 40);
   assert.ok(engine.powerEfficiency >= 1.0, 'Starter electric machines must be fully powered by Landing Pad');
 
   // 4. Smart Inserter can pull starter items out of Landing Pad (0,0) onto an adjacent belt
@@ -3871,7 +3875,7 @@ test('Landing Pad at (0,0) replaces Surveyor Beacon with 12 MW starter power, st
   const restored = new CapytorioFactoryEngine(saved);
   assert.equal(restored.getLandingPadItemCount('iron_plate'), takenIron);
   assert.equal(restored.getLandingPadItemCount('rocket_fuel'), 1);
-  assert.equal(restored.powerSupplyMw, 12);
+  assert.equal(restored.powerSupplyMw, 40);
 });
 
 test('Smart belt drag places gap-free oriented lines/corners and reverses existing belt lines from either end', () => {
@@ -4127,6 +4131,42 @@ test('Capytorio hero riding a belt is sucked through splitters and dispatched ac
   const passSingleExit = simulateRide(0, 0);
   assert.equal(passSingleExit.gx, 2);
   assert.equal(passSingleExit.gz, 1, 'Single connected outgoing belt receives hero seamlessly');
+});
+
+test('Capytorio hero can walk freely through splitters from any direction without pushback or lateral suction', () => {
+  const engine = new CapytorioFactoryEngine();
+  // East-facing 1x2 splitter at (1, 0)/(1, 1) with approach belt at (0, 0)
+  assert.equal(engine.placeMachine('belt', 0, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('splitter', 1, 0, 1).ok, true);
+
+  const vel: [number, number] = [0, 0];
+  const splitterX = 1 * CAPYTORIO_TILE_SIZE;
+  const splitterZ = 0;
+
+  // Walking West (against East-facing splitter): zero opposing pushback
+  assert.equal(engine.getBeltMomentumAtLocalPos(splitterX, splitterZ, vel, -8, 0), false);
+  assert.deepEqual(vel, [0, 0]);
+
+  // Walking South (sideways across East-facing splitter): zero lateral yank or pushback
+  assert.equal(engine.getBeltMomentumAtLocalPos(splitterX, splitterZ, vel, 0, 8), false);
+  assert.deepEqual(vel, [0, 0]);
+
+  // Walking North (sideways opposite): zero lateral yank or pushback
+  assert.equal(engine.getBeltMomentumAtLocalPos(splitterX, splitterZ, vel, 0, -8), false);
+  assert.deepEqual(vel, [0, 0]);
+
+  // Walking diagonally across splitter (NE): zero lateral deflection
+  assert.equal(engine.getBeltMomentumAtLocalPos(splitterX, splitterZ, vel, 6, -6), false);
+  assert.deepEqual(vel, [0, 0]);
+
+  // Walking East (aligned with East-facing splitter): gentle forward assist with zero lateral yank
+  assert.equal(engine.getBeltMomentumAtLocalPos(splitterX, splitterZ, vel, 8, 0), true);
+  assert.ok(vel[0] > 0, 'Walking with splitter gets gentle forward assist');
+  assert.equal(vel[1], 0, 'Walking with splitter has zero lateral port yank');
+
+  // Actively walking sideways across approach belt (0, 0) does NOT laterally suck into splitter
+  assert.equal(engine.getBeltMomentumAtLocalPos(0, 0.4, vel, 0, 8), true);
+  assert.equal(vel[1], 0, 'Actively walking across approach belt skips lateral splitter suction');
 });
 
 test('Assembling Machine stops crafting and freezes 3D working animation when output buffer is full (blocked belt)', () => {
