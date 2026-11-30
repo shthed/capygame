@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.31.3] - 2026-11-30
+
+- Fixed Capytorio Assembling Machines (as well as Furnaces and Mining Drills) appearing to keep working indefinitely when their output buffer is full due to a backed-up belt (`CapytorioFactoryEngine.ts`, `CapytorioMeshBuilder.ts`): `craftProgress` now resets cleanly to `0` as soon as the output buffer hits capacity, and 3D gears, press heads, drill augers, and working status lamps stop completely until space opens up.
+
 ## [1.31.2] - 2026-11-30
 
 - Added internal development roadmap documentation and excluded internal dev planning files from public mirror exports.
