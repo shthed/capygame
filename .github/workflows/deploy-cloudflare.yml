@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: cloudflare-deploy-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   deploy-worker:
