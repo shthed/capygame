@@ -116,6 +116,9 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/engine/FocusGuard.ts')) {
             return 'capy-focus-guard';
           }
+          if (norm.includes('/src/capygame/engine/TutorialCatalog.ts')) {
+            return 'capy-tutorial-catalog';
+          }
           if (norm.includes('/node_modules/three/')) {
             return 'vendor-three';
           }
@@ -164,7 +167,6 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||
-              norm.includes('/src/capygame/engine/capytorioLuaDefaults.ts') ||
               norm.includes('/src/capygame/engine/FactorioBlueprintCodec.ts') ||
               norm.includes('/src/capygame/engine/capytorio/')
             ) {

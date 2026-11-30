@@ -406,6 +406,11 @@ export const CapyGameView: React.FC = () => {
     []
   );
 
+  const closeCapytorioPedia = useCallback(() => {
+    setIsPediaOpen(false);
+    setCapytorioPediaContextInfo(null);
+  }, []);
+
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(false);
   const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(false);
@@ -1508,7 +1513,7 @@ export const CapyGameView: React.FC = () => {
       if (isFeedbackOpen) setIsFeedbackOpen(false);
       else if (isTermsOpen) setIsTermsOpen(false);
       else if (isPrivacyOpen) setIsPrivacyOpen(false);
-      else if (isPediaOpen) setIsPediaOpen(false);
+      else if (isPediaOpen) closeCapytorioPedia();
       else if (isSettingsOpen) setIsSettingsOpen(false);
       else if (isJsonEditorOpen) setIsJsonEditorOpen(false);
       else if (isPerfLogOpen) setIsPerfLogOpen(false);
@@ -1539,6 +1544,7 @@ export const CapyGameView: React.FC = () => {
     wasOverlayPausedRef.current = overlayPausedNow;
   }, [
     isPediaOpen,
+    closeCapytorioPedia,
     isSettingsOpen,
     isPrivacyOpen,
     isTermsOpen,
@@ -2407,7 +2413,7 @@ export const CapyGameView: React.FC = () => {
           setIsPrivacyOpen(false);
           setIsTermsOpen(false);
           setIsFeedbackOpen(false);
-          setIsPediaOpen(false);
+          closeCapytorioPedia();
           setIsSettingsOpen(false);
           setIsJsonEditorOpen(false);
           setIsMenuOpen(false);
@@ -3630,7 +3636,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const closeAllTopBarDrawers = () => {
-    setIsPediaOpen(false);
+    closeCapytorioPedia();
     setIsMenuOpen(false);
     setIsSettingsOpen(false);
     setIsPrivacyOpen(false);
@@ -4777,31 +4783,19 @@ export const CapyGameView: React.FC = () => {
                   aria-label="Open Capypedia and Help"
                   onClick={() => {
                     AudioService.playCapytorioUiClick('tool');
-                    if (isPediaOpen) {
-                      setIsPediaOpen(false);
-                    } else {
-                      const target = resolveContextualHelpPediaTarget({
-                        drawerTab: capytorioDrawerTab,
-                        activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
-                        inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
-                        inspectedTile: capytorioSnap?.inspectedTile ?? null,
-                        fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
-                        fallbackContextInfo: null,
-                      });
-                      openCapytorioPedia(target.entryId, target.contextInfo);
-                    }
+                    const target = resolveContextualHelpPediaTarget({
+                      drawerTab: capytorioDrawerTab,
+                      activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
+                      inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
+                      inspectedTile: capytorioSnap?.inspectedTile ?? null,
+                      fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
+                      fallbackContextInfo: null,
+                    });
+                    openCapytorioPedia(target.entryId, target.contextInfo);
                   }}
-                  className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                    isPediaOpen
-                      ? 'bg-[#e58926] border-[#f8c173] text-[#151618] font-semibold'
-                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
-                  }`}
+                  className="h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100"
                 >
-                  <BookOpen
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isPediaOpen ? 'text-[#151618]' : 'text-amber-300'
-                    }`}
-                  />
+                  <BookOpen className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                   <span>Help</span>
                 </button>
               </>
@@ -6288,10 +6282,7 @@ export const CapyGameView: React.FC = () => {
       {/* UNIFIED CAPYPEDIA ENCYCLOPEDIA, ABOUT & TUTORIALS MODAL (LAZY-LOADED ACROSS ALL 3 MODES) */}
       {isPediaOpen && (
         <div
-          onClick={() => {
-            setIsPediaOpen(false);
-            setCapytorioPediaContextInfo(null);
-          }}
+          onClick={closeCapytorioPedia}
           className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-zinc-950/85"
         >
           <Suspense fallback={null}>
@@ -6305,33 +6296,26 @@ export const CapyGameView: React.FC = () => {
               onNavigateEntry={(nextId) => {
                 setCapytorioPediaEntryId(nextId);
               }}
-              onClose={() => {
-                setIsPediaOpen(false);
-                setCapytorioPediaContextInfo(null);
-              }}
+              onClose={closeCapytorioPedia}
               onSelectTool={isCapytorioGame ? capytorioHudActions.onSelectTool : undefined}
               onCraftMachine={isCapytorioGame ? capytorioHudActions.onCraftMachine : undefined}
               onCraftRecipe={isCapytorioGame ? capytorioHudActions.onCraftRecipe : undefined}
               onSelectTech={isCapytorioGame ? capytorioHudActions.onSelectTech : undefined}
               onStartTutorial={handleStartTutorial}
               onOpenSettings={() => {
-                setIsPediaOpen(false);
-                setCapytorioPediaContextInfo(null);
+                closeCapytorioPedia();
                 openSettingsModal('gameplay');
               }}
               onOpenFeedback={() => {
-                setIsPediaOpen(false);
-                setCapytorioPediaContextInfo(null);
+                closeCapytorioPedia();
                 setIsFeedbackOpen(true);
               }}
               onOpenPrivacy={() => {
-                setIsPediaOpen(false);
-                setCapytorioPediaContextInfo(null);
+                closeCapytorioPedia();
                 setIsPrivacyOpen(true);
               }}
               onOpenTerms={() => {
-                setIsPediaOpen(false);
-                setCapytorioPediaContextInfo(null);
+                closeCapytorioPedia();
                 setIsTermsOpen(true);
               }}
             />

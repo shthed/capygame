@@ -1973,6 +1973,14 @@ test('Cold-load LCP & lazy-boot optimization: GPU presets, lazy Alpine mountains
     viteConfigSrc.includes('/src/capygame/engine/FocusGuard.ts'),
     'vite.config.ts manualChunks must isolate FocusGuard.ts from feature-capytorio'
   );
+  const tutorialChunkIdx = viteConfigSrc.indexOf("return 'capy-tutorial-catalog';");
+  const catalogChunkIdx = viteConfigSrc.indexOf("return 'feature-capytorio-catalog';");
+  assert.ok(
+    viteConfigSrc.includes('/src/capygame/engine/TutorialCatalog.ts') &&
+      tutorialChunkIdx > 0 &&
+      catalogChunkIdx > tutorialChunkIdx,
+    'vite.config.ts manualChunks must route TutorialCatalog.ts into capy-tutorial-catalog before feature-capytorio-catalog so CapyAboutModal and CapySettingsModal never pull Capypedia catalog'
+  );
   assert.equal(
     viewSrc.includes('WEBGL_lose_context'),
     false,

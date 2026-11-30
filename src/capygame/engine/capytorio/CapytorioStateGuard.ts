@@ -145,11 +145,19 @@ export function resolveTilePediaEntryId(tile: ContextualHelpTileLike): string {
 export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTileLike>(
   input: ContextualHelpPediaInput<TTile>
 ): { entryId: string; contextInfo: TTile | null; isContextual: boolean } {
+  const trimmedDrawerId =
+    typeof input.activeDrawerPediaEntryId === 'string'
+      ? input.activeDrawerPediaEntryId.trim()
+      : '';
   if (
     (input.drawerTab === 'inventory' || input.drawerTab === 'craft') &&
-    input.activeDrawerPediaEntryId
+    trimmedDrawerId.length > 0
   ) {
-    return { entryId: input.activeDrawerPediaEntryId, contextInfo: null, isContextual: true };
+    return {
+      entryId: trimmedDrawerId,
+      contextInfo: null,
+      isContextual: true,
+    };
   }
 
   if (input.drawerTab === 'inspect') {
@@ -191,9 +199,13 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
       ? input.fallbackEntryId.trim()
       : CAPYPEDIA_ABOUT_ENTRY_ID;
 
+  const isGuideFallback =
+    fallbackId === CAPYPEDIA_ABOUT_ENTRY_ID ||
+    fallbackId === CAPYPEDIA_TUTORIALS_ENTRY_ID;
+
   return {
     entryId: fallbackId,
-    contextInfo: input.fallbackContextInfo,
+    contextInfo: isGuideFallback ? null : input.fallbackContextInfo,
     isContextual: false,
   };
 }

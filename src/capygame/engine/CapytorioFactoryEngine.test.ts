@@ -1843,10 +1843,23 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
   );
 
   const unknownTestId = 'nonexistent_capypedia_probe_xyz_999';
+  const prototypeProbes = ['toString', 'constructor', '__proto__', 'hasOwnProperty'] as const;
   const catalogKeysBefore = Object.keys(CAPYTORIO_ITEM_CATALOG).length;
   assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(unknownTestId, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  for (const probe of prototypeProbes) {
+    assert.equal(
+      getCapytorioPediaEntry(probe, catalog)?.id,
+      CAPYPEDIA_ABOUT_ENTRY_ID,
+      `getCapytorioPediaEntry('${probe}') must safely fall back to About without prototype lookup`
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, probe),
+      false,
+      `getCapytorioPediaEntry must never mutate CAPYTORIO_ITEM_CATALOG for prototype key '${probe}'`
+    );
+  }
   assert.equal(
     Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, unknownTestId),
     false,
