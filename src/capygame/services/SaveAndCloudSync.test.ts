@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CAPY_SETTINGS, INITIAL_PLAYER_STATS } from '../types';
 import { DEFAULT_PROCEDURAL_GAME_CONFIG, cloneProceduralConfig } from '../config/ProceduralGameConfig';
-import { ProgressionService } from './ProgressionService';
+import {
+  ProgressionService,
+  SAVE_META_KEY,
+  SAVE_SYNC_CHANNEL_NAME,
+  type CrossTabSyncEvent,
+} from './ProgressionService';
 import {
   buildSaveSnapshotSummary,
   compareSaveSnapshots,
@@ -313,5 +318,302 @@ test('Regression Guard: Forest Micro-Glade async loader re-registers layer.mater
   assert.ok(
     snippet.includes('diorama.setActiveSpecimen(this.activeForestSpecimenId);'),
     'Async Micro-Glade loader must re-sync activeForestSpecimenId after diorama builds'
+  );
+});
+
+interface MockBrowserEnv {
+  store: Map<string, string>;
+  dispatchWindowEvent: (type: string, event?: Record<string, unknown>) => void;
+  dispatchDocumentEvent: (type: string) => void;
+  setVisibilityState: (state: 'visible' | 'hidden') => void;
+  broadcastFromOtherTab: (payload: unknown) => void;
+  postedMessages: unknown[];
+  cleanup: () => void;
+}
+
+function installMockMultiTabBrowserEnv(): MockBrowserEnv {
+  const store = new Map<string, string>();
+  const winListeners = new Map<string, Set<(ev: unknown) => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  const channels: Array<{
+    name: string;
+    onmessage: ((ev: { data: unknown }) => void) | null;
+    closed: boolean;
+  }> = [];
+  const postedMessages: unknown[] = [];
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+
+  const mockStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+
+  class MockBroadcastChannel {
+    public name: string;
+    public onmessage: ((ev: { data: unknown }) => void) | null = null;
+    public closed = false;
+    constructor(name: string) {
+      this.name = name;
+      channels.push(this);
+    }
+    postMessage(msg: unknown) {
+      postedMessages.push({ channel: this.name, msg });
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+
+  const g = globalThis as unknown as Record<string, unknown>;
+  const origWindow = g.window;
+  const origDocument = g.document;
+  const origLocalStorage = g.localStorage;
+  const origBroadcastChannel = g.BroadcastChannel;
+
+  g.window = {
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  g.document = {
+    get visibilityState() {
+      return visibilityState;
+    },
+    addEventListener: (type: string, fn: () => void) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+  g.localStorage = mockStorage;
+  g.BroadcastChannel = MockBroadcastChannel;
+
+  return {
+    store,
+    postedMessages,
+    dispatchWindowEvent: (type, event = {}) => {
+      winListeners.get(type)?.forEach((fn) => fn(event));
+    },
+    dispatchDocumentEvent: (type) => {
+      docListeners.get(type)?.forEach((fn) => fn());
+    },
+    setVisibilityState: (next) => {
+      visibilityState = next;
+    },
+    broadcastFromOtherTab: (payload) => {
+      for (const ch of channels) {
+        if (!ch.closed && ch.name === SAVE_SYNC_CHANNEL_NAME && ch.onmessage) {
+          ch.onmessage({ data: payload });
+        }
+      }
+    },
+    cleanup: () => {
+      ProgressionService.resetMultiTabSyncStateForTest();
+      if (origWindow === undefined) delete g.window;
+      else g.window = origWindow;
+      if (origDocument === undefined) delete g.document;
+      else g.document = origDocument;
+      if (origLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = origLocalStorage;
+      if (origBroadcastChannel === undefined) delete g.BroadcastChannel;
+      else g.BroadcastChannel = origBroadcastChannel;
+    },
+  };
+}
+
+test('Multi-tab save guard: refuses blind overwrite in flushPendingSave & saveSettings when another tab advances revision', () => {
+  const env = installMockMultiTabBrowserEnv();
+  try {
+    // Tab A seeds revision 1
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A' });
+    const tabAStats = { ...structuredClone(INITIAL_PLAYER_STATS), coins: 500, dna: 80 };
+    assert.equal(ProgressionService.saveStats(tabAStats), true);
+    const meta1 = ProgressionService.readStoredSaveMeta();
+    assert.equal(meta1?.rev, 1);
+    assert.equal(meta1?.tabId, 'tab_A');
+
+    // Tab B boots and loads revision 1
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_B' });
+    const eventsB: CrossTabSyncEvent[] = [];
+    ProgressionService.subscribeCrossTabSync((ev) => eventsB.push(ev));
+    const loadedB = ProgressionService.loadStats(true);
+    assert.equal(loadedB.coins, 500);
+    assert.equal(ProgressionService.getLastKnownRevision(), 1);
+
+    // Simulate Tab A advancing localStorage directly to rev 2 (without Tab B receiving storage event yet)
+    const newerStats = { ...tabAStats, coins: 9999, dna: 450 };
+    env.store.set('capy_game_save_v3', JSON.stringify(newerStats));
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 2, tabId: 'tab_A', updatedAtMs: Date.now(), kind: 'save' })
+    );
+
+    // Tab B tries to save stale progress -> MUST be refused, preserving Tab A's newer save!
+    const staleBStats = { ...loadedB, coins: 510 };
+    const wroteStats = ProgressionService.saveStats(staleBStats);
+    assert.equal(wroteStats, false, 'Stale tab must refuse blind overwrite in flushPendingSave');
+    assert.equal(ProgressionService.isAutosavePaused(), true);
+    assert.equal(JSON.parse(env.store.get('capy_game_save_v3')!).coins, 9999);
+    assert.ok(eventsB.some((e) => e.type === 'conflict' && e.conflict.reason === 'write_blocked'));
+
+    // Tab B tries to save settings while stale -> MUST also be refused!
+    const tabASettings = { ...DEFAULT_CAPY_SETTINGS, fov: 72 };
+    env.store.set('capy_game_settings_v1', JSON.stringify(tabASettings));
+    const wroteSettings = ProgressionService.saveSettings({ ...DEFAULT_CAPY_SETTINGS, fov: 50 });
+    assert.equal(wroteSettings, false, 'Stale tab must refuse blind overwrite in saveSettings');
+    assert.equal(JSON.parse(env.store.get('capy_game_settings_v1')!).fov, 72);
+
+    // Action 1: Load Latest Save cleanly reloads Tab A's newer progress & resumes autosave
+    const reloaded = ProgressionService.reloadLatestFromStorage();
+    assert.equal(reloaded.stats.coins, 9999);
+    assert.equal(reloaded.settings.fov, 72);
+    assert.equal(ProgressionService.isAutosavePaused(), false);
+    assert.equal(ProgressionService.getConflictState(), null);
+    assert.equal(ProgressionService.getLastKnownRevision(), 2);
+
+    // Now Tab B can save cleanly at rev 3
+    assert.equal(ProgressionService.saveStats({ ...reloaded.stats, coins: 10050 }), true);
+    assert.equal(ProgressionService.readStoredSaveMeta()?.rev, 3);
+    assert.equal(ProgressionService.readStoredSaveMeta()?.tabId, 'tab_B');
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('Multi-tab live sync: pauses background tabs, auto-refreshes clean tabs on focus, and surfaces conflict for dirty tabs', () => {
+  const env = installMockMultiTabBrowserEnv();
+  try {
+    // Seed initial rev 1
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_clean' });
+    const baseStats = { ...structuredClone(INITIAL_PLAYER_STATS), coins: 100 };
+    ProgressionService.saveStats(baseStats);
+    const events: CrossTabSyncEvent[] = [];
+    ProgressionService.subscribeCrossTabSync((ev) => events.push(ev));
+
+    // Another tab writes rev 2 and fires a storage event while tab_clean has NO unsaved changes
+    const updatedStats = { ...baseStats, coins: 2222, dna: 99 };
+    const remoteMeta = { rev: 2, tabId: 'tab_other', updatedAtMs: Date.now(), kind: 'save' as const };
+    env.store.set('capy_game_save_v3', JSON.stringify(updatedStats));
+    env.store.set(SAVE_META_KEY, JSON.stringify(remoteMeta));
+    env.dispatchWindowEvent('storage', {
+      key: SAVE_META_KEY,
+      newValue: JSON.stringify(remoteMeta),
+    });
+
+    assert.equal(ProgressionService.isAutosavePaused(), true, 'Background tab pauses autosave immediately');
+    assert.equal(ProgressionService.getConflictState(), null, 'Clean tab does not show conflict banner');
+
+    // Focusing the clean tab seamlessly auto-refreshes the latest save
+    env.dispatchWindowEvent('focus');
+    assert.equal(ProgressionService.isAutosavePaused(), false);
+    assert.equal(ProgressionService.loadStats().coins, 2222);
+    assert.ok(
+      events.some((e) => e.type === 'auto_refreshed' && e.stats.coins === 2222),
+      'Clean tab emits auto_refreshed on focus'
+    );
+
+    // Now simulate a dirty local tab receiving a BroadcastChannel update from another tab
+    ProgressionService.markLocalStateDirty();
+    const remoteMeta3 = { rev: 3, tabId: 'tab_other', updatedAtMs: Date.now(), kind: 'save' as const };
+    env.store.set('capy_game_save_v3', JSON.stringify({ ...updatedStats, coins: 3333 }));
+    env.store.set(SAVE_META_KEY, JSON.stringify(remoteMeta3));
+    env.broadcastFromOtherTab({ type: 'save_meta', meta: remoteMeta3 });
+
+    const conflict = ProgressionService.getConflictState();
+    assert.ok(conflict?.active, 'Dirty tab immediately surfaces conflict state');
+    assert.equal(conflict?.remoteMeta.rev, 3);
+
+    // Action 2: Keep Playing Here claims ownership with bumped rev 4 and overwrites storage
+    const localDivergent = { ...updatedStats, coins: 7777 };
+    const claimed = ProgressionService.claimWriteOwnershipAndFlush(localDivergent, DEFAULT_CAPY_SETTINGS);
+    assert.equal(claimed.rev, 4);
+    assert.equal(claimed.tabId, 'tab_clean');
+    assert.equal(ProgressionService.isAutosavePaused(), false);
+    assert.equal(ProgressionService.getConflictState(), null);
+    assert.equal(JSON.parse(env.store.get('capy_game_save_v3')!).coins, 7777);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('Multi-tab reset & import protection: resetStats and importSaveBundleJson bump revision so stale tabs never resurrect deleted data on pagehide', () => {
+  const env = installMockMultiTabBrowserEnv();
+  try {
+    // Tab B starts with rich save at rev 1 and schedules an unflushed local save
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_stale' });
+    const richStats = { ...structuredClone(INITIAL_PLAYER_STATS), coins: 8888, dna: 777 };
+    ProgressionService.saveStats(richStats);
+    ProgressionService.scheduleSaveStats({ ...richStats, coins: 8900 }, 60_000);
+
+    // Tab A (simulated in storage) executes Delete all save data (resetStats) -> rev 2, kind: 'reset'
+    env.store.set('capy_game_save_v3', JSON.stringify(INITIAL_PLAYER_STATS));
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 2, tabId: 'tab_deleter', updatedAtMs: Date.now(), kind: 'reset' })
+    );
+
+    // Even if Tab B missed the storage event and immediately closes (pagehide + visibilitychange hidden),
+    // it MUST NOT resurrect the deleted 8900 coins!
+    env.setVisibilityState('hidden');
+    env.dispatchDocumentEvent('visibilitychange');
+    env.dispatchWindowEvent('pagehide');
+
+    const persistedAfterClose = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(
+      persistedAfterClose.coins,
+      INITIAL_PLAYER_STATS.coins,
+      'Stale tab pagehide/visibilitychange must never resurrect deleted save data'
+    );
+    assert.equal(ProgressionService.getConflictState()?.reason, 'external_reset');
+
+    // Direct resetStats() call must advance revision with kind: 'reset'
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_resetter' });
+    ProgressionService.loadStats(true);
+    ProgressionService.resetStats();
+    const afterResetMeta = ProgressionService.readStoredSaveMeta();
+    assert.equal(afterResetMeta?.rev, 3);
+    assert.equal(afterResetMeta?.kind, 'reset');
+    assert.equal(afterResetMeta?.tabId, 'tab_resetter');
+
+    // Direct importSaveBundleJson() call must advance revision with kind: 'import'
+    const bundleJson = ProgressionService.exportSaveBundleJson(
+      { ...structuredClone(INITIAL_PLAYER_STATS), coins: 4321, dna: 123 },
+      DEFAULT_CAPY_SETTINGS
+    );
+    const importRes = ProgressionService.importSaveBundleJson(bundleJson);
+    assert.equal(importRes.ok, true);
+    const afterImportMeta = ProgressionService.readStoredSaveMeta();
+    assert.equal(afterImportMeta?.rev, 4);
+    assert.equal(afterImportMeta?.kind, 'import');
+    assert.equal(JSON.parse(env.store.get('capy_game_save_v3')!).coins, 4321);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('Privacy Policy documents capy_game_save_meta_v1 in Section 2', () => {
+  const privacyPath = path.resolve(process.cwd(), 'public/privacy.html');
+  const html = fs.readFileSync(privacyPath, 'utf8');
+  const sec2Idx = html.indexOf('<h2>2. On-Device Storage</h2>');
+  const sec3Idx = html.indexOf('<h2>3.');
+  assert.ok(sec2Idx !== -1 && sec3Idx > sec2Idx, 'Section 2 must exist in privacy.html');
+  const section2 = html.slice(sec2Idx, sec3Idx);
+  assert.ok(
+    section2.includes(SAVE_META_KEY),
+    `privacy.html Section 2 must document ${SAVE_META_KEY}`
   );
 });

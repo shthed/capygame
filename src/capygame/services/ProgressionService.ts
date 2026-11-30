@@ -54,6 +54,44 @@ const SAVE_KEY = 'capy_game_save_v3';
 const LEGACY_SAVE_KEY_V2 = 'capy_game_save_v2';
 const SETTINGS_KEY = 'capy_game_settings_v1';
 const SAVE_UPDATED_AT_KEY = 'capy_game_save_updated_ms';
+export const SAVE_META_KEY = 'capy_game_save_meta_v1';
+export const SAVE_SYNC_CHANNEL_NAME = 'capy_game_save_sync_v1';
+
+export type SaveMetaKind = 'save' | 'settings' | 'reset' | 'import';
+
+export interface SaveMetaRecord {
+  rev: number;
+  tabId: string;
+  updatedAtMs: number;
+  kind?: SaveMetaKind;
+}
+
+export interface CrossTabConflictState {
+  active: boolean;
+  reason: 'external_update' | 'write_blocked' | 'external_reset';
+  localRev: number;
+  remoteMeta: SaveMetaRecord;
+  hasLocalUnsavedChanges: boolean;
+}
+
+export type CrossTabSyncEvent =
+  | { type: 'paused'; remoteMeta: SaveMetaRecord }
+  | { type: 'conflict'; conflict: CrossTabConflictState }
+  | {
+      type: 'auto_refreshed';
+      stats: PlayerStats;
+      settings: CapyGameSettings;
+      proceduralConfig: ProceduralGameConfig;
+      remoteMeta: SaveMetaRecord;
+    }
+  | { type: 'resolved'; action: 'loaded_latest' | 'claimed_ownership'; rev: number };
+
+const VALID_SAVE_META_KINDS: ReadonlySet<SaveMetaKind> = new Set([
+  'save',
+  'settings',
+  'reset',
+  'import',
+]);
 
 const VALID_PLAY_STYLES: ReadonlySet<PlayStyle> = new Set([
   'sanctuary',
@@ -116,17 +154,457 @@ export class ProgressionService {
   private static pendingFlush = false;
   private static lifecycleHooked = false;
 
+  // Multi-tab optimistic revision & cross-tab sync state
+  private static tabId: string = ProgressionService.generateTabId();
+  private static lastKnownRev: number = 0;
+  private static lastKnownOwnerTabId: string | null = null;
+  private static hasSyncedRevFromStorage: boolean = false;
+  private static hasUnsavedLocalChanges: boolean = false;
+  private static autosavePaused: boolean = false;
+  private static pendingExternalMeta: SaveMetaRecord | null = null;
+  private static conflictState: CrossTabConflictState | null = null;
+  private static syncListeners: Set<(event: CrossTabSyncEvent) => void> = new Set();
+  private static broadcastChannel: BroadcastChannel | null = null;
+  private static pagehideListener: (() => void) | null = null;
+  private static visibilityListener: (() => void) | null = null;
+  private static focusListener: (() => void) | null = null;
+  private static storageListener: ((ev: StorageEvent) => void) | null = null;
+
+  private static generateTabId(): string {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `tab_${crypto.randomUUID()}`;
+      }
+    } catch {
+      // Fall back to timestamp + random token
+    }
+    return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  public static getTabId(): string {
+    return this.tabId;
+  }
+
+  public static getLastKnownRevision(): number {
+    return this.lastKnownRev;
+  }
+
+  public static isAutosavePaused(): boolean {
+    return this.autosavePaused;
+  }
+
+  public static hasLocalUnsavedChanges(): boolean {
+    return this.hasUnsavedLocalChanges;
+  }
+
+  public static getConflictState(): CrossTabConflictState | null {
+    return this.conflictState;
+  }
+
+  public static subscribeCrossTabSync(listener: (event: CrossTabSyncEvent) => void): () => void {
+    this.ensureLifecycleHooks();
+    this.syncListeners.add(listener);
+    return () => {
+      this.syncListeners.delete(listener);
+    };
+  }
+
+  private static emitCrossTabEvent(event: CrossTabSyncEvent): void {
+    this.syncListeners.forEach((listener) => {
+      try {
+        listener(event);
+      } catch (err) {
+        console.warn('Cross-tab sync listener error', err);
+      }
+    });
+  }
+
+  public static parseSaveMeta(raw: string | null): SaveMetaRecord | null {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<SaveMetaRecord> | null;
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (typeof parsed.rev !== 'number' || !Number.isFinite(parsed.rev) || parsed.rev < 0) {
+        return null;
+      }
+      if (typeof parsed.tabId !== 'string' || parsed.tabId.trim().length === 0) {
+        return null;
+      }
+      const updatedAtMs =
+        typeof parsed.updatedAtMs === 'number' &&
+        Number.isFinite(parsed.updatedAtMs) &&
+        parsed.updatedAtMs > 0
+          ? Math.round(parsed.updatedAtMs)
+          : Date.now();
+      const kind =
+        typeof parsed.kind === 'string' && VALID_SAVE_META_KINDS.has(parsed.kind as SaveMetaKind)
+          ? (parsed.kind as SaveMetaKind)
+          : undefined;
+      return {
+        rev: Math.floor(parsed.rev),
+        tabId: parsed.tabId,
+        updatedAtMs,
+        ...(kind ? { kind } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public static readStoredSaveMeta(): SaveMetaRecord | null {
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        return this.parseSaveMeta(localStorage.getItem(SAVE_META_KEY));
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return null;
+  }
+
+  private static syncRevisionFromStorage(): void {
+    const stored = this.readStoredSaveMeta();
+    this.lastKnownRev = stored ? stored.rev : 0;
+    this.lastKnownOwnerTabId = stored ? stored.tabId : null;
+    this.hasSyncedRevFromStorage = true;
+  }
+
+  private static isStoredMetaConflicting(stored: SaveMetaRecord | null): stored is SaveMetaRecord {
+    if (!stored) return false;
+    if (stored.tabId === this.tabId) return false;
+    if (stored.rev > this.lastKnownRev) return true;
+    if (
+      stored.rev === this.lastKnownRev &&
+      stored.rev > 0 &&
+      stored.tabId !== this.lastKnownOwnerTabId
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private static writeSaveMeta(
+    kind: SaveMetaKind,
+    updatedAtMs: number = Date.now(),
+    forceNextRev?: number
+  ): SaveMetaRecord {
+    const stored = this.readStoredSaveMeta();
+    const baseRev = Math.max(this.lastKnownRev, stored?.rev ?? 0);
+    const nextRev =
+      typeof forceNextRev === 'number' && Number.isFinite(forceNextRev) && forceNextRev > baseRev
+        ? Math.floor(forceNextRev)
+        : baseRev + 1;
+    const cleanUpdatedAt =
+      Number.isFinite(updatedAtMs) && updatedAtMs > 0 ? Math.round(updatedAtMs) : Date.now();
+    const meta: SaveMetaRecord = {
+      rev: nextRev,
+      tabId: this.tabId,
+      updatedAtMs: cleanUpdatedAt,
+      kind,
+    };
+    this.lastKnownRev = nextRev;
+    this.lastKnownOwnerTabId = this.tabId;
+    this.hasSyncedRevFromStorage = true;
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
+      }
+    } catch {
+      // Ignore storage quota errors when writing lightweight revision marker
+    }
+    try {
+      this.broadcastChannel?.postMessage({ type: 'save_meta', meta });
+    } catch {
+      // Ignore BroadcastChannel postMessage failures
+    }
+    return meta;
+  }
+
+  private static raiseConflict(
+    remoteMeta: SaveMetaRecord,
+    reason: CrossTabConflictState['reason']
+  ): void {
+    this.autosavePaused = true;
+    this.pendingExternalMeta = remoteMeta;
+    const nextConflict: CrossTabConflictState = {
+      active: true,
+      reason: remoteMeta.kind === 'reset' ? 'external_reset' : reason,
+      localRev: this.lastKnownRev,
+      remoteMeta,
+      hasLocalUnsavedChanges: this.hasUnsavedLocalChanges,
+    };
+    this.conflictState = nextConflict;
+    this.emitCrossTabEvent({ type: 'conflict', conflict: nextConflict });
+  }
+
+  public static handleExternalMetaUpdate(remoteMeta: SaveMetaRecord): void {
+    if (!remoteMeta || remoteMeta.tabId === this.tabId) return;
+    if (remoteMeta.rev < this.lastKnownRev) return;
+    if (
+      remoteMeta.rev === this.lastKnownRev &&
+      remoteMeta.tabId === this.lastKnownOwnerTabId
+    ) {
+      return;
+    }
+
+    const hadPendingWrite = this.pendingFlush || this.saveTimerId !== null;
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    if (hadPendingWrite) {
+      this.hasUnsavedLocalChanges = true;
+    }
+
+    this.autosavePaused = true;
+    this.pendingExternalMeta = remoteMeta;
+    this.emitCrossTabEvent({ type: 'paused', remoteMeta });
+
+    if (this.hasUnsavedLocalChanges || this.conflictState?.active) {
+      this.raiseConflict(
+        remoteMeta,
+        remoteMeta.kind === 'reset' ? 'external_reset' : 'external_update'
+      );
+    }
+  }
+
+  public static handleWindowFocus(): boolean {
+    if (!this.autosavePaused) {
+      // Even if a storage event was missed, check whether another tab wrote while we were inactive
+      const stored = this.readStoredSaveMeta();
+      if (this.isStoredMetaConflicting(stored)) {
+        this.handleExternalMetaUpdate(stored);
+      } else {
+        return false;
+      }
+    }
+
+    const remoteMeta = this.pendingExternalMeta ?? this.readStoredSaveMeta();
+    if (!remoteMeta) return false;
+
+    if (!this.hasUnsavedLocalChanges && !this.conflictState?.active) {
+      const reloaded = this.reloadLatestFromStorage(true);
+      this.emitCrossTabEvent({
+        type: 'auto_refreshed',
+        stats: reloaded.stats,
+        settings: reloaded.settings,
+        proceduralConfig: reloaded.proceduralConfig,
+        remoteMeta,
+      });
+      return true;
+    }
+
+    if (!this.conflictState?.active) {
+      this.raiseConflict(
+        remoteMeta,
+        remoteMeta.kind === 'reset' ? 'external_reset' : 'external_update'
+      );
+    }
+    return false;
+  }
+
+  public static markLocalStateDirty(): void {
+    this.hasUnsavedLocalChanges = true;
+    if (this.autosavePaused && !this.conflictState?.active) {
+      const remoteMeta = this.pendingExternalMeta ?? this.readStoredSaveMeta();
+      if (remoteMeta) {
+        this.raiseConflict(
+          remoteMeta,
+          remoteMeta.kind === 'reset' ? 'external_reset' : 'external_update'
+        );
+      }
+    }
+  }
+
+  public static reloadLatestFromStorage(silent: boolean = false): {
+    stats: PlayerStats;
+    settings: CapyGameSettings;
+    proceduralConfig: ProceduralGameConfig;
+    rev: number;
+  } {
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    this.autosavePaused = false;
+    this.hasUnsavedLocalChanges = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+    this.syncRevisionFromStorage();
+
+    const stats = this.loadStats(true);
+    const settings = this.loadSettings(true);
+    const proceduralConfig = loadSavedProceduralConfig();
+
+    if (!silent) {
+      this.emitCrossTabEvent({
+        type: 'resolved',
+        action: 'loaded_latest',
+        rev: this.lastKnownRev,
+      });
+    }
+    return { stats, settings, proceduralConfig, rev: this.lastKnownRev };
+  }
+
+  public static claimWriteOwnershipAndFlush(
+    statsOverride?: PlayerStats,
+    settingsOverride?: CapyGameSettings
+  ): SaveMetaRecord {
+    this.ensureLifecycleHooks();
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    this.autosavePaused = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+
+    const nextStats = statsOverride ?? this.cachedStats ?? this.loadStats();
+    const nextSettings = settingsOverride ?? this.cachedSettings ?? this.loadSettings();
+    this.cachedStats = nextStats;
+    this.cachedSettings = nextSettings;
+
+    const nowMs = Date.now();
+    this.persistStatsToStorageRaw(nextStats, nowMs);
+    this.persistSettingsToStorageRaw(nextSettings);
+    const meta = this.writeSaveMeta('save', nowMs);
+    this.hasUnsavedLocalChanges = false;
+
+    this.emitCrossTabEvent({
+      type: 'resolved',
+      action: 'claimed_ownership',
+      rev: meta.rev,
+    });
+    return meta;
+  }
+
+  public static resetMultiTabSyncStateForTest(options?: {
+    tabId?: string;
+    rehook?: boolean;
+    clearListeners?: boolean;
+  }): void {
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      if (this.pagehideListener) {
+        window.removeEventListener('pagehide', this.pagehideListener);
+      }
+      if (this.focusListener) {
+        window.removeEventListener('focus', this.focusListener);
+      }
+      if (this.storageListener) {
+        window.removeEventListener('storage', this.storageListener);
+      }
+    }
+    if (
+      typeof document !== 'undefined' &&
+      typeof document.removeEventListener === 'function' &&
+      this.visibilityListener
+    ) {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+    }
+    try {
+      this.broadcastChannel?.close();
+    } catch {
+      // Ignore close errors
+    }
+    this.broadcastChannel = null;
+    this.pagehideListener = null;
+    this.visibilityListener = null;
+    this.focusListener = null;
+    this.storageListener = null;
+    this.lifecycleHooked = false;
+
+    this.cachedStats = null;
+    this.cachedSettings = null;
+    this.pendingFlush = false;
+    this.tabId = options?.tabId ?? this.generateTabId();
+    this.lastKnownRev = 0;
+    this.lastKnownOwnerTabId = null;
+    this.hasSyncedRevFromStorage = false;
+    this.hasUnsavedLocalChanges = false;
+    this.autosavePaused = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+    if (options?.clearListeners !== false) {
+      this.syncListeners.clear();
+    }
+    if (options?.rehook) {
+      this.ensureLifecycleHooks();
+    }
+  }
+
   private static ensureLifecycleHooks(): void {
     if (this.lifecycleHooked || typeof window === 'undefined') return;
     this.lifecycleHooked = true;
-    const flush = () => this.flushPendingSave();
-    window.addEventListener('pagehide', flush);
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
+
+    const hasWindowEvents = typeof window.addEventListener === 'function';
+    if (hasWindowEvents) {
+      this.pagehideListener = () => {
+        this.flushPendingSave();
+      };
+      this.focusListener = () => {
+        this.handleWindowFocus();
+      };
+      this.storageListener = (ev: StorageEvent) => {
+        if (ev.key === SAVE_META_KEY) {
+          const meta = this.parseSaveMeta(ev.newValue);
+          if (meta) {
+            this.handleExternalMetaUpdate(meta);
+          }
+          return;
+        }
+        if (ev.key === SAVE_KEY || ev.key === SETTINGS_KEY || ev.key === null) {
+          const stored = this.readStoredSaveMeta();
+          if (stored && this.isStoredMetaConflicting(stored)) {
+            this.handleExternalMetaUpdate(stored);
+          } else if (ev.key === null) {
+            this.handleExternalMetaUpdate({
+              rev: this.lastKnownRev + 1,
+              tabId: 'external_storage_clear',
+              updatedAtMs: Date.now(),
+              kind: 'reset',
+            });
+          }
+        }
+      };
+
+      window.addEventListener('pagehide', this.pagehideListener);
+      window.addEventListener('focus', this.focusListener);
+      window.addEventListener('storage', this.storageListener);
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.visibilityListener = () => {
         if (document.visibilityState === 'hidden') {
           this.flushPendingSave();
+        } else if (document.visibilityState === 'visible') {
+          this.handleWindowFocus();
         }
-      });
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        const channel = new BroadcastChannel(SAVE_SYNC_CHANNEL_NAME);
+        channel.onmessage = (event: MessageEvent) => {
+          const payload = event?.data as { type?: unknown; meta?: unknown } | null;
+          if (!payload || payload.type !== 'save_meta' || !payload.meta) return;
+          const parsed = this.parseSaveMeta(JSON.stringify(payload.meta));
+          if (parsed) {
+            this.handleExternalMetaUpdate(parsed);
+          }
+        };
+        this.broadcastChannel = channel;
+      } catch {
+        this.broadcastChannel = null;
+      }
     }
   }
 
@@ -613,8 +1091,21 @@ export class ProgressionService {
   public static importSaveBundleJson(jsonText: string): SaveBundleImportResult {
     const res = this.parseAndValidateSaveBundle(jsonText);
     if (!res.ok) return res;
-    this.saveStats(res.stats);
-    this.saveSettings(res.settings);
+
+    this.ensureLifecycleHooks();
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    this.autosavePaused = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+
+    this.cachedStats = res.stats;
+    this.cachedSettings = res.settings;
+    this.persistStatsToStorageRaw(res.stats, res.updatedAtMs);
+    this.persistSettingsToStorageRaw(res.settings);
     if (res.proceduralConfig) {
       saveProceduralConfig(res.proceduralConfig);
     }
@@ -625,12 +1116,22 @@ export class ProgressionService {
       markFirstRunSetupComplete();
     }
     this.recordLocalSaveTimestampMs(res.updatedAtMs);
+    const meta = this.writeSaveMeta('import', Date.now());
+    this.hasUnsavedLocalChanges = false;
+    this.emitCrossTabEvent({
+      type: 'resolved',
+      action: 'claimed_ownership',
+      rev: meta.rev,
+    });
     return res;
   }
 
   public static loadStats(forceReload: boolean = false): PlayerStats {
     this.ensureLifecycleHooks();
     if (this.cachedStats && !forceReload) return this.cachedStats;
+    if (!this.autosavePaused && (forceReload || !this.hasSyncedRevFromStorage)) {
+      this.syncRevisionFromStorage();
+    }
     if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       const candidateKeys = [SAVE_KEY, LEGACY_SAVE_KEY_V2, 'capy_game_save_v1'];
       for (let i = 0; i < candidateKeys.length; i++) {
@@ -651,43 +1152,112 @@ export class ProgressionService {
     return fallback;
   }
 
-  public static flushPendingSave(): void {
-    if (this.saveTimerId !== null) {
-      clearTimeout(this.saveTimerId);
-      this.saveTimerId = null;
-    }
-    if (!this.pendingFlush || !this.cachedStats) return;
-    this.pendingFlush = false;
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  private static persistStatsToStorageRaw(stats: PlayerStats, timestampMs: number = Date.now()): boolean {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.cachedStats));
-      this.recordLocalSaveTimestampMs();
+      localStorage.setItem(SAVE_KEY, JSON.stringify(stats));
+      this.recordLocalSaveTimestampMs(timestampMs);
+      return true;
     } catch (e) {
       // On QuotaExceededError, retry saving core progression without large factory payload
       const isQuotaError =
         e instanceof Error &&
         (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED');
-      if (isQuotaError && this.cachedStats.capytorioFactory) {
+      if (isQuotaError && stats.capytorioFactory) {
         try {
           const compactStats: PlayerStats = {
-            ...this.cachedStats,
+            ...stats,
             capytorioFactory: undefined,
           };
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+          this.recordLocalSaveTimestampMs(timestampMs);
           console.warn('Storage quota exceeded; saved core CapyGame stats without factory snapshot.');
-          return;
+          return true;
         } catch (retryErr) {
           console.warn('Failed to flush compact CapyGame stats', retryErr);
-          return;
+          return false;
         }
       }
       console.warn('Failed to flush CapyGame stats', e);
+      return false;
     }
+  }
+
+  private static persistSettingsToStorageRaw(settings: CapyGameSettings): boolean {
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        return true;
+      }
+    } catch (e) {
+      console.warn('Failed to save CapyGame settings', e);
+    }
+    return false;
+  }
+
+  public static flushPendingSave(): boolean {
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    if (!this.pendingFlush || !this.cachedStats) return false;
+    this.pendingFlush = false;
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+
+    if (this.autosavePaused) {
+      this.hasUnsavedLocalChanges = true;
+      if (!this.conflictState?.active) {
+        const remoteMeta = this.pendingExternalMeta ?? this.readStoredSaveMeta();
+        if (remoteMeta) {
+          this.raiseConflict(
+            remoteMeta,
+            remoteMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+          );
+        }
+      }
+      return false;
+    }
+
+    const storedMeta = this.readStoredSaveMeta();
+    if (this.isStoredMetaConflicting(storedMeta)) {
+      this.hasUnsavedLocalChanges = true;
+      this.raiseConflict(
+        storedMeta,
+        storedMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+      );
+      return false;
+    }
+
+    const nowMs = Date.now();
+    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs);
+    if (ok) {
+      this.writeSaveMeta('save', nowMs);
+      this.hasUnsavedLocalChanges = false;
+    }
+    return ok;
   }
 
   public static scheduleSaveStats(stats: PlayerStats, delayMs: number = 250): void {
     this.ensureLifecycleHooks();
     this.cachedStats = stats;
+    this.hasUnsavedLocalChanges = true;
+    if (this.autosavePaused) {
+      if (this.saveTimerId !== null) {
+        clearTimeout(this.saveTimerId);
+        this.saveTimerId = null;
+      }
+      this.pendingFlush = false;
+      if (!this.conflictState?.active) {
+        const remoteMeta = this.pendingExternalMeta ?? this.readStoredSaveMeta();
+        if (remoteMeta) {
+          this.raiseConflict(
+            remoteMeta,
+            remoteMeta.kind === 'reset' ? 'external_reset' : 'external_update'
+          );
+        }
+      }
+      return;
+    }
     this.pendingFlush = true;
     if (this.saveTimerId !== null) {
       clearTimeout(this.saveTimerId);
@@ -698,22 +1268,46 @@ export class ProgressionService {
     }, delayMs);
   }
 
-  public static saveStats(stats: PlayerStats) {
+  public static saveStats(stats: PlayerStats): boolean {
     this.ensureLifecycleHooks();
     this.cachedStats = stats;
+    this.hasUnsavedLocalChanges = true;
     this.pendingFlush = true;
-    this.flushPendingSave();
+    return this.flushPendingSave();
   }
 
   public static resetStats(): PlayerStats {
+    this.ensureLifecycleHooks();
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    this.autosavePaused = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+
     clearPersistedLocationRoute();
     const fresh: PlayerStats = structuredClone(INITIAL_PLAYER_STATS);
-    this.saveStats(fresh);
+    this.cachedStats = fresh;
+    const nowMs = Date.now();
+    this.persistStatsToStorageRaw(fresh, nowMs);
+    const meta = this.writeSaveMeta('reset', nowMs);
+    this.hasUnsavedLocalChanges = false;
+    this.emitCrossTabEvent({
+      type: 'resolved',
+      action: 'claimed_ownership',
+      rev: meta.rev,
+    });
     return fresh;
   }
 
   public static loadSettings(forceReload: boolean = false): CapyGameSettings {
+    this.ensureLifecycleHooks();
     if (this.cachedSettings && !forceReload) return this.cachedSettings;
+    if (!this.autosavePaused && (forceReload || !this.hasSyncedRevFromStorage)) {
+      this.syncRevisionFromStorage();
+    }
     try {
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem(SETTINGS_KEY);
@@ -731,15 +1325,40 @@ export class ProgressionService {
     return fallback;
   }
 
-  public static saveSettings(settings: CapyGameSettings) {
+  public static saveSettings(settings: CapyGameSettings): boolean {
+    this.ensureLifecycleHooks();
     this.cachedSettings = settings;
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+
+    if (this.autosavePaused) {
+      this.hasUnsavedLocalChanges = true;
+      if (!this.conflictState?.active) {
+        const remoteMeta = this.pendingExternalMeta ?? this.readStoredSaveMeta();
+        if (remoteMeta) {
+          this.raiseConflict(
+            remoteMeta,
+            remoteMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+          );
+        }
       }
-    } catch (e) {
-      console.warn('Failed to save CapyGame settings', e);
+      return false;
     }
+
+    const storedMeta = this.readStoredSaveMeta();
+    if (this.isStoredMetaConflicting(storedMeta)) {
+      this.hasUnsavedLocalChanges = true;
+      this.raiseConflict(
+        storedMeta,
+        storedMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+      );
+      return false;
+    }
+
+    const ok = this.persistSettingsToStorageRaw(settings);
+    if (ok) {
+      this.writeSaveMeta('settings', Date.now());
+    }
+    return ok;
   }
 
   public static getMutationBonuses(stats: PlayerStats) {

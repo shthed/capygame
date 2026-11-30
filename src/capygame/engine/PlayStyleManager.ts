@@ -3243,7 +3243,12 @@ export class PlayStyleManager {
   }
 
   private scheduleIdleCapytorioAutosave(): void {
-    if (this.disposed || !this.capytorioEngine || !this.capytorioAutoSaveDirty) {
+    if (
+      this.disposed ||
+      !this.capytorioEngine ||
+      !this.capytorioAutoSaveDirty ||
+      ProgressionService.isAutosavePaused()
+    ) {
       return;
     }
     if (this.capytorioIdleSaveCancel) {
@@ -3251,7 +3256,12 @@ export class PlayStyleManager {
     }
     const runSave = () => {
       this.capytorioIdleSaveCancel = null;
-      if (this.disposed || !this.capytorioEngine || !this.capytorioAutoSaveDirty) {
+      if (
+        this.disposed ||
+        !this.capytorioEngine ||
+        !this.capytorioAutoSaveDirty ||
+        ProgressionService.isAutosavePaused()
+      ) {
         return;
       }
       this.capytorioAutoSaveDirty = false;
@@ -3286,13 +3296,28 @@ export class PlayStyleManager {
 
   public flushCapytorioAutosave(): boolean {
     this.cancelIdleCapytorioAutosave();
-    if (!this.capytorioEngine || !this.capytorioAutoSaveDirty) {
+    if (
+      !this.capytorioEngine ||
+      !this.capytorioAutoSaveDirty ||
+      ProgressionService.isAutosavePaused()
+    ) {
       return false;
     }
     this.capytorioAutoSaveDirty = false;
     this.capytorioAutoSaveTimer = 0;
     this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize());
     return true;
+  }
+
+  public serializeCapytorioStateIfLoaded(): PlayerStats['capytorioFactory'] {
+    if (!this.capytorioEngine) return undefined;
+    return this.capytorioEngine.serialize();
+  }
+
+  public clearCapytorioDirtyFlag(): void {
+    this.cancelIdleCapytorioAutosave();
+    this.capytorioAutoSaveDirty = false;
+    this.capytorioAutoSaveTimer = 0;
   }
 
   private ensureCosmicBuilderLoaded(): Promise<CosmicUniverseBuilder | null> {
@@ -6908,18 +6933,28 @@ export class PlayStyleManager {
   private markCapytorioDirty(): void {
     if (!this.capytorioEngine) return;
     this.capytorioAutoSaveDirty = true;
+    ProgressionService.markLocalStateDirty();
     this.emitCapytorioSnapshot();
   }
 
-  public hydrateCapytorioFromStats(nextStats: PlayerStats): void {
+  public hydrateCapytorioFromStats(
+    nextStats: PlayerStats,
+    options?: { markDirty?: boolean }
+  ): void {
     this.stats = nextStats;
     if (!this.capytorioEngine) return;
+    this.stopCapytorioStarterTutorial(false);
     if (nextStats.capytorioFactory) {
       this.capytorioEngine.hydrate(nextStats.capytorioFactory);
     } else {
       this.capytorioEngine.resetToBlankStarterField();
     }
-    this.markCapytorioDirty();
+    if (options?.markDirty === false) {
+      this.clearCapytorioDirtyFlag();
+      this.emitCapytorioSnapshot();
+    } else {
+      this.markCapytorioDirty();
+    }
   }
 
   public resetCapytorioToBlankField(): void {
@@ -13838,6 +13873,7 @@ export class PlayStyleManager {
       if (pickedUp > 0) {
         AudioService.playCapytorioPickup();
         this.capytorioAutoSaveDirty = true;
+        ProgressionService.markLocalStateDirty();
       }
     }
 

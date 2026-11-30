@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.28.0] - 2026-11-29
+
+- Added multi-tab local save conflict protection in `ProgressionService.ts` using an optimistic save revision and per-tab ownership marker (`capy_game_save_meta_v1`) alongside `capy_game_save_v3` and `capy_game_settings_v1`, preventing stale browser tabs from silently overwriting newer progress in `flushPendingSave()` or `saveSettings()`.
+- Added live cross-tab synchronization via `window` `storage` events and `BroadcastChannel` (with graceful fallback) that immediately pauses autosaving in older background tabs, seamlessly refreshes tabs with no unsaved local changes on focus, and surfaces a mobile-friendly in-app banner (`CapySaveConflictBanner.tsx`) with **Load Latest Save** and **Keep Playing Here** (with explicit inline replacement confirmation) whenever local state diverges.
+- Updated `resetStats()` ("Delete all save data") and `importSaveBundleJson()` (Save Import / Cloud Restore) to advance the save revision and broadcast immediately so stale tabs never resurrect deleted or older data on `pagehide` or `visibilitychange`, documented `capy_game_save_meta_v1` in Section 2 of `public/privacy.html`, and added deterministic multi-tab unit tests in `SaveAndCloudSync.test.ts`.
+
 ## [1.27.0] - 2026-11-29
 
 - Upgraded the Capytorio Smart Starter Factory Tutorial planner (`CapytorioStarterTutorialPlanner.ts`, inside the lazy `feature-capytorio-tutorial` chunk) to collect all starter items from the UFO Landing Pad first, build direct-insertion Mining Drill -> Electric Foundry arrays directly on Iron (symmetric 2+2 array preferred), Copper, and Stone (Drill -> Foundry -> Supply Chest) patches, and branch Iron Plates off the main bus via a Belt Splitter into an extendable 3-Assembler Iron Gear production line.

@@ -34,7 +34,10 @@ import {
   BountyEventType,
   createDefaultBounties,
 } from '../types';
-import { ProgressionService } from '../services/ProgressionService';
+import {
+  ProgressionService,
+  type CrossTabConflictState,
+} from '../services/ProgressionService';
 import type {
   PlacementGhostStatus,
   PlayStyleManager,
@@ -96,6 +99,7 @@ import { resolveCapytorioClipboardPointerAction } from '../engine/capytorio/Capy
 import type { CapytorioDrawerTab, CapytorioHudProps } from './CapytorioHud';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
+import { CapySaveConflictBanner } from './hud/CapySaveConflictBanner';
 
 const LazyCapytorioHud = React.lazy(() =>
   import('./CapytorioHud').then((m) => ({ default: m.CapytorioHud }))
@@ -269,6 +273,11 @@ export const CapyGameView: React.FC = () => {
 
   const [stats, setStats] = useState<PlayerStats>(() =>
     ProgressionService.loadStats(true)
+  );
+  const statsRef = useRef<PlayerStats>(stats);
+  statsRef.current = stats;
+  const [saveConflict, setSaveConflict] = useState<CrossTabConflictState | null>(() =>
+    ProgressionService.getConflictState()
   );
   const [gameSettings, setGameSettings] = useState<CapyGameSettings>(() => {
     const loaded = ProgressionService.loadSettings();
@@ -4232,12 +4241,92 @@ export const CapyGameView: React.FC = () => {
     showToast(`Prestige Tier ${updated.prestigeLevel} Ascended (${updated.prestigeLevel}x Coin Yield)`);
   };
 
+  const applyReloadedLocalSave = useCallback(
+    (
+      reloaded: {
+        stats: PlayerStats;
+        settings: CapyGameSettings;
+        proceduralConfig: ProceduralGameConfig;
+      },
+      toastMsg: string
+    ) => {
+      setStats(reloaded.stats);
+      setGameSettings(reloaded.settings);
+      const prevCfg = proceduralConfigRef.current;
+      const nextCfg = reloaded.proceduralConfig;
+      setProceduralConfig(nextCfg);
+      if (
+        prevCfg.meta.seed !== nextCfg.meta.seed ||
+        prevCfg.meta.configName !== nextCfg.meta.configName
+      ) {
+        managerRef.current?.applyProceduralConfig(nextCfg, true);
+      }
+      managerRef.current?.updateStats(reloaded.stats);
+      managerRef.current?.updateSettings(reloaded.settings);
+      managerRef.current?.refreshSanctuaryBuildings();
+      managerRef.current?.hydrateCapytorioFromStats(reloaded.stats, { markDirty: false });
+      managerRef.current?.reloadYuzuBestGhostFromStorage();
+      if (managerRef.current) {
+        setGpuTelemetry(managerRef.current.getGpuEngineTelemetry());
+        const snap = managerRef.current.getCapytorioSnapshot();
+        if (snap) setCapytorioSnap(snap);
+      }
+      showToast(toastMsg);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return ProgressionService.subscribeCrossTabSync((event) => {
+      if (event.type === 'conflict') {
+        setSaveConflict(event.conflict);
+      } else if (event.type === 'auto_refreshed') {
+        setSaveConflict(null);
+        applyReloadedLocalSave(
+          {
+            stats: event.stats,
+            settings: event.settings,
+            proceduralConfig: event.proceduralConfig,
+          },
+          event.remoteMeta.kind === 'reset'
+            ? 'Synced reset save from another tab'
+            : 'Synced latest save from another tab'
+        );
+      } else if (event.type === 'resolved') {
+        setSaveConflict(null);
+      }
+    });
+  }, [applyReloadedLocalSave]);
+
+  const handleLoadLatestSaveFromConflict = useCallback(() => {
+    const reloaded = ProgressionService.reloadLatestFromStorage();
+    setSaveConflict(null);
+    applyReloadedLocalSave(reloaded, 'Loaded latest save from another tab');
+    AudioService.playUiClick('tap');
+  }, [applyReloadedLocalSave]);
+
+  const handleKeepPlayingHereFromConflict = useCallback(() => {
+    const liveFactory = managerRef.current?.serializeCapytorioStateIfLoaded();
+    const latestStats: PlayerStats = liveFactory
+      ? { ...statsRef.current, capytorioFactory: liveFactory }
+      : statsRef.current;
+    ProgressionService.claimWriteOwnershipAndFlush(latestStats, gameSettingsRef.current);
+    setStats(latestStats);
+    managerRef.current?.updateStats(latestStats);
+    managerRef.current?.clearCapytorioDirtyFlag();
+    setSaveConflict(null);
+    AudioService.playUiClick('tap');
+    showToast('Kept playing here — autosave resumed');
+  }, []);
+
   const handleResetProgress = () => {
     const fresh = ProgressionService.resetStats();
     setStats(fresh);
+    setSaveConflict(null);
     managerRef.current?.updateStats(fresh);
     managerRef.current?.refreshSanctuaryBuildings();
     managerRef.current?.resetCapytorioToBlankField();
+    managerRef.current?.clearCapytorioDirtyFlag();
     AudioService.playSplash();
     showToast('All save data deleted');
   };
@@ -4261,7 +4350,7 @@ export const CapyGameView: React.FC = () => {
     managerRef.current?.updateStats(res.stats);
     managerRef.current?.updateSettings(res.settings);
     managerRef.current?.refreshSanctuaryBuildings();
-    managerRef.current?.hydrateCapytorioFromStats(res.stats);
+    managerRef.current?.hydrateCapytorioFromStats(res.stats, { markDirty: false });
     managerRef.current?.reloadYuzuBestGhostFromStorage();
     if (managerRef.current) {
       setGpuTelemetry(managerRef.current.getGpuEngineTelemetry());
@@ -4495,6 +4584,12 @@ export const CapyGameView: React.FC = () => {
       <CapyWebGlContextBanner
         isContextLost={isWebGlContextLost && !webglError}
         onReloadScene={() => window.location.reload()}
+      />
+
+      <CapySaveConflictBanner
+        conflict={saveConflict}
+        onLoadLatestSave={handleLoadLatestSaveFromConflict}
+        onKeepPlayingHere={handleKeepPlayingHereFromConflict}
       />
 
       {/* Subtle HUD Notice when Free Mouselook (M) is Active */}
