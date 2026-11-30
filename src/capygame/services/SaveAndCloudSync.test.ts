@@ -11,6 +11,10 @@ import {
   type CrossTabSyncEvent,
 } from './ProgressionService';
 import {
+  LAST_ROUTE_COOKIE_NAME,
+  LAST_ROUTE_STORAGE_KEY,
+} from '../engine/UrlHashRoute';
+import {
   buildSaveSnapshotSummary,
   compareSaveSnapshots,
   formatGhostTimeSec,
@@ -605,7 +609,7 @@ test('Multi-tab reset & import protection: resetStats and importSaveBundleJson b
   }
 });
 
-test('Privacy Policy documents capy_game_save_meta_v1 in Section 2', () => {
+test('Privacy Policy documents capy_game_save_meta_v1 and route storage keys in Section 2', () => {
   const privacyPath = path.resolve(process.cwd(), 'public/privacy.html');
   const html = fs.readFileSync(privacyPath, 'utf8');
   const sec2Idx = html.indexOf('<h2>2. On-Device Storage</h2>');
@@ -615,5 +619,13 @@ test('Privacy Policy documents capy_game_save_meta_v1 in Section 2', () => {
   assert.ok(
     section2.includes(SAVE_META_KEY),
     `privacy.html Section 2 must document ${SAVE_META_KEY}`
+  );
+  assert.ok(
+    section2.includes(LAST_ROUTE_STORAGE_KEY),
+    `privacy.html Section 2 must document ${LAST_ROUTE_STORAGE_KEY}`
+  );
+  assert.ok(
+    section2.includes(LAST_ROUTE_COOKIE_NAME),
+    `privacy.html Section 2 must document ${LAST_ROUTE_COOKIE_NAME}`
   );
 });

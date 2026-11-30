@@ -30,12 +30,13 @@ Open `http://localhost:3000` in your browser.
 Run the verification suite from the repository root:
 
 ```bash
-npm run lint && npm run test:unit && npm run build
+npm run lint && npm run test:unit && npm run build && npm run verify:playstore
 ```
 
 - `npm run lint`: Runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`).
-- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all 14 unit test suites covering progression, physics, cloud sync, audio DSP, anonymous feedback relay, universe/GPU math, Capytorio factory/logistics/mapgen, Forest placement/micro-specimens, UFO flight, tutorial catalog, focus guards, and URL hash routing.
+- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all 16 unit test suites covering progression, multi-tab save conflict guards, physics, cloud sync, audio DSP, anonymous feedback relay, universe/GPU math, Capytorio factory/logistics/mapgen/starter-tutorial/inventory/long-press/contextual-help, Forest placement/micro-specimens, UFO flight, tutorial catalog & unified Capypedia, focus guards, and URL hash routing.
 - `npm run build`: Builds the production Vite bundle into `dist/` with relative (`./`) asset paths.
+- `npm run verify:playstore`: Validates PWA/TWA manifests, store assets, `<= 500 KB` per-chunk budgets, and cold-boot lazy-preload hygiene.
 - `npm run test:game` / `npm run test:pwa`: Optional Playwright E2E and offline Service Worker checks when changing rendering, controls, factory gameplay, or PWA caching.
 
 ---

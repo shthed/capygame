@@ -110,6 +110,7 @@ npm run test:pwa             # Offline Service Worker and PWA check
 ## Documentation
 
 - **Architecture & Game Systems**: [`GAME.md`](./GAME.md)
+- **Capytorio Subgame Reference**: [`CAPYTORIO.md`](./CAPYTORIO.md)
 - **Testing & Verification**: [`TESTING.md`](./TESTING.md)
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md)
 - **Support & Help**: [`SUPPORT.md`](./SUPPORT.md)
