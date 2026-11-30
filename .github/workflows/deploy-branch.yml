@@ -37,14 +37,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.target_branch || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   build:
     name: Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.target_branch || github.ref }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
@@ -220,6 +220,7 @@ jobs:
     needs: [build]
     if: needs.build.outputs.skip != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ needs.build.outputs.preview_url }}

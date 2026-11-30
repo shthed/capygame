@@ -3150,21 +3150,28 @@ test('deploy-branch.yml deploys main, beta, and same-repo PR previews while pres
   assert.match(prBlockMatch[1], /^\s+- main\s*$/m, 'pull_request.branches must include main');
   assert.match(prBlockMatch[1], /^\s+- beta\s*$/m, 'pull_request.branches must include beta');
 
-  const topConcurrencyMatch = wf.match(/^concurrency:\n([\s\S]*?)^jobs:/m);
-  assert.ok(topConcurrencyMatch, 'deploy-branch.yml must define top-level concurrency');
-  assert.ok(
-    topConcurrencyMatch[1].includes('github.event.inputs.target_branch'),
-    'top-level concurrency.group must isolate manual workflow_dispatch target_branch runs'
+  const buildJobMatch = wf.match(/^  build:\n([\s\S]*?)^  deploy:/m);
+  assert.ok(buildJobMatch, 'deploy-branch.yml must define a build job before deploy');
+  const buildJob = buildJobMatch[1];
+  assert.match(
+    buildJob,
+    /^\s{4}timeout-minutes:\s*15\s*$/m,
+    'build job must enforce timeout-minutes: 15 so hung tests never stall deploys for hours'
   );
   assert.match(
-    topConcurrencyMatch[1],
-    /cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/,
-    'top-level cancel-in-progress must only cancel superseded pull_request runs'
+    buildJob,
+    /concurrency:\s*\n\s+group:[^\n]*github\.event\.inputs\.target_branch[\s\S]*?cancel-in-progress:\s*true/,
+    'build job must isolate target_branch and cancel superseded builds via cancel-in-progress: true'
   );
 
   const deployJobMatch = wf.match(/^  deploy:\n([\s\S]*)$/m);
   assert.ok(deployJobMatch, 'deploy-branch.yml must define a deploy job');
   const deployJob = deployJobMatch[1];
+  assert.match(
+    deployJob,
+    /^\s{4}timeout-minutes:\s*10\s*$/m,
+    'deploy job must enforce timeout-minutes: 10'
+  );
 
   const deployIfMatch = deployJob.match(/^\s{4}if:\s*(.+)$/m);
   assert.ok(deployIfMatch, 'deploy job must define an if: condition');
@@ -3189,6 +3196,23 @@ test('deploy-branch.yml deploys main, beta, and same-repo PR previews while pres
     /group:\s*deploy-pages[\s\S]*?cancel-in-progress:\s*false/,
     'deploy job must serialize gh-pages updates via deploy-pages concurrency group'
   );
+
+  /* capy-dev-only:start */
+  const cfWfPath = path.resolve(root, '.github/workflows/deploy-cloudflare.yml');
+  if (fs.existsSync(cfWfPath)) {
+    const cfWf = fs.readFileSync(cfWfPath, 'utf8');
+    assert.match(
+      cfWf,
+      /^concurrency:\s*\n\s+group:\s*cloudflare-deploy-\$\{\{\s*github\.ref\s*\}\}\s*\n\s+cancel-in-progress:\s*true/m,
+      'deploy-cloudflare.yml must cancel superseded builds on newer pushes'
+    );
+    assert.match(
+      cfWf,
+      /^\s{4}timeout-minutes:\s*10\s*$/m,
+      'deploy-cloudflare.yml deploy-worker job must enforce timeout-minutes: 10'
+    );
+  }
+  /* capy-dev-only:end */
 
   const rootRsyncMatch = deployJob.match(/if \[ "\$\{TARGET_DIR\}" = "\." \]; then([\s\S]*?)else/);
   assert.ok(rootRsyncMatch, 'deploy job must have a TARGET_DIR = "." rsync branch');

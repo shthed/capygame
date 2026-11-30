@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.30.3] - 2026-11-29
+
+- Hardened `.github/workflows/deploy-branch.yml` with explicit job timeouts (`timeout-minutes: 15` on `Build & Test`, `timeout-minutes: 10` on `Deploy to GitHub Pages`) and moved `cancel-in-progress: true` onto the `build` job so newer commits immediately cancel superseded or stuck builds while keeping the short `deploy` job serialized (`deploy-pages`, `cancel-in-progress: false`) to prevent half-aborted Pages publishes.
+- Enabled `cancel-in-progress: true` on `.github/workflows/deploy-cloudflare.yml` (which already enforces `timeout-minutes: 10` and performs atomic Wrangler Worker deploys) so newer `main` commits immediately supersede in-flight Cloudflare builds, and updated CI regression tests in `ProgressionAndPhysics.test.ts`.
+
 ## [1.30.2] - 2026-11-29
 
 - Switched CapyGame's source code license from `AGPL-3.0-or-later` to the canonical **PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`)** (`LICENSE`, `package.json`, `package-lock.json`) and aligned original creative assets to **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC BY-NC-SA 4.0`)** (`ASSETS_LICENSE.md`) so the repository stays free to play, read, learn from, and mod noncommercially while prohibiting third-party commercial cloning or ad-monetized repackaging.
