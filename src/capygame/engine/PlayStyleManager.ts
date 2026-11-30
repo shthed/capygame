@@ -277,6 +277,7 @@ import type {
   CapytorioUiSnapshot,
   SmartBeltDragSession,
 } from './CapytorioFactoryEngine';
+import type { SmartPoleDragSession } from './capytorio/CapytorioElectricNetwork';
 import type { Capytorio3DRenderer } from './CapytorioMeshBuilder';
 import type {
   ApplyCapytorioMapGenOptions,
@@ -997,6 +998,7 @@ export class PlayStyleManager {
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
   private activeSmartBeltDragSession: SmartBeltDragSession | null = null;
+  private activeSmartPoleDragSession: SmartPoleDragSession | null = null;
   private capytorioStarterTutorial: CapytorioStarterTutorialRunner | null = null;
   private capytorioStarterTutorialStartSeq: number = 0;
   private readonly activeCompileCancels: Set<() => void> = new Set();
@@ -8520,6 +8522,11 @@ export class PlayStyleManager {
     return this.capytorioEngine.isBeltToolSelected();
   }
 
+  public isCapytorioElectricPoleToolSelected(): boolean {
+    if (!this.capytorioEngine) return false;
+    return this.capytorioEngine.isElectricPoleToolSelected();
+  }
+
   public canStartCapytorioBeltReorientDragAtNdc(
     ndcX: number,
     ndcY: number,
@@ -8556,15 +8563,41 @@ export class PlayStyleManager {
       this.isUfoAirFlightActive()
     ) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartPoleDragSession = null;
       return false;
     }
     const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
     if (!hit) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartPoleDragSession = null;
       return false;
     }
     this.capytorioEngine.hoveredGx = hit.gx;
     this.capytorioEngine.hoveredGz = hit.gz;
+    if (allowPlace && this.capytorioEngine.isElectricPoleToolSelected()) {
+      this.activeSmartBeltDragSession = null;
+      this.activeSmartPoleDragSession = this.capytorioEngine.createSmartPoleDragSession(
+        this.capytorioEngine.selectedTool,
+        hit.gx,
+        hit.gz
+      );
+      if (this.activeSmartPoleDragSession && this.activeSmartPoleDragSession.placedCount > 0) {
+        this.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('chest', true);
+        this.vfxEngine?.emitBurst(
+          capytorioGridToWorldX(hit.gx),
+          0.65,
+          capytorioGridToWorldZ(hit.gz),
+          'citrus_burst',
+          5,
+          0x38bdf8
+        );
+        this.markCapytorioDirty();
+        this.emitTelemetry();
+      }
+      return Boolean(this.activeSmartPoleDragSession);
+    }
+    this.activeSmartPoleDragSession = null;
     this.activeSmartBeltDragSession = this.capytorioEngine.createSmartBeltDragSession(
       this.capytorioEngine.selectedTool,
       hit.gx,
@@ -8581,7 +8614,7 @@ export class PlayStyleManager {
     if (
       !this.capytorioEngine ||
       !this.capytorioRuntime ||
-      !this.activeSmartBeltDragSession ||
+      (!this.activeSmartBeltDragSession && !this.activeSmartPoleDragSession) ||
       this.currentMode !== 'capytorio' ||
       this.cosmicStage !== 'playing' ||
       this.isUfoAirFlightActive()
@@ -8589,8 +8622,34 @@ export class PlayStyleManager {
       return { changed: false, placedDelta: 0, reorientedDelta: 0 };
     }
     this.updateCapytorioHoverFromNdc(ndcX, ndcY);
+    if (this.activeSmartPoleDragSession) {
+      const poleRes = this.capytorioEngine.stepSmartPoleDrag(
+        this.activeSmartPoleDragSession,
+        this.capytorioEngine.hoveredGx,
+        this.capytorioEngine.hoveredGz
+      );
+      if (poleRes.changed) {
+        this.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('chest', true);
+        const maxBursts = Math.min(4, poleRes.placedTiles.length);
+        for (let i = 0; i < maxBursts; i++) {
+          const tile = poleRes.placedTiles[i];
+          this.vfxEngine?.emitBurst(
+            capytorioGridToWorldX(tile.gx),
+            0.65,
+            capytorioGridToWorldZ(tile.gz),
+            'citrus_burst',
+            5,
+            0x38bdf8
+          );
+        }
+        this.markCapytorioDirty();
+        this.emitTelemetry();
+      }
+      return { changed: poleRes.changed, placedDelta: poleRes.placedDelta, reorientedDelta: 0 };
+    }
     const res = this.capytorioEngine.stepSmartBeltDrag(
-      this.activeSmartBeltDragSession,
+      this.activeSmartBeltDragSession!,
       this.capytorioEngine.hoveredGx,
       this.capytorioEngine.hoveredGz
     );
@@ -8602,7 +8661,7 @@ export class PlayStyleManager {
         AudioService.playCapytorioRotate();
       }
       const resolvedTool = this.capytorioRuntime.resolveCapytorioPlaceableSpec(
-        this.activeSmartBeltDragSession.toolId
+        this.activeSmartBeltDragSession!.toolId
       );
       const tintHex = resolvedTool?.tintHex ?? 0xfacc15;
       const maxBursts = Math.min(4, res.changedTiles.length);
@@ -8628,6 +8687,11 @@ export class PlayStyleManager {
   }
 
   public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number } {
+    if (this.activeSmartPoleDragSession) {
+      const placedCount = this.activeSmartPoleDragSession.placedCount;
+      this.activeSmartPoleDragSession = null;
+      return { placedCount, reorientedCount: 0 };
+    }
     const session = this.activeSmartBeltDragSession;
     this.activeSmartBeltDragSession = null;
     if (!session) {
@@ -14014,6 +14078,7 @@ export class PlayStyleManager {
     const activeTutorialSimSpeed = this.capytorioStarterTutorial?.isRunning()
       ? this.capytorioStarterTutorial.getSpeed()
       : 1;
+    this.capytorioEngine.solarOutput01 = this.worldEnv?.getSolarOutput01() ?? 1.0;
     this.capytorioEngine.step(dt * activeTutorialSimSpeed, this.capytorioStepCallbacks);
     this.noteCapytorioSimulationStepped(dt);
     const activeAltitudeRadius =
@@ -14029,7 +14094,8 @@ export class PlayStyleManager {
       dt,
       capyElapsedSec,
       true,
-      activeAltitudeRadius
+      activeAltitudeRadius,
+      this.camera.quaternion
     );
     const tutorialBeacon = this.capytorioStarterTutorial?.getTargetBeacon() ?? null;
     capyRenderer?.setAutopilotTargetBeacon(

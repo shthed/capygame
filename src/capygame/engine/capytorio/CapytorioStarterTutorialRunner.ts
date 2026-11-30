@@ -1425,10 +1425,10 @@ export class CapytorioStarterTutorialRunner {
       return true;
     }
 
-    // Pre-looted UFO fallback for tech-locked buildings (e.g. Electric furnace):
+    // Pre-looted UFO fallback for tech-locked or wood-dependent UFO-stocked buildings (Electric furnace, Small electric pole):
     // If the player already emptied the UFO Landing Pad before clicking Start, adopt pocket stock
-    // instead of deadlocking trying to craft a locked recipe.
-    if (!this.engine.isRecipeUnlocked(toolId)) {
+    // instead of deadlocking trying to craft a locked/wood recipe.
+    if (!this.engine.isRecipeUnlocked(toolId) || toolId === 'small_electric_pole') {
       if (this.engine.getLandingPadItemCount(toolId) > 0) {
         this.subGoal = { kind: 'collect_pad' };
         this.setDetail(`Collecting ${getCapytorioItemMeta(toolId).name} from UFO Landing Pad`);
@@ -1800,7 +1800,28 @@ export class CapytorioStarterTutorialRunner {
     }
     if (candidates.length === 0) return null;
 
-    // Strongly prefer a furnace with plates already buffered or NOT draining directly onto a belt
+    const isPoweredFurnace = (gx: number, gz: number): boolean => {
+      const m = this.engine.getMachineAt(gx, gz);
+      if (!m) return false;
+      if (m.variantItemId === 'stone_furnace' || m.variantItemId === 'steel_furnace') return true;
+      return (m.powerSatisfaction01 ?? 0) > 0.01;
+    };
+
+    // Pass 1: Powered furnace with plates already buffered or NOT draining directly onto a belt
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (!isPoweredFurnace(c.gx, c.gz)) continue;
+      const m = this.engine.getMachineAt(c.gx, c.gz);
+      if (m && ((m.outputBuffer[plate] ?? 0) > 0 || !this.isFurnaceDrainedToBelt(c.gx, c.gz))) {
+        return c;
+      }
+    }
+    // Pass 2: Any powered furnace
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (isPoweredFurnace(c.gx, c.gz)) return c;
+    }
+    // Pass 3: Fallback to any furnace with buffered output or non-belt-draining
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
       const m = this.engine.getMachineAt(c.gx, c.gz);
@@ -2042,6 +2063,56 @@ export class CapytorioStarterTutorialRunner {
       if (!furnace || furnace.type !== 'furnace') {
         this.subGoal = null;
         return;
+      }
+
+      // If borrowing an unpowered pre-existing Electric furnace, wire Small electric poles to power it
+      if (
+        furnace.variantItemId !== 'stone_furnace' &&
+        furnace.variantItemId !== 'steel_furnace' &&
+        (furnace.powerSatisfaction01 ?? 0) <= 0.01 &&
+        this.engine.getPocketItemCount('small_electric_pole') > 0
+      ) {
+        const net = this.engine.electricNetwork;
+        const fCx = furnace.gx + 1;
+        const fCz = furnace.gz + 1;
+        let bestNode = net.nodes[0];
+        let bestMargin = Infinity;
+        for (let ni = 0; ni < net.nodes.length; ni++) {
+          const nd = net.nodes[ni];
+          if (nd.networkId !== 1) continue;
+          const reach = nd.nodeId < 0 ? nd.maxWireDistance : Math.min(nd.maxWireDistance, 7.5);
+          const margin = Math.hypot(fCx - nd.cx, fCz - nd.cz) - reach;
+          if (margin < bestMargin) {
+            bestMargin = margin;
+            bestNode = nd;
+          }
+        }
+        if (bestNode) {
+          const reach = bestNode.nodeId < 0 ? bestNode.maxWireDistance : Math.min(bestNode.maxWireDistance, 7.5);
+          const dist = Math.hypot(fCx - bestNode.cx, fCz - bestNode.cz);
+          const stepDist = Math.min(Math.max(1, dist - 2.0), reach - 0.35);
+          const targetGx = Math.round(bestNode.cx + ((fCx - bestNode.cx) / Math.max(0.01, dist)) * stepDist);
+          const targetGz = Math.round(bestNode.cz + ((fCz - bestNode.cz) / Math.max(0.01, dist)) * stepDist);
+          let placed = false;
+          for (let rad = 0; rad <= 3 && !placed; rad++) {
+            for (let dx = -rad; dx <= rad && !placed; dx++) {
+              for (let dz = -rad; dz <= rad && !placed; dz++) {
+                const px = targetGx + dx;
+                const pz = targetGz + dz;
+                if (Math.hypot(px - bestNode.cx, pz - bestNode.cz) > reach - 0.1) continue;
+                const res = this.engine.placeMachine('small_electric_pole', px, pz, 0);
+                if (res.ok) {
+                  placed = true;
+                  this.acquiredBudget.small_electric_pole = Math.max(
+                    0,
+                    (this.acquiredBudget.small_electric_pole ?? 1) - 1
+                  );
+                }
+              }
+            }
+          }
+          if (placed) return;
+        }
       }
 
       const shortage = goal.targetPocketCount - havePlate;

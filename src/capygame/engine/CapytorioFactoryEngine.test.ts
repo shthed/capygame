@@ -87,7 +87,7 @@ import {
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
   assert.equal(CAPYTORIO_RECIPES.length, 106, `expected 106 Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 28, `expected 28 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 30, `expected 30 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
   assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 58);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
@@ -407,7 +407,7 @@ test('Capytorio belt momentum pushes hero vector without allocation', () => {
   assert.ok(out[1] < -1.0, 'North belt pushes in -Z direction');
 });
 
-test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manual fuel boosts generator 6MW & rocket launches', () => {
+test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manual fuel boosts generator 0.9MW & rocket launches', () => {
   const engine = new CapytorioFactoryEngine();
 
   // 1. Drag-place L-shaped belt line: (0,0) -> (1,0) -> (2,0) -> (2,1)
@@ -430,13 +430,13 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
   assert.equal(engine.machines.get(tileKey(2, 1))?.dir, 2, 'end tile faces South');
 
   // 2. Landing Pad at (0, 0) provides 40.0 MW base power & holds starter materials; placing a
-  // Steam engine adds +1.5 MW idle and surges to +6.0 MW when fueled with Coal from the pad.
+  // Steam engine adds +0.25 MW idle and surges to Factorio 0.9 MW when fueled with Coal from the pad.
   assert.equal(engine.placeMachine('steam_engine', 4, 0, 1).ok, true);
-  assert.equal(engine.powerSupplyMw, 41.5);
+  assert.equal(engine.powerSupplyMw, 40.25);
   assert.ok(engine.takeLandingPadItemsToPocket() > 0, 'Starter supplies live in Landing Pad chest');
   const coalLoaded = engine.insertPocketFuelToGenerator(4, 0, 5);
   assert.equal(coalLoaded, 5);
-  assert.equal(engine.powerSupplyMw, 46.0);
+  assert.equal(engine.powerSupplyMw, 40.9);
   assert.ok((engine.machines.get(tileKey(4, 0))?.fuelTimer ?? 0) > 0);
 
   // 3. Place 3x3 Assembling machine at (8, 0) with 'copper_cable', test Smart Pipette [Q], manual Load Inputs [F], & Take Outputs
@@ -2735,9 +2735,13 @@ test('Starter Mall sample factory builds cleanly on demand, produces Belts, Inse
     engine.powerEfficiency >= 1.0,
     `Starter Mall coal power plant must supply >= 100% power (got ${engine.powerEfficiency})`
   );
+  assert.ok(
+    engine.powerSupplyMw > 40.0,
+    `Starter Mall wired Steam Engines must contribute > 40 MW total grid capacity (got ${engine.powerSupplyMw})`
+  );
 
-  // Step factory simulation forward 180 seconds (1800 × 0.1s) for Factorio 2.1.25 3.2s stone furnace smelting & 1:2 iron_gear_wheel ratio
-  for (let i = 0; i < 1800; i++) {
+  // Step factory simulation forward 240 seconds (2400 × 0.1s) at authentic 1.0x Factorio power satisfaction
+  for (let i = 0; i < 2400; i++) {
     engine.step(0.1);
   }
 
@@ -3496,7 +3500,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   // 1. Save hydration sanitization
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 3,
+    version: 4,
     mapGen: engine.getMapGenConfig(),
     score: Number.NaN,
     techDelivered: -99,
@@ -4237,8 +4241,10 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   });
 
   // Place Assembling machine 1 (3x3 footprint: gx=10..12, gz=10..12), output Inserter at (13, 11) facing East,
-  // and a single dead-end output belt at (14, 11) facing East that is completely full.
+  // and a single dead-end output belt at (14, 11) facing East that is completely full, powered via poles from UFO hub.
   // Use copper_cable (1 copper_plate -> 2 copper_cable) to verify multi-output x2 non-overfill & 1-ingredient inputCapacity 16.
+  assert.equal(engine.placeMachine('small_electric_pole', 9, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('small_electric_pole', 13, 10, 0).ok, true);
   assert.equal(engine.placeMachine('assembling_machine_1', 10, 10, 1, 'copper_cable').ok, true);
   assert.equal(engine.placeMachine('inserter', 13, 11, 1).ok, true);
   assert.equal(engine.placeMachine('transport_belt', 14, 11, 1).ok, true);
@@ -4345,6 +4351,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(asm.outputBuffer.copper_cable, asmCountBeforeWalk, 'Assembler outputBuffer stays untouched while player stands next to it');
 
   // Verify 3x3 Electric furnace also resets craftProgress cleanly when output buffer hits cap 16 and is not auto-vacuumed
+  assert.equal(engine.placeMachine('small_electric_pole', 17, 10, 0).ok, true);
   assert.equal(engine.placeMachine('electric_furnace', 18, 10, 1).ok, true);
   const furnace = engine.machines.get(tileKey(18, 10))!;
   furnace.inputBuffer.iron_ore = 10;
@@ -4364,6 +4371,8 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
 
   // Verify perpendicular belt far-lane backpressure with iron_gear_wheel (2 iron_plate -> 1 iron_gear_wheel):
   // belt running South (dir=2, right=West) with East-facing inserter dropping onto far/East lane (lane 0, 4/4 full)
+  assert.equal(engine.placeMachine('small_electric_pole', 23, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('small_electric_pole', 27, 10, 0).ok, true);
   assert.equal(engine.placeMachine('assembling_machine_1', 24, 10, 1, 'iron_gear_wheel').ok, true);
   assert.equal(engine.placeMachine('inserter', 27, 11, 1).ok, true);
   assert.equal(engine.placeMachine('transport_belt', 28, 11, 2).ok, true); // perpendicular South-bound belt
@@ -4493,13 +4502,20 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.deepEqual(getCapytorioFootprint('lab', 'lab', 0), { width: 3, height: 3 });
   assert.deepEqual(getCapytorioFootprint('splitter', 'splitter', 0), { width: 2, height: 1 });
   assert.deepEqual(getCapytorioFootprint('splitter', 'splitter', 1), { width: 1, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'small_electric_pole', 0), { width: 1, height: 1 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'medium_electric_pole', 0), { width: 1, height: 1 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'big_electric_pole', 0), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'substation', 0), { width: 2, height: 2 });
 
-  // 5. Clean rejection of legacy version: 2 saves by BOTH shallow & full sanitizers + version: 3 acceptance
-  const validV3 = freshEngine.serialize();
-  assert.equal(validV3.version, 3);
-  assert.ok(sanitizeCapytorioStateShallow(validV3), 'Shallow guard accepts version 3');
-  assert.ok(sanitizeCapytorioState(validV3), 'Full sanitizer accepts version 3');
-  const legacyV2 = { ...validV3, version: 2 };
+  // 5. Clean rejection of legacy version: 2 & 3 saves by BOTH shallow & full sanitizers + version: 4 acceptance
+  const validV4 = freshEngine.serialize();
+  assert.equal(validV4.version, 4);
+  assert.ok(sanitizeCapytorioStateShallow(validV4), 'Shallow guard accepts version 4');
+  assert.ok(sanitizeCapytorioState(validV4), 'Full sanitizer accepts version 4');
+  const legacyV3 = { ...validV4, version: 3 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard rejects legacy version 3');
+  assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full sanitizer rejects legacy version 3');
+  const legacyV2 = { ...validV4, version: 2 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
   assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
 
@@ -4593,6 +4609,7 @@ test('Factorio 2.1.25 Furnace Smelting Tech Lock: steel_plate requires steel_pro
 
   // Locked: belt -> inserter -> furnace delivery must also reject iron_plate
   // Furnace #2 at (12, 0) (covers x=12..14, z=0..2), inserter at (11, 1) facing East (dir=1), belt at (10, 1)
+  assert.equal(engine.placeMachine('small_electric_pole', 11, 0, 0).ok, true);
   assert.equal(engine.placeMachine('electric_furnace', 12, 0, 0).ok, true);
   engine.addPocketItem('transport_belt', 1);
   engine.addPocketItem('inserter', 1);

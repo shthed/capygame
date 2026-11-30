@@ -342,14 +342,33 @@ data:extend({
     type = "technology",
     name = "battery",
     capytorio_label = "Battery",
-    subtitle = "Electrochemical cells, accumulators, and explosives",
-    effect_summary = "Unlocks battery, accumulator, and explosives",
+    subtitle = "Electrochemical cells and explosives",
+    effect_summary = "Unlocks battery and explosives",
     reward_dna = 6,
     prerequisites = { "logistics-2" },
     effects = {
       { type = "unlock-recipe", recipe = "battery" },
-      { type = "unlock-recipe", recipe = "accumulator" },
       { type = "unlock-recipe", recipe = "explosives" },
+    },
+    unit = {
+      count = 1,
+      ingredients = {
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 5 },
+      },
+      time = 18,
+    },
+  },
+  {
+    type = "technology",
+    name = "electric-energy-accumulators",
+    capytorio_label = "Electric energy accumulators",
+    subtitle = "5 MJ rechargeable capacitor banks that store surplus solar power for night",
+    effect_summary = "Unlocks accumulator (5 MJ capacity, 300 kW charge/discharge)",
+    reward_dna = 6,
+    prerequisites = { "electric-energy-distribution-1", "battery" },
+    effects = {
+      { type = "unlock-recipe", recipe = "accumulator" },
     },
     unit = {
       count = 1,
@@ -382,6 +401,27 @@ data:extend({
   },
   {
     type = "technology",
+    name = "electric-energy-distribution-2",
+    capytorio_label = "Electric energy distribution 2",
+    subtitle = "High-voltage 2x2 substations covering wide 18x18 factory blocks",
+    effect_summary = "Unlocks substation (18x18 supply area, 18-tile wire reach)",
+    reward_dna = 7,
+    prerequisites = { "electric-energy-distribution-1", "chemical-science-pack" },
+    effects = {
+      { type = "unlock-recipe", recipe = "substation" },
+    },
+    unit = {
+      count = 1,
+      ingredients = {
+        { "automation-science-pack", 6 },
+        { "logistic-science-pack", 6 },
+        { "chemical-science-pack", 4 },
+      },
+      time = 20,
+    },
+  },
+  {
+    type = "technology",
     name = "laser-turret",
     capytorio_label = "Laser turret",
     subtitle = "High-energy automated beam defense and modular armor",
@@ -406,8 +446,8 @@ data:extend({
     type = "technology",
     name = "modules",
     capytorio_label = "Modules",
-    subtitle = "Speed, efficiency, and productivity modules with beacons and substations",
-    effect_summary = "Unlocks speed, efficiency, and productivity modules, beacon, and substation",
+    subtitle = "Speed, efficiency, and productivity modules with beacons",
+    effect_summary = "Unlocks speed, efficiency, and productivity modules and beacon",
     reward_dna = 7,
     prerequisites = { "advanced-material-processing-2" },
     effects = {
@@ -415,7 +455,6 @@ data:extend({
       { type = "unlock-recipe", recipe = "efficiency-module" },
       { type = "unlock-recipe", recipe = "productivity-module" },
       { type = "unlock-recipe", recipe = "beacon" },
-      { type = "unlock-recipe", recipe = "substation" },
     },
     unit = {
       count = 1,

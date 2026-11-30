@@ -647,7 +647,7 @@ test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchr
       const next = {
         ...ProgressionService.loadStats(),
         capytorioFactory: {
-          version: 3,
+          version: 4,
           machines: [{ type: 'assembler', gx: 2, gz: 2, outputBuffer: { iron_gear_wheel: 20 } }],
         } as unknown as typeof initialStats.capytorioFactory,
       };

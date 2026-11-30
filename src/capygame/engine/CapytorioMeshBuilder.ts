@@ -59,6 +59,7 @@ import {
   variantSkipsDefaultPlinth,
   type CapytorioVariantMaterials,
 } from './capytorio/CapytorioVariantModels';
+import { CapytorioPowerWireRenderer } from './capytorio/CapytorioPowerWireRenderer';
 import {
   createCapytorioAltitudeLodState,
   evaluateCapytorioAltitudeLod,
@@ -1871,6 +1872,7 @@ export class Capytorio3DRenderer {
   // Multi-scale orbital clipmap, drifting patchy clouds & simplified 3D proxy instanced meshes
   private readonly altitudeLod = createCapytorioAltitudeLodState();
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
+  public readonly powerWireRenderer: CapytorioPowerWireRenderer;
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
   private lastProxyTopoRev = -1;
@@ -2508,6 +2510,8 @@ export class Capytorio3DRenderer {
     // 3b. Nested 5-Ring GPU Clipmap + Live Factory Rasterizer + Dual-Stratum Drifting Patchy Clouds
     this.planetarySurfaceLayer = new CapytorioPlanetarySurfaceLayer();
     this.root.add(this.planetarySurfaceLayer.root);
+    this.powerWireRenderer = new CapytorioPowerWireRenderer();
+    this.root.add(this.powerWireRenderer.root);
 
     // 3c. Simplified Single-Draw-Call 3D Proxies for Regional/High-Altitude Factory View (280 m - 6.5 km)
     const proxyMachineGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -4543,7 +4547,8 @@ export class Capytorio3DRenderer {
     dt: number,
     timeSec: number,
     visible: boolean,
-    altitudeRadius: number = 26
+    altitudeRadius: number = 26,
+    cameraQuat?: THREE.Quaternion
   ): void {
     const lod = evaluateCapytorioAltitudeLod(altitudeRadius, this.altitudeLod);
     const effectiveVisible =
@@ -4568,6 +4573,13 @@ export class Capytorio3DRenderer {
       lod,
       this.adaptiveLod.qualityTier <= 1
     );
+
+    // 1c. 3D copper catenary wires, pole supply-area overlays & pulsing No-Power icons
+    const showPowerWires = altitudeRadius <= 340;
+    this.powerWireRenderer.root.visible = showPowerWires;
+    if (showPowerWires) {
+      this.powerWireRenderer.sync(engine, dt, cameraQuat);
+    }
 
     // Close-range tile-exact 128x128 3D groundDeck & animated waterDeck (10 m - 340 m),
     // seamlessly handing off to Ring 0's 1-tile-per-pixel GPU clipmap right underneath.
@@ -6058,6 +6070,7 @@ export class Capytorio3DRenderer {
     this.accentMatCache.clear();
     this.heldItemMatCache.clear();
     this.planetarySurfaceLayer.dispose();
+    this.powerWireRenderer.dispose();
     this.root.clear();
   }
 }

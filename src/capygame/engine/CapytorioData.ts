@@ -283,6 +283,87 @@ const FUEL_FREE_GENERATOR_VARIANTS = new Set<string>([
   'nuclear_reactor',
 ]);
 
+const ELECTRIC_POLE_VARIANTS = new Set<string>([
+  'small_electric_pole',
+  'medium_electric_pole',
+  'big_electric_pole',
+  'substation',
+]);
+
+const BURNER_NO_ELECTRIC_VARIANTS = new Set<string>([
+  'stone_furnace',
+  'steel_furnace',
+  'burner_mining_drill',
+  'burner_inserter',
+  'boiler',
+]);
+
+export interface CapytorioElectricPoleSpec {
+  variantId: string;
+  /** Half-width/half-height of supply area in tiles (e.g. 2.5 -> 5x5, 3.5 -> 7x7, 2.0 -> 4x4, 9.0 -> 18x18). */
+  supplyAreaDistance: number;
+  /** Maximum center-to-center copper wire reach in tiles (7.5 / 9 / 32 / 18). */
+  maxWireDistance: number;
+  /** World-space Y height of the copper wire insulator anchor above ground (meters). */
+  wireAnchorY: number;
+}
+
+export const CAPYTORIO_ELECTRIC_POLE_SPECS: Readonly<Record<string, CapytorioElectricPoleSpec>> = {
+  small_electric_pole: {
+    variantId: 'small_electric_pole',
+    supplyAreaDistance: 2.5,
+    maxWireDistance: 7.5,
+    wireAnchorY: 2.95,
+  },
+  medium_electric_pole: {
+    variantId: 'medium_electric_pole',
+    supplyAreaDistance: 3.5,
+    maxWireDistance: 9.0,
+    wireAnchorY: 3.45,
+  },
+  big_electric_pole: {
+    variantId: 'big_electric_pole',
+    supplyAreaDistance: 2.0,
+    maxWireDistance: 32.0,
+    wireAnchorY: 4.85,
+  },
+  substation: {
+    variantId: 'substation',
+    supplyAreaDistance: 9.0,
+    maxWireDistance: 18.0,
+    wireAnchorY: 4.15,
+  },
+};
+
+export const CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC: Readonly<CapytorioElectricPoleSpec> = {
+  variantId: 'landing_pad',
+  supplyAreaDistance: 9.0, // 18x18 tile built-in Substation hub centered on (0, 0)
+  maxWireDistance: 18.0,
+  wireAnchorY: 2.65,
+};
+
+export const CAPYTORIO_ACCUMULATOR_CAPACITY_MJ = 5.0;
+export const CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW = 0.3; // 300 kW max charge/discharge
+export const CAPYTORIO_SOLAR_PANEL_PEAK_MW = 0.06; // 60 kW peak during daylight
+
+export function isCapytorioElectricPoleVariant(variantItemId?: string | null): boolean {
+  return Boolean(variantItemId && ELECTRIC_POLE_VARIANTS.has(variantItemId));
+}
+
+export function getCapytorioElectricPoleSpec(
+  variantItemId?: string | null
+): CapytorioElectricPoleSpec | null {
+  if (!variantItemId) return null;
+  return CAPYTORIO_ELECTRIC_POLE_SPECS[variantItemId] ?? null;
+}
+
+export function isCapytorioBurnerMachine(m: {
+  type: CapytorioMachineType;
+  variantItemId?: string;
+}): boolean {
+  return Boolean(m.variantItemId && BURNER_NO_ELECTRIC_VARIANTS.has(m.variantItemId));
+}
+
 export function isCapytorioStorageChest(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
@@ -328,13 +409,39 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   variantItemId?: string;
 }): number {
   const v = m.variantItemId;
+  if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
+    return 0;
+  }
   if (v === 'roboport') return 0.5;
-  if (v === 'beacon') return 1.2;
-  if (v === 'radar') return 0.4;
-  if (v === 'pump') return 0.15;
-  if (v === 'laser_turret') return 0.8;
-  if (v && PASSIVE_NO_POWER_VARIANTS.has(v)) return 0;
+  if (v === 'beacon') return 0.48;
+  if (v === 'radar') return 0.3;
+  if (v === 'pump') return 0.029;
+  if (v === 'laser_turret') return 0.024;
+  if (v === 'assembling_machine_2') return 0.15;
+  if (v === 'assembling_machine_3') return 0.375;
+  if (v === 'oil_refinery') return 0.42;
+  if (v === 'chemical_plant') return 0.21;
+  if (v === 'centrifuge') return 0.35;
+  if (v === 'rocket_silo') return 4.0;
+  if (v === 'fast_inserter') return 0.046;
+  if (v === 'bulk_inserter') return 0.132;
+  if (v === 'long_handed_inserter') return 0.018;
   return CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
+}
+
+export function doesCapytorioMachineRequireElectricPower(m: {
+  type: CapytorioMachineType;
+  variantItemId?: string;
+}): boolean {
+  return getCapytorioMachineBasePowerDemandMw(m) > 0;
+}
+
+export function formatCapytorioPowerMw(mw: number): string {
+  const safe = Number.isFinite(mw) ? Math.max(0, mw) : 0;
+  if (safe >= 1000) return `${(safe / 1000).toFixed(2)} GW`;
+  if (safe >= 1.0) return `${safe.toFixed(safe >= 10 ? 1 : 2)} MW`;
+  if (safe >= 0.001) return `${Math.round(safe * 1000)} kW`;
+  return '0 kW';
 }
 
 export function getCapytorioMachinePowerSupplyMw(
@@ -344,24 +451,39 @@ export function getCapytorioMachinePowerSupplyMw(
     tierMult?: number;
     fuelTimer?: number;
   },
-  genBonus: number = 1.0
+  genBonus: number = 1.0,
+  solarOutput01: number = 1.0
 ): number {
   if (m.type !== 'generator') return 0;
+  const v = m.variantItemId;
+  if (v === 'solar_panel') {
+    return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(1, solarOutput01)) * genBonus;
+  }
+  if (v === 'accumulator') {
+    // Accumulators buffer surplus and discharge dynamically via CapytorioElectricNetwork (300 kW max)
+    return 0;
+  }
+  if (v === 'nuclear_reactor') {
+    return 40.0 * genBonus;
+  }
+  if (v === 'steam_turbine') {
+    return ((m.fuelTimer ?? 0) > 0 ? 5.82 : 0.9) * genBonus;
+  }
   const spec = CAPYTORIO_MACHINE_SPECS.generator;
   const tierMult = m.tierMult ?? 1.0;
   if (!isCapytorioFuelGenerator(m)) {
     return spec.powerSupplyMw * tierMult * genBonus;
   }
-  return ((m.fuelTimer ?? 0) > 0 ? spec.powerSupplyMw : 1.5) * tierMult * genBonus;
+  return ((m.fuelTimer ?? 0) > 0 ? spec.powerSupplyMw : 0.25) * tierMult * genBonus;
 }
 
 /**
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
- * Factorio 2.1.25 proportions (with intentional Stage 1 compact footprints for late-game megastructures):
- * - 1x1: Transport belts, Underground belts, Inserters, Chests, Electric poles, Walls, Pipes, Pumps, Rails, Train stops
+ * Factorio 2.1.25 proportions:
+ * - 1x1: Transport belts, Underground belts, Inserters, Chests, Small/Medium electric poles, Walls, Pipes, Pumps, Rails, Train stops
  * - 2x1: Splitters (rotate to 1x2 when facing East/West)
  * - 1x2: Locomotives, Cargo wagons aligned along Z-axis rails when facing North/South (rotate to 2x1 when facing East/West)
- * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Boiler, Accumulator, Substation
+ * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Boiler, Accumulator, Big electric pole, Substation
  * - 3x3: Electric furnace, Electric mining drill, Assembling machines, Oil refinery, Chemical plant, Centrifuge, Roboport, Labs, Generators, Solar, Nuclear, Rocket silo
  */
 export function getCapytorioBaseFootprint(
@@ -385,6 +507,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'boiler' ||
     variantItemId === 'accumulator' ||
+    variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||
     variantItemId === 'steel_furnace'
@@ -474,7 +597,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Electric mining drill',
     shortName: 'Drill',
     description: 'Place over ore seams to mine automatically and push ore out its front chute.',
-    powerDemandMw: 0.9,
+    powerDemandMw: 0.09,
     powerSupplyMw: 0,
     colorHex: 0x0ea5e9,
     starterCount: 4,
@@ -496,7 +619,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Inserter',
     shortName: 'Inserter',
     description: 'Swings items from the tile behind it into belts, chests, furnaces, assembling machines, and labs.',
-    powerDemandMw: 0.35,
+    powerDemandMw: 0.013,
     powerSupplyMw: 0,
     colorHex: 0xf59e0b,
     starterCount: 8,
@@ -507,7 +630,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Electric furnace',
     shortName: 'Furnace',
     description: 'Auto-smelts iron ore, copper ore, stone, iron plate, and any smelting recipes from recipe.lua.',
-    powerDemandMw: 1.2,
+    powerDemandMw: 0.18,
     powerSupplyMw: 0,
     colorHex: 0xf97316,
     starterCount: 4,
@@ -518,7 +641,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Assembling machine 1',
     shortName: 'Assembler',
     description: 'Automates iron gear wheels, electronic circuits, science packs, rocket fuel, and custom .lua recipes.',
-    powerDemandMw: 1.4,
+    powerDemandMw: 0.075,
     powerSupplyMw: 0,
     colorHex: 0x3b82f6,
     starterCount: 2,
@@ -528,9 +651,9 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '6',
     name: 'Steam engine',
     shortName: 'Steam eng',
-    description: 'Generates 1.5 MW idle thermal trickle and surges to 6.0 MW when fed coal, wood, solid fuel, or bio-yuzu nutrient.',
+    description: 'Generates 900 kW of electric power when supplied with fuel (or 250 kW warm idle). Connect to an electric pole network.',
     powerDemandMw: 0,
-    powerSupplyMw: 6.0,
+    powerSupplyMw: 0.9,
     colorHex: 0xef4444,
     starterCount: 2,
   },
@@ -540,7 +663,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Lab',
     shortName: 'Lab',
     description: 'Consumes automated science packs to unlock technology.lua research bonuses, DNA, and coins.',
-    powerDemandMw: 1.5,
+    powerDemandMw: 0.06,
     powerSupplyMw: 0,
     colorHex: 0xa855f7,
     starterCount: 1,
@@ -551,7 +674,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Splitter',
     shortName: 'Splitter',
     description: 'Alternates incoming belt items evenly to front, left, and right output lanes.',
-    powerDemandMw: 0.1,
+    powerDemandMw: 0,
     powerSupplyMw: 0,
     colorHex: 0x06b6d4,
     starterCount: 2,
@@ -591,6 +714,7 @@ export const CAPYTORIO_STARTER_POCKET_BUILDINGS: Readonly<Partial<Record<Capytor
   splitter: 2,
   underground_belt: 2,
   iron_chest: 2,
+  small_electric_pole: 6,
 };
 
 export const CAPYTORIO_LANDING_PAD_GX = 0;
@@ -599,6 +723,7 @@ export const CAPYTORIO_LANDING_PAD_POWER_MW = 40.0;
 export const CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY = 2400;
 export const CAPYTORIO_LANDING_PAD_STARTER_ITEMS: Partial<Record<CapytorioItemId, number>> = {
   electric_furnace: 16,
+  small_electric_pole: 36,
   iron_plate: 420,
   copper_plate: 140,
   iron_gear_wheel: 200,

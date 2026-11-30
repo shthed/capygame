@@ -2955,7 +2955,9 @@ export const CapyGameView: React.FC = () => {
         !managerRef.current.isUfoAirFlightActive()
       ) {
         const curTool = cSnap.selectedTool;
-        const isBeltTool = managerRef.current.isCapytorioBeltToolSelected();
+        const isBeltTool =
+          managerRef.current.isCapytorioBeltToolSelected() ||
+          managerRef.current.isCapytorioElectricPoleToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';

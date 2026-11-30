@@ -2,15 +2,24 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test across any Nauvis map seed.
 
 import {
+  CAPYTORIO_ELECTRIC_POLE_SPECS,
+  CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  doesCapytorioMachineRequireElectricPower,
+  getCapytorioFootprint,
   type CapytorioDirection,
   type CapytorioItemId,
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from '../CapytorioData';
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../CapytorioFactoryEngine';
+import {
+  computePoleSupplyBounds,
+  doesFootprintOverlapSupplyBounds,
+  type PoleSupplyBounds,
+} from './CapytorioElectricNetwork';
 import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
@@ -3529,6 +3538,334 @@ export function planStarterFactoryForEngine(
     inserterAsmBuild,
     inserterChestBuild,
   ];
+
+  // --- Automatic Outpost Power-Line Planning (Small electric poles wired to UFO Landing Pad hub) ---
+  // Reserve ONLY actual placed machine footprints, belt/tunnel tiles, and standTile (not coarse Hub bounding boxes)
+  // so Small electric poles fit cleanly into open 1x1 lanes inside the Starter Hub without ever blocking belts/machines.
+  const poleOccupiedKeys = new Set<string>();
+  poleOccupiedKeys.add(tileKey(standTile.gx, standTile.gz));
+  const reserveActionTiles = (actions: readonly StarterTutorialAction[]): void => {
+    for (let i = 0; i < actions.length; i++) {
+      const a = actions[i];
+      if (a.kind === 'place_machine') {
+        const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
+        reserveRect(poleOccupiedKeys, a.gx, a.gz, fp.width, fp.height);
+      } else if (a.kind === 'drag_belt_line') {
+        for (let k = 0; k < a.path.length; k++) {
+          poleOccupiedKeys.add(tileKey(a.path[k].gx, a.path[k].gz));
+        }
+        if (a.tunnels) {
+          for (let k = 0; k < a.tunnels.length; k++) {
+            poleOccupiedKeys.add(tileKey(a.tunnels[k].entry.gx, a.tunnels[k].entry.gz));
+            poleOccupiedKeys.add(tileKey(a.tunnels[k].exit.gx, a.tunnels[k].exit.gz));
+          }
+        }
+      }
+    }
+  };
+  const allPhaseActionLists: Array<{ list: StarterTutorialAction[]; label: string }> = [
+    { list: phase1Actions, label: 'Stone outpost' },
+    { list: phase2Actions, label: 'Iron smelter' },
+    { list: phase3Actions, label: 'Copper smelter' },
+    { list: phase4Actions, label: 'Gear line' },
+    { list: phase5Actions, label: 'Belt mall' },
+    { list: phase6Actions, label: 'Circuit & Inserter mall' },
+  ];
+  for (let i = 0; i < allPhaseActionLists.length; i++) {
+    reserveActionTiles(allPhaseActionLists[i].list);
+  }
+
+  interface PlannedPowerNode {
+    cx: number;
+    cz: number;
+    minGx: number;
+    maxGx: number;
+    minGz: number;
+    maxGz: number;
+    wireReach: number;
+    isHub: boolean;
+  }
+
+  const smallPoleSpec = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole;
+  const hubSpec = CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC;
+  const tmpPoleBounds: PoleSupplyBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0, cx: 0, cz: 0 };
+  computePoleSupplyBounds(
+    CAPYTORIO_LANDING_PAD_GX - 1,
+    CAPYTORIO_LANDING_PAD_GZ - 1,
+    3,
+    3,
+    hubSpec.supplyAreaDistance + 0.5,
+    tmpPoleBounds
+  );
+  const poweredNodes: PlannedPowerNode[] = [
+    {
+      cx: CAPYTORIO_LANDING_PAD_GX,
+      cz: CAPYTORIO_LANDING_PAD_GZ,
+      minGx: tmpPoleBounds.minGx,
+      maxGx: tmpPoleBounds.maxGx,
+      minGz: tmpPoleBounds.minGz,
+      maxGz: tmpPoleBounds.maxGz,
+      wireReach: hubSpec.maxWireDistance,
+      isHub: true,
+    },
+  ];
+  // Seed any already-placed electric poles on network 1 (UFO Landing Pad network)
+  for (let i = 0; i < engine.electricNetwork.nodes.length; i++) {
+    const existingNode = engine.electricNetwork.nodes[i];
+    if (existingNode.networkId !== 1 || existingNode.nodeId < 0) continue;
+    poweredNodes.push({
+      cx: existingNode.cx,
+      cz: existingNode.cz,
+      minGx: existingNode.minSupplyGx,
+      maxGx: existingNode.maxSupplyGx,
+      minGz: existingNode.minSupplyGz,
+      maxGz: existingNode.maxSupplyGz,
+      wireReach: existingNode.maxWireDistance,
+      isHub: false,
+    });
+  }
+
+  const isPoleTilePlaceable = (gx: number, gz: number): boolean => {
+    const k = tileKey(gx, gz);
+    if (poleOccupiedKeys.has(k)) return false;
+    if (Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 1 && Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 1) {
+      return false;
+    }
+    if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) return false;
+    if (engine.getMachineAt(gx, gz)) return false;
+    return true;
+  };
+
+  const isMachineCoveredByNodes = (gx: number, gz: number, w: number, h: number): boolean => {
+    for (let i = 0; i < poweredNodes.length; i++) {
+      const pn = poweredNodes[i];
+      if (doesFootprintOverlapSupplyBounds(gx, gz, w, h, pn.minGx, pn.maxGx, pn.minGz, pn.maxGz)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const addPlannedPole = (
+    targetList: StarterTutorialAction[],
+    gx: number,
+    gz: number,
+    label: string
+  ): PlannedPowerNode => {
+    poleOccupiedKeys.add(tileKey(gx, gz));
+    computePoleSupplyBounds(gx, gz, 1, 1, smallPoleSpec.supplyAreaDistance, tmpPoleBounds);
+    const node: PlannedPowerNode = {
+      cx: gx,
+      cz: gz,
+      minGx: tmpPoleBounds.minGx,
+      maxGx: tmpPoleBounds.maxGx,
+      minGz: tmpPoleBounds.minGz,
+      maxGz: tmpPoleBounds.maxGz,
+      wireReach: smallPoleSpec.maxWireDistance,
+      isHub: false,
+    };
+    poweredNodes.push(node);
+    targetList.push({
+      kind: 'place_machine',
+      label,
+      machineType: 'chest',
+      toolId: 'small_electric_pole',
+      gx,
+      gz,
+      dir: 0,
+    });
+    return node;
+  };
+
+  const findNearestPoweredNode = (gx: number, gz: number): PlannedPowerNode => {
+    let best = poweredNodes[0];
+    let bestMargin = Infinity;
+    for (let i = 0; i < poweredNodes.length; i++) {
+      const pn = poweredNodes[i];
+      const reach = pn.isHub ? pn.wireReach : Math.min(pn.wireReach, smallPoleSpec.maxWireDistance);
+      const dist = Math.hypot(gx - pn.cx, gz - pn.cz);
+      const excess = dist - reach;
+      if (excess < bestMargin) {
+        bestMargin = excess;
+        best = pn;
+      }
+    }
+    return best;
+  };
+
+  const bridgePowerToTile = (
+    targetList: StarterTutorialAction[],
+    destGx: number,
+    destGz: number,
+    phaseLabel: string
+  ): void => {
+    for (let hop = 0; hop < 14; hop++) {
+      const cur = findNearestPoweredNode(destGx, destGz);
+      const reach = cur.isHub ? cur.wireReach : Math.min(cur.wireReach, smallPoleSpec.maxWireDistance);
+      const dist = Math.hypot(destGx - cur.cx, destGz - cur.cz);
+      if (dist <= reach - 0.1) return;
+
+      // Pick the reachable dry tile within `reach - 0.15` of `cur` that gets closest to `(destGx, destGz)`
+      const maxR = Math.floor(reach);
+      let bestGx = 0;
+      let bestGz = 0;
+      let bestDestDist = dist - 0.5;
+      let found = false;
+      const idealStep = Math.min(dist, reach - 0.35);
+      const idealX = Math.round(cur.cx + ((destGx - cur.cx) / dist) * idealStep);
+      const idealZ = Math.round(cur.cz + ((destGz - cur.cz) / dist) * idealStep);
+
+      // Fast search around ideal step first, then full reachable disk
+      for (let rad = 0; rad <= 3 && !found; rad++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          for (let dz = -rad; dz <= rad; dz++) {
+            const tx = idealX + dx;
+            const tz = idealZ + dz;
+            if (Math.hypot(tx - cur.cx, tz - cur.cz) > reach - 0.12) continue;
+            if (!isPoleTilePlaceable(tx, tz)) continue;
+            const dDest = Math.hypot(destGx - tx, destGz - tz);
+            if (dDest < bestDestDist) {
+              bestDestDist = dDest;
+              bestGx = tx;
+              bestGz = tz;
+              found = true;
+            }
+          }
+        }
+      }
+      if (!found) {
+        for (let dx = -maxR; dx <= maxR; dx++) {
+          for (let dz = -maxR; dz <= maxR; dz++) {
+            const tx = Math.round(cur.cx) + dx;
+            const tz = Math.round(cur.cz) + dz;
+            if (Math.hypot(tx - cur.cx, tz - cur.cz) > reach - 0.12) continue;
+            if (!isPoleTilePlaceable(tx, tz)) continue;
+            const dDest = Math.hypot(destGx - tx, destGz - tz);
+            if (dDest < bestDestDist) {
+              bestDestDist = dDest;
+              bestGx = tx;
+              bestGz = tz;
+              found = true;
+            }
+          }
+        }
+      }
+      if (!found) return;
+      addPlannedPole(targetList, bestGx, bestGz, `Wiring Small electric pole to ${phaseLabel}`);
+    }
+  };
+
+  for (let pIdx = 0; pIdx < allPhaseActionLists.length; pIdx++) {
+    const { list, label: phaseLabel } = allPhaseActionLists[pIdx];
+    const electricBuildings: Array<{ gx: number; gz: number; w: number; h: number }> = [];
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.kind !== 'place_machine') continue;
+      if (!doesCapytorioMachineRequireElectricPower({ type: a.machineType, variantItemId: a.toolId })) {
+        continue;
+      }
+      const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
+      electricBuildings.push({ gx: a.gx, gz: a.gz, w: fp.width, h: fp.height });
+    }
+    // Also ensure adopted Stone/Iron/Copper outposts have power coverage
+    if (pIdx === 0 && stoneBootstrapOutpost.adopted) {
+      for (let i = 0; i < stoneBootstrapOutpost.drills.length; i++) {
+        electricBuildings.push({ gx: stoneBootstrapOutpost.drills[i].gx, gz: stoneBootstrapOutpost.drills[i].gz, w: 3, h: 3 });
+      }
+      electricBuildings.push({ gx: stoneBootstrapOutpost.furnace.gx, gz: stoneBootstrapOutpost.furnace.gz, w: 3, h: 3 });
+    } else if (pIdx === 1) {
+      for (let i = 0; i < chosenIronArr.pairs.length; i++) {
+        const p = chosenIronArr.pairs[i];
+        if (!p.adopted) continue;
+        electricBuildings.push({ gx: p.drillGx, gz: p.drillGz, w: 3, h: 3 });
+        electricBuildings.push({
+          gx: p.furnaceGx,
+          gz: p.furnaceGz,
+          w: p.furnaceWidth ?? 3,
+          h: p.furnaceHeight ?? 3,
+        });
+      }
+    } else if (pIdx === 2) {
+      for (let i = 0; i < chosenCopperArr.pairs.length; i++) {
+        const p = chosenCopperArr.pairs[i];
+        if (!p.adopted) continue;
+        electricBuildings.push({ gx: p.drillGx, gz: p.drillGz, w: 3, h: 3 });
+        electricBuildings.push({
+          gx: p.furnaceGx,
+          gz: p.furnaceGz,
+          w: p.furnaceWidth ?? 3,
+          h: p.furnaceHeight ?? 3,
+        });
+      }
+    }
+
+    for (let guard = 0; guard < 16; guard++) {
+      const uncovered = electricBuildings.filter((b) => !isMachineCoveredByNodes(b.gx, b.gz, b.w, b.h));
+      if (uncovered.length === 0) break;
+
+      // Greedy set-cover: pick the clear dry 1x1 pole tile around the first uncovered building that covers the most uncovered buildings
+      const seedB = uncovered[0];
+      let bestGx = 0;
+      let bestGz = 0;
+      let bestScore = -Infinity;
+      let foundPole = false;
+      const minCandX = seedB.gx - 2;
+      const maxCandX = seedB.gx + seedB.w - 1 + 2;
+      const minCandZ = seedB.gz - 2;
+      const maxCandZ = seedB.gz + seedB.h - 1 + 2;
+
+      for (let tx = minCandX; tx <= maxCandX; tx++) {
+        for (let tz = minCandZ; tz <= maxCandZ; tz++) {
+          if (!isPoleTilePlaceable(tx, tz)) continue;
+          computePoleSupplyBounds(tx, tz, 1, 1, smallPoleSpec.supplyAreaDistance, tmpPoleBounds);
+          if (
+            !doesFootprintOverlapSupplyBounds(
+              seedB.gx,
+              seedB.gz,
+              seedB.w,
+              seedB.h,
+              tmpPoleBounds.minGx,
+              tmpPoleBounds.maxGx,
+              tmpPoleBounds.minGz,
+              tmpPoleBounds.maxGz
+            )
+          ) {
+            continue;
+          }
+          let coverCount = 0;
+          for (let u = 0; u < uncovered.length; u++) {
+            const ub = uncovered[u];
+            if (
+              doesFootprintOverlapSupplyBounds(
+                ub.gx,
+                ub.gz,
+                ub.w,
+                ub.h,
+                tmpPoleBounds.minGx,
+                tmpPoleBounds.maxGx,
+                tmpPoleBounds.minGz,
+                tmpPoleBounds.maxGz
+              )
+            ) {
+              coverCount++;
+            }
+          }
+          const near = findNearestPoweredNode(tx, tz);
+          const distNear = Math.hypot(tx - near.cx, tz - near.cz);
+          const score = coverCount * 100 - distNear * 0.5;
+          if (score > bestScore) {
+            bestScore = score;
+            bestGx = tx;
+            bestGz = tz;
+            foundPole = true;
+          }
+        }
+      }
+      if (!foundPole) break;
+      bridgePowerToTile(list, bestGx, bestGz, phaseLabel);
+      addPlannedPole(list, bestGx, bestGz, `Placing Small electric pole (${phaseLabel})`);
+    }
+  }
 
   const phases: StarterTutorialPhase[] = [
     {

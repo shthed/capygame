@@ -203,7 +203,7 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         `Seed ${seed}: Phase 2 must build all ${plan.ironSmelterPairs.length} Iron Electric furnaces before laying belts`
       );
       const phase2Chests = phase2.actions.filter(
-        (a) => a.kind === 'place_machine' && a.machineType === 'chest'
+        (a) => a.kind === 'place_machine' && a.machineType === 'chest' && a.toolId === 'iron_chest'
       );
       assert.equal(
         phase2Chests.length,
