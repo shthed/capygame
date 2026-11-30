@@ -1,10 +1,10 @@
 # CapyGame
 
 [![Play Online](https://img.shields.io/badge/Play_Online-capyboop.com-2563eb?style=for-the-badge)](https://capyboop.com/)
-[![Code License: AGPL-3.0-or-later](https://img.shields.io/badge/Code-AGPL--3.0--or--later-16a34a?style=for-the-badge)](./LICENSE)
-[![Assets License: CC BY-SA 4.0](https://img.shields.io/badge/Assets-CC_BY--SA_4.0-d97706?style=for-the-badge)](./ASSETS_LICENSE.md)
+[![Code License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/Code-PolyForm_Noncommercial_1.0.0-0ea5e9?style=for-the-badge)](./LICENSE)
+[![Assets License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Assets-CC_BY--NC--SA_4.0-d97706?style=for-the-badge)](./ASSETS_LICENSE.md)
 
-**CapyGame** is a free, open-source 3D web game where you pilot a capybara across three standalone worlds -- from the edge of the multiverse down to quantum foam, across a sunlit tropical island of mini-games, and into a 3D citrus-powered automation factory.
+**CapyGame** is a free, source-available 3D web game where you pilot a capybara across three standalone worlds -- from the edge of the multiverse down to quantum foam, across a sunlit tropical island of mini-games, and into a 3D citrus-powered automation factory.
 
 Play right in your browser at [capyboop.com](https://capyboop.com/) with no accounts, no ads, and offline support.
 
@@ -73,11 +73,13 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 ## License
 
-CapyGame is free and open-source software under a dual code-and-assets license:
+CapyGame is free to play and source-available under a dual noncommercial code-and-assets license:
 
-- **Source Code**: Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** -- see [`LICENSE`](./LICENSE).
-- **Original Art, Audio & Creative Assets**: Licensed under **Creative Commons Attribution-ShareAlike 4.0 International (`CC BY-SA 4.0`)** -- see [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md).
+- **Source Code**: Licensed under the **PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`)** -- see [`LICENSE`](./LICENSE).
+- **Original Art, Audio & Creative Assets**: Licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC BY-NC-SA 4.0`)** -- see [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md).
 - **Third-Party Code & Libraries**: Preserved under their original licenses -- see [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
+
+Personal play, learning, educational use, noncommercial forks/mods, and gameplay videos or streams (including monetized YouTube/Twitch gameplay) are welcome. Commercial redistribution, repackaging, or ad-monetized hosting of CapyGame's code or assets requires separate written permission from the copyright holder.
 
 ---
 
@@ -96,7 +98,7 @@ Open `http://localhost:3000` in your browser.
 
 ```bash
 npm run lint                 # Strict TypeScript type-check
-npm run test:unit            # Deterministic unit tests (14 suites)
+npm run test:unit            # Deterministic unit tests (16 suites)
 npm run build                # Production bundle build into dist/
 npm run verify:playstore     # Manifest, asset, chunk budget, and cold-boot checks
 npm run test:game            # Headless Playwright 3D E2E suite
@@ -112,8 +114,8 @@ npm run test:pwa             # Offline Service Worker and PWA check
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md)
 - **Support & Help**: [`SUPPORT.md`](./SUPPORT.md)
 - **Security Policy**: [`SECURITY.md`](./SECURITY.md)
-- **Code License (`AGPL-3.0-or-later`)**: [`LICENSE`](./LICENSE)
-- **Assets License (`CC BY-SA 4.0`)**: [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)
+- **Code License (`PolyForm-Noncommercial-1.0.0`)**: [`LICENSE`](./LICENSE)
+- **Assets License (`CC BY-NC-SA 4.0`)**: [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)
 - **Third-Party Licenses**: [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)
 <!-- capy-dev-only:start -->
 - **Android Play Store & TWA Guide**: [`docs/ANDROID_PLAY_STORE.md`](./docs/ANDROID_PLAY_STORE.md)

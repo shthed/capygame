@@ -28,4 +28,4 @@ Run from the repository root:
 - [ ] My changes follow [`CONTRIBUTING.md`](../CONTRIBUTING.md) and are scoped to a single concern.
 - [ ] I verified zero per-frame heap allocations in hot render/physics loops.
 - [ ] I updated relevant documentation if user-facing behavior or setup changed.
-- [ ] I agree to license my code contributions under [LICENSE](../LICENSE) (AGPL-3.0-or-later) and any original art/asset contributions under [ASSETS_LICENSE.md](../ASSETS_LICENSE.md) (CC BY-SA 4.0).
+- [ ] I agree to license my code contributions under [LICENSE](../LICENSE) (PolyForm-Noncommercial-1.0.0) and any original art/asset contributions under [ASSETS_LICENSE.md](../ASSETS_LICENSE.md) (CC BY-NC-SA 4.0), and grant the CapyGame copyright holder permission to distribute and relicense my contribution as part of CapyGame.

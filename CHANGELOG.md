@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.30.2] - 2026-11-29
+
+- Switched CapyGame's source code license from `AGPL-3.0-or-later` to the canonical **PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`)** (`LICENSE`, `package.json`, `package-lock.json`) and aligned original creative assets to **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC BY-NC-SA 4.0`)** (`ASSETS_LICENSE.md`) so the repository stays free to play, read, learn from, and mod noncommercially while prohibiting third-party commercial cloning or ad-monetized repackaging.
+- Updated `README.md`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `public/terms.html` (including explicit permission for gameplay recording/streaming), and license regression assertions in `TutorialCatalog.test.ts` to accurately describe CapyGame as source-available under `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0`.
+
 ## [1.30.1] - 2026-11-29
 
 - Moved the About CapyGame action buttons (Settings, Send Feedback, Privacy Policy, Terms of Service, Report a Bug, and Resume Game) inside the scrollable modal body (`CapyAboutModal.tsx`) so they appear cleanly at the bottom after scrolling down instead of occupying persistent vertical space on mobile screens.

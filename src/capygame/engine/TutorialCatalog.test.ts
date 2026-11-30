@@ -265,51 +265,63 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
   );
 });
 
-test('FOSS dual license, third-party attribution, debug gallery cleanup, and public mirror exclusions', () => {
+test('Source-available noncommercial dual license, third-party attribution, debug gallery cleanup, and public mirror exclusions', () => {
   const root = process.cwd();
 
-  // 1. Package metadata declares AGPL-3.0-or-later
+  // 1. Package metadata declares PolyForm-Noncommercial-1.0.0
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     license?: string;
   };
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')) as {
     packages?: Record<string, { license?: string }>;
   };
-  assert.equal(pkg.license, 'AGPL-3.0-or-later', 'package.json license must be AGPL-3.0-or-later');
+  assert.equal(
+    pkg.license,
+    'PolyForm-Noncommercial-1.0.0',
+    'package.json license must be PolyForm-Noncommercial-1.0.0'
+  );
   assert.equal(
     lock.packages?.['']?.license,
-    'AGPL-3.0-or-later',
-    'package-lock.json packages[""].license must be AGPL-3.0-or-later'
+    'PolyForm-Noncommercial-1.0.0',
+    'package-lock.json packages[""].license must be PolyForm-Noncommercial-1.0.0'
   );
 
-  // 2. Canonical GNU AGPLv3 LICENSE exists and legacy LICENSE.md is removed
+  // 2. Canonical PolyForm Noncommercial License 1.0.0 LICENSE exists and legacy LICENSE.md is removed
   const licensePath = path.join(root, 'LICENSE');
   assert.equal(fs.existsSync(licensePath), true, 'Root LICENSE file must exist');
   assert.equal(
     fs.existsSync(path.join(root, 'LICENSE.md')),
     false,
-    'Legacy CC BY-NC-SA LICENSE.md must be removed'
+    'Legacy LICENSE.md must be removed'
   );
   const licenseText = fs.readFileSync(licensePath, 'utf8');
   assert.ok(
-    licenseText.includes('GNU AFFERO GENERAL PUBLIC LICENSE'),
-    'LICENSE must contain canonical GNU AFFERO GENERAL PUBLIC LICENSE header'
+    licenseText.includes('# PolyForm Noncommercial License 1.0.0'),
+    'LICENSE must contain canonical PolyForm Noncommercial License 1.0.0 header'
   );
   assert.ok(
-    licenseText.includes('Version 3, 19 November 2007'),
-    'LICENSE must contain canonical AGPLv3 version/date header'
+    licenseText.includes('https://polyformproject.org/licenses/noncommercial/1.0.0'),
+    'LICENSE must include canonical PolyForm Noncommercial 1.0.0 URL'
   );
   assert.ok(
-    Buffer.byteLength(licenseText, 'utf8') > 34000,
-    'LICENSE must contain full canonical FSF GNU AGPLv3 text (> 34000 bytes)'
+    licenseText.includes('## Noncommercial Purposes') &&
+      licenseText.includes('Required Notice:'),
+    'LICENSE must include Noncommercial Purposes section and Required Notice line'
   );
 
-  // 3. ASSETS_LICENSE.md declares CC BY-SA 4.0
+  // 3. ASSETS_LICENSE.md declares CC BY-NC-SA 4.0
   const assetsLicense = fs.readFileSync(path.join(root, 'ASSETS_LICENSE.md'), 'utf8');
-  assert.ok(assetsLicense.includes('CC BY-SA 4.0'), 'ASSETS_LICENSE.md must declare CC BY-SA 4.0');
   assert.ok(
-    assetsLicense.includes('https://creativecommons.org/licenses/by-sa/4.0/'),
-    'ASSETS_LICENSE.md must link to CC BY-SA 4.0 deed'
+    assetsLicense.includes('CC BY-NC-SA 4.0'),
+    'ASSETS_LICENSE.md must declare CC BY-NC-SA 4.0'
+  );
+  assert.ok(
+    assetsLicense.includes('https://creativecommons.org/licenses/by-nc-sa/4.0/'),
+    'ASSETS_LICENSE.md must link to CC BY-NC-SA 4.0 deed'
+  );
+  assert.ok(
+    assetsLicense.includes('PolyForm-Noncommercial-1.0.0'),
+    'ASSETS_LICENSE.md scope overview must reference PolyForm-Noncommercial-1.0.0'
   );
 
   // 4. THIRD_PARTY_LICENSES.md, vendored factorioMapgen headers, CapytorioTerrainGen, and CHANGELOG preserve upstream frankh/factorio-mapgen attribution
@@ -355,12 +367,14 @@ test('FOSS dual license, third-party attribution, debug gallery cleanup, and pub
     'CHANGELOG.md must never reference shthed/factorio-mapgen or capyboop/factorio-mapgen'
   );
 
-  // 5. Community docs and PR template contain zero legacy LICENSE.md or CC BY-NC-SA references
+  // 5. Community docs and PR template contain zero legacy LICENSE.md, AGPL, or commercial CC BY-SA 4.0 references
   for (const rel of [
     'CONTRIBUTING.md',
     'SUPPORT.md',
     '.github/PULL_REQUEST_TEMPLATE.md',
     'README.md',
+    'ASSETS_LICENSE.md',
+    'THIRD_PARTY_LICENSES.md',
   ]) {
     const content = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.equal(
@@ -369,16 +383,44 @@ test('FOSS dual license, third-party attribution, debug gallery cleanup, and pub
       `${rel} must not reference legacy LICENSE.md`
     );
     assert.equal(
-      /CC\s*BY-NC-SA/i.test(content),
+      /\bAGPL\b/i.test(content),
       false,
-      `${rel} must not reference legacy CC BY-NC-SA`
+      `${rel} must not reference retired AGPL license`
+    );
+    assert.equal(
+      /\bCC\s*BY-SA\b/i.test(content),
+      false,
+      `${rel} must not reference retired CC BY-SA license`
     );
   }
+  const readmeSrc = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(
+    readmeSrc.includes('PolyForm-Noncommercial-1.0.0') &&
+      readmeSrc.includes('CC BY-NC-SA 4.0') &&
+      readmeSrc.includes('source-available'),
+    'README.md must describe CapyGame as source-available under PolyForm-Noncommercial-1.0.0 and CC BY-NC-SA 4.0'
+  );
+  assert.equal(
+    /CapyGame is free and open-source/i.test(readmeSrc),
+    false,
+    'README.md must not mislabel a noncommercial license as open-source software'
+  );
 
-  // 6. public/terms.html reflects dual license while keeping bug-report link invariant
+  // 6. public/terms.html reflects source-available noncommercial dual license while keeping bug-report link invariant
   const termsHtml = fs.readFileSync(path.join(root, 'public/terms.html'), 'utf8');
-  assert.ok(termsHtml.includes('AGPL-3.0'), 'public/terms.html must reference AGPL-3.0');
-  assert.ok(termsHtml.includes('CC BY-SA 4.0'), 'public/terms.html must reference CC BY-SA 4.0');
+  assert.ok(
+    termsHtml.includes('PolyForm-Noncommercial-1.0.0'),
+    'public/terms.html must reference PolyForm-Noncommercial-1.0.0'
+  );
+  assert.ok(
+    termsHtml.includes('CC BY-NC-SA 4.0'),
+    'public/terms.html must reference CC BY-NC-SA 4.0'
+  );
+  assert.equal(
+    /\bAGPL\b/i.test(termsHtml),
+    false,
+    'public/terms.html must not reference retired AGPL license'
+  );
   assert.ok(
     termsHtml.includes('https://github.com/capyboop/capygame/issues/new/choose'),
     'public/terms.html must preserve /issues/new/choose support link'
