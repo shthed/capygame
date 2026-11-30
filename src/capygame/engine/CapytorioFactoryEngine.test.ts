@@ -4213,7 +4213,15 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     renderer3d.dispose();
   }
 
-  // Verify Furnace also resets craftProgress cleanly when output buffer hits cap 16
+  // Verify walk-by auto-pickup does NOT vacuum outputs out of Assembling Machines or Furnaces
+  const asmCountBeforeWalk = asm.outputBuffer.iron_gear ?? 0;
+  const asmLocalX = (10 + 1.5) * CAPYTORIO_TILE_SIZE;
+  const asmLocalZ = (10 + 1.5) * CAPYTORIO_TILE_SIZE;
+  const walkedNearAsm = engine.collectFromNearbyChestsAndOutputs(asmLocalX, asmLocalZ, 3.8);
+  assert.equal(walkedNearAsm, 0, 'Walking near an Assembling Machine must not auto-vacuum its outputBuffer');
+  assert.equal(asm.outputBuffer.iron_gear, asmCountBeforeWalk, 'Assembler outputBuffer stays untouched while player stands next to it');
+
+  // Verify Furnace also resets craftProgress cleanly when output buffer hits cap 16 and is not auto-vacuumed
   assert.equal(engine.placeMachine('furnace', 18, 10, 1).ok, true);
   const furnace = engine.machines.get(tileKey(18, 10))!;
   furnace.inputBuffer.iron_ore = 10;
@@ -4224,6 +4232,32 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(furnace.outputBuffer.iron_plate, 16, 'Furnace stops at output cap 16');
   assert.equal(furnace.craftProgress, 0, 'Furnace craftProgress resets to 0 when output is full');
   assert.equal(engine.inspectTileSnapshot(18, 10).machine?.status, 'Full');
+  assert.equal(
+    engine.collectFromNearbyChestsAndOutputs((18 + 1) * CAPYTORIO_TILE_SIZE, (10 + 1) * CAPYTORIO_TILE_SIZE, 3.8),
+    0,
+    'Walking near a Furnace must not auto-vacuum its outputBuffer'
+  );
+  assert.equal(furnace.outputBuffer.iron_plate, 16);
+
+  // Verify perpendicular belt far-lane backpressure: belt running South (dir=2, right=West) with East-facing inserter
+  // dropping from its right/West side onto the far/East lane (lane 0, 4/4 full while near lane 1 is empty)
+  assert.equal(engine.placeMachine('assembler', 24, 10, 1, 'iron_gear').ok, true);
+  assert.equal(engine.placeMachine('inserter', 27, 11, 1).ok, true);
+  assert.equal(engine.placeMachine('belt', 28, 11, 2).ok, true); // perpendicular South-bound belt
+  const asmPerp = engine.machines.get(tileKey(24, 10))!;
+  const insPerp = engine.machines.get(tileKey(27, 11))!;
+  const beltPerp = engine.machines.get(tileKey(28, 11))!;
+  // Fill only far lane (lane 0) to 4/4; leave near lane (lane 1) completely empty (beltItems.length === 4 < 8)
+  for (let slot = 0; slot < 4; slot++) {
+    beltPerp.beltItems.push({ item: 'iron_gear', progress: 0.12 + slot * 0.24, lane: 0 });
+  }
+  asmPerp.inputBuffer.iron_plate = 44;
+  for (let i = 0; i < 160; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(insPerp.holdingItem, null, 'Inserter must not grab extra item when perpendicular belt far lane is full');
+  assert.ok((asmPerp.outputBuffer.iron_gear ?? 0) >= 20, 'Assembler fills output buffer to >= 20 behind full far belt lane');
+  assert.equal(asmPerp.craftProgress, 0, 'Assembler stops crafting once output buffer fills behind full far belt lane');
 });
 
 

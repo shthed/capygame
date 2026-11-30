@@ -1018,48 +1018,64 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
-                {inputEntries.length > 0 && (
-                  <div className="flex items-center justify-between gap-1 text-[9px]">
+                {(m.type === 'assembler' ||
+                  m.type === 'furnace' ||
+                  m.type === 'lab' ||
+                  (m.type === 'generator' && m.isFuelGenerator !== false) ||
+                  inputEntries.length > 0) && (
+                  <div className="flex items-center justify-between gap-1 text-[9px] min-h-[16px]">
                     <span className="text-[#8e95a2] font-mono">In</span>
                     <div className="flex items-center gap-1 flex-wrap justify-end">
-                      {inputEntries.slice(0, 3).map(([id, qty]) => {
-                        const meta = getCapytorioItemMeta(id);
-                        const shape =
-                          meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
-                        return (
-                          <span
-                            key={id}
-                            className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#dce0e8]"
-                          >
-                            <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
-                            <span>{qty}</span>
-                          </span>
-                        );
-                      })}
+                      {inputEntries.length > 0 ? (
+                        inputEntries.slice(0, 3).map(([id, qty]) => {
+                          const meta = getCapytorioItemMeta(id);
+                          const shape =
+                            meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+                          return (
+                            <span
+                              key={id}
+                              className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#dce0e8]"
+                            >
+                              <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                              <span>{qty}</span>
+                            </span>
+                          );
+                        })
+                      ) : (
+                        <span className="font-mono text-[#6d7380]">Empty</span>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {outputEntries.length > 0 && (
-                  <div className="flex items-center justify-between gap-1 text-[9px]">
+                {(m.type === 'assembler' ||
+                  m.type === 'furnace' ||
+                  m.type === 'drill' ||
+                  (m.type === 'chest' && m.isStorageChest !== false) ||
+                  outputEntries.length > 0) && (
+                  <div className="flex items-center justify-between gap-1 text-[9px] min-h-[16px]">
                     <span className="text-[#8e95a2] font-mono">
                       {m.type === 'chest' ? 'Box' : 'Out'}
                     </span>
                     <div className="flex items-center gap-1 flex-wrap justify-end">
-                      {outputEntries.slice(0, 4).map(([id, qty]) => {
-                        const meta = getCapytorioItemMeta(id);
-                        const shape =
-                          meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
-                        return (
-                          <span
-                            key={id}
-                            className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#7ce680]"
-                          >
-                            <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
-                            <span>{qty}</span>
-                          </span>
-                        );
-                      })}
+                      {outputEntries.length > 0 ? (
+                        outputEntries.slice(0, 4).map(([id, qty]) => {
+                          const meta = getCapytorioItemMeta(id);
+                          const shape =
+                            meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+                          return (
+                            <span
+                              key={id}
+                              className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#7ce680]"
+                            >
+                              <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                              <span>{qty}</span>
+                            </span>
+                          );
+                        })
+                      ) : (
+                        <span className="font-mono text-[#6d7380]">Empty</span>
+                      )}
                     </div>
                   </div>
                 )}
