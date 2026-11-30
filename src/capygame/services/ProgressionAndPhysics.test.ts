@@ -2093,10 +2093,21 @@ test('Phase 6 Runtime Performance Invariants: Mode-Scoped Lazy Surface Build, Le
     'ensureLiveCapytorioLuaSync must guard automatic network .lua fetches behind DEV mode'
   );
 
-  // 5. About & JSON Config modals are lazily split out of CapyGameView cold-boot bundle
+  // 5. Unified Capypedia, Legal/Tutorial & JSON Config modals are lazily split out of CapyGameView cold-boot bundle
+  assert.ok(
+    viewSrc.includes("import('./CapytorioPediaView')"),
+    'CapyGameView must lazy-load CapytorioPediaView'
+  );
+  assert.equal(
+    /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"](\.\/CapytorioPediaView|\.\.\/engine\/CapytorioPedia)['"]/m.test(
+      viewSrc
+    ),
+    false,
+    'CapyGameView must never statically import CapytorioPediaView or CapytorioPedia on cold boot'
+  );
   assert.ok(
     viewSrc.includes("import('./CapyAboutModal')"),
-    'CapyGameView must lazy-load CapyAboutModal'
+    'CapyGameView must lazy-load CapyPrivacyModal/CapyTermsModal/CapyTutorialBanner from CapyAboutModal'
   );
   assert.ok(
     viewSrc.includes("import('./CapyJsonConfigModal')"),

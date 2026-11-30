@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.30.3';
+      : '1.31.0';
   } catch {
-    return '1.30.3';
+    return '1.31.0';
   }
 })();
 
@@ -135,6 +135,20 @@ export default defineConfig(({ command }) => {
             !norm.includes('/CapytorioWorldGenSync.ts') &&
             !norm.includes('/CapytorioTutorialDirectorBar.tsx')
           ) {
+            if (
+              norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
+              norm.includes('/src/capygame/engine/CapytorioData.ts') ||
+              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts') ||
+              norm.includes('/src/capygame/engine/capytorioLuaDefaults.ts')
+            ) {
+              return 'feature-capytorio-catalog';
+            }
+            if (
+              norm.includes('/src/capygame/components/CapytorioSlotIcon.tsx') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioLongPress.ts')
+            ) {
+              return 'feature-capytorio-icons';
+            }
             if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||
               norm.includes('/src/capygame/engine/CapytorioAltIconRenderer.ts') ||

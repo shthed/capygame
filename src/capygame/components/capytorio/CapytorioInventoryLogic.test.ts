@@ -458,7 +458,32 @@ test('resolveContextualHelpPediaTarget opens Capypedia for inspected building (b
   assert.equal(invSelected.contextInfo, null);
   assert.equal(invSelected.isContextual, true);
 
-  // 5. Nothing inspected or selected falls back cleanly
+  // 5. Nothing inspected or selected defaults to About when fallbackEntryId is omitted/empty/null
+  const defaultAbout = resolveContextualHelpPediaTarget({
+    drawerTab: 'none',
+    activeDrawerPediaEntryId: null,
+    inspectedMachine: null,
+    inspectedTile: null,
+    fallbackEntryId: null,
+    fallbackContextInfo: null,
+  });
+  assert.equal(defaultAbout.entryId, 'about');
+  assert.equal(defaultAbout.contextInfo, null);
+  assert.equal(defaultAbout.isContextual, false);
+
+  const emptyFallbackAbout = resolveContextualHelpPediaTarget({
+    drawerTab: 'none',
+    activeDrawerPediaEntryId: null,
+    inspectedMachine: null,
+    inspectedTile: null,
+    fallbackEntryId: '   ',
+    fallbackContextInfo: null,
+  });
+  assert.equal(emptyFallbackAbout.entryId, 'about');
+  assert.equal(emptyFallbackAbout.contextInfo, null);
+  assert.equal(emptyFallbackAbout.isContextual, false);
+
+  // 6. Explicit non-empty fallbackEntryId is still honored when nothing is contextual
   const fallback = resolveContextualHelpPediaTarget({
     drawerTab: 'none',
     activeDrawerPediaEntryId: null,

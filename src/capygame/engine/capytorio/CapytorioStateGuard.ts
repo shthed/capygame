@@ -101,6 +101,9 @@ export function resolveCapytorioClipboardPointerAction(
   return 'none';
 }
 
+export const CAPYPEDIA_ABOUT_ENTRY_ID = 'about' as const;
+export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
+
 export interface ContextualHelpTileLike {
   machine?: { type: string; variantItemId?: string } | null;
   spilledItems?: ReadonlyArray<{ item: string }>;
@@ -116,7 +119,7 @@ export interface ContextualHelpPediaInput<
   activeDrawerPediaEntryId: string | null;
   inspectedMachine: { type: string; variantItemId?: string } | null;
   inspectedTile: TTile | null;
-  fallbackEntryId: string;
+  fallbackEntryId?: string | null;
   fallbackContextInfo: TTile | null;
 }
 
@@ -183,8 +186,13 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
     }
   }
 
+  const fallbackId =
+    typeof input.fallbackEntryId === 'string' && input.fallbackEntryId.trim().length > 0
+      ? input.fallbackEntryId.trim()
+      : CAPYPEDIA_ABOUT_ENTRY_ID;
+
   return {
-    entryId: input.fallbackEntryId || 'drill',
+    entryId: fallbackId,
     contextInfo: input.fallbackContextInfo,
     isContextual: false,
   };

@@ -18,8 +18,20 @@ import {
   type CapytorioTechSpec,
 } from './CapytorioData';
 import type { CapytorioTileInspection } from './CapytorioFactoryEngine';
+import {
+  CAPYGAME_OVERVIEW_COPY,
+  CAPYGAME_TUTORIALS,
+  CAPYTORIO_ATTRIBUTION_COPY,
+} from './TutorialCatalog';
+import {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
+} from './capytorio/CapytorioStateGuard';
+
+export { CAPYPEDIA_ABOUT_ENTRY_ID, CAPYPEDIA_TUTORIALS_ENTRY_ID };
 
 export type CapytorioPediaCategory =
+  | 'guide'
   | 'buildings'
   | 'resources'
   | 'intermediates'
@@ -29,6 +41,8 @@ export type CapytorioPediaCategory =
   | 'world';
 
 export type CapytorioPediaIcon =
+  | { kind: 'about'; color: string }
+  | { kind: 'tutorials'; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
   | { kind: 'item'; shape: CapytorioItemShape; color: string }
   | { kind: 'world'; worldKind: 'tree' | 'beacon' | 'terrain' }
@@ -39,9 +53,15 @@ export interface CapytorioPediaStat {
   value: string;
 }
 
+export interface CapytorioPediaRelatedEntry {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface CapytorioPediaEntry {
   id: string;
-  kind: 'machine' | 'item' | 'tech' | 'world';
+  kind: 'about' | 'tutorials' | 'machine' | 'item' | 'tech' | 'world';
   title: string;
   shortName: string;
   subtitle: string;
@@ -52,6 +72,7 @@ export interface CapytorioPediaEntry {
   tips: string[];
   stats: CapytorioPediaStat[];
   icon: CapytorioPediaIcon;
+  relatedEntryIds?: CapytorioPediaRelatedEntry[];
   placeableToolId?: string;
   machineBaseType?: CapytorioMachineType;
   itemId?: string;
@@ -194,6 +215,8 @@ function hexToCss(hex: number): string {
 
 function getCategoryLabel(cat: CapytorioPediaCategory): string {
   switch (cat) {
+    case 'guide':
+      return 'Guide';
     case 'buildings':
       return 'Buildings';
     case 'resources':
@@ -362,9 +385,99 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
   ];
 }
 
+function buildGuideEntries(): CapytorioPediaEntry[] {
+  const tutorialSearchChunk = CAPYGAME_TUTORIALS.map(
+    (tut) =>
+      `${tut.id} ${tut.title} ${tut.badge} ${tut.summary} ${tut.durationLabel} ${tut.steps
+        .map((s) => `${s.title} ${s.instruction} ${s.controlHint}`)
+        .join(' ')}`
+  ).join(' ');
+
+  return [
+    {
+      id: CAPYPEDIA_ABOUT_ENTRY_ID,
+      kind: 'about',
+      title: CAPYGAME_OVERVIEW_COPY.heading,
+      shortName: 'About',
+      subtitle: CAPYGAME_OVERVIEW_COPY.subtitle,
+      category: 'guide',
+      categoryLabel: 'Guide',
+      description: CAPYGAME_OVERVIEW_COPY.summary,
+      sourceSummary: 'CapyGame Help, Controls, Credits & Legal',
+      tips: [CAPYGAME_OVERVIEW_COPY.controlsSummary],
+      stats: [
+        { label: 'Modes', value: 'Infinite Zoom · Forest · Capytorio' },
+        { label: 'Tutorials', value: `${CAPYGAME_TUTORIALS.length} interactive guides` },
+        { label: 'Saves', value: '100% On-Device + Optional Drive' },
+      ],
+      icon: { kind: 'about', color: '#38bdf8' },
+      relatedEntryIds: [
+        {
+          id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
+          label: 'Interactive Tutorials',
+          description: 'Launch step-by-step guides & Starter Factory Autopilot',
+        },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${CAPYPEDIA_ABOUT_ENTRY_ID} ${CAPYGAME_OVERVIEW_COPY.heading} ${CAPYGAME_OVERVIEW_COPY.subtitle} ${CAPYGAME_OVERVIEW_COPY.summary} ${CAPYGAME_OVERVIEW_COPY.controlsSummary} ${CAPYTORIO_ATTRIBUTION_COPY.heading} ${CAPYTORIO_ATTRIBUTION_COPY.tribute} ${CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit} help overview controls credits attribution wube factorio frank hamand mapgen settings feedback bug report privacy terms version`.toLowerCase(),
+    },
+    {
+      id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
+      kind: 'tutorials',
+      title: 'Interactive Tutorials',
+      shortName: 'Tutorials',
+      subtitle: 'Guided Walkthroughs & Starter Factory Autopilot',
+      category: 'guide',
+      categoryLabel: 'Guide',
+      description:
+        'Pick an interactive walkthrough to learn Cosmic flight, Forest Games, Capytorio automation, or watch the Smart Starter Factory Autopilot build a live starter base.',
+      sourceSummary: `${CAPYGAME_TUTORIALS.length} interactive guides across all game modes`,
+      tips: [
+        'Starting a tutorial switches smoothly to its matching game mode and displays a non-blocking step banner.',
+        'Launch Smart Starter Factory Autopilot anytime to watch your capybara build an automated Red Science base live.',
+      ],
+      stats: [
+        { label: 'Guides', value: `${CAPYGAME_TUTORIALS.length} walkthroughs` },
+        { label: 'Autopilot', value: 'Live Red Science Demo' },
+        { label: 'Controls', value: 'Non-blocking step HUD' },
+      ],
+      icon: { kind: 'tutorials', color: '#f59e0b' },
+      relatedEntryIds: [
+        {
+          id: CAPYPEDIA_ABOUT_ENTRY_ID,
+          label: CAPYGAME_OVERVIEW_COPY.heading,
+          description: 'Overview, quick controls, credits, feedback & legal links',
+        },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${CAPYPEDIA_TUTORIALS_ENTRY_ID} tutorials interactive guides walkthrough how to play controls autopilot cosmic space forest capy-snake capytorio factory setup ${tutorialSearchChunk}`.toLowerCase(),
+    },
+  ];
+}
+
 export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const entries: CapytorioPediaEntry[] = [];
   const seenIds = new Set<string>();
+
+  // 0. Guide & Help Entries (About is default at index 0, Tutorials at index 1)
+  for (const guideEntry of buildGuideEntries()) {
+    entries.push(guideEntry);
+    seenIds.add(guideEntry.id);
+  }
 
   // Pre-index recipes by result, ingredient, station, and tech
   const recipesByResult = new Map<string, CapytorioRecipeSpec[]>();
@@ -720,44 +833,59 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
 }
 
 export function getCapytorioPediaEntry(
-  entryId: string,
+  entryId: string | null | undefined,
   catalog?: CapytorioPediaEntry[]
 ): CapytorioPediaEntry | null {
   const list = catalog ?? buildCapytorioPediaCatalog();
-  const direct = list.find((e) => e.id === entryId);
+  const fallbackAbout =
+    list.find((e) => e.id === CAPYPEDIA_ABOUT_ENTRY_ID) ?? list[0] ?? null;
+
+  const trimmedId = typeof entryId === 'string' ? entryId.trim() : '';
+  if (!trimmedId) return fallbackAbout;
+
+  const direct = list.find((e) => e.id === trimmedId);
   if (direct) return direct;
 
-  // Fallback for procedurally introduced mod items not yet in catalog snapshot
-  const meta = getCapytorioItemMeta(entryId);
-  if (meta) {
-    const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
-    return {
-      id: meta.id,
-      kind: 'item',
-      title: meta.name,
-      shortName: meta.shortName,
-      subtitle: 'Factorio Item',
-      category: 'intermediates',
-      categoryLabel: 'Plates & Parts',
-      description: `Dynamic catalog item (${meta.id}) parsed from active recipe.lua / technology.lua.`,
-      sourceSummary: 'Recipe / Mod Catalog',
-      tips: ['Alt + Left-Click any world entity or slot to inspect its Capypedia entry.'],
-      stats: [{ label: 'Item ID', value: meta.id }],
-      icon: { kind: 'item', shape, color: meta.cssColor },
-      itemId: meta.id,
-      buildCost: [],
-      producedByRecipes: CAPYTORIO_RECIPES.filter((r) => r.result === meta.id),
-      usedInRecipes: CAPYTORIO_RECIPES.filter((r) =>
-        r.ingredients.some((i) => i.item === meta.id)
-      ),
-      stationRecipes: [],
-      unlockedByTechs: [],
-      usedAsTechCostIn: [],
-      unlockedRecipesForTech: [],
-      techPrerequisites: [],
-      searchText: `${meta.id} ${meta.name}`.toLowerCase(),
-    };
+  // Fallback for procedurally introduced mod items already present in the catalog or active recipes.
+  // Never call getCapytorioItemMeta on arbitrary unknown IDs, as it synthesizes & mutates CAPYTORIO_ITEM_CATALOG.
+  const isKnownItemOrRecipeRef =
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, trimmedId) ||
+    CAPYTORIO_RECIPES.some(
+      (r) => r.result === trimmedId || r.ingredients.some((i) => i.item === trimmedId)
+    );
+
+  if (isKnownItemOrRecipeRef) {
+    const meta = getCapytorioItemMeta(trimmedId);
+    if (meta) {
+      const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+      return {
+        id: meta.id,
+        kind: 'item',
+        title: meta.name,
+        shortName: meta.shortName,
+        subtitle: 'Factorio Item',
+        category: 'intermediates',
+        categoryLabel: 'Plates & Parts',
+        description: `Dynamic catalog item (${meta.id}) parsed from active recipe.lua / technology.lua.`,
+        sourceSummary: 'Recipe / Mod Catalog',
+        tips: ['Alt + Left-Click any world entity or slot to inspect its Capypedia entry.'],
+        stats: [{ label: 'Item ID', value: meta.id }],
+        icon: { kind: 'item', shape, color: meta.cssColor },
+        itemId: meta.id,
+        buildCost: [],
+        producedByRecipes: CAPYTORIO_RECIPES.filter((r) => r.result === meta.id),
+        usedInRecipes: CAPYTORIO_RECIPES.filter((r) =>
+          r.ingredients.some((i) => i.item === meta.id)
+        ),
+        stationRecipes: [],
+        unlockedByTechs: [],
+        usedAsTechCostIn: [],
+        unlockedRecipesForTech: [],
+        techPrerequisites: [],
+        searchText: `${meta.id} ${meta.name}`.toLowerCase(),
+      };
+    }
   }
 
-  return list[0] ?? null;
+  return fallbackAbout;
 }

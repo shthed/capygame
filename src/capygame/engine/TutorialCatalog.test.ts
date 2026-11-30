@@ -4,6 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAPYGAME_VERSION, formatAppVersionLabel } from '../config/appVersion';
 import {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
+  buildCapytorioPediaCatalog,
+  getCapytorioPediaEntry,
+} from './CapytorioPedia';
+import {
   CAPYGAME_BUG_REPORT_URL,
   CAPYGAME_OVERVIEW_COPY,
   CAPYGAME_TUTORIALS,
@@ -103,40 +109,102 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     );
   }
 
-  const aboutModalSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapyAboutModal.tsx'),
+  const pediaViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
     'utf8'
   );
 
-  // Verify System Architecture and Surface Sectors were removed from About CapyGame modal
-  assert.ok(viewSrc.includes('LazyCapyAboutModal'), 'CapyGameView must lazy-load CapyAboutModal');
-  assert.ok(aboutModalSrc.includes('data-testid="capygame-about-modal"'));
-  assert.ok(aboutModalSrc.includes('CAPYGAME_OVERVIEW_COPY.heading'));
-  assert.ok(!aboutModalSrc.includes('System Architecture'));
-  assert.ok(!aboutModalSrc.includes('Surface Sectors'));
-  assert.ok(aboutModalSrc.includes('formatAppVersionLabel'));
-  assert.ok(aboutModalSrc.includes('CAPYGAME_TUTORIALS'));
+  // Verify unified Capypedia hosts About & Tutorials lazily without static CapytorioPedia imports in CapyGameView
+  assert.ok(
+    viewSrc.includes('LazyCapytorioPediaView'),
+    'CapyGameView must lazy-load CapytorioPediaView'
+  );
+  assert.equal(
+    viewSrc.includes('LazyCapyAboutModal'),
+    false,
+    'CapyGameView must use unified Capypedia instead of a separate standalone CapyAboutModal'
+  );
+  assert.ok(
+    viewSrc.includes('useState<string>(\n    CAPYPEDIA_ABOUT_ENTRY_ID') ||
+      viewSrc.includes('useState<string>(CAPYPEDIA_ABOUT_ENTRY_ID)'),
+    'CapyGameView must initialize capytorioPediaEntryId to CAPYPEDIA_ABOUT_ENTRY_ID'
+  );
+  assert.ok(
+    viewSrc.includes('openCapytorioPedia(CAPYPEDIA_TUTORIALS_ENTRY_ID'),
+    'CapyGameView must wire All Tutorials directly to the Tutorials Capypedia entry'
+  );
 
-  // Verify About modal action buttons live inside the scrollable body (no pinned bottom footer)
-  const aboutComponentEnd = aboutModalSrc.indexOf('export interface CapyPrivacyModalProps');
-  const aboutComponentSrc = aboutModalSrc.slice(0, aboutComponentEnd);
-  const scrollBodyIdx = aboutComponentSrc.indexOf('data-testid="about-scroll-body"');
-  const footerActionsIdx = aboutComponentSrc.indexOf('data-testid="about-footer-actions"');
-  const resumeBtnIdx = aboutComponentSrc.indexOf('data-testid="close-about-btn"');
-  const attributionIdx = aboutComponentSrc.indexOf('data-testid="about-wube-attribution"');
-  assert.ok(scrollBodyIdx !== -1, 'CapyAboutModal must render data-testid="about-scroll-body"');
+  assert.ok(pediaViewSrc.includes('data-testid="capygame-about-modal"'));
+  assert.ok(pediaViewSrc.includes('data-testid="capypedia-tutorials-entry"'));
+  assert.ok(pediaViewSrc.includes('data-testid="about-open-tutorials-btn"'));
+  assert.ok(pediaViewSrc.includes('jumpTo(CAPYPEDIA_TUTORIALS_ENTRY_ID)'));
+  assert.ok(pediaViewSrc.includes('CAPYGAME_OVERVIEW_COPY.heading'));
+  assert.ok(!pediaViewSrc.includes('System Architecture'));
+  assert.ok(!pediaViewSrc.includes('Surface Sectors'));
+  assert.ok(pediaViewSrc.includes('formatAppVersionLabel'));
+  assert.ok(pediaViewSrc.includes('CAPYGAME_TUTORIALS'));
+  assert.ok(
+    pediaViewSrc.includes('snap?: CapytorioUiSnapshot | null') &&
+      pediaViewSrc.includes('snap?.pocketItems'),
+    'CapytorioPediaView must accept optional/null snap safely for Infinite Zoom and Forest Games'
+  );
+
+  // Verify About entry action buttons live inside the scrollable detail pane (no pinned bottom footer)
+  const aboutStart = pediaViewSrc.indexOf('data-testid="capygame-about-modal"');
+  const tutorialsStart = pediaViewSrc.indexOf('data-testid="capypedia-tutorials-entry"');
+  const aboutSectionSrc = pediaViewSrc.slice(aboutStart, tutorialsStart);
+  const scrollBodyIdx = aboutSectionSrc.indexOf('data-testid="about-scroll-body"');
+  const tutorialsLinkIdx = aboutSectionSrc.indexOf('data-testid="about-open-tutorials-btn"');
+  const footerActionsIdx = aboutSectionSrc.indexOf('data-testid="about-footer-actions"');
+  const resumeBtnIdx = aboutSectionSrc.indexOf('data-testid="close-about-btn"');
+  const attributionIdx = aboutSectionSrc.indexOf('data-testid="about-wube-attribution"');
+  assert.ok(scrollBodyIdx !== -1, 'Capypedia About entry must render data-testid="about-scroll-body"');
+  assert.ok(tutorialsLinkIdx !== -1, 'Capypedia About entry must render clickable Tutorials link');
   assert.ok(footerActionsIdx > attributionIdx, 'about-footer-actions must appear after attribution');
   assert.ok(resumeBtnIdx > footerActionsIdx, 'close-about-btn must live inside about-footer-actions');
   assert.ok(
-    aboutComponentSrc.includes('overflow-y-auto flex-1 min-h-0'),
-    'about-scroll-body must be the vertical scroll container'
+    pediaViewSrc.includes('overflow-y-auto flex-1 min-h-0'),
+    'Capypedia detail pane must be the vertical scroll container'
   );
-  // After close-about-btn, only closing container tags remain (no pinned sibling footer)
-  const trailingAfterResume = aboutComponentSrc.slice(resumeBtnIdx);
+  // After close-about-btn inside About section, no pinned sibling shrink-0 footer exists
+  const trailingAfterResume = aboutSectionSrc.slice(resumeBtnIdx);
   assert.equal(
     trailingAfterResume.includes('shrink-0'),
     false,
-    'CapyAboutModal must not render a fixed shrink-0 footer after the scrollable body'
+    'Capypedia About entry must not render a fixed shrink-0 footer after the scrollable actions'
+  );
+
+  // Verify About & Tutorials are first-class Guide entries in Capypedia catalog and About is default
+  const catalog = buildCapytorioPediaCatalog();
+  assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID, 'About must be index 0 of Capypedia');
+  assert.equal(catalog[0]?.kind, 'about');
+  assert.equal(catalog[0]?.category, 'guide');
+  assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID, 'Tutorials must be index 1 of Capypedia');
+  assert.equal(catalog[1]?.kind, 'tutorials');
+  assert.equal(catalog[1]?.category, 'guide');
+  assert.ok(
+    catalog[0]?.relatedEntryIds?.some((rel) => rel.id === CAPYPEDIA_TUTORIALS_ENTRY_ID),
+    'About entry must link to Tutorials via relatedEntryIds'
+  );
+  assert.ok(
+    catalog[0]?.searchText.includes('wube') &&
+      catalog[0]?.searchText.includes('factorio') &&
+      catalog[0]?.searchText.includes('frank hamand') &&
+      catalog[0]?.searchText.includes('privacy'),
+    'About searchText must cover overview, attribution, and legal keywords'
+  );
+  for (const tut of CAPYGAME_TUTORIALS) {
+    assert.ok(
+      catalog[1]?.searchText.includes(tut.title.toLowerCase()),
+      `Tutorials entry searchText must match tutorial "${tut.title}"`
+    );
+  }
+  assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(getCapytorioPediaEntry(undefined, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(
+    getCapytorioPediaEntry('unknown_missing_entry_xyz', catalog)?.id,
+    CAPYPEDIA_ABOUT_ENTRY_ID
   );
 });
 
@@ -200,26 +268,22 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
     'CAPYGAME_BUG_REPORT_URL must point to capyboop/capygame/issues/new/choose'
   );
 
-  // 2. CapyAboutModal renders Wube & Frank Hamand attribution card and Report a Bug button safely
-  const aboutModalSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapyAboutModal.tsx'),
-    'utf8'
-  );
-  assert.ok(aboutModalSrc.includes('data-testid="about-wube-attribution"'));
-  assert.ok(aboutModalSrc.includes('data-testid="about-wube-repo-link"'));
-  assert.ok(aboutModalSrc.includes('data-testid="about-frankh-mapgen-link"'));
-  assert.ok(aboutModalSrc.includes('data-testid="about-report-bug-btn"'));
-  assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY'));
-  assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl'));
-  assert.ok(aboutModalSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit'));
-  assert.ok(aboutModalSrc.includes('CAPYGAME_BUG_REPORT_URL'));
-  assert.ok(aboutModalSrc.includes('rel="noopener noreferrer"'));
-
-  // 3. CapytorioPediaView displays Capypedia branding and omits the Factorio Tribute footer
+  // 2. CapytorioPediaView About entry renders Wube & Frank Hamand attribution card and Report a Bug button safely
   const pediaViewSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
     'utf8'
   );
+  assert.ok(pediaViewSrc.includes('data-testid="about-wube-attribution"'));
+  assert.ok(pediaViewSrc.includes('data-testid="about-wube-repo-link"'));
+  assert.ok(pediaViewSrc.includes('data-testid="about-frankh-mapgen-link"'));
+  assert.ok(pediaViewSrc.includes('data-testid="about-report-bug-btn"'));
+  assert.ok(pediaViewSrc.includes('CAPYTORIO_ATTRIBUTION_COPY'));
+  assert.ok(pediaViewSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenRepoUrl'));
+  assert.ok(pediaViewSrc.includes('CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit'));
+  assert.ok(pediaViewSrc.includes('CAPYGAME_BUG_REPORT_URL'));
+  assert.ok(pediaViewSrc.includes('rel="noopener noreferrer"'));
+
+  // 3. CapytorioPediaView displays Capypedia branding and omits the removed Factorio Tribute footer
   assert.ok(pediaViewSrc.includes('Capypedia'), 'CapytorioPediaView must use Capypedia branding');
   assert.equal(
     pediaViewSrc.includes('Capytoriopedia'),
