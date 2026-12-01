@@ -94,6 +94,8 @@ const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: strin
 
 export interface CapytorioPediaViewProps {
   entryId: string;
+  initialCategoryFilter?: 'all' | CapytorioPediaCategory;
+  onCategoryFilterChange?: (nextCategory: 'all' | CapytorioPediaCategory) => void;
   contextInfo?: CapytorioTileInspection | null;
   snap?: CapytorioUiSnapshot | null;
   luaCatalogInfo?: CapytorioLuaCatalogInfo;
@@ -156,6 +158,8 @@ const EntryIconView: React.FC<{
 
 export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(({
   entryId,
+  initialCategoryFilter = 'all',
+  onCategoryFilterChange,
   contextInfo = null,
   snap = null,
   luaCatalogInfo,
@@ -178,7 +182,13 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       : CAPYPEDIA_ABOUT_ENTRY_ID;
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | CapytorioPediaCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | CapytorioPediaCategory>(
+    initialCategoryFilter
+  );
+  const handleCategoryFilterSelect = (nextCategory: 'all' | CapytorioPediaCategory) => {
+    setCategoryFilter(nextCategory);
+    onCategoryFilterChange?.(nextCategory);
+  };
   const [mobileShowIndex, setMobileShowIndex] = useState(false);
   const [history, setHistory] = useState<string[]>([effectiveEntryId]);
   const [historyCursor, setHistoryCursor] = useState(0);
@@ -531,7 +541,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => setCategoryFilter(cat.id)}
+                onClick={() => handleCategoryFilterSelect(cat.id)}
                 className={`px-1.5 py-0.5 rounded-[2px] text-[9.5px] font-semibold cursor-pointer ${
                   categoryFilter === cat.id ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
                 }`}

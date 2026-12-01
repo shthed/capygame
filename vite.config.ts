@@ -107,6 +107,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/UfoFlightSequence.ts') ||
             norm.includes('/src/capygame/engine/OrbitalFlightPhysics.ts') ||
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
+            norm.includes('/src/capygame/engine/WindowUiState.ts') ||
             norm.includes('/src/capygame/engine/capytorio/CapytorioStateGuard.ts')
           ) {
             return 'capy-shared-core';

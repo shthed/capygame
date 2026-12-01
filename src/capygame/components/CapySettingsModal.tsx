@@ -79,6 +79,7 @@ export interface CapySettingsModalProps {
   saveJsonDraft: string;
   savePortabilityFeedback: { tone: 'ok' | 'error'; message: string } | null;
   initialTab?: SettingsTabId;
+  onTabChange?: (tab: SettingsTabId) => void;
   capytorioAltModeEnabled?: boolean;
   capytorioMapPreset?: string;
   capytorioMapSeed?: number;
@@ -122,6 +123,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   saveJsonDraft,
   savePortabilityFeedback,
   initialTab = 'gameplay',
+  onTabChange,
   capytorioAltModeEnabled = true,
   capytorioMapPreset,
   capytorioMapSeed,
@@ -157,6 +159,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
     if (nextTab === activeTab) return;
     AudioService.playUiClick('tap');
     setActiveTab(nextTab);
+    onTabChange?.(nextTab);
   };
 
   const handleTabListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

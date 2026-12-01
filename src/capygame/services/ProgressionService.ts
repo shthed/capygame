@@ -49,6 +49,7 @@ import {
   buildSaveSnapshotSummary,
 } from './SaveSyncMath';
 import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
+import { clearPersistedGameWindowState } from '../engine/WindowUiState';
 
 const SAVE_KEY = 'capy_game_save_v3';
 const LEGACY_SAVE_KEY_V2 = 'capy_game_save_v2';
@@ -1325,6 +1326,7 @@ export class ProgressionService {
     this.conflictState = null;
 
     clearPersistedLocationRoute();
+    clearPersistedGameWindowState();
     const fresh: PlayerStats = structuredClone(INITIAL_PLAYER_STATS);
     this.cachedStats = fresh;
     const nowMs = Date.now();
