@@ -102,7 +102,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'coal_power_cold_start',
         title: 'Cold-Start & Main Grid Pole Relay',
         instruction:
-          'Kick-starts Boiler #1 so 165°C Steam self-powers the Coal Electric mining drills and Burner inserters first, then relays Small electric poles back to your main factory grid.',
+          'Kick-starts Boiler #1 so 165°C Steam comes online while blackout-proof Coal Burner mining drills and Burner inserters keep coal flowing, then relays Small electric poles back to your main factory grid.',
         controlHint: 'Repairs Existing Stations · Never Duplicates',
       },
     ],
@@ -236,6 +236,20 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
 ];
+
+export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>): boolean {
+  return (
+    tutorial.launchTarget === 'capytorio' ||
+    tutorial.launchTarget === 'capytorio_autopilot' ||
+    tutorial.launchTarget === 'capytorio_coal_power_autopilot'
+  );
+}
+
+export const CAPYTORIO_TUTORIALS: CapyTutorial[] = CAPYGAME_TUTORIALS.filter(isCapytorioTutorial);
+
+export const CAPYGAME_OTHER_TUTORIALS: CapyTutorial[] = CAPYGAME_TUTORIALS.filter(
+  (tut) => !isCapytorioTutorial(tut)
+);
 
 export function getTutorialById(tutorialId: string | null | undefined): CapyTutorial | null {
   if (!tutorialId) return null;

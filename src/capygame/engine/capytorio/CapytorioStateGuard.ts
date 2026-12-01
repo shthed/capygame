@@ -103,6 +103,7 @@ export function resolveCapytorioClipboardPointerAction(
 
 export const CAPYPEDIA_ABOUT_ENTRY_ID = 'about' as const;
 export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
+export const CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID = 'capytorio_tutorials' as const;
 
 export interface ContextualHelpTileLike {
   machine?: { type: string; variantItemId?: string } | null;
@@ -201,7 +202,8 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
 
   const isGuideFallback =
     fallbackId === CAPYPEDIA_ABOUT_ENTRY_ID ||
-    fallbackId === CAPYPEDIA_TUTORIALS_ENTRY_ID;
+    fallbackId === CAPYPEDIA_TUTORIALS_ENTRY_ID ||
+    fallbackId === CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID;
 
   return {
     entryId: fallbackId,

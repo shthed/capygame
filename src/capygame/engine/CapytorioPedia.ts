@@ -21,16 +21,23 @@ import {
 } from './CapytorioData';
 import type { CapytorioTileInspection } from './CapytorioFactoryEngine';
 import {
+  CAPYGAME_OTHER_TUTORIALS,
   CAPYGAME_OVERVIEW_COPY,
   CAPYGAME_TUTORIALS,
   CAPYTORIO_ATTRIBUTION_COPY,
+  CAPYTORIO_TUTORIALS,
 } from './TutorialCatalog';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
 } from './capytorio/CapytorioStateGuard';
 
-export { CAPYPEDIA_ABOUT_ENTRY_ID, CAPYPEDIA_TUTORIALS_ENTRY_ID };
+export {
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
+};
 
 export type CapytorioPediaCategory =
   | 'guide'
@@ -397,12 +404,17 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
 }
 
 function buildGuideEntries(): CapytorioPediaEntry[] {
-  const tutorialSearchChunk = CAPYGAME_TUTORIALS.map(
-    (tut) =>
-      `${tut.id} ${tut.title} ${tut.badge} ${tut.summary} ${tut.durationLabel} ${tut.steps
-        .map((s) => `${s.title} ${s.instruction} ${s.controlHint}`)
-        .join(' ')}`
-  ).join(' ');
+  const formatTutorialSearch = (list: typeof CAPYGAME_TUTORIALS) =>
+    list
+      .map(
+        (tut) =>
+          `${tut.id} ${tut.title} ${tut.badge} ${tut.summary} ${tut.durationLabel} ${tut.steps
+            .map((s) => `${s.title} ${s.instruction} ${s.controlHint}`)
+            .join(' ')}`
+      )
+      .join(' ');
+  const capygameTutorialSearchChunk = formatTutorialSearch(CAPYGAME_OTHER_TUTORIALS);
+  const capytorioTutorialSearchChunk = formatTutorialSearch(CAPYTORIO_TUTORIALS);
 
   return [
     {
@@ -424,9 +436,14 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       icon: { kind: 'about', color: '#38bdf8' },
       relatedEntryIds: [
         {
+          id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+          label: 'Capytorio Tutorials',
+          description: 'Factory basics, Smart Starter Factory & Coal Power Autopilot',
+        },
+        {
           id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
-          label: 'Interactive Tutorials',
-          description: 'Launch step-by-step guides & Starter Factory Autopilot',
+          label: 'CapyGame Tutorials',
+          description: 'Infinite Zoom flight, Forest Games & Pilot Setup guides',
         },
       ],
       buildCost: [],
@@ -442,25 +459,30 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
     {
       id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
       kind: 'tutorials',
-      title: 'Interactive Tutorials',
-      shortName: 'Tutorials',
-      subtitle: 'Guided Walkthroughs & Starter Factory Autopilot',
+      title: 'CapyGame Tutorials',
+      shortName: 'CapyGame Tutorials',
+      subtitle: 'Infinite Zoom, Forest Games & Pilot Setup',
       category: 'guide',
       categoryLabel: 'Guide',
       description:
-        'Pick an interactive walkthrough to learn Cosmic flight, Forest Games, Capytorio automation, or watch the Smart Starter Factory Autopilot build a live starter base.',
-      sourceSummary: `${CAPYGAME_TUTORIALS.length} interactive guides across all game modes`,
+        'Pick an interactive walkthrough to learn Chrono-Vessel cosmic flight, Forest Games & Capy-Snake, or customize your pilot, ship, and universe physics.',
+      sourceSummary: `${CAPYGAME_OTHER_TUTORIALS.length} interactive guides for Infinite Zoom, Forest Games & Setup`,
       tips: [
         'Starting a tutorial switches smoothly to its matching game mode and displays a non-blocking step banner.',
-        'Launch Smart Starter Factory Autopilot anytime to watch your capybara build an automated Red Science base live.',
+        'Looking for factory automation or Autopilot builds? Open Capytorio Tutorials.',
       ],
       stats: [
-        { label: 'Guides', value: `${CAPYGAME_TUTORIALS.length} walkthroughs` },
-        { label: 'Autopilot', value: 'Live Red Science Demo' },
+        { label: 'Guides', value: `${CAPYGAME_OTHER_TUTORIALS.length} walkthroughs` },
+        { label: 'Modes', value: 'Infinite Zoom · Forest · Setup' },
         { label: 'Controls', value: 'Non-blocking step HUD' },
       ],
-      icon: { kind: 'tutorials', color: '#f59e0b' },
+      icon: { kind: 'tutorials', color: '#38bdf8' },
       relatedEntryIds: [
+        {
+          id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+          label: 'Capytorio Tutorials',
+          description: 'Factory basics, Smart Starter Factory & Coal Power Autopilot',
+        },
         {
           id: CAPYPEDIA_ABOUT_ENTRY_ID,
           label: CAPYGAME_OVERVIEW_COPY.heading,
@@ -475,7 +497,50 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       usedAsTechCostIn: [],
       unlockedRecipesForTech: [],
       techPrerequisites: [],
-      searchText: `${CAPYPEDIA_TUTORIALS_ENTRY_ID} tutorials interactive guides walkthrough how to play controls autopilot cosmic space forest capy-snake capytorio factory setup ${tutorialSearchChunk}`.toLowerCase(),
+      searchText: `${CAPYPEDIA_TUTORIALS_ENTRY_ID} capygame tutorials interactive guides walkthrough how to play controls cosmic space forest capy-snake setup ${capygameTutorialSearchChunk}`.toLowerCase(),
+    },
+    {
+      id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+      kind: 'tutorials',
+      title: 'Capytorio Tutorials',
+      shortName: 'Capytorio Tutorials',
+      subtitle: 'Factory Basics & Autopilot Walkthroughs',
+      category: 'guide',
+      categoryLabel: 'Guide',
+      description:
+        'Learn Capytorio factory automation or watch your Capybara run live Autopilot builds for a Smart Starter Factory and a 3.6 MW Coal Power Plant.',
+      sourceSummary: `${CAPYTORIO_TUTORIALS.length} Capytorio factory & autopilot guides`,
+      tips: [
+        'Launch Smart Starter Factory or Coal Power Plant Autopilot anytime and take over whenever you like.',
+        'Looking for Infinite Zoom or Forest Games guides? Open CapyGame Tutorials.',
+      ],
+      stats: [
+        { label: 'Guides', value: `${CAPYTORIO_TUTORIALS.length} Capytorio guides` },
+        { label: 'Autopilot', value: 'Starter Hub & Coal Power' },
+        { label: 'Controls', value: 'Pause · 1x/2x/4x · Take Over' },
+      ],
+      icon: { kind: 'tutorials', color: '#f59e0b' },
+      relatedEntryIds: [
+        {
+          id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
+          label: 'CapyGame Tutorials',
+          description: 'Infinite Zoom flight, Forest Games & Pilot Setup guides',
+        },
+        {
+          id: CAPYPEDIA_ABOUT_ENTRY_ID,
+          label: CAPYGAME_OVERVIEW_COPY.heading,
+          description: 'Overview, quick controls, credits, feedback & legal links',
+        },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID} capytorio tutorials factory automation autopilot starter coal power plant boilers steam engines drills belts inserters ${capytorioTutorialSearchChunk}`.toLowerCase(),
     },
   ];
 }

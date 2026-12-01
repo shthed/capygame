@@ -96,6 +96,7 @@ import {
 } from '../engine/capytorio/CapytorioModuleLoader';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
@@ -6855,7 +6856,11 @@ export const CapyGameView: React.FC = () => {
               activeTutorial={activeTutorial}
               isFirstRunSetupOpen={isFirstRunSetupOpen}
               onClose={() => setActiveTutorial(null)}
-              onOpenAllTutorials={() => openCapytorioPedia(CAPYPEDIA_TUTORIALS_ENTRY_ID, null)}
+              onOpenAllTutorials={() =>
+                activeMode === 'capytorio'
+                  ? openCapytorioPedia(CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID, null)
+                  : openCapytorioPedia(CAPYPEDIA_TUTORIALS_ENTRY_ID, null)
+              }
               onStartStarterAutopilot={() => handleStartCapytorioStarterAutopilot('starter_factory')}
               onStepChange={(next, finishedTitle) => {
                 setActiveTutorial(next);
