@@ -1017,6 +1017,7 @@ export class PlayStyleManager {
   private capytorioRuntime: CapytorioRuntimeBundle | null = null;
   private capytorioLoadPromise: Promise<CapytorioFactoryEngine | null> | null = null;
   private capytorioRenderer: Capytorio3DRenderer | null = null;
+  private lastSyncedNauvisPlanetRev: number = -1;
   private capytorioUiAccum: number = 0;
   private capytorioAutoSaveDirty: boolean = false;
   private capytorioAutoSaveTimer: number = 0;
@@ -7097,6 +7098,16 @@ export class PlayStyleManager {
       this.capytorioRuntime = rt;
       this.capytorioRenderer = new rt.Capytorio3DRenderer();
       this.capytorioGroup.add(this.capytorioRenderer.root);
+      this.capytorioRenderer.planetarySurfaceLayer.onPlanetMapReady((planetMap) => {
+        if (this.lastSyncedNauvisPlanetRev === planetMap.revision) return;
+        this.lastSyncedNauvisPlanetRev = planetMap.revision;
+        this.seamlessUniverse?.setCapytorioPlanetSurfaceMap(
+          planetMap.rgba,
+          planetMap.width,
+          planetMap.height,
+          planetMap.avgColorHex
+        );
+      });
     }
     return this.capytorioRenderer;
   }
@@ -17052,6 +17063,16 @@ export class PlayStyleManager {
     }
 
     this.capytorioPlanetFadeActive = true;
+    const bakedPlanetMap = this.capytorioRenderer?.planetarySurfaceLayer.getBakedPlanetMap();
+    if (bakedPlanetMap && this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision) {
+      this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
+      this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
+        bakedPlanetMap.rgba,
+        bakedPlanetMap.width,
+        bakedPlanetMap.height,
+        bakedPlanetMap.avgColorHex
+      );
+    }
     const effectiveGamma = this.isRealityRescalerUnlocked()
       ? (this.settings.realityScaleGamma ?? 1.0)
       : 1.0;

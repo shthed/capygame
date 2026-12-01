@@ -75,7 +75,17 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     yOffset: -0.36,
     renderOrder: -15,
     minAltitudeM: 4_200,
-    maxAltitudeM: 500_000,
+    maxAltitudeM: 340_000,
+  },
+  {
+    index: 5,
+    scale: 512,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
+    yOffset: -0.48,
+    renderOrder: -16,
+    minAltitudeM: 16_000,
+    maxAltitudeM: 650_000,
   },
 ];
 

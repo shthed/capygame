@@ -61,6 +61,16 @@ export interface FactorioPreviewApi {
     mgs: FactorioMapGenSettings,
     scale?: number
   ): FactorioPreviewRenderer;
+  planetSettings(
+    data: Record<string, unknown>,
+    planet: string,
+    mgs: FactorioMapGenSettings
+  ): {
+    mgs: FactorioMapGenSettings;
+    tiles: string[];
+    entities: string[];
+    controls: string[];
+  };
 }
 
 export declare const FactorioPreview: FactorioPreviewApi;

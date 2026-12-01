@@ -30,6 +30,10 @@ import {
   CAPYTORIO_ORE_CLIPMAP_RGB,
   CAPYTORIO_TREE_CLIPMAP_RGB,
 } from './CapytorioOrbitalLodMath';
+import {
+  bakeCapytorioMacroClipmapChunkRGBA,
+  resetMacroTerrainKernelCache,
+} from './CapytorioMacroTerrainKernel';
 
 export type CapytorioTerrainType =
   | 'lush_grass'
@@ -505,6 +509,7 @@ let heapResets = 0;
 
 function compileWorldKernel(sanitizedConfig: CapytorioMapGenConfig): CompiledWorldKernel {
   FactorioNoise.resetHeap();
+  resetMacroTerrainKernelCache(false);
   heapResets++;
   const mgs = buildFactorioMgsFromConfig(sanitizedConfig);
   const fullRenderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', mgs, 1);
@@ -912,6 +917,16 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     k.clipmapRgbaChunks.delete(key);
     k.clipmapRgbaChunks.set(key, existing);
     return existing;
+  }
+
+  if (safeScale >= 64) {
+    const macroRgba = bakeCapytorioMacroClipmapChunkRGBA(k.config, safeScale, cx, cy);
+    k.clipmapRgbaChunks.set(key, macroRgba);
+    if (k.clipmapRgbaChunks.size > MAX_CACHED_CLIPMAP_CHUNKS) {
+      const oldestKey = k.clipmapRgbaChunks.keys().next().value;
+      if (oldestKey !== undefined) k.clipmapRgbaChunks.delete(oldestKey);
+    }
+    return macroRgba;
   }
 
   const rgba = new Uint8Array(CHUNK_TILES * 4);

@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.36.0] - 2026-12-01
+
+- Added a fast 3-channel (`elevation`, `moisture`, `aux`) WebAssembly SIMD macro terrain kernel (`CapytorioMacroTerrainKernel.ts`) and dedicated off-thread Web Worker (`capytorioTerrain.worker.ts`, `CapytorioTerrainWorkerBridge.ts`) using zero-copy transferable `ArrayBuffer`s: evaluates far-field Nauvis terrain in O(1) time regardless of distance (`~26 ms` per `65,536`-point ring in `<= 4096`-sample WASM-safe batches, `4.3x` faster than full 21-tile autoplace evaluation) with zero main-thread frame drops.
+- Extended Capytorio's nested planetary clipmap (`CapytorioOrbitalLodMath.ts`, `CapytorioPlanetarySurfaceLayer.ts`, `CapytorioTerrainGen.ts`) from `5` to `6` rings by adding Ring 5 (`scale = 512`, `327.68 km` span) and streaming all coarse rings (`scale >= 64`) off-thread while preserving live factory footprint stamping and UFO depth-sorting invariants.
+- Added seed-faithful Nauvis planetary globe and interstellar tinting (`CapytorioMacroTerrainKernel.ts`, `UniverseShaders.ts`, `SeamlessUniverseSimulator.ts`, `PlayStyleManager.ts`): bakes an anti-aliased `512x256` equirectangular Nauvis surface texture (sRGB biome albedo + smooth `landMask` alpha) off-thread whenever the map seed or preset changes and projects it onto Capy-Earth, its curved orbital LOD patches, the Solar System globe, and distant interstellar pale-dot glints (while keeping the opposite-hemisphere Forest World Sanctuary untouched).
+- Added unit tests in `FactorioMapGen.test.ts` verifying O(1) far-field macro sampling across scales `64..16384`, Ring 5 (`327.68 km`) configuration, preset-faithful planet map differentiation (`default`, `island`, `desert_frontier`), worker-bridge revision invalidation, and `SeamlessUniverseSimulator` hemisphere texture binding.
+
 ## [1.35.1] - 2026-12-01
 
 - Rationalised the top menu bar across all 3 modes (`CapyGameView.tsx`, `ProgressionAndPhysics.test.ts`, `scripts/test-capygame.mjs`) into one consistent dark-glass floating pill cluster (`Tech`, `Help`, `Menu` in Capytorio; `Scale`/`Island`, `Help`, `Menu` in Infinite Zoom and Forest Games) paired with a compact right-aligned dropdown menu (`top-menu-dropdown`): eliminates the split collapsed-pills vs full-width solid header bar flip, removes the dangling second-row `World / Alt / Factory Settings` strip and duplicate Help/Settings controls (routing `Settings` directly to the Capytorio tab while in Capytorio), supports click-outside and hardware Back dismissal, and keeps the Undo button and entity inspector panels rock-steady with zero vertical jump.

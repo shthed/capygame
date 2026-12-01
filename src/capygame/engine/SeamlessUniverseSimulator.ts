@@ -266,6 +266,9 @@ export class SeamlessUniverseSimulator {
   private planetLodMats: THREE.ShaderMaterial[] = [];
   private planetCloudPatchMeshes: THREE.Mesh[] = [];
   private planetCloudPatchMats: THREE.ShaderMaterial[] = [];
+  private nauvisPlanetTex: THREE.DataTexture | null = null;
+  private nauvisPlanetAvgColorHex: number | null = null;
+  private hasNauvisPlanetMap: boolean = false;
 
   private atomicNuclearClusterGroup: THREE.Group | null = null;
   private nucleonMeshes: Array<{
@@ -2261,7 +2264,10 @@ export class SeamlessUniverseSimulator {
 
       const bodyMat =
         def.id === 'capy_earth'
-          ? createHabitablePlanetMaterial(_sharedSunDir)
+          ? createHabitablePlanetMaterial(_sharedSunDir, {
+              sanctuaryDir: _sanctuaryDir,
+              forestDir: _forestAntipodeDir,
+            })
           : def.id === 'jupiter' || def.id === 'saturn'
             ? createGasGiantMaterial(_sharedSunDir)
             : createRockyBodyMaterial({
@@ -2276,6 +2282,10 @@ export class SeamlessUniverseSimulator {
       );
       if (def.id === 'capy_earth') {
         this.capyEarthBodyMat = bodyMat as THREE.ShaderMaterial;
+        if (this.nauvisPlanetTex) {
+          this.capyEarthBodyMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
+          this.capyEarthBodyMat.uniforms.uNauvisBlend.value = 1.0;
+        }
         const customRingMesh = new THREE.Mesh(
           new THREE.RingGeometry(1.38, 2.25, 48),
           createPlanetaryRingMaterial({
@@ -2832,7 +2842,12 @@ export class SeamlessUniverseSimulator {
     // 1. Primary 3D Habitable Planet Sphere (same single Capy-Earth from Moon orbit down to stratosphere)
     const planetMat = createHabitablePlanetMaterial(_sharedSunDir, {
       sanctuaryDir: _sanctuaryDir,
+      forestDir: _forestAntipodeDir,
     });
+    if (this.nauvisPlanetTex) {
+      planetMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
+      planetMat.uniforms.uNauvisBlend.value = 1.0;
+    }
     this.planetGlobeMat = planetMat;
     const globeMesh = new THREE.Mesh(
       new THREE.SphereGeometry(planetR, this.isSoftwareGl ? 32 : 64, this.isSoftwareGl ? 22 : 42),
@@ -2885,7 +2900,11 @@ export class SeamlessUniverseSimulator {
     this.planetaryRingMesh = ringMesh;
 
     // 5. Distant Orbital Pale-Blue-Dot Glint (visible when zoomed out to 8.85 Planetary System)
-    const orbitalGlint = this.createSinglePointGlint(0x38bdf8, 17.5, 0.72);
+    const orbitalGlint = this.createSinglePointGlint(
+      this.nauvisPlanetAvgColorHex ?? 0x38bdf8,
+      17.5,
+      0.72
+    );
     orbitalGlint.visible = false;
     globeContainer.add(orbitalGlint);
     this.planetOrbitalGlint = orbitalGlint;
@@ -2955,7 +2974,12 @@ export class SeamlessUniverseSimulator {
       const mat = createHabitablePlanetMaterial(_sharedSunDir, {
         useSphereDirAttr: true,
         sanctuaryDir: _sanctuaryDir,
+        forestDir: _forestAntipodeDir,
       });
+      if (this.nauvisPlanetTex) {
+        mat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
+        mat.uniforms.uNauvisBlend.value = 1.0;
+      }
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = polyFactor;
       mat.polygonOffsetUnits = polyFactor;
@@ -5146,6 +5170,16 @@ export class SeamlessUniverseSimulator {
         const compositeUnderCapytorioClipmap =
           suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45;
 
+        const desiredNauvisBlend =
+          this.hasNauvisPlanetMap && !isForestHemisphere ? 1.0 : 0.0;
+        if (this.capyEarthBodyMat?.uniforms?.uNauvisBlend) {
+          this.capyEarthBodyMat.uniforms.uNauvisBlend.value = desiredNauvisBlend;
+        }
+        for (let lm = 0; lm < this.planetLodMats.length; lm++) {
+          const lodU = this.planetLodMats[lm]?.uniforms?.uNauvisBlend;
+          if (lodU) lodU.value = desiredNauvisBlend;
+        }
+
         // 1. Full globe sphere (visible from Planetary System 8.85 down to atmosphere/valley handoff)
         const globeFadeLow = this.isSoftwareGl ? 3.65 : 4.70;
         const globeFadeHigh = this.isSoftwareGl ? 4.30 : 5.20;
@@ -5158,6 +5192,9 @@ export class SeamlessUniverseSimulator {
           }
           if (this.planetGlobeMat.uniforms?.uDetailScale) {
             this.planetGlobeMat.uniforms.uDetailScale.value = this.isSoftwareGl ? 0.0 : detailScale;
+          }
+          if (this.planetGlobeMat.uniforms?.uNauvisBlend) {
+            this.planetGlobeMat.uniforms.uNauvisBlend.value = desiredNauvisBlend;
           }
           this.planetGlobeMat.depthWrite = compositeUnderCapytorioClipmap
             ? false
@@ -5478,6 +5515,97 @@ export class SeamlessUniverseSimulator {
     }
   }
 
+  /**
+   * Uploads an off-thread baked seed-faithful Nauvis equirectangular surface texture (`RGBA`:
+   * sRGB albedo + `landMask` in Alpha) onto the planetary globe, curved orbital LOD patches,
+   * Solar System Capy-Earth sphere, and distant pale-blue/ochre-dot interstellar glints.
+   */
+  public setCapytorioPlanetSurfaceMap(
+    rgba: Uint8Array,
+    width: number,
+    height: number,
+    avgColorHex: number
+  ): void {
+    const safeW = Math.max(1, Math.round(width));
+    const safeH = Math.max(1, Math.round(height));
+    const expectedBytes = safeW * safeH * 4;
+    if (rgba.byteLength < expectedBytes) return;
+
+    const needsNewTex =
+      !this.nauvisPlanetTex ||
+      this.nauvisPlanetTex.image.width !== safeW ||
+      this.nauvisPlanetTex.image.height !== safeH;
+
+    if (needsNewTex) {
+      if (this.nauvisPlanetTex) {
+        this.nauvisPlanetTex.dispose();
+      }
+      const copy = new Uint8Array(expectedBytes);
+      copy.set(rgba.subarray(0, expectedBytes));
+      const tex = new THREE.DataTexture(copy, safeW, safeH, THREE.RGBAFormat);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.flipY = false;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.needsUpdate = true;
+      this.nauvisPlanetTex = tex;
+    } else if (this.nauvisPlanetTex) {
+      const dst = this.nauvisPlanetTex.image.data as Uint8Array;
+      dst.set(rgba.subarray(0, expectedBytes));
+      this.nauvisPlanetTex.needsUpdate = true;
+    }
+
+    this.hasNauvisPlanetMap = true;
+    this.nauvisPlanetAvgColorHex = avgColorHex;
+
+    for (const pMat of [this.capyEarthBodyMat, this.planetGlobeMat, ...this.planetLodMats]) {
+      if (!pMat?.uniforms) continue;
+      if (pMat.uniforms.uNauvisMap) {
+        pMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
+      }
+      if (pMat.uniforms.uNauvisBlend) {
+        pMat.uniforms.uNauvisBlend.value = 1.0;
+      }
+    }
+
+    // Tint orbital & Solar System pale-dot glints toward the player's Nauvis world color
+    // blended softly with atmospheric scatter so the planet remains luminous at interstellar scale
+    _scratchColorA.setHex(avgColorHex);
+    _scratchColorB.setHex(0x88ccff);
+    _scratchColorA.lerp(_scratchColorB, 0.35);
+
+    const glintTargets = [this.planetOrbitalGlint, this.capyEarthPlanet?.glintPoint ?? null];
+    for (let i = 0; i < glintTargets.length; i++) {
+      const pt = glintTargets[i];
+      if (!pt) continue;
+      const colAttr = pt.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+      if (colAttr && colAttr.count > 0) {
+        colAttr.setXYZ(0, _scratchColorA.r, _scratchColorA.g, _scratchColorA.b);
+        colAttr.needsUpdate = true;
+      }
+    }
+  }
+
+  /** Diagnostic helper for unit tests verifying Nauvis planet globe texture binding */
+  public getNauvisPlanetSurfaceDebugState(): {
+    hasMap: boolean;
+    width: number;
+    height: number;
+    avgColorHex: number | null;
+    globeBlend: number;
+  } {
+    return {
+      hasMap: this.hasNauvisPlanetMap,
+      width: this.nauvisPlanetTex?.image?.width ?? 0,
+      height: this.nauvisPlanetTex?.image?.height ?? 0,
+      avgColorHex: this.nauvisPlanetAvgColorHex,
+      globeBlend: (this.planetGlobeMat?.uniforms?.uNauvisBlend?.value as number | undefined) ?? 0,
+    };
+  }
+
   public dispose() {
     this.markerAnchors.length = 0;
     this.activeProjectedMarkers.length = 0;
@@ -5495,6 +5623,12 @@ export class SeamlessUniverseSimulator {
     disposeObject3DTree(this.forestGroveGroup);
     disposeObject3DTree(this.celestialBackdropGroup);
     disposeObject3DTree(this.rootGroup);
+    if (this.nauvisPlanetTex) {
+      this.nauvisPlanetTex.dispose();
+      this.nauvisPlanetTex = null;
+    }
+    this.hasNauvisPlanetMap = false;
+    this.nauvisPlanetAvgColorHex = null;
     if (this.glowWarmTex) {
       this.glowWarmTex.userData.sharedAsset = false;
       this.glowWarmTex.dispose();
