@@ -295,6 +295,7 @@ import type {
   CapytorioTileInspection,
   CapytorioUiSnapshot,
   SmartBeltDragSession,
+  SmartUndergroundBeltDragSession,
 } from './CapytorioFactoryEngine';
 import type { SmartPoleDragSession } from './capytorio/CapytorioElectricNetwork';
 import type { SmartPipeDragSession } from './capytorio/CapytorioSmartDragPlanner';
@@ -1019,6 +1020,7 @@ export class PlayStyleManager {
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
   private activeSmartBeltDragSession: SmartBeltDragSession | null = null;
+  private activeSmartUndergroundBeltDragSession: SmartUndergroundBeltDragSession | null = null;
   private activeSmartPoleDragSession: SmartPoleDragSession | null = null;
   private activeSmartPipeDragSession: SmartPipeDragSession | null = null;
   private smartDragFollowActive: boolean = false;
@@ -8665,6 +8667,11 @@ export class PlayStyleManager {
     return this.capytorioEngine.isBeltToolSelected();
   }
 
+  public isCapytorioUndergroundBeltToolSelected(): boolean {
+    if (!this.capytorioEngine) return false;
+    return this.capytorioEngine.isUndergroundBeltToolSelected();
+  }
+
   public isCapytorioElectricPoleToolSelected(): boolean {
     if (!this.capytorioEngine) return false;
     return this.capytorioEngine.isElectricPoleToolSelected();
@@ -8725,6 +8732,7 @@ export class PlayStyleManager {
       this.isUfoAirFlightActive()
     ) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartUndergroundBeltDragSession = null;
       this.activeSmartPoleDragSession = null;
       this.activeSmartPipeDragSession = null;
       return false;
@@ -8732,6 +8740,7 @@ export class PlayStyleManager {
     const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
     if (!hit) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartUndergroundBeltDragSession = null;
       this.activeSmartPoleDragSession = null;
       this.activeSmartPipeDragSession = null;
       return false;
@@ -8746,6 +8755,7 @@ export class PlayStyleManager {
     this.smartDragCamAnchorZ = this.heroLocalPos.z;
     if (allowPlace && this.capytorioEngine.isElectricPoleToolSelected()) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartUndergroundBeltDragSession = null;
       this.activeSmartPipeDragSession = null;
       this.activeSmartPoleDragSession = this.capytorioEngine.createSmartPoleDragSession(
         this.capytorioEngine.selectedTool,
@@ -8770,6 +8780,7 @@ export class PlayStyleManager {
     }
     if (allowPlace && this.capytorioEngine.isPipeToolSelected()) {
       this.activeSmartBeltDragSession = null;
+      this.activeSmartUndergroundBeltDragSession = null;
       this.activeSmartPoleDragSession = null;
       this.activeSmartPipeDragSession = this.capytorioEngine.createSmartPipeDragSession(
         this.capytorioEngine.selectedTool,
@@ -8792,6 +8803,19 @@ export class PlayStyleManager {
       }
       return Boolean(this.activeSmartPipeDragSession);
     }
+    if (allowPlace && this.capytorioEngine.isUndergroundBeltToolSelected()) {
+      this.activeSmartBeltDragSession = null;
+      this.activeSmartPoleDragSession = null;
+      this.activeSmartPipeDragSession = null;
+      this.activeSmartUndergroundBeltDragSession =
+        this.capytorioEngine.createSmartUndergroundBeltDragSession(
+          this.capytorioEngine.selectedTool,
+          hit.gx,
+          hit.gz
+        );
+      return Boolean(this.activeSmartUndergroundBeltDragSession);
+    }
+    this.activeSmartUndergroundBeltDragSession = null;
     this.activeSmartPoleDragSession = null;
     this.activeSmartPipeDragSession = null;
     this.activeSmartBeltDragSession = this.capytorioEngine.createSmartBeltDragSession(
@@ -8811,6 +8835,7 @@ export class PlayStyleManager {
       !this.capytorioEngine ||
       !this.capytorioRuntime ||
       (!this.activeSmartBeltDragSession &&
+        !this.activeSmartUndergroundBeltDragSession &&
         !this.activeSmartPoleDragSession &&
         !this.activeSmartPipeDragSession) ||
       this.currentMode !== 'capytorio' ||
@@ -8877,6 +8902,36 @@ export class PlayStyleManager {
       }
       return { changed: pipeRes.changed, placedDelta: pipeRes.placedDelta, reorientedDelta: 0 };
     }
+    if (this.activeSmartUndergroundBeltDragSession) {
+      const ugRes = this.capytorioEngine.stepSmartUndergroundBeltDrag(
+        this.activeSmartUndergroundBeltDragSession,
+        this.capytorioEngine.hoveredGx,
+        this.capytorioEngine.hoveredGz
+      );
+      if (ugRes.changed) {
+        this.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('belt', true);
+        const resolvedTool = this.capytorioRuntime.resolveCapytorioPlaceableSpec(
+          this.activeSmartUndergroundBeltDragSession.toolId
+        );
+        const tintHex = resolvedTool?.tintHex ?? 0xfacc15;
+        const maxBursts = Math.min(4, ugRes.placedTiles.length);
+        for (let i = 0; i < maxBursts; i++) {
+          const tile = ugRes.placedTiles[i];
+          this.vfxEngine?.emitBurst(
+            capytorioGridToWorldX(tile.gx),
+            0.48,
+            capytorioGridToWorldZ(tile.gz),
+            'citrus_burst',
+            4,
+            tintHex
+          );
+        }
+        this.markCapytorioDirty();
+        this.emitTelemetry();
+      }
+      return { changed: ugRes.changed, placedDelta: ugRes.placedDelta, reorientedDelta: 0 };
+    }
     const res = this.capytorioEngine.stepSmartBeltDrag(
       this.activeSmartBeltDragSession!,
       this.capytorioEngine.hoveredGx,
@@ -8925,6 +8980,11 @@ export class PlayStyleManager {
     if (this.activeSmartPipeDragSession) {
       const placedCount = this.activeSmartPipeDragSession.placedCount;
       this.activeSmartPipeDragSession = null;
+      return { placedCount, reorientedCount: 0 };
+    }
+    if (this.activeSmartUndergroundBeltDragSession) {
+      const placedCount = this.activeSmartUndergroundBeltDragSession.placedCount;
+      this.activeSmartUndergroundBeltDragSession = null;
       return { placedCount, reorientedCount: 0 };
     }
     const session = this.activeSmartBeltDragSession;
@@ -14396,6 +14456,7 @@ export class PlayStyleManager {
       this.smartDragFollowActive &&
       (this.activeSmartPipeDragSession !== null ||
         this.activeSmartBeltDragSession !== null ||
+        this.activeSmartUndergroundBeltDragSession !== null ||
         this.activeSmartPoleDragSession !== null) &&
       this.capytorioEngine &&
       this.ufoFlightState.phase === 'parked_on_ground'
@@ -14832,6 +14893,7 @@ export class PlayStyleManager {
       (heroMoved || smartDragCamMoved) &&
       (this.activeSmartPipeDragSession !== null ||
         this.activeSmartBeltDragSession !== null ||
+        this.activeSmartUndergroundBeltDragSession !== null ||
         this.activeSmartPoleDragSession !== null)
     ) {
       this.stepCapytorioSmartBeltDrag(

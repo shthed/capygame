@@ -184,6 +184,23 @@ export interface SmartBeltDragStepResult {
   changedTiles: Array<{ gx: number; gz: number; kind: 'place' | 'reorient' }>;
 }
 
+export interface SmartUndergroundBeltDragSession {
+  toolId: CapytorioItemId;
+  autoCraft: boolean;
+  maxSpan: number;
+  anchorEntryGx: number;
+  anchorEntryGz: number;
+  entryPlaced: boolean;
+  startBeltDir: CapytorioDirection | null;
+  flowDir: CapytorioDirection;
+  travelDir: CapytorioDirection | null;
+  currentExitGx: number | null;
+  currentExitGz: number | null;
+  currentExitReplacedBelt: { toolId: string; dir: CapytorioDirection } | null;
+  removedIntermediates: Array<{ gx: number; gz: number; toolId: string; dir: CapytorioDirection }>;
+  placedCount: number;
+}
+
 export type CapytorioPlaceableToolId = CapytorioMachineType | CapytorioItemId;
 
 export interface CapytorioPlaceableSpec {
@@ -1783,8 +1800,16 @@ export class CapytorioFactoryEngine {
     const fp = getCapytorioFootprint(baseType, variantItemId, placeDir);
 
     const key = tileKey(gx, gz);
-    const allowReplaceBelts = baseType === 'splitter';
+    const allowReplaceBelts = baseType === 'splitter' || baseType === 'tunnel';
     const existingAnchor = this.machines.get(key);
+    if (
+      baseType === 'tunnel' &&
+      !this.isReplayingHistory &&
+      existingAnchor &&
+      existingAnchor.type === 'belt'
+    ) {
+      placeDir = existingAnchor.dir;
+    }
     if (existingAnchor) {
       const existingVariant =
         existingAnchor.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existingAnchor.type];
@@ -1914,6 +1939,57 @@ export class CapytorioFactoryEngine {
       }
       if (anchorBelt) {
         beltsToReplace.push(anchorBelt);
+      }
+    }
+
+    // Intelligent Underground Belt span cleanup: when fast-replacing an existing regular belt
+    // with a tunnel that pairs with an unpaired upstream or downstream matching same-direction
+    // tunnel (within maxSpan + 1), automatically clear & refund any straight same-direction
+    // regular belts between the two hoods while preserving perpendicular crossing belts and
+    // Factorio belt-weaving (placing tunnels on empty tiles leaves existing middle belts alone).
+    if (baseType === 'tunnel' && existingAnchor?.type === 'belt' && !this.isReplayingHistory) {
+      const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantItemId] ?? 5;
+      const fwdDx = DIR_DX[placeDir];
+      const fwdDz = DIR_DZ[placeDir];
+      const hasPartnerInDir = (origin: CapytorioMachine, sign: 1 | -1): boolean => {
+        const oSpan =
+          CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[origin.variantItemId ?? 'underground_belt'] ?? 5;
+        const limit = Math.min(maxSpan, oSpan) + 1;
+        for (let d = 1; d <= limit; d++) {
+          const other = this.getMachineAt(
+            origin.gx + fwdDx * sign * d,
+            origin.gz + fwdDz * sign * d
+          );
+          if (!other || other.type !== 'tunnel') continue;
+          if (other.dir === origin.dir) return true;
+          break;
+        }
+        return false;
+      };
+      // Check upstream first (completing an exit hood), then downstream (completing an entry hood)
+      for (const sign of [-1, 1] as const) {
+        let partnerDist = -1;
+        for (let d = 1; d <= maxSpan + 1; d++) {
+          const cand = this.getMachineAt(gx + fwdDx * sign * d, gz + fwdDz * sign * d);
+          if (!cand || cand.type !== 'tunnel') continue;
+          if (cand.dir === placeDir) {
+            // Only treat as our partner if it isn't already paired in the opposite direction
+            const alreadyPairedOtherSide = hasPartnerInDir(cand, sign);
+            if (!alreadyPairedOtherSide) {
+              partnerDist = d;
+            }
+          }
+          break;
+        }
+        if (partnerDist >= 2) {
+          for (let k = 1; k < partnerDist; k++) {
+            const mid = this.getMachineAt(gx + fwdDx * sign * k, gz + fwdDz * sign * k);
+            if (mid && mid.type === 'belt' && mid.dir === placeDir && !beltsToReplace.includes(mid)) {
+              beltsToReplace.push(mid);
+            }
+          }
+          break;
+        }
       }
     }
 
@@ -2574,7 +2650,8 @@ export class CapytorioFactoryEngine {
     }
     const fp = getCapytorioToolFootprint(toolOrType, targetDir);
     const resolvedDrag = resolveCapytorioPlaceableSpec(toolOrType);
-    const allowReplaceBelts = resolvedDrag?.baseType === 'splitter';
+    const allowReplaceBelts =
+      resolvedDrag?.baseType === 'splitter' || resolvedDrag?.baseType === 'tunnel';
     if (
       !this.canFootprintFit(
         gx,
@@ -2598,6 +2675,11 @@ export class CapytorioFactoryEngine {
 
   public isBeltToolSelected(): boolean {
     return isCapytorioBeltToolId(this.selectedTool);
+  }
+
+  public isUndergroundBeltToolSelected(): boolean {
+    const resolved = resolveCapytorioPlaceableSpec(this.selectedTool);
+    return resolved?.baseType === 'tunnel';
   }
 
   public isElectricPoleToolSelected(): boolean {
@@ -2922,6 +3004,365 @@ export class CapytorioFactoryEngine {
       reorientedDelta,
       appliedDir: this.selectedDir,
       changedTiles,
+    };
+  }
+
+  /**
+   * Begins a stateful smart Underground Belt drag session anchored at `(startGx, startGz)`.
+   * Deferring entry placement until the first drag step allows single clicks to behave normally
+   * while dragging smoothly replaces a straight section of regular belts with paired underground hoods.
+   */
+  public createSmartUndergroundBeltDragSession(
+    toolId: string,
+    startGx: number,
+    startGz: number,
+    autoCraft: boolean = true
+  ): SmartUndergroundBeltDragSession | null {
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+    if (!resolved || resolved.baseType !== 'tunnel') return null;
+    const startM = this.getMachineAt(startGx, startGz);
+    const startBeltDir = startM && startM.type === 'belt' ? startM.dir : null;
+    return {
+      toolId: resolved.id,
+      autoCraft,
+      maxSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[resolved.id] ?? 5,
+      anchorEntryGx: startGx,
+      anchorEntryGz: startGz,
+      entryPlaced: false,
+      startBeltDir,
+      flowDir: startBeltDir ?? this.selectedDir,
+      travelDir: null,
+      currentExitGx: null,
+      currentExitGz: null,
+      currentExitReplacedBelt: null,
+      removedIntermediates: [],
+      placedCount: 0,
+    };
+  }
+
+  /**
+   * Steps a smart Underground Belt drag along the dominant straight axis:
+   * - Fast-replaces any regular belt at the entry and exit hoods (refunding replaced belts)
+   * - Clears & refunds straight same-direction regular belts strictly between the hoods while
+   *   preserving perpendicular crossing belts, pipes, splitters, and machines untouched
+   * - Restores belts cleanly if the player shortens the span before releasing
+   * - Chains automatically to a fresh underground pair when dragging straight past `maxSpan + 1`
+   */
+  public stepSmartUndergroundBeltDrag(
+    session: SmartUndergroundBeltDragSession,
+    cursorGx: number,
+    cursorGz: number
+  ): {
+    changed: boolean;
+    placedDelta: number;
+    appliedDir: CapytorioDirection;
+    placedTiles: Array<{ gx: number; gz: number }>;
+  } {
+    const placedTiles: Array<{ gx: number; gz: number }> = [];
+    let placedDelta = 0;
+
+    let dx = cursorGx - session.anchorEntryGx;
+    let dz = cursorGz - session.anchorEntryGz;
+    if (dx === 0 && dz === 0) {
+      return { changed: false, placedDelta: 0, appliedDir: session.flowDir, placedTiles };
+    }
+
+    const pickAxis = (
+      ddx: number,
+      ddz: number
+    ): { travelDir: CapytorioDirection; spanDist: number } => {
+      if (Math.abs(ddx) >= Math.abs(ddz)) {
+        return { travelDir: ddx > 0 ? 1 : 3, spanDist: Math.abs(ddx) };
+      }
+      return { travelDir: ddz > 0 ? 2 : 0, spanDist: Math.abs(ddz) };
+    };
+
+    let { travelDir, spanDist } = pickAxis(dx, dz);
+    const resolveFlowDir = (tDir: CapytorioDirection): CapytorioDirection => {
+      if (
+        session.startBeltDir !== null &&
+        (tDir === session.startBeltDir || tDir === oppositeCapytorioDir(session.startBeltDir))
+      ) {
+        return session.startBeltDir;
+      }
+      return tDir;
+    };
+    let flowDir = resolveFlowDir(travelDir);
+
+    const ensureStock = (): boolean => {
+      if (this.getPocketItemCount(session.toolId) > 0) return true;
+      if (!session.autoCraft) return false;
+      return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
+    };
+
+    // 1. Place entry hood on first drag step
+    if (!session.entryPlaced) {
+      if (
+        !this.canFootprintFit(
+          session.anchorEntryGx,
+          session.anchorEntryGz,
+          1,
+          1,
+          undefined,
+          false,
+          true
+        )
+      ) {
+        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
+      }
+      if (!ensureStock()) {
+        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
+      }
+      const entryRes = this.placeMachine(
+        session.toolId,
+        session.anchorEntryGx,
+        session.anchorEntryGz,
+        flowDir
+      );
+      if (!entryRes.ok || !entryRes.machine) {
+        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
+      }
+      if (entryRes.machine.dir !== flowDir) {
+        entryRes.machine.dir = flowDir;
+        this.topologyRevision++;
+      }
+      session.entryPlaced = true;
+      session.flowDir = flowDir;
+      session.travelDir = travelDir;
+      session.placedCount++;
+      placedDelta++;
+      placedTiles.push({ gx: session.anchorEntryGx, gz: session.anchorEntryGz });
+      this.selectedDir = flowDir;
+    }
+
+    // 2. Chain to a fresh underground pair if dragging straight past maxSpan + 1
+    if (
+      session.travelDir !== null &&
+      travelDir === session.travelDir &&
+      spanDist > session.maxSpan + 1 &&
+      session.currentExitGx !== null &&
+      session.currentExitGz !== null
+    ) {
+      const nextEntryGx = session.currentExitGx + DIR_DX[travelDir];
+      const nextEntryGz = session.currentExitGz + DIR_DZ[travelDir];
+      if (
+        this.canFootprintFit(nextEntryGx, nextEntryGz, 1, 1, undefined, false, true) &&
+        ensureStock()
+      ) {
+        const nextM = this.getMachineAt(nextEntryGx, nextEntryGz);
+        const nextBeltDir = nextM && nextM.type === 'belt' ? nextM.dir : null;
+        const nextRes = this.placeMachine(session.toolId, nextEntryGx, nextEntryGz, flowDir);
+        if (nextRes.ok && nextRes.machine) {
+          if (nextRes.machine.dir !== flowDir) {
+            nextRes.machine.dir = flowDir;
+            this.topologyRevision++;
+          }
+          session.anchorEntryGx = nextEntryGx;
+          session.anchorEntryGz = nextEntryGz;
+          session.startBeltDir = nextBeltDir ?? session.startBeltDir;
+          session.currentExitGx = null;
+          session.currentExitGz = null;
+          session.currentExitReplacedBelt = null;
+          session.removedIntermediates = [];
+          session.placedCount++;
+          placedDelta++;
+          placedTiles.push({ gx: nextEntryGx, gz: nextEntryGz });
+          dx = cursorGx - session.anchorEntryGx;
+          dz = cursorGz - session.anchorEntryGz;
+          if (dx === 0 && dz === 0) {
+            return { changed: true, placedDelta, appliedDir: flowDir, placedTiles };
+          }
+          const nextAxis = pickAxis(dx, dz);
+          travelDir = nextAxis.travelDir;
+          spanDist = nextAxis.spanDist;
+          flowDir = resolveFlowDir(travelDir);
+        }
+      }
+    }
+
+    // 3. Slide exit hood to targetDist along straight axis (clamped to maxSpan + 1)
+    const targetDist = Math.min(spanDist, session.maxSpan + 1);
+    const tDx = DIR_DX[travelDir];
+    const tDz = DIR_DZ[travelDir];
+    const targetExitGx = session.anchorEntryGx + tDx * targetDist;
+    const targetExitGz = session.anchorEntryGz + tDz * targetDist;
+
+    if (
+      targetExitGx === session.currentExitGx &&
+      targetExitGz === session.currentExitGz &&
+      flowDir === session.flowDir
+    ) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: session.flowDir,
+        placedTiles,
+      };
+    }
+
+    // Validate target exit tile (must be empty dry land or fast-replaceable regular belt, or our current exit)
+    const isCurrentExitTile =
+      targetExitGx === session.currentExitGx && targetExitGz === session.currentExitGz;
+    if (
+      !isCurrentExitTile &&
+      !this.canFootprintFit(targetExitGx, targetExitGz, 1, 1, undefined, false, true)
+    ) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: session.flowDir,
+        placedTiles,
+      };
+    }
+
+    // Align entry hood if direction changed before locking span
+    const entryM = this.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
+    if (entryM && entryM.type === 'tunnel' && entryM.dir !== flowDir) {
+      const beforeSnap = this.snapshotMachineForUndo(entryM);
+      entryM.dir = flowDir;
+      this.topologyRevision++;
+      this.recordHistoryDelta(
+        'Align Underground Belt',
+        entryM.gx,
+        entryM.gz,
+        beforeSnap,
+        this.snapshotMachineForUndo(entryM)
+      );
+    }
+
+    // Helper: checks if a tile (gx, gz) sits strictly inside or on the new span [1..targetDist]
+    const isInsideNewSpan = (gx: number, gz: number): boolean => {
+      const rdx = gx - session.anchorEntryGx;
+      const rdz = gz - session.anchorEntryGz;
+      if (tDx !== 0) {
+        if (rdz !== 0) return false;
+        const proj = rdx * tDx;
+        return proj >= 1 && proj <= targetDist;
+      }
+      if (rdx !== 0) return false;
+      const proj = rdz * tDz;
+      return proj >= 1 && proj <= targetDist;
+    };
+
+    // Remove previous sliding exit hood so we can relocate cleanly (and restore replaced belt if pulled back)
+    const prevExitGx = session.currentExitGx;
+    const prevExitGz = session.currentExitGz;
+    const prevExitReplaced = session.currentExitReplacedBelt;
+    if (prevExitGx !== null && prevExitGz !== null) {
+      const prevM = this.getMachineAt(prevExitGx, prevExitGz);
+      if (prevM && prevM.type === 'tunnel') {
+        this.demolishAt(prevExitGx, prevExitGz);
+      }
+      if (prevExitReplaced) {
+        if (isInsideNewSpan(prevExitGx, prevExitGz)) {
+          // Still strictly inside the new span (user extended further): remember as removed intermediate
+          if (!session.removedIntermediates.some((r) => r.gx === prevExitGx && r.gz === prevExitGz)) {
+            session.removedIntermediates.push({
+              gx: prevExitGx,
+              gz: prevExitGz,
+              toolId: prevExitReplaced.toolId,
+              dir: prevExitReplaced.dir,
+            });
+          }
+        } else if (this.canFootprintFit(prevExitGx, prevExitGz, 1, 1)) {
+          // User pulled back shorter or switched axis: restore the regular belt!
+          this.placeMachine(prevExitReplaced.toolId, prevExitGx, prevExitGz, prevExitReplaced.dir);
+        }
+      }
+      session.currentExitGx = null;
+      session.currentExitGz = null;
+      session.currentExitReplacedBelt = null;
+    }
+
+    // Restore any previously removed intermediate belts that now lie outside the shortened span
+    if (session.removedIntermediates.length > 0) {
+      const stillRemoved: typeof session.removedIntermediates = [];
+      for (const rem of session.removedIntermediates) {
+        if (isInsideNewSpan(rem.gx, rem.gz)) {
+          stillRemoved.push(rem);
+        } else if (this.canFootprintFit(rem.gx, rem.gz, 1, 1)) {
+          this.placeMachine(rem.toolId, rem.gx, rem.gz, rem.dir);
+        }
+      }
+      session.removedIntermediates = stillRemoved;
+    }
+
+    // Save any regular belt currently at targetExit or strictly along the span (for clean pull-back restore)
+    const targetOcc = this.getMachineAt(targetExitGx, targetExitGz);
+    let savedTargetBelt: { toolId: string; dir: CapytorioDirection } | null = null;
+    if (targetOcc && targetOcc.type === 'belt') {
+      savedTargetBelt = {
+        toolId: targetOcc.variantItemId ?? 'transport_belt',
+        dir: targetOcc.dir,
+      };
+    } else {
+      const remIdx = session.removedIntermediates.findIndex(
+        (r) => r.gx === targetExitGx && r.gz === targetExitGz
+      );
+      if (remIdx >= 0) {
+        const pulled = session.removedIntermediates.splice(remIdx, 1)[0];
+        savedTargetBelt = { toolId: pulled.toolId, dir: pulled.dir };
+      }
+    }
+
+    for (let k = 1; k < targetDist; k++) {
+      const mx = session.anchorEntryGx + tDx * k;
+      const mz = session.anchorEntryGz + tDz * k;
+      const mid = this.getMachineAt(mx, mz);
+      if (mid && mid.type === 'belt' && mid.dir === flowDir) {
+        if (!session.removedIntermediates.some((r) => r.gx === mx && r.gz === mz)) {
+          session.removedIntermediates.push({
+            gx: mx,
+            gz: mz,
+            toolId: mid.variantItemId ?? 'transport_belt',
+            dir: mid.dir,
+          });
+        }
+      }
+    }
+
+    if (!ensureStock()) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: flowDir,
+        placedTiles,
+      };
+    }
+
+    const exitRes = this.placeMachine(session.toolId, targetExitGx, targetExitGz, flowDir);
+    if (exitRes.ok && exitRes.machine) {
+      if (exitRes.machine.dir !== flowDir) {
+        exitRes.machine.dir = flowDir;
+        this.topologyRevision++;
+      }
+      // Also clear any remaining straight same-direction regular belts strictly between entry & exit
+      // (covers cases where the exit hood landed on an empty tile beyond the belt line)
+      for (let k = 1; k < targetDist; k++) {
+        const mx = session.anchorEntryGx + tDx * k;
+        const mz = session.anchorEntryGz + tDz * k;
+        const mid = this.getMachineAt(mx, mz);
+        if (mid && mid.type === 'belt' && mid.dir === flowDir) {
+          this.demolishAt(mx, mz);
+        }
+      }
+      session.currentExitGx = targetExitGx;
+      session.currentExitGz = targetExitGz;
+      session.currentExitReplacedBelt = savedTargetBelt;
+      session.travelDir = travelDir;
+      session.flowDir = flowDir;
+      session.placedCount++;
+      placedDelta++;
+      placedTiles.push({ gx: targetExitGx, gz: targetExitGz });
+      this.selectedDir = flowDir;
+      return { changed: true, placedDelta, appliedDir: flowDir, placedTiles };
+    }
+
+    return {
+      changed: placedDelta > 0,
+      placedDelta,
+      appliedDir: flowDir,
+      placedTiles,
     };
   }
 

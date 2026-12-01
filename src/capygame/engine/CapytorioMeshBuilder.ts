@@ -5700,7 +5700,8 @@ export class Capytorio3DRenderer {
       );
       this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       const allowWater = engine.selectedTool === 'offshore_pump';
-      const allowReplaceBelts = resolvedGhost?.baseType === 'splitter';
+      const allowReplaceBelts =
+        resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
       const fits = engine.canFootprintFit(
         anchor.gx,
         anchor.gz,

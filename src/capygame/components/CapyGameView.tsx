@@ -2964,6 +2964,7 @@ export const CapyGameView: React.FC = () => {
         const curTool = cSnap.selectedTool;
         const isBeltTool =
           managerRef.current.isCapytorioBeltToolSelected() ||
+          managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
           managerRef.current.isCapytorioPipeToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {

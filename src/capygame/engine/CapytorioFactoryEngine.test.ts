@@ -4712,3 +4712,116 @@ test('Factorio 2.1.25 Furnace Smelting Tech Lock: steel_plate requires steel_pro
     'Furnace #2 smelts steel_plate: 1 via belt/inserter delivery after steel_processing unlock'
   );
 });
+
+test('Underground belts intelligently fast-replace regular belts and smart-drag across straight belt sections', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('transport_belt', 30);
+  engine.addPocketItem('underground_belt', 12);
+
+  // Lay a straight line of East-facing (dir=1) regular belts at gz=6, gx=4..10
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.placeMachine('transport_belt', gx, 6, 1).ok, true);
+  }
+  const beltsAfterLay = engine.getPocketItemCount('transport_belt');
+
+  // 1. Single-click fast-replace over existing regular belt auto-inherits dir=1 and refunds belt
+  const entryClick = engine.placeMachine('underground_belt', 5, 6, 0);
+  assert.equal(entryClick.ok, true, 'Underground belt must fast-replace existing regular belt');
+  assert.equal(entryClick.machine?.type, 'tunnel');
+  assert.equal(entryClick.machine?.dir, 1, 'Must auto-inherit replaced belt direction (East)');
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsAfterLay + 1,
+    'Must refund replaced regular belt to pocket'
+  );
+
+  // 2. Place perpendicular crossing North-facing belt at (7, 6) — must NOT be erased when completing pair!
+  assert.equal(engine.demolishAt(7, 6), 'belt');
+  assert.equal(engine.placeMachine('transport_belt', 7, 6, 0).ok, true);
+
+  // Complete the pair by clicking on regular belt at (9, 6): clears & refunds straight East belts at (6,6) & (8,6) + (9,6),
+  // while leaving perpendicular crossing belt at (7, 6) completely intact!
+  const beltsBeforeExit = engine.getPocketItemCount('transport_belt');
+  const exitClick = engine.placeMachine('underground_belt', 9, 6, 2);
+  assert.equal(exitClick.ok, true);
+  assert.equal(exitClick.machine?.dir, 1, 'Exit hood must inherit East direction');
+  assert.equal(engine.getMachineAt(6, 6), undefined, 'Intermediate straight East belt at (6,6) must be cleared');
+  assert.equal(engine.getMachineAt(8, 6), undefined, 'Intermediate straight East belt at (8,6) must be cleared');
+  assert.equal(
+    engine.getMachineAt(7, 6)?.type,
+    'belt',
+    'Perpendicular crossing belt at (7,6) must be preserved untouched'
+  );
+  assert.equal(engine.getMachineAt(7, 6)?.dir, 0);
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsBeforeExit + 3,
+    'All 3 replaced/cleared East belts ((6,6), (8,6), (9,6)) must be refunded'
+  );
+
+  // 3. Smart-dragging an Underground belt along a straight section of regular belts (gz=10, gx=4..10)
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.placeMachine('transport_belt', gx, 10, 1).ok, true);
+  }
+  const beltsBeforeDrag = engine.getPocketItemCount('transport_belt');
+  const ugBeforeDrag = engine.getPocketItemCount('underground_belt');
+
+  engine.beginHistoryBatch('Smart underground belt');
+  const session = engine.createSmartUndergroundBeltDragSession('underground_belt', 4, 10, false);
+  assert.ok(session, 'Must create SmartUndergroundBeltDragSession');
+  assert.equal(session.entryPlaced, false, 'Must defer entry placement until first drag step');
+
+  // Drag smoothly East to (9, 10) (span 5 = within Yellow maxSpan+1 = 6)
+  for (let gx = 5; gx <= 9; gx++) {
+    const stepRes = engine.stepSmartUndergroundBeltDrag(session, gx, 10);
+    assert.equal(stepRes.changed, true);
+  }
+  assert.equal(engine.getMachineAt(4, 10)?.type, 'tunnel', 'Entry hood at (4,10)');
+  assert.equal(engine.getMachineAt(4, 10)?.dir, 1);
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'tunnel', 'Exit hood at (9,10)');
+  assert.equal(engine.getMachineAt(9, 10)?.dir, 1);
+  for (let gx = 5; gx <= 8; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10), undefined, `Intermediate regular belt at (${gx},10) must be cleared`);
+  }
+  assert.equal(engine.getMachineAt(10, 10)?.type, 'belt', 'Regular belt past exit at (10,10) stays intact');
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsBeforeDrag + 6,
+    'All 6 replaced regular belts (4..9) must be refunded cleanly'
+  );
+  assert.equal(
+    engine.getPocketItemCount('underground_belt'),
+    ugBeforeDrag - 2,
+    'Only 2 underground belts consumed for the sliding pair'
+  );
+
+  // Pull back shorter to (7, 10) before releasing -> belts at (8,10) & (9,10) restore automatically!
+  const pullBack = engine.stepSmartUndergroundBeltDrag(session, 7, 10);
+  assert.equal(pullBack.changed, true);
+  assert.equal(engine.getMachineAt(7, 10)?.type, 'tunnel', 'Exit hood slid back to (7,10)');
+  assert.equal(engine.getMachineAt(8, 10)?.type, 'belt', 'Pulled-back belt at (8,10) restored');
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'belt', 'Pulled-back belt at (9,10) restored');
+  assert.equal(engine.getMachineAt(5, 10), undefined);
+  assert.equal(engine.getMachineAt(6, 10), undefined);
+  engine.commitHistoryBatch();
+
+  // Single Undo reverts the entire smart underground belt drag and restores all regular belts!
+  assert.equal(engine.undoLastAction().ok, true);
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10)?.type, 'belt', `Undo must restore regular belt at (${gx},10)`);
+    assert.equal(engine.getMachineAt(gx, 10)?.dir, 1);
+  }
+
+  // 4. Dragging backwards (East -> West) along East-facing belts preserves East flow direction!
+  const revSession = engine.createSmartUndergroundBeltDragSession('underground_belt', 9, 10, false)!;
+  const revRes = engine.stepSmartUndergroundBeltDrag(revSession, 5, 10);
+  assert.equal(revRes.changed, true);
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'tunnel');
+  assert.equal(engine.getMachineAt(9, 10)?.dir, 1, 'Backward drag along East belt preserves East flow');
+  assert.equal(engine.getMachineAt(5, 10)?.type, 'tunnel');
+  assert.equal(engine.getMachineAt(5, 10)?.dir, 1, 'Exit/entry pair preserves East flow');
+  for (let gx = 6; gx <= 8; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10), undefined, `Cleared intermediate belt at (${gx},10)`);
+  }
+});
+
