@@ -173,40 +173,40 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
   },
   {
     id: 'capytorio_basics',
-    title: 'Capytorio Factory Tutorial',
-    badge: 'Factory',
+    title: 'Capytorio Controls & Basics',
+    badge: 'Manual Guide',
     summary:
-      'Mine ore, chop wood and fresh oranges, lay transport belts, power steam engines, and automate science packs.',
+      'Self-paced manual controls walkthrough: mine starter resources, smart-drag belts, pipes & poles, power machines via docked UFO or coal boilers, and inspect with Capypedia.',
     durationLabel: '4 steps · ~2 min',
     launchTarget: 'capytorio',
     steps: [
       {
         id: 'capytorio_mine',
-        title: 'Harvest Ores & Grove Trees',
+        title: 'Gather Ore, Wood & UFO Salvage',
         instruction:
-          'Walk near Iron, Copper, Coal, Stone, or grove trees and press E (or click/tap) to gather starter materials, Wood, and bonus Fresh oranges into your pocket.',
-        controlHint: 'WASD Move · E / Click Mine',
+          'Walk near Iron, Copper, Coal, Stone, or citrus trees and press E (or click/tap) to mine starter materials. Your docked UFO Landing Pad holds starter gear and supplies 40 MW of starter power while parked.',
+        controlHint: 'WASD Move · E / Click Mine · Docked UFO 40 MW',
       },
       {
         id: 'capytorio_build',
-        title: 'Place Drills, Belts & Furnaces',
+        title: 'Smart-Drag Belts, Pipes & Poles',
         instruction:
-          'Choose a tool from the bottom quickbar (keys 1–0), press R to rotate, and click or drag across the ground to place drills and auto-turning belts.',
-        controlHint: '1–0 Select · R Rotate · Click/Drag Build',
+          'Choose a tool from the quickbar (keys 1–0), press R to rotate, and click or drag across the ground to lay drills, auto-turning belts (jumping obstacles with undergrounds), pipes, and power poles. Drag Underground belts directly over straight belts to tunnel.',
+        controlHint: '1–0 Select · R Rotate · Drag Build · Ctrl+Z Undo',
       },
       {
         id: 'capytorio_power',
-        title: 'Craft, Fuel & Inspect Machines',
+        title: 'Craft, Power & Pipe Steam',
         instruction:
-          'Press I to open Crafting & Inventory, stand near a Steam engine and press F to load Wood, Coal, or Oranges, or click any placed machine to inspect buffers.',
-        controlHint: 'I Craft/Bag · F Fuel · V Toggle Camera',
+          'Press I to open Inventory & Crafting with inline quick-craft, wire machines with Electric poles, or pipe shoreline Water from an Offshore pump into coal-fueled Boilers and Steam engines for 165°C steam power.',
+        controlHint: 'I Inventory/Craft · F Fuel Boilers · V Camera',
       },
       {
         id: 'capytorio_pedia',
-        title: 'Use Capypedia Anytime',
+        title: 'Inspect Machines & Open Capypedia',
         instruction:
-          'Hold Alt + Left-Click on any machine, ore patch, or recipe (or tap the Book icon at top-right) to open the built-in Capypedia guide.',
-        controlHint: 'Alt + Click · Tech Drawer',
+          'Click any machine or chest to inspect buffers, hold Alt + Left-Click (or long-press on touch) on any entity to open its Capypedia entry, or switch to an Autopilot tutorial anytime.',
+        controlHint: 'Click Inspect · Alt+Click / Long-Press Capypedia',
       },
     ],
   },
