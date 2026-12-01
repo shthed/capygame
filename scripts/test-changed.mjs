@@ -33,6 +33,7 @@ export const SUITE_GROUPS = {
     'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts',
     'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
     'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
+    'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
   ],
 };
 
@@ -89,6 +90,10 @@ export function selectTestSuitesForFiles(changedFiles) {
     }
 
     // Capytorio subsystem (granular matching)
+    if (file.includes('CapytorioCoalPowerTutorial')) {
+      add('src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts');
+      continue;
+    }
     if (file.includes('CapytorioStarterTutorial')) {
       add('src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts');
       continue;

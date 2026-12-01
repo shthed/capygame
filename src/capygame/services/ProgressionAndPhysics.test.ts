@@ -1509,6 +1509,18 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
     ProgressionService.sanitizeGameSettings({ capytorioBeltEndSpill: false }).capytorioBeltEndSpill,
     false
   );
+  assert.equal(DEFAULT_CAPY_SETTINGS.capytorioAutoCollectChests, true);
+  assert.equal(ProgressionService.sanitizeGameSettings({}).capytorioAutoCollectChests, true);
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioAutoCollectChests: false })
+      .capytorioAutoCollectChests,
+    false
+  );
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioAutoCollectChests: true })
+      .capytorioAutoCollectChests,
+    true
+  );
 });
 
 test('Phase 1 P0 Physics & Math Guards: O(1) normalizeAngleRad, spine floor clamp, and fluid/XPBD NaN dt rejection', () => {

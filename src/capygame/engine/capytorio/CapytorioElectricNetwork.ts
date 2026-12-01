@@ -598,7 +598,8 @@ export class CapytorioElectricNetwork {
     machines: readonly ElectricMachineRef[],
     genBonus: number = 1.0,
     solarOutput01: number = 1.0,
-    machineDemandMultFn?: (m: ElectricMachineRef) => number
+    machineDemandMultFn?: (m: ElectricMachineRef) => number,
+    ufoDockedOnLandingPad: boolean = true
   ): void {
     if (this.dirty) {
       this.rebuild(machines);
@@ -632,8 +633,8 @@ export class CapytorioElectricNetwork {
       }
       rt.solarMaxMw = solarMaxMw;
 
-      // 3. Sum Tier 2 (UFO Landing Pad + Steam/Nuclear generators) max generation
-      const padMaxMw = rt.hasLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0;
+      // 3. Sum Tier 2 (UFO Landing Pad when UFO is docked + Steam/Nuclear generators) max generation
+      const padMaxMw = rt.hasLandingPad && ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0;
       let genMaxMw = 0;
       for (let i = 0; i < rt.generatorMachines.length; i++) {
         genMaxMw += getCapytorioMachinePowerSupplyMw(rt.generatorMachines[i], genBonus, safeSolar);

@@ -21,10 +21,13 @@ import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
   TECH_BY_ID,
+  canChestAcceptItem,
+  computeEffectiveChestItemCapacity,
   doesCapytorioMachineRequireElectricPower,
   formatCapytorioPowerMw,
   getCapytorioElectricPoleSpec,
@@ -1039,6 +1042,7 @@ export class CapytorioFactoryEngine {
   public powerEfficiency = 1.0;
   public unpoweredMachineCount = 0;
   public solarOutput01 = 1.0;
+  public ufoDockedOnLandingPad = true;
   private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number =>
     this.computeMachineModuleModifiers(m as CapytorioMachine, _moduleModScratch).powerMult;
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
@@ -2182,11 +2186,7 @@ export class CapytorioFactoryEngine {
   }
 
   public getEffectiveChestCapacity(m: CapytorioMachine): number {
-    const slots =
-      typeof m.chestSlotLimit === 'number' && m.chestSlotLimit >= 1
-        ? Math.min(CAPYTORIO_CHEST_SLOTS, Math.round(m.chestSlotLimit))
-        : CAPYTORIO_CHEST_SLOTS;
-    return slots * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+    return computeEffectiveChestItemCapacity(m.outputBuffer, m.chestSlotLimit);
   }
 
   public getMachineInputCapacity(m: CapytorioMachine): number | undefined {
@@ -4798,23 +4798,26 @@ export class CapytorioFactoryEngine {
   public collectFromNearbyChestsAndOutputs(
     heroLocalX: number,
     heroLocalZ: number,
-    pickupRadiusMeters: number = 3.6
+    pickupRadiusMeters: number = 3.6,
+    includeChests: boolean = true
   ): number {
     let collected = 0;
     this.ensureMachineList();
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (!isCapytorioStorageChest(m)) continue;
-      const fp = this.getMachineFootprint(m);
-      const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
-      const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
-      const extraRadius = (Math.max(fp.width, fp.height) - 1) * CAPYTORIO_TILE_SIZE * 0.5;
-      if (Math.hypot(wx - heroLocalX, wz - heroLocalZ) <= pickupRadiusMeters + extraRadius) {
-        for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
-          if (v > 0) {
-            this.addPocketItem(k, v);
-            collected += v;
-            delete m.outputBuffer[k];
+    if (includeChests) {
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        if (!isCapytorioStorageChest(m)) continue;
+        const fp = this.getMachineFootprint(m);
+        const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
+        const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+        const extraRadius = (Math.max(fp.width, fp.height) - 1) * CAPYTORIO_TILE_SIZE * 0.5;
+        if (Math.hypot(wx - heroLocalX, wz - heroLocalZ) <= pickupRadiusMeters + extraRadius) {
+          for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
+            if (v > 0) {
+              this.addPocketItem(k, v);
+              collected += v;
+              delete m.outputBuffer[k];
+            }
           }
         }
       }
@@ -4862,6 +4865,42 @@ export class CapytorioFactoryEngine {
    * through its Left/Right exit ports just like an item on the belt (honoring output priority,
    * item filter exclusion, connected outgoing belts, and alternating 50/50 split).
    */
+  /**
+   * Checks whether the hero at `(localX, localZ)` is standing on an underground belt entry that
+   * links to a downstream matching exit tunnel; if so, writes the immediate pop-out local coords
+   * just beyond the exit hood into `outExit` (zero allocations) and returns `true`.
+   */
+  public findUndergroundBeltHeroExit(
+    localX: number,
+    localZ: number,
+    outExit: { x: number; z: number; dir: CapytorioDirection; exitId: number }
+  ): boolean {
+    const gx = Math.round(localX / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.type !== 'tunnel') return false;
+
+    const variantKey = m.variantItemId ?? 'underground_belt';
+    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantKey] ?? 5;
+    const dx = DIR_DX[m.dir];
+    const dz = DIR_DZ[m.dir];
+
+    for (let dist = 1; dist <= maxSpan + 1; dist++) {
+      const ex = m.gx + dx * dist;
+      const ez = m.gz + dz * dist;
+      const exitM = this.getMachineAt(ex, ez);
+      if (exitM && exitM.type === 'tunnel' && exitM.dir === m.dir) {
+        // Spit the player immediately out just past the connected exit tunnel hood
+        outExit.x = (exitM.gx + dx * 0.72) * CAPYTORIO_TILE_SIZE;
+        outExit.z = (exitM.gz + dz * 0.72) * CAPYTORIO_TILE_SIZE;
+        outExit.dir = exitM.dir;
+        outExit.exitId = exitM.id;
+        return true;
+      }
+    }
+    return false;
+  }
+
   public getBeltMomentumAtLocalPos(
     localX: number,
     localZ: number,
@@ -4872,7 +4911,7 @@ export class CapytorioFactoryEngine {
     const gx = Math.round(localX / CAPYTORIO_TILE_SIZE);
     const gz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
     const m = this.getMachineAt(gx, gz);
-    if (!m || (m.type !== 'belt' && m.type !== 'splitter')) {
+    if (!m || (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel')) {
       this.heroSplitterRideId = -1;
       outVzVx[0] = 0;
       outVzVx[1] = 0;
@@ -4886,11 +4925,11 @@ export class CapytorioFactoryEngine {
     const walkSpeedSq = walkVx * walkVx + walkVz * walkVz;
     const isActivelyWalking = walkSpeedSq > 0.25;
 
-    if (m.type === 'belt') {
+    if (m.type === 'belt' || m.type === 'tunnel') {
       this.heroSplitterRideId = -1;
       // Check if this belt feeds directly into a same-direction splitter: only suck hero in when riding passively
       const ahead = this.getMachineAt(gx + fwdDx, gz + fwdDz);
-      if (!isActivelyWalking && ahead && ahead.type === 'splitter' && ahead.dir === m.dir) {
+      if (m.type === 'belt' && !isActivelyWalking && ahead && ahead.type === 'splitter' && ahead.dir === m.dir) {
         const suctionSpeed = baseSpeed * 1.18;
         const maxLat = suctionSpeed * 0.85;
         if (fwdDx !== 0) {
@@ -5069,7 +5108,8 @@ export class CapytorioFactoryEngine {
       this.machineStepList,
       genBonus,
       this.solarOutput01,
-      this.getMachinePowerDemandMult
+      this.getMachinePowerDemandMult,
+      this.ufoDockedOnLandingPad
     );
 
     this.powerSupplyMw = +this.electricNetwork.summarySupplyMw.toFixed(2);
@@ -5273,8 +5313,7 @@ export class CapytorioFactoryEngine {
     }
 
     if (isCapytorioStorageChest(target)) {
-      const total = this.countMapValues(target.outputBuffer);
-      if (total >= this.getEffectiveChestCapacity(target)) return false;
+      if (!canChestAcceptItem(target.outputBuffer, item, 1, target.chestSlotLimit)) return false;
       target.outputBuffer[item] = (target.outputBuffer[item] ?? 0) + 1;
       return true;
     }
@@ -6592,7 +6631,7 @@ export class CapytorioFactoryEngine {
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
     }
     if (isCapytorioStorageChest(target)) {
-      return this.countMapValues(target.outputBuffer) < this.getEffectiveChestCapacity(target);
+      return canChestAcceptItem(target.outputBuffer, item, 1, target.chestSlotLimit);
     }
     if (target.type === 'furnace') {
       const spec = getCapytorioSmeltSpec(item);
@@ -7155,9 +7194,13 @@ export class CapytorioFactoryEngine {
       title = 'Landing Pad';
       const padStored = this.getLandingPadStoredCount();
       const hubArea = Math.round(CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC.supplyAreaDistance * 2);
-      subtitle = `Substation Hub ${CAPYTORIO_LANDING_PAD_POWER_MW.toFixed(0)} MW (${hubArea}×${hubArea}) · Chest ${padStored}/${CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY}`;
-      actionHint =
-        padStored > 0
+      const activePadMw = this.ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0;
+      subtitle = this.ufoDockedOnLandingPad
+        ? `Substation Hub ${activePadMw.toFixed(0)} MW (${hubArea}×${hubArea}) · Chest ${padStored}/${CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY}`
+        : `Substation Hub 0 MW (UFO Away) · Chest ${padStored}/${CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY}`;
+      actionHint = !this.ufoDockedOnLandingPad
+        ? 'UFO is away — land back on the Landing Pad for 40 MW reactor power, or connect Coal/Solar power'
+        : padStored > 0
           ? 'Open or press [E] to collect starter items & Electric poles · Run poles to outposts'
           : `Built-in ${CAPYTORIO_LANDING_PAD_POWER_MW.toFixed(0)} MW Substation hub (${CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC.maxWireDistance}-tile wire reach) & storage chest`;
     }
@@ -7176,7 +7219,7 @@ export class CapytorioFactoryEngine {
       }
       padItems.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
       landingPadDetail = {
-        powerSupplyMw: CAPYTORIO_LANDING_PAD_POWER_MW,
+        powerSupplyMw: this.ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0,
         storedTotal: padTotal,
         capacity: CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY,
         items: padItems,

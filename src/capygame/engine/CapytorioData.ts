@@ -252,8 +252,229 @@ export interface CapytorioFootprint {
 }
 
 export const CAPYTORIO_CHEST_SLOTS = 12;
-export const CAPYTORIO_CHEST_ITEMS_PER_SLOT = 10;
+/** Default Factorio stack size for plates, belts, pipes, and custom items inside storage chests (player pocket remains unlimited). */
+export const CAPYTORIO_CHEST_ITEMS_PER_SLOT = 100;
 export const CAPYTORIO_CHEST_MAX_ITEMS = CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+
+/**
+ * Authentic Factorio 2.1.25 per-item stack sizes used strictly inside storage chests.
+ * Player pocket inventory remains unlimited.
+ */
+export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId, number>>> = {
+  // Raw ores, fuels & stone
+  iron_ore: 50,
+  copper_ore: 50,
+  coal: 50,
+  stone: 50,
+  uranium_ore: 50,
+  wood: 100,
+  solid_fuel: 50,
+  rocket_fuel: 10,
+  nuclear_fuel: 1,
+
+  // Plates, bricks, intermediates
+  iron_plate: 100,
+  copper_plate: 100,
+  steel_plate: 100,
+  stone_brick: 100,
+  iron_gear_wheel: 100,
+  iron_stick: 100,
+  copper_cable: 200,
+  electronic_circuit: 200,
+  advanced_circuit: 200,
+  processing_unit: 100,
+  plastic_bar: 100,
+  sulfur: 50,
+  battery: 200,
+  explosives: 50,
+  engine_unit: 50,
+  electric_engine_unit: 50,
+  flying_robot_frame: 50,
+  low_density_structure: 50,
+  rocket_control_unit: 10,
+  uranium_235: 100,
+  uranium_238: 100,
+  uranium_fuel_cell: 50,
+  depleted_uranium_fuel_cell: 50,
+  barrel: 10,
+  concrete: 100,
+  refined_concrete: 100,
+  landfill: 100,
+
+  // Logistics
+  wooden_chest: 50,
+  iron_chest: 50,
+  steel_chest: 50,
+  transport_belt: 100,
+  fast_transport_belt: 100,
+  express_transport_belt: 100,
+  underground_belt: 50,
+  fast_underground_belt: 50,
+  express_underground_belt: 50,
+  splitter: 50,
+  fast_splitter: 50,
+  express_splitter: 50,
+  burner_inserter: 50,
+  inserter: 50,
+  long_handed_inserter: 50,
+  fast_inserter: 50,
+  bulk_inserter: 50,
+  small_electric_pole: 50,
+  medium_electric_pole: 50,
+  big_electric_pole: 50,
+  substation: 50,
+  pipe: 100,
+  pipe_to_ground: 50,
+  pump: 50,
+  storage_tank: 50,
+  rail: 100,
+  train_stop: 10,
+  rail_signal: 50,
+  rail_chain_signal: 50,
+  locomotive: 5,
+  cargo_wagon: 5,
+  fluid_wagon: 5,
+  construction_robot: 50,
+  logistic_robot: 50,
+  roboport: 10,
+  small_lamp: 50,
+
+  // Production & Power
+  boiler: 50,
+  steam_engine: 10,
+  steam_turbine: 10,
+  offshore_pump: 20,
+  pumpjack: 20,
+  stone_furnace: 50,
+  steel_furnace: 50,
+  electric_furnace: 50,
+  burner_mining_drill: 50,
+  electric_mining_drill: 50,
+  assembling_machine_1: 50,
+  assembling_machine_2: 50,
+  assembling_machine_3: 50,
+  oil_refinery: 10,
+  chemical_plant: 10,
+  centrifuge: 50,
+  solar_panel: 50,
+  accumulator: 50,
+  nuclear_reactor: 10,
+  heat_exchanger: 50,
+  heat_pipe: 50,
+  lab: 10,
+  beacon: 10,
+  rocket_silo: 1,
+  repair_pack: 100,
+
+  // Modules
+  speed_module: 50,
+  speed_module_2: 50,
+  speed_module_3: 50,
+  efficiency_module: 50,
+  efficiency_module_2: 50,
+  efficiency_module_3: 50,
+  productivity_module: 50,
+  productivity_module_2: 50,
+  productivity_module_3: 50,
+
+  // Combat & Science
+  stone_wall: 100,
+  gate: 50,
+  radar: 50,
+  gun_turret: 50,
+  laser_turret: 50,
+  firearm_magazine: 100,
+  piercing_rounds_magazine: 100,
+  grenade: 100,
+  automation_science_pack: 200,
+  logistic_science_pack: 200,
+  military_science_pack: 200,
+  chemical_science_pack: 200,
+  production_science_pack: 200,
+  utility_science_pack: 200,
+  space_science_pack: 2000,
+};
+
+/**
+ * Returns the authentic Factorio 2.1.25 chest stack size for `itemId` (default 100).
+ * Used only for chest storage slots; player pocket inventory stays unlimited.
+ */
+export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
+  const configured = CAPYTORIO_ITEM_STACK_SIZES[itemId];
+  return typeof configured === 'number' && configured >= 1
+    ? configured
+    : CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+}
+
+/**
+ * Returns true if adding `addCount` units of `itemId` fits within the chest's active
+ * (unlocked) Factorio slot count, honoring authentic per-item stack sizes.
+ */
+export function canChestAcceptItem(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId,
+  addCount: number = 1,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS
+): boolean {
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+  const qtyToAdd = Math.max(1, Math.floor(addCount));
+
+  let slotsNeeded = 0;
+  let seenTarget = false;
+  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+    const baseQty = Math.max(0, Math.floor(rawQty ?? 0));
+    const finalQty = rawId === itemId ? baseQty + qtyToAdd : baseQty;
+    if (rawId === itemId) seenTarget = true;
+    if (finalQty <= 0) continue;
+    slotsNeeded += Math.ceil(finalQty / getCapytorioItemStackSize(rawId));
+  }
+  if (!seenTarget) {
+    slotsNeeded += Math.ceil(qtyToAdd / getCapytorioItemStackSize(itemId));
+  }
+  return slotsNeeded <= activeLimit;
+}
+
+/**
+ * Computes the effective total item capacity of a storage chest for HUD display
+ * based on its active slot limit and stored item stack sizes (defaults to 100/slot when empty).
+ */
+export function computeEffectiveChestItemCapacity(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS
+): number {
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+
+  let usedSlots = 0;
+  let usedCapacity = 0;
+  let dominantStack = CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+  let dominantQty = 0;
+
+  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+    const qty = Math.max(0, Math.floor(rawQty ?? 0));
+    if (qty <= 0) continue;
+    const stack = getCapytorioItemStackSize(rawId);
+    const s = Math.ceil(qty / stack);
+    usedSlots += s;
+    usedCapacity += s * stack;
+    if (qty > dominantQty) {
+      dominantQty = qty;
+      dominantStack = stack;
+    }
+  }
+
+  const remainingSlots = Math.max(0, activeLimit - usedSlots);
+  return usedCapacity + remainingSlots * dominantStack;
+}
 
 export interface CapytorioChestSlotCell {
   slotNum: number;
@@ -263,18 +484,22 @@ export interface CapytorioChestSlotCell {
 }
 
 /**
- * Packs a storage chest's item buffer into fixed Factorio-style slots (default 12 slots × 10 items/slot)
- * and marks slots past `slotLimit` as red-bar locked. Any overflow past `totalSlots` merges into the
- * last matching slot (or final slot) so stored items are never visually hidden.
+ * Packs a storage chest's item buffer into fixed Factorio-style slots using each item's
+ * authentic Factorio stack size (e.g. 100 for iron plates, 50 for ore/coal, 200 for circuits)
+ * and marks slots past `slotLimit` as red-bar locked. Any overflow past `totalSlots` merges
+ * into the last matching slot (or final slot) so stored items are never visually hidden.
  */
 export function buildChestStorageSlots(
   buffer: Partial<Record<CapytorioItemId, number>>,
   slotLimit?: number | null,
   totalSlots: number = CAPYTORIO_CHEST_SLOTS,
-  itemsPerSlot: number = CAPYTORIO_CHEST_ITEMS_PER_SLOT
+  itemsPerSlotOverride?: number
 ): CapytorioChestSlotCell[] {
   const safeSlots = Math.max(1, Math.floor(totalSlots));
-  const safePerSlot = Math.max(1, Math.floor(itemsPerSlot));
+  const overrideStack =
+    typeof itemsPerSlotOverride === 'number' && Number.isFinite(itemsPerSlotOverride)
+      ? Math.max(1, Math.floor(itemsPerSlotOverride))
+      : null;
   const activeLimit =
     typeof slotLimit === 'number' && Number.isFinite(slotLimit)
       ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
@@ -294,9 +519,10 @@ export function buildChestStorageSlots(
   for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
     let rem = Math.floor(rawQty ?? 0);
     if (rem <= 0) continue;
+    const itemStackSize = overrideStack ?? getCapytorioItemStackSize(rawId);
     let lastItemSlotIdx = -1;
     while (rem > 0 && cursor < safeSlots) {
-      const take = Math.min(safePerSlot, rem);
+      const take = Math.min(itemStackSize, rem);
       cells[cursor].itemId = rawId;
       cells[cursor].count = take;
       lastItemSlotIdx = cursor;

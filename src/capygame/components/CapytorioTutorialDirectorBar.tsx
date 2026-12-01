@@ -64,18 +64,28 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           ? 'Paused'
           : 'Autopilot';
 
+  const isCoalPower = snapshot.tutorialId === 'coal_power';
+  const coalTel = snapshot.coalPower ?? null;
   const totalOutputs =
     snapshot.production.ironGear +
     snapshot.production.transportBelt +
     snapshot.production.inserter +
     snapshot.production.stoneBrick;
-  const showOutputStrip = !isBlocked && (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
+  const showOutputStrip =
+    !isBlocked &&
+    !isCoalPower &&
+    (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
+  const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
 
   return (
     <aside
       data-testid="capytorio-autopilot-bar"
-      aria-label="Smart Starter Factory Tutorial Autopilot"
+      aria-label={
+        isCoalPower
+          ? 'Coal Power Plant Tutorial Autopilot'
+          : 'Smart Starter Factory Tutorial Autopilot'
+      }
       className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
@@ -149,7 +159,9 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 AudioService.playUiClick('tap');
                 onTakeOver();
               }}
-              aria-label="Close Starter Factory Tutorial"
+              aria-label={
+                isCoalPower ? 'Close Coal Power Tutorial' : 'Close Starter Factory Tutorial'
+              }
               className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
@@ -172,6 +184,40 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             <span>Crafted {snapshot.machinesCrafted}</span>
             <span aria-hidden="true">·</span>
             <span>Built {snapshot.machinesPlaced}</span>
+            {showCoalTelemetry && coalTel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="autopilot-coal-power-strip"
+                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                >
+                  <span
+                    className={
+                      coalTel.waterFlowPerSec > 0 ? 'text-sky-300' : 'text-zinc-500'
+                    }
+                  >
+                    Water {Math.round(coalTel.waterFlowPerSec)}/s
+                  </span>
+                  <span
+                    className={
+                      coalTel.steamTempC >= 165 ? 'text-amber-300' : 'text-zinc-500'
+                    }
+                  >
+                    Steam {Math.round(coalTel.steamTempC)}°C
+                  </span>
+                  <span
+                    className={
+                      coalTel.steamPowerKw > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                    }
+                  >
+                    {(coalTel.steamCapacityKw / 1000).toFixed(1)} MW
+                  </span>
+                  {coalTel.gridLinked && (
+                    <span className="text-emerald-300">Grid Linked</span>
+                  )}
+                </span>
+              </>
+            )}
             {showOutputStrip && (
               <>
                 <span aria-hidden="true">·</span>

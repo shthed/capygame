@@ -3,6 +3,7 @@ export type TutorialLaunchTarget =
   | 'sanctuary'
   | 'capytorio'
   | 'capytorio_autopilot'
+  | 'capytorio_coal_power_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -78,6 +79,31 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         instruction:
           'Watch automated drills, Electric furnaces, UFO power, and assembling machines come online — then take over and keep expanding the live factory.',
         controlHint: 'WASD Pauses · Free Zoom · Keep Live Factory',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_coal_power_autopilot',
+    title: 'Coal Power Plant (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara tap shoreline Water with smart Pipes & Pipe to ground, direct-couple 2 Boilers to 4 Steam engines (3.6 MW), automate blackout-proof Coal feeding, and link the pole grid to your base — or repair an existing coal station.',
+    durationLabel: '7 phases · Interactive',
+    launchTarget: 'capytorio_coal_power_autopilot',
+    steps: [
+      {
+        id: 'coal_power_fluids',
+        title: 'Water Pipeline & 1:2:4 Steam Block',
+        instruction:
+          'Adopts any existing starter water line (or places 1 Offshore pump), routes smart Pipes with Pipe to ground tunnels, and couples 2 Boilers to 4 Steam engines (3.6 MW).',
+        controlHint: 'Pause / 1x·2x·4x / Take Over Anytime',
+      },
+      {
+        id: 'coal_power_cold_start',
+        title: 'Cold-Start & Main Grid Pole Relay',
+        instruction:
+          'Kick-starts Boiler #1 so 165°C Steam self-powers the Coal Electric mining drills and Burner inserters first, then relays Small electric poles back to your main factory grid.',
+        controlHint: 'Repairs Existing Stations · Never Duplicates',
       },
     ],
   },

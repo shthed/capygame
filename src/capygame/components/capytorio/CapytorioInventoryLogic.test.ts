@@ -177,13 +177,22 @@ test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machi
     'Crafting tiles must not auto-craft on context menu / long-press'
   );
 
-  // Verify onCraftRecipe is only invoked from explicit Craft buttons, not tile clicks
-  const tileSectionEnd = src.indexOf('Selected Recipe Ingredient & Craft Action Bar');
-  assert.ok(tileSectionEnd > 0);
-  const gridSection = src.slice(0, tileSectionEnd);
+  // Verify onCraftRecipe is only invoked from explicit Craft buttons, not crafting grid tile clicks
+  const craftPaneStart = src.indexOf('RIGHT PANE: Tabbed Crafting Workbench');
+  const tileSectionEnd = src.indexOf('capytorio-craft-detail-bar');
+  assert.ok(craftPaneStart > 0 && tileSectionEnd > craftPaneStart);
+  const gridSection = src.slice(craftPaneStart, tileSectionEnd);
   assert.ok(
     !gridSection.includes('onCraftRecipe('),
     'Tapping crafting grid tiles must only select the item and never auto-craft'
+  );
+  assert.ok(
+    src.includes('capytorio-craft-highlighted-name') && src.includes('hoveredCraftRecipeId'),
+    'Crafting drawer must display the currently highlighted (hovered or selected) recipe name prominently'
+  );
+  assert.ok(
+    src.includes('capytorio-inv-detail-bar') && src.includes('capytorio-inv-craft-btn-1'),
+    'Inventory drawer must allow crafting the selected pocket-craftable item directly from the Inventory page'
   );
   assert.ok(
     src.includes('onLongPress={') && src.includes('onSelectedPediaEntryChange'),
@@ -728,32 +737,44 @@ test('Capytorio Inspect interaction guard: single tap pins any building in top-r
   );
 });
 
-test('buildChestStorageSlots packs chest items into 12 slots with red-bar locks and UI hides chest Input buffer & Capypedia clutter', () => {
-  // 65 transport belts pack into 6 slots of 10 + 1 slot of 5 + 5 empty slots
-  const slots65 = buildChestStorageSlots({ transport_belt: 65 }, null);
-  assert.equal(slots65.length, 12);
-  for (let i = 0; i < 6; i++) {
-    assert.equal(slots65[i].itemId, 'transport_belt');
-    assert.equal(slots65[i].count, 10);
-    assert.equal(slots65[i].locked, false);
-  }
-  assert.equal(slots65[6].itemId, 'transport_belt');
-  assert.equal(slots65[6].count, 5);
-  assert.equal(slots65[7].itemId, null);
-  assert.equal(slots65[11].locked, false);
+test('buildChestStorageSlots packs chest items by authentic Factorio stack sizes (100 plates, 50 ore, 200 circuits) with red-bar locks', () => {
+  // 63 iron plates fit cleanly into Slot 1 (stack size 100) rather than splitting into 10-item stacks
+  const slots63Plates = buildChestStorageSlots({ iron_plate: 63 }, null);
+  assert.equal(slots63Plates.length, 12);
+  assert.equal(slots63Plates[0].itemId, 'iron_plate');
+  assert.equal(slots63Plates[0].count, 63);
+  assert.equal(slots63Plates[1].itemId, null);
 
-  // Red-bar limit of 4 locks slots 5..12 while preserving existing items in slots 5..7
-  const limited = buildChestStorageSlots({ transport_belt: 65 }, 4);
+  // 250 iron plates pack into 2 full stacks of 100 + 1 stack of 50
+  const slots250Plates = buildChestStorageSlots({ iron_plate: 250 }, null);
+  assert.equal(slots250Plates[0].count, 100);
+  assert.equal(slots250Plates[1].count, 100);
+  assert.equal(slots250Plates[2].count, 50);
+  assert.equal(slots250Plates[3].itemId, null);
+
+  // 125 coal (stack size 50) + 250 electronic circuits (stack size 200)
+  const mixed = buildChestStorageSlots({ coal: 125, electronic_circuit: 250 }, null);
+  assert.equal(mixed[0].itemId, 'coal');
+  assert.equal(mixed[0].count, 50);
+  assert.equal(mixed[1].count, 50);
+  assert.equal(mixed[2].count, 25);
+  assert.equal(mixed[3].itemId, 'electronic_circuit');
+  assert.equal(mixed[3].count, 200);
+  assert.equal(mixed[4].count, 50);
+
+  // Red-bar limit of 4 locks slots 5..12 while preserving existing items in slot 5
+  const limited = buildChestStorageSlots({ iron_plate: 465 }, 4);
   assert.equal(limited[3].locked, false);
+  assert.equal(limited[3].count, 100);
   assert.equal(limited[4].locked, true);
-  assert.equal(limited[4].itemId, 'transport_belt');
-  assert.equal(limited[4].count, 10);
+  assert.equal(limited[4].itemId, 'iron_plate');
+  assert.equal(limited[4].count, 65);
   assert.equal(limited[11].locked, true);
 
   // Multi-item + overflow safety: total displayed count always equals total buffered count
-  const multi = buildChestStorageSlots({ iron_plate: 75, copper_plate: 65 }, 12);
+  const multi = buildChestStorageSlots({ iron_plate: 750, copper_plate: 650 }, 12);
   const sum = multi.reduce((acc, c) => acc + c.count, 0);
-  assert.equal(sum, 140);
+  assert.equal(sum, 1400);
 
   // Capypedia UI guards: no "Click any entity below" and no "Starter Kit" stat card
   const pediaViewSrc = fs.readFileSync(

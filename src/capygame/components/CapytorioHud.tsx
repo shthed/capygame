@@ -1596,7 +1596,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               })}
                             </div>
                             <div className="text-[9px] font-mono text-[#7c8392]">
-                              Tap any slot to set the red-bar capacity limit ({CAPYTORIO_CHEST_ITEMS_PER_SLOT} items/slot).
+                              Tap any slot to set the red-bar slot limit (Factorio stack sizes — 100 plates, 50 ore, 200 circuits).
                             </div>
                           </div>
                         );

@@ -305,6 +305,7 @@ export interface CapyGameSettings {
   cameraFollowBehind: boolean;
   capytorioCameraMode: 'oblique' | 'chase';
   capytorioBeltEndSpill: boolean;
+  capytorioAutoCollectChests: boolean;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
   invertMouseY: boolean;
@@ -355,6 +356,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   cameraFollowBehind: true,
   capytorioCameraMode: 'oblique',
   capytorioBeltEndSpill: false,
+  capytorioAutoCollectChests: true,
   mouselookEnabled: true,
   mouselookSensitivity: 1.0,
   invertMouseY: false,

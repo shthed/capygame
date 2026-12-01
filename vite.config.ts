@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.34.0';
+      : '1.35.0';
   } catch {
-    return '1.34.0';
+    return '1.35.0';
   }
 })();
 
@@ -165,7 +165,10 @@ export default defineConfig(({ command }) => {
             if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/')) {
               return 'feature-capytorio-mapgen';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial')) {
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial')
+            ) {
               return 'feature-capytorio-tutorial';
             }
             if (

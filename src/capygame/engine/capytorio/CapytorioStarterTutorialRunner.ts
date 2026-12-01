@@ -70,7 +70,22 @@ export interface StarterTutorialProductionCounts {
   stoneBrick: number;
 }
 
+export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power';
+
+export interface StarterTutorialCoalPowerTelemetry {
+  mode: 'build_new' | 'repair_existing' | 'already_healthy';
+  waterFlowPerSec: number;
+  steamTempC: number;
+  steamPowerKw: number;
+  steamCapacityKw: number;
+  coalDrillsActive: number;
+  coalDrillsTotal: number;
+  gridLinked: boolean;
+  adoptedWaterNetwork: boolean;
+}
+
 export interface StarterTutorialSnapshot {
+  tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
   speed: StarterTutorialSpeed;
   phaseIndex: number;
@@ -86,6 +101,7 @@ export interface StarterTutorialSnapshot {
   machinesPlaced: number;
   oreHandMined: number;
   production: StarterTutorialProductionCounts;
+  coalPower?: StarterTutorialCoalPowerTelemetry | null;
   blockedReason: string | null;
 }
 
@@ -103,6 +119,22 @@ export interface StarterTutorialHost {
   onPhaseAdvanced?(phaseIndex: number, phaseTitle: string): void;
   onSnapshotChanged?(snapshot: StarterTutorialSnapshot): void;
   onCompleted?(snapshot: StarterTutorialSnapshot): void;
+}
+
+export interface CapytorioAutopilotRunner {
+  start(): StarterTutorialSnapshot;
+  tick(dtSeconds: number): StarterTutorialSnapshot | void;
+  pause(): void;
+  pauseByManualInput(): void;
+  resume(): void;
+  setSpeed(speed: StarterTutorialSpeed): void;
+  stop(): void;
+  getStatus(): StarterTutorialStatus;
+  isRunning(): boolean;
+  getSpeed(): StarterTutorialSpeed;
+  getTargetBeacon(): StarterTutorialTargetBeacon | null;
+  getSnapshot(): StarterTutorialSnapshot;
+  getWalkTarget(): StarterTutorialWalkTarget | null;
 }
 
 interface RawMaterialRequirement {

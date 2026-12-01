@@ -2066,16 +2066,21 @@ test('Inserter Whitelist/Blacklist Filters, Stack Size Limit, Long-Handed 2-Tile
     'Long-handed inserter reaches 2 tiles behind (0,4) and drops 2 tiles ahead (4,4) over intermediate belts'
   );
 
-  // 3. Chest Red-Bar Slot Limit: 1 slot = 10 items max
+  // 3. Chest Red-Bar Slot Limit: 1 slot = 1 authentic Factorio stack (50 stone)
   assert.equal(engine.placeMachine('chest', 0, 7, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', 1, 7, 1).ok, true);
   assert.equal(engine.placeMachine('chest', 2, 7, 1).ok, true);
-  engine.machines.get(tileKey(0, 7))!.outputBuffer.stone = 50;
-  assert.equal(engine.setChestSlotLimitAt(2, 7, 1), true); // 1 slot = 10 items
+  engine.machines.get(tileKey(0, 7))!.outputBuffer.stone = 25;
+  assert.equal(engine.setChestSlotLimitAt(2, 7, 1), true); // 1 slot = 50 stone
   const cappedChest = engine.machines.get(tileKey(2, 7))!;
+  cappedChest.outputBuffer.stone = 45;
 
-  for (let s = 0; s < 600; s++) engine.step(0.05);
-  assert.equal(cappedChest.outputBuffer.stone ?? 0, 10, 'Red-bar 1-slot limit caps chest strictly at 10 items');
+  for (let s = 0; s < 300; s++) engine.step(0.05);
+  assert.equal(
+    cappedChest.outputBuffer.stone ?? 0,
+    50,
+    'Red-bar 1-slot limit caps chest strictly at 1 authentic stack (50 stone)'
+  );
 });
 
 test('Entity Settings Copy & Paste (Shift+RClick / Shift+LClick) works for assemblers, splitters, inserters, and chests with Undo/Redo', () => {
