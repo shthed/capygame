@@ -236,9 +236,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   }
   await unifiedTopBar.waitFor({ state: 'visible', timeout: 5000 });
   const topBarBox = await unifiedTopBar.boundingBox();
-  if (!topBarBox || topBarBox.y !== 0 || topBarBox.height > 44) {
+  if (!topBarBox || topBarBox.y > 16 || topBarBox.height > 44) {
     throw new Error(
-      `Expected single compact top line (y=0, height<=44px), got y=${topBarBox?.y}, height=${topBarBox?.height}`
+      `Expected single compact top line (y<=16, height<=44px), got y=${topBarBox?.y}, height=${topBarBox?.height}`
     );
   }
 

@@ -1509,6 +1509,7 @@ export const CapyGameView: React.FC = () => {
       isFeedbackOpen ||
       isJsonEditorOpen ||
       isMenuOpen ||
+      isTopBarVisible ||
       isScaleAtlasOpen ||
       isOpticsOpen ||
       isInfographicExpanded ||
@@ -1524,6 +1525,7 @@ export const CapyGameView: React.FC = () => {
       else if (isOpticsOpen) setIsOpticsOpen(false);
       else if (isScaleAtlasOpen) setIsScaleAtlasOpen(false);
       else if (isInfographicExpanded) setIsInfographicExpanded(false);
+      else if (isTopBarVisible) setIsTopBarVisible(false);
       else if (isMenuOpen) setIsMenuOpen(false);
     });
     if (anyOpen && isFreeMouselookRef.current) {
@@ -4846,310 +4848,213 @@ export const CapyGameView: React.FC = () => {
         )}
 
       {/* =====================================================================
-          SINGLE COMPACT TOP CONTROL, SCALE, STATUS & DROPDOWN BAR (h-10 / 40px)
-          Hidden by default for a clean viewport; revealed from top-right Menu.
+          UNIFIED FLOATING TOP PILL BAR + COMPACT RIGHT-ALIGNED DROPDOWN MENU
+          Single consistent dark-glass pill/card style across all 3 modes —
+          zero full-width header flip, zero second-row menu strip, zero HUD jump.
          ===================================================================== */}
-      {!isTopBarVisible && (
-          <div
-            data-testid="collapsed-top-right-bar"
-            className="fixed top-[calc(0.5rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-30 flex items-center gap-1.5 pointer-events-auto"
-          >
-            {isCapytorioGame &&
-            capytorioSnap &&
-            !webglError &&
-            !isSettingsOpen &&
-            !isPediaOpen &&
-            !isPrivacyOpen &&
-            !isTermsOpen &&
-            !isFeedbackOpen &&
-            !isJsonEditorOpen ? (
-              <>
-                <button
-                  type="button"
-                  data-testid="capytorio-drawer-tech-btn"
-                  title="Technology Research"
-                  onClick={() => {
-                    AudioService.playCapytorioUiClick('tool');
-                    setCapytorioDrawerTab((prev) => (prev === 'tech' ? 'none' : 'tech'));
-                  }}
-                  className={`h-7 px-2 rounded border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                    capytorioDrawerTab === 'tech'
-                      ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
-                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
-                  }`}
-                >
-                  <span>Tech</span>
-                  <span className="opacity-80 tabular-nums">
-                    {Math.round(capytorioSnap.activeTechProgress * 100)}%
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="capytorio-drawer-pedia-btn"
-                  title="Capypedia & Help [Alt + Left-Click anything]"
-                  aria-label="Open Capypedia and Help"
-                  onClick={() => {
-                    AudioService.playCapytorioUiClick('tool');
-                    const target = resolveContextualHelpPediaTarget({
-                      drawerTab: capytorioDrawerTab,
-                      activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
-                      inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
-                      inspectedTile: capytorioSnap?.inspectedTile ?? null,
-                      fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
-                      fallbackContextInfo: null,
-                    });
-                    openCapytorioPedia(target.entryId, target.contextInfo);
-                  }}
-                  className="h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100"
-                >
-                  <BookOpen className="w-3.5 h-3.5 shrink-0 text-amber-300" />
-                  <span>Help</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                data-testid="quick-help-btn"
-                onClick={() => {
-                  AudioService.playUiClick('tap');
-                  openCapytorioPedia(CAPYPEDIA_ABOUT_ENTRY_ID, null);
-                }}
-                title="Capypedia · About CapyGame & Tutorials"
-                aria-label="Open Capypedia, About CapyGame and Tutorials"
-                className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
-                <span>Help</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="reveal-top-bar-btn"
-              onClick={() => {
-                AudioService.playUiClick('tap');
-                setIsTopBarVisible(true);
-              }}
-              title="Show Menu Bar"
-              aria-label="Show Top Menu Bar"
-              className="h-7 px-2 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap"
-            >
-              <Menu className="w-3.5 h-3.5 text-sky-400" />
-              <span>Menu</span>
-            </button>
-          </div>
-        )}
-
-      {isTopBarVisible && (
       <nav
         data-testid="unified-top-bar"
         data-ui-mode={isAdvancedMode ? 'advanced' : 'basic'}
         data-active-game={activeGame}
-        aria-label="CapyGame Mode Switcher and Controls"
-        className="fixed top-0 inset-x-0 z-40 h-10 hud-safe-top bg-zinc-950/95 border-b border-white/12 px-1 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-2 pointer-events-auto whitespace-nowrap"
+        aria-label="CapyGame Controls and Menu"
+        className="fixed top-0 inset-x-0 z-40 hud-safe-top px-2 flex items-center justify-between gap-1.5 pointer-events-none whitespace-nowrap"
       >
-        {/* LEFT CLUSTER: 3-Game Standalone Switcher + Mode-Specific Zoom Controls */}
-        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink">
-          <div
-            role="group"
-            data-testid="game-mode-switcher"
-            aria-label="Select Game Mode"
-            className="flex items-center rounded-md bg-zinc-900 border border-white/12 p-0.5 shrink-0"
-          >
-            <button
-              type="button"
-              data-testid="game-switcher-infinite-zoom"
-              aria-pressed={isPureInfiniteZoom}
-              onClick={() => handleSwitchTopLevelGame('infinite_zoom')}
-              className={`h-6 px-1.5 sm:px-2.5 rounded text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
-                isPureInfiniteZoom
-                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/55'
-                  : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-              }`}
-            >
-              <span className="sm:hidden">Zoom</span>
-              <span className="hidden sm:inline">Infinite Zoom</span>
-            </button>
-            <button
-              type="button"
-              data-testid="game-switcher-forest-games"
-              aria-pressed={isForestGames}
-              onClick={() => handleSwitchTopLevelGame('forest_games')}
-              className={`h-6 px-1.5 sm:px-2.5 rounded text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
-                isForestGames
-                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/55'
-                  : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-              }`}
-            >
-              <span className="sm:hidden">Forest</span>
-              <span className="hidden sm:inline">Forest Games</span>
-            </button>
-            <button
-              type="button"
-              data-testid="game-switcher-capytorio"
-              aria-pressed={isCapytorioGame}
-              onClick={() => handleSwitchTopLevelGame('capytorio')}
-              className={`h-6 px-1.5 sm:px-2.5 rounded text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
-                isCapytorioGame
-                  ? 'bg-amber-500/25 text-amber-200 border border-amber-400/55'
-                  : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-              }`}
-            >
-              Capytorio
-            </button>
-          </div>
-
+        {/* LEFT FLOATING PILLS: Mode-Specific Quick Controls (empty in Capytorio so Undo stays clean) */}
+        <div className="flex items-center gap-1 min-w-0 shrink pointer-events-auto">
           {universeScale.active && (
-          <div
-            data-testid="universe-scale-hud"
-            data-scale-band={universeScale.bandId}
-            data-seamless-active={universeScale.active ? 'true' : 'false'}
-            className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink"
-          >
-            {isAdvancedMode && (
+            <div
+              data-testid="universe-scale-hud"
+              data-scale-band={universeScale.bandId}
+              data-seamless-active={universeScale.active ? 'true' : 'false'}
+              className="flex items-center gap-1 min-w-0 shrink"
+            >
+              {isAdvancedMode && (
+                <button
+                  type="button"
+                  data-testid="scale-zoom-out-btn"
+                  onClick={() => managerRef.current?.stepScaleBand(1)}
+                  title="Zoom Out 1 Scale Band (Toward Big Bang 10^+30m)"
+                  aria-label="Zoom Out Scale"
+                  className="hidden sm:flex w-7 h-7 items-center justify-center rounded-md bg-zinc-950/90 hover:bg-zinc-900 text-zinc-200 border border-white/15 shadow-lg cursor-pointer shrink-0 transition-colors"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
-                data-testid="scale-zoom-out-btn"
-                onClick={() => managerRef.current?.stepScaleBand(1)}
-              title="Zoom Out 1 Scale Band (Toward Big Bang 10^+30m)"
-              aria-label="Zoom Out Scale"
-              className="hidden sm:flex w-6 h-7 items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10 cursor-pointer shrink-0"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="toggle-scale-atlas-btn"
-            aria-expanded={isScaleAtlasOpen}
-            onClick={() => {
-              AudioService.playUiClick('tap');
-              setIsScaleAtlasOpen((prev) => {
-                const next = !prev;
-                if (next) {
-                  setIsOpticsOpen(false);
-                  setIsInfographicExpanded(false);
-                  setIsMenuOpen(false);
+                data-testid="toggle-scale-atlas-btn"
+                aria-expanded={isScaleAtlasOpen}
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setIsTopBarVisible(false);
+                  setIsScaleAtlasOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setIsOpticsOpen(false);
+                      setIsInfographicExpanded(false);
+                      setIsMenuOpen(false);
+                    }
+                    return next;
+                  });
+                }}
+                title={
+                  isAdvancedMode
+                    ? 'Open 65-Orders-of-Magnitude Universe Scale Scrubber'
+                    : 'Choose Zoom Level & Sticker Book'
                 }
-                return next;
-              });
-            }}
-            title={isAdvancedMode ? 'Open 65-Orders-of-Magnitude Universe Scale Scrubber' : 'Choose Zoom Level & Sticker Book'}
-            className={`${isAdvancedMode ? 'h-6 sm:h-7 px-1 sm:px-2' : 'h-7 px-1.5 sm:px-2'} rounded border flex items-center gap-1 text-left transition-colors cursor-pointer ${
-              isScaleAtlasOpen
-                ? 'bg-sky-500/20 border-sky-400/60 text-zinc-100'
-                : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-100'
-            }`}
-          >
-            {isAdvancedMode ? (
-              <>
-                <span
-                  data-testid="compact-scale-exponent"
-                  className="text-[10px] font-mono tabular-nums text-sky-400 font-semibold"
-                >
-                  {universeScale.scientificLabel}
-                </span>
-                <span className="hidden sm:inline text-zinc-600 text-[10px]">·</span>
-                <span className="hidden sm:inline text-[11px] font-medium text-zinc-200 max-w-[140px] lg:max-w-[185px] truncate">
-                  {universeScale.bandId === 'leaf_fur_micro' && universeScale.forestSpecimenLabel
-                    ? `Leaf & Fur · ${universeScale.forestSpecimenLabel}`
-                    : UNIVERSE_SCALE_BANDS[universeScale.bandIndex]?.shortLabel || 'Scale'}
-                </span>
-              </>
-            ) : (
-              <span className="flex items-center gap-1 min-w-0 max-w-[116px] sm:max-w-[230px]">
-                <span className="text-[11px] font-medium text-zinc-100 truncate">
-                  {universeScale.bandId === 'leaf_fur_micro' && universeScale.forestSpecimenLabel
-                    ? `Glade · ${universeScale.forestSpecimenLabel}`
-                    : UNIVERSE_SCALE_BANDS[universeScale.bandIndex]?.shortLabel || 'Zoom'}
-                </span>
-                <span
-                  data-testid="basic-top-scale-readout"
-                  className="hidden sm:inline text-[10px] font-mono tabular-nums text-sky-300 shrink-0"
-                >
-                  · {universeScale.scaleFormatted}
-                </span>
-              </span>
-            )}
-            <ChevronDown
-              className={`w-3 h-3 text-zinc-400 shrink-0 transition-transform ${
-                isScaleAtlasOpen ? 'rotate-180 text-sky-400' : ''
-              }`}
-            />
-          </button>
+                className={`h-7 px-2 rounded-md border flex items-center gap-1 text-left shadow-lg transition-colors cursor-pointer ${
+                  isScaleAtlasOpen
+                    ? 'bg-sky-500/20 border-sky-400/60 text-zinc-100'
+                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+                }`}
+              >
+                {isAdvancedMode ? (
+                  <>
+                    <span
+                      data-testid="compact-scale-exponent"
+                      className="text-[10px] font-mono tabular-nums text-sky-400 font-semibold"
+                    >
+                      {universeScale.scientificLabel}
+                    </span>
+                    <span className="hidden sm:inline text-zinc-600 text-[10px]">·</span>
+                    <span className="hidden sm:inline text-[11px] font-medium text-zinc-200 max-w-[140px] lg:max-w-[185px] truncate">
+                      {universeScale.bandId === 'leaf_fur_micro' && universeScale.forestSpecimenLabel
+                        ? `Leaf & Fur · ${universeScale.forestSpecimenLabel}`
+                        : UNIVERSE_SCALE_BANDS[universeScale.bandIndex]?.shortLabel || 'Scale'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="flex items-center gap-1 min-w-0 max-w-[128px] sm:max-w-[230px]">
+                    <span className="text-[11px] font-medium text-zinc-100 truncate">
+                      {universeScale.bandId === 'leaf_fur_micro' && universeScale.forestSpecimenLabel
+                        ? `Glade · ${universeScale.forestSpecimenLabel}`
+                        : UNIVERSE_SCALE_BANDS[universeScale.bandIndex]?.shortLabel || 'Zoom'}
+                    </span>
+                    <span
+                      data-testid="basic-top-scale-readout"
+                      className="hidden sm:inline text-[10px] font-mono tabular-nums text-sky-300 shrink-0"
+                    >
+                      · {universeScale.scaleFormatted}
+                    </span>
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-3 h-3 text-zinc-400 shrink-0 transition-transform ${
+                    isScaleAtlasOpen ? 'rotate-180 text-sky-400' : ''
+                  }`}
+                />
+              </button>
 
-          {isAdvancedMode && (
-            <input
-              type="range"
-              min={MIN_UNIVERSE_LOG_METERS}
-              max={MAX_UNIVERSE_LOG_METERS}
-              step={0.05}
-              value={universeScale.targetLogScaleMeters}
-              onChange={(e) => {
-                managerRef.current?.setSeamlessLogScale(parseFloat(e.target.value), false);
-              }}
-              aria-label="Inline Universe Scale Slider"
-              title={`Scale: ${universeScale.scientificLabel} (${universeScale.bandTitle})`}
-              className="hidden xl:block w-24 accent-sky-400 cursor-pointer h-1 bg-zinc-800 rounded-lg mx-0.5"
-            />
+              {isAdvancedMode && (
+                <input
+                  type="range"
+                  min={MIN_UNIVERSE_LOG_METERS}
+                  max={MAX_UNIVERSE_LOG_METERS}
+                  step={0.05}
+                  value={universeScale.targetLogScaleMeters}
+                  onChange={(e) => {
+                    managerRef.current?.setSeamlessLogScale(parseFloat(e.target.value), false);
+                  }}
+                  aria-label="Inline Universe Scale Slider"
+                  title={`Scale: ${universeScale.scientificLabel} (${universeScale.bandTitle})`}
+                  className="hidden xl:block w-24 accent-sky-400 cursor-pointer h-1 bg-zinc-800 rounded-lg mx-0.5"
+                />
+              )}
+
+              {isAdvancedMode && (
+                <button
+                  type="button"
+                  data-testid="scale-zoom-in-btn"
+                  onClick={() => managerRef.current?.stepScaleBand(-1)}
+                  title="Zoom In 1 Scale Band (Toward Electron & Photon 10^-35m)"
+                  aria-label="Zoom In Scale"
+                  className="hidden sm:flex w-7 h-7 items-center justify-center rounded-md bg-zinc-950/90 hover:bg-zinc-900 text-zinc-200 border border-white/15 shadow-lg cursor-pointer shrink-0 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {isAdvancedMode && (
+                <button
+                  type="button"
+                  data-testid="toggle-optics-panel-btn"
+                  aria-expanded={isOpticsOpen}
+                  onClick={() => {
+                    AudioService.playUiClick('tap');
+                    setIsTopBarVisible(false);
+                    setIsOpticsOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setIsScaleAtlasOpen(false);
+                        setIsInfographicExpanded(false);
+                        setIsMenuOpen(false);
+                      }
+                      return next;
+                    });
+                  }}
+                  title="Cosmic Optics: 1:1 Physical Scale, Object Finder Markers & Reality Rescaler"
+                  className={`h-7 px-2 rounded-md border flex items-center gap-1 text-[10px] font-mono tabular-nums shadow-lg transition-colors cursor-pointer shrink-0 ${
+                    isOpticsOpen || universeScale.showObjectMarkers || universeScale.realityScaleGamma < 0.99
+                      ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-200'
+                  }`}
+                >
+                  <Crosshair className="w-3 h-3 text-sky-400 shrink-0" />
+                  <span data-testid="compact-scale-ratio-badge">
+                    {universeScale.realityScaleGamma >= 0.99
+                      ? '1:1'
+                      : `γ${universeScale.realityScaleGamma.toFixed(2)}`}
+                    {universeScale.showObjectMarkers ? '·M' : ''}
+                  </span>
+                </button>
+              )}
+            </div>
           )}
 
-          {isAdvancedMode && (
+          {isForestGames && (
             <button
               type="button"
-              data-testid="scale-zoom-in-btn"
-              onClick={() => managerRef.current?.stepScaleBand(-1)}
-              title="Zoom In 1 Scale Band (Toward Electron & Photon 10^-35m)"
-              aria-label="Zoom In Scale"
-              className="hidden sm:flex w-6 h-7 items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10 cursor-pointer shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {isAdvancedMode && (
-            <button
-              type="button"
-              data-testid="toggle-optics-panel-btn"
-              aria-expanded={isOpticsOpen}
+              data-testid="toggle-menu-btn"
               onClick={() => {
                 AudioService.playUiClick('tap');
-                setIsOpticsOpen((prev) => {
+                setIsTopBarVisible(false);
+                setIsMenuOpen((prev) => {
                   const next = !prev;
                   if (next) {
                     setIsScaleAtlasOpen(false);
+                    setIsOpticsOpen(false);
                     setIsInfographicExpanded(false);
-                    setIsMenuOpen(false);
                   }
                   return next;
                 });
               }}
-              title="Cosmic Optics: 1:1 Physical Scale, Object Finder Markers & Reality Rescaler"
-              className={`h-6 sm:h-7 px-1 sm:px-1.5 rounded border flex items-center gap-0.5 sm:gap-1 text-[9px] sm:text-[10px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
-                isOpticsOpen || universeScale.showObjectMarkers || universeScale.realityScaleGamma < 0.99
-                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                  : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-300'
+              aria-expanded={isMenuOpen}
+              aria-label={isMenuOpen ? 'Close Island Menu' : 'Open Island Menu'}
+              className={`h-7 px-2 rounded-md border flex items-center justify-center gap-1 text-[11px] font-medium shadow-lg transition-colors cursor-pointer shrink-0 ${
+                isMenuOpen
+                  ? 'bg-sky-500/20 border-sky-400/60 text-zinc-100'
+                  : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
               }`}
             >
-              <Crosshair className="w-3 h-3 text-sky-400 shrink-0" />
-              <span data-testid="compact-scale-ratio-badge">
-                {universeScale.realityScaleGamma >= 0.99
-                  ? '1:1'
-                  : `γ${universeScale.realityScaleGamma.toFixed(2)}`}
-                {universeScale.showObjectMarkers ? '·M' : ''}
+              {isMenuOpen ? (
+                <X className="w-3.5 h-3.5 text-sky-400" />
+              ) : (
+                <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              <span className="truncate max-w-[96px] sm:max-w-none">
+                {activeMode === 'sanctuary' ? 'Island' : currentZone.title}
               </span>
             </button>
           )}
         </div>
-        )}
-        </div>
 
-        {/* CENTER CLUSTER: Live Status & Inspector Trigger */}
+        {/* CENTER FLOATING PILL: Placement Ghost, Toast, or Desktop Live Status Inspector */}
         <div className="flex-1 min-w-0 overflow-hidden flex items-center justify-center">
           {placementGhost.active ? (
             <div
               data-testid="placement-ghost-banner"
-              className="flex items-center gap-1.5 bg-zinc-900 border border-emerald-400/50 px-2 h-7 rounded text-[11px] font-mono min-w-0 max-w-full overflow-hidden"
+              className="pointer-events-auto flex items-center gap-1.5 bg-zinc-950/95 border border-emerald-400/50 px-2 h-7 rounded-md shadow-lg text-[11px] font-mono min-w-0 max-w-full overflow-hidden"
             >
               <Hammer className="w-3 h-3 text-emerald-400 shrink-0" />
               <span className="text-zinc-100 font-sans font-semibold truncate">
@@ -5184,10 +5089,12 @@ export const CapyGameView: React.FC = () => {
               data-testid="cosmic-hud"
               data-cosmic-stage={cosmicStage}
               data-expanded={isInfographicExpanded ? 'true' : 'false'}
-              className={`min-w-0 max-w-full sm:max-w-[360px] lg:max-w-[450px] overflow-hidden items-center justify-center ${
-                !toastText && (universeScale.active || isForestGames || isCapytorioGame)
-                  ? 'hidden md:flex'
-                  : 'flex'
+              className={`pointer-events-auto min-w-0 max-w-full sm:max-w-[360px] lg:max-w-[440px] overflow-hidden items-center justify-center ${
+                !toastText && (isCapytorioGame || !isAdvancedMode)
+                  ? 'hidden'
+                  : !toastText && (universeScale.active || isForestGames)
+                    ? 'hidden md:flex'
+                    : 'flex'
               }`}
             >
               <button
@@ -5196,6 +5103,7 @@ export const CapyGameView: React.FC = () => {
                 aria-expanded={isInfographicExpanded}
                 onClick={() => {
                   AudioService.playUiClick('tap');
+                  setIsTopBarVisible(false);
                   setIsInfographicExpanded((prev) => {
                     const next = !prev;
                     if (next) {
@@ -5206,50 +5114,19 @@ export const CapyGameView: React.FC = () => {
                     return next;
                   });
                 }}
-                title={isAdvancedMode ? 'Open Live Simulation, Cosmic & Capybara Inspector' : 'Quick Actions'}
-                className={`${isAdvancedMode ? 'h-6 sm:h-7 px-1 sm:px-2 text-[10px] sm:text-[11px]' : 'h-7 px-2 text-[11px]'} rounded border flex items-center gap-1 sm:gap-1.5 min-w-0 max-w-full overflow-hidden whitespace-nowrap transition-colors cursor-pointer ${
+                title={isAdvancedMode ? 'Open Live Simulation, Cosmic & Capybara Inspector' : 'Quick Status'}
+                className={`h-7 px-2 text-[11px] rounded-md border flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden whitespace-nowrap shadow-lg transition-colors cursor-pointer ${
                   isInfographicExpanded
                     ? 'bg-sky-500/20 border-sky-400/60 text-zinc-100'
-                    : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-200'
+                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-200'
                 }`}
               >
                 {toastText ? (
                   <span className="font-mono text-[10px] text-sky-300 truncate min-w-0">{toastText}</span>
-                ) : !isAdvancedMode ? (
-                  cosmicStage === 'playing' && !universeScale.active ? (
-                    <span
-                      data-testid="capy-snake-hud"
-                      className="flex items-center gap-1.5 min-w-0 overflow-hidden whitespace-nowrap"
-                    >
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: snakeTelemetry.headOrangeCss }}
-                        className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
-                      />
-                      <span className="font-medium text-zinc-100 truncate">
-                        {activeMode === 'sanctuary' ? 'Capy Island' : currentZone.title}
-                      </span>
-                    </span>
-                  ) : (
-                    <span className="font-mono text-[10px] sm:text-[11px] font-medium text-sky-300 tabular-nums whitespace-nowrap">
-                      {universeScale.active ? (
-                        <>
-                          <span className="sm:hidden">{universeScale.scaleFormatted}</span>
-                          <span className="hidden sm:inline">
-                            {formatFlightSpeedReadout(universeScale.cruiseVelocityLogPerSec).kidLabel}
-                          </span>
-                        </>
-                      ) : cosmicStage === 'singularity' ? (
-                        'Play'
-                      ) : (
-                        infographicTargetTitle
-                      )}
-                    </span>
-                  )
                 ) : cosmicStage === 'playing' && !universeScale.active && activeMode === 'sanctuary' ? (
                   <span
                     data-testid="capy-snake-hud"
-                    className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-hidden font-mono tabular-nums whitespace-nowrap"
+                    className="flex items-center gap-1.5 min-w-0 overflow-hidden font-mono tabular-nums whitespace-nowrap"
                   >
                     <span
                       aria-hidden="true"
@@ -5308,163 +5185,41 @@ export const CapyGameView: React.FC = () => {
           )}
         </div>
 
-        {/* RIGHT CLUSTER */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-          {isAdvancedMode && universeScale.active && (
-            <div
-              data-testid="top-bar-epoch-badge"
-              className="hidden md:flex items-center gap-1 px-1.5 h-7 rounded bg-zinc-900/90 border border-cyan-400/25 text-[10px] font-mono tabular-nums text-cyan-300"
-            >
-              T+{universeScale.cosmicAgeGyr.toFixed(2)} Gyr
-            </div>
-          )}
-
-          {isAdvancedMode && (
-            <div className="hidden lg:flex items-center gap-1.5 px-2 h-7 rounded bg-zinc-900/75 border border-white/8 text-[10px] font-mono tabular-nums mr-0.5">
-              <span data-testid="stat-dna" className="text-emerald-300 font-semibold">
-                {stats.dna} DNA
-              </span>
-              {activeMode !== 'capytorio' && (
-                <>
-                  <span className="text-zinc-600">·</span>
-                  <span data-testid="stat-coins" className="text-amber-300 font-semibold">
-                    {stats.coins ?? 0}c
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
-          {isAdvancedMode && (
-            <button
-              type="button"
-              data-testid="open-json-editor-btn"
-              onClick={handleOpenJsonEditor}
-              title="Live Procedural JSON Engine Configurator"
-              aria-label="Open Procedural JSON Config Editor"
-              className={`h-6 sm:h-7 w-5 sm:w-auto px-0 sm:px-2 rounded border flex items-center justify-center gap-1 text-[11px] font-mono transition-colors cursor-pointer shrink-0 ${
-                isJsonEditorOpen
-                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                  : 'bg-zinc-900 hover:bg-zinc-800 border-cyan-400/25 text-cyan-300'
-              }`}
-            >
-              <Code2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-              <span className="hidden sm:inline">JSON</span>
-            </button>
-          )}
-
-          {isForestGames && (
-          <button
-            type="button"
-            data-testid="toggle-menu-btn"
-            onClick={() => {
-              AudioService.playUiClick('tap');
-              setIsMenuOpen((prev) => {
-                const next = !prev;
-                if (next) {
-                  setIsScaleAtlasOpen(false);
-                  setIsOpticsOpen(false);
-                  setIsInfographicExpanded(false);
-                }
-                return next;
-              });
-            }}
-            aria-expanded={isMenuOpen}
-            aria-label={isMenuOpen ? 'Close Island Menu' : 'Open Island Menu'}
-            className={`${isAdvancedMode ? 'h-6 sm:h-7 w-6 sm:w-auto px-0 sm:px-2' : 'h-7 px-2'} rounded border flex items-center justify-center gap-1 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-              isMenuOpen
-                ? 'bg-sky-500/20 border-sky-400/60 text-zinc-100'
-                : 'bg-zinc-900 hover:bg-zinc-800 border-white/12 text-zinc-100'
-            }`}
-          >
-            {isMenuOpen ? (
-              <X className="w-3.5 h-3.5 text-sky-400" />
-            ) : (
-              <Menu className="w-3.5 h-3.5 text-sky-400" />
-            )}
-            <span className={isAdvancedMode ? 'hidden sm:inline' : 'inline truncate max-w-[74px] sm:max-w-none'}>
-              {activeMode === 'sanctuary' ? 'Island' : currentZone.title}
-            </span>
-          </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="toggle-pause-btn"
-            onClick={toggleGamePause}
-            title={isGamePaused ? 'Resume Simulation [P]' : 'Pause & Hibernate Simulation [P]'}
-            aria-label={isGamePaused ? 'Resume simulation' : 'Pause simulation'}
-            aria-pressed={isGamePaused}
-            className={`${isAdvancedMode ? 'w-6 h-6 sm:w-7 sm:h-7' : 'w-7 h-7'} flex items-center justify-center rounded border transition-colors cursor-pointer shrink-0 ${
-              isGamePaused
-                ? 'bg-amber-500/25 border-amber-400/60 text-amber-200 hover:bg-amber-500/35'
-                : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-white/10'
-            }`}
-          >
-            {isGamePaused ? (
-              <Play className="w-3.5 h-3.5 text-amber-300" />
-            ) : (
-              <Pause className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
-            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-            className="hidden md:flex w-7 h-7 items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 transition-colors cursor-pointer shrink-0"
-          >
-            {isMuted ? (
-              <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            data-testid="open-settings-btn"
-            onClick={() => {
-              AudioService.playUiClick('tap');
-              openSettingsModal('gameplay');
-            }}
-            title="Settings"
-            aria-label="Open Settings"
-            className={`${isAdvancedMode ? 'w-5 h-6 sm:w-7 sm:h-7' : 'w-7 h-7'} flex items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 transition-colors cursor-pointer shrink-0`}
-          >
-            <SettingsIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            data-testid="open-about-btn"
-            onClick={() => {
-              if (isCapytorioGame) {
-                const target = resolveContextualHelpPediaTarget({
-                  drawerTab: capytorioDrawerTab,
-                  activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
-                  inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
-                  inspectedTile: capytorioSnap?.inspectedTile ?? null,
-                  fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
-                  fallbackContextInfo: null,
-                });
-                if (target.isContextual) {
+        {/* RIGHT FLOATING PILL CLUSTER: Always Visible in One Consistent Style */}
+        <div
+          data-testid="collapsed-top-right-bar"
+          className="flex items-center gap-1.5 shrink-0 pointer-events-auto"
+        >
+          {isCapytorioGame &&
+            capytorioSnap &&
+            !webglError &&
+            !isSettingsOpen &&
+            !isPediaOpen &&
+            !isPrivacyOpen &&
+            !isTermsOpen &&
+            !isFeedbackOpen &&
+            !isJsonEditorOpen && (
+              <button
+                type="button"
+                data-testid="capytorio-drawer-tech-btn"
+                title="Technology Research"
+                onClick={() => {
                   AudioService.playCapytorioUiClick('tool');
-                  openCapytorioPedia(target.entryId, target.contextInfo);
-                  return;
-                }
-              }
-              AudioService.playUiClick('tap');
-              openCapytorioPedia(CAPYPEDIA_ABOUT_ENTRY_ID, null);
-            }}
-            title="Capypedia · About CapyGame & Tutorials"
-            aria-label="Open Capypedia, About CapyGame and Help"
-            className={`${isAdvancedMode ? 'w-5 h-6 sm:w-7 sm:h-7' : 'h-7 px-1.5 sm:px-2 gap-1'} flex items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10 text-[11px] font-medium transition-colors cursor-pointer shrink-0`}
-          >
-            <HelpCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300 shrink-0" />
-            {!isAdvancedMode && <span className="hidden md:inline">Help</span>}
-          </button>
+                  setIsTopBarVisible(false);
+                  setCapytorioDrawerTab((prev) => (prev === 'tech' ? 'none' : 'tech'));
+                }}
+                className={`h-7 px-2 rounded-md border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                  capytorioDrawerTab === 'tech'
+                    ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
+                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+                }`}
+              >
+                <span>Tech</span>
+                <span className="opacity-80 tabular-nums">
+                  {Math.round(capytorioSnap.activeTechProgress * 100)}%
+                </span>
+              </button>
+            )}
 
           {isAdvancedMode && gameSettings.showFpsButton !== false && (
             <button
@@ -5472,6 +5227,7 @@ export const CapyGameView: React.FC = () => {
               data-testid="top-right-fps-btn"
               onClick={() => {
                 AudioService.playUiClick('tap');
+                setIsTopBarVisible(false);
                 setIsPerfLogOpen((prev) => {
                   const next = !prev;
                   if (next) {
@@ -5486,11 +5242,11 @@ export const CapyGameView: React.FC = () => {
               aria-expanded={isPerfLogOpen}
               aria-label="Open 60 FPS Performance Log"
               title="Live 60 FPS Telemetry & Frame-Drop Alert Log"
-              className={`h-6 sm:h-7 px-1 sm:px-2 rounded border flex items-center gap-0.5 sm:gap-1 text-[9px] sm:text-[10px] font-mono font-semibold tabular-nums transition-colors cursor-pointer shrink-0 ${
+              className={`h-7 px-2 rounded-md border flex items-center gap-1 text-[10px] font-mono font-semibold tabular-nums shadow-lg transition-colors cursor-pointer shrink-0 ${
                 isPerfLogOpen
                   ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
                   : perfLog.liveFps >= 55
-                    ? 'bg-zinc-900 hover:bg-zinc-800 border-emerald-400/35 text-emerald-300'
+                    ? 'bg-zinc-950/90 hover:bg-zinc-900 border-emerald-400/35 text-emerald-300'
                     : perfLog.liveFps >= 40
                       ? 'bg-amber-950/90 hover:bg-amber-900/90 border-amber-400/50 text-amber-200'
                       : 'bg-rose-950/90 hover:bg-rose-900/90 border-rose-500/60 text-rose-200'
@@ -5504,7 +5260,7 @@ export const CapyGameView: React.FC = () => {
               {perfLog.alertCount > 0 && (
                 <span
                   data-testid="fps-alert-count-badge"
-                  className="px-0.5 sm:px-1 rounded bg-rose-500/25 border border-rose-400/50 text-rose-200 text-[8px] sm:text-[9px] leading-tight"
+                  className="px-1 rounded bg-rose-500/25 border border-rose-400/50 text-rose-200 text-[9px] leading-tight"
                 >
                   !{perfLog.alertCount}
                 </span>
@@ -5512,113 +5268,330 @@ export const CapyGameView: React.FC = () => {
             </button>
           )}
 
-          <button
-            type="button"
-            data-testid="toggle-fullscreen-btn"
-            onClick={handleToggleFullscreen}
-            aria-pressed={isFullscreen}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            className="hidden md:flex w-7 h-7 items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10 transition-colors cursor-pointer shrink-0"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-300" />
-            ) : (
-              <Maximize2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-            )}
-          </button>
+          {isCapytorioGame &&
+          capytorioSnap &&
+          !webglError &&
+          !isSettingsOpen &&
+          !isPediaOpen &&
+          !isPrivacyOpen &&
+          !isTermsOpen &&
+          !isFeedbackOpen &&
+          !isJsonEditorOpen ? (
+            <button
+              type="button"
+              data-testid="capytorio-drawer-pedia-btn"
+              title="Capypedia & Help [Alt + Left-Click anything]"
+              aria-label="Open Capypedia and Help"
+              onClick={() => {
+                AudioService.playCapytorioUiClick('tool');
+                setIsTopBarVisible(false);
+                const target = resolveContextualHelpPediaTarget({
+                  drawerTab: capytorioDrawerTab,
+                  activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
+                  inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
+                  inspectedTile: capytorioSnap?.inspectedTile ?? null,
+                  fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
+                  fallbackContextInfo: null,
+                });
+                openCapytorioPedia(target.entryId, target.contextInfo);
+              }}
+              className="h-7 px-2 rounded-md border text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100"
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+              <span>Help</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="open-about-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                setIsTopBarVisible(false);
+                openCapytorioPedia(CAPYPEDIA_ABOUT_ENTRY_ID, null);
+              }}
+              title="Capypedia · About CapyGame & Tutorials"
+              aria-label="Open Capypedia, About CapyGame and Tutorials"
+              className="h-7 px-2 rounded-md bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-zinc-100 text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Help</span>
+            </button>
+          )}
 
           <button
             type="button"
-            data-testid="hide-top-bar-btn"
+            data-testid="reveal-top-bar-btn"
+            aria-expanded={isTopBarVisible}
+            aria-haspopup="menu"
             onClick={() => {
-              AudioService.playUiClick('back');
-              setIsTopBarVisible(false);
-              setIsScaleAtlasOpen(false);
-              setIsOpticsOpen(false);
-              setIsInfographicExpanded(false);
-              setIsMenuOpen(false);
-              setIsPerfLogOpen(false);
+              AudioService.playUiClick(isTopBarVisible ? 'back' : 'tap');
+              setIsTopBarVisible((prev) => {
+                const next = !prev;
+                if (next) {
+                  setIsScaleAtlasOpen(false);
+                  setIsOpticsOpen(false);
+                  setIsInfographicExpanded(false);
+                  setIsPerfLogOpen(false);
+                  setIsMenuOpen(false);
+                }
+                return next;
+              });
             }}
-            title="Hide Top Bar"
-            aria-label="Hide Top Bar"
-            className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 transition-colors cursor-pointer shrink-0"
+            title={isTopBarVisible ? 'Close Menu' : 'Open Menu'}
+            aria-label={isTopBarVisible ? 'Close Menu' : 'Open Menu'}
+            className={`h-7 px-2 rounded-md border text-[11px] font-medium flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+              isTopBarVisible
+                ? 'bg-sky-500/20 border-sky-400/55 text-sky-100'
+                : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+            }`}
           >
-            <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            {isTopBarVisible ? (
+              <X className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            ) : (
+              <Menu className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            )}
+            <span>Menu</span>
           </button>
         </div>
       </nav>
-      )}
 
-      {/* CAPYTORIO MENU STRIP (World & Alt tucked cleanly inside the Menu when expanded) */}
-      {isTopBarVisible &&
-        isCapytorioGame &&
-        !universeScale.active &&
-        capytorioSnap &&
-        capytorioDrawerTab === 'none' &&
-        !webglError &&
-        !isSettingsOpen &&
-        !isPediaOpen &&
-        !isPrivacyOpen &&
-        !isTermsOpen &&
-        !isFeedbackOpen &&
-        !isJsonEditorOpen && (
+      {/* COMPACT RIGHT-ALIGNED DROPDOWN MENU (Single Unified Floating Style) */}
+      {isTopBarVisible && (
+        <>
           <div
-            data-testid="capytorio-menu-strip"
-            aria-label="Capytorio Menu Actions"
-            className="fixed top-[calc(48px+var(--sat))] right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto flex items-center gap-1 p-1 rounded-lg bg-zinc-950/95 border border-white/15 shadow-xl"
+            aria-hidden="true"
+            onClick={() => {
+              AudioService.playUiClick('back');
+              setIsTopBarVisible(false);
+            }}
+            className="fixed inset-0 z-[39] pointer-events-auto"
+          />
+          <div
+            role="menu"
+            data-testid="top-menu-dropdown"
+            aria-label="CapyGame Menu"
+            className="fixed top-[calc(2.65rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-40 w-[238px] max-w-[calc(100vw-1rem)] rounded-xl bg-zinc-950/95 border border-white/15 shadow-2xl backdrop-blur-md p-2 flex flex-col gap-2 pointer-events-auto"
           >
-            <button
-              type="button"
-              data-testid="capytorio-drawer-worldgen-btn"
-              title="Factorio World Generator (Seed, Exchange String, Biomes & 6 Resources)"
-              onClick={() => {
-                AudioService.playCapytorioUiClick('tool');
-                setIsTopBarVisible(false);
-                setCapytorioDrawerTab('worldgen');
-              }}
-              className="h-7 px-2.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-zinc-100 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            {/* 3-Game Standalone Switcher */}
+            <div
+              role="group"
+              data-testid="game-mode-switcher"
+              aria-label="Select Game Mode"
+              className="grid grid-cols-3 gap-0.5 rounded-lg bg-zinc-900/90 border border-white/10 p-0.5"
             >
-              <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>World</span>
-            </button>
+              <button
+                type="button"
+                data-testid="game-switcher-infinite-zoom"
+                aria-pressed={isPureInfiniteZoom}
+                onClick={() => {
+                  setIsTopBarVisible(false);
+                  handleSwitchTopLevelGame('infinite_zoom');
+                }}
+                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isPureInfiniteZoom
+                    ? 'bg-sky-500/25 text-sky-200 border border-sky-400/55'
+                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
+                }`}
+              >
+                Zoom
+              </button>
+              <button
+                type="button"
+                data-testid="game-switcher-forest-games"
+                aria-pressed={isForestGames}
+                onClick={() => {
+                  setIsTopBarVisible(false);
+                  handleSwitchTopLevelGame('forest_games');
+                }}
+                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isForestGames
+                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/55'
+                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
+                }`}
+              >
+                Forest
+              </button>
+              <button
+                type="button"
+                data-testid="game-switcher-capytorio"
+                aria-pressed={isCapytorioGame}
+                onClick={() => {
+                  setIsTopBarVisible(false);
+                  handleSwitchTopLevelGame('capytorio');
+                }}
+                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isCapytorioGame
+                    ? 'bg-amber-500/25 text-amber-200 border border-amber-400/55'
+                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
+                }`}
+              >
+                Capytorio
+              </button>
+            </div>
 
-            <button
-              type="button"
-              data-testid="capytorio-alt-mode-btn"
-              aria-pressed={capytorioSnap.altModeEnabled}
-              title={
-                capytorioSnap.altModeEnabled
-                  ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
-                  : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
-              }
-              onClick={capytorioHudActions.onToggleAltMode}
-              className={`h-7 px-2.5 rounded border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                capytorioSnap.altModeEnabled
-                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                  : 'bg-zinc-900 hover:bg-zinc-800 border-white/12 text-zinc-300'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5 shrink-0" />
-              <span>Alt: {capytorioSnap.altModeEnabled ? 'ON' : 'OFF'}</span>
-            </button>
+            {/* Capytorio Quick Actions (World Generator & Alt-Mode) */}
+            {isCapytorioGame && !universeScale.active && capytorioSnap && (
+              <div className="flex flex-col gap-1 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  data-testid="capytorio-drawer-worldgen-btn"
+                  title="Factorio World Generator (Seed, Exchange String, Biomes & 6 Resources)"
+                  onClick={() => {
+                    AudioService.playCapytorioUiClick('tool');
+                    setIsTopBarVisible(false);
+                    setCapytorioDrawerTab('worldgen');
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-zinc-100 text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>World Generator</span>
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              data-testid="capytorio-menu-settings-btn"
-              title="Open Capytorio Settings"
-              onClick={() => {
-                AudioService.playCapytorioUiClick('tool');
-                setIsTopBarVisible(false);
-                openSettingsModal('capytorio');
-              }}
-              className="h-7 px-2.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-zinc-200 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-            >
-              <Factory className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Factory Settings</span>
-            </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-alt-mode-btn"
+                  aria-pressed={capytorioSnap.altModeEnabled}
+                  title={
+                    capytorioSnap.altModeEnabled
+                      ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
+                      : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
+                  }
+                  onClick={capytorioHudActions.onToggleAltMode}
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer transition-colors ${
+                    capytorioSnap.altModeEnabled
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>Alt-Mode</span>
+                  </span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider">
+                    {capytorioSnap.altModeEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Advanced Telemetry & JSON Configurator (when Advanced Mode is enabled) */}
+            {isAdvancedMode && (
+              <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between px-2 py-1 rounded-md bg-zinc-900/70 border border-white/8 text-[10px] font-mono tabular-nums">
+                  <span data-testid="stat-dna" className="text-emerald-300 font-semibold">
+                    {stats.dna} DNA
+                  </span>
+                  {activeMode !== 'capytorio' && (
+                    <span data-testid="stat-coins" className="text-amber-300 font-semibold">
+                      {stats.coins ?? 0}c
+                    </span>
+                  )}
+                  {universeScale.active && (
+                    <span data-testid="top-bar-epoch-badge" className="text-cyan-300">
+                      T+{universeScale.cosmicAgeGyr.toFixed(2)} Gyr
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-json-editor-btn"
+                  onClick={() => {
+                    setIsTopBarVisible(false);
+                    handleOpenJsonEditor();
+                  }}
+                  title="Live Procedural JSON Engine Configurator"
+                  aria-label="Open Procedural JSON Config Editor"
+                  className={`h-8 px-2.5 rounded-lg border flex items-center gap-2 text-xs font-mono transition-colors cursor-pointer ${
+                    isJsonEditorOpen
+                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-cyan-400/25 text-cyan-300'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>JSON Config</span>
+                </button>
+              </div>
+            )}
+
+            {/* Universal Controls (Pause, Audio, Fullscreen, Settings — zero duplicate Help/Settings) */}
+            <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2">
+              <button
+                type="button"
+                data-testid="toggle-pause-btn"
+                onClick={toggleGamePause}
+                title={isGamePaused ? 'Resume Simulation [P]' : 'Pause & Hibernate Simulation [P]'}
+                aria-label={isGamePaused ? 'Resume simulation' : 'Pause simulation'}
+                aria-pressed={isGamePaused}
+                className={`h-8 px-2 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  isGamePaused
+                    ? 'bg-amber-500/25 border-amber-400/60 text-amber-200 hover:bg-amber-500/35'
+                    : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border-white/10'
+                }`}
+              >
+                {isGamePaused ? (
+                  <Play className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{isGamePaused ? 'Resume' : 'Pause'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-settings-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setIsTopBarVisible(false);
+                  openSettingsModal(isCapytorioGame ? 'capytorio' : 'gameplay');
+                }}
+                title="Settings"
+                aria-label="Open Settings"
+                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
+                aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              >
+                {isMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{isMuted ? 'Muted' : 'Sound'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-fullscreen-btn"
+                onClick={() => {
+                  setIsTopBarVisible(false);
+                  handleToggleFullscreen();
+                }}
+                aria-pressed={isFullscreen}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{isFullscreen ? 'Window' : 'Full'}</span>
+              </button>
+            </div>
           </div>
-        )}
+        </>
+      )}
 
       {/* TOP-ANCHORED PERFORMANCE LOG POPOVER (Lazily Loaded) */}
       {isPerfLogOpen && (
@@ -6303,7 +6276,7 @@ export const CapyGameView: React.FC = () => {
           <Suspense fallback={null}>
             <LazyCapytorioHud
               snap={capytorioSnap}
-              isTopBarVisible={isTopBarVisible}
+              isTopBarVisible={false}
               telemetryStore={telemetryStore}
               isPaused={isGamePaused}
               onTogglePause={toggleGamePause}
