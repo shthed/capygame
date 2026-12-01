@@ -348,6 +348,94 @@ export function computeOrbitalZoomThrottleStep(
   return Math.round(nextTarget * 1000) / 1000;
 }
 
+function smoothRamp01(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Computes the continuous exponential surface zoom rate (`d(ln dist)/dt`) when holding
+ * Zoom Out (`direction = -1`) or Zoom In (`direction = 1`).
+ * - Zoom Out ramps smoothly from responsive framing up to fast regional/orbital climb.
+ * - Zoom In dives rapidly and smoothly from high altitude (up to 234 km) right down to ground level.
+ */
+export function computeContinuousSurfaceZoomRate(
+  direction: -1 | 1,
+  holdElapsedSec: number,
+  currentDist: number
+): number {
+  const safeHold = Number.isFinite(holdElapsedSec) ? Math.max(0, holdElapsedSec) : 0;
+  const safeDist = Number.isFinite(currentDist) && currentDist > 0 ? currentDist : 1.0;
+
+  if (direction === -1) {
+    // Outward climb: gentle initial ramp for framing, accelerating smoothly to reach orbit handoff
+    const ramp = smoothRamp01(safeHold / 0.85);
+    const highAltBoost = safeDist > 12 ? 1.25 : 1.0;
+    return (1.45 + 3.85 * ramp) * highAltBoost;
+  }
+
+  // Inward dive back to ground level
+  if (safeDist <= 2.2) {
+    const groundRamp = smoothRamp01(safeHold / 0.35);
+    return -(1.15 + 0.65 * groundRamp);
+  }
+  const diveRamp = 0.55 + 0.45 * smoothRamp01(safeHold / 0.14);
+  if (safeDist > 40) {
+    return -10.8 * diveRamp;
+  }
+  // Smooth ease as we approach ground level [2.2 .. 40]
+  const frac = Math.max(0, Math.min(1, (Math.log(safeDist) - Math.log(2.2)) / (Math.log(40) - Math.log(2.2))));
+  return -(3.6 + 7.2 * frac) * diveRamp;
+}
+
+/**
+ * Computes smooth signed `log10(m)/sec` speed while holding Zoom Out (`-1`, toward Multiverse)
+ * or Zoom In (`+1`, rapidly returning to ground level while showing every intervening scale).
+ */
+export function computeContinuousSpaceZoomLogSpeed(
+  direction: -1 | 1,
+  currentLogMeters: number,
+  targetGroundLog: number,
+  holdElapsedSec: number,
+  maxLogMeters: number = 30.0,
+  minLogMeters: number = -35.0
+): number {
+  const safeLog = Number.isFinite(currentLogMeters) ? currentLogMeters : targetGroundLog;
+  const safeHold = Number.isFinite(holdElapsedSec) ? Math.max(0, holdElapsedSec) : 0;
+
+  if (direction === -1) {
+    const remaining = maxLogMeters - safeLog;
+    if (remaining <= 0.002) return 0;
+    const ramp = 0.3 + 0.7 * smoothRamp01(safeHold / 0.32);
+    const feather = remaining < 2.2 ? Math.max(0.18, remaining / 2.2) : 1.0;
+    return Math.max(0.85, 13.8 * ramp * feather);
+  }
+
+  // Holding Zoom In (+1): above ground, race smoothly all the way back through every scale to ground level
+  const aboveGround = safeLog - targetGroundLog;
+  if (aboveGround > 0.004) {
+    const ramp = 0.5 + 0.5 * smoothRamp01(safeHold / 0.12);
+    let baseMag: number;
+    if (aboveGround >= 10.0) {
+      baseMag = 17.5;
+    } else if (aboveGround >= 2.5) {
+      const t = (aboveGround - 2.5) / 7.5;
+      baseMag = 7.4 + 10.1 * t;
+    } else {
+      const t = aboveGround / 2.5;
+      baseMag = 4.8 + 2.6 * t;
+    }
+    return -baseMag * ramp;
+  }
+
+  // Already at or below ground in Infinite Zoom: continue smoothly down into micro/quantum/Planck
+  const remainingMicro = safeLog - minLogMeters;
+  if (remainingMicro <= 0.002) return 0;
+  const microRamp = 0.3 + 0.7 * smoothRamp01(safeHold / 0.35);
+  const microFeather = remainingMicro < 2.2 ? Math.max(0.18, remainingMicro / 2.2) : 1.0;
+  return -Math.max(0.85, 11.2 * microRamp * microFeather);
+}
+
 /**
  * Computes cumulative orbital spiral angle in radians across `UNIVERSE_SCALE_BANDS`
  * so flying smoothly through any zoom band completes an exact full 360° (2π rad) circle.

@@ -82,6 +82,13 @@ import {
   readInitialLocationRoute,
   resolveUniverseBandForLogMeters,
 } from '../engine/UrlHashRoute';
+import {
+  persistGameWindowState,
+  readPersistedGameWindowState,
+  shouldSkipPersistedWindowRestore,
+  type PersistedGameWindowState,
+  type PersistedPediaCategory,
+} from '../engine/WindowUiState';
 import type {
   CapytorioLuaCatalogInfo,
   CapytorioRecipeId,
@@ -331,38 +338,60 @@ export const CapyGameView: React.FC = () => {
     y: null,
   });
   const wasPointerLockedRef = useRef<boolean>(false);
+  const initialWindowStateRef = useRef<PersistedGameWindowState | null | undefined>(undefined);
+  if (initialWindowStateRef.current === undefined) {
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    initialWindowStateRef.current = shouldSkipPersistedWindowRestore(search)
+      ? null
+      : readPersistedGameWindowState();
+  }
+  const initialWindowState = initialWindowStateRef.current;
+
   const [activeMode, setActiveMode] = useState<PlayStyle>(() => {
     const hashRoute = readInitialLocationRoute();
     if (hashRoute?.kind === 'factory') return 'capytorio';
     if (hashRoute?.kind === 'forest') return hashRoute.subMode;
     return stats.selectedPlayStyle || 'sanctuary';
   });
-  const [activeTab, setActiveTab] = useState<DockTab>('modes');
+  const [activeTab, setActiveTab] = useState<DockTab>(
+    () => initialWindowState?.dockTab ?? 'modes'
+  );
   const [capytorioSnap, setCapytorioSnap] = useState<CapytorioUiSnapshot | null>(null);
   const capytorioSnapRef = useRef<CapytorioUiSnapshot | null>(null);
   capytorioSnapRef.current = capytorioSnap;
-  const [capytorioDrawerTab, setCapytorioDrawerTab] = useState<CapytorioDrawerTab>('none');
+  const [capytorioDrawerTab, setCapytorioDrawerTab] = useState<CapytorioDrawerTab>(
+    () => initialWindowState?.capytorioDrawerTab ?? 'none'
+  );
   const [capytorioPediaEntryId, setCapytorioPediaEntryId] = useState<string>(
     CAPYPEDIA_ABOUT_ENTRY_ID
+  );
+  const [capytorioPediaCategory, setCapytorioPediaCategory] = useState<PersistedPediaCategory>(
+    () => initialWindowState?.pediaCategory ?? 'all'
   );
   const [capytorioPediaContextInfo, setCapytorioPediaContextInfo] =
     useState<CapytorioTileInspection | null>(null);
   const [capytorioSearchFocusNonce, setCapytorioSearchFocusNonce] = useState<number>(0);
   const [pediaSearchFocusNonce, setPediaSearchFocusNonce] = useState<number>(0);
-  const [isPediaOpen, setIsPediaOpen] = useState<boolean>(false);
+  const [isPediaOpen, setIsPediaOpen] = useState<boolean>(
+    () => initialWindowState?.isPediaOpen ?? false
+  );
   const isPediaOpenRef = useRef<boolean>(false);
   isPediaOpenRef.current = isPediaOpen;
-  const [capytorioCraftGroup, setCapytorioCraftGroup] =
-    useState<CapytorioCraftGroupTab>('logistics');
-  const [selectedCraftRecipeId, setSelectedCraftRecipeId] =
-    useState<CapytorioRecipeId>('iron_gear_wheel');
+  const [capytorioCraftGroup, setCapytorioCraftGroup] = useState<CapytorioCraftGroupTab>(
+    () => (initialWindowState?.capytorioCraftGroup as CapytorioCraftGroupTab) ?? 'logistics'
+  );
+  const [selectedCraftRecipeId, setSelectedCraftRecipeId] = useState<CapytorioRecipeId>(
+    () => (initialWindowState?.selectedCraftRecipeId as CapytorioRecipeId) ?? 'iron_gear_wheel'
+  );
   const [capytorioPointerHoverActive, setCapytorioPointerHoverActive] = useState<boolean>(false);
   const [capytorioClipboardMoveMode, setCapytorioClipboardMoveMode] = useState<boolean>(false);
   const capytorioClipboardMoveModeRef = useRef<boolean>(false);
   capytorioClipboardMoveModeRef.current = capytorioClipboardMoveMode;
   const isSpaceHeldRef = useRef<boolean>(false);
   const syncMoveInputRef = useRef<(() => void) | null>(null);
-  const [isTopBarVisible, setIsTopBarVisible] = useState<boolean>(false);
+  const [isTopBarVisible, setIsTopBarVisible] = useState<boolean>(
+    () => initialWindowState?.isTopBarVisible ?? false
+  );
   const pauseControllerRef = useRef<GamePauseController>(new GamePauseController());
   const [isGamePaused, setIsGamePaused] = useState<boolean>(false);
   const isGamePausedRef = useRef<boolean>(false);
@@ -417,9 +446,15 @@ export const CapyGameView: React.FC = () => {
     setCapytorioPediaContextInfo(null);
   }, []);
 
-  const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
-  const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(false);
-  const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(false);
+  const [isMenuOpen, setIsMenuOpen] = useState<boolean>(
+    () => initialWindowState?.isMenuOpen ?? false
+  );
+  const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(
+    () => initialWindowState?.isDockCollapsed ?? false
+  );
+  const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(
+    () => initialWindowState?.isInfographicExpanded ?? false
+  );
   const [allFeaturesUnlocked, setAllFeaturesUnlocked] = useState<boolean>(() =>
     isSurfaceUrlHashRoute(readInitialLocationRoute())
   );
@@ -457,17 +492,31 @@ export const CapyGameView: React.FC = () => {
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
   const [starterTutorialSnap, setStarterTutorialSnap] =
     useState<StarterTutorialSnapshot | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('gameplay');
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(
+    () => initialWindowState?.isSettingsOpen ?? false
+  );
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>(
+    () => initialWindowState?.settingsTab ?? 'gameplay'
+  );
   const openSettingsModal = useCallback((tab: SettingsTabId = 'gameplay') => {
     setSettingsInitialTab(tab);
     setIsSettingsOpen(true);
   }, []);
-  const [isPrivacyOpen, setIsPrivacyOpen] = useState<boolean>(false);
-  const [isTermsOpen, setIsTermsOpen] = useState<boolean>(false);
-  const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
-  const [isBountiesOpen, setIsBountiesOpen] = useState<boolean>(false);
-  const [isJsonEditorOpen, setIsJsonEditorOpen] = useState<boolean>(false);
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState<boolean>(
+    () => initialWindowState?.isPrivacyOpen ?? false
+  );
+  const [isTermsOpen, setIsTermsOpen] = useState<boolean>(
+    () => initialWindowState?.isTermsOpen ?? false
+  );
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(
+    () => initialWindowState?.isFeedbackOpen ?? false
+  );
+  const [isBountiesOpen, setIsBountiesOpen] = useState<boolean>(
+    () => initialWindowState?.isBountiesOpen ?? false
+  );
+  const [isJsonEditorOpen, setIsJsonEditorOpen] = useState<boolean>(
+    () => initialWindowState?.isJsonEditorOpen ?? false
+  );
   const [isFirstRunSetupOpen, setIsFirstRunSetupOpen] = useState<boolean>(() => {
     try {
       if (
@@ -479,9 +528,11 @@ export const CapyGameView: React.FC = () => {
     } catch {
       // ignore
     }
-    return false;
+    return initialWindowState?.isFirstRunSetupOpen ?? false;
   });
-  const [firstRunTab, setFirstRunTab] = useState<'pilot' | 'vessel' | 'universe'>('pilot');
+  const [firstRunTab, setFirstRunTab] = useState<'pilot' | 'vessel' | 'universe'>(
+    () => initialWindowState?.firstRunTab ?? 'pilot'
+  );
   const firstRunSetupOpenRef = useRef<boolean>(isFirstRunSetupOpen);
   firstRunSetupOpenRef.current = isFirstRunSetupOpen;
   const [proceduralConfig, setProceduralConfig] = useState<ProceduralGameConfig>(() =>
@@ -567,9 +618,15 @@ export const CapyGameView: React.FC = () => {
     deviceMemoryGb: null,
     lowMemoryModeActive: false,
   });
-  const [isPerfLogOpen, setIsPerfLogOpen] = useState<boolean>(false);
-  const [isDebugReportOpen, setIsDebugReportOpen] = useState<boolean>(false);
-  const [debugReportMode, setDebugReportMode] = useState<'summary' | 'analysis' | 'detail'>('summary');
+  const [isPerfLogOpen, setIsPerfLogOpen] = useState<boolean>(
+    () => initialWindowState?.isPerfLogOpen ?? false
+  );
+  const [isDebugReportOpen, setIsDebugReportOpen] = useState<boolean>(
+    () => initialWindowState?.isDebugReportOpen ?? false
+  );
+  const [debugReportMode, setDebugReportMode] = useState<'summary' | 'analysis' | 'detail'>(
+    () => initialWindowState?.debugReportMode ?? 'summary'
+  );
   const [debugReportText, setDebugReportText] = useState<string>('');
   const [selectedSnippet, setSelectedSnippet] = useState<string>('');
   const [isReportCopied, setIsReportCopied] = useState<boolean>(false);
@@ -694,15 +751,161 @@ export const CapyGameView: React.FC = () => {
     },
   });
 
-  const [isScaleAtlasOpen, setIsScaleAtlasOpen] = useState<boolean>(false);
-  const [isStickerBookOpen, setIsStickerBookOpen] = useState<boolean>(false);
+  const [isScaleAtlasOpen, setIsScaleAtlasOpen] = useState<boolean>(
+    () => initialWindowState?.isScaleAtlasOpen ?? false
+  );
+  const [isStickerBookOpen, setIsStickerBookOpen] = useState<boolean>(
+    () => initialWindowState?.isStickerBookOpen ?? false
+  );
   const [isSpokenScaleCardsEnabled, setIsSpokenScaleCardsEnabled] = useState<boolean>(false);
   const discoveredSpecimensRef = useRef(stats.discoveredForestSpecimens ?? []);
   discoveredSpecimensRef.current = stats.discoveredForestSpecimens ?? [];
-  const [isOpticsOpen, setIsOpticsOpen] = useState<boolean>(false);
+  const [isOpticsOpen, setIsOpticsOpen] = useState<boolean>(
+    () => initialWindowState?.isOpticsOpen ?? false
+  );
   const [liveZoomThumbnails, setLiveZoomThumbnails] = useState<
     Partial<Record<UniverseScaleBandId, string>>
   >({});
+
+  // Restore saved Capypedia entry ID (kept as effect so capytorioPediaEntryId defaults cleanly),
+  // saved manual tutorial step, and any saved Capytorio inspected tile once the engine is ready.
+  const windowStateHydratedRef = useRef<boolean>(false);
+  const pendingRestoredInspectTileRef = useRef<{ gx: number; gz: number } | null>(
+    initialWindowState?.capytorioDrawerTab === 'inspect' &&
+      initialWindowState.inspectedTileGx !== null &&
+      initialWindowState.inspectedTileGz !== null
+      ? { gx: initialWindowState.inspectedTileGx, gz: initialWindowState.inspectedTileGz }
+      : null
+  );
+
+  useEffect(() => {
+    const saved = initialWindowStateRef.current;
+    if (!saved) {
+      windowStateHydratedRef.current = true;
+      return;
+    }
+    if (saved.pediaEntryId && saved.pediaEntryId !== CAPYPEDIA_ABOUT_ENTRY_ID) {
+      setCapytorioPediaEntryId(saved.pediaEntryId);
+    }
+    if (saved.activeTutorialId) {
+      const savedTutId = saved.activeTutorialId;
+      const savedStep = saved.activeTutorialStepIndex;
+      let cancelled = false;
+      void import('../engine/TutorialCatalog')
+        .then((mod) => {
+          if (cancelled) return;
+          const tut = mod.getTutorialById(savedTutId);
+          if (!tut) return;
+          setActiveTutorial({
+            tutorialId: tut.id,
+            stepIndex: mod.clampTutorialStepIndex(tut, savedStep),
+          });
+        })
+        .catch(() => {
+          // Ignore tutorial restore failure
+        });
+      windowStateHydratedRef.current = true;
+      return () => {
+        cancelled = true;
+      };
+    }
+    windowStateHydratedRef.current = true;
+  }, []);
+
+  // Re-inspect a persisted Capytorio tile once the factory snapshot becomes available
+  useEffect(() => {
+    const pending = pendingRestoredInspectTileRef.current;
+    if (!pending || !capytorioSnap || !managerRef.current) return;
+    pendingRestoredInspectTileRef.current = null;
+    if (capytorioDrawerTabRef.current === 'inspect') {
+      const restored = managerRef.current.inspectCapytorioTileAt(pending.gx, pending.gz);
+      if (!restored) {
+        setCapytorioDrawerTab('none');
+      }
+    }
+  }, [capytorioSnap]);
+
+  const skipWindowStatePersistRef = useRef<boolean>(false);
+  const flushWindowUiStateRef = useRef<() => void>(() => {});
+  const inspectedTileGx = capytorioSnap?.inspectedTile?.gx ?? null;
+  const inspectedTileGz = capytorioSnap?.inspectedTile?.gz ?? null;
+
+  const persistCurrentWindowUiState = useCallback(() => {
+    if (skipWindowStatePersistRef.current) return;
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    if (shouldSkipPersistedWindowRestore(search)) return;
+    persistGameWindowState({
+      version: 1,
+      updatedAtMs: Date.now(),
+      isTopBarVisible,
+      isPediaOpen,
+      pediaEntryId: capytorioPediaEntryId,
+      pediaCategory: capytorioPediaCategory,
+      isSettingsOpen,
+      settingsTab: settingsInitialTab,
+      capytorioDrawerTab,
+      capytorioCraftGroup,
+      selectedCraftRecipeId,
+      inspectedTileGx: capytorioDrawerTab === 'inspect' ? inspectedTileGx : null,
+      inspectedTileGz: capytorioDrawerTab === 'inspect' ? inspectedTileGz : null,
+      isMenuOpen,
+      dockTab: activeTab,
+      isDockCollapsed,
+      isScaleAtlasOpen,
+      isStickerBookOpen,
+      isOpticsOpen,
+      isInfographicExpanded,
+      isBountiesOpen,
+      isFirstRunSetupOpen,
+      firstRunTab,
+      activeTutorialId: activeTutorial?.tutorialId ?? null,
+      activeTutorialStepIndex: activeTutorial?.stepIndex ?? 0,
+      isPrivacyOpen,
+      isTermsOpen,
+      isFeedbackOpen,
+      isJsonEditorOpen,
+      isPerfLogOpen,
+      isDebugReportOpen,
+      debugReportMode,
+    });
+  }, [
+    isTopBarVisible,
+    isPediaOpen,
+    capytorioPediaEntryId,
+    capytorioPediaCategory,
+    isSettingsOpen,
+    settingsInitialTab,
+    capytorioDrawerTab,
+    capytorioCraftGroup,
+    selectedCraftRecipeId,
+    inspectedTileGx,
+    inspectedTileGz,
+    isMenuOpen,
+    activeTab,
+    isDockCollapsed,
+    isScaleAtlasOpen,
+    isStickerBookOpen,
+    isOpticsOpen,
+    isInfographicExpanded,
+    isBountiesOpen,
+    isFirstRunSetupOpen,
+    firstRunTab,
+    activeTutorial,
+    isPrivacyOpen,
+    isTermsOpen,
+    isFeedbackOpen,
+    isJsonEditorOpen,
+    isPerfLogOpen,
+    isDebugReportOpen,
+    debugReportMode,
+  ]);
+  flushWindowUiStateRef.current = persistCurrentWindowUiState;
+
+  useEffect(() => {
+    if (!windowStateHydratedRef.current) return;
+    persistCurrentWindowUiState();
+  }, [persistCurrentWindowUiState]);
+
   const [universeScale, setUniverseScale] = useState<UniverseScaleTelemetry>(() => {
     const hashRoute = readInitialLocationRoute();
     let skipCosmicInit = isSurfaceUrlHashRoute(hashRoute);
@@ -760,33 +963,56 @@ export const CapyGameView: React.FC = () => {
   });
 
   const mobileZoomHoldTimerRef = useRef<number | null>(null);
-  const mobileZoomRepeatRef = useRef<number | null>(null);
-  const stopMobileZoomHold = () => {
+  const mobileZoomContinuousActiveRef = useRef<boolean>(false);
+  const suppressNextZoomClickRef = useRef<boolean>(false);
+  const stopMobileZoomHold = useCallback(() => {
     if (mobileZoomHoldTimerRef.current !== null) {
       window.clearTimeout(mobileZoomHoldTimerRef.current);
       mobileZoomHoldTimerRef.current = null;
     }
-    if (mobileZoomRepeatRef.current !== null) {
-      window.clearInterval(mobileZoomRepeatRef.current);
-      mobileZoomRepeatRef.current = null;
+    if (mobileZoomContinuousActiveRef.current) {
+      mobileZoomContinuousActiveRef.current = false;
+      suppressNextZoomClickRef.current = true;
+      managerRef.current?.setContinuousZoomHold(0);
     }
-  };
+  }, []);
   const stepMobileZoom = (delta: number) => {
+    if (suppressNextZoomClickRef.current) {
+      suppressNextZoomClickRef.current = false;
+      return;
+    }
     const mgr = managerRef.current;
     if (!mgr) return;
     mgr.adjustZoom(delta);
     setUniverseScale(mgr.getUniverseScaleTelemetry());
   };
-  const startMobileZoomHold = (delta: number) => {
+  const startMobileZoomHold = (
+    delta: number,
+    e?: React.PointerEvent<HTMLButtonElement>
+  ) => {
     stopMobileZoomHold();
+    suppressNextZoomClickRef.current = false;
+    if (e) {
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture failure for synthetic events
+      }
+    }
+    const holdDir: -1 | 1 = delta >= 0 ? 1 : -1;
     mobileZoomHoldTimerRef.current = window.setTimeout(() => {
-      stepMobileZoom(delta);
-      mobileZoomRepeatRef.current = window.setInterval(() => {
-        stepMobileZoom(delta);
-      }, 120);
-    }, 260);
+      mobileZoomHoldTimerRef.current = null;
+      mobileZoomContinuousActiveRef.current = true;
+      managerRef.current?.setContinuousZoomHold(holdDir);
+    }, 140);
   };
-  useEffect(() => stopMobileZoomHold, []);
+  useEffect(() => {
+    window.addEventListener('blur', stopMobileZoomHold);
+    return () => {
+      window.removeEventListener('blur', stopMobileZoomHold);
+      stopMobileZoomHold();
+    };
+  }, [stopMobileZoomHold]);
 
   const pointerGestureRef = useRef<{
     pointerId: number | null;
@@ -2710,11 +2936,13 @@ export const CapyGameView: React.FC = () => {
 
       const handlePageLeaveFlushHash = () => {
         syncUrlHash(true);
+        flushWindowUiStateRef.current();
         managerRef.current?.flushCapytorioAutosave();
         ProgressionService.flushPendingSave();
       };
       const unregisterBeforeUnloadFlush = ProgressionService.registerBeforeUnloadFlush(() => {
         syncUrlHash(true);
+        flushWindowUiStateRef.current();
         managerRef.current?.flushCapytorioAutosave();
       });
 
@@ -4474,15 +4702,32 @@ export const CapyGameView: React.FC = () => {
   }, []);
 
   const handleResetProgress = () => {
+    skipWindowStatePersistRef.current = true;
     const fresh = ProgressionService.resetStats();
     setStats(fresh);
     setSaveConflict(null);
+    setIsPediaOpen(false);
+    setCapytorioPediaEntryId(CAPYPEDIA_ABOUT_ENTRY_ID);
+    setCapytorioPediaCategory('all');
+    setIsSettingsOpen(false);
+    setSettingsInitialTab('gameplay');
+    setCapytorioDrawerTab('none');
+    setIsMenuOpen(false);
+    setIsScaleAtlasOpen(false);
+    setIsStickerBookOpen(false);
+    setIsOpticsOpen(false);
+    setIsInfographicExpanded(false);
+    setIsBountiesOpen(false);
+    setActiveTutorial(null);
     managerRef.current?.updateStats(fresh);
     managerRef.current?.refreshSanctuaryBuildings();
     managerRef.current?.resetCapytorioToBlankField();
     managerRef.current?.clearCapytorioDirtyFlag();
     AudioService.playSplash();
     showToast('All save data deleted');
+    window.setTimeout(() => {
+      skipWindowStatePersistRef.current = false;
+    }, 0);
   };
 
   const applyImportedSaveBundle = (rawText: string): boolean => {
@@ -6096,10 +6341,9 @@ export const CapyGameView: React.FC = () => {
 
           // Keep the bottom-right zoom rail locked at the exact same bottom/right anchor
           // across Capytorio, Sanctuary, and Space so holding/tapping '-' never shifts position.
-          const positionClass =
-            !universeScale.active && showTouchDpad
-              ? 'bottom-[calc(104px+var(--sab))] right-[calc(0.5rem+var(--sar))]'
-              : 'bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]';
+          const positionClass = showTouchDpad
+            ? 'bottom-[calc(104px+var(--sab))] right-[calc(0.5rem+var(--sar))]'
+            : 'bottom-[calc(86px+var(--sab))] right-[calc(0.5rem+var(--sar))]';
 
           return (
             <div
@@ -6164,14 +6408,14 @@ export const CapyGameView: React.FC = () => {
                 key="zoom-in"
                 type="button"
                 data-testid="mobile-zoom-in-btn"
-                aria-label="Zoom In"
-                title="Zoom In [+]"
+                aria-label="Zoom In (Hold to zoom straight back to ground)"
+                title="Zoom In [+] · Hold to zoom smoothly back to ground level"
                 onClick={() => stepMobileZoom(0.28)}
-                onPointerDown={() => startMobileZoomHold(0.28)}
+                onPointerDown={(e) => startMobileZoomHold(0.28, e)}
                 onPointerUp={stopMobileZoomHold}
-                onPointerLeave={stopMobileZoomHold}
                 onPointerCancel={stopMobileZoomHold}
-                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer"
+                onLostPointerCapture={stopMobileZoomHold}
+                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer touch-none"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -6203,14 +6447,14 @@ export const CapyGameView: React.FC = () => {
                 key="zoom-out"
                 type="button"
                 data-testid="mobile-zoom-out-btn"
-                aria-label="Zoom Out to Orbit"
-                title="Zoom Out [-]"
+                aria-label="Zoom Out to Multiverse"
+                title="Zoom Out [-] · Hold to zoom infinitely all the way to the Multiverse"
                 onClick={() => stepMobileZoom(-0.28)}
-                onPointerDown={() => startMobileZoomHold(-0.28)}
+                onPointerDown={(e) => startMobileZoomHold(-0.28, e)}
                 onPointerUp={stopMobileZoomHold}
-                onPointerLeave={stopMobileZoomHold}
                 onPointerCancel={stopMobileZoomHold}
-                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer"
+                onLostPointerCapture={stopMobileZoomHold}
+                className="w-8 h-8 rounded-[2px] bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb] flex items-center justify-center cursor-pointer touch-none"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -6368,6 +6612,8 @@ export const CapyGameView: React.FC = () => {
           <Suspense fallback={null}>
             <LazyCapytorioPediaView
               entryId={capytorioPediaEntryId}
+              initialCategoryFilter={capytorioPediaCategory}
+              onCategoryFilterChange={setCapytorioPediaCategory}
               contextInfo={capytorioPediaContextInfo}
               snap={isCapytorioGame ? capytorioSnap : null}
               luaCatalogInfo={luaCatalogInfo}
@@ -6419,6 +6665,7 @@ export const CapyGameView: React.FC = () => {
             saveJsonDraft={saveJsonDraft}
             savePortabilityFeedback={savePortabilityFeedback}
             initialTab={settingsInitialTab}
+            onTabChange={setSettingsInitialTab}
             capytorioAltModeEnabled={capytorioSnap?.altModeEnabled ?? true}
             capytorioMapPreset={capytorioSnap?.mapGen?.preset}
             capytorioMapSeed={capytorioSnap?.mapGen?.seed}
@@ -6894,6 +7141,7 @@ export const CapyGameView: React.FC = () => {
               onSetSpeed={(speed: StarterTutorialSpeed) =>
                 managerRef.current?.setCapytorioStarterTutorialSpeed(speed)
               }
+              onUndoStep={() => capytorioHudActions.onUndoAction()}
               onRetry={() => {
                 handleStartCapytorioStarterAutopilot(
                   starterTutorialSnap.tutorialId ?? 'starter_factory'

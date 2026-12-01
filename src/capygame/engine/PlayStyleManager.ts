@@ -254,6 +254,7 @@ import {
 } from '../config/ProceduralGameConfig';
 import { computeCosmicAgeGyr } from './SeamlessUniverseSimulator';
 import {
+  CAPYBARA_FOREST_LAUNCH_BASE_LOG,
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
   CAPYTORIO_ORBIT_HANDOFF_DIST,
   CAPYTORIO_ORBIT_HANDOFF_LOG_METERS,
@@ -263,10 +264,13 @@ import {
   MEDIA_SPEED_GEARS,
   MediaSpeedAction,
   STEADY_TARGET_GLIDE_MAX_LOG_PER_SEC,
+  SURFACE_ZOOM_MIN_DIST,
   SURFACE_ZOOM_ORBIT_THRESHOLD,
   clampForwardFlightSpeed,
   computeAdaptiveCruiseSpeedMultiplier,
   computeCapytorioZoomStep,
+  computeContinuousSpaceZoomLogSpeed,
+  computeContinuousSurfaceZoomRate,
   computeInfiniteZoomHorizonMinPitch,
   computeOrbitalZoomThrottleStep,
   computeSpiralOrbitAngleRadians,
@@ -704,6 +708,11 @@ export class PlayStyleManager {
   private readonly ufoCinematicCamLookAt = new THREE.Vector3();
   private capytorioObliqueZoomDist: number = 1.0;
   private capytorioPlanetFadeActive: boolean = false;
+  private continuousZoomHoldDir: -1 | 0 | 1 = 0;
+  private continuousZoomHoldElapsedSec: number = 0;
+  private rapidReturnToGroundActive: boolean = false;
+  private surfaceCameraOrbitReturnMode: 'capytorio_walk' | 'forest_walk' | null = null;
+  private surfaceCameraReturnSubMode: PlayStyle = 'sanctuary';
   private quantumFocusMode: QuantumFocusMode = 'auto';
   private autoZoomDirection: -1 | 0 | 1 = 0;
   public flightTrajectory: FlightTrajectoryMode = 'spiral';
@@ -2747,6 +2756,319 @@ export class PlayStyleManager {
   }
 
   /**
+   * Seamless camera-only orbit launch when zooming out past ~234 km while walking on foot in Capytorio.
+   * Keeps the Capybara standing at the exact factory location and the UFO parked on the ground,
+   * allowing infinite zoom-out all the way to the Multiverse and fast zoom-in right back to ground level.
+   */
+  private enterOrbitFromCapytorioWalk(manualZoomHandoff: boolean = true): boolean {
+    const zone = ZONE_LOCATIONS.capytorio;
+    const pose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
+    const chaseBaseDist = 11.4 * (this.settings.cameraDistance || 1.0);
+    const liveStartLog = computeCapytorioOrbitHandoffLogForRadius(
+      pose.altitudeRadius,
+      chaseBaseDist,
+      CAPYBARA_FOREST_LOG_METERS,
+      UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG
+    );
+
+    this.surfaceCameraOrbitReturnMode = 'capytorio_walk';
+    this.orbitalAscentAnchorX = zone.x + this.heroLocalPos.x;
+    this.orbitalAscentAnchorZ = zone.z + this.heroLocalPos.z;
+    this.capytorioAirDescentCoastLogVel = 0;
+    this.moveInput.x = 0;
+    this.moveInput.z = 0;
+    this.isJumping = false;
+    this.launchIntoCosmos(
+      manualZoomHandoff ? liveStartLog : UFO_ORBIT_TARGET_LOG_METERS,
+      'capytorio',
+      liveStartLog
+    );
+    if (manualZoomHandoff) {
+      this.orbitalAscentFromSurfaceActive = false;
+    }
+    this.emitTelemetry();
+    return true;
+  }
+
+  /**
+   * Seamless reverse mirror of `enterOrbitFromCapytorioWalk`: returns from cosmic orbit
+   * directly into the Capytorio walking overhead camera at matching altitude (~234 km)
+   * without forcing a UFO takeoff or landing cutscene.
+   */
+  private enterCapytorioWalkFromOrbit(handoffLogMeters: number): void {
+    this.ensureSurfaceReadyForMode('capytorio', 'playing');
+    void this.ensureCapytorioLoaded();
+
+    const chaseBaseDist = 11.4 * (this.settings.cameraDistance || 1.0);
+    const handoffDist = computeCapytorioAirFlightDistForOrbitLog(
+      handoffLogMeters,
+      chaseBaseDist,
+      CAPYBARA_FOREST_LOG_METERS,
+      UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
+      CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
+      CAPYTORIO_ZOOM_MIN_DIST,
+      CAPYTORIO_ORBIT_HANDOFF_DIST * 0.97
+    );
+
+    this.autoZoomDirection = 0;
+    this.cruiseVelocityLogPerSec = 0;
+    this.targetCruiseVelocityLogPerSec = 0;
+    this.orbitalAscentFromSurfaceActive = false;
+    this.autoLandAtForestPending = false;
+    this.autoLandRapidUniverseActive = false;
+    this.surfaceCameraOrbitReturnMode = null;
+    this.lastLaunchSourceMode = 'capytorio';
+    if (this.currentMode !== 'capytorio') {
+      this.currentMode = 'capytorio';
+      this.callbacks.onPortalEntered?.('capytorio');
+    }
+    this.settings.capytorioCameraMode = 'oblique';
+    this.capytorioObliqueZoomDist = handoffDist;
+    this.ufoFlightState.phase = 'parked_on_ground';
+    this.ufoFlightState.phaseElapsedSec = 0;
+    this.dockedChronoVesselVisible = true;
+
+    this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
+
+    this.worldBaseGroup.visible = true;
+    this.worldBaseGroup.matrixWorldAutoUpdate = true;
+    if (this.oceanMesh) {
+      this.oceanMesh.visible = false;
+    }
+    this.archipelagoStructuresGroup.visible = false;
+    this.archipelagoStructuresGroup.matrixWorldAutoUpdate = false;
+    if (this.worldEnv) {
+      this.worldEnv.mountainMesh.visible = false;
+      this.worldEnv.cloudGroup.visible = false;
+    }
+    this.sanctuaryGroup.visible = false;
+    this.sanctuaryGroup.matrixWorldAutoUpdate = false;
+    this.sporeGroup.visible = false;
+    this.sporeGroup.matrixWorldAutoUpdate = false;
+    this.capytorioGroup.visible = true;
+    this.capytorioGroup.matrixWorldAutoUpdate = true;
+    this.runnerGroup.visible = false;
+    this.runnerGroup.matrixWorldAutoUpdate = false;
+    this.fallGuysGroup.visible = false;
+    this.fallGuysGroup.matrixWorldAutoUpdate = false;
+    if (this.seamlessUniverse) {
+      this.seamlessUniverse.forestGroveGroup.visible = false;
+      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
+    }
+    if (this.dachshundGroup) {
+      this.dachshundGroup.visible = false;
+    }
+    this.heroCapy.visible = true;
+    this.heroCapy.matrixWorldAutoUpdate = true;
+    this.syncDockedVesselPose(0, true);
+
+    const pose = evaluateCapytorioAltitudePose(handoffDist);
+    const farInfo = computeEffectiveCameraFar(
+      this.settings.drawDistance ?? 650,
+      this.settings.gpuQualityPreset ?? 'high',
+      true,
+      CAPYBARA_FOREST_LOG_METERS
+    );
+    this.camera.near = Math.max(0.25, Math.min(pose.altitudeRadius * 0.004, 4.0));
+    this.camera.far = Math.max(farInfo.cameraFar, pose.altitudeRadius * 36.0);
+    this.camera.updateProjectionMatrix();
+
+    this.syncUfoDomDataset();
+    this.emitTelemetry();
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+  }
+
+  /**
+   * Launches smoothly into cosmic space from Forest Games when zooming out past surface threshold,
+   * remembering the exact Forest sub-mode so holding Zoom In returns seamlessly to ground level.
+   */
+  private enterOrbitFromForestWalk(targetLogMeters: number): void {
+    this.surfaceCameraOrbitReturnMode = 'forest_walk';
+    this.surfaceCameraReturnSubMode =
+      this.currentMode === 'capytorio' ? 'sanctuary' : this.currentMode;
+    this.launchIntoCosmos(targetLogMeters, 'sanctuary', CAPYBARA_FOREST_LAUNCH_BASE_LOG);
+    this.orbitalAscentFromSurfaceActive = false;
+    this.emitTelemetry();
+  }
+
+  /**
+   * Seamless reverse mirror of `enterOrbitFromForestWalk`: returns smoothly from cosmic zoom
+   * straight back to ground level in the exact Forest Games sub-mode without a cutscene.
+   */
+  private enterForestWalkFromOrbit(): void {
+    const returnMode = this.surfaceCameraReturnSubMode || 'sanctuary';
+    this.autoZoomDirection = 0;
+    this.cruiseVelocityLogPerSec = 0;
+    this.targetCruiseVelocityLogPerSec = 0;
+    this.orbitalAscentFromSurfaceActive = false;
+    this.autoLandAtForestPending = false;
+    this.autoLandRapidUniverseActive = false;
+    this.surfaceCameraOrbitReturnMode = null;
+    this.rapidReturnToGroundActive = false;
+    this.seamlessZoomActive = false;
+    this.seamlessUniverse?.hide();
+    this.settings.cameraDistance = 1.0;
+    ProgressionService.saveSettings(this.settings);
+    this.currentMode = returnMode;
+    this.ufoFlightState.phase = 'parked_on_ground';
+    this.ufoFlightState.phaseElapsedSec = 0;
+    this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
+    this.ensureSurfaceReadyForMode(returnMode, 'playing');
+    this.heroCapy.visible = true;
+    this.heroCapy.matrixWorldAutoUpdate = true;
+    this.syncUfoDomDataset();
+    this.emitTelemetry();
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+  }
+
+  /**
+   * Engages or releases smooth 60 FPS continuous zoom when holding the Zoom Out (`-1`)
+   * or Zoom In (`+1`) controls.
+   * - Holding Zoom Out (`-1`) climbs infinitely from ground all the way to the Multiverse (+30).
+   * - Holding Zoom In (`+1`) dives rapidly and smoothly back to ground level, showing the full zoom process.
+   */
+  public setContinuousZoomHold(dir: -1 | 0 | 1): void {
+    if (this.disposed) return;
+    if (dir === 0) {
+      const wasHolding = this.continuousZoomHoldDir !== 0;
+      this.continuousZoomHoldDir = 0;
+      this.continuousZoomHoldElapsedSec = 0;
+      this.rapidReturnToGroundActive = false;
+      if (wasHolding && this.seamlessZoomActive && !this.autoLandAtForestPending) {
+        this.autoZoomDirection = 0;
+        this.targetCruiseVelocityLogPerSec = 0;
+        this.cruiseVelocityLogPerSec = 0;
+        this.targetLogScaleMeters = this.currentLogScaleMeters;
+        this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+      }
+      return;
+    }
+
+    if (this.isUfoSequenceActive()) return;
+    this.autoLandAtForestPending = false;
+    this.orbitalAscentFromSurfaceActive = false;
+    this.capytorioAirDescentCoastLogVel = 0;
+    this.continuousZoomHoldDir = dir;
+    this.continuousZoomHoldElapsedSec = 0;
+
+    if (dir === 1) {
+      if (this.seamlessZoomActive) {
+        this.rapidReturnToGroundActive =
+          this.currentLogScaleMeters > CAPYBARA_FOREST_LOG_METERS + 0.15;
+      } else {
+        const isCapytorioOblique =
+          this.cosmicStage === 'playing' &&
+          this.currentMode === 'capytorio' &&
+          this.getCapytorioCameraMode() === 'oblique';
+        this.rapidReturnToGroundActive =
+          isCapytorioOblique && this.capytorioObliqueZoomDist > 2.2;
+      }
+    } else {
+      this.rapidReturnToGroundActive = false;
+    }
+  }
+
+  private tickContinuousSurfaceZoomHold(dt: number): void {
+    if (this.continuousZoomHoldDir === 0 || this.seamlessZoomActive || this.cosmicStage !== 'playing') {
+      return;
+    }
+    if (this.isUfoSequenceActive()) return;
+
+    this.continuousZoomHoldElapsedSec += dt;
+    const dir = this.continuousZoomHoldDir;
+    const isCapytorioOblique =
+      this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
+    const allowAirUfoOrbit = this.isUfoAirFlightActive();
+
+    if (isCapytorioOblique) {
+      const curDist = this.capytorioObliqueZoomDist;
+      const rateLnPerSec = computeContinuousSurfaceZoomRate(dir, this.continuousZoomHoldElapsedSec, curDist);
+      const nextDist = curDist * Math.exp(rateLnPerSec * dt);
+
+      if (dir === -1 && nextDist >= CAPYTORIO_ORBIT_HANDOFF_DIST) {
+        this.capytorioObliqueZoomDist = CAPYTORIO_ORBIT_HANDOFF_DIST;
+        if (allowAirUfoOrbit) {
+          this.enterOrbitFromAirFlight(true);
+        } else {
+          this.enterOrbitFromCapytorioWalk(true);
+        }
+        return;
+      }
+
+      if (dir === 1 && allowAirUfoOrbit) {
+        const liveUfoRelY = Math.max(0, this.ufoFlightState.airPosY - UFO_CAPYTORIO_PAD_SURFACE_Y);
+        if (
+          shouldAutoLandOverCapytorioPad(
+            this.ufoFlightState.airPosX,
+            this.ufoFlightState.airPosZ,
+            CAPYTORIO_WORLD_ORIGIN_X,
+            CAPYTORIO_WORLD_ORIGIN_Z,
+            curDist,
+            Math.max(CAPYTORIO_ZOOM_MIN_DIST, nextDist),
+            CAPYTORIO_ZOOM_MIN_DIST,
+            liveUfoRelY
+          )
+        ) {
+          this.capytorioObliqueZoomDist = CAPYTORIO_ZOOM_MIN_DIST;
+          this.continuousZoomHoldDir = 0;
+          this.continuousZoomHoldElapsedSec = 0;
+          this.rapidReturnToGroundActive = false;
+          this.landAirFlightUfo();
+          return;
+        }
+      }
+
+      if (dir === 1 && this.rapidReturnToGroundActive && nextDist <= 1.0) {
+        this.capytorioObliqueZoomDist = 1.0;
+        this.settings.cameraDistance = 1.0;
+        ProgressionService.saveSettings(this.settings);
+        this.rapidReturnToGroundActive = false;
+        this.continuousZoomHoldDir = 0;
+        this.continuousZoomHoldElapsedSec = 0;
+        return;
+      }
+
+      this.capytorioObliqueZoomDist = THREE.MathUtils.clamp(
+        nextDist,
+        CAPYTORIO_ZOOM_MIN_DIST,
+        CAPYTORIO_ORBIT_HANDOFF_DIST
+      );
+      if (this.capytorioObliqueZoomDist <= 2.2) {
+        this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * 100) / 100;
+      }
+      return;
+    }
+
+    // Forest Games / Chase surface camera
+    const curDist = this.settings.cameraDistance ?? 1.0;
+    const linearSpeed = dir === -1 ? 2.4 : -2.6;
+    const nextDist = curDist + linearSpeed * dt;
+    if (dir === -1 && nextDist >= SURFACE_ZOOM_ORBIT_THRESHOLD) {
+      this.settings.cameraDistance = SURFACE_ZOOM_ORBIT_THRESHOLD;
+      if (this.currentMode === 'capytorio' && allowAirUfoOrbit) {
+        this.enterOrbitFromAirFlight(true);
+      } else if (this.currentMode === 'capytorio') {
+        this.enterOrbitFromCapytorioWalk(true);
+      } else {
+        this.enterOrbitFromForestWalk(CAPYBARA_FOREST_LAUNCH_BASE_LOG + 0.55);
+      }
+      return;
+    }
+    this.settings.cameraDistance =
+      Math.round(THREE.MathUtils.clamp(nextDist, SURFACE_ZOOM_MIN_DIST, SURFACE_ZOOM_ORBIT_THRESHOLD) * 100) / 100;
+  }
+
+  /**
+   * Restores tile inspection at `(gx, gz)` when hydrating a saved Capytorio Inspect drawer.
+   */
+  public inspectCapytorioTileAt(gx: number, gz: number): boolean {
+    if (!this.capytorioEngine || !Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    this.capytorioEngine.inspectTileAt(Math.round(gx), Math.round(gz));
+    this.emitCapytorioSnapshot();
+    return true;
+  }
+
+  /**
    * Boards the parked UFO and launches ONLY into local planetary air flight (never orbit)
    * so the player can fast-travel around the map and land anywhere on clear dry land.
    */
@@ -3724,6 +4046,10 @@ export class PlayStyleManager {
     this.autoZoomDirection = 0;
     this.cruiseVelocityLogPerSec = 0;
     this.targetCruiseVelocityLogPerSec = 0;
+    this.continuousZoomHoldDir = 0;
+    this.continuousZoomHoldElapsedSec = 0;
+    this.rapidReturnToGroundActive = false;
+    this.surfaceCameraOrbitReturnMode = null;
     this.vesselMode = this.vesselMode === 'telescope_first_person' ? 'telescope_first_person' : 'chase_pod';
     this.chronoVessel?.setMode(this.vesselMode);
     this.chronoVessel?.setPilotVisible(true);
@@ -3764,6 +4090,10 @@ export class PlayStyleManager {
     this.autoZoomDirection = 0;
     this.cruiseVelocityLogPerSec = 0;
     this.targetCruiseVelocityLogPerSec = 0;
+    this.continuousZoomHoldDir = 0;
+    this.continuousZoomHoldElapsedSec = 0;
+    this.rapidReturnToGroundActive = false;
+    this.surfaceCameraOrbitReturnMode = null;
     this.autoLandAtForestPending = false;
     this.orbitalAscentFromSurfaceActive = false;
     this.capytorioPlanetFadeActive = false;
@@ -3810,6 +4140,10 @@ export class PlayStyleManager {
     this.autoZoomDirection = 0;
     this.cruiseVelocityLogPerSec = 0;
     this.targetCruiseVelocityLogPerSec = 0;
+    this.continuousZoomHoldDir = 0;
+    this.continuousZoomHoldElapsedSec = 0;
+    this.rapidReturnToGroundActive = false;
+    this.surfaceCameraOrbitReturnMode = null;
     this.autoLandAtForestPending = false;
     this.autoLandRapidUniverseActive = false;
     this.capytorioLandingPadDeployPending = false;
@@ -6280,6 +6614,7 @@ export class PlayStyleManager {
     this.chronoVessel?.setGroundedState(false, null);
     this.targetLogScaleMeters = clampedTarget;
     this.autoZoomDirection = 0;
+    this.syncCapytorioOrbitalPyramidToGlobe(this.heroLocalPos.x, this.heroLocalPos.z);
     AudioService.playCosmicWarp(1.1);
     this.syncUfoDomDataset();
     this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
@@ -7204,7 +7539,16 @@ export class PlayStyleManager {
 
   private emitCapytorioSnapshot(): void {
     if (!this.capytorioEngine) return;
-    this.callbacks.onCapytorioChange?.(this.capytorioEngine.getUiSnapshot());
+    const snap = this.capytorioEngine.getUiSnapshot();
+    const tutorial = this.capytorioStarterTutorial;
+    if (tutorial && tutorial.getStatus() !== 'idle' && tutorial.canUndoStep()) {
+      snap.history.canUndo = true;
+      const tutLabel = tutorial.getNextUndoStepLabel();
+      if (tutLabel) {
+        snap.history.nextUndoLabel = `Tutorial: ${tutLabel}`;
+      }
+    }
+    this.callbacks.onCapytorioChange?.(snap);
   }
 
   private markCapytorioDirty(): void {
@@ -7916,6 +8260,18 @@ export class PlayStyleManager {
 
   public undoCapytorioAction(): { ok: boolean; label: string; changedCount: number } {
     if (!this.capytorioEngine) return { ok: false, label: '', changedCount: 0 };
+    const tutorial = this.capytorioStarterTutorial;
+    if (tutorial && tutorial.getStatus() !== 'idle' && tutorial.canUndoStep()) {
+      const res = tutorial.undoLastStep();
+      if (res.ok) {
+        AudioService.playCapytorioDemolish();
+        this.markCapytorioDirty();
+        this.emitTelemetry();
+      } else {
+        this.emitCapytorioSnapshot();
+      }
+      return res;
+    }
     const res = this.capytorioEngine.undoLastAction();
     if (res.ok) {
       AudioService.playCapytorioDemolish();
@@ -11613,6 +11969,16 @@ export class PlayStyleManager {
       return;
     }
 
+    // Drive smooth 60 FPS continuous Zoom Out / Zoom In button hold on the surface
+    if (this.cosmicStage === 'playing' && this.continuousZoomHoldDir !== 0 && !this.seamlessZoomActive) {
+      this.tickContinuousSurfaceZoomHold(dt);
+      if (this.seamlessZoomActive) {
+        this.tickSeamlessUniverse(0.016);
+        this.renderSceneFrame(rawFrameDt, tickStartMs);
+        return;
+      }
+    }
+
     // Handle active local-air UFO fast-travel flight over the surface map
     if (this.cosmicStage === 'playing' && this.isUfoAirFlightActive()) {
       this.tickUfoAirFlight(dt);
@@ -14497,14 +14863,18 @@ export class PlayStyleManager {
     const prevSmartDragCamX = this.smartDragCamAnchorX;
     const prevSmartDragCamZ = this.smartDragCamAnchorZ;
 
-    // Cap walking camera zoom to the regional altitude where generated terrain stays crisp
-    if (this.capytorioObliqueZoomDist > CAPYTORIO_WALK_MAX_ZOOM_DIST) {
-      this.capytorioObliqueZoomDist = CAPYTORIO_WALK_MAX_ZOOM_DIST;
+    // Allow walking camera zoom to climb smoothly all the way to orbital handoff (~234 km),
+    // while keeping on-foot walking speed comfortably bounded at the regional altitude ceiling.
+    if (this.capytorioObliqueZoomDist > CAPYTORIO_ORBIT_HANDOFF_DIST) {
+      this.capytorioObliqueZoomDist = CAPYTORIO_ORBIT_HANDOFF_DIST;
     }
 
     const walkAltitudeRadius =
       this.getCapytorioCameraMode() === 'oblique'
-        ? evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist).altitudeRadius
+        ? Math.min(
+            evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist).altitudeRadius,
+            CAPYTORIO_WALK_MAX_ZOOM_DIST * CAPYTORIO_OBLIQUE_BASE_RADIUS_M
+          )
         : 26;
     const capySwimSpeedMult = this.heroWaterSwimState.phase === 'swimming' ? 0.82 : 1.0;
     const moveSpeed =
@@ -14532,13 +14902,19 @@ export class PlayStyleManager {
           const dz = walkTarget.localZ - this.heroLocalPos.z;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.25) {
-            const autopilotWalkSpeed = Math.max(moveSpeed * 1.55, 18.0) * tutorialSimSpeed;
+            const baseWalkSpeed = Math.max(7.2, Math.min(moveSpeed, 10.5));
+            const autopilotWalkSpeed = baseWalkSpeed * Math.max(0.1, Math.min(4, tutorialSimSpeed));
             const stepDist = Math.min(dist, autopilotWalkSpeed * dt);
             this.heroLocalPos.x += (dx / dist) * stepDist;
             this.heroLocalPos.z += (dz / dist) * stepDist;
             this.heroYaw = Math.atan2(dx, dz);
             this.heroCapy.rotation.y = this.heroYaw;
-            this.animateCapyLegs(this.heroCapy, dt, 16 * Math.min(2, tutorialSimSpeed), 1);
+            this.animateCapyLegs(
+              this.heroCapy,
+              dt,
+              14 * Math.max(0.25, Math.min(2.0, tutorialSimSpeed)),
+              1
+            );
           } else {
             this.resetCapyLegs(this.heroCapy, dt);
           }
@@ -15847,7 +16223,103 @@ export class PlayStyleManager {
 
     const prevLogVal = this.currentLogScaleMeters;
 
-    if (this.autoLandAtForestPending) {
+    if (this.continuousZoomHoldDir !== 0 && !this.autoLandAtForestPending) {
+      this.continuousZoomHoldElapsedSec += dt;
+      const holdVel = computeContinuousSpaceZoomLogSpeed(
+        this.continuousZoomHoldDir,
+        prevLogVal,
+        CAPYBARA_FOREST_LOG_METERS,
+        this.continuousZoomHoldElapsedSec,
+        MAX_UNIVERSE_LOG_METERS,
+        MIN_UNIVERSE_LOG_METERS
+      );
+      this.targetCruiseVelocityLogPerSec = holdVel;
+      this.cruiseVelocityLogPerSec = THREE.MathUtils.damp(
+        this.cruiseVelocityLogPerSec,
+        holdVel,
+        18.0,
+        dt
+      );
+      this.autoZoomDirection = holdVel > 0.02 ? 1 : holdVel < -0.02 ? -1 : 0;
+      const nextLog = prevLogVal + this.cruiseVelocityLogPerSec * dt;
+
+      if (this.continuousZoomHoldDir === 1 && this.cruiseVelocityLogPerSec < -0.02) {
+        if (
+          this.surfaceCameraOrbitReturnMode === 'capytorio_walk' &&
+          nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
+        ) {
+          this.enterCapytorioWalkFromOrbit(nextLog);
+          return;
+        }
+        if (
+          this.surfaceCameraOrbitReturnMode === 'forest_walk' &&
+          nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04
+        ) {
+          this.continuousZoomHoldDir = 0;
+          this.continuousZoomHoldElapsedSec = 0;
+          this.enterForestWalkFromOrbit();
+          return;
+        }
+        if (
+          this.launchedFromSurfaceOrbit &&
+          this.surfaceCameraOrbitReturnMode === null &&
+          nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
+        ) {
+          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+          if (curHemisphere === 'forest') {
+            if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
+              this.continuousZoomHoldDir = 0;
+              this.continuousZoomHoldElapsedSec = 0;
+              this.engageForestLanding({ rapidFromUniverse: true });
+              return;
+            }
+          } else {
+            this.enterAirFlightFromOrbit(nextLog, this.cruiseVelocityLogPerSec);
+            return;
+          }
+        }
+        if (
+          !this.launchedFromSurfaceOrbit &&
+          this.surfaceCameraOrbitReturnMode === null &&
+          this.rapidReturnToGroundActive &&
+          prevLogVal > CAPYBARA_FOREST_LOG_METERS &&
+          nextLog <= CAPYBARA_FOREST_LOG_METERS
+        ) {
+          this.currentLogScaleMeters = CAPYBARA_FOREST_LOG_METERS;
+          this.targetLogScaleMeters = CAPYBARA_FOREST_LOG_METERS;
+          this.targetCruiseVelocityLogPerSec = 0;
+          this.cruiseVelocityLogPerSec = 0;
+          this.autoZoomDirection = 0;
+          this.rapidReturnToGroundActive = false;
+          this.continuousZoomHoldDir = 0;
+          this.continuousZoomHoldElapsedSec = 0;
+        } else if (nextLog <= MIN_UNIVERSE_LOG_METERS) {
+          this.currentLogScaleMeters = MIN_UNIVERSE_LOG_METERS;
+          this.targetLogScaleMeters = MIN_UNIVERSE_LOG_METERS;
+          this.targetCruiseVelocityLogPerSec = 0;
+          this.cruiseVelocityLogPerSec = 0;
+          this.autoZoomDirection = 0;
+        } else {
+          this.currentLogScaleMeters = nextLog;
+          this.targetLogScaleMeters = nextLog;
+        }
+      } else if (nextLog >= MAX_UNIVERSE_LOG_METERS) {
+        this.currentLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
+        this.targetLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
+        this.targetCruiseVelocityLogPerSec = 0;
+        this.cruiseVelocityLogPerSec = 0;
+        this.autoZoomDirection = 0;
+      } else if (nextLog <= MIN_UNIVERSE_LOG_METERS) {
+        this.currentLogScaleMeters = MIN_UNIVERSE_LOG_METERS;
+        this.targetLogScaleMeters = MIN_UNIVERSE_LOG_METERS;
+        this.targetCruiseVelocityLogPerSec = 0;
+        this.cruiseVelocityLogPerSec = 0;
+        this.autoZoomDirection = 0;
+      } else {
+        this.currentLogScaleMeters = nextLog;
+        this.targetLogScaleMeters = nextLog;
+      }
+    } else if (this.autoLandAtForestPending) {
       // Smooth continuous descent deceleration from universe/orbit -> clouds -> surface -> pad approach
       const deltaToPad = CAPYBARA_FOREST_LOG_METERS - prevLogVal;
       const dir = deltaToPad >= 0 ? 1 : -1;
@@ -15900,14 +16372,26 @@ export class PlayStyleManager {
           activeVelocity < -0.02 &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
-          if (curHemisphere === 'forest') {
-            this.engageForestLanding({ rapidFromUniverse: false });
-          } else {
-            this.enterAirFlightFromOrbit(nextLog, activeVelocity);
+          if (this.surfaceCameraOrbitReturnMode === 'capytorio_walk') {
+            this.enterCapytorioWalkFromOrbit(nextLog);
+            return;
           }
-          return;
-        } else if (nextLog >= MAX_UNIVERSE_LOG_METERS) {
+          if (this.surfaceCameraOrbitReturnMode === 'forest_walk') {
+            if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
+              this.enterForestWalkFromOrbit();
+              return;
+            }
+          } else {
+            const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+            if (curHemisphere === 'forest') {
+              this.engageForestLanding({ rapidFromUniverse: false });
+            } else {
+              this.enterAirFlightFromOrbit(nextLog, activeVelocity);
+            }
+            return;
+          }
+        }
+        if (nextLog >= MAX_UNIVERSE_LOG_METERS) {
           this.currentLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
           this.targetLogScaleMeters = MAX_UNIVERSE_LOG_METERS;
           this.targetCruiseVelocityLogPerSec = 0;
@@ -15940,20 +16424,34 @@ export class PlayStyleManager {
           nextLog < prevLogVal &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
-          if (curHemisphere === 'forest') {
-            this.engageForestLanding({ rapidFromUniverse: false });
-          } else {
-            const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
-            this.enterAirFlightFromOrbit(nextLog, glideVel);
+          if (this.surfaceCameraOrbitReturnMode === 'capytorio_walk') {
+            this.enterCapytorioWalkFromOrbit(nextLog);
+            return;
           }
-          return;
+          if (this.surfaceCameraOrbitReturnMode === 'forest_walk') {
+            if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
+              this.enterForestWalkFromOrbit();
+              return;
+            }
+          } else {
+            const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+            if (curHemisphere === 'forest') {
+              this.engageForestLanding({ rapidFromUniverse: false });
+            } else {
+              const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
+              this.enterAirFlightFromOrbit(nextLog, glideVel);
+            }
+            return;
+          }
         }
         this.currentLogScaleMeters = nextLog;
       }
     }
 
     const logVal = this.currentLogScaleMeters;
+    if (logVal <= 10.5 && this.isCapytorioOrbitalFlightActive()) {
+      this.syncCapytorioOrbitalPyramidToGlobe(this.heroLocalPos.x, this.heroLocalPos.z);
+    }
     const approachDamping = computeDescentApproachDampingFactor((prevLogVal + logVal) * 0.5);
     const isCapytorioSurfaceFlight = this.isCapytorioOrbitalFlightActive();
     const activeSurfaceFlightMode: 'sanctuary' | 'capytorio' = isCapytorioSurfaceFlight
@@ -17280,20 +17778,20 @@ export class PlayStyleManager {
       this.cosmicStage === 'playing' &&
       this.currentMode === 'capytorio' &&
       this.getCapytorioCameraMode() === 'oblique';
-    const allowCapytorioOrbit = this.isUfoAirFlightActive();
+    const allowAirUfoOrbit = this.isUfoAirFlightActive();
     const curDist = isCapytorioOblique
       ? this.capytorioObliqueZoomDist
       : (this.settings.cameraDistance ?? 1.0);
     const step = isCapytorioOblique
-      ? computeCapytorioZoomStep(curDist, delta, allowCapytorioOrbit)
+      ? computeCapytorioZoomStep(curDist, delta, true)
       : computeSurfaceZoomStep(
           curDist,
           delta,
           this.cosmicStage === 'playing',
-          this.currentMode === 'capytorio' && allowCapytorioOrbit
+          true
         );
     // Auto-land when zooming in to ground level while hovering over the Capytorio Landing Pad
-    if (isCapytorioOblique && allowCapytorioOrbit && delta > 0) {
+    if (isCapytorioOblique && allowAirUfoOrbit && delta > 0) {
       const liveUfoRelY = Math.max(0, this.ufoFlightState.airPosY - UFO_CAPYTORIO_PAD_SURFACE_Y);
       if (
         shouldAutoLandOverCapytorioPad(
@@ -17313,8 +17811,14 @@ export class PlayStyleManager {
         return this.capytorioObliqueZoomDist;
       }
     }
-    if (delta < 0 && step.launchToOrbit && this.currentMode === 'capytorio' && allowCapytorioOrbit) {
-      this.enterOrbitFromAirFlight(true);
+    if (delta < 0 && step.launchToOrbit) {
+      if (this.currentMode === 'capytorio' && allowAirUfoOrbit) {
+        this.enterOrbitFromAirFlight(true);
+      } else if (this.currentMode === 'capytorio') {
+        this.enterOrbitFromCapytorioWalk(true);
+      } else {
+        this.enterOrbitFromForestWalk(step.launchTargetLogMeters);
+      }
       return this.adjustVesselThrottle(delta, true);
     }
     if (isCapytorioOblique) {

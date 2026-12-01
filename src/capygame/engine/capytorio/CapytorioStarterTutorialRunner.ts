@@ -45,7 +45,69 @@ import {
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from './CapytorioLogisticsMath';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 
-export type StarterTutorialSpeed = 1 | 2 | 4;
+export type StarterTutorialSpeed = 0.1 | 0.5 | 1 | 2 | 4;
+
+export const STARTER_TUTORIAL_SPEEDS: readonly StarterTutorialSpeed[] = [0.1, 0.5, 1, 2, 4];
+
+export function isValidStarterTutorialSpeed(speed: number): speed is StarterTutorialSpeed {
+  return speed === 0.1 || speed === 0.5 || speed === 1 || speed === 2 || speed === 4;
+}
+
+/**
+ * Computes effective cooldown delta-time so 1x runs at a calm, easy-to-follow human pace
+ * (~3.2x gentler than rapid build bursts), 0.5x and 0.1x provide slow-motion study speeds,
+ * and 4x stays fast for quick runs & automated soak tests.
+ */
+export function computeTutorialActionCooldownDt(
+  dtSec: number,
+  speed: StarterTutorialSpeed
+): number {
+  const safeDt = Math.max(0.001, Math.min(0.25, dtSec));
+  if (speed >= 4) return safeDt * speed;
+  if (speed >= 2) return (safeDt * speed) / 1.8;
+  return (safeDt * speed) / 3.2;
+}
+
+/**
+ * Computes an automatic reading-pause duration (seconds) before starting a new tutorial phase
+ * or a complex building/routing step so players can read descriptions and see the target beacon.
+ * Compresses to 0 at 4x fast-forward so rapid runs and soak tests stay brisk.
+ */
+export function computeTutorialReadingHoldSec(
+  kind: 'new_phase' | 'complex_step',
+  speed: StarterTutorialSpeed
+): number {
+  if (speed >= 4) return 0;
+  const baseHold = kind === 'new_phase' ? 2.4 : 1.15;
+  return speed >= 2 ? baseHold * 0.65 : baseHold;
+}
+
+const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
+  'offshore_pump',
+  'boiler',
+  'steam_engine',
+  'steam_turbine',
+  'assembling_machine_1',
+  'assembling_machine_2',
+  'assembling_machine_3',
+  'electric_mining_drill',
+  'burner_mining_drill',
+  'stone_furnace',
+  'steel_furnace',
+  'electric_furnace',
+  'lab',
+  'underground_belt',
+  'fast_underground_belt',
+  'express_underground_belt',
+  'pipe_to_ground',
+  'oil_refinery',
+  'chemical_plant',
+  'pumpjack',
+]);
+
+export function isComplexTutorialMachineType(machineType: string): boolean {
+  return COMPLEX_TUTORIAL_MACHINES.has(machineType);
+}
 
 export type StarterTutorialStatus =
   | 'idle'
@@ -103,6 +165,8 @@ export interface StarterTutorialSnapshot {
   production: StarterTutorialProductionCounts;
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
   blockedReason: string | null;
+  canUndoStep?: boolean;
+  nextUndoStepLabel?: string | null;
 }
 
 export interface StarterTutorialWalkTarget {
@@ -135,6 +199,9 @@ export interface CapytorioAutopilotRunner {
   getTargetBeacon(): StarterTutorialTargetBeacon | null;
   getSnapshot(): StarterTutorialSnapshot;
   getWalkTarget(): StarterTutorialWalkTarget | null;
+  canUndoStep(): boolean;
+  getNextUndoStepLabel(): string | null;
+  undoLastStep(): { ok: boolean; label: string; changedCount: number };
 }
 
 interface RawMaterialRequirement {
@@ -327,11 +394,21 @@ export class CapytorioStarterTutorialRunner {
   // Hand-mining explicit action counter
   private handMineRemaining = 0;
 
-  // Cadence & timers (zero per-frame allocations)
+  // Cadence, reading pauses, and step-undo checkpoints (zero per-frame allocations)
   private actionCooldownSec = 0;
+  private readHoldSec = 0;
   private verifyElapsedSec = 0;
   private snapshotEmitTimerSec = 0;
   private snapshotDirty = false;
+  private currentActionHistoryStart = 0;
+  private undoSteps: Array<{
+    phaseIndex: number;
+    actionIndex: number;
+    completedActionCount: number;
+    machinesPlaced: number;
+    actionLabel: string;
+    historyCountBefore: number;
+  }> = [];
   private readonly heroPosScratch = { x: 0, z: 0 };
   private readonly walkTargetScratch: StarterTutorialWalkTarget = {
     localX: 0,
@@ -382,6 +459,8 @@ export class CapytorioStarterTutorialRunner {
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.completedActionCount = 0;
+    this.currentActionHistoryStart = this.engine.getUndoCount();
+    this.readHoldSec = computeTutorialReadingHoldSec('new_phase', this.speed);
     this.actionDetail = res.plan.phases[0]?.actions[0]?.label ?? 'Starting tutorial';
     this.host.onPhaseAdvanced?.(0, res.plan.phases[0]?.title ?? 'Starter Factory');
     this.emitSnapshotNow();
@@ -389,6 +468,7 @@ export class CapytorioStarterTutorialRunner {
   }
 
   public pause(): void {
+    this.engine.commitHistoryBatch();
     if (this.status === 'running') {
       this.status = 'paused';
       this.hasWalkTarget = false;
@@ -397,6 +477,7 @@ export class CapytorioStarterTutorialRunner {
   }
 
   public pauseByManualInput(): void {
+    this.engine.commitHistoryBatch();
     if (this.status === 'running') {
       this.status = 'paused_by_input';
       this.hasWalkTarget = false;
@@ -412,17 +493,106 @@ export class CapytorioStarterTutorialRunner {
   }
 
   public setSpeed(speed: StarterTutorialSpeed): void {
-    if (speed !== 1 && speed !== 2 && speed !== 4) return;
+    if (!isValidStarterTutorialSpeed(speed)) return;
     if (this.speed !== speed) {
       this.speed = speed;
+      if (speed >= 4) {
+        this.readHoldSec = 0;
+      }
       this.emitSnapshotNow();
     }
   }
 
   public stop(): void {
+    this.engine.commitHistoryBatch();
     this.resetInternalState();
     this.status = 'idle';
     this.emitSnapshotNow();
+  }
+
+  public canUndoStep(): boolean {
+    if (this.status === 'idle' || !this.plan) return false;
+    return (
+      this.undoSteps.length > 0 ||
+      this.engine.getUndoCount() > this.currentActionHistoryStart
+    );
+  }
+
+  public getNextUndoStepLabel(): string | null {
+    if (!this.canUndoStep()) return null;
+    if (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+      return this.getCurrentAction()?.label ?? 'Tutorial Step';
+    }
+    return this.undoSteps[this.undoSteps.length - 1]?.actionLabel ?? null;
+  }
+
+  public undoLastStep(): { ok: boolean; label: string; changedCount: number } {
+    if (this.status === 'idle' || !this.plan) {
+      return { ok: false, label: '', changedCount: 0 };
+    }
+    this.engine.commitHistoryBatch();
+
+    // If the currently executing action already placed tiles/machines, undo its partial work first
+    if (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+      const curAction = this.getCurrentAction();
+      let changedCount = 0;
+      while (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+        const res = this.engine.undoLastAction();
+        if (!res.ok) break;
+        changedCount += res.changedCount;
+      }
+      this.subGoal = null;
+      this.beltDragSession = null;
+      this.beltDragStepIndex = 0;
+      this.activeBeltActionRef = null;
+      this.activeBeltPath = [];
+      this.activeBeltTunnels = [];
+      this.activeTunnelByTile.clear();
+      this.handMineRemaining = 0;
+      this.actionCooldownSec = 0;
+      this.readHoldSec = 0;
+      this.hasWalkTarget = false;
+      this.status = 'paused';
+      const label = curAction?.label ?? 'Current Tutorial Step';
+      this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
+      this.emitSnapshotNow();
+      return { ok: true, label, changedCount };
+    }
+
+    const rec = this.undoSteps.pop();
+    if (!rec) {
+      return { ok: false, label: '', changedCount: 0 };
+    }
+
+    let changedCount = 0;
+    while (this.engine.getUndoCount() > rec.historyCountBefore) {
+      const res = this.engine.undoLastAction();
+      if (!res.ok) break;
+      changedCount += res.changedCount;
+    }
+
+    this.phaseIndex = rec.phaseIndex;
+    this.actionIndex = rec.actionIndex;
+    this.completedActionCount = rec.completedActionCount;
+    this.machinesPlaced = rec.machinesPlaced;
+    this.currentActionHistoryStart = Math.min(rec.historyCountBefore, this.engine.getUndoCount());
+    this.subGoal = null;
+    this.reactiveQueue = [];
+    this.beltDragSession = null;
+    this.beltDragStepIndex = 0;
+    this.activeBeltActionRef = null;
+    this.activeBeltPath = [];
+    this.activeBeltTunnels = [];
+    this.activeTunnelByTile.clear();
+    this.handMineRemaining = 0;
+    this.actionCooldownSec = 0;
+    this.readHoldSec = 0;
+    this.verifyElapsedSec = 0;
+    this.hasWalkTarget = false;
+    this.status = 'paused';
+    this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
+    this.emitSnapshotNow();
+    return { ok: true, label: rec.actionLabel, changedCount };
   }
 
   public getStatus(): StarterTutorialStatus {
@@ -448,7 +618,9 @@ export class CapytorioStarterTutorialRunner {
   }
 
   public getWalkTarget(): StarterTutorialWalkTarget | null {
-    return this.status === 'running' && this.hasWalkTarget ? this.walkTargetScratch : null;
+    return this.status === 'running' && this.readHoldSec <= 0 && this.hasWalkTarget
+      ? this.walkTargetScratch
+      : null;
   }
 
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
@@ -507,12 +679,14 @@ export class CapytorioStarterTutorialRunner {
       oreHandMined: this.oreHandMined,
       production: this.readProductionCounts(),
       blockedReason: this.blockedReason,
+      canUndoStep: this.canUndoStep(),
+      nextUndoStepLabel: this.getNextUndoStepLabel(),
     };
   }
 
   /**
    * Advances the autopilot state machine by `dt` real seconds (internally scaled by `this.speed`
-   * for mining/placement/verification cadence).
+   * with calm readable 1x cadence and automatic reading pauses on new phases & complex steps).
    */
   public tick(dt: number): void {
     if (this.status !== 'running' || !this.plan) {
@@ -522,8 +696,23 @@ export class CapytorioStarterTutorialRunner {
 
     this.currentTickDt = Math.min(0.25, Math.max(0.001, dt));
     const scaledDt = this.currentTickDt * this.speed;
+
+    // Brief automatic reading pause when starting a new phase or complex building/routing step
+    if (this.readHoldSec > 0) {
+      this.readHoldSec = Math.max(
+        0,
+        this.readHoldSec - this.currentTickDt * Math.max(0.45, this.speed)
+      );
+      this.hasWalkTarget = false;
+      this.maybeEmitThrottledSnapshot(dt);
+      return;
+    }
+
     if (this.actionCooldownSec > 0) {
-      this.actionCooldownSec = Math.max(0, this.actionCooldownSec - scaledDt);
+      this.actionCooldownSec = Math.max(
+        0,
+        this.actionCooldownSec - computeTutorialActionCooldownDt(this.currentTickDt, this.speed)
+      );
     }
 
     this.host.getHeroLocalPos(this.heroPosScratch);
@@ -599,9 +788,12 @@ export class CapytorioStarterTutorialRunner {
     this.streamingBeltCraftedCredited = 0;
     this.handMineRemaining = 0;
     this.actionCooldownSec = 0;
+    this.readHoldSec = 0;
     this.verifyElapsedSec = 0;
     this.snapshotEmitTimerSec = 0;
     this.snapshotDirty = false;
+    this.currentActionHistoryStart = 0;
+    this.undoSteps = [];
     this.hasWalkTarget = false;
     this.walkWaypoints = [];
     this.walkWaypointIndex = 0;
@@ -639,6 +831,19 @@ export class CapytorioStarterTutorialRunner {
 
   private advanceToNextAction(): void {
     if (!this.plan) return;
+    this.engine.commitHistoryBatch();
+    const finishedAction = this.getCurrentAction();
+    if (finishedAction) {
+      this.undoSteps.push({
+        phaseIndex: this.phaseIndex,
+        actionIndex: this.actionIndex,
+        completedActionCount: this.completedActionCount,
+        machinesPlaced: this.machinesPlaced,
+        actionLabel: finishedAction.label,
+        historyCountBefore: Math.min(this.currentActionHistoryStart, this.engine.getUndoCount()),
+      });
+    }
+
     this.completedActionCount++;
     this.subGoal = null;
     this.beltDragSession = null;
@@ -649,12 +854,14 @@ export class CapytorioStarterTutorialRunner {
     this.activeTunnelByTile.clear();
     this.handMineRemaining = 0;
 
+    let enteredNewPhase = false;
     const curPhase = this.plan.phases[this.phaseIndex];
     if (curPhase && this.actionIndex + 1 < curPhase.actions.length) {
       this.actionIndex++;
     } else if (this.phaseIndex + 1 < this.plan.phases.length) {
       this.phaseIndex++;
       this.actionIndex = 0;
+      enteredNewPhase = true;
       const nextPhase = this.plan.phases[this.phaseIndex];
       this.host.onPhaseAdvanced?.(this.phaseIndex, nextPhase.title);
     } else {
@@ -662,14 +869,26 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
+    this.currentActionHistoryStart = this.engine.getUndoCount();
     const nextAction = this.getCurrentAction();
     if (nextAction) {
       this.actionDetail = nextAction.label;
+      const isComplex =
+        nextAction.kind === 'drag_belt_line' ||
+        nextAction.kind === 'fuel_generator' ||
+        (nextAction.kind === 'place_machine' &&
+          isComplexTutorialMachineType(nextAction.machineType));
+      if (enteredNewPhase) {
+        this.readHoldSec = computeTutorialReadingHoldSec('new_phase', this.speed);
+      } else if (isComplex) {
+        this.readHoldSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+      }
     }
     this.emitSnapshotNow();
   }
 
   private finishTutorial(customDetail?: string): void {
+    this.engine.commitHistoryBatch();
     this.status = 'completed';
     this.hasWalkTarget = false;
     this.targetBeacon = null;
@@ -2481,6 +2700,7 @@ export class CapytorioStarterTutorialRunner {
   private initActiveBeltDrag(action: PlannedBeltDrag): void {
     if (this.activeBeltActionRef === action) return;
     this.activeBeltActionRef = action;
+    this.engine.beginHistoryBatch(`Tutorial: ${action.label}`);
     this.activeBeltPath = action.path.map((p) => ({ gx: p.gx, gz: p.gz }));
     this.activeBeltTunnels = (action.tunnels ?? []).map((t) => ({
       entry: { gx: t.entry.gx, gz: t.entry.gz },

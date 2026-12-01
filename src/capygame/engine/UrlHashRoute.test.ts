@@ -343,6 +343,135 @@ describe('UrlHashRoute', () => {
     assert.match(managerSrc, /public getCurrentUrlHashRoute\(/);
     assert.match(managerSrc, /public setCapytorioLocation\(/);
     assert.match(progressionSrc, /clearPersistedLocationRoute\(\)/);
+    assert.match(progressionSrc, /clearPersistedGameWindowState\(\)/);
     assert.match(viteSrc, /\/src\/capygame\/engine\/UrlHashRoute\.ts/);
+    assert.match(viteSrc, /\/src\/capygame\/engine\/WindowUiState\.ts/);
   });
 });
+
+describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
+  it('persists and restores open Capypedia, Settings tab, Capytorio drawers, and tutorial state with sessionStorage fallback', async () => {
+    const {
+      WINDOW_STATE_STORAGE_KEY,
+      clearPersistedGameWindowState,
+      createDefaultPersistedGameWindowState,
+      persistGameWindowState,
+      readPersistedGameWindowState,
+      sanitizePersistedGameWindowState,
+      shouldSkipPersistedWindowRestore,
+    } = await import('./WindowUiState');
+
+    const localMap = new Map<string, string>();
+    const sessionMap = new Map<string, string>();
+    const backend = {
+      localStorage: {
+        getItem: (k: string) => localMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          localMap.set(k, v);
+        },
+        removeItem: (k: string) => {
+          localMap.delete(k);
+        },
+      },
+      sessionStorage: {
+        getItem: (k: string) => sessionMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          sessionMap.set(k, v);
+        },
+        removeItem: (k: string) => {
+          sessionMap.delete(k);
+        },
+      },
+    };
+
+    // 1. Open Capypedia on a specific entry & category filter
+    const pediaState = {
+      ...createDefaultPersistedGameWindowState(123456),
+      isPediaOpen: true,
+      pediaEntryId: 'capytorio_tutorials',
+      pediaCategory: 'guide' as const,
+      isTopBarVisible: true,
+    };
+    assert.equal(persistGameWindowState(pediaState, backend), true);
+    assert.ok(localMap.has(WINDOW_STATE_STORAGE_KEY));
+    assert.ok(sessionMap.has(WINDOW_STATE_STORAGE_KEY));
+
+    const restoredPedia = readPersistedGameWindowState(backend);
+    assert.equal(restoredPedia?.isPediaOpen, true);
+    assert.equal(restoredPedia?.pediaEntryId, 'capytorio_tutorials');
+    assert.equal(restoredPedia?.pediaCategory, 'guide');
+    assert.equal(restoredPedia?.isTopBarVisible, true);
+
+    // 2. Fallback to sessionStorage if localStorage is cleared
+    localMap.clear();
+    const fromSession = readPersistedGameWindowState(backend);
+    assert.equal(fromSession?.isPediaOpen, true);
+    assert.equal(fromSession?.pediaEntryId, 'capytorio_tutorials');
+
+    // 3. Open Capytorio Inspect drawer preserves exact inspected tile coordinates
+    const inspectState = {
+      ...createDefaultPersistedGameWindowState(222222),
+      capytorioDrawerTab: 'inspect' as const,
+      inspectedTileGx: 17,
+      inspectedTileGz: -42,
+      capytorioCraftGroup: 'production',
+      selectedCraftRecipeId: 'boiler',
+      activeTutorialId: 'capytorio_controls_basics',
+      activeTutorialStepIndex: 2,
+    };
+    persistGameWindowState(inspectState, backend);
+    const restoredInspect = readPersistedGameWindowState(backend);
+    assert.equal(restoredInspect?.capytorioDrawerTab, 'inspect');
+    assert.equal(restoredInspect?.inspectedTileGx, 17);
+    assert.equal(restoredInspect?.inspectedTileGz, -42);
+    assert.equal(restoredInspect?.selectedCraftRecipeId, 'boiler');
+    assert.equal(restoredInspect?.activeTutorialId, 'capytorio_controls_basics');
+    assert.equal(restoredInspect?.activeTutorialStepIndex, 2);
+
+    // 4. Mutual-exclusion & corrupt input sanitization
+    const sanitizedConflict = sanitizePersistedGameWindowState({
+      version: 1,
+      isPediaOpen: true,
+      isSettingsOpen: true,
+      isMenuOpen: true,
+      capytorioDrawerTab: 'inventory',
+      pediaEntryId: '<script>bad</script>',
+      settingsTab: 'invalid_tab',
+    });
+    assert.equal(sanitizedConflict?.isPediaOpen, true);
+    assert.equal(sanitizedConflict?.isSettingsOpen, false);
+    assert.equal(sanitizedConflict?.isMenuOpen, false);
+    assert.equal(sanitizedConflict?.capytorioDrawerTab, 'none');
+    assert.equal(sanitizedConflict?.pediaEntryId, 'about');
+    assert.equal(sanitizedConflict?.settingsTab, 'gameplay');
+
+    // Inspect drawer without coordinates downgrades cleanly to 'none'
+    const missingCoords = sanitizePersistedGameWindowState({
+      version: 1,
+      capytorioDrawerTab: 'inspect',
+      inspectedTileGx: null,
+      inspectedTileGz: null,
+    });
+    assert.equal(missingCoords?.capytorioDrawerTab, 'none');
+
+    // Error-simulation query flags skip persisted window restore
+    assert.equal(shouldSkipPersistedWindowRestore('?simulate_error=1'), true);
+    assert.equal(shouldSkipPersistedWindowRestore('?simulate_webgl_error=1'), true);
+    assert.equal(shouldSkipPersistedWindowRestore('?mode=factory'), false);
+
+    // Clear removes both stores
+    clearPersistedGameWindowState(backend);
+    assert.equal(readPersistedGameWindowState(backend), null);
+
+    // Privacy policy Section 2 documents capy_game_window_state_v1
+    const privacyHtml = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/privacy.html'),
+      'utf8'
+    );
+    assert.ok(
+      privacyHtml.includes('capy_game_window_state_v1'),
+      'public/privacy.html Section 2 must document capy_game_window_state_v1'
+    );
+  });
+});
+

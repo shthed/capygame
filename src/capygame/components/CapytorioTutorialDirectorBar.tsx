@@ -3,17 +3,18 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  FastForward,
   Globe,
   Hand,
   Pause,
   Play,
   RotateCcw,
+  Undo2,
   X,
 } from 'lucide-react';
-import type {
-  StarterTutorialSnapshot,
-  StarterTutorialSpeed,
+import {
+  STARTER_TUTORIAL_SPEEDS,
+  type StarterTutorialSnapshot,
+  type StarterTutorialSpeed,
 } from '../engine/capytorio/CapytorioStarterTutorialRunner';
 import { AudioService } from '../services/AudioService';
 
@@ -22,16 +23,10 @@ export interface CapytorioTutorialDirectorBarProps {
   onPause: () => void;
   onResume: () => void;
   onSetSpeed: (speed: StarterTutorialSpeed) => void;
+  onUndoStep?: () => void;
   onTakeOver: () => void;
   onRetry?: () => void;
   onOpenWorldGen?: () => void;
-}
-
-const SPEED_CYCLE: readonly StarterTutorialSpeed[] = [1, 2, 4];
-
-function getNextSpeed(current: StarterTutorialSpeed): StarterTutorialSpeed {
-  const idx = SPEED_CYCLE.indexOf(current);
-  return SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length];
 }
 
 export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBarProps> = ({
@@ -39,6 +34,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onPause,
   onResume,
   onSetSpeed,
+  onUndoStep,
   onTakeOver,
   onRetry,
   onOpenWorldGen,
@@ -52,7 +48,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCompleted = snapshot.status === 'completed';
   const isBlocked = snapshot.status === 'blocked';
   const pct = Math.round(Math.max(0, Math.min(1, snapshot.progress01)) * 100);
-  const nextSpeed = getNextSpeed(snapshot.speed);
+  const canUndoTutorialStep = Boolean(onUndoStep && snapshot.canUndoStep);
 
   const statusLabel = isCompleted
     ? 'Complete'
@@ -86,7 +82,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           ? 'Coal Power Plant Tutorial Autopilot'
           : 'Smart Starter Factory Tutorial Autopilot'
       }
-      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[580px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
@@ -259,13 +255,13 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           </div>
         </div>
 
-        {/* Row 3: Dedicated right-aligned controls row with single speed-cycle button */}
+        {/* Row 3: Speed controls (0.1x, 0.5x, 1x, 2x, 4x), Step Undo, Pause/Resume & Take Over */}
         <div
           data-testid="autopilot-controls-row"
-          className="pt-1.5 border-t border-white/8 flex items-center justify-end gap-1.5"
+          className="pt-1.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-1.5"
         >
           {isBlocked ? (
-            <>
+            <div className="flex items-center justify-end gap-1.5 w-full">
               {onRetry && (
                 <button
                   type="button"
@@ -305,30 +301,77 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
               >
                 <span>Dismiss</span>
               </button>
-            </>
+            </div>
           ) : (
             <>
-              {!isCompleted && (
-                <>
+              {!isCompleted ? (
+                <div
+                  data-testid="autopilot-speed-group"
+                  role="group"
+                  aria-label="Tutorial playback speed"
+                  className="inline-flex items-center rounded-md bg-zinc-900/90 border border-white/10 p-0.5 gap-0.5 shrink-0"
+                >
+                  {STARTER_TUTORIAL_SPEEDS.map((spd) => {
+                    const active = snapshot.speed === spd;
+                    return (
+                      <button
+                        key={spd}
+                        type="button"
+                        data-testid={active ? 'autopilot-speed-btn' : `autopilot-speed-${spd}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          onSetSpeed(spd);
+                        }}
+                        title={`Set tutorial speed to ${spd}x`}
+                        aria-label={`Set tutorial speed to ${spd}x`}
+                        className={`px-1.5 py-1 rounded text-[11px] font-mono tabular-nums font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? spd < 1
+                              ? 'bg-sky-400/25 text-sky-200 border border-sky-400/50'
+                              : spd > 1
+                                ? 'bg-amber-400/25 text-amber-200 border border-amber-400/50'
+                                : 'bg-zinc-700 text-zinc-50 border border-white/25'
+                            : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/8 border border-transparent'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div />
+              )}
+
+              <div className="flex items-center gap-1.5 ml-auto">
+                {onUndoStep && (
                   <button
                     type="button"
-                    data-testid="autopilot-speed-btn"
+                    data-testid="autopilot-undo-btn"
+                    disabled={!canUndoTutorialStep}
                     onClick={() => {
                       AudioService.playUiClick('tap');
-                      onSetSpeed(nextSpeed);
+                      onUndoStep();
                     }}
-                    title={`Autopilot speed ${snapshot.speed}x — click to switch to ${nextSpeed}x`}
-                    aria-label={`Autopilot speed ${snapshot.speed}x, switch to ${nextSpeed}x`}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-mono tabular-nums font-semibold border inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      snapshot.speed > 1
-                        ? 'bg-amber-400/18 hover:bg-amber-400/28 text-amber-200 border-amber-400/40'
-                        : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-white/10'
+                    title={
+                      canUndoTutorialStep
+                        ? `Undo last tutorial step (${snapshot.nextUndoStepLabel ?? 'Step'}) [Ctrl+Z]`
+                        : 'No completed tutorial step to undo yet'
+                    }
+                    aria-label="Undo last tutorial step"
+                    className={`px-2 py-1.5 rounded-md text-xs font-medium border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                      canUndoTutorialStep
+                        ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border-white/10 cursor-pointer'
+                        : 'bg-zinc-900/60 text-zinc-600 border-white/5 cursor-not-allowed'
                     }`}
                   >
-                    <FastForward className="w-3.5 h-3.5" />
-                    <span>{snapshot.speed}x</span>
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>Undo</span>
                   </button>
+                )}
 
+                {!isCompleted && (
                   <button
                     type="button"
                     data-testid="autopilot-pause-resume-btn"
@@ -351,34 +394,34 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                       </>
                     )}
                   </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                data-testid="autopilot-takeover-btn"
-                onClick={() => {
-                  AudioService.playUiClick('select');
-                  onTakeOver();
-                }}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  isCompleted
-                    ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
-                    : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                }`}
-              >
-                {isCompleted ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Keep Playing</span>
-                  </>
-                ) : (
-                  <>
-                    <Hand className="w-3.5 h-3.5" />
-                    <span>Take Over</span>
-                  </>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  data-testid="autopilot-takeover-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('select');
+                    onTakeOver();
+                  }}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isCompleted
+                      ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
+                      : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Keep Playing</span>
+                    </>
+                  ) : (
+                    <>
+                      <Hand className="w-3.5 h-3.5" />
+                      <span>Take Over</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </>
           )}
         </div>

@@ -1121,4 +1121,173 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   return rgba;
 }
 
+export interface CapytorioOrbitalPlanetMaps {
+  readonly revision: number;
+  readonly size: number;
+  readonly regionalSpanMeters: number;
+  readonly globalRgba: Uint8Array;
+  readonly regionalRgba: Uint8Array;
+}
+
+let cachedOrbitalPlanetMaps: CapytorioOrbitalPlanetMaps | null = null;
+
+function bakeCenteredOrbitalNauvisTexture(
+  k: CompiledWorldKernel,
+  scale: number,
+  chunksPerAxis: number
+): Uint8Array {
+  const size = chunksPerAxis * CHUNK_SIZE;
+  const out = new Uint8Array(size * size * 4);
+  const halfChunks = chunksPerAxis >> 1;
+  let renderer = k.overviewRenderers.get(scale);
+  if (!renderer) {
+    renderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', k.mgs, scale);
+    k.overviewRenderers.set(scale, renderer);
+  }
+  const treeCoverageScale = Math.max(0, Math.min(2, k.config.treesSize));
+
+  for (let cy = -halfChunks; cy < halfChunks; cy++) {
+    const destChunkY = cy + halfChunks;
+    for (let cx = -halfChunks; cx < halfChunks; cx++) {
+      const destChunkX = cx + halfChunks;
+      const surf = renderer._sampleOverviewSurface!(cx, cy);
+      const tileIds = surf.tiles;
+      const resIdxArr = surf.resEntityIdx;
+      const treeIdxArr = surf.treeEntityIdx;
+      const treeProbArr = surf.treeProb;
+      const entNames = surf.entityNames;
+
+      const entResIndex = new Int8Array(entNames.length).fill(-1);
+      const entTreeStyle = new Uint8Array(entNames.length);
+      for (let i = 0; i < entNames.length; i++) {
+        const name = entNames[i];
+        const mappedRes = FACTORIO_CONTROL_TO_RESOURCE[name];
+        if (mappedRes) {
+          entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes];
+        } else if (name.includes('tree') || name.includes('dry')) {
+          entTreeStyle[i] = classifyFactorioTreeStyle(name);
+        }
+      }
+
+      const baseTileX = cx * CHUNK_SIZE * scale;
+      const baseTileZ = cy * CHUNK_SIZE * scale;
+
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        const gz = baseTileZ + ly * scale;
+        const rowOff = ly * CHUNK_SIZE;
+        const dstY = destChunkY * CHUNK_SIZE + ly;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const idx = rowOff + lx;
+          const gx = baseTileX + lx * scale;
+          const meta = k.tileMetaById[tileIds[idx] ?? 0] ?? FALLBACK_GRASS_META;
+
+          let sr: number;
+          let sg: number;
+          let sb: number;
+          let sa: number;
+
+          if (meta.isWater) {
+            const t = Math.min(1, meta.waterDepth);
+            const tileName = k.tileNames[tileIds[idx] ?? 0] ?? '';
+            const isGreen = tileName.includes('green');
+            const lr = isGreen ? 0.14 * (1 - t) + 0.08 * t : 0.14 * (1 - t) + 0.08 * t;
+            const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
+            const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
+            sr = linearToSrgbByte(lr);
+            sg = linearToSrgbByte(lg);
+            sb = linearToSrgbByte(lb);
+            // Alpha < 100 encodes water (0 = deep abyssal water, ~88 = coastal shallows)
+            sa = Math.max(0, Math.min(90, Math.round((1 - t) * 88)));
+          } else {
+            const mottling =
+              Math.sin(gx * 0.031 + 0.4) * Math.cos(gz * 0.029 - 0.7) * 0.5 +
+              Math.sin((gx + gz) * 0.011) * 0.35;
+            const mDelta = mottling * 0.022;
+            sr = linearToSrgbByte(meta.r * 0.92 + mDelta);
+            sg = linearToSrgbByte(meta.g * 0.92 + mDelta);
+            sb = linearToSrgbByte(meta.b * 0.92 + mDelta * 0.65);
+            sa = 255;
+
+            const reIdx = resIdxArr[idx];
+            const rk = reIdx >= 0 ? entResIndex[reIdx] : -1;
+            if (rk >= 0 && rk < CAPYTORIO_ORE_CLIPMAP_RGB.length) {
+              const oc = CAPYTORIO_ORE_CLIPMAP_RGB[rk];
+              const h = fastTileHash01(cx * CHUNK_SIZE + lx, cy * CHUNK_SIZE + ly);
+              const shade = 0.88 + h * 0.22;
+              sr = Math.round(sr * 0.18 + Math.min(255, oc[0] * shade) * 0.82);
+              sg = Math.round(sg * 0.18 + Math.min(255, oc[1] * shade) * 0.82);
+              sb = Math.round(sb * 0.18 + Math.min(255, oc[2] * shade) * 0.82);
+            } else {
+              const tp = treeProbArr[idx];
+              if (tp > 0) {
+                const teIdx = treeIdxArr[idx];
+                const ts = teIdx >= 0 ? entTreeStyle[teIdx] || 1 : 1;
+                const tc = CAPYTORIO_TREE_CLIPMAP_RGB[ts] ?? CAPYTORIO_TREE_CLIPMAP_RGB[1];
+                const h = fastTileHash01(cx * CHUNK_SIZE + lx, cy * CHUNK_SIZE + ly);
+                const density = Math.min(0.82, (tp / 255) * 0.76);
+                const speckle = density * (0.72 + h * 0.52);
+                const cover = speckle > 0.84 ? 0.84 : speckle;
+                sr = Math.round(sr * (1 - cover) + tc[0] * cover);
+                sg = Math.round(sg * (1 - cover) + tc[1] * cover);
+                sb = Math.round(sb * (1 - cover) + tc[2] * cover);
+              } else if (scale > 16 && treeCoverageScale > 0.05 && meta.moisture > 0.34) {
+                const forestWave =
+                  0.5 +
+                  0.35 * Math.sin(gx * 0.0024 + gz * 0.0019) +
+                  0.15 * Math.cos(gx * 0.0061 - gz * 0.0053);
+                const cover = Math.max(
+                  0,
+                  Math.min(0.46, (meta.moisture - 0.32) * 0.9 * forestWave * treeCoverageScale)
+                );
+                if (cover > 0.03) {
+                  const tc =
+                    meta.aux > 0.62 ? CAPYTORIO_TREE_CLIPMAP_RGB[2] : CAPYTORIO_TREE_CLIPMAP_RGB[1];
+                  sr = Math.round(sr * (1 - cover) + tc[0] * cover);
+                  sg = Math.round(sg * (1 - cover) + tc[1] * cover);
+                  sb = Math.round(sb * (1 - cover) + tc[2] * cover);
+                }
+              }
+            }
+          }
+
+          const dstX = destChunkX * CHUNK_SIZE + lx;
+          const p = (dstY * size + dstX) * 4;
+          out[p] = sr;
+          out[p + 1] = sg;
+          out[p + 2] = sb;
+          out[p + 3] = sa;
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Bakes (and caches per mapgen revision) two 256x256 RGBA textures from the active
+ * Factorio Nauvis seed & mapgen preset for seamless planetary orbit viewing:
+ * - `globalRgba` (scale = 24): crisp, zero-alias Nauvis continents, lakes, red deserts, forests, and oceans
+ * - `regionalRgba` (scale = 256): exact 163.84 km Ring-4 terrain match centered on Capytorio (0, 0)
+ * Alpha channel encodes water depth (`0..90`) vs land (`255`) for orbital ocean glint & night lights.
+ */
+export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
+  const k = activeKernel;
+  const rev = getCapytorioMapGenRevision();
+  if (cachedOrbitalPlanetMaps && cachedOrbitalPlanetMaps.revision === rev) {
+    return cachedOrbitalPlanetMaps;
+  }
+  const chunksPerAxis = 8; // 8 * 32 = 256x256
+  const globalRgba = bakeCenteredOrbitalNauvisTexture(k, 24, chunksPerAxis);
+  const regionalRgba = bakeCenteredOrbitalNauvisTexture(k, 256, chunksPerAxis);
+  cachedOrbitalPlanetMaps = {
+    revision: rev,
+    size: chunksPerAxis * CHUNK_SIZE,
+    regionalSpanMeters: chunksPerAxis * CHUNK_SIZE * 256 * 2.5, // 163,840 m
+    globalRgba,
+    regionalRgba,
+  };
+  return cachedOrbitalPlanetMaps;
+}
+
 export { FACTORIO_RESOURCE_IDS };

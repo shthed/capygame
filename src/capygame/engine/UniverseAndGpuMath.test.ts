@@ -1602,6 +1602,107 @@ test('SafeShaderCompile deduplicates materials, cancels cleanly on dispose/conte
   matHidden.dispose();
 });
 
+test('Infinite Zoom Out to Multiverse & Rapid Smooth Hold-to-Zoom-In Back to Ground Level', async () => {
+  const {
+    CAPYTORIO_ORBIT_HANDOFF_DIST,
+    CAPYTORIO_ORBIT_HANDOFF_LOG_METERS,
+    computeContinuousSpaceZoomLogSpeed,
+    computeContinuousSurfaceZoomRate,
+  } = await import('./UniverseScaleMath');
+
+  // 1. Holding Zoom Out (-1) from ground (dist=1.0) climbs smoothly past CAPYTORIO_ORBIT_HANDOFF_DIST (~234 km)
+  let surfaceDist = 1.0;
+  let surfaceSec = 0;
+  const dt = 1 / 60;
+  while (surfaceDist < CAPYTORIO_ORBIT_HANDOFF_DIST && surfaceSec < 6.0) {
+    const rate = computeContinuousSurfaceZoomRate(-1, surfaceSec, surfaceDist);
+    assert.ok(rate > 0, 'Zoom-out rate must be strictly positive');
+    surfaceDist *= Math.exp(rate * dt);
+    surfaceSec += dt;
+  }
+  assert.ok(
+    surfaceDist >= CAPYTORIO_ORBIT_HANDOFF_DIST,
+    `Expected continuous surface zoom-out to reach orbit handoff (${CAPYTORIO_ORBIT_HANDOFF_DIST}), got ${surfaceDist}`
+  );
+  assert.ok(
+    surfaceSec >= 1.0 && surfaceSec <= 4.0,
+    `Expected smooth 1-4s surface climb to orbit handoff, got ${surfaceSec.toFixed(2)}s`
+  );
+
+  // 2. Continuing Zoom Out (-1) in space reaches the Multiverse (+30.0) cleanly in ~2-3s
+  let logVal = CAPYTORIO_ORBIT_HANDOFF_LOG_METERS;
+  let spaceOutSec = 0;
+  while (logVal < 29.95 && spaceOutSec < 6.0) {
+    const vel = computeContinuousSpaceZoomLogSpeed(-1, logVal, 1.45, spaceOutSec, 30.0, -35.0);
+    assert.ok(vel > 0, 'Space zoom-out velocity must be positive');
+    logVal = Math.min(30.0, logVal + vel * dt);
+    spaceOutSec += dt;
+  }
+  assert.ok(logVal >= 29.95, `Expected continuous zoom-out to reach Multiverse (+30), got ${logVal.toFixed(2)}`);
+  assert.ok(
+    spaceOutSec >= 1.2 && spaceOutSec <= 4.0,
+    `Expected smooth 1.2-4.0s climb from orbit to Multiverse, got ${spaceOutSec.toFixed(2)}s`
+  );
+
+  // 3. Holding Zoom In (+1) from Multiverse (+30.0) races smoothly through EVERY scale back to orbit handoff & ground level!
+  let returnLog = 30.0;
+  let spaceInSec = 0;
+  let maxSingleFrameJump = 0;
+  while (returnLog > CAPYTORIO_ORBIT_HANDOFF_LOG_METERS && spaceInSec < 5.0) {
+    const vel = computeContinuousSpaceZoomLogSpeed(1, returnLog, 1.45, spaceInSec, 30.0, -35.0);
+    assert.ok(vel < 0, 'Space zoom-in velocity must be negative');
+    const step = Math.abs(vel * dt);
+    if (step > maxSingleFrameJump) maxSingleFrameJump = step;
+    returnLog += vel * dt;
+    spaceInSec += dt;
+  }
+  assert.ok(
+    returnLog <= CAPYTORIO_ORBIT_HANDOFF_LOG_METERS,
+    `Expected zoom-in from Multiverse to reach orbit handoff, got ${returnLog.toFixed(2)}`
+  );
+  assert.ok(
+    spaceInSec >= 0.9 && spaceInSec <= 3.0,
+    `Expected fast smooth 0.9-3.0s Multiverse -> Orbit dive, got ${spaceInSec.toFixed(2)}s`
+  );
+  assert.ok(
+    maxSingleFrameJump < 0.45,
+    `Single 60 FPS frame jump must remain smooth (<0.45 dex/frame), got ${maxSingleFrameJump.toFixed(3)}`
+  );
+
+  // 4. Surface dive from orbit handoff (dist=9000) straight down to ground level (dist=1.0) in ~0.7-1.6s
+  let diveDist = CAPYTORIO_ORBIT_HANDOFF_DIST * 0.97;
+  let diveSec = 0;
+  while (diveDist > 1.0 && diveSec < 4.0) {
+    const rate = computeContinuousSurfaceZoomRate(1, diveSec, diveDist);
+    assert.ok(rate < 0, 'Surface zoom-in rate must be strictly negative');
+    diveDist *= Math.exp(rate * dt);
+    diveSec += dt;
+  }
+  assert.ok(diveDist <= 1.0, `Expected surface dive to reach ground level (1.0), got ${diveDist}`);
+  assert.ok(
+    diveSec >= 0.5 && diveSec <= 2.0,
+    `Expected fast smooth 0.5-2.0s surface dive to ground, got ${diveSec.toFixed(2)}s`
+  );
+
+  // 5. Verify PlayStyleManager & CapyGameView wiring for pointer-captured continuous zoom hold
+  const managerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const viewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(managerSrc, /public setContinuousZoomHold\(/);
+  assert.match(managerSrc, /private enterOrbitFromCapytorioWalk\(/);
+  assert.match(managerSrc, /private enterCapytorioWalkFromOrbit\(/);
+  assert.match(managerSrc, /private enterOrbitFromForestWalk\(/);
+  assert.match(managerSrc, /private enterForestWalkFromOrbit\(/);
+  assert.match(viewSrc, /setContinuousZoomHold\(holdDir\)/);
+  assert.match(viewSrc, /setPointerCapture\?\.\(e\.pointerId\)/);
+});
+
+
 
 
 
