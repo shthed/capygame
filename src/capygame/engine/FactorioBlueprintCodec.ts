@@ -1,8 +1,8 @@
 import {
-  CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   RECIPE_BY_ID,
+  getCapytorioChestSlotCount,
   getCapytorioFootprint,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -125,6 +125,7 @@ const BASE_MACHINE_TO_FACTORIO_ENTITY: Record<CapytorioMachineType, string> = {
   furnace: 'electric-furnace',
   assembler: 'assembling-machine-1',
   chest: 'iron-chest',
+  boiler: 'boiler',
   generator: 'steam-engine',
   lab: 'lab',
 };
@@ -453,7 +454,8 @@ function decodeSingleBlueprintObject(
     }
 
     if (mapped.baseType === 'chest' && typeof ent.bar === 'number' && Number.isFinite(ent.bar)) {
-      const clampedBar = Math.max(1, Math.min(CAPYTORIO_CHEST_SLOTS, Math.round(ent.bar)));
+      const maxSlots = getCapytorioChestSlotCount(entryCore.toolId);
+      const clampedBar = Math.max(1, Math.min(maxSlots, Math.round(ent.bar)));
       entryCore.chestSlotLimit = clampedBar;
     }
 
@@ -792,7 +794,7 @@ function buildFactorioBlueprintPayload(input: {
     }
 
     if (e.baseType === 'chest' && typeof e.chestSlotLimit === 'number' && e.chestSlotLimit >= 1) {
-      ent.bar = Math.min(CAPYTORIO_CHEST_SLOTS, Math.round(e.chestSlotLimit));
+      ent.bar = Math.min(getCapytorioChestSlotCount(e.toolId), Math.round(e.chestSlotLimit));
     }
 
     entities.push(ent);

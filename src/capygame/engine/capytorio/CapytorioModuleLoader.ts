@@ -21,6 +21,8 @@ export interface CapytorioRuntimeBundle {
   subscribeCapytorioLuaChanges: typeof import('../CapytorioData').subscribeCapytorioLuaChanges;
   bakeCapytorioOrbitalPlanetMaps: typeof import('./CapytorioTerrainGen').bakeCapytorioOrbitalPlanetMaps;
   getCapytorioMapGenRevision: typeof import('./CapytorioTerrainGen').getCapytorioMapGenRevision;
+  CapytorioUniverseManager: typeof import('./CapytorioUniverseManager').CapytorioUniverseManager;
+  CapytorioPlayController: typeof import('./CapytorioPlayController').CapytorioPlayController;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
@@ -41,8 +43,10 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('../CapytorioData'),
       import('../CapytorioPedia'),
       import('./CapytorioTerrainGen'),
+      import('./CapytorioUniverseManager'),
+      import('./CapytorioPlayController'),
     ])
-      .then(async ([engineMod, meshMod, dataMod, pediaMod, terrainMod]) => {
+      .then(async ([engineMod, meshMod, dataMod, pediaMod, terrainMod, universeMod, controllerMod]) => {
         await dataMod.ensureCapytorioCatalogLoaded();
         loadedBundle = {
           CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
@@ -67,6 +71,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           subscribeCapytorioLuaChanges: dataMod.subscribeCapytorioLuaChanges,
           bakeCapytorioOrbitalPlanetMaps: terrainMod.bakeCapytorioOrbitalPlanetMaps,
           getCapytorioMapGenRevision: terrainMod.getCapytorioMapGenRevision,
+          CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
+          CapytorioPlayController: controllerMod.CapytorioPlayController,
         };
         return loadedBundle;
       })

@@ -344,6 +344,7 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
           <circle cx="15.8" cy="12.2" r="2.2" stroke={color} strokeWidth="1.6" strokeDasharray="1.8 1" />
         </svg>
       );
+    case 'boiler':
     case 'generator':
       return (
         <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">

@@ -300,6 +300,7 @@ export function getCapytorioMachineProxyColorHex(
       return 0xca8a04;
     case 'chest':
       return 0x854d0e;
+    case 'boiler':
     case 'generator':
       return 0x475569;
     case 'lab':
@@ -346,6 +347,8 @@ export function getCapytorioMachineProxyHeight(
       return 1.95;
     case 'assembler':
       return 2.05;
+    case 'boiler':
+      return 2.0;
     case 'generator':
       return 2.25;
     case 'lab':

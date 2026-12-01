@@ -47,7 +47,9 @@ export function buildSaveSnapshotSummary(input: {
 
   const capyFactory = input.stats.capytorioFactory;
   const capytorioEntities =
-    capyFactory && Array.isArray(capyFactory.machines) ? capyFactory.machines.length : 0;
+    capyFactory && Array.isArray(capyFactory.machines)
+      ? capyFactory.machines.length
+      : Math.max(0, Math.round(input.stats.capytorioFactoryOverflow?.machineCount ?? 0));
 
   return {
     updatedAtMs,

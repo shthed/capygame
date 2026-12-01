@@ -566,16 +566,16 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(engine.getMapGenConfig().preset, 'rail_world');
     assert.ok(getCapytorioMapGenRevision() > rev0);
 
-    const savedV5 = engine.serialize();
-    assert.equal(savedV5.version, 5);
-    assert.equal(savedV5.mapGen.seed, 654321);
-    assert.equal(savedV5.mapGen.preset, 'rail_world');
-    assert.ok(sanitizeCapytorioStateShallow(savedV5), 'Shallow guard accepts v5 saves');
+    const savedV6 = engine.serialize();
+    assert.equal(savedV6.version, 6);
+    assert.equal(savedV6.mapGen.seed, 654321);
+    assert.equal(savedV6.mapGen.preset, 'rail_world');
+    assert.ok(sanitizeCapytorioStateShallow(savedV6), 'Shallow guard accepts v6 saves');
 
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();
     assert.equal(getActiveCapytorioMapGen().seed, DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
-    const restoredEngine = new CapytorioFactoryEngine(savedV5);
+    const restoredEngine = new CapytorioFactoryEngine(savedV6);
     assert.equal(restoredEngine.getMapGenConfig().seed, 654321);
     assert.equal(getActiveCapytorioMapGen().seed, 654321);
 
@@ -1118,10 +1118,16 @@ test('CapytorioWorldGenDrawer, PlayStyleManager, and CapyGameView wire value-syn
     path.resolve(root, 'src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx'),
     'utf8'
   );
-  const managerSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/engine/PlayStyleManager.ts'),
-    'utf8'
-  );
+  const managerSrc =
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      'utf8'
+    );
   const viewSrc = fs.readFileSync(
     path.resolve(root, 'src/capygame/components/CapyGameView.tsx'),
     'utf8'
@@ -1147,10 +1153,10 @@ test('CapytorioWorldGenDrawer, PlayStyleManager, and CapyGameView wire value-syn
   assert.ok(
     managerSrc.includes('const silent = options?.silent === true;') &&
       managerSrc.includes('const flushAutosave = options?.flushAutosave ?? !silent;') &&
-      managerSrc.includes('this.markCapytorioDirty();') &&
+      managerSrc.includes('markCapytorioDirty();') &&
       managerSrc.includes('if (flushAutosave)') &&
       managerSrc.includes('if (!silent)'),
-    'PlayStyleManager.applyCapytorioMapGenConfig must gate autosave flush and click SFX while keeping dirty mark unconditional'
+    'PlayStyleManager/CapytorioPlayController.applyCapytorioMapGenConfig must gate autosave flush and click SFX while keeping dirty mark unconditional'
   );
   assert.ok(
     viewSrc.includes('if (applied && !options?.silent)'),

@@ -197,7 +197,7 @@ export function populateCapytorioAltBadgeSpec(
     out.warn = true;
     return true;
   }
-  if (m.type === 'generator') {
+  if (m.type === 'boiler' || m.type === 'generator') {
     if (m.variantItemId === 'solar_panel') {
       out.key = 'gen:solar';
       out.iconKind = 'machine';
@@ -3863,7 +3863,7 @@ export class Capytorio3DRenderer {
       g.userData.gearB = gearB;
       g.userData.pressHead = pressHead;
       g.userData.statusLamp = lamp;
-    } else if (type === 'generator') {
+    } else if (type === 'boiler' || type === 'generator') {
       // Domed horizontal Lathe boiler + iron saddles & spark-arrestor stack + TubeGeometry copper manifold + spoked brass flywheel
       const boiler = new THREE.Mesh(
         this.getCachedMachineGeo('gen_boiler', () => {
@@ -5292,7 +5292,7 @@ export class Capytorio3DRenderer {
             const desiredLamp = isWorking ? this.matStatusLampOn : this.matStatusLampIdle;
             if (lamp.material !== desiredLamp) lamp.material = desiredLamp;
           }
-        } else if (m.type === 'generator') {
+        } else if (m.type === 'boiler' || m.type === 'generator') {
           const genActive = m.hasSteamConnection
             ? (m.steamSupplyMw ?? 0) > 0.001
             : m.fuelTimer > 0;
@@ -5734,9 +5734,9 @@ export class Capytorio3DRenderer {
     }
 
     // 4b. Pooled 3D Selection Footprint & Transparent 3D Blueprint Ghost Items (zero per-frame allocations)
-    this.ghostPoolByType.forEach((_pool, meshKey) => {
+    for (const meshKey of this.ghostPoolByType.keys()) {
       _ghostUsedCountsByKey.set(meshKey, 0);
-    });
+    }
 
     let bpTileCount = 0;
     if (showCursorAndRing && isPasteMode && engine.clipboard) {
@@ -5881,10 +5881,10 @@ export class Capytorio3DRenderer {
     } else if (showCursorAndRing && isSelectMode && engine.previewSelectedKeys.size > 0) {
       this.bpTileMat.opacity = 0.46;
       const selColor = engine.clipboardToolState === 'select_cut' ? 0xf97316 : 0x38bdf8;
-      engine.previewSelectedKeys.forEach((key) => {
-        if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) return;
+      for (const key of engine.previewSelectedKeys) {
+        if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) break;
         const m = engine.machines.get(key);
-        if (!m) return;
+        if (!m) continue;
         const mfp = engine.getMachineFootprint(m);
         const wx = capytorioMachineCenterWorldX(m.gx, mfp.width);
         const wz = capytorioMachineCenterWorldZ(m.gz, mfp.height);
@@ -5896,16 +5896,16 @@ export class Capytorio3DRenderer {
         _color.setHex(selColor);
         this.blueprintTileInstanced.setColorAt(bpTileCount, _color);
         bpTileCount++;
-      });
+      }
     }
 
     // Hide any unused pooled transparent 3D ghost models
-    this.ghostPoolByType.forEach((pool, meshKey) => {
+    for (const [meshKey, pool] of this.ghostPoolByType) {
       const used = _ghostUsedCountsByKey.get(meshKey) ?? 0;
       for (let i = used; i < pool.length; i++) {
         pool[i].visible = false;
       }
-    });
+    }
 
     if (bpTileCount > 0 || this.lastBlueprintTileCount > 0) {
       this.blueprintTileInstanced.count = bpTileCount;

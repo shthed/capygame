@@ -90,7 +90,7 @@ test('Factorio 2.1.25 fluid catalog, authentic building footprints, 11 fluid tec
   assert.ok(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE.storage_tank, 'storage_tank must be placeable');
 
   // Authentic Stage 2B footprints
-  assert.deepEqual(getCapytorioBaseFootprint('generator', 'boiler'), { width: 3, height: 2 });
+  assert.deepEqual(getCapytorioBaseFootprint('boiler', 'boiler'), { width: 3, height: 2 });
   assert.deepEqual(getCapytorioBaseFootprint('generator', 'steam_engine'), { width: 3, height: 5 });
   assert.deepEqual(getCapytorioBaseFootprint('generator', 'steam_turbine'), { width: 3, height: 5 });
   assert.deepEqual(getCapytorioBaseFootprint('chest', 'storage_tank'), { width: 3, height: 3 });
@@ -489,7 +489,7 @@ test('Unified Smart Pipe Drag & Smart Belt Drag automatically jump obstacles wit
   assert.equal(tailBelt?.type, 'belt', 'Smart Belt Drag resumed straight belt after obstacle');
 });
 
-test('Clean v5 save schema persists fluid levels/temperatures and cleanly discards legacy v4 saves', () => {
+test('Clean v6 save schema persists fluid levels/temperatures and cleanly discards legacy v4/v5 saves', () => {
   const engine = new CapytorioFactoryEngine();
   givePocketItems(engine, { storage_tank: 2, pipe: 4 });
 
@@ -500,22 +500,24 @@ test('Clean v5 save schema persists fluid levels/temperatures and cleanly discar
   engine.fluidNetwork.pushFluidToSegment(segId, 'steam', 12500, 165);
 
   const saved = engine.serialize();
-  assert.equal(saved.version, 5, 'Serialized save version must be 5');
+  assert.equal(saved.version, 6, 'Serialized save version must be 6');
 
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);
   restored.ensureFluidNetworkSynced();
   const restoredTank = restored.getMachineAt(8, 8);
-  assert.ok(restoredTank, 'Storage tank restored from v5 save');
+  assert.ok(restoredTank, 'Storage tank restored from v6 save');
   const snaps = restored.fluidNetwork.getMachineFluidSnapshots(restoredTank.id);
   assert.equal(snaps[0]?.fluidId, 'steam');
   assert.ok(Math.abs((snaps[0]?.amount ?? 0) - 12500) < 1, 'Steam volume round-trips cleanly');
   assert.equal(snaps[0]?.temperature, 165, 'Steam temperature round-trips cleanly');
 
-  // Legacy v4 save is cleanly discarded by sanitizeCapytorioStateShallow
+  // Legacy v4/v5 saves are cleanly discarded by sanitizeCapytorioStateShallow
+  const legacyV5 = { ...saved, version: 5 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Legacy v5 save must be discarded');
   const legacyV4 = { ...saved, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
-  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v5 save passes state guard');
+  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v6 save passes state guard');
 });
 
 test('Smart drag hero follow preserves starting relative offset for straight-line drags and auto-paths around obstacles', () => {

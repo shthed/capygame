@@ -25,6 +25,47 @@ export interface SplitterPortCoords {
 }
 
 /**
+ * Zero-allocation version of `computeMachineFrontEjectTile` that writes directly into `out`.
+ */
+export function computeMachineFrontEjectTileInto(
+  gx: number,
+  gz: number,
+  width: number,
+  height: number,
+  dir: CapytorioGridDir,
+  out: MachineFrontEjectCoords
+): MachineFrontEjectCoords {
+  const midX = gx + Math.floor((width - 1) * 0.5);
+  const midZ = gz + Math.floor((height - 1) * 0.5);
+  if (dir === 0) {
+    out.targetGx = midX;
+    out.targetGz = gz - 1;
+    out.edgeGx = midX;
+    out.edgeGz = gz;
+    return out;
+  }
+  if (dir === 1) {
+    out.targetGx = gx + width;
+    out.targetGz = midZ;
+    out.edgeGx = gx + width - 1;
+    out.edgeGz = midZ;
+    return out;
+  }
+  if (dir === 2) {
+    out.targetGx = midX;
+    out.targetGz = gz + height;
+    out.edgeGx = midX;
+    out.edgeGz = gz + height - 1;
+    return out;
+  }
+  out.targetGx = gx - 1;
+  out.targetGz = midZ;
+  out.edgeGx = gx;
+  out.edgeGz = midZ;
+  return out;
+}
+
+/**
  * Computes the canonical front output/eject tile and edge tile for a rectangular machine footprint.
  */
 export function computeMachineFrontEjectTile(
@@ -34,28 +75,22 @@ export function computeMachineFrontEjectTile(
   height: number,
   dir: CapytorioGridDir
 ): MachineFrontEjectCoords {
-  const midX = gx + Math.floor((width - 1) * 0.5);
-  const midZ = gz + Math.floor((height - 1) * 0.5);
-  if (dir === 0) {
-    return { targetGx: midX, targetGz: gz - 1, edgeGx: midX, edgeGz: gz };
-  }
-  if (dir === 1) {
-    return { targetGx: gx + width, targetGz: midZ, edgeGx: gx + width - 1, edgeGz: midZ };
-  }
-  if (dir === 2) {
-    return { targetGx: midX, targetGz: gz + height, edgeGx: midX, edgeGz: gz + height - 1 };
-  }
-  return { targetGx: gx - 1, targetGz: midZ, edgeGx: gx, edgeGz: midZ };
+  return computeMachineFrontEjectTileInto(gx, gz, width, height, dir, {
+    targetGx: 0,
+    targetGz: 0,
+    edgeGx: 0,
+    edgeGz: 0,
+  });
 }
 
 /**
- * Returns the canonical Left (side 0) and Right (side 1) sub-tile coordinates of a 2x1 / 1x2 Splitter
- * relative to its forward direction `dir`, plus their corresponding forward exit tiles.
+ * Zero-allocation version of `computeSplitterPorts` that writes directly into `out`.
  */
-export function computeSplitterPorts(
+export function computeSplitterPortsInto(
   gx: number,
   gz: number,
-  dir: CapytorioGridDir
+  dir: CapytorioGridDir,
+  out: SplitterPortCoords
 ): SplitterPortCoords {
   const fwdDx = CAPYTORIO_DIR_DX[dir];
   const fwdDz = CAPYTORIO_DIR_DZ[dir];
@@ -86,16 +121,36 @@ export function computeSplitterPorts(
     rightGz = gz;
   }
 
-  return {
-    leftGx,
-    leftGz,
-    rightGx,
-    rightGz,
-    leftOutGx: leftGx + fwdDx,
-    leftOutGz: leftGz + fwdDz,
-    rightOutGx: rightGx + fwdDx,
-    rightOutGz: rightGz + fwdDz,
-  };
+  out.leftGx = leftGx;
+  out.leftGz = leftGz;
+  out.rightGx = rightGx;
+  out.rightGz = rightGz;
+  out.leftOutGx = leftGx + fwdDx;
+  out.leftOutGz = leftGz + fwdDz;
+  out.rightOutGx = rightGx + fwdDx;
+  out.rightOutGz = rightGz + fwdDz;
+  return out;
+}
+
+/**
+ * Returns the canonical Left (side 0) and Right (side 1) sub-tile coordinates of a 2x1 / 1x2 Splitter
+ * relative to its forward direction `dir`, plus their corresponding forward exit tiles.
+ */
+export function computeSplitterPorts(
+  gx: number,
+  gz: number,
+  dir: CapytorioGridDir
+): SplitterPortCoords {
+  return computeSplitterPortsInto(gx, gz, dir, {
+    leftGx: 0,
+    leftGz: 0,
+    rightGx: 0,
+    rightGz: 0,
+    leftOutGx: 0,
+    leftOutGz: 0,
+    rightOutGx: 0,
+    rightOutGz: 0,
+  });
 }
 
 /**

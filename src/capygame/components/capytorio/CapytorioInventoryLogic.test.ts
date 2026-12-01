@@ -673,10 +673,16 @@ test('Capytorio Inspect interaction guard: single tap pins any building in top-r
     path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
     'utf8'
   );
-  const managerSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
-    'utf8'
-  );
+  const managerSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      'utf8'
+    );
   const infoPanelSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
     'utf8'
@@ -727,20 +733,20 @@ test('Capytorio Inspect interaction guard: single tap pins any building in top-r
   );
   assert.match(
     managerSrc,
-    /this\.capytorioInspectDragActive &&\s*isInspectHover &&/,
-    'PlayStyleManager must update inspectedTile live during Inspect hold-and-drag'
+    /this\.(?:host\.)?capytorioInspectDragActive &&\s*isInspectHover &&/,
+    'PlayStyleManager/CapytorioPlayController must update inspectedTile live during Inspect hold-and-drag'
   );
   assert.match(
     managerSrc,
-    /this\.capytorioInspectDragActive &&\s*this\.hasCapytorioPointerNdc &&/,
-    'PlayStyleManager must continuously re-raycast and select tiles while walking with Inspect held'
+    /this\.(?:host\.)?capytorioInspectDragActive &&\s*this\.(?:host\.)?hasCapytorioPointerNdc &&/,
+    'PlayStyleManager/CapytorioPlayController must continuously re-raycast and select tiles while walking with Inspect held'
   );
 });
 
 test('buildChestStorageSlots packs chest items by authentic Factorio stack sizes (100 plates, 50 ore, 200 circuits) with red-bar locks', () => {
   // 63 iron plates fit cleanly into Slot 1 (stack size 100) rather than splitting into 10-item stacks
   const slots63Plates = buildChestStorageSlots({ iron_plate: 63 }, null);
-  assert.equal(slots63Plates.length, 12);
+  assert.equal(slots63Plates.length, 16);
   assert.equal(slots63Plates[0].itemId, 'iron_plate');
   assert.equal(slots63Plates[0].count, 63);
   assert.equal(slots63Plates[1].itemId, null);
@@ -762,14 +768,14 @@ test('buildChestStorageSlots packs chest items by authentic Factorio stack sizes
   assert.equal(mixed[3].count, 200);
   assert.equal(mixed[4].count, 50);
 
-  // Red-bar limit of 4 locks slots 5..12 while preserving existing items in slot 5
+  // Red-bar limit of 4 locks slots 5..16 while preserving existing items in slot 5
   const limited = buildChestStorageSlots({ iron_plate: 465 }, 4);
   assert.equal(limited[3].locked, false);
   assert.equal(limited[3].count, 100);
   assert.equal(limited[4].locked, true);
   assert.equal(limited[4].itemId, 'iron_plate');
   assert.equal(limited[4].count, 65);
-  assert.equal(limited[11].locked, true);
+  assert.equal(limited[15].locked, true);
 
   // Multi-item + overflow safety: total displayed count always equals total buffered count
   const multi = buildChestStorageSlots({ iron_plate: 750, copper_plate: 650 }, 12);

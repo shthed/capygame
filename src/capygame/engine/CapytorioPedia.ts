@@ -209,6 +209,11 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
     'Upgrade to Assembling machine 2 or 3 for faster crafting throughput, fluid inputs, and module slots.',
     'Feed ingredients from belts via inserters or press [F] to quick-load from your pocket.',
   ],
+  boiler: [
+    'Burns chemical fuel (1.8 MW) to boil 6/s Water into 60/s 165 C Steam — enough to power two Steam engines at 1.8 MW total.',
+    'Feed Coal with a Burner inserter so your power plant stays blackout-proof and restarts automatically.',
+    'Water enters from either side port and 165 C Steam exits out the top/front steam manifold.',
+  ],
   generator: [
     'Connect 1 Offshore pump -> 2 Boilers (1.8 MW each) -> 4 Steam engines (900 kW each) for a clean 3.6 MW Coal Power Plant.',
     'Keep grid satisfaction at 100% — brownouts slow down drills, furnaces, assembling machines, inserters, and labs.',

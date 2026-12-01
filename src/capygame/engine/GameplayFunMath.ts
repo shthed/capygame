@@ -178,7 +178,8 @@ export function computeDescentApproachDampingFactor(logMeters: number): number {
  */
 export function computeOrbitalSurfaceBlend(
   logMeters: number,
-  isSoftwareGl: boolean = false
+  isSoftwareGl: boolean = false,
+  out?: OrbitalSurfaceBlendResult
 ): OrbitalSurfaceBlendResult {
   const inSurfaceWindow = logMeters >= -0.85 && logMeters <= 4.15;
   let terrestrialBlend = 0;
@@ -189,6 +190,12 @@ export function computeOrbitalSurfaceBlend(
   }
   const archipelagoMaxLog = isSoftwareGl ? 3.1 : 3.65;
   const archipelagoVisible = logMeters >= -0.85 && logMeters <= archipelagoMaxLog;
+  if (out) {
+    out.inSurfaceWindow = inSurfaceWindow;
+    out.terrestrialBlend = terrestrialBlend;
+    out.archipelagoVisible = archipelagoVisible;
+    return out;
+  }
   return {
     inSurfaceWindow,
     terrestrialBlend,

@@ -75,11 +75,12 @@ test('UFO Landing Pad acts as 18x18 built-in Substation hub; distant machines ha
   const farFurnace = farRes.machine!;
   farFurnace.inputBuffer.iron_ore = 4;
 
-  // 3. Burner Stone furnace far outside pole coverage (at x=28, z=0) still smelts with zero electricity
+  // 3. Burner Stone furnace far outside pole coverage (at x=28, z=0) still smelts with zero electricity (using coal fuel)
   const stoneRes = engine.placeMachine('stone_furnace', 28, 0, 2);
   assert.equal(stoneRes.ok, true);
   const stoneFurnace = stoneRes.machine!;
   stoneFurnace.inputBuffer.iron_ore = 4;
+  stoneFurnace.inputBuffer.coal = 4;
 
   for (let i = 0; i < 40; i++) engine.step(0.1);
   assert.ok((nearFurnace.outputBuffer.iron_plate ?? 0) >= 1, 'Near electric furnace inside UFO hub must smelt');
@@ -155,12 +156,14 @@ test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discha
   assert.equal(asmRes.machine!.powerSatisfaction01, 1, 'Assembler must stay 100% satisfied via accumulator at night');
   assert.ok((asmRes.machine!.outputBuffer.iron_gear_wheel ?? 0) > gearsBeforeNight, 'Assembler must continue crafting at night on accumulator power');
 
-  // Verify v5 save round-trip preserves accumulatorEnergyMj and rejects legacy v3/v4 saves
+  // Verify v6 save round-trip preserves accumulatorEnergyMj and rejects legacy v3/v4/v5 saves
   const serialized = engine.serialize();
-  assert.equal(serialized.version, 5);
+  assert.equal(serialized.version, 6);
   const accSaved = serialized.machines.find((m) => m.variantItemId === 'accumulator');
-  assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized v5 state must persist accumulatorEnergyMj');
+  assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized v6 state must persist accumulatorEnergyMj');
 
+  const legacyV5 = { ...serialized, version: 5 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Shallow guard must reject legacy v5 saves');
   const legacyV4 = { ...serialized, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard must reject legacy v4 saves');
 });
