@@ -1362,7 +1362,7 @@ test('stepWaterSwimAnimation executes entry jump + plop splash, head-only swimmi
   assert.equal(String(swim.phase), 'shaking_off', 'Landing on shore must transition directly into wet-dog fur shake');
   assert.equal(shakeStarts, 1, 'Wet-dog fur shake must emit 1 shake start audio event');
 
-  // 4. Wet-dog shake oscillates torso, head, and ears rapidly both ways and flings water droplets, then returns to dry
+  // 4. Wet-dog shake performs a subtle axial body roll both ways (no separate head sway) and flings water droplets, then returns to dry
   let shakeBursts = 0;
   let minRoll = Infinity;
   let maxRoll = -Infinity;
@@ -1382,10 +1382,13 @@ test('stepWaterSwimAnimation executes entry jump + plop splash, head-only swimmi
   assert.equal(swim.offsetY, 0);
   assert.equal(swim.rollRad, 0);
   assert.equal(swim.headRollRad, 0);
-  assert.ok(minRoll < -0.3 && maxRoll > 0.3, `Body must vigorously shake both left and right (${minRoll.toFixed(2)}..${maxRoll.toFixed(2)})`);
-  assert.ok(maxHeadRoll > 0.45, `Head must whip-shake like a wet dog (max ${maxHeadRoll.toFixed(2)})`);
-  assert.ok(maxEarFlap > 0.65, `Ears must flap during wet-dog shake (max ${maxEarFlap.toFixed(2)})`);
-  assert.ok(shakeBursts >= 5, `Wet-dog shake must fling multiple radial water droplet bursts (got ${shakeBursts})`);
+  assert.ok(
+    minRoll < -0.15 && maxRoll > 0.15 && Math.abs(minRoll) <= 0.26 && maxRoll <= 0.26,
+    `Body must perform a subtle axial roll both ways (${minRoll.toFixed(2)}..${maxRoll.toFixed(2)})`
+  );
+  assert.equal(maxHeadRoll, 0, 'Head must not add extra side-to-side sway during axial wet-dog roll');
+  assert.ok(maxEarFlap > 0.2 && maxEarFlap <= 0.36, `Ears must flutter subtly during roll (max ${maxEarFlap.toFixed(2)})`);
+  assert.ok(shakeBursts >= 4, `Wet-dog shake must fling multiple radial water droplet bursts (got ${shakeBursts})`);
 
   // 5. Re-entering water mid-shake immediately jumps back in cleanly, and resetWaterSwimState clears all fields
   stepWaterSwimAnimation(swim, true, true, dt, -0.2, 1.0);

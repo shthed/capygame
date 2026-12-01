@@ -751,20 +751,20 @@ export function stepWaterSwimAnimation(
     return state;
   }
 
-  // shaking_off: rapid wet-dog fur shake flinging radial water droplets
+  // shaking_off: subtle axial wet-dog body roll flinging fine radial water droplets (no head sway)
   const t = Math.min(1, state.phaseTimer / WATER_SWIM_SHAKE_DURATION_S);
-  const env = t < 0.14 ? t / 0.14 : t > 0.72 ? (1 - t) / 0.28 : 1.0;
-  const omega = t * Math.PI * 2 * 6.5;
+  const env = t < 0.16 ? t / 0.16 : t > 0.70 ? (1 - t) / 0.30 : 1.0;
+  const omega = t * Math.PI * 2 * 5.5;
 
-  state.rollRad = Math.sin(omega) * env * 0.42;
-  state.headRollRad = Math.sin(omega - 0.75) * env * 0.58;
-  state.earFlapRad = Math.sin(omega - 1.35) * env * 0.82;
-  state.pitchRad = 0.08 * env;
-  state.headPitchRad = 0.06 * env;
-  state.offsetY = Math.abs(Math.sin(omega)) * 0.04 * env * scale;
-  state.squashY = 1 - 0.05 * env;
+  state.rollRad = Math.sin(omega) * env * 0.22;
+  state.headRollRad = 0;
+  state.headPitchRad = 0;
+  state.earFlapRad = Math.sin(omega - 0.9) * env * 0.32;
+  state.pitchRad = 0.03 * env;
+  state.offsetY = 0;
+  state.squashY = 1 - 0.025 * env;
 
-  const expectedBursts = t >= 0.08 ? Math.min(6, Math.floor(((t - 0.06) / 0.76) * 6) + 1) : 0;
+  const expectedBursts = t >= 0.08 ? Math.min(5, Math.floor(((t - 0.06) / 0.76) * 5) + 1) : 0;
   if (expectedBursts > state.shakeBurstCount) {
     state.shakeBurstCount = expectedBursts;
     state.eventShakeDroplets = true;

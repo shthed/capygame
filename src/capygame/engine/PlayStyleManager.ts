@@ -14172,6 +14172,13 @@ export class PlayStyleManager {
       this.heroCapy.position.y += swim.offsetY;
       this.heroCapy.rotation.x += swim.pitchRad;
       this.heroCapy.rotation.z += swim.rollRad;
+      if (swim.phase === 'shaking_off' && swim.rollRad !== 0) {
+        // Pivot the axial roll around the spine/head centerline (y ≈ 0.92 * scale)
+        // so the body rolls smoothly like a wet dog without swinging the head side-to-side.
+        const pivotShift = Math.sin(swim.rollRad) * 0.92 * heroScale;
+        this.heroCapy.position.x += pivotShift * Math.cos(this.heroYaw);
+        this.heroCapy.position.z -= pivotShift * Math.sin(this.heroYaw);
+      }
       if (this.heroCapy.userData.head) {
         this.heroCapy.userData.head.rotation.x = swim.headPitchRad;
         this.heroCapy.userData.head.rotation.z = swim.headRollRad;
