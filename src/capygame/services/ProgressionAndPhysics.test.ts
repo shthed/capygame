@@ -9,7 +9,16 @@ import { getPresetPatchForGpuQuality } from '../engine/gpu/GpuEngineTypes';
 import { RealisticWorldEnvironment } from '../engine/RealisticWorldEnvironment';
 import { CapyModelGenerator } from '../engine/CapyModelGenerator';
 import { AudioService } from './AudioService';
-import { classifyError, formatErrorCopyText } from '../../components/AppErrorBoundary';
+import {
+  CHUNK_RELOAD_GUARD_KEY,
+  classifyError,
+  formatErrorCopyText,
+  isStaleModuleChunkError,
+} from '../../components/AppErrorBoundary';
+import {
+  isPreviewOrBetaPathname,
+  resolveCapyGameReleaseChannel,
+} from '../config/appVersion';
 import {
   DEFAULT_CAPY_SETTINGS,
   INITIAL_PLAYER_STATS,
@@ -3746,4 +3755,75 @@ test('Modular test scripts and scripts/test-changed.mjs map changed files to min
   // Empty diff falls back safely to all suites
   assert.equal(selectTestSuitesForFiles([]).suites.length, ALL_UNIT_SUITES.length);
 });
+
+test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypasses SW caching, and classifies stale chunk errors', () => {
+  // 1. PR preview path (/capygame/pull/28/)
+  const pr28 = resolveCapyGameReleaseChannel('/capygame/pull/28/', 'https://example-owner.github.io');
+  assert.equal(pr28.channel, 'preview');
+  assert.equal(pr28.isBetaOrPreview, true);
+  assert.equal(pr28.prNumber, 28);
+  assert.equal(pr28.badgeLabel, 'PR #28');
+  assert.equal(isPreviewOrBetaPathname('/capygame/pull/28/'), true);
+
+  // 2. Beta branch path (/capygame/beta/)
+  const beta = resolveCapyGameReleaseChannel('/capygame/beta/', 'https://example-owner.github.io');
+  assert.equal(beta.channel, 'beta');
+  assert.equal(beta.isBetaOrPreview, true);
+  assert.equal(beta.prNumber, null);
+  assert.equal(beta.badgeLabel, 'BETA');
+  assert.equal(isPreviewOrBetaPathname('/capygame/beta/'), true);
+
+  // 3. Stable production root & local dev
+  const prod = resolveCapyGameReleaseChannel('/capygame/', 'https://example-owner.github.io');
+  assert.equal(prod.channel, 'stable');
+  assert.equal(prod.isBetaOrPreview, false);
+  assert.equal(prod.badgeLabel, null);
+  assert.equal(isPreviewOrBetaPathname('/capygame/'), false);
+
+  const localDev = resolveCapyGameReleaseChannel('/', 'http://localhost:3000');
+  assert.equal(localDev.channel, 'dev');
+  assert.equal(localDev.isBetaOrPreview, false);
+
+  // 4. Stale dynamic-import chunk detection & preview/beta error classification
+  const chunkErr = new TypeError(
+    'Failed to fetch dynamically imported module: https://example-owner.github.io/capygame/pull/28/assets/feature-capytorio-hud-CQI5poE2.js'
+  );
+  assert.equal(isStaleModuleChunkError(chunkErr), true);
+  assert.equal(isStaleModuleChunkError(new Error('WebGL context lost')), false);
+
+  const previewClassified = classifyError(chunkErr, '/capygame/pull/28/');
+  assert.equal(previewClassified.title, 'Preview Build Updated');
+  assert.match(previewClassified.message, /PR #28 Preview/i);
+
+  const betaClassified = classifyError(chunkErr, '/capygame/beta/');
+  assert.equal(betaClassified.title, 'Beta Build Updated');
+  assert.match(betaClassified.message, /Beta Branch/i);
+
+  const prodClassified = classifyError(chunkErr, '/capygame/');
+  assert.equal(prodClassified.title, 'Network or Module Load Interrupted');
+
+  // 5. SW, PwaService, main.tsx, and privacy.html invariants
+  const root = process.cwd();
+  const swSrc = fs.readFileSync(path.resolve(root, 'public/sw.js'), 'utf8');
+  assert.ok(
+    swSrc.includes('IS_PREVIEW_OR_BETA_SCOPE'),
+    'public/sw.js must detect and bypass beta/PR preview scopes'
+  );
+  const pwaSrc = fs.readFileSync(path.resolve(root, 'src/services/PwaService.ts'), 'utf8');
+  assert.ok(
+    pwaSrc.includes('releaseChannel.isBetaOrPreview'),
+    'PwaService.ts must bypass SW caching and purge stale caches on beta/PR preview branches'
+  );
+  const mainSrc = fs.readFileSync(path.resolve(root, 'src/main.tsx'), 'utf8');
+  assert.ok(
+    mainSrc.includes('vite:preloadError'),
+    'main.tsx must register vite:preloadError self-healing listener'
+  );
+  const privacyHtml = fs.readFileSync(path.resolve(root, 'public/privacy.html'), 'utf8');
+  assert.ok(
+    privacyHtml.includes(CHUNK_RELOAD_GUARD_KEY),
+    'public/privacy.html Section 2 must document capy_chunk_reload_guard_v1'
+  );
+});
+
 

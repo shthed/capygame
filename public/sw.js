@@ -2,6 +2,7 @@
 // Respects relative subpath hosting across GitHub Pages root, PR previews, and local dev.
 
 const SCOPE_PATH = new URL('./', self.location).pathname;
+const IS_PREVIEW_OR_BETA_SCOPE = /\/(?:beta|pull|alpha|PR)(?:\/|$)/i.test(SCOPE_PATH);
 const CACHE_PREFIX = 'capygame-cache-';
 const CACHE_GENERATION = 'v2';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_GENERATION}:${SCOPE_PATH}`;
@@ -42,6 +43,9 @@ async function isWarmupOrAuthHtml(response) {
 
 // Installation: pre-cache application shell, sample assets, and discovered production bundles
 self.addEventListener('install', (event) => {
+  if (IS_PREVIEW_OR_BETA_SCOPE) {
+    return;
+  }
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
@@ -95,7 +99,7 @@ self.addEventListener('activate', (event) => {
           const isSameScopeOlderGen =
             key.startsWith(CACHE_PREFIX) &&
             key.endsWith(`:${SCOPE_PATH}`) &&
-            key !== CACHE_NAME;
+            (IS_PREVIEW_OR_BETA_SCOPE || key !== CACHE_NAME);
           if (isLegacyUnscoped || isSameScopeOlderGen) {
             return caches.delete(key);
           }
@@ -119,6 +123,9 @@ self.addEventListener('activate', (event) => {
 // Fetch: Strategy depending on request type
 self.addEventListener('fetch', (event) => {
   const request = event.request;
+
+  // On beta and PR preview branches, always fetch live from network so rapid redeploys never serve stale chunks
+  if (IS_PREVIEW_OR_BETA_SCOPE) return;
 
   // Only handle same-origin GET requests with http/https schemes
   if (request.method !== 'GET') return;

@@ -9,3 +9,128 @@ export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): strin
   const clean = version.trim().replace(/^v/i, '');
   return `v${clean || '1.35.0'}`;
 }
+
+export type CapyGameReleaseChannel = 'stable' | 'beta' | 'preview' | 'dev';
+
+export interface CapyGameReleaseChannelInfo {
+  channel: CapyGameReleaseChannel;
+  isBetaOrPreview: boolean;
+  badgeLabel: string | null;
+  prNumber: number | null;
+  branchLabel: string;
+}
+
+const PREVIEW_PATH_RE = /\/(?:pull|alpha|PR)\/([^/]+)(?:\/|$)/i;
+const BETA_PATH_RE = /\/beta(?:\/|$)/i;
+
+/**
+ * Returns true when the given pathname is hosted under a GitHub Pages beta branch (`/beta/`)
+ * or PR/branch preview subpath (`/pull/<id>/`, `/alpha/<id>/`, `/PR/<id>/`).
+ */
+export function isPreviewOrBetaPathname(
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/'
+): boolean {
+  const p = pathname || '/';
+  return PREVIEW_PATH_RE.test(p) || BETA_PATH_RE.test(p);
+}
+
+/**
+ * Resolves the active CapyGame deployment channel from URL pathname, origin, and optional query override:
+ * - `/pull/<num>/` (or `/alpha/<num>/`, `/PR/<num>/`) -> `channel: 'preview'`, `badgeLabel: 'PR #<num>'`
+ * - `/beta/` -> `channel: 'beta'`, `badgeLabel: 'BETA'`
+ * - `localhost` / `127.0.0.1` -> `channel: 'dev'`
+ * - Production root `/` or `/capygame/` -> `channel: 'stable'`
+ */
+export function resolveCapyGameReleaseChannel(
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/',
+  origin: string = typeof window !== 'undefined' ? (window.location?.origin ?? '') : '',
+  search: string = typeof window !== 'undefined' ? (window.location?.search ?? '') : ''
+): CapyGameReleaseChannelInfo {
+  if (search) {
+    try {
+      const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+      const forced = (params.get('capy_channel') || '').trim().toLowerCase();
+      const forcedPrRaw = params.get('pr');
+      const forcedPr =
+        forcedPrRaw && /^\d+$/.test(forcedPrRaw.trim()) ? Number(forcedPrRaw.trim()) : null;
+      if (forced === 'beta') {
+        return {
+          channel: 'beta',
+          isBetaOrPreview: true,
+          badgeLabel: 'BETA',
+          prNumber: null,
+          branchLabel: 'Beta Branch',
+        };
+      }
+      if (forced === 'preview' || forced === 'alpha' || forced === 'pr') {
+        return {
+          channel: 'preview',
+          isBetaOrPreview: true,
+          badgeLabel: forcedPr ? `PR #${forcedPr}` : 'PREVIEW',
+          prNumber: forcedPr,
+          branchLabel: forcedPr ? `PR #${forcedPr} Preview` : 'Preview Branch',
+        };
+      }
+      if (forced === 'stable') {
+        return {
+          channel: 'stable',
+          isBetaOrPreview: false,
+          badgeLabel: null,
+          prNumber: null,
+          branchLabel: 'Stable',
+        };
+      }
+    } catch {
+      // Ignore malformed query string
+    }
+  }
+
+  const safePath = pathname || '/';
+  const previewMatch = PREVIEW_PATH_RE.exec(safePath);
+  if (previewMatch) {
+    const rawId = previewMatch[1].trim();
+    const prNumber = /^\d+$/.test(rawId) ? Number(rawId) : null;
+    return {
+      channel: 'preview',
+      isBetaOrPreview: true,
+      badgeLabel: prNumber ? `PR #${prNumber}` : 'PREVIEW',
+      prNumber,
+      branchLabel: prNumber ? `PR #${prNumber} Preview` : `Preview (${rawId})`,
+    };
+  }
+
+  if (BETA_PATH_RE.test(safePath)) {
+    return {
+      channel: 'beta',
+      isBetaOrPreview: true,
+      badgeLabel: 'BETA',
+      prNumber: null,
+      branchLabel: 'Beta Branch',
+    };
+  }
+
+  let hostname = '';
+  try {
+    hostname = origin ? new URL(origin).hostname.toLowerCase() : '';
+  } catch {
+    hostname = '';
+  }
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') {
+    return {
+      channel: 'dev',
+      isBetaOrPreview: false,
+      badgeLabel: null,
+      prNumber: null,
+      branchLabel: 'Local Dev',
+    };
+  }
+
+  return {
+    channel: 'stable',
+    isBetaOrPreview: false,
+    badgeLabel: null,
+    prNumber: null,
+    branchLabel: 'Stable',
+  };
+}
+

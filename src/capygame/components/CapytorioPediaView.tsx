@@ -22,7 +22,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { formatAppVersionLabel } from '../config/appVersion';
+import { formatAppVersionLabel, resolveCapyGameReleaseChannel } from '../config/appVersion';
 import {
   CAPYTORIO_RECIPES,
   getCapytorioItemMeta,
@@ -602,6 +602,17 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     >
                       {formatAppVersionLabel()}
                     </span>
+                    {(() => {
+                      const badge = resolveCapyGameReleaseChannel().badgeLabel;
+                      return badge ? (
+                        <span
+                          data-testid="about-channel-badge"
+                          className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40"
+                        >
+                          {badge}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <p className="text-xs text-[#9aa0ac] mt-0.5">
                     {CAPYGAME_OVERVIEW_COPY.subtitle}
