@@ -56,6 +56,7 @@ import {
 } from './CapytorioAdaptiveLod';
 import {
   bakeCapytorioMacroClipmapChunkRGBA,
+  bakeNauvisOrbitalPyramidLevel,
   bakeNauvisPlanetEquirectangularMap,
 } from './CapytorioMacroTerrainKernel';
 import { CapytorioTerrainWorkerBridge } from './CapytorioTerrainWorkerBridge';
@@ -1534,6 +1535,27 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       const skyOut = new THREE.Color();
 
       // Capytorio hemisphere at planetary orbit scale (logScale 6.5): uNauvisBlend = 1.0
+      const regionalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 4096, 32, 0, 0);
+      const continentalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 16384, 32, 0, 0);
+      assert.equal(regionalLevel.rgba.length, 32 * 32 * 4);
+      assert.equal(continentalLevel.rgba.length, 32 * 32 * 4);
+      sim.setCapytorioPlanetSurfaceMap(
+        desertMap.rgba,
+        desertMap.width,
+        desertMap.height,
+        desertMap.avgColorHex,
+        {
+          regionalSize: regionalLevel.size,
+          regionalSpanTiles: regionalLevel.spanTiles,
+          regionalRgba: regionalLevel.rgba,
+          continentalSize: continentalLevel.size,
+          continentalSpanTiles: continentalLevel.spanTiles,
+          continentalRgba: continentalLevel.rgba,
+        }
+      );
+      const dummyDetailTex = new THREE.DataTexture(new Uint8Array(16), 2, 2, THREE.RGBAFormat);
+      sim.setCapytorioDetailSurfaceTexture(dummyDetailTex, 0, 0, 131_072, 0, 0);
+
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
       const capyState = sim.getNauvisPlanetSurfaceDebugState();
       assert.equal(capyState.hasMap, true);
@@ -1541,6 +1563,10 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       assert.equal(capyState.height, 32);
       assert.equal(capyState.avgColorHex, desertMap.avgColorHex);
       assert.equal(capyState.globeBlend, 1.0);
+      assert.equal(capyState.hasRegionalPyramid, true);
+      assert.equal(capyState.hasContinentalPyramid, true);
+      assert.equal(capyState.detailSpanTiles, 131_072);
+      dummyDetailTex.dispose();
 
       // Forest hemisphere: uNauvisBlend switches cleanly to 0.0 so Sanctuary stays untouched
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');

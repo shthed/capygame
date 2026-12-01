@@ -6604,6 +6604,31 @@ export const CapyGameView: React.FC = () => {
                       <span className="hidden md:inline text-zinc-500 truncate">
                         ({universeScale.scaleFormatted})
                       </span>
+                      {(universeScale.reentryHeat01 ?? 0) > 0.08 ? (
+                        <>
+                          <span className="text-zinc-600 shrink-0">·</span>
+                          <span
+                            data-testid="flight-strip-reentry"
+                            className="text-orange-300 font-semibold shrink-0"
+                          >
+                            Re-entry · M{(universeScale.reentryMach ?? 0).toFixed(1)} ·{' '}
+                            {Math.round((universeScale.reentryHeat01 ?? 0) * 100)}%
+                          </span>
+                        </>
+                      ) : isPlanetaryUfoOrbit &&
+                        (universeScale.orbitalSpeedKmS ?? 0) >= 0.8 &&
+                        universeScale.logScaleMeters >= 5.05 &&
+                        universeScale.logScaleMeters <= 7.95 ? (
+                        <>
+                          <span className="text-zinc-600 shrink-0">·</span>
+                          <span
+                            data-testid="flight-strip-orbit-speed"
+                            className="text-sky-300 shrink-0"
+                          >
+                            Orbit {(universeScale.orbitalSpeedKmS ?? 0).toFixed(1)} km/s
+                          </span>
+                        </>
+                      ) : null}
                       {isAdvancedMode && (
                         <>
                           <span className="text-zinc-600 shrink-0">·</span>

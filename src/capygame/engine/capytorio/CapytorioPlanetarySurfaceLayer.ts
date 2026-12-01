@@ -755,6 +755,44 @@ uniform vec3 uHazeColor;`
     return this.terrainWorker.onPlanetMapReady(listener);
   }
 
+  private readonly outerRingProjectionScratch = {
+    texture: null as THREE.DataTexture | null,
+    centerTileX: 0,
+    centerTileZ: 0,
+    spanTiles: 0,
+    readyFraction: 0,
+  };
+
+  /**
+   * Returns a zero-allocation view of the outermost clipmap ring (Ring 5, 327.68 km) so
+   * `SeamlessUniverseSimulator` can project the exact live terrain + factory pixels onto the
+   * curved planet sphere at 1:1 physical scale with zero seam or scale jump.
+   */
+  public getOuterRingProjectionInfo(): {
+    texture: THREE.DataTexture | null;
+    centerTileX: number;
+    centerTileZ: number;
+    spanTiles: number;
+    readyFraction: number;
+  } {
+    const ring = this.rings[this.rings.length - 1];
+    if (!ring || !ring.initialized) {
+      this.outerRingProjectionScratch.texture = null;
+      this.outerRingProjectionScratch.readyFraction = 0;
+      return this.outerRingProjectionScratch;
+    }
+    const spanTiles = ring.config.texSize * ring.config.scale;
+    const originTileX = ring.originCx * CHUNK_SIZE * ring.config.scale;
+    const originTileZ = ring.originCy * CHUNK_SIZE * ring.config.scale;
+    this.outerRingProjectionScratch.texture = ring.texture;
+    this.outerRingProjectionScratch.centerTileX = originTileX + spanTiles * 0.5;
+    this.outerRingProjectionScratch.centerTileZ = originTileZ + spanTiles * 0.5;
+    this.outerRingProjectionScratch.spanTiles = spanTiles;
+    this.outerRingProjectionScratch.readyFraction =
+      (TOTAL_CHUNKS_PER_RING - ring.dirtyChunkCount) / TOTAL_CHUNKS_PER_RING;
+    return this.outerRingProjectionScratch;
+  }
+
   /** Diagnostic helper for unit tests verifying live factory rasterization and ring state */
   public getRingDebugInfo(index: number): {
     visible: boolean;

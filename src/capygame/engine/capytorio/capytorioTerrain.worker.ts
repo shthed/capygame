@@ -50,6 +50,12 @@ export type CapytorioTerrainWorkerOutboundMessage =
       rgba: Uint8Array;
       avgColorHex: number;
       landFraction: number;
+      regionalSize?: number;
+      regionalSpanTiles?: number;
+      regionalRgba?: Uint8Array;
+      continentalSize?: number;
+      continentalSpanTiles?: number;
+      continentalRgba?: Uint8Array;
     };
 
 let activeRevision = -1;
@@ -97,8 +103,12 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
     const result = bakeNauvisPlanetEquirectangularMap(
       activeConfig,
       msg.width,
-      msg.height
+      msg.height,
+      true
     );
+    const transfers: Transferable[] = [result.rgba.buffer];
+    if (result.regionalRgba) transfers.push(result.regionalRgba.buffer);
+    if (result.continentalRgba) transfers.push(result.continentalRgba.buffer);
     const response: CapytorioTerrainWorkerOutboundMessage = {
       type: 'planet_map_ready',
       revision: msg.revision,
@@ -107,7 +117,13 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       rgba: result.rgba,
       avgColorHex: result.avgColorHex,
       landFraction: result.landFraction,
+      regionalSize: result.regionalSize,
+      regionalSpanTiles: result.regionalSpanTiles,
+      regionalRgba: result.regionalRgba,
+      continentalSize: result.continentalSize,
+      continentalSpanTiles: result.continentalSpanTiles,
+      continentalRgba: result.continentalRgba,
     };
-    self.postMessage(response, [result.rgba.buffer]);
+    self.postMessage(response, transfers);
   }
 };

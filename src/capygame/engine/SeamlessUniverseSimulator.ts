@@ -159,9 +159,53 @@ const _forestAntipodeDir = new THREE.Vector3(
   Math.sin(_forestLatRad),
   Math.cos(_forestLatRad) * Math.cos(_forestLonRad)
 ).normalize();
+const _sanctuaryEast = new THREE.Vector3(
+  Math.cos(_sanctuaryLonRad),
+  0,
+  -Math.sin(_sanctuaryLonRad)
+).normalize();
+const _sanctuarySouth = new THREE.Vector3()
+  .crossVectors(_sanctuaryEast, _sanctuaryDir)
+  .normalize();
+const _forestEast = new THREE.Vector3(
+  Math.cos(_forestLonRad),
+  0,
+  -Math.sin(_forestLonRad)
+).normalize();
+const _forestSouth = new THREE.Vector3()
+  .crossVectors(_forestEast, _forestAntipodeDir)
+  .normalize();
+
+/**
+ * Builds an exact proper right-handed SO(3) quaternion mapping a planet surface anchor's
+ * orthonormal tangent frame `(east, normal, south)` directly onto world `(+X, +Y, +Z)` with
+ * zero azimuthal twist so flat clipmap rings and the curved planet sphere align 1:1.
+ */
+export function buildSurfaceAnchorUpQuaternion(
+  east: THREE.Vector3,
+  normal: THREE.Vector3,
+  south: THREE.Vector3
+): THREE.Quaternion {
+  const m = new THREE.Matrix4().set(
+    east.x, east.y, east.z, 0,
+    normal.x, normal.y, normal.z, 0,
+    south.x, south.y, south.z, 0,
+    0, 0, 0, 1
+  );
+  return new THREE.Quaternion().setFromRotationMatrix(m);
+}
+
 const _identityQuat = new THREE.Quaternion();
-const _sanctuaryUpQuat = new THREE.Quaternion().setFromUnitVectors(_sanctuaryDir, _upUnitVec);
-const _forestUpQuat = new THREE.Quaternion().setFromUnitVectors(_forestAntipodeDir, _upUnitVec);
+const _sanctuaryUpQuat = buildSurfaceAnchorUpQuaternion(
+  _sanctuaryEast,
+  _sanctuaryDir,
+  _sanctuarySouth
+);
+const _forestUpQuat = buildSurfaceAnchorUpQuaternion(
+  _forestEast,
+  _forestAntipodeDir,
+  _forestSouth
+);
 const _galaxyNavState = {
   focusBlend: 0,
   navActiveWeight: 0,
@@ -267,6 +311,16 @@ export class SeamlessUniverseSimulator {
   private planetCloudPatchMeshes: THREE.Mesh[] = [];
   private planetCloudPatchMats: THREE.ShaderMaterial[] = [];
   private nauvisPlanetTex: THREE.DataTexture | null = null;
+  private nauvisRegionalTex: THREE.DataTexture | null = null;
+  private nauvisRegionalSpanTiles: number = 0;
+  private nauvisContinentalTex: THREE.DataTexture | null = null;
+  private nauvisContinentalSpanTiles: number = 0;
+  private nauvisDetailTexRef: THREE.DataTexture | null = null;
+  private nauvisDetailCenterX: number = 0;
+  private nauvisDetailCenterZ: number = 0;
+  private nauvisDetailSpanTiles: number = 0;
+  private nauvisAnchorTileOffsetX: number = 0;
+  private nauvisAnchorTileOffsetZ: number = 0;
   private nauvisPlanetAvgColorHex: number | null = null;
   private hasNauvisPlanetMap: boolean = false;
 
@@ -2843,14 +2897,15 @@ export class SeamlessUniverseSimulator {
     const planetMat = createHabitablePlanetMaterial(_sharedSunDir, {
       sanctuaryDir: _sanctuaryDir,
       forestDir: _forestAntipodeDir,
+      anchorEast: _sanctuaryEast,
+      anchorSouth: _sanctuarySouth,
     });
     if (this.nauvisPlanetTex) {
-      planetMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
-      planetMat.uniforms.uNauvisBlend.value = 1.0;
+      this.syncNauvisPyramidUniformsOnMaterial(planetMat, 1.0);
     }
     this.planetGlobeMat = planetMat;
     const globeMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(planetR, this.isSoftwareGl ? 32 : 64, this.isSoftwareGl ? 22 : 42),
+      new THREE.SphereGeometry(planetR, this.isSoftwareGl ? 32 : 96, this.isSoftwareGl ? 22 : 64),
       planetMat
     );
     globeContainer.add(globeMesh);
@@ -5181,8 +5236,10 @@ export class SeamlessUniverseSimulator {
         }
 
         // 1. Full globe sphere (visible from Planetary System 8.85 down to atmosphere/valley handoff)
-        const globeFadeLow = this.isSoftwareGl ? 3.65 : 4.70;
-        const globeFadeHigh = this.isSoftwareGl ? 4.30 : 5.20;
+        const useNauvisPyramidOnGlobe =
+          this.hasNauvisPlanetMap && desiredNauvisBlend > 0.5 && suppressWoodlandSurfaceLayers;
+        const globeFadeLow = useNauvisPyramidOnGlobe ? 4.48 : this.isSoftwareGl ? 3.65 : 4.70;
+        const globeFadeHigh = useNauvisPyramidOnGlobe ? 4.72 : this.isSoftwareGl ? 4.30 : 5.20;
         const globeOpacity = alpha * smoothstep01(globeFadeLow, globeFadeHigh, logScaleMeters);
         if (this.planetGlobeMesh && this.planetGlobeMat) {
           this.planetGlobeMesh.visible = globeOpacity > 0.01;
@@ -5251,25 +5308,26 @@ export class SeamlessUniverseSimulator {
           }
         }
 
-        // 6. Nested Float32-safe curved surface LOD patches (in pure Infinite Zoom, hand off cleanly after lod1 -> Land Masses;
-        //    keep full lod1/lod2/lod3 cascade during Capytorio orbital flight when suppressWoodlandSurfaceLayers is true)
-        const lod1Op = this.isSoftwareGl
-          ? 0
-          : suppressWoodlandSurfaceLayers
-            ? alpha *
-              smoothstep01(5.25, 4.75, logScaleMeters) *
-              smoothstep01(3.85, 4.25, logScaleMeters)
-            : alpha *
-              smoothstep01(5.2, 4.65, logScaleMeters) *
-              smoothstep01(3.85, 4.4, logScaleMeters);
+        // 6. Nested Float32-safe curved surface LOD patches (skipped when the 4-tier Nauvis pyramid
+        //    is already rendered directly on planetGlobeMesh so there is zero double-blend seam!)
+        const lod1Op =
+          this.isSoftwareGl || useNauvisPyramidOnGlobe
+            ? 0
+            : suppressWoodlandSurfaceLayers
+              ? alpha *
+                smoothstep01(5.25, 4.75, logScaleMeters) *
+                smoothstep01(3.85, 4.25, logScaleMeters)
+              : alpha *
+                smoothstep01(5.2, 4.65, logScaleMeters) *
+                smoothstep01(3.85, 4.4, logScaleMeters);
         const lod2Op =
-          this.isSoftwareGl || !suppressWoodlandSurfaceLayers
+          this.isSoftwareGl || !suppressWoodlandSurfaceLayers || useNauvisPyramidOnGlobe
             ? 0
             : alpha *
               smoothstep01(4.25, 3.85, logScaleMeters) *
               smoothstep01(3.05, 3.4, logScaleMeters);
         const lod3Op =
-          this.isSoftwareGl || !suppressWoodlandSurfaceLayers
+          this.isSoftwareGl || !suppressWoodlandSurfaceLayers || useNauvisPyramidOnGlobe
             ? 0
             : alpha *
               smoothstep01(3.5, 3.05, logScaleMeters) *
@@ -5515,60 +5573,148 @@ export class SeamlessUniverseSimulator {
     }
   }
 
-  /**
-   * Uploads an off-thread baked seed-faithful Nauvis equirectangular surface texture (`RGBA`:
-   * sRGB albedo + `landMask` in Alpha) onto the planetary globe, curved orbital LOD patches,
-   * Solar System Capy-Earth sphere, and distant pale-blue/ochre-dot interstellar glints.
-   */
-  public setCapytorioPlanetSurfaceMap(
+  private uploadOrUpdateRgbaDataTexture(
+    existing: THREE.DataTexture | null,
     rgba: Uint8Array,
     width: number,
     height: number,
-    avgColorHex: number
-  ): void {
+    wrapS: THREE.Wrapping
+  ): THREE.DataTexture | null {
     const safeW = Math.max(1, Math.round(width));
     const safeH = Math.max(1, Math.round(height));
     const expectedBytes = safeW * safeH * 4;
-    if (rgba.byteLength < expectedBytes) return;
+    if (rgba.byteLength < expectedBytes) return existing;
 
     const needsNewTex =
-      !this.nauvisPlanetTex ||
-      this.nauvisPlanetTex.image.width !== safeW ||
-      this.nauvisPlanetTex.image.height !== safeH;
+      !existing || existing.image.width !== safeW || existing.image.height !== safeH;
 
     if (needsNewTex) {
-      if (this.nauvisPlanetTex) {
-        this.nauvisPlanetTex.dispose();
+      if (existing) {
+        existing.dispose();
       }
       const copy = new Uint8Array(expectedBytes);
       copy.set(rgba.subarray(0, expectedBytes));
       const tex = new THREE.DataTexture(copy, safeW, safeH, THREE.RGBAFormat);
       tex.colorSpace = THREE.NoColorSpace;
       tex.flipY = false;
-      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapS = wrapS;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.generateMipmaps = true;
       tex.needsUpdate = true;
-      this.nauvisPlanetTex = tex;
-    } else if (this.nauvisPlanetTex) {
-      const dst = this.nauvisPlanetTex.image.data as Uint8Array;
-      dst.set(rgba.subarray(0, expectedBytes));
-      this.nauvisPlanetTex.needsUpdate = true;
+      return tex;
+    }
+
+    const dst = existing.image.data as Uint8Array;
+    dst.set(rgba.subarray(0, expectedBytes));
+    existing.needsUpdate = true;
+    return existing;
+  }
+
+  private syncNauvisPyramidUniformsOnMaterial(
+    pMat: THREE.ShaderMaterial | null,
+    blendOverride?: number
+  ): void {
+    if (!pMat?.uniforms) return;
+    if (this.nauvisPlanetTex && pMat.uniforms.uNauvisMap) {
+      pMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
+    }
+    if (typeof blendOverride === 'number' && pMat.uniforms.uNauvisBlend) {
+      pMat.uniforms.uNauvisBlend.value = blendOverride;
+    }
+    if (this.nauvisContinentalTex && pMat.uniforms.uNauvisContinentalMap) {
+      pMat.uniforms.uNauvisContinentalMap.value = this.nauvisContinentalTex;
+      if (pMat.uniforms.uNauvisContinentalSpan) {
+        pMat.uniforms.uNauvisContinentalSpan.value = this.nauvisContinentalSpanTiles;
+      }
+    }
+    if (this.nauvisRegionalTex && pMat.uniforms.uNauvisRegionalMap) {
+      pMat.uniforms.uNauvisRegionalMap.value = this.nauvisRegionalTex;
+      if (pMat.uniforms.uNauvisRegionalSpan) {
+        pMat.uniforms.uNauvisRegionalSpan.value = this.nauvisRegionalSpanTiles;
+      }
+    }
+    if (this.nauvisDetailTexRef && pMat.uniforms.uNauvisDetailMap) {
+      pMat.uniforms.uNauvisDetailMap.value = this.nauvisDetailTexRef;
+      if (pMat.uniforms.uNauvisDetailCenter) {
+        (pMat.uniforms.uNauvisDetailCenter.value as THREE.Vector2).set(
+          this.nauvisDetailCenterX,
+          this.nauvisDetailCenterZ
+        );
+      }
+      if (pMat.uniforms.uNauvisDetailSpan) {
+        pMat.uniforms.uNauvisDetailSpan.value = this.nauvisDetailSpanTiles;
+      }
+    }
+    if (pMat.uniforms.uAnchorTileOffset) {
+      (pMat.uniforms.uAnchorTileOffset.value as THREE.Vector2).set(
+        this.nauvisAnchorTileOffsetX,
+        this.nauvisAnchorTileOffsetZ
+      );
+    }
+  }
+
+  /**
+   * Uploads an off-thread baked seed-faithful Nauvis equirectangular surface texture (`RGBA`:
+   * sRGB albedo + `landMask` in Alpha) plus optional 1:1 Regional (1,310 km) and Continental
+   * (5,243 km) orbital tangent pyramid maps onto the planetary globe, Solar System Capy-Earth
+   * sphere, and distant pale-blue/ochre-dot interstellar glints.
+   */
+  public setCapytorioPlanetSurfaceMap(
+    rgba: Uint8Array,
+    width: number,
+    height: number,
+    avgColorHex: number,
+    pyramid?: {
+      regionalSize?: number;
+      regionalSpanTiles?: number;
+      regionalRgba?: Uint8Array;
+      continentalSize?: number;
+      continentalSpanTiles?: number;
+      continentalRgba?: Uint8Array;
+    }
+  ): void {
+    const safeW = Math.max(1, Math.round(width));
+    const safeH = Math.max(1, Math.round(height));
+    const expectedBytes = safeW * safeH * 4;
+    if (rgba.byteLength < expectedBytes) return;
+
+    this.nauvisPlanetTex = this.uploadOrUpdateRgbaDataTexture(
+      this.nauvisPlanetTex,
+      rgba,
+      safeW,
+      safeH,
+      THREE.RepeatWrapping
+    );
+
+    if (pyramid?.regionalRgba && pyramid.regionalSize && pyramid.regionalSpanTiles) {
+      this.nauvisRegionalTex = this.uploadOrUpdateRgbaDataTexture(
+        this.nauvisRegionalTex,
+        pyramid.regionalRgba,
+        pyramid.regionalSize,
+        pyramid.regionalSize,
+        THREE.ClampToEdgeWrapping
+      );
+      this.nauvisRegionalSpanTiles = pyramid.regionalSpanTiles;
+    }
+
+    if (pyramid?.continentalRgba && pyramid.continentalSize && pyramid.continentalSpanTiles) {
+      this.nauvisContinentalTex = this.uploadOrUpdateRgbaDataTexture(
+        this.nauvisContinentalTex,
+        pyramid.continentalRgba,
+        pyramid.continentalSize,
+        pyramid.continentalSize,
+        THREE.ClampToEdgeWrapping
+      );
+      this.nauvisContinentalSpanTiles = pyramid.continentalSpanTiles;
     }
 
     this.hasNauvisPlanetMap = true;
     this.nauvisPlanetAvgColorHex = avgColorHex;
 
     for (const pMat of [this.capyEarthBodyMat, this.planetGlobeMat, ...this.planetLodMats]) {
-      if (!pMat?.uniforms) continue;
-      if (pMat.uniforms.uNauvisMap) {
-        pMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
-      }
-      if (pMat.uniforms.uNauvisBlend) {
-        pMat.uniforms.uNauvisBlend.value = 1.0;
-      }
+      this.syncNauvisPyramidUniformsOnMaterial(pMat, 1.0);
     }
 
     // Tint orbital & Solar System pale-dot glints toward the player's Nauvis world color
@@ -5589,6 +5735,34 @@ export class SeamlessUniverseSimulator {
     }
   }
 
+  /**
+   * Binds the live Clipmap Ring 5 `DataTexture` (327.68 km) directly onto the curved planet sphere
+   * at exact 1:1 physical tile coordinates with zero allocations per frame so flat clipmaps
+   * dissolve invisibly onto the exact same pixels on the curved horizon.
+   */
+  public setCapytorioDetailSurfaceTexture(
+    texture: THREE.DataTexture | null,
+    centerTileX: number,
+    centerTileZ: number,
+    spanTiles: number,
+    anchorTileOffsetX: number = 0,
+    anchorTileOffsetZ: number = 0
+  ): void {
+    this.nauvisDetailTexRef = texture;
+    this.nauvisDetailCenterX = centerTileX;
+    this.nauvisDetailCenterZ = centerTileZ;
+    this.nauvisDetailSpanTiles = texture ? Math.max(0, spanTiles) : 0;
+    this.nauvisAnchorTileOffsetX = anchorTileOffsetX;
+    this.nauvisAnchorTileOffsetZ = anchorTileOffsetZ;
+
+    if (this.planetGlobeMat) {
+      this.syncNauvisPyramidUniformsOnMaterial(this.planetGlobeMat);
+    }
+    for (let i = 0; i < this.planetLodMats.length; i++) {
+      this.syncNauvisPyramidUniformsOnMaterial(this.planetLodMats[i]);
+    }
+  }
+
   /** Diagnostic helper for unit tests verifying Nauvis planet globe texture binding */
   public getNauvisPlanetSurfaceDebugState(): {
     hasMap: boolean;
@@ -5596,6 +5770,9 @@ export class SeamlessUniverseSimulator {
     height: number;
     avgColorHex: number | null;
     globeBlend: number;
+    hasRegionalPyramid: boolean;
+    hasContinentalPyramid: boolean;
+    detailSpanTiles: number;
   } {
     return {
       hasMap: this.hasNauvisPlanetMap,
@@ -5603,6 +5780,10 @@ export class SeamlessUniverseSimulator {
       height: this.nauvisPlanetTex?.image?.height ?? 0,
       avgColorHex: this.nauvisPlanetAvgColorHex,
       globeBlend: (this.planetGlobeMat?.uniforms?.uNauvisBlend?.value as number | undefined) ?? 0,
+      hasRegionalPyramid: this.nauvisRegionalTex !== null && this.nauvisRegionalSpanTiles > 0,
+      hasContinentalPyramid:
+        this.nauvisContinentalTex !== null && this.nauvisContinentalSpanTiles > 0,
+      detailSpanTiles: this.nauvisDetailSpanTiles,
     };
   }
 
@@ -5627,6 +5808,18 @@ export class SeamlessUniverseSimulator {
       this.nauvisPlanetTex.dispose();
       this.nauvisPlanetTex = null;
     }
+    if (this.nauvisRegionalTex) {
+      this.nauvisRegionalTex.dispose();
+      this.nauvisRegionalTex = null;
+    }
+    if (this.nauvisContinentalTex) {
+      this.nauvisContinentalTex.dispose();
+      this.nauvisContinentalTex = null;
+    }
+    this.nauvisDetailTexRef = null;
+    this.nauvisRegionalSpanTiles = 0;
+    this.nauvisContinentalSpanTiles = 0;
+    this.nauvisDetailSpanTiles = 0;
     this.hasNauvisPlanetMap = false;
     this.nauvisPlanetAvgColorHex = null;
     if (this.glowWarmTex) {

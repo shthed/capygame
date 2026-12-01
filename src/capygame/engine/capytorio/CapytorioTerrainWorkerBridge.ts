@@ -21,6 +21,12 @@ export interface BakedNauvisPlanetSurfaceMap {
   readonly rgba: Uint8Array;
   readonly avgColorHex: number;
   readonly landFraction: number;
+  readonly regionalSize?: number;
+  readonly regionalSpanTiles?: number;
+  readonly regionalRgba?: Uint8Array;
+  readonly continentalSize?: number;
+  readonly continentalSpanTiles?: number;
+  readonly continentalRgba?: Uint8Array;
 }
 
 const MAX_WORKER_CACHED_CHUNKS = 384;
@@ -98,6 +104,12 @@ export class CapytorioTerrainWorkerBridge {
         rgba: msg.rgba,
         avgColorHex: msg.avgColorHex,
         landFraction: msg.landFraction,
+        regionalSize: msg.regionalSize,
+        regionalSpanTiles: msg.regionalSpanTiles,
+        regionalRgba: msg.regionalRgba,
+        continentalSize: msg.continentalSize,
+        continentalSpanTiles: msg.continentalSpanTiles,
+        continentalRgba: msg.continentalRgba,
       };
       this.planetMap = baked;
       for (let i = 0; i < this.planetMapListeners.length; i++) {
@@ -260,6 +272,12 @@ export class CapytorioTerrainWorkerBridge {
         rgba: result.rgba,
         avgColorHex: result.avgColorHex,
         landFraction: result.landFraction,
+        regionalSize: result.regionalSize,
+        regionalSpanTiles: result.regionalSpanTiles,
+        regionalRgba: result.regionalRgba,
+        continentalSize: result.continentalSize,
+        continentalSpanTiles: result.continentalSpanTiles,
+        continentalRgba: result.continentalRgba,
       };
       this.planetMap = baked;
       for (let i = 0; i < this.planetMapListeners.length; i++) {

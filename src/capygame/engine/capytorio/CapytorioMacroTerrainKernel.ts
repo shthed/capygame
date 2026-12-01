@@ -24,17 +24,27 @@ import {
 } from './factorioMapgen';
 import { CAPYTORIO_TREE_CLIPMAP_RGB } from './CapytorioOrbitalLodMath';
 
+import {
+  CAPYTORIO_PLANET_TILES_PER_RAD,
+} from '../OrbitalFlightPhysics';
+
 export const MACRO_CHUNK_SIZE = 32;
 export const MACRO_CHUNK_PIXELS = MACRO_CHUNK_SIZE * MACRO_CHUNK_SIZE;
-/** Maximum samples per FactorioNoise WASM call to avoid scratch-arena overflow into JS fallback */
-export const WASM_SAFE_BATCH_SIZE = 4096;
+/** Optimal samples per FactorioNoise WASM call to stay strictly inside the SIMD linear-memory arena */
+export const WASM_SAFE_BATCH_SIZE = 2048;
 
 /**
- * Planetary macro tile frequency (Nauvis noise units per radian on the 6,371 km sphere).
- * Vanilla Nauvis macro features have ~1,000-7,000 tile wavelengths, so 14,000 units/rad maps
- * them cleanly to continent/ocean scale across the 40,000 km globe without Nyquist salt-and-pepper aliasing.
+ * Planetary macro tile frequency (Nauvis noise units per radian on the sphere) for far-hemisphere
+ * broad continent cohesion, blended seamlessly with exact 1:1 physical tiles/radian near the
+ * Capytorio landing hemisphere (`CAPYTORIO_PLANET_TILES_PER_RAD`).
  */
 export const NAUVIS_PLANET_MACRO_TILES_PER_RAD = 14_000;
+
+/** Tangent pyramid spans (tiles) matching Ring 5 (131,072) -> Regional (524,288) -> Continental (2,097,152) */
+export const NAUVIS_PYRAMID_REGIONAL_SIZE = 128;
+export const NAUVIS_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
+export const NAUVIS_PYRAMID_CONTINENTAL_SIZE = 128;
+export const NAUVIS_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
 
 /**
  * Near-anchor tangent blend scale so Ring 4/5 (164-328 km) dissolves smoothly into the planet globe
@@ -74,6 +84,14 @@ export interface NauvisPlanetMapResult {
   avgColorHex: number;
   /** Fraction of planetary surface that is dry land (0..1) */
   landFraction: number;
+  /** 1:1 physical-scale Regional tangent pyramid level (1,310.72 km span, sRGB + landMask Alpha) */
+  regionalSize?: number;
+  regionalSpanTiles?: number;
+  regionalRgba?: Uint8Array;
+  /** 1:1 physical-scale Continental tangent pyramid level (5,242.88 km span, sRGB + landMask Alpha) */
+  continentalSize?: number;
+  continentalSpanTiles?: number;
+  continentalRgba?: Uint8Array;
 }
 
 interface FactorioNoiseProgramLike {
@@ -376,20 +394,101 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
 }
 
 /**
+ * Bakes a centered square tangent-plane orbital pyramid level (`size x size`, sRGB RGB + landMask Alpha)
+ * at exact 1:1 physical Factorio Nauvis tile coordinates `(centerTileX, centerTileZ)`.
+ * Uses 2-tap diagonal anti-aliasing when `scale >= 4096` to keep distant coastlines and biome bands
+ * crisp and free of Nyquist salt-and-pepper shimmer as the planet shrinks into orbit.
+ */
+export function bakeNauvisOrbitalPyramidLevel(
+  config: CapytorioMapGenConfig,
+  scale: number,
+  size: number = NAUVIS_PYRAMID_REGIONAL_SIZE,
+  centerTileX: number = 0,
+  centerTileZ: number = 0
+): { size: number; spanTiles: number; rgba: Uint8Array } {
+  const safeSize = Math.max(16, Math.min(256, Math.round(size)));
+  const safeScale = Math.max(64, Math.round(scale));
+  const spanTiles = safeSize * safeScale;
+  const halfSpan = spanTiles * 0.5;
+  const totalPixels = safeSize * safeSize;
+  const kernel = ensureMacroKernel(config);
+  const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
+  const rgba = new Uint8Array(totalPixels * 4);
+  const useDiagonalAA = safeScale >= 4096;
+  const aaOffset = safeScale * 0.25;
+
+  for (let start = 0; start < totalPixels; start += WASM_SAFE_BATCH_SIZE) {
+    const count = Math.min(WASM_SAFE_BATCH_SIZE, totalPixels - start);
+    const xs = count === WASM_SAFE_BATCH_SIZE ? _batchXs : new Float32Array(count);
+    const ys = count === WASM_SAFE_BATCH_SIZE ? _batchYs : new Float32Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const pIdx = start + i;
+      const ix = pIdx % safeSize;
+      const iy = (pIdx / safeSize) | 0;
+      const baseX = centerTileX - halfSpan + (ix + 0.5) * safeScale;
+      const baseZ = centerTileZ - halfSpan + (iy + 0.5) * safeScale;
+      xs[i] = useDiagonalAA ? baseX - aaOffset : baseX;
+      ys[i] = useDiagonalAA ? baseZ - aaOffset : baseZ;
+    }
+
+    const outA = kernel.prog.run(xs, ys, null);
+    _macroElevScratch.set(outA[0].subarray(0, count), 0);
+    _macroMoistScratch.set(outA[1].subarray(0, count), 0);
+    _macroAuxScratch.set(outA[2].subarray(0, count), 0);
+
+    if (useDiagonalAA) {
+      for (let i = 0; i < count; i++) {
+        xs[i] += aaOffset * 2;
+        ys[i] += aaOffset * 2;
+      }
+      const outB = kernel.prog.run(xs, ys, null);
+      const bElev = outB[0];
+      const bMoist = outB[1];
+      const bAux = outB[2];
+      for (let i = 0; i < count; i++) {
+        _macroElevScratch[i] = (_macroElevScratch[i] + bElev[i]) * 0.5;
+        _macroMoistScratch[i] = (_macroMoistScratch[i] + bMoist[i]) * 0.5;
+        _macroAuxScratch[i] = (_macroAuxScratch[i] + bAux[i]) * 0.5;
+      }
+    }
+
+    for (let i = 0; i < count; i++) {
+      const off = (start + i) * 4;
+      shadeNauvisMacroSample(
+        _macroElevScratch[i],
+        _macroMoistScratch[i],
+        _macroAuxScratch[i],
+        xs[i],
+        ys[i],
+        treeCoverageScale,
+        'land_mask',
+        rgba,
+        off
+      );
+    }
+  }
+
+  return { size: safeSize, spanTiles, rgba };
+}
+
+/**
  * Bakes a complete, seed-faithful equirectangular planetary surface map (`width x height`)
- * directly from the player's active Nauvis mapgen configuration in <= 4096-point WASM SIMD batches.
+ * plus matching 1:1 physical-scale Regional (1,310 km) and Continental (5,243 km) tangent pyramid
+ * maps directly from the player's active Nauvis mapgen configuration in <= 2048-point WASM SIMD batches.
  *
  * - RGB channels store daylight-calibrated Nauvis sRGB albedo (oceans, grasslands, forests, sands, red deserts)
  * - Alpha channel stores `landMask` (`0 = deep ocean .. 255 = dry land`) so `createHabitablePlanetMaterial`
  *   retains specular ocean sun-glint, Rayleigh atmosphere, terminator twilight, and topographic relief
- * - Around the Capytorio landing anchor (`22.5 deg N, 42.0 deg E`), smoothly anchors local landing-continent
- *   terrain into macro planetary continents so Ring 4/5 (164-328 km) dissolves seamlessly into the globe
+ * - Regional & Continental tangent pyramid levels share exact `CAPYTORIO_PLANET_TILES_PER_RAD` coordinates
+ *   with Clipmap Ring 5 (327.68 km) so land patterns shrink smoothly 1:1 from ground all the way to deep space
  * - Returns average planetary albedo hex (`avgColorHex`) for Solar System & Interstellar tinting
  */
 export function bakeNauvisPlanetEquirectangularMap(
   config: CapytorioMapGenConfig,
   width: number = 512,
-  height: number = 256
+  height: number = 256,
+  includeOrbitalPyramid: boolean = width >= 256
 ): NauvisPlanetMapResult {
   const safeW = Math.max(16, Math.min(1024, Math.round(width)));
   const safeH = Math.max(8, Math.min(512, Math.round(height)));
@@ -403,7 +502,7 @@ export function bakeNauvisPlanetEquirectangularMap(
   let sumB = 0;
   let landPixels = 0;
 
-  // Evaluate in <= 4096-point batches to stay strictly inside WASM SIMD linear memory (~52 ms for 512x256)
+  // Evaluate in <= 2048-point batches to stay strictly inside WASM SIMD linear memory
   for (let start = 0; start < totalPixels; start += WASM_SAFE_BATCH_SIZE) {
     const count = Math.min(WASM_SAFE_BATCH_SIZE, totalPixels - start);
     const xs = count === WASM_SAFE_BATCH_SIZE ? _batchXs : new Float32Array(count);
@@ -438,17 +537,18 @@ export function bakeNauvisPlanetEquirectangularMap(
       const ax = sinTheta > 1e-6 ? (tx / sinTheta) * theta : 0;
       const az = sinTheta > 1e-6 ? (tz / sinTheta) * theta : 0;
 
-      // Macro planetary scale: keeps Nauvis continents/lakes sharp at globe scale with zero Nyquist static
+      // Macro planetary scale across the far hemisphere keeps Nauvis continents & oceans bold and crisp
       xs[i] = ax * NAUVIS_PLANET_MACRO_TILES_PER_RAD;
       ys[i] = az * NAUVIS_PLANET_MACRO_TILES_PER_RAD;
 
-      // Near landing anchor (<= 0.085 rad ~ 540 km), record compact near-anchor point for regional blend
-      const localW = 1.0 - smoothstep01(0.022, 0.085, theta);
+      // Across the Capytorio hemisphere (<= 0.95 rad), smoothly blend exact physical tiles/rad
+      // so the Continental tangent pyramid (radius 0.88 rad) feathers invisibly into the full globe
+      const localW = 1.0 - smoothstep01(0.55, 0.98, theta);
       if (localW > 0.001) {
         _nearIdxScratch[nearCount] = i;
         _nearWeightScratch[nearCount] = localW;
-        _nearXsScratch[nearCount] = ax * 260_000;
-        _nearYsScratch[nearCount] = az * 260_000;
+        _nearXsScratch[nearCount] = ax * CAPYTORIO_PLANET_TILES_PER_RAD;
+        _nearYsScratch[nearCount] = az * CAPYTORIO_PLANET_TILES_PER_RAD;
         nearCount++;
       }
     }
@@ -500,11 +600,36 @@ export function bakeNauvisPlanetEquirectangularMap(
   const avgB = Math.max(0, Math.min(255, Math.round(sumB / totalPixels)));
   const avgColorHex = (avgR << 16) | (avgG << 8) | avgB;
 
-  return {
+  const result: NauvisPlanetMapResult = {
     width: safeW,
     height: safeH,
     rgba,
     avgColorHex,
     landFraction: landPixels / totalPixels,
   };
+
+  if (includeOrbitalPyramid) {
+    const regional = bakeNauvisOrbitalPyramidLevel(
+      config,
+      NAUVIS_PYRAMID_REGIONAL_SCALE,
+      NAUVIS_PYRAMID_REGIONAL_SIZE,
+      0,
+      0
+    );
+    const continental = bakeNauvisOrbitalPyramidLevel(
+      config,
+      NAUVIS_PYRAMID_CONTINENTAL_SCALE,
+      NAUVIS_PYRAMID_CONTINENTAL_SIZE,
+      0,
+      0
+    );
+    result.regionalSize = regional.size;
+    result.regionalSpanTiles = regional.spanTiles;
+    result.regionalRgba = regional.rgba;
+    result.continentalSize = continental.size;
+    result.continentalSpanTiles = continental.spanTiles;
+    result.continentalRgba = continental.rgba;
+  }
+
+  return result;
 }

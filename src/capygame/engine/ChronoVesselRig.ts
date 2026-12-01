@@ -43,6 +43,10 @@ export class ChronoVesselRig {
   private readonly landingStrutPivots: THREE.Group[] = [];
   private readonly contactShadowMesh: THREE.Mesh;
   private readonly contactShadowMat: THREE.MeshBasicMaterial;
+  private readonly reentryBowShockMesh: THREE.Mesh;
+  private readonly reentryBowShockMat: THREE.ShaderMaterial;
+  private readonly reentryWakeMesh: THREE.Mesh;
+  private readonly reentryWakeMat: THREE.ShaderMaterial;
 
   private mode: ChronoVesselViewMode = 'chase_pod';
   private hullOpacity = 1.0;
@@ -53,6 +57,9 @@ export class ChronoVesselRig {
   private landingGearDeploy01 = 0;
   private groundedIdle = false;
   private thrusterPowerOverride: number | null = null;
+  private reentryHeat01 = 0;
+  private reentryMach = 0;
+  private reentryBuffet01 = 0;
 
   private readonly geometriesToDispose: THREE.BufferGeometry[] = [];
   private readonly materialsToDispose: THREE.Material[] = [];
@@ -443,6 +450,134 @@ export class ChronoVesselRig {
     this.hitMesh.userData.parkedUfo = true;
     this.craftGroup.add(this.hitMesh);
 
+    // 12. Supersonic Atmospheric Re-entry Plasma Bow-Shock Shield & Ionized Wake Cone
+    const bowShockGeo = new THREE.SphereGeometry(
+      0.56,
+      28,
+      14,
+      0,
+      Math.PI * 2,
+      Math.PI * 0.42,
+      Math.PI * 0.58
+    );
+    bowShockGeo.scale(1.06, 0.44, 1.06);
+    this.reentryBowShockMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uHeat: { value: 0 },
+        uMach: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vLocalPos;
+        void main() {
+          vUv = uv;
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vLocalPos;
+        uniform float uTime;
+        uniform float uHeat;
+        uniform float uMach;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        float vNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        void main() {
+          if (uHeat <= 0.004) discard;
+          // Stagnation core at bottom (vUv.y = 0) streaming radially up to rim (vUv.y = 1)
+          float radial = clamp(length(vLocalPos.xz) / 0.58, 0.0, 1.0);
+          float angle = atan(vLocalPos.z, vLocalPos.x);
+          float flow = uTime * (4.5 + min(uMach, 25.0) * 0.25);
+          float streakA = vNoise(vec2(angle * 4.5, radial * 5.0 - flow));
+          float streakB = vNoise(vec2(angle * 9.0 + 1.7, radial * 9.5 - flow * 1.45));
+          float turbulence = 0.62 + 0.38 * (streakA * 0.65 + streakB * 0.35);
+
+          float rimEnvelope = smoothstep(1.0, 0.28, radial);
+          float coreHot = smoothstep(0.75, 0.08, radial);
+          float intensity = uHeat * turbulence * (0.45 + 0.75 * rimEnvelope);
+
+          vec3 emberCol = vec3(1.0, 0.26, 0.05);
+          vec3 plasmaOrange = vec3(1.0, 0.62, 0.14);
+          vec3 solarCore = vec3(1.0, 0.96, 0.86);
+          vec3 ionRim = vec3(0.72, 0.38, 1.0);
+
+          vec3 col = mix(emberCol, plasmaOrange, smoothstep(0.15, 0.65, uHeat * turbulence));
+          col = mix(col, solarCore, smoothstep(0.55, 0.98, uHeat * coreHot * turbulence));
+          col += ionRim * smoothstep(0.55, 0.98, radial) * smoothstep(0.45, 0.95, uHeat) * 0.45;
+
+          float alpha = clamp(intensity * smoothstep(1.02, 0.62, radial) * 0.88, 0.0, 0.92);
+          gl_FragColor = vec4(col * (0.95 + 0.85 * uHeat), alpha);
+        }
+      `,
+    });
+    this.reentryBowShockMesh = new THREE.Mesh(bowShockGeo, this.reentryBowShockMat);
+    this.reentryBowShockMesh.position.set(0, -0.045, 0);
+    this.reentryBowShockMesh.renderOrder = 23;
+    this.reentryBowShockMesh.visible = false;
+    this.craftGroup.add(this.reentryBowShockMesh);
+
+    const wakeGeo = new THREE.CylinderGeometry(0.74, 0.48, 1.25, 24, 1, true);
+    this.reentryWakeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uHeat: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uHeat;
+        void main() {
+          if (uHeat <= 0.008) discard;
+          float angle = vUv.x * 6.2831853;
+          float heightFade = (1.0 - smoothstep(0.0, 0.98, vUv.y)) * smoothstep(0.0, 0.14, vUv.y);
+          float ribbons = 0.55 + 0.45 * sin(angle * 7.0 + uTime * 8.0 - vUv.y * 10.0)
+                        * cos(angle * 4.0 - uTime * 6.0 - vUv.y * 7.0);
+          vec3 col = mix(vec3(1.0, 0.34, 0.08), vec3(1.0, 0.78, 0.35), (1.0 - vUv.y) * uHeat);
+          col = mix(col, vec3(0.66, 0.38, 1.0), smoothstep(0.45, 0.95, vUv.y) * 0.35);
+          float alpha = heightFade * ribbons * uHeat * 0.42;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    this.reentryWakeMesh = new THREE.Mesh(wakeGeo, this.reentryWakeMat);
+    this.reentryWakeMesh.position.set(0, 0.56, 0);
+    this.reentryWakeMesh.renderOrder = 23;
+    this.reentryWakeMesh.visible = false;
+    this.craftGroup.add(this.reentryWakeMesh);
+
     this.geometriesToDispose.push(
       saucerGeo,
       hoodGeo,
@@ -474,7 +609,9 @@ export class ChronoVesselRig {
       strutLegGeo,
       strutFootGeo,
       shadowDiscGeo,
-      hitGeo
+      hitGeo,
+      bowShockGeo,
+      wakeGeo
     );
     this.materialsToDispose.push(
       titaniumMat,
@@ -496,7 +633,9 @@ export class ChronoVesselRig {
       this.dorsalBeaconMat,
       strutMat,
       this.contactShadowMat,
-      hitMat
+      hitMat,
+      this.reentryBowShockMat,
+      this.reentryWakeMat
     );
   }
 
@@ -578,6 +717,16 @@ export class ChronoVesselRig {
     this.contactShadowMat.opacity = showShadow ? Math.min(0.42, (this.landingGearDeploy01 - 0.25) * 0.56) : 0.0;
   }
 
+  /**
+   * Drives the supersonic atmospheric re-entry plasma bow-shock shield, ionized wake,
+   * and aerodynamic micro-buffet in-place with zero heap allocations.
+   */
+  public setReentryHeat(heat01: number, machNumber: number = 0, buffet01: number = heat01): void {
+    this.reentryHeat01 = Number.isFinite(heat01) ? Math.max(0, Math.min(1, heat01)) : 0;
+    this.reentryMach = Number.isFinite(machNumber) ? Math.max(0, machNumber) : 0;
+    this.reentryBuffet01 = Number.isFinite(buffet01) ? Math.max(0, Math.min(1, buffet01)) : 0;
+  }
+
   public update(
     dt: number,
     scaleVelocity: number,
@@ -600,10 +749,39 @@ export class ChronoVesselRig {
       : THREE.MathUtils.clamp(pitchInput * 0.25 - scaleVelocity * 0.032, -0.38, 0.38);
     this.bankRoll = THREE.MathUtils.damp(this.bankRoll, targetRoll, 7.0, dt);
     this.bankPitch = THREE.MathUtils.damp(this.bankPitch, targetPitch, 7.0, dt);
-    this.craftGroup.rotation.z = this.bankRoll;
-    this.craftGroup.rotation.x = this.bankPitch;
+
+    // Subtle high-frequency aerodynamic micro-buffet during hypersonic atmospheric re-entry
+    const buffet = this.groundedIdle ? 0 : this.reentryBuffet01;
+    const buffetRoll = buffet > 0.01 ? Math.sin(this.simTime * 39.0) * 0.022 * buffet : 0;
+    const buffetPitch = buffet > 0.01 ? Math.cos(this.simTime * 31.0) * 0.018 * buffet : 0;
+    const buffetY = buffet > 0.01 ? Math.sin(this.simTime * 47.0) * 0.011 * buffet : 0;
+
+    this.craftGroup.rotation.z = this.bankRoll + buffetRoll;
+    this.craftGroup.rotation.x = this.bankPitch + buffetPitch;
     // Planted firmly on landing struts when grounded; gentle hover pram bob when flying
-    this.craftGroup.position.y = this.groundedIdle ? 0 : Math.sin(this.simTime * 2.3) * 0.032;
+    this.craftGroup.position.y = this.groundedIdle
+      ? 0
+      : Math.sin(this.simTime * 2.3) * 0.032 + buffetY;
+
+    // Supersonic atmospheric re-entry plasma bow-shock shield & ionized wake
+    const effectiveHeat = this.groundedIdle ? 0 : this.reentryHeat01 * this.hullOpacity;
+    const showReentry = effectiveHeat > 0.006;
+    this.reentryBowShockMesh.visible = showReentry;
+    this.reentryWakeMesh.visible = showReentry && effectiveHeat > 0.04;
+    if (showReentry) {
+      this.reentryBowShockMat.uniforms.uTime.value = this.simTime;
+      this.reentryBowShockMat.uniforms.uHeat.value = effectiveHeat;
+      this.reentryBowShockMat.uniforms.uMach.value = this.reentryMach;
+      const shockPulse = 1.0 + Math.sin(this.simTime * 26.0) * 0.024 * effectiveHeat;
+      this.reentryBowShockMesh.scale.set(shockPulse, shockPulse, shockPulse);
+
+      if (this.reentryWakeMesh.visible) {
+        this.reentryWakeMat.uniforms.uTime.value = this.simTime;
+        this.reentryWakeMat.uniforms.uHeat.value = effectiveHeat;
+        const wakeLen = 0.65 + effectiveHeat * 0.85;
+        this.reentryWakeMesh.scale.set(0.92 + effectiveHeat * 0.14, wakeLen, 0.92 + effectiveHeat * 0.14);
+      }
+    }
 
     // Reactive Cherenkov thruster vents & ventral anti-gravity pulse
     const thrustNorm =
@@ -627,7 +805,7 @@ export class ChronoVesselRig {
     this.ventralHoverRing.scale.setScalar(hoverPulse);
     this.cherenkovMat.emissiveIntensity = this.groundedIdle
       ? 0.42 + Math.sin(this.simTime * 2.4) * 0.12 + thrustNorm * 1.1
-      : 1.1 + thrustNorm * 1.35;
+      : 1.1 + thrustNorm * 1.35 + effectiveHeat * 0.9;
     this.dorsalBeaconMat.emissiveIntensity = this.groundedIdle
       ? 0.85 + Math.sin(this.simTime * 3.1) * 0.55
       : 1.45;
