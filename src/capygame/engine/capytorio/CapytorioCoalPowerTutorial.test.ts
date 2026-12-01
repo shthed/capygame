@@ -135,8 +135,8 @@ test('CapytorioCoalPowerTutorialPlanner: 4-orientation 6x14 power block aligns B
     const se1 = transformBlockSubRect(20, 20, dir, 0, 5, 3, 5, 0);
     const se2 = transformBlockSubRect(20, 20, dir, 0, 0, 3, 5, 0);
 
-    const b1Boxes = getMachineFluidBoxTemplates('generator', 'boiler', b1.gx, b1.gz, b1.dir);
-    const b2Boxes = getMachineFluidBoxTemplates('generator', 'boiler', b2.gx, b2.gz, b2.dir);
+    const b1Boxes = getMachineFluidBoxTemplates('boiler', 'boiler', b1.gx, b1.gz, b1.dir);
+    const b2Boxes = getMachineFluidBoxTemplates('boiler', 'boiler', b2.gx, b2.gz, b2.dir);
     const se1Boxes = getMachineFluidBoxTemplates('generator', 'steam_engine', se1.gx, se1.gz, se1.dir);
     const se2Boxes = getMachineFluidBoxTemplates('generator', 'steam_engine', se2.gx, se2.gz, se2.dir);
 
@@ -742,10 +742,11 @@ test('CapytorioTutorialDirectorBar & PlayStyleManager wire 0.1x/0.5x speeds and 
   assert.ok(barSrc.includes('autopilot-undo-btn'), 'Director bar must expose Undo step button');
 
   const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
-  const psmSrc = fs.readFileSync(psmPath, 'utf8');
+  const ctrlPath = path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts');
+  const psmSrc = fs.readFileSync(psmPath, 'utf8') + '\n' + fs.readFileSync(ctrlPath, 'utf8');
   assert.ok(
     psmSrc.includes('tutorial.undoLastStep()'),
-    'PlayStyleManager.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
+    'PlayStyleManager/CapytorioPlayController.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
   );
 });
 

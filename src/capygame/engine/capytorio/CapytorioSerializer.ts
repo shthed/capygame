@@ -1,5 +1,4 @@
 import {
-  CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
@@ -7,6 +6,8 @@ import {
   CAPYTORIO_TECHS,
   RECIPE_BY_ID,
   TECH_BY_ID,
+  canMachineCraftRecipe,
+  getCapytorioChestSlotCount,
   getCapytorioFootprint,
   isCapytorioFluidId,
   isCapytorioFunctionalInserter,
@@ -14,6 +15,7 @@ import {
   type CapytorioDirection,
   type CapytorioFluidId,
   type CapytorioItemId,
+  type CapytorioMachineType,
   type CapytorioTechId,
 } from '../CapytorioData';
 import {
@@ -113,6 +115,10 @@ export function serializeCapytorioEngineState(
         m.variantItemId === 'accumulator' && typeof m.accumulatorEnergyMj === 'number' && m.accumulatorEnergyMj > 0
           ? +m.accumulatorEnergyMj.toFixed(3)
           : undefined,
+      fuelTimer:
+        typeof m.fuelTimer === 'number' && Number.isFinite(m.fuelTimer) && m.fuelTimer > 0.01
+          ? +m.fuelTimer.toFixed(2)
+          : undefined,
       fluidBoxes:
         m.fluidBoxes && m.fluidBoxes.some((fb) => fb.fluidId && fb.amount > 1e-4)
           ? m.fluidBoxes.map((fb) => ({
@@ -169,7 +175,8 @@ export function serializeCapytorioEngineState(
         }))
       : undefined;
   return {
-    version: 5,
+    version: 6,
+    activeSurfaceId: 'nauvis',
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     spilledItems: spilledOut,
@@ -347,12 +354,14 @@ export function hydrateCapytorioEngineState(
       ) {
         continue;
       }
-      if (!CAPYTORIO_MACHINE_SPECS[sm.type]) continue;
-      let cleanVariant: CapytorioItemId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[sm.type];
+      const resolvedType =
+        sm.type === 'generator' && sm.variantItemId === 'boiler' ? 'boiler' : sm.type;
+      if (!CAPYTORIO_MACHINE_SPECS[resolvedType]) continue;
+      let cleanVariant: CapytorioItemId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[resolvedType];
       let defaultTierMult = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[cleanVariant]?.tierMult ?? 1.0;
       if (typeof sm.variantItemId === 'string' && sm.variantItemId.length > 0) {
         const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[sm.variantItemId];
-        if (mapping && mapping.baseType === sm.type) {
+        if (mapping && mapping.baseType === resolvedType) {
           cleanVariant = sm.variantItemId;
           defaultTierMult = mapping.tierMult;
         }
@@ -365,7 +374,7 @@ export function hydrateCapytorioEngineState(
       const cleanGz = Math.round(sm.gz);
       const cleanDir = ((typeof sm.dir === 'number' && Number.isFinite(sm.dir) ? Math.round(sm.dir) : 1) &
         3) as CapytorioDirection;
-      const fp = getCapytorioFootprint(sm.type, cleanVariant, cleanDir);
+      const fp = getCapytorioFootprint(resolvedType, cleanVariant, cleanDir);
       if (
         !host.canFootprintFit(
           cleanGx,
@@ -378,22 +387,27 @@ export function hydrateCapytorioEngineState(
       ) {
         continue;
       }
+      const candidateRecipe =
+        resolvedType === 'assembler' && typeof sm.recipeId === 'string'
+          ? RECIPE_BY_ID.get(sm.recipeId)
+          : undefined;
       const cleanRecipeId =
-        sm.type === 'assembler' && typeof sm.recipeId === 'string' && RECIPE_BY_ID.has(sm.recipeId)
-          ? sm.recipeId
+        candidateRecipe && canMachineCraftRecipe(cleanVariant, candidateRecipe)
+          ? candidateRecipe.id
           : undefined;
       const maxBeltCap =
-        sm.type === 'splitter'
+        resolvedType === 'splitter'
           ? CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2
           : CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
       const functionalInserter = isCapytorioFunctionalInserter({
-        type: sm.type,
+        type: resolvedType,
         variantItemId: cleanVariant,
       });
       const storageChest = isCapytorioStorageChest({
-        type: sm.type,
+        type: resolvedType,
         variantItemId: cleanVariant,
       });
+      const chestMaxSlots = getCapytorioChestSlotCount(cleanVariant);
       const cleanBeltItems: CapytorioMachine['beltItems'] = [];
       if (Array.isArray(sm.beltItems)) {
         for (let bi = 0; bi < sm.beltItems.length && cleanBeltItems.length < maxBeltCap; bi++) {
@@ -418,7 +432,7 @@ export function hydrateCapytorioEngineState(
       }
       const machine: CapytorioMachine = {
         id: host.allocateMachineId(),
-        type: sm.type,
+        type: resolvedType,
         variantItemId: cleanVariant,
         tierMult: cleanTierMult,
         gx: cleanGx,
@@ -427,7 +441,10 @@ export function hydrateCapytorioEngineState(
         recipeId: cleanRecipeId,
         craftProgress: 0,
         productivityProgress: 0,
-        fuelTimer: 0,
+        fuelTimer:
+          typeof sm.fuelTimer === 'number' && Number.isFinite(sm.fuelTimer) && sm.fuelTimer > 0
+            ? Math.min(3600, sm.fuelTimer)
+            : 0,
         armSwing: 0,
         armExtend: 0,
         inserterPhase: functionalInserter ? 'idle_pickup' : undefined,
@@ -437,16 +454,16 @@ export function hydrateCapytorioEngineState(
         splitterInputPriority:
           sm.splitterInputPriority === 'left' || sm.splitterInputPriority === 'right'
             ? sm.splitterInputPriority
-            : sm.type === 'splitter'
+            : resolvedType === 'splitter'
               ? 'none'
               : undefined,
         splitterOutputPriority:
           sm.splitterOutputPriority === 'left' || sm.splitterOutputPriority === 'right'
             ? sm.splitterOutputPriority
-            : sm.type === 'splitter'
+            : resolvedType === 'splitter'
               ? 'none'
               : undefined,
-        splitterFilterItem: sm.type === 'splitter' ? (sm.splitterFilterItem ?? null) : undefined,
+        splitterFilterItem: resolvedType === 'splitter' ? (sm.splitterFilterItem ?? null) : undefined,
         inserterFilterMode:
           functionalInserter
             ? sm.inserterFilterMode === 'blacklist'
@@ -471,7 +488,7 @@ export function hydrateCapytorioEngineState(
           storageChest &&
           typeof sm.chestSlotLimit === 'number' &&
           Number.isFinite(sm.chestSlotLimit)
-            ? Math.max(1, Math.min(CAPYTORIO_CHEST_SLOTS, Math.round(sm.chestSlotLimit)))
+            ? Math.max(1, Math.min(chestMaxSlots, Math.round(sm.chestSlotLimit)))
             : storageChest
               ? null
               : undefined,
@@ -577,11 +594,11 @@ export function hydrateCapytorioEngineState(
       host.blueprintLibrary.length < MAX_CAPYTORIO_BLUEPRINT_LIBRARY;
       i++
     ) {
-      const bp = raw.blueprintLibrary[i];
+      const bp = raw.blueprintLibrary[i] as CapytorioSavedBlueprint | undefined;
       if (!bp || !Array.isArray(bp.entries) || bp.entries.length === 0) continue;
       const cleanEntries: CapytorioBlueprintEntry[] = [];
       for (let j = 0; j < bp.entries.length && cleanEntries.length < 256; j++) {
-        const e = bp.entries[j];
+        const e = bp.entries[j] as Partial<CapytorioBlueprintEntry> | undefined;
         if (
           !e ||
           typeof e.dx !== 'number' ||
@@ -589,15 +606,22 @@ export function hydrateCapytorioEngineState(
           typeof e.dz !== 'number' ||
           !Number.isFinite(e.dz) ||
           typeof e.toolId !== 'string' ||
-          !CAPYTORIO_MACHINE_SPECS[e.baseType]
+          typeof e.baseType !== 'string'
         ) {
+          continue;
+        }
+        const resolvedBpType: CapytorioMachineType =
+          e.baseType === 'generator' && e.toolId === 'boiler'
+            ? 'boiler'
+            : (e.baseType as CapytorioMachineType);
+        if (!CAPYTORIO_MACHINE_SPECS[resolvedBpType]) {
           continue;
         }
         cleanEntries.push({
           dx: Math.round(e.dx),
           dz: Math.round(e.dz),
           toolId: e.toolId,
-          baseType: e.baseType,
+          baseType: resolvedBpType,
           dir: ((e.dir ?? 1) & 3) as CapytorioDirection,
           recipeId:
             typeof e.recipeId === 'string' && RECIPE_BY_ID.has(e.recipeId)
@@ -651,7 +675,7 @@ export function sanitizeCapytorioSerializedState(
 ): CapytorioSerializedState | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as CapytorioSerializedState;
-  if (candidate.version !== 5 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
+  if (candidate.version !== 6 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
     return undefined;
   }
   const eng = createEngine(candidate);

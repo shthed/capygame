@@ -484,6 +484,14 @@ export const ZONE_LOCATIONS: Record<
   },
 };
 
+export interface CapytorioFactoryOverflowPointer {
+  store: 'capy_game_factory_idb_v1';
+  rev: number;
+  bytes: number;
+  machineCount: number;
+  updatedAtMs: number;
+}
+
 export interface PlayerStats {
   dna: number;
   coins: number;
@@ -500,6 +508,7 @@ export interface PlayerStats {
   highScoreRunner: number;
   highScoreFallGuys: number;
   capytorioFactory?: CapytorioSerializedState;
+  capytorioFactoryOverflow?: CapytorioFactoryOverflowPointer;
 
   upgrades: {
     herdSize: number;

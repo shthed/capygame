@@ -2546,7 +2546,10 @@ export const CapyGameView: React.FC = () => {
               (insp.type === 'furnace' ||
                 insp.type === 'assembler' ||
                 insp.type === 'lab' ||
-                insp.type === 'generator');
+                insp.type === 'boiler' ||
+                insp.type === 'generator' ||
+                insp.variantItemId === 'burner_mining_drill' ||
+                insp.variantItemId === 'burner_inserter');
             if (loadable) {
               const moved = managerRef.current.insertInputsCapytorioMachine(insp.gx, insp.gz, 4);
               const shortName = capyRt?.CAPYTORIO_MACHINE_SPECS[insp.type].shortName ?? insp.type;
@@ -4776,8 +4779,8 @@ export const CapyGameView: React.FC = () => {
     return true;
   };
 
-  const handleExportSaveBundleFile = () => {
-    const json = ProgressionService.exportSaveBundleJson(
+  const handleExportSaveBundleFile = async () => {
+    const json = await ProgressionService.exportSaveBundleJsonAsync(
       stats,
       gameSettings,
       undefined,
@@ -4805,7 +4808,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleCopySaveBundleJson = async () => {
-    const json = ProgressionService.exportSaveBundleJson(
+    const json = await ProgressionService.exportSaveBundleJsonAsync(
       stats,
       gameSettings,
       undefined,

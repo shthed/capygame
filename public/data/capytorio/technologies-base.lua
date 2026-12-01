@@ -14,6 +14,7 @@ data:extend({
     effects = {
       { type = "unlock-recipe", recipe = "metallurgic-science-pack" },
       { type = "unlock-recipe", recipe = "long-handed-inserter" },
+      { type = "crafting-speed-modifier", modifier = 0.25 },
     },
     unit = {
       count = 4,
@@ -133,6 +134,8 @@ data:extend({
       { type = "unlock-recipe", recipe = "fast-underground-belt" },
       { type = "unlock-recipe", recipe = "fast-splitter" },
       { type = "unlock-recipe", recipe = "agricultural-science-pack" },
+      { type = "belt-speed-modifier", modifier = 0.45 },
+      { type = "inserter-stack-size-bonus", modifier = 1 },
     },
     unit = {
       count = 1,
@@ -469,6 +472,8 @@ data:extend({
       { type = "unlock-recipe", recipe = "advanced-circuit" },
       { type = "unlock-recipe", recipe = "low-density-structure" },
       { type = "unlock-recipe", recipe = "electric-furnace" },
+      { type = "crafting-speed-modifier", modifier = 0.20 },
+      { type = "productivity-bonus", modifier = 0.25 },
     },
     unit = {
       count = 1,
@@ -752,6 +757,7 @@ data:extend({
       { type = "unlock-recipe", recipe = "express-transport-belt" },
       { type = "unlock-recipe", recipe = "express-underground-belt" },
       { type = "unlock-recipe", recipe = "express-splitter" },
+      { type = "generator-power-modifier", modifier = 0.25 },
     },
     unit = {
       count = 1,
@@ -823,6 +829,7 @@ data:extend({
     effects = {
       { type = "unlock-recipe", recipe = "rocket-part" },
       { type = "unlock-recipe", recipe = "rocket-silo" },
+      { type = "inserter-stack-size-bonus", modifier = 1 },
     },
     unit = {
       count = 1,

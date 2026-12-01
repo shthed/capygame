@@ -759,6 +759,7 @@ function drawMachineShapeIcon(
       drawItemShapeIcon(ctx, 'science', '#a855f7');
       break;
     }
+    case 'boiler':
     case 'generator': {
       fillStrokeRoundedRect(ctx, 3.5, 6.5, 17, 11, 2.2, '#475569', ink, 1.45);
       drawPolygon(

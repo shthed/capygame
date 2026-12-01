@@ -62,6 +62,7 @@ export interface FluidMachineRef {
   fluidSegmentIds?: number[];
   steamSupplyMw?: number;
   hasSteamConnection?: boolean;
+  lastBoilerLoad01?: number;
 }
 
 export interface FluidBoxTemplate {
@@ -158,6 +159,7 @@ interface SteamGenRuntime {
   steamBoxIdx: number;
   maxSteamPerSec: number;
   maxPowerMw: number;
+  maxTempC: number;
   hasExternalConnection: boolean;
   availableSteamThisTick: number;
   lastPotentialMw: number;
@@ -719,6 +721,7 @@ export class CapytorioFluidNetwork {
           maxPowerMw: isTurbine
             ? CAPYTORIO_STEAM_TURBINE_MAX_POWER_MW
             : CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW,
+          maxTempC: isTurbine ? 500 : 165,
           hasExternalConnection: false,
           availableSteamThisTick: 0,
           lastPotentialMw: 0,
@@ -1311,7 +1314,8 @@ export class CapytorioFluidNetwork {
   public step(
     dt: number,
     machines: readonly FluidMachineRef[],
-    isWaterTile?: (gx: number, gz: number) => boolean
+    isWaterTile?: (gx: number, gz: number) => boolean,
+    sampleAndDepleteOil?: (gx: number, gz: number, baseExtractedOil: number) => number
   ): void {
     if (this.dirty) {
       this.rebuild(machines);
@@ -1330,19 +1334,21 @@ export class CapytorioFluidNetwork {
       this.pushFluidToSegment(segId, 'water', CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt, 15);
     }
 
-    // 2. Pumpjacks extract Crude oil into their fluid output segment when electrically powered
+    // 2. Pumpjacks extract Crude oil scaled by oil-spot yield (20% minimum floor) when electrically powered
     for (let i = 0; i < this.pumpjacks.length; i++) {
       const pj = this.pumpjacks[i];
-      const sat = pj.machine.powerSatisfaction01 ?? 0;
+      const m = pj.machine;
+      const sat = m.powerSatisfaction01 ?? 0;
       if (sat <= 0.001) continue;
-      const tier = pj.machine.tierMult ?? 1.0;
       const segId = this.boxes[pj.boxIdx].segmentId;
-      this.pushFluidToSegment(
-        segId,
-        'crude_oil',
-        CAPYTORIO_PUMPJACK_OIL_RATE_PER_SEC * tier * sat * safeDt,
-        25
-      );
+      const outSeg = this.segmentById.get(segId);
+      if (!outSeg || outSeg.overExtent || outSeg.amount >= outSeg.capacity - 1e-4) continue;
+      const baseRate = CAPYTORIO_PUMPJACK_OIL_RATE_PER_SEC * sat * safeDt;
+      const yieldMult = sampleAndDepleteOil ? sampleAndDepleteOil(m.gx, m.gz, baseRate) : (m.tierMult ?? 1.0);
+      const produced = Math.min(Math.max(0, outSeg.capacity - outSeg.amount), baseRate * yieldMult);
+      if (produced > 1e-6) {
+        this.pushFluidToSegment(segId, 'crude_oil', produced, 25);
+      }
     }
 
     // 3. Directional Pumps actively transfer up to 1200/s * satisfaction01 from upstream to downstream
@@ -1371,6 +1377,7 @@ export class CapytorioFluidNetwork {
     // 4. Boilers burn solid fuel to heat up to 60/s Water -> 60/s Steam (165 C)
     for (let i = 0; i < this.boilers.length; i++) {
       const b = this.boilers[i];
+      b.machine.lastBoilerLoad01 = 0;
       if (b.machine.fuelTimer <= 0) continue;
       const wSeg = this.segmentById.get(this.boxes[b.waterBoxIdx].segmentId);
       const sSeg = this.segmentById.get(this.boxes[b.steamBoxIdx].segmentId);
@@ -1384,6 +1391,7 @@ export class CapytorioFluidNetwork {
       if (boiled > 1e-6) {
         this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled);
         this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
+        b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
       }
     }
 
@@ -1404,8 +1412,11 @@ export class CapytorioFluidNetwork {
       } else {
         const avail = Math.min(maxNeed, sSeg.amount);
         const ratio = avail / maxNeed;
-        // Scale thermal power by Factorio steam temperature ((temp - 15) / (165 - 15), clamped 0.1..1.0)
-        const tempScale = Math.max(0.1, Math.min(1.0, (sSeg.temperature - 15) / 150));
+        // Authentic Factorio 2.1.25 thermal scaling:
+        // Steam engine maxTempC = 165 -> /150 (0.9 MW at 165 C);
+        // Steam turbine maxTempC = 500 -> /485 (1.80 MW at 165 C, 5.82 MW at 500 C).
+        const tempDenom = Math.max(1, sg.maxTempC - 15);
+        const tempScale = Math.max(0.05, Math.min(1.0, (sSeg.temperature - 15) / tempDenom));
         sg.availableSteamThisTick = avail;
         sg.lastPotentialMw = sg.maxPowerMw * ratio * tempScale;
         sg.machine.steamSupplyMw = sg.lastPotentialMw;

@@ -377,7 +377,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
     setCloudBusy('Uploading save to cloud...');
     setCloudStatus(null);
     try {
-      const json = ProgressionService.exportSaveBundleJson(
+      const json = await ProgressionService.exportSaveBundleJsonAsync(
         stats,
         gameSettings,
         undefined,

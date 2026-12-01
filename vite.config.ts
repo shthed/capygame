@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.38.0';
+      : '1.39.0';
   } catch {
-    return '1.38.0';
+    return '1.39.0';
   }
 })();
 
@@ -75,6 +75,10 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/controllers/ForestPlacementMath.ts') ||
             norm.includes('/src/capygame/services/AudioSynthesisMath.ts') ||
             norm.includes('/src/capygame/services/AudioService.ts') ||
+            norm.includes('/src/capygame/services/FactoryIndexedDbStore.ts') ||
+            norm.includes('/src/capygame/services/ProgressionService.ts') ||
+            norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
+            norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
@@ -97,6 +101,17 @@ export default defineConfig(({ command }) => {
           }
           if (norm.includes('/node_modules/three/')) {
             return 'vendor-three';
+          }
+          if (
+            norm.includes('/src/capygame/engine/CapyModelGenerator.ts') ||
+            norm.includes('/src/capygame/engine/RealisticWorldEnvironment.ts') ||
+            norm.includes('/src/capygame/engine/ChronoVesselRig.ts') ||
+            (norm.includes('/src/capygame/engine/gpu/') &&
+              !norm.includes('/GpuEngineTypes.ts')) ||
+            (norm.includes('/src/capygame/engine/physics/') &&
+              !norm.includes('/YuzuGhostRecorder.ts'))
+          ) {
+            return 'capy-world-renderer';
           }
           if (
             norm.includes('/src/capygame/engine/SeamlessUniverseSimulator.ts') ||
@@ -150,6 +165,9 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial')
             ) {
               return 'feature-capytorio-tutorial';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/CapytorioPlayController.ts')) {
+              return 'feature-capytorio-controller';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||

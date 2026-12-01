@@ -567,9 +567,7 @@ export class CapytorioElectricNetwork {
       if (!rt) continue;
 
       if (isGen) {
-        if (m.variantItemId === 'boiler') {
-          // Thermal Boiler produces steam rather than electricity
-        } else if (m.variantItemId === 'solar_panel') {
+        if (m.variantItemId === 'solar_panel') {
           rt.solarMachines.push(m);
         } else if (m.variantItemId === 'accumulator') {
           if (!Number.isFinite(m.accumulatorEnergyMj)) {

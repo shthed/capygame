@@ -2,6 +2,7 @@ import {
   BUILDING_CATALOG,
   BuildingType,
   CapyGameSettings,
+  CapytorioFactoryOverflowPointer,
   COSMETIC_COIN_COSTS,
   DEFAULT_CAPY_SETTINGS,
   INITIAL_PLAYER_STATS,
@@ -48,6 +49,13 @@ import {
   type SaveSnapshotSummary,
   buildSaveSnapshotSummary,
 } from './SaveSyncMath';
+import {
+  FACTORY_IDB_DB_NAME,
+  clearAllFactoryRevisionsInIdb,
+  pruneFactoryRevisionsInIdb,
+  readFactoryRevisionFromIdb,
+  writeFactoryRevisionToIdb,
+} from './FactoryIndexedDbStore';
 import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
 import { clearPersistedGameWindowState } from '../engine/WindowUiState';
 
@@ -57,6 +65,8 @@ const SETTINGS_KEY = 'capy_game_settings_v1';
 const SAVE_UPDATED_AT_KEY = 'capy_game_save_updated_ms';
 export const SAVE_META_KEY = 'capy_game_save_meta_v1';
 export const SAVE_SYNC_CHANNEL_NAME = 'capy_game_save_sync_v1';
+export const FACTORY_IDB_OVERFLOW_BYTES = 1_500_000;
+const COMPACT_EXPORT_THRESHOLD_BYTES = 512_000;
 
 export type SaveMetaKind = 'save' | 'settings' | 'reset' | 'import';
 
@@ -568,7 +578,7 @@ export class ProgressionService {
         }
       }
     }
-    return this.flushPendingSave();
+    return this.flushPendingSave(true);
   }
 
   private static ensureLifecycleHooks(): void {
@@ -754,6 +764,7 @@ export class ProgressionService {
       highScoreRunner: cleanNum(parsed.highScoreRunner, 0, 0),
       highScoreFallGuys: cleanNum(parsed.highScoreFallGuys, 0, 0),
       capytorioFactory: sanitizeCapytorioStateShallow(parsed.capytorioFactory),
+      capytorioFactoryOverflow: this.sanitizeFactoryOverflowPointer(parsed.capytorioFactoryOverflow),
       upgrades: {
         herdSize: cleanNum(rawUpgrades.herdSize, INITIAL_PLAYER_STATS.upgrades.herdSize, 1),
         yuzuMagnet: cleanNum(rawUpgrades.yuzuMagnet, INITIAL_PLAYER_STATS.upgrades.yuzuMagnet, 1),
@@ -985,6 +996,73 @@ export class ProgressionService {
     });
   }
 
+  private static factoryOverflowThresholdBytes: number = FACTORY_IDB_OVERFLOW_BYTES;
+  private static pendingIdbCommitPromise: Promise<boolean> | null = null;
+
+  public static setFactoryOverflowThresholdForTest(bytes?: number): void {
+    this.factoryOverflowThresholdBytes =
+      typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0
+        ? Math.floor(bytes)
+        : FACTORY_IDB_OVERFLOW_BYTES;
+  }
+
+  public static flushPendingOverflowCommitForTest(): Promise<boolean> {
+    return this.pendingIdbCommitPromise ?? Promise.resolve(true);
+  }
+
+  private static sanitizeFactoryOverflowPointer(
+    raw: unknown
+  ): CapytorioFactoryOverflowPointer | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const obj = raw as Record<string, unknown>;
+    if (obj.store !== FACTORY_IDB_DB_NAME) return undefined;
+    const rev = typeof obj.rev === 'number' && Number.isFinite(obj.rev) ? Math.floor(obj.rev) : 0;
+    const bytes =
+      typeof obj.bytes === 'number' && Number.isFinite(obj.bytes) ? Math.max(0, Math.floor(obj.bytes)) : 0;
+    const machineCount =
+      typeof obj.machineCount === 'number' && Number.isFinite(obj.machineCount)
+        ? Math.max(0, Math.floor(obj.machineCount))
+        : 0;
+    const updatedAtMs =
+      typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)
+        ? Math.floor(obj.updatedAtMs)
+        : Date.now();
+    if (rev <= 0) return undefined;
+    return {
+      store: FACTORY_IDB_DB_NAME,
+      rev,
+      bytes,
+      machineCount,
+      updatedAtMs,
+    };
+  }
+
+  public static async hydrateOverflowFactoryAsync(
+    statsOverride?: PlayerStats
+  ): Promise<PlayerStats> {
+    const base = this.sanitizePlayerStats(statsOverride ?? this.loadStats());
+    if (base.capytorioFactory || !base.capytorioFactoryOverflow) {
+      return base;
+    }
+    const rec = await readFactoryRevisionFromIdb(base.capytorioFactoryOverflow.rev);
+    if (!rec) return base;
+    try {
+      const parsed = JSON.parse(rec.factoryJson);
+      const factory = sanitizeCapytorioStateShallow(parsed);
+      if (!factory) return base;
+      const hydrated: PlayerStats = {
+        ...base,
+        capytorioFactory: factory,
+      };
+      if (!statsOverride) {
+        this.cachedStats = hydrated;
+      }
+      return hydrated;
+    } catch {
+      return base;
+    }
+  }
+
   public static exportSaveBundleJson(
     statsOverride?: PlayerStats,
     settingsOverride?: CapyGameSettings,
@@ -992,6 +1070,11 @@ export class ProgressionService {
     proceduralConfigOverride?: ProceduralGameConfig
   ): string {
     const nowMs = Date.now();
+    const cleanStats = this.sanitizePlayerStats(statsOverride ?? this.loadStats());
+    const exportStats: PlayerStats = {
+      ...cleanStats,
+      capytorioFactoryOverflow: undefined,
+    };
     const bundle: CapySaveBundle = {
       schema: 'capygame-save-bundle-v2',
       appVersion: CAPYGAME_VERSION,
@@ -999,14 +1082,38 @@ export class ProgressionService {
       updatedAtMs: nowMs,
       saveKey: SAVE_KEY,
       settingsKey: SETTINGS_KEY,
-      stats: this.sanitizePlayerStats(statsOverride ?? this.loadStats()),
+      stats: exportStats,
       settings: this.sanitizeGameSettings(settingsOverride ?? this.loadSettings()),
       proceduralConfig: proceduralConfigOverride ?? loadSavedProceduralConfig(),
       yuzuGhostRun:
         ghostOverride !== undefined ? ghostOverride : loadBestYuzuGhostRun(),
       firstRunSetupComplete: hasCompletedFirstRunSetup(),
     };
+    const compact = JSON.stringify(bundle);
+    if (compact.length >= COMPACT_EXPORT_THRESHOLD_BYTES) {
+      return compact;
+    }
     return JSON.stringify(bundle, null, 2);
+  }
+
+  /**
+   * Async save bundle export that resolves any IndexedDB-offloaded Capytorio megabase
+   * from `capy_game_factory_idb_v1` and emits compact minified JSON for large payloads
+   * so exports stay under Google Play Games' 3 MB snapshot limit.
+   */
+  public static async exportSaveBundleJsonAsync(
+    statsOverride?: PlayerStats,
+    settingsOverride?: CapyGameSettings,
+    ghostOverride?: QuantizedGhostRun | null,
+    proceduralConfigOverride?: ProceduralGameConfig
+  ): Promise<string> {
+    const hydratedStats = await this.hydrateOverflowFactoryAsync(statsOverride);
+    return this.exportSaveBundleJson(
+      hydratedStats,
+      settingsOverride,
+      ghostOverride,
+      proceduralConfigOverride
+    );
   }
 
   public static parseAndValidateSaveBundle(jsonText: string): SaveBundleImportResult {
@@ -1140,9 +1247,19 @@ export class ProgressionService {
     this.pendingExternalMeta = null;
     this.conflictState = null;
 
-    this.cachedStats = res.stats;
+    const importedClean: PlayerStats = {
+      ...res.stats,
+      capytorioFactoryOverflow: undefined,
+    };
+    this.cachedStats = importedClean;
     this.cachedSettings = res.settings;
-    this.persistStatsToStorageRaw(res.stats, res.updatedAtMs);
+    const importedFactoryBytes = importedClean.capytorioFactory
+      ? JSON.stringify(importedClean.capytorioFactory).length
+      : 0;
+    if (importedFactoryBytes < this.factoryOverflowThresholdBytes) {
+      void clearAllFactoryRevisionsInIdb();
+    }
+    this.persistStatsToStorageRaw(importedClean, res.updatedAtMs, false);
     this.persistSettingsToStorageRaw(res.settings);
     if (res.proceduralConfig) {
       saveProceduralConfig(res.proceduralConfig);
@@ -1190,14 +1307,112 @@ export class ProgressionService {
     return fallback;
   }
 
-  private static persistStatsToStorageRaw(stats: PlayerStats, timestampMs: number = Date.now()): boolean {
+  private static startTwoPhaseFactoryIdbCommit(
+    stats: PlayerStats,
+    factoryJson: string,
+    timestampMs: number
+  ): Promise<boolean> {
+    const storedMeta = this.readStoredSaveMeta();
+    const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
+    const machineCount = stats.capytorioFactory?.machines?.length ?? 0;
+    const tabId = this.getTabId();
+
+    const commitPromise = (async (): Promise<boolean> => {
+      // Phase 1: Durably stage the oversized factory blob into IndexedDB keyed by targetRev
+      const staged = await writeFactoryRevisionToIdb({
+        rev: targetRev,
+        tabId,
+        updatedAtMs: timestampMs,
+        bytes: factoryJson.length,
+        machineCount,
+        factoryJson,
+      });
+      if (!staged) return false;
+
+      // Phase 2: Re-verify multi-tab ownership before committing pointer + revision
+      if (this.autosavePaused) return false;
+      const latestMeta = this.readStoredSaveMeta();
+      if (this.isStoredMetaConflicting(latestMeta)) return false;
+
+      const pointer: CapytorioFactoryOverflowPointer = {
+        store: FACTORY_IDB_DB_NAME,
+        rev: targetRev,
+        bytes: factoryJson.length,
+        machineCount,
+        updatedAtMs: timestampMs,
+      };
+      if (this.cachedStats) {
+        this.cachedStats = {
+          ...this.cachedStats,
+          capytorioFactoryOverflow: pointer,
+        };
+      }
+      const compactStats: PlayerStats = {
+        ...stats,
+        capytorioFactory: undefined,
+        capytorioFactoryOverflow: pointer,
+      };
+      try {
+        if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+          localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+          this.recordLocalSaveTimestampMs(timestampMs);
+          this.writeSaveMeta('save', timestampMs);
+        }
+        await pruneFactoryRevisionsInIdb(targetRev);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+
+    this.pendingIdbCommitPromise = commitPromise;
+    return commitPromise;
+  }
+
+  private static persistStatsToStorageRaw(
+    stats: PlayerStats,
+    timestampMs: number = Date.now(),
+    isPageTeardown: boolean = false
+  ): boolean {
     if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+
+    const factoryJson = stats.capytorioFactory ? JSON.stringify(stats.capytorioFactory) : '';
+    const exceedsOverflowThreshold =
+      Boolean(stats.capytorioFactory) && factoryJson.length >= this.factoryOverflowThresholdBytes;
+
+    if (exceedsOverflowThreshold) {
+      // Preserve existing overflow pointer synchronously (especially during pagehide/beforeunload)
+      // while staging the new revision asynchronously into IndexedDB when not tearing down.
+      const existingPointer = stats.capytorioFactoryOverflow;
+      const compactStats: PlayerStats = {
+        ...stats,
+        capytorioFactory: undefined,
+        capytorioFactoryOverflow: existingPointer,
+      };
+      let wroteCore = false;
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+        this.recordLocalSaveTimestampMs(timestampMs);
+        wroteCore = true;
+      } catch (e) {
+        console.warn('Failed to flush compact CapyGame stats during IDB overflow', e);
+      }
+      if (!isPageTeardown) {
+        void this.startTwoPhaseFactoryIdbCommit(stats, factoryJson, timestampMs);
+      }
+      return wroteCore;
+    }
+
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(stats));
+      const inlineStats: PlayerStats =
+        stats.capytorioFactory && stats.capytorioFactoryOverflow
+          ? { ...stats, capytorioFactoryOverflow: undefined }
+          : stats;
+      localStorage.setItem(SAVE_KEY, JSON.stringify(inlineStats));
       this.recordLocalSaveTimestampMs(timestampMs);
       return true;
     } catch (e) {
-      // On QuotaExceededError, retry saving core progression without large factory payload
+      // On QuotaExceededError, preserve existing IDB pointer (and stage to IDB if not tearing down)
       const isQuotaError =
         e instanceof Error &&
         (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED');
@@ -1206,10 +1421,14 @@ export class ProgressionService {
           const compactStats: PlayerStats = {
             ...stats,
             capytorioFactory: undefined,
+            capytorioFactoryOverflow: stats.capytorioFactoryOverflow,
           };
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
           this.recordLocalSaveTimestampMs(timestampMs);
-          console.warn('Storage quota exceeded; saved core CapyGame stats without factory snapshot.');
+          if (!isPageTeardown && factoryJson) {
+            void this.startTwoPhaseFactoryIdbCommit(stats, factoryJson, timestampMs);
+          }
+          console.warn('Storage quota exceeded; saved core CapyGame stats with IndexedDB overflow fallback.');
           return true;
         } catch (retryErr) {
           console.warn('Failed to flush compact CapyGame stats', retryErr);
@@ -1233,7 +1452,7 @@ export class ProgressionService {
     return false;
   }
 
-  public static flushPendingSave(): boolean {
+  public static flushPendingSave(isPageTeardown: boolean = false): boolean {
     if (this.saveTimerId !== null) {
       clearTimeout(this.saveTimerId);
       this.saveTimerId = null;
@@ -1267,7 +1486,7 @@ export class ProgressionService {
     }
 
     const nowMs = Date.now();
-    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs);
+    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs, isPageTeardown);
     if (ok) {
       this.writeSaveMeta('save', nowMs);
       this.hasUnsavedLocalChanges = false;
@@ -1327,10 +1546,11 @@ export class ProgressionService {
 
     clearPersistedLocationRoute();
     clearPersistedGameWindowState();
+    void clearAllFactoryRevisionsInIdb();
     const fresh: PlayerStats = structuredClone(INITIAL_PLAYER_STATS);
     this.cachedStats = fresh;
     const nowMs = Date.now();
-    this.persistStatsToStorageRaw(fresh, nowMs);
+    this.persistStatsToStorageRaw(fresh, nowMs, false);
     const meta = this.writeSaveMeta('reset', nowMs);
     this.hasUnsavedLocalChanges = false;
     this.emitCrossTabEvent({

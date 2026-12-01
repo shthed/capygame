@@ -76,7 +76,9 @@
         <li>
           <strong>Progression and Discovery Stickers:</strong> Saved locally under
           <code>capy_game_save_v3</code> (unlocks, micro-glade specimen stickers, coins, DNA, Capytorio
-          factory snapshots, and Sanctuary builds), a local timestamp under
+          factory snapshots, and Sanctuary builds), an optional on-device IndexedDB overflow store
+          <code>capy_game_factory_idb_v1</code> (used automatically when large Capytorio megabase snapshots
+          exceed 1.5 MB), a local timestamp under
           <code>capy_game_save_updated_ms</code>, and a lightweight cross-tab save revision marker under
           <code>capy_game_save_meta_v1</code> (revision counter, per-tab session ID, and timestamp used
           strictly on-device to prevent multiple open browser tabs from overwriting each other).

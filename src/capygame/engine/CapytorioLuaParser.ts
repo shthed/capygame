@@ -15,6 +15,7 @@ import type {
   CapytorioSausageDogSpec,
   CapytorioSolidResult,
   CapytorioTechId,
+  CapytorioTechModifier,
   CapytorioTechSpec,
 } from './CapytorioData';
 
@@ -1483,6 +1484,7 @@ export function parseCapytorioLuaPackBundle(
       const unlockedList: string[] = [];
       const unlocksSpaceLocations: string[] = [];
       const unlocksQualities: string[] = [];
+      const modifiers: CapytorioTechModifier[] = [];
       const effectsTbl = getTable(protoVal, 'effects');
       if (effectsTbl) {
         for (const ev of effectsTbl.array) {
@@ -1503,6 +1505,16 @@ export function parseCapytorioLuaPackBundle(
           } else if (evType === 'unlock-quality') {
             const q = getString(ev, 'quality');
             if (q) unlocksQualities.push(normalizeFactorioId(q));
+          } else if (evType) {
+            const modVal = getNumber(ev, 'modifier') ?? getNumber(ev, 'change');
+            if (typeof modVal === 'number' && Number.isFinite(modVal)) {
+              const modRecipe = getString(ev, 'recipe');
+              modifiers.push({
+                type: evType,
+                modifier: modVal,
+                ...(modRecipe ? { recipe: normalizeFactorioId(modRecipe) } : {}),
+              });
+            }
           }
         }
       }
@@ -1575,6 +1587,7 @@ export function parseCapytorioLuaPackBundle(
         ...(getBoolean(protoVal, 'essential') ? { essential: true } : {}),
         ...(unlocksSpaceLocations.length > 0 ? { unlocksSpaceLocations } : {}),
         ...(unlocksQualities.length > 0 ? { unlocksQualities } : {}),
+        ...(modifiers.length > 0 ? { modifiers } : {}),
       });
     }
   }

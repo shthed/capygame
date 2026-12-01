@@ -1107,9 +1107,9 @@ function tryPlanExistingStationAdoptionOrRepair(
     let placedBoiler: { gx: number; gz: number; dir: CapytorioDirection } | null = null;
     for (const p of ports) {
       const wantBoilerDir = oppositeFluidDir(p.outDir);
-      const bFp = getCapytorioFootprint('generator', 'boiler', wantBoilerDir);
+      const bFp = getCapytorioFootprint('boiler', 'boiler', wantBoilerDir);
       // Try aligning Boiler's steam port directly against `p`
-      const probeTemplates = getMachineFluidBoxTemplates('generator', 'boiler', 0, 0, wantBoilerDir);
+      const probeTemplates = getMachineFluidBoxTemplates('boiler', 'boiler', 0, 0, wantBoilerDir);
       const bSteam = probeTemplates[1]?.ports[0];
       if (!bSteam) continue;
       const targetPortGx = p.gx + CAPYTORIO_DIR_DX[p.outDir];
@@ -1127,7 +1127,7 @@ function tryPlanExistingStationAdoptionOrRepair(
       repairMachineActions.push({
         kind: 'place_machine',
         label: 'Attach Boiler to existing Steam engine',
-        machineType: 'generator',
+        machineType: 'boiler',
         toolId: 'boiler',
         gx: placedBoiler.gx,
         gz: placedBoiler.gz,
@@ -1161,7 +1161,7 @@ function tryPlanExistingStationAdoptionOrRepair(
       }
     } else if (boilerTiles.length > 0 && repairMachineActions[0]?.kind === 'place_machine') {
       const bm = repairMachineActions[0];
-      const probe = getMachineFluidBoxTemplates('generator', 'boiler', bm.gx, bm.gz, bm.dir);
+      const probe = getMachineFluidBoxTemplates('boiler', 'boiler', bm.gx, bm.gz, bm.dir);
       for (const p of probe[0]?.ports ?? []) {
         const adj = { gx: p.gx + CAPYTORIO_DIR_DX[p.outDir], gz: p.gz + CAPYTORIO_DIR_DZ[p.outDir] };
         if (canPlaceDryRect(engine, adj.gx, adj.gz, 1, 1, reserved)) {
@@ -2207,7 +2207,7 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'place_machine',
       label: 'Place Boiler #1 (60/s Water -> 60/s 165°C Steam)',
-      machineType: 'generator',
+      machineType: 'boiler',
       toolId: 'boiler',
       gx: layout.boilers[0].gx,
       gz: layout.boilers[0].gz,
@@ -2216,7 +2216,7 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'place_machine',
       label: 'Place Boiler #2 side-by-side (direct Water passthrough)',
-      machineType: 'generator',
+      machineType: 'boiler',
       toolId: 'boiler',
       gx: layout.boilers[1].gx,
       gz: layout.boilers[1].gz,
@@ -2269,11 +2269,20 @@ export function planCoalPowerTutorialForEngine(
     },
     {
       kind: 'hand_mine',
-      label: 'Hand-mine starter Coal to kick-start Boiler #1',
+      label: 'Hand-mine starter Coal to kick-start Burner drills & Boiler #1',
       resource: 'coal',
       tile: bestSite.coalHandMineTile,
-      amount: 8,
+      amount: 12,
     },
+    ...coalDrills.map(
+      (d, idx): CoalPowerTutorialAction => ({
+        kind: 'fuel_generator',
+        label: `Seed Burner mining drill #${idx + 1} with Coal for continuous mining`,
+        gx: d.gx,
+        gz: d.gz,
+        amount: 3,
+      })
+    ),
     {
       kind: 'fuel_generator',
       label: 'Kick-start Boiler #1 with Coal to ignite 165°C Steam',

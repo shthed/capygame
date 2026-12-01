@@ -16,11 +16,11 @@ import {
 } from 'lucide-react';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
-  CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   buildChestStorageSlots,
   formatCapytorioPowerMw,
+  getCapytorioChestSlotCount,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
   type CapytorioItemId,
@@ -346,6 +346,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       if (m.isElectricPole) {
         const satPct = info.electricNetwork ? Math.round(info.electricNetwork.satisfaction01 * 100) : 0;
         compactStat = `${m.poleSupplyArea ?? '5×5'} · ${satPct}%`;
+      } else if (m.type === 'boiler') {
+        compactStat = m.fuelTimer > 0 ? `Burn ${m.fuelTimer.toFixed(1)}s` : 'No Fuel';
       } else if (m.type === 'generator') {
         if (m.variantItemId === 'accumulator') {
           compactStat = `${(m.accumulatorEnergyMj ?? 0).toFixed(1)}/${(m.accumulatorCapacityMj ?? 5).toFixed(0)} MJ`;
@@ -362,7 +364,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             ? '2-Tile'
             : m.status;
       } else if (m.type === 'chest' && m.isStorageChest !== false) {
-        const cap = m.chestCapacityItems ?? CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+        const cap =
+          m.chestCapacityItems ??
+          getCapytorioChestSlotCount(m.variantItemId) * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
         compactStat = `${totalStored}/${cap}`;
       } else if (m.status === 'Working') {
         compactStat = `${Math.round(m.craftProgress * 100)}%`;
@@ -650,6 +654,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   {m.width}×{m.height} · {DIR_LABELS[m.dir] ?? 'E'}
                   {m.isElectricPole
                     ? ` · ${m.poleSupplyArea ?? '5×5'}`
+                    : m.type === 'boiler'
+                      ? ' · 1.8 MW'
                     : m.type === 'generator'
                       ? m.variantItemId === 'accumulator'
                         ? ` · ${(m.accumulatorEnergyMj ?? 0).toFixed(1)}MJ`
@@ -868,11 +874,16 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   m.type === 'assembler' ||
                   m.type === 'drill' ||
                   m.type === 'lab' ||
+                  m.type === 'boiler' ||
                   m.type === 'generator') && (
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between font-mono tabular-nums text-[8.5px] text-[#c4c9d4]">
                       <span className="truncate">
-                        {m.type === 'generator'
+                        {m.type === 'boiler'
+                          ? m.fuelTimer > 0
+                            ? `Burn ${m.fuelTimer.toFixed(1)}s`
+                            : 'Needs fuel'
+                          : m.type === 'generator'
                           ? m.variantItemId === 'accumulator'
                             ? 'Charge'
                             : m.isFuelGenerator === false
@@ -883,7 +894,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           : m.recipeName ?? m.type}
                       </span>
                       <span className="shrink-0">
-                        {m.type === 'generator'
+                        {m.type === 'boiler'
+                          ? '1.8 MW'
+                          : m.type === 'generator'
                           ? m.variantItemId === 'accumulator'
                             ? `${(m.accumulatorEnergyMj ?? 0).toFixed(1)}/${(m.accumulatorCapacityMj ?? 5).toFixed(0)} MJ`
                             : formatCapytorioPowerMw(m.powerSupplyMw)
@@ -895,13 +908,15 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         className={
                           m.variantItemId === 'accumulator'
                             ? 'h-full bg-[#38bdf8]'
-                            : m.type === 'generator'
+                            : m.type === 'boiler' || m.type === 'generator'
                               ? 'h-full bg-[#e58926]'
                               : 'h-full bg-[#45b649]'
                         }
                         style={{
                           width: `${
-                            m.type === 'generator'
+                            m.type === 'boiler'
+                              ? Math.min(100, Math.round((m.fuelTimer / 14) * 100))
+                              : m.type === 'generator'
                               ? m.variantItemId === 'accumulator'
                                 ? Math.min(
                                     100,
@@ -1125,10 +1140,15 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
                 {m.type === 'chest' && m.isStorageChest !== false && (
                   (() => {
-                    const activeLimit = m.chestSlotLimit ?? CAPYTORIO_CHEST_SLOTS;
+                    const totalChestSlots = getCapytorioChestSlotCount(m.variantItemId);
+                    const activeLimit = m.chestSlotLimit ?? totalChestSlots;
                     const chestMax =
                       m.chestCapacityItems ?? activeLimit * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
-                    const slotCells = buildChestStorageSlots(m.outputBuffer, m.chestSlotLimit);
+                    const slotCells = buildChestStorageSlots(
+                      m.outputBuffer,
+                      m.chestSlotLimit,
+                      totalChestSlots
+                    );
                     return (
                       <div className="space-y-1">
                         <div className="flex items-center justify-between font-mono tabular-nums text-[8.5px]">
@@ -1137,10 +1157,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             data-testid="capytorio-chest-slot-limit-val"
                             className="text-[#f4b054] font-bold"
                           >
-                            {totalStored}/{chestMax} ({activeLimit}/{CAPYTORIO_CHEST_SLOTS})
+                            {totalStored}/{chestMax} ({activeLimit}/{totalChestSlots})
                           </span>
                         </div>
-                        <div className="grid grid-cols-6 gap-0.5">
+                        <div className="grid grid-cols-8 gap-0.5 max-h-28 overflow-y-auto">
                           {slotCells.map((cell) => {
                             const meta = cell.itemId ? getCapytorioItemMeta(cell.itemId) : null;
                             const placeable = cell.itemId
@@ -1150,12 +1170,12 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                               ? meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category)
                               : 'plate';
                             const slotTitle = meta
-                              ? `${meta.name} (×${cell.count}) — Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS}${
+                              ? `${meta.name} (×${cell.count}) — Slot ${cell.slotNum}/${totalChestSlots}${
                                   onSetChestSlotLimit
                                     ? ` · Tap to limit to ${cell.slotNum} slots`
                                     : ''
                                 }`
-                              : `Slot ${cell.slotNum}/${CAPYTORIO_CHEST_SLOTS} (${
+                              : `Slot ${cell.slotNum}/${totalChestSlots} (${
                                   cell.locked ? 'Locked' : 'Empty'
                                 })${
                                   onSetChestSlotLimit
@@ -1174,7 +1194,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                   onSetChestSlotLimit?.(
                                     m.gx,
                                     m.gz,
-                                    cell.slotNum === CAPYTORIO_CHEST_SLOTS ? null : cell.slotNum
+                                    cell.slotNum === totalChestSlots ? null : cell.slotNum
                                   )
                                 }
                                 title={slotTitle}
@@ -1233,6 +1253,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   (m.type === 'assembler' ||
                     m.type === 'furnace' ||
                     m.type === 'lab' ||
+                    m.type === 'boiler' ||
                     (m.type === 'generator' && m.isFuelGenerator !== false) ||
                     inputEntries.length > 0) && (
                   <div className="flex items-center justify-between gap-1 text-[9px] min-h-[16px]">

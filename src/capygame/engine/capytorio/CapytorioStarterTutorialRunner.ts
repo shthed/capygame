@@ -1382,7 +1382,7 @@ export class CapytorioStarterTutorialRunner {
 
     if (task.kind === 'refuel_generator') {
       const gen = this.engine.getMachineAt(task.gx, task.gz);
-      if (!gen || gen.type !== 'generator') {
+      if (!gen || (gen.type !== 'generator' && gen.type !== 'boiler')) {
         this.reactiveQueue.shift();
         return;
       }
@@ -2403,6 +2403,14 @@ export class CapytorioStarterTutorialRunner {
         return;
       }
 
+      if (
+        (furnace.variantItemId === 'stone_furnace' || furnace.variantItemId === 'steel_furnace') &&
+        furnace.fuelTimer <= 0.5 &&
+        (furnace.inputBuffer.coal ?? 0) + (furnace.inputBuffer.wood ?? 0) === 0
+      ) {
+        this.engine.insertPocketFuelToGenerator(furnace.gx, furnace.gz, 4);
+      }
+
       // If borrowing an unpowered pre-existing Electric furnace, wire Small electric poles to power it
       if (
         furnace.variantItemId !== 'stone_furnace' &&
@@ -3079,7 +3087,7 @@ export class CapytorioStarterTutorialRunner {
     label: string
   ): void {
     const gen = this.engine.getMachineAt(gx, gz);
-    if (gen && gen.type === 'generator' && gen.fuelTimer > 2.0) {
+    if (gen && (gen.type === 'generator' || gen.type === 'boiler') && gen.fuelTimer > 2.0) {
       this.advanceToNextAction();
       return;
     }

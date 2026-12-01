@@ -650,17 +650,23 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
   assert.match(telemetryReadoutSrc, /aria-label="Home"/);
   assert.doesNotMatch(telemetryReadoutSrc, /Home \(0,0\)/);
 
-  const managerSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
-    'utf8'
-  );
+  const managerSrc =
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      'utf8'
+    );
   assert.match(managerSrc, /public flyAirFlightUfoHome\(\): boolean/);
   assert.match(managerSrc, /public enterOrbitFromAirFlight\([^)]*\): boolean/);
   assert.match(managerSrc, /isUfoCloseEnoughToLand\(liveAltRadius\)/);
   assert.match(managerSrc, /isUfoHighEnoughForOrbit\(liveAltRadius\)/);
   assert.match(managerSrc, /const ufoGx = worldToCapytorioGridX\(state\.airPosX\)/);
   assert.match(managerSrc, /const ufoGz = worldToCapytorioGridZ\(state\.airPosZ\)/);
-  assert.match(managerSrc, /if \(this\.ufoFlightState\.phase === 'air_flight'\) return;/);
+  assert.match(managerSrc, /if \(this\.(?:host\.)?ufoFlightState\.phase === 'air_flight'\) return;/);
 
   const infoPanelSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
@@ -1200,10 +1206,16 @@ test('Forest World is completely separated from Capytorio map & physics and sits
 
 test('Parked UFO never auto-boards on click or [E] key; only the Board UFO button boards, and clicking the UFO on the Launch Pad consistently inspects it', () => {
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
-  const managerSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
-    'utf8'
-  );
+  const managerSrc =
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      'utf8'
+    );
   const viewSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
     'utf8'
@@ -1216,7 +1228,7 @@ test('Parked UFO never auto-boards on click or [E] key; only the Board UFO butto
   // PlayStyleManager must never auto-board on click/tap
   assert.doesNotMatch(
     managerSrc,
-    /this\.boardParkedUfoForAirFlight\(\)/,
+    /this\.(?:host\.)?boardParkedUfoForAirFlight\(\)/,
     'PlayStyleManager must not auto-board the UFO on surface or Capytorio clicks'
   );
   assert.match(
@@ -1301,10 +1313,16 @@ test('on-foot Home walks back to wherever the UFO is landed while in-flight Home
 
   // 4. PlayStyleManager uses resolveCapytorioWalkHomeTarget on foot and keeps Landing Pad target in air_flight
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
-  const managerSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
-    'utf8'
-  );
+  const managerSrc =
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      'utf8'
+    );
   assert.match(
     managerSrc,
     /if \(this\.ufoFlightState\.phase === 'air_flight'\) \{\s*const isCapytorio = this\.ufoFlightState\.site\.id === 'capytorio';\s*this\.ufoAirFlightTargetX = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;\s*this\.ufoAirFlightTargetZ = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_Z : CHRONO_PAD_Z;/,

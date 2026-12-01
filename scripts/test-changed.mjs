@@ -28,6 +28,7 @@ export const SUITE_GROUPS = {
   capytorio: [
     'src/capygame/engine/CapytorioFactoryEngine.test.ts',
     'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
+    'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -150,6 +151,7 @@ export function selectTestSuitesForFiles(changedFiles) {
       add(
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
         'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
+        'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -173,6 +175,7 @@ export function selectTestSuitesForFiles(changedFiles) {
     }
     if (
       file.includes('ProgressionService') ||
+      file.includes('FactoryIndexedDbStore') ||
       file.includes('NativeBridge') ||
       file.includes('PwaService') ||
       file.startsWith('src/capygame/engine/physics/') ||
@@ -182,7 +185,8 @@ export function selectTestSuitesForFiles(changedFiles) {
     ) {
       add(
         'src/capygame/services/ProgressionAndPhysics.test.ts',
-        'src/capygame/services/SaveAndCloudSync.test.ts'
+        'src/capygame/services/SaveAndCloudSync.test.ts',
+        'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts'
       );
       continue;
     }

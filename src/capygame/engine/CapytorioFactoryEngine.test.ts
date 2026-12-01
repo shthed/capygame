@@ -3533,7 +3533,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   // 1. Save hydration sanitization
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 5,
+    version: 6,
     mapGen: engine.getMapGenConfig(),
     score: Number.NaN,
     techDelivered: -99,
@@ -4544,18 +4544,21 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.deepEqual(getCapytorioFootprint('chest', 'big_electric_pole', 0), { width: 2, height: 2 });
   assert.deepEqual(getCapytorioFootprint('chest', 'substation', 0), { width: 2, height: 2 });
 
-  // 5. Clean rejection of legacy version: 2, 3, & 4 saves by BOTH shallow & full sanitizers + version: 5 acceptance
-  const validV5 = freshEngine.serialize();
-  assert.equal(validV5.version, 5);
-  assert.ok(sanitizeCapytorioStateShallow(validV5), 'Shallow guard accepts version 5');
-  assert.ok(sanitizeCapytorioState(validV5), 'Full sanitizer accepts version 5');
-  const legacyV4 = { ...validV5, version: 4 };
+  // 5. Clean rejection of legacy version: 2, 3, 4, & 5 saves by BOTH shallow & full sanitizers + version: 6 acceptance
+  const validV6 = freshEngine.serialize();
+  assert.equal(validV6.version, 6);
+  assert.ok(sanitizeCapytorioStateShallow(validV6), 'Shallow guard accepts version 6');
+  assert.ok(sanitizeCapytorioState(validV6), 'Full sanitizer accepts version 6');
+  const legacyV5 = { ...validV6, version: 5 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Shallow guard rejects legacy version 5');
+  assert.equal(sanitizeCapytorioState(legacyV5), undefined, 'Full sanitizer rejects legacy version 5');
+  const legacyV4 = { ...validV6, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard rejects legacy version 4');
   assert.equal(sanitizeCapytorioState(legacyV4), undefined, 'Full sanitizer rejects legacy version 4');
-  const legacyV3 = { ...validV5, version: 3 };
+  const legacyV3 = { ...validV6, version: 3 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard rejects legacy version 3');
   assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full sanitizer rejects legacy version 3');
-  const legacyV2 = { ...validV5, version: 2 };
+  const legacyV2 = { ...validV6, version: 2 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
   assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
 

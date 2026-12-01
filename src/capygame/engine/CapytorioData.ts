@@ -43,6 +43,7 @@ export type CapytorioMachineType =
   | 'inserter'
   | 'furnace'
   | 'assembler'
+  | 'boiler'
   | 'generator'
   | 'lab'
   | 'splitter'
@@ -164,6 +165,7 @@ export const CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN: Readonly<Record<string, number
   underground_belt: 5,
   fast_underground_belt: 7,
   express_underground_belt: 9,
+  turbo_underground_belt: 11,
 };
 
 export interface CapytorioPlaceableMapping {
@@ -202,7 +204,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x60a5fa },
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
-  boiler: { baseType: 'generator', tierMult: 0.8, tintHex: 0x64748b },
+  boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
   steam_engine: { baseType: 'generator', tierMult: 1.0, tintHex: 0xef4444 },
   steam_turbine: { baseType: 'generator', tierMult: 2.0, tintHex: 0xf59e0b },
   solar_panel: { baseType: 'generator', tierMult: 1.25, tintHex: 0x1d4ed8 },
@@ -239,15 +241,39 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
 
 export interface CapytorioFootprint {
   /** Tile span along X (+East) */
-  width: number;
+  readonly width: number;
   /** Tile span along Z (+South) */
-  height: number;
+  readonly height: number;
 }
 
-export const CAPYTORIO_CHEST_SLOTS = 12;
+/** Authentic Factorio 2.1.25 per-variant storage chest slot counts (16 wooden, 32 iron, 48 steel & logistic). */
+export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> = {
+  wooden_chest: 16,
+  iron_chest: 32,
+  steel_chest: 48,
+  active_provider_chest: 48,
+  passive_provider_chest: 48,
+  storage_chest: 48,
+  buffer_chest: 48,
+  requester_chest: 48,
+  cargo_wagon: 40,
+};
+
+/** Default fallback slot count (wooden_chest = 16). Prefer `getCapytorioChestSlotCount(variantItemId)`. */
+export const CAPYTORIO_CHEST_SLOTS = 16;
 /** Default Factorio stack size for plates, belts, pipes, and custom items inside storage chests (player pocket remains unlimited). */
 export const CAPYTORIO_CHEST_ITEMS_PER_SLOT = 100;
 export const CAPYTORIO_CHEST_MAX_ITEMS = CAPYTORIO_CHEST_SLOTS * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+
+export function getCapytorioChestSlotCount(variantItemId?: string | null): number {
+  if (variantItemId) {
+    const entityInv = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.inventorySize;
+    if (typeof entityInv === 'number' && entityInv > 0) return entityInv;
+    const mapped = CAPYTORIO_CHEST_SLOTS_BY_VARIANT[variantItemId];
+    if (typeof mapped === 'number' && mapped > 0) return mapped;
+  }
+  return CAPYTORIO_CHEST_SLOTS;
+}
 
 /**
  * Authentic Factorio 2.1.25 per-item stack sizes used strictly inside storage chests.
@@ -422,7 +448,9 @@ export function canChestAcceptItem(
 
   let slotsNeeded = 0;
   let seenTarget = false;
-  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    const rawQty = buffer[rawId];
     const baseQty = Math.max(0, Math.floor(rawQty ?? 0));
     const finalQty = rawId === itemId ? baseQty + qtyToAdd : baseQty;
     if (rawId === itemId) seenTarget = true;
@@ -455,7 +483,9 @@ export function computeEffectiveChestItemCapacity(
   let dominantStack = CAPYTORIO_CHEST_ITEMS_PER_SLOT;
   let dominantQty = 0;
 
-  for (const [rawId, rawQty] of Object.entries(buffer) as Array<[CapytorioItemId, number | undefined]>) {
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    const rawQty = buffer[rawId];
     const qty = Math.max(0, Math.floor(rawQty ?? 0));
     if (qty <= 0) continue;
     const stack = getCapytorioItemStackSize(rawId);
@@ -574,12 +604,36 @@ export const CAPYTORIO_FUEL_BURN_SECONDS = {
   coal: 10.0,
   wood: 5.0,
   solid_fuel: 22.0,
+  rocket_fuel: 100.0,
+  nuclear_fuel: 240.0,
   uranium_fuel_cell: 60.0,
   yuzu_sap: 6.5,
   orange: 5.0,
 } as const;
 
+/** Authentic Factorio 2.1.25 chemical fuel energy values in Megajoules (MJ). */
+export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
+  wood: 2.0,
+  coal: 4.0,
+  solid_fuel: 12.0,
+  rocket_fuel: 100.0,
+  nuclear_fuel: 1210.0,
+  yuzu_sap: 2.6,
+  orange: 2.0,
+};
+
+/** Authentic Factorio 2.1.25 burner machine thermal power draw in Megawatts (MW) while active. */
+export const CAPYTORIO_BURNER_POWER_MW: Readonly<Record<string, number>> = {
+  boiler: 1.8,
+  burner_mining_drill: 0.15,
+  stone_furnace: 0.09,
+  steel_furnace: 0.09,
+  burner_inserter: 0.094,
+};
+
 export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
+  'nuclear_fuel',
+  'rocket_fuel',
   'uranium_fuel_cell',
   'solid_fuel',
   'coal',
@@ -587,6 +641,44 @@ export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
   'wood',
   'orange',
 ];
+
+export function isCapytorioChemicalFuelItem(itemId: string | null | undefined): boolean {
+  return Boolean(itemId && Object.prototype.hasOwnProperty.call(CAPYTORIO_FUEL_ENERGY_MJ, itemId));
+}
+
+export function getCapytorioFuelEnergyMj(itemId: string | null | undefined): number {
+  if (!itemId) return 0;
+  return CAPYTORIO_FUEL_ENERGY_MJ[itemId] ?? 0;
+}
+
+export function getCapytorioBurnerPowerMw(m: {
+  type: CapytorioMachineType;
+  variantItemId?: string;
+}): number {
+  if (m.variantItemId && Object.prototype.hasOwnProperty.call(CAPYTORIO_BURNER_POWER_MW, m.variantItemId)) {
+    return CAPYTORIO_BURNER_POWER_MW[m.variantItemId];
+  }
+  if (m.type === 'boiler') return 1.8;
+  return 0;
+}
+
+/**
+ * Returns how many active seconds 1 unit of `itemId` burns inside burner machine `m`.
+ * Boilers use authentic Factorio MJ/MW scaling (`4 MJ / 1.8 MW = 2.222s` for coal at full steam load,
+ * scaled gracefully when throttled); burner drills (150 kW), furnaces (90 kW), and burner inserters (94 kW)
+ * scale proportionally from exact MJ fuel values.
+ */
+export function getCapytorioBurnerFuelDurationSec(
+  itemId: CapytorioItemId,
+  m: { type: CapytorioMachineType; variantItemId?: string }
+): number {
+  const mj = getCapytorioFuelEnergyMj(itemId);
+  const mw = getCapytorioBurnerPowerMw(m);
+  if (mj > 0 && mw > 0) {
+    return mj / mw;
+  }
+  return (CAPYTORIO_FUEL_BURN_SECONDS as Record<string, number>)[itemId] ?? 0;
+}
 
 const STORAGE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',
@@ -723,7 +815,10 @@ export function isCapytorioBurnerMachine(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): boolean {
-  return Boolean(m.variantItemId && BURNER_NO_ELECTRIC_VARIANTS.has(m.variantItemId));
+  return (
+    m.type === 'boiler' ||
+    Boolean(m.variantItemId && BURNER_NO_ELECTRIC_VARIANTS.has(m.variantItemId))
+  );
 }
 
 export function isCapytorioStorageChest(m: {
@@ -760,6 +855,7 @@ export function isCapytorioFuelGenerator(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): boolean {
+  if (m.type === 'boiler') return true;
   return (
     m.type === 'generator' &&
     (!m.variantItemId || !FUEL_FREE_GENERATOR_VARIANTS.has(m.variantItemId))
@@ -771,6 +867,7 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   variantItemId?: string;
 }): number {
   const v = m.variantItemId;
+  if (m.type === 'boiler') return 0;
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
     return 0;
   }
@@ -856,17 +953,24 @@ export function getCapytorioMachinePowerSupplyMw(
   return ((m.fuelTimer ?? 0) > 0 ? spec.powerSupplyMw : 0.25) * tierMult * genBonus;
 }
 
+const FP_1X1: CapytorioFootprint = Object.freeze({ width: 1, height: 1 });
+const FP_1X2: CapytorioFootprint = Object.freeze({ width: 1, height: 2 });
+const FP_2X1: CapytorioFootprint = Object.freeze({ width: 2, height: 1 });
+const FP_2X2: CapytorioFootprint = Object.freeze({ width: 2, height: 2 });
+const FP_2X3: CapytorioFootprint = Object.freeze({ width: 2, height: 3 });
+const FP_3X2: CapytorioFootprint = Object.freeze({ width: 3, height: 2 });
+const FP_3X3: CapytorioFootprint = Object.freeze({ width: 3, height: 3 });
+const FP_3X5: CapytorioFootprint = Object.freeze({ width: 3, height: 5 });
+const FP_5X3: CapytorioFootprint = Object.freeze({ width: 5, height: 3 });
+const FP_4X4: CapytorioFootprint = Object.freeze({ width: 4, height: 4 });
+const FP_4X5: CapytorioFootprint = Object.freeze({ width: 4, height: 5 });
+const FP_5X4: CapytorioFootprint = Object.freeze({ width: 5, height: 4 });
+const FP_5X5: CapytorioFootprint = Object.freeze({ width: 5, height: 5 });
+const FP_9X9: CapytorioFootprint = Object.freeze({ width: 9, height: 9 });
+
 /**
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
- * Factorio 2.1.25 proportions:
- * - 1x1: Transport belts, Underground belts, Inserters, Chests, Small/Medium electric poles, Walls, Pipes, Pipe to ground, Offshore pump, Rails, Train stops
- * - 2x1: Splitters (rotate to 1x2 when facing East/West)
- * - 1x2: Pump, Locomotives, Cargo wagons (rotate to 2x1 when facing East/West)
- * - 2x2: Stone furnace, Steel furnace, Burner mining drill, Accumulator, Big electric pole, Substation
- * - 3x2: Boiler (rotates to 2x3 when facing East/West)
- * - 3x3: Electric furnace, Electric mining drill, Assembling machines, Storage tank, Chemical plant, Pumpjack, Centrifuge, Roboport, Labs, Solar, Nuclear, Rocket silo
- * - 3x5: Steam engine, Steam turbine (rotate to 5x3 when facing East/West)
- * - 5x5: Oil refinery
+ * Zero-allocation: always returns a frozen singleton `CapytorioFootprint`.
  */
 export function getCapytorioBaseFootprint(
   baseType: CapytorioMachineType,
@@ -879,10 +983,10 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'rail' ||
     variantItemId === 'train_stop'
   ) {
-    return { width: 1, height: 1 };
+    return FP_1X1;
   }
   if (variantItemId === 'pump' || variantItemId === 'locomotive' || variantItemId === 'cargo_wagon') {
-    return { width: 1, height: 2 };
+    return FP_1X2;
   }
   if (
     variantItemId === 'burner_mining_drill' ||
@@ -892,16 +996,16 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'stone_furnace' ||
     variantItemId === 'steel_furnace'
   ) {
-    return { width: 2, height: 2 };
+    return FP_2X2;
   }
   if (variantItemId === 'boiler') {
-    return { width: 3, height: 2 };
+    return FP_3X2;
   }
   if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
-    return { width: 3, height: 5 };
+    return FP_3X5;
   }
   if (variantItemId === 'oil_refinery') {
-    return { width: 5, height: 5 };
+    return FP_5X5;
   }
   if (
     variantItemId === 'electric_furnace' ||
@@ -911,29 +1015,31 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'pumpjack' ||
     variantItemId === 'roboport'
   ) {
-    return { width: 3, height: 3 };
+    return FP_3X3;
   }
   switch (baseType) {
     case 'splitter':
-      return { width: 2, height: 1 };
+      return FP_2X1;
+    case 'boiler':
+      return FP_3X2;
     case 'drill':
     case 'furnace':
     case 'assembler':
     case 'lab':
     case 'generator':
-      return { width: 3, height: 3 };
+      return FP_3X3;
     case 'belt':
     case 'tunnel':
     case 'inserter':
     case 'chest':
     default:
-      return { width: 1, height: 1 };
+      return FP_1X1;
   }
 }
 
 /**
  * Returns the world-grid (X width, Z height) footprint for a machine facing `dir`.
- * Non-square machines (such as 2x1 splitters or 1x2 locomotives) swap width/height when facing East (1) or West (3).
+ * Zero-allocation: returns a frozen singleton `CapytorioFootprint` even when rotated.
  */
 export function getCapytorioFootprint(
   baseType: CapytorioMachineType,
@@ -942,10 +1048,20 @@ export function getCapytorioFootprint(
 ): CapytorioFootprint {
   const base = getCapytorioBaseFootprint(baseType, variantItemId);
   if ((dir === 1 || dir === 3) && base.width !== base.height) {
+    if (base === FP_2X1) return FP_1X2;
+    if (base === FP_1X2) return FP_2X1;
+    if (base === FP_3X2) return FP_2X3;
+    if (base === FP_2X3) return FP_3X2;
+    if (base === FP_3X5) return FP_5X3;
+    if (base === FP_5X3) return FP_3X5;
+    if (base === FP_4X5) return FP_5X4;
+    if (base === FP_5X4) return FP_4X5;
     return { width: base.height, height: base.width };
   }
   return base;
 }
+
+export { FP_4X4, FP_9X9 };
 
 /**
  * Returns pickup/drop tile reach for an inserter variant (2 tiles for Long-handed inserter, 1 otherwise).
@@ -972,6 +1088,7 @@ export const CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: Readonly<Record<CapytorioMach
   inserter: 'inserter',
   furnace: 'electric_furnace',
   assembler: 'assembling_machine_1',
+  boiler: 'boiler',
   generator: 'steam_engine',
   lab: 'lab',
   splitter: 'splitter',
@@ -1035,6 +1152,17 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     colorHex: 0x3b82f6,
     starterCount: 2,
   },
+  boiler: {
+    type: 'boiler',
+    hotkey: '6',
+    name: 'Boiler',
+    shortName: 'Boiler',
+    description: 'Burns chemical fuel (1.8 MW) to heat 6/s Water into 60/s 165 C Steam for Steam engines.',
+    powerDemandMw: 0,
+    powerSupplyMw: 0,
+    colorHex: 0x64748b,
+    starterCount: 0,
+  },
   generator: {
     type: 'generator',
     hotkey: '6',
@@ -1073,7 +1201,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '9',
     name: 'Underground belt',
     shortName: 'UG belt',
-    description: 'Subterranean belt lane jumping up to 5 tiles (7 Fast, 9 Express) in its arrow direction.',
+    description: 'Subterranean belt lane jumping up to 5 tiles (7 Fast, 9 Express, 11 Turbo) in its arrow direction.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
     colorHex: 0xeab308,
@@ -1084,7 +1212,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '0',
     name: 'Iron chest',
     shortName: 'Chest',
-    description: 'Stores up to 12 Factorio-sized item stacks (e.g. 1,200 plates) with optional walk-by pocket pickup.',
+    description: 'Stores Factorio-sized item stacks (16 Wooden, 32 Iron, 48 Steel slots) with optional walk-by pocket pickup.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
     colorHex: 0x22c55e,
@@ -1186,12 +1314,72 @@ export interface CapytorioRecipeSpec {
   surfaceConditions?: Array<{ property: string; min?: number; max?: number }>;
 }
 
+const DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT: Readonly<Record<string, readonly string[]>> = {
+  assembling_machine_1: ['crafting', 'basic-crafting', 'advanced-crafting'],
+  assembling_machine_2: ['basic-crafting', 'crafting', 'advanced-crafting', 'crafting-with-fluid'],
+  assembling_machine_3: ['basic-crafting', 'crafting', 'advanced-crafting', 'crafting-with-fluid'],
+  oil_refinery: ['oil-processing'],
+  chemical_plant: ['chemistry', 'chemistry-or-cryogenics', 'organic-or-chemistry'],
+  centrifuge: ['centrifuging'],
+  rocket_silo: ['rocket-building'],
+  stone_furnace: ['smelting'],
+  steel_furnace: ['smelting'],
+  electric_furnace: ['smelting'],
+  foundry: ['metallurgy', 'pressing', 'crafting-with-fluid-or-metallurgy', 'metallurgy-or-assembling'],
+  electromagnetic_plant: ['electromagnetics', 'electronics', 'electronics-with-fluid', 'electronics-or-assembling'],
+  biochamber: ['organic', 'organic-or-hand-crafting', 'organic-or-assembling', 'organic-or-chemistry'],
+  cryogenic_plant: ['cryogenics', 'chemistry-or-cryogenics', 'cryogenics-or-assembling'],
+  crusher: ['crushing'],
+  recycler: ['recycling', 'recycling-or-hand-crafting'],
+};
+
+/**
+ * Returns true if the given crafting machine variant supports the recipe's Factorio `craftingCategory`.
+ * Reads `CAPYTORIO_ENTITY_CATALOG[variant].craftingCategories` first, with a deterministic fallback table.
+ */
+export function canMachineCraftRecipe(
+  variantItemId: string | null | undefined,
+  recipe: Pick<CapytorioRecipeSpec, 'station' | 'craftingCategory' | 'fluidIngredients' | 'fluidResults'>
+): boolean {
+  const variant = variantItemId || 'assembling_machine_1';
+  const recCat =
+    recipe.craftingCategory ??
+    (recipe.station === 'furnace'
+      ? 'smelting'
+      : (recipe.fluidIngredients?.length ?? 0) > 0 || (recipe.fluidResults?.length ?? 0) > 0
+        ? 'crafting-with-fluid'
+        : 'crafting');
+  const entityCats =
+    CAPYTORIO_ENTITY_CATALOG[variant]?.craftingCategories ??
+    DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT[variant];
+  if (entityCats && entityCats.length > 0) {
+    if (entityCats.includes(recCat)) return true;
+    // Allow standard assembling machines to craft 'electronics' / 'pressing' base recipes
+    if (
+      (variant === 'assembling_machine_1' ||
+        variant === 'assembling_machine_2' ||
+        variant === 'assembling_machine_3') &&
+      (recCat === 'electronics' || recCat === 'pressing' || recCat === 'electronics-or-assembling')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return recipe.station === 'assembler';
+}
+
 export interface CapytorioResearchTrigger {
   type: string;
   item?: string;
   entity?: string;
   fluid?: string;
   count?: number;
+}
+
+export interface CapytorioTechModifier {
+  type: string;
+  modifier: number;
+  recipe?: CapytorioRecipeId;
 }
 
 export interface CapytorioTechSpec {
@@ -1210,6 +1398,7 @@ export interface CapytorioTechSpec {
   essential?: boolean;
   unlocksSpaceLocations?: string[];
   unlocksQualities?: string[];
+  modifiers?: CapytorioTechModifier[];
 }
 
 export interface CapytorioEntityCatalogEntry {

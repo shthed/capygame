@@ -1444,9 +1444,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     let coalDrillsActive = 0;
     for (const dt of coalDrillTiles) {
       const d = this.engine.getMachineAt(dt.gx, dt.gz);
+      const hasBurnerFuel =
+        d &&
+        (d.fuelTimer > 0 ||
+          (d.inputBuffer.coal ?? 0) > 0 ||
+          (d.inputBuffer.wood ?? 0) > 0 ||
+          (d.inputBuffer.solid_fuel ?? 0) > 0);
       if (
         d &&
-        (!doesCapytorioMachineRequireElectricPower(d) || (d.powerSatisfaction01 ?? 0) > 0.05)
+        (doesCapytorioMachineRequireElectricPower(d)
+          ? (d.powerSatisfaction01 ?? 0) > 0.05
+          : hasBurnerFuel)
       ) {
         coalDrillsActive++;
       }
