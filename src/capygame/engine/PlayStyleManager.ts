@@ -204,27 +204,32 @@ import {
   HERO_COLLISION_RADIUS,
   SMART_DRAG_RELATIVE_DEADZONE_M,
   UFO_HULL_COLLISION_RADIUS,
+  beginUndergroundBeltTransit,
   computeCapytorioMachineWorldAabb,
   computePoleWeavePose,
   computeSmartDragHeroFollowStep,
   createAabb2DScratch,
   createCirclePushScratch,
   createSmartDragHeroFollowScratch,
+  createUndergroundBeltTransitState,
   createWaterSwimState,
   evaluatePipeVaultHop,
   isCapytorioJumpablePipeVariant,
   isCapytorioMachineSolid,
   isCapytorioWeavablePoleVariant,
+  resetUndergroundBeltTransitState,
   resetWaterSwimState,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  stepUndergroundBeltTransit,
   stepWaterSwimAnimation,
   type Aabb2DScratch,
   type CirclePushScratch,
   type PipeVaultHopScratch,
   type PoleWeavePoseScratch,
   type SmartDragHeroFollowScratch,
+  type UndergroundBeltTransitState,
   type WaterSwimState,
 } from './SurfaceCollisionMath';
 import {
@@ -1076,12 +1081,36 @@ export class PlayStyleManager {
   private readonly poleWeaveScratch: PoleWeavePoseScratch = { offsetX: 0, offsetZ: 0, rollRad: 0 };
   private readonly pipeVaultScratch: PipeVaultHopScratch = { heightY: 0, pitchRad: 0 };
   private readonly heroWaterSwimState: WaterSwimState = createWaterSwimState();
+  private readonly heroTunnelTransit: UndergroundBeltTransitState =
+    createUndergroundBeltTransitState();
+  private heroTunnelDustTimer: number = 0;
   private readonly tunnelExitScratch: {
     x: number;
     z: number;
     dir: 0 | 1 | 2 | 3;
     exitId: number;
-  } = { x: 0, z: 0, dir: 0, exitId: -1 };
+    entryId: number;
+    entryGx: number;
+    entryGz: number;
+    exitGx: number;
+    exitGz: number;
+    startX: number;
+    startZ: number;
+    speedMetersPerSec: number;
+  } = {
+    x: 0,
+    z: 0,
+    dir: 0,
+    exitId: -1,
+    entryId: -1,
+    entryGx: 0,
+    entryGz: 0,
+    exitGx: 0,
+    exitGz: 0,
+    startX: 0,
+    startZ: 0,
+    speedMetersPerSec: 3.75,
+  };
   private capytorioStarterTutorial: CapytorioAutopilotRunner | null = null;
   private capytorioStarterTutorialStartSeq: number = 0;
   private readonly activeCompileCancels: Set<() => void> = new Set();
@@ -4973,6 +5002,8 @@ export class PlayStyleManager {
     this.heroCapy.scale.setScalar(1.0);
     this.heroCapy.visible = true;
     resetWaterSwimState(this.heroWaterSwimState);
+    resetUndergroundBeltTransitState(this.heroTunnelTransit);
+    this.heroTunnelDustTimer = 0;
     if (this.heroCapy.userData.head) {
       this.heroCapy.userData.head.rotation.set(0, 0, 0);
     }
@@ -14206,6 +14237,63 @@ export class PlayStyleManager {
     }
   }
 
+  /**
+   * Emergency/abort safe surface eject for underground belt transit: guarantees the Capybara
+   * immediately returns to a clear, dry walkable surface tile with `heroCapy.visible = true`
+   * if the exit tunnel is deconstructed, rotated, or escaped mid-transit.
+   */
+  private popHeroSafelyToCapytorioSurface(preferredLocalX: number, preferredLocalZ: number): void {
+    const startX = this.heroTunnelTransit.startX;
+    const startZ = this.heroTunnelTransit.startZ;
+    resetUndergroundBeltTransitState(this.heroTunnelTransit);
+    this.heroTunnelDustTimer = 0;
+    this.heroCapy.visible = true;
+    this.heroLocalPos.y = 0;
+    this.heroVelocity.set(0, 0, 0);
+
+    let safeX = preferredLocalX;
+    let safeZ = preferredLocalZ;
+    if (this.isCapytorioSmartDragLocalBlocked(safeX, safeZ)) {
+      if (!this.isCapytorioSmartDragLocalBlocked(startX, startZ)) {
+        safeX = startX;
+        safeZ = startZ;
+      } else {
+        const baseGx = Math.round(preferredLocalX / CAPYTORIO_TILE_SIZE);
+        const baseGz = Math.round(preferredLocalZ / CAPYTORIO_TILE_SIZE);
+        let found = false;
+        for (let r = 1; r <= 6 && !found; r++) {
+          for (let dx = -r; dx <= r && !found; dx++) {
+            for (let dz = -r; dz <= r && !found; dz++) {
+              if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+              const cx = (baseGx + dx) * CAPYTORIO_TILE_SIZE;
+              const cz = (baseGz + dz) * CAPYTORIO_TILE_SIZE;
+              if (!this.isCapytorioSmartDragLocalBlocked(cx, cz)) {
+                safeX = cx;
+                safeZ = cz;
+                found = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    this.heroLocalPos.x = safeX;
+    this.heroLocalPos.z = safeZ;
+    this.heroPipeHopTimer = 0.001;
+    this.heroPipeHopDuration = 0.26;
+    this.heroTunnelWarpCooldown = 0.55;
+    this.heroLastTunnelExitId = -1;
+    AudioService.playJump();
+    this.vfxEngine?.emitBurst(
+      CAPYTORIO_WORLD_ORIGIN_X + safeX,
+      0.25,
+      CAPYTORIO_WORLD_ORIGIN_Z + safeZ,
+      'turf_dust',
+      6
+    );
+  }
+
   // --- 3. CAPYTORIO INFINITE FACTORY TICK (CONVEYOR GLIDE, AUTO-COLLECT & 3D INSTANCED SYNC) ---
   private tickCapytorio(dt: number) {
     const zone = ZONE_LOCATIONS.capytorio;
@@ -14233,7 +14321,10 @@ export class PlayStyleManager {
     const tutorialActive = tutorialRunner !== null && tutorialRunner.isRunning();
     const tutorialSimSpeed = tutorialActive ? tutorialRunner.getSpeed() : 1;
 
-    if (tutorialActive) {
+    if (this.heroTunnelTransit.active) {
+      // Underground belt transit drives heroLocalPos smoothly at exact item speed below
+      this.resetCapyLegs(this.heroCapy, dt);
+    } else if (tutorialActive) {
       const hasManualMove = Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04;
       if (hasManualMove || this.ufoFlightState.phase !== 'parked_on_ground') {
         tutorialRunner.pauseByManualInput();
@@ -14381,106 +14472,208 @@ export class PlayStyleManager {
       this.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
     }
 
-    const invDt = 1 / Math.max(0.001, dt);
-    const heroWalkVx = (this.heroLocalPos.x - prevLx) * invDt;
-    const heroWalkVz = (this.heroLocalPos.z - prevLz) * invDt;
-    this.syncCapytorioConfigMultipliers();
-    if (this.capytorioEngine) {
-      this.capytorioEngine.getBeltMomentumAtLocalPos(
-        prevLx,
-        prevLz,
-        _beltVelScratch,
-        heroWalkVx,
-        heroWalkVz
-      );
-    } else {
-      _beltVelScratch[0] = 0;
-      _beltVelScratch[1] = 0;
-      void this.ensureCapytorioLoaded();
-    }
-
-    const hasWings = this.stats.activeMutations.includes('wings');
-    const jumpBoost =
-      (hasWings ? 1.18 : 1.0) *
-      (this.proceduralConfig.player.jumpImpulseMultiplier ?? 1.0);
-    const dashVx = this.heroDashActiveTimer > 0 ? this.heroDashDirX * 14.5 : 0;
-    const dashVz = this.heroDashActiveTimer > 0 ? this.heroDashDirZ * 14.5 : 0;
-    const canJumpCap = this.coyoteGroundedTimer > 0 || this.isGrounded;
-    const jumpImpCap = this.isJumping && canJumpCap ? 9.8 * jumpBoost : 0;
-    if (jumpImpCap > 0) this.coyoteGroundedTimer = 0;
-
-    const phys = this.physicsBridge.stepContiguousCharacterAndWorld(
-      {
-        wx: zone.x + prevLx,
-        wy: this.heroLocalPos.y,
-        wz: zone.z + prevLz,
-        vx: 0,
-        vy: this.heroVelocity.y,
-        vz: 0,
-        desiredMoveVx: heroWalkVx + dashVx + _beltVelScratch[0],
-        desiredMoveVz: heroWalkVz + dashVz + _beltVelScratch[1],
-        radius: 0.68,
-        halfHeight: 0.25,
-        jumpImpulseY: jumpImpCap,
-        gravityScale: this.proceduralConfig.player.gravityScale ?? 1.0,
-        dt,
-      },
-      0,
-      this.hammerWorldScratch
-    );
-
-    this.isJumping = false;
-    this.isGrounded = phys.grounded;
-    this.isSwimmingInPool = phys.inFluid;
-    this.coyoteGroundedTimer =
-      phys.grounded || phys.inFluid ? 0.14 : Math.max(0, this.coyoteGroundedTimer - dt);
-    this.heroLocalPos.set(phys.wx - zone.x, phys.wy, phys.wz - zone.z);
-    this.resolveCapytorioHeroCollisions(zone.x, zone.z, prevLx, prevLz);
-    this.heroVelocity.y = phys.vy;
-    if (this.isGroundPounding && (phys.grounded || phys.inFluid)) {
-      this.handleGroundPoundImpact(
-        zone.x + this.heroLocalPos.x,
-        this.heroLocalPos.y,
-        zone.z + this.heroLocalPos.z,
-        phys.inFluid
-      );
-    }
-
-    // 1. Underground belt tunnel warp: riding onto an entry tunnel immediately spits the Capybara out of the connected exit
     if (this.heroTunnelWarpCooldown > 0) {
       this.heroTunnelWarpCooldown = Math.max(0, this.heroTunnelWarpCooldown - dt);
       if (this.heroTunnelWarpCooldown <= 0) {
         this.heroLastTunnelExitId = -1;
       }
     }
-    if (
-      this.capytorioEngine &&
-      this.heroTunnelWarpCooldown <= 0 &&
-      this.capytorioEngine.findUndergroundBeltHeroExit(
-        this.heroLocalPos.x,
-        this.heroLocalPos.z,
-        this.tunnelExitScratch
-      ) &&
-      this.tunnelExitScratch.exitId !== this.heroLastTunnelExitId
-    ) {
-      this.heroLocalPos.x = this.tunnelExitScratch.x;
-      this.heroLocalPos.z = this.tunnelExitScratch.z;
-      const outDir = this.tunnelExitScratch.dir;
-      const outDx = outDir === 1 ? 1 : outDir === 3 ? -1 : 0;
-      const outDz = outDir === 2 ? 1 : outDir === 0 ? -1 : 0;
-      this.heroYaw = Math.atan2(outDx, outDz);
+
+    this.syncCapytorioConfigMultipliers();
+    if (!this.capytorioEngine) {
+      _beltVelScratch[0] = 0;
+      _beltVelScratch[1] = 0;
+      void this.ensureCapytorioLoaded();
+    }
+
+    if (this.heroTunnelTransit.active) {
+      const exitM = this.capytorioEngine?.getMachineAt(
+        this.heroTunnelTransit.exitGx,
+        this.heroTunnelTransit.exitGz
+      );
+      const exitStillValid = Boolean(
+        this.capytorioEngine &&
+          this.ufoFlightState.phase === 'parked_on_ground' &&
+          !tutorialActive &&
+          exitM &&
+          exitM.id === this.heroTunnelTransit.exitId &&
+          exitM.type === 'tunnel' &&
+          exitM.dir === this.heroTunnelTransit.dir
+      );
+      const forceEject =
+        this.isJumping || tutorialActive || this.ufoFlightState.phase !== 'parked_on_ground';
+      this.isJumping = false;
+
+      stepUndergroundBeltTransit(this.heroTunnelTransit, dt, exitStillValid, forceEject);
+
+      const tDir = this.heroTunnelTransit.dir;
+      const tDx = tDir === 1 ? 1 : tDir === 3 ? -1 : 0;
+      const tDz = tDir === 2 ? 1 : tDir === 0 ? -1 : 0;
+      this.heroYaw = Math.atan2(tDx, tDz);
       this.heroCapy.rotation.y = this.heroYaw;
-      this.heroPipeHopTimer = 0.001;
-      this.heroPipeHopDuration = 0.28;
-      this.heroTunnelWarpCooldown = 0.45;
-      this.heroLastTunnelExitId = this.tunnelExitScratch.exitId;
-      AudioService.playJump();
+
+      if (this.heroTunnelTransit.justAborted) {
+        this.popHeroSafelyToCapytorioSurface(
+          this.heroTunnelTransit.localX,
+          this.heroTunnelTransit.localZ
+        );
+      } else if (this.heroTunnelTransit.justExited) {
+        this.heroLocalPos.set(this.heroTunnelTransit.localX, 0, this.heroTunnelTransit.localZ);
+        this.heroVelocity.set(0, 0, 0);
+        this.heroCapy.visible = true;
+        this.heroTunnelDustTimer = 0;
+        this.heroPipeHopTimer = 0.001;
+        this.heroPipeHopDuration = 0.24;
+        this.heroTunnelWarpCooldown = 0.45;
+        this.heroLastTunnelExitId = this.heroTunnelTransit.exitId;
+        AudioService.playJump();
+        this.vfxEngine?.emitBurst(
+          zone.x + this.heroLocalPos.x,
+          0.25,
+          zone.z + this.heroLocalPos.z,
+          'turf_dust',
+          5
+        );
+      } else {
+        this.heroLocalPos.set(this.heroTunnelTransit.localX, 0, this.heroTunnelTransit.localZ);
+        this.heroVelocity.set(0, 0, 0);
+        this.isGrounded = true;
+        this.heroCapy.visible = !this.heroTunnelTransit.hiddenUnderground;
+        if (this.heroTunnelTransit.hiddenUnderground) {
+          this.heroTunnelDustTimer += dt;
+          if (this.heroTunnelDustTimer >= 0.18) {
+            this.heroTunnelDustTimer -= 0.18;
+            this.vfxEngine?.emitBurst(
+              zone.x + this.heroLocalPos.x,
+              0.12,
+              zone.z + this.heroLocalPos.z,
+              'turf_dust',
+              2
+            );
+          }
+        }
+      }
+    } else {
+      if (this.ufoFlightState.phase === 'parked_on_ground' && !this.heroCapy.visible) {
+        this.heroCapy.visible = true;
+      }
+
+      const invDt = 1 / Math.max(0.001, dt);
+      const heroWalkVx = (this.heroLocalPos.x - prevLx) * invDt;
+      const heroWalkVz = (this.heroLocalPos.z - prevLz) * invDt;
+      if (this.capytorioEngine) {
+        this.capytorioEngine.getBeltMomentumAtLocalPos(
+          prevLx,
+          prevLz,
+          _beltVelScratch,
+          heroWalkVx,
+          heroWalkVz
+        );
+      }
+
+      const hasWings = this.stats.activeMutations.includes('wings');
+      const jumpBoost =
+        (hasWings ? 1.18 : 1.0) *
+        (this.proceduralConfig.player.jumpImpulseMultiplier ?? 1.0);
+      const dashVx = this.heroDashActiveTimer > 0 ? this.heroDashDirX * 14.5 : 0;
+      const dashVz = this.heroDashActiveTimer > 0 ? this.heroDashDirZ * 14.5 : 0;
+      const canJumpCap = this.coyoteGroundedTimer > 0 || this.isGrounded;
+      const jumpImpCap = this.isJumping && canJumpCap ? 9.8 * jumpBoost : 0;
+      if (jumpImpCap > 0) this.coyoteGroundedTimer = 0;
+
+      const phys = this.physicsBridge.stepContiguousCharacterAndWorld(
+        {
+          wx: zone.x + prevLx,
+          wy: this.heroLocalPos.y,
+          wz: zone.z + prevLz,
+          vx: 0,
+          vy: this.heroVelocity.y,
+          vz: 0,
+          desiredMoveVx: heroWalkVx + dashVx + _beltVelScratch[0],
+          desiredMoveVz: heroWalkVz + dashVz + _beltVelScratch[1],
+          radius: 0.68,
+          halfHeight: 0.25,
+          jumpImpulseY: jumpImpCap,
+          gravityScale: this.proceduralConfig.player.gravityScale ?? 1.0,
+          dt,
+        },
+        0,
+        this.hammerWorldScratch
+      );
+
+      this.isJumping = false;
+      this.isGrounded = phys.grounded;
+      this.isSwimmingInPool = phys.inFluid;
+      this.coyoteGroundedTimer =
+        phys.grounded || phys.inFluid ? 0.14 : Math.max(0, this.coyoteGroundedTimer - dt);
+      this.heroLocalPos.set(phys.wx - zone.x, phys.wy, phys.wz - zone.z);
+      this.resolveCapytorioHeroCollisions(zone.x, zone.z, prevLx, prevLz);
+      this.heroVelocity.y = phys.vy;
+      if (this.isGroundPounding && (phys.grounded || phys.inFluid)) {
+        this.handleGroundPoundImpact(
+          zone.x + this.heroLocalPos.x,
+          this.heroLocalPos.y,
+          zone.z + this.heroLocalPos.z,
+          phys.inFluid
+        );
+      }
+
+      // 1. Underground belt tunnel transit: riding onto an entry tunnel glides smoothly underground at exact item speed
+      if (
+        this.capytorioEngine &&
+        !tutorialActive &&
+        this.ufoFlightState.phase === 'parked_on_ground' &&
+        this.heroTunnelWarpCooldown <= 0 &&
+        this.capytorioEngine.findUndergroundBeltHeroExit(
+          this.heroLocalPos.x,
+          this.heroLocalPos.z,
+          this.tunnelExitScratch
+        ) &&
+        this.tunnelExitScratch.exitId !== this.heroLastTunnelExitId
+      ) {
+        if (
+          beginUndergroundBeltTransit(
+            this.heroTunnelTransit,
+            this.tunnelExitScratch.entryId,
+            this.tunnelExitScratch.exitId,
+            this.tunnelExitScratch.entryGx,
+            this.tunnelExitScratch.entryGz,
+            this.tunnelExitScratch.exitGx,
+            this.tunnelExitScratch.exitGz,
+            this.tunnelExitScratch.startX,
+            this.tunnelExitScratch.startZ,
+            this.tunnelExitScratch.x,
+            this.tunnelExitScratch.z,
+            this.tunnelExitScratch.dir,
+            this.tunnelExitScratch.speedMetersPerSec
+          )
+        ) {
+          resetWaterSwimState(this.heroWaterSwimState);
+          this.heroPipeHopTimer = 0;
+          this.heroTunnelDustTimer = 0;
+          const outDir = this.tunnelExitScratch.dir;
+          const outDx = outDir === 1 ? 1 : outDir === 3 ? -1 : 0;
+          const outDz = outDir === 2 ? 1 : outDir === 0 ? -1 : 0;
+          this.heroYaw = Math.atan2(outDx, outDz);
+          this.heroCapy.rotation.y = this.heroYaw;
+          this.vfxEngine?.emitBurst(
+            zone.x + this.tunnelExitScratch.startX,
+            0.22,
+            zone.z + this.tunnelExitScratch.startZ,
+            'turf_dust',
+            4
+          );
+        }
+      }
     }
 
     this.updateWorldHeroAndCamera(dt, 11.5, 15.5);
 
-    // 2. Pipe-vault jumping animation & 3. Electric pole weaving animation (pure visual pose, zero allocations)
-    if (this.capytorioEngine) {
+    if (this.heroTunnelTransit.active) {
+      this.heroCapy.position.y += this.heroTunnelTransit.offsetY;
+      this.heroCapy.rotation.x = this.heroTunnelTransit.pitchRad;
+      this.heroCapy.rotation.z = 0;
+    } else if (this.capytorioEngine) {
       const heroWx = zone.x + this.heroLocalPos.x;
       const heroWz = zone.z + this.heroLocalPos.z;
       const heroGx = worldToCapytorioGridX(heroWx);

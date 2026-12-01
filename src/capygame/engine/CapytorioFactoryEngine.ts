@@ -4867,13 +4867,26 @@ export class CapytorioFactoryEngine {
    */
   /**
    * Checks whether the hero at `(localX, localZ)` is standing on an underground belt entry that
-   * links to a downstream matching exit tunnel; if so, writes the immediate pop-out local coords
-   * just beyond the exit hood into `outExit` (zero allocations) and returns `true`.
+   * links to a downstream matching exit tunnel; if so, writes the transit endpoints, IDs, and exact
+   * belt item travel speed into `outExit` (zero allocations) and returns `true`.
    */
   public findUndergroundBeltHeroExit(
     localX: number,
     localZ: number,
-    outExit: { x: number; z: number; dir: CapytorioDirection; exitId: number }
+    outExit: {
+      x: number;
+      z: number;
+      dir: CapytorioDirection;
+      exitId: number;
+      entryId?: number;
+      entryGx?: number;
+      entryGz?: number;
+      exitGx?: number;
+      exitGz?: number;
+      startX?: number;
+      startZ?: number;
+      speedMetersPerSec?: number;
+    }
   ): boolean {
     const gx = Math.round(localX / CAPYTORIO_TILE_SIZE);
     const gz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
@@ -4890,11 +4903,20 @@ export class CapytorioFactoryEngine {
       const ez = m.gz + dz * dist;
       const exitM = this.getMachineAt(ex, ez);
       if (exitM && exitM.type === 'tunnel' && exitM.dir === m.dir) {
-        // Spit the player immediately out just past the connected exit tunnel hood
+        const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
+        outExit.entryId = m.id;
+        outExit.entryGx = m.gx;
+        outExit.entryGz = m.gz;
+        outExit.exitGx = exitM.gx;
+        outExit.exitGz = exitM.gz;
+        outExit.startX = m.gx * CAPYTORIO_TILE_SIZE;
+        outExit.startZ = m.gz * CAPYTORIO_TILE_SIZE;
         outExit.x = (exitM.gx + dx * 0.72) * CAPYTORIO_TILE_SIZE;
         outExit.z = (exitM.gz + dz * 0.72) * CAPYTORIO_TILE_SIZE;
         outExit.dir = exitM.dir;
         outExit.exitId = exitM.id;
+        // Exact item travel speed along the underground belt in meters/sec
+        outExit.speedMetersPerSec = this.getBeltSpeedTilesPerSec() * tierMult * CAPYTORIO_TILE_SIZE;
         return true;
       }
     }

@@ -67,20 +67,24 @@ import {
   WATER_SWIM_EXIT_DURATION_S,
   WATER_SWIM_HEAD_ONLY_SUBMERSION_M,
   WATER_SWIM_SHAKE_DURATION_S,
+  beginUndergroundBeltTransit,
   computeCapytorioMachineWorldAabb,
   computePoleWeavePose,
   createAabb2DScratch,
   createCirclePushScratch,
+  createUndergroundBeltTransitState,
   createWaterSwimState,
   evaluatePipeVaultHop,
   isCapytorioJumpablePipeVariant,
   isCapytorioMachineSolid,
   isCapytorioWeavablePoleVariant,
   isTouchingParkedUfo,
+  resetUndergroundBeltTransitState,
   resetWaterSwimState,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  stepUndergroundBeltTransit,
   stepWaterSwimAnimation,
 } from './SurfaceCollisionMath.ts';
 
@@ -1397,6 +1401,86 @@ test('stepWaterSwimAnimation executes entry jump + plop splash, head-only swimmi
   assert.equal(String(swim.phase), 'dry');
   assert.equal(swim.offsetY, 0);
 });
+
+test('stepUndergroundBeltTransit travels smoothly at exact belt item speed and aborts safely if exit tunnel is deconstructed or escaped', () => {
+  const transit = createUndergroundBeltTransitState();
+  assert.equal(transit.active, false);
+
+  // 1. Begin a 10m (5-tile) underground transit at Yellow belt item speed (3.75 m/s -> ~2.67s)
+  const started = beginUndergroundBeltTransit(
+    transit,
+    101,
+    102,
+    0,
+    0,
+    5,
+    0,
+    0,
+    0,
+    10,
+    0,
+    1,
+    3.75
+  );
+  assert.equal(started, true);
+  assert.equal(transit.active, true);
+
+  // After a single 0.05s frame, MUST NOT instantly jump to the end (travels ~0.1875m)
+  stepUndergroundBeltTransit(transit, 0.05, true, false);
+  assert.equal(transit.active, true, 'Must travel smoothly over time rather than teleporting on frame 1');
+  assert.ok(
+    transit.localX > 0.1 && transit.localX < 0.35,
+    `Expected ~0.1875m progress after 0.05s at 3.75 m/s, got ${transit.localX.toFixed(3)}m`
+  );
+  assert.ok(transit.offsetY < 0, 'Must dip downward into entry tunnel hood');
+
+  // Mid-tunnel (~1.3s): hidden underground near x=5m
+  let sawHidden = false;
+  let elapsed = 0.05;
+  while (transit.active && elapsed < 4.0) {
+    stepUndergroundBeltTransit(transit, 0.05, true, false);
+    elapsed += 0.05;
+    if (transit.hiddenUnderground) sawHidden = true;
+  }
+  assert.equal(sawHidden, true, 'Must tuck underground during the middle buried span');
+  assert.equal(transit.active, false);
+  assert.equal(transit.justExited, true);
+  assert.equal(transit.justAborted, false);
+  assert.equal(transit.hiddenUnderground, false);
+  assert.equal(transit.offsetY, 0);
+  assert.ok(Math.abs(transit.localX - 10) < 0.001, 'Must emerge cleanly at exit localX');
+  assert.ok(
+    elapsed >= 2.55 && elapsed <= 2.85,
+    `10m at 3.75 m/s must take ~2.67s (got ${elapsed.toFixed(2)}s)`
+  );
+
+  // 2. Exit tunnel deconstructed mid-transit -> immediate safe abort (never stuck underground!)
+  beginUndergroundBeltTransit(transit, 101, 102, 0, 0, 5, 0, 0, 0, 10, 0, 1, 3.75);
+  for (let i = 0; i < 20; i++) {
+    stepUndergroundBeltTransit(transit, 0.05, true, false);
+  }
+  assert.equal(transit.active, true);
+  assert.equal(transit.hiddenUnderground, true);
+
+  // Deconstruct exit -> exitStillValid becomes false
+  stepUndergroundBeltTransit(transit, 0.05, false, false);
+  assert.equal(transit.active, false, 'Must immediately exit underground transit when exit tunnel is deconstructed');
+  assert.equal(transit.justAborted, true);
+  assert.equal(transit.hiddenUnderground, false, 'Must immediately restore visibility on abort');
+  assert.equal(transit.offsetY, 0, 'Must immediately return to surface Y=0 on abort');
+
+  // 3. Emergency Jump/escape (forceEject = true) also aborts cleanly to surface
+  beginUndergroundBeltTransit(transit, 101, 102, 0, 0, 5, 0, 0, 0, 10, 0, 1, 7.5);
+  stepUndergroundBeltTransit(transit, 0.25, true, false);
+  assert.equal(transit.active, true);
+  stepUndergroundBeltTransit(transit, 0.05, true, true);
+  assert.equal(transit.active, false);
+  assert.equal(transit.justAborted, true);
+  assert.equal(transit.hiddenUnderground, false);
+  resetUndergroundBeltTransitState(transit);
+  assert.equal(transit.active, false);
+});
+
 
 
 

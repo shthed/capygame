@@ -776,4 +776,193 @@ export function stepWaterSwimAnimation(
   return state;
 }
 
+export interface UndergroundBeltTransitState {
+  active: boolean;
+  entryId: number;
+  exitId: number;
+  entryGx: number;
+  entryGz: number;
+  exitGx: number;
+  exitGz: number;
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  dir: 0 | 1 | 2 | 3;
+  speedMetersPerSec: number;
+  totalDistM: number;
+  traveledM: number;
+  elapsedSec: number;
+  maxDurationSec: number;
+  localX: number;
+  localZ: number;
+  offsetY: number;
+  pitchRad: number;
+  hiddenUnderground: boolean;
+  justExited: boolean;
+  justAborted: boolean;
+}
+
+export function createUndergroundBeltTransitState(): UndergroundBeltTransitState {
+  return {
+    active: false,
+    entryId: -1,
+    exitId: -1,
+    entryGx: 0,
+    entryGz: 0,
+    exitGx: 0,
+    exitGz: 0,
+    startX: 0,
+    startZ: 0,
+    endX: 0,
+    endZ: 0,
+    dir: 0,
+    speedMetersPerSec: 3.75,
+    totalDistM: 0,
+    traveledM: 0,
+    elapsedSec: 0,
+    maxDurationSec: 4,
+    localX: 0,
+    localZ: 0,
+    offsetY: 0,
+    pitchRad: 0,
+    hiddenUnderground: false,
+    justExited: false,
+    justAborted: false,
+  };
+}
+
+export function resetUndergroundBeltTransitState(state: UndergroundBeltTransitState): void {
+  state.active = false;
+  state.entryId = -1;
+  state.exitId = -1;
+  state.traveledM = 0;
+  state.elapsedSec = 0;
+  state.offsetY = 0;
+  state.pitchRad = 0;
+  state.hiddenUnderground = false;
+  state.justExited = false;
+  state.justAborted = false;
+}
+
+/**
+ * Starts a smooth, item-speed underground belt transit from entry hood to exit hood.
+ */
+export function beginUndergroundBeltTransit(
+  state: UndergroundBeltTransitState,
+  entryId: number,
+  exitId: number,
+  entryGx: number,
+  entryGz: number,
+  exitGx: number,
+  exitGz: number,
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number,
+  dir: 0 | 1 | 2 | 3,
+  speedMetersPerSec: number
+): boolean {
+  const dist = Math.hypot(endX - startX, endZ - startZ);
+  const safeSpeed = Number.isFinite(speedMetersPerSec) && speedMetersPerSec > 0.5 ? speedMetersPerSec : 3.75;
+  if (!Number.isFinite(dist) || dist < 0.25) {
+    resetUndergroundBeltTransitState(state);
+    return false;
+  }
+  state.active = true;
+  state.entryId = entryId;
+  state.exitId = exitId;
+  state.entryGx = entryGx;
+  state.entryGz = entryGz;
+  state.exitGx = exitGx;
+  state.exitGz = exitGz;
+  state.startX = startX;
+  state.startZ = startZ;
+  state.endX = endX;
+  state.endZ = endZ;
+  state.dir = dir;
+  state.speedMetersPerSec = safeSpeed;
+  state.totalDistM = dist;
+  state.traveledM = 0;
+  state.elapsedSec = 0;
+  // Hard timeout ceiling prevents ever getting trapped underground under lag/edge conditions
+  state.maxDurationSec = Math.max(0.6, dist / safeSpeed + 0.75);
+  state.localX = startX;
+  state.localZ = startZ;
+  state.offsetY = 0;
+  state.pitchRad = 0;
+  state.hiddenUnderground = false;
+  state.justExited = false;
+  state.justAborted = false;
+  return true;
+}
+
+/**
+ * Advances underground belt transit at exact belt item speed.
+ * Immediately aborts cleanly to surface (`justAborted = true`) if `exitStillValid` becomes false
+ * (e.g. exit tunnel was deconstructed or rotated), `forceEject` is requested, or the hard timeout trips.
+ */
+export function stepUndergroundBeltTransit(
+  state: UndergroundBeltTransitState,
+  dt: number,
+  exitStillValid: boolean,
+  forceEject: boolean = false
+): UndergroundBeltTransitState {
+  state.justExited = false;
+  state.justAborted = false;
+  if (!state.active) {
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    return state;
+  }
+
+  if (!exitStillValid || forceEject) {
+    state.active = false;
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    state.justAborted = true;
+    return state;
+  }
+
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  state.elapsedSec += safeDt;
+  state.traveledM += state.speedMetersPerSec * safeDt;
+
+  const p = state.totalDistM > 1e-4 ? Math.min(1, state.traveledM / state.totalDistM) : 1;
+  state.localX = state.startX + (state.endX - state.startX) * p;
+  state.localZ = state.startZ + (state.endZ - state.startZ) * p;
+
+  if (p >= 1 || state.elapsedSec >= state.maxDurationSec) {
+    state.localX = state.endX;
+    state.localZ = state.endZ;
+    state.active = false;
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    state.justExited = true;
+    return state;
+  }
+
+  if (p < 0.18) {
+    const enterT = p / 0.18;
+    state.offsetY = -smoothstep01(enterT) * 1.45;
+    state.pitchRad = 0.42 * Math.sin(enterT * Math.PI);
+    state.hiddenUnderground = false;
+  } else if (p > 0.82) {
+    const exitT = (p - 0.82) / 0.18;
+    state.offsetY = -(1 - smoothstep01(exitT)) * 1.45;
+    state.pitchRad = -0.36 * Math.sin(exitT * Math.PI);
+    state.hiddenUnderground = false;
+  } else {
+    state.offsetY = -1.45;
+    state.pitchRad = 0;
+    state.hiddenUnderground = true;
+  }
+
+  return state;
+}
+
+
 
