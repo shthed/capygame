@@ -738,6 +738,101 @@ class CapyAudioService {
     }
   }
 
+  // Satisfying deep bubble-plop + frothy splash crown when leaping into water
+  public playWaterPlop(): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const t = this.ctx.currentTime;
+    const step = this.nextStep();
+
+    // 1. Resonant bubble-cavity "BLOOP / PLOP!" pitch dip & pop-up
+    const plop = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    plop.type = 'sine';
+    plop.frequency.setValueAtTime(humanizePitch(225, step, 0.05), t);
+    plop.frequency.exponentialRampToValueAtTime(84, t + 0.065);
+    plop.frequency.exponentialRampToValueAtTime(humanizePitch(460, step + 1, 0.05), t + 0.19);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, t);
+    lp.Q.value = 2.4;
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.18, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.09, t + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+    plop.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    if (this.reverbInput) gain.connect(this.reverbInput);
+    plop.start(t);
+    plop.stop(t + 0.3);
+
+    // 2. Frothy upward splash spray crown
+    if (this.noiseBuffer) {
+      const spray = this.ctx.createBufferSource();
+      spray.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(humanizePitch(1250, step, 0.06), t);
+      bp.frequency.exponentialRampToValueAtTime(340, t + 0.34);
+      bp.Q.value = 1.25;
+
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(0.001, t);
+      sGain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+      sGain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+
+      spray.connect(bp);
+      bp.connect(sGain);
+      sGain.connect(dry);
+      if (this.reverbInput) sGain.connect(this.reverbInput);
+      spray.start(t, 0, 0.38);
+    }
+  }
+
+  // Rhythmic wet-dog fur shake flutter + flying water droplet patter
+  public playFurShake(): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry || !this.noiseBuffer) return;
+
+    const t = this.ctx.currentTime;
+    const step = this.nextStep();
+    const pulseCount = 6;
+    const pulseSpacing = 0.092;
+
+    for (let i = 0; i < pulseCount; i++) {
+      const pt = t + i * pulseSpacing;
+      const envScale = i === 0 ? 0.72 : i === pulseCount - 1 ? 0.55 : 1.0;
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(humanizePitch(1550 + (i % 2) * 340, step + i, 0.06), pt);
+      bp.Q.value = 1.8;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, pt);
+      g.gain.linearRampToValueAtTime(0.085 * envScale, pt + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.001, pt + 0.082);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(dry);
+      src.start(pt, (i * 0.07) % 0.4, 0.09);
+    }
+  }
+
   // Warm Acoustic Chord Fanfare (Level Up / Prestige / Bounty Complete)
   public playPrestigeFanfare(): void {
     if (this.isMuted || this.mixer.sfxVolume <= 0.005) return;

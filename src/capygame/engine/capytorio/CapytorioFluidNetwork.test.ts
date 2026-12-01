@@ -517,7 +517,7 @@ test('Clean v5 save schema persists fluid levels/temperatures and cleanly discar
   assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v5 save passes state guard');
 });
 
-test('Smart drag hero follow keeps Capybara up with belts and flanks beside solid pipes with edge-scroll boost', () => {
+test('Smart drag hero follow preserves starting relative offset for straight-line drags and auto-paths around obstacles', () => {
   const scratch = createSmartDragHeroFollowScratch();
 
   // 1. Inside deadzone -> stays stationary (no jitter on short local drags)
@@ -536,28 +536,25 @@ test('Smart drag hero follow keeps Capybara up with belts and flanks beside soli
   assert.equal(scratch.moveDx, 0);
   assert.equal(scratch.moveDz, 0);
 
-  // 2. Belt drag beyond deadzone -> walks straight toward cursor; edge NDC boosts speed
-  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.3, 0, 14, 0.05, scratch, 0, 1, 0);
+  // 2. Starting 7.5m South of the drag line (relativeOffsetZ = +7.5): dragging East (+X)
+  // keeps Capybara moving STRICTLY East with ZERO lateral pull toward the placed line!
+  computeSmartDragHeroFollowStep(0, 7.5, 12, 0, 0.3, 0, 14, 0.05, scratch, 0, 7.5);
   assert.equal(scratch.shouldWalk, true);
-  assert.ok(scratch.moveDx > 0 && Math.abs(scratch.moveDz) < 1e-6);
+  assert.ok(scratch.moveDx > 0, 'Advances East along drag direction');
+  assert.ok(Math.abs(scratch.moveDz) < 1e-6, 'Zero perpendicular drift — never pulls closer to placed items');
   const centerStep = scratch.moveDx;
 
-  computeSmartDragHeroFollowStep(0, 0, 15, 0, 0.9, 0, 14, 0.05, scratch, 0, 1, 0);
+  // Viewport edge NDC smoothly boosts parallel follow speed
+  computeSmartDragHeroFollowStep(0, 7.5, 12, 0, 0.9, 0, 14, 0.05, scratch, 0, 7.5);
   assert.equal(scratch.shouldWalk, true);
-  assert.ok(scratch.moveDx > centerStep * 1.25, 'Viewport edge NDC boosts follow speed');
+  assert.ok(scratch.moveDx > centerStep * 1.2, 'Viewport edge NDC boosts follow speed');
 
-  // 3. Solid pipe drag East along z=0 with flankOffset=2.5m -> steers toward parallel flank (z=+2.5m)
-  // so hero trots right beside the pipeline instead of colliding with newly laid pipes
-  computeSmartDragHeroFollowStep(0, 0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
-  assert.equal(scratch.shouldWalk, true);
-  assert.ok(scratch.moveDx > 0, 'Advances East along the pipeline');
-  assert.ok(scratch.moveDz > 0, 'Flanks smoothly to +Z side beside the Eastbound pipeline');
-
-  // Hero on -Z side stays on -Z flank
-  computeSmartDragHeroFollowStep(0, -0.4, 15, 0, 0.6, 0, 14, 0.05, scratch, 2.5, 1, 0);
-  assert.equal(scratch.shouldWalk, true);
-  assert.ok(scratch.moveDx > 0);
-  assert.ok(scratch.moveDz < 0, 'Flanks smoothly to -Z side when hero starts North of pipeline');
+  // 3. Solid building directly ahead at (2, 7.5) -> smoothly steers around obstacle without stalling
+  const blockAhead = (lx: number, lz: number) => lx > 0.8 && lx < 3.5 && Math.abs(lz - 7.5) < 1.3;
+  computeSmartDragHeroFollowStep(0, 7.5, 12, 0, 0.6, 0, 14, 0.05, scratch, 0, 7.5, blockAhead);
+  assert.equal(scratch.shouldWalk, true, 'Auto-paths around obstacle instead of stalling');
+  assert.equal(scratch.detouring, true, 'Flags detouring while skirting obstacle');
+  assert.ok(Math.abs(scratch.moveDz) > 0.1, 'Steers laterally around solid obstacle');
 });
 
 test('Smart dragging auto-crafts pipes, underground pipes, belts, and electric poles from pocket materials without bypassing fluid recipes', () => {
@@ -616,5 +613,86 @@ test('Smart dragging auto-crafts pipes, underground pipes, belts, and electric p
   assert.equal(engine.getPocketItemCount('wood'), 1, 'Consumed 1 wood for 1 batch (2 poles)');
   assert.equal(engine.getPocketItemCount('copper_plate'), 1, 'Consumed 1 copper_plate -> 2 copper_cable for 1 batch (2 poles)');
 });
+
+test('Underground belt hero transit spits player immediately out of connected exit tunnel, and smart pole drag Undo removes only the last pole placed', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('underground_belt', 4);
+  engine.addPocketItem('small_electric_pole', 10);
+
+  // 1. Place East-facing underground belt pair (entry at 10,10 -> exit at 14,10)
+  assert.equal(engine.placeMachine('underground_belt', 10, 10, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 14, 10, 1).ok, true);
+
+  const vel: [number, number] = [0, 0];
+  const entryLocalX = 10 * 2.5;
+  const entryLocalZ = 10 * 2.5;
+  assert.equal(
+    engine.getBeltMomentumAtLocalPos(entryLocalX, entryLocalZ, vel),
+    true,
+    'Standing on underground belt entry applies forward belt momentum'
+  );
+  assert.ok(vel[0] > 0 && vel[1] === 0, 'East-facing underground belt pushes +X');
+
+  const exitOut = { x: 0, z: 0, dir: 0 as 0 | 1 | 2 | 3, exitId: -1 };
+  assert.equal(
+    engine.findUndergroundBeltHeroExit(entryLocalX, entryLocalZ, exitOut),
+    true,
+    'Entry tunnel resolves connected downstream exit tunnel'
+  );
+  assert.equal(exitOut.dir, 1);
+  assert.ok(exitOut.x > 14 * 2.5, 'Pop-out position clears just past exit tunnel hood (+X)');
+  assert.equal(exitOut.z, 10 * 2.5);
+
+  // Standing on the exit tunnel itself (with no further downstream tunnel) does NOT warp again
+  assert.equal(
+    engine.findUndergroundBeltHeroExit(14 * 2.5, 10 * 2.5, exitOut),
+    false,
+    'Exit tunnel with no further downstream partner does not re-warp'
+  );
+
+  // 2. Smart pole drag (unbatched per pole): placing 3 poles along a line, Undo removes ONLY the last pole!
+  const poleSess = engine.createSmartPoleDragSession('small_electric_pole', 10, 16);
+  assert.ok(poleSess);
+  engine.stepSmartPoleDrag(poleSess!, 18, 16);
+  engine.stepSmartPoleDrag(poleSess!, 26, 16);
+  assert.equal(poleSess!.placedCount, 3, 'Smart pole drag placed 3 poles along the line');
+  const lastPoleGx = Math.round(poleSess!.anchorCx);
+  const lastPoleGz = Math.round(poleSess!.anchorCz);
+
+  assert.equal(engine.undoLastAction().ok, true, 'Undo removes the most recent pole');
+  assert.equal(engine.getMachineAt(lastPoleGx, lastPoleGz), undefined, 'Last pole was removed by Undo');
+  assert.equal(engine.getMachineAt(10, 16)?.variantItemId, 'small_electric_pole', 'Earlier poles remain intact');
+  assert.ok(
+    engine.getMachineAt(17, 16)?.variantItemId === 'small_electric_pole' ||
+      engine.getMachineAt(18, 16)?.variantItemId === 'small_electric_pole',
+    'Middle pole remains intact'
+  );
+});
+
+test('Chests use Factorio stack sizes (100 iron plates, 50 coal) while player pocket remains unlimited, and includeChests=false enables manual Factorio chest removal', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('iron_chest', 2);
+  // Player pocket stays unlimited (accepts 5000+ plates freely)
+  engine.addPocketItem('iron_plate', 5000);
+  assert.ok(engine.getPocketItemCount('iron_plate') >= 5000, 'Player pocket inventory remains unlimited');
+
+  assert.equal(engine.placeMachine('iron_chest', 10, 12, 0).ok, true);
+  const chest = engine.getMachineAt(10, 12)!;
+  chest.chestSlotLimit = 1; // 1 active slot: holds 100 iron plates (not 10!)
+  chest.outputBuffer.iron_plate = 63;
+  assert.equal(engine.getEffectiveChestCapacity(chest), 100, '1-slot Iron plate chest capacity is 100');
+
+  // With includeChests=false (Factorio manual chest mode), walking next to chest leaves items untouched
+  const manualCollected = engine.collectFromNearbyChestsAndOutputs(10 * 2.5, 12 * 2.5, 4.0, false);
+  assert.equal(manualCollected, 0, 'Manual mode does not auto-collect from nearby storage chests');
+  assert.equal(chest.outputBuffer.iron_plate, 63, 'Chest items stay intact until manually removed');
+
+  // With includeChests=true (default), walking next to chest collects all 63 plates
+  const autoCollected = engine.collectFromNearbyChestsAndOutputs(10 * 2.5, 12 * 2.5, 4.0, true);
+  assert.equal(autoCollected, 63, 'Default auto-collect picks up items from nearby chest');
+  assert.equal(chest.outputBuffer.iron_plate ?? 0, 0);
+});
+
+
 
 

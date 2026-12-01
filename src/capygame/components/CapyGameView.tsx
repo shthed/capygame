@@ -96,6 +96,7 @@ import {
 } from '../engine/capytorio/CapytorioModuleLoader';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
@@ -164,7 +165,10 @@ const LazyCapyInfographicPanel = React.lazy(() =>
 const LazyCapyForestMenuDrawer = React.lazy(() =>
   import('./CapyForestMenuDrawer').then((m) => ({ default: m.CapyForestMenuDrawer }))
 );
-import { formatAppVersionLabel } from '../config/appVersion';
+import {
+  consumePendingMergedPreviewNotice,
+  formatAppVersionLabel,
+} from '../config/appVersion';
 import type {
   ActiveTutorialState,
   CapyTutorial,
@@ -1474,6 +1478,13 @@ export const CapyGameView: React.FC = () => {
       });
     });
   }, []);
+
+  useEffect(() => {
+    const mergedNotice = consumePendingMergedPreviewNotice();
+    if (mergedNotice) {
+      showToast(mergedNotice);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -2964,6 +2975,7 @@ export const CapyGameView: React.FC = () => {
         const curTool = cSnap.selectedTool;
         const isBeltTool =
           managerRef.current.isCapytorioBeltToolSelected() ||
+          managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
           managerRef.current.isCapytorioPipeToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
@@ -3153,7 +3165,7 @@ export const CapyGameView: React.FC = () => {
 
           if (cDrag.mode === 'smart_belt' || cDrag.mode === 'reorient_belt') {
             if (dist >= 10) {
-              if (!cDrag.batchStarted) {
+              if (!cDrag.batchStarted && !managerRef.current.isCapytorioElectricPoleToolSelected()) {
                 managerRef.current.beginCapytorioHistoryBatch(
                   cDrag.mode === 'reorient_belt' ? 'Reverse belts' : 'Smart belt line'
                 );
@@ -3760,7 +3772,9 @@ export const CapyGameView: React.FC = () => {
     showToast(`Transiting to ${zone.title}`);
   };
 
-  const handleStartCapytorioStarterAutopilot = () => {
+  const handleStartCapytorioStarterAutopilot = (
+    tutorialKind: 'starter_factory' | 'coal_power' = 'starter_factory'
+  ) => {
     closeAllTopBarDrawers();
     setCapytorioDrawerTab('none');
     setCapytorioClipboardMoveMode(false);
@@ -3784,11 +3798,23 @@ export const CapyGameView: React.FC = () => {
       return;
     }
 
-    showToast('Starter Factory Autopilot starting...');
+    const isCoalPower = tutorialKind === 'coal_power';
+    showToast(
+      isCoalPower ? 'Coal Power Plant Autopilot starting...' : 'Starter Factory Autopilot starting...'
+    );
     void mgr
-      .startCapytorioStarterTutorial()
+      .startCapytorioStarterTutorial(tutorialKind)
       .then((snap) => {
-        if (snap && snap.status !== 'idle') {
+        if (!snap) return;
+        if (isCoalPower && snap.status === 'blocked') {
+          setStarterTutorialSnap(null);
+          showToast(
+            snap.blockedReason ??
+              'Coal Power Tutorial unavailable on this map: Water and Coal are required.'
+          );
+          return;
+        }
+        if (snap.status !== 'idle') {
           setStarterTutorialSnap(snap);
           setUniverseScale(mgr.getUniverseScaleTelemetry());
           syncUrlHash(true);
@@ -3798,7 +3824,7 @@ export const CapyGameView: React.FC = () => {
         }
       })
       .catch((err) => {
-        console.error('Failed to start Starter Factory Autopilot:', err);
+        console.error('Failed to start Capytorio Autopilot:', err);
         const msg = err instanceof Error ? err.message : String(err);
         const isChunkLoadErr =
           /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk/i.test(
@@ -3844,7 +3870,11 @@ export const CapyGameView: React.FC = () => {
     setGamePaused(false);
 
     if (tutorial.launchTarget === 'capytorio_autopilot') {
-      handleStartCapytorioStarterAutopilot();
+      handleStartCapytorioStarterAutopilot('starter_factory');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_coal_power_autopilot') {
+      handleStartCapytorioStarterAutopilot('coal_power');
       return;
     }
 
@@ -6439,6 +6469,10 @@ export const CapyGameView: React.FC = () => {
               updateGameSettings({ capytorioBeltEndSpill: nextSpill });
               managerRef.current?.setCapytorioBeltEndSpill(nextSpill);
             }}
+            onSetCapytorioAutoCollectChests={(nextAutoCollect) => {
+              updateGameSettings({ capytorioAutoCollectChests: nextAutoCollect });
+              managerRef.current?.setCapytorioAutoCollectChests(nextAutoCollect);
+            }}
             onToggleCapytorioAltMode={capytorioHudActions.onToggleAltMode}
             onOpenCapytorioWorldGen={() => {
               setIsSettingsOpen(false);
@@ -6822,8 +6856,12 @@ export const CapyGameView: React.FC = () => {
               activeTutorial={activeTutorial}
               isFirstRunSetupOpen={isFirstRunSetupOpen}
               onClose={() => setActiveTutorial(null)}
-              onOpenAllTutorials={() => openCapytorioPedia(CAPYPEDIA_TUTORIALS_ENTRY_ID, null)}
-              onStartStarterAutopilot={handleStartCapytorioStarterAutopilot}
+              onOpenAllTutorials={() =>
+                activeMode === 'capytorio'
+                  ? openCapytorioPedia(CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID, null)
+                  : openCapytorioPedia(CAPYPEDIA_TUTORIALS_ENTRY_ID, null)
+              }
+              onStartStarterAutopilot={() => handleStartCapytorioStarterAutopilot('starter_factory')}
               onStepChange={(next, finishedTitle) => {
                 setActiveTutorial(next);
                 if (!next && finishedTitle) {
@@ -6859,7 +6897,9 @@ export const CapyGameView: React.FC = () => {
                 managerRef.current?.setCapytorioStarterTutorialSpeed(speed)
               }
               onRetry={() => {
-                handleStartCapytorioStarterAutopilot();
+                handleStartCapytorioStarterAutopilot(
+                  starterTutorialSnap.tutorialId ?? 'starter_factory'
+                );
               }}
               onOpenWorldGen={() => {
                 managerRef.current?.stopCapytorioStarterTutorial(false);

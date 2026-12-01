@@ -62,15 +62,35 @@ import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
+  CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
   UFO_HULL_COLLISION_RADIUS,
+  WATER_SWIM_ENTER_DURATION_S,
+  WATER_SWIM_EXIT_DURATION_S,
+  WATER_SWIM_HEAD_ONLY_SUBMERSION_M,
+  WATER_SWIM_SHAKE_DURATION_S,
+  beginInserterHeroPickup,
+  beginUndergroundBeltTransit,
   computeCapytorioMachineWorldAabb,
+  computePoleWeavePose,
   createAabb2DScratch,
   createCirclePushScratch,
+  createInserterHeroPickupState,
+  createUndergroundBeltTransitState,
+  createWaterSwimState,
+  evaluatePipeVaultHop,
+  isCapytorioJumpablePipeVariant,
   isCapytorioMachineSolid,
+  isCapytorioWeavablePoleVariant,
   isTouchingParkedUfo,
+  resetInserterHeroPickupState,
+  resetUndergroundBeltTransitState,
+  resetWaterSwimState,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  stepInserterHeroPickup,
+  stepUndergroundBeltTransit,
+  stepWaterSwimAnimation,
 } from './SurfaceCollisionMath.ts';
 
 test('resolveSmoothDescentStartLog preserves planetary orbit altitude without snapping past planet', () => {
@@ -297,13 +317,44 @@ test('SurfaceCollisionMath blocks capybara clipping through parked UFO and solid
     false
   );
 
-  // Capytorio machine solidness: belts and splitters remain passable, buildings are solid
+  // Capytorio machine solidness: belts, splitters, underground belts, electric poles & pipes stay traversable
   assert.equal(isCapytorioMachineSolid('belt'), false);
   assert.equal(isCapytorioMachineSolid('splitter'), false);
+  assert.equal(isCapytorioMachineSolid('tunnel'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'small_electric_pole'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'medium_electric_pole'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'big_electric_pole'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'substation'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'pipe'), false);
+  assert.equal(isCapytorioMachineSolid('chest', 'pipe_to_ground'), false);
   assert.equal(isCapytorioMachineSolid('assembler'), true);
   assert.equal(isCapytorioMachineSolid('furnace'), true);
   assert.equal(isCapytorioMachineSolid('drill'), true);
   assert.equal(isCapytorioMachineSolid('chest'), true);
+  assert.equal(isCapytorioMachineSolid('chest', 'iron_chest'), true);
+
+  // Pole weaving & pipe vault-jumping animation math
+  assert.equal(isCapytorioWeavablePoleVariant('small_electric_pole'), true);
+  assert.equal(isCapytorioWeavablePoleVariant('iron_chest'), false);
+  assert.equal(isCapytorioJumpablePipeVariant('pipe'), true);
+  assert.equal(isCapytorioJumpablePipeVariant('pipe_to_ground'), true);
+  assert.equal(isCapytorioJumpablePipeVariant('boiler'), false);
+
+  const weave = { offsetX: 0, offsetZ: 0, rollRad: 0 };
+  assert.equal(computePoleWeavePose(10, 10, 10, 10, 0, weave), true);
+  assert.ok(Math.hypot(weave.offsetX, weave.offsetZ) > 0.5, 'Passing pole center applies clear lateral weave sidestep');
+  assert.ok(Math.abs(weave.rollRad) > 0.15, 'Passing pole center applies playful torso roll');
+  assert.equal(computePoleWeavePose(15, 15, 10, 10, 0, weave), false);
+  assert.equal(weave.offsetX, 0);
+  assert.equal(weave.rollRad, 0);
+
+  const hop = { heightY: 0, pitchRad: 0 };
+  evaluatePipeVaultHop(0, hop);
+  assert.equal(hop.heightY, 0);
+  evaluatePipeVaultHop(0.5, hop);
+  assert.ok(hop.heightY > 0.9, 'Pipe vault apex must clear the pipeline cleanly');
+  evaluatePipeVaultHop(1, hop);
+  assert.equal(hop.heightY, 0);
 
   // 3x3 Assembler at grid (2, 2) world AABB blocks both edge approach and deep interior clipping
   const aabb = createAabb2DScratch();
@@ -1265,6 +1316,279 @@ test('on-foot Home walks back to wherever the UFO is landed while in-flight Home
     `PlayStyleManager must use resolveCapytorioWalkHomeTarget in both flyAirFlightUfoHome and tick loop (found ${resolveCalls.length})`
   );
 });
+
+test('stepWaterSwimAnimation executes entry jump + plop splash, head-only swimming buoyancy, exit jump, and wet-dog fur shake', () => {
+  const swim = createWaterSwimState();
+  assert.equal(String(swim.phase), 'dry');
+  assert.equal(swim.offsetY, 0);
+
+  // 1. Entering water triggers an immediate entry leap, rises above dry ground, and emits a single plop splash
+  let enterJumps = 0;
+  let plopSplashes = 0;
+  let maxEnterY = -Infinity;
+  const dt = 0.02;
+  const enterSteps = Math.ceil(WATER_SWIM_ENTER_DURATION_S / dt) + 2;
+  for (let i = 0; i < enterSteps; i++) {
+    stepWaterSwimAnimation(swim, true, true, dt, -0.2, 1.0);
+    if (swim.eventEnterJump) enterJumps++;
+    if (swim.eventPlopSplash) plopSplashes++;
+    if (swim.offsetY > maxEnterY) maxEnterY = swim.offsetY;
+    if (String(swim.phase) === 'swimming') break;
+  }
+  assert.equal(enterJumps, 1, 'Entering water must emit exactly 1 entry jump event');
+  assert.equal(plopSplashes, 1, 'Entry dive must emit exactly 1 plop splash event');
+  assert.ok(maxEnterY > 0.65, `Entry jump must arc clearly upward before plunging, peak=${maxEnterY.toFixed(2)}m`);
+  assert.equal(String(swim.phase), 'swimming', 'After entry dive finishes, state must enter swimming');
+
+  // 2. While swimming, torso is submerged so only the head pokes above water and moving emits wake ripples
+  let wakeSplashes = 0;
+  const expectedSubmergedY = -0.2 + WATER_SWIM_HEAD_ONLY_SUBMERSION_M;
+  for (let i = 0; i < 40; i++) {
+    stepWaterSwimAnimation(swim, true, true, dt, -0.2, 1.0);
+    if (swim.eventWakeSplash) wakeSplashes++;
+    assert.ok(
+      Math.abs(swim.offsetY - expectedSubmergedY) < 0.22,
+      `Swimming Y (${swim.offsetY.toFixed(2)}) must stay submerged near head-only buoyancy (${expectedSubmergedY.toFixed(2)})`
+    );
+    assert.ok(swim.pitchRad < -0.1, 'Swimming pose must hold nose gently up above the waterline');
+  }
+  assert.ok(wakeSplashes >= 2, `Moving through water must emit periodic wake splash droplets (got ${wakeSplashes})`);
+
+  // 3. Stepping onto dry land triggers an exit leap arcing above dry ground and transitions into wet-dog shake
+  let exitJumps = 0;
+  let shakeStarts = 0;
+  let maxExitY = -Infinity;
+  const exitSteps = Math.ceil(WATER_SWIM_EXIT_DURATION_S / dt) + 2;
+  for (let i = 0; i < exitSteps; i++) {
+    stepWaterSwimAnimation(swim, false, true, dt, -0.2, 1.0);
+    if (swim.eventExitJump) exitJumps++;
+    if (swim.eventShakeStart) shakeStarts++;
+    if (swim.offsetY > maxExitY) maxExitY = swim.offsetY;
+    if (String(swim.phase) === 'shaking_off') break;
+  }
+  assert.equal(exitJumps, 1, 'Exiting water must emit 1 exit jump event');
+  assert.ok(maxExitY > 0.35, `Exit leap must arc above dry ground, peak=${maxExitY.toFixed(2)}m`);
+  assert.equal(String(swim.phase), 'shaking_off', 'Landing on shore must transition directly into wet-dog fur shake');
+  assert.equal(shakeStarts, 1, 'Wet-dog fur shake must emit 1 shake start audio event');
+
+  // 4. Wet-dog shake performs a subtle axial body roll both ways (no separate head sway) and flings water droplets, then returns to dry
+  let shakeBursts = 0;
+  let minRoll = Infinity;
+  let maxRoll = -Infinity;
+  let maxHeadRoll = 0;
+  let maxEarFlap = 0;
+  const shakeSteps = Math.ceil(WATER_SWIM_SHAKE_DURATION_S / dt) + 4;
+  for (let i = 0; i < shakeSteps; i++) {
+    stepWaterSwimAnimation(swim, false, false, dt, -0.2, 1.0);
+    if (swim.eventShakeDroplets) shakeBursts++;
+    if (swim.rollRad < minRoll) minRoll = swim.rollRad;
+    if (swim.rollRad > maxRoll) maxRoll = swim.rollRad;
+    maxHeadRoll = Math.max(maxHeadRoll, Math.abs(swim.headRollRad));
+    maxEarFlap = Math.max(maxEarFlap, Math.abs(swim.earFlapRad));
+    if (String(swim.phase) === 'dry') break;
+  }
+  assert.equal(String(swim.phase), 'dry', 'After wet-dog shake completes, state must settle cleanly to dry');
+  assert.equal(swim.offsetY, 0);
+  assert.equal(swim.rollRad, 0);
+  assert.equal(swim.headRollRad, 0);
+  assert.ok(
+    minRoll < -0.15 && maxRoll > 0.15 && Math.abs(minRoll) <= 0.26 && maxRoll <= 0.26,
+    `Body must perform a subtle axial roll both ways (${minRoll.toFixed(2)}..${maxRoll.toFixed(2)})`
+  );
+  assert.equal(maxHeadRoll, 0, 'Head must not add extra side-to-side sway during axial wet-dog roll');
+  assert.ok(maxEarFlap > 0.2 && maxEarFlap <= 0.36, `Ears must flutter subtly during roll (max ${maxEarFlap.toFixed(2)})`);
+  assert.ok(shakeBursts >= 4, `Wet-dog shake must fling multiple radial water droplet bursts (got ${shakeBursts})`);
+
+  // 5. Re-entering water mid-shake immediately jumps back in cleanly, and resetWaterSwimState clears all fields
+  stepWaterSwimAnimation(swim, true, true, dt, -0.2, 1.0);
+  assert.equal(String(swim.phase), 'entering_jump');
+  resetWaterSwimState(swim);
+  assert.equal(String(swim.phase), 'dry');
+  assert.equal(swim.offsetY, 0);
+});
+
+test('stepUndergroundBeltTransit travels smoothly at exact belt item speed and aborts safely if exit tunnel is deconstructed or escaped', () => {
+  const transit = createUndergroundBeltTransitState();
+  assert.equal(transit.active, false);
+
+  // 1. Begin a 10m (5-tile) underground transit at Yellow belt item speed (3.75 m/s -> ~2.67s)
+  const started = beginUndergroundBeltTransit(
+    transit,
+    101,
+    102,
+    0,
+    0,
+    5,
+    0,
+    0,
+    0,
+    10,
+    0,
+    1,
+    3.75
+  );
+  assert.equal(started, true);
+  assert.equal(transit.active, true);
+
+  // After a single 0.05s frame, MUST NOT instantly jump to the end (travels ~0.1875m)
+  stepUndergroundBeltTransit(transit, 0.05, true, false);
+  assert.equal(transit.active, true, 'Must travel smoothly over time rather than teleporting on frame 1');
+  assert.ok(
+    transit.localX > 0.1 && transit.localX < 0.35,
+    `Expected ~0.1875m progress after 0.05s at 3.75 m/s, got ${transit.localX.toFixed(3)}m`
+  );
+  assert.ok(transit.offsetY < 0, 'Must dip downward into entry tunnel hood');
+  assert.ok(transit.pitchRad > 0.1, 'Must pitch nose-down cleanly into entry ramp');
+
+  // Must disappear completely underground within <= 1.0m of entry hood (never poking head past back of hood)
+  let hiddenAtDist = Infinity;
+  let sawHidden = false;
+  let elapsed = 0.05;
+  while (transit.active && elapsed < 4.0) {
+    stepUndergroundBeltTransit(transit, 0.05, true, false);
+    elapsed += 0.05;
+    if (transit.hiddenUnderground) {
+      sawHidden = true;
+      if (hiddenAtDist === Infinity) hiddenAtDist = transit.traveledM;
+    }
+  }
+  assert.equal(sawHidden, true, 'Must tuck underground during the middle buried span');
+  assert.ok(
+    hiddenAtDist <= 1.0,
+    `Must disappear underground within 1.0m inside the entrance hood (hid at ${hiddenAtDist.toFixed(2)}m)`
+  );
+  assert.equal(transit.active, false);
+  assert.equal(transit.justExited, true);
+  assert.equal(transit.justAborted, false);
+  assert.equal(transit.hiddenUnderground, false);
+  assert.equal(transit.offsetY, 0);
+  assert.ok(Math.abs(transit.localX - 10) < 0.001, 'Must emerge cleanly at exit localX');
+  assert.ok(
+    elapsed >= 2.55 && elapsed <= 2.85,
+    `10m at 3.75 m/s must take ~2.67s (got ${elapsed.toFixed(2)}s)`
+  );
+
+  // 2. Exit tunnel deconstructed mid-transit -> immediate safe abort (never stuck underground!)
+  beginUndergroundBeltTransit(transit, 101, 102, 0, 0, 5, 0, 0, 0, 10, 0, 1, 3.75);
+  for (let i = 0; i < 20; i++) {
+    stepUndergroundBeltTransit(transit, 0.05, true, false);
+  }
+  assert.equal(transit.active, true);
+  assert.equal(transit.hiddenUnderground, true);
+
+  // Deconstruct exit -> exitStillValid becomes false
+  stepUndergroundBeltTransit(transit, 0.05, false, false);
+  assert.equal(transit.active, false, 'Must immediately exit underground transit when exit tunnel is deconstructed');
+  assert.equal(transit.justAborted, true);
+  assert.equal(transit.hiddenUnderground, false, 'Must immediately restore visibility on abort');
+  assert.equal(transit.offsetY, 0, 'Must immediately return to surface Y=0 on abort');
+
+  // 3. Emergency Jump/escape (forceEject = true) also aborts cleanly to surface
+  beginUndergroundBeltTransit(transit, 101, 102, 0, 0, 5, 0, 0, 0, 10, 0, 1, 7.5);
+  stepUndergroundBeltTransit(transit, 0.25, true, false);
+  assert.equal(transit.active, true);
+  stepUndergroundBeltTransit(transit, 0.05, true, true);
+  assert.equal(transit.active, false);
+  assert.equal(transit.justAborted, true);
+  assert.equal(transit.hiddenUnderground, false);
+  resetUndergroundBeltTransitState(transit);
+  assert.equal(transit.active, false);
+});
+
+test('Playful idle inserter hero pickup state machine: reaches, lifts in polar arc, sets down cleanly, and aborts safely on move or demolish', () => {
+  assert.equal(CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC, 5.0);
+
+  const pickup = createInserterHeroPickupState();
+  // East-facing inserter at (10, 0), hero idling on West pickup tile (8, 0), empty drop tile at East (12, 0)
+  const started = beginInserterHeroPickup(
+    pickup,
+    77,
+    5,
+    0,
+    1,
+    1,
+    10,
+    0,
+    8,
+    0,
+    0,
+    12,
+    0,
+    1.0
+  );
+  assert.equal(started, true);
+  assert.equal(pickup.active, true);
+  assert.equal(pickup.phase, 'reaching');
+  assert.equal(pickup.holdingHero, false);
+
+  let sawGrabbed = false;
+  let sawPeakLift = 0;
+  let sawDropped = false;
+  let elapsed = 0;
+
+  while (pickup.active && elapsed < 3.0) {
+    stepInserterHeroPickup(pickup, 0.04, true, false);
+    elapsed += 0.04;
+    if (pickup.justGrabbed) {
+      sawGrabbed = true;
+      assert.equal(pickup.holdingHero, true);
+      assert.equal(pickup.jawClamped, true);
+    }
+    if (pickup.holdingHero && pickup.heroOffsetY > sawPeakLift) {
+      sawPeakLift = pickup.heroOffsetY;
+    }
+    if (pickup.justDropped) {
+      sawDropped = true;
+      assert.equal(pickup.holdingHero, false, 'Player must regain freedom immediately upon drop');
+      assert.equal(pickup.jawClamped, false);
+      assert.ok(Math.abs(pickup.heroLocalX - 12) < 0.001, 'Must set Capybara down on empty drop tile X');
+      assert.ok(Math.abs(pickup.heroLocalZ - 0) < 0.001, 'Must set Capybara down on empty drop tile Z');
+      assert.equal(pickup.phase, 'returning', 'Empty arm smoothly returns after releasing hero');
+    }
+  }
+
+  assert.equal(sawGrabbed, true, 'Must clamp and lift Capybara after reaching');
+  assert.ok(sawPeakLift > 0.9, `Must lift Capybara visibly off the ground (peak ${sawPeakLift.toFixed(2)}m)`);
+  assert.equal(sawDropped, true, 'Must drop Capybara cleanly onto empty destination tile');
+  assert.equal(pickup.active, false, 'Must finish returning to idle cleanly');
+  assert.equal(pickup.phase, 'idle');
+
+  // 2. Player moves during carrying -> immediately releases & aborts cleanly (never trapped!)
+  beginInserterHeroPickup(pickup, 77, 5, 0, 1, 1, 10, 0, 8, 0, 0, 12, 0, 1.0);
+  for (let i = 0; i < 12; i++) {
+    stepInserterHeroPickup(pickup, 0.05, true, false);
+  }
+  assert.equal(pickup.holdingHero, true);
+  stepInserterHeroPickup(pickup, 0.05, true, true);
+  assert.equal(pickup.active, false);
+  assert.equal(pickup.holdingHero, false);
+  assert.equal(pickup.justAborted, true);
+  assert.equal(pickup.heroOffsetY, 0);
+
+  // 3. Inserter demolished mid-carry -> immediate safe abort
+  beginInserterHeroPickup(pickup, 78, 5, 0, 1, 2, 10, 0, 6, 0, 0, 14, 0, 1.0);
+  for (let i = 0; i < 12; i++) {
+    stepInserterHeroPickup(pickup, 0.05, true, false);
+  }
+  assert.equal(pickup.holdingHero, true);
+  stepInserterHeroPickup(pickup, 0.05, false, false);
+  assert.equal(pickup.active, false);
+  assert.equal(pickup.justAborted, true);
+
+  // 4. Player walks away during reaching -> arm retracts gracefully without aborting or grabbing
+  beginInserterHeroPickup(pickup, 79, 5, 0, 1, 1, 10, 0, 8, 0, 0, 12, 0, 1.0);
+  stepInserterHeroPickup(pickup, 0.05, true, false);
+  assert.equal(pickup.phase, 'reaching');
+  stepInserterHeroPickup(pickup, 0.05, true, true);
+  assert.equal(pickup.phase, 'returning');
+  assert.equal(pickup.holdingHero, false);
+  assert.equal(pickup.justAborted, false);
+  resetInserterHeroPickupState(pickup);
+  assert.equal(pickup.active, false);
+});
+
+
+
 
 
 

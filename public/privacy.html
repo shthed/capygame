@@ -101,8 +101,10 @@
           <code>capy_game_yuzu_ghost_v1</code> (quantized local Yuzu Mountain time-trial ghost replay).
         </li>
         <li>
-          <strong>Offline App Cache:</strong> Stored locally in Service Worker Cache Storage so CapyGame
-          runs offline.
+          <strong>Offline App Cache &amp; Update Recovery:</strong> Stored locally in Service Worker Cache
+          Storage so CapyGame runs offline, plus a transient <code>sessionStorage</code> timestamp under
+          <code>capy_chunk_reload_guard_v1</code> used solely to prevent reload loops if a new web build
+          replaces cached script chunks while a tab is open.
         </li>
       </ul>
 

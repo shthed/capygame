@@ -209,12 +209,110 @@ export function resolveCircleRoundedAabbPush(
 }
 
 /**
- * Transport belts and splitters stay passable so Factorio-style conveyor riding
- * (including riding belts straight through splitters like an item) works;
- * all other Capytorio buildings and structures are solid colliders.
+ * Electric power poles that the Capybara can smoothly squeeze/weave past without getting hung up.
  */
-export function isCapytorioMachineSolid(machineType: string): boolean {
-  return machineType !== 'belt' && machineType !== 'splitter';
+export function isCapytorioWeavablePoleVariant(variantItemId?: string): boolean {
+  return (
+    variantItemId === 'small_electric_pole' ||
+    variantItemId === 'medium_electric_pole' ||
+    variantItemId === 'big_electric_pole' ||
+    variantItemId === 'substation'
+  );
+}
+
+/**
+ * Pipeline tiles that the Capybara vaults over with a jumping animation instead of colliding or clipping.
+ */
+export function isCapytorioJumpablePipeVariant(variantItemId?: string): boolean {
+  return variantItemId === 'pipe' || variantItemId === 'pipe_to_ground';
+}
+
+/**
+ * Transport belts, splitters, underground belts (tunnel riding), electric power poles (weaving),
+ * and surface/underground pipes (vault-jumping) stay non-blocking so movement feels fluid;
+ * all other Capytorio buildings and structures remain solid colliders.
+ */
+export function isCapytorioMachineSolid(machineType: string, variantItemId?: string): boolean {
+  if (machineType === 'belt' || machineType === 'splitter' || machineType === 'tunnel') {
+    return false;
+  }
+  if (isCapytorioWeavablePoleVariant(variantItemId) || isCapytorioJumpablePipeVariant(variantItemId)) {
+    return false;
+  }
+  return true;
+}
+
+export interface PoleWeavePoseScratch {
+  offsetX: number;
+  offsetZ: number;
+  rollRad: number;
+}
+
+/**
+ * Computes a smooth lateral weaving sidestep + playful torso roll when the Capybara squeezes past
+ * an electric pole post, writing directly into `out` (zero allocations).
+ */
+export function computePoleWeavePose(
+  heroX: number,
+  heroZ: number,
+  poleX: number,
+  poleZ: number,
+  heroYaw: number,
+  out: PoleWeavePoseScratch,
+  weaveRadius: number = 1.35,
+  maxSideOffset: number = 0.62,
+  maxRollRad: number = 0.28
+): boolean {
+  const dx = heroX - poleX;
+  const dz = heroZ - poleZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= weaveRadius) {
+    out.offsetX = 0;
+    out.offsetZ = 0;
+    out.rollRad = 0;
+    return false;
+  }
+
+  // Hero forward & right unit vectors from Three.js Y-rotation (`sin(yaw), cos(yaw)`)
+  const fwdX = Math.sin(heroYaw);
+  const fwdZ = Math.cos(heroYaw);
+  const rightX = fwdZ;
+  const rightZ = -fwdX;
+
+  // Choose weave side matching whichever side of the pole the Capybara is slightly favoring (default +right)
+  const lateralDot = dx * rightX + dz * rightZ;
+  const sideSign = lateralDot < -0.02 ? -1 : 1;
+
+  // Smooth C1 bell curve: 0 at weaveRadius, peaks at dist === 0 right beside the post
+  const u = 1 - dist / weaveRadius;
+  const smooth = u * u * (3 - 2 * u);
+  const sideMag = smooth * maxSideOffset * sideSign;
+
+  out.offsetX = rightX * sideMag;
+  out.offsetZ = rightZ * sideMag;
+  out.rollRad = -sideSign * smooth * maxRollRad;
+  return true;
+}
+
+export interface PipeVaultHopScratch {
+  heightY: number;
+  pitchRad: number;
+}
+
+/**
+ * Evaluates a parabolic vault-jump arc over a pipeline (`progress01` in `[0, 1]`),
+ * writing vertical clearance height and nose pitch directly into `out`.
+ */
+export function evaluatePipeVaultHop(
+  progress01: number,
+  out: PipeVaultHopScratch,
+  peakHeight: number = 1.08,
+  maxPitchRad: number = 0.36
+): void {
+  const t = progress01 < 0 ? 0 : progress01 > 1 ? 1 : progress01;
+  out.heightY = 4 * t * (1 - t) * peakHeight;
+  // Nose pitches up smoothly on takeoff, levels at apex, dips slightly on landing
+  out.pitchRad = (t - 0.5) * 2 * maxPitchRad * (4 * t * (1 - t));
 }
 
 /**
@@ -263,25 +361,40 @@ export function isTouchingParkedUfo(
 }
 
 export const SMART_DRAG_FOLLOW_DEADZONE_M = 3.5;
+export const SMART_DRAG_RELATIVE_DEADZONE_M = 0.65;
 
 export interface SmartDragHeroFollowScratch {
   moveDx: number;
   moveDz: number;
   yaw: number;
   shouldWalk: boolean;
+  detouring: boolean;
 }
 
 export function createSmartDragHeroFollowScratch(): SmartDragHeroFollowScratch {
-  return { moveDx: 0, moveDz: 0, yaw: 0, shouldWalk: false };
+  return { moveDx: 0, moveDz: 0, yaw: 0, shouldWalk: false, detouring: false };
 }
+
+const OBSTACLE_STEER_ANGLES_RAD: readonly number[] = [
+  0.55,
+  -0.55,
+  1.05,
+  -1.05,
+  1.55,
+  -1.55,
+  2.1,
+  -2.1,
+];
 
 /**
  * Computes a zero-allocation per-frame walk step for the hero Capybara to keep up
- * while the player smart-drags pipes, belts, or electric poles.
+ * while the player smart-drags poles, pipes, or belts.
  *
- * When `flankOffsetMeters > 0` (used for solid pipelines so the hero never collides
- * with the pipes it is laying), the follow target is shifted perpendicular to the
- * drag direction `(dragDirX, dragDirZ)` toward whichever side the hero is already on.
+ * Preserves the player's starting relative offset `(relativeOffsetX, relativeOffsetZ)` from
+ * the drag cursor (`target = cursor + relativeOffset`) so the Capybara trots strictly parallel
+ * beside the items being placed without pulling closer or shifting the camera off a straight line.
+ * When `isBlockedAtLocal` reports a solid machine or water obstacle ahead, smoothly steers around
+ * it without stalling or interrupting the drag.
  */
 export function computeSmartDragHeroFollowStep(
   heroLocalX: number,
@@ -293,55 +406,987 @@ export function computeSmartDragHeroFollowStep(
   baseWalkSpeed: number,
   dt: number,
   out: SmartDragHeroFollowScratch,
-  flankOffsetMeters: number = 0,
-  dragDirX: number = 0,
-  dragDirZ: number = 0
+  relativeOffsetX: number = 0,
+  relativeOffsetZ: number = 0,
+  isBlockedAtLocal?: (localX: number, localZ: number) => boolean
 ): SmartDragHeroFollowScratch {
   out.moveDx = 0;
   out.moveDz = 0;
   out.shouldWalk = false;
+  out.detouring = false;
   if (!Number.isFinite(dt) || dt <= 0 || baseWalkSpeed <= 0) {
     return out;
   }
 
-  let targetX = cursorLocalX;
-  let targetZ = cursorLocalZ;
-  if (flankOffsetMeters > 0) {
-    const dirLen = Math.hypot(dragDirX, dragDirZ);
-    if (dirLen > 1e-4) {
-      // Perpendicular unit vector to drag direction
-      const perpX = -dragDirZ / dirLen;
-      const perpZ = dragDirX / dirLen;
-      const relX = heroLocalX - cursorLocalX;
-      const relZ = heroLocalZ - cursorLocalZ;
-      const sideSign = relX * perpX + relZ * perpZ < 0 ? -1 : 1;
-      targetX += perpX * flankOffsetMeters * sideSign;
-      targetZ += perpZ * flankOffsetMeters * sideSign;
-    }
-  }
+  const targetX = cursorLocalX + relativeOffsetX;
+  const targetZ = cursorLocalZ + relativeOffsetZ;
 
   const dx = targetX - heroLocalX;
   const dz = targetZ - heroLocalZ;
   const dist = Math.hypot(dx, dz);
-  if (dist <= SMART_DRAG_FOLLOW_DEADZONE_M || dist <= 1e-4) {
+  const hasRelativeOffset = Math.hypot(relativeOffsetX, relativeOffsetZ) > 0.25;
+  const deadzone = hasRelativeOffset
+    ? SMART_DRAG_RELATIVE_DEADZONE_M
+    : SMART_DRAG_FOLLOW_DEADZONE_M;
+
+  if (dist <= deadzone || dist <= 1e-4) {
     return out;
   }
 
   const edgeMag = Math.min(1, Math.max(Math.abs(pointerNdcX), Math.abs(pointerNdcY)));
   const edgeBoost = edgeMag > 0.5 ? Math.min(1, (edgeMag - 0.5) / 0.35) : 0;
-  const distRamp = Math.min(1, (dist - SMART_DRAG_FOLLOW_DEADZONE_M) / 5.0);
-  const speed = baseWalkSpeed * (0.65 + 0.55 * distRamp + 0.55 * edgeBoost);
+  const distRamp = Math.min(1, (dist - deadzone) / 5.0);
+  const speed = baseWalkSpeed * (0.75 + 0.55 * distRamp + 0.55 * edgeBoost);
 
-  const remaining = Math.max(0, dist - SMART_DRAG_FOLLOW_DEADZONE_M * 0.85);
+  const remaining = Math.max(0, dist - deadzone * 0.7);
   const stepDist = Math.min(remaining, speed * dt);
   if (stepDist <= 1e-4) {
     return out;
   }
 
-  out.moveDx = (dx / dist) * stepDist;
-  out.moveDz = (dz / dist) * stepDist;
-  out.yaw = Math.atan2(dx, dz);
+  let dirX = dx / dist;
+  let dirZ = dz / dist;
+
+  // Obstacle auto-pathing: probe ahead along desired direction and smoothly steer around solid buildings / water
+  if (isBlockedAtLocal) {
+    const probeNear = Math.max(1.15, stepDist * 1.4);
+    const probeFar = Math.max(2.1, stepDist * 2.5);
+    const directBlocked =
+      isBlockedAtLocal(heroLocalX + dirX * probeNear, heroLocalZ + dirZ * probeNear) ||
+      isBlockedAtLocal(heroLocalX + dirX * probeFar, heroLocalZ + dirZ * probeFar);
+
+    if (directBlocked) {
+      let chosenX = 0;
+      let chosenZ = 0;
+      let foundClear = false;
+      for (let i = 0; i < OBSTACLE_STEER_ANGLES_RAD.length; i++) {
+        const ang = OBSTACLE_STEER_ANGLES_RAD[i];
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const candX = dirX * cosA - dirZ * sinA;
+        const candZ = dirX * sinA + dirZ * cosA;
+        if (
+          !isBlockedAtLocal(heroLocalX + candX * probeNear, heroLocalZ + candZ * probeNear) &&
+          !isBlockedAtLocal(heroLocalX + candX * probeFar, heroLocalZ + candZ * probeFar)
+        ) {
+          chosenX = candX;
+          chosenZ = candZ;
+          foundClear = true;
+          break;
+        }
+      }
+      if (foundClear) {
+        dirX = chosenX;
+        dirZ = chosenZ;
+        out.detouring = true;
+      } else {
+        // Completely boxed in — stay calm without vibrating against obstacle
+        return out;
+      }
+    }
+  }
+
+  out.moveDx = dirX * stepDist;
+  out.moveDz = dirZ * stepDist;
+  out.yaw = Math.atan2(dirX, dirZ);
   out.shouldWalk = true;
   return out;
 }
+
+export type WaterSwimPhase =
+  | 'dry'
+  | 'entering_jump'
+  | 'swimming'
+  | 'exiting_jump'
+  | 'shaking_off';
+
+export const WATER_SWIM_ENTER_DURATION_S = 0.38;
+export const WATER_SWIM_EXIT_DURATION_S = 0.34;
+export const WATER_SWIM_SHAKE_DURATION_S = 0.72;
+/** Submersion offset (at scale 1.0) so full torso sits below water while head, eyes & ears poke cleanly out. */
+export const WATER_SWIM_HEAD_ONLY_SUBMERSION_M = -1.16;
+export const WATER_SWIM_BASE_PITCH_RAD = -0.22;
+
+export interface WaterSwimState {
+  phase: WaterSwimPhase;
+  phaseTimer: number;
+  swimClock: number;
+  plopEmitted: boolean;
+  wakeTimer: number;
+  shakeBurstCount: number;
+  /** Output pose applied to heroCapy (zero allocations) */
+  offsetY: number;
+  pitchRad: number;
+  rollRad: number;
+  headRollRad: number;
+  headPitchRad: number;
+  earFlapRad: number;
+  squashY: number;
+  /** One-shot per-frame events fired on this tick */
+  eventEnterJump: boolean;
+  eventPlopSplash: boolean;
+  eventWakeSplash: boolean;
+  eventExitJump: boolean;
+  eventShakeStart: boolean;
+  eventShakeDroplets: boolean;
+}
+
+export function createWaterSwimState(): WaterSwimState {
+  return {
+    phase: 'dry',
+    phaseTimer: 0,
+    swimClock: 0,
+    plopEmitted: false,
+    wakeTimer: 0,
+    shakeBurstCount: 0,
+    offsetY: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    headRollRad: 0,
+    headPitchRad: 0,
+    earFlapRad: 0,
+    squashY: 1,
+    eventEnterJump: false,
+    eventPlopSplash: false,
+    eventWakeSplash: false,
+    eventExitJump: false,
+    eventShakeStart: false,
+    eventShakeDroplets: false,
+  };
+}
+
+export function resetWaterSwimState(state: WaterSwimState): void {
+  state.phase = 'dry';
+  state.phaseTimer = 0;
+  state.swimClock = 0;
+  state.plopEmitted = false;
+  state.wakeTimer = 0;
+  state.shakeBurstCount = 0;
+  state.offsetY = 0;
+  state.pitchRad = 0;
+  state.rollRad = 0;
+  state.headRollRad = 0;
+  state.headPitchRad = 0;
+  state.earFlapRad = 0;
+  state.squashY = 1;
+  state.eventEnterJump = false;
+  state.eventPlopSplash = false;
+  state.eventWakeSplash = false;
+  state.eventExitJump = false;
+  state.eventShakeStart = false;
+  state.eventShakeDroplets = false;
+}
+
+function smoothstep01(t: number): number {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Advances the zero-allocation Capybara water-swimming state machine:
+ * 1. `entering_jump`: joyful leap into water with nose-first dive and mid-air plop splashdown.
+ * 2. `swimming`: head-only buoyancy (torso submerged, snout/eyes/ears peeking above water) with wake ripples.
+ * 3. `exiting_jump`: parabolic leap out of water onto dry land with exit splash.
+ * 4. `shaking_off`: vigorous wet-dog torso/head/ear fur shake flinging radial water droplets.
+ */
+export function stepWaterSwimAnimation(
+  state: WaterSwimState,
+  inWater: boolean,
+  isMoving: boolean,
+  dt: number,
+  waterSurfaceOffsetY: number = -0.2,
+  heroScale: number = 1.0
+): WaterSwimState {
+  state.eventEnterJump = false;
+  state.eventPlopSplash = false;
+  state.eventWakeSplash = false;
+  state.eventExitJump = false;
+  state.eventShakeStart = false;
+  state.eventShakeDroplets = false;
+
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  const scale = Number.isFinite(heroScale) && heroScale > 0.25 ? heroScale : 1.0;
+  const submergedOffsetY =
+    waterSurfaceOffsetY + WATER_SWIM_HEAD_ONLY_SUBMERSION_M * scale;
+
+  // Transitions triggered by water entry/exit
+  if (state.phase === 'dry') {
+    if (inWater) {
+      state.phase = 'entering_jump';
+      state.phaseTimer = 0;
+      state.plopEmitted = false;
+      state.eventEnterJump = true;
+    } else {
+      state.offsetY = 0;
+      state.pitchRad = 0;
+      state.rollRad = 0;
+      state.headRollRad = 0;
+      state.headPitchRad = 0;
+      state.earFlapRad = 0;
+      state.squashY = 1;
+      return state;
+    }
+  } else if (state.phase === 'shaking_off' && inWater) {
+    state.phase = 'entering_jump';
+    state.phaseTimer = 0;
+    state.plopEmitted = false;
+    state.eventEnterJump = true;
+  } else if (state.phase === 'swimming' && !inWater) {
+    state.phase = 'exiting_jump';
+    state.phaseTimer = 0;
+    state.eventExitJump = true;
+  }
+
+  state.phaseTimer += safeDt;
+
+  if (state.phase === 'entering_jump') {
+    const t = Math.min(1, state.phaseTimer / WATER_SWIM_ENTER_DURATION_S);
+    const jumpArc = t < 0.56 ? Math.sin((t / 0.56) * Math.PI) * 0.92 * scale : 0;
+    const plunge = t < 0.40 ? 0 : smoothstep01((t - 0.40) / 0.60);
+    state.offsetY = jumpArc + submergedOffsetY * plunge;
+
+    if (t < 0.40) {
+      state.pitchRad = -0.38 * Math.sin((t / 0.40) * Math.PI);
+    } else if (t < 0.80) {
+      state.pitchRad = 0.42 * Math.sin(((t - 0.40) / 0.40) * Math.PI);
+    } else {
+      const settleT = smoothstep01((t - 0.80) / 0.20);
+      state.pitchRad = WATER_SWIM_BASE_PITCH_RAD * settleT;
+    }
+
+    state.rollRad = 0;
+    state.headRollRad = 0;
+    state.headPitchRad = t > 0.72 ? -0.10 * smoothstep01((t - 0.72) / 0.28) : 0;
+    state.earFlapRad = 0;
+    state.squashY =
+      t >= 0.58
+        ? 1 - Math.sin(((t - 0.58) / 0.42) * Math.PI) * 0.16
+        : 1 + Math.sin((t / 0.58) * Math.PI) * 0.09;
+
+    if (!state.plopEmitted && t >= 0.56) {
+      state.plopEmitted = true;
+      state.eventPlopSplash = true;
+    }
+
+    if (state.phaseTimer >= WATER_SWIM_ENTER_DURATION_S) {
+      if (!inWater) {
+        state.phase = 'exiting_jump';
+        state.phaseTimer = 0;
+        state.eventExitJump = true;
+      } else {
+        state.phase = 'swimming';
+        state.phaseTimer = 0;
+        state.swimClock = 0;
+        state.wakeTimer = 0;
+      }
+    }
+    return state;
+  }
+
+  if (state.phase === 'swimming') {
+    state.swimClock += safeDt * (isMoving ? 1.35 : 0.85);
+    const settleBounce =
+      state.phaseTimer < 0.42
+        ? Math.sin((state.phaseTimer / 0.42) * Math.PI) *
+          0.11 *
+          scale *
+          (1 - state.phaseTimer / 0.42)
+        : 0;
+    const bob = Math.sin(state.swimClock * 3.6) * 0.045 * scale;
+    state.offsetY = submergedOffsetY + bob + settleBounce;
+    state.pitchRad = WATER_SWIM_BASE_PITCH_RAD + Math.sin(state.swimClock * 3.6 - 0.4) * 0.04;
+    state.headPitchRad = -0.10 + Math.sin(state.swimClock * 3.6) * 0.03;
+    state.rollRad = isMoving
+      ? Math.sin(state.swimClock * 5.0) * 0.07
+      : Math.sin(state.swimClock * 2.2) * 0.025;
+    state.headRollRad = -state.rollRad * 0.65;
+    state.earFlapRad = Math.sin(state.swimClock * 3.6) * 0.06;
+    state.squashY = 1;
+
+    if (isMoving) {
+      state.wakeTimer += safeDt;
+      if (state.wakeTimer >= 0.24) {
+        state.wakeTimer -= 0.24;
+        state.eventWakeSplash = true;
+      }
+    } else {
+      state.wakeTimer = 0;
+    }
+    return state;
+  }
+
+  if (state.phase === 'exiting_jump') {
+    const t = Math.min(1, state.phaseTimer / WATER_SWIM_EXIT_DURATION_S);
+    const rise = smoothstep01(t);
+    const arc = Math.sin(t * Math.PI) * 0.96 * scale;
+    state.offsetY = submergedOffsetY * (1 - rise) + arc;
+
+    if (t < 0.55) {
+      state.pitchRad = -0.46 * Math.sin((t / 0.55) * Math.PI);
+    } else {
+      state.pitchRad = 0.16 * Math.sin(((t - 0.55) / 0.45) * Math.PI);
+    }
+    state.rollRad = 0;
+    state.headRollRad = 0;
+    state.headPitchRad = 0;
+    state.earFlapRad = -0.18 * Math.sin(t * Math.PI);
+    state.squashY =
+      t < 0.75
+        ? 1 + Math.sin((t / 0.75) * Math.PI) * 0.10
+        : 1 - Math.sin(((t - 0.75) / 0.25) * Math.PI) * 0.10;
+
+    if (state.phaseTimer >= WATER_SWIM_EXIT_DURATION_S) {
+      if (inWater) {
+        state.phase = 'entering_jump';
+        state.phaseTimer = 0;
+        state.plopEmitted = false;
+        state.eventEnterJump = true;
+      } else {
+        state.phase = 'shaking_off';
+        state.phaseTimer = 0;
+        state.shakeBurstCount = 0;
+        state.eventShakeStart = true;
+      }
+    }
+    return state;
+  }
+
+  // shaking_off: subtle axial wet-dog body roll flinging fine radial water droplets (no head sway)
+  const t = Math.min(1, state.phaseTimer / WATER_SWIM_SHAKE_DURATION_S);
+  const env = t < 0.16 ? t / 0.16 : t > 0.70 ? (1 - t) / 0.30 : 1.0;
+  const omega = t * Math.PI * 2 * 5.5;
+
+  state.rollRad = Math.sin(omega) * env * 0.22;
+  state.headRollRad = 0;
+  state.headPitchRad = 0;
+  state.earFlapRad = Math.sin(omega - 0.9) * env * 0.32;
+  state.pitchRad = 0.03 * env;
+  state.offsetY = 0;
+  state.squashY = 1 - 0.025 * env;
+
+  const expectedBursts = t >= 0.08 ? Math.min(5, Math.floor(((t - 0.06) / 0.76) * 5) + 1) : 0;
+  if (expectedBursts > state.shakeBurstCount) {
+    state.shakeBurstCount = expectedBursts;
+    state.eventShakeDroplets = true;
+  }
+
+  if (state.phaseTimer >= WATER_SWIM_SHAKE_DURATION_S) {
+    resetWaterSwimState(state);
+  }
+  return state;
+}
+
+export interface UndergroundBeltTransitState {
+  active: boolean;
+  entryId: number;
+  exitId: number;
+  entryGx: number;
+  entryGz: number;
+  exitGx: number;
+  exitGz: number;
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  dir: 0 | 1 | 2 | 3;
+  speedMetersPerSec: number;
+  totalDistM: number;
+  traveledM: number;
+  elapsedSec: number;
+  maxDurationSec: number;
+  localX: number;
+  localZ: number;
+  offsetY: number;
+  pitchRad: number;
+  hiddenUnderground: boolean;
+  justExited: boolean;
+  justAborted: boolean;
+}
+
+export function createUndergroundBeltTransitState(): UndergroundBeltTransitState {
+  return {
+    active: false,
+    entryId: -1,
+    exitId: -1,
+    entryGx: 0,
+    entryGz: 0,
+    exitGx: 0,
+    exitGz: 0,
+    startX: 0,
+    startZ: 0,
+    endX: 0,
+    endZ: 0,
+    dir: 0,
+    speedMetersPerSec: 3.75,
+    totalDistM: 0,
+    traveledM: 0,
+    elapsedSec: 0,
+    maxDurationSec: 4,
+    localX: 0,
+    localZ: 0,
+    offsetY: 0,
+    pitchRad: 0,
+    hiddenUnderground: false,
+    justExited: false,
+    justAborted: false,
+  };
+}
+
+export function resetUndergroundBeltTransitState(state: UndergroundBeltTransitState): void {
+  state.active = false;
+  state.entryId = -1;
+  state.exitId = -1;
+  state.traveledM = 0;
+  state.elapsedSec = 0;
+  state.offsetY = 0;
+  state.pitchRad = 0;
+  state.hiddenUnderground = false;
+  state.justExited = false;
+  state.justAborted = false;
+}
+
+/**
+ * Starts a smooth, item-speed underground belt transit from entry hood to exit hood.
+ */
+export function beginUndergroundBeltTransit(
+  state: UndergroundBeltTransitState,
+  entryId: number,
+  exitId: number,
+  entryGx: number,
+  entryGz: number,
+  exitGx: number,
+  exitGz: number,
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number,
+  dir: 0 | 1 | 2 | 3,
+  speedMetersPerSec: number
+): boolean {
+  const dist = Math.hypot(endX - startX, endZ - startZ);
+  const safeSpeed = Number.isFinite(speedMetersPerSec) && speedMetersPerSec > 0.5 ? speedMetersPerSec : 3.75;
+  if (!Number.isFinite(dist) || dist < 0.25) {
+    resetUndergroundBeltTransitState(state);
+    return false;
+  }
+  state.active = true;
+  state.entryId = entryId;
+  state.exitId = exitId;
+  state.entryGx = entryGx;
+  state.entryGz = entryGz;
+  state.exitGx = exitGx;
+  state.exitGz = exitGz;
+  state.startX = startX;
+  state.startZ = startZ;
+  state.endX = endX;
+  state.endZ = endZ;
+  state.dir = dir;
+  state.speedMetersPerSec = safeSpeed;
+  state.totalDistM = dist;
+  state.traveledM = 0;
+  state.elapsedSec = 0;
+  // Hard timeout ceiling prevents ever getting trapped underground under lag/edge conditions
+  state.maxDurationSec = Math.max(0.6, dist / safeSpeed + 0.75);
+  state.localX = startX;
+  state.localZ = startZ;
+  state.offsetY = 0;
+  state.pitchRad = 0;
+  state.hiddenUnderground = false;
+  state.justExited = false;
+  state.justAborted = false;
+  return true;
+}
+
+/**
+ * Advances underground belt transit at exact belt item speed.
+ * Immediately aborts cleanly to surface (`justAborted = true`) if `exitStillValid` becomes false
+ * (e.g. exit tunnel was deconstructed or rotated), `forceEject` is requested, or the hard timeout trips.
+ */
+export function stepUndergroundBeltTransit(
+  state: UndergroundBeltTransitState,
+  dt: number,
+  exitStillValid: boolean,
+  forceEject: boolean = false
+): UndergroundBeltTransitState {
+  state.justExited = false;
+  state.justAborted = false;
+  if (!state.active) {
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    return state;
+  }
+
+  if (!exitStillValid || forceEject) {
+    state.active = false;
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    state.justAborted = true;
+    return state;
+  }
+
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  state.elapsedSec += safeDt;
+  state.traveledM += state.speedMetersPerSec * safeDt;
+
+  const p = state.totalDistM > 1e-4 ? Math.min(1, state.traveledM / state.totalDistM) : 1;
+  state.localX = state.startX + (state.endX - state.startX) * p;
+  state.localZ = state.startZ + (state.endZ - state.startZ) * p;
+
+  if (p >= 1 || state.elapsedSec >= state.maxDurationSec) {
+    state.localX = state.endX;
+    state.localZ = state.endZ;
+    state.active = false;
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    state.justExited = true;
+    return state;
+  }
+
+  // Entrance dive finishes strictly inside the open entry hood (<= 0.95m) with steep nose-down plunge
+  // so the Capybara's head disappears cleanly down the ramp and never pokes through the ground behind the hood.
+  const enterDistM = Math.min(0.95, state.totalDistM * 0.22);
+  const exitDistM = Math.min(1.65, state.totalDistM * 0.22);
+  const remainingM = Math.max(0, state.totalDistM - state.traveledM);
+
+  if (state.traveledM < enterDistM && enterDistM > 1e-4) {
+    const enterT = state.traveledM / enterDistM;
+    state.offsetY = -smoothstep01(enterT) * 1.85;
+    state.pitchRad = 0.58 * Math.sin(Math.min(1, enterT * 1.15) * Math.PI * 0.65);
+    state.hiddenUnderground = enterT >= 0.85;
+  } else if (remainingM < exitDistM && exitDistM > 1e-4) {
+    const exitT = 1 - remainingM / exitDistM;
+    state.offsetY = -(1 - smoothstep01(exitT)) * 1.45;
+    state.pitchRad = -0.36 * Math.sin(exitT * Math.PI);
+    state.hiddenUnderground = false;
+  } else {
+    state.offsetY = -1.85;
+    state.pitchRad = 0;
+    state.hiddenUnderground = true;
+  }
+
+  return state;
+}
+
+/** Seconds the Capybara must stand idle in front of an idle inserter before getting playfully relocated. */
+export const CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC = 5.0;
+
+export type InserterHeroPickupPhase = 'idle' | 'reaching' | 'carrying' | 'returning';
+
+export interface InserterHeroPickupState {
+  active: boolean;
+  holdingHero: boolean;
+  phase: InserterHeroPickupPhase;
+  inserterId: number;
+  inserterGx: number;
+  inserterGz: number;
+  inserterDir: 0 | 1 | 2 | 3;
+  reachTiles: 1 | 2;
+  inserterOriginX: number;
+  inserterOriginZ: number;
+  pickupLocalX: number;
+  pickupLocalZ: number;
+  dropLocalX: number;
+  dropLocalZ: number;
+  dropWorldX: number;
+  dropWorldZ: number;
+  returnStartLocalX: number;
+  returnStartLocalY: number;
+  returnStartLocalZ: number;
+  startHeroX: number;
+  startHeroZ: number;
+  startHeroYaw: number;
+  speedMult: number;
+  phaseProgress: number;
+  elapsedSec: number;
+  maxDurationSec: number;
+  /** Inserter-local wrist target (-Z = forward, +X = right) driving CapytorioMeshBuilder IK 1:1. */
+  armLocalX: number;
+  armLocalY: number;
+  armLocalZ: number;
+  jawClamped: boolean;
+  /** Capytorio local hero position and playful dangling pose while lifted by the inserter. */
+  heroLocalX: number;
+  heroLocalZ: number;
+  heroOffsetY: number;
+  heroYaw: number;
+  heroPitchRad: number;
+  heroRollRad: number;
+  heroHeadPitchRad: number;
+  heroEarFlapRad: number;
+  justGrabbed: boolean;
+  justDropped: boolean;
+  justAborted: boolean;
+}
+
+export function createInserterHeroPickupState(): InserterHeroPickupState {
+  return {
+    active: false,
+    holdingHero: false,
+    phase: 'idle',
+    inserterId: -1,
+    inserterGx: 0,
+    inserterGz: 0,
+    inserterDir: 0,
+    reachTiles: 1,
+    inserterOriginX: 0,
+    inserterOriginZ: 0,
+    pickupLocalX: 0,
+    pickupLocalZ: 1.45,
+    dropLocalX: 0,
+    dropLocalZ: -1.8,
+    dropWorldX: 0,
+    dropWorldZ: 0,
+    returnStartLocalX: 0,
+    returnStartLocalY: 0.96,
+    returnStartLocalZ: 1.45,
+    startHeroX: 0,
+    startHeroZ: 0,
+    startHeroYaw: 0,
+    speedMult: 1,
+    phaseProgress: 0,
+    elapsedSec: 0,
+    maxDurationSec: 2.8,
+    armLocalX: 0,
+    armLocalY: 0.96,
+    armLocalZ: 1.45,
+    jawClamped: false,
+    heroLocalX: 0,
+    heroLocalZ: 0,
+    heroOffsetY: 0,
+    heroYaw: 0,
+    heroPitchRad: 0,
+    heroRollRad: 0,
+    heroHeadPitchRad: 0,
+    heroEarFlapRad: 0,
+    justGrabbed: false,
+    justDropped: false,
+    justAborted: false,
+  };
+}
+
+export function resetInserterHeroPickupState(
+  state: InserterHeroPickupState
+): InserterHeroPickupState {
+  state.active = false;
+  state.holdingHero = false;
+  state.phase = 'idle';
+  state.inserterId = -1;
+  state.phaseProgress = 0;
+  state.elapsedSec = 0;
+  state.jawClamped = false;
+  state.heroOffsetY = 0;
+  state.heroPitchRad = 0;
+  state.heroRollRad = 0;
+  state.heroHeadPitchRad = 0;
+  state.heroEarFlapRad = 0;
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+  return state;
+}
+
+function inserterDirAxes(dir: 0 | 1 | 2 | 3): {
+  fwdDx: number;
+  fwdDz: number;
+  rightDx: number;
+  rightDz: number;
+} {
+  const fwdDx = dir === 1 ? 1 : dir === 3 ? -1 : 0;
+  const fwdDz = dir === 2 ? 1 : dir === 0 ? -1 : 0;
+  return { fwdDx, fwdDz, rightDx: -fwdDz, rightDz: fwdDx };
+}
+
+function shortestSignedAngleDelta(aStart: number, aEnd: number): number {
+  let da = aEnd - aStart;
+  while (da > Math.PI) da -= Math.PI * 2;
+  while (da < -Math.PI) da += Math.PI * 2;
+  // Break exact 180-degree ties deterministically clockwise so the swing never flips direction
+  if (Math.abs(Math.abs(da) - Math.PI) < 1e-4) {
+    da = Math.PI;
+  }
+  return da;
+}
+
+/**
+ * Starts a playful idle-inserter pickup sequence that lifts the Capybara from
+ * `(startHeroX, startHeroZ)` and sets it down onto empty ground `(dropWorldX, dropWorldZ)`.
+ */
+export function beginInserterHeroPickup(
+  state: InserterHeroPickupState,
+  inserterId: number,
+  inserterGx: number,
+  inserterGz: number,
+  inserterDir: 0 | 1 | 2 | 3,
+  reachTiles: 1 | 2,
+  inserterOriginX: number,
+  inserterOriginZ: number,
+  startHeroX: number,
+  startHeroZ: number,
+  startHeroYaw: number,
+  dropWorldX: number,
+  dropWorldZ: number,
+  tierMult: number = 1.0
+): boolean {
+  if (
+    !Number.isFinite(inserterOriginX) ||
+    !Number.isFinite(inserterOriginZ) ||
+    !Number.isFinite(startHeroX) ||
+    !Number.isFinite(startHeroZ) ||
+    !Number.isFinite(dropWorldX) ||
+    !Number.isFinite(dropWorldZ)
+  ) {
+    return false;
+  }
+  const travelDist = Math.hypot(dropWorldX - startHeroX, dropWorldZ - startHeroZ);
+  if (travelDist < 0.5) return false;
+
+  const { fwdDx, fwdDz, rightDx, rightDz } = inserterDirAxes(inserterDir);
+  const pDx = startHeroX - inserterOriginX;
+  const pDz = startHeroZ - inserterOriginZ;
+  const dDx = dropWorldX - inserterOriginX;
+  const dDz = dropWorldZ - inserterOriginZ;
+
+  const reachScale = reachTiles === 2 ? 1.66 : 1.0;
+  const idleDist = 1.45 * reachScale;
+  const idleHoverY = 0.96 + (reachScale - 1.0) * 0.45;
+  const clampedSpeed = Number.isFinite(tierMult)
+    ? Math.max(0.85, Math.min(1.55, 0.85 + (tierMult - 1.0) * 0.35))
+    : 1.0;
+
+  state.active = true;
+  state.holdingHero = false;
+  state.phase = 'reaching';
+  state.inserterId = inserterId;
+  state.inserterGx = inserterGx;
+  state.inserterGz = inserterGz;
+  state.inserterDir = inserterDir;
+  state.reachTiles = reachTiles;
+  state.inserterOriginX = inserterOriginX;
+  state.inserterOriginZ = inserterOriginZ;
+  state.pickupLocalX = rightDx * pDx + rightDz * pDz;
+  state.pickupLocalZ = -(fwdDx * pDx + fwdDz * pDz);
+  state.dropLocalX = rightDx * dDx + rightDz * dDz;
+  state.dropLocalZ = -(fwdDx * dDx + fwdDz * dDz);
+  state.dropWorldX = dropWorldX;
+  state.dropWorldZ = dropWorldZ;
+  state.returnStartLocalX = state.dropLocalX;
+  state.returnStartLocalY = 1.1;
+  state.returnStartLocalZ = state.dropLocalZ;
+  state.startHeroX = startHeroX;
+  state.startHeroZ = startHeroZ;
+  state.startHeroYaw = startHeroYaw;
+  state.speedMult = clampedSpeed;
+  state.phaseProgress = 0;
+  state.elapsedSec = 0;
+  state.maxDurationSec = 3.0;
+  state.armLocalX = 0;
+  state.armLocalY = idleHoverY;
+  state.armLocalZ = idleDist;
+  state.jawClamped = false;
+  state.heroLocalX = startHeroX;
+  state.heroLocalZ = startHeroZ;
+  state.heroOffsetY = 0;
+  state.heroYaw = startHeroYaw;
+  state.heroPitchRad = 0;
+  state.heroRollRad = 0;
+  state.heroHeadPitchRad = 0;
+  state.heroEarFlapRad = 0;
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+  return true;
+}
+
+/**
+ * Advances the playful idle-inserter pickup sequence (`reaching -> carrying -> returning`).
+ * Player input or missing/unpowered inserter immediately cancels cleanly without trapping the hero.
+ */
+export function stepInserterHeroPickup(
+  state: InserterHeroPickupState,
+  dt: number,
+  inserterStillValid: boolean,
+  cancelRequested: boolean = false
+): InserterHeroPickupState {
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+
+  if (!state.active) {
+    state.holdingHero = false;
+    state.phase = 'idle';
+    state.jawClamped = false;
+    state.heroOffsetY = 0;
+    state.heroPitchRad = 0;
+    state.heroRollRad = 0;
+    state.heroHeadPitchRad = 0;
+    state.heroEarFlapRad = 0;
+    return state;
+  }
+
+  if (!inserterStillValid) {
+    const wasHolding = state.holdingHero;
+    resetInserterHeroPickupState(state);
+    state.justAborted = wasHolding;
+    return state;
+  }
+
+  const reachScale = state.reachTiles === 2 ? 1.66 : 1.0;
+  const idleDist = 1.45 * reachScale;
+  const idleHoverY = 0.96 + (reachScale - 1.0) * 0.45;
+  const grabWristY = 1.1;
+
+  if (cancelRequested) {
+    if (state.phase === 'carrying') {
+      resetInserterHeroPickupState(state);
+      state.justAborted = true;
+      return state;
+    }
+    if (state.phase === 'reaching') {
+      state.returnStartLocalX = state.armLocalX;
+      state.returnStartLocalY = state.armLocalY;
+      state.returnStartLocalZ = state.armLocalZ;
+      state.phase = 'returning';
+      state.holdingHero = false;
+      state.jawClamped = false;
+      state.phaseProgress = 0;
+      state.heroOffsetY = 0;
+      state.heroPitchRad = 0;
+      state.heroRollRad = 0;
+      state.heroHeadPitchRad = 0;
+      state.heroEarFlapRad = 0;
+    }
+  }
+
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  state.elapsedSec += safeDt;
+
+  if (state.elapsedSec >= state.maxDurationSec) {
+    if (state.holdingHero) {
+      state.heroLocalX = state.dropWorldX;
+      state.heroLocalZ = state.dropWorldZ;
+      resetInserterHeroPickupState(state);
+      state.justDropped = true;
+      return state;
+    }
+    resetInserterHeroPickupState(state);
+    return state;
+  }
+
+  if (state.phase === 'reaching') {
+    const reachDur = 0.28 / state.speedMult;
+    state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / reachDur);
+    const e = smoothstep01(state.phaseProgress);
+    const aStart = Math.atan2(0, -idleDist);
+    const aEnd = Math.atan2(-state.pickupLocalX, -state.pickupLocalZ);
+    const da = shortestSignedAngleDelta(aStart, aEnd);
+    const rEnd = Math.hypot(state.pickupLocalX, state.pickupLocalZ);
+    const curAng = aStart + da * e;
+    const curRad = idleDist + (rEnd - idleDist) * e;
+    state.armLocalX = -Math.sin(curAng) * curRad;
+    state.armLocalZ = -Math.cos(curAng) * curRad;
+    state.armLocalY =
+      idleHoverY + (grabWristY - idleHoverY) * e + Math.sin(e * Math.PI) * 0.28 * reachScale;
+    state.jawClamped = false;
+    state.holdingHero = false;
+    state.heroOffsetY = 0;
+    state.heroPitchRad = 0;
+    state.heroRollRad = 0;
+    state.heroHeadPitchRad = -0.22 * e;
+    state.heroEarFlapRad = 0;
+
+    if (state.phaseProgress >= 1) {
+      state.phase = 'carrying';
+      state.phaseProgress = 0;
+      state.holdingHero = true;
+      state.jawClamped = true;
+      state.justGrabbed = true;
+      state.armLocalX = state.pickupLocalX;
+      state.armLocalY = grabWristY;
+      state.armLocalZ = state.pickupLocalZ;
+    }
+    return state;
+  }
+
+  if (state.phase === 'carrying') {
+    const carryDur = 0.76 / state.speedMult;
+    state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / carryDur);
+    const s = state.phaseProgress;
+    const easeS = smoothstep01(s);
+    const aStart = Math.atan2(-state.pickupLocalX, -state.pickupLocalZ);
+    const aEnd = Math.atan2(-state.dropLocalX, -state.dropLocalZ);
+    const da = shortestSignedAngleDelta(aStart, aEnd);
+    const rStart = Math.hypot(state.pickupLocalX, state.pickupLocalZ);
+    const rEnd = Math.hypot(state.dropLocalX, state.dropLocalZ);
+    const curAng = aStart + da * easeS;
+    const curRad = rStart + (rEnd - rStart) * easeS;
+
+    state.armLocalX = -Math.sin(curAng) * curRad;
+    state.armLocalZ = -Math.cos(curAng) * curRad;
+
+    const arcSin = Math.max(0, Math.sin(easeS * Math.PI));
+    const liftPeak = state.reachTiles === 2 ? 1.25 : 0.98;
+    const liftHeight = liftPeak * Math.pow(arcSin, 0.72);
+    state.armLocalY = liftHeight + grabWristY;
+    state.jawClamped = true;
+    state.holdingHero = true;
+
+    const { fwdDx, fwdDz, rightDx, rightDz } = inserterDirAxes(state.inserterDir);
+    state.heroLocalX = state.inserterOriginX + rightDx * state.armLocalX - fwdDx * state.armLocalZ;
+    state.heroLocalZ = state.inserterOriginZ + rightDz * state.armLocalX - fwdDz * state.armLocalZ;
+    state.heroOffsetY = liftHeight;
+    state.heroYaw = state.startHeroYaw + da * easeS;
+    state.heroPitchRad = -0.16 * arcSin;
+    state.heroRollRad = Math.sin(s * Math.PI * 3.0) * 0.14 * arcSin;
+    state.heroHeadPitchRad = -0.14 * arcSin;
+    state.heroEarFlapRad = Math.sin(s * Math.PI * 7.0) * 0.22 * arcSin;
+
+    if (state.phaseProgress >= 1) {
+      state.heroLocalX = state.dropWorldX;
+      state.heroLocalZ = state.dropWorldZ;
+      state.heroOffsetY = 0;
+      state.heroPitchRad = 0;
+      state.heroRollRad = 0;
+      state.heroHeadPitchRad = 0;
+      state.heroEarFlapRad = 0;
+      state.holdingHero = false;
+      state.jawClamped = false;
+      state.justDropped = true;
+      state.returnStartLocalX = state.dropLocalX;
+      state.returnStartLocalY = grabWristY;
+      state.returnStartLocalZ = state.dropLocalZ;
+      state.phase = 'returning';
+      state.phaseProgress = 0;
+    }
+    return state;
+  }
+
+  // 'returning': empty arm sweeps back to idle hover while player already has full freedom
+  const returnDur = 0.36 / state.speedMult;
+  state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / returnDur);
+  const e = smoothstep01(state.phaseProgress);
+  const aStart = Math.atan2(-state.returnStartLocalX, -state.returnStartLocalZ);
+  const aEnd = Math.atan2(0, -idleDist);
+  const da = shortestSignedAngleDelta(aStart, aEnd);
+  const rStart = Math.hypot(state.returnStartLocalX, state.returnStartLocalZ);
+  const curAng = aStart + da * e;
+  const curRad = rStart + (idleDist - rStart) * e;
+  state.armLocalX = -Math.sin(curAng) * curRad;
+  state.armLocalZ = -Math.cos(curAng) * curRad;
+  state.armLocalY =
+    state.returnStartLocalY +
+    (idleHoverY - state.returnStartLocalY) * e +
+    Math.sin(e * Math.PI) * 0.42 * reachScale;
+  state.jawClamped = false;
+  state.holdingHero = false;
+
+  if (state.phaseProgress >= 1) {
+    resetInserterHeroPickupState(state);
+  }
+  return state;
+}
+
+
 

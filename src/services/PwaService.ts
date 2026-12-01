@@ -1,5 +1,7 @@
 // PwaService - Progressive Web App Lifecycle, Service Worker Registration & Install Prompt Management
 
+import { resolveCapyGameReleaseChannel } from '../capygame/config/appVersion';
+
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
   readonly userChoice: Promise<{
@@ -40,7 +42,7 @@ class PwaServiceClass {
         this.notifyListeners();
       });
 
-      // 3. Register Service Worker (web environment only, bypassing native Android wrapper & Cloud Run preview proxy)
+      // 3. Register Service Worker (web environment only, bypassing native Android wrapper, Cloud Run preview proxy, and beta/PR preview branches)
       let swSupported = false;
       try {
         swSupported = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker);
@@ -62,6 +64,39 @@ class PwaServiceClass {
           navigator.serviceWorker
             .getRegistrations()
             .then((regs) => Promise.allSettled(regs.map((r) => r.unregister())))
+            .catch(() => {});
+        }
+        return;
+      }
+
+      // Beta and PR preview branches (/beta/, /pull/<num>/) redeploy frequently with new Vite chunk hashes.
+      // Never pin them in a Service Worker cache; proactively unregister any stale SW and purge scope-local caches
+      // without touching sibling Production caches.
+      const releaseChannel = resolveCapyGameReleaseChannel();
+      if (releaseChannel.isBetaOrPreview) {
+        const ownScopeUrl = new URL('./', window.location.href);
+        const ownScopeHref = ownScopeUrl.href;
+        const ownScopePath = ownScopeUrl.pathname;
+        if (swSupported) {
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) =>
+              Promise.allSettled(
+                regs.filter((r) => r.scope === ownScopeHref).map((r) => r.unregister())
+              )
+            )
+            .catch(() => {});
+        }
+        if ('caches' in window && window.caches) {
+          window.caches
+            .keys()
+            .then((keys) =>
+              Promise.allSettled(
+                keys
+                  .filter((k) => k.startsWith('capygame-cache-') && k.endsWith(`:${ownScopePath}`))
+                  .map((k) => window.caches.delete(k))
+              )
+            )
             .catch(() => {});
         }
         return;

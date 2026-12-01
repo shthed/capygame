@@ -1,0 +1,1385 @@
+// Stateful Interactive Autopilot Runner for the Stage 3 Coal Power Plant Tutorial
+// Pure TypeScript (zero Three.js dependencies) — drives existing station adoption/repair,
+// starter-lake water network tapping, real UFO & chest salvage, shortfall hand-mining/smelting,
+// recursive pocket-crafting, smart Pipe + Pipe-to-ground dragging, smart Belt dragging,
+// local pole cold-start verification (165 C Steam), and Main-Grid pole relay linking.
+
+import {
+  CAPYTORIO_LANDING_PAD_GX,
+  CAPYTORIO_LANDING_PAD_GZ,
+  CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
+  RECIPE_BY_ID,
+  doesCapytorioMachineRequireElectricPower,
+  getCapytorioFootprint,
+  isCapytorioStorageChest,
+  type CapytorioDirection,
+  type CapytorioItemId,
+  type CapytorioMachineType,
+  type CapytorioRecipeId,
+} from '../CapytorioData';
+import {
+  capytorioGridToWorldX,
+  capytorioGridToWorldZ,
+  worldToCapytorioGridX,
+  worldToCapytorioGridZ,
+  type CapytorioFactoryEngine,
+  type SmartBeltDragSession,
+} from '../CapytorioFactoryEngine';
+import type { SmartPipeDragSession } from './CapytorioSmartDragPlanner';
+import {
+  CAPYTORIO_BOILER_STEAM_RATE_PER_SEC,
+  CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW,
+  oppositeFluidDir,
+} from './CapytorioFluidNetwork';
+import { isCapytorioWaterTerrain, sampleCapytorioBaseResource, sampleCapytorioTerrain } from './CapytorioTerrainGen';
+import {
+  findNearestWalkableHeroTile,
+  routeWalkableHeroPath,
+  tileKey,
+  type GridCoord,
+  type PlannedBeltDrag,
+  type PlannedMachineBuild,
+  type PlannedTunnelPair,
+  type StarterResourceType,
+} from './CapytorioStarterTutorialPlanner';
+import {
+  planCoalPowerTutorialForEngine,
+  planPoleRelayChain,
+  type CoalPowerTutorialAction,
+  type CoalPowerTutorialPlan,
+  type PlannedPipeDrag,
+  type PlannedPoleRelay,
+} from './CapytorioCoalPowerTutorialPlanner';
+import {
+  computeRawMaterialsForItem,
+  type CapytorioAutopilotRunner,
+  type StarterTutorialBeaconKind,
+  type StarterTutorialCoalPowerTelemetry,
+  type StarterTutorialHost,
+  type StarterTutorialSnapshot,
+  type StarterTutorialSpeed,
+  type StarterTutorialStatus,
+  type StarterTutorialTargetBeacon,
+  type StarterTutorialWalkTarget,
+} from './CapytorioStarterTutorialRunner';
+
+const SALVAGE_PRIORITY_ITEMS: readonly CapytorioItemId[] = [
+  'offshore_pump',
+  'boiler',
+  'steam_engine',
+  'burner_mining_drill',
+  'burner_inserter',
+  'pipe',
+  'pipe_to_ground',
+  'transport_belt',
+  'underground_belt',
+  'small_electric_pole',
+  'iron_plate',
+  'iron_gear_wheel',
+  'electronic_circuit',
+  'copper_plate',
+  'copper_cable',
+  'stone',
+  'stone_furnace',
+  'wood',
+  'coal',
+];
+
+const PLACE_REACH_TILES = 7.5;
+const MINE_REACH_TILES = 3.8;
+
+function gridToHeroLocalX(gx: number): number {
+  return capytorioGridToWorldX(gx) - CAPYTORIO_WORLD_ORIGIN_X;
+}
+
+function gridToHeroLocalZ(gz: number): number {
+  return capytorioGridToWorldZ(gz) - CAPYTORIO_WORLD_ORIGIN_Z;
+}
+
+function resolveToolId(
+  machineType: CapytorioMachineType,
+  explicitToolId?: CapytorioItemId
+): CapytorioItemId {
+  return explicitToolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType];
+}
+
+function findRecipeProducingItem(itemId: CapytorioItemId): CapytorioRecipeId | null {
+  if (RECIPE_BY_ID.has(itemId as CapytorioRecipeId)) {
+    const direct = RECIPE_BY_ID.get(itemId as CapytorioRecipeId);
+    if (direct && direct.result === itemId && direct.station !== 'furnace') {
+      return direct.id;
+    }
+  }
+  for (const rec of RECIPE_BY_ID.values()) {
+    if (rec.result === itemId && rec.station !== 'furnace') {
+      return rec.id;
+    }
+  }
+  return null;
+}
+
+export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunner {
+  private readonly engine: CapytorioFactoryEngine;
+  private readonly host: StarterTutorialHost;
+
+  private plan: CoalPowerTutorialPlan | null = null;
+  private status: StarterTutorialStatus = 'idle';
+  private speed: StarterTutorialSpeed = 1;
+  private phaseIndex: number = 0;
+  private actionIndex: number = 0;
+  private actionDetail: string = 'Ready to build Coal Power Plant';
+  private targetBeacon: StarterTutorialTargetBeacon | null = null;
+  private blockedReason: string | null = null;
+
+  private machinesCrafted: number = 0;
+  private machinesFromUfo: number = 0;
+  private machinesPlaced: number = 0;
+  private oreHandMined: number = 0;
+
+  // Walk path & action pacing state
+  private walkWaypoints: GridCoord[] = [];
+  private walkWaypointIdx: number = 0;
+  private walkGoalTile: GridCoord | null = null;
+  private actionCooldown: number = 0;
+  private verifyElapsed: number = 0;
+  private handMineDone: number = 0;
+
+  // Active drag state
+  private dragCursorIdx: number = 0;
+  private activePipeSession: SmartPipeDragSession | null = null;
+  private activeBeltSession: SmartBeltDragSession | null = null;
+  private tunnelEntryMap = new Map<string, PlannedTunnelPair>();
+  private tunnelExitSet = new Set<string>();
+
+  // Temporary shortfall smelting furnace state (picked up when done)
+  private tempFurnaceTile: GridCoord | null = null;
+  private tempSmeltNeedCount: number = 0;
+  private extraGridRelayAttempted: boolean = false;
+
+  // Reusable zero-allocation scratch structs
+  private readonly heroPosScratch = { x: 0, z: 0 };
+  private readonly walkTargetScratch: StarterTutorialWalkTarget = {
+    localX: 0,
+    localZ: 0,
+    arriveRadius: 0.75,
+  };
+
+  constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
+    this.engine = engine;
+    this.host = host;
+  }
+
+  public start(): StarterTutorialSnapshot {
+    this.resetRuntimeState();
+    const planned = planCoalPowerTutorialForEngine(this.engine);
+    if (!planned.ok) {
+      this.plan = null;
+      this.status = 'blocked';
+      this.blockedReason = planned.reason;
+      this.actionDetail = planned.reason;
+      const snap = this.getSnapshot();
+      this.host.onSnapshotChanged?.(snap);
+      return snap;
+    }
+
+    this.plan = planned.plan;
+    this.status = 'running';
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.blockedReason = null;
+    this.prepareCurrentAction();
+    const snap = this.getSnapshot();
+    this.host.onPhaseAdvanced?.(0, this.plan.phases[0]?.title ?? 'Coal Power Plant');
+    this.host.onSnapshotChanged?.(snap);
+    return snap;
+  }
+
+  public pause(): void {
+    if (this.status === 'running') {
+      this.status = 'paused';
+      this.clearWalk();
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+    }
+  }
+
+  public pauseByManualInput(): void {
+    if (this.status === 'running') {
+      this.status = 'paused_by_input';
+      this.clearWalk();
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+    }
+  }
+
+  public resume(): void {
+    if (this.status === 'paused' || this.status === 'paused_by_input') {
+      this.status = 'running';
+      this.clearWalk();
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+    }
+  }
+
+  public setSpeed(speed: StarterTutorialSpeed): void {
+    this.speed = speed;
+    this.host.onSnapshotChanged?.(this.getSnapshot());
+  }
+
+  public stop(): void {
+    this.cleanupTempFurnace();
+    this.status = 'idle';
+    this.plan = null;
+    this.targetBeacon = null;
+    this.clearWalk();
+    this.host.onSnapshotChanged?.(this.getSnapshot());
+  }
+
+  public getStatus(): StarterTutorialStatus {
+    return this.status;
+  }
+
+  public isRunning(): boolean {
+    return this.status === 'running';
+  }
+
+  public getSpeed(): StarterTutorialSpeed {
+    return this.speed;
+  }
+
+  public getTargetBeacon(): StarterTutorialTargetBeacon | null {
+    return this.targetBeacon;
+  }
+
+  public getWalkTarget(): StarterTutorialWalkTarget | null {
+    if (this.status !== 'running') return null;
+    if (this.walkWaypointIdx < this.walkWaypoints.length) {
+      const wp = this.walkWaypoints[this.walkWaypointIdx];
+      this.walkTargetScratch.localX = gridToHeroLocalX(wp.gx);
+      this.walkTargetScratch.localZ = gridToHeroLocalZ(wp.gz);
+      this.walkTargetScratch.arriveRadius =
+        this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 0.85 : 1.05;
+      return this.walkTargetScratch;
+    }
+    if (this.walkGoalTile) {
+      this.walkTargetScratch.localX = gridToHeroLocalX(this.walkGoalTile.gx);
+      this.walkTargetScratch.localZ = gridToHeroLocalZ(this.walkGoalTile.gz);
+      this.walkTargetScratch.arriveRadius = 0.95;
+      return this.walkTargetScratch;
+    }
+    return null;
+  }
+
+  private resetRuntimeState(): void {
+    this.cleanupTempFurnace();
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.machinesCrafted = 0;
+    this.machinesFromUfo = 0;
+    this.machinesPlaced = 0;
+    this.oreHandMined = 0;
+    this.actionCooldown = 0;
+    this.verifyElapsed = 0;
+    this.handMineDone = 0;
+    this.dragCursorIdx = 0;
+    this.activePipeSession = null;
+    this.activeBeltSession = null;
+    this.tunnelEntryMap.clear();
+    this.tunnelExitSet.clear();
+    this.extraGridRelayAttempted = false;
+    this.clearWalk();
+  }
+
+  private clearWalk(): void {
+    this.walkWaypoints = [];
+    this.walkWaypointIdx = 0;
+    this.walkGoalTile = null;
+  }
+
+  private getHeroGridTile(): GridCoord {
+    this.host.getHeroLocalPos(this.heroPosScratch);
+    return {
+      gx: worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x),
+      gz: worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z),
+    };
+  }
+
+  private distHeroToTile(gx: number, gz: number): number {
+    this.host.getHeroLocalPos(this.heroPosScratch);
+    const tx = gridToHeroLocalX(gx);
+    const tz = gridToHeroLocalZ(gz);
+    return Math.hypot(tx - this.heroPosScratch.x, tz - this.heroPosScratch.z) / CAPYTORIO_TILE_SIZE;
+  }
+
+  private advanceWalkProgress(): void {
+    if (this.walkWaypointIdx >= this.walkWaypoints.length) return;
+    this.host.getHeroLocalPos(this.heroPosScratch);
+    while (this.walkWaypointIdx < this.walkWaypoints.length) {
+      const wp = this.walkWaypoints[this.walkWaypointIdx];
+      const wx = gridToHeroLocalX(wp.gx);
+      const wz = gridToHeroLocalZ(wp.gz);
+      const dist = Math.hypot(wx - this.heroPosScratch.x, wz - this.heroPosScratch.z);
+      const threshold =
+        this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 1.15 : 1.35;
+      if (dist <= threshold) {
+        this.walkWaypointIdx++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  private ensureWalkNear(targetGx: number, targetGz: number, reachTiles: number): boolean {
+    this.advanceWalkProgress();
+    if (this.distHeroToTile(targetGx, targetGz) <= reachTiles) {
+      this.clearWalk();
+      return true;
+    }
+
+    if (
+      this.walkGoalTile &&
+      Math.abs(this.walkGoalTile.gx - targetGx) <= 2 &&
+      Math.abs(this.walkGoalTile.gz - targetGz) <= 2 &&
+      this.walkWaypointIdx < this.walkWaypoints.length
+    ) {
+      return false;
+    }
+
+    const heroTile = this.getHeroGridTile();
+    const stand =
+      findNearestWalkableHeroTile(this.engine, targetGx, targetGz, 6) ?? {
+        gx: targetGx,
+        gz: targetGz,
+      };
+    const path = routeWalkableHeroPath(this.engine, heroTile, stand, 1800);
+    if (path && path.length > 0) {
+      this.walkWaypoints = path;
+      this.walkWaypointIdx = 0;
+      this.walkGoalTile = stand;
+    } else {
+      this.walkWaypoints = [stand];
+      this.walkWaypointIdx = 0;
+      this.walkGoalTile = stand;
+    }
+    return false;
+  }
+
+  private setBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void {
+    this.targetBeacon = { gx, gz, kind };
+  }
+
+  private currentAction(): CoalPowerTutorialAction | null {
+    if (!this.plan) return null;
+    const phase = this.plan.phases[this.phaseIndex];
+    if (!phase) return null;
+    return phase.actions[this.actionIndex] ?? null;
+  }
+
+  private prepareCurrentAction(): void {
+    this.dragCursorIdx = 0;
+    this.activePipeSession = null;
+    this.activeBeltSession = null;
+    this.tunnelEntryMap.clear();
+    this.tunnelExitSet.clear();
+    this.verifyElapsed = 0;
+    this.handMineDone = 0;
+    this.clearWalk();
+
+    const act = this.currentAction();
+    if (!act) return;
+
+    this.actionDetail = act.label;
+    if (act.kind === 'drag_pipe_line' || act.kind === 'drag_belt_line') {
+      const tunnels = act.tunnels ?? [];
+      for (const t of tunnels) {
+        this.tunnelEntryMap.set(tileKey(t.entry.gx, t.entry.gz), t);
+        this.tunnelExitSet.add(tileKey(t.exit.gx, t.exit.gz));
+      }
+      if (act.path.length > 0) {
+        this.setBeacon(act.path[0].gx, act.path[0].gz, 'build');
+      }
+    } else if (act.kind === 'place_machine') {
+      this.setBeacon(act.gx, act.gz, 'build');
+    } else if (act.kind === 'place_pole_relay') {
+      if (act.poles.length > 0) this.setBeacon(act.poles[0].gx, act.poles[0].gz, 'build');
+    } else if (act.kind === 'hand_mine') {
+      this.setBeacon(act.tile.gx, act.tile.gz, 'mine');
+    } else if (act.kind === 'fuel_generator') {
+      this.setBeacon(act.gx, act.gz, 'smelt');
+    } else if (act.kind === 'collect_ufo') {
+      this.setBeacon(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 'pad');
+    } else if (act.kind === 'survey_note') {
+      this.setBeacon(act.targetTile.gx, act.targetTile.gz, 'view');
+    } else if (act.kind === 'verify_cold_start' || act.kind === 'verify_coal_power_grid') {
+      this.setBeacon(act.standTile.gx, act.standTile.gz, 'view');
+    }
+  }
+
+  private advanceAction(): void {
+    if (!this.plan) return;
+    this.actionIndex++;
+    const curPhase = this.plan.phases[this.phaseIndex];
+    if (!curPhase || this.actionIndex >= curPhase.actions.length) {
+      this.phaseIndex++;
+      this.actionIndex = 0;
+      if (this.phaseIndex >= this.plan.phases.length) {
+        this.cleanupTempFurnace();
+        this.status = 'completed';
+        this.targetBeacon = null;
+        this.clearWalk();
+        this.actionDetail =
+          this.plan.mode === 'already_healthy'
+            ? 'Existing Coal Power Station verified — online & linked to Main Grid!'
+            : this.plan.mode === 'repair_existing'
+              ? 'Existing Coal Power Station repaired — Steam power online & linked!'
+              : 'Coal Power Plant online — 3.6 MW Steam power synced to Main Grid!';
+        const snap = this.getSnapshot();
+        this.host.onSnapshotChanged?.(snap);
+        this.host.onCompleted?.(snap);
+        return;
+      }
+      const nextPhase = this.plan.phases[this.phaseIndex];
+      this.host.onPhaseAdvanced?.(this.phaseIndex, nextPhase.title);
+    }
+    this.prepareCurrentAction();
+    this.host.onSnapshotChanged?.(this.getSnapshot());
+  }
+
+  /**
+   * Pulls useful raw/power items from the UFO Landing Pad and any existing accessible storage chests
+   * or furnace outputs into pocket inventory (never demolishing any player building).
+   */
+  private salvageFromUfoAndChests(targetItems?: readonly CapytorioItemId[]): number {
+    let taken = 0;
+    const list = targetItems ?? SALVAGE_PRIORITY_ITEMS;
+    for (const id of list) {
+      if (this.engine.getLandingPadItemCount(id) > 0) {
+        const pulled = this.engine.takeLandingPadItemsToPocket(id);
+        taken += pulled;
+        this.machinesFromUfo += pulled;
+      }
+    }
+
+    // Also pull needed raw materials / intermediates from existing storage chests & furnace outputs
+    const wantSet = new Set<CapytorioItemId>(list);
+    for (const m of this.engine.machines.values()) {
+      if (isCapytorioStorageChest(m) || m.type === 'furnace') {
+        let hasWanted = false;
+        for (const [k, qty] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
+          if (qty > 0 && wantSet.has(k)) {
+            hasWanted = true;
+            break;
+          }
+        }
+        if (hasWanted) {
+          taken += this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
+        }
+      }
+    }
+    return taken;
+  }
+
+  /**
+   * Attempts one recursive pocket-craft step toward producing `targetItem`.
+   * Returns `'ready'` if stock >= `needCount`, `'crafted'` if an intermediate/target batch was crafted,
+   * or `'need_raw'` with the missing raw material (`iron_plate`, `copper_plate`, `stone`, `wood`).
+   */
+  private stepRecursiveCraft(
+    targetItem: CapytorioItemId,
+    needCount: number
+  ):
+    | { state: 'ready' }
+    | { state: 'crafted'; craftedItem: CapytorioItemId }
+    | { state: 'need_raw'; rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood'; shortfall: number } {
+    if (this.engine.getPocketItemCount(targetItem) >= needCount) {
+      return { state: 'ready' };
+    }
+
+    const visiting = new Set<CapytorioItemId>();
+    const tryCraftOne = (
+      id: CapytorioItemId,
+      qty: number
+    ):
+      | { ok: true; crafted: CapytorioItemId }
+      | { ok: false; missingRaw: 'iron_plate' | 'copper_plate' | 'stone' | 'wood'; shortfall: number } => {
+      if (
+        id === 'iron_plate' ||
+        id === 'copper_plate' ||
+        id === 'stone' ||
+        id === 'wood'
+      ) {
+        const have = this.engine.getPocketItemCount(id);
+        return { ok: false, missingRaw: id, shortfall: Math.max(1, qty - have) };
+      }
+
+      if (visiting.has(id)) {
+        return { ok: false, missingRaw: 'iron_plate', shortfall: 1 };
+      }
+      visiting.add(id);
+
+      const recId = findRecipeProducingItem(id);
+      if (!recId) {
+        return { ok: false, missingRaw: 'iron_plate', shortfall: 1 };
+      }
+      const rec = RECIPE_BY_ID.get(recId)!;
+
+      // Ensure each ingredient is available in pocket first
+      for (const ing of rec.ingredients) {
+        const have = this.engine.getPocketItemCount(ing.item);
+        if (have < ing.count) {
+          const sub = tryCraftOne(ing.item, ing.count - have);
+          if (sub.ok) return sub;
+          return sub;
+        }
+      }
+
+      if (this.engine.pocketCraftRecipe(recId, 1)) {
+        return { ok: true, crafted: id };
+      }
+
+      const rawReq = computeRawMaterialsForItem(id, qty);
+      if (rawReq.iron_plate > this.engine.getPocketItemCount('iron_plate')) {
+        return {
+          ok: false,
+          missingRaw: 'iron_plate',
+          shortfall: rawReq.iron_plate - this.engine.getPocketItemCount('iron_plate'),
+        };
+      }
+      if (rawReq.copper_plate > this.engine.getPocketItemCount('copper_plate')) {
+        return {
+          ok: false,
+          missingRaw: 'copper_plate',
+          shortfall: rawReq.copper_plate - this.engine.getPocketItemCount('copper_plate'),
+        };
+      }
+      if (rawReq.stone > this.engine.getPocketItemCount('stone')) {
+        return {
+          ok: false,
+          missingRaw: 'stone',
+          shortfall: rawReq.stone - this.engine.getPocketItemCount('stone'),
+        };
+      }
+      return { ok: false, missingRaw: 'wood', shortfall: Math.max(1, rawReq.wood) };
+    };
+
+    const res = tryCraftOne(targetItem, needCount - this.engine.getPocketItemCount(targetItem));
+    if (res.ok) {
+      if (res.crafted === targetItem) {
+        this.machinesCrafted++;
+      }
+      return { state: 'crafted', craftedItem: res.crafted };
+    }
+    return { state: 'need_raw', rawItem: res.missingRaw, shortfall: res.shortfall };
+  }
+
+  private findNearestResourceTile(resource: StarterResourceType, maxRadius: number = 96): GridCoord | null {
+    const hero = this.getHeroGridTile();
+    for (let r = 0; r <= maxRadius; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (const dz of r === 0 ? [0] : [-r, r]) {
+          const gx = hero.gx + dx;
+          const gz = hero.gz + dz;
+          if (sampleCapytorioBaseResource(gx, gz)?.resource === resource && !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+            return { gx, gz };
+          }
+        }
+      }
+      for (let dz = -r + 1; dz <= r - 1; dz++) {
+        for (const dx of [-r, r]) {
+          const gx = hero.gx + dx;
+          const gz = hero.gz + dz;
+          if (sampleCapytorioBaseResource(gx, gz)?.resource === resource && !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+            return { gx, gz };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private findNearestTreeTile(maxRadius: number = 96): GridCoord | null {
+    const hero = this.getHeroGridTile();
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (const dz of [-r, r]) {
+          if (this.engine.hasTreeAt(hero.gx + dx, hero.gz + dz)) {
+            return { gx: hero.gx + dx, gz: hero.gz + dz };
+          }
+        }
+      }
+      for (let dz = -r + 1; dz <= r - 1; dz++) {
+        for (const dx of [-r, r]) {
+          if (this.engine.hasTreeAt(hero.gx + dx, hero.gz + dz)) {
+            return { gx: hero.gx + dx, gz: hero.gz + dz };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private cleanupTempFurnace(): void {
+    if (!this.tempFurnaceTile) return;
+    const { gx, gz } = this.tempFurnaceTile;
+    const m = this.engine.getMachineAt(gx, gz);
+    if (m && m.type === 'furnace') {
+      this.engine.takeMachineOutputsToPocket(gx, gz);
+      this.engine.demolishAt(gx, gz);
+    }
+    this.tempFurnaceTile = null;
+    this.tempSmeltNeedCount = 0;
+  }
+
+  /**
+   * Handles acquiring a missing raw material (`iron_plate`, `copper_plate`, `stone`, `wood`)
+   * via live salvage, hand-mining, tree harvesting, or temporary Stone furnace smelting.
+   * Returns `true` when ready to continue crafting.
+   */
+  private stepAcquireRawMaterial(
+    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood',
+    shortfall: number
+  ): boolean {
+    // 1. Always try live UFO & chest salvage first
+    if (this.salvageFromUfoAndChests([rawItem]) > 0 && this.engine.getPocketItemCount(rawItem) >= shortfall) {
+      return true;
+    }
+
+    if (rawItem === 'stone') {
+      const tile = this.findNearestResourceTile('stone');
+      if (!tile) return false;
+      this.actionDetail = `Hand-mining Stone shortfall (${this.engine.getPocketItemCount('stone')} in pocket)`;
+      this.setBeacon(tile.gx, tile.gz, 'mine');
+      if (!this.ensureWalkNear(tile.gx, tile.gz, MINE_REACH_TILES)) return false;
+      const mined = this.engine.handMineAt(tile.gx, tile.gz, 2);
+      if (mined) {
+        this.oreHandMined += 2;
+        this.host.onHandMineStrike?.(tile.gx, tile.gz, mined);
+        this.actionCooldown = 0.14;
+      }
+      return false;
+    }
+
+    if (rawItem === 'wood') {
+      const tree = this.findNearestTreeTile();
+      if (!tree) return false;
+      this.actionDetail = 'Harvesting nearby tree for Small electric poles';
+      this.setBeacon(tree.gx, tree.gz, 'mine');
+      if (!this.ensureWalkNear(tree.gx, tree.gz, MINE_REACH_TILES)) return false;
+      if (this.engine.harvestTreeAt(tree.gx, tree.gz)) {
+        this.host.onHandMineStrike?.(tree.gx, tree.gz, 'wood');
+        this.actionCooldown = 0.14;
+      }
+      return false;
+    }
+
+    // Iron plate or Copper plate: check existing idle furnace outputs first, else smelt ore
+    const oreId: StarterResourceType = rawItem === 'iron_plate' ? 'iron_ore' : 'copper_ore';
+    const wantBatch = Math.min(20, Math.max(4, shortfall));
+
+    // Check if an existing furnace already has plates or can smelt for us
+    for (const m of this.engine.machines.values()) {
+      if (m.type === 'furnace' && (m.outputBuffer[rawItem] ?? 0) > 0) {
+        this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
+        if (this.engine.getPocketItemCount(rawItem) >= shortfall) return true;
+      }
+    }
+
+    // If we already placed a temp furnace, feed/collect from it
+    if (this.tempFurnaceTile) {
+      const fm = this.engine.getMachineAt(this.tempFurnaceTile.gx, this.tempFurnaceTile.gz);
+      if (!fm || fm.type !== 'furnace') {
+        this.tempFurnaceTile = null;
+      } else {
+        this.setBeacon(fm.gx, fm.gz, 'smelt');
+        this.engine.takeMachineOutputsToPocket(fm.gx, fm.gz);
+        if (this.engine.getPocketItemCount(rawItem) >= this.tempSmeltNeedCount) {
+          this.cleanupTempFurnace();
+          return true;
+        }
+        // Top up ore or fuel if needed
+        if ((fm.inputBuffer[oreId] ?? 0) < 2 && this.engine.getPocketItemCount(oreId) > 0) {
+          this.engine.insertPocketInputsForMachine(fm.gx, fm.gz, 8);
+        }
+        if (fm.fuelTimer < 1 && this.engine.getPocketItemCount('coal') > 0) {
+          this.engine.insertPocketFuelToGenerator(fm.gx, fm.gz, 4);
+        }
+        this.actionDetail = `Smelting ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates (${this.engine.getPocketItemCount(rawItem)}/${this.tempSmeltNeedCount})`;
+        this.actionCooldown = 0.2;
+        return false;
+      }
+    }
+
+    // Need ore in pocket before smelting
+    if (this.engine.getPocketItemCount(oreId) < Math.min(wantBatch, 4)) {
+      const oreTile = this.findNearestResourceTile(oreId);
+      if (!oreTile) return false;
+      this.actionDetail = `Hand-mining ${oreId === 'iron_ore' ? 'Iron' : 'Copper'} ore shortfall`;
+      this.setBeacon(oreTile.gx, oreTile.gz, 'mine');
+      if (!this.ensureWalkNear(oreTile.gx, oreTile.gz, MINE_REACH_TILES)) return false;
+      const mined = this.engine.handMineAt(oreTile.gx, oreTile.gz, 2);
+      if (mined) {
+        this.oreHandMined += 2;
+        this.host.onHandMineStrike?.(oreTile.gx, oreTile.gz, mined);
+        this.actionCooldown = 0.14;
+      }
+      return false;
+    }
+
+    // Ensure fuel (Coal) for temporary Stone furnace
+    if (this.engine.getPocketItemCount('coal') < 2 && this.engine.getPocketItemCount('wood') < 2) {
+      const coalTile = this.findNearestResourceTile('coal');
+      if (coalTile) {
+        this.actionDetail = 'Hand-mining Coal to fuel temporary furnace';
+        this.setBeacon(coalTile.gx, coalTile.gz, 'mine');
+        if (!this.ensureWalkNear(coalTile.gx, coalTile.gz, MINE_REACH_TILES)) return false;
+        const mined = this.engine.handMineAt(coalTile.gx, coalTile.gz, 2);
+        if (mined) {
+          this.oreHandMined += 2;
+          this.host.onHandMineStrike?.(coalTile.gx, coalTile.gz, mined);
+          this.actionCooldown = 0.14;
+        }
+        return false;
+      }
+    }
+
+    // Ensure we have a Stone furnace (or Electric furnace) to smelt with
+    const furnaceTool: CapytorioItemId =
+      this.engine.getPocketItemCount('electric_furnace') > 0
+        ? 'electric_furnace'
+        : 'stone_furnace';
+    if (furnaceTool === 'stone_furnace' && this.engine.getPocketItemCount('stone_furnace') < 1) {
+      if (this.engine.getPocketItemCount('stone') < 5) {
+        return this.stepAcquireRawMaterial('stone', 5);
+      }
+      this.engine.pocketCraftRecipe('stone_furnace', 1);
+      this.actionCooldown = 0.12;
+      return false;
+    }
+
+    // Place temporary furnace near hero on clear 2x2 dry ground
+    const hero = this.getHeroGridTile();
+    let placed: GridCoord | null = null;
+    for (let r = 1; r <= 8 && !placed; r++) {
+      for (let dx = -r; dx <= r && !placed; dx++) {
+        for (let dz = -r; dz <= r && !placed; dz++) {
+          const gx = hero.gx + dx;
+          const gz = hero.gz + dz;
+          if (this.engine.canFootprintFit(gx, gz, 2, 2, undefined, false, false)) {
+            const res = this.engine.placeMachine(furnaceTool, gx, gz, 0);
+            if (res.ok) {
+              placed = { gx, gz };
+              this.engine.insertPocketInputsForMachine(gx, gz, wantBatch);
+              this.engine.insertPocketFuelToGenerator(gx, gz, 4);
+              this.tempFurnaceTile = placed;
+              this.tempSmeltNeedCount = this.engine.getPocketItemCount(rawItem) + wantBatch;
+              this.actionCooldown = 0.2;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Ensures at least `needCount` of `toolId` is in pocket inventory, salvaging & crafting as needed.
+   * Returns `true` when ready to place.
+   */
+  private ensureItemInPocket(toolId: CapytorioItemId, needCount: number = 1): boolean {
+    if (this.engine.getPocketItemCount(toolId) >= needCount) return true;
+
+    const step = this.stepRecursiveCraft(toolId, needCount);
+    if (step.state === 'ready') return true;
+    if (step.state === 'crafted') {
+      this.actionDetail = `Pocket-crafting ${toolId.replace(/_/g, ' ')}...`;
+      this.actionCooldown = 0.1;
+      return false;
+    }
+    // Missing raw material — salvage / mine / smelt
+    return this.stepAcquireRawMaterial(step.rawItem, step.shortfall);
+  }
+
+  public tick(dtSeconds: number): StarterTutorialSnapshot {
+    if (this.status !== 'running' || !this.plan) {
+      return this.getSnapshot();
+    }
+
+    const effDt = Math.max(0.001, Math.min(0.25, dtSeconds)) * this.speed;
+    if (this.actionCooldown > 0) {
+      this.actionCooldown = Math.max(0, this.actionCooldown - effDt);
+      this.advanceWalkProgress();
+      return this.getSnapshot();
+    }
+
+    const act = this.currentAction();
+    if (!act) {
+      this.advanceAction();
+      return this.getSnapshot();
+    }
+
+    switch (act.kind) {
+      case 'survey_note': {
+        this.verifyElapsed += effDt;
+        this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
+        if (this.verifyElapsed >= 0.45) {
+          this.advanceAction();
+        }
+        break;
+      }
+
+      case 'collect_ufo': {
+        const landedDist = this.distHeroToTile(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ);
+        if (landedDist > 6.5 && this.engine.getLandingPadStoredCount() > 0) {
+          this.ensureWalkNear(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 5.5);
+          break;
+        }
+        this.salvageFromUfoAndChests();
+        this.actionCooldown = 0.16;
+        this.advanceAction();
+        break;
+      }
+
+      case 'place_machine': {
+        this.tickPlaceMachine(act);
+        break;
+      }
+
+      case 'drag_pipe_line': {
+        this.tickDragPipeLine(act);
+        break;
+      }
+
+      case 'drag_belt_line': {
+        this.tickDragBeltLine(act);
+        break;
+      }
+
+      case 'place_pole_relay': {
+        this.tickPlacePoleRelay(act);
+        break;
+      }
+
+      case 'hand_mine': {
+        const targetHave = Math.max(act.amount, 6);
+        if (this.engine.getPocketItemCount(act.resource) >= targetHave || this.handMineDone >= act.amount) {
+          this.advanceAction();
+          break;
+        }
+        this.setBeacon(act.tile.gx, act.tile.gz, 'mine');
+        if (!this.ensureWalkNear(act.tile.gx, act.tile.gz, MINE_REACH_TILES)) break;
+        const mined = this.engine.handMineAt(act.tile.gx, act.tile.gz, 2);
+        if (mined) {
+          this.handMineDone += 2;
+          this.oreHandMined += 2;
+          this.host.onHandMineStrike?.(act.tile.gx, act.tile.gz, mined);
+          this.actionCooldown = 0.14;
+        } else {
+          this.advanceAction();
+        }
+        break;
+      }
+
+      case 'fuel_generator': {
+        this.setBeacon(act.gx, act.gz, 'smelt');
+        if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) break;
+        if (this.engine.getPocketItemCount('coal') < 2) {
+          this.salvageFromUfoAndChests(['coal']);
+        }
+        const inserted = this.engine.insertPocketFuelToGenerator(act.gx, act.gz, act.amount);
+        if (inserted > 0) {
+          this.actionDetail = `Kick-started Boiler with ${inserted} Coal!`;
+        }
+        this.actionCooldown = 0.2;
+        this.advanceAction();
+        break;
+      }
+
+      case 'verify_cold_start': {
+        this.tickVerifyColdStart(act, effDt);
+        break;
+      }
+
+      case 'verify_coal_power_grid': {
+        this.tickVerifyCoalPowerGrid(act, effDt);
+        break;
+      }
+    }
+
+    const snap = this.getSnapshot();
+    this.host.onSnapshotChanged?.(snap);
+    return snap;
+  }
+
+  private tickPlaceMachine(act: PlannedMachineBuild): void {
+    const toolId = resolveToolId(act.machineType, act.toolId);
+
+    // If identical machine already sits at target tile, adopt and advance!
+    const existing = this.engine.getMachineAt(act.gx, act.gz);
+    if (
+      existing &&
+      existing.gx === act.gx &&
+      existing.gz === act.gz &&
+      (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type]) === toolId
+    ) {
+      this.advanceAction();
+      return;
+    }
+
+    if (!this.ensureItemInPocket(toolId, 1)) return;
+
+    this.setBeacon(act.gx, act.gz, 'build');
+    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) return;
+
+    this.host.setSelectedTool?.(toolId);
+    const res = this.engine.placeMachine(toolId, act.gx, act.gz, act.dir);
+    if (res.ok) {
+      this.machinesPlaced++;
+      this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
+      this.actionCooldown = 0.16;
+      this.advanceAction();
+    } else {
+      // Clear any tree or retry once; if permanently occupied by a player machine, don't overwrite
+      const fp = getCapytorioFootprint(act.machineType, toolId, act.dir);
+      for (let dx = 0; dx < fp.width; dx++) {
+        for (let dz = 0; dz < fp.height; dz++) {
+          this.engine.harvestTreeAt(act.gx + dx, act.gz + dz);
+        }
+      }
+      const retry = this.engine.placeMachine(toolId, act.gx, act.gz, act.dir);
+      if (retry.ok) {
+        this.machinesPlaced++;
+        this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
+      }
+      this.actionCooldown = 0.16;
+      this.advanceAction();
+    }
+  }
+
+  private tickDragPipeLine(act: PlannedPipeDrag): void {
+    if (this.dragCursorIdx >= act.path.length) {
+      this.activePipeSession = null;
+      this.advanceAction();
+      return;
+    }
+
+    const pt = act.path[this.dragCursorIdx];
+    const key = tileKey(pt.gx, pt.gz);
+
+    // Exit tiles were already placed together with their matching entry tile
+    if (this.tunnelExitSet.has(key)) {
+      this.dragCursorIdx++;
+      return;
+    }
+
+    const tunnel = this.tunnelEntryMap.get(key);
+    if (tunnel) {
+      if (!this.ensureItemInPocket('pipe_to_ground', 2)) return;
+      this.setBeacon(tunnel.entry.gx, tunnel.entry.gz, 'build');
+      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES)) return;
+
+      this.host.setSelectedTool?.('pipe_to_ground');
+      const r1 = this.engine.placeMachine('pipe_to_ground', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
+      const r2 = this.engine.placeMachine(
+        'pipe_to_ground',
+        tunnel.exit.gx,
+        tunnel.exit.gz,
+        oppositeFluidDir(tunnel.dir)
+      );
+      if (r1.ok) {
+        this.machinesPlaced++;
+        this.host.onMachinePlaced?.(tunnel.entry.gx, tunnel.entry.gz, 'chest');
+      }
+      if (r2.ok) {
+        this.machinesPlaced++;
+        this.host.onMachinePlaced?.(tunnel.exit.gx, tunnel.exit.gz, 'chest');
+      }
+      // Reset surface drag session after an explicit underground jump
+      this.activePipeSession = null;
+      this.dragCursorIdx++;
+      this.actionCooldown = 0.14;
+      return;
+    }
+
+    // Surface Pipe tile via real SmartPipeDragSession
+    if (!this.ensureItemInPocket('pipe', 1)) return;
+    this.setBeacon(pt.gx, pt.gz, 'build');
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+
+    this.host.setSelectedTool?.('pipe');
+    if (!this.activePipeSession) {
+      const sess = this.engine.createSmartPipeDragSession('pipe', pt.gx, pt.gz);
+      if (sess) {
+        this.activePipeSession = sess;
+        if (sess.placedCount > 0) {
+          this.machinesPlaced += sess.placedCount;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
+        }
+      } else {
+        const direct = this.engine.placeMachine('pipe', pt.gx, pt.gz, 0);
+        if (direct.ok) {
+          this.machinesPlaced++;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
+        }
+      }
+    } else {
+      const stepRes = this.engine.stepSmartPipeDrag(this.activePipeSession, pt.gx, pt.gz);
+      if (stepRes.placedDelta > 0) {
+        this.machinesPlaced += stepRes.placedDelta;
+        this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
+      } else if (!this.engine.getMachineAt(pt.gx, pt.gz)) {
+        const direct = this.engine.placeMachine('pipe', pt.gx, pt.gz, 0);
+        if (direct.ok) {
+          this.machinesPlaced++;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
+        }
+      }
+    }
+
+    this.dragCursorIdx++;
+    this.actionCooldown = 0.08;
+  }
+
+  private tickDragBeltLine(act: PlannedBeltDrag): void {
+    if (this.dragCursorIdx >= act.path.length) {
+      // Apply optional finalDirOverride (e.g., side-loading Drill #2 onto Drill #1's belt)
+      if (act.finalDirOverride !== undefined && act.path.length > 0) {
+        const last = act.path[act.path.length - 1];
+        this.engine.setBeltDirectionAt(last.gx, last.gz, act.finalDirOverride);
+      }
+      this.activeBeltSession = null;
+      this.advanceAction();
+      return;
+    }
+
+    const pt = act.path[this.dragCursorIdx];
+    const key = tileKey(pt.gx, pt.gz);
+
+    if (this.tunnelExitSet.has(key)) {
+      this.dragCursorIdx++;
+      return;
+    }
+
+    const tunnel = this.tunnelEntryMap.get(key);
+    if (tunnel) {
+      if (!this.ensureItemInPocket('underground_belt', 2)) return;
+      this.setBeacon(tunnel.entry.gx, tunnel.entry.gz, 'build');
+      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES)) return;
+
+      this.host.setSelectedTool?.('underground_belt');
+      const r1 = this.engine.placeMachine('underground_belt', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
+      const r2 = this.engine.placeMachine('underground_belt', tunnel.exit.gx, tunnel.exit.gz, tunnel.dir);
+      if (r1.ok) {
+        this.machinesPlaced++;
+        this.host.onMachinePlaced?.(tunnel.entry.gx, tunnel.entry.gz, 'tunnel');
+      }
+      if (r2.ok) {
+        this.machinesPlaced++;
+        this.host.onMachinePlaced?.(tunnel.exit.gx, tunnel.exit.gz, 'tunnel');
+      }
+      this.activeBeltSession = null;
+      this.dragCursorIdx++;
+      this.actionCooldown = 0.14;
+      return;
+    }
+
+    // Surface transport belt
+    if (!this.ensureItemInPocket('transport_belt', 1)) return;
+    this.setBeacon(pt.gx, pt.gz, 'build');
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+
+    // Infer clean forward belt direction from adjacent path tiles
+    let beltDir: CapytorioDirection = 0;
+    const nextPt = act.path[this.dragCursorIdx + 1];
+    const prevPt = act.path[this.dragCursorIdx - 1];
+    const dx = nextPt ? nextPt.gx - pt.gx : prevPt ? pt.gx - prevPt.gx : 0;
+    const dz = nextPt ? nextPt.gz - pt.gz : prevPt ? pt.gz - prevPt.gz : -1;
+    if (Math.abs(dx) >= Math.abs(dz)) {
+      beltDir = dx >= 0 ? 1 : 3;
+    } else {
+      beltDir = dz >= 0 ? 2 : 0;
+    }
+
+    this.host.setSelectedTool?.('transport_belt');
+    this.engine.selectedDir = beltDir;
+    if (!this.activeBeltSession) {
+      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz);
+      if (sess) {
+        this.activeBeltSession = sess;
+        if (sess.placedCount > 0) {
+          this.machinesPlaced += sess.placedCount;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
+        }
+      } else {
+        const direct = this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir);
+        if (direct.ok) {
+          this.machinesPlaced++;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
+        }
+      }
+    } else {
+      const stepRes = this.engine.stepSmartBeltDrag(this.activeBeltSession, pt.gx, pt.gz);
+      if (stepRes.placedDelta > 0) {
+        this.machinesPlaced += stepRes.placedDelta;
+        this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
+      } else if (!this.engine.getMachineAt(pt.gx, pt.gz)) {
+        const direct = this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir);
+        if (direct.ok) {
+          this.machinesPlaced++;
+          this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
+        }
+      }
+    }
+
+    this.dragCursorIdx++;
+    this.actionCooldown = 0.06;
+  }
+
+  private tickPlacePoleRelay(act: PlannedPoleRelay): void {
+    if (this.dragCursorIdx >= act.poles.length) {
+      this.advanceAction();
+      return;
+    }
+
+    const pt = act.poles[this.dragCursorIdx];
+    const existing = this.engine.getMachineAt(pt.gx, pt.gz);
+    if (existing && existing.variantItemId === 'small_electric_pole') {
+      this.dragCursorIdx++;
+      return;
+    }
+
+    if (!this.ensureItemInPocket('small_electric_pole', 1)) return;
+    this.setBeacon(pt.gx, pt.gz, 'build');
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+
+    this.host.setSelectedTool?.('small_electric_pole');
+    const res = this.engine.placeMachine('small_electric_pole', pt.gx, pt.gz, 0);
+    if (res.ok) {
+      this.machinesPlaced++;
+      this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
+    }
+    this.dragCursorIdx++;
+    this.actionCooldown = 0.1;
+  }
+
+  private tickVerifyColdStart(
+    act: Extract<CoalPowerTutorialAction, { kind: 'verify_cold_start' }>,
+    effDt: number
+  ): void {
+    this.verifyElapsed += effDt;
+    this.ensureWalkNear(act.standTile.gx, act.standTile.gz, 8);
+    this.engine.ensureFluidNetworkSynced();
+    this.engine.getElectricNetworkSnapshot(1);
+
+    const tel = this.computeCoalPowerTelemetry();
+
+    // Keep Boiler #1 fueled during cold-start if Coal belt is still in transit
+    if (this.verifyElapsed > 2.5 && act.boilerTiles.length > 0) {
+      const b0 = this.engine.getMachineAt(act.boilerTiles[0].gx, act.boilerTiles[0].gz);
+      if (b0 && b0.fuelTimer <= 0.2 && (b0.inputBuffer.coal ?? 0) === 0 && this.engine.getPocketItemCount('coal') > 0) {
+        this.engine.insertPocketFuelToGenerator(b0.gx, b0.gz, 4);
+      }
+    }
+
+    const steamReady = tel.steamTempC >= 165 || tel.steamPowerKw > 0;
+    const drillsReady = tel.coalDrillsTotal === 0 || tel.coalDrillsActive > 0;
+
+    if (steamReady && drillsReady && this.verifyElapsed >= 0.75) {
+      this.actionDetail = `Cold-start verified: ${Math.round(tel.steamTempC)}°C Steam online with ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active!`;
+      this.advanceAction();
+      return;
+    }
+
+    this.actionDetail = `Warming up Boilers (${Math.round(tel.steamTempC)}°C Steam · ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active)...`;
+
+    // Deterministic safety bound so a manual player edit mid-tutorial never hangs indefinitely
+    if (this.verifyElapsed >= 16.0) {
+      this.advanceAction();
+    }
+  }
+
+  private tickVerifyCoalPowerGrid(
+    act: Extract<CoalPowerTutorialAction, { kind: 'verify_coal_power_grid' }>,
+    effDt: number
+  ): void {
+    this.verifyElapsed += effDt;
+    this.ensureWalkNear(act.standTile.gx, act.standTile.gz, 10);
+    this.engine.ensureFluidNetworkSynced();
+    this.engine.getElectricNetworkSnapshot(1);
+
+    const tel = this.computeCoalPowerTelemetry();
+
+    // Dynamic last-mile pole relay self-heal ONLY when requireMainGridLink is true (never reconnect already-connected stations!)
+    if (act.requireMainGridLink && !tel.gridLinked && !this.extraGridRelayAttempted) {
+      this.extraGridRelayAttempted = true;
+      const seMachine = act.steamEngineTiles
+        .map((t) => this.engine.getMachineAt(t.gx, t.gz))
+        .find((m) => m !== null);
+      if (seMachine) {
+        const stationNode = this.engine.electricNetwork.nodes.find(
+          (n) => n.networkId === seMachine.powerNetworkId && n.networkId !== 1
+        );
+        const mainNodes = this.engine.electricNetwork.nodes
+          .filter((n) => n.networkId === 1)
+          .map((n) => ({ cx: n.cx, cz: n.cz, maxWireDistance: n.maxWireDistance }));
+        if (stationNode && mainNodes.length > 0) {
+          const extraPoles = planPoleRelayChain(
+            this.engine,
+            { gx: Math.round(stationNode.cx), gz: Math.round(stationNode.cz) },
+            mainNodes,
+            new Set<string>()
+          );
+          for (const ep of extraPoles) {
+            if (this.ensureItemInPocket('small_electric_pole', 1)) {
+              const r = this.engine.placeMachine('small_electric_pole', ep.gx, ep.gz, 0);
+              if (r.ok) {
+                this.machinesPlaced++;
+                this.host.onMachinePlaced?.(ep.gx, ep.gz, 'chest');
+              }
+            }
+          }
+          this.engine.getElectricNetworkSnapshot(1);
+        }
+      }
+    }
+
+    const updatedTel = this.computeCoalPowerTelemetry();
+    const steamOk =
+      updatedTel.steamTempC >= 165 || updatedTel.steamPowerKw > 0 || updatedTel.waterFlowPerSec > 0;
+    const gridOk = !act.requireMainGridLink || updatedTel.gridLinked;
+
+    if (steamOk && gridOk && this.verifyElapsed >= 0.6) {
+      this.advanceAction();
+      return;
+    }
+
+    this.actionDetail = `Syncing Power Grid (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity · ${updatedTel.gridLinked ? 'Grid Linked' : 'Linking...'})`;
+
+    if (this.verifyElapsed >= 10.0) {
+      this.advanceAction();
+    }
+  }
+
+  public computeCoalPowerTelemetry(): StarterTutorialCoalPowerTelemetry {
+    const plan = this.plan;
+    const boilerTiles = plan?.boilerTiles ?? [];
+    const steamEngineTiles = plan?.steamEngineTiles ?? [];
+    const coalDrillTiles = plan?.coalDrillTiles ?? [];
+
+    let activeBoilersWithWater = 0;
+    let maxSteamTempC = 0;
+
+    for (const bt of boilerTiles) {
+      const b = this.engine.getMachineAt(bt.gx, bt.gz);
+      if (!b) continue;
+      const snaps = this.engine.fluidNetwork.getMachineFluidSnapshots(b.id);
+      const waterBox = snaps[0];
+      const steamBox = snaps[1];
+      if (waterBox && waterBox.fluidId === 'water' && waterBox.segmentAmount > 0.1) {
+        activeBoilersWithWater++;
+      }
+      if (steamBox && steamBox.fluidId === 'steam' && steamBox.segmentAmount > 0.05) {
+        maxSteamTempC = Math.max(maxSteamTempC, steamBox.temperature);
+      }
+    }
+
+    let steamEngineCount = 0;
+    let linkedCount = 0;
+    let liveSteamPowerKw = 0;
+
+    for (const st of steamEngineTiles) {
+      const se = this.engine.getMachineAt(st.gx, st.gz);
+      if (!se) continue;
+      steamEngineCount++;
+      const netId = se.powerNetworkId ?? 0;
+      if (netId === 1) {
+        linkedCount++;
+      } else if (plan?.adoptedExistingStation && netId > 0) {
+        const rt = this.engine.electricNetwork.getNetworkById(netId);
+        if (rt && (rt.hasLandingPad || rt.totalDemandMw > 0.001 || rt.connectedMachineCount > rt.generatorMachines.length)) {
+          linkedCount++;
+        }
+      }
+      const snaps = this.engine.fluidNetwork.getMachineFluidSnapshots(se.id);
+      const sBox = snaps[0];
+      if (sBox && sBox.fluidId === 'steam' && sBox.segmentAmount > 0.05) {
+        maxSteamTempC = Math.max(maxSteamTempC, sBox.temperature);
+        liveSteamPowerKw += CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW * 1000;
+      }
+    }
+
+    let coalDrillsActive = 0;
+    for (const dt of coalDrillTiles) {
+      const d = this.engine.getMachineAt(dt.gx, dt.gz);
+      if (
+        d &&
+        (!doesCapytorioMachineRequireElectricPower(d) || (d.powerSatisfaction01 ?? 0) > 0.05)
+      ) {
+        coalDrillsActive++;
+      }
+    }
+
+    return {
+      mode: plan?.mode ?? 'build_new',
+      waterFlowPerSec: activeBoilersWithWater * CAPYTORIO_BOILER_STEAM_RATE_PER_SEC,
+      steamTempC: maxSteamTempC,
+      steamPowerKw: liveSteamPowerKw,
+      steamCapacityKw: steamEngineCount * CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW * 1000,
+      coalDrillsActive,
+      coalDrillsTotal: coalDrillTiles.length,
+      gridLinked: steamEngineCount > 0 && linkedCount === steamEngineCount,
+      adoptedWaterNetwork: Boolean(plan?.adoptedWaterNetwork),
+    };
+  }
+
+  public getSnapshot(): StarterTutorialSnapshot {
+    const phases = this.plan?.phases ?? [];
+    const phaseCount = phases.length;
+    const clampedIdx = Math.min(this.phaseIndex, Math.max(0, phaseCount - 1));
+    const curPhase = phases[clampedIdx];
+
+    let totalActions = 0;
+    let doneActions = 0;
+    for (let i = 0; i < phases.length; i++) {
+      const len = phases[i].actions.length;
+      totalActions += len;
+      if (i < this.phaseIndex) doneActions += len;
+      else if (i === this.phaseIndex) doneActions += Math.min(this.actionIndex, len);
+    }
+
+    const progress01 =
+      this.status === 'completed'
+        ? 1
+        : totalActions > 0
+          ? Math.max(0.02, Math.min(0.99, doneActions / totalActions))
+          : 0;
+
+    return {
+      tutorialId: 'coal_power',
+      status: this.status,
+      speed: this.speed,
+      phaseIndex: clampedIdx,
+      phaseCount,
+      phaseTitle:
+        this.status === 'completed'
+          ? 'Coal Power Plant Online'
+          : curPhase?.title ?? 'Coal Power Plant',
+      phaseSummary: curPhase?.summary ?? '',
+      phaseTitles: phases.map((p) => p.title),
+      actionDetail: this.actionDetail,
+      progress01,
+      targetBeacon: this.targetBeacon,
+      machinesCrafted: this.machinesCrafted,
+      machinesFromUfo: this.machinesFromUfo,
+      machinesPlaced: this.machinesPlaced,
+      oreHandMined: this.oreHandMined,
+      production: {
+        ironGear: 0,
+        transportBelt: 0,
+        inserter: 0,
+        stoneBrick: 0,
+      },
+      coalPower: this.plan ? this.computeCoalPowerTelemetry() : null,
+      blockedReason: this.blockedReason,
+    };
+  }
+}

@@ -1,4 +1,4 @@
-import { formatAppVersionLabel } from '../config/appVersion';
+import { formatAppVersionLabel, resolveCapyGameReleaseChannel } from '../config/appVersion';
 
 export type FeedbackCategory = 'bug' | 'feature' | 'general';
 
@@ -302,8 +302,13 @@ function buildRuntimeFeedbackContext(activeMode?: string): FeedbackContext {
     typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
       ? `${window.innerWidth}x${window.innerHeight}`
       : undefined;
+  const channelInfo = resolveCapyGameReleaseChannel();
+  const baseVersion = formatAppVersionLabel();
+  const appVersion = channelInfo.badgeLabel
+    ? `${baseVersion} (${channelInfo.badgeLabel})`
+    : baseVersion;
   return {
-    appVersion: formatAppVersionLabel(),
+    appVersion,
     mode: activeMode && activeMode.trim().length > 0 ? activeMode.trim() : undefined,
     platform: detectPlatformLabel(),
     viewport,

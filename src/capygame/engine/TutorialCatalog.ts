@@ -3,6 +3,7 @@ export type TutorialLaunchTarget =
   | 'sanctuary'
   | 'capytorio'
   | 'capytorio_autopilot'
+  | 'capytorio_coal_power_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -82,6 +83,31 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_coal_power_autopilot',
+    title: 'Coal Power Plant (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara tap shoreline Water with smart Pipes & Pipe to ground, direct-couple 2 Boilers to 4 Steam engines (3.6 MW), automate blackout-proof Coal feeding, and link the pole grid to your base — or repair an existing coal station.',
+    durationLabel: '7 phases · Interactive',
+    launchTarget: 'capytorio_coal_power_autopilot',
+    steps: [
+      {
+        id: 'coal_power_fluids',
+        title: 'Water Pipeline & 1:2:4 Steam Block',
+        instruction:
+          'Adopts any existing starter water line (or places 1 Offshore pump), routes smart Pipes with Pipe to ground tunnels, and couples 2 Boilers to 4 Steam engines (3.6 MW).',
+        controlHint: 'Pause / 1x·2x·4x / Take Over Anytime',
+      },
+      {
+        id: 'coal_power_cold_start',
+        title: 'Cold-Start & Main Grid Pole Relay',
+        instruction:
+          'Kick-starts Boiler #1 so 165°C Steam comes online while blackout-proof Coal Burner mining drills and Burner inserters keep coal flowing, then relays Small electric poles back to your main factory grid.',
+        controlHint: 'Repairs Existing Stations · Never Duplicates',
+      },
+    ],
+  },
+  {
     id: 'cosmic_tour',
     title: 'Cosmic Scale & Flight Tutorial',
     badge: 'Space',
@@ -147,40 +173,40 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
   },
   {
     id: 'capytorio_basics',
-    title: 'Capytorio Factory Tutorial',
-    badge: 'Factory',
+    title: 'Capytorio Controls & Basics',
+    badge: 'Manual Guide',
     summary:
-      'Mine ore, chop wood and fresh oranges, lay transport belts, power steam engines, and automate science packs.',
+      'Self-paced manual controls walkthrough: mine starter resources, smart-drag belts, pipes & poles, power machines via docked UFO or coal boilers, and inspect with Capypedia.',
     durationLabel: '4 steps · ~2 min',
     launchTarget: 'capytorio',
     steps: [
       {
         id: 'capytorio_mine',
-        title: 'Harvest Ores & Grove Trees',
+        title: 'Gather Ore, Wood & UFO Salvage',
         instruction:
-          'Walk near Iron, Copper, Coal, Stone, or grove trees and press E (or click/tap) to gather starter materials, Wood, and bonus Fresh oranges into your pocket.',
-        controlHint: 'WASD Move · E / Click Mine',
+          'Walk near Iron, Copper, Coal, Stone, or citrus trees and press E (or click/tap) to mine starter materials. Your docked UFO Landing Pad holds starter gear and supplies 40 MW of starter power while parked.',
+        controlHint: 'WASD Move · E / Click Mine · Docked UFO 40 MW',
       },
       {
         id: 'capytorio_build',
-        title: 'Place Drills, Belts & Furnaces',
+        title: 'Smart-Drag Belts, Pipes & Poles',
         instruction:
-          'Choose a tool from the bottom quickbar (keys 1–0), press R to rotate, and click or drag across the ground to place drills and auto-turning belts.',
-        controlHint: '1–0 Select · R Rotate · Click/Drag Build',
+          'Choose a tool from the quickbar (keys 1–0), press R to rotate, and click or drag across the ground to lay drills, auto-turning belts (jumping obstacles with undergrounds), pipes, and power poles. Drag Underground belts directly over straight belts to tunnel.',
+        controlHint: '1–0 Select · R Rotate · Drag Build · Ctrl+Z Undo',
       },
       {
         id: 'capytorio_power',
-        title: 'Craft, Fuel & Inspect Machines',
+        title: 'Craft, Power & Pipe Steam',
         instruction:
-          'Press I to open Crafting & Inventory, stand near a Steam engine and press F to load Wood, Coal, or Oranges, or click any placed machine to inspect buffers.',
-        controlHint: 'I Craft/Bag · F Fuel · V Toggle Camera',
+          'Press I to open Inventory & Crafting with inline quick-craft, wire machines with Electric poles, or pipe shoreline Water from an Offshore pump into coal-fueled Boilers and Steam engines for 165°C steam power.',
+        controlHint: 'I Inventory/Craft · F Fuel Boilers · V Camera',
       },
       {
         id: 'capytorio_pedia',
-        title: 'Use Capypedia Anytime',
+        title: 'Inspect Machines & Open Capypedia',
         instruction:
-          'Hold Alt + Left-Click on any machine, ore patch, or recipe (or tap the Book icon at top-right) to open the built-in Capypedia guide.',
-        controlHint: 'Alt + Click · Tech Drawer',
+          'Click any machine or chest to inspect buffers, hold Alt + Left-Click (or long-press on touch) on any entity to open its Capypedia entry, or switch to an Autopilot tutorial anytime.',
+        controlHint: 'Click Inspect · Alt+Click / Long-Press Capypedia',
       },
     ],
   },
@@ -210,6 +236,20 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
 ];
+
+export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>): boolean {
+  return (
+    tutorial.launchTarget === 'capytorio' ||
+    tutorial.launchTarget === 'capytorio_autopilot' ||
+    tutorial.launchTarget === 'capytorio_coal_power_autopilot'
+  );
+}
+
+export const CAPYTORIO_TUTORIALS: CapyTutorial[] = CAPYGAME_TUTORIALS.filter(isCapytorioTutorial);
+
+export const CAPYGAME_OTHER_TUTORIALS: CapyTutorial[] = CAPYGAME_TUTORIALS.filter(
+  (tut) => !isCapytorioTutorial(tut)
+);
 
 export function getTutorialById(tutorialId: string | null | undefined): CapyTutorial | null {
   if (!tutorialId) return null;

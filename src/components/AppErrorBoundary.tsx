@@ -1,5 +1,12 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  resolveCapyGameReleaseChannel,
+  resolveMainReleaseUrlFromPreview,
+} from '../capygame/config/appVersion';
+
+export const CHUNK_RELOAD_GUARD_KEY = 'capy_chunk_reload_guard_v1';
+const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -59,7 +66,133 @@ function safeStringifyError(err: unknown): string {
   }
 }
 
-export function classifyError(err: unknown): { title: string; message: string; details: string } {
+export function isStaleModuleChunkError(err: unknown): boolean {
+  const raw = safeStringifyError(err);
+  return /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css|chunkloaderror|loading chunk \S+ failed/i.test(
+    raw
+  );
+}
+
+export async function purgeOwnScopeOfflineCaches(unregisterSw: boolean = true): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const ownScopeUrl = new URL('./', window.location.href);
+  const ownScopeHref = ownScopeUrl.href;
+  const ownScopePath = ownScopeUrl.pathname;
+
+  if (unregisterSw) {
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.allSettled(
+          regs.filter((r) => r.scope === ownScopeHref).map((r) => r.unregister())
+        );
+      }
+    } catch {
+      // Ignored
+    }
+  }
+
+  try {
+    if ('caches' in window && window.caches) {
+      const keys = await caches.keys();
+      const ownKeys = keys.filter(
+        (k) => k.startsWith('capygame-cache-') && k.endsWith(`:${ownScopePath}`)
+      );
+      await Promise.allSettled(ownKeys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // Ignored
+  }
+}
+
+/**
+ * Reloads the current page reliably even when a `#hash` route (such as `#factory,17,50`) is present.
+ * When `bustHttpCache` is true (default for stale-chunk and beta/PR preview reloads), appends a
+ * transient `_cb` query param before `#hash` so GitHub Pages' `max-age=600` HTTP cache cannot serve
+ * a stale `index.html` referencing deleted chunk hashes; `main.tsx` strips `_cb` cleanly on boot.
+ */
+export function reloadPreservingHash(
+  stripSimulateParams: boolean = true,
+  bustHttpCache: boolean = false
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (stripSimulateParams) {
+      url.searchParams.delete('simulate_error');
+      url.searchParams.delete('simulate_webgl_error');
+    }
+    if (bustHttpCache) {
+      url.searchParams.set('_cb', String(Date.now()));
+    } else {
+      url.searchParams.delete('_cb');
+    }
+    if (url.toString() !== window.location.href) {
+      window.location.replace(url.toString());
+      return;
+    }
+  } catch {
+    // Fall through to reload()
+  }
+  window.location.reload();
+}
+
+/**
+ * Automatically purges stale scope caches and reloads once (throttled via sessionStorage)
+ * when a newly deployed beta/PR/production build replaces hashed lazy-loaded chunks under an open tab.
+ */
+export function attemptStaleChunkAutoRecovery(err: unknown): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!isStaleModuleChunkError(err)) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('simulate_error') || params.has('simulate_webgl_error')) {
+      return false;
+    }
+  } catch {
+    // Ignored
+  }
+
+  const now = Date.now();
+  try {
+    const lastRaw = window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY);
+    const lastMs = lastRaw ? Number(lastRaw) : 0;
+    if (Number.isFinite(lastMs) && lastMs > 0 && now - lastMs < CHUNK_RELOAD_COOLDOWN_MS) {
+      return false;
+    }
+    window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(now));
+  } catch {
+    // If sessionStorage is unavailable, avoid risking an unbounded reload loop
+    return false;
+  }
+
+  const channelInfo = resolveCapyGameReleaseChannel();
+  void (async () => {
+    await purgeOwnScopeOfflineCaches(channelInfo.isBetaOrPreview);
+    if (channelInfo.channel === 'preview') {
+      const mainUrl = resolveMainReleaseUrlFromPreview(window.location.href, true);
+      if (mainUrl) {
+        try {
+          const probe = await fetch(`./index.html?_check=${Date.now()}`, { cache: 'no-store' });
+          if (probe.status === 404 || probe.status === 410) {
+            window.location.replace(mainUrl);
+            return;
+          }
+        } catch {
+          // Network unreachable: fall through to reload
+        }
+      }
+    }
+    reloadPreservingHash(false, true);
+  })();
+  return true;
+}
+
+export function classifyError(
+  err: unknown,
+  pathname?: string
+): { title: string; message: string; details: string } {
   const rawMessage = safeStringifyError(err);
   const stack = err instanceof Error && err.stack ? err.stack : rawMessage;
 
@@ -82,6 +215,15 @@ export function classifyError(err: unknown): { title: string; message: string; d
   }
 
   if (/fetch|network|dynamically imported module|chunk|loading/i.test(rawMessage)) {
+    const channelInfo = resolveCapyGameReleaseChannel(pathname);
+    if (channelInfo.isBetaOrPreview && isStaleModuleChunkError(err)) {
+      const label = channelInfo.branchLabel;
+      return {
+        title: channelInfo.channel === 'beta' ? 'Beta Build Updated' : 'Preview Build Updated',
+        message: `A newer ${label} build was just deployed, replacing cached script chunks. Reloading fetches the latest build while keeping your save.`,
+        details: stack,
+      };
+    }
     return {
       title: 'Network or Module Load Interrupted',
       message:
@@ -147,6 +289,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('[AppErrorBoundary] Caught runtime error:', error, errorInfo);
+    if (isStaleModuleChunkError(error)) {
+      attemptStaleChunkAutoRecovery(error);
+    }
   }
 
   componentDidMount() {
@@ -190,14 +335,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   };
 
   private handleReload = () => {
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('simulate_error');
-      url.searchParams.delete('simulate_webgl_error');
-      window.location.href = url.toString();
-    } catch {
-      window.location.reload();
+    const channelInfo = resolveCapyGameReleaseChannel();
+    if (channelInfo.isBetaOrPreview) {
+      void this.handleClearCacheAndReload();
+      return;
     }
+    reloadPreservingHash(true);
   };
 
   private clearingCache = false;
@@ -205,39 +348,16 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   private handleClearCacheAndReload = async () => {
     if (this.clearingCache) return;
     this.clearingCache = true;
-    const ownScopeUrl = new URL('./', window.location.href);
-    const ownScopeHref = ownScopeUrl.href;
-    const ownScopePath = ownScopeUrl.pathname;
-    try {
-      if ('serviceWorker' in navigator && navigator.serviceWorker) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.allSettled(
-          regs.filter((r) => r.scope === ownScopeHref).map((r) => r.unregister())
-        );
-      }
-    } catch {
-      // Ignored
-    }
-
-    try {
-      if ('caches' in window && window.caches) {
-        const keys = await caches.keys();
-        const ownKeys = keys.filter(
-          (k) => k.startsWith('capygame-cache-') && k.endsWith(`:${ownScopePath}`)
-        );
-        await Promise.allSettled(ownKeys.map((k) => caches.delete(k)));
-      }
-    } catch {
-      // Ignored
-    }
-
-    this.handleReload();
+    await purgeOwnScopeOfflineCaches(true);
+    reloadPreservingHash(true, true);
   };
 
   render() {
     if (!this.state.hasError) {
       return this.props.children;
     }
+
+    const channelInfo = resolveCapyGameReleaseChannel();
 
     return (
       <div
@@ -251,9 +371,19 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
               <AlertTriangle size={24} />
             </div>
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
-                Diagnostic Recovery Mode
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+                  Diagnostic Recovery Mode
+                </span>
+                {channelInfo.badgeLabel && (
+                  <span
+                    data-testid="error-channel-badge"
+                    className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40"
+                  >
+                    {channelInfo.badgeLabel}
+                  </span>
+                )}
+              </div>
               <h1
                 data-testid="app-error-title"
                 className="text-lg font-black text-white leading-tight"
@@ -300,6 +430,23 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           </div>
 
           <div className="flex flex-col gap-2.5">
+            {channelInfo.channel === 'preview' &&
+              (() => {
+                const mainUrl = resolveMainReleaseUrlFromPreview(
+                  typeof window !== 'undefined' ? window.location.href : '',
+                  true
+                );
+                return mainUrl ? (
+                  <a
+                    data-testid="error-go-main-btn"
+                    href={mainUrl}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 px-4 py-3 text-sm font-black text-slate-950 shadow-lg transition-all active:scale-95 cursor-pointer select-none"
+                  >
+                    <span>Switch to Main Release</span>
+                  </a>
+                ) : null;
+              })()}
+
             <button
               type="button"
               data-testid="error-reload-btn"

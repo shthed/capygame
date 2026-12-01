@@ -5,15 +5,18 @@ import assert from 'node:assert/strict';
 import { CAPYGAME_VERSION, formatAppVersionLabel } from '../config/appVersion';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
 } from './CapytorioPedia';
 import {
   CAPYGAME_BUG_REPORT_URL,
+  CAPYGAME_OTHER_TUTORIALS,
   CAPYGAME_OVERVIEW_COPY,
   CAPYGAME_TUTORIALS,
   CAPYTORIO_ATTRIBUTION_COPY,
+  CAPYTORIO_TUTORIALS,
   clampTutorialStepIndex,
   getTutorialById,
   stepTutorialState,
@@ -137,12 +140,21 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
   assert.ok(pediaViewSrc.includes('data-testid="capygame-about-modal"'));
   assert.ok(pediaViewSrc.includes('data-testid="capypedia-tutorials-entry"'));
   assert.ok(pediaViewSrc.includes('data-testid="about-open-tutorials-btn"'));
+  assert.ok(pediaViewSrc.includes('data-testid="about-open-capytorio-tutorials-btn"'));
+  assert.ok(pediaViewSrc.includes('data-testid="tutorials-switch-group-btn"'));
   assert.ok(pediaViewSrc.includes('jumpTo(CAPYPEDIA_TUTORIALS_ENTRY_ID)'));
+  assert.ok(pediaViewSrc.includes('jumpTo(CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID)'));
   assert.ok(pediaViewSrc.includes('CAPYGAME_OVERVIEW_COPY.heading'));
   assert.ok(!pediaViewSrc.includes('System Architecture'));
   assert.ok(!pediaViewSrc.includes('Surface Sectors'));
   assert.ok(pediaViewSrc.includes('formatAppVersionLabel'));
-  assert.ok(pediaViewSrc.includes('CAPYGAME_TUTORIALS'));
+  assert.ok(pediaViewSrc.includes('CAPYTORIO_TUTORIALS'));
+  assert.ok(pediaViewSrc.includes('CAPYGAME_OTHER_TUTORIALS'));
+  assert.ok(
+    pediaViewSrc.includes('data-testid={`start-tutorial-${tut.id}`}') &&
+      pediaViewSrc.includes('<span>Start Tutorial</span>'),
+    'Each tutorial card must render a dedicated Start Tutorial button'
+  );
   assert.ok(
     pediaViewSrc.includes('snap?: CapytorioUiSnapshot | null') &&
       pediaViewSrc.includes('snap?.pocketItems'),
@@ -155,11 +167,18 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
   const aboutSectionSrc = pediaViewSrc.slice(aboutStart, tutorialsStart);
   const scrollBodyIdx = aboutSectionSrc.indexOf('data-testid="about-scroll-body"');
   const tutorialsLinkIdx = aboutSectionSrc.indexOf('data-testid="about-open-tutorials-btn"');
+  const capytorioTutorialsLinkIdx = aboutSectionSrc.indexOf(
+    'data-testid="about-open-capytorio-tutorials-btn"'
+  );
   const footerActionsIdx = aboutSectionSrc.indexOf('data-testid="about-footer-actions"');
   const resumeBtnIdx = aboutSectionSrc.indexOf('data-testid="close-about-btn"');
   const attributionIdx = aboutSectionSrc.indexOf('data-testid="about-wube-attribution"');
   assert.ok(scrollBodyIdx !== -1, 'Capypedia About entry must render data-testid="about-scroll-body"');
-  assert.ok(tutorialsLinkIdx !== -1, 'Capypedia About entry must render clickable Tutorials link');
+  assert.ok(tutorialsLinkIdx !== -1, 'Capypedia About entry must render clickable CapyGame Tutorials card');
+  assert.ok(
+    capytorioTutorialsLinkIdx !== -1,
+    'Capypedia About entry must render clickable Capytorio Tutorials card'
+  );
   assert.ok(footerActionsIdx > attributionIdx, 'about-footer-actions must appear after attribution');
   assert.ok(resumeBtnIdx > footerActionsIdx, 'close-about-btn must live inside about-footer-actions');
   assert.ok(
@@ -174,17 +193,36 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     'Capypedia About entry must not render a fixed shrink-0 footer after the scrollable actions'
   );
 
-  // Verify About & Tutorials are first-class Guide entries in Capypedia catalog and About is default
+  // Verify About, CapyGame Tutorials, and Capytorio Tutorials are separate first-class Guide entries
+  assert.equal(
+    CAPYTORIO_TUTORIALS.length + CAPYGAME_OTHER_TUTORIALS.length,
+    CAPYGAME_TUTORIALS.length,
+    'CAPYTORIO_TUTORIALS and CAPYGAME_OTHER_TUTORIALS must form an exact disjoint partition of CAPYGAME_TUTORIALS'
+  );
+  assert.ok(CAPYTORIO_TUTORIALS.length >= 3, 'Expected at least 3 Capytorio tutorials');
+  assert.ok(CAPYGAME_OTHER_TUTORIALS.length >= 3, 'Expected at least 3 non-Capytorio CapyGame tutorials');
+
   const catalog = buildCapytorioPediaCatalog();
   assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID, 'About must be index 0 of Capypedia');
   assert.equal(catalog[0]?.kind, 'about');
   assert.equal(catalog[0]?.category, 'guide');
-  assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID, 'Tutorials must be index 1 of Capypedia');
+  assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID, 'CapyGame Tutorials must be index 1 of Capypedia');
   assert.equal(catalog[1]?.kind, 'tutorials');
   assert.equal(catalog[1]?.category, 'guide');
+  assert.equal(
+    catalog[2]?.id,
+    CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+    'Capytorio Tutorials must be index 2 of Capypedia'
+  );
+  assert.equal(catalog[2]?.kind, 'tutorials');
+  assert.equal(catalog[2]?.category, 'guide');
   assert.ok(
     catalog[0]?.relatedEntryIds?.some((rel) => rel.id === CAPYPEDIA_TUTORIALS_ENTRY_ID),
-    'About entry must link to Tutorials via relatedEntryIds'
+    'About entry must link to CapyGame Tutorials via relatedEntryIds'
+  );
+  assert.ok(
+    catalog[0]?.relatedEntryIds?.some((rel) => rel.id === CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID),
+    'About entry must link to Capytorio Tutorials via relatedEntryIds'
   );
   assert.ok(
     catalog[0]?.searchText.includes('wube') &&
@@ -193,10 +231,16 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
       catalog[0]?.searchText.includes('privacy'),
     'About searchText must cover overview, attribution, and legal keywords'
   );
-  for (const tut of CAPYGAME_TUTORIALS) {
+  for (const tut of CAPYGAME_OTHER_TUTORIALS) {
     assert.ok(
       catalog[1]?.searchText.includes(tut.title.toLowerCase()),
-      `Tutorials entry searchText must match tutorial "${tut.title}"`
+      `CapyGame Tutorials searchText must match tutorial "${tut.title}"`
+    );
+  }
+  for (const tut of CAPYTORIO_TUTORIALS) {
+    assert.ok(
+      catalog[2]?.searchText.includes(tut.title.toLowerCase()),
+      `Capytorio Tutorials searchText must match tutorial "${tut.title}"`
     );
   }
   assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);

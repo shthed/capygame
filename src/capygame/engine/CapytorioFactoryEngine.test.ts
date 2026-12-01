@@ -2066,16 +2066,21 @@ test('Inserter Whitelist/Blacklist Filters, Stack Size Limit, Long-Handed 2-Tile
     'Long-handed inserter reaches 2 tiles behind (0,4) and drops 2 tiles ahead (4,4) over intermediate belts'
   );
 
-  // 3. Chest Red-Bar Slot Limit: 1 slot = 10 items max
+  // 3. Chest Red-Bar Slot Limit: 1 slot = 1 authentic Factorio stack (50 stone)
   assert.equal(engine.placeMachine('chest', 0, 7, 1).ok, true);
   assert.equal(engine.placeMachine('inserter', 1, 7, 1).ok, true);
   assert.equal(engine.placeMachine('chest', 2, 7, 1).ok, true);
-  engine.machines.get(tileKey(0, 7))!.outputBuffer.stone = 50;
-  assert.equal(engine.setChestSlotLimitAt(2, 7, 1), true); // 1 slot = 10 items
+  engine.machines.get(tileKey(0, 7))!.outputBuffer.stone = 25;
+  assert.equal(engine.setChestSlotLimitAt(2, 7, 1), true); // 1 slot = 50 stone
   const cappedChest = engine.machines.get(tileKey(2, 7))!;
+  cappedChest.outputBuffer.stone = 45;
 
-  for (let s = 0; s < 600; s++) engine.step(0.05);
-  assert.equal(cappedChest.outputBuffer.stone ?? 0, 10, 'Red-bar 1-slot limit caps chest strictly at 10 items');
+  for (let s = 0; s < 300; s++) engine.step(0.05);
+  assert.equal(
+    cappedChest.outputBuffer.stone ?? 0,
+    50,
+    'Red-bar 1-slot limit caps chest strictly at 1 authentic stack (50 stone)'
+  );
 });
 
 test('Entity Settings Copy & Paste (Shift+RClick / Shift+LClick) works for assemblers, splitters, inserters, and chests with Undo/Redo', () => {
@@ -4707,3 +4712,266 @@ test('Factorio 2.1.25 Furnace Smelting Tech Lock: steel_plate requires steel_pro
     'Furnace #2 smelts steel_plate: 1 via belt/inserter delivery after steel_processing unlock'
   );
 });
+
+test('Underground belts intelligently fast-replace regular belts and smart-drag across straight belt sections', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('transport_belt', 30);
+  engine.addPocketItem('underground_belt', 12);
+
+  // Lay a straight line of East-facing (dir=1) regular belts at gz=6, gx=4..10
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.placeMachine('transport_belt', gx, 6, 1).ok, true);
+  }
+  const beltsAfterLay = engine.getPocketItemCount('transport_belt');
+
+  // 1. Single-click fast-replace over existing regular belt auto-inherits dir=1 and refunds belt
+  const entryClick = engine.placeMachine('underground_belt', 5, 6, 0);
+  assert.equal(entryClick.ok, true, 'Underground belt must fast-replace existing regular belt');
+  assert.equal(entryClick.machine?.type, 'tunnel');
+  assert.equal(entryClick.machine?.dir, 1, 'Must auto-inherit replaced belt direction (East)');
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsAfterLay + 1,
+    'Must refund replaced regular belt to pocket'
+  );
+
+  // 2. Place perpendicular crossing North-facing belt at (7, 6) — must NOT be erased when completing pair!
+  assert.equal(engine.demolishAt(7, 6), 'belt');
+  assert.equal(engine.placeMachine('transport_belt', 7, 6, 0).ok, true);
+
+  // Complete the pair by clicking on regular belt at (9, 6): clears & refunds straight East belts at (6,6) & (8,6) + (9,6),
+  // while leaving perpendicular crossing belt at (7, 6) completely intact!
+  const beltsBeforeExit = engine.getPocketItemCount('transport_belt');
+  const exitClick = engine.placeMachine('underground_belt', 9, 6, 2);
+  assert.equal(exitClick.ok, true);
+  assert.equal(exitClick.machine?.dir, 1, 'Exit hood must inherit East direction');
+  assert.equal(engine.getMachineAt(6, 6), undefined, 'Intermediate straight East belt at (6,6) must be cleared');
+  assert.equal(engine.getMachineAt(8, 6), undefined, 'Intermediate straight East belt at (8,6) must be cleared');
+  assert.equal(
+    engine.getMachineAt(7, 6)?.type,
+    'belt',
+    'Perpendicular crossing belt at (7,6) must be preserved untouched'
+  );
+  assert.equal(engine.getMachineAt(7, 6)?.dir, 0);
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsBeforeExit + 3,
+    'All 3 replaced/cleared East belts ((6,6), (8,6), (9,6)) must be refunded'
+  );
+
+  // 3. Smart-dragging an Underground belt along a straight section of regular belts (gz=10, gx=4..10)
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.placeMachine('transport_belt', gx, 10, 1).ok, true);
+  }
+  const beltsBeforeDrag = engine.getPocketItemCount('transport_belt');
+  const ugBeforeDrag = engine.getPocketItemCount('underground_belt');
+
+  engine.beginHistoryBatch('Smart underground belt');
+  const session = engine.createSmartUndergroundBeltDragSession('underground_belt', 4, 10, false);
+  assert.ok(session, 'Must create SmartUndergroundBeltDragSession');
+  assert.equal(session.entryPlaced, false, 'Must defer entry placement until first drag step');
+
+  // Drag smoothly East to (9, 10) (span 5 = within Yellow maxSpan+1 = 6)
+  for (let gx = 5; gx <= 9; gx++) {
+    const stepRes = engine.stepSmartUndergroundBeltDrag(session, gx, 10);
+    assert.equal(stepRes.changed, true);
+  }
+  assert.equal(engine.getMachineAt(4, 10)?.type, 'tunnel', 'Entry hood at (4,10)');
+  assert.equal(engine.getMachineAt(4, 10)?.dir, 1);
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'tunnel', 'Exit hood at (9,10)');
+  assert.equal(engine.getMachineAt(9, 10)?.dir, 1);
+  for (let gx = 5; gx <= 8; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10), undefined, `Intermediate regular belt at (${gx},10) must be cleared`);
+  }
+  assert.equal(engine.getMachineAt(10, 10)?.type, 'belt', 'Regular belt past exit at (10,10) stays intact');
+  assert.equal(
+    engine.getPocketItemCount('transport_belt'),
+    beltsBeforeDrag + 6,
+    'All 6 replaced regular belts (4..9) must be refunded cleanly'
+  );
+  assert.equal(
+    engine.getPocketItemCount('underground_belt'),
+    ugBeforeDrag - 2,
+    'Only 2 underground belts consumed for the sliding pair'
+  );
+
+  // Pull back shorter to (7, 10) before releasing -> belts at (8,10) & (9,10) restore automatically!
+  const pullBack = engine.stepSmartUndergroundBeltDrag(session, 7, 10);
+  assert.equal(pullBack.changed, true);
+  assert.equal(engine.getMachineAt(7, 10)?.type, 'tunnel', 'Exit hood slid back to (7,10)');
+  assert.equal(engine.getMachineAt(8, 10)?.type, 'belt', 'Pulled-back belt at (8,10) restored');
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'belt', 'Pulled-back belt at (9,10) restored');
+  assert.equal(engine.getMachineAt(5, 10), undefined);
+  assert.equal(engine.getMachineAt(6, 10), undefined);
+  engine.commitHistoryBatch();
+
+  // Single Undo reverts the entire smart underground belt drag and restores all regular belts!
+  assert.equal(engine.undoLastAction().ok, true);
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10)?.type, 'belt', `Undo must restore regular belt at (${gx},10)`);
+    assert.equal(engine.getMachineAt(gx, 10)?.dir, 1);
+  }
+
+  // 4. Dragging backwards (East -> West) along East-facing belts preserves East flow direction!
+  const revSession = engine.createSmartUndergroundBeltDragSession('underground_belt', 9, 10, false)!;
+  const revRes = engine.stepSmartUndergroundBeltDrag(revSession, 5, 10);
+  assert.equal(revRes.changed, true);
+  assert.equal(engine.getMachineAt(9, 10)?.type, 'tunnel');
+  assert.equal(engine.getMachineAt(9, 10)?.dir, 1, 'Backward drag along East belt preserves East flow');
+  assert.equal(engine.getMachineAt(5, 10)?.type, 'tunnel');
+  assert.equal(engine.getMachineAt(5, 10)?.dir, 1, 'Exit/entry pair preserves East flow');
+  for (let gx = 6; gx <= 8; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10), undefined, `Cleared intermediate belt at (${gx},10)`);
+  }
+});
+
+test('Playful idle inserter hero pickup: detects idle powered inserters, picks empty opposite or flank tile, and respects busy/blocked/excluded guards', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('burner_inserter', 10);
+  engine.addPocketItem('inserter', 10);
+  engine.addPocketItem('wooden_chest', 10);
+  engine.addPocketItem('stone_furnace', 10);
+
+  // Pick a guaranteed dry clear 5x5 patch away from the Landing Pad and trees
+  let cx = 20;
+  let cz = 20;
+  outer: for (let gx = 10; gx <= 35; gx++) {
+    for (let gz = 10; gz <= 35; gz++) {
+      let clear = true;
+      for (let dx = -2; dx <= 2 && clear; dx++) {
+        for (let dz = -2; dz <= 2 && clear; dz++) {
+          if (!engine.isTileEmptyWalkableSpace(gx + dx, gz + dz)) clear = false;
+        }
+      }
+      if (clear) {
+        cx = gx;
+        cz = gz;
+        break outer;
+      }
+    }
+  }
+
+  // Place East-facing Burner inserter at (cx, cz): pickup=(cx-1, cz), drop=(cx+1, cz)
+  assert.equal(engine.placeMachine('burner_inserter', cx, cz, 1).ok, true);
+  const ins = engine.getMachineAt(cx, cz)!;
+
+  const target = {
+    inserterId: -1,
+    inserterGx: 0,
+    inserterGz: 0,
+    inserterDir: 0 as 0 | 1 | 2 | 3,
+    reachTiles: 1 as 1 | 2,
+    tierMult: 1,
+    inserterOriginX: 0,
+    inserterOriginZ: 0,
+    pickupWorldX: 0,
+    pickupWorldZ: 0,
+    dropGx: 0,
+    dropGz: 0,
+    dropWorldX: 0,
+    dropWorldZ: 0,
+  };
+
+  // 1. Standing on pickup side -> picks opposite empty drop tile (cx+1, cz)
+  const foundPickup = engine.findIdleInserterForHero(
+    (cx - 1) * CAPYTORIO_TILE_SIZE,
+    cz * CAPYTORIO_TILE_SIZE,
+    -1,
+    target
+  );
+  assert.equal(foundPickup, true, 'Must detect idle burner inserter from pickup tile');
+  assert.equal(target.inserterId, ins.id);
+  assert.equal(target.dropGx, cx + 1);
+  assert.equal(target.dropGz, cz);
+
+  // 2. Excluded inserter ID (just dropped hero) is skipped to prevent AFK ping-pong
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx + 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      ins.id,
+      target
+    ),
+    false,
+    'Excluded inserter ID must not immediately grab the hero back'
+  );
+
+  // 3. Standing on drop side (without exclusion) also works and drops on empty pickup side
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx + 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    true
+  );
+  assert.equal(target.dropGx, cx - 1);
+  assert.equal(target.dropGz, cz);
+
+  // 4. Opposite drop tile occupied by chest -> falls back to empty side tile next to inserter
+  assert.equal(engine.placeMachine('wooden_chest', cx + 1, cz, 0).ok, true);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    true
+  );
+  assert.equal(target.dropGx, cx, 'Must fall back to empty flank tile when opposite tile is occupied');
+  assert.ok(target.dropGz === cz - 1 || target.dropGz === cz + 1);
+
+  // 5. All other reachable tiles occupied -> no empty space, must NOT pick up Capybara
+  assert.equal(engine.placeMachine('wooden_chest', cx, cz - 1, 0).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', cx, cz + 1, 0).ok, true);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Must NOT pick up Capybara when no empty adjacent tile is available'
+  );
+
+  // Clear one flank and verify busy inserter is skipped
+  engine.demolishAt(cx, cz - 1);
+  ins.holdingItem = 'iron_plate';
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Busy inserter holding an item must not pick up Capybara'
+  );
+  assert.equal(
+    engine.isInserterValidForHeroPickup(ins.id, cx, cz, 1),
+    false,
+    'Inserter holding an item is not valid for hero pickup'
+  );
+  ins.holdingItem = null;
+  assert.equal(engine.isInserterValidForHeroPickup(ins.id, cx, cz, 1), true);
+
+  // 6. Unpowered electric inserter far from power grid must NOT trigger
+  engine.demolishAt(cx, cz);
+  assert.equal(engine.placeMachine('inserter', cx, cz, 1).ok, true);
+  engine.step(0.05);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Unpowered electric inserter must not trigger playful hero pickup'
+  );
+});
+
+

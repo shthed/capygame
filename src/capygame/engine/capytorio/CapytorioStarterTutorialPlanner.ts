@@ -1931,7 +1931,7 @@ export function isHeroWalkTileSolid(
   }
   const m = engine.getMachineAt(gx, gz);
   if (!m) return false;
-  return isCapytorioMachineSolid(m.type);
+  return isCapytorioMachineSolid(m.type, m.variantItemId);
 }
 
 /**

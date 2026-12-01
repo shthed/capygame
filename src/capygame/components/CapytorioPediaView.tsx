@@ -15,6 +15,7 @@ import {
   Hammer,
   Info,
   MessageSquare,
+  Play,
   Search,
   Settings as SettingsIcon,
   Shield,
@@ -22,7 +23,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { formatAppVersionLabel } from '../config/appVersion';
+import { formatAppVersionLabel, resolveCapyGameReleaseChannel } from '../config/appVersion';
 import {
   CAPYTORIO_RECIPES,
   getCapytorioItemMeta,
@@ -37,6 +38,7 @@ import type {
 } from '../engine/CapytorioFactoryEngine';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
@@ -45,9 +47,10 @@ import {
 } from '../engine/CapytorioPedia';
 import {
   CAPYGAME_BUG_REPORT_URL,
+  CAPYGAME_OTHER_TUTORIALS,
   CAPYGAME_OVERVIEW_COPY,
-  CAPYGAME_TUTORIALS,
   CAPYTORIO_ATTRIBUTION_COPY,
+  CAPYTORIO_TUTORIALS,
   type CapyTutorial,
 } from '../engine/TutorialCatalog';
 import {
@@ -602,6 +605,17 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     >
                       {formatAppVersionLabel()}
                     </span>
+                    {(() => {
+                      const badge = resolveCapyGameReleaseChannel().badgeLabel;
+                      return badge ? (
+                        <span
+                          data-testid="about-channel-badge"
+                          className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40"
+                        >
+                          {badge}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <p className="text-xs text-[#9aa0ac] mt-0.5">
                     {CAPYGAME_OVERVIEW_COPY.subtitle}
@@ -621,37 +635,64 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                   </p>
                 </div>
 
-                {/* Direct Link to Tutorials Capypedia Entry */}
-                <button
-                  type="button"
-                  data-testid="about-open-tutorials-btn"
-                  onClick={() => {
-                    AudioService.playUiClick('tap');
-                    jumpTo(CAPYPEDIA_TUTORIALS_ENTRY_ID);
-                  }}
-                  className="w-full p-3 rounded-[2px] bg-[#1a1812] hover:bg-[#242016] border border-[#e58926]/55 hover:border-[#f4b054] text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-[2px] bg-[#2a2114] border border-[#e58926]/50 flex items-center justify-center shrink-0">
-                      <GraduationCap className="w-5 h-5 text-amber-300" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5 flex-wrap">
-                        <span>Interactive Tutorials</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30">
-                          {CAPYGAME_TUTORIALS.length} Guides
-                        </span>
+                {/* Direct Links to Capytorio Tutorials & CapyGame Tutorials */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="about-open-capytorio-tutorials-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      jumpTo(CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID);
+                    }}
+                    className="w-full p-3 rounded-[2px] bg-[#1a1812] hover:bg-[#242016] border border-[#e58926]/55 hover:border-[#f4b054] text-left transition-colors cursor-pointer flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-[2px] bg-[#2a2114] border border-[#e58926]/50 flex items-center justify-center shrink-0">
+                        <Factory className="w-5 h-5 text-amber-300" />
                       </div>
-                      <p className="text-[11px] text-[#b8bfcc] leading-snug mt-0.5">
-                        Open step-by-step walkthroughs for Infinite Zoom, Forest Games, Capytorio, and Starter Factory Autopilot.
-                      </p>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5 flex-wrap">
+                          <span>Capytorio Tutorials</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                            {CAPYTORIO_TUTORIALS.length} Guides
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b8bfcc] leading-snug mt-0.5">
+                          Smart Starter Factory, Coal Power Plant Autopilot &amp; factory basics.
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className="text-[11px] font-semibold text-amber-300 inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                    <span>Tutorials</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
+                    <ChevronRight className="w-4 h-4 text-amber-300 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="about-open-tutorials-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      jumpTo(CAPYPEDIA_TUTORIALS_ENTRY_ID);
+                    }}
+                    className="w-full p-3 rounded-[2px] bg-[#121822] hover:bg-[#182230] border border-sky-400/45 hover:border-sky-300 text-left transition-colors cursor-pointer flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-[2px] bg-[#152436] border border-sky-400/45 flex items-center justify-center shrink-0">
+                        <GraduationCap className="w-5 h-5 text-sky-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-sky-200 flex items-center gap-1.5 flex-wrap">
+                          <span>CapyGame Tutorials</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
+                            {CAPYGAME_OTHER_TUTORIALS.length} Guides
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b8bfcc] leading-snug mt-0.5">
+                          Infinite Zoom flight, Forest Games &amp; Capy-Snake, and Pilot Setup.
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-sky-300 shrink-0" />
+                  </button>
+                </div>
 
                 {/* Wube Software / Factorio & Frank Hamand / factorio-mapgen Attribution */}
                 <div
@@ -790,84 +831,131 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               </div>
             </div>
           ) : entry?.kind === 'tutorials' ? (
-            <div data-testid="capypedia-tutorials-entry" className="space-y-3">
-              {/* Tutorials Header & Quick Link Back to About */}
-              <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-[#2b2e35]">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-[2px] bg-[#111317] border border-[#3c4049] flex items-center justify-center shrink-0">
-                    <EntryIconView icon={entry.icon} size={26} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2
-                        data-testid="capytorio-pedia-title"
-                        className="text-sm sm:text-base font-bold text-[#f4b054] truncate"
-                      >
-                        {entry.title}
-                      </h2>
-                      <span className="px-1.5 py-0.5 rounded-[2px] bg-[#242832] border border-[#3b404d] text-[9px] font-mono uppercase text-[#b8bfcc]">
-                        {entry.categoryLabel}
-                      </span>
+            (() => {
+              const isCapytorioTutorialsPage =
+                entry.id === CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID;
+              const pageTutorials = isCapytorioTutorialsPage
+                ? CAPYTORIO_TUTORIALS
+                : CAPYGAME_OTHER_TUTORIALS;
+              const siblingEntryId = isCapytorioTutorialsPage
+                ? CAPYPEDIA_TUTORIALS_ENTRY_ID
+                : CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID;
+              const siblingLabel = isCapytorioTutorialsPage
+                ? 'CapyGame Tutorials'
+                : 'Capytorio Tutorials';
+
+              return (
+                <div
+                  data-testid="capypedia-tutorials-entry"
+                  data-tutorials-page={isCapytorioTutorialsPage ? 'capytorio' : 'capygame'}
+                  className="space-y-3"
+                >
+                  {/* Tutorials Header & Quick Navigation Between Tutorial Pages & About */}
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-[#2b2e35]">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-[2px] bg-[#111317] border border-[#3c4049] flex items-center justify-center shrink-0">
+                        {isCapytorioTutorialsPage ? (
+                          <Factory className="w-6 h-6 text-amber-400" />
+                        ) : (
+                          <EntryIconView icon={entry.icon} size={26} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2
+                            data-testid="capytorio-pedia-title"
+                            className="text-sm sm:text-base font-bold text-[#f4b054] truncate"
+                          >
+                            {entry.title}
+                          </h2>
+                          <span className="px-1.5 py-0.5 rounded-[2px] bg-[#242832] border border-[#3b404d] text-[9px] font-mono uppercase text-[#b8bfcc]">
+                            {entry.categoryLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#9aa0ac] mt-0.5">{entry.subtitle}</p>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-[#9aa0ac] mt-0.5">{entry.subtitle}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="tutorials-switch-group-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          jumpTo(siblingEntryId);
+                        }}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
+                      >
+                        {isCapytorioTutorialsPage ? (
+                          <GraduationCap className="w-3 h-3 text-sky-400 shrink-0" />
+                        ) : (
+                          <Factory className="w-3 h-3 text-amber-400 shrink-0" />
+                        )}
+                        <span>{siblingLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="tutorials-open-about-btn"
+                        onClick={() => {
+                          AudioService.playUiClick('tap');
+                          jumpTo(CAPYPEDIA_ABOUT_ENTRY_ID);
+                        }}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
+                      >
+                        <Info className="w-3 h-3 text-sky-400 shrink-0" />
+                        <span>About CapyGame</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#dce0e8] leading-relaxed">{entry.description}</p>
+
+                  {/* Interactive Tutorials Grid */}
+                  <div
+                    data-testid="about-tutorials-list"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                  >
+                    {pageTutorials.map((tut) => (
+                      <div
+                        key={tut.id}
+                        data-testid={`tutorial-card-${tut.id}`}
+                        className="flex flex-col justify-between p-3.5 rounded-[3px] bg-[#121418] border border-[#2c303a] text-left gap-3"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-xs sm:text-[13px] font-semibold text-zinc-100 leading-snug">
+                              {tut.title}
+                            </h3>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30 shrink-0">
+                              {tut.badge}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 leading-relaxed">
+                            {tut.summary}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/8">
+                          <span className="text-[11px] text-zinc-500 font-mono">
+                            {tut.durationLabel}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`start-tutorial-${tut.id}`}
+                            onClick={() => {
+                              AudioService.playUiClick('tap');
+                              onStartTutorial?.(tut);
+                            }}
+                            className="min-h-[32px] px-3 py-1.5 rounded-[3px] bg-amber-500 hover:bg-amber-400 active:scale-[0.98] text-slate-950 font-bold text-[11px] shadow-sm border border-amber-300/70 transition-all inline-flex items-center gap-1.5 shrink-0 cursor-pointer select-none"
+                          >
+                            <Play className="w-3 h-3 fill-current shrink-0" />
+                            <span>Start Tutorial</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  data-testid="tutorials-open-about-btn"
-                  onClick={() => {
-                    AudioService.playUiClick('tap');
-                    jumpTo(CAPYPEDIA_ABOUT_ENTRY_ID);
-                  }}
-                  className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
-                >
-                  <Info className="w-3 h-3 text-sky-400 shrink-0" />
-                  <span>About CapyGame</span>
-                </button>
-              </div>
-
-              <p className="text-xs text-[#dce0e8] leading-relaxed">{entry.description}</p>
-
-              {/* Interactive Tutorials Grid */}
-              <div
-                data-testid="about-tutorials-list"
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
-              >
-                {CAPYGAME_TUTORIALS.map((tut) => (
-                  <button
-                    key={tut.id}
-                    type="button"
-                    data-testid={`start-tutorial-${tut.id}`}
-                    onClick={() => {
-                      AudioService.playUiClick('tap');
-                      onStartTutorial?.(tut);
-                    }}
-                    className="flex flex-col justify-between p-3 rounded-[2px] bg-[#121418] border border-[#2c303a] hover:border-amber-400/60 hover:bg-[#191d24] text-left transition-colors cursor-pointer gap-2"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-zinc-100">
-                          {tut.title}
-                        </span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30 shrink-0">
-                          {tut.badge}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 leading-relaxed">
-                        {tut.summary}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-white/8">
-                      <span className="text-zinc-500 font-mono">{tut.durationLabel}</span>
-                      <span className="text-sky-300 font-medium inline-flex items-center gap-0.5">
-                        <span>Start Tutorial</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
+              );
+            })()
           ) : entry ? (
             <>
               {/* Live Tile Scan Context Bar (when Alt+Left-Clicked on the factory grid) */}

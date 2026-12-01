@@ -648,7 +648,8 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
       );
 
       // Run a short extra window to confirm steady-state Iron chest production
-      for (let i = 0; i < 120; i++) {
+      // (22s accounts for authentic 100-stack upstream Gear/Belt chests on long-belt seeds)
+      for (let i = 0; i < 220; i++) {
         engine.step(0.1);
       }
       const gearChest = engine.getMachineAt(plan.outputChests.ironGear.gx, plan.outputChests.ironGear.gz);

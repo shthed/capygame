@@ -190,3 +190,49 @@ test('Smart electric pole drag auto-spaces poles at max wire reach and drops pol
   assert.equal(engine.unpoweredMachineCount, 0, 'Auto-spaced pole drag must cover passed unpowered electric furnace');
   assert.equal(engine.electricNetwork.networks.length, 1, 'All auto-spaced poles must remain connected in a single network');
 });
+
+test('Landing Pad supplies 40 MW strictly while UFO is docked on it and drops to 0 MW when UFO takes off', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    assembling_machine_1: 1,
+    solar_panel: 4,
+  });
+
+  // Place an assembler inside the Landing Pad Substation supply zone
+  assert.equal(engine.placeMachine('assembling_machine_1', 4, 0, 0).ok, true);
+  engine.ufoDockedOnLandingPad = true;
+  engine.step(0.05);
+
+  const dockedSnap = engine.getElectricNetworkSnapshot(1);
+  assert.ok(dockedSnap);
+  assert.equal(dockedSnap.landingPadSupplyMw, 40, 'Docked UFO supplies 40 MW via Landing Pad');
+  assert.equal(dockedSnap.satisfaction01, 1, 'Base assembler is 100% powered while UFO is docked');
+  const dockedInspect = engine.inspectTileSnapshot(0, 0);
+  assert.equal(dockedInspect.landingPad?.powerSupplyMw, 40);
+
+  // Player boards UFO and takes off -> Landing Pad drops to 0 MW
+  engine.ufoDockedOnLandingPad = false;
+  engine.step(0.05);
+
+  const awaySnap = engine.getElectricNetworkSnapshot(1);
+  assert.ok(awaySnap);
+  assert.equal(awaySnap.landingPadSupplyMw, 0, 'Landing Pad supplies 0 MW after UFO takes off');
+  assert.equal(awaySnap.satisfaction01, 0, 'Without other generators, base loses power when UFO leaves');
+  const awayInspect = engine.inspectTileSnapshot(0, 0);
+  assert.equal(awayInspect.landingPad?.powerSupplyMw, 0);
+
+  // Adding Solar panels (or Coal Steam engines) on the same grid keeps the factory running while UFO is away!
+  assert.equal(engine.placeMachine('solar_panel', -6, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', -6, 4, 0).ok, true);
+  engine.step(0.05);
+  const backupSnap = engine.getElectricNetworkSnapshot(1);
+  assert.ok(backupSnap);
+  assert.equal(backupSnap.landingPadSupplyMw, 0);
+  assert.equal(backupSnap.satisfaction01, 1, 'Connected Solar/Coal generators keep base powered while UFO is away');
+
+  // Landing back on the Landing Pad immediately restores 40 MW reactor power
+  engine.ufoDockedOnLandingPad = true;
+  engine.step(0.05);
+  assert.equal(engine.getElectricNetworkSnapshot(1)?.landingPadSupplyMw, 40);
+});
+

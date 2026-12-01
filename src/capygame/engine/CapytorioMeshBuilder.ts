@@ -5362,6 +5362,12 @@ export class Capytorio3DRenderer {
             heldMount.scale.setScalar(1.0 / reachScale);
           }
 
+          const playfulHeroPose =
+            engine.heroPlayfulInserterPose.active &&
+            engine.heroPlayfulInserterPose.inserterId === m.id
+              ? engine.heroPlayfulInserterPose
+              : null;
+
           // Compute exact world-local target (tgtX, yWrist, tgtZ) in inserter's local space (-Z forward)
           const phase = m.inserterPhase ?? (m.holdingItem ? 'carrying' : m.armSwing > 0.01 ? 'returning' : 'idle_pickup');
           const defaultDist = reachTiles * CAPYTORIO_TILE_SIZE - 0.15;
@@ -5375,7 +5381,11 @@ export class Capytorio3DRenderer {
           let tgtZ = idleDist;
           let yWrist = 0.96 + (reachScale - 1.0) * 0.45;
 
-          if (phase === 'idle_pickup') {
+          if (playfulHeroPose) {
+            tgtX = playfulHeroPose.armLocalX;
+            yWrist = playfulHeroPose.armLocalY;
+            tgtZ = playfulHeroPose.armLocalZ;
+          } else if (phase === 'idle_pickup') {
             const relax = 1.0 - (m.armExtend ?? 0);
             tgtX = px * (1 - relax);
             tgtZ = idleDist + (pz - idleDist) * (1 - relax);
@@ -5447,7 +5457,7 @@ export class Capytorio3DRenderer {
           if (heldMeshesByShape) {
             let activeShape: CapytorioItemShape | null = null;
             let activeMat: THREE.MeshStandardMaterial | null = null;
-            if (m.holdingItem) {
+            if (m.holdingItem && !playfulHeroPose) {
               const meta = getCapytorioItemMeta(m.holdingItem);
               activeShape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
               activeMat = this.getCachedHeldItemMat(meta.colorHex);
@@ -5466,9 +5476,11 @@ export class Capytorio3DRenderer {
           const jawL = group.userData.jawL as THREE.Object3D | undefined;
           const jawR = group.userData.jawR as THREE.Object3D | undefined;
           if (jawL && jawR) {
-            const clamped = m.holdingItem !== null;
-            jawL.position.x = clamped ? -0.115 : -0.165;
-            jawR.position.x = clamped ? 0.115 : 0.165;
+            const clampingHero = Boolean(playfulHeroPose?.jawClamped);
+            const clamped = clampingHero || m.holdingItem !== null;
+            const jawOffset = clampingHero ? 0.145 : clamped ? 0.115 : 0.165;
+            jawL.position.x = -jawOffset;
+            jawR.position.x = jawOffset;
             jawL.rotation.z = clamped ? 0.18 : -0.12;
             jawR.rotation.z = clamped ? -0.18 : 0.12;
           }
@@ -5700,7 +5712,8 @@ export class Capytorio3DRenderer {
       );
       this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       const allowWater = engine.selectedTool === 'offshore_pump';
-      const allowReplaceBelts = resolvedGhost?.baseType === 'splitter';
+      const allowReplaceBelts =
+        resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
       const fits = engine.canFootprintFit(
         anchor.gx,
         anchor.gz,
