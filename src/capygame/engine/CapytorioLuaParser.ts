@@ -688,7 +688,9 @@ export function resolveCapytorioItemShape(
   if (
     id.includes('module') ||
     id === 'rocket_part' ||
-    id === 'repair_pack'
+    id === 'repair_pack' ||
+    id.includes('equipment') ||
+    id.includes('armor')
   ) {
     return 'module';
   }

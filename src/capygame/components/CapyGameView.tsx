@@ -1618,6 +1618,27 @@ export const CapyGameView: React.FC = () => {
           showToast(`Removed ${modName} to pocket`);
         }
       },
+      onSetRecipeQuality: (quality: string, gx?: number, gz?: number) => {
+        const ok = managerRef.current?.setCapytorioRecipeQuality(quality, gx, gz);
+        if (ok) {
+          showToast(`Recipe quality set to ${quality}`);
+        }
+      },
+      onSetMachineCircuitConfig: (gx: number, gz: number, patch: Record<string, unknown>) => {
+        managerRef.current?.setCapytorioMachineCircuitConfig(gx, gz, patch);
+      },
+      onSetLogisticChestConfig: (gx: number, gz: number, config: Record<string, unknown>) => {
+        managerRef.current?.setCapytorioLogisticChestConfig(gx, gz, config);
+      },
+      onEquipArmor: (armorId: string | null) => {
+        managerRef.current?.equipCapytorioArmor(armorId);
+      },
+      onInstallEquipmentModule: (moduleId: string, x: number, y: number) => {
+        managerRef.current?.installCapytorioEquipmentModule(moduleId, x, y);
+      },
+      onRemoveEquipmentModule: (index: number) => {
+        managerRef.current?.removeCapytorioEquipmentModule(index);
+      },
       onRepairMachine: (gx, gz) => {
         const res = managerRef.current?.repairCapytorioMachine(gx, gz);
         showToast(

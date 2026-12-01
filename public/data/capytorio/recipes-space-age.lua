@@ -68,7 +68,7 @@ data:extend({
     enabled = false,
     energy_required = 15,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 5 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -84,7 +84,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "quality-module", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -101,7 +101,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "quality-module-2", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -119,7 +119,7 @@ data:extend({
     enabled = false,
     energy_required = 5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "processing-unit", amount = 6 },
       { type = "item", name = "steel-plate", amount = 20 },
@@ -1030,7 +1030,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "boiler", amount = 2 },
       { type = "item", name = "heat-pipe", amount = 5 },

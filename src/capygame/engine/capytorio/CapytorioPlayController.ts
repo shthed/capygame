@@ -1613,6 +1613,157 @@ export class CapytorioPlayController {
     return removed;
   }
 
+  public setCapytorioRecipeQuality(quality: string, gx?: number, gz?: number): boolean {
+    if (!this.host.capytorioEngine) return false;
+    let ok = false;
+    if (typeof gx === 'number' && typeof gz === 'number') {
+      ok = this.host.capytorioEngine.setMachineRecipeQualityAt(gx, gz, quality as never);
+    } else {
+      ok = this.host.capytorioEngine.setSelectedRecipeQuality(quality as never);
+    }
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public connectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color: 'red' | 'green'
+  ): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.connectCircuitWireAt(gxA, gzA, gxB, gzB, color);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public disconnectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color?: 'red' | 'green'
+  ): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.disconnectCircuitWireAt(gxA, gzA, gxB, gzB, color);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public setCapytorioMachineCircuitConfig(gx: number, gz: number, patch: Record<string, unknown>): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.setMachineCircuitConfigAt(gx, gz, patch as never);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public setCapytorioLogisticChestConfig(gx: number, gz: number, config: Record<string, unknown>): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.setLogisticChestConfigAt(gx, gz, config as never);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public applyCapytorioDeconstructionPlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    filter?: { depletedMinersOnly?: boolean; entityVariants?: string[] }
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const count = this.host.capytorioEngine.applyDeconstructionPlanner(
+      minGx,
+      minGz,
+      maxGx,
+      maxGz,
+      filter
+    );
+    if (count > 0) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return count;
+  }
+
+  public applyCapytorioUpgradePlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    mappings: Array<{ fromVariant: string; toVariant: string }>
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const count = this.host.capytorioEngine.applyUpgradePlanner(
+      minGx,
+      minGz,
+      maxGx,
+      maxGz,
+      mappings
+    );
+    if (count > 0) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return count;
+  }
+
+  public equipCapytorioArmor(armorId: string | null): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.equipArmor(armorId as never);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public installCapytorioEquipmentModule(moduleId: string, x: number, y: number): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.installEquipmentModule(moduleId as never, x, y);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public removeCapytorioEquipmentModule(index: number): string | null {
+    if (!this.host.capytorioEngine) return null;
+    const removed = this.host.capytorioEngine.removeEquipmentModule(index);
+    if (removed) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return removed;
+  }
+
   public repairCapytorioMachine(
     gx: number,
     gz: number
@@ -2389,10 +2540,13 @@ export class CapytorioPlayController {
           )
         : 26;
     const capySwimSpeedMult = this.host.heroWaterSwimState.phase === 'swimming' ? 0.82 : 1.0;
+    const equipmentWalkMult =
+      this.host.capytorioEngine?.getHeroWalkSpeedMultiplierFromEquipment() ?? 1.0;
     const moveSpeed =
       computeCapytorioWalkSpeedForAltitude(walkAltitudeRadius, 10.5) *
       this.host.getEffectiveSpeedMultiplier() *
-      capySwimSpeedMult;
+      capySwimSpeedMult *
+      equipmentWalkMult;
 
     const tutorialRunner = this.host.capytorioStarterTutorial;
     const tutorialActive = tutorialRunner !== null && tutorialRunner.isRunning();
@@ -2758,13 +2912,18 @@ export class CapytorioPlayController {
       const heroWalkVx = (this.host.heroLocalPos.x - prevLx) * invDt;
       const heroWalkVz = (this.host.heroLocalPos.z - prevLz) * invDt;
       if (this.host.capytorioEngine) {
-        this.host.capytorioEngine.getBeltMomentumAtLocalPos(
-          prevLx,
-          prevLz,
-          _beltVelScratch,
-          heroWalkVx,
-          heroWalkVz
-        );
+        if (this.host.capytorioEngine.isHeroBeltImmune()) {
+          _beltVelScratch[0] = 0;
+          _beltVelScratch[1] = 0;
+        } else {
+          this.host.capytorioEngine.getBeltMomentumAtLocalPos(
+            prevLx,
+            prevLz,
+            _beltVelScratch,
+            heroWalkVx,
+            heroWalkVz
+          );
+        }
       }
 
       const hasWings = this.host.stats.activeMutations.includes('wings');

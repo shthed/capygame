@@ -1,0 +1,713 @@
+import {
+  getCapytorioItemStackSize,
+  type CapytorioItemId,
+} from '../CapytorioData';
+import {
+  CAPYTORIO_QUALITY_ORDER,
+  decodeQualityItemKey,
+  encodeQualityItemKey,
+  getCapytorioQualityIndex,
+  normalizeCapytorioQuality,
+  type CapytorioQualityId,
+} from './CapytorioQualitySystem';
+
+export type CircuitWireColor = 'red' | 'green';
+
+export interface CircuitWireLink {
+  machineIdA: number;
+  machineIdB: number;
+  color: CircuitWireColor;
+}
+
+export type CircuitComparator = '=' | '!=' | '<' | '>' | '<=' | '>=';
+
+export type ArithmeticOp = '+' | '-' | '*' | '/' | '%' | '^' | '<<' | '>>' | 'AND' | 'OR' | 'XOR';
+
+export type SelectorMode =
+  | 'select'
+  | 'count'
+  | 'random'
+  | 'stack_size'
+  | 'rocket_capacity'
+  | 'quality_filter'
+  | 'quality_transfer';
+
+export interface CircuitConditionConfig {
+  leftSignal: string; // item/fluid/virtual signal id or 'signal_anything' | 'signal_everything' | 'signal_each'
+  comparator: CircuitComparator;
+  rightSignal?: string | null;
+  rightConstant?: number;
+  logicOp?: 'AND' | 'OR';
+}
+
+export interface ConstantCombinatorConfig {
+  enabled: boolean;
+  signals: Array<{ signal: string; count: number }>;
+}
+
+export interface ArithmeticCombinatorConfig {
+  leftSignal?: string | null;
+  leftConstant?: number;
+  operation: ArithmeticOp;
+  rightSignal?: string | null;
+  rightConstant?: number;
+  outputSignal: string;
+}
+
+export interface DeciderCombinatorConfig {
+  conditions: CircuitConditionConfig[];
+  outputs: Array<{ signal: string; copyCountFromInput: boolean }>;
+}
+
+export interface SelectorCombinatorConfig {
+  mode: SelectorMode;
+  sortDescending?: boolean;
+  indexConstant?: number;
+  indexSignal?: string | null;
+  countOutputSignal?: string;
+  randomIntervalTicks?: number;
+  qualityFilter?: CapytorioQualityId;
+  qualityTargetSignal?: string;
+}
+
+export interface EntityCircuitBehavior {
+  enableDisable?: boolean;
+  condition?: CircuitConditionConfig;
+  readContents?: boolean;
+  setFilters?: boolean;
+  lampUseColors?: boolean;
+}
+
+export interface CircuitMachineRef {
+  id: number;
+  variantItemId?: string;
+  gx: number;
+  gz: number;
+  powerSatisfaction01?: number;
+  inputBuffer?: Partial<Record<CapytorioItemId, number>>;
+  outputBuffer?: Partial<Record<CapytorioItemId, number>>;
+  beltItems?: ReadonlyArray<{ item: CapytorioItemId; quality?: CapytorioQualityId }>;
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
+  circuitBehavior?: EntityCircuitBehavior;
+  circuitEnabled?: boolean;
+  lampColorHex?: number;
+}
+
+export const CIRCUIT_MAX_WIRE_REACH_TILES = 9;
+export const SIGNAL_EACH = 'signal_each';
+export const SIGNAL_ANYTHING = 'signal_anything';
+export const SIGNAL_EVERYTHING = 'signal_everything';
+
+function toInt32(n: number): number {
+  return Number.isFinite(n) ? n | 0 : 0;
+}
+
+function compareInt32(a: number, op: CircuitComparator, b: number): boolean {
+  switch (op) {
+    case '=':
+      return a === b;
+    case '!=':
+      return a !== b;
+    case '<':
+      return a < b;
+    case '>':
+      return a > b;
+    case '<=':
+      return a <= b;
+    case '>=':
+      return a >= b;
+  }
+}
+
+function computeArithmeticInt32(a: number, op: ArithmeticOp, b: number): number {
+  const ai = a | 0;
+  const bi = b | 0;
+  switch (op) {
+    case '+':
+      return (ai + bi) | 0;
+    case '-':
+      return (ai - bi) | 0;
+    case '*':
+      return Math.imul(ai, bi);
+    case '/':
+      return bi === 0 ? 0 : Math.trunc(ai / bi) | 0;
+    case '%':
+      return bi === 0 ? 0 : (ai % bi) | 0;
+    case '^':
+      return bi < 0 ? 0 : toInt32(Math.pow(ai, Math.min(31, bi)));
+    case '<<':
+      return (ai << (bi & 31)) | 0;
+    case '>>':
+      return (ai >> (bi & 31)) | 0;
+    case 'AND':
+      return (ai & bi) | 0;
+    case 'OR':
+      return (ai | bi) | 0;
+    case 'XOR':
+      return (ai ^ bi) | 0;
+  }
+}
+
+function isCombinatorVariant(v: string | undefined): boolean {
+  return (
+    v === 'constant_combinator' ||
+    v === 'arithmetic_combinator' ||
+    v === 'decider_combinator' ||
+    v === 'selector_combinator'
+  );
+}
+
+/**
+ * Factorio 2.0/2.1 Circuit Network solver with:
+ * - Free Red and Green wires (zero inventory cost)
+ * - Union-Find connected wire networks per color + wireless Radar per-surface channel
+ * - Signed 32-bit Int32 signal math with 1-tick double-buffered combinator latency
+ * - All 4 Combinators (Constant, Arithmetic, Decider 2.0 multi-condition, Selector 2.1)
+ * - Entity enable/disable, read_contents, set_filters, and Small Lamp color signals
+ */
+export class CapytorioCircuitNetwork {
+  public readonly wires: CircuitWireLink[] = [];
+  private readonly redNetworkByMachine = new Map<number, number>();
+  private readonly greenNetworkByMachine = new Map<number, number>();
+
+  // Double-buffered per-network Int32 signal maps (networkId -> signalId -> int32)
+  private readRed = new Map<number, Map<string, number>>();
+  private writeRed = new Map<number, Map<string, number>>();
+  private readGreen = new Map<number, Map<string, number>>();
+  private writeGreen = new Map<number, Map<string, number>>();
+
+  // Persistent 1-tick output buffer per combinator machineId
+  private readonly combinatorLastOutput = new Map<number, Map<string, number>>();
+  private readonly combinatorNextOutput = new Map<number, Map<string, number>>();
+  private readonly randomPickCache = new Map<number, { tick: number; signal: string; value: number }>();
+
+  // Scratch map reused per machine evaluation (zero per-tick allocations)
+  private readonly combinedSignalScratch = new Map<string, number>();
+  private readonly decodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
+  private topologyDirty = true;
+  private tickCounter = 0;
+
+  public markDirty(): void {
+    this.topologyDirty = true;
+  }
+
+  public getTickCounter(): number {
+    return this.tickCounter;
+  }
+
+  public connectWire(
+    machineIdA: number,
+    machineIdB: number,
+    color: CircuitWireColor
+  ): boolean {
+    if (machineIdA === machineIdB) return false;
+    const lo = Math.min(machineIdA, machineIdB);
+    const hi = Math.max(machineIdA, machineIdB);
+    for (let i = 0; i < this.wires.length; i++) {
+      const w = this.wires[i];
+      if (w.machineIdA === lo && w.machineIdB === hi && w.color === color) {
+        return false;
+      }
+    }
+    this.wires.push({ machineIdA: lo, machineIdB: hi, color });
+    this.topologyDirty = true;
+    return true;
+  }
+
+  public disconnectWire(
+    machineIdA: number,
+    machineIdB: number,
+    color: CircuitWireColor
+  ): boolean {
+    const lo = Math.min(machineIdA, machineIdB);
+    const hi = Math.max(machineIdA, machineIdB);
+    for (let i = 0; i < this.wires.length; i++) {
+      const w = this.wires[i];
+      if (w.machineIdA === lo && w.machineIdB === hi && w.color === color) {
+        this.wires.splice(i, 1);
+        this.topologyDirty = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public removeMachineWires(machineId: number): void {
+    let removed = false;
+    for (let i = this.wires.length - 1; i >= 0; i--) {
+      const w = this.wires[i];
+      if (w.machineIdA === machineId || w.machineIdB === machineId) {
+        this.wires.splice(i, 1);
+        removed = true;
+      }
+    }
+    this.combinatorLastOutput.delete(machineId);
+    this.combinatorNextOutput.delete(machineId);
+    this.randomPickCache.delete(machineId);
+    if (removed) this.topologyDirty = true;
+  }
+
+  public clearAllWires(): void {
+    this.wires.length = 0;
+    this.redNetworkByMachine.clear();
+    this.greenNetworkByMachine.clear();
+    this.readRed.clear();
+    this.writeRed.clear();
+    this.readGreen.clear();
+    this.writeGreen.clear();
+    this.combinatorLastOutput.clear();
+    this.combinatorNextOutput.clear();
+    this.randomPickCache.clear();
+    this.topologyDirty = true;
+  }
+
+  public getNetworkIdForMachine(machineId: number, color: CircuitWireColor): number {
+    return (color === 'red' ? this.redNetworkByMachine : this.greenNetworkByMachine).get(machineId) ?? 0;
+  }
+
+  public getSignalsForMachine(
+    machineId: number,
+    out: Map<string, number> = new Map()
+  ): Map<string, number> {
+    out.clear();
+    const redNet = this.redNetworkByMachine.get(machineId);
+    if (redNet) {
+      const m = this.readRed.get(redNet);
+      if (m) {
+        for (const [k, v] of m) {
+          if (v !== 0) out.set(k, v);
+        }
+      }
+    }
+    const greenNet = this.greenNetworkByMachine.get(machineId);
+    if (greenNet) {
+      const m = this.readGreen.get(greenNet);
+      if (m) {
+        for (const [k, v] of m) {
+          const sum = ((out.get(k) ?? 0) + v) | 0;
+          if (sum === 0) out.delete(k);
+          else out.set(k, sum);
+        }
+      }
+    }
+    return out;
+  }
+
+  public getSignalValueForMachine(machineId: number, signalId: string): number {
+    let sum = 0;
+    const redNet = this.redNetworkByMachine.get(machineId);
+    if (redNet) {
+      sum = (sum + (this.readRed.get(redNet)?.get(signalId) ?? 0)) | 0;
+    }
+    const greenNet = this.greenNetworkByMachine.get(machineId);
+    if (greenNet) {
+      sum = (sum + (this.readGreen.get(greenNet)?.get(signalId) ?? 0)) | 0;
+    }
+    return sum;
+  }
+
+  private rebuildTopology(machines: ReadonlyArray<CircuitMachineRef>): void {
+    this.redNetworkByMachine.clear();
+    this.greenNetworkByMachine.clear();
+
+    const buildColor = (color: CircuitWireColor, outMap: Map<number, number>) => {
+      const parent = new Map<number, number>();
+      const find = (x: number): number => {
+        let r = x;
+        while (parent.has(r) && parent.get(r)! !== r) {
+          r = parent.get(r)!;
+        }
+        let cur = x;
+        while (parent.has(cur) && parent.get(cur)! !== r) {
+          const nxt = parent.get(cur)!;
+          parent.set(cur, r);
+          cur = nxt;
+        }
+        return r;
+      };
+      const union = (a: number, b: number) => {
+        if (!parent.has(a)) parent.set(a, a);
+        if (!parent.has(b)) parent.set(b, b);
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent.set(rb, ra);
+      };
+
+      for (let i = 0; i < this.wires.length; i++) {
+        const w = this.wires[i];
+        if (w.color !== color) continue;
+        union(w.machineIdA, w.machineIdB);
+      }
+
+      // Wireless Radar per-surface channel: connect all powered radars on the surface
+      let firstRadarId = -1;
+      for (let i = 0; i < machines.length; i++) {
+        const m = machines[i];
+        if (m.variantItemId === 'radar' && (m.powerSatisfaction01 ?? 1) > 0) {
+          if (firstRadarId < 0) {
+            firstRadarId = m.id;
+            if (!parent.has(m.id)) parent.set(m.id, m.id);
+          } else {
+            union(firstRadarId, m.id);
+          }
+        }
+      }
+
+      // Assign dense network IDs (1..K)
+      const rootToNetId = new Map<number, number>();
+      let nextNetId = 1;
+      for (const id of parent.keys()) {
+        const r = find(id);
+        let netId = rootToNetId.get(r);
+        if (netId === undefined) {
+          netId = nextNetId++;
+          rootToNetId.set(r, netId);
+        }
+        outMap.set(id, netId);
+      }
+    };
+
+    buildColor('red', this.redNetworkByMachine);
+    buildColor('green', this.greenNetworkByMachine);
+    this.topologyDirty = false;
+  }
+
+  private addSignalToNet(
+    targetMap: Map<number, Map<string, number>>,
+    netId: number,
+    signalId: string,
+    delta: number
+  ): void {
+    const d = toInt32(delta);
+    if (d === 0 || netId <= 0) return;
+    let sigs = targetMap.get(netId);
+    if (!sigs) {
+      sigs = new Map<string, number>();
+      targetMap.set(netId, sigs);
+    }
+    const next = ((sigs.get(signalId) ?? 0) + d) | 0;
+    if (next === 0) sigs.delete(signalId);
+    else sigs.set(signalId, next);
+  }
+
+  private emitFromMachine(machineId: number, signalId: string, count: number): void {
+    const redNet = this.redNetworkByMachine.get(machineId);
+    if (redNet) this.addSignalToNet(this.writeRed, redNet, signalId, count);
+    const greenNet = this.greenNetworkByMachine.get(machineId);
+    if (greenNet) this.addSignalToNet(this.writeGreen, greenNet, signalId, count);
+  }
+
+  public evaluateCondition(
+    cond: CircuitConditionConfig,
+    signals: Map<string, number>
+  ): boolean {
+    const rhs =
+      cond.rightSignal && cond.rightSignal.length > 0
+        ? signals.get(cond.rightSignal) ?? 0
+        : toInt32(cond.rightConstant ?? 0);
+
+    if (cond.leftSignal === SIGNAL_ANYTHING) {
+      for (const v of signals.values()) {
+        if (v !== 0 && compareInt32(v, cond.comparator, rhs)) return true;
+      }
+      return false;
+    }
+    if (cond.leftSignal === SIGNAL_EVERYTHING) {
+      for (const v of signals.values()) {
+        if (v !== 0 && !compareInt32(v, cond.comparator, rhs)) return false;
+      }
+      return true;
+    }
+    const lhs = signals.get(cond.leftSignal) ?? 0;
+    return compareInt32(lhs, cond.comparator, rhs);
+  }
+
+  /**
+   * Advances the circuit network by 1 deterministic logic tick:
+   * 1. Publishes constant combinators, read_contents sensors, and prior-tick combinator outputs onto wire networks.
+   * 2. Evaluates all Arithmetic, Decider, and Selector combinators against the newly published network state
+   *    into `combinatorNextOutput` (taking effect on the NEXT tick -> authentic 1-tick delay).
+   * 3. Updates entity `circuitEnabled` flags and `small_lamp` signal colors.
+   */
+  public stepTick(machines: ReadonlyArray<CircuitMachineRef>): void {
+    this.tickCounter++;
+    if (this.topologyDirty) {
+      this.rebuildTopology(machines);
+    }
+
+    // Clear write buffers while reusing inner maps
+    for (const m of this.writeRed.values()) m.clear();
+    for (const m of this.writeGreen.values()) m.clear();
+
+    // 1. Publish sources onto write buffers
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      const hasWire =
+        this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
+      if (!hasWire) continue;
+
+      if (m.variantItemId === 'constant_combinator') {
+        const cfg = m.constantConfig;
+        if (cfg && cfg.enabled) {
+          for (let s = 0; s < cfg.signals.length; s++) {
+            const sig = cfg.signals[s];
+            if (sig.signal && sig.count !== 0) {
+              this.emitFromMachine(m.id, sig.signal, sig.count);
+            }
+          }
+        }
+      } else if (isCombinatorVariant(m.variantItemId)) {
+        // Emit previous tick's computed combinator output (1-tick latency)
+        const lastOut = this.combinatorLastOutput.get(m.id);
+        if (lastOut) {
+          for (const [sigId, val] of lastOut) {
+            this.emitFromMachine(m.id, sigId, val);
+          }
+        }
+      }
+
+      // Read entity contents if configured
+      if (m.circuitBehavior?.readContents) {
+        if (m.inputBuffer) {
+          for (const k in m.inputBuffer) {
+            const qty = m.inputBuffer[k] ?? 0;
+            if (qty > 0) this.emitFromMachine(m.id, k, Math.floor(qty));
+          }
+        }
+        if (m.outputBuffer) {
+          for (const k in m.outputBuffer) {
+            const qty = m.outputBuffer[k] ?? 0;
+            if (qty > 0) this.emitFromMachine(m.id, k, Math.floor(qty));
+          }
+        }
+        if (m.beltItems && m.beltItems.length > 0) {
+          for (let b = 0; b < m.beltItems.length; b++) {
+            const bi = m.beltItems[b];
+            const key = encodeQualityItemKey(bi.item, bi.quality);
+            this.emitFromMachine(m.id, key, 1);
+          }
+        }
+      }
+    }
+
+    // Swap read/write network buffers
+    const prevRed = this.readRed;
+    this.readRed = this.writeRed;
+    this.writeRed = prevRed;
+    const prevGreen = this.readGreen;
+    this.readGreen = this.writeGreen;
+    this.writeGreen = prevGreen;
+
+    // 2. Evaluate active combinators for next tick + entity control behaviors
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      const hasWire =
+        this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
+      if (!hasWire) {
+        m.circuitEnabled = true;
+        continue;
+      }
+
+      const signals = this.getSignalsForMachine(m.id, this.combinedSignalScratch);
+
+      if (m.variantItemId === 'arithmetic_combinator' && m.arithmeticConfig) {
+        const nextOut = this.getOrCreateCombinatorNextMap(m.id);
+        nextOut.clear();
+        if ((m.powerSatisfaction01 ?? 1) > 0) {
+          const cfg = m.arithmeticConfig;
+          const rhs =
+            cfg.rightSignal && cfg.rightSignal.length > 0
+              ? signals.get(cfg.rightSignal) ?? 0
+              : toInt32(cfg.rightConstant ?? 0);
+          if (cfg.leftSignal === SIGNAL_EACH) {
+            for (const [sigId, val] of signals) {
+              const res = computeArithmeticInt32(val, cfg.operation, rhs);
+              if (res !== 0) {
+                const targetSig = cfg.outputSignal === SIGNAL_EACH ? sigId : cfg.outputSignal;
+                nextOut.set(targetSig, ((nextOut.get(targetSig) ?? 0) + res) | 0);
+              }
+            }
+          } else {
+            const lhs =
+              cfg.leftSignal && cfg.leftSignal.length > 0
+                ? signals.get(cfg.leftSignal) ?? 0
+                : toInt32(cfg.leftConstant ?? 0);
+            const res = computeArithmeticInt32(lhs, cfg.operation, rhs);
+            if (res !== 0 && cfg.outputSignal) {
+              nextOut.set(cfg.outputSignal, res);
+            }
+          }
+        }
+      } else if (m.variantItemId === 'decider_combinator' && m.deciderConfig) {
+        const nextOut = this.getOrCreateCombinatorNextMap(m.id);
+        nextOut.clear();
+        if ((m.powerSatisfaction01 ?? 1) > 0) {
+          const cfg = m.deciderConfig;
+          if (cfg.conditions.length > 0) {
+            let passed = this.evaluateCondition(cfg.conditions[0], signals);
+            for (let c = 1; c < cfg.conditions.length; c++) {
+              const cond = cfg.conditions[c];
+              const cur = this.evaluateCondition(cond, signals);
+              passed = cond.logicOp === 'OR' ? passed || cur : passed && cur;
+            }
+            if (passed) {
+              for (let o = 0; o < cfg.outputs.length; o++) {
+                const outSpec = cfg.outputs[o];
+                if (!outSpec.signal) continue;
+                if (outSpec.signal === SIGNAL_EVERYTHING) {
+                  for (const [sigId, val] of signals) {
+                    if (val !== 0) nextOut.set(sigId, outSpec.copyCountFromInput ? val : 1);
+                  }
+                } else {
+                  const val = outSpec.copyCountFromInput ? signals.get(outSpec.signal) ?? 0 : 1;
+                  if (val !== 0) nextOut.set(outSpec.signal, val);
+                }
+              }
+            }
+          }
+        }
+      } else if (m.variantItemId === 'selector_combinator' && m.selectorConfig) {
+        const nextOut = this.getOrCreateCombinatorNextMap(m.id);
+        nextOut.clear();
+        if ((m.powerSatisfaction01 ?? 1) > 0) {
+          this.evaluateSelectorCombinator(m.id, m.selectorConfig, signals, nextOut);
+        }
+      }
+
+      // Entity enable/disable control condition
+      if (m.circuitBehavior?.enableDisable && m.circuitBehavior.condition) {
+        m.circuitEnabled = this.evaluateCondition(m.circuitBehavior.condition, signals);
+      } else {
+        m.circuitEnabled = true;
+      }
+
+      // Small lamp color signal evaluation (supports both 1-bit Factorio color signals and 24-bit RGB values)
+      if (m.variantItemId === 'small_lamp' && m.circuitBehavior?.lampUseColors) {
+        const r = Math.max(0, Math.min(255, signals.get('signal_red') ?? 0));
+        const g = Math.max(0, Math.min(255, signals.get('signal_green') ?? 0));
+        const b = Math.max(0, Math.min(255, signals.get('signal_blue') ?? 0));
+        if (r > 1 || g > 1 || b > 1) {
+          m.lampColorHex = (r << 16) | (g << 8) | b;
+        } else if (r === 1 && g === 0 && b === 0) {
+          m.lampColorHex = 0xef4444;
+        } else if (g === 1 && r === 0 && b === 0) {
+          m.lampColorHex = 0x22c55e;
+        } else if (b === 1 && r === 0 && g === 0) {
+          m.lampColorHex = 0x3b82f6;
+        } else if (r > 0 || g > 0 || b > 0) {
+          m.lampColorHex = ((r * 255) << 16) | ((g * 255) << 8) | (b * 255);
+        }
+      }
+    }
+
+    // 3. Commit combinatorNextOutput -> combinatorLastOutput for next tick
+    for (const [mId, nextMap] of this.combinatorNextOutput) {
+      let lastMap = this.combinatorLastOutput.get(mId);
+      if (!lastMap) {
+        lastMap = new Map<string, number>();
+        this.combinatorLastOutput.set(mId, lastMap);
+      }
+      lastMap.clear();
+      for (const [k, v] of nextMap) {
+        if (v !== 0) lastMap.set(k, v);
+      }
+    }
+  }
+
+  private getOrCreateCombinatorNextMap(machineId: number): Map<string, number> {
+    let map = this.combinatorNextOutput.get(machineId);
+    if (!map) {
+      map = new Map<string, number>();
+      this.combinatorNextOutput.set(machineId, map);
+    }
+    return map;
+  }
+
+  private evaluateSelectorCombinator(
+    machineId: number,
+    cfg: SelectorCombinatorConfig,
+    signals: Map<string, number>,
+    out: Map<string, number>
+  ): void {
+    const entries: Array<[string, number]> = [];
+    for (const [k, v] of signals) {
+      if (v !== 0) entries.push([k, v]);
+    }
+    if (entries.length === 0) return;
+
+    switch (cfg.mode) {
+      case 'count': {
+        const outSig = cfg.countOutputSignal || 'signal_C';
+        out.set(outSig, entries.length);
+        return;
+      }
+      case 'select': {
+        const desc = cfg.sortDescending !== false;
+        entries.sort((a, b) => (desc ? b[1] - a[1] : a[1] - b[1]));
+        const idx =
+          cfg.indexSignal && cfg.indexSignal.length > 0
+            ? Math.max(0, signals.get(cfg.indexSignal) ?? 0)
+            : Math.max(0, cfg.indexConstant ?? 0);
+        if (idx < entries.length) {
+          out.set(entries[idx][0], entries[idx][1]);
+        }
+        return;
+      }
+      case 'random': {
+        const interval = Math.max(1, cfg.randomIntervalTicks ?? 60);
+        const cached = this.randomPickCache.get(machineId);
+        if (cached && this.tickCounter - cached.tick < interval && signals.has(cached.signal)) {
+          out.set(cached.signal, signals.get(cached.signal) ?? cached.value);
+          return;
+        }
+        const pickIdx = (this.tickCounter * 2654435761 >>> 0) % entries.length;
+        const [sig, val] = entries[pickIdx];
+        this.randomPickCache.set(machineId, { tick: this.tickCounter, signal: sig, value: val });
+        out.set(sig, val);
+        return;
+      }
+      case 'stack_size': {
+        for (let i = 0; i < entries.length; i++) {
+          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+          out.set(entries[i][0], getCapytorioItemStackSize(decoded.itemId));
+        }
+        return;
+      }
+      case 'rocket_capacity': {
+        // Standard Space Age 1,000 kg rocket payload divided by default item stack weight
+        for (let i = 0; i < entries.length; i++) {
+          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+          const stack = getCapytorioItemStackSize(decoded.itemId);
+          out.set(entries[i][0], Math.max(1, Math.min(1000, stack * 10)));
+        }
+        return;
+      }
+      case 'quality_filter': {
+        const targetQ = normalizeCapytorioQuality(cfg.qualityFilter);
+        for (let i = 0; i < entries.length; i++) {
+          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+          if (decoded.quality === targetQ) {
+            out.set(entries[i][0], entries[i][1]);
+          }
+        }
+        return;
+      }
+      case 'quality_transfer': {
+        // Transfers highest input signal's quality onto cfg.qualityTargetSignal
+        let bestQIdx = 0;
+        for (let i = 0; i < entries.length; i++) {
+          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+          const qIdx = getCapytorioQualityIndex(decoded.quality);
+          if (qIdx > bestQIdx) bestQIdx = qIdx;
+        }
+        const targetBase = cfg.qualityTargetSignal || decodeQualityItemKey(entries[0][0], this.decodeScratch).itemId;
+        const outKey = encodeQualityItemKey(targetBase, CAPYTORIO_QUALITY_ORDER[bestQIdx]);
+        out.set(outKey, 1);
+        return;
+      }
+    }
+  }
+}

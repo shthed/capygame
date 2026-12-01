@@ -225,6 +225,12 @@ export interface CapytorioHudProps {
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
+  onSetRecipeQuality?: (quality: string, gx?: number, gz?: number) => void;
+  onSetMachineCircuitConfig?: (gx: number, gz: number, patch: Record<string, unknown>) => void;
+  onSetLogisticChestConfig?: (gx: number, gz: number, config: Record<string, unknown>) => void;
+  onEquipArmor?: (armorId: string | null) => void;
+  onInstallEquipmentModule?: (moduleId: string, x: number, y: number) => void;
+  onRemoveEquipmentModule?: (index: number) => void;
   onRepairMachine?: (gx: number, gz: number) => void;
   onApplyMapGen?: (
     config: CapytorioMapGenConfig,
@@ -446,6 +452,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onFlushFluidAt,
   onInstallModule,
   onRemoveModule,
+  onSetRecipeQuality,
+  onSetMachineCircuitConfig,
   onRepairMachine,
   onApplyMapGen,
   onDownloadSaveBackup,
@@ -1641,6 +1649,147 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         )}
                       </div>
                     )}
+
+                    {/* Thermal Heat Network (Nuclear Reactor / Heat Pipe / Heat Exchanger / Heating Tower) */}
+                    {typeof inspectedTile?.machine?.temperatureC === 'number' && (
+                      <div
+                        data-testid="capytorio-modal-heat"
+                        className={`rounded-[2px] p-2 space-y-1 ${FACTORIO_WELL}`}
+                      >
+                        <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#fb923c]">
+                          <span>Thermal Heat</span>
+                          <span className="font-mono text-[10px] text-[#fde68a]">
+                            {Math.round(inspectedTile.machine.temperatureC)}°C / 1000°C
+                            {typeof inspectedTile.machine.heatNeighborBonus === 'number' &&
+                            inspectedTile.machine.heatNeighborBonus > 0
+                              ? ` · +${Math.round(inspectedTile.machine.heatNeighborBonus * 100)}% neighbor`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full bg-[#090b0e] border border-[#2c303a] overflow-hidden">
+                          <div
+                            className="h-full transition-[width] duration-150"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, Math.round(((inspectedTile.machine.temperatureC - 15) / 985) * 100)))}%`,
+                              backgroundColor:
+                                inspectedTile.machine.temperatureC >= 500 ? '#f97316' : '#b45309',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Factorio 2.0 Recipe Quality Picker (visible once Quality is unlocked) */}
+                    {inspected.type === 'assembler' &&
+                      onSetRecipeQuality &&
+                      snap.maxUnlockedQuality &&
+                      snap.maxUnlockedQuality !== 'normal' && (
+                        <div
+                          data-testid="capytorio-modal-quality-picker"
+                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                        >
+                          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
+                            <span>Recipe Quality</span>
+                            <span className="font-mono text-[9px] text-[#e2e8f0] capitalize">
+                              {inspectedTile?.machine?.recipeQuality ?? 'normal'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {(
+                              [
+                                { id: 'normal', label: 'Normal', color: '#94a3b8' },
+                                { id: 'uncommon', label: 'Uncommon', color: '#22c55e' },
+                                { id: 'rare', label: 'Rare', color: '#38bdf8' },
+                                { id: 'epic', label: 'Epic', color: '#c084fc' },
+                                { id: 'legendary', label: 'Legendary', color: '#f59e0b' },
+                              ] as const
+                            ).map((q, qIdx) => {
+                              const maxIdx = ['normal', 'uncommon', 'rare', 'epic', 'legendary'].indexOf(
+                                snap.maxUnlockedQuality ?? 'normal'
+                              );
+                              if (qIdx > maxIdx) return null;
+                              const activeQ = (inspectedTile?.machine?.recipeQuality ?? 'normal') === q.id;
+                              return (
+                                <button
+                                  key={q.id}
+                                  type="button"
+                                  data-testid={`capytorio-quality-btn-${q.id}`}
+                                  onClick={() => onSetRecipeQuality(q.id, inspected.gx, inspected.gz)}
+                                  className={`px-2 py-0.5 rounded-[2px] border text-[9.5px] font-semibold transition-colors ${
+                                    activeQ
+                                      ? 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5]'
+                                      : 'bg-[#181b21] border-[#30343e] text-[#cbd5e1] hover:bg-[#232730]'
+                                  }`}
+                                >
+                                  <span
+                                    className="inline-block w-2 h-2 rounded-full mr-1 align-middle"
+                                    style={{ backgroundColor: q.color }}
+                                  />
+                                  {q.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Circuit Network Signals & Combinator Controls */}
+                    {inspectedTile?.machine &&
+                      (inspectedTile.machine.variantItemId === 'constant_combinator' ||
+                        inspectedTile.machine.variantItemId === 'arithmetic_combinator' ||
+                        inspectedTile.machine.variantItemId === 'decider_combinator' ||
+                        inspectedTile.machine.variantItemId === 'selector_combinator' ||
+                        inspectedTile.machine.variantItemId === 'small_lamp' ||
+                        (inspectedTile.machine.circuitSignals &&
+                          Object.keys(inspectedTile.machine.circuitSignals).length > 0)) && (
+                        <div
+                          data-testid="capytorio-modal-circuit"
+                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                        >
+                          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#4ade80]">
+                            <span>Circuit Network</span>
+                            {inspectedTile.machine.variantItemId === 'constant_combinator' &&
+                              onSetMachineCircuitConfig && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cur = inspectedTile.machine?.constantConfig ?? {
+                                      enabled: true,
+                                      signals: [],
+                                    };
+                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                      constantConfig: { ...cur, enabled: !cur.enabled },
+                                    });
+                                  }}
+                                  className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0]"
+                                >
+                                  {inspectedTile.machine.constantConfig?.enabled === false
+                                    ? 'Disabled'
+                                    : 'Enabled'}
+                                </button>
+                              )}
+                          </div>
+                          {inspectedTile.machine.circuitSignals &&
+                          Object.keys(inspectedTile.machine.circuitSignals).length > 0 ? (
+                            <div className="flex flex-wrap gap-1 text-[9.5px] font-mono">
+                              {Object.entries(inspectedTile.machine.circuitSignals)
+                                .slice(0, 12)
+                                .map(([sig, val]) => (
+                                  <span
+                                    key={sig}
+                                    className="px-1.5 py-0.5 rounded-[2px] bg-[#111419] border border-[#2c303a] text-[#e2e8f0]"
+                                  >
+                                    {sig.replace(/^signal_/, '')}: {val}
+                                  </span>
+                                ))}
+                            </div>
+                          ) : (
+                            <div className="text-[9.5px] text-[#8e95a2]">
+                              No active circuit signals on connected red/green wire networks.
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                     {/* Fluid System Gauges & Flush Fluid Controls */}
                     {inspectedTile?.machine?.fluidBoxes &&

@@ -937,6 +937,53 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
+                {/* Thermal Heat Network Readout (Nuclear Reactor / Heat Pipe / Heat Exchanger / Heating Tower) */}
+                {typeof m.temperatureC === 'number' && (
+                  <div
+                    data-testid="capytorio-info-heat"
+                    className="pt-1 border-t border-[#242730] space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums">
+                      <span className="text-[#fb923c] font-semibold">Heat</span>
+                      <span className="text-[#fde68a]">
+                        {Math.round(m.temperatureC)}°C / 1000°C
+                        {typeof m.heatNeighborBonus === 'number' && m.heatNeighborBonus > 0
+                          ? ` · +${Math.round(m.heatNeighborBonus * 100)}%`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">
+                      <div
+                        className="h-full transition-[width] duration-150"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, Math.round(((m.temperatureC - 15) / 985) * 100)))}%`,
+                          backgroundColor: m.temperatureC >= 500 ? '#f97316' : '#b45309',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Circuit Network Signal Readout */}
+                {m.circuitSignals && Object.keys(m.circuitSignals).length > 0 && (
+                  <div
+                    data-testid="capytorio-info-circuit-signals"
+                    className="pt-1 border-t border-[#242730] flex flex-wrap items-center gap-1 text-[8px] font-mono"
+                  >
+                    <span className="text-[#4ade80] font-semibold">Circuit:</span>
+                    {Object.entries(m.circuitSignals)
+                      .slice(0, 6)
+                      .map(([sig, val]) => (
+                        <span
+                          key={sig}
+                          className="px-1 py-0.5 rounded bg-[#14171d] border border-[#2c303a] text-[#e2e8f0]"
+                        >
+                          {sig.replace(/^signal_/, '')}: {val}
+                        </span>
+                      ))}
+                  </div>
+                )}
+
                 {/* Fluid System Gauges (Factorio 2.0/2.1 Segments) */}
                 {m.fluidBoxes && m.fluidBoxes.length > 0 && (
                   <div

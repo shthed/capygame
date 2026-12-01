@@ -1271,7 +1271,10 @@ data:extend({
     ingredients = {
       { type = "item", name = "uranium-ore", amount = 10 },
     },
-    results = { { type = "item", name = "uranium-235", amount = 1 } },
+    results = {
+      { type = "item", name = "uranium-235", amount = 1, probability = 0.007 },
+      { type = "item", name = "uranium-238", amount = 1, probability = 0.993 },
+    },
   },
   -- Stage 3: uranium-238 substituted with uranium-ore until multi-output uranium-processing
   {
@@ -1787,7 +1790,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 10 },
       { type = "item", name = "copper-plate", amount = 20 },
@@ -1803,7 +1806,7 @@ data:extend({
     enabled = false,
     energy_required = 3,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 10 },
       { type = "item", name = "copper-plate", amount = 100 },
@@ -1822,7 +1825,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "uranium-235", amount = 40 },
       { type = "item", name = "uranium-238", amount = 5 },
@@ -1842,7 +1845,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "depleted-uranium-fuel-cell", amount = 5 } },
     results = { { type = "item", name = "uranium-238", amount = 3 } },
   },
@@ -1872,7 +1875,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "speed-module", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1889,7 +1892,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "speed-module-2", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1907,7 +1910,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "efficiency-module", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1924,7 +1927,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "efficiency-module-2", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1942,7 +1945,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "productivity-module", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1959,7 +1962,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "productivity-module-2", amount = 4 },
       { type = "item", name = "advanced-circuit", amount = 5 },
@@ -1977,7 +1980,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-chest", amount = 1 },
       { type = "item", name = "electronic-circuit", amount = 3 },
@@ -1994,7 +1997,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-chest", amount = 1 },
       { type = "item", name = "electronic-circuit", amount = 3 },
@@ -2011,7 +2014,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-chest", amount = 1 },
       { type = "item", name = "electronic-circuit", amount = 3 },
@@ -2078,7 +2081,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "copper-cable", amount = 5 },
       { type = "item", name = "electronic-circuit", amount = 5 },
@@ -2094,7 +2097,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "copper-cable", amount = 5 },
       { type = "item", name = "electronic-circuit", amount = 5 },
@@ -2110,7 +2113,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "copper-cable", amount = 5 },
       { type = "item", name = "electronic-circuit", amount = 2 },
@@ -2126,7 +2129,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "decider-combinator", amount = 5 },
       { type = "item", name = "advanced-circuit", amount = 2 },
@@ -2159,7 +2162,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 1 },
       { type = "item", name = "copper-cable", amount = 3 },
@@ -2371,7 +2374,7 @@ data:extend({
     enabled = false,
     energy_required = 20,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "processing-unit", amount = 40 },
       { type = "item", name = "electric-engine-unit", amount = 20 },
@@ -2388,7 +2391,7 @@ data:extend({
     enabled = false,
     energy_required = 25,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "efficiency-module-2", amount = 25 },
       { type = "item", name = "speed-module-2", amount = 25 },
@@ -2407,7 +2410,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "solar-panel", amount = 1 },
       { type = "item", name = "advanced-circuit", amount = 2 },
@@ -2424,7 +2427,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "processing-unit", amount = 200 },
       { type = "item", name = "low-density-structure", amount = 50 },
@@ -2441,7 +2444,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "processing-unit", amount = 10 },
       { type = "item", name = "electric-engine-unit", amount = 30 },
@@ -2458,7 +2461,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "advanced-circuit", amount = 10 },
       { type = "item", name = "iron-gear-wheel", amount = 40 },
@@ -2476,7 +2479,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "battery", amount = 5 },
       { type = "item", name = "steel-plate", amount = 10 },
@@ -2537,5 +2540,55 @@ data:extend({
       { type = "fluid", name = "light-oil", amount = 20 },
       { type = "fluid", name = "petroleum-gas", amount = 10 },
     },
+  },
+  {
+    type = "recipe",
+    name = "belt-immunity-equipment",
+    capytorio_label = "Belt immunity equipment",
+    categories = { "crafting" },
+    subgroup = "equipment",
+    enabled = false,
+    energy_required = 10,
+    pocket_craftable = true,
+    capytorio_status = "live",
+    ingredients = {
+      { type = "item", name = "advanced-circuit", amount = 5 },
+      { type = "item", name = "steel-plate", amount = 10 },
+    },
+    results = { { type = "item", name = "belt-immunity-equipment", amount = 1 } },
+  },
+  {
+    type = "recipe",
+    name = "battery-mk2-equipment",
+    capytorio_label = "Personal battery MK2",
+    categories = { "crafting" },
+    subgroup = "equipment",
+    enabled = false,
+    energy_required = 10,
+    pocket_craftable = true,
+    capytorio_status = "live",
+    ingredients = {
+      { type = "item", name = "battery-equipment", amount = 10 },
+      { type = "item", name = "processing-unit", amount = 15 },
+      { type = "item", name = "low-density-structure", amount = 5 },
+    },
+    results = { { type = "item", name = "battery-mk2-equipment", amount = 1 } },
+  },
+  {
+    type = "recipe",
+    name = "personal-roboport-mk2-equipment",
+    capytorio_label = "Personal roboport MK2",
+    categories = { "crafting" },
+    subgroup = "equipment",
+    enabled = false,
+    energy_required = 20,
+    pocket_craftable = true,
+    capytorio_status = "live",
+    ingredients = {
+      { type = "item", name = "personal-roboport-equipment", amount = 5 },
+      { type = "item", name = "processing-unit", amount = 100 },
+      { type = "item", name = "low-density-structure", amount = 20 },
+    },
+    results = { { type = "item", name = "personal-roboport-mk2-equipment", amount = 1 } },
   },
 })

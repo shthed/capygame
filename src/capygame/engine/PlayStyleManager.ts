@@ -7937,6 +7937,84 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.removeCapytorioModule(gx, gz, slotIndex) : null;
   }
 
+  public setCapytorioRecipeQuality(quality: string, gx?: number, gz?: number): boolean {
+    return this.capytorioController ? this.capytorioController.setCapytorioRecipeQuality(quality, gx, gz) : false;
+  }
+
+  public connectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color: 'red' | 'green'
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.connectCapytorioCircuitWire(gxA, gzA, gxB, gzB, color)
+      : false;
+  }
+
+  public disconnectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color?: 'red' | 'green'
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.disconnectCapytorioCircuitWire(gxA, gzA, gxB, gzB, color)
+      : false;
+  }
+
+  public setCapytorioMachineCircuitConfig(gx: number, gz: number, patch: Record<string, unknown>): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setCapytorioMachineCircuitConfig(gx, gz, patch)
+      : false;
+  }
+
+  public setCapytorioLogisticChestConfig(gx: number, gz: number, config: Record<string, unknown>): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setCapytorioLogisticChestConfig(gx, gz, config)
+      : false;
+  }
+
+  public applyCapytorioDeconstructionPlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    filter?: { depletedMinersOnly?: boolean; entityVariants?: string[] }
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.applyCapytorioDeconstructionPlanner(minGx, minGz, maxGx, maxGz, filter)
+      : 0;
+  }
+
+  public applyCapytorioUpgradePlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    mappings: Array<{ fromVariant: string; toVariant: string }>
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.applyCapytorioUpgradePlanner(minGx, minGz, maxGx, maxGz, mappings)
+      : 0;
+  }
+
+  public equipCapytorioArmor(armorId: string | null): boolean {
+    return this.capytorioController ? this.capytorioController.equipCapytorioArmor(armorId) : false;
+  }
+
+  public installCapytorioEquipmentModule(moduleId: string, x: number, y: number): boolean {
+    return this.capytorioController
+      ? this.capytorioController.installCapytorioEquipmentModule(moduleId, x, y)
+      : false;
+  }
+
+  public removeCapytorioEquipmentModule(index: number): string | null {
+    return this.capytorioController ? this.capytorioController.removeCapytorioEquipmentModule(index) : null;
+  }
+
   public repairCapytorioMachine(gx: number, gz: number): { ok: boolean; reason?: string; restored: number; overclockSec: number } {
     return this.capytorioController ? this.capytorioController.repairCapytorioMachine(gx, gz) : { ok: false, reason: 'Capytorio loading', restored: 0, overclockSec: 0 };
   }

@@ -139,8 +139,11 @@ test('Phase 0A: all 22 Factorio 2.1.25 Base + Space Age fluids, dynamic barrels,
 });
 
 test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, quality tiers, triggers & Sausage Dogs', () => {
-  // Active live gameplay compatibility preserved
-  assert.equal(CAPYTORIO_RECIPES.length, 114, 'Live active recipe count preserved at 114');
+  // Active live gameplay compatibility preserved (Phase 0A + Milestone 1 Phase 1-2 live promotions)
+  assert.ok(
+    CAPYTORIO_RECIPES.length >= 140,
+    `Expected >= 140 live active recipes after Milestone 1 promotions, got ${CAPYTORIO_RECIPES.length}`
+  );
   assert.equal(CAPYTORIO_TECHS.length, 41, 'Live active tech count preserved at 41');
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
