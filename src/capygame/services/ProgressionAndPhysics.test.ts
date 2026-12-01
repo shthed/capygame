@@ -2568,19 +2568,31 @@ test('v1.11.0 Rationalised Capytorio Top Line, Menu-Hidden World/Alt, and Dedica
     'CapytorioHud must not keep World floating onscreen outside the Menu'
   );
 
-  // 2. CapyGameView places Tech, Capytoriopedia/Help, and Menu along the single top line, and hides World & Alt inside the expanded Menu
+  // 2. CapyGameView uses one consistent floating pill top-right cluster (Tech, Help, Menu)
+  //    and tucks World & Alt cleanly inside the unified top-menu-dropdown (zero second-row menu strip or duplicate Factory Settings button)
   assert.ok(
-    viewSrc.includes('data-testid="collapsed-top-right-bar"') &&
+    viewSrc.includes('data-testid="unified-top-bar"') &&
+      viewSrc.includes('data-testid="collapsed-top-right-bar"') &&
       viewSrc.includes('data-testid="capytorio-drawer-tech-btn"') &&
       viewSrc.includes('data-testid="capytorio-drawer-pedia-btn"') &&
       viewSrc.includes('data-testid="reveal-top-bar-btn"'),
-    'CapyGameView must render Tech, Capytoriopedia/Help, and Menu together along the single top line'
+    'CapyGameView must render Tech, Capypedia/Help, and Menu together along the single floating top pill line'
   );
   assert.ok(
-    viewSrc.includes('data-testid="capytorio-menu-strip"') &&
+    viewSrc.includes('data-testid="top-menu-dropdown"') &&
       viewSrc.includes('data-testid="capytorio-drawer-worldgen-btn"') &&
       viewSrc.includes('data-testid="capytorio-alt-mode-btn"'),
-    'CapyGameView must place World and Alt inside the expanded Menu strip'
+    'CapyGameView must place World and Alt inside the unified top-menu-dropdown'
+  );
+  assert.equal(
+    viewSrc.includes('data-testid="capytorio-menu-strip"'),
+    false,
+    'CapyGameView must not render a second dangling capytorio-menu-strip below the top bar'
+  );
+  assert.equal(
+    viewSrc.includes('data-testid="capytorio-menu-settings-btn"'),
+    false,
+    'CapyGameView must not duplicate Settings as a separate Factory Settings pill'
   );
 
   // 3. Dedicated Capytorio tab in CapySettingsModal houses all Capytorio game settings

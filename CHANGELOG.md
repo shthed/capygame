@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.35.1] - 2026-12-01
+
+- Rationalised the top menu bar across all 3 modes (`CapyGameView.tsx`, `ProgressionAndPhysics.test.ts`, `scripts/test-capygame.mjs`) into one consistent dark-glass floating pill cluster (`Tech`, `Help`, `Menu` in Capytorio; `Scale`/`Island`, `Help`, `Menu` in Infinite Zoom and Forest Games) paired with a compact right-aligned dropdown menu (`top-menu-dropdown`): eliminates the split collapsed-pills vs full-width solid header bar flip, removes the dangling second-row `World / Alt / Factory Settings` strip and duplicate Help/Settings controls (routing `Settings` directly to the Capytorio tab while in Capytorio), supports click-outside and hardware Back dismissal, and keeps the Undo button and entity inspector panels rock-steady with zero vertical jump.
+
 ## [1.35.0] - 2026-11-30
 
 - Added the standalone interactive **Coal Power Plant (Autopilot)** tutorial in Capypedia (`CapytorioCoalPowerTutorialPlanner.ts`, `CapytorioCoalPowerTutorialRunner.ts`, `TutorialCatalog.ts`, `CapytorioTutorialDirectorBar.tsx`, `PlayStyleManager.ts`, `CapyGameView.tsx`): watches your Capybara survey shoreline Water and Coal, build a compact 4-orientation `1 Offshore pump -> 2 Boilers -> 4 Steam engines` (`3.6 MW`) self-starting plant with smart `Pipe` + `Pipe to ground` obstacle jumping, `2` blackout-proof `Burner mining drill`s, and `2` `Burner inserter`s, kick-start `165 C` Steam, and run a `Small electric pole` relay chain back to the main factory / UFO grid.
