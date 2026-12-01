@@ -7141,6 +7141,7 @@ export const CapyGameView: React.FC = () => {
               onSetSpeed={(speed: StarterTutorialSpeed) =>
                 managerRef.current?.setCapytorioStarterTutorialSpeed(speed)
               }
+              onUndoStep={() => capytorioHudActions.onUndoAction()}
               onRetry={() => {
                 handleStartCapytorioStarterAutopilot(
                   starterTutorialSnap.tutorialId ?? 'starter_factory'

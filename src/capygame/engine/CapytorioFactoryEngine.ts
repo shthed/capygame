@@ -4104,6 +4104,10 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
+  public getUndoCount(): number {
+    return this.undoStack.length;
+  }
+
   public undoLastAction(): { ok: boolean; label: string; changedCount: number } {
     if (this.activeHistoryBatch) {
       this.commitHistoryBatch();

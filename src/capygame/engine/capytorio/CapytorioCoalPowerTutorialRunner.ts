@@ -55,6 +55,10 @@ import {
 } from './CapytorioCoalPowerTutorialPlanner';
 import {
   computeRawMaterialsForItem,
+  computeTutorialActionCooldownDt,
+  computeTutorialReadingHoldSec,
+  isComplexTutorialMachineType,
+  isValidStarterTutorialSpeed,
   type CapytorioAutopilotRunner,
   type StarterTutorialBeaconKind,
   type StarterTutorialCoalPowerTelemetry,
@@ -139,13 +143,22 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private machinesPlaced: number = 0;
   private oreHandMined: number = 0;
 
-  // Walk path & action pacing state
+  // Walk path, action pacing, reading pauses & step undo checkpoints
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
   private walkGoalTile: GridCoord | null = null;
   private actionCooldown: number = 0;
+  private readHoldSec: number = 0;
   private verifyElapsed: number = 0;
   private handMineDone: number = 0;
+  private currentActionHistoryStart: number = 0;
+  private undoSteps: Array<{
+    phaseIndex: number;
+    actionIndex: number;
+    machinesPlaced: number;
+    actionLabel: string;
+    historyCountBefore: number;
+  }> = [];
 
   // Active drag state
   private dragCursorIdx: number = 0;
@@ -190,7 +203,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.blockedReason = null;
-    this.prepareCurrentAction();
+    this.prepareCurrentAction(true);
     const snap = this.getSnapshot();
     this.host.onPhaseAdvanced?.(0, this.plan.phases[0]?.title ?? 'Coal Power Plant');
     this.host.onSnapshotChanged?.(snap);
@@ -198,6 +211,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   public pause(): void {
+    this.engine.commitHistoryBatch();
     if (this.status === 'running') {
       this.status = 'paused';
       this.clearWalk();
@@ -206,6 +220,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   public pauseByManualInput(): void {
+    this.engine.commitHistoryBatch();
     if (this.status === 'running') {
       this.status = 'paused_by_input';
       this.clearWalk();
@@ -222,17 +237,88 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   public setSpeed(speed: StarterTutorialSpeed): void {
+    if (!isValidStarterTutorialSpeed(speed)) return;
     this.speed = speed;
+    if (speed >= 4) {
+      this.readHoldSec = 0;
+    }
     this.host.onSnapshotChanged?.(this.getSnapshot());
   }
 
   public stop(): void {
+    this.engine.commitHistoryBatch();
     this.cleanupTempFurnace();
     this.status = 'idle';
     this.plan = null;
     this.targetBeacon = null;
+    this.undoSteps = [];
     this.clearWalk();
     this.host.onSnapshotChanged?.(this.getSnapshot());
+  }
+
+  public canUndoStep(): boolean {
+    if (this.status === 'idle' || !this.plan) return false;
+    return (
+      this.undoSteps.length > 0 ||
+      this.engine.getUndoCount() > this.currentActionHistoryStart
+    );
+  }
+
+  public getNextUndoStepLabel(): string | null {
+    if (!this.canUndoStep()) return null;
+    if (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+      return this.currentAction()?.label ?? 'Coal Power Step';
+    }
+    return this.undoSteps[this.undoSteps.length - 1]?.actionLabel ?? null;
+  }
+
+  public undoLastStep(): { ok: boolean; label: string; changedCount: number } {
+    if (this.status === 'idle' || !this.plan) {
+      return { ok: false, label: '', changedCount: 0 };
+    }
+    this.engine.commitHistoryBatch();
+
+    if (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+      const cur = this.currentAction();
+      let changedCount = 0;
+      while (this.engine.getUndoCount() > this.currentActionHistoryStart) {
+        const res = this.engine.undoLastAction();
+        if (!res.ok) break;
+        changedCount += res.changedCount;
+      }
+      this.actionCooldown = 0;
+      this.readHoldSec = 0;
+      this.status = 'paused';
+      this.prepareCurrentAction(false);
+      const label = cur?.label ?? 'Current Coal Power Step';
+      this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+      return { ok: true, label, changedCount };
+    }
+
+    const rec = this.undoSteps.pop();
+    if (!rec) {
+      return { ok: false, label: '', changedCount: 0 };
+    }
+
+    let changedCount = 0;
+    while (this.engine.getUndoCount() > rec.historyCountBefore) {
+      const res = this.engine.undoLastAction();
+      if (!res.ok) break;
+      changedCount += res.changedCount;
+    }
+
+    this.phaseIndex = rec.phaseIndex;
+    this.actionIndex = rec.actionIndex;
+    this.machinesPlaced = rec.machinesPlaced;
+    this.actionCooldown = 0;
+    this.readHoldSec = 0;
+    this.status = 'paused';
+    this.prepareCurrentAction(false);
+    this.currentActionHistoryStart = Math.min(rec.historyCountBefore, this.engine.getUndoCount());
+    this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
+    this.host.onSnapshotChanged?.(this.getSnapshot());
+    return { ok: true, label: rec.actionLabel, changedCount };
   }
 
   public getStatus(): StarterTutorialStatus {
@@ -252,7 +338,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   public getWalkTarget(): StarterTutorialWalkTarget | null {
-    if (this.status !== 'running') return null;
+    if (this.status !== 'running' || this.readHoldSec > 0) return null;
     if (this.walkWaypointIdx < this.walkWaypoints.length) {
       const wp = this.walkWaypoints[this.walkWaypointIdx];
       this.walkTargetScratch.localX = gridToHeroLocalX(wp.gx);
@@ -279,8 +365,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.machinesPlaced = 0;
     this.oreHandMined = 0;
     this.actionCooldown = 0;
+    this.readHoldSec = 0;
     this.verifyElapsed = 0;
     this.handMineDone = 0;
+    this.currentActionHistoryStart = 0;
+    this.undoSteps = [];
     this.dragCursorIdx = 0;
     this.activePipeSession = null;
     this.activeBeltSession = null;
@@ -375,7 +464,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     return phase.actions[this.actionIndex] ?? null;
   }
 
-  private prepareCurrentAction(): void {
+  private prepareCurrentAction(enteredNewPhase: boolean = false): void {
     this.dragCursorIdx = 0;
     this.activePipeSession = null;
     this.activeBeltSession = null;
@@ -384,12 +473,29 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.verifyElapsed = 0;
     this.handMineDone = 0;
     this.clearWalk();
+    this.currentActionHistoryStart = this.engine.getUndoCount();
 
     const act = this.currentAction();
     if (!act) return;
 
     this.actionDetail = act.label;
+    const isComplexStep =
+      act.kind === 'drag_pipe_line' ||
+      act.kind === 'drag_belt_line' ||
+      act.kind === 'place_pole_relay' ||
+      act.kind === 'fuel_generator' ||
+      (act.kind === 'place_machine' && isComplexTutorialMachineType(act.machineType));
+
+    if (this.status === 'running') {
+      if (enteredNewPhase) {
+        this.readHoldSec = computeTutorialReadingHoldSec('new_phase', this.speed);
+      } else if (isComplexStep) {
+        this.readHoldSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+      }
+    }
+
     if (act.kind === 'drag_pipe_line' || act.kind === 'drag_belt_line') {
+      this.engine.beginHistoryBatch(`Tutorial: ${act.label}`);
       const tunnels = act.tunnels ?? [];
       for (const t of tunnels) {
         this.tunnelEntryMap.set(tileKey(t.entry.gx, t.entry.gz), t);
@@ -401,6 +507,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     } else if (act.kind === 'place_machine') {
       this.setBeacon(act.gx, act.gz, 'build');
     } else if (act.kind === 'place_pole_relay') {
+      this.engine.beginHistoryBatch(`Tutorial: ${act.label}`);
       if (act.poles.length > 0) this.setBeacon(act.poles[0].gx, act.poles[0].gz, 'build');
     } else if (act.kind === 'hand_mine') {
       this.setBeacon(act.tile.gx, act.tile.gz, 'mine');
@@ -417,11 +524,25 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
   private advanceAction(): void {
     if (!this.plan) return;
+    this.engine.commitHistoryBatch();
+    const finished = this.currentAction();
+    if (finished) {
+      this.undoSteps.push({
+        phaseIndex: this.phaseIndex,
+        actionIndex: this.actionIndex,
+        machinesPlaced: this.machinesPlaced,
+        actionLabel: finished.label,
+        historyCountBefore: Math.min(this.currentActionHistoryStart, this.engine.getUndoCount()),
+      });
+    }
+
     this.actionIndex++;
+    let enteredNewPhase = false;
     const curPhase = this.plan.phases[this.phaseIndex];
     if (!curPhase || this.actionIndex >= curPhase.actions.length) {
       this.phaseIndex++;
       this.actionIndex = 0;
+      enteredNewPhase = true;
       if (this.phaseIndex >= this.plan.phases.length) {
         this.cleanupTempFurnace();
         this.status = 'completed';
@@ -441,7 +562,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const nextPhase = this.plan.phases[this.phaseIndex];
       this.host.onPhaseAdvanced?.(this.phaseIndex, nextPhase.title);
     }
-    this.prepareCurrentAction();
+    this.prepareCurrentAction(enteredNewPhase);
     this.host.onSnapshotChanged?.(this.getSnapshot());
   }
 
@@ -804,9 +925,22 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       return this.getSnapshot();
     }
 
-    const effDt = Math.max(0.001, Math.min(0.25, dtSeconds)) * this.speed;
+    const clampedDt = Math.max(0.001, Math.min(0.25, dtSeconds));
+    const effDt = clampedDt * this.speed;
+
+    if (this.readHoldSec > 0) {
+      this.readHoldSec = Math.max(
+        0,
+        this.readHoldSec - clampedDt * Math.max(0.45, this.speed)
+      );
+      return this.getSnapshot();
+    }
+
     if (this.actionCooldown > 0) {
-      this.actionCooldown = Math.max(0, this.actionCooldown - effDt);
+      this.actionCooldown = Math.max(
+        0,
+        this.actionCooldown - computeTutorialActionCooldownDt(clampedDt, this.speed)
+      );
       this.advanceWalkProgress();
       return this.getSnapshot();
     }
@@ -1380,6 +1514,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       },
       coalPower: this.plan ? this.computeCoalPowerTelemetry() : null,
       blockedReason: this.blockedReason,
+      canUndoStep: this.canUndoStep(),
+      nextUndoStepLabel: this.getNextUndoStepLabel(),
     };
   }
 }

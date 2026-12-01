@@ -7539,7 +7539,16 @@ export class PlayStyleManager {
 
   private emitCapytorioSnapshot(): void {
     if (!this.capytorioEngine) return;
-    this.callbacks.onCapytorioChange?.(this.capytorioEngine.getUiSnapshot());
+    const snap = this.capytorioEngine.getUiSnapshot();
+    const tutorial = this.capytorioStarterTutorial;
+    if (tutorial && tutorial.getStatus() !== 'idle' && tutorial.canUndoStep()) {
+      snap.history.canUndo = true;
+      const tutLabel = tutorial.getNextUndoStepLabel();
+      if (tutLabel) {
+        snap.history.nextUndoLabel = `Tutorial: ${tutLabel}`;
+      }
+    }
+    this.callbacks.onCapytorioChange?.(snap);
   }
 
   private markCapytorioDirty(): void {
@@ -8251,6 +8260,18 @@ export class PlayStyleManager {
 
   public undoCapytorioAction(): { ok: boolean; label: string; changedCount: number } {
     if (!this.capytorioEngine) return { ok: false, label: '', changedCount: 0 };
+    const tutorial = this.capytorioStarterTutorial;
+    if (tutorial && tutorial.getStatus() !== 'idle' && tutorial.canUndoStep()) {
+      const res = tutorial.undoLastStep();
+      if (res.ok) {
+        AudioService.playCapytorioDemolish();
+        this.markCapytorioDirty();
+        this.emitTelemetry();
+      } else {
+        this.emitCapytorioSnapshot();
+      }
+      return res;
+    }
     const res = this.capytorioEngine.undoLastAction();
     if (res.ok) {
       AudioService.playCapytorioDemolish();
@@ -14881,13 +14902,19 @@ export class PlayStyleManager {
           const dz = walkTarget.localZ - this.heroLocalPos.z;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.25) {
-            const autopilotWalkSpeed = Math.max(moveSpeed * 1.55, 18.0) * tutorialSimSpeed;
+            const baseWalkSpeed = Math.max(7.2, Math.min(moveSpeed, 10.5));
+            const autopilotWalkSpeed = baseWalkSpeed * Math.max(0.1, Math.min(4, tutorialSimSpeed));
             const stepDist = Math.min(dist, autopilotWalkSpeed * dt);
             this.heroLocalPos.x += (dx / dist) * stepDist;
             this.heroLocalPos.z += (dz / dist) * stepDist;
             this.heroYaw = Math.atan2(dx, dz);
             this.heroCapy.rotation.y = this.heroYaw;
-            this.animateCapyLegs(this.heroCapy, dt, 16 * Math.min(2, tutorialSimSpeed), 1);
+            this.animateCapyLegs(
+              this.heroCapy,
+              dt,
+              14 * Math.max(0.25, Math.min(2.0, tutorialSimSpeed)),
+              1
+            );
           } else {
             this.resetCapyLegs(this.heroCapy, dt);
           }

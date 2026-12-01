@@ -27,8 +27,17 @@ import {
   routePipeWithUndergrounds,
   transformBlockSubRect,
 } from './CapytorioCoalPowerTutorialPlanner';
+import fs from 'node:fs';
+import path from 'node:path';
 import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRunner';
-import { CapytorioStarterTutorialRunner } from './CapytorioStarterTutorialRunner';
+import {
+  CapytorioStarterTutorialRunner,
+  STARTER_TUTORIAL_SPEEDS,
+  computeTutorialActionCooldownDt,
+  computeTutorialReadingHoldSec,
+  isComplexTutorialMachineType,
+  isValidStarterTutorialSpeed,
+} from './CapytorioStarterTutorialRunner';
 
 function createEngineForSeed(
   seed: number,
@@ -539,3 +548,204 @@ test(
     }
   }
 );
+
+test('Tutorial speed presets, calm 1x cooldown pacing, and complex-step reading pauses', () => {
+  assert.deepEqual([...STARTER_TUTORIAL_SPEEDS], [0.1, 0.5, 1, 2, 4]);
+  for (const spd of [0.1, 0.5, 1, 2, 4]) {
+    assert.equal(isValidStarterTutorialSpeed(spd), true);
+  }
+  assert.equal(isValidStarterTutorialSpeed(3), false);
+  assert.equal(isValidStarterTutorialSpeed(0), false);
+
+  const dt = 0.1;
+  const cd01 = computeTutorialActionCooldownDt(dt, 0.1);
+  const cd05 = computeTutorialActionCooldownDt(dt, 0.5);
+  const cd1 = computeTutorialActionCooldownDt(dt, 1);
+  const cd2 = computeTutorialActionCooldownDt(dt, 2);
+  const cd4 = computeTutorialActionCooldownDt(dt, 4);
+
+  // 1x is noticeably calmer (~3.2x slower cooldown drain) than 1:1 rapid stepping,
+  // while 0.5x and 0.1x scale proportionally and 4x remains full speed for soak tests.
+  assert.ok(cd1 < dt * 0.4, `1x cooldown drain should be calm, got ${cd1}`);
+  assert.ok(Math.abs(cd05 / cd1 - 0.5) < 1e-6);
+  assert.ok(Math.abs(cd01 / cd1 - 0.1) < 1e-6);
+  assert.ok(cd2 > cd1 && cd4 > cd2);
+  assert.ok(Math.abs(cd4 - dt * 4) < 1e-6);
+
+  // Reading holds give players time on new phases & complex steps at <= 2x, and zero at 4x.
+  const phaseHold1x = computeTutorialReadingHoldSec('new_phase', 1);
+  const complexHold1x = computeTutorialReadingHoldSec('complex_step', 1);
+  assert.ok(phaseHold1x >= 2.0, `Expected >=2.0s reading hold on new phase at 1x, got ${phaseHold1x}`);
+  assert.ok(
+    complexHold1x >= 1.0 && complexHold1x < phaseHold1x,
+    `Expected moderate reading hold on complex step at 1x, got ${complexHold1x}`
+  );
+  assert.equal(computeTutorialReadingHoldSec('new_phase', 4), 0);
+  assert.equal(computeTutorialReadingHoldSec('complex_step', 4), 0);
+
+  // Complex machines trigger reading pauses while simple single belts do not.
+  assert.equal(isComplexTutorialMachineType('boiler'), true);
+  assert.equal(isComplexTutorialMachineType('steam_engine'), true);
+  assert.equal(isComplexTutorialMachineType('offshore_pump'), true);
+  assert.equal(isComplexTutorialMachineType('stone_furnace'), true);
+  assert.equal(isComplexTutorialMachineType('belt'), false);
+});
+
+test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, and Undo + Resume replay', () => {
+  try {
+    const engine = createEngineForSeed(7005, 'default');
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+
+    runner.setSpeed(0.1);
+    assert.equal(runner.getSpeed(), 0.1);
+    runner.setSpeed(0.5);
+    assert.equal(runner.getSpeed(), 0.5);
+    runner.setSpeed(1);
+    assert.equal(runner.getSpeed(), 1);
+
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(runner.canUndoStep(), false);
+
+    // During the initial 1x reading hold (~2.4s), the runner pauses so the user can read the first step.
+    const initialMachines = engine.machines.size;
+    for (let i = 0; i < 12; i++) {
+      stepAutopilot(engine, runner, hero, 0.05); // 0.6s elapsed < 2.4s reading hold
+    }
+    assert.equal(
+      engine.machines.size,
+      initialMachines,
+      'Starter tutorial must hold briefly at 1x before placing the first machine so the player can read'
+    );
+
+    // Advance until at least 2 machines have been placed.
+    runner.setSpeed(4);
+    for (let i = 0; i < 1200 && engine.machines.size < initialMachines + 2; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    const countBeforeUndo = engine.machines.size;
+    assert.ok(countBeforeUndo >= initialMachines + 2, `Expected >=2 machines placed, got ${countBeforeUndo}`);
+    assert.equal(runner.canUndoStep(), true);
+    const snapBeforeUndo = runner.getSnapshot();
+    assert.equal(snapBeforeUndo.canUndoStep, true);
+    assert.ok(
+      typeof snapBeforeUndo.nextUndoStepLabel === 'string' && snapBeforeUndo.nextUndoStepLabel.length > 0,
+      'Snapshot should expose a human-readable nextUndoStepLabel'
+    );
+
+    // Undo the last tutorial step: factory placement must revert and tutorial must pause cleanly.
+    const undoRes = runner.undoLastStep();
+    assert.equal(undoRes.ok, true, `Expected tutorial undo to succeed: ${undoRes.label}`);
+    assert.equal(runner.getStatus(), 'paused');
+    const countAfterUndo = engine.machines.size;
+    assert.ok(
+      countAfterUndo < countBeforeUndo,
+      `Undo must revert the last placed tutorial machine (before=${countBeforeUndo}, after=${countAfterUndo})`
+    );
+
+    // Resuming must replay the undone step and restore the factory cleanly.
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+    for (let i = 0; i < 600 && engine.machines.size < countBeforeUndo; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    assert.ok(
+      engine.machines.size >= countBeforeUndo,
+      `Resuming after tutorial Undo should replay the undone placement (got ${engine.machines.size}, expected >= ${countBeforeUndo})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, and Undo + Resume replay', () => {
+  try {
+    const engine = createEngineForSeed(7005, 'default');
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+    const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+
+    runner.setSpeed(0.1);
+    assert.equal(runner.getSpeed(), 0.1);
+    runner.setSpeed(0.5);
+    assert.equal(runner.getSpeed(), 0.5);
+    runner.setSpeed(1);
+
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(runner.canUndoStep(), false);
+
+    // Initial 1x reading hold before first placement.
+    const initialMachines = engine.machines.size;
+    for (let i = 0; i < 12; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    assert.equal(
+      engine.machines.size,
+      initialMachines,
+      'Coal Power tutorial must pause briefly at 1x before acting so the player can read the phase description'
+    );
+
+    // Advance until at least 2 machines are placed, then undo one step.
+    runner.setSpeed(4);
+    for (let i = 0; i < 1400 && engine.machines.size < initialMachines + 2; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    const countBeforeUndo = engine.machines.size;
+    assert.ok(countBeforeUndo >= initialMachines + 2, `Expected >=2 coal power machines placed, got ${countBeforeUndo}`);
+    assert.equal(runner.canUndoStep(), true);
+
+    const undoRes = runner.undoLastStep();
+    assert.equal(undoRes.ok, true, `Expected Coal Power tutorial undo to succeed: ${undoRes.label}`);
+    assert.equal(runner.getStatus(), 'paused');
+    const countAfterUndo = engine.machines.size;
+    assert.ok(
+      countAfterUndo < countBeforeUndo,
+      `Coal Power Undo must revert the last placed machine (before=${countBeforeUndo}, after=${countAfterUndo})`
+    );
+
+    // Resume and verify it replays and reaches completion cleanly.
+    runner.resume();
+    for (let i = 0; i < 4200 && runner.getStatus() === 'running'; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    assert.equal(runner.getStatus(), 'completed', 'Coal Power tutorial should still complete cleanly after Undo + Resume');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioTutorialDirectorBar & PlayStyleManager wire 0.1x/0.5x speeds and Undo step controls', () => {
+  const barPath = path.resolve(
+    process.cwd(),
+    'src/capygame/components/CapytorioTutorialDirectorBar.tsx'
+  );
+  const barSrc = fs.readFileSync(barPath, 'utf8');
+  assert.ok(barSrc.includes('STARTER_TUTORIAL_SPEEDS'), 'Director bar must render STARTER_TUTORIAL_SPEEDS');
+  assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector pill group');
+  assert.ok(barSrc.includes('autopilot-undo-btn'), 'Director bar must expose Undo step button');
+
+  const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
+  const psmSrc = fs.readFileSync(psmPath, 'utf8');
+  assert.ok(
+    psmSrc.includes('tutorial.undoLastStep()'),
+    'PlayStyleManager.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
+  );
+});
+
