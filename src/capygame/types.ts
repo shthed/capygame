@@ -1855,6 +1855,9 @@ export interface UniverseScaleTelemetry {
   isCapytorioOrbitalFlight?: boolean;
   planetHemisphere?: 'capytorio' | 'forest';
   isPlanetaryUfoOrbit?: boolean;
+  orbitalSpeedKmS?: number;
+  reentryHeat01?: number;
+  reentryMach?: number;
 }
 
 export function findNearestScaleBandIndex(logMeters: number): number {

@@ -1587,6 +1587,168 @@ test('Playful idle inserter hero pickup state machine: reaches, lifts in polar a
   assert.equal(pickup.active, false);
 });
 
+test('1:1 planet anchor orientation lock, natural gravity-turn orbital insertion, peaceful inertial LEO/HEO piloting, and supersonic re-entry heat resistance', async () => {
+  const THREE = await import('three');
+  const { buildSurfaceAnchorUpQuaternion } = await import('./SeamlessUniverseSimulator');
+  const {
+    CAPYTORIO_PLANET_PHYSICAL_RADIUS_M,
+    CAPYTORIO_PLANET_TILES_PER_RAD,
+    LEO_CIRCULAR_ORBIT_SPEED_MPS,
+    computeAtmosphereDensity01,
+    computeCircularOrbitalSpeedMps,
+    computeKeplerianOrbitAngularSpeed,
+    createOrbitalNavigationState,
+    evaluateGravityTurnPitchTarget,
+    resetOrbitalNavigationState,
+    stepOrbitalAndReentryPhysics,
+  } = await import('./OrbitalFlightPhysics');
+
+  // 1. Exact orthonormal planet anchor quaternion aligns (east -> +X, normal -> +Y, south -> +Z) with zero twist
+  const latRad = (22.5 * Math.PI) / 180;
+  const lonRad = (42.0 * Math.PI) / 180;
+  const normal = new THREE.Vector3(
+    Math.cos(latRad) * Math.sin(lonRad),
+    Math.sin(latRad),
+    Math.cos(latRad) * Math.cos(lonRad)
+  ).normalize();
+  const east = new THREE.Vector3(Math.cos(lonRad), 0, -Math.sin(lonRad)).normalize();
+  const south = new THREE.Vector3().crossVectors(east, normal).normalize();
+
+  const upQuat = buildSurfaceAnchorUpQuaternion(east, normal, south);
+  const alignedEast = east.clone().applyQuaternion(upQuat);
+  const alignedUp = normal.clone().applyQuaternion(upQuat);
+  const alignedSouth = south.clone().applyQuaternion(upQuat);
+
+  assert.ok(alignedEast.distanceTo(new THREE.Vector3(1, 0, 0)) < 1e-6, 'Planet east must align exactly to +X');
+  assert.ok(alignedUp.distanceTo(new THREE.Vector3(0, 1, 0)) < 1e-6, 'Planet anchor normal must align exactly to +Y');
+  assert.ok(alignedSouth.distanceTo(new THREE.Vector3(0, 0, 1)) < 1e-6, 'Planet south must align exactly to +Z');
+  assert.ok(
+    Math.abs(CAPYTORIO_PLANET_PHYSICAL_RADIUS_M / 2.5 - CAPYTORIO_PLANET_TILES_PER_RAD) < 1e-3,
+    'Physical sphere tiles/radian must match 2.5m tile size exactly'
+  );
+
+  // 2. Gravity-turn pitchover sweeps smoothly from overhead atmosphere -> curved-horizon LEO -> serene HEO
+  const lowAtmoPitch = evaluateGravityTurnPitchTarget(4.1, true);
+  const karmanPitch = evaluateGravityTurnPitchTarget(5.15, true);
+  const leoPitch = evaluateGravityTurnPitchTarget(6.25, true);
+  const heoPitch = evaluateGravityTurnPitchTarget(7.2, true);
+  assert.ok(lowAtmoPitch > 1.2 && lowAtmoPitch < 1.45, `Mid-atmosphere pitch should stay clear (${lowAtmoPitch.toFixed(2)})`);
+  assert.ok(karmanPitch < lowAtmoPitch && karmanPitch > leoPitch, 'Kármán pitchover must sit smoothly between atmo and LEO');
+  assert.ok(leoPitch > 0.36 && leoPitch < 0.52, `LEO pitch should frame curved horizon (${leoPitch.toFixed(2)})`);
+  assert.ok(heoPitch <= leoPitch && heoPitch >= 0.30, `HEO pitch should settle serenely (${heoPitch.toFixed(2)})`);
+
+  // 3. Peaceful Keplerian prograde orbit drift is faster in LEO than HEO and exact 0 in deep space
+  const leoDrift = computeKeplerianOrbitAngularSpeed(5.8);
+  const heoDrift = computeKeplerianOrbitAngularSpeed(7.2);
+  const deepSpaceDrift = computeKeplerianOrbitAngularSpeed(9.5);
+  assert.ok(leoDrift > heoDrift && heoDrift > 0.005, 'Keplerian orbital drift must slow smoothly with altitude');
+  assert.equal(deepSpaceDrift, 0, 'Deep space outside planetary gravity well must have zero planetary drift');
+  assert.ok(computeCircularOrbitalSpeedMps(5.4) > 7_000, 'LEO circular orbital velocity should exceed 7 km/s');
+  assert.equal(computeAtmosphereDensity01(200_000), 0, 'Vacuum above Kármán interface must have zero density');
+  assert.ok(computeAtmosphereDensity01(55_000) > computeAtmosphereDensity01(95_000), 'Atmosphere density increases smoothly downward');
+
+  // 4. Inertial orbital steering ramps smoothly & settles into tranquil prograde cruise when released
+  const nav = createOrbitalNavigationState();
+  for (let i = 0; i < 40; i++) {
+    stepOrbitalAndReentryPhysics(
+      nav,
+      {
+        logScaleMeters: 6.1,
+        altitudeMeters: 1_250_000,
+        verticalSpeedMps: 0,
+        steerX: 1,
+        steerZ: 0,
+        isOrbitalAscent: false,
+        isAutoLanding: false,
+        isPlanetaryOrbit: true,
+        isCapytorioContext: true,
+        isHemisphereSlewing: false,
+        idleLookMs: 0,
+      },
+      0.03
+    );
+  }
+  const peakManualYawVel = nav.yawVel;
+  assert.ok(peakManualYawVel < -0.5, `Manual right steer should smoothly build orbital yaw velocity (${peakManualYawVel.toFixed(3)})`);
+  assert.ok(Math.abs(nav.bankRoll) > 0.12, 'UFO should visibly bank during orbital turn');
+
+  for (let i = 0; i < 120; i++) {
+    stepOrbitalAndReentryPhysics(
+      nav,
+      {
+        logScaleMeters: 6.1,
+        altitudeMeters: 1_250_000,
+        verticalSpeedMps: 0,
+        steerX: 0,
+        steerZ: 0,
+        isOrbitalAscent: false,
+        isAutoLanding: false,
+        isPlanetaryOrbit: true,
+        isCapytorioContext: true,
+        isHemisphereSlewing: false,
+        idleLookMs: 2500,
+      },
+      0.03
+    );
+  }
+  assert.ok(
+    Math.abs(nav.yawVel - -nav.keplerianDriftRadPerSec) < 0.015,
+    `Releasing controls in LEO must settle smoothly into Keplerian prograde drift (got ${nav.yawVel.toFixed(4)} vs ${(-nav.keplerianDriftRadPerSec).toFixed(4)})`
+  );
+  assert.equal(nav.reentryHeat01, 0, 'Vacuum orbit must have zero re-entry heat');
+
+  // 5. Supersonic atmospheric re-entry at orbital velocity (~7.78 km/s) from 160 km -> 8 km
+  resetOrbitalNavigationState(nav);
+  nav.orbitalSpeedMps = LEO_CIRCULAR_ORBIT_SPEED_MPS;
+  let maxHeat = 0;
+  let minDescentScale = 1;
+  let sawPeakHeatingPhase = false;
+  let altM = 160_000;
+  for (let step = 0; step < 300; step++) {
+    const dt = 0.05;
+    const prevAlt = altM;
+    if (altM > 8_000) {
+      altM = Math.max(8_000, altM * Math.pow(10, -0.18 * nav.descentResistanceScale * dt));
+    }
+    const vertSpeedMps = (altM - prevAlt) / dt;
+    stepOrbitalAndReentryPhysics(
+      nav,
+      {
+        logScaleMeters: Math.log10(altM),
+        altitudeMeters: altM,
+        verticalSpeedMps: vertSpeedMps,
+        steerX: 0,
+        steerZ: 0,
+        isOrbitalAscent: false,
+        isAutoLanding: false,
+        isPlanetaryOrbit: true,
+        isCapytorioContext: true,
+        isHemisphereSlewing: false,
+        idleLookMs: 2000,
+      },
+      dt
+    );
+    if (nav.reentryHeat01 > maxHeat) maxHeat = nav.reentryHeat01;
+    if (nav.descentResistanceScale < minDescentScale) minDescentScale = nav.descentResistanceScale;
+    if (nav.phase === 'peak_heating') sawPeakHeatingPhase = true;
+  }
+  assert.ok(altM <= 12_000, `Re-entry trajectory must reach lower atmosphere (ended at ${altM.toFixed(0)} m)`);
+  assert.ok(maxHeat >= 0.55, `Orbital re-entry must reach vivid peak plasma heating (got ${maxHeat.toFixed(3)})`);
+  assert.ok(minDescentScale <= 0.72, `Supersonic atmospheric resistance must cushion plunge velocity (got ${minDescentScale.toFixed(3)})`);
+  assert.equal(sawPeakHeatingPhase, true, 'Orbital re-entry must pass through peak_heating regime');
+  assert.ok(nav.orbitalSpeedMps < 500, `Aerobraking must bleed orbital velocity down below 500 m/s by 8 km (got ${nav.orbitalSpeedMps.toFixed(1)} m/s)`);
+  assert.ok(nav.reentryHeat01 < 0.25, `Hull must cool smoothly after aerobraking into dense lower air (got ${nav.reentryHeat01.toFixed(3)})`);
+
+  // 6. Verify ChronoVesselRig & AudioService re-entry hooks exist
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const vesselSrc = fs.readFileSync(path.join(repoRoot, 'src/capygame/engine/ChronoVesselRig.ts'), 'utf8');
+  assert.match(vesselSrc, /public setReentryHeat\(/);
+  assert.match(vesselSrc, /reentryBowShockMesh/);
+  const audioSrc = fs.readFileSync(path.join(repoRoot, 'src/capygame/services/AudioService.ts'), 'utf8');
+  assert.match(audioSrc, /public updateReentryAudio\(/);
+});
+
+
 
 
 

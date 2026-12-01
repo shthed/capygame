@@ -199,6 +199,13 @@ import {
   type UfoLandingSiteSpec,
 } from './UfoFlightSequence';
 import {
+  computeCircularOrbitalSpeedMps,
+  createOrbitalNavigationState,
+  resetOrbitalNavigationState,
+  stepOrbitalAndReentryPhysics,
+  type OrbitalPhysicsStepInput,
+} from './OrbitalFlightPhysics';
+import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
@@ -653,6 +660,21 @@ export class PlayStyleManager {
   private ufoAltitudeMetersCached: number = 0;
   private ufoLastPublishedAltLabel: string = '';
   private ufoAltitudeTelemetryAccum: number = 0;
+  private readonly orbitalNavState = createOrbitalNavigationState();
+  private readonly orbitalPhysicsInputScratch: OrbitalPhysicsStepInput = {
+    logScaleMeters: 5.5,
+    altitudeMeters: 26,
+    verticalSpeedMps: 0,
+    steerX: 0,
+    steerZ: 0,
+    isOrbitalAscent: false,
+    isAutoLanding: false,
+    isPlanetaryOrbit: false,
+    isCapytorioContext: false,
+    isHemisphereSlewing: false,
+    idleLookMs: 0,
+  };
+  private prevAirFlightAltMeters: number = 26;
   private orbitalAscentAnchorX: number | null = null;
   private orbitalAscentAnchorZ: number | null = null;
   private capytorioAirDescentCoastLogVel: number = 0;
@@ -1017,6 +1039,7 @@ export class PlayStyleManager {
   private capytorioRuntime: CapytorioRuntimeBundle | null = null;
   private capytorioLoadPromise: Promise<CapytorioFactoryEngine | null> | null = null;
   private capytorioRenderer: Capytorio3DRenderer | null = null;
+  private lastSyncedNauvisPlanetRev: number = -1;
   private capytorioUiAccum: number = 0;
   private capytorioAutoSaveDirty: boolean = false;
   private capytorioAutoSaveTimer: number = 0;
@@ -2647,6 +2670,11 @@ export class PlayStyleManager {
     this.capytorioObliqueZoomDist = handoffDist;
     this.capytorioAirDescentCoastLogVel =
       incomingVelLogPerSec < -0.05 ? THREE.MathUtils.clamp(incomingVelLogPerSec, -0.95, 0) : 0;
+    this.orbitalNavState.orbitalSpeedMps = Math.max(
+      this.orbitalNavState.orbitalSpeedMps,
+      computeCircularOrbitalSpeedMps(Math.max(5.38, handoffLogMeters))
+    );
+    this.prevAirFlightAltMeters = startAirPose.ufoTargetRelY;
 
     beginAirFlightFromOrbit(
       this.ufoFlightState,
@@ -3025,18 +3053,24 @@ export class PlayStyleManager {
     const elapsedSec = this.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
     let ufoTelemetryDirty = false;
 
-    // Apply gentle damped atmospheric entry momentum after crossing inward from orbit
+    // Apply gentle damped atmospheric entry momentum after crossing inward from orbit,
+    // cushioned smoothly by supersonic aerodynamic heat resistance during peak heating.
     if (isCapytorio && Math.abs(this.capytorioAirDescentCoastLogVel) > 0.015) {
       if (Math.hypot(this.moveInput.x, this.moveInput.z) > 0.04) {
         this.capytorioAirDescentCoastLogVel = 0;
       } else {
+        const resist =
+          this.capytorioAirDescentCoastLogVel < 0
+            ? this.orbitalNavState.descentResistanceScale
+            : 1.0;
         const nextCoastDist =
-          this.capytorioObliqueZoomDist * Math.pow(10, this.capytorioAirDescentCoastLogVel * dt);
+          this.capytorioObliqueZoomDist *
+          Math.pow(10, this.capytorioAirDescentCoastLogVel * resist * dt);
         this.capytorioObliqueZoomDist = Math.max(
           1.0,
           Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST * 0.97, nextCoastDist)
         );
-        this.capytorioAirDescentCoastLogVel *= Math.exp(-2.6 * dt);
+        this.capytorioAirDescentCoastLogVel *= Math.exp(-(2.2 + (1.0 - resist) * 1.8) * dt);
         if (this.capytorioObliqueZoomDist <= 1.05 || Math.abs(this.capytorioAirDescentCoastLogVel) <= 0.015) {
           this.capytorioAirDescentCoastLogVel = 0;
         }
@@ -3212,7 +3246,36 @@ export class PlayStyleManager {
       }
     }
 
-    // 4. Sync UFO 3D vessel mesh & keep hero tracking beneath while hidden inside cockpit
+    // 4. Step supersonic atmospheric re-entry heating & sync UFO 3D vessel mesh
+    const airVertSpeedMps =
+      dt > 0.002
+        ? THREE.MathUtils.clamp((liveUfoRelY - this.prevAirFlightAltMeters) / dt, -25_000, 25_000)
+        : 0;
+    this.prevAirFlightAltMeters = liveUfoRelY;
+    if (isCapytorio) {
+      const pIn = this.orbitalPhysicsInputScratch;
+      pIn.logScaleMeters = Math.log10(Math.max(10, liveAltRadius));
+      pIn.altitudeMeters = liveUfoRelY;
+      pIn.verticalSpeedMps = airVertSpeedMps;
+      pIn.steerX = inputX;
+      pIn.steerZ = inputZ;
+      pIn.isOrbitalAscent = false;
+      pIn.isAutoLanding = false;
+      pIn.isPlanetaryOrbit = false;
+      pIn.isCapytorioContext = true;
+      pIn.isHemisphereSlewing = false;
+      pIn.idleLookMs = 0;
+      stepOrbitalAndReentryPhysics(this.orbitalNavState, pIn, dt);
+      AudioService.updateReentryAudio(
+        this.orbitalNavState.reentryHeat01,
+        this.orbitalNavState.machNumber,
+        true
+      );
+    } else {
+      resetOrbitalNavigationState(this.orbitalNavState);
+      AudioService.updateReentryAudio(0, 0, false);
+    }
+
     if (this.chronoVessel) {
       this.chronoVessel.setMode('chase_pod');
       this.chronoVessel.root.visible = true;
@@ -3224,6 +3287,11 @@ export class PlayStyleManager {
       this.chronoVessel.setPilotVisible(true);
       this.chronoVessel.setLandingGear(0);
       this.chronoVessel.setGroundedState(false, sample.thrusterPower);
+      this.chronoVessel.setReentryHeat(
+        this.orbitalNavState.reentryHeat01,
+        this.orbitalNavState.machNumber,
+        this.orbitalNavState.buffet01
+      );
       this.chronoVessel.update(dt, 0, 0, 0);
       this.dockedChronoVesselVisible = true;
     }
@@ -3689,7 +3757,10 @@ export class PlayStyleManager {
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
     AudioService.updateCosmicAmbient(0, false);
+    AudioService.updateReentryAudio(0, 0, false);
     AudioService.setAmbientMode('forest');
+    resetOrbitalNavigationState(this.orbitalNavState);
+    this.chronoVessel?.setReentryHeat(0, 0, 0);
     this.autoZoomDirection = 0;
     this.cruiseVelocityLogPerSec = 0;
     this.targetCruiseVelocityLogPerSec = 0;
@@ -3732,7 +3803,10 @@ export class PlayStyleManager {
   ): void {
     if (this.disposed) return;
     AudioService.updateCosmicAmbient(0, false);
+    AudioService.updateReentryAudio(0, 0, false);
     AudioService.setAmbientMode('capytorio');
+    resetOrbitalNavigationState(this.orbitalNavState);
+    this.chronoVessel?.setReentryHeat(0, 0, 0);
     this.autoZoomDirection = 0;
     this.cruiseVelocityLogPerSec = 0;
     this.targetCruiseVelocityLogPerSec = 0;
@@ -7097,6 +7171,17 @@ export class PlayStyleManager {
       this.capytorioRuntime = rt;
       this.capytorioRenderer = new rt.Capytorio3DRenderer();
       this.capytorioGroup.add(this.capytorioRenderer.root);
+      this.capytorioRenderer.planetarySurfaceLayer.onPlanetMapReady((planetMap) => {
+        if (this.lastSyncedNauvisPlanetRev === planetMap.revision) return;
+        this.lastSyncedNauvisPlanetRev = planetMap.revision;
+        this.seamlessUniverse?.setCapytorioPlanetSurfaceMap(
+          planetMap.rgba,
+          planetMap.width,
+          planetMap.height,
+          planetMap.avgColorHex,
+          planetMap
+        );
+      });
     }
     return this.capytorioRenderer;
   }
@@ -15776,7 +15861,11 @@ export class PlayStyleManager {
         this.autoLandRapidUniverseActive ? 8.5 : 5.2,
         dt
       );
-      const step = this.cruiseVelocityLogPerSec * dt;
+      const resist =
+        !this.autoLandRapidUniverseActive && dir < 0 && prevLogVal < 5.25
+          ? this.orbitalNavState.descentResistanceScale
+          : 1.0;
+      const step = this.cruiseVelocityLogPerSec * resist * dt;
       if (Math.abs(deltaToPad) <= Math.abs(step) + 0.02) {
         this.currentLogScaleMeters = CAPYBARA_FOREST_LOG_METERS;
         this.targetLogScaleMeters = CAPYBARA_FOREST_LOG_METERS;
@@ -16088,6 +16177,31 @@ export class PlayStyleManager {
     const horizonMinPitch = computeInfiniteZoomHorizonMinPitch(logVal, showPlayableSurface);
     const idleLookMs = performance.now() - this.mouselookLastActiveTimeMs;
     const isBasicComfortMode = !this.settings.advancedMode;
+    const isPlanetaryOrbitUfo = this.isPlanetaryUfoOrbitActive();
+    const orbitAltM = Math.pow(10, THREE.MathUtils.clamp(logVal, 0, 9));
+    const prevOrbitAltM = Math.pow(10, THREE.MathUtils.clamp(prevLogVal, 0, 9));
+    const orbitVertSpeedMps =
+      dt > 0.002 ? THREE.MathUtils.clamp((orbitAltM - prevOrbitAltM) / dt, -40_000, 40_000) : 0;
+
+    const pIn = this.orbitalPhysicsInputScratch;
+    pIn.logScaleMeters = logVal;
+    pIn.altitudeMeters = orbitAltM;
+    pIn.verticalSpeedMps = orbitVertSpeedMps;
+    pIn.steerX = this.moveInput.x;
+    pIn.steerZ = this.moveInput.z;
+    pIn.isOrbitalAscent = this.orbitalAscentFromSurfaceActive;
+    pIn.isAutoLanding = this.autoLandAtForestPending;
+    pIn.isPlanetaryOrbit = isPlanetaryOrbitUfo;
+    pIn.isCapytorioContext = isCapytorioSurfaceFlight;
+    pIn.isHemisphereSlewing = this.orbitalHemisphereSlewTargetYaw !== null;
+    pIn.idleLookMs = idleLookMs;
+    stepOrbitalAndReentryPhysics(this.orbitalNavState, pIn, dt);
+    AudioService.updateReentryAudio(
+      this.orbitalNavState.reentryHeat01,
+      this.orbitalNavState.machNumber,
+      this.seamlessZoomActive
+    );
+
     const idleSpaceDrift =
       !isBasicComfortMode &&
       !this.mouselookLocked &&
@@ -16111,27 +16225,44 @@ export class PlayStyleManager {
         }
       }
     }
-    this.cosmicOrbitYaw += (idleSpaceDrift - this.moveInput.x * 1.45) * dt;
-    const maxOrbitPitchCap =
-      isCapytorioSurfaceFlight && this.orbitalAscentFromSurfaceActive ? 1.54 : 1.18;
-    this.cosmicOrbitPitch = THREE.MathUtils.clamp(
-      this.cosmicOrbitPitch + this.moveInput.z * 0.95 * dt,
-      horizonMinPitch,
-      maxOrbitPitchCap
-    );
 
-    // Smooth yaw/pitch orientation stabilization during final orbital plunge & continuous ascent from air flight.
-    // While orbiting freely in planetary orbit (`launchedFromSurfaceOrbit && !autoLandAtForestPending && logVal >= 5.5`),
-    // never pull yaw back to Capytorio so the player can orbit 360° around to Forest World on the other side.
+    const useInertialPlanetaryPilot =
+      isPlanetaryOrbitUfo &&
+      logVal >= 4.7 &&
+      logVal <= 8.15 &&
+      this.orbitalHemisphereSlewTargetYaw === null;
+    const maxOrbitPitchCap =
+      isCapytorioSurfaceFlight && (this.orbitalAscentFromSurfaceActive || logVal < 5.65)
+        ? 1.54
+        : 1.18;
+    if (useInertialPlanetaryPilot) {
+      this.cosmicOrbitYaw += this.orbitalNavState.yawVel * dt;
+      this.cosmicOrbitPitch = THREE.MathUtils.clamp(
+        this.cosmicOrbitPitch + this.orbitalNavState.pitchVel * dt,
+        horizonMinPitch,
+        maxOrbitPitchCap
+      );
+    } else {
+      this.cosmicOrbitYaw += (idleSpaceDrift - this.moveInput.x * 1.45) * dt;
+      this.cosmicOrbitPitch = THREE.MathUtils.clamp(
+        this.cosmicOrbitPitch + this.moveInput.z * 0.95 * dt,
+        horizonMinPitch,
+        maxOrbitPitchCap
+      );
+    }
+
+    // Smooth gravity-turn pitchover during orbital ascent & tranquil horizon stabilization in orbit.
+    // While orbiting freely in planetary orbit (`launchedFromSurfaceOrbit && !autoLandAtForestPending && logVal >= 5.15`),
+    // never pull yaw back to Capytorio so the UFO glides naturally around the full 360° globe.
     const freePlanetaryOrbitActive =
-      this.launchedFromSurfaceOrbit && !this.autoLandAtForestPending && logVal >= 5.5;
+      this.launchedFromSurfaceOrbit && !this.autoLandAtForestPending && logVal >= 5.15;
     if (
       (isBasicComfortMode ||
         (isCapytorioSurfaceFlight &&
           (this.autoLandAtForestPending || this.orbitalAscentFromSurfaceActive)) ||
         (logVal <= 2.4 && approachDamping < 0.35)) &&
       !this.mouselookLocked &&
-      idleLookMs > 900
+      idleLookMs > (this.orbitalAscentFromSurfaceActive ? 250 : 900)
     ) {
       if (Math.abs(this.moveInput.z) < 0.05) {
         const terrestrialComfortWeight =
@@ -16141,18 +16272,20 @@ export class PlayStyleManager {
           0.32,
           smoothstep01(5.5, 6.5, logVal) * smoothstep01(15.5, 14.0, logVal)
         );
+        // Natural gravity-turn pitch curve sweeps smoothly from overhead factory view -> curved horizon LEO -> serene HEO
         const comfortPitchTarget = isCapytorioSurfaceFlight
-          ? THREE.MathUtils.lerp(0.48, 1.14, smoothstep01(0.85, 1.85, logVal))
+          ? this.orbitalNavState.gravityTurnPitchTarget
           : THREE.MathUtils.lerp(spacePitchTarget, 0.34, terrestrialComfortWeight);
         this.cosmicOrbitPitch = THREE.MathUtils.damp(
           this.cosmicOrbitPitch,
           Math.max(horizonMinPitch, comfortPitchTarget),
-          isCapytorioSurfaceFlight ? 3.2 : 2.2,
+          this.orbitalAscentFromSurfaceActive ? 2.4 : isCapytorioSurfaceFlight ? 2.1 : 2.2,
           dt
         );
       }
       if (
         !freePlanetaryOrbitActive &&
+        !this.orbitalAscentFromSurfaceActive &&
         this.orbitalHemisphereSlewTargetYaw === null &&
         (isCapytorioSurfaceFlight || this.flightTrajectory !== 'spiral' || approachDamping < 0.35) &&
         Math.abs(this.moveInput.x) < 0.05 &&
@@ -16162,12 +16295,12 @@ export class PlayStyleManager {
         const targetGuideYaw = isForestOrbitalLanding
           ? PLANET_HEMISPHERE_YAW_FOREST
           : isCapytorioSurfaceFlight
-            ? 0.22
+            ? 0.0
             : logVal <= 3.2
               ? 0.15
               : 0.06;
         const yawDelta = normalizeAngleSigned(targetGuideYaw - this.cosmicOrbitYaw);
-        const dampRate = isCapytorioSurfaceFlight ? 2.8 : 1.8;
+        const dampRate = isCapytorioSurfaceFlight ? 2.4 : 1.8;
         this.cosmicOrbitYaw += yawDelta * (1 - Math.exp(-dampRate * dt));
       }
     }
@@ -16296,6 +16429,9 @@ export class PlayStyleManager {
 
     const suppressWoodlandForCapytorio =
       isCapytorioSurfaceFlight && updatedHemisphere === 'capytorio';
+    if (suppressWoodlandForCapytorio && logVal <= 8.6) {
+      this.syncCapytorioOrbitalPyramidToGlobe(_seamlessFocalPos.x, _seamlessFocalPos.z);
+    }
     this.seamlessUniverse.updateForLogScale(
       logVal,
       dt,
@@ -16341,11 +16477,11 @@ export class PlayStyleManager {
     if (
       isCapytorioSurfaceFlight &&
       updatedHemisphere === 'capytorio' &&
-      logVal < 6.45 &&
+      logVal < 6.05 &&
       logVal < prevLogVal
     ) {
-      const alignT = smoothstep01(6.45, CAPYTORIO_ORBIT_HANDOFF_LOG_METERS, logVal);
-      const alignBlend = Math.min(1, dt * (2.6 + alignT * 5.4));
+      const alignT = smoothstep01(6.05, CAPYTORIO_ORBIT_HANDOFF_LOG_METERS, logVal);
+      const alignBlend = Math.min(1, dt * (2.2 + alignT * 5.2));
       this.cosmicOrbitPitch = THREE.MathUtils.lerp(this.cosmicOrbitPitch, 1.54, alignBlend);
       const yawDiff = ((0 - this.cosmicOrbitYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       const shortestYaw = yawDiff < -Math.PI ? yawDiff + Math.PI * 2 : yawDiff;
@@ -16416,6 +16552,11 @@ export class PlayStyleManager {
         this.chronoVessel.setPilotVisible(true);
         this.chronoVessel.setLandingGear(0);
         this.chronoVessel.setGroundedState(false, null);
+        this.chronoVessel.setReentryHeat(
+          this.orbitalNavState.reentryHeat01,
+          this.orbitalNavState.machNumber,
+          this.orbitalNavState.buffet01
+        );
         this.chronoVessel.root.position.set(vt.worldX, vt.worldY, vt.worldZ);
         this.chronoVessel.root.scale.setScalar(vt.uniformScale);
 
@@ -16424,10 +16565,10 @@ export class PlayStyleManager {
             ? this.autoZoomDirection * Math.abs(this.cruiseVelocityLogPerSec)
             : (this.targetLogScaleMeters - this.currentLogScaleMeters) * 4.0;
 
-        // Autopilot banking & nose lead when navigating off-center into Earth's Milky Way Orion-Cygnus Spur
-        // or sweeping along the 360-degree-per-band curved spiral trajectory!
-        let navSteerX = 0;
-        let navPitchZ = 0;
+        // Autopilot banking & nose lead when navigating off-center into Earth's Milky Way Orion-Cygnus Spur,
+        // gliding along planetary Keplerian orbit, or sweeping along the 360-degree-per-band curved spiral trajectory!
+        let navSteerX = useInertialPlanetaryPilot ? -this.orbitalNavState.bankRoll * 1.45 : 0;
+        let navPitchZ = useInertialPlanetaryPilot ? this.orbitalNavState.bankPitch * 1.35 : 0;
         if (vt.worldSpaceBlend <= 0.001 && logVal >= 18.8 && logVal <= 21.1) {
           const armNav = this.seamlessUniverse.getSpiralArmNavigationState(_galaxyArmWorldDir);
           if (armNav.navActiveWeight > 0.005) {
@@ -16463,8 +16604,8 @@ export class PlayStyleManager {
         this.chronoVessel.update(
           dt,
           scaleVel,
-          this.moveInput.x + navSteerX + this.mouselookBankX,
-          this.moveInput.z + navPitchZ + this.mouselookPitchZ
+          (useInertialPlanetaryPilot ? navSteerX : this.moveInput.x + navSteerX) + this.mouselookBankX,
+          (useInertialPlanetaryPilot ? navPitchZ : this.moveInput.z + navPitchZ) + this.mouselookPitchZ
         );
 
         // Animate & check 6 Atmospheric Skydiving Descent Rings during explicit Sanctuary landing descent
@@ -16762,6 +16903,9 @@ export class PlayStyleManager {
       isCapytorioOrbitalFlight: this.isCapytorioOrbitalFlightActive(),
       planetHemisphere: this.getCurrentPlanetHemisphere(),
       isPlanetaryUfoOrbit: this.isPlanetaryUfoOrbitActive(),
+      orbitalSpeedKmS: +(this.orbitalNavState.orbitalSpeedMps / 1000).toFixed(2),
+      reentryHeat01: +this.orbitalNavState.reentryHeat01.toFixed(3),
+      reentryMach: +this.orbitalNavState.machNumber.toFixed(1),
     };
   }
 
@@ -17016,6 +17160,33 @@ export class PlayStyleManager {
     this.surfaceCamPitch = res.pitch;
   }
 
+  private syncCapytorioOrbitalPyramidToGlobe(anchorWorldX: number, anchorWorldZ: number): void {
+    if (!this.seamlessUniverse || !this.capytorioRenderer) return;
+    const layer = this.capytorioRenderer.planetarySurfaceLayer;
+    const bakedPlanetMap = layer.getBakedPlanetMap();
+    if (bakedPlanetMap && this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision) {
+      this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
+      this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
+        bakedPlanetMap.rgba,
+        bakedPlanetMap.width,
+        bakedPlanetMap.height,
+        bakedPlanetMap.avgColorHex,
+        bakedPlanetMap
+      );
+    }
+    const outerRing = layer.getOuterRingProjectionInfo();
+    const anchorTileOffsetX = (anchorWorldX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
+    const anchorTileOffsetZ = (anchorWorldZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
+    this.seamlessUniverse.setCapytorioDetailSurfaceTexture(
+      outerRing.readyFraction > 0.01 ? outerRing.texture : null,
+      outerRing.centerTileX,
+      outerRing.centerTileZ,
+      outerRing.spanTiles,
+      anchorTileOffsetX,
+      anchorTileOffsetZ
+    );
+  }
+
   private syncCapytorioHighAltitudePlanetSurface(
     dt: number,
     wx: number,
@@ -17024,10 +17195,11 @@ export class PlayStyleManager {
     pose: typeof _capytorioAltPose
   ): void {
     if (!this.seamlessUniverse || this.seamlessZoomActive) return;
-    // Keep ground, regional & stratosphere zoom (up to 42 km altitude) 100% pure generated
-    // Factorio Nauvis clipmap rings + drifting patchy clouds with zero generic planet-sphere washout.
+    // Keep ground, regional & lower stratosphere zoom (up to 32 km altitude) 100% pure generated
+    // Factorio Nauvis clipmap rings + drifting patchy clouds; activate the exact 1:1 curved Nauvis
+    // pyramid underneath Ring 5 starting at 32 km so it reaches full opacity cleanly before Ring 5 fades.
     const skyAlpha = 1.0 - smoothstep01(3.85, 4.95, pose.logAlt);
-    if (pose.altitudeRadius <= 42_000) {
+    if (pose.altitudeRadius <= 32_000) {
       if (this.capytorioPlanetFadeActive) {
         this.capytorioPlanetFadeActive = false;
         this.seamlessUniverse.hide();
@@ -17052,6 +17224,7 @@ export class PlayStyleManager {
     }
 
     this.capytorioPlanetFadeActive = true;
+    this.syncCapytorioOrbitalPyramidToGlobe(wx, wz);
     const effectiveGamma = this.isRealityRescalerUnlocked()
       ? (this.settings.realityScaleGamma ?? 1.0)
       : 1.0;

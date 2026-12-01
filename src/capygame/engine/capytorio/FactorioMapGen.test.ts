@@ -54,6 +54,14 @@ import {
   createCapytorioAdaptiveLodState,
   stepCapytorioAdaptiveLod,
 } from './CapytorioAdaptiveLod';
+import {
+  bakeCapytorioMacroClipmapChunkRGBA,
+  bakeNauvisOrbitalPyramidLevel,
+  bakeNauvisPlanetEquirectangularMap,
+} from './CapytorioMacroTerrainKernel';
+import { CapytorioTerrainWorkerBridge } from './CapytorioTerrainWorkerBridge';
+import { SeamlessUniverseSimulator } from '../SeamlessUniverseSimulator';
+import * as THREE from 'three';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard';
 import {
   CapytorioFactoryEngine,
@@ -1407,6 +1415,169 @@ test('CapytorioTerrainGen: quantized cache key absorbs IEEE-754 float noise and 
         diagBeforeRoundTrip.kernelSameConfigSkips + 1,
         `${presetId} f32 exchange round-trip must hit same-config fast-path`
       );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('3-channel macro WASM kernel samples O(1) far-field terrain up to Ring 5 (327.68 km) and planetary scales', () => {
+  resetActiveCapytorioMapGenToDefault();
+  try {
+    // Verify 6-ring clipmap includes Ring 5 at scale 512 (327.68 km span)
+    assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 6);
+    const ring5 = CAPYTORIO_CLIPMAP_RINGS[5];
+    assert.equal(ring5.scale, 512);
+    assert.equal(ring5.worldSpanMeters, 327_680);
+    assert.equal(ring5.renderOrder, -16);
+
+    const cfg = getActiveCapytorioMapGen();
+    // Verify far-field arbitrary scale sampling (64..16384 tiles/px = 41 km .. 10,486 km)
+    for (const scale of [64, 256, 512, 4096, 16384]) {
+      const rgba = bakeCapytorioMacroClipmapChunkRGBA(cfg, scale, 0, 0);
+      assert.equal(rgba.length, 32 * 32 * 4);
+      const uniqueColors = new Set<number>();
+      for (let i = 0; i < rgba.length; i += 4) {
+        assert.equal(rgba[i + 3], 255);
+        uniqueColors.add((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
+      }
+      assert.ok(
+        uniqueColors.size >= 4,
+        `Macro kernel at scale ${scale} must produce multi-tone Nauvis biomes (got ${uniqueColors.size})`
+      );
+    }
+
+    // Verify getOrBakeCapytorioClipmapChunkRGBA routes scale >= 64 cleanly including Ring 5 (512)
+    const ring5Chunk = getOrBakeCapytorioClipmapChunkRGBA(512, 0, 0);
+    assert.equal(ring5Chunk.length, 32 * 32 * 4);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Seed-faithful equirectangular Nauvis planet map differentiates presets and binds cleanly to SeamlessUniverseSimulator', () => {
+  resetActiveCapytorioMapGenToDefault();
+  try {
+    const defaultCfg = createCapytorioMapPreset('default', 424242);
+    const islandCfg = createCapytorioMapPreset('island', 424242);
+    const desertCfg = createCapytorioMapPreset('desert_frontier', 424242);
+
+    const defaultMap = bakeNauvisPlanetEquirectangularMap(defaultCfg, 64, 32);
+    const islandMap = bakeNauvisPlanetEquirectangularMap(islandCfg, 64, 32);
+    const desertMap = bakeNauvisPlanetEquirectangularMap(desertCfg, 64, 32);
+
+    assert.equal(defaultMap.rgba.length, 64 * 32 * 4);
+    assert.ok(defaultMap.landFraction > 0.25 && defaultMap.landFraction < 0.95);
+    assert.ok(
+      islandMap.landFraction < defaultMap.landFraction * 0.5,
+      `Island preset must produce a water-dominated ocean planet (${islandMap.landFraction.toFixed(3)} < ${defaultMap.landFraction.toFixed(3)})`
+    );
+
+    // Alpha encodes smooth landMask (0=ocean .. 255=land)
+    let hasOceanAlpha = false;
+    let hasLandAlpha = false;
+    for (let i = 3; i < defaultMap.rgba.length; i += 4) {
+      if (defaultMap.rgba[i] < 64) hasOceanAlpha = true;
+      if (defaultMap.rgba[i] > 190) hasLandAlpha = true;
+    }
+    assert.ok(hasOceanAlpha && hasLandAlpha, 'Planet map alpha must encode both ocean and dry land masks');
+
+    // Desert frontier average planet tint is warmer (higher R - G delta) than default lush Nauvis
+    const defR = (defaultMap.avgColorHex >> 16) & 0xff;
+    const defG = (defaultMap.avgColorHex >> 8) & 0xff;
+    const desR = (desertMap.avgColorHex >> 16) & 0xff;
+    const desG = (desertMap.avgColorHex >> 8) & 0xff;
+    assert.ok(
+      desR - desG > defR - defG,
+      `Desert frontier planet tint (0x${desertMap.avgColorHex.toString(16)}) should be warmer than default Nauvis (0x${defaultMap.avgColorHex.toString(16)})`
+    );
+
+    // Worker bridge sync fallback & revision invalidation (zero hanging timers/workers in Node.js)
+    const bridge = new CapytorioTerrainWorkerBridge();
+    try {
+      bridge.syncConfig(1, defaultCfg, false);
+      const baked1 = bridge.requestPlanetMap(64, 32, true);
+      assert.ok(baked1 && baked1.revision === 1);
+      assert.equal(bridge.getBakedPlanetMap()?.revision, 1);
+
+      // Advancing revision invalidates cached planet map cleanly
+      bridge.syncConfig(2, desertCfg, false);
+      assert.equal(bridge.getBakedPlanetMap(), null);
+      const baked2 = bridge.requestPlanetMap(64, 32, true);
+      assert.ok(baked2 && baked2.revision === 2);
+      assert.notEqual(baked1.avgColorHex, baked2.avgColorHex);
+    } finally {
+      bridge.dispose();
+    }
+
+    // Verify SeamlessUniverseSimulator binds the Nauvis texture and respects hemisphere switching
+    const prevDocument = (globalThis as unknown as { document?: unknown }).document;
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 64,
+        height: 64,
+        getContext: () => ({
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          fillStyle: '',
+          fillRect: () => {},
+        }),
+      }),
+    };
+    const sim = new SeamlessUniverseSimulator(true);
+    try {
+      sim.setCapytorioPlanetSurfaceMap(
+        desertMap.rgba,
+        desertMap.width,
+        desertMap.height,
+        desertMap.avgColorHex
+      );
+      const focal = new THREE.Vector3(0, 0, 0);
+      const skyOut = new THREE.Color();
+
+      // Capytorio hemisphere at planetary orbit scale (logScale 6.5): uNauvisBlend = 1.0
+      const regionalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 4096, 32, 0, 0);
+      const continentalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 16384, 32, 0, 0);
+      assert.equal(regionalLevel.rgba.length, 32 * 32 * 4);
+      assert.equal(continentalLevel.rgba.length, 32 * 32 * 4);
+      sim.setCapytorioPlanetSurfaceMap(
+        desertMap.rgba,
+        desertMap.width,
+        desertMap.height,
+        desertMap.avgColorHex,
+        {
+          regionalSize: regionalLevel.size,
+          regionalSpanTiles: regionalLevel.spanTiles,
+          regionalRgba: regionalLevel.rgba,
+          continentalSize: continentalLevel.size,
+          continentalSpanTiles: continentalLevel.spanTiles,
+          continentalRgba: continentalLevel.rgba,
+        }
+      );
+      const dummyDetailTex = new THREE.DataTexture(new Uint8Array(16), 2, 2, THREE.RGBAFormat);
+      sim.setCapytorioDetailSurfaceTexture(dummyDetailTex, 0, 0, 131_072, 0, 0);
+
+      sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
+      const capyState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(capyState.hasMap, true);
+      assert.equal(capyState.width, 64);
+      assert.equal(capyState.height, 32);
+      assert.equal(capyState.avgColorHex, desertMap.avgColorHex);
+      assert.equal(capyState.globeBlend, 1.0);
+      assert.equal(capyState.hasRegionalPyramid, true);
+      assert.equal(capyState.hasContinentalPyramid, true);
+      assert.equal(capyState.detailSpanTiles, 131_072);
+      dummyDetailTex.dispose();
+
+      // Forest hemisphere: uNauvisBlend switches cleanly to 0.0 so Sanctuary stays untouched
+      sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');
+      assert.equal(sim.getNauvisPlanetSurfaceDebugState().globeBlend, 0.0);
+    } finally {
+      sim.dispose();
+      if (prevDocument === undefined) {
+        delete (globalThis as unknown as { document?: unknown }).document;
+      } else {
+        (globalThis as unknown as { document: unknown }).document = prevDocument;
+      }
     }
   } finally {
     resetActiveCapytorioMapGenToDefault();

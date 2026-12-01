@@ -75,7 +75,17 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     yOffset: -0.36,
     renderOrder: -15,
     minAltitudeM: 4_200,
-    maxAltitudeM: 500_000,
+    maxAltitudeM: 340_000,
+  },
+  {
+    index: 5,
+    scale: 512,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
+    yOffset: -0.48,
+    renderOrder: -16,
+    minAltitudeM: 16_000,
+    maxAltitudeM: 650_000,
   },
 ];
 
@@ -183,7 +193,7 @@ export function evaluateCapytorioAltitudeLod(
   out.showOreCrystals = alt <= 340;
 
   // Nested planetary clipmap stays 100% crisp up to ~52 km (logAlt 4.72), then dissolves seamlessly
-  // onto the Capy-Earth orbital planet globe through ~240 km (logAlt 5.38)
+  // onto the exact 1:1 aligned curved Nauvis planet pyramid through ~240 km (logAlt 5.38)
   out.clipmapOpacity = 1.0 - smoothstep(4.72, 5.38, logAlt);
 
   // Soft Rayleigh daylight haze: rises gently from 420 m to ~25 km, never obscures factory completely

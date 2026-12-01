@@ -69,6 +69,9 @@ class CapyAudioService {
   private cosmicDroneOscB: OscillatorNode | null = null;
   private cosmicDroneFilter: BiquadFilterNode | null = null;
   private cosmicDroneGain: GainNode | null = null;
+  private reentryNoiseSource: AudioBufferSourceNode | null = null;
+  private reentryFilter: BiquadFilterNode | null = null;
+  private reentryGain: GainNode | null = null;
 
   private lifecycleHooked: boolean = false;
   private isGamePaused: boolean = false;
@@ -289,6 +292,9 @@ class CapyAudioService {
     if (this.mixer.musicVolume <= 0.005) {
       this.fadeOutCosmicDrone();
     }
+    if (this.mixer.sfxVolume <= 0.005) {
+      this.fadeOutReentryAudio();
+    }
     return { ...this.mixer };
   }
 
@@ -316,6 +322,7 @@ class CapyAudioService {
     this.syncBusGainsSmooth();
     if (muted) {
       this.fadeOutCosmicDrone();
+      this.fadeOutReentryAudio();
       if (this.factoryHumGain && this.ctx && this.ctx.state !== 'closed') {
         try {
           this.factoryHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
@@ -1125,6 +1132,83 @@ class CapyAudioService {
       this.cosmicDroneOscB?.frequency.setTargetAtTime(mix.fifthHz, t, 0.45);
       this.cosmicDroneFilter?.frequency.setTargetAtTime(mix.filterHz, t, 0.45);
       this.cosmicDroneGain?.gain.setTargetAtTime(mix.targetGain, t, 0.45);
+    } catch {
+      // Ignore AudioParam errors during suspend/close
+    }
+  }
+
+  private fadeOutReentryAudio(): void {
+    if (this.reentryGain && this.ctx && this.ctx.state !== 'closed') {
+      try {
+        this.reentryGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.16);
+      } catch {
+        // Ignore AudioParam timing errors
+      }
+    }
+  }
+
+  /**
+   * Smooth supersonic atmospheric re-entry aerodynamic rush & plasma rumble.
+   * Lazily initializes a single looping pink-noise buffer only when re-entry heating activates
+   * and fades silently to 0 outside the entry envelope.
+   */
+  public updateReentryAudio(heat01: number, machNumber: number, isActive: boolean): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const clampedHeat = Number.isFinite(heat01) ? Math.max(0, Math.min(1, heat01)) : 0;
+    const active = isActive && !this.isGamePaused && !this.isMuted && this.mixer.sfxVolume > 0.005;
+
+    if (!active || clampedHeat <= 0.02) {
+      this.fadeOutReentryAudio();
+      return;
+    }
+
+    if (!this.reentryGain) {
+      try {
+        const sampleRate = this.ctx.sampleRate || 44100;
+        const length = Math.max(4096, Math.floor(sampleRate * 2));
+        const buffer = this.ctx.createBuffer(1, length, sampleRate);
+        const data = buffer.getChannelData(0);
+        // Smooth Paul Kellet pink-noise approximation for warm aerodynamic rush
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < length; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99765 * b0 + white * 0.099046;
+          b1 = 0.96300 * b1 + white * 0.2965164;
+          b2 = 0.57000 * b2 + white * 1.0526913;
+          data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.12;
+        }
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 260;
+        filter.Q.value = 0.9;
+
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxBus);
+        source.start();
+
+        this.reentryNoiseSource = source;
+        this.reentryFilter = filter;
+        this.reentryGain = gain;
+      } catch {
+        return;
+      }
+    }
+
+    try {
+      const t = this.ctx.currentTime;
+      const machFactor = Math.max(0, Math.min(1, (machNumber - 2.0) / 18.0));
+      const targetFreq = 180 + clampedHeat * 520 + machFactor * 260;
+      const targetGain = clampedHeat * 0.22 * this.mixer.sfxVolume;
+      this.reentryFilter?.frequency.setTargetAtTime(targetFreq, t, 0.14);
+      this.reentryGain?.gain.setTargetAtTime(targetGain, t, 0.14);
     } catch {
       // Ignore AudioParam errors during suspend/close
     }
@@ -2217,6 +2301,15 @@ class CapyAudioService {
     this.cosmicDroneOscB = null;
     this.cosmicDroneFilter = null;
     this.cosmicDroneGain = null;
+
+    try {
+      this.reentryNoiseSource?.stop();
+    } catch {
+      // Ignore already-stopped source
+    }
+    this.reentryNoiseSource = null;
+    this.reentryFilter = null;
+    this.reentryGain = null;
   }
 
   public suspendForPause(): void {

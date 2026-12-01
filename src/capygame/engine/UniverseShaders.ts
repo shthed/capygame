@@ -859,15 +859,53 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
  * SpaceEngine-Grade Habitable Planet Surface Shader (FBM Continents, Bathymetry,
  * Cordilleras, Polar Ice Caps, Specular Ocean Sun-Glint & Night-Side Sanctuary Lights).
  */
+let _defaultNauvisDummyTex: THREE.DataTexture | null = null;
+function getDefaultNauvisDummyTexture(): THREE.DataTexture {
+  if (!_defaultNauvisDummyTex) {
+    const data = new Uint8Array([128, 128, 128, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    _defaultNauvisDummyTex = tex;
+  }
+  return _defaultNauvisDummyTex;
+}
+
 export function createHabitablePlanetMaterial(
   sunDir: THREE.Vector3,
-  opts?: { useSphereDirAttr?: boolean; sanctuaryDir?: THREE.Vector3 }
+  opts?: {
+    useSphereDirAttr?: boolean;
+    sanctuaryDir?: THREE.Vector3;
+    forestDir?: THREE.Vector3;
+    anchorEast?: THREE.Vector3;
+    anchorSouth?: THREE.Vector3;
+    planetTilesPerRad?: number;
+  }
 ): THREE.ShaderMaterial {
   const defaultSancDir = (
     opts?.sanctuaryDir ?? new THREE.Vector3(0.6188, 0.3827, 0.6867)
   )
     .clone()
     .normalize();
+  const defaultForestDir = (
+    opts?.forestDir ?? new THREE.Vector3(-0.6188, 0.3827, -0.6867)
+  )
+    .clone()
+    .normalize();
+  const defaultEast = (
+    opts?.anchorEast ??
+    new THREE.Vector3(Math.cos((42.0 * Math.PI) / 180), 0, -Math.sin((42.0 * Math.PI) / 180))
+  )
+    .clone()
+    .normalize();
+  const defaultSouth = (
+    opts?.anchorSouth ?? new THREE.Vector3().crossVectors(defaultEast, defaultSancDir)
+  )
+    .clone()
+    .normalize();
+  const dummyTex = getDefaultNauvisDummyTexture();
 
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -879,6 +917,20 @@ export function createHabitablePlanetMaterial(
       uUseSphereDirAttr: { value: opts?.useSphereDirAttr ? 1.0 : 0.0 },
       uDetailScale: { value: 0.0 },
       uSanctuaryDir: { value: defaultSancDir },
+      uForestDir: { value: defaultForestDir },
+      uAnchorEast: { value: defaultEast },
+      uAnchorSouth: { value: defaultSouth },
+      uPlanetTilesPerRad: { value: opts?.planetTilesPerRad ?? 1_192_663.3 },
+      uAnchorTileOffset: { value: new THREE.Vector2(0, 0) },
+      uNauvisMap: { value: dummyTex },
+      uNauvisBlend: { value: 0.0 },
+      uNauvisContinentalMap: { value: dummyTex },
+      uNauvisContinentalSpan: { value: 0.0 },
+      uNauvisRegionalMap: { value: dummyTex },
+      uNauvisRegionalSpan: { value: 0.0 },
+      uNauvisDetailMap: { value: dummyTex },
+      uNauvisDetailCenter: { value: new THREE.Vector2(0, 0) },
+      uNauvisDetailSpan: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       ${opts?.useSphereDirAttr ? 'attribute vec3 aSphereDir;' : ''}
@@ -904,6 +956,20 @@ export function createHabitablePlanetMaterial(
       uniform float uOpacity;
       uniform float uDetailScale;
       uniform vec3 uSanctuaryDir;
+      uniform vec3 uForestDir;
+      uniform vec3 uAnchorEast;
+      uniform vec3 uAnchorSouth;
+      uniform float uPlanetTilesPerRad;
+      uniform vec2 uAnchorTileOffset;
+      uniform sampler2D uNauvisMap;
+      uniform float uNauvisBlend;
+      uniform sampler2D uNauvisContinentalMap;
+      uniform float uNauvisContinentalSpan;
+      uniform sampler2D uNauvisRegionalMap;
+      uniform float uNauvisRegionalSpan;
+      uniform sampler2D uNauvisDetailMap;
+      uniform vec2 uNauvisDetailCenter;
+      uniform float uNauvisDetailSpan;
 
       void main() {
         vec3 p = normalize(vObjPos);
@@ -926,11 +992,10 @@ export function createHabitablePlanetMaterial(
         float islandArchipelago = exp(-pow(dSanc / 0.042, 2.0)) * 0.075;
 
         // Multi-scale organic FBM terrain & fjord coastlines (zero radial bullseye rings or high-freq hash aliasing!)
-        if (detailWeight > 0.01) {
+        if (detailWeight > 0.01 && uNauvisBlend < 0.99) {
           float regionalMtn = ridgedFbm3(p * 42.0 + warp * 0.55);
           float coastalFbm = fbm3(p * 145.0) - 0.48;
           float valleyDetail = (fbm3(p * 320.0 + vec3(regionalMtn * 0.6)) - 0.50) * 0.09;
-          // Gently calm extreme jagged ridge height right inside the landing valley so it reads as a lush emerald basin
           float valleyCalm = smoothstep(0.014, 0.068, dSanc);
           cont += (coastalFbm * 0.11 + valleyDetail + (regionalMtn - 0.34) * 0.075 * valleyCalm) * detailWeight;
           ridges = mix(ridges, clamp(ridges * 0.48 + regionalMtn * 0.62, 0.0, 1.0), detailWeight * 0.72 * valleyCalm);
@@ -944,12 +1009,92 @@ export function createHabitablePlanetMaterial(
         float elev = clamp((cont - seaLevel) / (1.0 - seaLevel), 0.0, 1.0);
         float mountain = pow(ridges, 1.85) * smoothstep(0.04, 0.36, elev);
 
+        // Seed-faithful 4-tier Nauvis orbital terrain pyramid (Equirectangular Globe -> Continental 5,243 km
+        // -> Regional 1,311 km -> Live Ring 5 Detail 327.68 km) at exact 1:1 physical tiles/radian scale!
+        float nauvisWeight = 0.0;
+        vec3 nauvisAlbedo = vec3(0.0);
+        float nauvisLand = isLand;
+        if (uNauvisBlend > 0.001) {
+          float lon = atan(p.x, p.z);
+          float latRad = asin(clamp(p.y, -1.0, 1.0));
+          vec2 nauvisUv = vec2(
+            fract(lon / 6.28318530718 + 0.5),
+            clamp(latRad / 3.14159265359 + 0.5, 0.001, 0.999)
+          );
+          vec4 baseTex = texture2D(uNauvisMap, nauvisUv);
+          vec3 pyramidCol = pow(max(baseTex.rgb, vec3(0.0)), vec3(2.2));
+          float pyramidLand = baseTex.a;
+
+          // Exact azimuthal equidistant physical tile coordinates around uSanctuaryDir aligned to (+X East, +Z South)
+          float dotS = clamp(dot(p, sDir), -1.0, 1.0);
+          float theta = acos(dotS);
+          float tx = dot(p, uAnchorEast);
+          float tz = dot(p, uAnchorSouth);
+          float sinTheta = length(vec2(tx, tz));
+          vec2 arcRad = sinTheta > 1e-6 ? (vec2(tx, tz) / sinTheta) * theta : vec2(0.0);
+          vec2 tilePos = arcRad * uPlanetTilesPerRad + uAnchorTileOffset;
+
+          // Tier 3: Continental 5,243 km tangent map (covers entire visible hemisphere ~ +/-0.88 rad)
+          if (uNauvisContinentalSpan > 1.0 && theta < 1.05) {
+            vec2 cUv = tilePos / uNauvisContinentalSpan + vec2(0.5);
+            float cRad = length((cUv - vec2(0.5)) * 2.0);
+            float cMask = 1.0 - smoothstep(0.68, 0.96, cRad);
+            if (cMask > 0.001) {
+              vec4 cTex = texture2D(uNauvisContinentalMap, clamp(cUv, vec2(0.002), vec2(0.998)));
+              vec3 cLin = pow(max(cTex.rgb, vec3(0.0)), vec3(2.2));
+              pyramidCol = mix(pyramidCol, cLin, cMask);
+              pyramidLand = mix(pyramidLand, cTex.a, cMask);
+            }
+          }
+
+          // Tier 2: Regional 1,311 km tangent map (smoothly bridges Ring 5 to Continental)
+          if (uNauvisRegionalSpan > 1.0 && theta < 0.30) {
+            vec2 rUv = tilePos / uNauvisRegionalSpan + vec2(0.5);
+            float rRad = length((rUv - vec2(0.5)) * 2.0);
+            float rMask = 1.0 - smoothstep(0.68, 0.96, rRad);
+            if (rMask > 0.001) {
+              vec4 rTex = texture2D(uNauvisRegionalMap, clamp(rUv, vec2(0.002), vec2(0.998)));
+              vec3 rLin = pow(max(rTex.rgb, vec3(0.0)), vec3(2.2));
+              pyramidCol = mix(pyramidCol, rLin, rMask);
+              pyramidLand = mix(pyramidLand, rTex.a, rMask);
+            }
+          }
+
+          // Tier 1: Live Clipmap Ring 5 (327.68 km, exact 1:1 pixels + live factory footprint!)
+          if (uNauvisDetailSpan > 1.0 && theta < 0.14) {
+            vec2 dUv = (tilePos - uNauvisDetailCenter) / uNauvisDetailSpan + vec2(0.5);
+            float dRad = length((dUv - vec2(0.5)) * 2.0);
+            float dMask = 1.0 - smoothstep(0.66, 0.96, dRad);
+            if (dMask > 0.001) {
+              vec4 dTex = texture2D(uNauvisDetailMap, clamp(dUv, vec2(0.002), vec2(0.998)));
+              // Ring 5 DataTexture uses SRGBColorSpace (GPU already decodes linear); alpha=0 means unbaked border
+              float validDetail = dMask * clamp(dTex.a, 0.0, 1.0);
+              if (validDetail > 0.001) {
+                float dIsWater = step(dTex.g * 1.12, dTex.b) * step(dTex.r * 1.65, dTex.b);
+                pyramidCol = mix(pyramidCol, dTex.rgb, validDetail);
+                pyramidLand = mix(pyramidLand, 1.0 - dIsWater, validDetail);
+              }
+            }
+          }
+
+          // Subtle micro-detail grain when viewing full globe from far orbit (zero grain distortion on Ring 5)
+          float farOrbitGrain = 0.96 + 0.08 * detail * (1.0 - smoothstep(0.0, 0.12, 0.12 - theta));
+          nauvisAlbedo = pyramidCol * farOrbitGrain;
+          nauvisLand = pyramidLand;
+
+          // Preserve Forest World Sanctuary continent on the far hemisphere (22.5N, 138W)
+          float dForest = length(p - normalize(uForestDir));
+          float forestKeep = 1.0 - smoothstep(0.18, 0.42, dForest);
+          nauvisWeight = clamp(uNauvisBlend, 0.0, 1.0) * (1.0 - forestKeep);
+          isLand = mix(isLand, nauvisLand, nauvisWeight);
+        }
+
         // Single-pass hardware derivatives compute crisp terrain normal shading without screen-space sparkle
-        float reliefVal = cont + mountain * 0.28;
+        float reliefVal = mix(cont + mountain * 0.28, nauvisLand * 0.42 + detail * 0.10, nauvisWeight);
         vec3 dPosX = dFdx(vWorldPos);
         vec3 dPosY = dFdy(vWorldPos);
         vec3 gradSurf = vec3(dFdx(reliefVal), dFdy(reliefVal), 0.0);
-        float bumpStrength = mix(10.0, 16.0, detailWeight) * isLand;
+        float bumpStrength = mix(10.0, 16.0, detailWeight) * isLand * (1.0 - nauvisWeight * 0.45);
         vec3 baseN = normalize(vWorldNormal);
         vec3 tangPerturb = normalize(dPosX + vec3(1e-6)) * (-gradSurf.x * bumpStrength)
                          + normalize(dPosY + vec3(1e-6)) * (-gradSurf.y * bumpStrength);
@@ -958,7 +1103,7 @@ export function createHabitablePlanetMaterial(
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float lat = abs(p.y);
-        float polarIce = smoothstep(0.76 - detail * 0.08, 0.86, lat + mountain * 0.18);
+        float polarIce = smoothstep(mix(0.76, 0.90, nauvisWeight) - detail * 0.06, mix(0.86, 0.96, nauvisWeight), lat + mountain * 0.14 * (1.0 - nauvisWeight * 0.6));
 
         // Bathymetric ocean colors (deep sapphire ocean -> turquoise coral reefs)
         float shelf = smoothstep(seaLevel - 0.085, seaLevel, cont);
@@ -994,6 +1139,9 @@ export function createHabitablePlanetMaterial(
         landAlbedo = mix(landAlbedo, beachSand, beachMask * 0.65);
 
         vec3 albedo = mix(oceanAlbedo, landAlbedo, isLand);
+        if (nauvisWeight > 0.001) {
+          albedo = mix(albedo, nauvisAlbedo, nauvisWeight);
+        }
         albedo = mix(albedo, snowCap, polarIce);
 
         // Solar illumination + warm sunset terminator scattering + Fresnel ocean sun-glint
@@ -1009,7 +1157,7 @@ export function createHabitablePlanetMaterial(
 
         float nightMask = smoothstep(0.02, -0.18, ndl) * isLand * (1.0 - polarIce);
         float coastal = (1.0 - smoothstep(0.0, 0.16, elev));
-        float cityClusters = pow(smoothstep(0.60, 0.82, detail), 2.5) * coastal;
+        float cityClusters = pow(smoothstep(0.60, 0.82, detail), 2.5) * mix(coastal, 0.65, nauvisWeight);
         vec3 nightLights = vec3(1.0, 0.72, 0.32) * cityClusters * nightMask * 0.55;
 
         vec3 ambientNight = albedo * mix(0.025, 0.10, detailWeight);

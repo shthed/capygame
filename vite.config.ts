@@ -61,9 +61,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.35.1';
+      : '1.36.0';
   } catch {
-    return '1.35.1';
+    return '1.36.0';
   }
 })();
 
@@ -105,6 +105,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
             norm.includes('/src/capygame/engine/UfoFlightSequence.ts') ||
+            norm.includes('/src/capygame/engine/OrbitalFlightPhysics.ts') ||
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
             norm.includes('/src/capygame/engine/capytorio/CapytorioStateGuard.ts')
           ) {

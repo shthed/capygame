@@ -27,11 +27,19 @@ import {
   type CapytorioClipmapRingConfig,
 } from './CapytorioOrbitalLodMath';
 import {
+  getActiveCapytorioMapGen,
   getCapytorioMapGenRevision,
   getOrBakeCapytorioClipmapChunkRGBA,
 } from './CapytorioTerrainGen';
+import {
+  CapytorioTerrainWorkerBridge,
+  DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+  DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
+  type BakedNauvisPlanetSurfaceMap,
+} from './CapytorioTerrainWorkerBridge';
 
 const CHUNK_SIZE = 32;
+const MACRO_WORKER_MIN_SCALE = 64;
 const CHUNKS_PER_AXIS = CAPYTORIO_CLIPMAP_TEX_SIZE / CHUNK_SIZE; // 8
 const TOTAL_CHUNKS_PER_RING = CHUNKS_PER_AXIS * CHUNKS_PER_AXIS; // 64
 
@@ -179,6 +187,7 @@ export class CapytorioPlanetarySurfaceLayer {
   private readonly hazeColorDay = new THREE.Color(0x88c9f2);
   private readonly hazeColorHigh = new THREE.Color(0x4682c8);
   private readonly hazeColorScratch = new THREE.Color();
+  private readonly terrainWorker = new CapytorioTerrainWorkerBridge();
   private hasCompletedInitialWarmup = false;
 
   constructor() {
@@ -195,6 +204,7 @@ export class CapytorioPlanetarySurfaceLayer {
     uvAttr.needsUpdate = true;
 
     const initialMapGenRev = getCapytorioMapGenRevision();
+    this.terrainWorker.syncConfig(initialMapGenRev, getActiveCapytorioMapGen(), true);
 
     for (let i = 0; i < CAPYTORIO_CLIPMAP_RINGS.length; i++) {
       const cfg = CAPYTORIO_CLIPMAP_RINGS[i];
@@ -396,6 +406,8 @@ uniform vec3 uHazeColor;`
     const curMapGenRev = getCapytorioMapGenRevision();
     const curTopoRev = engine.topologyRevision;
 
+    this.terrainWorker.syncConfig(curMapGenRev, getActiveCapytorioMapGen(), true);
+
     // Smooth atmospheric haze tint shift from sunlit cyan-blue to stratospheric azure above 20 km
     const highAtmoMix = Math.max(0, Math.min(1, (lod.logAlt - 3.9) / 1.1));
     this.hazeColorScratch.copy(this.hazeColorDay).lerp(this.hazeColorHigh, highAtmoMix);
@@ -403,6 +415,7 @@ uniform vec3 uHazeColor;`
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 14.0 : fpsHealthy ? 7.5 : 2.5;
     let totalChunksBakedThisFrame = 0;
+    const workerAvailable = this.terrainWorker.isWorkerActive();
 
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i];
@@ -415,7 +428,7 @@ uniform vec3 uHazeColor;`
       // Always keep depthTest ON so the flying UFO (opaque pass, 20..36 m from camera) cleanly
       // occludes all clipmap terrain rings at every altitude from 10 m through 234 km+.
       // SeamlessUniverseSimulator composites planetGlobe/LOD patches at renderOrder -25..-22 with
-      // depthWrite OFF during Capytorio high-altitude blend so Nauvis rings (-15..-11) dissolve
+      // depthWrite OFF during Capytorio high-altitude blend so Nauvis rings (-16..-11) dissolve
       // smoothly onto the globe without ever painting over the UFO!
       if (!ring.material.depthTest) {
         ring.material.depthTest = true;
@@ -458,11 +471,27 @@ uniform vec3 uHazeColor;`
       );
 
       // Incrementally bake dirty 32x32 chunks outward from ring center within frame budget
+      // (coarse rings scale >= 64 stream asynchronously off-thread when Web Workers are available)
       let bakedAnyInRing = false;
       if (ring.dirtyChunkCount > 0) {
+        const useWorkerForRing = workerAvailable && cfg.scale >= MACRO_WORKER_MIN_SCALE;
         for (let s = 0; s < CENTER_OUTWARD_SLOTS.length; s++) {
           const slot = CENTER_OUTWARD_SLOTS[s];
           if (ring.chunkBaked[slot.idx] === 1) continue;
+
+          if (useWorkerForRing) {
+            const readyRgba = this.terrainWorker.getOrQueueMacroChunk(
+              cfg.scale,
+              ring.originCx + slot.sx,
+              ring.originCy + slot.sy
+            );
+            if (!readyRgba) continue;
+            this.blitChunkToRing(ring, slot.sx, slot.sy, readyRgba);
+            ring.chunkBaked[slot.idx] = 1;
+            ring.dirtyChunkCount--;
+            bakedAnyInRing = true;
+            continue;
+          }
 
           if (
             totalChunksBakedThisFrame >= (cfg.scale >= 16 ? 4 : 1) &&
@@ -702,6 +731,68 @@ uniform vec3 uHazeColor;`
     }
   }
 
+  /** Returns the latest off-thread baked equirectangular Nauvis planet map if ready for the active mapgen revision. */
+  public getBakedPlanetMap(): BakedNauvisPlanetSurfaceMap | null {
+    return this.terrainWorker.getBakedPlanetMap();
+  }
+
+  /**
+   * Returns the baked Nauvis planet map for the active revision, synchronously baking a fallback
+   * if Web Workers are unavailable (e.g. Node.js tests or immediate orbital jump before worker finishes).
+   */
+  public ensurePlanetMapBakedSync(
+    width: number = DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
+    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT
+  ): BakedNauvisPlanetSurfaceMap | null {
+    const rev = getCapytorioMapGenRevision();
+    this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false);
+    return this.terrainWorker.requestPlanetMap(width, height, true);
+  }
+
+  public onPlanetMapReady(
+    listener: (map: BakedNauvisPlanetSurfaceMap) => void
+  ): () => void {
+    return this.terrainWorker.onPlanetMapReady(listener);
+  }
+
+  private readonly outerRingProjectionScratch = {
+    texture: null as THREE.DataTexture | null,
+    centerTileX: 0,
+    centerTileZ: 0,
+    spanTiles: 0,
+    readyFraction: 0,
+  };
+
+  /**
+   * Returns a zero-allocation view of the outermost clipmap ring (Ring 5, 327.68 km) so
+   * `SeamlessUniverseSimulator` can project the exact live terrain + factory pixels onto the
+   * curved planet sphere at 1:1 physical scale with zero seam or scale jump.
+   */
+  public getOuterRingProjectionInfo(): {
+    texture: THREE.DataTexture | null;
+    centerTileX: number;
+    centerTileZ: number;
+    spanTiles: number;
+    readyFraction: number;
+  } {
+    const ring = this.rings[this.rings.length - 1];
+    if (!ring || !ring.initialized) {
+      this.outerRingProjectionScratch.texture = null;
+      this.outerRingProjectionScratch.readyFraction = 0;
+      return this.outerRingProjectionScratch;
+    }
+    const spanTiles = ring.config.texSize * ring.config.scale;
+    const originTileX = ring.originCx * CHUNK_SIZE * ring.config.scale;
+    const originTileZ = ring.originCy * CHUNK_SIZE * ring.config.scale;
+    this.outerRingProjectionScratch.texture = ring.texture;
+    this.outerRingProjectionScratch.centerTileX = originTileX + spanTiles * 0.5;
+    this.outerRingProjectionScratch.centerTileZ = originTileZ + spanTiles * 0.5;
+    this.outerRingProjectionScratch.spanTiles = spanTiles;
+    this.outerRingProjectionScratch.readyFraction =
+      (TOTAL_CHUNKS_PER_RING - ring.dirtyChunkCount) / TOTAL_CHUNKS_PER_RING;
+    return this.outerRingProjectionScratch;
+  }
+
   /** Diagnostic helper for unit tests verifying live factory rasterization and ring state */
   public getRingDebugInfo(index: number): {
     visible: boolean;
@@ -724,6 +815,7 @@ uniform vec3 uHazeColor;`
   }
 
   public dispose(): void {
+    this.terrainWorker.dispose();
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i];
       ring.texture.dispose();
