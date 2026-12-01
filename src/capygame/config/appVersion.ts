@@ -134,3 +134,62 @@ export function resolveCapyGameReleaseChannel(
   };
 }
 
+export const MERGED_PREVIEW_QUERY_PARAM = 'merged_preview';
+
+const PREVIEW_PREFIX_RE = /^(.*)\/(pull|alpha|PR)\/([^/]+)(?:\/.*)?$/i;
+
+/**
+ * Given a PR/branch preview URL (e.g. `https://example.github.io/capygame/pull/28/#factory,17,50`),
+ * resolves the corresponding main release URL while preserving `#hash` routes and optionally attaching
+ * `?merged_preview=<id>` so main can show a friendly redirect notice. Returns `null` if not on a preview URL.
+ */
+export function resolveMainReleaseUrlFromPreview(
+  href: string = typeof window !== 'undefined' ? (window.location?.href ?? '') : '',
+  includeNoticeParam: boolean = true
+): string | null {
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    const match = PREVIEW_PREFIX_RE.exec(url.pathname || '');
+    if (!match) return null;
+    const prefix = match[1] || '';
+    const rawId = match[3] ? match[3].trim() : '';
+    url.pathname = `${prefix}/`;
+    url.searchParams.delete('_cb');
+    url.searchParams.delete('simulate_error');
+    url.searchParams.delete('simulate_webgl_error');
+    if (includeNoticeParam && rawId) {
+      url.searchParams.set(MERGED_PREVIEW_QUERY_PARAM, rawId);
+    } else {
+      url.searchParams.delete(MERGED_PREVIEW_QUERY_PARAM);
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+let pendingMergedPreviewNotice: string | null = null;
+
+export function formatMergedPreviewNotice(rawId: string): string {
+  const clean = rawId.trim();
+  if (/^\d+$/.test(clean)) {
+    return `PR #${clean} preview ended (merged or closed) — redirected to Main release.`;
+  }
+  if (clean) {
+    return `Preview (${clean}) ended — redirected to Main release.`;
+  }
+  return 'Preview ended — redirected to Main release.';
+}
+
+export function setPendingMergedPreviewNotice(rawId: string): void {
+  pendingMergedPreviewNotice = formatMergedPreviewNotice(rawId);
+}
+
+export function consumePendingMergedPreviewNotice(): string | null {
+  const next = pendingMergedPreviewNotice;
+  pendingMergedPreviewNotice = null;
+  return next;
+}
+
+

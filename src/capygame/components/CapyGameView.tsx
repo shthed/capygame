@@ -164,7 +164,10 @@ const LazyCapyInfographicPanel = React.lazy(() =>
 const LazyCapyForestMenuDrawer = React.lazy(() =>
   import('./CapyForestMenuDrawer').then((m) => ({ default: m.CapyForestMenuDrawer }))
 );
-import { formatAppVersionLabel } from '../config/appVersion';
+import {
+  consumePendingMergedPreviewNotice,
+  formatAppVersionLabel,
+} from '../config/appVersion';
 import type {
   ActiveTutorialState,
   CapyTutorial,
@@ -1474,6 +1477,13 @@ export const CapyGameView: React.FC = () => {
       });
     });
   }, []);
+
+  useEffect(() => {
+    const mergedNotice = consumePendingMergedPreviewNotice();
+    if (mergedNotice) {
+      showToast(mergedNotice);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     const syncFullscreen = () => {

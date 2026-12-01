@@ -16,8 +16,10 @@ import {
   isStaleModuleChunkError,
 } from '../../components/AppErrorBoundary';
 import {
+  formatMergedPreviewNotice,
   isPreviewOrBetaPathname,
   resolveCapyGameReleaseChannel,
+  resolveMainReleaseUrlFromPreview,
 } from '../config/appVersion';
 import {
   DEFAULT_CAPY_SETTINGS,
@@ -3756,7 +3758,7 @@ test('Modular test scripts and scripts/test-changed.mjs map changed files to min
   assert.equal(selectTestSuitesForFiles([]).suites.length, ALL_UNIT_SUITES.length);
 });
 
-test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypasses SW caching, and classifies stale chunk errors', () => {
+test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypasses SW caching, and classifies stale chunk errors', async () => {
   // 1. PR preview path (/capygame/pull/28/)
   const pr28 = resolveCapyGameReleaseChannel('/capygame/pull/28/', 'https://example-owner.github.io');
   assert.equal(pr28.channel, 'preview');
@@ -3823,6 +3825,46 @@ test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypa
   assert.ok(
     privacyHtml.includes(CHUNK_RELOAD_GUARD_KEY),
     'public/privacy.html Section 2 must document capy_chunk_reload_guard_v1'
+  );
+
+  // 6. Merged /pull/<NNN>/ redirect URL resolver & notice copy
+  assert.equal(
+    resolveMainReleaseUrlFromPreview(
+      'https://example-owner.github.io/capygame/pull/28/#factory,17,50',
+      true
+    ),
+    'https://example-owner.github.io/capygame/?merged_preview=28#factory,17,50'
+  );
+  assert.equal(
+    resolveMainReleaseUrlFromPreview(
+      'https://capygame.example.com/pull/42/?_cb=123#forest',
+      true
+    ),
+    'https://capygame.example.com/?merged_preview=42#forest'
+  );
+  assert.equal(
+    resolveMainReleaseUrlFromPreview('https://example-owner.github.io/capygame/#factory,17,50'),
+    null
+  );
+  assert.equal(
+    resolveMainReleaseUrlFromPreview('https://example-owner.github.io/capygame/beta/'),
+    null
+  );
+  assert.match(formatMergedPreviewNotice('28'), /PR #28.*Main release/i);
+
+  // 7. public/404.html exists, preserves #hash, redirects /pull/<NNN>/ to main with merged_preview,
+  //    and has an exact matching CSP sha256 digest for its inline script
+  const notFoundHtml = fs.readFileSync(path.resolve(root, 'public/404.html'), 'utf8');
+  assert.ok(notFoundHtml.includes('merged_preview='), '404.html must tag redirected main URLs with merged_preview=');
+  assert.ok(notFoundHtml.includes('window.location.hash'), '404.html must preserve #hash routes on redirect');
+  assert.ok(notFoundHtml.includes('window.location.replace'), '404.html must redirect via window.location.replace');
+  const scriptMatch = notFoundHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, '404.html must contain its inline redirect script');
+  const { createHash } = await import('node:crypto');
+  const expectedDigest = `sha256-${createHash('sha256').update(scriptMatch![1], 'utf8').digest('base64')}`;
+  assert.ok(
+    notFoundHtml.includes(expectedDigest),
+    `404.html CSP script-src must match exact inline script digest (${expectedDigest})`
   );
 });
 

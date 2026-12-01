@@ -1,6 +1,9 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
-import { resolveCapyGameReleaseChannel } from '../capygame/config/appVersion';
+import {
+  resolveCapyGameReleaseChannel,
+  resolveMainReleaseUrlFromPreview,
+} from '../capygame/config/appVersion';
 
 export const CHUNK_RELOAD_GUARD_KEY = 'capy_chunk_reload_guard_v1';
 const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
@@ -165,9 +168,24 @@ export function attemptStaleChunkAutoRecovery(err: unknown): boolean {
   }
 
   const channelInfo = resolveCapyGameReleaseChannel();
-  void purgeOwnScopeOfflineCaches(channelInfo.isBetaOrPreview).finally(() => {
+  void (async () => {
+    await purgeOwnScopeOfflineCaches(channelInfo.isBetaOrPreview);
+    if (channelInfo.channel === 'preview') {
+      const mainUrl = resolveMainReleaseUrlFromPreview(window.location.href, true);
+      if (mainUrl) {
+        try {
+          const probe = await fetch(`./index.html?_check=${Date.now()}`, { cache: 'no-store' });
+          if (probe.status === 404 || probe.status === 410) {
+            window.location.replace(mainUrl);
+            return;
+          }
+        } catch {
+          // Network unreachable: fall through to reload
+        }
+      }
+    }
     reloadPreservingHash(false, true);
-  });
+  })();
   return true;
 }
 
@@ -412,6 +430,23 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           </div>
 
           <div className="flex flex-col gap-2.5">
+            {channelInfo.channel === 'preview' &&
+              (() => {
+                const mainUrl = resolveMainReleaseUrlFromPreview(
+                  typeof window !== 'undefined' ? window.location.href : '',
+                  true
+                );
+                return mainUrl ? (
+                  <a
+                    data-testid="error-go-main-btn"
+                    href={mainUrl}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 px-4 py-3 text-sm font-black text-slate-950 shadow-lg transition-all active:scale-95 cursor-pointer select-none"
+                  >
+                    <span>Switch to Main Release</span>
+                  </a>
+                ) : null;
+              })()}
+
             <button
               type="button"
               data-testid="error-reload-btn"
