@@ -7,11 +7,25 @@ import './index.css';
 
 if (typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).capyPwa = PwaService;
+  try {
+    const bootUrl = new URL(window.location.href);
+    if (bootUrl.searchParams.has('_cb')) {
+      bootUrl.searchParams.delete('_cb');
+      window.history.replaceState(null, '', bootUrl.toString());
+    }
+  } catch {
+    // Ignored
+  }
   window.addEventListener('vite:preloadError', (event: Event) => {
     const payload =
       (event as Event & { payload?: unknown }).payload ??
       'Failed to fetch dynamically imported module';
     if (attemptStaleChunkAutoRecovery(payload)) {
+      event.preventDefault();
+    }
+  });
+  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+    if (attemptStaleChunkAutoRecovery(event.reason)) {
       event.preventDefault();
     }
   });

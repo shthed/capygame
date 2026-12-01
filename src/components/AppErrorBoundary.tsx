@@ -104,15 +104,25 @@ export async function purgeOwnScopeOfflineCaches(unregisterSw: boolean = true): 
 
 /**
  * Reloads the current page reliably even when a `#hash` route (such as `#factory,17,50`) is present.
- * Note: assigning `window.location.href = sameUrlWithHash` is a browser no-op when only the hash matches.
+ * When `bustHttpCache` is true (default for stale-chunk and beta/PR preview reloads), appends a
+ * transient `_cb` query param before `#hash` so GitHub Pages' `max-age=600` HTTP cache cannot serve
+ * a stale `index.html` referencing deleted chunk hashes; `main.tsx` strips `_cb` cleanly on boot.
  */
-export function reloadPreservingHash(stripSimulateParams: boolean = true): void {
+export function reloadPreservingHash(
+  stripSimulateParams: boolean = true,
+  bustHttpCache: boolean = false
+): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
     if (stripSimulateParams) {
       url.searchParams.delete('simulate_error');
       url.searchParams.delete('simulate_webgl_error');
+    }
+    if (bustHttpCache) {
+      url.searchParams.set('_cb', String(Date.now()));
+    } else {
+      url.searchParams.delete('_cb');
     }
     if (url.toString() !== window.location.href) {
       window.location.replace(url.toString());
@@ -156,7 +166,7 @@ export function attemptStaleChunkAutoRecovery(err: unknown): boolean {
 
   const channelInfo = resolveCapyGameReleaseChannel();
   void purgeOwnScopeOfflineCaches(channelInfo.isBetaOrPreview).finally(() => {
-    reloadPreservingHash(false);
+    reloadPreservingHash(false, true);
   });
   return true;
 }
@@ -321,7 +331,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     if (this.clearingCache) return;
     this.clearingCache = true;
     await purgeOwnScopeOfflineCaches(true);
-    reloadPreservingHash(true);
+    reloadPreservingHash(true, true);
   };
 
   render() {
