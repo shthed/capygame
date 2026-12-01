@@ -255,17 +255,19 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     assert.equal(countVariant(engine, 'boiler'), 2, 'Must place exactly 2 Boilers');
     assert.equal(countVariant(engine, 'steam_engine'), 4, 'Must place exactly 4 Steam engines');
     assert.ok(countVariant(engine, 'burner_inserter') >= 2, 'Must place 2 Burner inserters');
-    assert.ok(countVariant(engine, 'electric_mining_drill') >= 1, 'Must place Coal Electric mining drill(s)');
+    assert.ok(countVariant(engine, 'burner_mining_drill') >= 1, 'Must place blackout-proof Coal Burner mining drill(s)');
+    assert.equal(countVariant(engine, 'electric_mining_drill'), 0, 'Coal Power Tutorial must use Burner mining drills instead of Electric');
 
     assert.ok(snap.coalPower, 'Snapshot must publish coalPower telemetry');
     assert.ok(snap.coalPower.steamTempC >= 165, `Expected 165C steam, got ${snap.coalPower.steamTempC}`);
     assert.equal(snap.coalPower.steamCapacityKw, 3600, 'Expected 3.6 MW (3600 kW) Steam engine capacity');
     assert.equal(snap.coalPower.gridLinked, true, 'All 4 Steam engines must be linked to Main Grid (network 1)');
 
-    // Re-running Coal Power Tutorial on the now-healthy station must adopt without duplicating!
+    // Re-running Coal Power Tutorial on the now-healthy station must adopt without duplicating OR placing extra poles!
     const boilersBefore = countVariant(engine, 'boiler');
     const enginesBefore = countVariant(engine, 'steam_engine');
     const pumpsBefore = countVariant(engine, 'offshore_pump');
+    const polesBefore = countVariant(engine, 'small_electric_pole');
 
     const secondPlan = planCoalPowerTutorialForEngine(engine);
     assert.equal(secondPlan.ok, true);
@@ -278,6 +280,7 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     assert.equal(countVariant(engine, 'boiler'), boilersBefore, 'Must NOT duplicate Boilers');
     assert.equal(countVariant(engine, 'steam_engine'), enginesBefore, 'Must NOT duplicate Steam engines');
     assert.equal(countVariant(engine, 'offshore_pump'), pumpsBefore, 'Must NOT duplicate Offshore pumps');
+    assert.equal(countVariant(engine, 'small_electric_pole'), polesBefore, 'Must NOT add reconnect poles to an already-connected plant');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -415,6 +418,77 @@ test('CapytorioCoalPowerTutorialRunner: coexists cleanly alongside a live Smart 
       surviving,
       starterMachineIds.size,
       'Coal Power Tutorial must NEVER demolish or overwrite Starter Factory buildings'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Coal Power Plant already connected to an active grid', () => {
+  try {
+    const engine = createEngineForSeed(1042, 'default');
+    // Build a complete Coal Power Plant first
+    const { runner: firstRunner } = runCoalPowerToCompletion(engine);
+    assert.equal(firstRunner.getStatus(), 'completed');
+
+    // Now simulate an existing Coal Power Plant connected to its OWN dedicated active factory grid (network 2):
+    // Demolish the middle relay pole(s) connecting to UFO (0, 0), and place an electric consumer (Assembling machine)
+    // right beside one of the station's existing poles so network 2 actively serves a consumer!
+    const relayPolesToRemove: Array<{ gx: number; gz: number }> = [];
+    const steamEngines = Array.from(engine.machines.values()).filter(
+      (m) => m.variantItemId === 'steam_engine'
+    );
+    assert.ok(steamEngines.length >= 2, 'Expected Steam engines from first run');
+    const seAnchor = steamEngines[0];
+
+    for (const m of engine.machines.values()) {
+      if (m.variantItemId !== 'small_electric_pole') continue;
+      const distToStation = Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz);
+      // Keep station flank poles (within 8 tiles of steam engines), remove relay poles back toward UFO
+      if (distToStation > 8) {
+        relayPolesToRemove.push({ gx: m.gx, gz: m.gz });
+      }
+    }
+    for (const p of relayPolesToRemove) {
+      engine.demolishAt(p.gx, p.gz);
+    }
+
+    // Place a consumer (Assembling machine 1) covered by a remaining station pole so network 2 is an active factory grid
+    const stationPole = Array.from(engine.machines.values()).find(
+      (m) => m.variantItemId === 'small_electric_pole'
+    );
+    assert.ok(stationPole, 'Station must still have its local electric pole');
+    engine.addPocketItem('assembling_machine_1', 2);
+    let placedConsumer = false;
+    for (let dx = -3; dx <= 3 && !placedConsumer; dx++) {
+      for (let dz = -3; dz <= 3 && !placedConsumer; dz++) {
+        const res = engine.placeMachine('assembling_machine_1', stationPole.gx + dx, stationPole.gz + dz, 0);
+        if (res.ok) placedConsumer = true;
+      }
+    }
+    assert.equal(placedConsumer, true, 'Should place test consumer on existing station pole grid');
+
+    engine.electricNetwork.markDirty();
+    engine.getElectricNetworkSnapshot(1);
+    const polesBefore = countVariant(engine, 'small_electric_pole');
+
+    // Re-plan and re-run Coal Power Tutorial — MUST NOT try to reconnect the already-connected plant!
+    const planRes = planCoalPowerTutorialForEngine(engine);
+    assert.equal(planRes.ok, true);
+    if (planRes.ok) {
+      assert.equal(
+        planRes.plan.mode,
+        'already_healthy',
+        `Already-connected station must be already_healthy, got ${planRes.plan.mode} (${planRes.plan.repairSummary.join(', ')})`
+      );
+    }
+
+    const { runner: secondRunner } = runCoalPowerToCompletion(engine, 600);
+    assert.equal(secondRunner.getStatus(), 'completed');
+    assert.equal(
+      countVariant(engine, 'small_electric_pole'),
+      polesBefore,
+      'Must NOT place any reconnect poles when existing Coal Power Plant is already connected'
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();

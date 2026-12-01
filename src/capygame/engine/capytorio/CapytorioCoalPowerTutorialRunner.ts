@@ -12,6 +12,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
+  doesCapytorioMachineRequireElectricPower,
   getCapytorioFootprint,
   isCapytorioStorageChest,
   type CapytorioDirection,
@@ -69,7 +70,7 @@ const SALVAGE_PRIORITY_ITEMS: readonly CapytorioItemId[] = [
   'offshore_pump',
   'boiler',
   'steam_engine',
-  'electric_mining_drill',
+  'burner_mining_drill',
   'burner_inserter',
   'pipe',
   'pipe_to_ground',
@@ -1183,12 +1184,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     const drillsReady = tel.coalDrillsTotal === 0 || tel.coalDrillsActive > 0;
 
     if (steamReady && drillsReady && this.verifyElapsed >= 0.75) {
-      this.actionDetail = `Cold-start verified: ${Math.round(tel.steamTempC)}°C Steam powering ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills!`;
+      this.actionDetail = `Cold-start verified: ${Math.round(tel.steamTempC)}°C Steam online with ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active!`;
       this.advanceAction();
       return;
     }
 
-    this.actionDetail = `Warming up Boilers (${Math.round(tel.steamTempC)}°C Steam · ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills powered)...`;
+    this.actionDetail = `Warming up Boilers (${Math.round(tel.steamTempC)}°C Steam · ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active)...`;
 
     // Deterministic safety bound so a manual player edit mid-tutorial never hangs indefinitely
     if (this.verifyElapsed >= 16.0) {
@@ -1207,7 +1208,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     const tel = this.computeCoalPowerTelemetry();
 
-    // Dynamic last-mile pole relay self-heal if Steam engines are still detached from Network 1
+    // Dynamic last-mile pole relay self-heal ONLY when requireMainGridLink is true (never reconnect already-connected stations!)
     if (act.requireMainGridLink && !tel.gridLinked && !this.extraGridRelayAttempted) {
       this.extraGridRelayAttempted = true;
       const seMachine = act.steamEngineTiles
@@ -1251,7 +1252,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       return;
     }
 
-    this.actionDetail = `Syncing Main Grid (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity · ${updatedTel.gridLinked ? 'Grid Linked' : 'Linking...'})`;
+    this.actionDetail = `Syncing Power Grid (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity · ${updatedTel.gridLinked ? 'Grid Linked' : 'Linking...'})`;
 
     if (this.verifyElapsed >= 10.0) {
       this.advanceAction();
@@ -1289,7 +1290,15 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const se = this.engine.getMachineAt(st.gx, st.gz);
       if (!se) continue;
       steamEngineCount++;
-      if (se.powerNetworkId === 1) linkedCount++;
+      const netId = se.powerNetworkId ?? 0;
+      if (netId === 1) {
+        linkedCount++;
+      } else if (plan?.adoptedExistingStation && netId > 0) {
+        const rt = this.engine.electricNetwork.getNetworkById(netId);
+        if (rt && (rt.hasLandingPad || rt.totalDemandMw > 0.001 || rt.connectedMachineCount > rt.generatorMachines.length)) {
+          linkedCount++;
+        }
+      }
       const snaps = this.engine.fluidNetwork.getMachineFluidSnapshots(se.id);
       const sBox = snaps[0];
       if (sBox && sBox.fluidId === 'steam' && sBox.segmentAmount > 0.05) {
@@ -1301,7 +1310,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     let coalDrillsActive = 0;
     for (const dt of coalDrillTiles) {
       const d = this.engine.getMachineAt(dt.gx, dt.gz);
-      if (d && (d.powerSatisfaction01 ?? 0) > 0.05) {
+      if (
+        d &&
+        (!doesCapytorioMachineRequireElectricPower(d) || (d.powerSatisfaction01 ?? 0) > 0.05)
+      ) {
         coalDrillsActive++;
       }
     }

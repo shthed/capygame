@@ -431,7 +431,7 @@ export interface CoalDrillCandidate {
 
 /**
  * Finds the best Coal patch near the starter area (and optionally near `preferNear`), returning
- * 1-2 non-overlapping `Electric mining drill` (3x3) placements plus a hand-mineable Coal tile.
+ * 1-2 non-overlapping blackout-proof `Burner mining drill` (2x2) placements plus a hand-mineable Coal tile.
  */
 export function findCoalDrillPlacements(
   engine: CapytorioFactoryEngine,
@@ -472,28 +472,28 @@ export function findCoalDrillPlacements(
   const anchor = preferNear ?? { gx: CAPYTORIO_LANDING_PAD_GX, gz: CAPYTORIO_LANDING_PAD_GZ };
   coalTiles.sort((a, b) => manhattan(a, anchor) - manhattan(b, anchor));
 
-  // Score candidate 3x3 drill footprints over Coal tiles
+  // Score candidate 2x2 Burner mining drill footprints over Coal tiles
   const triedAnchors = new Set<string>();
   const scored: Array<{ cand: CoalDrillCandidate; score: number }> = [];
 
   const maxSeedTiles = Math.min(coalTiles.length, 48);
   for (let i = 0; i < maxSeedTiles; i++) {
     const ct = coalTiles[i];
-    for (let ox = -2; ox <= 0; ox++) {
-      for (let oz = -2; oz <= 0; oz++) {
+    for (let ox = -1; ox <= 0; ox++) {
+      for (let oz = -1; oz <= 0; oz++) {
         const gx = ct.gx + ox;
         const gz = ct.gz + oz;
         const aKey = tileKey(gx, gz);
         if (triedAnchors.has(aKey)) continue;
         triedAnchors.add(aKey);
 
-        if (!canPlaceDryRect(engine, gx, gz, 3, 3, reserved)) continue;
+        if (!canPlaceDryRect(engine, gx, gz, 2, 2, reserved)) continue;
 
         // Ensure footprint contains coal and NO other ore types if avoidable
         let coalCount = 0;
         let otherOre = 0;
-        for (let dx = 0; dx < 3; dx++) {
-          for (let dz = 0; dz < 3; dz++) {
+        for (let dx = 0; dx < 2; dx++) {
+          for (let dz = 0; dz < 2; dz++) {
             const res = sampleCapytorioBaseResource(gx + dx, gz + dz)?.resource ?? null;
             if (res === 'coal') coalCount++;
             else if (res !== null) otherOre++;
@@ -506,7 +506,7 @@ export function findCoalDrillPlacements(
         let bestEject: GridCoord | null = null;
         let bestDirScore = Infinity;
         for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
-          const ej = computeMachineFrontEjectTile(gx, gz, 3, 3, d);
+          const ej = computeMachineFrontEjectTile(gx, gz, 2, 2, d);
           const ejCoord: GridCoord = { gx: ej.targetGx, gz: ej.targetGz };
           if (!canPlaceDryRect(engine, ejCoord.gx, ejCoord.gz, 1, 1, reserved)) continue;
           const dist = manhattan(ejCoord, anchor);
@@ -521,7 +521,7 @@ export function findCoalDrillPlacements(
         const score =
           bestDirScore +
           otherOre * 45 -
-          Math.min(coalCount, 6) * 2.5 +
+          Math.min(coalCount, 4) * 2.5 +
           manhattan({ gx: gx + 1, gz: gz + 1 }, { gx: 0, gz: 0 }) * 0.2;
         scored.push({
           cand: {
@@ -549,10 +549,10 @@ export function findCoalDrillPlacements(
 
   for (const { cand } of scored) {
     if (selected.length >= 2) break;
-    // Ensure non-overlapping with previously picked drill + its eject tile
+    // Ensure non-overlapping with previously picked 2x2 drill + its eject tile
     let overlaps = false;
-    for (let dx = 0; dx < 3 && !overlaps; dx++) {
-      for (let dz = 0; dz < 3; dz++) {
+    for (let dx = 0; dx < 2 && !overlaps; dx++) {
+      for (let dz = 0; dz < 2; dz++) {
         if (used.has(tileKey(cand.gx + dx, cand.gz + dz))) {
           overlaps = true;
           break;
@@ -561,13 +561,13 @@ export function findCoalDrillPlacements(
     }
     if (overlaps || used.has(tileKey(cand.ejectTile.gx, cand.ejectTile.gz))) continue;
 
-    // Prefer 2nd drill within 14 tiles of 1st drill so both share one short belt & local pole coverage
+    // Prefer 2nd drill within 14 tiles of 1st drill so both share one short Coal belt
     if (selected.length === 1 && manhattan({ gx: cand.gx, gz: cand.gz }, { gx: selected[0].gx, gz: selected[0].gz }) > 16) {
       continue;
     }
 
     selected.push(cand);
-    markRectReserved(used, cand.gx, cand.gz, 3, 3);
+    markRectReserved(used, cand.gx, cand.gz, 2, 2);
     used.add(tileKey(cand.ejectTile.gx, cand.ejectTile.gz));
   }
 
@@ -1010,8 +1010,9 @@ function getMainGridNodes(
 
 function doesInserterFeedMachine(ins: CapytorioMachine, target: CapytorioMachine): boolean {
   if (ins.type !== 'inserter') return false;
-  const dropGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir];
-  const dropGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir];
+  const reach = getMachineVariant(ins) === 'long_handed_inserter' ? 2 : 1;
+  const dropGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir] * reach;
+  const dropGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir] * reach;
   const fp = getCapytorioFootprint(target.type, target.variantItemId, target.dir);
   return (
     dropGx >= target.gx &&
@@ -1043,6 +1044,7 @@ function tryPlanExistingStationAdoptionOrRepair(
   }
 
   engine.ensureFluidNetworkSynced();
+  engine.electricNetwork.markDirty();
   engine.getElectricNetworkSnapshot(1);
 
   const reserved = new Set<string>();
@@ -1072,9 +1074,17 @@ function tryPlanExistingStationAdoptionOrRepair(
   let offshorePumpTile: GridCoord | null = null;
   let offshorePumpDir: CapytorioDirection | null = null;
 
-  // Record existing Coal drills
+  const stationCenter = boilerTiles[0] ?? steamEngineTiles[0];
+  // Record existing electric Coal drills near the station (skip burner_mining_drill which needs no electricity)
   for (const m of engine.machines.values()) {
-    if (m.type === 'drill' && getMachineVariant(m) !== 'offshore_pump' && getMachineVariant(m) !== 'pumpjack') {
+    const variant = getMachineVariant(m);
+    if (
+      m.type === 'drill' &&
+      variant !== 'offshore_pump' &&
+      variant !== 'pumpjack' &&
+      variant !== 'burner_mining_drill'
+    ) {
+      if (stationCenter && manhattan({ gx: m.gx, gz: m.gz }, stationCenter) > 48) continue;
       const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
       let hasCoal = false;
       for (let dx = 0; dx < fp.width && !hasCoal; dx++) {
@@ -1132,7 +1142,8 @@ function tryPlanExistingStationAdoptionOrRepair(
   for (const b of existingBoilers) {
     const seg = engine.fluidNetwork.getMachineBoxSegment(b.id, 0);
     const hasWater = Boolean(
-      seg && (segmentsWithPump.has(seg.segmentId) || (seg.fluidId === 'water' && seg.amount > 0.5))
+      (seg && (segmentsWithPump.has(seg.segmentId) || (seg.fluidId === 'water' && seg.amount > 0.05))) ||
+        (b.fluidBoxes?.[0]?.fluidId === 'water' && (b.fluidBoxes[0].amount ?? 0) > 0.05)
     );
     if (!hasWater) boilersNeedingWater.push(b);
   }
@@ -1295,7 +1306,6 @@ function tryPlanExistingStationAdoptionOrRepair(
   }
 
   let kickStartCoalHandMineTile: GridCoord | null = null;
-  const newlyPlannedCoalDrills: CoalDrillCandidate[] = [];
 
   if (boilersMissingInserter.length > 0) {
     const anchorBoiler = boilersMissingInserter[0];
@@ -1369,15 +1379,14 @@ function tryPlanExistingStationAdoptionOrRepair(
 
     if (beltDropTargets.length > 0) {
       const drill = coalFound.drills[0];
-      newlyPlannedCoalDrills.push(drill);
       coalDrillTiles.push({ gx: drill.gx, gz: drill.gz });
-      markRectReserved(reserved, drill.gx, drill.gz, 3, 3);
-      repairSummary.push('Automate Coal drill, belt & Burner inserter for existing Boiler');
+      markRectReserved(reserved, drill.gx, drill.gz, 2, 2);
+      repairSummary.push('Automate Burner mining drill, Coal belt & Burner inserter for existing Boiler');
       repairFuelActions.unshift({
         kind: 'place_machine',
-        label: 'Place Electric mining drill on Coal patch',
+        label: 'Place Burner mining drill on Coal patch',
         machineType: 'drill',
-        toolId: 'electric_mining_drill',
+        toolId: 'burner_mining_drill',
         gx: drill.gx,
         gz: drill.gz,
         dir: drill.dir,
@@ -1409,10 +1418,22 @@ function tryPlanExistingStationAdoptionOrRepair(
     }
   }
 
-  // Diagnosis 4: Cold-start if all boilers have 0 fuel & 0 fuelTimer
-  const anyBoilerFueled = existingBoilers.some(
-    (b) => b.fuelTimer > 0.25 || (b.inputBuffer.coal ?? 0) > 0
-  );
+  // Diagnosis 4: Cold-start if all boilers have 0 fuel, 0 fuelTimer, and no active 165°C Steam
+  const anyBoilerFueled = existingBoilers.some((b) => {
+    if (b.fuelTimer > 0.25) return true;
+    const buf = b.inputBuffer;
+    if (
+      (buf.coal ?? 0) > 0 ||
+      (buf.wood ?? 0) > 0 ||
+      (buf.solid_fuel ?? 0) > 0 ||
+      (buf.rocket_fuel ?? 0) > 0 ||
+      (buf.nuclear_fuel ?? 0) > 0
+    ) {
+      return true;
+    }
+    const steamSeg = engine.fluidNetwork.getMachineBoxSegment(b.id, 1);
+    return Boolean(steamSeg && steamSeg.fluidId === 'steam' && steamSeg.amount > 0.1 && steamSeg.temperature >= 160);
+  });
   if (!anyBoilerFueled && boilerTiles.length > 0) {
     if (!kickStartCoalHandMineTile) {
       const coalFound = findCoalDrillPlacements(engine, reserved, boilerTiles[0]);
@@ -1437,26 +1458,65 @@ function tryPlanExistingStationAdoptionOrRepair(
     });
   }
 
-  // Diagnosis 5: Electric poles covering Steam engines, Coal drills, and linking to Main Grid (networkId === 1)
+  // Diagnosis 5: Electric poles covering Steam engines and linking ONLY if the station is disconnected.
+  // Never try to reconnect an existing Coal Power Plant that is already connected to Main Grid (network 1)
+  // or to an active consumer electric network!
+  const isNetworkAlreadyServingGrid = (netId: number): boolean => {
+    if (netId <= 0) return false;
+    if (netId === 1) return true;
+    const rt = engine.electricNetwork.getNetworkById(netId);
+    if (!rt) return false;
+    return (
+      rt.hasLandingPad ||
+      rt.totalDemandMw > 0.001 ||
+      rt.connectedMachineCount > rt.generatorMachines.length
+    );
+  };
+
+  const findNearestPoleOnNetwork = (netId: number, nearGx: number, nearGz: number): GridCoord | null => {
+    let best: GridCoord | null = null;
+    let bestDist = Infinity;
+    for (const node of engine.electricNetwork.nodes) {
+      if (node.networkId !== netId) continue;
+      const d = euclid(node.cx, node.cz, nearGx, nearGz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { gx: Math.round(node.cx), gz: Math.round(node.cz) };
+      }
+    }
+    return best;
+  };
+
+  const alreadyConnectedToGrid = existingEngines.some((se) =>
+    isNetworkAlreadyServingGrid(se.powerNetworkId ?? 0)
+  );
+
   const plannedPoles: GridCoord[] = [];
   const stationAnchorPoles: GridCoord[] = [];
 
   for (const se of existingEngines) {
-    if (se.powerNetworkId === 0) {
+    if ((se.powerNetworkId ?? 0) > 0) {
+      const nearest = findNearestPoleOnNetwork(se.powerNetworkId!, se.gx, se.gz);
+      if (nearest) stationAnchorPoles.push(nearest);
+    }
+  }
+
+  for (const se of existingEngines) {
+    if ((se.powerNetworkId ?? 0) === 0) {
       const fp = getCapytorioFootprint(se.type, se.variantItemId, se.dir);
-      const pole = findCoveringPoleTile(engine, se.gx, se.gz, fp.width, fp.height, reserved);
+      const pole = findCoveringPoleTile(
+        engine,
+        se.gx,
+        se.gz,
+        fp.width,
+        fp.height,
+        reserved,
+        stationAnchorPoles[0]
+      );
       if (pole) {
         plannedPoles.push(pole);
         stationAnchorPoles.push(pole);
         reserved.add(tileKey(pole.gx, pole.gz));
-      }
-    } else {
-      // Find existing pole covering this steam engine
-      for (const node of engine.electricNetwork.nodes) {
-        if (node.networkId === se.powerNetworkId) {
-          stationAnchorPoles.push({ gx: Math.round(node.cx), gz: Math.round(node.cz) });
-          break;
-        }
       }
     }
   }
@@ -1465,7 +1525,15 @@ function tryPlanExistingStationAdoptionOrRepair(
   for (const act of repairMachineActions) {
     if (act.kind === 'place_machine' && act.toolId === 'steam_engine') {
       const fp = getCapytorioFootprint('generator', 'steam_engine', act.dir);
-      const pole = findCoveringPoleTile(engine, act.gx, act.gz, fp.width, fp.height, reserved);
+      const pole = findCoveringPoleTile(
+        engine,
+        act.gx,
+        act.gz,
+        fp.width,
+        fp.height,
+        reserved,
+        stationAnchorPoles[0]
+      );
       if (pole) {
         plannedPoles.push(pole);
         stationAnchorPoles.push(pole);
@@ -1474,27 +1542,11 @@ function tryPlanExistingStationAdoptionOrRepair(
     }
   }
 
-  // Cover newly placed or unpowered Coal drills and link to station pole
+  // Only cover existing unpowered electric Coal drills (Burner mining drills need zero electricity!)
   const drillPoles: GridCoord[] = [];
-  for (const d of newlyPlannedCoalDrills) {
-    const pole = findCoveringPoleTile(
-      engine,
-      d.gx,
-      d.gz,
-      3,
-      3,
-      reserved,
-      stationAnchorPoles[0] ?? boilerTiles[0]
-    );
-    if (pole) {
-      plannedPoles.push(pole);
-      drillPoles.push(pole);
-      reserved.add(tileKey(pole.gx, pole.gz));
-    }
-  }
   for (const dt of coalDrillTiles) {
     const dm = engine.getMachineAt(dt.gx, dt.gz);
-    if (dm && dm.powerNetworkId === 0) {
+    if (dm && getMachineVariant(dm) !== 'burner_mining_drill' && (dm.powerNetworkId ?? 0) === 0) {
       const fp = getCapytorioFootprint(dm.type, dm.variantItemId, dm.dir);
       const pole = findCoveringPoleTile(
         engine,
@@ -1528,20 +1580,30 @@ function tryPlanExistingStationAdoptionOrRepair(
   }
 
   if (plannedPoles.length > 0) {
-    repairSummary.push('Wire Steam engines & Coal drills with Small electric poles');
+    repairSummary.push('Wire uncovered Steam engines with Small electric poles');
     repairLocalPoleActions.push({
       kind: 'place_pole_relay',
-      label: 'Wire Steam engines & Coal drills',
+      label: 'Wire uncovered Steam engines',
       poles: plannedPoles,
     });
   }
 
-  // Check whether Steam engines are linked to Main Grid (networkId === 1)
-  const linkedToMainGrid =
-    existingEngines.length > 0 && existingEngines.every((se) => se.powerNetworkId === 1);
-  if (!linkedToMainGrid && stationAnchorPoles.length > 0) {
+  // Only plan a main-grid pole relay if the existing Coal Power Station is NOT already connected!
+  if (!alreadyConnectedToGrid && stationAnchorPoles.length > 0) {
     const mainNodes = getMainGridNodes(engine);
-    const relay = planPoleRelayChain(engine, stationAnchorPoles[0], mainNodes, reserved, plannedPoles);
+    // Start from the station anchor pole closest to the main grid
+    let bestAnchor = stationAnchorPoles[0];
+    let bestDist = Infinity;
+    for (const ap of stationAnchorPoles) {
+      for (const mn of mainNodes) {
+        const d = euclid(ap.gx, ap.gz, mn.cx, mn.cz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestAnchor = ap;
+        }
+      }
+    }
+    const relay = planPoleRelayChain(engine, bestAnchor, mainNodes, reserved, plannedPoles);
     if (relay.length > 0) {
       repairSummary.push('Link Coal Power Station to Main Factory / UFO Grid');
       repairGridPoleActions.push({
@@ -1554,7 +1616,7 @@ function tryPlanExistingStationAdoptionOrRepair(
 
   const standTile = boilerTiles[0] ?? steamEngineTiles[0] ?? { gx: 0, gz: 4 };
 
-  // If ZERO repairs were needed, the existing Coal Power Station is already healthy & online!
+  // If ZERO repairs were needed, the existing Coal Power Station is already healthy & connected!
   if (repairSummary.length === 0) {
     return {
       ok: true,
@@ -1575,7 +1637,7 @@ function tryPlanExistingStationAdoptionOrRepair(
             id: 'verify_existing',
             title: 'Existing Coal Power Station Online',
             summary:
-              'Detected an active Coal Power Station already linked to the main grid — verifying Steam & Power without duplicating.',
+              'Detected an active Coal Power Station already connected — verifying Steam & Power without duplicating or rewiring.',
             actions: [
               {
                 kind: 'survey_note',
@@ -1584,12 +1646,12 @@ function tryPlanExistingStationAdoptionOrRepair(
               },
               {
                 kind: 'verify_coal_power_grid',
-                label: 'Verifying existing Coal Power Station output & main-grid link',
+                label: 'Verifying existing Coal Power Station output',
                 standTile,
                 boilerTiles,
                 steamEngineTiles,
                 coalDrillTiles,
-                requireMainGridLink: true,
+                requireMainGridLink: false,
               },
             ],
           },
@@ -1640,13 +1702,13 @@ function tryPlanExistingStationAdoptionOrRepair(
     phases.push({
       id: 'repair_fuel_and_cold_start',
       title: 'Repair Coal Feed & Cold-Start',
-      summary: 'Wiring local power, restoring Coal feed, and kick-starting 165°C Steam.',
+      summary: 'Restoring blackout-proof Burner Coal feed and kick-starting 165°C Steam.',
       actions: [
         ...repairLocalPoleActions,
         ...repairFuelActions,
         {
           kind: 'verify_cold_start',
-          label: 'Verify 165°C Steam & self-powered Coal feed',
+          label: 'Verify 165°C Steam & active Coal feed',
           standTile,
           boilerTiles,
           steamEngineTiles,
@@ -1657,18 +1719,27 @@ function tryPlanExistingStationAdoptionOrRepair(
   }
   phases.push({
     id: 'repair_grid_link',
-    title: 'Link Main Grid & Verify Power',
-    summary: 'Connecting the repaired Coal Power Station to the main factory grid.',
+    title:
+      repairGridPoleActions.length > 0
+        ? 'Link Main Grid & Verify Power'
+        : 'Verify Repaired Coal Power Station',
+    summary:
+      repairGridPoleActions.length > 0
+        ? 'Connecting the repaired Coal Power Station to the main factory grid.'
+        : 'Existing Coal Power Station is already electrically connected — verifying Steam power output.',
     actions: [
       ...repairGridPoleActions,
       {
         kind: 'verify_coal_power_grid',
-        label: 'Verify repaired Coal Power Station is online & linked',
+        label:
+          repairGridPoleActions.length > 0
+            ? 'Verify repaired Coal Power Station is online & linked'
+            : 'Verify repaired Coal Power Station output',
         standTile,
         boilerTiles,
         steamEngineTiles,
         coalDrillTiles,
-        requireMainGridLink: true,
+        requireMainGridLink: !alreadyConnectedToGrid,
       },
     ],
   });
@@ -1937,7 +2008,7 @@ export function planCoalPowerTutorialForEngine(
 
       const routeReserved = new Set<string>(blockReserved);
       for (const d of refinedCoal.drills) {
-        markRectReserved(routeReserved, d.gx, d.gz, 3, 3);
+        markRectReserved(routeReserved, d.gx, d.gz, 2, 2);
       }
 
       // Route Water pipe (choose closer valid intake port: West or East)
@@ -2028,69 +2099,12 @@ export function planCoalPowerTutorialForEngine(
         }
       }
 
-      // Plan Local Power Poles: 2 Steam Engine flank poles + Coal drill coverage + local bridge
+      // Plan Local Power Poles: 2 Steam Engine flank poles (Burner mining drills need zero electricity!)
       const poleReserved = new Set<string>(beltBlocked);
       for (const act of coalBeltActions) {
         for (const p of act.path) poleReserved.add(tileKey(p.gx, p.gz));
       }
       const localPoles: GridCoord[] = [layout.poleWest, layout.poleEast];
-      const drillPoleNodes: Array<{ cx: number; cz: number; maxWireDistance: number }> = [];
-
-      for (const d of refinedCoal.drills) {
-        // Check if already covered by an existing planned pole
-        const bScratch: PoleSupplyBounds = { cx: 0, cz: 0, minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
-        let covered = false;
-        for (const lp of localPoles) {
-          computePoleSupplyBounds(lp.gx, lp.gz, 1, 1, COAL_POWER_SMALL_POLE_SUPPLY, bScratch);
-          if (
-            doesFootprintOverlapSupplyBounds(
-              d.gx,
-              d.gz,
-              3,
-              3,
-              bScratch.minGx,
-              bScratch.maxGx,
-              bScratch.minGz,
-              bScratch.maxGz
-            )
-          ) {
-            covered = true;
-            break;
-          }
-        }
-        if (!covered) {
-          const dp = findCoveringPoleTile(engine, d.gx, d.gz, 3, 3, poleReserved, layout.poleWest);
-          if (dp) {
-            localPoles.push(dp);
-            poleReserved.add(tileKey(dp.gx, dp.gz));
-            drillPoleNodes.push({
-              cx: dp.gx,
-              cz: dp.gz,
-              maxWireDistance: COAL_POWER_SMALL_POLE_WIRE_REACH,
-            });
-          }
-        }
-      }
-
-      // Bridge local Steam poles -> Coal drill poles so outpost self-powers before linking main grid
-      if (drillPoleNodes.length > 0) {
-        const startPole =
-          euclid(layout.poleWest.gx, layout.poleWest.gz, drillPoleNodes[0].cx, drillPoleNodes[0].cz) <=
-          euclid(layout.poleEast.gx, layout.poleEast.gz, drillPoleNodes[0].cx, drillPoleNodes[0].cz)
-            ? layout.poleWest
-            : layout.poleEast;
-        const bridge = planPoleRelayChain(
-          engine,
-          startPole,
-          drillPoleNodes,
-          poleReserved,
-          localPoles
-        );
-        for (const bp of bridge) {
-          localPoles.push(bp);
-          poleReserved.add(tileKey(bp.gx, bp.gz));
-        }
-      }
 
       // Plan Main-Grid Pole Relay from closest outpost pole to Network 1 (UFO / existing factory poles)
       const mainNodes = getMainGridNodes(engine);
@@ -2225,9 +2239,9 @@ export function planCoalPowerTutorialForEngine(
     ...coalDrills.map(
       (d, idx): PlannedMachineBuild => ({
         kind: 'place_machine',
-        label: `Place Electric mining drill #${idx + 1} on Coal patch`,
+        label: `Place Burner mining drill #${idx + 1} on Coal patch (blackout-proof)`,
         machineType: 'drill',
-        toolId: 'electric_mining_drill',
+        toolId: 'burner_mining_drill',
         gx: d.gx,
         gz: d.gz,
         dir: d.dir,
@@ -2250,7 +2264,7 @@ export function planCoalPowerTutorialForEngine(
   const phase6Actions: CoalPowerTutorialAction[] = [
     {
       kind: 'place_pole_relay',
-      label: 'Wire local Small electric poles from Steam engines to Coal drills',
+      label: 'Wire local Small electric poles beside the Steam engines',
       poles: localPoles,
     },
     {
@@ -2269,7 +2283,7 @@ export function planCoalPowerTutorialForEngine(
     },
     {
       kind: 'verify_cold_start',
-      label: 'Verify 165°C Steam & self-powered Coal mining drills',
+      label: 'Verify 165°C Steam & blackout-proof Burner Coal feed',
       standTile,
       boilerTiles,
       steamEngineTiles,
@@ -2342,14 +2356,14 @@ export function planCoalPowerTutorialForEngine(
     },
     {
       id: 'coal_supply',
-      title: 'Coal Drills, Belt & Burner Inserters',
-      summary: 'Automating Coal extraction and blackout-proof Burner inserter feeding.',
+      title: 'Burner Coal Drills, Belt & Inserters',
+      summary: 'Automating blackout-proof Burner mining drills and Burner inserter Boiler feeding.',
       actions: phase5Actions,
     },
     {
       id: 'cold_start',
-      title: 'Cold-Start & Self-Power Check',
-      summary: 'Kick-starting Boiler #1 so 165°C Steam powers the Coal drills independently.',
+      title: 'Cold-Start & Steam Ignition',
+      summary: 'Kick-starting Boiler #1 so 165°C Steam spins up all 4 Steam engines.',
       actions: phase6Actions,
     },
     {
