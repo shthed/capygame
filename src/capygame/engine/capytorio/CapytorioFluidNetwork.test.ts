@@ -10,9 +10,10 @@ import {
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   RECIPE_BY_ID,
   TECH_BY_ID,
-  applyCapytorioLuaSources,
+  applyCapytorioLuaPackBundle,
   getCapytorioBaseFootprint,
   isCapytorioFluidId,
+  readAllCanonicalLuaPacksFromNodeDisk,
 } from '../CapytorioData.ts';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine.ts';
 import {
@@ -26,10 +27,10 @@ import {
   createSmartDragHeroFollowScratch,
 } from '../SurfaceCollisionMath.ts';
 
-// Load full Factorio 2.1.25 Lua catalog from disk so fluid recipes & techs match runtime
-const recipeLua = readFileSync(resolve('public/data/capytorio/recipe.lua'), 'utf8');
-const techLua = readFileSync(resolve('public/data/capytorio/technology.lua'), 'utf8');
-applyCapytorioLuaSources(recipeLua, techLua, 'bundled');
+// Load full Factorio 2.1.25 10-pack Lua catalog from disk so fluid recipes & techs match runtime
+const canonicalPacks = readAllCanonicalLuaPacksFromNodeDisk();
+assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
+applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
 
 function givePocketItems(engine: CapytorioFactoryEngine, items: Record<string, number>): void {
   const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
@@ -72,7 +73,7 @@ function findShorelineTile(engine: CapytorioFactoryEngine): { gx: number; gz: nu
 }
 
 test('Factorio 2.1.25 fluid catalog, authentic building footprints, 11 fluid techs, and 11 converted fluid recipes', () => {
-  assert.equal(CAPYTORIO_FLUID_IDS.length, 8);
+  assert.equal(CAPYTORIO_FLUID_IDS.length, 22);
   for (const fid of [
     'water',
     'steam',

@@ -670,10 +670,18 @@ export const CapyGameView: React.FC = () => {
   const wasOverlayPausedRef = useRef<boolean>(false);
   const [luaCatalogInfo, setLuaCatalogInfo] = useState<CapytorioLuaCatalogInfo>({
     version: 0,
+    hydrated: false,
     sourceMode: 'bundled',
     recipeCount: 0,
+    allRecipeCount: 0,
     techCount: 0,
+    allTechCount: 0,
     itemCount: 0,
+    fluidCount: 0,
+    entityCount: 0,
+    planetCount: 0,
+    qualityCount: 0,
+    sausageDogCount: 0,
   });
 
   // Cosmic Genesis & Multi-Scale Universe State (starts directly in active Multiverse continuum unless skip_cosmic=1)

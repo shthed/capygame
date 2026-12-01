@@ -4,33 +4,6 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-function capytorioLuaSourcesPlugin(): Plugin {
-  const recipeLuaPath = path.resolve(process.cwd(), 'public/data/capytorio/recipe.lua');
-  const techLuaPath = path.resolve(process.cwd(), 'public/data/capytorio/technology.lua');
-
-  return {
-    name: 'capy:capytorio-lua-sources',
-    enforce: 'pre',
-    configureServer(server) {
-      server.watcher.add([recipeLuaPath, techLuaPath]);
-    },
-    transform(_code, id) {
-      const normalized = id.replace(/\\/g, '/');
-      if (normalized.endsWith('/src/capygame/engine/capytorioLuaDefaults.ts')) {
-        this.addWatchFile(recipeLuaPath);
-        this.addWatchFile(techLuaPath);
-        const recipeSrc = fs.existsSync(recipeLuaPath) ? fs.readFileSync(recipeLuaPath, 'utf8') : '';
-        const techSrc = fs.existsSync(techLuaPath) ? fs.readFileSync(techLuaPath, 'utf8') : '';
-        return {
-          code: `export const DEFAULT_RECIPE_LUA_SOURCE = ${JSON.stringify(recipeSrc)};\nexport const DEFAULT_TECH_LUA_SOURCE = ${JSON.stringify(techSrc)};\n`,
-          map: null,
-        };
-      }
-      return null;
-    },
-  };
-}
-
 function disableViteHmrWebSocketPlugin(): Plugin {
   return {
     name: 'capy:disable-vite-hmr-websocket',
@@ -61,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.37.0';
+      : '1.38.0';
   } catch {
-    return '1.37.0';
+    return '1.38.0';
   }
 })();
 
@@ -76,7 +49,7 @@ export default defineConfig(({ command }) => {
     define: {
       __CAPYGAME_VERSION__: JSON.stringify(PACKAGE_VERSION),
     },
-  plugins: [react(), tailwindcss(), capytorioLuaSourcesPlugin(), disableViteHmrWebSocketPlugin()],
+  plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin()],
   worker: {
     format: 'es',
   },
@@ -101,6 +74,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/forestMicroSpecimens.ts') ||
             norm.includes('/src/capygame/engine/controllers/ForestPlacementMath.ts') ||
             norm.includes('/src/capygame/services/AudioSynthesisMath.ts') ||
+            norm.includes('/src/capygame/services/AudioService.ts') ||
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
@@ -132,6 +106,12 @@ export default defineConfig(({ command }) => {
             return 'feature-universe';
           }
           if (
+            norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
+            norm.includes('/src/capygame/components/CapytorioPediaView.tsx')
+          ) {
+            return 'feature-capytorio-pedia';
+          }
+          if (
             !norm.includes('/CapytorioStateGuard.ts') &&
             !norm.includes('/CapytorioModuleLoader.ts') &&
             !norm.includes('/CapytorioEntityInfoPanel.tsx') &&
@@ -141,10 +121,8 @@ export default defineConfig(({ command }) => {
             !norm.includes('/CapytorioTutorialDirectorBar.tsx')
           ) {
             if (
-              norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
               norm.includes('/src/capygame/engine/CapytorioData.ts') ||
-              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts') ||
-              norm.includes('/src/capygame/engine/capytorioLuaDefaults.ts')
+              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts')
             ) {
               return 'feature-capytorio-catalog';
             }

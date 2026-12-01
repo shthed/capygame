@@ -48,6 +48,7 @@ import {
 } from './FactorioBlueprintCodec';
 import {
   CAPYTORIO_BEACON_SPEC,
+  CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_ITEM_SHAPES,
@@ -64,7 +65,10 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
   TECH_BY_ID,
+  CAPYTORIO_LUA_PACK_FILES,
+  applyCapytorioLuaPackBundle,
   applyCapytorioLuaSources,
+  readAllCanonicalLuaPacksFromNodeDisk,
   getCapytorioFootprint,
   getCapytorioItemMeta,
   getCapytorioSmeltSpec,
@@ -155,11 +159,9 @@ test('Capytorio Lua parser supports Factorio 1.1 & 2.0 data:extend mods and proc
   assert.equal(parsed.items.quantum_science_pack.category, 'science');
   assert.deepEqual(parsed.techs[0].cost, { quantum_science_pack: 2 });
 
-  // Live apply + test engine smelting with custom recipe.lua + restore canonical files
-  const recipePath = path.resolve(process.cwd(), 'public/data/capytorio/recipe.lua');
-  const techPath = path.resolve(process.cwd(), 'public/data/capytorio/technology.lua');
-  const origRec = fs.readFileSync(recipePath, 'utf8');
-  const origTech = fs.readFileSync(techPath, 'utf8');
+  // Live apply + test engine smelting with custom recipe.lua + restore canonical 10-pack catalog
+  const origPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  assert.ok(origPacks, 'Canonical 10 .lua packs must exist on disk');
 
   try {
     applyCapytorioLuaSources(customRecipeLua, customTechLua, 'custom_override');
@@ -172,7 +174,7 @@ test('Capytorio Lua parser supports Factorio 1.1 & 2.0 data:extend mods and proc
     for (let i = 0; i < 120; i++) engine.step(0.05);
     assert.equal(engine.machines.get(tileKey(0, 0))!.outputBuffer.titanium_plate, 2);
   } finally {
-    applyCapytorioLuaSources(origRec, origTech, 'bundled');
+    applyCapytorioLuaPackBundle(origPacks, 'bundled');
   }
 });
 
@@ -3171,7 +3173,9 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
     const nonBuildingCrates: string[] = [];
     for (const meta of Object.values(CAPYTORIO_ITEM_CATALOG)) {
       const isPackagedBuilding =
-        Boolean(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id]) || meta.category === 'production';
+        Boolean(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id]) ||
+        Boolean(CAPYTORIO_ENTITY_CATALOG[meta.id]) ||
+        meta.category === 'production';
       if (!isPackagedBuilding && meta.shape === 'crate') {
         nonBuildingCrates.push(meta.id);
       }
@@ -4431,7 +4435,7 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
     { label: 'Belt Splitter', regex: /Belt Splitter/i },
     { label: 'Underground Tunnel', regex: /Underground Tunnel/i },
     { label: 'Supply Chest', regex: /Supply Chest/i },
-    { label: 'standalone Mining Drill', regex: /(?<!Electric |Burner )Mining Drill/i },
+    { label: 'standalone Mining Drill', regex: /(?<!Electric |Burner |Big )Mining Drill/i },
     { label: 'Starter Building', regex: /Starter (?:Quickbar )?Building/i },
     { label: 'Base Machine', regex: /\bBase Machine\b/i },
   ];
@@ -4510,10 +4514,14 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
     ),
     false
   );
-  const recipeLuaRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/data/capytorio/recipe.lua'), 'utf8');
-  const techLuaRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/data/capytorio/technology.lua'), 'utf8');
-  assert.equal(/rocket[_-]control[_-]unit/i.test(recipeLuaRaw), false, 'recipe.lua must not contain rocket-control-unit');
-  assert.equal(/rocket[_-]control[_-]unit/i.test(techLuaRaw), false, 'technology.lua must not contain rocket-control-unit');
+  for (const packFile of CAPYTORIO_LUA_PACK_FILES) {
+    const rawPack = fs.readFileSync(path.resolve(process.cwd(), 'public/data/capytorio', packFile), 'utf8');
+    assert.equal(
+      /rocket[_-]control[_-]unit/i.test(rawPack),
+      false,
+      `${packFile} must not contain rocket-control-unit`
+    );
+  }
   const rocketPart = RECIPE_BY_ID.get('rocket_part');
   assert.ok(rocketPart, 'rocket_part recipe must exist');
   assert.deepEqual(rocketPart.ingredients, [

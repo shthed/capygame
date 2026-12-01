@@ -1,24 +1,39 @@
 /**
- * Factorio Space Age inspired catalog for the Capytorio 3D Factory Minigame.
- * Recipes and technologies are loaded directly from Factorio `data:extend` .lua files
- * (`./data/capytorio/recipe.lua` & `./data/capytorio/technology.lua`), enabling external
- * editing and procedural item generation without duplicating data in TypeScript.
+ * Factorio 2.1.25 Base + Space Age + Quality + Elevated Rails + Sausage Dogs catalog for Capytorio.
+ * Prototypes are lazily loaded from 10 canonical `public/data/capytorio/*.lua` packs (`data:extend` format)
+ * precached offline in `public/sw.js` v3, with zero Vite `.lua` bundle inlining.
  */
 
-import {
-  DEFAULT_RECIPE_LUA_SOURCE,
-  DEFAULT_TECH_LUA_SOURCE,
-} from './capytorioLuaDefaults';
 import {
   CAPYTORIO_ITEM_SHAPES,
   CURATED_CAPYTORIO_ITEMS,
   createProceduralItemMeta,
   parseCapytorioLuaCatalog,
+  parseCapytorioLuaPackBundle,
   resolveCapytorioItemShape,
   type CapytorioItemShape,
+  type CapytorioRawLuaPacks,
+  type ParsedCapytorioLuaCatalog,
 } from './CapytorioLuaParser';
 
-export { CAPYTORIO_ITEM_SHAPES, resolveCapytorioItemShape, type CapytorioItemShape };
+export { CAPYTORIO_ITEM_SHAPES, resolveCapytorioItemShape, type CapytorioItemShape, type CapytorioRawLuaPacks };
+
+export type CapytorioCatalogStatus = 'live' | 'upcoming';
+
+export const CAPYTORIO_LUA_PACK_FILES = [
+  'items.lua',
+  'fluids.lua',
+  'entities.lua',
+  'recipes-base.lua',
+  'recipes-space-age.lua',
+  'technologies-base.lua',
+  'technologies-space-age.lua',
+  'planets.lua',
+  'quality.lua',
+  'sausage-dogs.lua',
+] as const;
+
+export type CapytorioLuaPackFile = (typeof CAPYTORIO_LUA_PACK_FILES)[number];
 
 export type CapytorioItemId = string;
 
@@ -58,9 +73,18 @@ export interface CapytorioItemMeta {
   isFluid?: boolean;
   colorHex: number;
   cssColor: string;
+  stackSize?: number;
+  weightGrams?: number;
+  fuelValue?: string;
+  fuelCategories?: string[];
+  spoilTicks?: number;
+  spoilResult?: CapytorioItemId;
+  status?: CapytorioCatalogStatus;
+  synthesizedBarrelFluid?: CapytorioFluidId;
 }
 
 export const CAPYTORIO_FLUID_IDS = [
+  // 8 Base Game fluids (live)
   'water',
   'steam',
   'crude_oil',
@@ -69,6 +93,21 @@ export const CAPYTORIO_FLUID_IDS = [
   'petroleum_gas',
   'lubricant',
   'sulfuric_acid',
+  // 14 Space Age fluids (upcoming)
+  'thruster_fuel',
+  'thruster_oxidizer',
+  'lava',
+  'molten_iron',
+  'molten_copper',
+  'holmium_solution',
+  'electrolyte',
+  'ammoniacal_solution',
+  'ammonia',
+  'fluorine',
+  'fluoroketone_cold',
+  'fluoroketone_hot',
+  'lithium_brine',
+  'fusion_plasma',
 ] as const;
 
 export type CapytorioFluidId = (typeof CAPYTORIO_FLUID_IDS)[number];
@@ -79,83 +118,37 @@ export interface CapytorioFluidSpec {
   shortName: string;
   defaultTemperature: number;
   maxTemperature: number;
+  heatCapacity?: string;
   colorHex: number;
   cssColor: string;
+  autoBarrel?: boolean;
+  status?: CapytorioCatalogStatus;
+  description?: string;
 }
 
-export const CAPYTORIO_FLUID_SPECS: Readonly<Record<CapytorioFluidId, CapytorioFluidSpec>> = {
-  water: {
-    id: 'water',
-    name: 'Water',
-    shortName: 'Water',
-    defaultTemperature: 15,
-    maxTemperature: 100,
-    colorHex: 0x0088cc,
-    cssColor: '#0088cc',
-  },
-  steam: {
-    id: 'steam',
-    name: 'Steam',
-    shortName: 'Steam',
-    defaultTemperature: 165,
-    maxTemperature: 500,
-    colorHex: 0xe2e8f0,
-    cssColor: '#e2e8f0',
-  },
-  crude_oil: {
-    id: 'crude_oil',
-    name: 'Crude oil',
-    shortName: 'Crude oil',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0x1e1b24,
-    cssColor: '#4c1d95',
-  },
-  heavy_oil: {
-    id: 'heavy_oil',
-    name: 'Heavy oil',
-    shortName: 'Heavy oil',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0xb45309,
-    cssColor: '#b45309',
-  },
-  light_oil: {
-    id: 'light_oil',
-    name: 'Light oil',
-    shortName: 'Light oil',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0xd97706,
-    cssColor: '#d97706',
-  },
-  petroleum_gas: {
-    id: 'petroleum_gas',
-    name: 'Petroleum gas',
-    shortName: 'Petrol gas',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0x9333ea,
-    cssColor: '#9333ea',
-  },
-  lubricant: {
-    id: 'lubricant',
-    name: 'Lubricant',
-    shortName: 'Lubricant',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0x16a34a,
-    cssColor: '#16a34a',
-  },
-  sulfuric_acid: {
-    id: 'sulfuric_acid',
-    name: 'Sulfuric acid',
-    shortName: 'Sulf acid',
-    defaultTemperature: 25,
-    maxTemperature: 100,
-    colorHex: 0xeab308,
-    cssColor: '#eab308',
-  },
+export const CAPYTORIO_FLUID_SPECS: Record<CapytorioFluidId, CapytorioFluidSpec> = {
+  water: { id: 'water', name: 'Water', shortName: 'Water', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '2kJ', colorHex: 0x0088cc, cssColor: '#0088cc', autoBarrel: true, status: 'live' },
+  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', defaultTemperature: 15, maxTemperature: 1000, heatCapacity: '0.2kJ', colorHex: 0xe2e8f0, cssColor: '#e2e8f0', autoBarrel: false, status: 'live' },
+  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1e1b24, cssColor: '#4c1d95', autoBarrel: true, status: 'live' },
+  heavy_oil: { id: 'heavy_oil', name: 'Heavy oil', shortName: 'Heavy oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xb45309, cssColor: '#b45309', autoBarrel: true, status: 'live' },
+  light_oil: { id: 'light_oil', name: 'Light oil', shortName: 'Light oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xd97706, cssColor: '#d97706', autoBarrel: true, status: 'live' },
+  petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x9333ea, cssColor: '#9333ea', autoBarrel: true, status: 'live' },
+  lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x16a34a, cssColor: '#16a34a', autoBarrel: true, status: 'live' },
+  sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
+  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'upcoming' },
+  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'upcoming' },
+  lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'upcoming' },
+  molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
+  molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'upcoming' },
+  holmium_solution: { id: 'holmium_solution', name: 'Holmium solution', shortName: 'Holm sol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xc026d3, cssColor: '#c026d3', autoBarrel: false, status: 'upcoming' },
+  electrolyte: { id: 'electrolyte', name: 'Electrolyte', shortName: 'Electrol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xe11d48, cssColor: '#e11d48', autoBarrel: false, status: 'upcoming' },
+  ammoniacal_solution: { id: 'ammoniacal_solution', name: 'Ammoniacal solution', shortName: 'Ammon sol', defaultTemperature: -50, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1d4ed8, cssColor: '#1d4ed8', autoBarrel: false, status: 'upcoming' },
+  ammonia: { id: 'ammonia', name: 'Ammonia', shortName: 'Ammonia', defaultTemperature: -35, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
+  fluorine: { id: 'fluorine', name: 'Fluorine', shortName: 'Fluorine', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x10b981, cssColor: '#10b981', autoBarrel: false, status: 'upcoming' },
+  fluoroketone_cold: { id: 'fluoroketone_cold', name: 'Fluoroketone (cold)', shortName: 'FK cold', defaultTemperature: -150, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x14b8a6, cssColor: '#14b8a6', autoBarrel: true, status: 'upcoming' },
+  fluoroketone_hot: { id: 'fluoroketone_hot', name: 'Fluoroketone (hot)', shortName: 'FK hot', defaultTemperature: 180, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x84cc16, cssColor: '#84cc16', autoBarrel: true, status: 'upcoming' },
+  lithium_brine: { id: 'lithium_brine', name: 'Lithium brine', shortName: 'Li brine', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xcbd5e1, cssColor: '#cbd5e1', autoBarrel: false, status: 'upcoming' },
+  fusion_plasma: { id: 'fusion_plasma', name: 'Fusion plasma', shortName: 'Plasma', defaultTemperature: 1000000, maxTemperature: 10000000, heatCapacity: '25J', colorHex: 0x38bdf8, cssColor: '#38bdf8', autoBarrel: false, status: 'upcoming' },
 };
 
 export function isCapytorioFluidId(id: string | null | undefined): id is CapytorioFluidId {
@@ -291,7 +284,6 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   electric_engine_unit: 50,
   flying_robot_frame: 50,
   low_density_structure: 50,
-  rocket_control_unit: 10,
   uranium_235: 100,
   uranium_238: 100,
   uranium_fuel_cell: 50,
@@ -400,6 +392,10 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
  * Used only for chest storage slots; player pocket inventory stays unlimited.
  */
 export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
+  const fromCatalog = CAPYTORIO_ITEM_CATALOG[itemId]?.stackSize;
+  if (typeof fromCatalog === 'number' && fromCatalog >= 1) {
+    return fromCatalog;
+  }
   const configured = CAPYTORIO_ITEM_STACK_SIZES[itemId];
   return typeof configured === 'number' && configured >= 1
     ? configured
@@ -1022,7 +1018,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '4',
     name: 'Electric furnace',
     shortName: 'Furnace',
-    description: 'Auto-smelts iron ore, copper ore, stone, iron plate, and any smelting recipes from recipe.lua.',
+    description: 'Auto-smelts iron ore, copper ore, stone, iron plate, and any smelting recipes from the active .lua catalog.',
     powerDemandMw: 0.18,
     powerSupplyMw: 0,
     colorHex: 0xf97316,
@@ -1044,7 +1040,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '6',
     name: 'Steam engine',
     shortName: 'Steam eng',
-    description: 'Generates 900 kW of electric power when supplied with fuel (or 250 kW warm idle). Connect to an electric pole network.',
+    description: 'Generates 900 kW of electric power from 165 C Steam or fuel (250 kW warm idle). Connect to an electric pole network.',
     powerDemandMw: 0,
     powerSupplyMw: 0.9,
     colorHex: 0xef4444,
@@ -1055,7 +1051,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '7',
     name: 'Lab',
     shortName: 'Lab',
-    description: 'Consumes automated science packs to unlock technology.lua research bonuses, DNA, and coins.',
+    description: 'Consumes automated science packs to unlock technologies, recipes, DNA, and coins.',
     powerDemandMw: 0.06,
     powerSupplyMw: 0,
     colorHex: 0xa855f7,
@@ -1077,7 +1073,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '9',
     name: 'Underground belt',
     shortName: 'UG belt',
-    description: 'Subterranean belt lane jumping up to 6 tiles in its arrow direction.',
+    description: 'Subterranean belt lane jumping up to 5 tiles (7 Fast, 9 Express) in its arrow direction.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
     colorHex: 0xeab308,
@@ -1088,7 +1084,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     hotkey: '0',
     name: 'Iron chest',
     shortName: 'Chest',
-    description: 'Stores up to 120 items and auto-transfers finished loot straight to your pocket.',
+    description: 'Stores up to 12 Factorio-sized item stacks (e.g. 1,200 plates) with optional walk-by pocket pickup.',
     powerDemandMw: 0,
     powerSupplyMw: 0,
     colorHex: 0x22c55e,
@@ -1159,6 +1155,14 @@ export interface CapytorioFluidResult {
   temperature?: number;
 }
 
+export interface CapytorioSolidResult {
+  item: CapytorioItemId;
+  count: number;
+  probability?: number;
+  sharedProbabilityMin?: number;
+  sharedProbabilityMax?: number;
+}
+
 export interface CapytorioRecipeSpec {
   id: CapytorioRecipeId;
   name: string;
@@ -1169,11 +1173,25 @@ export interface CapytorioRecipeSpec {
   fluidIngredients?: CapytorioFluidIngredient[];
   result: CapytorioItemId;
   resultCount: number;
+  solidResults?: CapytorioSolidResult[];
   fluidResults?: CapytorioFluidResult[];
   craftTimeSec: number;
   unlockedByDefault: boolean;
   requiredTechId?: CapytorioTechId;
   pocketCraftable: boolean;
+  status?: CapytorioCatalogStatus;
+  synthesizedKind?: 'barrel' | 'recycling';
+  allowProductivity?: boolean;
+  autoRecycle?: boolean;
+  surfaceConditions?: Array<{ property: string; min?: number; max?: number }>;
+}
+
+export interface CapytorioResearchTrigger {
+  type: string;
+  item?: string;
+  entity?: string;
+  fluid?: string;
+  count?: number;
 }
 
 export interface CapytorioTechSpec {
@@ -1186,6 +1204,102 @@ export interface CapytorioTechSpec {
   repeatable?: boolean;
   rewardDna: number;
   rewardCoins: number;
+  status?: CapytorioCatalogStatus;
+  researchTrigger?: CapytorioResearchTrigger;
+  countFormula?: string;
+  essential?: boolean;
+  unlocksSpaceLocations?: string[];
+  unlocksQualities?: string[];
+}
+
+export interface CapytorioEntityCatalogEntry {
+  id: string;
+  entityType: string;
+  name: string;
+  category: CapytorioItemMeta['category'];
+  footprint: CapytorioFootprint;
+  status: CapytorioCatalogStatus;
+  description: string;
+  energyUsage?: string;
+  powerSupply?: string;
+  energyCapacity?: string;
+  heatingEnergy?: string;
+  heatingEnergyKw?: number;
+  craftingSpeed?: number;
+  miningSpeed?: number;
+  beltSpeed?: number;
+  pumpingSpeed?: number;
+  moduleSlots?: number;
+  inventorySize?: number;
+  fluidCapacity?: number;
+  maxDistance?: number;
+  supplyArea?: number;
+  wireReach?: number;
+  range?: number;
+  baseProductivity?: number;
+  sciencePackDrain?: number;
+  rocketPartsRequired?: number;
+  payloadWeightKg?: number;
+  craftingCategories: string[];
+  stackSize?: number;
+}
+
+export interface CapytorioPlanetSpec {
+  id: string;
+  kind: 'planet' | 'space_location';
+  name: string;
+  subtitle: string;
+  status: CapytorioCatalogStatus;
+  distance: number;
+  orientation: number;
+  gravity: number;
+  pressure: number;
+  magneticField: number;
+  solarPowerPct: number;
+  dayNightCycleSec: number;
+  cssColor: string;
+  resources: CapytorioItemId[];
+  enemyFactionId: string | null;
+  requiredTechId?: CapytorioTechId;
+  description: string;
+}
+
+export interface CapytorioQualitySpec {
+  id: string;
+  name: string;
+  status: CapytorioCatalogStatus;
+  level: number;
+  statMultiplier: number;
+  colorHex: number;
+  cssColor: string;
+  nextId?: string;
+  nextProbability?: number;
+  chainProbability?: number;
+  beaconPowerUsageMultiplier: number;
+  miningDrillResourceDrainMultiplier: number;
+  sciencePackDrainMultiplier: number;
+  requiredTechId?: CapytorioTechId;
+  description: string;
+}
+
+export interface CapytorioSausageDogSpec {
+  id: string;
+  kind: 'dog' | 'kennel';
+  name: string;
+  status: CapytorioCatalogStatus;
+  planetId: string;
+  cssColor: string;
+  naturalSegments?: number;
+  maxSegments?: number;
+  segmentHp: number;
+  moveSpeed?: number;
+  footprint?: CapytorioFootprint;
+  jamsRegularBelts: boolean;
+  sucksThroughUndergroundBelts: boolean;
+  squeezesThroughSplitters: boolean;
+  kennelCooldownSec: number;
+  resistances: Record<string, number>;
+  description: string;
 }
 
 export interface CapytorioSmeltSpec {
@@ -1198,41 +1312,62 @@ export type CapytorioLuaSourceMode = 'bundled' | 'live_server' | 'custom_overrid
 
 export interface CapytorioLuaCatalogInfo {
   version: number;
+  hydrated: boolean;
   sourceMode: CapytorioLuaSourceMode;
   recipeCount: number;
+  allRecipeCount: number;
   techCount: number;
+  allTechCount: number;
   itemCount: number;
+  fluidCount: number;
+  entityCount: number;
+  planetCount: number;
+  qualityCount: number;
+  sausageDogCount: number;
 }
 
 export const CAPYTORIO_ITEM_CATALOG: Record<string, CapytorioItemMeta> = {
   ...CURATED_CAPYTORIO_ITEMS,
 };
 export const CAPYTORIO_RECIPES: CapytorioRecipeSpec[] = [];
+export const CAPYTORIO_ALL_RECIPES: CapytorioRecipeSpec[] = [];
+export const CAPYTORIO_SYNTHESIZED_RECIPES: CapytorioRecipeSpec[] = [];
 export const CAPYTORIO_TECHS: CapytorioTechSpec[] = [];
+export const CAPYTORIO_ALL_TECHS: CapytorioTechSpec[] = [];
+export const CAPYTORIO_ENTITY_CATALOG: Record<string, CapytorioEntityCatalogEntry> = {};
+export const CAPYTORIO_PLANET_CATALOG: CapytorioPlanetSpec[] = [];
+export const CAPYTORIO_QUALITY_CATALOG: CapytorioQualitySpec[] = [];
+export const CAPYTORIO_SAUSAGE_DOG_CATALOG: CapytorioSausageDogSpec[] = [];
 
 const _recipeMap = new Map<CapytorioRecipeId, CapytorioRecipeSpec>();
+const _allRecipeMap = new Map<CapytorioRecipeId, CapytorioRecipeSpec>();
 const _techMap = new Map<CapytorioTechId, CapytorioTechSpec>();
+const _allTechMap = new Map<CapytorioTechId, CapytorioTechSpec>();
 const _smeltableMap = new Map<CapytorioItemId, CapytorioSmeltSpec>();
 
 export const RECIPE_BY_ID: ReadonlyMap<CapytorioRecipeId, CapytorioRecipeSpec> = _recipeMap;
+export const ALL_RECIPE_BY_ID: ReadonlyMap<CapytorioRecipeId, CapytorioRecipeSpec> = _allRecipeMap;
 export const TECH_BY_ID: ReadonlyMap<CapytorioTechId, CapytorioTechSpec> = _techMap;
+export const ALL_TECH_BY_ID: ReadonlyMap<CapytorioTechId, CapytorioTechSpec> = _allTechMap;
 
 const CUSTOM_LUA_STORAGE_KEY = 'capy_capytorio_custom_lua_v1';
 
+let activeRawPacks: CapytorioRawLuaPacks = {};
 let activeRecipeLuaSource = '';
 let activeTechLuaSource = '';
 let activeSourceMode: CapytorioLuaSourceMode = 'bundled';
 let catalogVersion = 0;
-let initialServerFetchStarted = false;
+let catalogHydrated = false;
+let pendingCatalogLoadPromise: Promise<CapytorioLuaCatalogInfo> | null = null;
 const luaChangeListeners = new Set<(info: CapytorioLuaCatalogInfo) => void>();
 
-function readInitialLuaFromNodeDisk(): { recipeLua: string; techLua: string } {
+export function readAllCanonicalLuaPacksFromNodeDisk(): CapytorioRawLuaPacks | null {
   if (typeof process === 'undefined') {
-    return { recipeLua: '', techLua: '' };
+    return null;
   }
   const getBuiltin = (process as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
   if (typeof getBuiltin !== 'function') {
-    return { recipeLua: '', techLua: '' };
+    return null;
   }
   try {
     const fsMod = getBuiltin('node:fs') as {
@@ -1242,25 +1377,29 @@ function readInitialLuaFromNodeDisk(): { recipeLua: string; techLua: string } {
     const pathMod = getBuiltin('node:path') as {
       resolve: (...segments: string[]) => string;
     };
-    const rPath = pathMod.resolve(process.cwd(), 'public/data/capytorio/recipe.lua');
-    const tPath = pathMod.resolve(process.cwd(), 'public/data/capytorio/technology.lua');
-    return {
-      recipeLua: fsMod.existsSync(rPath) ? fsMod.readFileSync(rPath, 'utf8') : '',
-      techLua: fsMod.existsSync(tPath) ? fsMod.readFileSync(tPath, 'utf8') : '',
+    const readPack = (file: CapytorioLuaPackFile): string => {
+      const full = pathMod.resolve(process.cwd(), 'public/data/capytorio', file);
+      return fsMod.existsSync(full) ? fsMod.readFileSync(full, 'utf8') : '';
     };
+    const packs: CapytorioRawLuaPacks = {
+      itemsLua: readPack('items.lua'),
+      fluidsLua: readPack('fluids.lua'),
+      entitiesLua: readPack('entities.lua'),
+      recipesBaseLua: readPack('recipes-base.lua'),
+      recipesSpaceAgeLua: readPack('recipes-space-age.lua'),
+      technologiesBaseLua: readPack('technologies-base.lua'),
+      technologiesSpaceAgeLua: readPack('technologies-space-age.lua'),
+      planetsLua: readPack('planets.lua'),
+      qualityLua: readPack('quality.lua'),
+      sausageDogsLua: readPack('sausage-dogs.lua'),
+    };
+    if (!packs.recipesBaseLua && !packs.technologiesBaseLua) {
+      return null;
+    }
+    return packs;
   } catch {
-    return { recipeLua: '', techLua: '' };
+    return null;
   }
-}
-
-function getBundledBaseLuaSources(): { recipeLua: string; techLua: string } {
-  if (DEFAULT_RECIPE_LUA_SOURCE.trim().length > 0 || DEFAULT_TECH_LUA_SOURCE.trim().length > 0) {
-    return {
-      recipeLua: DEFAULT_RECIPE_LUA_SOURCE,
-      techLua: DEFAULT_TECH_LUA_SOURCE,
-    };
-  }
-  return readInitialLuaFromNodeDisk();
 }
 
 export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
@@ -1275,13 +1414,25 @@ export function getCapytorioSmeltSpec(itemId: CapytorioItemId): CapytorioSmeltSp
   return _smeltableMap.get(itemId);
 }
 
+export function isCapytorioCatalogHydrated(): boolean {
+  return catalogHydrated;
+}
+
 export function getCapytorioLuaCatalogInfo(): CapytorioLuaCatalogInfo {
   return {
     version: catalogVersion,
+    hydrated: catalogHydrated,
     sourceMode: activeSourceMode,
     recipeCount: CAPYTORIO_RECIPES.length,
+    allRecipeCount: CAPYTORIO_ALL_RECIPES.length,
     techCount: CAPYTORIO_TECHS.length,
+    allTechCount: CAPYTORIO_ALL_TECHS.length,
     itemCount: Object.keys(CAPYTORIO_ITEM_CATALOG).length,
+    fluidCount: Object.keys(CAPYTORIO_FLUID_SPECS).length,
+    entityCount: Object.keys(CAPYTORIO_ENTITY_CATALOG).length,
+    planetCount: CAPYTORIO_PLANET_CATALOG.length,
+    qualityCount: CAPYTORIO_QUALITY_CATALOG.length,
+    sausageDogCount: CAPYTORIO_SAUSAGE_DOG_CATALOG.length,
   };
 }
 
@@ -1305,14 +1456,11 @@ function notifyLuaListeners(): void {
   }
 }
 
-export function applyCapytorioLuaSources(
-  recipeLua: string,
-  techLua: string,
-  mode: CapytorioLuaSourceMode = 'live_server'
+function commitParsedCatalog(
+  parsed: ParsedCapytorioLuaCatalog,
+  mode: CapytorioLuaSourceMode,
+  preserveExtendedRegistries: boolean
 ): CapytorioLuaCatalogInfo {
-  const parsed = parseCapytorioLuaCatalog(recipeLua, techLua);
-  activeRecipeLuaSource = recipeLua;
-  activeTechLuaSource = techLua;
   activeSourceMode = mode;
 
   // Replace item catalog in-place while retaining reference identity
@@ -1323,14 +1471,66 @@ export function applyCapytorioLuaSources(
     CAPYTORIO_ITEM_CATALOG[k] = meta;
   }
 
+  // Hydrate fluid specs in-place when fluids.lua was parsed
+  if (Object.keys(parsed.fluids).length > 0) {
+    for (const [fk, fSpec] of Object.entries(parsed.fluids)) {
+      CAPYTORIO_FLUID_SPECS[fk as CapytorioFluidId] = fSpec;
+    }
+  }
+
+  if (!preserveExtendedRegistries || Object.keys(parsed.entities).length > 0) {
+    for (const key of Object.keys(CAPYTORIO_ENTITY_CATALOG)) {
+      delete CAPYTORIO_ENTITY_CATALOG[key];
+    }
+    for (const [k, ent] of Object.entries(parsed.entities)) {
+      CAPYTORIO_ENTITY_CATALOG[k] = ent;
+    }
+  }
+
+  if (!preserveExtendedRegistries || parsed.planets.length > 0) {
+    CAPYTORIO_PLANET_CATALOG.length = 0;
+    for (let i = 0; i < parsed.planets.length; i++) {
+      CAPYTORIO_PLANET_CATALOG.push(parsed.planets[i]);
+    }
+  }
+
+  if (!preserveExtendedRegistries || parsed.qualities.length > 0) {
+    CAPYTORIO_QUALITY_CATALOG.length = 0;
+    for (let i = 0; i < parsed.qualities.length; i++) {
+      CAPYTORIO_QUALITY_CATALOG.push(parsed.qualities[i]);
+    }
+  }
+
+  if (!preserveExtendedRegistries || parsed.sausageDogs.length > 0) {
+    CAPYTORIO_SAUSAGE_DOG_CATALOG.length = 0;
+    for (let i = 0; i < parsed.sausageDogs.length; i++) {
+      CAPYTORIO_SAUSAGE_DOG_CATALOG.push(parsed.sausageDogs[i]);
+    }
+  }
+
   CAPYTORIO_RECIPES.length = 0;
   for (let i = 0; i < parsed.recipes.length; i++) {
     CAPYTORIO_RECIPES.push(parsed.recipes[i]);
   }
 
+  CAPYTORIO_ALL_RECIPES.length = 0;
+  for (let i = 0; i < parsed.allRecipes.length; i++) {
+    CAPYTORIO_ALL_RECIPES.push(parsed.allRecipes[i]);
+  }
+
+  CAPYTORIO_SYNTHESIZED_RECIPES.length = 0;
+  for (let i = 0; i < parsed.synthesizedRecipes.length; i++) {
+    CAPYTORIO_SYNTHESIZED_RECIPES.push(parsed.synthesizedRecipes[i]);
+  }
+
   CAPYTORIO_TECHS.length = 0;
   for (let i = 0; i < parsed.techs.length; i++) {
     CAPYTORIO_TECHS.push(parsed.techs[i]);
+  }
+
+  CAPYTORIO_ALL_TECHS.length = 0;
+  for (let i = 0; i < parsed.allTechs.length; i++) {
+    CAPYTORIO_ALL_TECHS.push(parsed.allTechs[i]);
   }
 
   _recipeMap.clear();
@@ -1350,25 +1550,62 @@ export function applyCapytorioLuaSources(
     }
   }
 
-  _techMap.clear();
-  for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
-    const tech = CAPYTORIO_TECHS[i];
-    _techMap.set(tech.id, tech);
+  _allRecipeMap.clear();
+  for (let i = 0; i < CAPYTORIO_ALL_RECIPES.length; i++) {
+    _allRecipeMap.set(CAPYTORIO_ALL_RECIPES[i].id, CAPYTORIO_ALL_RECIPES[i]);
   }
 
+  _techMap.clear();
+  for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
+    _techMap.set(CAPYTORIO_TECHS[i].id, CAPYTORIO_TECHS[i]);
+  }
+
+  _allTechMap.clear();
+  for (let i = 0; i < CAPYTORIO_ALL_TECHS.length; i++) {
+    _allTechMap.set(CAPYTORIO_ALL_TECHS[i].id, CAPYTORIO_ALL_TECHS[i]);
+  }
+
+  catalogHydrated = CAPYTORIO_RECIPES.length > 0 || CAPYTORIO_ALL_RECIPES.length > 0;
   catalogVersion += 1;
   notifyLuaListeners();
   return getCapytorioLuaCatalogInfo();
 }
 
+export function applyCapytorioLuaPackBundle(
+  packs: CapytorioRawLuaPacks,
+  mode: CapytorioLuaSourceMode = 'live_server'
+): CapytorioLuaCatalogInfo {
+  activeRawPacks = { ...packs };
+  activeRecipeLuaSource = [packs.recipesBaseLua ?? '', packs.recipesSpaceAgeLua ?? ''].filter(Boolean).join('\n');
+  activeTechLuaSource = [packs.technologiesBaseLua ?? '', packs.technologiesSpaceAgeLua ?? ''].filter(Boolean).join('\n');
+  const parsed = parseCapytorioLuaPackBundle(packs, {
+    isCustomOverride: mode === 'custom_override',
+    synthesizeExtras: mode !== 'custom_override',
+  });
+  return commitParsedCatalog(parsed, mode, false);
+}
+
+export function applyCapytorioLuaSources(
+  recipeLua: string,
+  techLua: string,
+  mode: CapytorioLuaSourceMode = 'live_server'
+): CapytorioLuaCatalogInfo {
+  const parsed = parseCapytorioLuaCatalog(recipeLua, techLua);
+  activeRecipeLuaSource = recipeLua;
+  activeTechLuaSource = techLua;
+  return commitParsedCatalog(parsed, mode, true);
+}
+
 export function getActiveCapytorioLuaSources(): {
   recipeLua: string;
   techLua: string;
+  packs: CapytorioRawLuaPacks;
   sourceMode: CapytorioLuaSourceMode;
 } {
   return {
     recipeLua: activeRecipeLuaSource,
     techLua: activeTechLuaSource,
+    packs: activeRawPacks,
     sourceMode: activeSourceMode,
   };
 }
@@ -1405,9 +1642,38 @@ export async function resetCustomCapytorioLuaSources(): Promise<CapytorioLuaCata
   } catch {
     // Ignore storage errors cleanly
   }
-  const base = getBundledBaseLuaSources();
-  applyCapytorioLuaSources(base.recipeLua, base.techLua, 'bundled');
+  const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (diskPacks) {
+    return applyCapytorioLuaPackBundle(diskPacks, 'bundled');
+  }
   return reloadCapytorioLuaFromServer(true);
+}
+
+async function fetchAllCanonicalLuaPacks(force: boolean): Promise<CapytorioRawLuaPacks | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') {
+    return null;
+  }
+  const cacheBust = force ? `?t=${Date.now()}` : '';
+  const fetchMode: RequestCache = force ? 'no-store' : 'default';
+  const responses = await Promise.all(
+    CAPYTORIO_LUA_PACK_FILES.map((file) => fetch(`./data/capytorio/${file}${cacheBust}`, { cache: fetchMode }))
+  );
+  if (responses.some((r) => !r.ok)) {
+    return null;
+  }
+  const texts = await Promise.all(responses.map((r) => r.text()));
+  return {
+    itemsLua: texts[0],
+    fluidsLua: texts[1],
+    entitiesLua: texts[2],
+    recipesBaseLua: texts[3],
+    recipesSpaceAgeLua: texts[4],
+    technologiesBaseLua: texts[5],
+    technologiesSpaceAgeLua: texts[6],
+    planetsLua: texts[7],
+    qualityLua: texts[8],
+    sausageDogsLua: texts[9],
+  };
 }
 
 export async function reloadCapytorioLuaFromServer(
@@ -1420,55 +1686,70 @@ export async function reloadCapytorioLuaFromServer(
     return getCapytorioLuaCatalogInfo();
   }
   try {
-    const cacheBust = force ? `?t=${Date.now()}` : '';
-    const [recResp, techResp] = await Promise.all([
-      fetch(`./data/capytorio/recipe.lua${cacheBust}`, { cache: 'no-store' }),
-      fetch(`./data/capytorio/technology.lua${cacheBust}`, { cache: 'no-store' }),
-    ]);
-    if (!recResp.ok || !techResp.ok) {
-      return getCapytorioLuaCatalogInfo();
-    }
-    const [recText, techText] = await Promise.all([recResp.text(), techResp.text()]);
-    if (recText.includes('data:extend') && techText.includes('data:extend')) {
-      if (
-        force ||
-        recText !== activeRecipeLuaSource ||
-        techText !== activeTechLuaSource
-      ) {
-        return applyCapytorioLuaSources(recText, techText, 'live_server');
-      }
+    const packs = await fetchAllCanonicalLuaPacks(force);
+    if (
+      packs &&
+      packs.recipesBaseLua?.includes('data:extend') &&
+      packs.technologiesBaseLua?.includes('data:extend')
+    ) {
+      return applyCapytorioLuaPackBundle(packs, 'live_server');
     }
   } catch {
-    // Offline or non-HTTP environment gracefully keeps bundled .lua sources
+    // Offline or non-HTTP environment gracefully keeps existing catalog state
   }
   return getCapytorioLuaCatalogInfo();
 }
 
+/**
+ * Lazy async hydration gate for the 10 canonical `./data/capytorio/*.lua` packs.
+ * - In Node unit tests: already hydrated synchronously from disk on import.
+ * - In browser runtime: fetches all 10 `.lua` packs once on first Capytorio or Capypedia open
+ *   (deduplicating concurrent callers and respecting custom localStorage overrides).
+ */
+export function ensureCapytorioCatalogLoaded(force: boolean = false): Promise<CapytorioLuaCatalogInfo> {
+  if (!force && catalogHydrated) {
+    return Promise.resolve(getCapytorioLuaCatalogInfo());
+  }
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+    if (diskPacks) {
+      return Promise.resolve(applyCapytorioLuaPackBundle(diskPacks, 'bundled'));
+    }
+    return Promise.resolve(getCapytorioLuaCatalogInfo());
+  }
+  if (!force && pendingCatalogLoadPromise) {
+    return pendingCatalogLoadPromise;
+  }
+  const loadPromise = reloadCapytorioLuaFromServer(force).finally(() => {
+    if (pendingCatalogLoadPromise === loadPromise) {
+      pendingCatalogLoadPromise = null;
+    }
+  });
+  pendingCatalogLoadPromise = loadPromise;
+  return loadPromise;
+}
+
 export function ensureLiveCapytorioLuaSync(): void {
-  if (initialServerFetchStarted) return;
-  initialServerFetchStarted = true;
-  const isDev = Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
-  if (isDev && typeof window !== 'undefined' && typeof fetch === 'function') {
-    void reloadCapytorioLuaFromServer(false);
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    if (!catalogHydrated) {
+      void ensureCapytorioCatalogLoaded(false);
+    } else if (Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV)) {
+      void reloadCapytorioLuaFromServer(false);
+    }
   }
 }
 
-// Immediate synchronous initialization directly from the canonical .lua source files
+// Synchronous initialization in Node (disk packs) or saved custom override in browser.
+// Production browser bundles never inline `.lua` text — they hydrate lazily via `ensureCapytorioCatalogLoaded()`.
 (function initCapytorioCatalogFromLua() {
-  const base = getBundledBaseLuaSources();
-  let initialRec = base.recipeLua;
-  let initialTech = base.techLua;
-  let mode: CapytorioLuaSourceMode = 'bundled';
-
   try {
     if (typeof localStorage !== 'undefined') {
       const saved = localStorage.getItem(CUSTOM_LUA_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as { recipeLua?: string; techLua?: string };
         if (parsed && typeof parsed.recipeLua === 'string' && typeof parsed.techLua === 'string') {
-          initialRec = parsed.recipeLua;
-          initialTech = parsed.techLua;
-          mode = 'custom_override';
+          applyCapytorioLuaSources(parsed.recipeLua, parsed.techLua, 'custom_override');
+          return;
         }
       }
     }
@@ -1476,5 +1757,8 @@ export function ensureLiveCapytorioLuaSync(): void {
     // Ignore localStorage parse errors
   }
 
-  applyCapytorioLuaSources(initialRec, initialTech, mode);
+  const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (diskPacks) {
+    applyCapytorioLuaPackBundle(diskPacks, 'bundled');
+  }
 })();

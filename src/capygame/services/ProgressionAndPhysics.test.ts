@@ -2137,10 +2137,11 @@ test('Phase 6 Runtime Performance Invariants: Mode-Scoped Lazy Surface Build, Le
     'setSeamlessLogScale must avoid synchronous double-render inside active unpaused click handlers'
   );
 
-  // 4. Capytorio live .lua server sync only auto-fetches in DEV mode
+  // 4. Capytorio lazy 10-pack .lua hydration gate fetches on demand and guards automatic refreshes behind DEV mode
   assert.ok(
-    capytorioDataSrc.includes("const isDev = Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);"),
-    'ensureLiveCapytorioLuaSync must guard automatic network .lua fetches behind DEV mode'
+    capytorioDataSrc.includes('export function ensureCapytorioCatalogLoaded(') &&
+      capytorioDataSrc.includes('Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV)'),
+    'CapytorioData must provide lazy ensureCapytorioCatalogLoaded() and guard automatic refreshes behind DEV mode'
   );
 
   // 5. Unified Capypedia, Legal/Tutorial & JSON Config modals are lazily split out of CapyGameView cold-boot bundle

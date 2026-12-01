@@ -14,6 +14,7 @@ export interface CapytorioRuntimeBundle {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: typeof import('../CapytorioData').CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE;
   CAPYTORIO_RECIPES: typeof import('../CapytorioData').CAPYTORIO_RECIPES;
   TECH_BY_ID: typeof import('../CapytorioData').TECH_BY_ID;
+  ensureCapytorioCatalogLoaded: typeof import('../CapytorioData').ensureCapytorioCatalogLoaded;
   ensureLiveCapytorioLuaSync: typeof import('../CapytorioData').ensureLiveCapytorioLuaSync;
   getCapytorioItemMeta: typeof import('../CapytorioData').getCapytorioItemMeta;
   getCapytorioLuaCatalogInfo: typeof import('../CapytorioData').getCapytorioLuaCatalogInfo;
@@ -41,7 +42,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('../CapytorioPedia'),
       import('./CapytorioTerrainGen'),
     ])
-      .then(([engineMod, meshMod, dataMod, pediaMod, terrainMod]) => {
+      .then(async ([engineMod, meshMod, dataMod, pediaMod, terrainMod]) => {
+        await dataMod.ensureCapytorioCatalogLoaded();
         loadedBundle = {
           CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
           resolveCapytorioPlaceableSpec: engineMod.resolveCapytorioPlaceableSpec,
@@ -58,6 +60,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: dataMod.CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
           CAPYTORIO_RECIPES: dataMod.CAPYTORIO_RECIPES,
           TECH_BY_ID: dataMod.TECH_BY_ID,
+          ensureCapytorioCatalogLoaded: dataMod.ensureCapytorioCatalogLoaded,
           ensureLiveCapytorioLuaSync: dataMod.ensureLiveCapytorioLuaSync,
           getCapytorioItemMeta: dataMod.getCapytorioItemMeta,
           getCapytorioLuaCatalogInfo: dataMod.getCapytorioLuaCatalogInfo,

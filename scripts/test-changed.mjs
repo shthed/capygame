@@ -27,6 +27,7 @@ export const SUITE_GROUPS = {
   ],
   capytorio: [
     'src/capygame/engine/CapytorioFactoryEngine.test.ts',
+    'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -80,6 +81,7 @@ export function selectTestSuitesForFiles(changedFiles) {
       add('src/capygame/services/ProgressionAndPhysics.test.ts');
       if (file === 'src/capygame/types.ts' || file === 'vite.config.ts') {
         add('src/capygame/engine/CapytorioFactoryEngine.test.ts');
+        add('src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts');
         add('src/capygame/engine/UniverseAndGpuMath.test.ts');
         add('src/capygame/services/SaveAndCloudSync.test.ts');
       }
@@ -147,6 +149,7 @@ export function selectTestSuitesForFiles(changedFiles) {
     ) {
       add(
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
+        'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
