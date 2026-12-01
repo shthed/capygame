@@ -1433,16 +1433,25 @@ test('stepUndergroundBeltTransit travels smoothly at exact belt item speed and a
     `Expected ~0.1875m progress after 0.05s at 3.75 m/s, got ${transit.localX.toFixed(3)}m`
   );
   assert.ok(transit.offsetY < 0, 'Must dip downward into entry tunnel hood');
+  assert.ok(transit.pitchRad > 0.1, 'Must pitch nose-down cleanly into entry ramp');
 
-  // Mid-tunnel (~1.3s): hidden underground near x=5m
+  // Must disappear completely underground within <= 1.0m of entry hood (never poking head past back of hood)
+  let hiddenAtDist = Infinity;
   let sawHidden = false;
   let elapsed = 0.05;
   while (transit.active && elapsed < 4.0) {
     stepUndergroundBeltTransit(transit, 0.05, true, false);
     elapsed += 0.05;
-    if (transit.hiddenUnderground) sawHidden = true;
+    if (transit.hiddenUnderground) {
+      sawHidden = true;
+      if (hiddenAtDist === Infinity) hiddenAtDist = transit.traveledM;
+    }
   }
   assert.equal(sawHidden, true, 'Must tuck underground during the middle buried span');
+  assert.ok(
+    hiddenAtDist <= 1.0,
+    `Must disappear underground within 1.0m inside the entrance hood (hid at ${hiddenAtDist.toFixed(2)}m)`
+  );
   assert.equal(transit.active, false);
   assert.equal(transit.justExited, true);
   assert.equal(transit.justAborted, false);

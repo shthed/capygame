@@ -5350,8 +5350,9 @@ export class CapytorioFactoryEngine {
         outExit.entryGz = m.gz;
         outExit.exitGx = exitM.gx;
         outExit.exitGz = exitM.gz;
-        outExit.startX = m.gx * CAPYTORIO_TILE_SIZE;
-        outExit.startZ = m.gz * CAPYTORIO_TILE_SIZE;
+        // Start right at the open belt-mouth of the entrance hood so the nose-down dive disappears cleanly inside the ramp
+        outExit.startX = (m.gx - dx * 0.4) * CAPYTORIO_TILE_SIZE;
+        outExit.startZ = (m.gz - dz * 0.4) * CAPYTORIO_TILE_SIZE;
         outExit.x = (exitM.gx + dx * 0.72) * CAPYTORIO_TILE_SIZE;
         outExit.z = (exitM.gz + dz * 0.72) * CAPYTORIO_TILE_SIZE;
         outExit.dir = exitM.dir;

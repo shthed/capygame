@@ -945,18 +945,24 @@ export function stepUndergroundBeltTransit(
     return state;
   }
 
-  if (p < 0.18) {
-    const enterT = p / 0.18;
-    state.offsetY = -smoothstep01(enterT) * 1.45;
-    state.pitchRad = 0.42 * Math.sin(enterT * Math.PI);
-    state.hiddenUnderground = false;
-  } else if (p > 0.82) {
-    const exitT = (p - 0.82) / 0.18;
+  // Entrance dive finishes strictly inside the open entry hood (<= 0.95m) with steep nose-down plunge
+  // so the Capybara's head disappears cleanly down the ramp and never pokes through the ground behind the hood.
+  const enterDistM = Math.min(0.95, state.totalDistM * 0.22);
+  const exitDistM = Math.min(1.65, state.totalDistM * 0.22);
+  const remainingM = Math.max(0, state.totalDistM - state.traveledM);
+
+  if (state.traveledM < enterDistM && enterDistM > 1e-4) {
+    const enterT = state.traveledM / enterDistM;
+    state.offsetY = -smoothstep01(enterT) * 1.85;
+    state.pitchRad = 0.58 * Math.sin(Math.min(1, enterT * 1.15) * Math.PI * 0.65);
+    state.hiddenUnderground = enterT >= 0.85;
+  } else if (remainingM < exitDistM && exitDistM > 1e-4) {
+    const exitT = 1 - remainingM / exitDistM;
     state.offsetY = -(1 - smoothstep01(exitT)) * 1.45;
     state.pitchRad = -0.36 * Math.sin(exitT * Math.PI);
     state.hiddenUnderground = false;
   } else {
-    state.offsetY = -1.45;
+    state.offsetY = -1.85;
     state.pitchRad = 0;
     state.hiddenUnderground = true;
   }
