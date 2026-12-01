@@ -1,0 +1,260 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ALL_RECIPE_BY_ID,
+  ALL_TECH_BY_ID,
+  CAPYTORIO_ALL_RECIPES,
+  CAPYTORIO_ALL_TECHS,
+  CAPYTORIO_ENTITY_CATALOG,
+  CAPYTORIO_FLUID_IDS,
+  CAPYTORIO_FLUID_SPECS,
+  CAPYTORIO_ITEM_CATALOG,
+  CAPYTORIO_ITEM_STACK_SIZES,
+  CAPYTORIO_LUA_PACK_FILES,
+  CAPYTORIO_PLANET_CATALOG,
+  CAPYTORIO_QUALITY_CATALOG,
+  CAPYTORIO_RECIPES,
+  CAPYTORIO_SAUSAGE_DOG_CATALOG,
+  CAPYTORIO_SYNTHESIZED_RECIPES,
+  CAPYTORIO_TECHS,
+  isCapytorioCatalogHydrated,
+} from '../CapytorioData.ts';
+import {
+  buildCapytorioPediaCatalog,
+  getCapytorioPediaEntry,
+} from '../CapytorioPedia.ts';
+
+test('Phase 0A: all 10 canonical .lua packs exist, contain data:extend, zero rocket_control_unit, and are precached in sw.js v3', () => {
+  assert.equal(CAPYTORIO_LUA_PACK_FILES.length, 10);
+  assert.equal(isCapytorioCatalogHydrated(), true);
+
+  const swSrc = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
+  assert.match(swSrc, /const CACHE_GENERATION = 'v3';/, 'public/sw.js must bump CACHE_GENERATION to v3');
+
+  for (const file of CAPYTORIO_LUA_PACK_FILES) {
+    const fullPath = path.resolve(process.cwd(), 'public/data/capytorio', file);
+    assert.equal(fs.existsSync(fullPath), true, `Missing canonical pack public/data/capytorio/${file}`);
+    const content = fs.readFileSync(fullPath, 'utf8');
+    assert.ok(content.includes('data:extend'), `${file} must call data:extend`);
+    assert.equal(/rocket[_-]control[_-]unit/i.test(content), false, `${file} must not contain rocket-control-unit`);
+    assert.ok(
+      swSrc.includes(`./data/capytorio/${file}`),
+      `public/sw.js must precache ./data/capytorio/${file} for offline PWA support`
+    );
+  }
+
+  // Legacy monolithic files removed & rocket_control_unit purged from TS stack-size table
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/data/capytorio/recipe.lua')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/data/capytorio/technology.lua')), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_STACK_SIZES, 'rocket_control_unit'),
+    false,
+    'rocket_control_unit must be purged from CAPYTORIO_ITEM_STACK_SIZES'
+  );
+  assert.equal(
+    fs.existsSync(path.resolve(process.cwd(), 'src/capygame/engine/capytorioLuaDefaults.ts')),
+    false,
+    'capytorioLuaDefaults.ts must be removed (zero Vite .lua inlining)'
+  );
+});
+
+test('Phase 0A: Vite removes .lua inlining, isolates feature-capytorio-pedia, and runtime + Pedia self-hydrate', () => {
+  const viteSrc = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+  assert.equal(viteSrc.includes('capytorioLuaSourcesPlugin'), false, 'vite.config.ts must not inline .lua sources');
+  assert.equal(viteSrc.includes('capytorioLuaDefaults'), false, 'vite.config.ts must not reference capytorioLuaDefaults');
+  assert.ok(viteSrc.includes("return 'feature-capytorio-pedia';"), 'vite.config.ts must isolate feature-capytorio-pedia');
+
+  const loaderSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioModuleLoader.ts'),
+    'utf8'
+  );
+  assert.ok(
+    loaderSrc.includes('await dataMod.ensureCapytorioCatalogLoaded()'),
+    'loadCapytorioRuntime() must await ensureCapytorioCatalogLoaded()'
+  );
+
+  const pediaViewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioPediaView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    pediaViewSrc.includes('ensureCapytorioCatalogLoaded'),
+    'CapytorioPediaView must self-bootstrap lazy .lua packs'
+  );
+  assert.ok(
+    pediaViewSrc.includes('rec.fluidIngredients?.map') && pediaViewSrc.includes('rec.fluidResults?.map'),
+    'CapytorioPediaView recipe cards must render both fluid ingredients and fluid results'
+  );
+});
+
+test('Phase 0A: all 22 Factorio 2.1.25 Base + Space Age fluids, dynamic barrels, and dynamic recycler recipes', () => {
+  assert.equal(CAPYTORIO_FLUID_IDS.length, 22);
+  assert.equal(Object.keys(CAPYTORIO_FLUID_SPECS).length, 22);
+
+  // Spot-check pinned Factorio 2.1.25 Space Age fluid temperatures
+  assert.equal(CAPYTORIO_FLUID_SPECS.water.defaultTemperature, 15);
+  assert.equal(CAPYTORIO_FLUID_SPECS.lava.defaultTemperature, 1500);
+  assert.equal(CAPYTORIO_FLUID_SPECS.molten_iron.defaultTemperature, 1500);
+  assert.equal(CAPYTORIO_FLUID_SPECS.molten_copper.defaultTemperature, 1100);
+  assert.equal(CAPYTORIO_FLUID_SPECS.ammoniacal_solution.defaultTemperature, -50);
+  assert.equal(CAPYTORIO_FLUID_SPECS.ammonia.defaultTemperature, -35);
+  assert.equal(CAPYTORIO_FLUID_SPECS.fluoroketone_cold.defaultTemperature, -150);
+  assert.equal(CAPYTORIO_FLUID_SPECS.fluoroketone_hot.defaultTemperature, 180);
+  assert.equal(CAPYTORIO_FLUID_SPECS.fusion_plasma.defaultTemperature, 1_000_000);
+  assert.equal(CAPYTORIO_FLUID_SPECS.fusion_plasma.maxTemperature, 10_000_000);
+
+  // Dynamic barrel synthesizer: 9 barrelable fluids (7 Base + 2 Fluoroketones) => 18 barrel recipes
+  const barrelRecipes = CAPYTORIO_SYNTHESIZED_RECIPES.filter((r) => r.synthesizedKind === 'barrel');
+  assert.equal(barrelRecipes.length, 18, `Expected 18 synthesized barrel recipes (9 fluids x 2), got ${barrelRecipes.length}`);
+  assert.ok(ALL_RECIPE_BY_ID.has('fill_water_barrel'));
+  assert.ok(ALL_RECIPE_BY_ID.has('empty_water_barrel'));
+  assert.ok(ALL_RECIPE_BY_ID.has('fill_fluoroketone_cold_barrel'));
+  assert.ok(ALL_RECIPE_BY_ID.has('empty_fluoroketone_hot_barrel'));
+  assert.equal(ALL_RECIPE_BY_ID.has('fill_steam_barrel'), false, 'steam must not synthesize barrel recipes');
+  assert.equal(ALL_RECIPE_BY_ID.has('fill_lava_barrel'), false, 'lava must not synthesize barrel recipes');
+  assert.equal(ALL_RECIPE_BY_ID.has('fill_fusion_plasma_barrel'), false, 'fusion_plasma must not synthesize barrel recipes');
+
+  // Dynamic recycler synthesizer + pinned 12-output Factorio 2.1 scrap_recycling
+  const recyclerRecipes = CAPYTORIO_SYNTHESIZED_RECIPES.filter((r) => r.synthesizedKind === 'recycling');
+  assert.ok(recyclerRecipes.length >= 120, `Expected >= 120 synthesized recycling recipes, got ${recyclerRecipes.length}`);
+
+  const gearRecycle = ALL_RECIPE_BY_ID.get('iron_gear_wheel_recycling');
+  assert.ok(gearRecycle?.solidResults?.some((r) => r.item === 'iron_plate' && r.probability === 0.5));
+
+  const ironPlateRecycle = ALL_RECIPE_BY_ID.get('iron_plate_recycling');
+  assert.ok(ironPlateRecycle?.solidResults?.some((r) => r.item === 'iron_plate' && r.probability === 0.25));
+
+  const biolabRecycle = ALL_RECIPE_BY_ID.get('biolab_recycling');
+  assert.ok(biolabRecycle?.solidResults?.some((r) => r.item === 'biolab' && r.probability === 0.25));
+
+  const scrapRec = ALL_RECIPE_BY_ID.get('scrap_recycling');
+  assert.ok(scrapRec?.solidResults, 'scrap_recycling must exist with solidResults');
+  assert.equal(scrapRec.solidResults.length, 12, 'scrap_recycling must have all 12 Factorio 2.1 outputs');
+  const totalProb = scrapRec.solidResults.reduce((sum, r) => sum + (r.probability ?? 0), 0);
+  assert.ok(Math.abs(totalProb - 0.6) < 1e-3, `Expected scrap_recycling shared probability total 0.60, got ${totalProb}`);
+  assert.equal(scrapRec.solidResults.find((r) => r.item === 'iron_gear_wheel')?.probability, 0.2);
+  assert.equal(scrapRec.solidResults.find((r) => r.item === 'holmium_ore')?.probability, 0.01);
+});
+
+test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, quality tiers, triggers & Sausage Dogs', () => {
+  // Active live gameplay compatibility preserved
+  assert.equal(CAPYTORIO_RECIPES.length, 114, 'Live active recipe count preserved at 114');
+  assert.equal(CAPYTORIO_TECHS.length, 41, 'Live active tech count preserved at 41');
+  assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
+  assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
+
+  // Exact Factorio 2.1.25 footprints
+  const expectedFootprints: Record<string, [number, number]> = {
+    oil_refinery: [5, 5],
+    nuclear_reactor: [5, 5],
+    rocket_silo: [9, 9],
+    cargo_landing_pad: [8, 8],
+    cargo_bay: [4, 4],
+    landing_pad_unloading_bay: [4, 5],
+    space_platform_hub: [8, 8],
+    roboport: [4, 4],
+    recycler: [2, 4],
+    rail_ramp: [4, 16],
+    rail_support: [4, 4],
+    foundry: [5, 5],
+    big_mining_drill: [5, 5],
+    electromagnetic_plant: [4, 4],
+    cryogenic_plant: [5, 5],
+    biolab: [5, 5],
+    fusion_reactor: [6, 6],
+    fusion_generator: [3, 5],
+    heating_tower: [3, 3],
+    lightning_collector: [2, 2],
+    railgun_turret: [5, 5],
+    boiler: [3, 2],
+    heat_exchanger: [3, 2],
+    steam_engine: [3, 5],
+    steam_turbine: [3, 5],
+  };
+  for (const [id, [w, h]] of Object.entries(expectedFootprints)) {
+    const ent = CAPYTORIO_ENTITY_CATALOG[id];
+    assert.ok(ent, `Missing entity ${id} in entities.lua`);
+    assert.deepEqual(ent.footprint, { width: w, height: h }, `Footprint mismatch for ${id}`);
+  }
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.cryogenic_plant.heatingEnergyKw, 300);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.inserter.heatingEnergyKw, 50);
+
+  // Pinned spoilage timers & fuel values
+  assert.equal(CAPYTORIO_ITEM_CATALOG.yumako.spoilTicks, 216_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.nutrients.spoilTicks, 18_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.bioflux.spoilTicks, 432_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.pentapod_egg.spoilTicks, 54_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.biter_egg.spoilTicks, 108_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.coal.fuelValue, '4MJ');
+  assert.equal(CAPYTORIO_ITEM_CATALOG.rocket_fuel.fuelValue, '100MJ');
+  assert.equal(CAPYTORIO_ITEM_CATALOG.fusion_power_cell.fuelValue, '40GJ');
+
+  // 8 CapySol planets & space locations
+  assert.equal(CAPYTORIO_PLANET_CATALOG.length, 8);
+  const fulgora = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'fulgora');
+  assert.ok(fulgora);
+  assert.equal(fulgora.enemyFactionId, null, 'Fulgora has zero Sausage Dog enemy factions');
+  assert.equal(fulgora.magneticField, 99);
+  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'vulcanus')?.solarPowerPct, 400);
+  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'aquilo')?.solarPowerPct, 1);
+
+  // 5 Quality tiers (levels 0, 1, 2, 3, 5)
+  assert.deepEqual(
+    CAPYTORIO_QUALITY_CATALOG.map((q) => [q.id, q.level]),
+    [
+      ['normal', 0],
+      ['uncommon', 1],
+      ['rare', 2],
+      ['epic', 3],
+      ['legendary', 5],
+    ]
+  );
+
+  // Non-lethal Sausage Dog factions & Kennels
+  assert.equal(CAPYTORIO_SAUSAGE_DOG_CATALOG.length, 5);
+  const lavaDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'vulcanus_lava_sausage_dog');
+  assert.equal(lavaDog?.maxSegments, 64);
+  const meadowDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog');
+  assert.equal(meadowDog?.jamsRegularBelts, true);
+  assert.equal(meadowDog?.sucksThroughUndergroundBelts, true);
+  assert.equal(meadowDog?.squeezesThroughSplitters, true);
+
+  // 2.1.25 Trigger Technologies
+  assert.equal(ALL_TECH_BY_ID.get('recycling')?.researchTrigger?.type, 'mine-entity');
+  assert.equal(ALL_TECH_BY_ID.get('space_platform')?.researchTrigger?.type, 'craft-item');
+  assert.equal(ALL_TECH_BY_ID.get('electromagnetic_plant')?.researchTrigger?.type, 'craft-fluid');
+  assert.equal(ALL_TECH_BY_ID.get('space_platform_thruster')?.researchTrigger?.type, 'build-entity');
+  assert.equal(ALL_TECH_BY_ID.get('captive_biter_spawner')?.researchTrigger?.type, 'capture-spawner');
+  assert.equal(ALL_TECH_BY_ID.get('promethium_science_pack')?.researchTrigger?.type, 'send-item-to-orbit');
+});
+
+test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'fusion_plasma' && e.status === 'upcoming'));
+  assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'water' && e.status === 'live'));
+  assert.ok(catalog.some((e) => e.category === 'planets' && e.id === 'planet:vulcanus'));
+  assert.ok(catalog.some((e) => e.category === 'quality' && e.id === 'quality:legendary'));
+  assert.ok(catalog.some((e) => e.category === 'factions' && e.id === 'faction:nauvis_meadow_sausage_dog'));
+
+  const refinery = getCapytorioPediaEntry('oil_refinery', catalog);
+  assert.ok(refinery?.subtitle.includes('5×5'), 'Oil refinery Capypedia subtitle must show 5×5');
+  assert.equal(refinery?.description.includes('3×3'), false, 'Oil refinery description must not contain stale 3×3');
+
+  const silo = getCapytorioPediaEntry('rocket_silo', catalog);
+  assert.ok(silo?.subtitle.includes('9×9'), 'Rocket silo Capypedia subtitle must show 9×9');
+
+  const coal = getCapytorioPediaEntry('coal', catalog);
+  const coalFuel = coal?.stats.find((s) => s.label === 'Fuel')?.value ?? '';
+  assert.ok(coalFuel.includes('4MJ'), `Coal fuel stat should include 4MJ, got: ${coalFuel}`);
+  assert.equal(coalFuel.includes('6.0 MW surge'), false, 'Stale 6.0 MW surge prose must be removed');
+
+  for (const entry of catalog) {
+    assert.equal(
+      entry.description.includes('6.0 MW surge') || entry.description.includes('120 items'),
+      false,
+      `Found stale pre-Phase-0A prose in Capypedia entry ${entry.id}: ${entry.description}`
+    );
+  }
+});

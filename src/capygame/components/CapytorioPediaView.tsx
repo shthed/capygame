@@ -7,14 +7,17 @@ import {
   Check,
   ChevronRight,
   Cpu,
+  Droplets,
   ExternalLink,
   Factory,
   FileText,
   FlaskConical,
+  Globe,
   GraduationCap,
   Hammer,
   Info,
   MessageSquare,
+  PawPrint,
   Play,
   Search,
   Settings as SettingsIcon,
@@ -25,9 +28,16 @@ import {
 } from 'lucide-react';
 import { formatAppVersionLabel, resolveCapyGameReleaseChannel } from '../config/appVersion';
 import {
+  CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_RECIPES,
+  ensureCapytorioCatalogLoaded,
+  getCapytorioFluidSpec,
   getCapytorioItemMeta,
+  getCapytorioLuaCatalogInfo,
+  isCapytorioCatalogHydrated,
   resolveCapytorioItemShape,
+  subscribeCapytorioLuaChanges,
+  type CapytorioCatalogStatus,
   type CapytorioLuaCatalogInfo,
   type CapytorioRecipeSpec,
   type CapytorioTechId,
@@ -85,12 +95,62 @@ const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: strin
   { id: 'guide', label: 'Guide' },
   { id: 'buildings', label: 'Buildings' },
   { id: 'logistics', label: 'Logistics' },
+  { id: 'fluids', label: 'Fluids' },
   { id: 'resources', label: 'Ores' },
   { id: 'intermediates', label: 'Parts' },
   { id: 'science', label: 'Science' },
   { id: 'tech', label: 'Tech' },
+  { id: 'planets', label: 'Planets' },
+  { id: 'quality', label: 'Quality' },
+  { id: 'factions', label: 'Sausage Dogs' },
   { id: 'world', label: 'World' },
 ];
+
+function resolveStationDisplay(rec: CapytorioRecipeSpec): { id: string; label: string } {
+  const cat = rec.craftingCategory ?? '';
+  if (rec.station === 'furnace' || cat === 'smelting') return { id: 'electric_furnace', label: 'Furnace' };
+  if (cat === 'oil-processing') return { id: 'oil_refinery', label: 'Oil refinery' };
+  if (cat === 'chemistry') return { id: 'chemical_plant', label: 'Chemical plant' };
+  if (cat === 'centrifuging') return { id: 'centrifuge', label: 'Centrifuge' };
+  if (cat === 'recycling') return { id: 'recycler', label: 'Recycler' };
+  if (cat === 'metallurgy' || cat === 'metallurgy-or-assembling' || cat === 'crafting-with-fluid-or-metallurgy') {
+    return { id: 'foundry', label: 'Foundry' };
+  }
+  if (cat === 'electromagnetics' || cat === 'electronics' || cat === 'electronics-or-assembling') {
+    return { id: 'electromagnetic_plant', label: 'EM plant' };
+  }
+  if (cat === 'organic' || cat === 'organic-or-hand-crafting' || cat === 'organic-or-assembling') {
+    return { id: 'biochamber', label: 'Biochamber' };
+  }
+  if (cat === 'cryogenics' || cat === 'chemistry-or-cryogenics' || cat === 'cryogenics-or-assembling') {
+    return { id: 'cryogenic_plant', label: 'Cryo plant' };
+  }
+  if (cat === 'crushing') return { id: 'crusher', label: 'Crusher' };
+  if (cat === 'rocket-building') return { id: 'rocket_silo', label: 'Rocket silo' };
+  return { id: 'assembling_machine_1', label: 'Assembling machine' };
+}
+
+const StatusBadge: React.FC<{ status?: CapytorioCatalogStatus; compact?: boolean }> = ({
+  status,
+  compact = false,
+}) => {
+  if (!status) return null;
+  const isLive = status === 'live';
+  return (
+    <span
+      data-testid={compact ? undefined : `capypedia-status-${status}`}
+      className={`${
+        compact ? 'px-1 py-[1px] text-[8px]' : 'px-1.5 py-0.5 text-[9px]'
+      } rounded-[2px] font-mono uppercase tracking-wider border shrink-0 ${
+        isLive
+          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+          : 'bg-violet-500/15 border-violet-400/40 text-violet-300'
+      }`}
+    >
+      {isLive ? 'Live' : 'Upcoming'}
+    </span>
+  );
+};
 
 export interface CapytorioPediaViewProps {
   entryId: string;
@@ -128,6 +188,18 @@ const EntryIconView: React.FC<{
         className={className}
       />
     );
+  }
+  if (icon.kind === 'fluid') {
+    return <Droplets style={{ width: size, height: size, color: icon.color }} className={className} />;
+  }
+  if (icon.kind === 'planet') {
+    return <Globe style={{ width: size, height: size, color: icon.color }} className={className} />;
+  }
+  if (icon.kind === 'quality') {
+    return <Sparkles style={{ width: size, height: size, color: icon.color }} className={className} />;
+  }
+  if (icon.kind === 'faction') {
+    return <PawPrint style={{ width: size, height: size, color: icon.color }} className={className} />;
   }
   if (icon.kind === 'machine') {
     return (
@@ -185,6 +257,38 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   const [categoryFilter, setCategoryFilter] = useState<'all' | CapytorioPediaCategory>(
     initialCategoryFilter
   );
+  const [statusFilter, setStatusFilter] = useState<'all' | CapytorioCatalogStatus>('all');
+  const [localCatalogVersion, setLocalCatalogVersion] = useState<number>(
+    () => getCapytorioLuaCatalogInfo().version
+  );
+  const [isHydratingCatalog, setIsHydratingCatalog] = useState<boolean>(
+    () => !isCapytorioCatalogHydrated()
+  );
+
+  // Self-bootstrap the lazy 10-pack .lua catalog if Capypedia opens directly from Infinite Zoom or Forest
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeCapytorioLuaChanges((info) => {
+      if (!active) return;
+      setLocalCatalogVersion(info.version);
+      setIsHydratingCatalog(!info.hydrated);
+    });
+    if (!isCapytorioCatalogHydrated()) {
+      setIsHydratingCatalog(true);
+      void ensureCapytorioCatalogLoaded().then((info) => {
+        if (!active) return;
+        setLocalCatalogVersion(info.version);
+        setIsHydratingCatalog(false);
+      });
+    } else {
+      setIsHydratingCatalog(false);
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   const handleCategoryFilterSelect = (nextCategory: 'all' | CapytorioPediaCategory) => {
     setCategoryFilter(nextCategory);
     onCategoryFilterChange?.(nextCategory);
@@ -194,7 +298,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   const [historyCursor, setHistoryCursor] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const catalogVersion = luaCatalogInfo?.version ?? 0;
+  const catalogVersion = Math.max(luaCatalogInfo?.version ?? 0, localCatalogVersion);
   const catalog = useMemo(
     () => buildCapytorioPediaCatalog(),
     [catalogVersion]
@@ -258,10 +362,11 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     const q = searchQuery.trim().toLowerCase();
     return catalog.filter((item) => {
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      if (statusFilter !== 'all' && (item.status ?? 'live') !== statusFilter) return false;
       if (q.length > 0 && !item.searchText.includes(q)) return false;
       return true;
     });
-  }, [catalog, categoryFilter, searchQuery]);
+  }, [catalog, categoryFilter, statusFilter, searchQuery]);
 
   const jumpTo = (targetId: string) => {
     onNavigateEntry(targetId);
@@ -328,7 +433,8 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
         addLink(m.holdingItem, getCapytorioItemMeta(m.holdingItem).name, 'Holding');
       }
       if (m.recipeId) {
-        const rec = CAPYTORIO_RECIPES.find((r) => r.id === m.recipeId);
+        const recList = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
+        const rec = recList.find((r) => r.id === m.recipeId);
         if (rec) {
           addLink(rec.result, `${rec.name}`, 'Recipe');
         }
@@ -356,16 +462,22 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   }, [contextInfo, entry?.kind]);
 
   const renderRecipeCard = (rec: CapytorioRecipeSpec, keyPrefix: string) => {
+    const outFluid = getCapytorioFluidSpec(rec.result);
     const outMeta = getCapytorioItemMeta(rec.result);
     const outShape = outMeta.shape ?? resolveCapytorioItemShape(outMeta.id, outMeta.category);
-    const stationId = rec.station === 'furnace' ? 'electric_furnace' : 'assembling_machine_1';
-    const stationLabel = rec.station === 'furnace' ? 'Furnace' : 'Assembling machine';
+    const station = resolveStationDisplay(rec);
     const techId = rec.requiredTechId;
     const isUnlocked = Boolean(snap?.unlockedRecipes.includes(rec.id));
+    const hasMultiOutputs =
+      (rec.solidResults && rec.solidResults.length > 1) ||
+      (rec.fluidResults && rec.fluidResults.length > 0 && (rec.solidResults?.length ?? 0) > 0) ||
+      (rec.fluidResults && rec.fluidResults.length > 1) ||
+      Boolean(rec.solidResults?.some((sr) => sr.probability !== undefined));
 
     return (
       <div
         key={`${keyPrefix}-${rec.id}`}
+        data-testid={`capypedia-recipe-card-${rec.id}`}
         className="p-2 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-1.5 text-[10px]"
       >
         <div className="flex items-center justify-between gap-2">
@@ -374,23 +486,36 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             onClick={() => jumpTo(rec.result)}
             className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:text-[#f4b054]"
           >
-            <CapytorioItemIcon shape={outShape} color={outMeta.cssColor} size={18} className="shrink-0" />
+            {outFluid ? (
+              <Droplets style={{ color: outFluid.cssColor }} className="w-4 h-4 shrink-0" />
+            ) : (
+              <CapytorioItemIcon shape={outShape} color={outMeta.cssColor} size={18} className="shrink-0" />
+            )}
             <span className="font-bold text-[#eef1f5] truncate">
-              {rec.name} ×{rec.resultCount}
+              {rec.name}
+              {!hasMultiOutputs ? ` ×${rec.resultCount}` : ''}
             </span>
           </button>
-          <span className="font-mono text-[9px] text-[#9aa0ac] shrink-0">
-            {rec.craftTimeSec}s
-          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {rec.synthesizedKind && (
+              <span className="px-1 py-[1px] rounded-[2px] bg-[#1e2430] border border-[#364155] text-[8px] font-mono uppercase text-[#93c5fd]">
+                {rec.synthesizedKind}
+              </span>
+            )}
+            <span className="font-mono text-[9px] text-[#9aa0ac]">
+              {rec.craftTimeSec}s
+            </span>
+          </div>
         </div>
 
+        {/* Inputs: Solid + Fluid */}
         <div className="flex flex-wrap items-center gap-1">
           {rec.ingredients.map((ing) => {
             const ingMeta = getCapytorioItemMeta(ing.item);
             const ingShape = ingMeta.shape ?? resolveCapytorioItemShape(ingMeta.id, ingMeta.category);
             return (
               <button
-                key={ing.item}
+                key={`s-${ing.item}`}
                 type="button"
                 onClick={() => jumpTo(ing.item)}
                 title={`Open ${ingMeta.name} in Capypedia`}
@@ -403,13 +528,76 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               </button>
             );
           })}
+          {rec.fluidIngredients?.map((fIng) => {
+            const fSpec = getCapytorioFluidSpec(fIng.fluid);
+            const fColor = fSpec?.cssColor ?? '#38bdf8';
+            const fName = fSpec?.shortName ?? fIng.fluid.replace(/_/g, ' ');
+            return (
+              <button
+                key={`f-${fIng.fluid}`}
+                type="button"
+                onClick={() => jumpTo(fIng.fluid)}
+                title={`Open ${fSpec?.name ?? fIng.fluid} in Capypedia`}
+                className="px-1.5 py-0.5 rounded-[2px] bg-[#14202c] hover:bg-[#1c2e40] border border-[#2a4a66] flex items-center gap-1 text-[9.5px] font-mono cursor-pointer"
+              >
+                <Droplets style={{ color: fColor }} className="w-3 h-3 shrink-0" />
+                <span className="text-[#bae6fd]">
+                  {fIng.amount} {fName}
+                </span>
+              </button>
+            );
+          })}
           <span className="text-[#7e8594] font-mono px-0.5">→</span>
+          {/* Multi-output / Fluid / Probability Results */}
+          {hasMultiOutputs && (
+            <>
+              {rec.solidResults?.slice(0, 12).map((sr, sIdx) => {
+                const srMeta = getCapytorioItemMeta(sr.item);
+                const srShape = srMeta.shape ?? resolveCapytorioItemShape(srMeta.id, srMeta.category);
+                const pct =
+                  sr.probability !== undefined && sr.probability < 0.999
+                    ? ` (${Math.round(sr.probability * 100)}%)`
+                    : '';
+                return (
+                  <button
+                    key={`sr-${sr.item}-${sIdx}`}
+                    type="button"
+                    onClick={() => jumpTo(sr.item)}
+                    className="px-1.5 py-0.5 rounded-[2px] bg-[#1a221d] hover:bg-[#243228] border border-[#35503d] flex items-center gap-1 text-[9px] font-mono cursor-pointer"
+                  >
+                    <CapytorioItemIcon shape={srShape} color={srMeta.cssColor} size={13} />
+                    <span className="text-[#dcfce7]">
+                      {sr.count}× {srMeta.shortName}{pct}
+                    </span>
+                  </button>
+                );
+              })}
+              {rec.fluidResults?.map((fr) => {
+                const frSpec = getCapytorioFluidSpec(fr.fluid);
+                const frColor = frSpec?.cssColor ?? '#38bdf8';
+                const frName = frSpec?.shortName ?? fr.fluid.replace(/_/g, ' ');
+                return (
+                  <button
+                    key={`fr-${fr.fluid}`}
+                    type="button"
+                    onClick={() => jumpTo(fr.fluid)}
+                    className="px-1.5 py-0.5 rounded-[2px] bg-[#132633] hover:bg-[#1a3447] border border-[#2d5b7a] flex items-center gap-1 text-[9px] font-mono cursor-pointer"
+                  >
+                    <Droplets style={{ color: frColor }} className="w-3 h-3 shrink-0" />
+                    <span className="text-[#bae6fd]">
+                      {fr.amount} {frName}{fr.temperature !== undefined ? ` @${fr.temperature}°C` : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
           <button
             type="button"
-            onClick={() => jumpTo(stationId)}
+            onClick={() => jumpTo(station.id)}
             className="px-1.5 py-0.5 rounded-[2px] bg-[#1a2230] hover:bg-[#253247] border border-[#334863] text-[#93c5fd] text-[9px] font-mono cursor-pointer"
           >
-            {stationLabel}
+            {station.label}
           </button>
           {techId && (
             <button
@@ -551,6 +739,40 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             ))}
           </div>
 
+          <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
+            <div className="flex items-center gap-1">
+              {(['all', 'live', 'upcoming'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  data-testid={`capypedia-status-filter-${st}`}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-1.5 py-0.5 rounded-[2px] uppercase cursor-pointer border ${
+                    statusFilter === st
+                      ? st === 'live'
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
+                        : st === 'upcoming'
+                          ? 'bg-violet-500/20 border-violet-400/60 text-violet-200 font-bold'
+                          : 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5] font-bold'
+                      : 'bg-[#121418] border-[#2d313b] text-[#9aa0ac] hover:text-[#dce0e8]'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <span className="text-[#7c8391]">{filteredCatalog.length}</span>
+          </div>
+
+          {isHydratingCatalog && (
+            <div
+              data-testid="capypedia-hydrating-banner"
+              className="px-2 py-1 rounded-[2px] bg-[#16202e] border border-[#2d4868] text-[9.5px] font-mono text-[#93c5fd]"
+            >
+              Loading Factorio 2.1.25 .lua catalog packs...
+            </div>
+          )}
+
           <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-0.5">
             {filteredCatalog.length === 0 ? (
               <div className="text-[11px] text-[#7c8391] py-6 text-center">
@@ -573,8 +795,11 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                   >
                     <EntryIconView icon={item.icon} size={20} className="shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <div className="text-[11px] font-semibold truncate leading-tight">
-                        {item.title}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-semibold truncate leading-tight">
+                          {item.title}
+                        </span>
+                        {item.status === 'upcoming' && <StatusBadge status="upcoming" compact />}
                       </div>
                       <div className="text-[9px] font-mono text-[#8e95a2] truncate">
                         {item.categoryLabel}
@@ -1010,6 +1235,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       <span className="px-1.5 py-0.5 rounded-[2px] bg-[#242832] border border-[#3b404d] text-[9px] font-mono uppercase text-[#b8bfcc]">
                         {entry.categoryLabel}
                       </span>
+                      <StatusBadge status={entry.status} />
                     </div>
                     <p className="text-[11px] text-[#9aa0ac] mt-0.5">{entry.subtitle}</p>
                     {snap && (ownedCount > 0 || entry.kind === 'machine' || entry.kind === 'item') && (
@@ -1022,7 +1248,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
 
                 {snap && (
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    {entry.placeableToolId && onSelectTool && (
+                    {entry.placeableToolId && entry.status !== 'upcoming' && onSelectTool && (
                       <button
                         type="button"
                         data-testid="capytorio-pedia-equip-btn"
@@ -1049,7 +1275,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       </button>
                     )}
 
-                    {entry.techId && onSelectTech && (
+                    {entry.techId && entry.status !== 'upcoming' && onSelectTech && (
                       <button
                         type="button"
                         data-testid="capytorio-pedia-research-btn"
@@ -1104,6 +1330,27 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       <li key={i}>{tip}</li>
                     ))}
                   </ul>
+                </div>
+              )}
+
+              {/* Related Entries (Planets, Resources, Quality Tiers, Sausage Dog Factions) */}
+              {entry.relatedEntryIds && entry.relatedEntryIds.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#93c5fd]">
+                    Related Entries
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {entry.relatedEntryIds.map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => jumpTo(rel.id)}
+                        className="px-2 py-1 rounded-[2px] bg-[#151c27] hover:bg-[#1f2a3b] border border-[#2f4561] text-[10px] font-mono text-[#bae6fd] cursor-pointer"
+                      >
+                        {rel.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 

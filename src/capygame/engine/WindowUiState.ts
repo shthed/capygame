@@ -24,10 +24,14 @@ export type PersistedPediaCategory =
   | 'guide'
   | 'buildings'
   | 'logistics'
+  | 'fluids'
   | 'resources'
   | 'intermediates'
   | 'science'
   | 'tech'
+  | 'planets'
+  | 'quality'
+  | 'factions'
   | 'world';
 
 export type PersistedFirstRunTab = 'pilot' | 'vessel' | 'universe';
@@ -106,10 +110,14 @@ const VALID_PEDIA_CATEGORIES: ReadonlySet<PersistedPediaCategory> = new Set([
   'guide',
   'buildings',
   'logistics',
+  'fluids',
   'resources',
   'intermediates',
   'science',
   'tech',
+  'planets',
+  'quality',
+  'factions',
   'world',
 ]);
 

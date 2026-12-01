@@ -1,22 +1,35 @@
 import {
+  ALL_TECH_BY_ID,
+  CAPYTORIO_ALL_RECIPES,
+  CAPYTORIO_ALL_TECHS,
   CAPYTORIO_BEACON_SPEC,
+  CAPYTORIO_ENTITY_CATALOG,
+  CAPYTORIO_FLUID_IDS,
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_PLANET_CATALOG,
+  CAPYTORIO_QUALITY_CATALOG,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_SAUSAGE_DOG_CATALOG,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
   getCapytorioBaseFootprint,
   getCapytorioItemMeta,
+  getCapytorioItemStackSize,
   getCapytorioMachineBasePowerDemandMw,
+  isCapytorioFluidId,
   resolveCapytorioItemShape,
+  type CapytorioCatalogStatus,
   type CapytorioItemShape,
   type CapytorioMachineType,
   type CapytorioRecipeSpec,
+  type CapytorioResearchTrigger,
   type CapytorioTechSpec,
 } from './CapytorioData';
 import type { CapytorioTileInspection } from './CapytorioFactoryEngine';
@@ -42,11 +55,15 @@ export {
 export type CapytorioPediaCategory =
   | 'guide'
   | 'buildings'
+  | 'logistics'
+  | 'fluids'
   | 'resources'
   | 'intermediates'
-  | 'logistics'
   | 'science'
   | 'tech'
+  | 'planets'
+  | 'quality'
+  | 'factions'
   | 'world';
 
 export type CapytorioPediaIcon =
@@ -54,6 +71,10 @@ export type CapytorioPediaIcon =
   | { kind: 'tutorials'; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
   | { kind: 'item'; shape: CapytorioItemShape; color: string }
+  | { kind: 'fluid'; color: string }
+  | { kind: 'planet'; color: string }
+  | { kind: 'quality'; color: string; level: number }
+  | { kind: 'faction'; color: string }
   | { kind: 'world'; worldKind: 'tree' | 'beacon' | 'terrain' }
   | { kind: 'tech'; color: string };
 
@@ -70,12 +91,13 @@ export interface CapytorioPediaRelatedEntry {
 
 export interface CapytorioPediaEntry {
   id: string;
-  kind: 'about' | 'tutorials' | 'machine' | 'item' | 'tech' | 'world';
+  kind: 'about' | 'tutorials' | 'machine' | 'item' | 'fluid' | 'tech' | 'planet' | 'quality' | 'faction' | 'world';
   title: string;
   shortName: string;
   subtitle: string;
   category: CapytorioPediaCategory;
   categoryLabel: string;
+  status?: CapytorioCatalogStatus;
   description: string;
   sourceSummary: string;
   tips: string[];
@@ -86,6 +108,7 @@ export interface CapytorioPediaEntry {
   machineBaseType?: CapytorioMachineType;
   itemId?: string;
   techId?: string;
+  researchTrigger?: CapytorioResearchTrigger;
   buildCost: Array<{ item: string; count: number }>;
   producedByRecipes: CapytorioRecipeSpec[];
   usedInRecipes: CapytorioRecipeSpec[];
@@ -99,55 +122,58 @@ export interface CapytorioPediaEntry {
 
 const RESOURCE_DESCRIPTIONS: Record<string, string> = {
   iron_ore:
-    'Primary metallic ore found in starter and outer deposits. Smelt in a furnace to produce iron plates.',
+    'Primary metallic ore found in starter and outer deposits. Smelt in a furnace to produce Iron plates.',
   copper_ore:
-    'Warm orange ore seam essential for copper plates, electronic circuits, copper cable, and science packs.',
+    'Warm orange ore seam essential for Copper plates, Electronic circuits, Copper cable, and science packs.',
   coal:
-    'Combustible black mineral seam. Burns cleanly inside steam engines and combines with crude oil into plastic bars.',
+    'Combustible 4 MJ black mineral seam. Burns inside Boilers, Stone/Steel furnaces, and Burner drills, and combines with Petroleum gas into Plastic bars.',
   stone:
-    'Quarry mineral used for stone furnaces, stone bricks, concrete foundations, rail tracks, sulfur, and defensive walls.',
+    'Quarry mineral used for Stone furnaces, Stone bricks, Concrete foundations, Rail tracks, Landfill, and Walls.',
   wood:
-    'Raw timber harvested from grove trees [E]. Used for wooden chests and small electric poles, and burns in boilers and steam engines.',
+    'Raw 2 MJ timber harvested from grove trees [E]. Used for Wooden chests and Small electric poles, and burns cleanly in Boilers and burner furnaces.',
   crude_oil:
-    'Pressurized dark hydrocarbon well clusters outside the starting area. Extract with a pumpjack to refine solid fuel, plastic, and sulfur.',
+    'Pressurized dark hydrocarbon fluid extracted by Pumpjacks and refined in Oil refineries into Petroleum gas, Light oil, and Heavy oil.',
   uranium_ore:
-    'Luminous radioactive ore veins outside the starting area. Mine with electric mining drills and enrich in a centrifuge for uranium fuel cells.',
+    'Luminous radioactive ore veins outside the starting area. Mine with Sulfuric acid piped into Electric mining drills and enrich in a Centrifuge.',
   uranium_235:
-    'Enriched fissile isotope produced by uranium processing in a centrifuge for fabricating uranium fuel cells.',
+    'Enriched fissile isotope produced by Uranium processing and Kovarex enrichment for fabricating 8 GJ Uranium fuel cells.',
   uranium_fuel_cell:
-    'High-density nuclear fuel assembly delivering 60s of sustained generator power per cell.',
+    'High-density 8 GJ nuclear fuel assembly powering 5×5 Nuclear reactors (and delivering 60.0s sustained burn in Capytorio generators).',
   yuzu_sap:
-    'Golden citrus extract crafted from harvested fresh oranges. Serves as a renewable bio-fuel for steam engines.',
+    'Golden 3 MJ citrus extract crafted from harvested Fresh oranges. Serves as a renewable bio-fuel for Boilers and burner machines.',
   orange:
-    'Fresh citrus harvested as a bonus yield from grove trees [E] alongside wood. Burns inside steam engines as renewable bio-fuel.',
+    'Fresh 2 MJ citrus harvested as a bonus yield from grove trees [E] alongside Wood. Burns cleanly as renewable bio-fuel.',
 };
 
 const VARIANT_DESCRIPTIONS: Record<string, string> = {
-  pumpjack: 'Heavy 3×3 nodding-donkey derrick placed directly over crude oil wells to pump continuous crude oil onto your logistics network.',
-  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined uranium ore into fissile uranium-235 and uranium fuel cells.',
-  pipe: 'Pressurized industrial fluid conduit connecting offshore pumps, boilers, refineries, and chemical plants.',
-  pipe_to_ground: 'Subterranean fluid conduit elbow that routes pipelines cleanly underneath belt buses and rail yards.',
-  pump: 'High-pressure inline impeller booster pump that regulates and accelerates pipeline flow.',
-  oil_refinery: 'Heavy 3×3 fractional distillation complex with cracking towers and flare stack for processing fuels and chemical intermediates.',
-  chemical_plant: 'Dual-chamber 3×3 chemical synthesis plant for plastic bars, sulfur, batteries, explosives, and solid fuel.',
-  rail: 'Standard-gauge steel track segment on timber sleepers for building industrial Capytorio rail corridors.',
-  train_stop: 'Automated railway station beacon and signal mast that marks loading and unloading zones along rail lines.',
-  locomotive: 'Heavy 1×2 diesel-electric Capytorio rail engine aligned with track sleepers, featuring dual roof radiator fans and a high-capacity freight bay.',
-  cargo_wagon: 'Armored 1×2 railway freight car built to haul bulk plates, circuits, and ore shipments along rail corridors.',
-  roboport: '3×3 autonomous robotics hangar that launches hovering logistic and construction robots to support factory automation.',
-  steam_turbine: 'High-output 3×3 multi-stage steam turbine generator paired with nuclear reactors and high-temperature steam loops.',
-  solar_panel: 'Clean 3×3 photovoltaic collector array delivering steady zero-fuel power to your factory grid.',
-  accumulator: 'High-voltage 2×2 capacitor bank that buffers surplus electrical power and stabilizes peak demand.',
-  nuclear_reactor: 'Containment-shielded 3×3 Cherenkov reactor core producing massive industrial grid power.',
+  pumpjack: 'Heavy 3×3 nodding-donkey derrick placed directly over Crude oil wells (and Space Age vents) to pump continuous fluid onto your pipeline network.',
+  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined Uranium ore into fissile Uranium-235, Kovarex cycles, and Uranium fuel cells.',
+  pipe: 'Pressurized 1×1 industrial fluid conduit connecting Offshore pumps, Boilers, Oil refineries, Chemical plants, and Storage tanks.',
+  pipe_to_ground: 'Subterranean 1×1 fluid conduit pair jumping up to 10 tiles (9-tile gap) underneath belt buses and rail yards.',
+  pump: 'High-pressure 1×2 directional inline booster pump moving up to 1,200 fluid/s and extending pipelines past 320×320 segments.',
+  storage_tank: 'Industrial 3×3 pressurized reservoir holding 25,000 units of any single fluid with 4 corner pipe ports.',
+  oil_refinery: 'Heavy 5×5 fractional distillation complex with cracking towers and flare stack for refining Crude oil into Petroleum gas, Light oil, and Heavy oil.',
+  chemical_plant: 'Dual-chamber 3×3 chemical synthesis plant for Plastic bars, Sulfur, Sulfuric acid, Lubricant, Batteries, Cracking, and Rocket fuel.',
+  rail: 'Standard-gauge steel track segment supporting 16-direction smooth curves and elevated overpasses.',
+  train_stop: 'Automated 2×2 railway station beacon and signal mast that marks loading and unloading zones along rail corridors.',
+  locomotive: 'Heavy 600 kW railway engine hauling Cargo, Fluid, and Artillery wagons along automated train schedules.',
+  cargo_wagon: '40-slot armored railway freight car built to haul bulk plates, circuits, and ore shipments along rail lines.',
+  roboport: '4×4 autonomous robotics hangar providing a 50×50 logistic zone, 110×110 construction zone, and fast charging pads for flying robots.',
+  boiler: '3×2 coal/solid-fuel steam boiler consuming 1.8 MW of chemical fuel to convert 60/s Water into 60/s 165 C Steam (feeds 2 Steam engines).',
+  steam_engine: '3×5 reciprocating generator consuming 30/s 165 C Steam to supply 900 kW of load-throttled electric power.',
+  steam_turbine: 'High-output 3×5 multi-stage steam turbine consuming 60/s 500 C Steam from Heat exchangers to generate 5.82 MW.',
+  solar_panel: 'Clean 3×3 photovoltaic collector array delivering 60 kW peak on Nauvis (400% on Vulcanus, 300% in orbit, 1% on Aquilo).',
+  accumulator: 'High-voltage 2×2 5 MJ capacitor bank charging and discharging at up to 300 kW to buffer solar nights and Fulgora lightning.',
+  nuclear_reactor: 'Containment-shielded 5×5 Cherenkov fission core generating 40 MW of thermal heat (+100% per adjacent active reactor).',
   beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed speed and efficiency module bonuses to nearby machines within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`,
-  radar: '3×3 rotating long-range reconnaissance dish that continuously scans surrounding factory sectors.',
-  rocket_silo: '3×3 orbital launch bay with gantry arms and blast doors for assembling and launching the Capytorio rocket.',
-  offshore_pump: 'Shoreline intake pump placed on coastal water tiles to supply cooling water to steam boilers and refineries.',
-  substation: '2×2 high-voltage transformer bay distributing power cleanly across wide factory blocks.',
-  stone_wall: 'Reinforced beveled masonry fortification block for securing factory perimeters.',
-  gate: 'Armored retractable blast gate that integrates seamlessly into wall defensive lines.',
-  gun_turret: 'Automated sentry plinth with twin rotating autocannons for perimeter defense.',
-  laser_turret: 'High-energy ruby crystal emitter turret on an armored gimbal pedestal.',
+  radar: '3×3 rotating long-range reconnaissance dish that continuously scans surrounding factory sectors and relays wireless circuit signals.',
+  rocket_silo: '9×9 orbital launch complex crafting 50 Rocket parts to launch up to 1,000 kg of cargo directly to Space platforms and CapySol worlds.',
+  offshore_pump: 'Zero-power 1×1 shoreline intake pump drawing 1,200/s of Water, Lava, Heavy oil, or Ammoniacal solution depending on planet.',
+  substation: '2×2 high-voltage transformer bay distributing power across an 18×18 supply area with 18-tile wire reach.',
+  stone_wall: 'Reinforced 1×1 beveled masonry fortification block for securing factory perimeters.',
+  gate: 'Armored 1×1 retractable blast gate that opens smoothly for your Capybara, vehicles, and trains.',
+  gun_turret: 'Automated 2×2 physical autocannon turret that pops stolen items off Sausage Dogs onto dry land.',
+  laser_turret: 'High-energy 2×2 electric emitter turret with 24-tile range for ammo-free perimeter coverage.',
   speed_module: `Socketable machine upgrade that boosts crafting and mining speed by +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module.speedDelta * 100)}% (with +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module.powerDelta * 100)}% power draw).`,
   speed_module_2: `Tier-2 socketable upgrade boosting machine speed by +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module_2.speedDelta * 100)}% (with +${Math.round(CAPYTORIO_MODULE_EFFECTS.speed_module_2.powerDelta * 100)}% power draw).`,
   efficiency_module: `Socketable machine upgrade that reduces electrical power draw by ${Math.round(CAPYTORIO_MODULE_EFFECTS.efficiency_module.powerDelta * 100)}% (down to a 20% floor).`,
@@ -174,19 +200,19 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
     'Press [R] to reverse or rotate pickup/drop direction cleanly.',
   ],
   furnace: [
-    'Automatically detects smeltable ores loaded by hand [F], inserters, or directly from electric mining drills.',
-    'Outputs iron plate, copper plate, steel plate, stone brick, and any smelting recipe from recipe.lua.',
-    'Connect an inserter pointing out into a belt or iron chest so smelting never stalls at 20.',
+    'Automatically detects smeltable ores loaded by hand [F], inserters, or directly from Electric mining drills.',
+    'Outputs Iron plate, Copper plate, Steel plate, Stone brick, and any active smelting recipe.',
+    'Connect an inserter pointing out into a belt or Iron chest so smelting never stalls at capacity.',
   ],
   assembler: [
     'Open [Inspect / Click] to assign any unlocked crafting recipe from Logistics, Intermediates, Combat, or Science.',
-    'Upgrade to Assembling machine 2 or 3 for faster crafting throughput.',
+    'Upgrade to Assembling machine 2 or 3 for faster crafting throughput, fluid inputs, and module slots.',
     'Feed ingredients from belts via inserters or press [F] to quick-load from your pocket.',
   ],
   generator: [
-    'Supplies 1.5 MW idle trickle and surges to 6.0 MW when burning wood, coal, solid fuel, fresh orange, or bio-yuzu nutrient.',
-    'Keep grid efficiency at 100% — brownouts slow down drills, furnaces, assembling machines, inserters, and labs.',
-    'Use an inserter from a fuel belt or press [F] / Feed Fuel inside the Inspector.',
+    'Connect 1 Offshore pump -> 2 Boilers (1.8 MW each) -> 4 Steam engines (900 kW each) for a clean 3.6 MW Coal Power Plant.',
+    'Keep grid satisfaction at 100% — brownouts slow down drills, furnaces, assembling machines, inserters, and labs.',
+    'Use Burner inserters on coal feed belts so your boilers recover automatically from power blackouts.',
   ],
   lab: [
     'Consumes automated science packs to advance the active technology in the Tech Tree.',
@@ -194,16 +220,16 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
     'Completing technologies unlocks new recipes and awards permanent DNA + Coins.',
   ],
   splitter: [
-    'Accepts items from incoming belts and alternates output evenly across front, left, and right adjacent belts.',
-    'Great for feeding a copper + iron bus into multiple assembling machine lanes without bottlenecks.',
+    'Accepts items from incoming belts and alternates output evenly across output lanes.',
+    'Click directly over an existing straight belt to fast-replace it into a Splitter.',
   ],
   tunnel: [
-    'Pair two underground belts facing the same direction (up to 6 tiles apart) to pass items beneath other lines.',
-    'Press [E] to scoop items cached inside an underground belt tile.',
+    'Pair two Underground belts facing the same direction (up to 5 tiles Yellow, 7 Red, 9 Blue) to cross other lines.',
+    'Drag an Underground belt straight over regular belts to auto-replace the section with paired underground hoods.',
   ],
   chest: [
-    'Stores up to 120 finished items buffered from belts, drills, or inserters.',
-    'Walking close to an iron chest automatically collects stored products straight into your pocket.',
+    'Stores up to 12 Factorio-sized item stacks (e.g. 100/stack plates, 50/stack ore/coal, 200/stack circuits) with a red-bar slot limiter.',
+    'Walk-by pocket collection can be toggled anytime in Settings -> Capytorio.',
   ],
 };
 
@@ -217,23 +243,37 @@ function getCategoryLabel(cat: CapytorioPediaCategory): string {
       return 'Guide';
     case 'buildings':
       return 'Buildings';
+    case 'logistics':
+      return 'Logistics';
+    case 'fluids':
+      return 'Fluids';
     case 'resources':
       return 'Ores & Flora';
     case 'intermediates':
-      return 'Plates & Parts';
-    case 'logistics':
-      return 'Logistics';
+      return 'Parts';
     case 'science':
       return 'Science & Rocket';
     case 'tech':
       return 'Technology';
+    case 'planets':
+      return 'Planets';
+    case 'quality':
+      return 'Quality';
+    case 'factions':
+      return 'Sausage Dogs';
     case 'world':
     default:
-      return 'World & Terrain';
+      return 'World';
   }
 }
 
 function mapItemCategoryToPedia(itemId: string, itemCat: string): CapytorioPediaCategory {
+  if (isCapytorioFluidId(itemId)) return 'fluids';
+  const ent = CAPYTORIO_ENTITY_CATALOG[itemId];
+  if (ent) {
+    if (ent.category === 'logistics') return 'logistics';
+    return 'buildings';
+  }
   if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[itemId]) {
     const mapped = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[itemId];
     if (
@@ -253,28 +293,55 @@ function mapItemCategoryToPedia(itemId: string, itemCat: string): CapytorioPedia
   return 'intermediates';
 }
 
+function formatSpoilDuration(spoilTicks: number): string {
+  const sec = Math.max(1, Math.round(spoilTicks / 60));
+  if (sec >= 3600) {
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.round((sec % 3600) / 60);
+    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+  if (sec >= 60) {
+    return `${Math.round(sec / 60)}m`;
+  }
+  return `${sec}s`;
+}
+
 function buildFuelSummary(id: string): string | null {
+  const meta = CAPYTORIO_ITEM_CATALOG[id];
   const burnSec = CAPYTORIO_FUEL_BURN_SECONDS[id as keyof typeof CAPYTORIO_FUEL_BURN_SECONDS];
-  if (typeof burnSec !== 'number') return null;
-  if (id === 'uranium_fuel_cell') {
-    return `Nuclear Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  const mjLabel = meta?.fuelValue;
+  const catLabel = meta?.fuelCategories?.length ? ` (${meta.fuelCategories.join('/')})` : '';
+  if (mjLabel && typeof burnSec === 'number') {
+    return `${mjLabel}${catLabel} · ${burnSec.toFixed(1)}s burn`;
   }
-  if (id === 'solid_fuel') {
-    return `Refined Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  if (mjLabel) {
+    return `${mjLabel}${catLabel}`;
   }
-  if (id === 'coal') {
-    return `Generator Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  if (typeof burnSec === 'number') {
+    return `Fuel · ${burnSec.toFixed(1)}s burn`;
   }
-  if (id === 'wood') {
-    return `Timber Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
+  return null;
+}
+
+function formatResearchTriggerText(trigger: CapytorioResearchTrigger): string {
+  const countPrefix = trigger.count && trigger.count > 1 ? `${trigger.count}× ` : '';
+  const target = (trigger.item ?? trigger.entity ?? trigger.fluid ?? '').replace(/_/g, ' ');
+  switch (trigger.type) {
+    case 'mine-entity':
+      return `Mine ${target}`;
+    case 'craft-item':
+      return `Craft ${countPrefix}${target}`;
+    case 'craft-fluid':
+      return `Produce ${target}`;
+    case 'build-entity':
+      return `Build ${target}`;
+    case 'capture-spawner':
+      return `Capture ${target}`;
+    case 'send-item-to-orbit':
+      return `Launch ${target} to orbit`;
+    default:
+      return `${trigger.type.replace(/-/g, ' ')} ${target}`.trim();
   }
-  if (id === 'yuzu_sap') {
-    return `Bio-Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
-  }
-  if (id === 'orange') {
-    return `Citrus Bio-Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
-  }
-  return `Fuel (6.0 MW surge · ${burnSec.toFixed(1)}s burn)`;
 }
 
 export function resolvePediaIdFromTileInspection(info: CapytorioTileInspection): string {
@@ -299,8 +366,8 @@ export function resolvePediaIdFromTileInspection(info: CapytorioTileInspection):
   return 'world:terrain';
 }
 
-function buildWorldEntries(): CapytorioPediaEntry[] {
-  const treeYieldRecipes = CAPYTORIO_RECIPES.filter((r) =>
+function buildWorldEntries(allRecipes: CapytorioRecipeSpec[]): CapytorioPediaEntry[] {
+  const treeYieldRecipes = allRecipes.filter((r) =>
     r.ingredients.some((i) => i.item === 'wood' || i.item === 'orange')
   );
   return [
@@ -311,17 +378,18 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       shortName: 'Grove Tree',
       subtitle: 'Harvestable Meadow Flora',
       category: 'world',
-      categoryLabel: 'World & Terrain',
+      categoryLabel: 'World',
+      status: 'live',
       description:
-        'A fruit-bearing Capybara grove tree scattered across starter and procedural chunks. Harvesting yields +3 Wood for wooden chests and electric poles plus +1 bonus Fresh orange, both burning cleanly inside steam engines.',
+        'A fruit-bearing Capybara grove tree scattered across starter and procedural chunks. Harvesting yields +3 Wood (2 MJ) for Wooden chests and Small electric poles plus +1 bonus Fresh orange (2 MJ).',
       sourceSummary: 'Grows naturally across procedural meadow chunks',
       tips: [
         'Press [E] near a grove tree or click Chop in the Inspector to harvest +3 Wood (+1 bonus Fresh orange).',
-        'Trees clear space for expanding belts and assembling machines while supplying early timber and fuel.',
+        'Trees clear space for expanding belts and assembling machines while supplying early timber and 2 MJ fuel.',
       ],
       stats: [
         { label: 'Yield', value: '+3 Wood (+1 Fresh orange)' },
-        { label: 'Fuel Value', value: '6.0 MW Steam Surge' },
+        { label: 'Fuel Value', value: '2 MJ / Wood (5.0s burn)' },
         { label: 'Controls', value: '[E] or Click to Chop' },
       ],
       icon: { kind: 'world', worldKind: 'tree' },
@@ -340,20 +408,21 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       kind: 'world',
       title: 'Landing Pad',
       shortName: 'Landing Pad',
-      subtitle: 'Home Base · 40 MW Power · Starter Chest',
+      subtitle: 'Home Base · 40 MW UFO Core · Starter Chest',
       category: 'world',
-      categoryLabel: 'World & Terrain',
+      categoryLabel: 'World',
+      status: 'live',
       description:
-        'Your home Landing Pad at origin (0, 0). Doubles as a starter storage chest stocked with 16 Electric furnaces plus starter iron plates, copper plates, iron gear wheels, electronic circuits, stone, and coal, and supplies 40.0 MW of continuous fuel-free base power so starter drills, inserters, furnaces, and assembling machines run at full speed right away.',
+        'Your home Landing Pad at origin (0, 0). Doubles as a starter storage chest stocked with 16 Electric furnaces, 36 Small electric poles, and starter plates/gears/circuits, and acts as an 18×18 Substation hub supplying 40.0 MW whenever your UFO is docked.',
       sourceSummary: 'Anchored at Capytorio Base Origin (0, 0)',
       tips: [
-        'Click the Landing Pad at (0, 0) or press [E] over it to collect starter supplies into your pocket, or aim an inserter at it like an iron chest.',
-        'Its built-in 40.0 MW power core powers your entire starter factory automatically—build steam engines or solar panels later as your factory expands.',
+        'Click the Landing Pad at (0, 0) or press [E] over it to collect starter supplies into your pocket, or aim an inserter at it like a chest.',
+        'Taking off in the UFO drops Landing Pad reactor output to 0 MW—build a Coal Power Plant or Solar array before long flights!',
         'Press [H] anytime while walking, or tap Home while flying the UFO, to return to the Landing Pad.',
       ],
       stats: [
         { label: 'Coordinates', value: '(0, 0)' },
-        { label: 'Base Power', value: '40.0 MW (Fuel-Free)' },
+        { label: 'Docked Power', value: '40.0 MW (18×18 Hub)' },
         { label: 'Chest Capacity', value: '2,400 items' },
         { label: 'Fast Return', value: 'Hotkey [H]' },
       ],
@@ -375,12 +444,13 @@ function buildWorldEntries(): CapytorioPediaEntry[] {
       shortName: 'Meadow Grass',
       subtitle: 'Buildable Factory Terrain',
       category: 'world',
-      categoryLabel: 'World & Terrain',
+      categoryLabel: 'World',
+      status: 'live',
       description:
         'Firm, unobstructed 2.5m × 2.5m factory grid tiles ready for transport belts, inserters, electric furnaces, assembling machines, steam engines, and blueprint stamps.',
       sourceSummary: 'Infinite procedural 16×16 terrain chunks',
       tips: [
-        'Drag across empty Meadow Grass tiles with belts or machines selected to build continuous lines.',
+        'Drag across empty Meadow Grass tiles with belts, pipes, or electric poles selected for smart continuous lines.',
         'Use [Ctrl+C] / [Ctrl+X] Box or Lasso selection to copy layouts and stamp them anywhere with ghosts.',
         'Alt + Left-Click any machine, belt, ore seam, or tree to jump straight to its Capypedia page.',
       ],
@@ -425,6 +495,7 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       subtitle: CAPYGAME_OVERVIEW_COPY.subtitle,
       category: 'guide',
       categoryLabel: 'Guide',
+      status: 'live',
       description: CAPYGAME_OVERVIEW_COPY.summary,
       sourceSummary: 'CapyGame Help, Controls, Credits & Legal',
       tips: [CAPYGAME_OVERVIEW_COPY.controlsSummary],
@@ -464,6 +535,7 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       subtitle: 'Infinite Zoom, Forest Games & Pilot Setup',
       category: 'guide',
       categoryLabel: 'Guide',
+      status: 'live',
       description:
         'Pick an interactive walkthrough to learn Chrono-Vessel cosmic flight, Forest Games & Capy-Snake, or customize your pilot, ship, and universe physics.',
       sourceSummary: `${CAPYGAME_OTHER_TUTORIALS.length} interactive guides for Infinite Zoom, Forest Games & Setup`,
@@ -507,6 +579,7 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       subtitle: 'Factory Basics & Autopilot Walkthroughs',
       category: 'guide',
       categoryLabel: 'Guide',
+      status: 'live',
       description:
         'Learn Capytorio factory automation or watch your Capybara run live Autopilot builds for a Smart Starter Factory and a 3.6 MW Coal Power Plant.',
       sourceSummary: `${CAPYTORIO_TUTORIALS.length} Capytorio factory & autopilot guides`,
@@ -517,7 +590,7 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       stats: [
         { label: 'Guides', value: `${CAPYTORIO_TUTORIALS.length} Capytorio guides` },
         { label: 'Autopilot', value: 'Starter Hub & Coal Power' },
-        { label: 'Controls', value: 'Pause · 1x/2x/4x · Take Over' },
+        { label: 'Controls', value: '0.1x–4x · Undo · Take Over' },
       ],
       icon: { kind: 'tutorials', color: '#f59e0b' },
       relatedEntryIds: [
@@ -549,69 +622,68 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const entries: CapytorioPediaEntry[] = [];
   const seenIds = new Set<string>();
 
-  // 0. Guide & Help Entries (About is default at index 0, Tutorials at index 1)
+  const activeAllRecipes = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
+  const activeAllTechs = CAPYTORIO_ALL_TECHS.length > 0 ? CAPYTORIO_ALL_TECHS : CAPYTORIO_TECHS;
+  const techLookup = ALL_TECH_BY_ID.size > 0 ? ALL_TECH_BY_ID : TECH_BY_ID;
+
+  // 0. Guide & Help Entries (About is default at index 0, Tutorials at index 1-2)
   for (const guideEntry of buildGuideEntries()) {
     entries.push(guideEntry);
     seenIds.add(guideEntry.id);
   }
 
-  // Pre-index recipes by result, ingredient, station, and tech
+  // Pre-index all recipes (Base + Space Age + Barrel + Recycler) by result, ingredient, station, and tech
   const recipesByResult = new Map<string, CapytorioRecipeSpec[]>();
   const recipesByIngredient = new Map<string, CapytorioRecipeSpec[]>();
   const recipesByStation = new Map<string, CapytorioRecipeSpec[]>();
   const recipesByTech = new Map<string, CapytorioRecipeSpec[]>();
 
-  for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
-    const r: CapytorioRecipeSpec = CAPYTORIO_RECIPES[i];
-    const resList = recipesByResult.get(r.result) ?? [];
-    if (!resList.includes(r)) {
-      resList.push(r);
-      recipesByResult.set(r.result, resList);
+  const pushUnique = (map: Map<string, CapytorioRecipeSpec[]>, key: string, rec: CapytorioRecipeSpec) => {
+    const list = map.get(key) ?? [];
+    if (!list.includes(rec)) {
+      list.push(rec);
+      map.set(key, list);
+    }
+  };
+
+  for (let i = 0; i < activeAllRecipes.length; i++) {
+    const r = activeAllRecipes[i];
+    pushUnique(recipesByResult, r.result, r);
+    if (r.solidResults) {
+      for (let si = 0; si < r.solidResults.length; si++) {
+        pushUnique(recipesByResult, r.solidResults[si].item, r);
+      }
     }
     if (r.fluidResults) {
       for (let fi = 0; fi < r.fluidResults.length; fi++) {
-        const fId: string = r.fluidResults[fi].fluid;
-        const fList: CapytorioRecipeSpec[] = recipesByResult.get(fId) ?? [];
-        if (!fList.includes(r)) {
-          fList.push(r);
-          recipesByResult.set(fId, fList);
-        }
+        pushUnique(recipesByResult, r.fluidResults[fi].fluid, r);
       }
     }
 
-    const stList = recipesByStation.get(r.station) ?? [];
-    stList.push(r);
-    recipesByStation.set(r.station, stList);
+    if (!r.synthesizedKind) {
+      pushUnique(recipesByStation, r.station, r);
+      if (r.craftingCategory) {
+        pushUnique(recipesByStation, r.craftingCategory, r);
+      }
+    }
 
-    if (r.requiredTechId) {
-      const tList = recipesByTech.get(r.requiredTechId) ?? [];
-      tList.push(r);
-      recipesByTech.set(r.requiredTechId, tList);
+    if (r.requiredTechId && !r.synthesizedKind) {
+      pushUnique(recipesByTech, r.requiredTechId, r);
     }
 
     for (let j = 0; j < r.ingredients.length; j++) {
-      const ingId = r.ingredients[j].item;
-      const ingList = recipesByIngredient.get(ingId) ?? [];
-      if (!ingList.includes(r)) {
-        ingList.push(r);
-        recipesByIngredient.set(ingId, ingList);
-      }
+      pushUnique(recipesByIngredient, r.ingredients[j].item, r);
     }
     if (r.fluidIngredients) {
       for (let fj = 0; fj < r.fluidIngredients.length; fj++) {
-        const fIngId: string = r.fluidIngredients[fj].fluid;
-        const fIngList: CapytorioRecipeSpec[] = recipesByIngredient.get(fIngId) ?? [];
-        if (!fIngList.includes(r)) {
-          fIngList.push(r);
-          recipesByIngredient.set(fIngId, fIngList);
-        }
+        pushUnique(recipesByIngredient, r.fluidIngredients[fj].fluid, r);
       }
     }
   }
 
   const techCostUsersByItem = new Map<string, CapytorioTechSpec[]>();
-  for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
-    const tech = CAPYTORIO_TECHS[i];
+  for (let i = 0; i < activeAllTechs.length; i++) {
+    const tech = activeAllTechs[i];
     for (const [itemId, amt] of Object.entries(tech.cost)) {
       if ((amt ?? 0) > 0) {
         const list = techCostUsersByItem.get(itemId) ?? [];
@@ -624,16 +696,70 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const collectUnlockTechs = (recipes: CapytorioRecipeSpec[]): CapytorioTechSpec[] => {
     const techSet = new Set<CapytorioTechSpec>();
     for (let i = 0; i < recipes.length; i++) {
+      if (recipes[i].synthesizedKind) continue;
       const tid = recipes[i].requiredTechId;
       if (tid) {
-        const t = TECH_BY_ID.get(tid);
+        const t = techLookup.get(tid);
         if (t) techSet.add(t);
       }
     }
     return Array.from(techSet);
   };
 
-  // 1. Unified items & placeable buildings (hotbar starter buildings prioritized first)
+  // 1. All 22 Fluids (8 live Base + 14 upcoming Space Age)
+  for (let i = 0; i < CAPYTORIO_FLUID_IDS.length; i++) {
+    const fid = CAPYTORIO_FLUID_IDS[i];
+    const fSpec = CAPYTORIO_FLUID_SPECS[fid];
+    if (!fSpec || seenIds.has(fid)) continue;
+    const producedByRecipes = recipesByResult.get(fid) ?? [];
+    const usedInRecipes = recipesByIngredient.get(fid) ?? [];
+    const unlockedByTechs = collectUnlockTechs(producedByRecipes);
+    const stats: CapytorioPediaStat[] = [
+      { label: 'Default Temp', value: `${fSpec.defaultTemperature} °C` },
+      { label: 'Max Temp', value: `${fSpec.maxTemperature} °C` },
+      { label: 'Heat Capacity', value: fSpec.heatCapacity ?? '0.2kJ' },
+      { label: 'Barrelable', value: fSpec.autoBarrel !== false ? 'Yes (50/barrel)' : 'Pipe only' },
+    ];
+    const desc =
+      fSpec.description ??
+      `${fSpec.name} is a pressurized industrial fluid transported through pipes, pumps, and storage tanks.`;
+    entries.push({
+      id: fid,
+      kind: 'fluid',
+      title: fSpec.name,
+      shortName: fSpec.shortName,
+      subtitle: `Fluid · ${fSpec.defaultTemperature} °C${fSpec.autoBarrel !== false ? ' · Barrelable' : ''}`,
+      category: 'fluids',
+      categoryLabel: 'Fluids',
+      status: fSpec.status ?? 'live',
+      description: desc,
+      sourceSummary:
+        producedByRecipes.length > 0
+          ? `Produced by ${producedByRecipes.filter((r) => !r.synthesizedKind).length || producedByRecipes.length} recipe(s)`
+          : 'Extracted via Offshore pump or Pumpjack',
+      tips: [
+        'Connect pipes, underground pipes, pumps, and storage tanks with zero fluid-mixing deadlocks.',
+        fSpec.autoBarrel !== false
+          ? 'Can be filled into and emptied from steel Barrels (50 fluid per barrel) for belt, train, or rocket transport.'
+          : 'Piped fluid only — cannot be barreled.',
+      ],
+      stats,
+      icon: { kind: 'fluid', color: fSpec.cssColor },
+      itemId: fid,
+      buildCost: [],
+      producedByRecipes,
+      usedInRecipes,
+      stationRecipes: [],
+      unlockedByTechs,
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${fid} ${fSpec.name} ${fSpec.shortName} fluid liquid gas ${fSpec.status ?? 'live'} ${desc}`.toLowerCase(),
+    });
+    seenIds.add(fid);
+  }
+
+  // 2. Unified items & entities (hotbar starter buildings prioritized first)
   const orderedCatalogItems = [
     ...CAPYTORIO_HOTBAR_ORDER.map((id) => CAPYTORIO_ITEM_CATALOG[id]).filter(
       (meta): meta is NonNullable<typeof meta> => Boolean(meta)
@@ -643,15 +769,20 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
 
   for (const meta of orderedCatalogItems) {
     if (seenIds.has(meta.id)) continue;
+    // Keep synthesized barrel items linked via fluid recipes rather than bloating the main index
+    if (meta.synthesizedBarrelFluid) continue;
     const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id];
+    const entitySpec = CAPYTORIO_ENTITY_CATALOG[meta.id];
     const baseSpec = placeable ? CAPYTORIO_MACHINE_SPECS[placeable.baseType] : null;
     const hotbarIndex = CAPYTORIO_HOTBAR_ORDER.indexOf(meta.id);
     const isStarterHotbar = hotbarIndex >= 0;
     const starterHotkey = isStarterHotbar ? (hotbarIndex === 9 ? '0' : String(hotbarIndex + 1)) : null;
     const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
     const cat = mapItemCategoryToPedia(meta.id, meta.category);
+    const status: CapytorioCatalogStatus = entitySpec?.status ?? meta.status ?? (placeable ? 'live' : 'live');
 
     const producedByRecipes = recipesByResult.get(meta.id) ?? [];
+    const primaryProdRecipes = producedByRecipes.filter((r) => !r.synthesizedKind);
     const usedInRecipes = recipesByIngredient.get(meta.id) ?? [];
     const unlockedByTechs = collectUnlockTechs(producedByRecipes);
     const usedAsTechCostIn = techCostUsersByItem.get(meta.id) ?? [];
@@ -663,64 +794,93 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     let sourceSummary = 'Crafted in Assembling machine / Pocket';
     const tips: string[] = [];
 
-    const fp = placeable ? getCapytorioBaseFootprint(placeable.baseType, meta.id) : null;
+    const fp = entitySpec?.footprint ?? (placeable ? getCapytorioBaseFootprint(placeable.baseType, meta.id) : null);
 
-    if (placeable && baseSpec && fp) {
-      description = isStarterHotbar
-        ? VARIANT_DESCRIPTIONS[meta.id] ?? baseSpec.description
-        : VARIANT_DESCRIPTIONS[meta.id] ??
-          `${meta.name} is a ${placeable.tierMult.toFixed(2)}× tier ${baseSpec.name}. ${baseSpec.description}`;
+    if ((placeable && baseSpec && fp) || (entitySpec && fp)) {
+      description =
+        VARIANT_DESCRIPTIONS[meta.id] ??
+        entitySpec?.description ??
+        (isStarterHotbar && baseSpec
+          ? baseSpec.description
+          : baseSpec && placeable
+            ? `${meta.name} is a ${placeable.tierMult.toFixed(2)}× tier ${baseSpec.name}. ${baseSpec.description}`
+            : `${meta.name} (${fp.width}×${fp.height}).`);
       sourceSummary =
         meta.id === 'electric_furnace'
           ? 'Crafted in Assembling machine / Pocket (unlocked by Advanced material processing 2); ×4 in pocket & ×16 in UFO Landing Pad'
-          : producedByRecipes.length > 0
-            ? `Crafted via ${producedByRecipes[0].station === 'furnace' ? 'Furnace' : 'Assembling machine / Pocket'}`
-            : 'Equip from Inventory to place';
-      const variantPowerDemand = getCapytorioMachineBasePowerDemandMw({
-        type: placeable.baseType,
-        variantItemId: meta.id,
-      });
+          : primaryProdRecipes.length > 0
+            ? `Crafted via ${primaryProdRecipes[0].station === 'furnace' ? 'Furnace' : 'Assembling machine'}`
+            : status === 'upcoming'
+              ? 'Upcoming Capytorio building'
+              : 'Equip from Inventory to place';
       stats.push({ label: 'Footprint', value: `${fp.width}×${fp.height}` });
-      if (placeable.tierMult !== 1.0) {
+      if (entitySpec?.craftingSpeed !== undefined) {
+        stats.push({ label: 'Craft Speed', value: `${entitySpec.craftingSpeed}×` });
+      } else if (entitySpec?.miningSpeed !== undefined) {
+        stats.push({ label: 'Mining Speed', value: `${entitySpec.miningSpeed}/s` });
+      } else if (entitySpec?.beltSpeed !== undefined) {
+        stats.push({ label: 'Throughput', value: `${entitySpec.beltSpeed} items/s` });
+      } else if (placeable && placeable.tierMult !== 1.0) {
         stats.push({ label: 'Speed Tier', value: `${placeable.tierMult.toFixed(2)}×` });
       }
-      stats.push({
-        label: 'Power',
-        value:
-          baseSpec.powerSupplyMw > 0
-            ? `+${(baseSpec.powerSupplyMw * placeable.tierMult).toFixed(1)} MW${isStarterHotbar ? ' (Surge)' : ''}`
-            : variantPowerDemand > 0
-              ? `-${variantPowerDemand.toFixed(2)} MW`
-              : '0 MW (Passive)',
-      });
-      if (
-        placeable.baseType === 'belt' ||
-        placeable.baseType === 'splitter' ||
-        placeable.baseType === 'tunnel'
-      ) {
+      if (entitySpec?.powerSupply) {
+        stats.push({ label: 'Power Output', value: `+${entitySpec.powerSupply}` });
+      } else if (entitySpec?.energyUsage) {
+        stats.push({ label: 'Power Draw', value: `-${entitySpec.energyUsage}` });
+      } else if (placeable && baseSpec) {
+        const variantPowerDemand = getCapytorioMachineBasePowerDemandMw({
+          type: placeable.baseType,
+          variantItemId: meta.id,
+        });
+        stats.push({
+          label: 'Power',
+          value:
+            baseSpec.powerSupplyMw > 0
+              ? `+${(baseSpec.powerSupplyMw * placeable.tierMult).toFixed(2)} MW`
+              : variantPowerDemand > 0
+                ? `-${variantPowerDemand.toFixed(2)} MW`
+                : '0 MW (Passive)',
+        });
+      }
+      if (entitySpec?.moduleSlots !== undefined && entitySpec.moduleSlots > 0) {
+        stats.push({ label: 'Module Slots', value: `${entitySpec.moduleSlots}` });
+      }
+      if (entitySpec?.baseProductivity) {
+        stats.push({ label: 'Built-in Prod', value: `+${Math.round(entitySpec.baseProductivity * 100)}%` });
+      }
+      if (entitySpec?.heatingEnergyKw && entitySpec.heatingEnergyKw > 0) {
+        stats.push({ label: 'Aquilo Heat', value: `${entitySpec.heatingEnergy}` });
+      }
+      if (entitySpec?.inventorySize) {
+        stats.push({ label: 'Slots', value: `${entitySpec.inventorySize} slots` });
+      } else if (entitySpec?.fluidCapacity) {
+        stats.push({ label: 'Fluid Capacity', value: `${entitySpec.fluidCapacity.toLocaleString()}` });
+      } else if (placeable && (placeable.baseType === 'belt' || placeable.baseType === 'splitter' || placeable.baseType === 'tunnel')) {
         stats.push({ label: 'Belt Lanes', value: '2 lanes (8 items/tile)' });
       }
-      if (placeable.baseType === 'chest' && (meta.id === 'wooden_chest' || meta.id === 'iron_chest' || meta.id === 'steel_chest')) {
-        stats.push({ label: 'Capacity', value: '120 items' });
-      }
+
       if (meta.id === 'roboport') {
-        tips.push('Store Logistic or Construction robots in your pocket or roboport to see mini-drones hover and patrol overhead.');
+        tips.push('Provides a 50×50 logistic coverage area and 110×110 construction zone for Logistic and Construction robots.');
       } else if (meta.id === 'beacon') {
         tips.push(
           `Socket Speed or Efficiency modules into a Beacon to broadcast +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed and ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% module power within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`
         );
-      } else {
+      } else if (placeable) {
         tips.push(...(MACHINE_TIPS[placeable.baseType] ?? []));
+      } else {
+        tips.push('Scheduled for upcoming Capytorio Factorio 2.1.25 + Space Age rollout phase.');
       }
-      tips.push(
-        isStarterHotbar
-          ? 'Press [Q] while hovering a built machine to pipette it into hand, or [X] to demolish & refund 100%.'
-          : 'Equip from Inventory to place, press [Q] to pipette a built machine, or [X] to demolish & refund 100%.'
-      );
+      if (placeable) {
+        tips.push(
+          isStarterHotbar
+            ? 'Press [Q] while hovering a built machine to pipette it into hand, or [X] to demolish & refund 100%.'
+            : 'Equip from Inventory to place, press [Q] to pipette a built machine, or [X] to demolish & refund 100%.'
+        );
+      }
     } else if (meta.category === 'ore' || meta.id === 'orange' || meta.id === 'wood') {
       description =
         RESOURCE_DESCRIPTIONS[meta.id] ??
-        'Raw resource item harvested across Capytorio terrain. Feed into furnaces or assembling machines to refine.';
+        'Raw planetary or orbital resource harvested across CapySol worlds. Feed into furnaces, crushers, biochambers, or assembling machines.';
       if (meta.id === 'wood') {
         sourceSummary = 'Harvested from grove trees [E]';
         stats.push({ label: 'Tree Harvest', value: '+3 / tree [E]' });
@@ -728,23 +888,28 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
         sourceSummary = 'Bonus yield harvested from grove trees [E]';
         stats.push({ label: 'Tree Harvest', value: '+1 bonus / tree [E]' });
       } else {
-        sourceSummary = 'Mined from resource seams [E] or Electric mining drill';
-        stats.push({ label: 'Hand Mine', value: '+2 / tap [E]' });
+        sourceSummary =
+          status === 'upcoming'
+            ? 'Planetary / Orbital Space Age resource'
+            : 'Mined from resource seams [E] or Electric mining drill';
+        if (status === 'live') {
+          stats.push({ label: 'Hand Mine', value: '+2 / tap [E]' });
+        }
       }
       const fuelInfo = buildFuelSummary(meta.id);
       if (fuelInfo) stats.push({ label: 'Fuel', value: fuelInfo });
       if (meta.id === 'wood' || meta.id === 'orange') {
         tips.push('Stand near or point at a grove tree and press [E] to chop +3 Wood and +1 bonus Fresh orange.');
-        tips.push('Load into a Steam engine [F] for early-game 6.0 MW surge power.');
+        tips.push('Burns cleanly inside Boilers, Stone/Steel furnaces, and Burner drills.');
       } else {
         tips.push('Stand near or point at a deposit and press [E] to hand-mine directly into your pocket.');
-        tips.push('Place an Electric mining drill directly over the ore seam to automate continuous extraction.');
+        tips.push('Place an Electric mining drill (or Big mining drill on Vulcanus) directly over the ore seam to automate extraction.');
       }
     } else {
       const fuelInfo = buildFuelSummary(meta.id);
       if (meta.category === 'science') {
-        description = `${meta.name} fuels technology research inside Labs and unlocks advanced factory tiers, DNA, and Coins.`;
-        sourceSummary = 'Automated in Assembling machines -> Inserted into Labs';
+        description = `${meta.name} fuels technology research inside Labs and Biolabs to unlock advanced factory tiers, planets, DNA, and Coins.`;
+        sourceSummary = 'Automated in production machines -> Inserted into Labs';
         stats.push({
           label: 'Researches',
           value: `${usedAsTechCostIn.length} Tech${usedAsTechCostIn.length === 1 ? '' : 's'}`,
@@ -753,50 +918,78 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
         tips.push('You can also click Feed Sci in the Tech or Character modal to upload pocket packs.');
       } else if (meta.id === 'rocket_part') {
         description =
-          'Final orbital payload component for launching the Capytorio Rocket silo and earning massive milestone rewards.';
+          'Orbital launch assembly crafted inside the 9×9 Rocket silo (50 parts per Space Age launch, 1,000 kg payload capacity).';
         sourceSummary = 'Crafted after unlocking Rocket silo technology';
-        tips.push('Click the Launch button on the bottom toolbar once Rocket parts are crafted.');
+        tips.push('Load Processing units, Low density structures, and Rocket fuel into your Rocket silo.');
       } else {
         description =
           VARIANT_DESCRIPTIONS[meta.id] ??
-          `${meta.name} is an intermediate or refined industrial component defined in recipe.lua for factory automation.`;
+          `${meta.name} is an industrial component defined in Capytorio's canonical Factorio 2.1.25 .lua catalog.`;
         sourceSummary =
-          producedByRecipes.length > 0
-            ? producedByRecipes[0].station === 'furnace'
+          primaryProdRecipes.length > 0
+            ? primaryProdRecipes[0].station === 'furnace'
               ? 'Smelted in Furnace'
-              : 'Crafted in Assembling machine / Pocket'
+              : 'Crafted in Assembling machine / Chemical / Space Age plant'
             : 'Catalog Component';
         if (fuelInfo) stats.push({ label: 'Fuel', value: fuelInfo });
-        tips.push('Click any recipe below to inspect ingredients, crafting speed, or tech unlocks.');
+        tips.push('Click any recipe below to inspect solid & fluid ingredients, outputs, probabilities, or tech unlocks.');
       }
     }
 
-    if (producedByRecipes.length > 0) {
+    const stackSz = getCapytorioItemStackSize(meta.id);
+    stats.push({ label: 'Stack Size', value: `${stackSz}` });
+    if (meta.weightGrams) {
+      stats.push({ label: 'Rocket Weight', value: `${+(meta.weightGrams / 1000).toFixed(2)} kg` });
+    }
+    if (meta.spoilTicks) {
+      stats.push({
+        label: 'Spoils In',
+        value: `${formatSpoilDuration(meta.spoilTicks)}${meta.spoilResult ? ` → ${getCapytorioItemMeta(meta.spoilResult).shortName}` : ''}`,
+      });
+    }
+    const leadRecipe = primaryProdRecipes[0] ?? producedByRecipes[0];
+    if (leadRecipe) {
       stats.push({
         label: 'Craft Time',
-        value: `${producedByRecipes[0].craftTimeSec}s (×${producedByRecipes[0].resultCount})`,
+        value: `${leadRecipe.craftTimeSec}s (×${leadRecipe.resultCount})`,
       });
     }
 
     const firstCost = [
-      ...(producedByRecipes[0]?.ingredients.map((i) => ({ item: i.item, count: i.count })) ?? []),
-      ...(producedByRecipes[0]?.fluidIngredients?.map((f) => ({
+      ...(leadRecipe?.ingredients.map((i) => ({ item: i.item, count: i.count })) ?? []),
+      ...(leadRecipe?.fluidIngredients?.map((f) => ({
         item: f.fluid,
         count: f.amount,
       })) ?? []),
     ];
 
+    const stationRecList = (() => {
+      if (entitySpec?.craftingCategories && entitySpec.craftingCategories.length > 0) {
+        const collected: CapytorioRecipeSpec[] = [];
+        for (const catKey of entitySpec.craftingCategories) {
+          for (const rec of recipesByStation.get(catKey) ?? []) {
+            if (!collected.includes(rec)) collected.push(rec);
+          }
+        }
+        return collected.slice(0, 24);
+      }
+      if (placeable && (placeable.baseType === 'furnace' || placeable.baseType === 'assembler')) {
+        return (recipesByStation.get(placeable.baseType) ?? []).slice(0, 24);
+      }
+      return [];
+    })();
+
     entries.push({
       id: meta.id,
-      kind: placeable ? 'machine' : 'item',
+      kind: placeable || entitySpec ? 'machine' : 'item',
       title: meta.name,
       shortName: meta.shortName,
-      subtitle:
-        placeable && fp
-          ? `${getCategoryLabel(cat)} · ${fp.width}×${fp.height}`
-          : `${getCategoryLabel(cat)}`,
+      subtitle: fp
+        ? `${getCategoryLabel(cat)} · ${fp.width}×${fp.height}`
+        : `${getCategoryLabel(cat)}`,
       category: cat,
       categoryLabel: getCategoryLabel(cat),
+      status,
       description,
       sourceSummary,
       tips,
@@ -819,24 +1012,23 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       buildCost: firstCost,
       producedByRecipes,
       usedInRecipes,
-      stationRecipes: placeable && (placeable.baseType === 'furnace' || placeable.baseType === 'assembler')
-        ? (recipesByStation.get(placeable.baseType) ?? []).slice(0, 24)
-        : [],
+      stationRecipes: stationRecList,
       unlockedByTechs,
       usedAsTechCostIn,
       unlockedRecipesForTech: [],
       techPrerequisites: [],
-      searchText: `${meta.id} ${placeable?.baseType ?? ''} ${meta.name} ${meta.shortName} ${cat} ${description}`.toLowerCase(),
+      searchText: `${meta.id} ${placeable?.baseType ?? ''} ${entitySpec?.entityType ?? ''} ${meta.name} ${meta.shortName} ${cat} ${status} ${description}`.toLowerCase(),
     });
     seenIds.add(meta.id);
   }
 
-  // 2. Technologies from technology.lua
-  for (const tech of CAPYTORIO_TECHS) {
+  // 3. Technologies (Base + Space Age)
+  for (const tech of activeAllTechs) {
     const pediaId = `tech:${tech.id}`;
+    if (seenIds.has(pediaId)) continue;
     const unlockedRecipesForTech = recipesByTech.get(tech.id) ?? [];
     const techPrerequisites = tech.prerequisites
-      .map((pid) => TECH_BY_ID.get(pid))
+      .map((pid) => techLookup.get(pid))
       .filter((t): t is CapytorioTechSpec => Boolean(t));
     const costEntries = Object.entries(tech.cost)
       .filter(([, cnt]) => (cnt ?? 0) > 0)
@@ -847,6 +1039,20 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       { label: 'Completion Reward', value: `+${tech.rewardDna} DNA · +${tech.rewardCoins} Coins` },
       { label: 'Repeatable', value: tech.repeatable ? 'Yes (Infinite)' : 'One-time unlock' },
     ];
+    if (tech.researchTrigger) {
+      stats.push({ label: 'Unlock Trigger', value: formatResearchTriggerText(tech.researchTrigger) });
+    }
+    if (tech.countFormula) {
+      stats.push({ label: 'Cost Formula', value: tech.countFormula });
+    }
+
+    const relatedEntryIds: CapytorioPediaRelatedEntry[] = [];
+    for (const loc of tech.unlocksSpaceLocations ?? []) {
+      relatedEntryIds.push({ id: `planet:${loc}`, label: loc.replace(/_/g, ' '), description: 'Unlocked planetary destination' });
+    }
+    for (const q of tech.unlocksQualities ?? []) {
+      relatedEntryIds.push({ id: `quality:${q}`, label: `${q} quality`, description: 'Unlocked Quality tier' });
+    }
 
     entries.push({
       id: pediaId,
@@ -856,18 +1062,25 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       subtitle: tech.subtitle || 'Technology Research',
       category: 'tech',
       categoryLabel: 'Technology',
-      description: `${tech.effectSummary}. Research this node in a powered Lab by feeding the required science packs.`,
+      status: tech.status ?? 'live',
+      description: tech.researchTrigger
+        ? `${tech.effectSummary}. Trigger Technology: unlock automatically by completing "${formatResearchTriggerText(tech.researchTrigger)}".`
+        : `${tech.effectSummary}. Research this node in a powered Lab by feeding the required science packs.`,
       sourceSummary:
         techPrerequisites.length > 0
           ? `Requires: ${techPrerequisites.map((p) => p.name).join(', ')}`
           : 'Starter Research (No prerequisites)',
       tips: [
-        'Select this technology in the Tech window to make it active.',
+        tech.researchTrigger
+          ? `Complete the in-world trigger (${formatResearchTriggerText(tech.researchTrigger)}) to unlock automatically without spending science packs.`
+          : 'Select this technology in the Tech window to make it active.',
         'Automate science packs into Labs or click Feed Sci to research faster.',
       ],
       stats,
-      icon: { kind: 'tech', color: '#a855f7' },
+      icon: { kind: 'tech', color: tech.status === 'upcoming' ? '#c084fc' : '#a855f7' },
+      ...(relatedEntryIds.length > 0 ? { relatedEntryIds } : {}),
       techId: tech.id,
+      researchTrigger: tech.researchTrigger,
       buildCost: costEntries,
       producedByRecipes: [],
       usedInRecipes: [],
@@ -876,13 +1089,183 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       usedAsTechCostIn: [],
       unlockedRecipesForTech,
       techPrerequisites,
-      searchText: `${tech.id} ${tech.name} ${tech.subtitle} ${tech.effectSummary} technology`.toLowerCase(),
+      searchText: `${tech.id} ${tech.name} ${tech.subtitle} ${tech.effectSummary} ${tech.status ?? 'live'} technology ${tech.researchTrigger ? formatResearchTriggerText(tech.researchTrigger) : ''}`.toLowerCase(),
     });
     seenIds.add(pediaId);
   }
 
-  // 3. World Flora, Landmark & Terrain
-  for (const w of buildWorldEntries()) {
+  // 4. Planets & Space Locations (CapySol 3D Orbits + Remote View)
+  for (const planet of CAPYTORIO_PLANET_CATALOG) {
+    const pediaId = `planet:${planet.id}`;
+    if (seenIds.has(pediaId)) continue;
+    const reqTech = planet.requiredTechId ? techLookup.get(planet.requiredTechId) : undefined;
+    const relatedEntryIds: CapytorioPediaRelatedEntry[] = planet.resources.map((resId) => ({
+      id: resId,
+      label: getCapytorioItemMeta(resId).name,
+      description: 'Native resource',
+    }));
+    if (planet.enemyFactionId) {
+      relatedEntryIds.push({
+        id: `faction:${planet.enemyFactionId}`,
+        label: planet.enemyFactionId.replace(/_/g, ' '),
+        description: 'Native Sausage Dog faction',
+      });
+    }
+    entries.push({
+      id: pediaId,
+      kind: 'planet',
+      title: planet.name,
+      shortName: planet.name,
+      subtitle: planet.subtitle,
+      category: 'planets',
+      categoryLabel: 'Planets',
+      status: planet.status,
+      description: planet.description,
+      sourceSummary: reqTech ? `Unlocked by ${reqTech.name}` : 'Starting CapySol Home World',
+      tips: [
+        'Fly directly in 3D space through CapySol via your UFO, or switch instantly with Remote View [M] once unlocked.',
+        planet.enemyFactionId
+          ? 'Home to a playful, non-lethal Sausage Dog faction (toggleable via Peaceful Sausage Dogs in Settings).'
+          : 'Zero Sausage Dog factions inhabit this location.',
+      ],
+      stats: [
+        { label: 'Gravity', value: `${planet.gravity} m/s²` },
+        { label: 'Pressure', value: `${planet.pressure} hPa` },
+        { label: 'Solar Power', value: `${planet.solarPowerPct}%` },
+        { label: 'Magnetic Field', value: `${planet.magneticField}%` },
+        { label: 'Day/Night', value: planet.dayNightCycleSec > 0 ? `${Math.round(planet.dayNightCycleSec / 60 * 10) / 10} min` : 'Perpetual Sun' },
+        { label: 'Orbit Distance', value: `${planet.distance} AU-eq` },
+      ],
+      icon: { kind: 'planet', color: planet.cssColor },
+      relatedEntryIds,
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: reqTech ? [reqTech] : [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${pediaId} ${planet.id} ${planet.name} ${planet.subtitle} ${planet.status} planet space location capysol ${planet.resources.join(' ')} ${planet.description}`.toLowerCase(),
+    });
+    seenIds.add(pediaId);
+  }
+
+  // 5. Quality Tiers (5 Factorio 2.1.25 Quality levels)
+  for (const q of CAPYTORIO_QUALITY_CATALOG) {
+    const pediaId = `quality:${q.id}`;
+    if (seenIds.has(pediaId)) continue;
+    const reqTech = q.requiredTechId ? techLookup.get(q.requiredTechId) : undefined;
+    const relatedEntryIds: CapytorioPediaRelatedEntry[] = [];
+    if (q.nextId) {
+      relatedEntryIds.push({
+        id: `quality:${q.nextId}`,
+        label: `Next Tier: ${q.nextId}`,
+        description: 'Higher Quality upgrade',
+      });
+    }
+    entries.push({
+      id: pediaId,
+      kind: 'quality',
+      title: `${q.name} quality`,
+      shortName: q.name,
+      subtitle: `Quality Level ${q.level} · ${q.statMultiplier.toFixed(1)}× Stats`,
+      category: 'quality',
+      categoryLabel: 'Quality',
+      status: q.status,
+      description: q.description,
+      sourceSummary: reqTech ? `Unlocked by ${reqTech.name}` : 'Base factory tier',
+      tips: [
+        'Insert Quality modules into crafting machines, Electric mining drills, or Recyclers to roll higher-quality outputs.',
+        'Higher Quality boosts crafting speed, machine HP, power output, range, and spoilage duration by +30% per level.',
+      ],
+      stats: [
+        { label: 'Quality Level', value: `${q.level}` },
+        { label: 'Stat Multiplier', value: `${q.statMultiplier.toFixed(1)}× (+${Math.round((q.statMultiplier - 1) * 100)}%)` },
+        { label: 'Drill Drain', value: `${Math.round(q.miningDrillResourceDrainMultiplier * 100)}%` },
+        { label: 'Beacon Power', value: `${Math.round(q.beaconPowerUsageMultiplier * 100)}%` },
+        { label: 'Science Drain', value: `${Math.round(q.sciencePackDrainMultiplier * 100)}%` },
+      ],
+      icon: { kind: 'quality', color: q.cssColor, level: q.level },
+      ...(relatedEntryIds.length > 0 ? { relatedEntryIds } : {}),
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: reqTech ? [reqTech] : [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${pediaId} ${q.id} ${q.name} quality tier level ${q.level} ${q.status} ${q.description}`.toLowerCase(),
+    });
+    seenIds.add(pediaId);
+  }
+
+  // 6. Non-Lethal Sausage Dog Enemy Factions & Kennels
+  for (const dog of CAPYTORIO_SAUSAGE_DOG_CATALOG) {
+    const pediaId = `faction:${dog.id}`;
+    if (seenIds.has(pediaId)) continue;
+    const stats: CapytorioPediaStat[] = [
+      { label: 'Native World', value: dog.planetId.charAt(0).toUpperCase() + dog.planetId.slice(1) },
+      { label: 'Segment HP', value: `${dog.segmentHp}` },
+      { label: 'Kennel Cooldown', value: `${dog.kennelCooldownSec}s` },
+    ];
+    if (dog.kind === 'dog' && dog.naturalSegments !== undefined && dog.maxSegments !== undefined) {
+      stats.push({ label: 'Spine Segments', value: `${dog.naturalSegments} → ${dog.maxSegments} max` });
+      if (dog.moveSpeed) stats.push({ label: 'Move Speed', value: `${dog.moveSpeed} m/s` });
+      stats.push({ label: 'Underground Belts', value: dog.sucksThroughUndergroundBelts ? 'Sucked through tunnel!' : 'Walks around' });
+      stats.push({ label: '2×1 Splitters', value: dog.squeezesThroughSplitters ? 'Squeezes through chute!' : 'Walks around' });
+    } else if (dog.footprint) {
+      stats.push({ label: 'Footprint', value: `${dog.footprint.width}×${dog.footprint.height}` });
+    }
+    const resList = Object.entries(dog.resistances)
+      .filter(([, v]) => v > 0)
+      .map(([k, v]) => `${k} ${v}%`);
+    if (resList.length > 0) {
+      stats.push({ label: 'Resistances', value: resList.join(' · ') });
+    }
+
+    entries.push({
+      id: pediaId,
+      kind: 'faction',
+      title: dog.name,
+      shortName: dog.name,
+      subtitle:
+        dog.kind === 'kennel'
+          ? `Non-Lethal Faction Structure · ${dog.planetId}`
+          : `Non-Lethal Sausage Dog · Up to ${dog.maxSegments ?? 24} segments`,
+      category: 'factions',
+      categoryLabel: 'Sausage Dogs',
+      status: dog.status,
+      description: dog.description,
+      sourceSummary: `Native to ${dog.planetId.charAt(0).toUpperCase() + dog.planetId.slice(1)} (Peaceful toggle in Settings)`,
+      tips: [
+        '100% non-lethal and kid-friendly: nipping your Capybara only causes a playful hop and drops held hand items (zero health loss).',
+        'Turrets pop every stolen item safely onto dry ground (100% recovery) and shrink the dog segment-by-segment until it scurries back to its Kennel.',
+        'Watch Sausage Dogs jam regular belts—or get playfully sucked segment-by-segment through Underground belt hoods and 2×1 Splitter chutes!',
+      ],
+      stats,
+      icon: { kind: 'faction', color: dog.cssColor },
+      relatedEntryIds: [
+        { id: `planet:${dog.planetId}`, label: dog.planetId, description: 'Home planet' },
+        { id: 'gun_turret', label: 'Gun turret', description: 'Perimeter defense' },
+        { id: 'laser_turret', label: 'Laser turret', description: 'Ammo-free electric defense' },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${pediaId} ${dog.id} ${dog.name} sausage dog hound kennel enemy faction ${dog.planetId} ${dog.status} ${dog.description}`.toLowerCase(),
+    });
+    seenIds.add(pediaId);
+  }
+
+  // 7. World Flora, Landmark & Terrain
+  for (const w of buildWorldEntries(activeAllRecipes)) {
     entries.push(w);
     seenIds.add(w.id);
   }
@@ -923,6 +1306,7 @@ export function getCapytorioPediaEntry(
     const meta = getCapytorioItemMeta(trimmedId);
     if (meta) {
       const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+      const activeAllRecipes = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
       return {
         id: meta.id,
         kind: 'item',
@@ -930,16 +1314,17 @@ export function getCapytorioPediaEntry(
         shortName: meta.shortName,
         subtitle: 'Factorio Item',
         category: 'intermediates',
-        categoryLabel: 'Plates & Parts',
-        description: `Dynamic catalog item (${meta.id}) parsed from active recipe.lua / technology.lua.`,
+        categoryLabel: 'Parts',
+        status: meta.status ?? 'live',
+        description: `Dynamic catalog item (${meta.id}) parsed from the active .lua catalog.`,
         sourceSummary: 'Recipe / Mod Catalog',
         tips: ['Alt + Left-Click any world entity or slot to inspect its Capypedia entry.'],
         stats: [{ label: 'Item ID', value: meta.id }],
         icon: { kind: 'item', shape, color: meta.cssColor },
         itemId: meta.id,
         buildCost: [],
-        producedByRecipes: CAPYTORIO_RECIPES.filter((r) => r.result === meta.id),
-        usedInRecipes: CAPYTORIO_RECIPES.filter((r) =>
+        producedByRecipes: activeAllRecipes.filter((r) => r.result === meta.id),
+        usedInRecipes: activeAllRecipes.filter((r) =>
           r.ingredients.some((i) => i.item === meta.id)
         ),
         stationRecipes: [],

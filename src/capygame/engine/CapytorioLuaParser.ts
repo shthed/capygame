@@ -1,11 +1,19 @@
 import type {
+  CapytorioCatalogStatus,
+  CapytorioEntityCatalogEntry,
   CapytorioFluidId,
   CapytorioFluidIngredient,
   CapytorioFluidResult,
+  CapytorioFluidSpec,
   CapytorioItemId,
   CapytorioItemMeta,
+  CapytorioPlanetSpec,
+  CapytorioQualitySpec,
   CapytorioRecipeId,
   CapytorioRecipeSpec,
+  CapytorioResearchTrigger,
+  CapytorioSausageDogSpec,
+  CapytorioSolidResult,
   CapytorioTechId,
   CapytorioTechSpec,
 } from './CapytorioData';
@@ -444,7 +452,15 @@ function getTable(tbl: LuaTableValue, key: string): LuaTableValue | undefined {
 
 function parseItemAmountEntry(
   entry: LuaVal
-): { item: CapytorioItemId; count: number; entryType: 'item' | 'fluid'; temperature?: number } | null {
+): {
+  item: CapytorioItemId;
+  count: number;
+  entryType: 'item' | 'fluid';
+  temperature?: number;
+  probability?: number;
+  sharedProbabilityMin?: number;
+  sharedProbabilityMax?: number;
+} | null {
   if (!isTable(entry)) return null;
   const rawName = getString(entry, 'name') ?? (typeof entry.array[0] === 'string' ? entry.array[0] : undefined);
   if (!rawName) return null;
@@ -453,6 +469,16 @@ function parseItemAmountEntry(
   const rawType = getString(entry, 'type')?.trim().toLowerCase();
   const entryType: 'item' | 'fluid' = rawType === 'fluid' ? 'fluid' : 'item';
   const temperature = getNumber(entry, 'temperature');
+  const sharedProbTbl = getTable(entry, 'shared_probability');
+  const sharedMin = sharedProbTbl ? getNumber(sharedProbTbl, 'min') : undefined;
+  const sharedMax = sharedProbTbl ? getNumber(sharedProbTbl, 'max') : undefined;
+  const explicitProb = getNumber(entry, 'probability');
+  const probability =
+    explicitProb !== undefined
+      ? explicitProb
+      : sharedMin !== undefined && sharedMax !== undefined
+        ? Math.max(0, +(sharedMax - sharedMin).toFixed(4))
+        : undefined;
   let amt = getNumber(entry, 'amount') ?? (typeof entry.array[1] === 'number' ? entry.array[1] : undefined);
   if (amt === undefined) {
     const minAmt = getNumber(entry, 'amount_min');
@@ -462,9 +488,15 @@ function parseItemAmountEntry(
     }
   }
   const count = Math.max(1, Math.round(amt ?? 1));
-  return temperature !== undefined
-    ? { item, count, entryType, temperature }
-    : { item, count, entryType };
+  return {
+    item,
+    count,
+    entryType,
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(probability !== undefined ? { probability } : {}),
+    ...(sharedMin !== undefined ? { sharedProbabilityMin: sharedMin } : {}),
+    ...(sharedMax !== undefined ? { sharedProbabilityMax: sharedMax } : {}),
+  };
 }
 
 function formatProceduralTitle(id: string): string {
@@ -861,55 +893,602 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   electromagnetic_science_pack: { id: 'electromagnetic_science_pack', name: 'Electromagnetic science pack', shortName: 'Cyan sci', category: 'science', shape: 'science', colorHex: 0xe879f9, cssColor: '#e879f9' },
 };
 
-export interface ParsedCapytorioLuaCatalog {
-  recipes: CapytorioRecipeSpec[];
-  techs: CapytorioTechSpec[];
-  items: Record<string, CapytorioItemMeta>;
+export interface CapytorioRawLuaPacks {
+  itemsLua?: string;
+  fluidsLua?: string;
+  entitiesLua?: string;
+  recipesBaseLua?: string;
+  recipesSpaceAgeLua?: string;
+  technologiesBaseLua?: string;
+  technologiesSpaceAgeLua?: string;
+  planetsLua?: string;
+  qualityLua?: string;
+  sausageDogsLua?: string;
 }
 
-export function parseCapytorioLuaCatalog(
-  recipeLuaSource: string,
-  technologyLuaSource: string
+export interface ParsedCapytorioLuaCatalog {
+  /** Active playable recipes (all live non-synthesized recipes, or custom override recipes) */
+  recipes: CapytorioRecipeSpec[];
+  /** Complete Factorio 2.1.25 + Space Age + synthesized barrel/recycling recipes */
+  allRecipes: CapytorioRecipeSpec[];
+  /** Dynamically synthesized barrel and recycler recipes */
+  synthesizedRecipes: CapytorioRecipeSpec[];
+  /** Active playable technologies */
+  techs: CapytorioTechSpec[];
+  /** Complete Factorio 2.1.25 + Space Age technologies */
+  allTechs: CapytorioTechSpec[];
+  items: Record<string, CapytorioItemMeta>;
+  fluids: Record<string, CapytorioFluidSpec>;
+  entities: Record<string, CapytorioEntityCatalogEntry>;
+  planets: CapytorioPlanetSpec[];
+  qualities: CapytorioQualitySpec[];
+  sausageDogs: CapytorioSausageDogSpec[];
+}
+
+function normalizeCatalogStatus(raw?: string): CapytorioCatalogStatus {
+  return raw?.trim().toLowerCase() === 'upcoming' ? 'upcoming' : 'live';
+}
+
+function normalizeItemShapeAlias(raw: string | undefined, id: string, category: CapytorioItemMeta['category']): CapytorioItemShape {
+  const s = raw?.trim().toLowerCase();
+  if (s && (CAPYTORIO_ITEM_SHAPES as readonly string[]).includes(s)) {
+    return s as CapytorioItemShape;
+  }
+  if (s === 'beam') return 'brick';
+  if (s === 'flask') return 'barrel';
+  if (s === 'rod' || s === 'wire') return 'coil';
+  if (s === 'cell') return 'battery';
+  if (s === 'motor' || s === 'drone') return 'engine';
+  if (s === 'rocket') return 'module';
+  return resolveCapytorioItemShape(id, category);
+}
+
+function cssToHexNumber(css: string | undefined, fallback: number): number {
+  if (!css || !css.startsWith('#')) return fallback;
+  const parsed = Number.parseInt(css.slice(1), 16);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function parseColorHexFromTable(tbl: LuaTableValue | undefined, fallback: number): number {
+  if (!tbl || tbl.array.length < 3) return fallback;
+  const rRaw = typeof tbl.array[0] === 'number' ? tbl.array[0] : 0;
+  const gRaw = typeof tbl.array[1] === 'number' ? tbl.array[1] : 0;
+  const bRaw = typeof tbl.array[2] === 'number' ? tbl.array[2] : 0;
+  const maxVal = Math.max(rRaw, gRaw, bRaw);
+  const scale = maxVal <= 1.0 ? 255 : 1;
+  const r = Math.max(0, Math.min(255, Math.round(rRaw * scale)));
+  const g = Math.max(0, Math.min(255, Math.round(gRaw * scale)));
+  const b = Math.max(0, Math.min(255, Math.round(bRaw * scale)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function hexNumToCss(hex: number): string {
+  return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+function parsePowerKwString(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.trim().match(/^([\d.]+)\s*(gw|mw|kw|w)$/i);
+  if (!m) return undefined;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val)) return undefined;
+  const unit = m[2].toLowerCase();
+  if (unit === 'gw') return val * 1_000_000;
+  if (unit === 'mw') return val * 1_000;
+  if (unit === 'kw') return val;
+  return val / 1_000;
+}
+
+function parseStringArray(tbl: LuaTableValue | undefined): string[] {
+  if (!tbl) return [];
+  const out: string[] = [];
+  for (let i = 0; i < tbl.array.length; i++) {
+    const v = tbl.array[i];
+    if (typeof v === 'string' && v.trim()) {
+      out.push(v.trim());
+    }
+  }
+  return out;
+}
+
+function parseExtendPrototypes(luaSrc: string | undefined): LuaTableValue[] {
+  if (!luaSrc || !luaSrc.trim()) return [];
+  const parser = new LuaDataExtendParser(tokenizeLua(luaSrc));
+  const tables = parser.extractExtendTables();
+  const out: LuaTableValue[] = [];
+  for (let i = 0; i < tables.length; i++) {
+    const arr = tables[i].array;
+    for (let j = 0; j < arr.length; j++) {
+      const entry = arr[j];
+      if (isTable(entry)) out.push(entry);
+    }
+  }
+  return out;
+}
+
+const NON_REVERSIBLE_RECYCLER_CATEGORIES = new Set<string>([
+  'smelting',
+  'chemistry',
+  'oil-processing',
+  'centrifuging',
+  'crushing',
+  'organic',
+  'organic-or-hand-crafting',
+  'organic-or-chemistry',
+  'cryogenics',
+  'chemistry-or-cryogenics',
+  'metallurgy',
+  'recycling',
+  'rocket-building',
+]);
+
+function synthesizeBarrelPrototypes(
+  fluids: Record<string, CapytorioFluidSpec>,
+  items: Record<string, CapytorioItemMeta>,
+  existingRecipeIds: Set<string>
+): CapytorioRecipeSpec[] {
+  const out: CapytorioRecipeSpec[] = [];
+  for (const fluid of Object.values(fluids)) {
+    if (fluid.autoBarrel === false) continue;
+    const barrelItemId = `${fluid.id}_barrel`;
+    if (!items[barrelItemId]) {
+      items[barrelItemId] = {
+        id: barrelItemId,
+        name: `${fluid.name} barrel`,
+        shortName: `${fluid.shortName.slice(0, 7)} brl`,
+        category: 'intermediate',
+        shape: 'barrel',
+        colorHex: fluid.colorHex,
+        cssColor: fluid.cssColor,
+        stackSize: 10,
+        weightGrams: 10000,
+        status: 'upcoming',
+        synthesizedBarrelFluid: fluid.id,
+      };
+    }
+    const fillId = `fill_${fluid.id}_barrel`;
+    if (!existingRecipeIds.has(fillId)) {
+      existingRecipeIds.add(fillId);
+      out.push({
+        id: fillId,
+        name: `Fill ${fluid.name.toLowerCase()} barrel`,
+        station: 'assembler',
+        craftingCategory: 'crafting-with-fluid',
+        group: 'intermediate',
+        ingredients: [{ item: 'barrel', count: 1 }],
+        fluidIngredients: [{ fluid: fluid.id, amount: 50 }],
+        result: barrelItemId,
+        resultCount: 1,
+        craftTimeSec: 0.2,
+        unlockedByDefault: false,
+        requiredTechId: 'fluid_handling',
+        pocketCraftable: false,
+        status: 'upcoming',
+        synthesizedKind: 'barrel',
+        autoRecycle: false,
+      });
+    }
+    const emptyId = `empty_${fluid.id}_barrel`;
+    if (!existingRecipeIds.has(emptyId)) {
+      existingRecipeIds.add(emptyId);
+      out.push({
+        id: emptyId,
+        name: `Empty ${fluid.name.toLowerCase()} barrel`,
+        station: 'assembler',
+        craftingCategory: 'crafting-with-fluid',
+        group: 'intermediate',
+        ingredients: [{ item: barrelItemId, count: 1 }],
+        result: 'barrel',
+        resultCount: 1,
+        fluidResults: [{ fluid: fluid.id, amount: 50 }],
+        craftTimeSec: 0.2,
+        unlockedByDefault: false,
+        requiredTechId: 'fluid_handling',
+        pocketCraftable: false,
+        status: 'upcoming',
+        synthesizedKind: 'barrel',
+        autoRecycle: false,
+      });
+    }
+  }
+  return out;
+}
+
+function synthesizeRecyclerRecipes(
+  items: Record<string, CapytorioItemMeta>,
+  explicitRecipes: CapytorioRecipeSpec[],
+  existingRecipeIds: Set<string>
+): CapytorioRecipeSpec[] {
+  const out: CapytorioRecipeSpec[] = [];
+  const recipeByPrimaryResult = new Map<string, CapytorioRecipeSpec>();
+  for (let i = 0; i < explicitRecipes.length; i++) {
+    const rec = explicitRecipes[i];
+    if (!recipeByPrimaryResult.has(rec.result) && rec.synthesizedKind !== 'barrel') {
+      recipeByPrimaryResult.set(rec.result, rec);
+    }
+  }
+
+  for (const meta of Object.values(items)) {
+    if (meta.isFluid || meta.synthesizedBarrelFluid) continue;
+    const recycleId = `${meta.id}_recycling`;
+    if (existingRecipeIds.has(recycleId)) continue;
+
+    const sourceRec = recipeByPrimaryResult.get(meta.id);
+    if (sourceRec && sourceRec.autoRecycle === false) {
+      // Non-reversible recipe (smelting/chemistry/multi-output/explicit exception) recycles into itself at 25%
+      existingRecipeIds.add(recycleId);
+      out.push({
+        id: recycleId,
+        name: `${meta.name} recycling`,
+        station: 'assembler',
+        craftingCategory: 'recycling',
+        group: 'intermediate',
+        ingredients: [{ item: meta.id, count: 1 }],
+        result: meta.id,
+        resultCount: 1,
+        solidResults: [{ item: meta.id, count: 1, probability: 0.25 }],
+        craftTimeSec: 0.03,
+        unlockedByDefault: false,
+        requiredTechId: 'recycling',
+        pocketCraftable: false,
+        status: 'upcoming',
+        synthesizedKind: 'recycling',
+        autoRecycle: false,
+      });
+      continue;
+    }
+
+    const canReverseIngredients =
+      sourceRec &&
+      sourceRec.ingredients.length > 0 &&
+      (!sourceRec.fluidResults || sourceRec.fluidResults.length === 0) &&
+      (!sourceRec.solidResults || sourceRec.solidResults.length <= 1) &&
+      !NON_REVERSIBLE_RECYCLER_CATEGORIES.has(sourceRec.craftingCategory ?? 'crafting');
+
+    const solidResults: CapytorioSolidResult[] = [];
+    if (canReverseIngredients && sourceRec) {
+      const divisor = 4 * Math.max(1, sourceRec.resultCount);
+      for (let i = 0; i < sourceRec.ingredients.length; i++) {
+        const ing = sourceRec.ingredients[i];
+        const expected = ing.count / divisor;
+        const whole = Math.floor(expected);
+        const frac = +(expected - whole).toFixed(4);
+        if (whole >= 1) {
+          solidResults.push({ item: ing.item, count: whole, probability: 1 });
+        }
+        if (frac > 0.0001) {
+          solidResults.push({ item: ing.item, count: 1, probability: frac });
+        }
+      }
+    }
+
+    if (solidResults.length === 0) {
+      solidResults.push({ item: meta.id, count: 1, probability: 0.25 });
+    }
+
+    existingRecipeIds.add(recycleId);
+    out.push({
+      id: recycleId,
+      name: `${meta.name} recycling`,
+      station: 'assembler',
+      craftingCategory: 'recycling',
+      group: 'intermediate',
+      ingredients: [{ item: meta.id, count: 1 }],
+      result: solidResults[0].item,
+      resultCount: solidResults[0].count,
+      solidResults,
+      craftTimeSec: +(Math.max(0.03, (sourceRec?.craftTimeSec ?? 0.5) / 16)).toFixed(2),
+      unlockedByDefault: false,
+      requiredTechId: 'recycling',
+      pocketCraftable: false,
+      status: 'upcoming',
+      synthesizedKind: 'recycling',
+      autoRecycle: false,
+    });
+  }
+
+  return out;
+}
+
+export function parseCapytorioLuaPackBundle(
+  packs: CapytorioRawLuaPacks,
+  options?: { isCustomOverride?: boolean; synthesizeExtras?: boolean }
 ): ParsedCapytorioLuaCatalog {
-  const items: Record<string, CapytorioItemMeta> = { ...CURATED_CAPYTORIO_ITEMS };
-  const ensureItem = (id: CapytorioItemId) => {
+  const isCustomOverride = Boolean(options?.isCustomOverride);
+  const synthesizeExtras = options?.synthesizeExtras !== false;
+
+  const items: Record<string, CapytorioItemMeta> = {};
+  for (const [k, v] of Object.entries(CURATED_CAPYTORIO_ITEMS)) {
+    items[k] = { ...v, status: 'live' };
+  }
+
+  const ensureItem = (id: CapytorioItemId, status: CapytorioCatalogStatus = 'live') => {
     if (id && !items[id]) {
-      items[id] = createProceduralItemMeta(id);
+      items[id] = { ...createProceduralItemMeta(id), status };
     }
   };
 
-  // 1. Parse technologies first so recipe unlock effects can link cleanly
-  const techParser = new LuaDataExtendParser(tokenizeLua(technologyLuaSource));
-  const techExtendTables = techParser.extractExtendTables();
-  const techs: CapytorioTechSpec[] = [];
-  const recipeUnlockedByTech = new Map<string, CapytorioTechId>();
+  // 1. Parse fluids.lua
+  const fluids: Record<string, CapytorioFluidSpec> = {};
+  for (const protoVal of parseExtendPrototypes(packs.fluidsLua)) {
+    if (getString(protoVal, 'type') !== 'fluid') continue;
+    const rawName = getString(protoVal, 'name');
+    if (!rawName) continue;
+    const id = normalizeFactorioId(rawName) as CapytorioFluidId;
+    const baseHex = parseColorHexFromTable(getTable(protoVal, 'base_color'), 0x38bdf8);
+    const cssColor = getString(protoVal, 'css_color') ?? hexNumToCss(baseHex);
+    const colorHex = cssToHexNumber(cssColor, baseHex);
+    const status = normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
+    const name = getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id);
+    const shortName = getString(protoVal, 'short_name') ?? formatProceduralShortName(id);
+    const spec: CapytorioFluidSpec = {
+      id,
+      name,
+      shortName,
+      defaultTemperature: getNumber(protoVal, 'default_temperature') ?? 15,
+      maxTemperature: getNumber(protoVal, 'max_temperature') ?? 100,
+      heatCapacity: getString(protoVal, 'heat_capacity') ?? '0.2kJ',
+      colorHex,
+      cssColor,
+      autoBarrel: getBoolean(protoVal, 'auto_barrel') ?? true,
+      status,
+      description: getString(protoVal, 'description'),
+    };
+    fluids[id] = spec;
+    items[id] = {
+      ...(items[id] ?? createProceduralItemMeta(id)),
+      id,
+      name,
+      shortName,
+      category: id === 'crude_oil' ? 'ore' : 'intermediate',
+      shape: 'barrel',
+      isFluid: true,
+      colorHex,
+      cssColor,
+      status,
+    };
+  }
 
-  for (const extendTbl of techExtendTables) {
-    for (const protoVal of extendTbl.array) {
-      if (!isTable(protoVal)) continue;
+  // 2. Parse items.lua
+  const ITEM_PROTO_TYPES = new Set([
+    'item',
+    'tool',
+    'ammo',
+    'armor',
+    'capsule',
+    'module',
+    'rail-planner',
+    'item-with-entity-data',
+  ]);
+  for (const protoVal of parseExtendPrototypes(packs.itemsLua)) {
+    const pType = getString(protoVal, 'type') ?? '';
+    if (!ITEM_PROTO_TYPES.has(pType)) continue;
+    const rawName = getString(protoVal, 'name');
+    if (!rawName) continue;
+    const id = normalizeFactorioId(rawName);
+    if (!id || id === 'rocket_control_unit') continue;
+    const existing = items[id];
+    const rawCat = getString(protoVal, 'category') as CapytorioItemMeta['category'] | undefined;
+    const category = rawCat ?? existing?.category ?? inferProceduralCategory(id);
+    const cssColor = getString(protoVal, 'css_color') ?? existing?.cssColor ?? '#94a3b8';
+    const colorHex = cssToHexNumber(cssColor, existing?.colorHex ?? 0x94a3b8);
+    const status = normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
+    const fuelCategories = parseStringArray(getTable(protoVal, 'fuel_categories'));
+    const spoilResultRaw = getString(protoVal, 'spoil_result');
+    items[id] = {
+      ...(existing ?? createProceduralItemMeta(id)),
+      id,
+      name: getString(protoVal, 'capytorio_label') ?? existing?.name ?? formatProceduralTitle(id),
+      shortName: getString(protoVal, 'short_name') ?? existing?.shortName ?? formatProceduralShortName(id),
+      category,
+      shape: normalizeItemShapeAlias(getString(protoVal, 'shape'), id, category),
+      colorHex,
+      cssColor,
+      stackSize: getNumber(protoVal, 'stack_size') ?? existing?.stackSize,
+      weightGrams: getNumber(protoVal, 'weight') ?? existing?.weightGrams,
+      fuelValue: getString(protoVal, 'fuel_value') ?? existing?.fuelValue,
+      ...(fuelCategories.length > 0 ? { fuelCategories } : {}),
+      spoilTicks: getNumber(protoVal, 'spoil_ticks') ?? existing?.spoilTicks,
+      ...(spoilResultRaw ? { spoilResult: normalizeFactorioId(spoilResultRaw) } : {}),
+      status,
+    };
+  }
+
+  // 3. Parse entities.lua
+  const entities: Record<string, CapytorioEntityCatalogEntry> = {};
+  for (const protoVal of parseExtendPrototypes(packs.entitiesLua)) {
+    const entityType = getString(protoVal, 'type');
+    const rawName = getString(protoVal, 'name');
+    if (!entityType || !rawName) continue;
+    const id = normalizeFactorioId(rawName);
+    if (!id) continue;
+    const fpTbl = getTable(protoVal, 'footprint');
+    const width = fpTbl && typeof fpTbl.array[0] === 'number' ? Math.max(1, Math.round(fpTbl.array[0])) : 1;
+    const height = fpTbl && typeof fpTbl.array[1] === 'number' ? Math.max(1, Math.round(fpTbl.array[1])) : 1;
+    const status = normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
+    const rawCat = getString(protoVal, 'category') as CapytorioItemMeta['category'] | undefined;
+    const category = rawCat ?? items[id]?.category ?? inferProceduralCategory(id);
+    const name = getString(protoVal, 'capytorio_label') ?? items[id]?.name ?? formatProceduralTitle(id);
+    const heatingStr = getString(protoVal, 'heating_energy');
+    const entry: CapytorioEntityCatalogEntry = {
+      id,
+      entityType,
+      name,
+      category,
+      footprint: { width, height },
+      status,
+      description: getString(protoVal, 'description') ?? `${name} (${width}×${height}).`,
+      energyUsage: getString(protoVal, 'energy_usage'),
+      powerSupply: getString(protoVal, 'power_supply'),
+      energyCapacity: getString(protoVal, 'energy_capacity'),
+      heatingEnergy: heatingStr,
+      heatingEnergyKw: parsePowerKwString(heatingStr),
+      craftingSpeed: getNumber(protoVal, 'crafting_speed'),
+      miningSpeed: getNumber(protoVal, 'mining_speed'),
+      beltSpeed: getNumber(protoVal, 'belt_speed'),
+      pumpingSpeed: getNumber(protoVal, 'pumping_speed'),
+      moduleSlots: getNumber(protoVal, 'module_slots'),
+      inventorySize: getNumber(protoVal, 'inventory_size'),
+      fluidCapacity: getNumber(protoVal, 'fluid_capacity'),
+      maxDistance: getNumber(protoVal, 'max_distance'),
+      supplyArea: getNumber(protoVal, 'supply_area'),
+      wireReach: getNumber(protoVal, 'wire_reach'),
+      range: getNumber(protoVal, 'range'),
+      baseProductivity: getNumber(protoVal, 'base_productivity'),
+      sciencePackDrain: getNumber(protoVal, 'science_pack_drain'),
+      rocketPartsRequired: getNumber(protoVal, 'rocket_parts_required'),
+      payloadWeightKg: getNumber(protoVal, 'payload_weight_kg'),
+      craftingCategories: parseStringArray(getTable(protoVal, 'crafting_categories')),
+      stackSize: getNumber(protoVal, 'stack_size'),
+    };
+    entities[id] = entry;
+    if (!items[id]) {
+      const baseMeta = createProceduralItemMeta(id);
+      items[id] = {
+        ...baseMeta,
+        name,
+        category,
+        stackSize: entry.stackSize,
+        status,
+      };
+    } else if (items[id].status !== 'live' && status === 'live') {
+      items[id].status = 'live';
+    } else if (!items[id].stackSize && entry.stackSize) {
+      items[id].stackSize = entry.stackSize;
+    }
+  }
+
+  // 4. Parse planets.lua
+  const planets: CapytorioPlanetSpec[] = [];
+  for (const protoVal of parseExtendPrototypes(packs.planetsLua)) {
+    const pType = getString(protoVal, 'type');
+    if (pType !== 'planet' && pType !== 'space-location') continue;
+    const rawName = getString(protoVal, 'name');
+    if (!rawName) continue;
+    const id = normalizeFactorioId(rawName);
+    const enemyRaw = getString(protoVal, 'enemy_faction');
+    const reqTechRaw = getString(protoVal, 'required_tech');
+    planets.push({
+      id,
+      kind: pType === 'planet' ? 'planet' : 'space_location',
+      name: getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id),
+      subtitle: getString(protoVal, 'subtitle') ?? 'CapySol Celestial Body',
+      status: normalizeCatalogStatus(getString(protoVal, 'capytorio_status')),
+      distance: getNumber(protoVal, 'distance') ?? 15,
+      orientation: getNumber(protoVal, 'orientation') ?? 0,
+      gravity: getNumber(protoVal, 'gravity') ?? 0,
+      pressure: getNumber(protoVal, 'pressure') ?? 0,
+      magneticField: getNumber(protoVal, 'magnetic_field') ?? 0,
+      solarPowerPct: getNumber(protoVal, 'solar_power') ?? 100,
+      dayNightCycleSec: getNumber(protoVal, 'day_night_cycle_sec') ?? 0,
+      cssColor: getString(protoVal, 'css_color') ?? '#38bdf8',
+      resources: parseStringArray(getTable(protoVal, 'resources')).map(normalizeFactorioId),
+      enemyFactionId: enemyRaw ? normalizeFactorioId(enemyRaw) : null,
+      requiredTechId: reqTechRaw ? normalizeFactorioId(reqTechRaw) : undefined,
+      description: getString(protoVal, 'description') ?? '',
+    });
+  }
+
+  // 5. Parse quality.lua
+  const qualities: CapytorioQualitySpec[] = [];
+  for (const protoVal of parseExtendPrototypes(packs.qualityLua)) {
+    if (getString(protoVal, 'type') !== 'quality') continue;
+    const rawName = getString(protoVal, 'name');
+    if (!rawName) continue;
+    const id = normalizeFactorioId(rawName);
+    const colorHex = parseColorHexFromTable(getTable(protoVal, 'color'), 0xb4b4b4);
+    const cssColor = getString(protoVal, 'css_color') ?? hexNumToCss(colorHex);
+    const nextRaw = getString(protoVal, 'next');
+    const reqTechRaw = getString(protoVal, 'required_tech');
+    const level = getNumber(protoVal, 'level') ?? 0;
+    qualities.push({
+      id,
+      name: getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id),
+      status: normalizeCatalogStatus(getString(protoVal, 'capytorio_status')),
+      level,
+      statMultiplier: getNumber(protoVal, 'stat_multiplier') ?? +(1 + 0.3 * level).toFixed(2),
+      colorHex,
+      cssColor,
+      nextId: nextRaw ? normalizeFactorioId(nextRaw) : undefined,
+      nextProbability: getNumber(protoVal, 'next_probability'),
+      chainProbability: getNumber(protoVal, 'chain_probability'),
+      beaconPowerUsageMultiplier: getNumber(protoVal, 'beacon_power_usage_multiplier') ?? 1.0,
+      miningDrillResourceDrainMultiplier: getNumber(protoVal, 'mining_drill_resource_drain_multiplier') ?? 1.0,
+      sciencePackDrainMultiplier: getNumber(protoVal, 'science_pack_drain_multiplier') ?? 1.0,
+      requiredTechId: reqTechRaw ? normalizeFactorioId(reqTechRaw) : undefined,
+      description: getString(protoVal, 'description') ?? '',
+    });
+  }
+
+  // 6. Parse sausage-dogs.lua
+  const sausageDogs: CapytorioSausageDogSpec[] = [];
+  for (const protoVal of parseExtendPrototypes(packs.sausageDogsLua)) {
+    const pType = getString(protoVal, 'type');
+    if (pType !== 'sausage-dog' && pType !== 'sausage-dog-kennel') continue;
+    const rawName = getString(protoVal, 'name');
+    if (!rawName) continue;
+    const id = normalizeFactorioId(rawName);
+    const fpTbl = getTable(protoVal, 'footprint');
+    const resTbl = getTable(protoVal, 'resistances');
+    const resistances: Record<string, number> = {};
+    if (resTbl) {
+      for (const [rk, rv] of Object.entries(resTbl.map)) {
+        if (typeof rv === 'number') resistances[rk] = rv;
+      }
+    }
+    sausageDogs.push({
+      id,
+      kind: pType === 'sausage-dog-kennel' ? 'kennel' : 'dog',
+      name: getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id),
+      status: normalizeCatalogStatus(getString(protoVal, 'capytorio_status')),
+      planetId: normalizeFactorioId(getString(protoVal, 'planet') ?? 'nauvis'),
+      cssColor: getString(protoVal, 'css_color') ?? '#d97706',
+      naturalSegments: getNumber(protoVal, 'natural_segments'),
+      maxSegments: getNumber(protoVal, 'max_segments'),
+      segmentHp: getNumber(protoVal, 'segment_hp') ?? 35,
+      moveSpeed: getNumber(protoVal, 'move_speed'),
+      footprint:
+        fpTbl && typeof fpTbl.array[0] === 'number' && typeof fpTbl.array[1] === 'number'
+          ? { width: Math.round(fpTbl.array[0]), height: Math.round(fpTbl.array[1]) }
+          : undefined,
+      jamsRegularBelts: getBoolean(protoVal, 'jams_regular_belts') ?? false,
+      sucksThroughUndergroundBelts: getBoolean(protoVal, 'sucks_through_underground_belts') ?? false,
+      squeezesThroughSplitters: getBoolean(protoVal, 'squeezes_through_splitters') ?? false,
+      kennelCooldownSec: getNumber(protoVal, 'kennel_cooldown_sec') ?? 45,
+      resistances,
+      description: getString(protoVal, 'description') ?? '',
+    });
+  }
+
+  // 7. Parse technologies (Base + Space Age) so recipe unlock effects link cleanly
+  const allTechs: CapytorioTechSpec[] = [];
+  const seenTechIds = new Set<string>();
+  const recipeUnlockedByTech = new Map<string, CapytorioTechId>();
+  const techSources = [packs.technologiesBaseLua, packs.technologiesSpaceAgeLua];
+
+  for (const techSrc of techSources) {
+    for (const protoVal of parseExtendPrototypes(techSrc)) {
       if (getString(protoVal, 'type') !== 'technology') continue;
       const rawTechId = getString(protoVal, 'name');
       if (!rawTechId) continue;
       const id = normalizeFactorioId(rawTechId);
+      if (!id || seenTechIds.has(id)) continue;
+      seenTechIds.add(id);
 
-      // Parse prerequisites
-      const prereqTbl = getTable(protoVal, 'prerequisites');
-      const prerequisites: CapytorioTechId[] = [];
-      if (prereqTbl) {
-        for (const pv of prereqTbl.array) {
-          if (typeof pv === 'string' && pv.trim()) {
-            prerequisites.push(normalizeFactorioId(pv));
-          }
-        }
-      }
+      const status: CapytorioCatalogStatus = isCustomOverride
+        ? 'live'
+        : normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
 
-      // Parse effects (unlock-recipe)
+      const prerequisites = parseStringArray(getTable(protoVal, 'prerequisites')).map(normalizeFactorioId);
       const unlockedList: string[] = [];
+      const unlocksSpaceLocations: string[] = [];
+      const unlocksQualities: string[] = [];
       const effectsTbl = getTable(protoVal, 'effects');
       if (effectsTbl) {
         for (const ev of effectsTbl.array) {
           if (!isTable(ev)) continue;
-          if (getString(ev, 'type') === 'unlock-recipe') {
+          const evType = getString(ev, 'type');
+          if (evType === 'unlock-recipe') {
             const recName = getString(ev, 'recipe');
             if (recName) {
               const normRec = normalizeFactorioId(recName);
@@ -918,13 +1497,19 @@ export function parseCapytorioLuaCatalog(
                 recipeUnlockedByTech.set(normRec, id);
               }
             }
+          } else if (evType === 'unlock-space-location') {
+            const loc = getString(ev, 'space_location');
+            if (loc) unlocksSpaceLocations.push(normalizeFactorioId(loc));
+          } else if (evType === 'unlock-quality') {
+            const q = getString(ev, 'quality');
+            if (q) unlocksQualities.push(normalizeFactorioId(q));
           }
         }
       }
 
-      // Parse unit { count, ingredients, time }
       const cost: Partial<Record<CapytorioItemId, number>> = {};
       const unitTbl = getTable(protoVal, 'unit');
+      const countFormula = unitTbl ? getString(unitTbl, 'count_formula') : undefined;
       if (unitTbl) {
         const unitCount = Math.max(1, Math.round(getNumber(unitTbl, 'count') ?? 1));
         const unitIngTbl = getTable(unitTbl, 'ingredients');
@@ -932,9 +1517,27 @@ export function parseCapytorioLuaCatalog(
           for (const entry of unitIngTbl.array) {
             const parsed = parseItemAmountEntry(entry);
             if (!parsed) continue;
-            ensureItem(parsed.item);
+            ensureItem(parsed.item, status);
             cost[parsed.item] = (cost[parsed.item] ?? 0) + parsed.count * unitCount;
           }
+        }
+      }
+
+      const triggerTbl = getTable(protoVal, 'research_trigger');
+      let researchTrigger: CapytorioResearchTrigger | undefined;
+      if (triggerTbl) {
+        const tType = getString(triggerTbl, 'type');
+        if (tType) {
+          const tItem = getString(triggerTbl, 'item');
+          const tEntity = getString(triggerTbl, 'entity');
+          const tFluid = getString(triggerTbl, 'fluid');
+          researchTrigger = {
+            type: tType,
+            ...(tItem ? { item: normalizeFactorioId(tItem) } : {}),
+            ...(tEntity ? { entity: normalizeFactorioId(tEntity) } : {}),
+            ...(tFluid ? { fluid: normalizeFactorioId(tFluid) } : {}),
+            ...(getNumber(triggerTbl, 'count') !== undefined ? { count: getNumber(triggerTbl, 'count') } : {}),
+          };
         }
       }
 
@@ -956,7 +1559,7 @@ export function parseCapytorioLuaCatalog(
           ? `Unlocks ${unlockedList.map(formatProceduralTitle).join(', ')}`
           : `+${Math.round(getNumber(protoVal, 'reward_dna') ?? 8)} DNA reward`);
 
-      techs.push({
+      allTechs.push({
         id,
         name: label,
         subtitle,
@@ -964,26 +1567,34 @@ export function parseCapytorioLuaCatalog(
         prerequisites,
         effectSummary,
         repeatable: repeatable || undefined,
-        rewardDna: Math.max(1, Math.round(getNumber(protoVal, 'reward_dna') ?? (repeatable ? 15 : 4 + techs.length))),
+        rewardDna: Math.max(1, Math.round(getNumber(protoVal, 'reward_dna') ?? (repeatable ? 15 : 4 + allTechs.length))),
         rewardCoins: Math.max(0, Math.round(getNumber(protoVal, 'reward_coins') ?? 0)),
+        status,
+        ...(researchTrigger ? { researchTrigger } : {}),
+        ...(countFormula ? { countFormula } : {}),
+        ...(getBoolean(protoVal, 'essential') ? { essential: true } : {}),
+        ...(unlocksSpaceLocations.length > 0 ? { unlocksSpaceLocations } : {}),
+        ...(unlocksQualities.length > 0 ? { unlocksQualities } : {}),
       });
     }
   }
 
-  // 2. Parse recipes (handles top-level and Factorio `normal` nested variants, plus 1.1, 2.0 & 2.1 shapes)
-  const recParser = new LuaDataExtendParser(tokenizeLua(recipeLuaSource));
-  const recExtendTables = recParser.extractExtendTables();
-  const recipes: CapytorioRecipeSpec[] = [];
+  // 8. Parse recipes (Base + Space Age)
+  const explicitRecipes: CapytorioRecipeSpec[] = [];
   const seenRecipeIds = new Set<string>();
+  const recipeSources = [packs.recipesBaseLua, packs.recipesSpaceAgeLua];
 
-  for (const extendTbl of recExtendTables) {
-    for (const protoVal of extendTbl.array) {
-      if (!isTable(protoVal)) continue;
+  for (const recSrc of recipeSources) {
+    for (const protoVal of parseExtendPrototypes(recSrc)) {
       if (getString(protoVal, 'type') !== 'recipe') continue;
       const rawRecName = getString(protoVal, 'name');
       if (!rawRecName) continue;
       const id = normalizeFactorioId(rawRecName);
-      if (!id || seenRecipeIds.has(id)) continue;
+      if (!id || id === 'rocket_control_unit' || seenRecipeIds.has(id)) continue;
+
+      const status: CapytorioCatalogStatus = isCustomOverride
+        ? 'live'
+        : normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
 
       const normalTbl = getTable(protoVal, 'normal') ?? protoVal;
       const ingTbl = getTable(normalTbl, 'ingredients') ?? getTable(protoVal, 'ingredients');
@@ -994,7 +1605,7 @@ export function parseCapytorioLuaCatalog(
       for (const ingEntry of ingTbl.array) {
         const parsed = parseItemAmountEntry(ingEntry);
         if (!parsed) continue;
-        ensureItem(parsed.item);
+        ensureItem(parsed.item, status);
         if (parsed.entryType === 'fluid') {
           fluidIngredients.push({
             fluid: parsed.item as CapytorioFluidId,
@@ -1006,25 +1617,38 @@ export function parseCapytorioLuaCatalog(
       }
       if (ingredients.length === 0 && fluidIngredients.length === 0) continue;
 
-      // Extract solid primary result + any fluid results (supporting multi-fluid oil processing)
       let result: CapytorioItemId | undefined;
       let resultCount = 1;
+      const solidResults: CapytorioSolidResult[] = [];
       const fluidResults: CapytorioFluidResult[] = [];
       const resultsTbl = getTable(normalTbl, 'results') ?? getTable(protoVal, 'results');
       if (resultsTbl && resultsTbl.array.length > 0) {
         for (const resEntry of resultsTbl.array) {
           const parsedRes = parseItemAmountEntry(resEntry);
           if (!parsedRes) continue;
-          ensureItem(parsedRes.item);
+          ensureItem(parsedRes.item, status);
           if (parsedRes.entryType === 'fluid') {
             fluidResults.push({
               fluid: parsedRes.item as CapytorioFluidId,
               amount: parsedRes.count,
               ...(parsedRes.temperature !== undefined ? { temperature: parsedRes.temperature } : {}),
             });
-          } else if (!result) {
-            result = parsedRes.item;
-            resultCount = parsedRes.count;
+          } else {
+            solidResults.push({
+              item: parsedRes.item,
+              count: parsedRes.count,
+              ...(parsedRes.probability !== undefined ? { probability: parsedRes.probability } : {}),
+              ...(parsedRes.sharedProbabilityMin !== undefined
+                ? { sharedProbabilityMin: parsedRes.sharedProbabilityMin }
+                : {}),
+              ...(parsedRes.sharedProbabilityMax !== undefined
+                ? { sharedProbabilityMax: parsedRes.sharedProbabilityMax }
+                : {}),
+            });
+            if (!result) {
+              result = parsedRes.item;
+              resultCount = parsedRes.count;
+            }
           }
         }
         if (!result && fluidResults.length > 0) {
@@ -1040,10 +1664,11 @@ export function parseCapytorioLuaCatalog(
             1,
             Math.round(getNumber(normalTbl, 'result_count') ?? getNumber(protoVal, 'result_count') ?? 1)
           );
+          solidResults.push({ item: result, count: resultCount });
         }
       }
       if (!result) continue;
-      ensureItem(result);
+      ensureItem(result, status);
 
       const categoriesTbl = getTable(normalTbl, 'categories') ?? getTable(protoVal, 'categories');
       const categories: string[] = [];
@@ -1068,7 +1693,7 @@ export function parseCapytorioLuaCatalog(
       const hasFluidIO = fluidIngredients.length > 0 || fluidResults.length > 0;
       const station: 'furnace' | 'assembler' = isSmelting ? 'furnace' : 'assembler';
       const energyRequired = Math.max(
-        0.2,
+        0.03,
         getNumber(normalTbl, 'energy_required') ?? getNumber(protoVal, 'energy_required') ?? 0.5
       );
       const requiredTechId = recipeUnlockedByTech.get(id);
@@ -1076,11 +1701,12 @@ export function parseCapytorioLuaCatalog(
       const unlockedByDefault =
         explicitEnabled !== undefined ? explicitEnabled : requiredTechId ? false : true;
       const explicitPocket = getBoolean(protoVal, 'pocket_craftable');
-      const pocketCraftable = hasFluidIO
-        ? false
-        : explicitPocket !== undefined
-          ? explicitPocket
-          : station === 'assembler' && !isRocketBuilding && id !== 'rocket_part';
+      const pocketCraftable =
+        status === 'upcoming' || hasFluidIO
+          ? false
+          : explicitPocket !== undefined
+            ? explicitPocket
+            : station === 'assembler' && !isRocketBuilding && id !== 'rocket_part';
 
       const name =
         getString(protoVal, 'capytorio_label') ??
@@ -1106,8 +1732,26 @@ export function parseCapytorioLuaCatalog(
         group = 'combat';
       }
 
+      const surfCondTbl = getTable(protoVal, 'surface_conditions');
+      const surfaceConditions: Array<{ property: string; min?: number; max?: number }> = [];
+      if (surfCondTbl) {
+        for (const sc of surfCondTbl.array) {
+          if (!isTable(sc)) continue;
+          const prop = getString(sc, 'property');
+          if (!prop) continue;
+          surfaceConditions.push({
+            property: prop,
+            ...(getNumber(sc, 'min') !== undefined ? { min: getNumber(sc, 'min') } : {}),
+            ...(getNumber(sc, 'max') !== undefined ? { max: getNumber(sc, 'max') } : {}),
+          });
+        }
+      }
+
+      const allowProductivity = getBoolean(protoVal, 'allow_productivity');
+      const autoRecycle = getBoolean(protoVal, 'auto_recycle');
+
       seenRecipeIds.add(id);
-      recipes.push({
+      explicitRecipes.push({
         id,
         name,
         station,
@@ -1117,14 +1761,65 @@ export function parseCapytorioLuaCatalog(
         ...(fluidIngredients.length > 0 ? { fluidIngredients } : {}),
         result,
         resultCount,
+        ...(solidResults.length > 1 || solidResults.some((sr) => sr.probability !== undefined)
+          ? { solidResults }
+          : {}),
         ...(fluidResults.length > 0 ? { fluidResults } : {}),
         craftTimeSec: +energyRequired.toFixed(2),
         unlockedByDefault,
         requiredTechId,
         pocketCraftable,
+        status,
+        ...(allowProductivity !== undefined ? { allowProductivity } : {}),
+        ...(autoRecycle !== undefined ? { autoRecycle } : {}),
+        ...(surfaceConditions.length > 0 ? { surfaceConditions } : {}),
       });
     }
   }
 
-  return { recipes, techs, items };
+  // 9. Dynamically synthesize barrel & recycler recipes when full canonical packs are loaded
+  const synthesizedRecipes: CapytorioRecipeSpec[] = [];
+  if (synthesizeExtras && !isCustomOverride) {
+    if (Object.keys(fluids).length > 0) {
+      synthesizedRecipes.push(...synthesizeBarrelPrototypes(fluids, items, seenRecipeIds));
+    }
+    if (explicitRecipes.length > 0 && Object.keys(items).length > 0) {
+      synthesizedRecipes.push(...synthesizeRecyclerRecipes(items, explicitRecipes, seenRecipeIds));
+    }
+  }
+
+  const allRecipes = [...explicitRecipes, ...synthesizedRecipes];
+  const liveRecipes = isCustomOverride
+    ? explicitRecipes
+    : explicitRecipes.filter((r) => r.status !== 'upcoming');
+  const liveTechs = isCustomOverride
+    ? allTechs
+    : allTechs.filter((t) => t.status !== 'upcoming');
+
+  return {
+    recipes: liveRecipes,
+    allRecipes,
+    synthesizedRecipes,
+    techs: liveTechs,
+    allTechs,
+    items,
+    fluids,
+    entities,
+    planets,
+    qualities,
+    sausageDogs,
+  };
+}
+
+export function parseCapytorioLuaCatalog(
+  recipeLuaSource: string,
+  technologyLuaSource: string
+): ParsedCapytorioLuaCatalog {
+  return parseCapytorioLuaPackBundle(
+    {
+      recipesBaseLua: recipeLuaSource,
+      technologiesBaseLua: technologyLuaSource,
+    },
+    { isCustomOverride: true, synthesizeExtras: false }
+  );
 }

@@ -64,6 +64,13 @@ export function buildUnifiedInventory(
   for (let i = 0; i < catalogItems.length; i++) {
     const meta = catalogItems[i];
     if (seenIds.has(meta.id)) continue;
+    const ownedQty = snap.pocketItems[meta.id] ?? 0;
+    if (
+      ownedQty <= 0 &&
+      (meta.status === 'upcoming' || meta.isFluid || meta.synthesizedBarrelFluid)
+    ) {
+      continue;
+    }
     seenIds.add(meta.id);
     const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id];
     const fp = placeable ? getCapytorioFootprint(placeable.baseType, meta.id) : null;
@@ -74,7 +81,7 @@ export function buildUnifiedInventory(
       shortName: meta.shortName,
       category: meta.category,
       meta,
-      count: snap.pocketItems[meta.id] ?? 0,
+      count: ownedQty,
       placeable,
       footprint: fp ? `${fp.width}×${fp.height}` : undefined,
     });

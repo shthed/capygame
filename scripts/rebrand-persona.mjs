@@ -73,6 +73,7 @@ const TEXT_EXTENSIONS = new Set([
   '.svg',
   '.txt',
   '.webmanifest',
+  '.lua',
 ]);
 
 const TEXT_FILENAMES = new Set([
