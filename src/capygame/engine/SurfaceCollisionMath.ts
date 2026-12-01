@@ -970,5 +970,423 @@ export function stepUndergroundBeltTransit(
   return state;
 }
 
+/** Seconds the Capybara must stand idle in front of an idle inserter before getting playfully relocated. */
+export const CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC = 5.0;
+
+export type InserterHeroPickupPhase = 'idle' | 'reaching' | 'carrying' | 'returning';
+
+export interface InserterHeroPickupState {
+  active: boolean;
+  holdingHero: boolean;
+  phase: InserterHeroPickupPhase;
+  inserterId: number;
+  inserterGx: number;
+  inserterGz: number;
+  inserterDir: 0 | 1 | 2 | 3;
+  reachTiles: 1 | 2;
+  inserterOriginX: number;
+  inserterOriginZ: number;
+  pickupLocalX: number;
+  pickupLocalZ: number;
+  dropLocalX: number;
+  dropLocalZ: number;
+  dropWorldX: number;
+  dropWorldZ: number;
+  returnStartLocalX: number;
+  returnStartLocalY: number;
+  returnStartLocalZ: number;
+  startHeroX: number;
+  startHeroZ: number;
+  startHeroYaw: number;
+  speedMult: number;
+  phaseProgress: number;
+  elapsedSec: number;
+  maxDurationSec: number;
+  /** Inserter-local wrist target (-Z = forward, +X = right) driving CapytorioMeshBuilder IK 1:1. */
+  armLocalX: number;
+  armLocalY: number;
+  armLocalZ: number;
+  jawClamped: boolean;
+  /** Capytorio local hero position and playful dangling pose while lifted by the inserter. */
+  heroLocalX: number;
+  heroLocalZ: number;
+  heroOffsetY: number;
+  heroYaw: number;
+  heroPitchRad: number;
+  heroRollRad: number;
+  heroHeadPitchRad: number;
+  heroEarFlapRad: number;
+  justGrabbed: boolean;
+  justDropped: boolean;
+  justAborted: boolean;
+}
+
+export function createInserterHeroPickupState(): InserterHeroPickupState {
+  return {
+    active: false,
+    holdingHero: false,
+    phase: 'idle',
+    inserterId: -1,
+    inserterGx: 0,
+    inserterGz: 0,
+    inserterDir: 0,
+    reachTiles: 1,
+    inserterOriginX: 0,
+    inserterOriginZ: 0,
+    pickupLocalX: 0,
+    pickupLocalZ: 1.45,
+    dropLocalX: 0,
+    dropLocalZ: -1.8,
+    dropWorldX: 0,
+    dropWorldZ: 0,
+    returnStartLocalX: 0,
+    returnStartLocalY: 0.96,
+    returnStartLocalZ: 1.45,
+    startHeroX: 0,
+    startHeroZ: 0,
+    startHeroYaw: 0,
+    speedMult: 1,
+    phaseProgress: 0,
+    elapsedSec: 0,
+    maxDurationSec: 2.8,
+    armLocalX: 0,
+    armLocalY: 0.96,
+    armLocalZ: 1.45,
+    jawClamped: false,
+    heroLocalX: 0,
+    heroLocalZ: 0,
+    heroOffsetY: 0,
+    heroYaw: 0,
+    heroPitchRad: 0,
+    heroRollRad: 0,
+    heroHeadPitchRad: 0,
+    heroEarFlapRad: 0,
+    justGrabbed: false,
+    justDropped: false,
+    justAborted: false,
+  };
+}
+
+export function resetInserterHeroPickupState(
+  state: InserterHeroPickupState
+): InserterHeroPickupState {
+  state.active = false;
+  state.holdingHero = false;
+  state.phase = 'idle';
+  state.inserterId = -1;
+  state.phaseProgress = 0;
+  state.elapsedSec = 0;
+  state.jawClamped = false;
+  state.heroOffsetY = 0;
+  state.heroPitchRad = 0;
+  state.heroRollRad = 0;
+  state.heroHeadPitchRad = 0;
+  state.heroEarFlapRad = 0;
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+  return state;
+}
+
+function inserterDirAxes(dir: 0 | 1 | 2 | 3): {
+  fwdDx: number;
+  fwdDz: number;
+  rightDx: number;
+  rightDz: number;
+} {
+  const fwdDx = dir === 1 ? 1 : dir === 3 ? -1 : 0;
+  const fwdDz = dir === 2 ? 1 : dir === 0 ? -1 : 0;
+  return { fwdDx, fwdDz, rightDx: -fwdDz, rightDz: fwdDx };
+}
+
+function shortestSignedAngleDelta(aStart: number, aEnd: number): number {
+  let da = aEnd - aStart;
+  while (da > Math.PI) da -= Math.PI * 2;
+  while (da < -Math.PI) da += Math.PI * 2;
+  // Break exact 180-degree ties deterministically clockwise so the swing never flips direction
+  if (Math.abs(Math.abs(da) - Math.PI) < 1e-4) {
+    da = Math.PI;
+  }
+  return da;
+}
+
+/**
+ * Starts a playful idle-inserter pickup sequence that lifts the Capybara from
+ * `(startHeroX, startHeroZ)` and sets it down onto empty ground `(dropWorldX, dropWorldZ)`.
+ */
+export function beginInserterHeroPickup(
+  state: InserterHeroPickupState,
+  inserterId: number,
+  inserterGx: number,
+  inserterGz: number,
+  inserterDir: 0 | 1 | 2 | 3,
+  reachTiles: 1 | 2,
+  inserterOriginX: number,
+  inserterOriginZ: number,
+  startHeroX: number,
+  startHeroZ: number,
+  startHeroYaw: number,
+  dropWorldX: number,
+  dropWorldZ: number,
+  tierMult: number = 1.0
+): boolean {
+  if (
+    !Number.isFinite(inserterOriginX) ||
+    !Number.isFinite(inserterOriginZ) ||
+    !Number.isFinite(startHeroX) ||
+    !Number.isFinite(startHeroZ) ||
+    !Number.isFinite(dropWorldX) ||
+    !Number.isFinite(dropWorldZ)
+  ) {
+    return false;
+  }
+  const travelDist = Math.hypot(dropWorldX - startHeroX, dropWorldZ - startHeroZ);
+  if (travelDist < 0.5) return false;
+
+  const { fwdDx, fwdDz, rightDx, rightDz } = inserterDirAxes(inserterDir);
+  const pDx = startHeroX - inserterOriginX;
+  const pDz = startHeroZ - inserterOriginZ;
+  const dDx = dropWorldX - inserterOriginX;
+  const dDz = dropWorldZ - inserterOriginZ;
+
+  const reachScale = reachTiles === 2 ? 1.66 : 1.0;
+  const idleDist = 1.45 * reachScale;
+  const idleHoverY = 0.96 + (reachScale - 1.0) * 0.45;
+  const clampedSpeed = Number.isFinite(tierMult)
+    ? Math.max(0.85, Math.min(1.55, 0.85 + (tierMult - 1.0) * 0.35))
+    : 1.0;
+
+  state.active = true;
+  state.holdingHero = false;
+  state.phase = 'reaching';
+  state.inserterId = inserterId;
+  state.inserterGx = inserterGx;
+  state.inserterGz = inserterGz;
+  state.inserterDir = inserterDir;
+  state.reachTiles = reachTiles;
+  state.inserterOriginX = inserterOriginX;
+  state.inserterOriginZ = inserterOriginZ;
+  state.pickupLocalX = rightDx * pDx + rightDz * pDz;
+  state.pickupLocalZ = -(fwdDx * pDx + fwdDz * pDz);
+  state.dropLocalX = rightDx * dDx + rightDz * dDz;
+  state.dropLocalZ = -(fwdDx * dDx + fwdDz * dDz);
+  state.dropWorldX = dropWorldX;
+  state.dropWorldZ = dropWorldZ;
+  state.returnStartLocalX = state.dropLocalX;
+  state.returnStartLocalY = 1.1;
+  state.returnStartLocalZ = state.dropLocalZ;
+  state.startHeroX = startHeroX;
+  state.startHeroZ = startHeroZ;
+  state.startHeroYaw = startHeroYaw;
+  state.speedMult = clampedSpeed;
+  state.phaseProgress = 0;
+  state.elapsedSec = 0;
+  state.maxDurationSec = 3.0;
+  state.armLocalX = 0;
+  state.armLocalY = idleHoverY;
+  state.armLocalZ = idleDist;
+  state.jawClamped = false;
+  state.heroLocalX = startHeroX;
+  state.heroLocalZ = startHeroZ;
+  state.heroOffsetY = 0;
+  state.heroYaw = startHeroYaw;
+  state.heroPitchRad = 0;
+  state.heroRollRad = 0;
+  state.heroHeadPitchRad = 0;
+  state.heroEarFlapRad = 0;
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+  return true;
+}
+
+/**
+ * Advances the playful idle-inserter pickup sequence (`reaching -> carrying -> returning`).
+ * Player input or missing/unpowered inserter immediately cancels cleanly without trapping the hero.
+ */
+export function stepInserterHeroPickup(
+  state: InserterHeroPickupState,
+  dt: number,
+  inserterStillValid: boolean,
+  cancelRequested: boolean = false
+): InserterHeroPickupState {
+  state.justGrabbed = false;
+  state.justDropped = false;
+  state.justAborted = false;
+
+  if (!state.active) {
+    state.holdingHero = false;
+    state.phase = 'idle';
+    state.jawClamped = false;
+    state.heroOffsetY = 0;
+    state.heroPitchRad = 0;
+    state.heroRollRad = 0;
+    state.heroHeadPitchRad = 0;
+    state.heroEarFlapRad = 0;
+    return state;
+  }
+
+  if (!inserterStillValid) {
+    const wasHolding = state.holdingHero;
+    resetInserterHeroPickupState(state);
+    state.justAborted = wasHolding;
+    return state;
+  }
+
+  const reachScale = state.reachTiles === 2 ? 1.66 : 1.0;
+  const idleDist = 1.45 * reachScale;
+  const idleHoverY = 0.96 + (reachScale - 1.0) * 0.45;
+  const grabWristY = 1.1;
+
+  if (cancelRequested) {
+    if (state.phase === 'carrying') {
+      resetInserterHeroPickupState(state);
+      state.justAborted = true;
+      return state;
+    }
+    if (state.phase === 'reaching') {
+      state.returnStartLocalX = state.armLocalX;
+      state.returnStartLocalY = state.armLocalY;
+      state.returnStartLocalZ = state.armLocalZ;
+      state.phase = 'returning';
+      state.holdingHero = false;
+      state.jawClamped = false;
+      state.phaseProgress = 0;
+      state.heroOffsetY = 0;
+      state.heroPitchRad = 0;
+      state.heroRollRad = 0;
+      state.heroHeadPitchRad = 0;
+      state.heroEarFlapRad = 0;
+    }
+  }
+
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  state.elapsedSec += safeDt;
+
+  if (state.elapsedSec >= state.maxDurationSec) {
+    if (state.holdingHero) {
+      state.heroLocalX = state.dropWorldX;
+      state.heroLocalZ = state.dropWorldZ;
+      resetInserterHeroPickupState(state);
+      state.justDropped = true;
+      return state;
+    }
+    resetInserterHeroPickupState(state);
+    return state;
+  }
+
+  if (state.phase === 'reaching') {
+    const reachDur = 0.28 / state.speedMult;
+    state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / reachDur);
+    const e = smoothstep01(state.phaseProgress);
+    const aStart = Math.atan2(0, -idleDist);
+    const aEnd = Math.atan2(-state.pickupLocalX, -state.pickupLocalZ);
+    const da = shortestSignedAngleDelta(aStart, aEnd);
+    const rEnd = Math.hypot(state.pickupLocalX, state.pickupLocalZ);
+    const curAng = aStart + da * e;
+    const curRad = idleDist + (rEnd - idleDist) * e;
+    state.armLocalX = -Math.sin(curAng) * curRad;
+    state.armLocalZ = -Math.cos(curAng) * curRad;
+    state.armLocalY =
+      idleHoverY + (grabWristY - idleHoverY) * e + Math.sin(e * Math.PI) * 0.28 * reachScale;
+    state.jawClamped = false;
+    state.holdingHero = false;
+    state.heroOffsetY = 0;
+    state.heroPitchRad = 0;
+    state.heroRollRad = 0;
+    state.heroHeadPitchRad = -0.22 * e;
+    state.heroEarFlapRad = 0;
+
+    if (state.phaseProgress >= 1) {
+      state.phase = 'carrying';
+      state.phaseProgress = 0;
+      state.holdingHero = true;
+      state.jawClamped = true;
+      state.justGrabbed = true;
+      state.armLocalX = state.pickupLocalX;
+      state.armLocalY = grabWristY;
+      state.armLocalZ = state.pickupLocalZ;
+    }
+    return state;
+  }
+
+  if (state.phase === 'carrying') {
+    const carryDur = 0.76 / state.speedMult;
+    state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / carryDur);
+    const s = state.phaseProgress;
+    const easeS = smoothstep01(s);
+    const aStart = Math.atan2(-state.pickupLocalX, -state.pickupLocalZ);
+    const aEnd = Math.atan2(-state.dropLocalX, -state.dropLocalZ);
+    const da = shortestSignedAngleDelta(aStart, aEnd);
+    const rStart = Math.hypot(state.pickupLocalX, state.pickupLocalZ);
+    const rEnd = Math.hypot(state.dropLocalX, state.dropLocalZ);
+    const curAng = aStart + da * easeS;
+    const curRad = rStart + (rEnd - rStart) * easeS;
+
+    state.armLocalX = -Math.sin(curAng) * curRad;
+    state.armLocalZ = -Math.cos(curAng) * curRad;
+
+    const arcSin = Math.max(0, Math.sin(easeS * Math.PI));
+    const liftPeak = state.reachTiles === 2 ? 1.25 : 0.98;
+    const liftHeight = liftPeak * Math.pow(arcSin, 0.72);
+    state.armLocalY = liftHeight + grabWristY;
+    state.jawClamped = true;
+    state.holdingHero = true;
+
+    const { fwdDx, fwdDz, rightDx, rightDz } = inserterDirAxes(state.inserterDir);
+    state.heroLocalX = state.inserterOriginX + rightDx * state.armLocalX - fwdDx * state.armLocalZ;
+    state.heroLocalZ = state.inserterOriginZ + rightDz * state.armLocalX - fwdDz * state.armLocalZ;
+    state.heroOffsetY = liftHeight;
+    state.heroYaw = state.startHeroYaw + da * easeS;
+    state.heroPitchRad = -0.16 * arcSin;
+    state.heroRollRad = Math.sin(s * Math.PI * 3.0) * 0.14 * arcSin;
+    state.heroHeadPitchRad = -0.14 * arcSin;
+    state.heroEarFlapRad = Math.sin(s * Math.PI * 7.0) * 0.22 * arcSin;
+
+    if (state.phaseProgress >= 1) {
+      state.heroLocalX = state.dropWorldX;
+      state.heroLocalZ = state.dropWorldZ;
+      state.heroOffsetY = 0;
+      state.heroPitchRad = 0;
+      state.heroRollRad = 0;
+      state.heroHeadPitchRad = 0;
+      state.heroEarFlapRad = 0;
+      state.holdingHero = false;
+      state.jawClamped = false;
+      state.justDropped = true;
+      state.returnStartLocalX = state.dropLocalX;
+      state.returnStartLocalY = grabWristY;
+      state.returnStartLocalZ = state.dropLocalZ;
+      state.phase = 'returning';
+      state.phaseProgress = 0;
+    }
+    return state;
+  }
+
+  // 'returning': empty arm sweeps back to idle hover while player already has full freedom
+  const returnDur = 0.36 / state.speedMult;
+  state.phaseProgress = Math.min(1, state.phaseProgress + safeDt / returnDur);
+  const e = smoothstep01(state.phaseProgress);
+  const aStart = Math.atan2(-state.returnStartLocalX, -state.returnStartLocalZ);
+  const aEnd = Math.atan2(0, -idleDist);
+  const da = shortestSignedAngleDelta(aStart, aEnd);
+  const rStart = Math.hypot(state.returnStartLocalX, state.returnStartLocalZ);
+  const curAng = aStart + da * e;
+  const curRad = rStart + (idleDist - rStart) * e;
+  state.armLocalX = -Math.sin(curAng) * curRad;
+  state.armLocalZ = -Math.cos(curAng) * curRad;
+  state.armLocalY =
+    state.returnStartLocalY +
+    (idleHoverY - state.returnStartLocalY) * e +
+    Math.sin(e * Math.PI) * 0.42 * reachScale;
+  state.jawClamped = false;
+  state.holdingHero = false;
+
+  if (state.phaseProgress >= 1) {
+    resetInserterHeroPickupState(state);
+  }
+  return state;
+}
+
 
 

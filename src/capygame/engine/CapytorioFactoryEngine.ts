@@ -1060,6 +1060,15 @@ export class CapytorioFactoryEngine {
   public unpoweredMachineCount = 0;
   public solarOutput01 = 1.0;
   public ufoDockedOnLandingPad = true;
+  /** Transient visual override while an idle inserter playfully lifts and moves an idling Capybara. */
+  public readonly heroPlayfulInserterPose = {
+    active: false,
+    inserterId: -1,
+    armLocalX: 0,
+    armLocalY: 0.96,
+    armLocalZ: 1.45,
+    jawClamped: false,
+  };
   private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number =>
     this.computeMachineModuleModifiers(m as CapytorioMachine, _moduleModScratch).powerMult;
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
@@ -5365,6 +5374,168 @@ export class CapytorioFactoryEngine {
     return false;
   }
 
+  /**
+   * Returns true when grid tile `(gx, gz)` is completely empty dry ground (no water, no machine,
+   * no landing pad, and no citrus tree), safe for an idle inserter to set the Capybara down on.
+   */
+  public isTileEmptyWalkableSpace(gx: number, gz: number): boolean {
+    return (
+      !this.isTileWater(gx, gz) &&
+      !this.getMachineAt(gx, gz) &&
+      !this.isLandingPadTile(gx, gz) &&
+      !this.hasTreeAt(gx, gz)
+    );
+  }
+
+  /**
+   * Verifies that an inserter currently performing a playful Capybara relocation still exists,
+   * retains its direction, has power, and is not busy holding a factory item.
+   */
+  public isInserterValidForHeroPickup(
+    inserterId: number,
+    inserterGx: number,
+    inserterGz: number,
+    inserterDir: CapytorioDirection
+  ): boolean {
+    const m = this.getMachineAt(inserterGx, inserterGz);
+    if (!m || m.id !== inserterId || m.dir !== inserterDir || !isCapytorioFunctionalInserter(m)) {
+      return false;
+    }
+    if (m.holdingItem !== null) return false;
+    const mPower = doesCapytorioMachineRequireElectricPower(m)
+      ? (m.powerSatisfaction01 ?? 0)
+      : 1.0;
+    return mPower > 0;
+  }
+
+  /**
+   * Finds an idle powered inserter directly in front of the hero at `(localX, localZ)` that has
+   * an empty walkable tile within arm reach to playfully relocate the Capybara into.
+   * Zero per-frame allocations (scans a bounded 5x5 tile window around the hero).
+   */
+  public findIdleInserterForHero(
+    localX: number,
+    localZ: number,
+    excludedInserterId: number,
+    outTarget: {
+      inserterId: number;
+      inserterGx: number;
+      inserterGz: number;
+      inserterDir: CapytorioDirection;
+      reachTiles: 1 | 2;
+      tierMult: number;
+      inserterOriginX: number;
+      inserterOriginZ: number;
+      pickupWorldX: number;
+      pickupWorldZ: number;
+      dropGx: number;
+      dropGz: number;
+      dropWorldX: number;
+      dropWorldZ: number;
+    }
+  ): boolean {
+    const heroGx = Math.round(localX / CAPYTORIO_TILE_SIZE);
+    const heroGz = Math.round(localZ / CAPYTORIO_TILE_SIZE);
+    const maxSpotDist = CAPYTORIO_TILE_SIZE * 0.58;
+    const maxSpotDistSq = maxSpotDist * maxSpotDist;
+
+    let bestScore = Infinity;
+    let found = false;
+
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        const m = this.getMachineAt(heroGx + dx, heroGz + dz);
+        if (!m || m.id === excludedInserterId || !isCapytorioFunctionalInserter(m)) continue;
+        if (m.holdingItem !== null) continue;
+        if ((m.inserterPhase ?? 'idle_pickup') !== 'idle_pickup') continue;
+        if ((m.armSwing ?? 0) > 0.02) continue;
+        const mPower = doesCapytorioMachineRequireElectricPower(m)
+          ? (m.powerSatisfaction01 ?? 0)
+          : 1.0;
+        if (mPower <= 0) continue;
+
+        const reach = getCapytorioInserterReach(m.variantItemId);
+        const fwdDx = DIR_DX[m.dir];
+        const fwdDz = DIR_DZ[m.dir];
+        const rightDx = -fwdDz;
+        const rightDz = fwdDx;
+
+        const srcGx = m.gx - fwdDx * reach;
+        const srcGz = m.gz - fwdDz * reach;
+        const dstGx = m.gx + fwdDx * reach;
+        const dstGz = m.gz + fwdDz * reach;
+
+        const srcX = srcGx * CAPYTORIO_TILE_SIZE;
+        const srcZ = srcGz * CAPYTORIO_TILE_SIZE;
+        const dstX = dstGx * CAPYTORIO_TILE_SIZE;
+        const dstZ = dstGz * CAPYTORIO_TILE_SIZE;
+
+        const dSrcSq = (localX - srcX) * (localX - srcX) + (localZ - srcZ) * (localZ - srcZ);
+        const dDstSq = (localX - dstX) * (localX - dstX) + (localZ - dstZ) * (localZ - dstZ);
+
+        const atPickup = dSrcSq <= maxSpotDistSq;
+        const atDrop = dDstSq <= maxSpotDistSq;
+        if (!atPickup && !atDrop) continue;
+
+        // Prefer canonical pickup side (claw hovering directly in front of hero) when equidistant
+        const fromPickup = atPickup && (!atDrop || dSrcSq <= dDstSq + 0.05);
+        const spotDistSq = fromPickup ? dSrcSq : dDstSq;
+
+        // Candidate empty drop tiles within arm reach: opposite side first, then left/right flanks
+        const oppGx = fromPickup ? dstGx : srcGx;
+        const oppGz = fromPickup ? dstGz : srcGz;
+        const leftGx = m.gx - rightDx * reach;
+        const leftGz = m.gz - rightDz * reach;
+        const rightGx = m.gx + rightDx * reach;
+        const rightGz = m.gz + rightDz * reach;
+
+        let chosenDropGx = 0;
+        let chosenDropGz = 0;
+        let hasDrop = false;
+        if (this.isTileEmptyWalkableSpace(oppGx, oppGz)) {
+          chosenDropGx = oppGx;
+          chosenDropGz = oppGz;
+          hasDrop = true;
+        } else if (this.isTileEmptyWalkableSpace(leftGx, leftGz)) {
+          chosenDropGx = leftGx;
+          chosenDropGz = leftGz;
+          hasDrop = true;
+        } else if (this.isTileEmptyWalkableSpace(rightGx, rightGz)) {
+          chosenDropGx = rightGx;
+          chosenDropGz = rightGz;
+          hasDrop = true;
+        }
+        if (!hasDrop) continue;
+
+        const score = spotDistSq + (fromPickup ? 0 : 0.25);
+        if (score < bestScore) {
+          bestScore = score;
+          found = true;
+          outTarget.inserterId = m.id;
+          outTarget.inserterGx = m.gx;
+          outTarget.inserterGz = m.gz;
+          outTarget.inserterDir = m.dir;
+          outTarget.reachTiles = reach;
+          outTarget.tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1.0;
+          outTarget.inserterOriginX = m.gx * CAPYTORIO_TILE_SIZE;
+          outTarget.inserterOriginZ = m.gz * CAPYTORIO_TILE_SIZE;
+          // Blend slightly toward exact tile center if hero is perched near the far edge of reach
+          const anchorX = fromPickup ? srcX : dstX;
+          const anchorZ = fromPickup ? srcZ : dstZ;
+          outTarget.pickupWorldX = anchorX + Math.max(-0.55, Math.min(0.55, localX - anchorX));
+          outTarget.pickupWorldZ = anchorZ + Math.max(-0.55, Math.min(0.55, localZ - anchorZ));
+          outTarget.dropGx = chosenDropGx;
+          outTarget.dropGz = chosenDropGz;
+          outTarget.dropWorldX = chosenDropGx * CAPYTORIO_TILE_SIZE;
+          outTarget.dropWorldZ = chosenDropGz * CAPYTORIO_TILE_SIZE;
+        }
+      }
+    }
+
+    return found;
+  }
+
   public getBeltMomentumAtLocalPos(
     localX: number,
     localZ: number,
@@ -6469,6 +6640,12 @@ export class CapytorioFactoryEngine {
         }
       } else if (isCapytorioFunctionalInserter(m)) {
         if (mPower <= 0) continue;
+        if (
+          this.heroPlayfulInserterPose.active &&
+          this.heroPlayfulInserterPose.inserterId === m.id
+        ) {
+          continue;
+        }
         const iFwdDx = DIR_DX[m.dir];
         const iFwdDz = DIR_DZ[m.dir];
         const iRightDx = -iFwdDz;

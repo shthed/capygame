@@ -202,14 +202,17 @@ import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
+  CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
   SMART_DRAG_RELATIVE_DEADZONE_M,
   UFO_HULL_COLLISION_RADIUS,
+  beginInserterHeroPickup,
   beginUndergroundBeltTransit,
   computeCapytorioMachineWorldAabb,
   computePoleWeavePose,
   computeSmartDragHeroFollowStep,
   createAabb2DScratch,
   createCirclePushScratch,
+  createInserterHeroPickupState,
   createSmartDragHeroFollowScratch,
   createUndergroundBeltTransitState,
   createWaterSwimState,
@@ -217,15 +220,18 @@ import {
   isCapytorioJumpablePipeVariant,
   isCapytorioMachineSolid,
   isCapytorioWeavablePoleVariant,
+  resetInserterHeroPickupState,
   resetUndergroundBeltTransitState,
   resetWaterSwimState,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  stepInserterHeroPickup,
   stepUndergroundBeltTransit,
   stepWaterSwimAnimation,
   type Aabb2DScratch,
   type CirclePushScratch,
+  type InserterHeroPickupState,
   type PipeVaultHopScratch,
   type PoleWeavePoseScratch,
   type SmartDragHeroFollowScratch,
@@ -1113,6 +1119,43 @@ export class PlayStyleManager {
     startZ: 0,
     speedMetersPerSec: 3.75,
   };
+  private readonly heroInserterPickup: InserterHeroPickupState =
+    createInserterHeroPickupState();
+  private readonly inserterHeroTargetScratch: {
+    inserterId: number;
+    inserterGx: number;
+    inserterGz: number;
+    inserterDir: 0 | 1 | 2 | 3;
+    reachTiles: 1 | 2;
+    tierMult: number;
+    inserterOriginX: number;
+    inserterOriginZ: number;
+    pickupWorldX: number;
+    pickupWorldZ: number;
+    dropGx: number;
+    dropGz: number;
+    dropWorldX: number;
+    dropWorldZ: number;
+  } = {
+    inserterId: -1,
+    inserterGx: 0,
+    inserterGz: 0,
+    inserterDir: 0,
+    reachTiles: 1,
+    tierMult: 1,
+    inserterOriginX: 0,
+    inserterOriginZ: 0,
+    pickupWorldX: 0,
+    pickupWorldZ: 0,
+    dropGx: 0,
+    dropGz: 0,
+    dropWorldX: 0,
+    dropWorldZ: 0,
+  };
+  private heroInserterIdleTimer: number = 0;
+  private heroLastHandledInserterId: number = -1;
+  private heroLastHandledDropX: number = 0;
+  private heroLastHandledDropZ: number = 0;
   private capytorioStarterTutorial: CapytorioAutopilotRunner | null = null;
   private capytorioStarterTutorialStartSeq: number = 0;
   private readonly activeCompileCancels: Set<() => void> = new Set();
@@ -5005,6 +5048,13 @@ export class PlayStyleManager {
     this.heroCapy.visible = true;
     resetWaterSwimState(this.heroWaterSwimState);
     resetUndergroundBeltTransitState(this.heroTunnelTransit);
+    resetInserterHeroPickupState(this.heroInserterPickup);
+    this.heroInserterIdleTimer = 0;
+    this.heroLastHandledInserterId = -1;
+    if (this.capytorioEngine) {
+      this.capytorioEngine.heroPlayfulInserterPose.active = false;
+      this.capytorioEngine.heroPlayfulInserterPose.inserterId = -1;
+    }
     this.heroTunnelDustTimer = 0;
     if (this.heroCapy.userData.head) {
       this.heroCapy.userData.head.rotation.set(0, 0, 0);
@@ -14547,6 +14597,118 @@ export class PlayStyleManager {
       void this.ensureCapytorioLoaded();
     }
 
+    let inserterPickupHandledMovement = false;
+    if (this.heroInserterPickup.active) {
+      const inserterStillValid = Boolean(
+        this.capytorioEngine &&
+          this.ufoFlightState.phase === 'parked_on_ground' &&
+          !tutorialActive &&
+          !this.heroTunnelTransit.active &&
+          this.capytorioEngine.isInserterValidForHeroPickup(
+            this.heroInserterPickup.inserterId,
+            this.heroInserterPickup.inserterGx,
+            this.heroInserterPickup.inserterGz,
+            this.heroInserterPickup.inserterDir
+          )
+      );
+      const cancelRequested =
+        Math.hypot(this.moveInput.x, this.moveInput.z) > 0.15 ||
+        this.isJumping ||
+        this.isGroundPounding ||
+        this.heroDashActiveTimer > 0 ||
+        tutorialActive ||
+        this.ufoFlightState.phase !== 'parked_on_ground' ||
+        this.heroTunnelTransit.active;
+
+      stepInserterHeroPickup(this.heroInserterPickup, dt, inserterStillValid, cancelRequested);
+
+      if (this.capytorioEngine) {
+        const pose = this.capytorioEngine.heroPlayfulInserterPose;
+        pose.active = this.heroInserterPickup.active;
+        pose.inserterId = this.heroInserterPickup.inserterId;
+        pose.armLocalX = this.heroInserterPickup.armLocalX;
+        pose.armLocalY = this.heroInserterPickup.armLocalY;
+        pose.armLocalZ = this.heroInserterPickup.armLocalZ;
+        pose.jawClamped = this.heroInserterPickup.jawClamped;
+      }
+
+      if (this.heroInserterPickup.justGrabbed) {
+        AudioService.playCapytorioPickup();
+        this.vfxEngine?.emitBurst(
+          zone.x + this.heroInserterPickup.heroLocalX,
+          0.45,
+          zone.z + this.heroInserterPickup.heroLocalZ,
+          'turf_dust',
+          4
+        );
+      }
+
+      if (this.heroInserterPickup.justAborted) {
+        if (this.heroCapy.userData.head) {
+          this.heroCapy.userData.head.rotation.set(0, 0, 0);
+        }
+        if (this.heroCapy.userData.lodTier >= 2) {
+          this.heroCapy.userData.earL.rotation.z = -0.32;
+          this.heroCapy.userData.earR.rotation.z = 0.32;
+        }
+        this.isJumping = false;
+        this.popHeroSafelyToCapytorioSurface(
+          this.heroInserterPickup.heroLocalX,
+          this.heroInserterPickup.heroLocalZ
+        );
+        inserterPickupHandledMovement = true;
+      } else if (this.heroInserterPickup.justDropped) {
+        if (this.heroCapy.userData.head) {
+          this.heroCapy.userData.head.rotation.set(0, 0, 0);
+        }
+        if (this.heroCapy.userData.lodTier >= 2) {
+          this.heroCapy.userData.earL.rotation.z = -0.32;
+          this.heroCapy.userData.earR.rotation.z = 0.32;
+        }
+        this.heroLocalPos.set(
+          this.heroInserterPickup.dropWorldX,
+          0,
+          this.heroInserterPickup.dropWorldZ
+        );
+        this.heroVelocity.set(0, 0, 0);
+        this.isGrounded = true;
+        this.isJumping = false;
+        this.heroCapy.visible = true;
+        this.heroPipeHopTimer = 0.001;
+        this.heroPipeHopDuration = 0.18;
+        this.heroLastHandledInserterId = this.heroInserterPickup.inserterId;
+        this.heroLastHandledDropX = this.heroInserterPickup.dropWorldX;
+        this.heroLastHandledDropZ = this.heroInserterPickup.dropWorldZ;
+        this.heroInserterIdleTimer = 0;
+        AudioService.playFootstep('turf');
+        this.vfxEngine?.emitBurst(
+          zone.x + this.heroLocalPos.x,
+          0.22,
+          zone.z + this.heroLocalPos.z,
+          'turf_dust',
+          5
+        );
+        inserterPickupHandledMovement = true;
+      } else if (this.heroInserterPickup.holdingHero) {
+        this.heroLocalPos.set(
+          this.heroInserterPickup.heroLocalX,
+          0,
+          this.heroInserterPickup.heroLocalZ
+        );
+        this.heroVelocity.set(0, 0, 0);
+        this.isGrounded = false;
+        this.isJumping = false;
+        this.heroCapy.visible = true;
+        this.heroYaw = this.heroInserterPickup.heroYaw;
+        this.heroCapy.rotation.y = this.heroYaw;
+        this.animateCapyLegs(this.heroCapy, dt, 15, 1, 0, false, true);
+        inserterPickupHandledMovement = true;
+      }
+    } else if (this.capytorioEngine?.heroPlayfulInserterPose.active) {
+      this.capytorioEngine.heroPlayfulInserterPose.active = false;
+      this.capytorioEngine.heroPlayfulInserterPose.inserterId = -1;
+    }
+
     if (this.heroTunnelTransit.active) {
       const exitM = this.capytorioEngine?.getMachineAt(
         this.heroTunnelTransit.exitGx,
@@ -14614,7 +14776,7 @@ export class PlayStyleManager {
           }
         }
       }
-    } else {
+    } else if (!inserterPickupHandledMovement) {
       if (this.ufoFlightState.phase === 'parked_on_ground' && !this.heroCapy.visible) {
         this.heroCapy.visible = true;
       }
@@ -14712,6 +14874,7 @@ export class PlayStyleManager {
           resetWaterSwimState(this.heroWaterSwimState);
           this.heroPipeHopTimer = 0;
           this.heroTunnelDustTimer = 0;
+          this.heroInserterIdleTimer = 0;
           const outDir = this.tunnelExitScratch.dir;
           const outDx = outDir === 1 ? 1 : outDir === 3 ? -1 : 0;
           const outDz = outDir === 2 ? 1 : outDir === 0 ? -1 : 0;
@@ -14726,6 +14889,82 @@ export class PlayStyleManager {
           );
         }
       }
+
+      // 2. Playful idle inserter Easter egg: idling in front of an idle inserter for ~5s causes it to
+      // pick up and relocate the Capybara into an empty adjacent tile for fun.
+      if (
+        this.heroLastHandledInserterId >= 0 &&
+        Math.hypot(
+          this.heroLocalPos.x - this.heroLastHandledDropX,
+          this.heroLocalPos.z - this.heroLastHandledDropZ
+        ) > 0.55
+      ) {
+        this.heroLastHandledInserterId = -1;
+      }
+
+      const frameMoveDist = Math.hypot(
+        this.heroLocalPos.x - prevLx,
+        this.heroLocalPos.z - prevLz
+      );
+      const heroStandingIdle =
+        Boolean(this.capytorioEngine) &&
+        !tutorialActive &&
+        this.ufoFlightState.phase === 'parked_on_ground' &&
+        !this.heroTunnelTransit.active &&
+        !this.heroInserterPickup.active &&
+        !this.smartDragFollowActive &&
+        this.heroWaterSwimState.phase === 'dry' &&
+        this.isGrounded &&
+        Math.hypot(this.moveInput.x, this.moveInput.z) <= 0.04 &&
+        !this.isGroundPounding &&
+        this.heroDashActiveTimer <= 0 &&
+        frameMoveDist <= 0.03;
+
+      if (
+        heroStandingIdle &&
+        this.capytorioEngine &&
+        this.capytorioEngine.findIdleInserterForHero(
+          this.heroLocalPos.x,
+          this.heroLocalPos.z,
+          this.heroLastHandledInserterId,
+          this.inserterHeroTargetScratch
+        )
+      ) {
+        this.heroInserterIdleTimer += dt;
+        if (this.heroInserterIdleTimer >= CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC) {
+          const t = this.inserterHeroTargetScratch;
+          if (
+            beginInserterHeroPickup(
+              this.heroInserterPickup,
+              t.inserterId,
+              t.inserterGx,
+              t.inserterGz,
+              t.inserterDir,
+              t.reachTiles,
+              t.inserterOriginX,
+              t.inserterOriginZ,
+              t.pickupWorldX,
+              t.pickupWorldZ,
+              this.heroYaw,
+              t.dropWorldX,
+              t.dropWorldZ,
+              t.tierMult
+            )
+          ) {
+            const pose = this.capytorioEngine.heroPlayfulInserterPose;
+            pose.active = true;
+            pose.inserterId = this.heroInserterPickup.inserterId;
+            pose.armLocalX = this.heroInserterPickup.armLocalX;
+            pose.armLocalY = this.heroInserterPickup.armLocalY;
+            pose.armLocalZ = this.heroInserterPickup.armLocalZ;
+            pose.jawClamped = false;
+            this.heroInserterIdleTimer = 0;
+            AudioService.playCapytorioRotate();
+          }
+        }
+      } else {
+        this.heroInserterIdleTimer = 0;
+      }
     }
 
     this.updateWorldHeroAndCamera(dt, 11.5, 15.5);
@@ -14734,6 +14973,17 @@ export class PlayStyleManager {
       this.heroCapy.position.y += this.heroTunnelTransit.offsetY;
       this.heroCapy.rotation.x = this.heroTunnelTransit.pitchRad;
       this.heroCapy.rotation.z = 0;
+    } else if (this.heroInserterPickup.holdingHero) {
+      this.heroCapy.position.y += this.heroInserterPickup.heroOffsetY;
+      this.heroCapy.rotation.x = this.heroInserterPickup.heroPitchRad;
+      this.heroCapy.rotation.z = this.heroInserterPickup.heroRollRad;
+      if (this.heroCapy.userData.head) {
+        this.heroCapy.userData.head.rotation.x = this.heroInserterPickup.heroHeadPitchRad;
+      }
+      if (this.heroCapy.userData.lodTier >= 2) {
+        this.heroCapy.userData.earL.rotation.z = -0.32 + this.heroInserterPickup.heroEarFlapRad;
+        this.heroCapy.userData.earR.rotation.z = 0.32 - this.heroInserterPickup.heroEarFlapRad;
+      }
     } else if (this.capytorioEngine) {
       const heroWx = zone.x + this.heroLocalPos.x;
       const heroWz = zone.z + this.heroLocalPos.z;
@@ -14843,6 +15093,13 @@ export class PlayStyleManager {
           1.0,
           true
         );
+        if (
+          this.heroInserterPickup.active &&
+          this.heroInserterPickup.phase === 'reaching' &&
+          this.heroCapy.userData.head
+        ) {
+          this.heroCapy.userData.head.rotation.x = this.heroInserterPickup.heroHeadPitchRad;
+        }
       }
     } else {
       this.heroCapy.rotation.x = 0;

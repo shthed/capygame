@@ -4825,3 +4825,153 @@ test('Underground belts intelligently fast-replace regular belts and smart-drag 
   }
 });
 
+test('Playful idle inserter hero pickup: detects idle powered inserters, picks empty opposite or flank tile, and respects busy/blocked/excluded guards', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('burner_inserter', 10);
+  engine.addPocketItem('inserter', 10);
+  engine.addPocketItem('wooden_chest', 10);
+  engine.addPocketItem('stone_furnace', 10);
+
+  // Pick a guaranteed dry clear 5x5 patch away from the Landing Pad and trees
+  let cx = 20;
+  let cz = 20;
+  outer: for (let gx = 10; gx <= 35; gx++) {
+    for (let gz = 10; gz <= 35; gz++) {
+      let clear = true;
+      for (let dx = -2; dx <= 2 && clear; dx++) {
+        for (let dz = -2; dz <= 2 && clear; dz++) {
+          if (!engine.isTileEmptyWalkableSpace(gx + dx, gz + dz)) clear = false;
+        }
+      }
+      if (clear) {
+        cx = gx;
+        cz = gz;
+        break outer;
+      }
+    }
+  }
+
+  // Place East-facing Burner inserter at (cx, cz): pickup=(cx-1, cz), drop=(cx+1, cz)
+  assert.equal(engine.placeMachine('burner_inserter', cx, cz, 1).ok, true);
+  const ins = engine.getMachineAt(cx, cz)!;
+
+  const target = {
+    inserterId: -1,
+    inserterGx: 0,
+    inserterGz: 0,
+    inserterDir: 0 as 0 | 1 | 2 | 3,
+    reachTiles: 1 as 1 | 2,
+    tierMult: 1,
+    inserterOriginX: 0,
+    inserterOriginZ: 0,
+    pickupWorldX: 0,
+    pickupWorldZ: 0,
+    dropGx: 0,
+    dropGz: 0,
+    dropWorldX: 0,
+    dropWorldZ: 0,
+  };
+
+  // 1. Standing on pickup side -> picks opposite empty drop tile (cx+1, cz)
+  const foundPickup = engine.findIdleInserterForHero(
+    (cx - 1) * CAPYTORIO_TILE_SIZE,
+    cz * CAPYTORIO_TILE_SIZE,
+    -1,
+    target
+  );
+  assert.equal(foundPickup, true, 'Must detect idle burner inserter from pickup tile');
+  assert.equal(target.inserterId, ins.id);
+  assert.equal(target.dropGx, cx + 1);
+  assert.equal(target.dropGz, cz);
+
+  // 2. Excluded inserter ID (just dropped hero) is skipped to prevent AFK ping-pong
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx + 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      ins.id,
+      target
+    ),
+    false,
+    'Excluded inserter ID must not immediately grab the hero back'
+  );
+
+  // 3. Standing on drop side (without exclusion) also works and drops on empty pickup side
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx + 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    true
+  );
+  assert.equal(target.dropGx, cx - 1);
+  assert.equal(target.dropGz, cz);
+
+  // 4. Opposite drop tile occupied by chest -> falls back to empty side tile next to inserter
+  assert.equal(engine.placeMachine('wooden_chest', cx + 1, cz, 0).ok, true);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    true
+  );
+  assert.equal(target.dropGx, cx, 'Must fall back to empty flank tile when opposite tile is occupied');
+  assert.ok(target.dropGz === cz - 1 || target.dropGz === cz + 1);
+
+  // 5. All other reachable tiles occupied -> no empty space, must NOT pick up Capybara
+  assert.equal(engine.placeMachine('wooden_chest', cx, cz - 1, 0).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', cx, cz + 1, 0).ok, true);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Must NOT pick up Capybara when no empty adjacent tile is available'
+  );
+
+  // Clear one flank and verify busy inserter is skipped
+  engine.demolishAt(cx, cz - 1);
+  ins.holdingItem = 'iron_plate';
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Busy inserter holding an item must not pick up Capybara'
+  );
+  assert.equal(
+    engine.isInserterValidForHeroPickup(ins.id, cx, cz, 1),
+    false,
+    'Inserter holding an item is not valid for hero pickup'
+  );
+  ins.holdingItem = null;
+  assert.equal(engine.isInserterValidForHeroPickup(ins.id, cx, cz, 1), true);
+
+  // 6. Unpowered electric inserter far from power grid must NOT trigger
+  engine.demolishAt(cx, cz);
+  assert.equal(engine.placeMachine('inserter', cx, cz, 1).ok, true);
+  engine.step(0.05);
+  assert.equal(
+    engine.findIdleInserterForHero(
+      (cx - 1) * CAPYTORIO_TILE_SIZE,
+      cz * CAPYTORIO_TILE_SIZE,
+      -1,
+      target
+    ),
+    false,
+    'Unpowered electric inserter must not trigger playful hero pickup'
+  );
+});
+
+

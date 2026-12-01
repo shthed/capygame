@@ -62,16 +62,19 @@ import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
+  CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
   UFO_HULL_COLLISION_RADIUS,
   WATER_SWIM_ENTER_DURATION_S,
   WATER_SWIM_EXIT_DURATION_S,
   WATER_SWIM_HEAD_ONLY_SUBMERSION_M,
   WATER_SWIM_SHAKE_DURATION_S,
+  beginInserterHeroPickup,
   beginUndergroundBeltTransit,
   computeCapytorioMachineWorldAabb,
   computePoleWeavePose,
   createAabb2DScratch,
   createCirclePushScratch,
+  createInserterHeroPickupState,
   createUndergroundBeltTransitState,
   createWaterSwimState,
   evaluatePipeVaultHop,
@@ -79,11 +82,13 @@ import {
   isCapytorioMachineSolid,
   isCapytorioWeavablePoleVariant,
   isTouchingParkedUfo,
+  resetInserterHeroPickupState,
   resetUndergroundBeltTransitState,
   resetWaterSwimState,
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  stepInserterHeroPickup,
   stepUndergroundBeltTransit,
   stepWaterSwimAnimation,
 } from './SurfaceCollisionMath.ts';
@@ -1489,6 +1494,99 @@ test('stepUndergroundBeltTransit travels smoothly at exact belt item speed and a
   resetUndergroundBeltTransitState(transit);
   assert.equal(transit.active, false);
 });
+
+test('Playful idle inserter hero pickup state machine: reaches, lifts in polar arc, sets down cleanly, and aborts safely on move or demolish', () => {
+  assert.equal(CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC, 5.0);
+
+  const pickup = createInserterHeroPickupState();
+  // East-facing inserter at (10, 0), hero idling on West pickup tile (8, 0), empty drop tile at East (12, 0)
+  const started = beginInserterHeroPickup(
+    pickup,
+    77,
+    5,
+    0,
+    1,
+    1,
+    10,
+    0,
+    8,
+    0,
+    0,
+    12,
+    0,
+    1.0
+  );
+  assert.equal(started, true);
+  assert.equal(pickup.active, true);
+  assert.equal(pickup.phase, 'reaching');
+  assert.equal(pickup.holdingHero, false);
+
+  let sawGrabbed = false;
+  let sawPeakLift = 0;
+  let sawDropped = false;
+  let elapsed = 0;
+
+  while (pickup.active && elapsed < 3.0) {
+    stepInserterHeroPickup(pickup, 0.04, true, false);
+    elapsed += 0.04;
+    if (pickup.justGrabbed) {
+      sawGrabbed = true;
+      assert.equal(pickup.holdingHero, true);
+      assert.equal(pickup.jawClamped, true);
+    }
+    if (pickup.holdingHero && pickup.heroOffsetY > sawPeakLift) {
+      sawPeakLift = pickup.heroOffsetY;
+    }
+    if (pickup.justDropped) {
+      sawDropped = true;
+      assert.equal(pickup.holdingHero, false, 'Player must regain freedom immediately upon drop');
+      assert.equal(pickup.jawClamped, false);
+      assert.ok(Math.abs(pickup.heroLocalX - 12) < 0.001, 'Must set Capybara down on empty drop tile X');
+      assert.ok(Math.abs(pickup.heroLocalZ - 0) < 0.001, 'Must set Capybara down on empty drop tile Z');
+      assert.equal(pickup.phase, 'returning', 'Empty arm smoothly returns after releasing hero');
+    }
+  }
+
+  assert.equal(sawGrabbed, true, 'Must clamp and lift Capybara after reaching');
+  assert.ok(sawPeakLift > 0.9, `Must lift Capybara visibly off the ground (peak ${sawPeakLift.toFixed(2)}m)`);
+  assert.equal(sawDropped, true, 'Must drop Capybara cleanly onto empty destination tile');
+  assert.equal(pickup.active, false, 'Must finish returning to idle cleanly');
+  assert.equal(pickup.phase, 'idle');
+
+  // 2. Player moves during carrying -> immediately releases & aborts cleanly (never trapped!)
+  beginInserterHeroPickup(pickup, 77, 5, 0, 1, 1, 10, 0, 8, 0, 0, 12, 0, 1.0);
+  for (let i = 0; i < 12; i++) {
+    stepInserterHeroPickup(pickup, 0.05, true, false);
+  }
+  assert.equal(pickup.holdingHero, true);
+  stepInserterHeroPickup(pickup, 0.05, true, true);
+  assert.equal(pickup.active, false);
+  assert.equal(pickup.holdingHero, false);
+  assert.equal(pickup.justAborted, true);
+  assert.equal(pickup.heroOffsetY, 0);
+
+  // 3. Inserter demolished mid-carry -> immediate safe abort
+  beginInserterHeroPickup(pickup, 78, 5, 0, 1, 2, 10, 0, 6, 0, 0, 14, 0, 1.0);
+  for (let i = 0; i < 12; i++) {
+    stepInserterHeroPickup(pickup, 0.05, true, false);
+  }
+  assert.equal(pickup.holdingHero, true);
+  stepInserterHeroPickup(pickup, 0.05, false, false);
+  assert.equal(pickup.active, false);
+  assert.equal(pickup.justAborted, true);
+
+  // 4. Player walks away during reaching -> arm retracts gracefully without aborting or grabbing
+  beginInserterHeroPickup(pickup, 79, 5, 0, 1, 1, 10, 0, 8, 0, 0, 12, 0, 1.0);
+  stepInserterHeroPickup(pickup, 0.05, true, false);
+  assert.equal(pickup.phase, 'reaching');
+  stepInserterHeroPickup(pickup, 0.05, true, true);
+  assert.equal(pickup.phase, 'returning');
+  assert.equal(pickup.holdingHero, false);
+  assert.equal(pickup.justAborted, false);
+  resetInserterHeroPickupState(pickup);
+  assert.equal(pickup.active, false);
+});
+
 
 
 
