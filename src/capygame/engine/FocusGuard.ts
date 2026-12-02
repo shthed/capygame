@@ -210,3 +210,12 @@ export function shouldUseHistoryBackSentinel(isEmbeddedIframe: boolean): boolean
   return !isEmbeddedIframe;
 }
 
+/**
+ * Only normal `pointerup` releases should execute tap/click completion actions (build,
+ * demolish, inspect, copy/paste settings, Pedia, jump). Involuntary `pointercancel` or
+ * `lostpointercapture` events must only clean up active drag/capture state.
+ */
+export function shouldExecutePointerReleaseAction(eventType: string): boolean {
+  return eventType === 'pointerup';
+}
+

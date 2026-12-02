@@ -52,9 +52,14 @@ const GOOGLE_USERINFO_API = 'https://www.googleapis.com/oauth2/v3/userinfo';
 
 interface GisTokenResponse {
   access_token?: string;
-  expires_in?: number;
+  expires_in?: number | string;
   error?: string;
   error_description?: string;
+}
+
+export function parseGisExpiresInSeconds(raw: unknown): number {
+  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3600;
 }
 
 interface GisTokenClient {
@@ -336,7 +341,7 @@ let inMemoryGoogleProfile: CloudAccountProfile | null = null;
 let inMemoryPlayGamesProfile: CloudAccountProfile | null = null;
 let gisScriptPromise: Promise<void> | null = null;
 
-function loadGoogleIdentityServicesScript(): Promise<void> {
+export function loadGoogleIdentityServicesScript(): Promise<void> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.reject(new Error('Google Sign-In requires a browser environment.'));
   }
@@ -353,16 +358,22 @@ function loadGoogleIdentityServicesScript(): Promise<void> {
         resolve();
         return;
       }
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          gisScriptPromise = null;
-          reject(new Error('Could not load Google Sign-In script. Check your internet connection.'));
-        },
-        { once: true }
-      );
-      return;
+      if (existing.dataset?.gisLoadFailed === '1') {
+        existing.remove();
+      } else {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener(
+          'error',
+          () => {
+            gisScriptPromise = null;
+            if (existing.dataset) existing.dataset.gisLoadFailed = '1';
+            existing.remove();
+            reject(new Error('Could not load Google Sign-In script. Check your internet connection.'));
+          },
+          { once: true }
+        );
+        return;
+      }
     }
 
     const script = document.createElement('script');
@@ -372,6 +383,8 @@ function loadGoogleIdentityServicesScript(): Promise<void> {
     script.onload = () => resolve();
     script.onerror = () => {
       gisScriptPromise = null;
+      if (script.dataset) script.dataset.gisLoadFailed = '1';
+      script.remove();
       reject(new Error('Could not load Google Sign-In script. Check your internet connection.'));
     };
     document.head.appendChild(script);
@@ -392,6 +405,13 @@ function getValidGoogleAccessToken(): string | null {
 }
 
 export class CloudSyncService {
+  public static preloadGoogleIdentityServices(overrideClientId?: string): void {
+    if (typeof window === 'undefined' || !isGoogleDriveSyncConfigured(overrideClientId)) {
+      return;
+    }
+    void loadGoogleIdentityServicesScript().catch(() => undefined);
+  }
+
   public static getActiveAccount(): CloudAccountProfile | null {
     if (inMemoryPlayGamesProfile) return inMemoryPlayGamesProfile;
     if (inMemoryGoogleProfile && getValidGoogleAccessToken()) {
@@ -488,7 +508,9 @@ export class CloudSyncService {
             new Error(
               err.type === 'popup_closed'
                 ? 'Google Sign-In popup was closed before completing.'
-                : err.message || 'Google Sign-In popup was blocked or cancelled.'
+                : err.type === 'popup_failed_to_open'
+                  ? 'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again.'
+                  : err.message || 'Google Sign-In popup was blocked or cancelled.'
             )
           );
         },
@@ -496,10 +518,7 @@ export class CloudSyncService {
       client.requestAccessToken({ prompt });
     });
 
-    const expiresInSec =
-      typeof tokenResp.expires_in === 'number' && Number.isFinite(tokenResp.expires_in)
-        ? tokenResp.expires_in
-        : 3600;
+    const expiresInSec = parseGisExpiresInSeconds(tokenResp.expires_in);
     inMemoryGoogleToken = {
       accessToken: tokenResp.access_token!,
       expiresAtMs: Date.now() + expiresInSec * 1000,

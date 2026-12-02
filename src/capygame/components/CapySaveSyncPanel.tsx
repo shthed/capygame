@@ -165,6 +165,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
     }
 
     if (googleDriveConfigured) {
+      CloudSyncService.preloadGoogleIdentityServices();
       void CloudSyncService.initGoogleAuthListener(
         (profile) => {
           if (active) {

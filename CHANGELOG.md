@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.48.1] - 2026-12-02
+
+- Fixed a Google Drive Sign-In retry hang after offline or flaky network failures (`CloudSyncService.ts`, `CapySaveSyncPanel.tsx`): failed Google Identity Services `<script>` tags are now removed on load error so retrying after reconnecting succeeds cleanly, GIS preloads lazily when the Save & Cloud Sync panel opens (avoiding first-click Safari/mobile popup blocks with zero cold-boot impact), `popup_failed_to_open` shows a clear allow-popups message, and numeric-string `expires_in` values are parsed safely.
+- Hardened canvas pointer cancellation (`CapyGameView.tsx`, `FocusGuard.ts`): involuntary `pointercancel` and `lostpointercapture` events now clean up drag, capture, movement, and Capytorio history batches without accidentally firing click/tap actions (such as build, demolish, inspect, copy/paste settings, Pedia, or jump), and `handleWindowPointerUpOrCancel` now resets inspect-drag and lasso/grid fields consistently.
+- Added `target="_top"` to the return-to-CapyGame links in `public/terms.html` and `public/privacy.html` so clicking them inside the in-game Privacy Policy or Terms of Service modal never loads a nested CapyGame WebGL instance inside the modal iframe.
+
 ## [1.48.0] - 2026-12-02
 
 - Fixed the `Burner mining drill` design to output ore strictly off one front side matching Factorio 2.1, with full building flipping to choose Left vs Right output (`CapytorioLogisticsMath.ts`, `CapytorioVariantModels.ts`, `CapytorioMeshBuilder.ts`, `CapytorioFactoryEngine.ts`, `CapytorioBlueprintService.ts`, `CapytorioSerializer.ts`, `FactorioBlueprintCodec.ts`, `CapytorioPlayController.ts`, `PlayStyleManager.ts`, `CapytorioQuickbar.tsx`, `CapytorioEntityInfoPanel.tsx`, `CapytorioHud.tsx`, `CapyGameView.tsx`):
