@@ -476,6 +476,37 @@ export function computeTexelSnappedShadowOrigin(
 
 type SnappedShadowShadowPoseAlias = SnappedShadowRigPose;
 
+/**
+ * Quantizes directional shadow frustum half-extent in smooth stepped tiers (6..220 m)
+ * so close-up zoom tightens shadow texel density up to 15x while avoiding per-frame
+ * projection matrix churn from micro camera bobbing.
+ */
+export function quantizeShadowFrustumHalfExtent(rawHalfExtent: number): number {
+  if (!Number.isFinite(rawHalfExtent)) return 88;
+  const clamped = Math.max(6, Math.min(220, rawHalfExtent));
+  if (clamped <= 16) {
+    return Math.max(6, Math.round(clamped / 2) * 2);
+  }
+  if (clamped <= 48) {
+    return Math.round(clamped / 4) * 4;
+  }
+  return Math.min(220, Math.round(clamped / 8) * 8);
+}
+
+/**
+ * Computes a zoom-adaptive directional shadow frustum half-extent from camera distance.
+ * Tightens down to 6 m when zoomed closely onto the Capybara (sub-centimeter shadow texels)
+ * and expands smoothly up to 220 m at high aerial/factory overview altitudes.
+ */
+export function computeZoomAdaptiveShadowHalfExtent(
+  camDistMeters: number,
+  isSteepOblique: boolean = false
+): number {
+  const safeDist = Number.isFinite(camDistMeters) ? Math.max(0.25, camDistMeters) : 40;
+  const mult = isSteepOblique ? 1.55 : 2.15;
+  return quantizeShadowFrustumHalfExtent(safeDist * mult);
+}
+
 // ============================================================================
 // SOLAR SYSTEM PLANET DESTINATION LOCK (ZOOM INTO CAPY-EARTH, NOT SUN CENTER)
 // ============================================================================

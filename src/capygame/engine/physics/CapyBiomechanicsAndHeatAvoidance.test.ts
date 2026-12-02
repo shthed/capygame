@@ -250,33 +250,40 @@ test('stepCapySkeletalLocomotion stays calm on cold heat pipes and hops/recoils 
   );
 });
 
-test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat through skin, muscles, tendons, skeleton, organs, vascular, and brain/nerves', () => {
+test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat through early organ reveal while on screen to deep brain/nerves', () => {
   const w = createAnatomyCutawayScratch();
 
-  // Normal play distance (> 2.8m): coat 100% opaque, anatomy inactive
-  evaluateAnatomyZoomReveal(5.0, w);
+  // Normal play distance (>= 7.5m, e.g. default Forest 11.4m / Capytorio 26m): coat 100% opaque, anatomy inactive
+  evaluateAnatomyZoomReveal(10.0, w);
   assert.equal(w.active, false);
   assert.equal(w.furOpacity, 1.0);
   assert.equal(w.organsOpacity, 0);
 
-  // Skin & Dermis depth (~2.1m)
-  evaluateAnatomyZoomReveal(2.1, w);
+  // Early zoom-in while the full Capybara still fits comfortably on screen (~5.5m & ~4.0m)
+  evaluateAnatomyZoomReveal(5.5, w);
   assert.equal(w.active, true);
-  assert.equal(w.layerLabel, 'Skin & Dermis');
-  assert.ok(w.skinOpacity > 0.25);
+  assert.equal(w.layerLabel, 'X-Ray Coat & Organs');
+  assert.ok(w.furOpacity < 0.85, `Coat should start turning translucent at 5.5m, got ${w.furOpacity}`);
+  assert.ok(w.organsOpacity > 0.30, `Internal organs should already begin revealing at 5.5m, got ${w.organsOpacity}`);
 
-  // Muscles, Tendons & Skeleton depth (~1.55m)
+  evaluateAnatomyZoomReveal(4.0, w);
+  assert.equal(w.active, true);
+  assert.equal(w.layerLabel, 'Organs, Muscles & Skeleton');
+  assert.ok(w.furOpacity < 0.45, `Coat should be clearly X-ray translucent at 4.0m, got ${w.furOpacity}`);
+  assert.ok(w.organsOpacity > 0.78, `Internal organs must be vividly visible at 4.0m while full Capybara fits on screen, got ${w.organsOpacity}`);
+  assert.ok(w.skeletonOpacity > 0.65);
+
+  // Mid-close Organs & Vascular System depth (~1.55m & ~0.95m)
   evaluateAnatomyZoomReveal(1.55, w);
-  assert.equal(w.layerLabel, 'Muscles, Tendons & Skeleton');
-  assert.ok(w.muscleOpacity > 0.35);
-  assert.ok(w.tendonOpacity > 0.7);
-  assert.ok(w.skeletonOpacity > 0.7);
+  assert.equal(w.layerLabel, 'Organs & Vascular System');
+  assert.ok(w.tendonOpacity > 0.85);
+  assert.ok(w.skeletonOpacity > 0.85);
+  assert.ok(w.organsOpacity > 0.90);
 
-  // Organs & Vascular System depth (~0.95m)
   evaluateAnatomyZoomReveal(0.95, w);
   assert.equal(w.layerLabel, 'Organs & Vascular System');
-  assert.ok(w.organsOpacity > 0.85);
-  assert.ok(w.vascularOpacity > 0.85);
+  assert.ok(w.organsOpacity > 0.90);
+  assert.ok(w.vascularOpacity > 0.90);
 
   // Deep Brain & Nervous System depth (~0.40m)
   evaluateAnatomyZoomReveal(0.40, w);

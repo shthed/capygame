@@ -89,6 +89,20 @@ export interface UndergroundPipeLink {
   fluidId: CapytorioFluidId | null;
 }
 
+export interface FluidBuildingConnectionSeam {
+  ax: number;
+  az: number;
+  dirA: CapytorioDirection;
+  bx: number;
+  bz: number;
+  dirB: CapytorioDirection;
+  boxIdxA: number;
+  boxIdxB: number;
+  segmentId: number;
+  isPipeA: boolean;
+  isPipeB: boolean;
+}
+
 export interface FluidSegmentRuntime {
   segmentId: number;
   fluidId: CapytorioFluidId | null;
@@ -587,13 +601,16 @@ export class CapytorioFluidNetwork {
 
   public readonly segments: FluidSegmentRuntime[] = [];
   public readonly undergroundLinks: UndergroundPipeLink[] = [];
+  public readonly connectedBuildingSeams: FluidBuildingConnectionSeam[] = [];
   private readonly segmentById = new Map<number, FluidSegmentRuntime>();
   private readonly segmentPool: FluidSegmentRuntime[] = [];
 
   private readonly boxes: BuiltFluidBoxNode[] = [];
   private readonly boxIndicesByMachineId = new Map<number, number[]>();
   private readonly portLookup = new Map<string, number>(); // "gx,gz,outDir" -> box nodeIdx
+  private readonly connectedPortKeys = new Set<string>();
   private readonly pipeNeighborMaskByMachineId = new Map<number, number>();
+  private readonly pipeAltBadgeAnchorMachineIds = new Set<number>();
   private readonly ufParent: number[] = [];
 
   private readonly pumps: PumpLinkRuntime[] = [];
@@ -670,8 +687,11 @@ export class CapytorioFluidNetwork {
     this.boxes.length = 0;
     this.boxIndicesByMachineId.clear();
     this.portLookup.clear();
+    this.connectedPortKeys.clear();
     this.pipeNeighborMaskByMachineId.clear();
+    this.pipeAltBadgeAnchorMachineIds.clear();
     this.undergroundLinks.length = 0;
+    this.connectedBuildingSeams.length = 0;
     this.pumps.length = 0;
     this.boilers.length = 0;
     this.steamGens.length = 0;
@@ -774,9 +794,11 @@ export class CapytorioFluidNetwork {
       return true;
     };
 
-    // 3. Connect adjacent facing surface ports & compute 4-way neighbor bitmasks for pipes
+    // 3. Connect adjacent facing surface ports, compute 4-way pipe neighbor masks,
+    //    and record physical building-to-building & pipe-to-building connector seams
     for (let i = 0; i < nBoxes; i++) {
       const box = this.boxes[i];
+      const isPipeA = box.machine.variantItemId === 'pipe';
       let pipeMask = 0;
       for (let pi = 0; pi < box.ports.length; pi++) {
         const p = box.ports[pi];
@@ -789,6 +811,25 @@ export class CapytorioFluidNetwork {
         if (!canConnectBoxes(box, other)) continue;
         this.ufUnion(i, otherIdx);
         pipeMask |= 1 << p.outDir;
+        this.connectedPortKeys.add(portEdgeKey(p.gx, p.gz, p.outDir));
+        if (i < otherIdx) {
+          const isPipeB = other.machine.variantItemId === 'pipe';
+          if (!isPipeA || !isPipeB) {
+            this.connectedBuildingSeams.push({
+              ax: p.gx,
+              az: p.gz,
+              dirA: p.outDir,
+              bx: nx,
+              bz: nz,
+              dirB: oppDir,
+              boxIdxA: i,
+              boxIdxB: otherIdx,
+              segmentId: 0,
+              isPipeA,
+              isPipeB,
+            });
+          }
+        }
       }
       if (box.machine.variantItemId === 'pipe' || box.machine.variantItemId === 'pipe_to_ground') {
         this.pipeNeighborMaskByMachineId.set(box.machine.id, pipeMask);
@@ -943,6 +984,53 @@ export class CapytorioFluidNetwork {
       }
     }
 
+    // Populate segment IDs on connected building seams
+    for (let i = 0; i < this.connectedBuildingSeams.length; i++) {
+      const seam = this.connectedBuildingSeams[i];
+      seam.segmentId = this.boxes[seam.boxIdxA].segmentId;
+    }
+
+    // Choose well-spaced, non-overlapping Alt-mode indicator anchors per pipe segment
+    // (prioritizes junctions, then endpoints, then straight runs with >= 4 tile Manhattan spacing,
+    // while guaranteeing at least 1 indicator anchor for every pipe segment).
+    const pipesBySegment = new Map<number, Array<{ id: number; gx: number; gz: number; deg: number }>>();
+    for (let i = 0; i < nBoxes; i++) {
+      const box = this.boxes[i];
+      if (box.machine.variantItemId !== 'pipe') continue;
+      const mask = this.pipeNeighborMaskByMachineId.get(box.machine.id) ?? 0;
+      const deg = ((mask & 1) !== 0 ? 1 : 0) + ((mask & 2) !== 0 ? 1 : 0) + ((mask & 4) !== 0 ? 1 : 0) + ((mask & 8) !== 0 ? 1 : 0);
+      let list = pipesBySegment.get(box.segmentId);
+      if (!list) {
+        list = [];
+        pipesBySegment.set(box.segmentId, list);
+      }
+      list.push({ id: box.machine.id, gx: box.machine.gx, gz: box.machine.gz, deg });
+    }
+    for (const list of pipesBySegment.values()) {
+      list.sort((a, b) => {
+        const prioA = a.deg >= 3 ? 0 : a.deg <= 1 ? 1 : 2;
+        const prioB = b.deg >= 3 ? 0 : b.deg <= 1 ? 1 : 2;
+        if (prioA !== prioB) return prioA - prioB;
+        if (a.gx !== b.gx) return a.gx - b.gx;
+        return a.gz - b.gz;
+      });
+      const chosen: Array<{ gx: number; gz: number }> = [];
+      for (let i = 0; i < list.length; i++) {
+        const cand = list[i];
+        let tooClose = false;
+        for (let ci = 0; ci < chosen.length; ci++) {
+          if (Math.abs(cand.gx - chosen[ci].gx) + Math.abs(cand.gz - chosen[ci].gz) < 4) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (!tooClose || chosen.length === 0) {
+          chosen.push({ gx: cand.gx, gz: cand.gz });
+          this.pipeAltBadgeAnchorMachineIds.add(cand.id);
+        }
+      }
+    }
+
     // Determine which Steam engines/turbines are externally connected to a boiler/pipe/tank
     for (let i = 0; i < this.steamGens.length; i++) {
       const sg = this.steamGens[i];
@@ -964,6 +1052,18 @@ export class CapytorioFluidNetwork {
 
     this.dirty = false;
     this.revision++;
+  }
+
+  public getConnectedBuildingSeams(): readonly FluidBuildingConnectionSeam[] {
+    return this.connectedBuildingSeams;
+  }
+
+  public isPortConnected(gx: number, gz: number, outDir: CapytorioDirection): boolean {
+    return this.connectedPortKeys.has(portEdgeKey(gx, gz, outDir));
+  }
+
+  public isPipeAltBadgeAnchor(machineId: number): boolean {
+    return this.pipeAltBadgeAnchorMachineIds.has(machineId);
   }
 
   public getPipeNeighborMask(machineId: number): number {
@@ -1006,6 +1106,22 @@ export class CapytorioFluidNetwork {
     const segId = this.getPrimarySegmentIdForMachine(machineId);
     const seg = segId ? this.segmentById.get(segId) : undefined;
     return seg && seg.amount > 1e-4 ? seg.fluidId : null;
+  }
+
+  /**
+   * Returns the first active non-empty fluid across ANY fluidbox on `machineId`
+   * (useful for multi-box entities like directional pumps where output or input may hold fluid).
+   */
+  public getActiveFluidIdForMachine(machineId: number): CapytorioFluidId | null {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return null;
+    for (let i = 0; i < indices.length; i++) {
+      const seg = this.segmentById.get(this.boxes[indices[i]].segmentId);
+      if (seg && seg.fluidId && seg.amount > 1e-4) {
+        return seg.fluidId;
+      }
+    }
+    return null;
   }
 
   public getMachineBoxSegment(machineId: number, boxIndex: number): FluidSegmentRuntime | null {

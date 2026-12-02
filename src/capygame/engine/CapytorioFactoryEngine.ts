@@ -561,6 +561,7 @@ export interface CapytorioInspectedMachineDetail {
   accumulatorEnergyMj?: number;
   accumulatorCapacityMj?: number;
   fluidBoxes?: CapytorioFluidBoxUiSnapshot[];
+  hasSteamConnection?: boolean;
   recipeId?: CapytorioRecipeId;
   recipeName?: string;
   craftProgress: number;
@@ -9101,6 +9102,7 @@ export class CapytorioFactoryEngine {
         accumulatorCapacityMj:
           machine.variantItemId === 'accumulator' ? CAPYTORIO_ACCUMULATOR_CAPACITY_MJ : undefined,
         fluidBoxes: fluidBoxSnaps.length > 0 ? fluidBoxSnaps : undefined,
+        hasSteamConnection: machine.hasSteamConnection ? true : undefined,
         recipeId: machine.recipeId,
         recipeName: recipeMeta?.name,
         craftProgress: +machine.craftProgress.toFixed(2),

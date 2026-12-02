@@ -450,15 +450,16 @@ export function evaluateCardiacLubDubPulse(heartPhaseRad: number): number {
 
 /**
  * Progressive multi-layer biological cutaway reveal driven continuously by camera-to-Capybara
- * distance (meters). Allows seamless zooming from normal coat (> 2.7m) through translucent skin,
- * flexing muscles & tendons, moving skeleton, beating organs & vascular flow, all the way into
- * the living brain & firing nervous system (< 0.55m).
+ * distance (meters). Starts fading the coat and revealing living internal organs as soon as
+ * the player begins zooming in (< 7.5m, while the full Capybara still fits comfortably on screen),
+ * progressing smoothly through full viscera, skeleton, muscles & vascular flow, all the way into
+ * the living brain & firing nervous system (< 0.85m).
  */
 export function evaluateAnatomyZoomReveal(
   camDistMeters: number,
   out: AnatomyCutawayWeights
 ): AnatomyCutawayWeights {
-  if (!Number.isFinite(camDistMeters) || camDistMeters >= 2.8) {
+  if (!Number.isFinite(camDistMeters) || camDistMeters >= 7.5) {
     out.active = false;
     out.furOpacity = 1.0;
     out.skinOpacity = 0;
@@ -473,46 +474,49 @@ export function evaluateAnatomyZoomReveal(
   }
 
   out.active = true;
-  // Coat fades cleanly from 2.75 m down to 1.60 m (retains faint 0.06 silhouette rim for spatial orientation)
-  const furPeel = smoothstep01(2.75, 1.55, camDistMeters);
+  // Coat begins turning X-ray translucent right as you zoom in (7.4 m -> 2.2 m),
+  // retaining a faint 0.07 silhouette rim for spatial orientation at close range.
+  const furPeel = smoothstep01(7.4, 2.2, camDistMeters);
   out.furOpacity = 1.0 - furPeel * 0.93;
 
-  // Translucent pink-amber dermis peaks around 1.85 m, then softens so deep anatomy stays crisp
-  const skinIn = smoothstep01(2.65, 2.05, camDistMeters);
-  const skinOut = smoothstep01(1.65, 0.95, camDistMeters);
-  out.skinOpacity = skinIn * (0.44 - skinOut * 0.36);
+  // Translucent pink-amber dermis peeks gently during early zoom, then clears so organs stay vivid
+  const skinIn = smoothstep01(7.35, 4.8, camDistMeters);
+  const skinOut = smoothstep01(3.4, 1.35, camDistMeters);
+  out.skinOpacity = skinIn * (0.34 - skinOut * 0.28);
 
-  // Striated skeletal muscles appear strongly at 2.35 m -> 1.55 m, then turn glassy-translucent deeper in
-  const muscleIn = smoothstep01(2.45, 1.75, camDistMeters);
-  const muscleOut = smoothstep01(1.30, 0.62, camDistMeters);
-  out.muscleOpacity = muscleIn * (0.78 - muscleOut * 0.64);
+  // Striated skeletal muscles frame the torso during mid-zoom, then turn glassy-translucent closer in
+  const muscleIn = smoothstep01(6.4, 3.6, camDistMeters);
+  const muscleOut = smoothstep01(2.2, 0.72, camDistMeters);
+  out.muscleOpacity = muscleIn * (0.56 - muscleOut * 0.44);
 
-  // Pearly white tendons stay brightly readable across muscle, skeleton, and organ depths
-  const tendonIn = smoothstep01(2.35, 1.65, camDistMeters);
-  const tendonOut = smoothstep01(0.75, 0.36, camDistMeters);
-  out.tendonOpacity = tendonIn * (0.94 - tendonOut * 0.42);
+  // Pearly white tendons remain crisply readable across mid-zoom and organ depths
+  const tendonIn = smoothstep01(6.2, 2.9, camDistMeters);
+  const tendonOut = smoothstep01(0.85, 0.36, camDistMeters);
+  out.tendonOpacity = tendonIn * (0.92 - tendonOut * 0.42);
 
-  // Skeleton appears by 2.15 m, remains crisp through 0.85 m, then becomes translucent crystal bone at < 0.55 m so brain/organs shine inside skull & ribcage
-  const skelIn = smoothstep01(2.25, 1.50, camDistMeters);
+  // Skeleton appears alongside early organ reveal, stays crisp through 0.85 m, then becomes translucent
+  // crystal bone at < 0.55 m so brain/organs shine clearly inside the skull & ribcage
+  const skelIn = smoothstep01(7.0, 2.6, camDistMeters);
   const skelGlass = smoothstep01(0.85, 0.38, camDistMeters);
   out.skeletonOpacity = skelIn * (0.96 - skelGlass * 0.62);
 
-  // Internal organs (heart, lungs, diaphragm, liver, stomach, cecum, kidneys) reveal strongly below 1.75 m
-  const organsIn = smoothstep01(1.85, 1.15, camDistMeters);
+  // Internal organs (heart, lungs, diaphragm, liver, stomach, cecum, kidneys) reveal early (< 7.3 m)
+  // so they are already clearly visible while the entire Capybara still fits on screen (~3.5-5.5 m)
+  const organsIn = smoothstep01(7.3, 3.0, camDistMeters);
   const organsDeepSoften = smoothstep01(0.50, 0.28, camDistMeters);
   out.organsOpacity = organsIn * (0.96 - organsDeepSoften * 0.26);
 
-  // Arterial/venous vascular tree + blood pulses reveal below 1.60 m and stay vibrant
-  out.vascularOpacity = smoothstep01(1.65, 0.95, camDistMeters) * 0.96;
+  // Arterial/venous vascular tree + blood pulses reveal alongside the organs and stay vibrant
+  out.vascularOpacity = smoothstep01(6.2, 2.4, camDistMeters) * 0.96;
 
   // Brain (cerebrum, cerebellum, olfactory bulbs) + spinal cord + peripheral nerves + firing impulses
-  out.nervousOpacity = smoothstep01(1.55, 0.80, camDistMeters) * 1.0;
+  out.nervousOpacity = smoothstep01(4.8, 1.35, camDistMeters) * 1.0;
 
-  if (camDistMeters > 1.85) {
-    out.layerLabel = 'Skin & Dermis';
-  } else if (camDistMeters > 1.32) {
-    out.layerLabel = 'Muscles, Tendons & Skeleton';
-  } else if (camDistMeters > 0.72) {
+  if (camDistMeters > 4.6) {
+    out.layerLabel = 'X-Ray Coat & Organs';
+  } else if (camDistMeters > 2.2) {
+    out.layerLabel = 'Organs, Muscles & Skeleton';
+  } else if (camDistMeters > 0.85) {
     out.layerLabel = 'Organs & Vascular System';
   } else {
     out.layerLabel = 'Brain & Nervous System';

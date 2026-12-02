@@ -1702,6 +1702,79 @@ test('Infinite Zoom Out to Multiverse & Rapid Smooth Hold-to-Zoom-In Back to Gro
   assert.match(viewSrc, /setPointerCapture\?\.\(e\.pointerId\)/);
 });
 
+test('Zoom-adaptive directional shadows tighten frustum down to 6m on close zoom and use 2048px maps on balanced/high defaults', async () => {
+  const {
+    computeZoomAdaptiveShadowHalfExtent,
+    quantizeShadowFrustumHalfExtent,
+  } = await import('./gpu/FramePerformanceGovernor.ts');
+
+  // Stepped quantization spans 6..220m smoothly without jitter
+  assert.equal(quantizeShadowFrustumHalfExtent(2), 6);
+  assert.equal(quantizeShadowFrustumHalfExtent(6), 6);
+  assert.equal(quantizeShadowFrustumHalfExtent(11.3), 12);
+  assert.equal(quantizeShadowFrustumHalfExtent(29), 28);
+  assert.equal(quantizeShadowFrustumHalfExtent(88), 88);
+  assert.equal(quantizeShadowFrustumHalfExtent(300), 220);
+
+  // Close zoom on Capybara tightens shadow frustum drastically vs overview altitude
+  const macroExtent = computeZoomAdaptiveShadowHalfExtent(2.5, true);
+  const closeExtent = computeZoomAdaptiveShadowHalfExtent(5.5, true);
+  const defaultCapytorioExtent = computeZoomAdaptiveShadowHalfExtent(26, true);
+  const aerialExtent = computeZoomAdaptiveShadowHalfExtent(150, true);
+  assert.equal(macroExtent, 6, 'Macro close-up zoom must tighten shadow frustum to 6m');
+  assert.ok(closeExtent <= 10, `Close Capybara zoom should tighten to <= 10m, got ${closeExtent}`);
+  assert.ok(defaultCapytorioExtent < 48, `Default Capytorio zoom should tighten below 48m, got ${defaultCapytorioExtent}`);
+  assert.equal(aerialExtent, 220);
+
+  // HardwareGpuEngine applies 2048px map size on balanced preset and tightens shadow camera/bias on zoom
+  const mockRenderer = {
+    domElement: {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    capabilities: { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 },
+    getPixelRatio: () => 1,
+    setPixelRatio: () => {},
+    setSize: () => {},
+    setRenderTarget: () => {},
+    render: () => {},
+    shadowMap: { enabled: false, autoUpdate: false, type: THREE.PCFSoftShadowMap, needsUpdate: false },
+    toneMapping: THREE.ACESFilmicToneMapping,
+    toneMappingExposure: 1.0,
+    info: { render: { calls: 0, triangles: 0 }, memory: { textures: 0, geometries: 0 } },
+  } as unknown as THREE.WebGLRenderer;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+  scene.add(sunLight);
+
+  const gpu = new HardwareGpuEngine(mockRenderer, scene, camera, sunLight, true, 1280, 720, {
+    qualityPreset: 'balanced',
+    shadowQuality: 'pcf_soft',
+    postProcessingEnabled: false,
+  });
+  try {
+    // Switch off software-GL guard after PMREM init so hardware shadow sizing & cascade run deterministically
+    (gpu as unknown as { isSoftwareGl: boolean }).isSoftwareGl = false;
+    gpu.applyConfig({ qualityPreset: 'balanced', shadowQuality: 'pcf_soft', postProcessingEnabled: false });
+    assert.equal(gpu.getTelemetry().shadowMapSize, 2048, 'Balanced preset must default to crisp 2048px shadows');
+    const sunDir = new THREE.Vector3(0.4, 0.85, 0.3).normalize();
+
+    gpu.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun', 'Daylight', 10, 1.15, 88);
+    const wideNormalBias = sunLight.shadow.normalBias;
+    const wideRadius = sunLight.shadow.radius;
+    assert.equal(sunLight.shadow.camera.right, 88);
+
+    gpu.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun', 'Daylight', 10, 1.15, 6);
+    assert.equal(sunLight.shadow.camera.right, 6, 'Zooming in must tighten shadow camera half-extent to 6m');
+    assert.ok(sunLight.shadow.normalBias < wideNormalBias, 'Close-zoom normalBias must scale down to avoid peter-panning');
+    assert.ok(sunLight.shadow.radius < wideRadius, 'Close-zoom PCF radius must tighten for sharper shadows');
+  } finally {
+    gpu.dispose();
+  }
+});
+
 
 
 

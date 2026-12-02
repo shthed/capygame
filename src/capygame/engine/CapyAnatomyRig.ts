@@ -1264,7 +1264,7 @@ export class CapyAnatomyRig {
           stdMat.needsUpdate = true;
         }
         stdMat.opacity = cutaway.furOpacity;
-        stdMat.depthWrite = cutaway.furOpacity > 0.72;
+        stdMat.depthWrite = false;
       } else if (stdMat.opacity !== 1.0 || stdMat.transparent) {
         stdMat.opacity = 1.0;
         stdMat.transparent = false;

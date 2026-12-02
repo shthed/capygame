@@ -381,6 +381,12 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       } else if (m.type === 'generator') {
         if (m.variantItemId === 'accumulator') {
           compactStat = `${(m.accumulatorEnergyMj ?? 0).toFixed(1)}/${(m.accumulatorCapacityMj ?? 5).toFixed(0)} MJ`;
+        } else if (
+          (m.variantItemId === 'steam_engine' || m.variantItemId === 'steam_turbine') &&
+          m.hasSteamConnection
+        ) {
+          compactStat =
+            m.powerSupplyMw > 0.001 ? formatCapytorioPowerMw(m.powerSupplyMw) : 'No Steam';
         } else {
           compactStat =
             m.isFuelGenerator === false || m.fuelTimer > 0

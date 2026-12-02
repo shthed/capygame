@@ -5,8 +5,10 @@ export type CapytorioAltIconKind =
   | 'machine'
   | 'warn_power'
   | 'warn_fuel'
+  | 'warn_steam'
   | 'warn_ore'
   | 'water'
+  | 'fluid'
   | 'lab_science'
   | 'radar'
   | 'beacon'
@@ -849,9 +851,13 @@ export function drawCapytorioAltBadgeToCanvas(
   ctx.fillStyle = bgGrad;
   ctx.fill();
 
-  // Crisp subtle metallic bezel ring (no loud neon stroke)
+  // Crisp subtle metallic bezel ring (tinted softly to the fluid color for pipe/tank fluid indicators)
   ctx.lineWidth = Math.max(3, size * 0.024);
-  ctx.strokeStyle = spec.warn ? 'rgba(248, 113, 113, 0.92)' : 'rgba(148, 163, 184, 0.52)';
+  ctx.strokeStyle = spec.warn
+    ? 'rgba(248, 113, 113, 0.92)'
+    : spec.iconKind === 'fluid'
+      ? spec.accentCss
+      : 'rgba(148, 163, 184, 0.52)';
   ctx.stroke();
 
   ctx.beginPath();
@@ -868,6 +874,82 @@ export function drawCapytorioAltBadgeToCanvas(
   ctx.scale(scale, scale);
 
   const ink = '#0d1017';
+  const drawFluidGlyph = (fluidId: string, fillCss: string): void => {
+    if (fluidId === 'steam') {
+      // Crisp 3-lobe rising steam cloud + wispy tail
+      ctx.beginPath();
+      ctx.arc(9.2, 13.4, 3.6, 0, Math.PI * 2);
+      ctx.arc(14.6, 13.2, 3.4, 0, Math.PI * 2);
+      ctx.arc(12.0, 9.2, 4.1, 0, Math.PI * 2);
+      ctx.fillStyle = fillCss || '#e2e8f0';
+      ctx.fill();
+      ctx.lineWidth = 1.45;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+      // Inner soft highlight puff
+      ctx.beginPath();
+      ctx.arc(11.4, 8.6, 1.7, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fill();
+      // Rising heat lines beneath cloud
+      ctx.strokeStyle = fillCss || '#e2e8f0';
+      ctx.lineWidth = 1.3;
+      ctx.lineCap = 'round';
+      for (const sx of [9.0, 12.0, 15.0]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, 19.2);
+        ctx.lineTo(sx, 17.5);
+        ctx.stroke();
+      }
+      return;
+    }
+    if (
+      fluidId === 'petroleum_gas' ||
+      fluidId === 'ammonia' ||
+      fluidId === 'fluorine' ||
+      fluidId === 'fusion_plasma'
+    ) {
+      // Crisp 3-bubble gas cloud
+      const bubbles: ReadonlyArray<[number, number, number]> = [
+        [8.4, 14.4, 3.5],
+        [15.4, 14.0, 3.3],
+        [11.8, 8.8, 4.2],
+      ];
+      for (let i = 0; i < bubbles.length; i++) {
+        const [bx, by, br] = bubbles[i];
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fillStyle = fillCss;
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.35;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bx - br * 0.28, by - br * 0.28, br * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.52)';
+        ctx.fill();
+      }
+      return;
+    }
+    // Glossy liquid droplet (water, crude/heavy/light oil, lubricant, sulfuric acid, molten metals, etc.)
+    ctx.beginPath();
+    ctx.moveTo(12, 3.8);
+    ctx.quadraticCurveTo(18.0, 11.2, 17.4, 15.4);
+    ctx.quadraticCurveTo(16.8, 20.0, 12, 20.0);
+    ctx.quadraticCurveTo(7.2, 20.0, 6.6, 15.4);
+    ctx.quadraticCurveTo(6.0, 11.2, 12, 3.8);
+    ctx.closePath();
+    ctx.fillStyle = fillCss;
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.45;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(9.8, 14.2, 1.65, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.62)';
+    ctx.fill();
+  };
+
   switch (spec.iconKind) {
     case 'item':
       drawItemShapeIcon(ctx, spec.itemShape, spec.accentCss);
@@ -913,27 +995,19 @@ export function drawCapytorioAltBadgeToCanvas(
       ctx.stroke();
       drawRedSlashOverlay(ctx);
       break;
+    case 'warn_steam':
+      drawFluidGlyph('steam', '#e2e8f0');
+      drawRedSlashOverlay(ctx);
+      break;
     case 'warn_ore':
       drawItemShapeIcon(ctx, 'ore', '#f59e0b');
       drawRedSlashOverlay(ctx);
       break;
     case 'water':
-      ctx.beginPath();
-      ctx.moveTo(12, 4.0);
-      ctx.quadraticCurveTo(17.8, 11.2, 17.2, 15.4);
-      ctx.quadraticCurveTo(16.6, 19.8, 12, 19.8);
-      ctx.quadraticCurveTo(7.4, 19.8, 6.8, 15.4);
-      ctx.quadraticCurveTo(6.2, 11.2, 12, 4.0);
-      ctx.closePath();
-      ctx.fillStyle = '#38bdf8';
-      ctx.fill();
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(10.0, 14.2, 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.fill();
+      drawFluidGlyph('water', '#38bdf8');
+      break;
+    case 'fluid':
+      drawFluidGlyph(spec.variantItemId, spec.accentCss);
       break;
     case 'lab_science':
       drawItemShapeIcon(ctx, 'science', '#a855f7');
