@@ -1436,12 +1436,37 @@ export class CapytorioStarterTutorialRunner {
             finalDirOverride: ob.finalDir,
           });
         }
+        beltLinesToVerify.push({
+          path: this.plan.ironSmelterArray.plateBelt,
+          tunnels: this.plan.ironSmelterArray.plateBeltTunnels,
+        });
       }
       beltLinesToVerify.push({
         path: this.plan.ironBeltPath,
         tunnels: this.plan.ironBeltTunnels,
       });
     } else {
+      if (this.plan.copperOreBeltPath.length > 0) {
+        beltLinesToVerify.push({
+          path: this.plan.copperOreBeltPath,
+          tunnels: this.plan.copperOreBeltTunnels,
+          finalDirOverride: this.plan.copperSmelterArray?.intakeDir,
+        });
+      }
+      if (this.plan.copperSmelterArray) {
+        for (let bi = 0; bi < this.plan.copperSmelterArray.oreBelts.length; bi++) {
+          const ob = this.plan.copperSmelterArray.oreBelts[bi];
+          beltLinesToVerify.push({
+            path: ob.path,
+            tunnels: [],
+            finalDirOverride: ob.finalDir,
+          });
+        }
+        beltLinesToVerify.push({
+          path: this.plan.copperSmelterArray.plateBelt,
+          tunnels: this.plan.copperSmelterArray.plateBeltTunnels,
+        });
+      }
       beltLinesToVerify.push({
         path: this.plan.copperBeltPath,
         tunnels: this.plan.copperBeltTunnels,
@@ -2204,18 +2229,20 @@ export class CapytorioStarterTutorialRunner {
 
   private isOrePipelineConnected(ore: 'iron_ore' | 'copper_ore'): boolean {
     if (!this.plan) return false;
-    if (ore === 'iron_ore' && this.plan.ironMiningDrills.length > 0 && this.plan.ironFurnaceTiles.length > 0) {
+    const drills = ore === 'iron_ore' ? this.plan.ironMiningDrills : this.plan.copperMiningDrills;
+    const furnaces = ore === 'iron_ore' ? this.plan.ironFurnaceTiles : this.plan.copperFurnaceTiles;
+    if (drills.length > 0 && furnaces.length > 0) {
       let hasDrill = false;
-      for (let i = 0; i < this.plan.ironMiningDrills.length; i++) {
-        const d = this.plan.ironMiningDrills[i];
+      for (let i = 0; i < drills.length; i++) {
+        const d = drills[i];
         if (this.engine.getMachineAt(d.gx, d.gz)?.type === 'drill') {
           hasDrill = true;
           break;
         }
       }
       if (hasDrill) {
-        for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
-          const f = this.plan.ironFurnaceTiles[i];
+        for (let i = 0; i < furnaces.length; i++) {
+          const f = furnaces[i];
           if (this.engine.getMachineAt(f.gx, f.gz)?.type === 'furnace') {
             return true;
           }
@@ -2288,10 +2315,10 @@ export class CapytorioStarterTutorialRunner {
     if (!this.plan) return null;
     const candidates: GridCoord[] = [];
     if (plate === 'copper_plate') {
-      for (let i = 0; i < this.plan.copperSmelterPairs.length; i++) {
-        const p = this.plan.copperSmelterPairs[i];
-        const m = this.engine.getMachineAt(p.furnaceGx, p.furnaceGz);
-        if (m && m.type === 'furnace') candidates.push({ gx: p.furnaceGx, gz: p.furnaceGz });
+      for (let i = 0; i < this.plan.copperFurnaceTiles.length; i++) {
+        const t = this.plan.copperFurnaceTiles[i];
+        const m = this.engine.getMachineAt(t.gx, t.gz);
+        if (m && m.type === 'furnace') candidates.push(t);
       }
     } else {
       for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
@@ -2659,14 +2686,13 @@ export class CapytorioStarterTutorialRunner {
         const fCx = furnace.gx + 1;
         const fCz = furnace.gz + 1;
         let bestNode = net.nodes[0];
-        let bestMargin = Infinity;
+        let bestDist = Infinity;
         for (let ni = 0; ni < net.nodes.length; ni++) {
           const nd = net.nodes[ni];
           if (nd.networkId !== 1) continue;
-          const reach = nd.nodeId < 0 ? nd.maxWireDistance : Math.min(nd.maxWireDistance, 7.5);
-          const margin = Math.hypot(fCx - nd.cx, fCz - nd.cz) - reach;
-          if (margin < bestMargin) {
-            bestMargin = margin;
+          const d = Math.hypot(fCx - nd.cx, fCz - nd.cz);
+          if (d < bestDist) {
+            bestDist = d;
             bestNode = nd;
           }
         }
@@ -2676,13 +2702,34 @@ export class CapytorioStarterTutorialRunner {
           const stepDist = Math.min(Math.max(1, dist - 2.0), reach - 0.35);
           const targetGx = Math.round(bestNode.cx + ((fCx - bestNode.cx) / Math.max(0.01, dist)) * stepDist);
           const targetGz = Math.round(bestNode.cz + ((fCz - bestNode.cz) / Math.max(0.01, dist)) * stepDist);
+          const plannedOccupied = new Set<string>();
+          for (let pi = 0; pi < this.plan.phases.length; pi++) {
+            const acts = this.plan.phases[pi].actions;
+            for (let ai = 0; ai < acts.length; ai++) {
+              const a = acts[ai];
+              if (a.kind === 'place_machine') {
+                const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
+                for (let fdx = 0; fdx < fp.width; fdx++) {
+                  for (let fdz = 0; fdz < fp.height; fdz++) {
+                    plannedOccupied.add(tileKey(a.gx + fdx, a.gz + fdz));
+                  }
+                }
+              } else if (a.kind === 'drag_belt_line') {
+                for (let bi = 0; bi < a.path.length; bi++) {
+                  plannedOccupied.add(tileKey(a.path[bi].gx, a.path[bi].gz));
+                }
+              }
+            }
+          }
           let placed = false;
-          for (let rad = 0; rad <= 3 && !placed; rad++) {
+          for (let rad = 0; rad <= 4 && !placed; rad++) {
             for (let dx = -rad; dx <= rad && !placed; dx++) {
               for (let dz = -rad; dz <= rad && !placed; dz++) {
                 const px = targetGx + dx;
                 const pz = targetGz + dz;
+                if (this.engine.getMachineAt(px, pz) || plannedOccupied.has(tileKey(px, pz))) continue;
                 if (Math.hypot(px - bestNode.cx, pz - bestNode.cz) > reach - 0.1) continue;
+                if (Math.hypot(px - fCx, pz - fCz) >= dist - 0.5 && dist > 3.5) continue;
                 const res = this.engine.placeMachine('small_electric_pole', px, pz, 0);
                 if (res.ok) {
                   placed = true;
@@ -2812,9 +2859,9 @@ export class CapytorioStarterTutorialRunner {
           this.engine.takeMachineOutputsToPocket(ft.gx, ft.gz);
         }
       } else {
-        for (let i = 0; i < this.plan.copperSmelterPairs.length; i++) {
-          const cp = this.plan.copperSmelterPairs[i];
-          this.engine.takeMachineOutputsToPocket(cp.furnaceGx, cp.furnaceGz);
+        for (let i = 0; i < this.plan.copperFurnaceTiles.length; i++) {
+          const ft = this.plan.copperFurnaceTiles[i];
+          this.engine.takeMachineOutputsToPocket(ft.gx, ft.gz);
         }
       }
 
@@ -3017,12 +3064,30 @@ export class CapytorioStarterTutorialRunner {
       const lastOrig = action.path[action.path.length - 1];
       const lastIron = this.plan.ironBeltPath[this.plan.ironBeltPath.length - 1];
       const lastCu = this.plan.copperBeltPath[this.plan.copperBeltPath.length - 1];
+      const lastIronOre = this.plan.ironOreBeltPath[this.plan.ironOreBeltPath.length - 1];
+      const lastCuOre = this.plan.copperOreBeltPath[this.plan.copperOreBeltPath.length - 1];
       if (lastOrig && lastIron && lastOrig.gx === lastIron.gx && lastOrig.gz === lastIron.gz) {
         this.plan.ironBeltPath = [...this.activeBeltPath];
         this.plan.ironBeltTunnels = [...this.activeBeltTunnels];
       } else if (lastOrig && lastCu && lastOrig.gx === lastCu.gx && lastOrig.gz === lastCu.gz) {
         this.plan.copperBeltPath = [...this.activeBeltPath];
         this.plan.copperBeltTunnels = [...this.activeBeltTunnels];
+      } else if (
+        lastOrig &&
+        lastIronOre &&
+        lastOrig.gx === lastIronOre.gx &&
+        lastOrig.gz === lastIronOre.gz
+      ) {
+        this.plan.ironOreBeltPath = [...this.activeBeltPath];
+        this.plan.ironOreBeltTunnels = [...this.activeBeltTunnels];
+      } else if (
+        lastOrig &&
+        lastCuOre &&
+        lastOrig.gx === lastCuOre.gx &&
+        lastOrig.gz === lastCuOre.gz
+      ) {
+        this.plan.copperOreBeltPath = [...this.activeBeltPath];
+        this.plan.copperOreBeltTunnels = [...this.activeBeltTunnels];
       }
     }
 
