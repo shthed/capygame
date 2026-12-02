@@ -2661,6 +2661,7 @@ export class PlayStyleManager {
    * Capytorio grid origin (0, 0) (or the Sanctuary home pad in Forest Games).
    */
   public flyAirFlightUfoHome(): boolean {
+    if (this.isAnatomyExplorerActive()) return false;
     if (this.ufoFlightState.phase === 'air_flight') {
       const isCapytorio = this.ufoFlightState.site.id === 'capytorio';
       this.ufoAirFlightTargetX = isCapytorio ? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;
@@ -3253,7 +3254,7 @@ export class PlayStyleManager {
       const ratio = curDist > 1e-4 ? clampedSurf / curDist : 1;
       const nextScaledDist = Math.min(
         (curCamDistToHero / heroScale) * ratio,
-        (clampedSurf * 13.2) / heroScale
+        (clampedSurf * this.getForestAutoEngageBaseRadius(heroScale)) / heroScale
       );
       if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
         this.engageAnatomyExplorerFromZoomIn(nextScaledDist);
@@ -3262,6 +3263,21 @@ export class PlayStyleManager {
     }
     const surfPrec = clampedSurf < SURFACE_ZOOM_MIN_DIST ? 1000 : 100;
     this.settings.cameraDistance = Math.round(clampedSurf * surfPrec) / surfPrec;
+  }
+
+  private getForestAutoEngageBaseRadius(heroScale: number): number {
+    if (this.currentMode === 'capytorio') {
+      return Math.hypot(15.5, 11.5);
+    }
+    if (this.currentMode === 'sanctuary') {
+      const lengthZoomFactor =
+        1 + Math.min(0.78, Math.max(0, this.snakeSegmentCount - 1) * 0.035);
+      return Math.hypot(11.5, 6.8) * lengthZoomFactor;
+    }
+    if (this.currentMode === 'spore') {
+      return Math.hypot(11.0 + heroScale * 1.8, 7.5 + heroScale * 2.2);
+    }
+    return Math.hypot(10.2, 6.2);
   }
 
   /**
@@ -5094,7 +5110,9 @@ export class PlayStyleManager {
   }
 
   public triggerDash(): boolean {
-    if (this.seamlessZoomActive || this.cosmicStage !== 'playing') return false;
+    if (this.seamlessZoomActive || this.cosmicStage !== 'playing' || this.isAnatomyExplorerActive()) {
+      return false;
+    }
     if (this.heroDashCooldown > 0) return false;
 
     const hasGlowTail = this.stats.activeMutations.includes('glow_tail');
@@ -5135,7 +5153,9 @@ export class PlayStyleManager {
   }
 
   public triggerGroundPound(): boolean {
-    if (this.seamlessZoomActive || this.cosmicStage !== 'playing') return false;
+    if (this.seamlessZoomActive || this.cosmicStage !== 'playing' || this.isAnatomyExplorerActive()) {
+      return false;
+    }
     if (this.isGroundPounding) return false;
     const isAirborne = !this.isGrounded && !this.isSwimmingInPool && this.heroLocalPos.y > 0.25;
     if (!isAirborne) return false;
@@ -8160,6 +8180,7 @@ export class PlayStyleManager {
     total: number;
     itemId: CapytorioItemId | null;
   } {
+    if (this.isAnatomyExplorerActive()) return { kind: 'none', total: 0, itemId: null };
     return this.capytorioController ? this.capytorioController.mineOrPickupCapytorioAtCursorOrHero() : { kind: 'none', total: 0, itemId: null };
   }
 
@@ -8327,6 +8348,7 @@ export class PlayStyleManager {
   }
 
   public returnToCapytorioBeacon(): void {
+    if (this.isAnatomyExplorerActive()) return;
     this.capytorioController?.returnToCapytorioBeacon();
   }
 
@@ -10296,16 +10318,19 @@ export class PlayStyleManager {
     this.profiler.beginFrame();
     const tickStartMs = performance.now();
     const dt = Number.isFinite(delta) && delta > 0 ? Math.min(delta, 0.1) : 0.016;
-    if (this.portalCooldown > 0) this.portalCooldown -= dt;
-    if (this.snakeSelfHitCooldown > 0) this.snakeSelfHitCooldown -= dt;
-    if (this.buddyBumpCooldown > 0) this.buddyBumpCooldown -= dt;
-    if (this.mouthFullNotifyCooldown > 0) this.mouthFullNotifyCooldown -= dt;
-    if (this.sporeLargeCritterKnockbackCd > 0) this.sporeLargeCritterKnockbackCd -= dt;
-    if (this.heroDashCooldown > 0) this.heroDashCooldown = Math.max(0, this.heroDashCooldown - dt);
-    if (this.heroDashActiveTimer > 0) this.heroDashActiveTimer = Math.max(0, this.heroDashActiveTimer - dt);
-    if (tickComboDecay(this.comboState, dt)) {
-      if (!this.comboState.active) {
-        this.emitTelemetry();
+    const anatomyWorldFrozen = this.isAnatomyExplorerActive() && this.heroCapyBuilt;
+    if (!anatomyWorldFrozen) {
+      if (this.portalCooldown > 0) this.portalCooldown -= dt;
+      if (this.snakeSelfHitCooldown > 0) this.snakeSelfHitCooldown -= dt;
+      if (this.buddyBumpCooldown > 0) this.buddyBumpCooldown -= dt;
+      if (this.mouthFullNotifyCooldown > 0) this.mouthFullNotifyCooldown -= dt;
+      if (this.sporeLargeCritterKnockbackCd > 0) this.sporeLargeCritterKnockbackCd -= dt;
+      if (this.heroDashCooldown > 0) this.heroDashCooldown = Math.max(0, this.heroDashCooldown - dt);
+      if (this.heroDashActiveTimer > 0) this.heroDashActiveTimer = Math.max(0, this.heroDashActiveTimer - dt);
+      if (tickComboDecay(this.comboState, dt)) {
+        if (!this.comboState.active) {
+          this.emitTelemetry();
+        }
       }
     }
 
@@ -10322,142 +10347,144 @@ export class PlayStyleManager {
     const isPerfMode = this.settings.gpuQualityPreset === 'performance';
     const exposureScale = (this.settings.gpuExposure ?? 1.02) / 1.02;
 
-    if (
-      simMask.runForestWeatherAndWater &&
-      (this.cosmicStage === 'capy_selection' ||
-        this.cosmicStage === 'playing' ||
-        this.cosmicStage === 'planet_descent')
-    ) {
-      this.profiler.startPhase('world_simulation');
-      const rippleTex = RealisticWorldEnvironment.getWaterRippleTexture();
-      const waveMult = this.proceduralConfig.world.waterWaveSpeed ?? 1.0;
-      rippleTex.offset.x = (rippleTex.offset.x + dt * 0.032 * waveMult) % 1;
-      rippleTex.offset.y = (rippleTex.offset.y + dt * 0.021 * waveMult) % 1;
+    if (!anatomyWorldFrozen) {
+      if (
+        simMask.runForestWeatherAndWater &&
+        (this.cosmicStage === 'capy_selection' ||
+          this.cosmicStage === 'playing' ||
+          this.cosmicStage === 'planet_descent')
+      ) {
+        this.profiler.startPhase('world_simulation');
+        const rippleTex = RealisticWorldEnvironment.getWaterRippleTexture();
+        const waveMult = this.proceduralConfig.world.waterWaveSpeed ?? 1.0;
+        rippleTex.offset.x = (rippleTex.offset.x + dt * 0.032 * waveMult) % 1;
+        rippleTex.offset.y = (rippleTex.offset.y + dt * 0.021 * waveMult) % 1;
 
-      if (!isPerfMode || (this.bgDistrictFrameCounter & 1) === 0) {
-        if (this.physicsBridge?.fluidSolver) {
-          this.physicsBridge.fluidSolver.writeGpuWakeParams(
-            this.heroCapy.position.x,
-            this.heroCapy.position.z,
-            Math.hypot(this.heroVelocity.x, this.heroVelocity.z),
-            this.gpuWakeParamsScratch
-          );
-          this.gpuEngine?.setGpuWakeParams(
-            this.gpuWakeParamsScratch[0],
-            this.gpuWakeParamsScratch[1],
-            this.gpuWakeParamsScratch[2],
-            this.gpuWakeParamsScratch[3]
+        if (!isPerfMode || (this.bgDistrictFrameCounter & 1) === 0) {
+          if (this.physicsBridge?.fluidSolver) {
+            this.physicsBridge.fluidSolver.writeGpuWakeParams(
+              this.heroCapy.position.x,
+              this.heroCapy.position.z,
+              Math.hypot(this.heroVelocity.x, this.heroVelocity.z),
+              this.gpuWakeParamsScratch
+            );
+            this.gpuEngine?.setGpuWakeParams(
+              this.gpuWakeParamsScratch[0],
+              this.gpuWakeParamsScratch[1],
+              this.gpuWakeParamsScratch[2],
+              this.gpuWakeParamsScratch[3]
+            );
+          }
+          const fluidBytes = this.physicsBridge?.fluidSolver.packRippleTextureBytes();
+          const rippleDataTex =
+            this.sporeRippleTexture ??
+            RealisticWorldEnvironment.createWaterRippleDataTexture();
+          if (fluidBytes && rippleDataTex.image?.data instanceof Uint8Array) {
+            rippleDataTex.image.data.set(fluidBytes);
+            rippleDataTex.needsUpdate = true;
+          }
+        }
+        const sporeWaterUniforms = this.sporeWaterMat?.userData?.__waterUniforms as
+          | { uWaterTime?: { value: number } }
+          | undefined;
+        if (sporeWaterUniforms?.uWaterTime) {
+          sporeWaterUniforms.uWaterTime.value += dt * waveMult;
+        }
+
+        if (this.chronoPad && this.chronoPad.group.visible) {
+          const heroNearPad =
+            this.currentMode === 'sanctuary' &&
+            Math.hypot(
+              this.heroLocalPos.x - this.chronoPad.wx,
+              this.heroLocalPos.z - this.chronoPad.wz
+            ) <=
+              this.chronoPad.radius + 0.6;
+          this.chronoPad.update(
+            dt,
+            !this.seamlessZoomActive || heroNearPad,
+            parseHexColorString(this.proceduralConfig.player.vesselCherenkovHex, 0x06b6d4)
           );
         }
-        const fluidBytes = this.physicsBridge?.fluidSolver.packRippleTextureBytes();
-        const rippleDataTex =
-          this.sporeRippleTexture ??
-          RealisticWorldEnvironment.createWaterRippleDataTexture();
-        if (fluidBytes && rippleDataTex.image?.data instanceof Uint8Array) {
-          rippleDataTex.image.data.set(fluidBytes);
-          rippleDataTex.needsUpdate = true;
-        }
-      }
-      const sporeWaterUniforms = this.sporeWaterMat?.userData?.__waterUniforms as
-        | { uWaterTime?: { value: number } }
-        | undefined;
-      if (sporeWaterUniforms?.uWaterTime) {
-        sporeWaterUniforms.uWaterTime.value += dt * waveMult;
-      }
 
-      if (this.chronoPad && this.chronoPad.group.visible) {
-        const heroNearPad =
-          this.currentMode === 'sanctuary' &&
-          Math.hypot(
-            this.heroLocalPos.x - this.chronoPad.wx,
-            this.heroLocalPos.z - this.chronoPad.wz
-          ) <=
-            this.chronoPad.radius + 0.6;
-        this.chronoPad.update(
+        this.worldEnv.tickAtmosphereAndWeather(
           dt,
-          !this.seamlessZoomActive || heroNearPad,
-          parseHexColorString(this.proceduralConfig.player.vesselCherenkovHex, 0x06b6d4)
+          this.settings.dayNightAutoCycle !== false,
+          this.settings.timeOfDayHours ?? 9.5,
+          this.settings.weatherMode ?? 'auto',
+          this.heroCapy.position.x,
+          this.heroCapy.position.z,
+          this.scene,
+          this.renderer,
+          false,
+          this.homePool?.lanternLight,
+          exposureScale,
+          this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
+          this.proceduralConfig.graphics.fogDensity ?? 1.0,
+          isPerfMode,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
         );
+        if (!isPerfMode) {
+          this.worldEnv.tickTrees(this.sanctuaryTrees, dt);
+        }
+        this.updateBioluminescentNightGlow();
+        this.profiler.endPhase('world_simulation');
+      } else if (
+        activeGame === 'capytorio' &&
+        !isCapytorioOrbital &&
+        this.cosmicStage === 'playing'
+      ) {
+        // Standalone Capytorio surface play: clear solar lighting only (no Forest weather, ripples, or woodland trees)
+        this.profiler.startPhase('world_simulation');
+        this.worldEnv.tickAtmosphereAndWeather(
+          dt,
+          this.settings.dayNightAutoCycle !== false,
+          this.settings.timeOfDayHours ?? 9.5,
+          'clear',
+          this.heroCapy.position.x,
+          this.heroCapy.position.z,
+          this.scene,
+          this.renderer,
+          false,
+          undefined,
+          exposureScale,
+          this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
+          0,
+          true,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
+        );
+        this.profiler.endPhase('world_simulation');
+      } else if (
+        isCapytorioOrbital &&
+        this.currentLogScaleMeters >= -0.85 &&
+        this.currentLogScaleMeters <= 4.15
+      ) {
+        // Capytorio orbital liftoff/landing: maintain daylight sky lighting for smooth planet-to-factory blend
+        this.profiler.startPhase('world_simulation');
+        this.worldEnv.tickAtmosphereAndWeather(
+          dt,
+          this.settings.dayNightAutoCycle !== false,
+          this.settings.timeOfDayHours ?? 9.5,
+          'clear',
+          this.heroCapy.position.x,
+          this.heroCapy.position.z,
+          this.scene,
+          this.renderer,
+          false,
+          undefined,
+          exposureScale,
+          this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
+          0,
+          true,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
+        );
+        this.profiler.endPhase('world_simulation');
       }
-
-      this.worldEnv.tickAtmosphereAndWeather(
-        dt,
-        this.settings.dayNightAutoCycle !== false,
-        this.settings.timeOfDayHours ?? 9.5,
-        this.settings.weatherMode ?? 'auto',
-        this.heroCapy.position.x,
-        this.heroCapy.position.z,
-        this.scene,
-        this.renderer,
-        false,
-        this.homePool?.lanternLight,
-        exposureScale,
-        this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
-        this.proceduralConfig.graphics.fogDensity ?? 1.0,
-        isPerfMode,
-        this.camera.position.x,
-        this.camera.position.y,
-        this.camera.position.z
-      );
-      if (!isPerfMode) {
-        this.worldEnv.tickTrees(this.sanctuaryTrees, dt);
-      }
-      this.updateBioluminescentNightGlow();
-      this.profiler.endPhase('world_simulation');
-    } else if (
-      activeGame === 'capytorio' &&
-      !isCapytorioOrbital &&
-      this.cosmicStage === 'playing'
-    ) {
-      // Standalone Capytorio surface play: clear solar lighting only (no Forest weather, ripples, or woodland trees)
-      this.profiler.startPhase('world_simulation');
-      this.worldEnv.tickAtmosphereAndWeather(
-        dt,
-        this.settings.dayNightAutoCycle !== false,
-        this.settings.timeOfDayHours ?? 9.5,
-        'clear',
-        this.heroCapy.position.x,
-        this.heroCapy.position.z,
-        this.scene,
-        this.renderer,
-        false,
-        undefined,
-        exposureScale,
-        this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
-        0,
-        true,
-        this.camera.position.x,
-        this.camera.position.y,
-        this.camera.position.z
-      );
-      this.profiler.endPhase('world_simulation');
-    } else if (
-      isCapytorioOrbital &&
-      this.currentLogScaleMeters >= -0.85 &&
-      this.currentLogScaleMeters <= 4.15
-    ) {
-      // Capytorio orbital liftoff/landing: maintain daylight sky lighting for smooth planet-to-factory blend
-      this.profiler.startPhase('world_simulation');
-      this.worldEnv.tickAtmosphereAndWeather(
-        dt,
-        this.settings.dayNightAutoCycle !== false,
-        this.settings.timeOfDayHours ?? 9.5,
-        'clear',
-        this.heroCapy.position.x,
-        this.heroCapy.position.z,
-        this.scene,
-        this.renderer,
-        false,
-        undefined,
-        exposureScale,
-        this.proceduralConfig.world.dayCycleSpeed ?? 1.0,
-        0,
-        true,
-        this.camera.position.x,
-        this.camera.position.y,
-        this.camera.position.z
-      );
-      this.profiler.endPhase('world_simulation');
     }
 
     // 0. Handle Seamless 65-Orders-of-Magnitude Universe Zoom (+30 Multiverse <-> +0.8 Glade <-> -35 Planck)
@@ -11793,12 +11820,18 @@ export class PlayStyleManager {
       seed.camY = this.camera.position.y;
       seed.camZ = this.camera.position.z;
       seed.heroWx = this.heroCapy.position.x;
-      seed.heroWy = this.heroLocalPos.y;
+      seed.heroWy = this.heroCapy.position.y;
       seed.heroWz = this.heroCapy.position.z;
       seed.heroYaw = this.heroYaw;
       seed.heroScale = this.heroCapy.scale.y || 1.0;
       this.isJumping = false;
+      this.moveInput.x = 0;
+      this.moveInput.z = 0;
+      this.pointerTargetX = null;
       this.capytorioController?.clearCapytorioPointerHover();
+      if (this.placementGhost.active) {
+        this.cancelBuildingPlacementGhost(true);
+      }
     }
     this.ensureHeroAnatomyRigLoaded();
     focusAnatomySubsystem(
@@ -11817,8 +11850,8 @@ export class PlayStyleManager {
 
   /**
    * Auto-engages 3D Anatomy Explorer cleanly when surface zoom-in crosses below
-   * `ANATOMY_CAMERA_MAX_RADIUS_M` (2.75 m), preserving the player's current viewing angle
-   * without forcing the Organs menu drawer open.
+   * `ANATOMY_CAMERA_MAX_RADIUS_M` (4.5 m), preserving the player's current viewing angle
+   * so the entire Capybara remains comfortably framed while organs become transparent.
    */
   private engageAnatomyExplorerFromZoomIn(nextScaledRadiusM: number): boolean {
     if (this.isAnatomyExplorerActive()) return true;
@@ -11826,7 +11859,7 @@ export class PlayStyleManager {
     const preCamDist = this.settings.cameraDistance ?? 1.0;
     const entered = this.focusAnatomySubsystem('overview', true);
     if (!entered) return false;
-    // Keep pre-crossing gameplay zoom so explicit Exit restores cleanly outside < 2.75 m
+    // Keep pre-crossing gameplay zoom so explicit Exit restores cleanly outside < 4.5 m
     this.anatomyPreExplorerCapytorioDist = preCapDist;
     this.anatomyPreExplorerCameraDist = preCamDist;
     const clampedTarget = THREE.MathUtils.clamp(
@@ -11860,7 +11893,7 @@ export class PlayStyleManager {
       this.heroAnatomyCameraState,
       safeDt,
       this.heroCapy.position.x,
-      this.heroLocalPos.y,
+      this.heroCapy.position.y,
       this.heroCapy.position.z,
       this.heroYaw,
       heroScale,
@@ -11928,7 +11961,7 @@ export class PlayStyleManager {
     const isCapytorioOblique =
       this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
     const minSafeCapytorioZoom =
-      (ANATOMY_CAMERA_MAX_RADIUS_M * heroScale + 0.72) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+      ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.75) * heroScale) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
 
     // Sync Forest/Chase camera angles to exiting anatomy angle so handoff never whips
     this.surfaceCamYaw = this.heroYaw + this.heroAnatomyCameraState.yawRad + Math.PI;
@@ -11956,8 +11989,11 @@ export class PlayStyleManager {
         this.anatomyPreExplorerCameraDist ?? this.settings.cameraDistance ?? 1.0
       );
     } else {
-      const scaleFactor = Math.max(1, (this.heroCapy?.scale.y || 1) * 0.7);
-      const safeForestFloor = Math.max(0.36, Math.min(0.85, 0.36 * scaleFactor));
+      const baseRadius = Math.max(8.0, this.getForestAutoEngageBaseRadius(heroScale));
+      const safeForestFloor = Math.max(
+        0.45,
+        Math.min(0.95, ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.85) * heroScale) / baseRadius)
+      );
       if (restorePreZoom) {
         this.settings.cameraDistance = Math.max(
           safeForestFloor,
@@ -12017,8 +12053,8 @@ export class PlayStyleManager {
       this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
       this.camera.position.z - this.heroCapy.position.z
     );
-    const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
     const scaledCamDist = camDistToHero / Math.max(0.5, scale);
+    const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
     if (!this.seamlessZoomActive && (scaledCamDist < 9.5 || explorerActive)) {
       this.ensureHeroAnatomyRigLoaded();
     }
@@ -16162,7 +16198,7 @@ export class PlayStyleManager {
       const ratio = curDist > 1e-4 ? step.nextDistance / curDist : 1;
       const nextScaledDist = Math.min(
         (curCamDistToHero / heroScale) * ratio,
-        (step.nextDistance * 13.2) / heroScale
+        (step.nextDistance * this.getForestAutoEngageBaseRadius(heroScale)) / heroScale
       );
       if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
         if (this.engageAnatomyExplorerFromZoomIn(nextScaledDist)) {

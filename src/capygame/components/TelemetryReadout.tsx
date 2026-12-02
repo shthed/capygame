@@ -83,6 +83,8 @@ export type TelemetryReadoutProps =
   | {
       variant: 'anatomy';
       store: LiveTelemetryStore;
+      isAnatomyExplorerActive?: boolean;
+      suppressAnatomyDetails?: boolean;
       organsMenuOpen?: boolean;
       onToggleOrgansMenu?: () => void;
     };
@@ -92,32 +94,39 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
 
   if (props.variant === 'anatomy') {
     const layer = telemetry.anatomyLayerLabel;
-    const explorerActive = Boolean(telemetry.anatomyExplorerActive);
+    const explorerActive = Boolean(
+      props.isAnatomyExplorerActive || telemetry.anatomyExplorerActive
+    );
     const pawTemp = telemetry.pawMaxTempC ?? 0;
     const isHotPaws = pawTemp >= 110;
-    if (!layer && !explorerActive && !isHotPaws) return null;
+    const showAnatomyDetails = !explorerActive && !props.suppressAnatomyDetails && Boolean(layer);
+    if (!showAnatomyDetails && !isHotPaws) return null;
     const bpm = telemetry.anatomyHeartBpm ?? 96;
-    const displayLayer = layer || (explorerActive ? 'Internal Biology' : '');
+    const isHotPipesOnly = !showAnatomyDetails && isHotPaws;
     return (
       <div
         data-testid="capy-anatomy-hud"
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-[calc(3.25rem+var(--sat))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums"
+        className={`fixed top-[calc(3.25rem+var(--sat))] z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex items-center gap-1.5 sm:gap-2 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums ${
+          isHotPipesOnly
+            ? 'left-[calc(0.5rem+var(--sal))] translate-x-0 px-2.5'
+            : 'left-1/2 -translate-x-1/2 px-2.5 sm:px-3'
+        }`}
       >
-        {displayLayer && (
+        {showAnatomyDetails && (
           <span className="flex items-center gap-1.5 min-w-0 text-cyan-200">
             <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
-            <span className="font-sans font-semibold text-zinc-100 truncate">{displayLayer}</span>
+            <span className="font-sans font-semibold text-zinc-100 truncate">{layer}</span>
             <span className="text-rose-300 shrink-0 whitespace-nowrap">{Math.round(bpm)} BPM</span>
           </span>
         )}
-        {displayLayer && isHotPaws && <span className="text-zinc-600 shrink-0">·</span>}
+        {showAnatomyDetails && isHotPaws && <span className="text-zinc-600 shrink-0">·</span>}
         {isHotPaws && (
           <span className="font-semibold text-amber-300 shrink-0 whitespace-nowrap">
             Hot Pipes {Math.round(pawTemp)}°C
           </span>
         )}
-        {(displayLayer || explorerActive) && props.onToggleOrgansMenu && (
+        {showAnatomyDetails && props.onToggleOrgansMenu && (
           <button
             type="button"
             data-testid="anatomy-hud-organs-btn"

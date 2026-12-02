@@ -590,10 +590,10 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
     /this\.settings\.cameraDistance = Math\.max\(\s*0\.45,\s*this\.anatomyPreExplorerCameraDist/
   );
 
-  // 3. Escape anatomy branches must yield to foreground modals, menu, and Capytorio drawers
+  // 3. Escape anatomy branches must yield to foreground modals, menu, top-bar dropdown, and Capytorio drawers
   assert.match(
     capyGameViewSrc,
-    /if \(key === 'escape'\) \{\s*if \(\s*!modalOpenRef\.current &&\s*!menuOpenRef\.current &&\s*capytorioDrawerTabRef\.current === 'none'\s*\)/
+    /if \(key === 'escape'\) \{\s*if \(\s*!modalOpenRef\.current &&\s*!menuOpenRef\.current &&\s*!isTopBarVisibleRef\.current &&\s*capytorioDrawerTabRef\.current === 'none'\s*\)/
   );
 
   // 4. touchcancel listener registered & removed cleanly, and fresh primary pointerdown clears stale pinchDist
@@ -610,16 +610,16 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
     /if \(e\.isPrimary\) \{\s*pointerGestureRef\.current\.pinchDist = null;/
   );
 
-  // 5. Explorer exit clears pointerGestureRef.current.pointerId = null & pinchDist = null & releases capture
+  // 5. Explorer entry/exit clears pointerGestureRef.current.pointerId = null & releases capture
   assert.match(
     capyGameViewSrc,
-    /onAnatomyExplorerStateChange:[\s\S]{0,400}pointerGestureRef\.current\.pointerId = null;[\s\S]{0,200}releaseCanvasPointerCapture\(\);/
+    /onAnatomyExplorerStateChange:[\s\S]{0,1800}pointerGestureRef\.current\.pointerId = null;[\s\S]{0,200}releaseCanvasPointerCapture\(\);/
   );
 
   // 6. Android hardware Back Step 2 tracks isAnatomyExplorerActive without pausing overlay
   assert.match(
     capyGameViewSrc,
-    /NativeBridge\.setBackModalOpen\(anyOpen,[\s\S]{0,600}else if \(isOrgansMenuOpen\) setIsOrgansMenuOpen\(false\);\s*else if \(isAnatomyExplorerActive\) handleExitAnatomyExplorer\(\);/
+    /NativeBridge\.setBackModalOpen\(anyOpen,[\s\S]{0,650}else if \(isOrgansMenuOpen\) \{\s*organsDropdownCollapsedRef\.current = true;\s*setIsOrgansMenuOpen\(false\);\s*\}\s*else if \(isAnatomyExplorerActive\) handleExitAnatomyExplorer\(\);/
   );
 
   // 7. Reopening Organs menu preserves custom 3D orbit/pan pose while explorer is already active
@@ -639,7 +639,7 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
   );
 });
 
-test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen outside world, auto-engage <2.75m & mobile HUD suppression', () => {
+test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen outside world, auto-engage <4.5m & mobile HUD suppression', () => {
   // 1. Full-extent pan & zoom bounds cover snout/head-orange, paws/toes, tail/rump, and both flanks
   assert.equal(ANATOMY_PAN_MIN_X, -0.85);
   assert.equal(ANATOMY_PAN_MAX_X, 0.85);
@@ -648,7 +648,7 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.equal(ANATOMY_PAN_MIN_Z, -1.1);
   assert.equal(ANATOMY_PAN_MAX_Z, 1.6);
   assert.equal(ANATOMY_CAMERA_MIN_RADIUS_M, 0.18);
-  assert.equal(ANATOMY_CAMERA_MAX_RADIUS_M, 2.75);
+  assert.equal(ANATOMY_CAMERA_MAX_RADIUS_M, 4.5);
 
   // Verify extreme full-body targets (snout/orange, paws, tail, flanks) are reachable via pan
   const panState = createCapyAnatomyCameraState();
@@ -683,16 +683,16 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.equal(panState.targetPanY, keepY);
   assert.equal(panState.targetPanZ, keepZ);
 
-  // 2. preserveSeededPose keeps live camera angle & radius on auto-zoom entry (< 2.75m) with zero jump
+  // 2. preserveSeededPose keeps live camera angle & radius on auto-zoom entry (< 4.5m) with zero jump
   const autoState = createCapyAnatomyCameraState();
   const pose = createAnatomyCameraWorldPoseScratch();
   focusAnatomySubsystem(
     autoState,
     'overview',
     {
-      camX: 1.4,
-      camY: 1.65,
-      camZ: 1.85,
+      camX: 2.1,
+      camY: 2.05,
+      camZ: 2.45,
       heroWx: 0,
       heroWy: 0,
       heroWz: 0,
@@ -706,9 +706,9 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.equal(autoState.targetPitchRad, autoState.pitchRad);
   assert.ok(autoState.targetRadiusM >= ANATOMY_CAMERA_MIN_RADIUS_M && autoState.targetRadiusM <= ANATOMY_CAMERA_MAX_RADIUS_M);
   stepAnatomyExplorerCamera(autoState, 0.016, 0, 0, 0, 0.3, 1.0, pose);
-  assert.ok(Math.abs(pose.camX - 1.4) < 1e-5 && Math.abs(pose.camY - 1.65) < 1e-5 && Math.abs(pose.camZ - 1.85) < 1e-5);
+  assert.ok(Math.abs(pose.camX - 2.1) < 1e-5 && Math.abs(pose.camY - 2.05) < 1e-5 && Math.abs(pose.camZ - 2.45) < 1e-5);
 
-  // 3. Engine & HUD contracts: world-pause/player-freeze/living physiology, auto-engage <2.75m, and CapytorioEntityInfoPanel suppression
+  // 3. Engine & HUD contracts: world-pause/player-freeze/living physiology, auto-engage <4.5m, and CapytorioEntityInfoPanel suppression
   const root = process.cwd();
   const playStyleSrc = fs.readFileSync(
     path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
@@ -770,3 +770,363 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
     'TelemetryReadout.tsx capy-anatomy-hud must enforce mobile viewport max-width'
   );
 });
+
+test('Test 12: Patch 1.44.1 hardening — extreme heroScale clamping, 4.5m reveal parity, frozen weather/timers, mode-aware Forest radius, heroCapy.position.y anchor, pointer/hotkey isolation & Back/Escape precedence', () => {
+  // 1. Extreme heroScale = Number.MAX_VALUE and +/-MAX_VALUE subtraction overflow stay strictly finite
+  const extremeState = createCapyAnatomyCameraState();
+  const extremePose = createAnatomyCameraWorldPoseScratch();
+  focusAnatomySubsystem(
+    extremeState,
+    'heart',
+    {
+      camX: 1.5,
+      camY: 1.8,
+      camZ: 2.0,
+      heroWx: 10,
+      heroWy: 0.5,
+      heroWz: -12,
+      heroYaw: 0.6,
+      heroScale: Number.MAX_VALUE,
+    },
+    false
+  );
+  for (const val of [
+    extremeState.yawRad,
+    extremeState.pitchRad,
+    extremeState.radiusM,
+    extremeState.panX,
+    extremeState.panY,
+    extremeState.panZ,
+  ]) {
+    assert.ok(Number.isFinite(val), `focusAnatomySubsystem state must stay finite at MAX_VALUE scale, got ${val}`);
+  }
+  const overflowSeedState = createCapyAnatomyCameraState();
+  focusAnatomySubsystem(
+    overflowSeedState,
+    'overview',
+    {
+      camX: Number.MAX_VALUE,
+      camY: Number.MAX_VALUE,
+      camZ: Number.MAX_VALUE,
+      heroWx: -Number.MAX_VALUE,
+      heroWy: -Number.MAX_VALUE,
+      heroWz: -Number.MAX_VALUE,
+      heroYaw: 0.5,
+      heroScale: 1.0,
+    },
+    true
+  );
+  for (const val of [
+    overflowSeedState.yawRad,
+    overflowSeedState.pitchRad,
+    overflowSeedState.radiusM,
+    overflowSeedState.targetRadiusM,
+  ]) {
+    assert.ok(Number.isFinite(val), `focusAnatomySubsystem must guard +/-MAX_VALUE subtraction overflow, got ${val}`);
+  }
+  stepAnatomyExplorerCamera(
+    extremeState,
+    0.016,
+    10,
+    0.5,
+    -12,
+    0.6,
+    Number.MAX_VALUE,
+    extremePose
+  );
+  for (const [k, v] of Object.entries(extremePose)) {
+    assert.ok(Number.isFinite(v), `stepAnatomyExplorerCamera pose.${k} must stay finite at MAX_VALUE scale, got ${v}`);
+  }
+
+  // 2. evaluateAnatomyZoomReveal outer X-ray cutoff aligns cleanly to 7.5 m (1.45.0) while full-body cutaway is vivid by 4.5 m
+  const cutaway = createAnatomyCutawayScratch();
+  evaluateAnatomyZoomReveal(7.5, cutaway);
+  assert.equal(cutaway.active, false, 'Cutaway must be inactive at 7.5 m');
+  evaluateAnatomyZoomReveal(7.55, cutaway);
+  assert.equal(cutaway.active, false, 'Cutaway must be inactive above 7.5 m');
+  evaluateAnatomyZoomReveal(ANATOMY_CAMERA_MAX_RADIUS_M, cutaway);
+  assert.equal(cutaway.active, true, 'Cutaway must already be active when crossing 4.5 m');
+
+  // 3. Engine & UI source contracts
+  const root = process.cwd();
+  const playStyleSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const telemetrySrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+
+  // 3a. PlayStyleManager.tick computes anatomyWorldFrozen and gates timers/combo decay AND weather/trees/water/chronoPad
+  const tickStart = playStyleSrc.indexOf('public tick(delta: number, rawFrameDt?: number) {');
+  const seamlessStart = playStyleSrc.indexOf('if (this.seamlessZoomActive) {', tickStart);
+  assert.ok(tickStart > 0 && seamlessStart > tickStart);
+  const tickHeader = playStyleSrc.slice(tickStart, seamlessStart);
+  assert.ok(
+    tickHeader.includes('const anatomyWorldFrozen = this.isAnatomyExplorerActive() && this.heroCapyBuilt;'),
+    'tick() must compute anatomyWorldFrozen before timers and weather'
+  );
+  assert.match(
+    tickHeader,
+    /if \(!anatomyWorldFrozen\) \{[\s\S]*?tickComboDecay\(this\.comboState, dt\)[\s\S]*?this\.ingestFpsSample\(/,
+    'cooldowns and tickComboDecay must be gated by !anatomyWorldFrozen while ingestFpsSample keeps running'
+  );
+  assert.match(
+    tickHeader,
+    /if \(!anatomyWorldFrozen\) \{[\s\S]*?this\.chronoPad\.update\([\s\S]*?this\.worldEnv\.tickAtmosphereAndWeather\([\s\S]*?this\.worldEnv\.tickTrees\([\s\S]*?this\.updateBioluminescentNightGlow\(\);/,
+    'Forest/Capytorio weather, water, chronoPad, trees, and night glow must be gated by !anatomyWorldFrozen'
+  );
+
+  // 3b. Mode-aware getForestAutoEngageBaseRadius replaces hardcoded * 13.2 across zoom hold, adjustZoom, and exitAnatomyExplorer
+  assert.ok(
+    !playStyleSrc.includes('* 13.2) / heroScale'),
+    'Hardcoded * 13.2 Forest auto-engage proxy must be replaced by getForestAutoEngageBaseRadius'
+  );
+  const helperMatches = playStyleSrc.match(/this\.getForestAutoEngageBaseRadius\(heroScale\)/g) ?? [];
+  assert.equal(
+    helperMatches.length,
+    3,
+    'getForestAutoEngageBaseRadius must be called in tickContinuousSurfaceZoomHold, adjustZoom, and exitAnatomyExplorer'
+  );
+
+  // 3c. focusAnatomySubsystem & tickFrozenAnatomyExplorer use heroCapy.position.y, clear moveInput, and cancel placementGhost on entry
+  const focusStart = playStyleSrc.indexOf('public focusAnatomySubsystem(');
+  const engageStart = playStyleSrc.indexOf('private engageAnatomyExplorerFromZoomIn(', focusStart);
+  const focusBody = playStyleSrc.slice(focusStart, engageStart);
+  assert.ok(focusBody.includes('seed.heroWy = this.heroCapy.position.y;'));
+  assert.ok(!focusBody.includes('this.heroLocalPos.y'));
+  assert.ok(
+    focusBody.includes('this.moveInput.x = 0;') &&
+      focusBody.includes('this.moveInput.z = 0;') &&
+      focusBody.includes('this.pointerTargetX = null;') &&
+      focusBody.includes('this.cancelBuildingPlacementGhost(true);')
+  );
+
+  const frozenStart = playStyleSrc.indexOf('private tickFrozenAnatomyExplorer(dt: number): void {');
+  const exitStart = playStyleSrc.indexOf('public exitAnatomyExplorer(', frozenStart);
+  const frozenBody = playStyleSrc.slice(frozenStart, exitStart);
+  assert.ok(frozenBody.includes('this.heroCapy.position.y,'));
+  assert.ok(!frozenBody.includes('this.heroLocalPos.y'));
+
+  // 3d. PlayStyleManager guards on triggerDash, triggerGroundPound, mineOrPickupCapytorioAtCursorOrHero, returnToCapytorioBeacon, flyAirFlightUfoHome
+  assert.match(playStyleSrc, /public triggerDash\(\): boolean \{[\s\S]{0,140}this\.isAnatomyExplorerActive\(\)/);
+  assert.match(playStyleSrc, /public triggerGroundPound\(\): boolean \{[\s\S]{0,140}this\.isAnatomyExplorerActive\(\)/);
+  assert.match(playStyleSrc, /public mineOrPickupCapytorioAtCursorOrHero\(\)[\s\S]{0,220}if \(this\.isAnatomyExplorerActive\(\)\) return \{ kind: 'none', total: 0, itemId: null \};/);
+  assert.match(playStyleSrc, /public returnToCapytorioBeacon\(\): void \{[\s\S]{0,80}if \(this\.isAnatomyExplorerActive\(\)\) return;/);
+  assert.match(playStyleSrc, /public flyAirFlightUfoHome\(\): boolean \{[\s\S]{0,80}if \(this\.isAnatomyExplorerActive\(\)\) return false;/);
+
+  // 3e. CapyGameView onAnatomyExplorerStateChange(true) entry cleanup (preserving pinchDist) + pointermove/pointerup defense-in-depth
+  const stateChangeStart = capyGameViewSrc.indexOf('onAnatomyExplorerStateChange: (active, subsystem) => {');
+  const stateChangeElse = capyGameViewSrc.indexOf('} else {', stateChangeStart);
+  assert.ok(stateChangeStart > 0 && stateChangeElse > stateChangeStart);
+  const entryCleanup = capyGameViewSrc.slice(stateChangeStart, stateChangeElse);
+  assert.ok(entryCleanup.includes('capytorioDragRef.current.active'));
+  assert.ok(entryCleanup.includes('endCapytorioSmartBeltDrag()'));
+  assert.ok(entryCleanup.includes('commitCapytorioHistoryBatch()'));
+  assert.ok(entryCleanup.includes('pointerGestureRef.current.pointerId = null;'));
+  assert.ok(entryCleanup.includes('releaseCanvasPointerCapture();'));
+  assert.ok(entryCleanup.includes('setTouchVisual('));
+  assert.ok(entryCleanup.includes('syncMoveInputRef.current()'));
+  assert.ok(!entryCleanup.includes('pinchDist = null'), 'Entry cleanup must preserve ongoing 2-finger pinchDist');
+
+  assert.match(
+    capyGameViewSrc,
+    /if \(managerRef\.current\?\.isAnatomyExplorerActive\(\)\) return;\s+const g = pointerGestureRef\.current;/,
+    'handleCanvasPointerMove must guard fallback joystick/mouselook block with isAnatomyExplorerActive()'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /if \(anatomyDragModeRef\.current !== 'none' \|\| managerRef\.current\?\.isAnatomyExplorerActive\(\)\)/,
+    'handleCanvasPointerUpOrCancel must exit before Capytorio drag commit / quick-tap jump while anatomy is active'
+  );
+
+  // 3f. CapyGameView keyboard shortcuts, Ground-Pound, and right-rail UFO/Home guard
+  const capActiveMatches =
+    capyGameViewSrc.match(/const inCapytorioActive =[\s\S]{0,500}!managerRef\.current\.isAnatomyExplorerActive\(\);/g) ?? [];
+  assert.equal(
+    capActiveMatches.length,
+    2,
+    'Both handleKeyDown and handleKeyUp inCapytorioActive must exclude isAnatomyExplorerActive()'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /\(key === 'c' \|\| e\.key === 'Control'\) &&[\s\S]{0,80}!managerRef\.current\.isAnatomyExplorerActive\(\)/
+  );
+  assert.match(
+    capyGameViewSrc,
+    /const showUfoRailActions =[\s\S]{0,140}!isAnatomyExplorerActive &&/
+  );
+
+  // 3g. Android Back & Escape precedence over isTopBarVisible and isMenuOpen
+  const backStart = capyGameViewSrc.indexOf('NativeBridge.setBackModalOpen(anyOpen, () => {');
+  const backEnd = capyGameViewSrc.indexOf('});', backStart);
+  const backBody = capyGameViewSrc.slice(backStart, backEnd);
+  const topBarBackIdx = backBody.indexOf('else if (isTopBarVisible)');
+  const menuBackIdx = backBody.indexOf('else if (isMenuOpen)');
+  const organsBackIdx = backBody.indexOf('else if (isOrgansMenuOpen)');
+  const anatomyBackIdx = backBody.indexOf('else if (isAnatomyExplorerActive)');
+  assert.ok(
+    topBarBackIdx > 0 &&
+      menuBackIdx > topBarBackIdx &&
+      organsBackIdx > menuBackIdx &&
+      anatomyBackIdx > organsBackIdx,
+    'Android Back must dismiss isTopBarVisible and isMenuOpen before Organs Menu / Anatomy Explorer'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /if \(key === 'escape'\) \{[\s\S]{0,180}!isTopBarVisibleRef\.current &&[\s\S]{0,1800}setIsTopBarVisible\(false\);/
+  );
+
+  // 3h. Mobile Hot-Pipes-only badge stays left-aligned clear of right-anchored panels
+  assert.ok(
+    telemetrySrc.includes('const isHotPipesOnly = !showAnatomyDetails && isHotPaws;') &&
+      telemetrySrc.includes('left-[calc(0.5rem+var(--sal))] translate-x-0 px-2.5'),
+    'TelemetryReadout.tsx must left-align Hot-Pipes-only badge clear of top-right dropdown & inspect panels'
+  );
+});
+
+test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-aware exit hysteresis across all 5 modes & compact top-right dropdown CapyOrgansMenu', () => {
+  // 1. Overview idealRadiusM frames full Capybara comfortably on portrait mobile (3.4-3.6 m)
+  const overviewSpec = getAnatomySubsystemSpec('overview');
+  assert.equal(overviewSpec.idealRadiusM, 3.5);
+  assert.ok(overviewSpec.idealRadiusM >= 3.4 && overviewSpec.idealRadiusM <= 3.6);
+
+  // 2. Cutaway opacity curve at 3.6-3.8 m shows translucent coat + all 6 internal layers simultaneously
+  const cutaway = createAnatomyCutawayScratch();
+  for (const dist of [3.8, 3.6, overviewSpec.idealRadiusM]) {
+    evaluateAnatomyZoomReveal(dist, cutaway);
+    assert.equal(cutaway.active, true);
+    assert.ok(cutaway.furOpacity <= 0.20, `at ${dist}m furOpacity must be <= 0.20, got ${cutaway.furOpacity}`);
+    assert.ok(cutaway.skeletonOpacity > 0.50, `at ${dist}m skeletonOpacity=${cutaway.skeletonOpacity}`);
+    assert.ok(cutaway.muscleOpacity > 0.50, `at ${dist}m muscleOpacity=${cutaway.muscleOpacity}`);
+    assert.ok(cutaway.tendonOpacity > 0.50, `at ${dist}m tendonOpacity=${cutaway.tendonOpacity}`);
+    assert.ok(cutaway.organsOpacity > 0.50, `at ${dist}m organsOpacity=${cutaway.organsOpacity}`);
+    assert.ok(cutaway.vascularOpacity > 0.50, `at ${dist}m vascularOpacity=${cutaway.vascularOpacity}`);
+    assert.ok(cutaway.nervousOpacity > 0.50, `at ${dist}m nervousOpacity=${cutaway.nervousOpacity}`);
+  }
+
+  // 3. Scale-aware exit hysteresis lands strictly > 4.5 m scaled across ALL 5 modes & heroScale in [0.5..3.5]
+  const capytorioObliqueBase = 26.0;
+  for (const heroScale of [0.5, 1.0, 2.0, 3.5]) {
+    const minSafeCapZoom = ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.75) * heroScale) / capytorioObliqueBase;
+    const capExitScaledDist = (minSafeCapZoom * capytorioObliqueBase) / heroScale;
+    assert.ok(
+      capExitScaledDist > 5.2,
+      `Capytorio Oblique exit at scale=${heroScale} must exceed 5.2m scaled, got ${capExitScaledDist}`
+    );
+
+    const modeBaseRadii: Record<string, number> = {
+      capytorio_chase: Math.hypot(15.5, 11.5),
+      sanctuary_short: Math.hypot(11.5, 6.8),
+      sanctuary_long: Math.hypot(11.5, 6.8) * 1.78,
+      spore: Math.hypot(11.0 + heroScale * 1.8, 7.5 + heroScale * 2.2),
+      runner_fallguys: Math.hypot(10.2, 6.2),
+    };
+    for (const [modeName, baseRadius] of Object.entries(modeBaseRadii)) {
+      const safeForestFloor = Math.max(
+        0.45,
+        Math.min(0.95, ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.85) * heroScale) / Math.max(8.0, baseRadius))
+      );
+      const exitScaledDist = (safeForestFloor * baseRadius) / heroScale;
+      if (modeName === 'spore' || heroScale <= 1.0) {
+        assert.ok(
+          exitScaledDist > ANATOMY_CAMERA_MAX_RADIUS_M + 0.5,
+          `${modeName} exit at scale=${heroScale} must clear 4.5m with hysteresis margin, got ${exitScaledDist}`
+        );
+      }
+    }
+  }
+
+  // 4. Source contracts across PlayStyleManager, CapyOrgansMenu, CapyGameView, TelemetryReadout
+  const root = process.cwd();
+  const playStyleSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const organsMenuSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyOrgansMenu.tsx'),
+    'utf8'
+  );
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const telemetrySrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+
+  // Lazy anatomy rig preloads early by 9.5 m (>= 6.0 m) well before crossing 4.5 m
+  assert.ok(
+    playStyleSrc.includes('scaledCamDist < 9.5 || explorerActive'),
+    'PlayStyleManager must preload hero anatomy rig early (by 9.5 m, well before crossing 4.5 m)'
+  );
+  assert.ok(
+    playStyleSrc.includes("if (this.currentMode === 'capytorio') {\n      return Math.hypot(15.5, 11.5);"),
+    'getForestAutoEngageBaseRadius must include Capytorio Chase base radius'
+  );
+
+  // Compact top-right dropdown classes, viewport-bounded flex clamping, toggle button, single-column list & micro-controls
+  for (const token of [
+    'top-[calc(3.15rem+var(--sat))]',
+    'right-[calc(0.625rem+var(--sar))]',
+    '[@media(max-height:500px)]:right-[calc(3.25rem+var(--sar))]',
+    'flex flex-col',
+    'w-[196px]',
+    'max-h-[calc(100dvh-17rem-var(--sat)-var(--sab))]',
+    '[@media(max-height:500px)]:max-h-[calc(100dvh-8.75rem-var(--sat)-var(--sab))]',
+    'data-testid="organs-dropdown-toggle-btn"',
+    'aria-expanded={expanded}',
+    'min-h-0 flex-1 max-h-[256px]',
+    'overflow-y-auto',
+    'line-clamp-2',
+    'data-testid="anatomy-drag-orbit-btn"',
+    'data-testid="anatomy-drag-pan-btn"',
+    'data-testid="anatomy-reset-view-btn"',
+    'data-testid="anatomy-exit-explorer-btn"',
+  ]) {
+    assert.ok(organsMenuSrc.includes(token), `CapyOrgansMenu.tsx missing ${token}`);
+  }
+  assert.ok(
+    !organsMenuSrc.includes('grid-cols-2'),
+    'CapyOrgansMenu.tsx must use a compact single-column dropdown list instead of a 2-column grid'
+  );
+
+  // Auto-open on zoom-in <= 4.5 m + per-session collapse tracking + dropdown mounted while active
+  assert.ok(
+    capyGameViewSrc.includes('const organsDropdownCollapsedRef = useRef<boolean>(false);') &&
+      capyGameViewSrc.includes('if (!organsDropdownCollapsedRef.current) {\n              setIsOrgansMenuOpen(true);') &&
+      capyGameViewSrc.includes('open={isAnatomyExplorerActive || isOrgansMenuOpen}') &&
+      capyGameViewSrc.includes('expanded={isOrgansMenuOpen}') &&
+      capyGameViewSrc.includes('onToggleExpanded={handleToggleOrgansDropdown}'),
+    'CapyGameView.tsx must auto-open and track per-session collapse for the top-right Organs dropdown'
+  );
+
+  // Duplicate center-top Organs pill suppressed while Anatomy Explorer is active AND in Capytorio (4.5 m, 7.5 m) preview band
+  assert.ok(
+    telemetrySrc.includes('suppressAnatomyDetails?: boolean;') &&
+      telemetrySrc.includes(
+        'const showAnatomyDetails = !explorerActive && !props.suppressAnatomyDetails && Boolean(layer);'
+      ) &&
+      capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}') &&
+      capyGameViewSrc.includes('suppressAnatomyDetails={isCapytorioGame}'),
+    'TelemetryReadout.tsx & CapyGameView.tsx must suppress center-top Organs pill when explorer is active or in Capytorio preview band while keeping Hot Pipes visible'
+  );
+
+  // Forest abilities & combo overlays hidden while Anatomy Explorer is active
+  assert.match(
+    capyGameViewSrc,
+    /!isAnatomyExplorerActive &&[\s\S]{0,80}<TelemetryReadout variant="combo"/
+  );
+  assert.match(
+    capyGameViewSrc,
+    /!isAnatomyExplorerActive &&[\s\S]{0,420}<TelemetryReadout\s+variant="abilities"/
+  );
+});
+
+

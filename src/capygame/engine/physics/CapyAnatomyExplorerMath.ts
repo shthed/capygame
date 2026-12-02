@@ -50,7 +50,7 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     focusZ: 0.08,
     idealYawRad: 1.08,
     idealPitchRad: 0.24,
-    idealRadiusM: 1.48,
+    idealRadiusM: 3.5,
   },
   {
     id: 'brain',
@@ -185,7 +185,7 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
 ];
 
 export const ANATOMY_CAMERA_MIN_RADIUS_M = 0.18;
-export const ANATOMY_CAMERA_MAX_RADIUS_M = 2.75;
+export const ANATOMY_CAMERA_MAX_RADIUS_M = 4.5;
 export const ANATOMY_CAMERA_MIN_PITCH_RAD = -0.78;
 export const ANATOMY_CAMERA_MAX_PITCH_RAD = 1.28;
 
@@ -359,7 +359,7 @@ export function focusAnatomySubsystem(
     Number.isFinite(seedFromCurrentWorldCam.heroScale)
   ) {
     // Seed current spherical coordinates from live camera so the fly-in starts smoothly from where you were!
-    const s = Math.max(0.5, seedFromCurrentWorldCam.heroScale);
+    const s = clamp(seedFromCurrentWorldCam.heroScale, 0.5, 100);
     const cosY = Math.cos(seedFromCurrentWorldCam.heroYaw);
     const sinY = Math.sin(seedFromCurrentWorldCam.heroYaw);
     const seedPanX = 0;
@@ -377,19 +377,26 @@ export function focusAnatomySubsystem(
     const lx = (dxW * cosY - dzW * sinY) / s;
     const ly = dyW / s;
     const lz = (dxW * sinY + dzW * cosY) / s;
-    const horizRaw = Math.hypot(lx, lz);
-    const horiz = Math.max(1e-4, horizRaw);
-    state.yawRad = Math.atan2(lx, lz);
-    state.pitchRad = clamp(
-      Math.atan2(ly, horiz),
-      ANATOMY_CAMERA_MIN_PITCH_RAD,
-      ANATOMY_CAMERA_MAX_PITCH_RAD
-    );
-    state.radiusM = clamp(Math.hypot(horizRaw, ly), ANATOMY_CAMERA_MIN_RADIUS_M, 120.0);
-    state.panX = seedPanX;
-    state.panY = seedPanY;
-    state.panZ = seedPanZ;
-    seededLive = true;
+    if (Number.isFinite(lx) && Number.isFinite(ly) && Number.isFinite(lz)) {
+      const horizRaw = Math.hypot(lx, lz);
+      const horiz = Math.max(1e-4, horizRaw);
+      const yawRaw = Math.atan2(lx, lz);
+      const pitchRaw = clamp(
+        Math.atan2(ly, horiz),
+        ANATOMY_CAMERA_MIN_PITCH_RAD,
+        ANATOMY_CAMERA_MAX_PITCH_RAD
+      );
+      const radiusRaw = Math.hypot(horizRaw, ly);
+      if (Number.isFinite(yawRaw) && Number.isFinite(pitchRaw) && Number.isFinite(radiusRaw)) {
+        state.yawRad = yawRaw;
+        state.pitchRad = pitchRaw;
+        state.radiusM = clamp(radiusRaw, ANATOMY_CAMERA_MIN_RADIUS_M, 120.0);
+        state.panX = seedPanX;
+        state.panY = seedPanY;
+        state.panZ = seedPanZ;
+        seededLive = true;
+      }
+    }
   }
 
   state.active = true;
@@ -612,7 +619,7 @@ export function stepAnatomyExplorerCamera(
   const safeHeroWz = Number.isFinite(heroWz) ? heroWz : 0;
   const safeHeroYaw = Number.isFinite(heroYaw) ? heroYaw : 0;
   const safeHeroScale = Number.isFinite(heroScale) ? heroScale : 1;
-  const scale = Math.max(0.5, safeHeroScale);
+  const scale = clamp(safeHeroScale, 0.5, 100);
 
   state.yawRad += shortestAngleDiff(state.yawRad, state.targetYawRad) * blend;
   state.pitchRad += (state.targetPitchRad - state.pitchRad) * blend;

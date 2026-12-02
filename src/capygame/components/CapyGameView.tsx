@@ -408,6 +408,8 @@ export const CapyGameView: React.FC = () => {
   const [isTopBarVisible, setIsTopBarVisible] = useState<boolean>(
     () => initialWindowState?.isTopBarVisible ?? false
   );
+  const isTopBarVisibleRef = useRef<boolean>(isTopBarVisible);
+  isTopBarVisibleRef.current = isTopBarVisible;
   const pauseControllerRef = useRef<GamePauseController>(new GamePauseController());
   const [isGamePaused, setIsGamePaused] = useState<boolean>(false);
   const isGamePausedRef = useRef<boolean>(false);
@@ -1061,20 +1063,35 @@ export const CapyGameView: React.FC = () => {
   const [anatomyDragTool, setAnatomyDragTool] = useState<AnatomyDragTool>('orbit');
   const isOrgansMenuOpenRef = useRef<boolean>(false);
   isOrgansMenuOpenRef.current = isOrgansMenuOpen;
+  const organsDropdownCollapsedRef = useRef<boolean>(false);
   const selectedAnatomySubsystemRef = useRef<AnatomySubsystemId>('overview');
   selectedAnatomySubsystemRef.current = selectedAnatomySubsystem;
   const anatomyDragToolRef = useRef<AnatomyDragTool>('orbit');
   anatomyDragToolRef.current = anatomyDragTool;
   const anatomyDragModeRef = useRef<'none' | 'orbit' | 'pan'>('none');
 
+  const handleToggleOrgansDropdown = useCallback(() => {
+    if (isOrgansMenuOpenRef.current) {
+      organsDropdownCollapsedRef.current = true;
+      setIsOrgansMenuOpen(false);
+      AudioService.playUiClick('back');
+    } else {
+      organsDropdownCollapsedRef.current = false;
+      setIsOrgansMenuOpen(true);
+      AudioService.playUiClick('tap');
+    }
+  }, []);
+
   const handleOpenOrToggleOrgansMenu = useCallback(() => {
     if (isOrgansMenuOpenRef.current) {
+      organsDropdownCollapsedRef.current = true;
       setIsOrgansMenuOpen(false);
       AudioService.playUiClick('back');
       return;
     }
     const mgr = managerRef.current;
     if (!mgr) return;
+    organsDropdownCollapsedRef.current = false;
     setIsTopBarVisible(false);
     setIsMenuOpen(false);
     setIsScaleAtlasOpen(false);
@@ -1103,6 +1120,7 @@ export const CapyGameView: React.FC = () => {
   }, []);
 
   const handleExitAnatomyExplorer = useCallback(() => {
+    organsDropdownCollapsedRef.current = false;
     setIsOrgansMenuOpen(false);
     setIsAnatomyExplorerActive(false);
     setSelectedAnatomySubsystem('overview');
@@ -1923,13 +1941,16 @@ export const CapyGameView: React.FC = () => {
       else if (isSettingsOpen) setIsSettingsOpen(false);
       else if (isJsonEditorOpen) setIsJsonEditorOpen(false);
       else if (isPerfLogOpen) setIsPerfLogOpen(false);
-      else if (isOrgansMenuOpen) setIsOrgansMenuOpen(false);
+      else if (isTopBarVisible) setIsTopBarVisible(false);
+      else if (isMenuOpen) setIsMenuOpen(false);
+      else if (isOrgansMenuOpen) {
+        organsDropdownCollapsedRef.current = true;
+        setIsOrgansMenuOpen(false);
+      }
       else if (isAnatomyExplorerActive) handleExitAnatomyExplorer();
       else if (isOpticsOpen) setIsOpticsOpen(false);
       else if (isScaleAtlasOpen) setIsScaleAtlasOpen(false);
       else if (isInfographicExpanded) setIsInfographicExpanded(false);
-      else if (isTopBarVisible) setIsTopBarVisible(false);
-      else if (isMenuOpen) setIsMenuOpen(false);
     });
     if (anyOpen && isFreeMouselookRef.current) {
       setFreeMouselookActive(false);
@@ -2194,8 +2215,50 @@ export const CapyGameView: React.FC = () => {
           setIsAnatomyExplorerActive(active);
           setSelectedAnatomySubsystem(subsystem);
           if (active) {
+            if (!organsDropdownCollapsedRef.current) {
+              setIsOrgansMenuOpen(true);
+            }
             setCapytorioPointerHoverActive(false);
+            if (capytorioDragRef.current.active) {
+              const wasBatch = capytorioDragRef.current.batchStarted;
+              const prevMode = capytorioDragRef.current.mode;
+              capytorioDragRef.current.active = false;
+              capytorioDragRef.current.mode = 'none';
+              capytorioDragRef.current.placedAny = false;
+              capytorioDragRef.current.batchStarted = false;
+              capytorioDragRef.current.prevGx = null;
+              capytorioDragRef.current.prevGz = null;
+              capytorioDragRef.current.placedCount = 0;
+              capytorioDragRef.current.reorientedCount = 0;
+              capytorioDragRef.current.lassoGridPoints = [];
+              capytorioDragRef.current.lassoScreenPoints = [];
+              setCapytorioSelectionOverlay(null);
+              if (managerRef.current) {
+                if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
+                  managerRef.current.endCapytorioSmartBeltDrag();
+                }
+                if (wasBatch) {
+                  managerRef.current.commitCapytorioHistoryBatch();
+                }
+              }
+            }
+            anatomyDragModeRef.current = 'none';
+            pointerGestureRef.current.pointerId = null;
+            releaseCanvasPointerCapture();
+            setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+            if (managerRef.current) {
+              managerRef.current.pointerTargetX = null;
+            }
+            // Re-sync held keyboard WASD camera panning while zeroing stale touch-joystick moveInput;
+            // intentionally keep pinchDist/pinchMidX/pinchMidY intact so ongoing 2-finger pinch-in continues smoothly.
+            if (syncMoveInputRef.current) {
+              syncMoveInputRef.current();
+            } else if (managerRef.current) {
+              managerRef.current.moveInput.x = 0;
+              managerRef.current.moveInput.z = 0;
+            }
           } else {
+            organsDropdownCollapsedRef.current = false;
             setIsOrgansMenuOpen(false);
             anatomyDragModeRef.current = 'none';
             pointerGestureRef.current.pointerId = null;
@@ -2567,7 +2630,8 @@ export const CapyGameView: React.FC = () => {
           managerRef.current.cosmicStage === 'playing' &&
           !modalOpenRef.current &&
           !menuOpenRef.current &&
-          !firstRunSetupOpenRef.current;
+          !firstRunSetupOpenRef.current &&
+          !managerRef.current.isAnatomyExplorerActive();
         if (!overlayBlockingMovement) {
           if (
             key === 'w' ||
@@ -2628,7 +2692,11 @@ export const CapyGameView: React.FC = () => {
             managerRef.current.triggerDash();
           }
         }
-        if ((key === 'c' || e.key === 'Control') && !e.repeat) {
+        if (
+          (key === 'c' || e.key === 'Control') &&
+          !e.repeat &&
+          !managerRef.current.isAnatomyExplorerActive()
+        ) {
           managerRef.current.triggerGroundPound();
         }
         if (
@@ -2847,9 +2915,11 @@ export const CapyGameView: React.FC = () => {
           if (
             !modalOpenRef.current &&
             !menuOpenRef.current &&
+            !isTopBarVisibleRef.current &&
             capytorioDrawerTabRef.current === 'none'
           ) {
             if (isOrgansMenuOpenRef.current) {
+              organsDropdownCollapsedRef.current = true;
               setIsOrgansMenuOpen(false);
               return;
             }
@@ -2883,6 +2953,7 @@ export const CapyGameView: React.FC = () => {
           closeCapytorioPedia();
           setIsSettingsOpen(false);
           setIsJsonEditorOpen(false);
+          setIsTopBarVisible(false);
           setIsMenuOpen(false);
         }
       };
@@ -2901,7 +2972,8 @@ export const CapyGameView: React.FC = () => {
               managerRef.current.cosmicStage === 'playing' &&
               !modalOpenRef.current &&
               !menuOpenRef.current &&
-              !firstRunSetupOpenRef.current;
+              !firstRunSetupOpenRef.current &&
+              !managerRef.current.isAnatomyExplorerActive();
             if (inCapytorioActive) {
               const nextAlt = managerRef.current.toggleCapytorioAltMode();
               showToast(nextAlt ? 'Alt-Mode ON — 3D Machine Icons' : 'Alt-Mode OFF');
@@ -3768,6 +3840,8 @@ export const CapyGameView: React.FC = () => {
       }
     }
 
+    if (managerRef.current?.isAnatomyExplorerActive()) return;
+
     const g = pointerGestureRef.current;
     if (g.pointerId !== e.pointerId || !managerRef.current) return;
 
@@ -3842,9 +3916,10 @@ export const CapyGameView: React.FC = () => {
       // Ignore pointer capture release errors
     }
 
-    if (anatomyDragModeRef.current !== 'none') {
+    if (anatomyDragModeRef.current !== 'none' || managerRef.current?.isAnatomyExplorerActive()) {
       anatomyDragModeRef.current = 'none';
       g.pointerId = null;
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
       return;
     }
 
@@ -4219,6 +4294,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleSwitchTopLevelGame = (game: TopLevelGameMode) => {
+    organsDropdownCollapsedRef.current = false;
     closeAllTopBarDrawers();
     setIsAnatomyExplorerActive(false);
     setSelectedAnatomySubsystem('overview');
@@ -4277,6 +4353,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleSelectMode = (mode: PlayStyle) => {
+    organsDropdownCollapsedRef.current = false;
     setIsOrgansMenuOpen(false);
     setIsAnatomyExplorerActive(false);
     setSelectedAnatomySubsystem('overview');
@@ -6508,37 +6585,44 @@ export const CapyGameView: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Compact Anatomy Depth & Hot-Pipe Paw Readout (only visible when zoomed into anatomy or on hot pipes) */}
+      {/* Compact Anatomy Depth & Hot-Pipe Paw Readout (suppressed in Capytorio & when top-right Organs dropdown owns display; keeps Hot Pipes clear) */}
       {cosmicStage === 'playing' && !universeScale.active && !webglError && (
         <TelemetryReadout
           variant="anatomy"
           store={telemetryStore}
+          isAnatomyExplorerActive={isAnatomyExplorerActive}
+          suppressAnatomyDetails={isCapytorioGame}
           organsMenuOpen={isOrgansMenuOpen}
           onToggleOrgansMenu={handleOpenOrToggleOrgansMenu}
         />
       )}
 
-      {/* Lazy-Loaded Capybara Organs & 3D Biology Explorer Menu */}
-      {isOrgansMenuOpen && cosmicStage === 'playing' && !universeScale.active && !webglError && (
-        <Suspense fallback={null}>
-          <LazyCapyOrgansMenu
-            open={isOrgansMenuOpen}
-            selectedSubsystem={selectedAnatomySubsystem}
-            dragTool={anatomyDragTool}
-            telemetryStore={telemetryStore}
-            onSelectSubsystem={handleSelectAnatomySubsystem}
-            onChangeDragTool={setAnatomyDragTool}
-            onResetView={handleResetAnatomyView}
-            onCloseMenu={() => setIsOrgansMenuOpen(false)}
-            onExitExplorer={handleExitAnatomyExplorer}
-          />
-        </Suspense>
-      )}
+      {/* Lazy-Loaded Compact Top-Right Capybara Organs & 3D Biology Dropdown */}
+      {(isAnatomyExplorerActive || isOrgansMenuOpen) &&
+        cosmicStage === 'playing' &&
+        !universeScale.active &&
+        !webglError && (
+          <Suspense fallback={null}>
+            <LazyCapyOrgansMenu
+              open={isAnatomyExplorerActive || isOrgansMenuOpen}
+              expanded={isOrgansMenuOpen}
+              selectedSubsystem={selectedAnatomySubsystem}
+              dragTool={anatomyDragTool}
+              telemetryStore={telemetryStore}
+              onToggleExpanded={handleToggleOrgansDropdown}
+              onSelectSubsystem={handleSelectAnatomySubsystem}
+              onChangeDragTool={setAnatomyDragTool}
+              onResetView={handleResetAnatomyView}
+              onExitExplorer={handleExitAnatomyExplorer}
+            />
+          </Suspense>
+        )}
 
       {/* Compact Arcade Combo Multiplier HUD (Forest Games Only) */}
       {isForestGames &&
         cosmicStage === 'playing' &&
         !universeScale.active &&
+        !isAnatomyExplorerActive &&
         !webglError && <TelemetryReadout variant="combo" store={telemetryStore} />}
 
       {/* Collapsible 3-Slot Island Bounties Drawer (Forest Games Only) */}
@@ -6647,6 +6731,7 @@ export const CapyGameView: React.FC = () => {
       {isForestGames &&
         cosmicStage === 'playing' &&
         !universeScale.active &&
+        !isAnatomyExplorerActive &&
         !webglError &&
         gameSettings.touchControlsMode !== 'hidden' &&
         !isMenuOpen &&
@@ -6714,6 +6799,7 @@ export const CapyGameView: React.FC = () => {
           const showUfoRailActions =
             cosmicStage === 'playing' &&
             !universeScale.active &&
+            !isAnatomyExplorerActive &&
             (isCapytorioGame || activeMode === 'sanctuary');
           const showSpaceRailControls = universeScale.active;
           const activeVel =
