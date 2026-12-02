@@ -98,11 +98,16 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
     if (!layer && !explorerActive && !isHotPaws) return null;
     const bpm = telemetry.anatomyHeartBpm ?? 96;
     const displayLayer = layer || (explorerActive ? 'Internal Biology' : '');
+    const isHotPipesOnly = !displayLayer && !explorerActive && isHotPaws;
     return (
       <div
         data-testid="capy-anatomy-hud"
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-[calc(3.25rem+var(--sat))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums"
+        className={`fixed top-[calc(3.25rem+var(--sat))] z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex items-center gap-1.5 sm:gap-2 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums ${
+          isHotPipesOnly
+            ? 'left-[calc(0.5rem+var(--sal))] translate-x-0 sm:left-1/2 sm:-translate-x-1/2 px-2 sm:px-3'
+            : 'left-1/2 -translate-x-1/2 px-2.5 sm:px-3'
+        }`}
       >
         {displayLayer && (
           <span className="flex items-center gap-1.5 min-w-0 text-cyan-200">

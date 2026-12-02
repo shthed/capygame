@@ -359,7 +359,7 @@ export function focusAnatomySubsystem(
     Number.isFinite(seedFromCurrentWorldCam.heroScale)
   ) {
     // Seed current spherical coordinates from live camera so the fly-in starts smoothly from where you were!
-    const s = Math.max(0.5, seedFromCurrentWorldCam.heroScale);
+    const s = clamp(seedFromCurrentWorldCam.heroScale, 0.5, 100);
     const cosY = Math.cos(seedFromCurrentWorldCam.heroYaw);
     const sinY = Math.sin(seedFromCurrentWorldCam.heroYaw);
     const seedPanX = 0;
@@ -612,7 +612,7 @@ export function stepAnatomyExplorerCamera(
   const safeHeroWz = Number.isFinite(heroWz) ? heroWz : 0;
   const safeHeroYaw = Number.isFinite(heroYaw) ? heroYaw : 0;
   const safeHeroScale = Number.isFinite(heroScale) ? heroScale : 1;
-  const scale = Math.max(0.5, safeHeroScale);
+  const scale = clamp(safeHeroScale, 0.5, 100);
 
   state.yawRad += shortestAngleDiff(state.yawRad, state.targetYawRad) * blend;
   state.pitchRad += (state.targetPitchRad - state.pitchRad) * blend;

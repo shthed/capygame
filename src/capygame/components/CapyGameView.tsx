@@ -408,6 +408,8 @@ export const CapyGameView: React.FC = () => {
   const [isTopBarVisible, setIsTopBarVisible] = useState<boolean>(
     () => initialWindowState?.isTopBarVisible ?? false
   );
+  const isTopBarVisibleRef = useRef<boolean>(isTopBarVisible);
+  isTopBarVisibleRef.current = isTopBarVisible;
   const pauseControllerRef = useRef<GamePauseController>(new GamePauseController());
   const [isGamePaused, setIsGamePaused] = useState<boolean>(false);
   const isGamePausedRef = useRef<boolean>(false);
@@ -1923,13 +1925,13 @@ export const CapyGameView: React.FC = () => {
       else if (isSettingsOpen) setIsSettingsOpen(false);
       else if (isJsonEditorOpen) setIsJsonEditorOpen(false);
       else if (isPerfLogOpen) setIsPerfLogOpen(false);
+      else if (isTopBarVisible) setIsTopBarVisible(false);
+      else if (isMenuOpen) setIsMenuOpen(false);
       else if (isOrgansMenuOpen) setIsOrgansMenuOpen(false);
       else if (isAnatomyExplorerActive) handleExitAnatomyExplorer();
       else if (isOpticsOpen) setIsOpticsOpen(false);
       else if (isScaleAtlasOpen) setIsScaleAtlasOpen(false);
       else if (isInfographicExpanded) setIsInfographicExpanded(false);
-      else if (isTopBarVisible) setIsTopBarVisible(false);
-      else if (isMenuOpen) setIsMenuOpen(false);
     });
     if (anyOpen && isFreeMouselookRef.current) {
       setFreeMouselookActive(false);
@@ -2195,6 +2197,44 @@ export const CapyGameView: React.FC = () => {
           setSelectedAnatomySubsystem(subsystem);
           if (active) {
             setCapytorioPointerHoverActive(false);
+            if (capytorioDragRef.current.active) {
+              const wasBatch = capytorioDragRef.current.batchStarted;
+              const prevMode = capytorioDragRef.current.mode;
+              capytorioDragRef.current.active = false;
+              capytorioDragRef.current.mode = 'none';
+              capytorioDragRef.current.placedAny = false;
+              capytorioDragRef.current.batchStarted = false;
+              capytorioDragRef.current.prevGx = null;
+              capytorioDragRef.current.prevGz = null;
+              capytorioDragRef.current.placedCount = 0;
+              capytorioDragRef.current.reorientedCount = 0;
+              capytorioDragRef.current.lassoGridPoints = [];
+              capytorioDragRef.current.lassoScreenPoints = [];
+              setCapytorioSelectionOverlay(null);
+              if (managerRef.current) {
+                if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
+                  managerRef.current.endCapytorioSmartBeltDrag();
+                }
+                if (wasBatch) {
+                  managerRef.current.commitCapytorioHistoryBatch();
+                }
+              }
+            }
+            anatomyDragModeRef.current = 'none';
+            pointerGestureRef.current.pointerId = null;
+            releaseCanvasPointerCapture();
+            setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+            if (managerRef.current) {
+              managerRef.current.pointerTargetX = null;
+            }
+            // Re-sync held keyboard WASD camera panning while zeroing stale touch-joystick moveInput;
+            // intentionally keep pinchDist/pinchMidX/pinchMidY intact so ongoing 2-finger pinch-in continues smoothly.
+            if (syncMoveInputRef.current) {
+              syncMoveInputRef.current();
+            } else if (managerRef.current) {
+              managerRef.current.moveInput.x = 0;
+              managerRef.current.moveInput.z = 0;
+            }
           } else {
             setIsOrgansMenuOpen(false);
             anatomyDragModeRef.current = 'none';
@@ -2567,7 +2607,8 @@ export const CapyGameView: React.FC = () => {
           managerRef.current.cosmicStage === 'playing' &&
           !modalOpenRef.current &&
           !menuOpenRef.current &&
-          !firstRunSetupOpenRef.current;
+          !firstRunSetupOpenRef.current &&
+          !managerRef.current.isAnatomyExplorerActive();
         if (!overlayBlockingMovement) {
           if (
             key === 'w' ||
@@ -2628,7 +2669,11 @@ export const CapyGameView: React.FC = () => {
             managerRef.current.triggerDash();
           }
         }
-        if ((key === 'c' || e.key === 'Control') && !e.repeat) {
+        if (
+          (key === 'c' || e.key === 'Control') &&
+          !e.repeat &&
+          !managerRef.current.isAnatomyExplorerActive()
+        ) {
           managerRef.current.triggerGroundPound();
         }
         if (
@@ -2847,6 +2892,7 @@ export const CapyGameView: React.FC = () => {
           if (
             !modalOpenRef.current &&
             !menuOpenRef.current &&
+            !isTopBarVisibleRef.current &&
             capytorioDrawerTabRef.current === 'none'
           ) {
             if (isOrgansMenuOpenRef.current) {
@@ -2883,6 +2929,7 @@ export const CapyGameView: React.FC = () => {
           closeCapytorioPedia();
           setIsSettingsOpen(false);
           setIsJsonEditorOpen(false);
+          setIsTopBarVisible(false);
           setIsMenuOpen(false);
         }
       };
@@ -2901,7 +2948,8 @@ export const CapyGameView: React.FC = () => {
               managerRef.current.cosmicStage === 'playing' &&
               !modalOpenRef.current &&
               !menuOpenRef.current &&
-              !firstRunSetupOpenRef.current;
+              !firstRunSetupOpenRef.current &&
+              !managerRef.current.isAnatomyExplorerActive();
             if (inCapytorioActive) {
               const nextAlt = managerRef.current.toggleCapytorioAltMode();
               showToast(nextAlt ? 'Alt-Mode ON — 3D Machine Icons' : 'Alt-Mode OFF');
@@ -3768,6 +3816,8 @@ export const CapyGameView: React.FC = () => {
       }
     }
 
+    if (managerRef.current?.isAnatomyExplorerActive()) return;
+
     const g = pointerGestureRef.current;
     if (g.pointerId !== e.pointerId || !managerRef.current) return;
 
@@ -3842,9 +3892,10 @@ export const CapyGameView: React.FC = () => {
       // Ignore pointer capture release errors
     }
 
-    if (anatomyDragModeRef.current !== 'none') {
+    if (anatomyDragModeRef.current !== 'none' || managerRef.current?.isAnatomyExplorerActive()) {
       anatomyDragModeRef.current = 'none';
       g.pointerId = null;
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
       return;
     }
 
@@ -6714,6 +6765,7 @@ export const CapyGameView: React.FC = () => {
           const showUfoRailActions =
             cosmicStage === 'playing' &&
             !universeScale.active &&
+            !isAnatomyExplorerActive &&
             (isCapytorioGame || activeMode === 'sanctuary');
           const showSpaceRailControls = universeScale.active;
           const activeVel =

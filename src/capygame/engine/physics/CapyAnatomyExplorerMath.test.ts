@@ -590,10 +590,10 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
     /this\.settings\.cameraDistance = Math\.max\(\s*0\.45,\s*this\.anatomyPreExplorerCameraDist/
   );
 
-  // 3. Escape anatomy branches must yield to foreground modals, menu, and Capytorio drawers
+  // 3. Escape anatomy branches must yield to foreground modals, menu, top-bar dropdown, and Capytorio drawers
   assert.match(
     capyGameViewSrc,
-    /if \(key === 'escape'\) \{\s*if \(\s*!modalOpenRef\.current &&\s*!menuOpenRef\.current &&\s*capytorioDrawerTabRef\.current === 'none'\s*\)/
+    /if \(key === 'escape'\) \{\s*if \(\s*!modalOpenRef\.current &&\s*!menuOpenRef\.current &&\s*!isTopBarVisibleRef\.current &&\s*capytorioDrawerTabRef\.current === 'none'\s*\)/
   );
 
   // 4. touchcancel listener registered & removed cleanly, and fresh primary pointerdown clears stale pinchDist
@@ -610,10 +610,10 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
     /if \(e\.isPrimary\) \{\s*pointerGestureRef\.current\.pinchDist = null;/
   );
 
-  // 5. Explorer exit clears pointerGestureRef.current.pointerId = null & pinchDist = null & releases capture
+  // 5. Explorer entry/exit clears pointerGestureRef.current.pointerId = null & releases capture
   assert.match(
     capyGameViewSrc,
-    /onAnatomyExplorerStateChange:[\s\S]{0,400}pointerGestureRef\.current\.pointerId = null;[\s\S]{0,200}releaseCanvasPointerCapture\(\);/
+    /onAnatomyExplorerStateChange:[\s\S]{0,1800}pointerGestureRef\.current\.pointerId = null;[\s\S]{0,200}releaseCanvasPointerCapture\(\);/
   );
 
   // 6. Android hardware Back Step 2 tracks isAnatomyExplorerActive without pausing overlay
@@ -770,3 +770,197 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
     'TelemetryReadout.tsx capy-anatomy-hud must enforce mobile viewport max-width'
   );
 });
+
+test('Test 12: Patch 1.44.1 hardening — extreme heroScale clamping, 2.75m reveal parity, frozen weather/timers, mode-aware Forest radius, heroCapy.position.y anchor, pointer/hotkey isolation & Back/Escape precedence', () => {
+  // 1. Extreme heroScale = Number.MAX_VALUE stays strictly finite in both focusAnatomySubsystem and stepAnatomyExplorerCamera
+  const extremeState = createCapyAnatomyCameraState();
+  const extremePose = createAnatomyCameraWorldPoseScratch();
+  focusAnatomySubsystem(
+    extremeState,
+    'heart',
+    {
+      camX: 1.5,
+      camY: 1.8,
+      camZ: 2.0,
+      heroWx: 10,
+      heroWy: 0.5,
+      heroWz: -12,
+      heroYaw: 0.6,
+      heroScale: Number.MAX_VALUE,
+    },
+    false
+  );
+  for (const val of [
+    extremeState.yawRad,
+    extremeState.pitchRad,
+    extremeState.radiusM,
+    extremeState.panX,
+    extremeState.panY,
+    extremeState.panZ,
+  ]) {
+    assert.ok(Number.isFinite(val), `focusAnatomySubsystem state must stay finite at MAX_VALUE scale, got ${val}`);
+  }
+  stepAnatomyExplorerCamera(
+    extremeState,
+    0.016,
+    10,
+    0.5,
+    -12,
+    0.6,
+    Number.MAX_VALUE,
+    extremePose
+  );
+  for (const [k, v] of Object.entries(extremePose)) {
+    assert.ok(Number.isFinite(v), `stepAnatomyExplorerCamera pose.${k} must stay finite at MAX_VALUE scale, got ${v}`);
+  }
+
+  // 2. evaluateAnatomyZoomReveal outer cutoff aligns exactly to ANATOMY_CAMERA_MAX_RADIUS_M (2.75 m), eliminating the [2.75, 2.80) overlap gap
+  const cutaway = createAnatomyCutawayScratch();
+  evaluateAnatomyZoomReveal(ANATOMY_CAMERA_MAX_RADIUS_M, cutaway);
+  assert.equal(cutaway.active, false, 'Cutaway must be inactive at exactly 2.75 m');
+  evaluateAnatomyZoomReveal(2.77, cutaway);
+  assert.equal(cutaway.active, false, 'Cutaway must be inactive inside former [2.75, 2.80) gap');
+  evaluateAnatomyZoomReveal(2.74, cutaway);
+  assert.equal(cutaway.active, true, 'Cutaway must activate cleanly below 2.75 m');
+
+  // 3. Engine & UI source contracts
+  const root = process.cwd();
+  const playStyleSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const telemetrySrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+
+  // 3a. PlayStyleManager.tick computes anatomyWorldFrozen and gates timers/combo decay AND weather/trees/water/chronoPad
+  const tickStart = playStyleSrc.indexOf('public tick(delta: number, rawFrameDt?: number) {');
+  const seamlessStart = playStyleSrc.indexOf('if (this.seamlessZoomActive) {', tickStart);
+  assert.ok(tickStart > 0 && seamlessStart > tickStart);
+  const tickHeader = playStyleSrc.slice(tickStart, seamlessStart);
+  assert.ok(
+    tickHeader.includes('const anatomyWorldFrozen = this.isAnatomyExplorerActive() && this.heroCapyBuilt;'),
+    'tick() must compute anatomyWorldFrozen before timers and weather'
+  );
+  assert.match(
+    tickHeader,
+    /if \(!anatomyWorldFrozen\) \{[\s\S]*?tickComboDecay\(this\.comboState, dt\)[\s\S]*?this\.ingestFpsSample\(/,
+    'cooldowns and tickComboDecay must be gated by !anatomyWorldFrozen while ingestFpsSample keeps running'
+  );
+  assert.match(
+    tickHeader,
+    /if \(!anatomyWorldFrozen\) \{[\s\S]*?this\.chronoPad\.update\([\s\S]*?this\.worldEnv\.tickAtmosphereAndWeather\([\s\S]*?this\.worldEnv\.tickTrees\([\s\S]*?this\.updateBioluminescentNightGlow\(\);/,
+    'Forest/Capytorio weather, water, chronoPad, trees, and night glow must be gated by !anatomyWorldFrozen'
+  );
+
+  // 3b. Mode-aware getForestAutoEngageBaseRadius replaces hardcoded * 13.2
+  assert.ok(
+    !playStyleSrc.includes('* 13.2) / heroScale'),
+    'Hardcoded * 13.2 Forest auto-engage proxy must be replaced by getForestAutoEngageBaseRadius'
+  );
+  const helperMatches = playStyleSrc.match(/this\.getForestAutoEngageBaseRadius\(heroScale\)/g) ?? [];
+  assert.equal(
+    helperMatches.length,
+    2,
+    'getForestAutoEngageBaseRadius must be called in both tickContinuousSurfaceZoomHold and adjustZoom'
+  );
+
+  // 3c. focusAnatomySubsystem & tickFrozenAnatomyExplorer use heroCapy.position.y and clear moveInput on entry
+  const focusStart = playStyleSrc.indexOf('public focusAnatomySubsystem(');
+  const engageStart = playStyleSrc.indexOf('private engageAnatomyExplorerFromZoomIn(', focusStart);
+  const focusBody = playStyleSrc.slice(focusStart, engageStart);
+  assert.ok(focusBody.includes('seed.heroWy = this.heroCapy.position.y;'));
+  assert.ok(!focusBody.includes('this.heroLocalPos.y'));
+  assert.ok(
+    focusBody.includes('this.moveInput.x = 0;') &&
+      focusBody.includes('this.moveInput.z = 0;') &&
+      focusBody.includes('this.pointerTargetX = null;')
+  );
+
+  const frozenStart = playStyleSrc.indexOf('private tickFrozenAnatomyExplorer(dt: number): void {');
+  const exitStart = playStyleSrc.indexOf('public exitAnatomyExplorer(', frozenStart);
+  const frozenBody = playStyleSrc.slice(frozenStart, exitStart);
+  assert.ok(frozenBody.includes('this.heroCapy.position.y,'));
+  assert.ok(!frozenBody.includes('this.heroLocalPos.y'));
+
+  // 3d. PlayStyleManager guards on triggerGroundPound, mineOrPickupCapytorioAtCursorOrHero, returnToCapytorioBeacon, flyAirFlightUfoHome
+  assert.match(playStyleSrc, /public triggerGroundPound\(\): boolean \{[\s\S]{0,140}this\.isAnatomyExplorerActive\(\)/);
+  assert.match(playStyleSrc, /public mineOrPickupCapytorioAtCursorOrHero\(\)[\s\S]{0,220}if \(this\.isAnatomyExplorerActive\(\)\) return \{ kind: 'none', total: 0, itemId: null \};/);
+  assert.match(playStyleSrc, /public returnToCapytorioBeacon\(\): void \{[\s\S]{0,80}if \(this\.isAnatomyExplorerActive\(\)\) return;/);
+  assert.match(playStyleSrc, /public flyAirFlightUfoHome\(\): boolean \{[\s\S]{0,80}if \(this\.isAnatomyExplorerActive\(\)\) return false;/);
+
+  // 3e. CapyGameView onAnatomyExplorerStateChange(true) entry cleanup (preserving pinchDist) + pointermove/pointerup defense-in-depth
+  const stateChangeStart = capyGameViewSrc.indexOf('onAnatomyExplorerStateChange: (active, subsystem) => {');
+  const stateChangeElse = capyGameViewSrc.indexOf('} else {', stateChangeStart);
+  assert.ok(stateChangeStart > 0 && stateChangeElse > stateChangeStart);
+  const entryCleanup = capyGameViewSrc.slice(stateChangeStart, stateChangeElse);
+  assert.ok(entryCleanup.includes('capytorioDragRef.current.active'));
+  assert.ok(entryCleanup.includes('endCapytorioSmartBeltDrag()'));
+  assert.ok(entryCleanup.includes('commitCapytorioHistoryBatch()'));
+  assert.ok(entryCleanup.includes('pointerGestureRef.current.pointerId = null;'));
+  assert.ok(entryCleanup.includes('releaseCanvasPointerCapture();'));
+  assert.ok(entryCleanup.includes('setTouchVisual('));
+  assert.ok(entryCleanup.includes('syncMoveInputRef.current()'));
+  assert.ok(!entryCleanup.includes('pinchDist = null'), 'Entry cleanup must preserve ongoing 2-finger pinchDist');
+
+  assert.match(
+    capyGameViewSrc,
+    /if \(managerRef\.current\?\.isAnatomyExplorerActive\(\)\) return;\s+const g = pointerGestureRef\.current;/,
+    'handleCanvasPointerMove must guard fallback joystick/mouselook block with isAnatomyExplorerActive()'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /if \(anatomyDragModeRef\.current !== 'none' \|\| managerRef\.current\?\.isAnatomyExplorerActive\(\)\)/,
+    'handleCanvasPointerUpOrCancel must exit before Capytorio drag commit / quick-tap jump while anatomy is active'
+  );
+
+  // 3f. CapyGameView keyboard shortcuts, Ground-Pound, and right-rail UFO/Home guard
+  const capActiveMatches =
+    capyGameViewSrc.match(/const inCapytorioActive =[\s\S]{0,500}!managerRef\.current\.isAnatomyExplorerActive\(\);/g) ?? [];
+  assert.equal(
+    capActiveMatches.length,
+    2,
+    'Both handleKeyDown and handleKeyUp inCapytorioActive must exclude isAnatomyExplorerActive()'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /\(key === 'c' \|\| e\.key === 'Control'\) &&[\s\S]{0,80}!managerRef\.current\.isAnatomyExplorerActive\(\)/
+  );
+  assert.match(
+    capyGameViewSrc,
+    /const showUfoRailActions =[\s\S]{0,140}!isAnatomyExplorerActive &&/
+  );
+
+  // 3g. Android Back & Escape precedence over isTopBarVisible and isMenuOpen
+  const backStart = capyGameViewSrc.indexOf('NativeBridge.setBackModalOpen(anyOpen, () => {');
+  const backEnd = capyGameViewSrc.indexOf('});', backStart);
+  const backBody = capyGameViewSrc.slice(backStart, backEnd);
+  const topBarBackIdx = backBody.indexOf('else if (isTopBarVisible)');
+  const menuBackIdx = backBody.indexOf('else if (isMenuOpen)');
+  const organsBackIdx = backBody.indexOf('else if (isOrgansMenuOpen)');
+  const anatomyBackIdx = backBody.indexOf('else if (isAnatomyExplorerActive)');
+  assert.ok(
+    topBarBackIdx > 0 &&
+      menuBackIdx > topBarBackIdx &&
+      organsBackIdx > menuBackIdx &&
+      anatomyBackIdx > organsBackIdx,
+    'Android Back must dismiss isTopBarVisible and isMenuOpen before Organs Menu / Anatomy Explorer'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /if \(key === 'escape'\) \{[\s\S]{0,180}!isTopBarVisibleRef\.current &&[\s\S]{0,1800}setIsTopBarVisible\(false\);/
+  );
+
+  // 3h. Mobile Hot-Pipes-only badge left-aligned below top-left undo bar to avoid right-anchored EntityInfoPanel
+  assert.ok(
+    telemetrySrc.includes('const isHotPipesOnly = !displayLayer && !explorerActive && isHotPaws;') &&
+      telemetrySrc.includes('left-[calc(0.5rem+var(--sal))] translate-x-0 sm:left-1/2 sm:-translate-x-1/2'),
+    'TelemetryReadout.tsx must left-align Hot-Pipes-only badge on <640px mobile viewports'
+  );
+});
+
