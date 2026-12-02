@@ -9,7 +9,7 @@
  *   (bounded at 320x320 extent with over-extent warning, matching Factorio 2.0/2.1).
  * - Directional `pump` (`1x2`, 29 kW, 1200/s) bridges two segments cleanly.
  * - `offshore_pump` (`1x1`, land tile + adjacent water intake) pumps 1200/s `water` (15 C).
- * - `boiler` (`3x2`, burner) converts up to 60/s `water` -> 60/s `steam` (165 C).
+ * - `boiler` (`3x2`, burner) converts up to 6/s `water` -> 60/s `steam` (165 C, 1:10 ratio).
  * - `steam_engine` (`3x5`, 30/s steam -> 900 kW) and `steam_turbine` (`3x5`, 60/s -> 5.82 MW)
  *   compute live available steam power for `CapytorioElectricNetwork` and throttle steam
  *   consumption proportionally to real electric load.
@@ -32,7 +32,13 @@ import {
 export const CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320;
 export const CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC = 1200;
 export const CAPYTORIO_PUMP_RATE_PER_SEC = 1200;
+export const CAPYTORIO_WATER_TO_STEAM_RATIO = 10;
 export const CAPYTORIO_BOILER_STEAM_RATE_PER_SEC = 60;
+export const CAPYTORIO_BOILER_WATER_RATE_PER_SEC =
+  CAPYTORIO_BOILER_STEAM_RATE_PER_SEC / CAPYTORIO_WATER_TO_STEAM_RATIO;
+export const CAPYTORIO_HEAT_EXCHANGER_STEAM_RATE_PER_SEC = 103;
+export const CAPYTORIO_HEAT_EXCHANGER_WATER_RATE_PER_SEC =
+  CAPYTORIO_HEAT_EXCHANGER_STEAM_RATE_PER_SEC / CAPYTORIO_WATER_TO_STEAM_RATIO;
 export const CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC = 30;
 export const CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW = 0.9;
 export const CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC = 60;
@@ -216,7 +222,7 @@ export function portEdgeKey(gx: number, gz: number, outDir: CapytorioDirection):
 }
 
 /**
- * Returns the authentic Factorio 2.1.25 rotated fluidbox & port layout for any entity.
+ * Returns the authentic Factorio 2.1.26 rotated fluidbox & port layout for any entity.
  */
 export function getMachineFluidBoxTemplates(
   type: CapytorioMachineType,
@@ -1548,16 +1554,17 @@ export class CapytorioFluidNetwork {
       if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
 
       if (b.isHeatExchanger) {
-        const maxBoil = 103.0 * safeDt; // Factorio 2.1.25 Heat Exchanger: 10 MW -> 103/s 500 C Steam
+        const maxBoil = CAPYTORIO_HEAT_EXCHANGER_STEAM_RATE_PER_SEC * safeDt; // Factorio 2.1.26 Heat Exchanger: 10 MW, 10.3/s Water -> 103/s 500 C Steam
         const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
-        const targetBoil = Math.min(maxBoil, wSeg.amount, freeSteam);
+        const maxSteamFromWater = wSeg.amount * CAPYTORIO_WATER_TO_STEAM_RATIO;
+        const targetBoil = Math.min(maxBoil, maxSteamFromWater, freeSteam);
         if (targetBoil > 1e-6) {
           const fracOfMax = maxBoil > 0 ? targetBoil / maxBoil : 0;
           const reqMj = 10.0 * safeDt * fracOfMax;
           const thermalRatio = drawHeatForExchanger ? drawHeatForExchanger(b.machine.id, reqMj) : 0;
           const boiled = targetBoil * thermalRatio;
           if (boiled > 1e-6) {
-            this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled);
+            this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled / CAPYTORIO_WATER_TO_STEAM_RATIO);
             this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 500);
             b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
           }
@@ -1568,9 +1575,10 @@ export class CapytorioFluidNetwork {
       if (b.machine.fuelTimer <= 0) continue;
       const maxBoil = CAPYTORIO_BOILER_STEAM_RATE_PER_SEC * safeDt;
       const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
-      const boiled = Math.min(maxBoil, wSeg.amount, freeSteam);
+      const maxSteamFromWater = wSeg.amount * CAPYTORIO_WATER_TO_STEAM_RATIO;
+      const boiled = Math.min(maxBoil, maxSteamFromWater, freeSteam);
       if (boiled > 1e-6) {
-        this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled);
+        this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled / CAPYTORIO_WATER_TO_STEAM_RATIO);
         this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
         b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
       }
@@ -1593,7 +1601,7 @@ export class CapytorioFluidNetwork {
       } else {
         const avail = Math.min(maxNeed, sSeg.amount);
         const ratio = avail / maxNeed;
-        // Authentic Factorio 2.1.25 thermal scaling:
+        // Authentic Factorio 2.1.26 thermal scaling:
         // Steam engine maxTempC = 165 -> /150 (0.9 MW at 165 C);
         // Steam turbine maxTempC = 500 -> /485 (1.80 MW at 165 C, 5.82 MW at 500 C).
         const tempDenom = Math.max(1, sg.maxTempC - 15);

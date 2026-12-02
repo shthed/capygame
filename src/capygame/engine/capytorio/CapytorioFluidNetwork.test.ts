@@ -42,7 +42,7 @@ import {
   createSmartDragHeroFollowScratch,
 } from '../SurfaceCollisionMath.ts';
 
-// Load full Factorio 2.1.25 10-pack Lua catalog from disk so fluid recipes & techs match runtime
+// Load full Factorio 2.1.26 10-pack Lua catalog from disk so fluid recipes & techs match runtime
 const canonicalPacks = readAllCanonicalLuaPacksFromNodeDisk();
 assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
 applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
@@ -87,7 +87,7 @@ function findShorelineTile(engine: CapytorioFactoryEngine): { gx: number; gz: nu
   return null;
 }
 
-test('Factorio 2.1.25 fluid catalog, authentic building footprints, 11 fluid techs, and 11 converted fluid recipes', () => {
+test('Factorio 2.1.26 fluid catalog, authentic building footprints, 11 fluid techs, and 11 converted fluid recipes', () => {
   assert.equal(CAPYTORIO_FLUID_IDS.length, 22);
   for (const fid of [
     'water',
@@ -1270,6 +1270,113 @@ test('Alt-mode renders spaced fluid content indicators on pipe networks, undergr
   assert.equal(populateCapytorioAltBadgeSpec(engine, turbine, scratch), true);
   assert.equal(scratch.iconKind, 'fluid');
   assert.equal(scratch.variantItemId, 'steam');
+});
+
+test('Factorio 2.1.26 1:10 water-to-steam ratio: Boiler consumes 6/s Water -> 60/s Steam and Heat Exchanger consumes 10.3/s Water -> 103/s Steam', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // 1. Boiler (3x2, dir=0) at (10,10): water West port at (10,11), steam North port at (11,10).
+  //    Storage tank (3x3, dir=0) has SE flange at (gx+2, gz+2) facing East & South:
+  //    Water tank at (7,9) -> SE port (9,11) faces East into Boiler (10,11).
+  //    Steam tank at (9,6) -> SE port (11,8) faces South into pipe (11,9) -> Boiler (11,10).
+  assert.equal(engine.placeMachine('boiler', 10, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('storage_tank', 7, 9, 0).ok, true); // West water tank
+  assert.equal(engine.placeMachine('pipe', 11, 9, 0).ok, true);
+  assert.equal(engine.placeMachine('storage_tank', 9, 6, 0).ok, true); // North steam tank
+  const boiler = engine.getMachineAt(10, 10)!;
+  const waterTank = engine.getMachineAt(7, 9)!;
+  const steamTank = engine.getMachineAt(9, 6)!;
+  boiler.fuelTimer = 20;
+
+  engine.ensureFluidNetworkSynced();
+  const wSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(waterTank.id);
+  const sSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(steamTank.id);
+  assert.ok(wSegId > 0 && sSegId > 0 && wSegId !== sSegId, 'Water and steam segments are distinct');
+
+  const initialWater = 100;
+  engine.fluidNetwork.pushFluidToSegment(wSegId, 'water', initialWater, 15);
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.1); // 1.0 second
+  }
+  const waterAfter1s = engine.fluidNetwork.getMachineBoxSegment(waterTank.id, 0)?.amount ?? 0;
+  const steamSeg1s = engine.fluidNetwork.getMachineBoxSegment(steamTank.id, 0);
+  const waterConsumed = initialWater - waterAfter1s;
+  const steamProduced = steamSeg1s?.amount ?? 0;
+  assert.ok(
+    Math.abs(waterConsumed - 6.0) < 0.05,
+    `Boiler must consume 6.0/s Water at full load, consumed ${waterConsumed.toFixed(3)}`
+  );
+  assert.ok(
+    Math.abs(steamProduced - 60.0) < 0.1,
+    `Boiler must produce 60.0/s 165 C Steam at full load, produced ${steamProduced.toFixed(3)}`
+  );
+  assert.equal(steamSeg1s?.temperature, 165);
+
+  // Water-limited 1:10 check: exactly 1.0 Water produces exactly 10.0 Steam
+  engine.fluidNetwork.flushSegment(wSegId);
+  engine.fluidNetwork.flushSegment(sSegId);
+  engine.fluidNetwork.pushFluidToSegment(wSegId, 'water', 1.0, 15);
+  for (let i = 0; i < 5; i++) engine.step(0.1);
+  const limitedSteam = engine.fluidNetwork.getMachineBoxSegment(steamTank.id, 0)?.amount ?? 0;
+  assert.ok(
+    Math.abs(limitedSteam - 10.0) < 0.05,
+    `1.0 Water must yield 10.0 Steam (1:10 ratio), got ${limitedSteam.toFixed(3)}`
+  );
+
+  // 2. Heat Exchanger (3x2, dir=0) powered by hot Nuclear Reactor + Heat Pipe: 10.3/s Water -> 103/s 500 C Steam
+  assert.equal(engine.placeMachine('heat_exchanger', 24, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('storage_tank', 21, 9, 0).ok, true); // West water tank -> SE port (23,11)
+  assert.equal(engine.placeMachine('pipe', 25, 9, 0).ok, true);
+  assert.equal(engine.placeMachine('storage_tank', 23, 6, 0).ok, true); // North steam tank -> SE port (25,8)
+  assert.equal(engine.placeMachine('heat_pipe', 25, 12, 0).ok, true);
+  assert.equal(engine.placeMachine('nuclear_reactor', 23, 13, 0).ok, true); // 5x5 [23..27, 13..17], North center port at (25,13)
+  const hx = engine.getMachineAt(24, 10)!;
+  const hxWaterTank = engine.getMachineAt(21, 9)!;
+  const hxSteamTank = engine.getMachineAt(23, 6)!;
+  const reactor = engine.getMachineAt(23, 13)!;
+  reactor.inputBuffer.uranium_fuel_cell = 2;
+  // Pre-heat reactor, pipe, and heat exchanger to 900 C so full 10 MW heat is immediately available
+  engine.ensureHeatNetworkSynced();
+  engine.ensureFluidNetworkSynced();
+  reactor.temperatureC = 900;
+  hx.temperatureC = 900;
+  engine.heatNetwork.markDirty();
+  engine.ensureHeatNetworkSynced();
+  for (let i = 0; i < 200; i++) {
+    engine.step(0.1);
+    if ((hx.temperatureC ?? 15) >= 650) break;
+  }
+  assert.ok((hx.temperatureC ?? 15) >= 550, `Heat exchanger warmed above 550 C (got ${hx.temperatureC})`);
+
+  const hxWSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(hxWaterTank.id);
+  const hxSSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(hxSteamTank.id);
+  engine.fluidNetwork.flushSegment(hxWSeg);
+  engine.fluidNetwork.flushSegment(hxSSeg);
+  engine.fluidNetwork.pushFluidToSegment(hxWSeg, 'water', 200, 15);
+
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.1); // 1.0 second
+  }
+  const hxWaterConsumed = 200 - (engine.fluidNetwork.getMachineBoxSegment(hxWaterTank.id, 0)?.amount ?? 0);
+  const hxSteamSeg = engine.fluidNetwork.getMachineBoxSegment(hxSteamTank.id, 0);
+  const hxSteamProduced = hxSteamSeg?.amount ?? 0;
+  assert.ok(
+    Math.abs(hxWaterConsumed - 10.3) < 0.2,
+    `Heat exchanger must consume ~10.3/s Water at full load, consumed ${hxWaterConsumed.toFixed(3)}`
+  );
+  assert.ok(
+    Math.abs(hxSteamProduced - 103.0) < 1.0,
+    `Heat exchanger must produce ~103/s 500 C Steam at full load, produced ${hxSteamProduced.toFixed(3)}`
+  );
+  assert.ok(
+    Math.abs(hxSteamProduced / Math.max(1e-6, hxWaterConsumed) - 10.0) < 0.05,
+    `Heat exchanger Steam:Water ratio must be exactly 10:1`
+  );
+  assert.ok(
+    Math.abs((hxSteamSeg?.temperature ?? 0) - 500) < 0.01,
+    `Heat exchanger steam temperature must be 500 C, got ${hxSteamSeg?.temperature}`
+  );
 });
 
 

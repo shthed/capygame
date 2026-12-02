@@ -757,7 +757,7 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   coal: { id: 'coal', name: 'Coal', shortName: 'Coal', category: 'ore', shape: 'ore', colorHex: 0x18181b, cssColor: '#3f3f46' },
   stone: { id: 'stone', name: 'Stone', shortName: 'Stone', category: 'ore', shape: 'ore', colorHex: 0xd6d3d1, cssColor: '#d6d3d1' },
   wood: { id: 'wood', name: 'Wood', shortName: 'Wood', category: 'ore', shape: 'brick', colorHex: 0x92400e, cssColor: '#a16207' },
-  // 8 Base Factorio 2.1.25 Fluids
+  // 8 Base Factorio 2.1.26 Fluids
   water: { id: 'water', name: 'Water', shortName: 'Water', category: 'ore', shape: 'barrel', isFluid: true, colorHex: 0x0088cc, cssColor: '#0088cc' },
   steam: { id: 'steam', name: 'Steam', shortName: 'Steam', category: 'intermediate', shape: 'barrel', isFluid: true, colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
   crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', category: 'ore', shape: 'barrel', isFluid: true, colorHex: 0x1e1b24, cssColor: '#4c1d95' },
@@ -912,13 +912,13 @@ export interface CapytorioRawLuaPacks {
 export interface ParsedCapytorioLuaCatalog {
   /** Active playable recipes (all live non-synthesized recipes, or custom override recipes) */
   recipes: CapytorioRecipeSpec[];
-  /** Complete Factorio 2.1.25 + Space Age + synthesized barrel/recycling recipes */
+  /** Complete Factorio 2.1.26 + Space Age + synthesized barrel/recycling recipes */
   allRecipes: CapytorioRecipeSpec[];
   /** Dynamically synthesized barrel and recycler recipes */
   synthesizedRecipes: CapytorioRecipeSpec[];
   /** Active playable technologies */
   techs: CapytorioTechSpec[];
-  /** Complete Factorio 2.1.25 + Space Age technologies */
+  /** Complete Factorio 2.1.26 + Space Age technologies */
   allTechs: CapytorioTechSpec[];
   items: Record<string, CapytorioItemMeta>;
   fluids: Record<string, CapytorioFluidSpec>;

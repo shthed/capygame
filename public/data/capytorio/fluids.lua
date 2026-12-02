@@ -1,5 +1,5 @@
--- Capytorio Canonical Fluid Prototypes (Factorio 2.1.25 Base + Space Age data:extend format)
--- Pinned to wube/factorio-data v2.1.25: all 22 fluids (8 live Base + 14 upcoming Space Age).
+-- Capytorio Canonical Fluid Prototypes (Factorio 2.1.26 Base + Space Age data:extend format)
+-- Pinned to wube/factorio-data v2.1.26: all 22 fluids (8 live Base + 14 upcoming Space Age).
 -- Barrel recipes (`fill-*-barrel` / `empty-*-barrel`) are dynamically synthesized for fluids with `auto_barrel ~= false`.
 
 data:extend({

@@ -31,9 +31,12 @@ import {
   CAPYTORIO_RECIPES,
   buildChestStorageSlots,
   canMachineCraftRecipe,
+  computeEffectiveFuelInventoryCapacity,
   formatCapytorioPowerMw,
+  getCapytorioBurntInventoryMaxCount,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
+  getCapytorioFuelInventoryMaxCount,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
   isCapytorioBurnerMachine,
@@ -47,10 +50,7 @@ import {
 } from '../engine/CapytorioData';
 import type { ElectricNetworkInfoSnapshot } from '../engine/capytorio/CapytorioElectricNetwork';
 import {
-  CAPYTORIO_ASSEMBLER_OUTPUT_CAP,
   CAPYTORIO_DRILL_OUTPUT_CAP,
-  CAPYTORIO_FURNACE_OUTPUT_CAP,
-  CAPYTORIO_MACHINE_INPUT_SLOT_CAP,
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
   type CapytorioInserterFilterMode,
@@ -1095,7 +1095,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               ? inspectedTile?.machine?.variantItemId === 'nuclear_reactor'
                                 ? inspected.fuelTimer > 0
                                   ? `Fission Active · ${Math.round(inspectedTile?.machine?.heatOutputMw ?? 40)} MW (${inspected.fuelTimer.toFixed(0)}s left)`
-                                  : (inspected.outputBuffer.depleted_uranium_fuel_cell ?? 0) >= 50
+                                  : (inspected.outputBuffer.depleted_uranium_fuel_cell ?? 0) >=
+                                      getCapytorioBurntInventoryMaxCount(inspected, 'depleted_uranium_fuel_cell')
                                     ? 'Spent Fuel Full · Remove Depleted Cells'
                                     : 'Reactor Idle · Feed Uranium Fuel Cells'
                                 : inspectedTile?.machine?.variantItemId === 'solar_panel'
@@ -1183,12 +1184,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         inspected.inputCapacity ??
                         inspectedTile?.machine?.inputCapacity ??
                         (isNuclearReactor
-                          ? 50
-                          : inspected.type === 'furnace' ||
-                              inspected.type === 'boiler' ||
-                              (inspected.type === 'generator' &&
-                                inspectedTile?.machine?.isFuelGenerator !== false)
-                            ? CAPYTORIO_MACHINE_INPUT_SLOT_CAP
+                          ? getCapytorioFuelInventoryMaxCount(inspected, 'uranium_fuel_cell')
+                          : inspected.variantItemId !== 'heat_exchanger' &&
+                              (isCapytorioBurnerMachine(inspected) ||
+                                (inspected.type === 'generator' &&
+                                  inspectedTile?.machine?.isFuelGenerator !== false))
+                            ? computeEffectiveFuelInventoryCapacity(inspected, inspected.inputBuffer)
                             : undefined);
                       const inputCapLabel = inputCap
                         ? `${inspected.inputTotal}/${inputCap}`
@@ -1197,16 +1198,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         inspected.outputCapacity ??
                         inspectedTile?.machine?.outputCapacity ??
                         (isNuclearReactor
-                          ? 50
-                          : inspected.type === 'assembler'
-                            ? CAPYTORIO_ASSEMBLER_OUTPUT_CAP
-                            : inspected.type === 'furnace'
-                              ? CAPYTORIO_FURNACE_OUTPUT_CAP
-                              : inspected.type === 'drill'
-                                ? CAPYTORIO_DRILL_OUTPUT_CAP
-                                : inspected.type === 'chest'
-                                  ? inspectedTile?.machine?.chestCapacityItems
-                                  : undefined);
+                          ? getCapytorioBurntInventoryMaxCount(inspected, 'depleted_uranium_fuel_cell')
+                          : inspected.type === 'drill'
+                            ? CAPYTORIO_DRILL_OUTPUT_CAP
+                            : inspected.type === 'chest'
+                              ? inspectedTile?.machine?.chestCapacityItems
+                              : undefined);
                       const outputCapLabel = outputCap
                         ? `${inspected.outputTotal}/${outputCap}`
                         : `${inspected.outputTotal}`;
@@ -1238,12 +1235,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         const shape =
                                           meta.shape ??
                                           resolveCapytorioItemShape(id, meta.category);
+                                        const slotCap =
+                                          inspected.type === 'boiler' || isNuclearReactor
+                                            ? getCapytorioFuelInventoryMaxCount(inspected, id)
+                                            : Math.max(getCapytorioItemStackSize(id), qty ?? 0);
                                         return (
                                           <CapytorioSlotTile
                                             key={id}
                                             compact
                                             label={meta.shortName}
-                                            title={`${meta.name}: ${qty}/${inputCap ?? CAPYTORIO_MACHINE_INPUT_SLOT_CAP}`}
+                                            title={`${meta.name}: ${qty}/${slotCap}`}
                                             count={qty}
                                             itemShape={shape}
                                             color={meta.cssColor}

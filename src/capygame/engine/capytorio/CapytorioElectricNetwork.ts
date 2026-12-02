@@ -139,7 +139,7 @@ export interface PoleSupplyBounds {
 }
 
 /**
- * Computes exact Factorio 2.1.25 inclusive tile bounds covered by a pole or hub.
+ * Computes exact Factorio 2.1.26 inclusive tile bounds covered by a pole or hub.
  * - small_electric_pole (1x1, r=2.5) -> 5x5 tiles
  * - medium_electric_pole (1x1, r=3.5) -> 7x7 tiles
  * - big_electric_pole (2x2, r=2.0) -> 4x4 tiles

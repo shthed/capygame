@@ -1,6 +1,6 @@
--- Capytorio Canonical Base Game Recipe Prototypes (Factorio 2.1.25 data:extend format)
+-- Capytorio Canonical Base Game Recipe Prototypes (Factorio 2.1.26 data:extend format)
 -- Lazy-fetched from ./data/capytorio/recipes-base.lua and precached offline in public/sw.js v3.
--- Contains all 111 live Base recipes plus upcoming Base 2.1.25 nuclear, circuit, rail, vehicle & equipment recipes.
+-- Contains all 111 live Base recipes plus upcoming Base 2.1.26 nuclear, circuit, rail, vehicle & equipment recipes.
 
 data:extend({
   -- =========================================================================
@@ -1052,7 +1052,7 @@ data:extend({
     },
     results = { { type = "item", name = "electronic-circuit", amount = 1 } },
   },
-  -- Stage 2 fluid placeholder: Factorio 2.1.25 adds 100 water
+  -- Stage 2 fluid placeholder: Factorio 2.1.26 adds 100 water
   {
     type = "recipe",
     name = "concrete",
@@ -1082,7 +1082,7 @@ data:extend({
     ingredients = { { type = "item", name = "orange", amount = 2 } },
     results = { { type = "item", name = "yuzu-sap", amount = 2 } },
   },
-  -- Factorio 2.1.25 Oil Refining, Cracking & Chemical Processing
+  -- Factorio 2.1.26 Oil Refining, Cracking & Chemical Processing
   {
     type = "recipe",
     name = "basic-oil-processing",
@@ -1735,7 +1735,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- UPCOMING BASE GAME 2.1.25 RECIPES (Nuclear, Modules T2-3, Circuits, Rails, Vehicles, Equipment)
+  -- UPCOMING BASE GAME 2.1.26 RECIPES (Nuclear, Modules T2-3, Circuits, Rails, Vehicles, Equipment)
   -- =========================================================================
   {
     type = "recipe",

@@ -221,7 +221,7 @@ function resolveTutorialToolId(
 
 /**
  * Expands the exact raw materials (`iron_plate`, `copper_plate`, `stone`, `wood`) needed to pocket-craft
- * `count` units of `itemId` recursively from Factorio 2.1.25 `RECIPE_BY_ID`, honoring exact batch
+ * `count` units of `itemId` recursively from Factorio 2.1.26 `RECIPE_BY_ID`, honoring exact batch
  * outputs (`transport_belt` x2, `underground_belt` x2, `copper_cable` x2 surplus, `iron_gear_wheel` 2:1).
  */
 export function computeRawMaterialsForItem(
@@ -1774,7 +1774,7 @@ export class CapytorioStarterTutorialRunner {
     const itemMeta = getCapytorioItemMeta(toolId);
 
     // Protect pre-existing player starter building stock (e.g. 24 starter transport_belt) when
-    // crafting buildings whose Factorio 2.1.25 recipes consume another placeable building
+    // crafting buildings whose Factorio 2.1.26 recipes consume another placeable building
     // (`splitter` requires 4 transport_belt, `underground_belt` requires 5 transport_belt).
     if (rec) {
       for (let i = 0; i < rec.ingredients.length; i++) {

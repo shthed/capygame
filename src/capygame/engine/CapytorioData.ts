@@ -1,5 +1,5 @@
 /**
- * Factorio 2.1.25 Base + Space Age + Quality + Elevated Rails + Sausage Dogs catalog for Capytorio.
+ * Factorio 2.1.26 Base + Space Age + Quality + Elevated Rails + Sausage Dogs catalog for Capytorio.
  * Prototypes are lazily loaded from 10 canonical `public/data/capytorio/*.lua` packs (`data:extend` format)
  * precached offline in `public/sw.js` v3, with zero Vite `.lua` bundle inlining.
  */
@@ -261,7 +261,7 @@ export interface CapytorioFootprint {
   readonly height: number;
 }
 
-/** Authentic Factorio 2.1.25 per-variant storage chest slot counts (16 wooden, 32 iron, 48 steel & logistic). */
+/** Authentic Factorio 2.1.26 per-variant storage chest slot counts (16 wooden, 32 iron, 48 steel & logistic). */
 export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> = {
   wooden_chest: 16,
   iron_chest: 32,
@@ -291,7 +291,7 @@ export function getCapytorioChestSlotCount(variantItemId?: string | null): numbe
 }
 
 /**
- * Authentic Factorio 2.1.25 per-item stack sizes used strictly inside storage chests.
+ * Authentic Factorio 2.1.26 per-item stack sizes used strictly inside storage chests.
  * Player pocket inventory remains unlimited.
  */
 export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId, number>>> = {
@@ -464,6 +464,32 @@ export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
   return typeof configured === 'number' && configured >= 1
     ? configured
     : CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+}
+
+/** Standard Factorio Space Age rocket payload capacity in grams (1,000 kg = 1,000,000 g). */
+export const CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS = 1_000_000;
+
+/**
+ * Returns the authentic Factorio 2.1.26 rocket launch capacity (`floor(1_000_000 / weightGrams)`)
+ * for `itemId`. Returns `0` for fluids, virtual/non-catalog signals, or overweight items (`> 1,000 kg`).
+ * Solid catalog items/entities without an explicit `weightGrams` default to 1 stack per rocket.
+ */
+export function getCapytorioItemRocketCapacity(itemId: CapytorioItemId): number {
+  if (!itemId) return 0;
+  const atIdx = itemId.indexOf('@');
+  const baseId = atIdx > 0 ? itemId.slice(0, atIdx) : itemId;
+  if (!baseId || baseId.startsWith('signal_') || isCapytorioFluidId(baseId)) return 0;
+  const hasItem = Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, baseId);
+  const hasEntity = Object.prototype.hasOwnProperty.call(CAPYTORIO_ENTITY_CATALOG, baseId);
+  if (!hasItem && !hasEntity) return 0;
+  const meta = hasItem ? CAPYTORIO_ITEM_CATALOG[baseId] : undefined;
+  if (typeof meta?.weightGrams === 'number' && Number.isFinite(meta.weightGrams)) {
+    if (meta.weightGrams <= 0 || meta.weightGrams > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
+      return 0;
+    }
+    return Math.floor(CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS / meta.weightGrams);
+  }
+  return getCapytorioItemStackSize(baseId);
 }
 
 /**
@@ -661,7 +687,7 @@ export const CAPYTORIO_MODULE_IDS = [
 export type CapytorioModuleId = (typeof CAPYTORIO_MODULE_IDS)[number];
 
 /**
- * Single source of truth for Factorio 2.1.25 T1-T3 module bonuses used by CapytorioFactoryEngine and CapytorioPedia.
+ * Single source of truth for Factorio 2.1.26 T1-T3 module bonuses used by CapytorioFactoryEngine and CapytorioPedia.
  */
 export const CAPYTORIO_MODULE_EFFECTS: Readonly<Record<CapytorioModuleId, CapytorioModuleEffectSpec>> = {
   speed_module: { speedDelta: 0.2, powerDelta: 0.5, prodDelta: 0, qualityDelta: -0.01 },
@@ -679,7 +705,8 @@ export const CAPYTORIO_MODULE_EFFECTS: Readonly<Record<CapytorioModuleId, Capyto
 };
 
 export const CAPYTORIO_BEACON_SPEC = {
-  rangeTiles: 6,
+  supplyAreaDistance: 3,
+  supplyAreaTiles: 9,
   moduleSlots: 2,
   baseSpeedBonus: 0,
   transmissionEfficiency: 1.5, // Factorio 2.0 diminishing-returns profile: 1.5 / sqrt(n)
@@ -687,16 +714,29 @@ export const CAPYTORIO_BEACON_SPEC = {
   broadcastsQuality: false,
 } as const;
 
-export const CAPYTORIO_FUEL_BURN_SECONDS = {
-  coal: 10.0,
-  wood: 5.0,
-  solid_fuel: 22.0,
-  rocket_fuel: 100.0,
-  nuclear_fuel: 240.0,
-  uranium_fuel_cell: 200.0,
-  yuzu_sap: 6.5,
-  orange: 5.0,
-} as const;
+/**
+ * Zero-allocation integer tile-footprint AABB overlap test for Factorio's Beacon supply area.
+ * A 3x3 Beacon at `(beaconGx, beaconGz)` with `supplyAreaDistance = 3` covers the 9x9 square
+ * `[beaconGx - 3 .. beaconGx + 5] x [beaconGz - 3 .. beaconGz + 5]`.
+ */
+export function doesBeaconCoverMachine(
+  beaconGx: number,
+  beaconGz: number,
+  beaconWidth: number,
+  beaconHeight: number,
+  machineGx: number,
+  machineGz: number,
+  machineWidth: number,
+  machineHeight: number,
+  supplyAreaDistance: number = CAPYTORIO_BEACON_SPEC.supplyAreaDistance
+): boolean {
+  return (
+    machineGx <= beaconGx + beaconWidth - 1 + supplyAreaDistance &&
+    machineGx + machineWidth - 1 >= beaconGx - supplyAreaDistance &&
+    machineGz <= beaconGz + beaconHeight - 1 + supplyAreaDistance &&
+    machineGz + machineHeight - 1 >= beaconGz - supplyAreaDistance
+  );
+}
 
 /** Authentic Factorio 2.1.26 chemical fuel energy values in Megajoules (MJ). */
 export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
@@ -719,6 +759,15 @@ export const CAPYTORIO_BURNER_POWER_MW: Readonly<Record<string, number>> = {
   burner_inserter: 0.144,
 };
 
+/** Authentic Factorio 2.0/2.1 Heating Tower thermal efficiency (250%: 40 MW thermal output from 16 MW fuel draw). */
+export const CAPYTORIO_HEATING_TOWER_EFFICIENCY = 2.5;
+
+/** Authentic Factorio 2.1.26 Uranium fuel cell burn duration inside a Nuclear reactor (8 GJ / 40 MW = 200s). */
+export const CAPYTORIO_URANIUM_FUEL_CELL_BURN_SEC = 200.0;
+
+/** Reference thermal draw (0.4 MW -> coal 10s, wood 5s) for legacy unconnected steam-engine direct-fuel fallback. */
+export const CAPYTORIO_LEGACY_GENERATOR_FUEL_POWER_MW = 0.4;
+
 /**
  * Factorio C++ inserter automatic fuel loading cap (`5` fuel items, capped by fuel inventory capacity).
  * Manual loading allows up to `fuel_inventory_size * stack_size` items.
@@ -740,6 +789,11 @@ const FALLBACK_FUEL_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
   locomotive: 3,
 };
 
+const FALLBACK_BURNT_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
+  nuclear_reactor: 1,
+  heating_tower: 2,
+};
+
 /**
  * Returns the authentic Factorio 2.1.26 `fuel_inventory_size` (slot count) for a machine.
  */
@@ -748,6 +802,7 @@ export function getCapytorioFuelInventorySlots(m: {
   variantItemId?: string;
 }): number {
   const v = m.variantItemId;
+  if (v === 'heat_exchanger') return 0;
   if (v) {
     const fromCatalog = CAPYTORIO_ENTITY_CATALOG[v]?.fuelInventorySize;
     if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
@@ -769,7 +824,8 @@ export function getCapytorioFuelInventoryMaxCount(
   m: { type?: CapytorioMachineType; variantItemId?: string },
   fuelItemId: CapytorioItemId
 ): number {
-  return getCapytorioFuelInventorySlots(m) * getCapytorioItemStackSize(fuelItemId);
+  const slots = getCapytorioFuelInventorySlots(m);
+  return slots > 0 ? slots * getCapytorioItemStackSize(fuelItemId) : 0;
 }
 
 /**
@@ -783,6 +839,35 @@ export function getCapytorioInserterFuelInsertLimit(
     CAPYTORIO_BURNER_AUTO_INSERT_FUEL_LIMIT,
     getCapytorioFuelInventoryMaxCount(m, fuelItemId)
   );
+}
+
+/**
+ * Returns the authentic Factorio 2.1.26 `burnt_inventory_size` (slot count) for a machine (`0` if none).
+ */
+export function getCapytorioBurntInventorySlots(m: {
+  type?: CapytorioMachineType;
+  variantItemId?: string;
+}): number {
+  const v = m.variantItemId;
+  if (!v) return 0;
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG[v]?.burntInventorySize;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  const fallback = FALLBACK_BURNT_INVENTORY_SLOTS[v];
+  return typeof fallback === 'number' ? fallback : 0;
+}
+
+/**
+ * Returns the burnt result inventory item cap (`burnt_inventory_size * stack_size`) for a machine
+ * and spent-fuel item (e.g. Nuclear reactor + Depleted uranium fuel cell = `1 * 50 = 50`).
+ */
+export function getCapytorioBurntInventoryMaxCount(
+  m: { type?: CapytorioMachineType; variantItemId?: string },
+  burntItemId: CapytorioItemId
+): number {
+  const slots = getCapytorioBurntInventorySlots(m);
+  return slots > 0 ? slots * getCapytorioItemStackSize(burntItemId) : 0;
 }
 
 export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
@@ -800,6 +885,17 @@ export function isCapytorioChemicalFuelItem(itemId: string | null | undefined): 
   return Boolean(itemId && Object.prototype.hasOwnProperty.call(CAPYTORIO_FUEL_ENERGY_MJ, itemId));
 }
 
+export function isCapytorioLegacyGeneratorFuelItem(itemId: string | null | undefined): boolean {
+  return itemId === 'uranium_fuel_cell' || isCapytorioChemicalFuelItem(itemId);
+}
+
+export function getCapytorioLegacyGeneratorFuelDurationSec(itemId: string | null | undefined): number {
+  if (!itemId) return 0;
+  if (itemId === 'uranium_fuel_cell') return CAPYTORIO_URANIUM_FUEL_CELL_BURN_SEC;
+  const mj = getCapytorioFuelEnergyMj(itemId);
+  return mj > 0 ? mj / CAPYTORIO_LEGACY_GENERATOR_FUEL_POWER_MW : 0;
+}
+
 export function getCapytorioFuelEnergyMj(itemId: string | null | undefined): number {
   if (!itemId) return 0;
   return CAPYTORIO_FUEL_ENERGY_MJ[itemId] ?? 0;
@@ -809,6 +905,7 @@ export function getCapytorioBurnerPowerMw(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): number {
+  if (m.variantItemId === 'heat_exchanger') return 0;
   if (m.variantItemId && Object.prototype.hasOwnProperty.call(CAPYTORIO_BURNER_POWER_MW, m.variantItemId)) {
     return CAPYTORIO_BURNER_POWER_MW[m.variantItemId];
   }
@@ -816,22 +913,148 @@ export function getCapytorioBurnerPowerMw(m: {
   return 0;
 }
 
+export function getCapytorioBurnerEfficiency(m: {
+  type?: CapytorioMachineType;
+  variantItemId?: string;
+}): number {
+  return m.variantItemId === 'heating_tower' ? CAPYTORIO_HEATING_TOWER_EFFICIENCY : 1.0;
+}
+
 /**
  * Returns how many active seconds 1 unit of `itemId` burns inside burner machine `m`.
  * Boilers use authentic Factorio MJ/MW scaling (`4 MJ / 1.8 MW = 2.222s` for coal at full steam load,
- * scaled gracefully when throttled); burner drills (150 kW), furnaces (90 kW), and burner inserters (144 kW)
- * scale proportionally from exact MJ fuel values.
+ * scaled gracefully when throttled); Heating towers apply 250% efficiency (`40 MW / 2.5 = 16 MW` fuel draw);
+ * burner drills (150 kW), furnaces (90 kW), and burner inserters (144 kW) scale proportionally from exact MJ values.
  */
 export function getCapytorioBurnerFuelDurationSec(
   itemId: CapytorioItemId,
   m: { type: CapytorioMachineType; variantItemId?: string }
 ): number {
+  if (m.variantItemId === 'heat_exchanger') return 0;
   const mj = getCapytorioFuelEnergyMj(itemId);
   const mw = getCapytorioBurnerPowerMw(m);
-  if (mj > 0 && mw > 0) {
-    return mj / mw;
+  if (mw > 0) {
+    if (mj <= 0) return 0;
+    const eff = getCapytorioBurnerEfficiency(m);
+    return mj / Math.max(0.01, mw / eff);
   }
-  return (CAPYTORIO_FUEL_BURN_SECONDS as Record<string, number>)[itemId] ?? 0;
+  return getCapytorioLegacyGeneratorFuelDurationSec(itemId);
+}
+
+/**
+ * Returns true if `itemId` belongs to machine `m`'s fuel inventory (filtering out smeltable ores
+ * that share `m.inputBuffer` on burner furnaces). Zero heap allocations.
+ */
+export function isCapytorioMachineFuelBufferItem(
+  m: { type: CapytorioMachineType; variantItemId?: string },
+  itemId: string | null | undefined
+): boolean {
+  if (!itemId || m.variantItemId === 'heat_exchanger') return false;
+  if (m.variantItemId === 'nuclear_reactor') {
+    return itemId === 'uranium_fuel_cell';
+  }
+  if (isCapytorioBurnerMachine(m)) {
+    return isCapytorioChemicalFuelItem(itemId);
+  }
+  if (isCapytorioFuelGenerator(m)) {
+    return isCapytorioLegacyGeneratorFuelItem(itemId);
+  }
+  return false;
+}
+
+/**
+ * Computes the exact remaining manual capacity for `fuelItemId` in machine `m`'s shared
+ * `fuel_inventory_size` slots (zero allocations; ignores non-fuel items like smeltable ore).
+ */
+export function getCapytorioFuelInventoryRemainingCapacity(
+  m: { type: CapytorioMachineType; variantItemId?: string },
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  fuelItemId: CapytorioItemId
+): number {
+  if (!isCapytorioMachineFuelBufferItem(m, fuelItemId)) return 0;
+  const totalSlots = getCapytorioFuelInventorySlots(m);
+  if (totalSlots <= 0) return 0;
+
+  let otherFuelSlotsUsed = 0;
+  let currentItemQty = 0;
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    if (!isCapytorioMachineFuelBufferItem(m, rawId)) continue;
+    const qty = Math.max(0, Math.floor(buffer[rawId] ?? 0));
+    if (qty <= 0) continue;
+    if (rawId === fuelItemId) {
+      currentItemQty = qty;
+    } else {
+      otherFuelSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
+  const availableSlots = Math.max(0, totalSlots - otherFuelSlotsUsed);
+  const stackSize = getCapytorioItemStackSize(fuelItemId);
+  return Math.max(0, availableSlots * stackSize - currentItemQty);
+}
+
+/**
+ * Computes the exact remaining automatic inserter fuel capacity for `fuelItemId` in machine `m`,
+ * respecting both shared `fuel_inventory_size` slots and Factorio's 5-item auto-insert limit.
+ */
+export function getCapytorioInserterFuelRemainingCapacity(
+  m: { type: CapytorioMachineType; variantItemId?: string },
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  fuelItemId: CapytorioItemId
+): number {
+  const slotRoom = getCapytorioFuelInventoryRemainingCapacity(m, buffer, fuelItemId);
+  if (slotRoom <= 0) return 0;
+
+  let curTotalFuel = 0;
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    if (!isCapytorioMachineFuelBufferItem(m, rawId)) continue;
+    const qty = Math.max(0, Math.floor(buffer[rawId] ?? 0));
+    if (qty > 0) curTotalFuel += qty;
+  }
+  const autoRoom = Math.max(0, CAPYTORIO_BURNER_AUTO_INSERT_FUEL_LIMIT - curTotalFuel);
+  return Math.min(slotRoom, autoRoom);
+}
+
+/**
+ * Computes the effective total fuel item capacity of machine `m` for HUD/inspection bars,
+ * honoring shared `fuel_inventory_size` slots and buffered fuel stack sizes (defaults to coal/cell stack).
+ */
+export function computeEffectiveFuelInventoryCapacity(
+  m: { type: CapytorioMachineType; variantItemId?: string },
+  buffer: Partial<Record<CapytorioItemId, number>>
+): number {
+  if (m.variantItemId === 'heat_exchanger') return 0;
+  const totalSlots = getCapytorioFuelInventorySlots(m);
+  if (totalSlots <= 0) return 0;
+
+  const defaultStack =
+    m.variantItemId === 'nuclear_reactor'
+      ? getCapytorioItemStackSize('uranium_fuel_cell')
+      : getCapytorioItemStackSize('coal');
+
+  let usedSlots = 0;
+  let usedCapacity = 0;
+  let dominantStack = defaultStack;
+  let dominantQty = 0;
+
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    if (!isCapytorioMachineFuelBufferItem(m, rawId)) continue;
+    const qty = Math.max(0, Math.floor(buffer[rawId] ?? 0));
+    if (qty <= 0) continue;
+    const stack = getCapytorioItemStackSize(rawId);
+    const slots = Math.ceil(qty / stack);
+    usedSlots += slots;
+    usedCapacity += slots * stack;
+    if (qty > dominantQty) {
+      dominantQty = qty;
+      dominantStack = stack;
+    }
+  }
+
+  const remainingSlots = Math.max(0, totalSlots - usedSlots);
+  return usedCapacity + remainingSlots * dominantStack;
 }
 
 const REPLACEABLE_CHEST_VARIANTS = new Set<string>([
@@ -1044,7 +1267,7 @@ export function isCapytorioFuelGenerator(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): boolean {
-  if (m.type === 'boiler') return true;
+  if (m.type === 'boiler') return m.variantItemId !== 'heat_exchanger';
   return (
     m.type === 'generator' &&
     (!m.variantItemId || !FUEL_FREE_GENERATOR_VARIANTS.has(m.variantItemId))
@@ -1813,6 +2036,7 @@ export function readAllCanonicalLuaPacksFromNodeDisk(): CapytorioRawLuaPacks | n
 }
 
 const _qualityMetaCache = new Map<string, CapytorioItemMeta>();
+const _proceduralItemMetaCache = new Map<string, CapytorioItemMeta>();
 const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
   uncommon: 'Uncommon',
   rare: 'Rare',
@@ -1821,7 +2045,9 @@ const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
 };
 
 export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
-  const existing = CAPYTORIO_ITEM_CATALOG[id];
+  const existing = Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, id)
+    ? CAPYTORIO_ITEM_CATALOG[id]
+    : undefined;
   if (existing) return existing;
   const atIdx = id.indexOf('@');
   if (atIdx > 0) {
@@ -1842,8 +2068,10 @@ export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
     _qualityMetaCache.set(id, derived);
     return derived;
   }
+  const cachedProcedural = _proceduralItemMetaCache.get(id);
+  if (cachedProcedural) return cachedProcedural;
   const generated = createProceduralItemMeta(id);
-  CAPYTORIO_ITEM_CATALOG[id] = generated;
+  _proceduralItemMetaCache.set(id, generated);
   return generated;
 }
 
@@ -1907,6 +2135,8 @@ function commitParsedCatalog(
   for (const [k, meta] of Object.entries(parsed.items)) {
     CAPYTORIO_ITEM_CATALOG[k] = meta;
   }
+  _qualityMetaCache.clear();
+  _proceduralItemMetaCache.clear();
 
   // Hydrate fluid specs in-place when fluids.lua was parsed
   if (Object.keys(parsed.fluids).length > 0) {

@@ -19,6 +19,8 @@ import {
   CAPYTORIO_SAUSAGE_DOG_CATALOG,
   CAPYTORIO_SYNTHESIZED_RECIPES,
   CAPYTORIO_TECHS,
+  getCapytorioBurntInventoryMaxCount,
+  getCapytorioBurntInventorySlots,
   getCapytorioFuelInventoryMaxCount,
   getCapytorioInserterFuelInsertLimit,
   getCapytorioItemStackSize,
@@ -92,11 +94,11 @@ test('Phase 0A: Vite removes .lua inlining, isolates feature-capytorio-pedia, an
   );
 });
 
-test('Phase 0A: all 22 Factorio 2.1.25 Base + Space Age fluids, dynamic barrels, and dynamic recycler recipes', () => {
+test('Phase 0A: all 22 Factorio 2.1.26 Base + Space Age fluids, dynamic barrels, and dynamic recycler recipes', () => {
   assert.equal(CAPYTORIO_FLUID_IDS.length, 22);
   assert.equal(Object.keys(CAPYTORIO_FLUID_SPECS).length, 22);
 
-  // Spot-check pinned Factorio 2.1.25 Space Age fluid temperatures
+  // Spot-check pinned Factorio 2.1.26 Space Age fluid temperatures
   assert.equal(CAPYTORIO_FLUID_SPECS.water.defaultTemperature, 15);
   assert.equal(CAPYTORIO_FLUID_SPECS.lava.defaultTemperature, 1500);
   assert.equal(CAPYTORIO_FLUID_SPECS.molten_iron.defaultTemperature, 1500);
@@ -141,7 +143,7 @@ test('Phase 0A: all 22 Factorio 2.1.25 Base + Space Age fluids, dynamic barrels,
   assert.equal(scrapRec.solidResults.find((r) => r.item === 'holmium_ore')?.probability, 0.01);
 });
 
-test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, quality tiers, triggers & Sausage Dogs', () => {
+test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, quality tiers, triggers & Sausage Dogs', () => {
   // Active live gameplay compatibility preserved (Phase 0A + Milestone 1 Phase 1-2 live promotions)
   assert.ok(
     CAPYTORIO_RECIPES.length >= 140,
@@ -151,7 +153,7 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
 
-  // Exact Factorio 2.1.25 footprints
+  // Exact Factorio 2.1.26 footprints
   const expectedFootprints: Record<string, [number, number]> = {
     oil_refinery: [5, 5],
     nuclear_reactor: [5, 5],
@@ -306,6 +308,21 @@ test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert lim
   assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'boiler' }, 'nuclear_fuel'), 1);
   assert.equal(getCapytorioInserterFuelInsertLimit({ variantItemId: 'boiler' }, 'nuclear_fuel'), 1);
   assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'heating_tower' }, 'coal'), 100);
+  assert.equal(getCapytorioBurntInventorySlots({ variantItemId: 'nuclear_reactor' }), 1);
+  assert.equal(
+    getCapytorioBurntInventoryMaxCount({ variantItemId: 'nuclear_reactor' }, 'depleted_uranium_fuel_cell'),
+    50
+  );
+  assert.equal(getCapytorioBurntInventorySlots({ variantItemId: 'heating_tower' }), 2);
+  assert.equal(
+    getCapytorioBurntInventoryMaxCount({ variantItemId: 'heating_tower' }, 'depleted_uranium_fuel_cell'),
+    100
+  );
+  assert.equal(getCapytorioBurntInventorySlots({ variantItemId: 'boiler' }), 0);
+  assert.equal(
+    getCapytorioBurntInventoryMaxCount({ variantItemId: 'boiler' }, 'depleted_uranium_fuel_cell'),
+    0
+  );
 });
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {

@@ -19,7 +19,7 @@ For subsystem references, see:
 
 ## Capytorio Expansion Roadmap (Milestones 2--5: `v1.42.0`--`v1.45.0`)
 
-All canonical Factorio 2.1.25 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v6` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, and Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) is complete in `v1.40.0`.
+All canonical Factorio 2.1.26 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v6` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, and Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) is complete in `v1.40.0`.
 
 Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all non-vendor bundles, `< 340 KB` for `PlayStyleManager`, zero cold-boot preloads, zero per-frame allocations in hot paths, and green CI (`lint`, `test:unit`, `build:vite`, `verify:playstore`, clean-room mirror dry-run).
 

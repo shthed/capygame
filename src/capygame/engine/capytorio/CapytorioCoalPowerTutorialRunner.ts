@@ -31,7 +31,7 @@ import {
 } from '../CapytorioFactoryEngine';
 import type { SmartPipeDragSession } from './CapytorioSmartDragPlanner';
 import {
-  CAPYTORIO_BOILER_STEAM_RATE_PER_SEC,
+  CAPYTORIO_BOILER_WATER_RATE_PER_SEC,
   CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW,
   oppositeFluidDir,
 } from './CapytorioFluidNetwork';
@@ -1523,7 +1523,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     return {
       mode: plan?.mode ?? 'build_new',
-      waterFlowPerSec: activeBoilersWithWater * CAPYTORIO_BOILER_STEAM_RATE_PER_SEC,
+      waterFlowPerSec: activeBoilersWithWater * CAPYTORIO_BOILER_WATER_RATE_PER_SEC,
       steamTempC: maxSteamTempC,
       steamPowerKw: liveSteamPowerKw,
       steamCapacityKw: steamEngineCount * CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW * 1000,

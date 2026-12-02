@@ -130,7 +130,7 @@ const BASE_MACHINE_TO_FACTORIO_ENTITY: Record<CapytorioMachineType, string> = {
   lab: 'lab',
 };
 
-/** Exact bidirectional exceptions where Factorio's hyphenated ID differs from Capytorio's underscored ID (none in Stage 1 Factorio 2.1.25 alignment). */
+/** Exact bidirectional exceptions where Factorio's hyphenated ID differs from Capytorio's underscored ID (none in Stage 1 Factorio 2.1.26 alignment). */
 const FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS: Record<string, string> = {};
 
 const CAPYTORIO_ITEM_TO_FACTORIO_EXCEPTIONS: Record<string, string> = {};

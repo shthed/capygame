@@ -839,7 +839,7 @@ export function getFactorioDayPhaseLabel(timeOfDayHours: number): string {
 }
 
 /**
- * Exact Factorio 2.1.25 solar panel output multiplier [0..1] across the 7-minute (420s) Nauvis cycle:
+ * Exact Factorio 2.1.26 solar panel output multiplier [0..1] across the 7-minute (420s) Nauvis cycle:
  * - Full Day (06:00..18:00): 1.0 (100% output)
  * - Dusk     (18:00..22:48): linear ramp 1.0 -> 0.0
  * - Night    (22:48..01:12): 0.0 (0% output)

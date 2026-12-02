@@ -1,4 +1,5 @@
 import {
+  getCapytorioItemRocketCapacity,
   getCapytorioItemStackSize,
   type CapytorioItemId,
 } from '../CapytorioData';
@@ -184,9 +185,11 @@ export class CapytorioCircuitNetwork {
   private readonly combinatorNextOutput = new Map<number, Map<string, number>>();
   private readonly randomPickCache = new Map<number, { tick: number; signal: string; value: number }>();
 
-  // Scratch map reused per machine evaluation (zero per-tick allocations)
+  // Scratch containers reused per machine evaluation (zero per-tick allocations)
   private readonly combinedSignalScratch = new Map<string, number>();
   private readonly decodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
+  private readonly selectorEntryPool: Array<{ key: string; value: number }> = [];
+  private readonly selectorEntriesScratch: Array<{ key: string; value: number }> = [];
   private topologyDirty = true;
   private tickCounter = 0;
 
@@ -632,27 +635,39 @@ export class CapytorioCircuitNetwork {
     signals: Map<string, number>,
     out: Map<string, number>
   ): void {
-    const entries: Array<[string, number]> = [];
+    const entries = this.selectorEntriesScratch;
+    entries.length = 0;
+    let entryCount = 0;
     for (const [k, v] of signals) {
-      if (v !== 0) entries.push([k, v]);
+      if (v === 0) continue;
+      let slot = this.selectorEntryPool[entryCount];
+      if (!slot) {
+        slot = { key: k, value: v };
+        this.selectorEntryPool.push(slot);
+      } else {
+        slot.key = k;
+        slot.value = v;
+      }
+      entries.push(slot);
+      entryCount++;
     }
-    if (entries.length === 0) return;
+    if (entryCount === 0) return;
 
     switch (cfg.mode) {
       case 'count': {
         const outSig = cfg.countOutputSignal || 'signal_C';
-        out.set(outSig, entries.length);
+        out.set(outSig, entryCount);
         return;
       }
       case 'select': {
         const desc = cfg.sortDescending !== false;
-        entries.sort((a, b) => (desc ? b[1] - a[1] : a[1] - b[1]));
+        entries.sort((a, b) => (desc ? b.value - a.value : a.value - b.value));
         const idx =
           cfg.indexSignal && cfg.indexSignal.length > 0
             ? Math.max(0, signals.get(cfg.indexSignal) ?? 0)
             : Math.max(0, cfg.indexConstant ?? 0);
-        if (idx < entries.length) {
-          out.set(entries[idx][0], entries[idx][1]);
+        if (idx < entryCount) {
+          out.set(entries[idx].key, entries[idx].value);
         }
         return;
       }
@@ -663,34 +678,37 @@ export class CapytorioCircuitNetwork {
           out.set(cached.signal, signals.get(cached.signal) ?? cached.value);
           return;
         }
-        const pickIdx = (this.tickCounter * 2654435761 >>> 0) % entries.length;
-        const [sig, val] = entries[pickIdx];
-        this.randomPickCache.set(machineId, { tick: this.tickCounter, signal: sig, value: val });
-        out.set(sig, val);
+        const pickIdx = (this.tickCounter * 2654435761 >>> 0) % entryCount;
+        const picked = entries[pickIdx];
+        this.randomPickCache.set(machineId, { tick: this.tickCounter, signal: picked.key, value: picked.value });
+        out.set(picked.key, picked.value);
         return;
       }
       case 'stack_size': {
-        for (let i = 0; i < entries.length; i++) {
-          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
-          out.set(entries[i][0], getCapytorioItemStackSize(decoded.itemId));
+        for (let i = 0; i < entryCount; i++) {
+          const decoded = decodeQualityItemKey(entries[i].key, this.decodeScratch);
+          out.set(entries[i].key, getCapytorioItemStackSize(decoded.itemId));
         }
         return;
       }
       case 'rocket_capacity': {
-        // Standard Space Age 1,000 kg rocket payload divided by default item stack weight
-        for (let i = 0; i < entries.length; i++) {
-          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
-          const stack = getCapytorioItemStackSize(decoded.itemId);
-          out.set(entries[i][0], Math.max(1, Math.min(1000, stack * 10)));
+        // Authentic Factorio 2.1.26 Space Age rocket capacity (floor(1,000 kg / item weight))
+        for (let i = 0; i < entryCount; i++) {
+          const entry = entries[i];
+          const decoded = decodeQualityItemKey(entry.key, this.decodeScratch);
+          const cap = getCapytorioItemRocketCapacity(decoded.itemId);
+          if (cap > 0) {
+            out.set(entry.key, cap);
+          }
         }
         return;
       }
       case 'quality_filter': {
         const targetQ = normalizeCapytorioQuality(cfg.qualityFilter);
-        for (let i = 0; i < entries.length; i++) {
-          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+        for (let i = 0; i < entryCount; i++) {
+          const decoded = decodeQualityItemKey(entries[i].key, this.decodeScratch);
           if (decoded.quality === targetQ) {
-            out.set(entries[i][0], entries[i][1]);
+            out.set(entries[i].key, entries[i].value);
           }
         }
         return;
@@ -698,12 +716,12 @@ export class CapytorioCircuitNetwork {
       case 'quality_transfer': {
         // Transfers highest input signal's quality onto cfg.qualityTargetSignal
         let bestQIdx = 0;
-        for (let i = 0; i < entries.length; i++) {
-          const decoded = decodeQualityItemKey(entries[i][0], this.decodeScratch);
+        for (let i = 0; i < entryCount; i++) {
+          const decoded = decodeQualityItemKey(entries[i].key, this.decodeScratch);
           const qIdx = getCapytorioQualityIndex(decoded.quality);
           if (qIdx > bestQIdx) bestQIdx = qIdx;
         }
-        const targetBase = cfg.qualityTargetSignal || decodeQualityItemKey(entries[0][0], this.decodeScratch).itemId;
+        const targetBase = cfg.qualityTargetSignal || decodeQualityItemKey(entries[0].key, this.decodeScratch).itemId;
         const outKey = encodeQualityItemKey(targetBase, CAPYTORIO_QUALITY_ORDER[bestQIdx]);
         out.set(outKey, 1);
         return;
