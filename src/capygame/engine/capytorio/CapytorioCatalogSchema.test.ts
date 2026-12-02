@@ -19,6 +19,9 @@ import {
   CAPYTORIO_SAUSAGE_DOG_CATALOG,
   CAPYTORIO_SYNTHESIZED_RECIPES,
   CAPYTORIO_TECHS,
+  getCapytorioFuelInventoryMaxCount,
+  getCapytorioInserterFuelInsertLimit,
+  getCapytorioItemStackSize,
   isCapytorioCatalogHydrated,
 } from '../CapytorioData.ts';
 import {
@@ -160,7 +163,8 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
     roboport: [4, 4],
     recycler: [2, 4],
     rail_ramp: [4, 16],
-    rail_support: [4, 4],
+    rail_support: [3, 3],
+    selector_combinator: [1, 2],
     foundry: [5, 5],
     big_mining_drill: [5, 5],
     electromagnetic_plant: [4, 4],
@@ -170,7 +174,8 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
     fusion_generator: [3, 5],
     heating_tower: [3, 3],
     lightning_collector: [2, 2],
-    railgun_turret: [5, 5],
+    tesla_turret: [4, 4],
+    railgun_turret: [3, 5],
     boiler: [3, 2],
     heat_exchanger: [3, 2],
     steam_engine: [3, 5],
@@ -181,18 +186,23 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
     assert.ok(ent, `Missing entity ${id} in entities.lua`);
     assert.deepEqual(ent.footprint, { width: w, height: h }, `Footprint mismatch for ${id}`);
   }
-  assert.equal(CAPYTORIO_ENTITY_CATALOG.cryogenic_plant.heatingEnergyKw, 300);
-  assert.equal(CAPYTORIO_ENTITY_CATALOG.inserter.heatingEnergyKw, 50);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.cryogenic_plant.heatingEnergyKw, 100);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.inserter.heatingEnergyKw, 30);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.beacon.heatingEnergyKw, 400);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.foundry.heatingEnergyKw, 300);
 
   // Pinned spoilage timers & fuel values
   assert.equal(CAPYTORIO_ITEM_CATALOG.yumako.spoilTicks, 216_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.nutrients.spoilTicks, 18_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.bioflux.spoilTicks, 432_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.pentapod_egg.spoilTicks, 54_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.pentapod_egg.fuelValue, '5MJ');
   assert.equal(CAPYTORIO_ITEM_CATALOG.biter_egg.spoilTicks, 108_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.raw_fish.spoilTicks, 453_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.coal.fuelValue, '4MJ');
   assert.equal(CAPYTORIO_ITEM_CATALOG.rocket_fuel.fuelValue, '100MJ');
   assert.equal(CAPYTORIO_ITEM_CATALOG.fusion_power_cell.fuelValue, '40GJ');
+  assert.equal(CAPYTORIO_ITEM_CATALOG.uranium_fuel_cell.burntResult, 'depleted_uranium_fuel_cell');
 
   // 8 CapySol planets & space locations
   assert.equal(CAPYTORIO_PLANET_CATALOG.length, 8);
@@ -214,6 +224,11 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
       ['legendary', 5],
     ]
   );
+  assert.equal(
+    CAPYTORIO_QUALITY_CATALOG.find((q) => q.id === 'normal')?.nextProbability,
+    1.0,
+    'Factorio 2.1 normal quality next_probability is 1.0'
+  );
 
   // Non-lethal Sausage Dog factions & Kennels
   assert.equal(CAPYTORIO_SAUSAGE_DOG_CATALOG.length, 5);
@@ -224,13 +239,73 @@ test('Phase 0A: pinned 2.1.25 footprints, spoilage timers, heating kW, planets, 
   assert.equal(meadowDog?.sucksThroughUndergroundBelts, true);
   assert.equal(meadowDog?.squeezesThroughSplitters, true);
 
-  // 2.1.25 Trigger Technologies
+  // 2.1.26 Trigger Technologies
   assert.equal(ALL_TECH_BY_ID.get('recycling')?.researchTrigger?.type, 'mine-entity');
   assert.equal(ALL_TECH_BY_ID.get('space_platform')?.researchTrigger?.type, 'craft-item');
   assert.equal(ALL_TECH_BY_ID.get('electromagnetic_plant')?.researchTrigger?.type, 'craft-fluid');
   assert.equal(ALL_TECH_BY_ID.get('space_platform_thruster')?.researchTrigger?.type, 'build-entity');
   assert.equal(ALL_TECH_BY_ID.get('captive_biter_spawner')?.researchTrigger?.type, 'capture-spawner');
   assert.equal(ALL_TECH_BY_ID.get('promethium_science_pack')?.researchTrigger?.type, 'send-item-to-orbit');
+});
+
+test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert limits, fluid caps, and canonical IDs', () => {
+  // Every entry in CAPYTORIO_ITEM_STACK_SIZES must agree with hydrated Lua catalog
+  for (const [id, expected] of Object.entries(CAPYTORIO_ITEM_STACK_SIZES)) {
+    assert.equal(
+      getCapytorioItemStackSize(id),
+      expected,
+      `TS stack size table and hydrated Lua catalog disagree for ${id}`
+    );
+  }
+
+  // Pinned corrected Factorio 2.1.26 (Base + Space Age) stack sizes
+  const expectedStacks: Record<string, number> = {
+    rocket_fuel: 20,
+    centrifuge: 10,
+    beacon: 20,
+    space_science_pack: 200,
+    supercapacitor: 100,
+    foundation: 50,
+    fusion_reactor: 1,
+    lightning_collector: 20,
+    rocket_turret: 10,
+    power_switch: 10,
+    programmable_speaker: 10,
+    display_panel: 10,
+    light_armor: 1,
+    heavy_armor: 1,
+    rocket_launcher: 5,
+    teslagun: 5,
+    hazard_concrete: 100,
+    uranium_fuel_cell: 50,
+    nuclear_fuel: 1,
+  };
+  for (const [id, expected] of Object.entries(expectedStacks)) {
+    assert.equal(getCapytorioItemStackSize(id), expected, `Stack size mismatch for ${id}`);
+  }
+
+  // Canonical Space Age item/recipe ID (renamed from capture-bot-rocket)
+  assert.ok(CAPYTORIO_ITEM_CATALOG.capture_robot_rocket, 'capture_robot_rocket item must exist');
+  assert.equal(CAPYTORIO_ITEM_CATALOG.capture_bot_rocket, undefined, 'legacy capture_bot_rocket typo must not exist');
+  assert.ok(ALL_RECIPE_BY_ID.get('capture_robot_rocket'), 'capture_robot_rocket recipe must exist');
+
+  // Fluid specs
+  assert.equal(CAPYTORIO_FLUID_SPECS.steam.maxTemperature, 500, 'Steam max temperature is 500 C in Factorio 2.1.26');
+  assert.equal(CAPYTORIO_FLUID_SPECS.thruster_fuel.fuelValue, '50kJ');
+  assert.equal(CAPYTORIO_FLUID_SPECS.thruster_oxidizer.fuelValue, '50kJ');
+
+  // Nuclear reactor & burner fuel_inventory_size + inserter 5-item auto-insert cap
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.nuclear_reactor.fuelInventorySize, 1);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.nuclear_reactor.burntInventorySize, 1);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.heating_tower.fuelInventorySize, 2);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.heating_tower.burntInventorySize, 2);
+  assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'nuclear_reactor' }, 'uranium_fuel_cell'), 50);
+  assert.equal(getCapytorioInserterFuelInsertLimit({ variantItemId: 'nuclear_reactor' }, 'uranium_fuel_cell'), 5);
+  assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'boiler' }, 'coal'), 50);
+  assert.equal(getCapytorioInserterFuelInsertLimit({ variantItemId: 'boiler' }, 'coal'), 5);
+  assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'boiler' }, 'nuclear_fuel'), 1);
+  assert.equal(getCapytorioInserterFuelInsertLimit({ variantItemId: 'boiler' }, 'nuclear_fuel'), 1);
+  assert.equal(getCapytorioFuelInventoryMaxCount({ variantItemId: 'heating_tower' }, 'coal'), 100);
 });
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {
@@ -247,6 +322,13 @@ test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sau
 
   const silo = getCapytorioPediaEntry('rocket_silo', catalog);
   assert.ok(silo?.subtitle.includes('9×9'), 'Rocket silo Capypedia subtitle must show 9×9');
+
+  const reactor = getCapytorioPediaEntry('nuclear_reactor', catalog);
+  const reactorFuelSlots = reactor?.stats.find((s) => s.label === 'Fuel Slots')?.value ?? '';
+  assert.ok(
+    reactorFuelSlots.includes('1') && reactorFuelSlots.includes('auto-insert 5'),
+    `Nuclear reactor should expose Fuel Slots stat, got: ${reactorFuelSlots}`
+  );
 
   const coal = getCapytorioPediaEntry('coal', catalog);
   const coalFuel = coal?.stats.find((s) => s.label === 'Fuel')?.value ?? '';

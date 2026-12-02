@@ -159,7 +159,7 @@ const VARIANT_DESCRIPTIONS: Record<string, string> = {
   locomotive: 'Heavy 600 kW railway engine hauling Cargo, Fluid, and Artillery wagons along automated train schedules.',
   cargo_wagon: '40-slot armored railway freight car built to haul bulk plates, circuits, and ore shipments along rail lines.',
   roboport: '4×4 autonomous robotics hangar providing a 50×50 logistic zone, 110×110 construction zone, and fast charging pads for flying robots.',
-  boiler: '3×2 coal/solid-fuel steam boiler consuming 1.8 MW of chemical fuel to convert 60/s Water into 60/s 165 C Steam (feeds 2 Steam engines).',
+  boiler: '3×2 coal/solid-fuel steam boiler consuming 1.8 MW of chemical fuel to convert 6/s Water into 60/s 165 C Steam (feeds 2 Steam engines).',
   steam_engine: '3×5 reciprocating generator consuming 30/s 165 C Steam to supply 900 kW of load-throttled electric power.',
   steam_turbine: 'High-output 3×5 multi-stage steam turbine consuming 60/s 500 C Steam from Heat exchangers to generate 5.82 MW.',
   solar_panel: 'Clean 3×3 photovoltaic collector array delivering 60 kW peak on Nauvis (400% on Vulcanus, 300% in orbit, 1% on Aquilo).',
@@ -233,7 +233,7 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
     'Drag an Underground belt straight over regular belts to auto-replace the section with paired underground hoods.',
   ],
   chest: [
-    'Stores up to 12 Factorio-sized item stacks (e.g. 100/stack plates, 50/stack ore/coal, 200/stack circuits) with a red-bar slot limiter.',
+    'Stores Factorio-sized item stacks (16 Wooden, 32 Iron, or 48 Steel/Logistic slots; 100/stack plates, 50/stack ore/coal, 200/stack circuits) with a red-bar slot limiter.',
     'Walk-by pocket collection can be toggled anytime in Settings -> Capytorio.',
   ],
 };
@@ -862,6 +862,16 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
         stats.push({ label: 'Fluid Capacity', value: `${entitySpec.fluidCapacity.toLocaleString()}` });
       } else if (placeable && (placeable.baseType === 'belt' || placeable.baseType === 'splitter' || placeable.baseType === 'tunnel')) {
         stats.push({ label: 'Belt Lanes', value: '2 lanes (8 items/tile)' });
+      }
+      if (entitySpec?.fuelInventorySize && entitySpec.fuelInventorySize > 0) {
+        const burntText =
+          entitySpec.burntInventorySize && entitySpec.burntInventorySize > 0
+            ? ` + ${entitySpec.burntInventorySize} burnt`
+            : '';
+        stats.push({
+          label: 'Fuel Slots',
+          value: `${entitySpec.fuelInventorySize}${burntText} (auto-insert 5)`,
+        });
       }
 
       if (meta.id === 'roboport') {

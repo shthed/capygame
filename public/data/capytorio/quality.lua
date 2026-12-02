@@ -12,7 +12,7 @@ data:extend({
     color = { 180, 180, 180 },
     css_color = "#b4b4b4",
     next = "uncommon",
-    next_probability = 0.1,
+    next_probability = 1.0,
     chain_probability = 0.1,
     stat_multiplier = 1.0,
     beacon_power_usage_multiplier = 1.0,

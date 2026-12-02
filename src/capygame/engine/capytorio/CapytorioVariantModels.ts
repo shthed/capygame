@@ -2726,13 +2726,8 @@ export function buildDedicatedVariantModel(
     variantItemId === 'selector_combinator'
   ) {
     const is1x1 = variantItemId === 'constant_combinator';
-    const is2x2 = variantItemId === 'selector_combinator';
-    const w = is2x2 ? CAPYTORIO_TILE_SIZE * 1.68 : CAPYTORIO_TILE_SIZE * 0.82;
-    const d = is1x1
-      ? CAPYTORIO_TILE_SIZE * 0.82
-      : is2x2
-        ? CAPYTORIO_TILE_SIZE * 1.68
-        : CAPYTORIO_TILE_SIZE * 1.68;
+    const w = CAPYTORIO_TILE_SIZE * 0.82;
+    const d = is1x1 ? CAPYTORIO_TILE_SIZE * 0.82 : CAPYTORIO_TILE_SIZE * 1.68;
     const board = addCastReceive(
       new THREE.Mesh(
         getCachedGeo(`var_${variantItemId}_body`, () => {
