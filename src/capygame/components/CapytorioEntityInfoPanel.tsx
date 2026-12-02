@@ -939,9 +939,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                         100
                                     )
                                   )
-                                : m.isFuelGenerator === false
-                                  ? 100
-                                  : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
+                                : m.variantItemId === 'nuclear_reactor'
+                                  ? Math.min(100, Math.round((m.fuelTimer / 200) * 100))
+                                  : m.isFuelGenerator === false
+                                    ? 100
+                                    : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
                               : Math.round(m.craftProgress * 100)
                           }%`,
                         }}
@@ -957,12 +959,19 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     className="pt-1 border-t border-[#242730] space-y-0.5"
                   >
                     <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums">
-                      <span className="text-[#fb923c] font-semibold">Heat</span>
+                      <span className="text-[#fb923c] font-semibold">
+                        Heat
+                        {typeof m.heatOutputMw === 'number' && m.heatOutputMw > 0
+                          ? ` · ${Math.round(m.heatOutputMw)}MW`
+                          : ''}
+                      </span>
                       <span className="text-[#fde68a]">
                         {Math.round(m.temperatureC)}°C / 1000°C
                         {typeof m.heatNeighborBonus === 'number' && m.heatNeighborBonus > 0
                           ? ` · +${Math.round(m.heatNeighborBonus * 100)}%`
-                          : ''}
+                          : typeof m.heatLinkedReactors === 'number' && m.heatLinkedReactors > 0
+                            ? ` · ${m.heatLinkedReactors} linked`
+                            : ''}
                       </span>
                     </div>
                     <div className="h-1.5 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">

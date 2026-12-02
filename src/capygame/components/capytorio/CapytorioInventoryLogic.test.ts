@@ -920,6 +920,10 @@ test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalo
   assert.ok(!hudSrc.includes('capytorio-chest-deposit-quickbar'));
   assert.ok(hudSrc.includes('capytorio-chest-pocket-toggle'));
   assert.ok(hudSrc.includes('capytorio-chest-take-items-bar'));
+  assert.ok(hudSrc.includes('capytorio-chest-limit-toggle'));
+  assert.ok(hudSrc.includes('capytorio-chest-pin-selected'));
+  assert.ok(hudSrc.includes('Fuel Input'));
+  assert.ok(hudSrc.includes('Spent Fuel'));
   assert.ok(infoPanelSrc.includes('capytorio-info-chest-put-selected'));
   assert.ok(!infoPanelSrc.includes('capytorio-info-chest-deposit-bar'));
   assert.ok(infoPanelSrc.includes('capytorio-info-chest-pocket-toggle'));

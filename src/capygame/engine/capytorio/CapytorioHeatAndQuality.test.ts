@@ -492,6 +492,100 @@ test('Quickbar Items & Chest Transfer: pin fuel to quick slots, move items betwe
   assert.equal(reqRes.machine.outputBuffer.uranium_fuel_cell, 10);
 });
 
+test('Nuclear Reactor: inserters load fuel & extract spent fuel, corner heat pipes connect, and adjacent reactors link for bonus', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Power the inserters with a Substation (6..7, 4..5) + 3x3 Solar Panel (2..4, 4..6)
+  assert.equal(engine.placeMachine('substation', 6, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 2, 4, 0).ok, true);
+
+  // Input Iron Chest (8, 10) -> East Inserter (9, 10) -> 5x5 Nuclear Reactor A (10..14, 8..12)
+  // -> East Inserter (15, 10) -> Output Iron Chest (16, 10)
+  const inChestRes = engine.placeMachine('iron_chest', 8, 10, 0);
+  const inInsRes = engine.placeMachine('inserter', 9, 10, 1); // facing East (+X)
+  const reactorARes = engine.placeMachine('nuclear_reactor', 10, 8, 0);
+  const outInsRes = engine.placeMachine('inserter', 15, 10, 1); // facing East (+X)
+  const outChestRes = engine.placeMachine('iron_chest', 16, 10, 0);
+  assert.ok(inChestRes.ok && inInsRes.ok && reactorARes.ok && outInsRes.ok && outChestRes.ok);
+
+  // Before fueling: Reactor reports No Fuel, 50-cell Fuel Input & Spent Fuel capacities
+  const idleSnap = engine.inspectTileSnapshot(10, 8).machine!;
+  assert.equal(idleSnap.status, 'No Fuel');
+  assert.equal(idleSnap.inputCapacity, 50);
+  assert.equal(idleSnap.outputCapacity, 50);
+
+  // Stock input chest with uranium_fuel_cell and step simulation -> inserter must feed reactor & ignite it
+  assert.equal(engine.depositPocketItemToChest(8, 10, 'uranium_fuel_cell', 5), 5);
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.1);
+  }
+  const reactorA = reactorARes.machine!;
+  assert.ok(
+    reactorA.fuelTimer > 0,
+    `Inserter must insert uranium_fuel_cell into Nuclear Reactor and ignite it (fuelTimer=${reactorA.fuelTimer}, inBuf=${JSON.stringify(reactorA.inputBuffer)})`
+  );
+  assert.ok(
+    (inChestRes.machine!.outputBuffer.uranium_fuel_cell ?? 0) < 5,
+    'Input chest fuel cell count must decrease as inserter loads reactor'
+  );
+  const activeSnap = engine.inspectTileSnapshot(10, 8).machine!;
+  assert.equal(activeSnap.status, 'Working');
+  assert.ok((activeSnap.heatOutputMw ?? 0) >= 40, `Expected >= 40 MW thermal output, got ${activeSnap.heatOutputMw}`);
+
+  // Fast-forward current fuel cell to completion so reactor ejects depleted_uranium_fuel_cell into outputBuffer,
+  // then verify output inserter extracts spent fuel from reactor into output chest!
+  reactorA.fuelTimer = 0.05;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.1);
+  }
+  assert.ok(
+    (outChestRes.machine!.outputBuffer.depleted_uranium_fuel_cell ?? 0) >= 1,
+    `Output inserter must pull depleted_uranium_fuel_cell out of Nuclear Reactor into output chest (reactorOut=${JSON.stringify(reactorA.outputBuffer)}, chestOut=${JSON.stringify(outChestRes.machine!.outputBuffer)})`
+  );
+
+  // Corner heat pipe connections on Reactor A (10..14, 8..12):
+  // Corner port at North-West corner (10, 7) -> South bit (4) must connect to Reactor A!
+  // Blank-wall tile at (11, 7) (offset 1) -> must NOT connect to Reactor A!
+  const cornerPipeRes = engine.placeMachine('heat_pipe', 10, 7, 0);
+  const wallPipeRes = engine.placeMachine('heat_pipe', 11, 7, 0);
+  assert.ok(cornerPipeRes.ok && cornerPipeRes.machine && wallPipeRes.ok && wallPipeRes.machine);
+  engine.ensureHeatNetworkSynced();
+  const cornerMask = engine.heatNetwork.getHeatPipeBuildingNeighborMask(cornerPipeRes.machine.id);
+  assert.equal(
+    (cornerMask & 4) !== 0,
+    true,
+    `Heat pipe at NW corner (10, 7) must connect South into Reactor A corner port (mask=${cornerMask})`
+  );
+  const wallMask = engine.heatNetwork.getHeatPipeBuildingNeighborMask(wallPipeRes.machine.id);
+  assert.equal(
+    (wallMask & 4) === 0,
+    true,
+    `Heat pipe at non-port offset 1 (11, 7) must not connect into Reactor A blank wall (mask=${wallMask})`
+  );
+
+  // Place Reactor B flush South of Reactor A at (10, 13) -> links seam + gives +100% bonus when both active
+  const reactorBRes = engine.placeMachine('nuclear_reactor', 10, 13, 0);
+  assert.ok(reactorBRes.ok && reactorBRes.machine);
+  engine.ensureHeatNetworkSynced();
+  assert.equal(engine.heatNetwork.getLinkedReactorSeams().length, 1, 'Adjacent aligned reactors must form 1 linked seam');
+  assert.equal(engine.inspectTileSnapshot(10, 8).machine?.heatLinkedReactors, 1);
+  assert.equal(engine.inspectTileSnapshot(10, 13).machine?.heatLinkedReactors, 1);
+
+  // Fuel Reactor B and step -> both reactors get +100% neighbor bonus (80 MW each) and conduct heat to NW corner pipe
+  assert.equal(engine.insertPocketFuelToGenerator(10, 13, 2), 2);
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(engine.heatNetwork.getMachineNeighborBonus(reactorA.id), 1);
+  assert.equal(engine.heatNetwork.getMachineNeighborBonus(reactorBRes.machine.id), 1);
+  assert.ok(
+    engine.heatNetwork.getMachineTemperatureC(cornerPipeRes.machine.id) > 25,
+    'Corner heat pipe must receive thermal conduction from Nuclear Reactor corner port'
+  );
+});
+
+
 
 
 

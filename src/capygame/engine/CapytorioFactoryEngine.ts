@@ -601,6 +601,8 @@ export interface CapytorioInspectedMachineDetail {
   recipeQuality?: CapytorioQualityId;
   temperatureC?: number;
   heatNeighborBonus?: number;
+  heatLinkedReactors?: number;
+  heatOutputMw?: number;
   circuitEnabled?: boolean;
   lampColorHex?: number;
   constantConfig?: ConstantCombinatorConfig;
@@ -2635,6 +2637,9 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineInputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.variantItemId === 'nuclear_reactor') {
+      return 50;
+    }
     if (m.type === 'assembler') {
       const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
       return Math.max(1, rec?.ingredients.length ?? 1) * CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
@@ -2654,6 +2659,7 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineOutputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.variantItemId === 'nuclear_reactor') return 50;
     if (m.type === 'assembler') return CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
     if (m.type === 'furnace') return CAPYTORIO_FURNACE_OUTPUT_CAP;
     if (m.type === 'drill' && m.variantItemId !== 'offshore_pump') return CAPYTORIO_DRILL_OUTPUT_CAP;
@@ -5346,7 +5352,7 @@ export class CapytorioFactoryEngine {
 
     if (m.variantItemId === 'nuclear_reactor') {
       const curBuf = m.inputBuffer.uranium_fuel_cell ?? 0;
-      const room = Math.max(0, 16 - curBuf);
+      const room = Math.max(0, 50 - curBuf);
       if (room <= 0) return 0;
       const avail = this.getPocketItemCount('uranium_fuel_cell');
       const take = this.freeBuildMode
@@ -7826,6 +7832,7 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'drill' ||
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
+                srcM.variantItemId === 'nuclear_reactor' ||
                 isCapytorioStorageChest(srcM)
               ) {
                 for (const k in srcM.outputBuffer) {
@@ -7961,6 +7968,7 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'drill' ||
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
+                srcM.variantItemId === 'nuclear_reactor' ||
                 isCapytorioStorageChest(srcM)
               ) {
                 m.pickupLocalX = 0;
@@ -8092,7 +8100,11 @@ export class CapytorioFactoryEngine {
                 if (effectiveStack > 1) {
                   if (
                     srcM &&
-                    (isCapytorioStorageChest(srcM) || srcM.type === 'furnace' || srcM.type === 'assembler' || srcM.type === 'drill')
+                    (isCapytorioStorageChest(srcM) ||
+                      srcM.type === 'furnace' ||
+                      srcM.type === 'assembler' ||
+                      srcM.type === 'drill' ||
+                      srcM.variantItemId === 'nuclear_reactor')
                   ) {
                     for (let extra = 1; extra < effectiveStack; extra++) {
                       const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
@@ -8402,6 +8414,10 @@ export class CapytorioFactoryEngine {
       }
       return false;
     }
+    if (target.variantItemId === 'nuclear_reactor') {
+      if (item !== 'uranium_fuel_cell') return false;
+      return (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
     if (isCapytorioBurnerMachine(target) || isCapytorioFuelGenerator(target)) {
       const validFuel = isCapytorioBurnerMachine(target)
         ? isCapytorioChemicalFuelItem(item)
@@ -8561,6 +8577,14 @@ export class CapytorioFactoryEngine {
           status = this.solarOutput01 > 0.01 ? 'Working' : 'Idle';
         } else if (machine.variantItemId === 'accumulator') {
           status = (machine.powerNetworkId ?? 0) > 0 ? 'Working' : 'Idle';
+        } else if (machine.variantItemId === 'nuclear_reactor') {
+          const spent = machine.outputBuffer.depleted_uranium_fuel_cell ?? 0;
+          status =
+            machine.fuelTimer > 0
+              ? 'Working'
+              : spent >= 50
+                ? 'Full'
+                : 'No Fuel';
         } else if (
           (machine.variantItemId === 'steam_engine' ||
             machine.variantItemId === 'steam_turbine') &&
@@ -8761,6 +8785,14 @@ export class CapytorioFactoryEngine {
         heatNeighborBonus:
           machine.variantItemId === 'nuclear_reactor'
             ? this.heatNetwork.getMachineNeighborBonus(machine.id)
+            : undefined,
+        heatLinkedReactors:
+          machine.variantItemId === 'nuclear_reactor'
+            ? this.heatNetwork.getAdjacentReactorCount(machine.id)
+            : undefined,
+        heatOutputMw:
+          machine.variantItemId === 'nuclear_reactor' || machine.variantItemId === 'heating_tower'
+            ? +this.heatNetwork.getMachineThermalOutputMw(machine.id).toFixed(1)
             : undefined,
         circuitEnabled: machine.circuitEnabled,
         lampColorHex: machine.lampColorHex,

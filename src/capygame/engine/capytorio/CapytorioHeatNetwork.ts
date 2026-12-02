@@ -53,6 +53,16 @@ export function isCapytorioHeatMachineVariant(variantItemId: string | undefined)
   );
 }
 
+export interface LinkedReactorSeam {
+  /** World-grid anchor tile of the lower-coord reactor (gxA, gzA) */
+  gxA: number;
+  gzA: number;
+  /** 'x' = Reactor B is East of Reactor A (gxB = gxA + 5); 'z' = Reactor B is South of Reactor A (gzB = gzA + 5) */
+  axis: 'x' | 'z';
+  nodeIdxA: number;
+  nodeIdxB: number;
+}
+
 interface HeatNodeRuntime {
   nodeIdx: number;
   machine: HeatMachineRef;
@@ -64,6 +74,7 @@ interface HeatNodeRuntime {
   specificHeatMjPerC: number;
   tempC: number;
   neighborBonus: number;
+  linkedReactors: number;
   active: boolean;
   outputMw: number;
 }
@@ -84,12 +95,38 @@ function tileKeyNum(gx: number, gz: number): number {
 }
 
 /**
+ * Returns true when an adjacent tile `(adjGx, adjGz)` facing a 5x5 Nuclear Reactor
+ * aligns with one of Factorio's 12 ground-level reactor heat ports (corners + center on all 4 sides:
+ * local edge offsets 0, 2, 4).
+ */
+export function isNuclearReactorHeatPortAdjacent(
+  reactorGx: number,
+  reactorGz: number,
+  reactorW: number,
+  reactorH: number,
+  adjGx: number,
+  adjGz: number
+): boolean {
+  const dx = adjGx - reactorGx;
+  const dz = adjGz - reactorGz;
+  // Adjacent on North (dz = -1) or South (dz = reactorH) face: corners (0, w-1) or center (floor(w/2))
+  if (dz === -1 || dz === reactorH) {
+    return dx === 0 || dx === reactorW - 1 || dx === Math.floor(reactorW * 0.5);
+  }
+  // Adjacent on West (dx = -1) or East (dx = reactorW) face: corners (0, h-1) or center (floor(h/2))
+  if (dx === -1 || dx === reactorW) {
+    return dz === 0 || dz === reactorH - 1 || dz === Math.floor(reactorH * 0.5);
+  }
+  return false;
+}
+
+/**
  * Zero-allocation Factorio 2.1.25 finite-difference Heat Network solver.
  *
  * Models:
- * - 5x5 Nuclear reactor (40 MW base + 100% per orthogonally aligned active neighbor, 8 GJ / 200s per uranium_fuel_cell -> 1 depleted_uranium_fuel_cell)
+ * - 5x5 Nuclear reactor (40 MW base + 100% per orthogonally aligned active neighbor, 12 ground-level corner & center heat ports, 8 GJ / 200s per uranium_fuel_cell -> 1 depleted_uranium_fuel_cell)
  * - 3x3 Heating tower (40 MW thermal output at 250% chemical fuel efficiency, burns fuel even at 1000 C)
- * - 1x1 Heat pipe (1 MJ/C capacity, conducts heat orthogonally between connected nodes up to 1000 C)
+ * - 1x1 Heat pipe (1 MJ/C capacity, ground-level copper conduit conducting heat orthogonally up to 1000 C)
  * - 3x2 Heat exchanger (10 MW, requires >= 500 C to boil 103/s 15 C Water -> 500 C Steam in CapytorioFluidNetwork)
  */
 export class CapytorioHeatNetwork {
@@ -98,6 +135,7 @@ export class CapytorioHeatNetwork {
   private readonly tileToNodeIdx = new Map<number, number>();
   private readonly edgeA: number[] = [];
   private readonly edgeB: number[] = [];
+  private readonly linkedSeams: LinkedReactorSeam[] = [];
   private readonly tempScratch: Float32Array = new Float32Array(2048);
   private dirty = true;
   private ambientTempC = CAPYTORIO_AMBIENT_TEMP_C;
@@ -130,6 +168,25 @@ export class CapytorioHeatNetwork {
     return node ? node.neighborBonus : 0;
   }
 
+  public getAdjacentReactorCount(machineId: number): number {
+    const node = this.nodeByMachineId.get(machineId);
+    return node ? node.linkedReactors : 0;
+  }
+
+  public getMachineThermalOutputMw(machineId: number): number {
+    const node = this.nodeByMachineId.get(machineId);
+    return node ? node.outputMw : 0;
+  }
+
+  public getLinkedReactorSeams(): readonly LinkedReactorSeam[] {
+    return this.linkedSeams;
+  }
+
+  public getNodeTemperatureByIndex(nodeIdx: number): number {
+    const node = this.nodes[nodeIdx];
+    return node ? node.tempC : this.ambientTempC;
+  }
+
   public getTemperatureAtTile(gx: number, gz: number): number {
     const idx = this.tileToNodeIdx.get(tileKeyNum(gx, gz));
     if (idx === undefined) return this.ambientTempC;
@@ -137,10 +194,22 @@ export class CapytorioHeatNetwork {
     return node ? node.tempC : this.ambientTempC;
   }
 
+  private doesPipeConnectToNeighborNode(pipe: HeatNodeRuntime, other: HeatNodeRuntime): boolean {
+    if (other.kind !== 'reactor') return true;
+    return isNuclearReactorHeatPortAdjacent(
+      other.gx,
+      other.gz,
+      other.w,
+      other.h,
+      pipe.gx,
+      pipe.gz
+    );
+  }
+
   /**
    * Returns a 4-bit orthogonal neighbor bitmask (bit 0=N/-Z, 1=E/+X, 2=S/+Z, 3=W/-X)
    * for any heat node (`heat_pipe`, `nuclear_reactor`, `heating_tower`, `heat_exchanger`)
-   * occupying the tiles orthogonally adjacent to a `1x1` heat pipe.
+   * connected to a `1x1` heat pipe (respecting 5x5 Nuclear Reactor corner & center ports).
    */
   public getHeatPipeNeighborMask(machineId: number): number {
     const node = this.nodeByMachineId.get(machineId);
@@ -149,20 +218,20 @@ export class CapytorioHeatNetwork {
     const gx = node.gx;
     const gz = node.gz;
     const nIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz - 1));
-    if (nIdx !== undefined && nIdx !== node.nodeIdx) mask |= 1;
+    if (nIdx !== undefined && nIdx !== node.nodeIdx && this.doesPipeConnectToNeighborNode(node, this.nodes[nIdx])) mask |= 1;
     const eIdx = this.tileToNodeIdx.get(tileKeyNum(gx + 1, gz));
-    if (eIdx !== undefined && eIdx !== node.nodeIdx) mask |= 2;
+    if (eIdx !== undefined && eIdx !== node.nodeIdx && this.doesPipeConnectToNeighborNode(node, this.nodes[eIdx])) mask |= 2;
     const sIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz + 1));
-    if (sIdx !== undefined && sIdx !== node.nodeIdx) mask |= 4;
+    if (sIdx !== undefined && sIdx !== node.nodeIdx && this.doesPipeConnectToNeighborNode(node, this.nodes[sIdx])) mask |= 4;
     const wIdx = this.tileToNodeIdx.get(tileKeyNum(gx - 1, gz));
-    if (wIdx !== undefined && wIdx !== node.nodeIdx) mask |= 8;
+    if (wIdx !== undefined && wIdx !== node.nodeIdx && this.doesPipeConnectToNeighborNode(node, this.nodes[wIdx])) mask |= 8;
     return mask;
   }
 
   /**
    * Returns a 4-bit bitmask indicating which orthogonal neighbors of a `heat_pipe`
    * are multi-tile thermal buildings (`nuclear_reactor`, `heating_tower`, `heat_exchanger`)
-   * so the 3D renderer extends the copper pipe arm flush into the building's heat port.
+   * so the 3D renderer extends the ground-level copper conduit flush into the building's heat port.
    */
   public getHeatPipeBuildingNeighborMask(machineId: number): number {
     const node = this.nodeByMachineId.get(machineId);
@@ -171,13 +240,33 @@ export class CapytorioHeatNetwork {
     const gx = node.gx;
     const gz = node.gz;
     const nIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz - 1));
-    if (nIdx !== undefined && nIdx !== node.nodeIdx && this.nodes[nIdx]?.kind !== 'pipe') mask |= 1;
+    if (
+      nIdx !== undefined &&
+      nIdx !== node.nodeIdx &&
+      this.nodes[nIdx]?.kind !== 'pipe' &&
+      this.doesPipeConnectToNeighborNode(node, this.nodes[nIdx])
+    ) mask |= 1;
     const eIdx = this.tileToNodeIdx.get(tileKeyNum(gx + 1, gz));
-    if (eIdx !== undefined && eIdx !== node.nodeIdx && this.nodes[eIdx]?.kind !== 'pipe') mask |= 2;
+    if (
+      eIdx !== undefined &&
+      eIdx !== node.nodeIdx &&
+      this.nodes[eIdx]?.kind !== 'pipe' &&
+      this.doesPipeConnectToNeighborNode(node, this.nodes[eIdx])
+    ) mask |= 2;
     const sIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz + 1));
-    if (sIdx !== undefined && sIdx !== node.nodeIdx && this.nodes[sIdx]?.kind !== 'pipe') mask |= 4;
+    if (
+      sIdx !== undefined &&
+      sIdx !== node.nodeIdx &&
+      this.nodes[sIdx]?.kind !== 'pipe' &&
+      this.doesPipeConnectToNeighborNode(node, this.nodes[sIdx])
+    ) mask |= 4;
     const wIdx = this.tileToNodeIdx.get(tileKeyNum(gx - 1, gz));
-    if (wIdx !== undefined && wIdx !== node.nodeIdx && this.nodes[wIdx]?.kind !== 'pipe') mask |= 8;
+    if (
+      wIdx !== undefined &&
+      wIdx !== node.nodeIdx &&
+      this.nodes[wIdx]?.kind !== 'pipe' &&
+      this.doesPipeConnectToNeighborNode(node, this.nodes[wIdx])
+    ) mask |= 8;
     return mask;
   }
 
@@ -223,6 +312,7 @@ export class CapytorioHeatNetwork {
     this.tileToNodeIdx.clear();
     this.edgeA.length = 0;
     this.edgeB.length = 0;
+    this.linkedSeams.length = 0;
 
     for (const m of machines) {
       const v = m.variantItemId;
@@ -255,6 +345,7 @@ export class CapytorioHeatNetwork {
         specificHeatMjPerC,
         tempC: initialTemp,
         neighborBonus: 0,
+        linkedReactors: 0,
         active: m.fuelTimer > 0,
         outputMw: 0,
       };
@@ -268,7 +359,8 @@ export class CapytorioHeatNetwork {
       }
     }
 
-    // Build undirected adjacency edges between orthogonally touching heat nodes (zero duplicate edges)
+    // Build undirected adjacency edges between orthogonally touching heat nodes (zero duplicate edges).
+    // Heat pipes connect to Nuclear Reactors at their 12 Factorio corner & center ports (offsets 0, 2, 4).
     const seenEdges = new Set<number>();
     const dirsX = [0, 1, 0, -1];
     const dirsZ = [-1, 0, 1, 0];
@@ -279,8 +371,20 @@ export class CapytorioHeatNetwork {
           const tx = n.gx + dx;
           const tz = n.gz + dz;
           for (let d = 0; d < 4; d++) {
-            const otherIdx = this.tileToNodeIdx.get(tileKeyNum(tx + dirsX[d], tz + dirsZ[d]));
+            const adjX = tx + dirsX[d];
+            const adjZ = tz + dirsZ[d];
+            const otherIdx = this.tileToNodeIdx.get(tileKeyNum(adjX, adjZ));
             if (otherIdx === undefined || otherIdx === i) continue;
+            const other = this.nodes[otherIdx];
+            if (n.kind === 'pipe' && other.kind === 'reactor') {
+              if (!isNuclearReactorHeatPortAdjacent(other.gx, other.gz, other.w, other.h, tx, tz)) {
+                continue;
+              }
+            } else if (n.kind === 'reactor' && other.kind === 'pipe') {
+              if (!isNuclearReactorHeatPortAdjacent(n.gx, n.gz, n.w, n.h, adjX, adjZ)) {
+                continue;
+              }
+            }
             const lo = i < otherIdx ? i : otherIdx;
             const hi = i < otherIdx ? otherIdx : i;
             const edgeKey = lo * 65536 + hi;
@@ -294,22 +398,39 @@ export class CapytorioHeatNetwork {
       }
     }
 
-    // Compute initial nuclear reactor neighbor bonuses immediately so telemetry/inspections read accurate values before step()
+    // Compute adjacent aligned reactor pairs (for 3-port visual linking and +100% active neighbor bonuses)
     for (let i = 0; i < this.nodes.length; i++) {
       const a = this.nodes[i];
-      if (a.kind !== 'reactor' || !a.active) continue;
-      let bonus = 0;
+      if (a.kind !== 'reactor') continue;
+      let linked = 0;
+      let activeBonus = 0;
       for (let j = 0; j < this.nodes.length; j++) {
         if (i === j) continue;
         const b = this.nodes[j];
-        if (b.kind !== 'reactor' || !b.active) continue;
-        const dx = Math.abs(a.gx - b.gx);
-        const dz = Math.abs(a.gz - b.gz);
-        if ((dx === a.w && dz === 0) || (dz === a.h && dx === 0)) {
-          bonus++;
+        if (b.kind !== 'reactor') continue;
+        const dx = b.gx - a.gx;
+        const dz = b.gz - a.gz;
+        const isEast = dx === a.w && dz === 0;
+        const isWest = dx === -b.w && dz === 0;
+        const isSouth = dz === a.h && dx === 0;
+        const isNorth = dz === -b.h && dx === 0;
+        if (isEast || isWest || isSouth || isNorth) {
+          linked++;
+          if (a.active && b.active) {
+            activeBonus++;
+          }
+          if (isEast) {
+            this.linkedSeams.push({ gxA: a.gx, gzA: a.gz, axis: 'x', nodeIdxA: i, nodeIdxB: j });
+          } else if (isSouth) {
+            this.linkedSeams.push({ gxA: a.gx, gzA: a.gz, axis: 'z', nodeIdxA: i, nodeIdxB: j });
+          }
         }
       }
-      a.neighborBonus = bonus;
+      a.linkedReactors = linked;
+      a.neighborBonus = activeBonus;
+      a.machine.heatNeighborBonus = activeBonus;
+      const qMult = 1 + 0.3 * (a.machine.qualityLevel ?? 0);
+      a.outputMw = a.active ? CAPYTORIO_NUCLEAR_REACTOR_BASE_MW * qMult * (1 + activeBonus) : 0;
     }
 
     this.dirty = false;
@@ -330,7 +451,9 @@ export class CapytorioHeatNetwork {
       if (n.kind === 'reactor') {
         if (m.fuelTimer <= 0) {
           const cells = m.inputBuffer.uranium_fuel_cell ?? 0;
-          if (cells >= 1) {
+          const spent = m.outputBuffer.depleted_uranium_fuel_cell ?? 0;
+          // Factorio rule: reactor burns 1 uranium_fuel_cell (200s) only while spent-fuel output slot (<50) has room
+          if (cells >= 1 && spent < 50) {
             m.inputBuffer.uranium_fuel_cell = cells - 1;
             if (m.inputBuffer.uranium_fuel_cell <= 0) delete m.inputBuffer.uranium_fuel_cell;
             m.fuelTimer = CAPYTORIO_NUCLEAR_FUEL_CELL_BURN_SEC;
@@ -341,7 +464,7 @@ export class CapytorioHeatNetwork {
           m.fuelTimer -= safeDt;
           if (m.fuelTimer <= 0) {
             m.fuelTimer = 0;
-            // Eject 1 depleted_uranium_fuel_cell when the fuel cell finishes burning
+            // Eject 1 depleted_uranium_fuel_cell into output buffer when the fuel cell finishes burning
             m.outputBuffer.depleted_uranium_fuel_cell =
               (m.outputBuffer.depleted_uranium_fuel_cell ?? 0) + 1;
           }

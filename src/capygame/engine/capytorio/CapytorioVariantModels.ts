@@ -957,32 +957,63 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_nuclear_pipes', () => {
           const parts: THREE.BufferGeometry[] = [];
+          // Local scale for 5x5 nuclear_reactor is [4.72, 2.35, 4.72]:
+          // World ground heat pipe height 0.16m centered at y=0.08m -> local h=0.068, y=0.034
+          // World pipe width 0.82m -> local w=0.174; corner tile center ±5.0m -> local ±1.059; edge ±6.25m -> local ±1.324
+          const portY = 0.036;
+          const portH = 0.072;
+          const portW = 0.175;
+          const cornerPos = 1.059;
+          const edgePos = 1.305;
+
+          // 4 mid-edge ground-level copper heat channels + coupling flanges (N/E/S/W)
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2;
             const c = Math.cos(ang);
             const s = Math.sin(ang);
-            // Upper radial stub from reactor shroud
-            const upperStub = new THREE.CylinderGeometry(0.12, 0.12, 0.52, 8);
-            upperStub.rotateZ(Math.PI * 0.5);
-            upperStub.rotateY(-ang);
-            upperStub.translate(c * 0.86, 0.72, s * 0.86);
-            parts.push(upperStub);
-            // Vertical drop riser down to ground heat-pipe level (y = 0.23 -> 0.54m world)
-            const riser = new THREE.CylinderGeometry(0.115, 0.115, 0.54, 8);
-            riser.translate(c * 1.06, 0.48, s * 1.06);
-            parts.push(riser);
-            // Lower horizontal heat port extending flush to the 5x5 tile edge (r = 1.32 -> 6.23m)
-            const lowerPort = new THREE.CylinderGeometry(0.125, 0.125, 0.36, 8);
-            lowerPort.rotateZ(Math.PI * 0.5);
-            lowerPort.rotateY(-ang);
-            lowerPort.translate(c * 1.18, 0.23, s * 1.18);
-            parts.push(lowerPort);
-            // Bolted copper coupling flange right at the reactor footprint boundary
-            const flange = new THREE.CylinderGeometry(0.175, 0.175, 0.08, 8);
-            flange.rotateZ(Math.PI * 0.5);
+            // Flat ground-level feeder running from reactor pad out to edge port
+            const channel = new THREE.BoxGeometry(0.46, portH, portW);
+            channel.rotateY(-ang);
+            channel.translate(c * 1.08, portY, s * 1.08);
+            parts.push(channel);
+            // Bolted ground-level copper coupling flange right at the 5x5 tile boundary
+            const flange = new THREE.BoxGeometry(0.06, portH * 1.18, portW * 1.2);
             flange.rotateY(-ang);
-            flange.translate(c * 1.31, 0.23, s * 1.31);
+            flange.translate(c * edgePos, portY + 0.004, s * edgePos);
             parts.push(flange);
+          }
+
+          // 4 corner ground-level heat-pipe manifolds (each corner exposes 2 orthogonal edge ports = 8 corner ports)
+          for (let sx = -1; sx <= 1; sx += 2) {
+            for (let sz = -1; sz <= 1; sz += 2) {
+              // Square copper corner manifold plate centered on the corner tile (±2 tiles = ±1.059 local)
+              const pad = new THREE.BoxGeometry(0.24, portH * 1.08, 0.24);
+              pad.translate(sx * cornerPos, portY + 0.002, sz * cornerPos);
+              parts.push(pad);
+
+              // Diagonal ground-level feeder conduit linking octagonal reactor core to corner manifold
+              const diag = new THREE.BoxGeometry(0.54, portH * 0.92, portW * 0.85);
+              const diagAng = Math.atan2(sz, sx);
+              diag.rotateY(-diagAng);
+              diag.translate(sx * 0.87, portY - 0.002, sz * 0.87);
+              parts.push(diag);
+
+              // X-facing corner stub + flange flush to East/West edge
+              const stubX = new THREE.BoxGeometry(0.24, portH, portW);
+              stubX.translate(sx * 1.19, portY, sz * cornerPos);
+              parts.push(stubX);
+              const flangeX = new THREE.BoxGeometry(0.055, portH * 1.18, portW * 1.2);
+              flangeX.translate(sx * edgePos, portY + 0.004, sz * cornerPos);
+              parts.push(flangeX);
+
+              // Z-facing corner stub + flange flush to North/South edge
+              const stubZ = new THREE.BoxGeometry(portW, portH, 0.24);
+              stubZ.translate(sx * cornerPos, portY, sz * 1.19);
+              parts.push(stubZ);
+              const flangeZ = new THREE.BoxGeometry(portW * 1.2, portH * 1.18, 0.055);
+              flangeZ.translate(sx * cornerPos, portY + 0.004, sz * edgePos);
+              parts.push(flangeZ);
+            }
           }
           return mergeGeos(parts);
         }),
@@ -2516,10 +2547,10 @@ export function buildDedicatedVariantModel(
     const base = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_heat_pipe_base', () => {
-          const hub = new THREE.CylinderGeometry(0.48, 0.54, 0.7, 8);
-          hub.translate(0, 0.35, 0);
-          const armX = chamferedBox(CAPYTORIO_TILE_SIZE + 0.04, 0.42, 0.68, 0.04);
-          armX.translate(0, 0.54, 0);
+          const hub = chamferedBox(1.16, 0.16, 1.16, 0.03);
+          hub.translate(0, 0.08, 0);
+          const armX = chamferedBox(CAPYTORIO_TILE_SIZE + 0.04, 0.16, 0.82, 0.025);
+          armX.translate(0, 0.08, 0);
           return mergeGeos([hub, armX]);
         }),
         mats.copper
@@ -2529,8 +2560,8 @@ export function buildDedicatedVariantModel(
     const heatGlowMat = mats.furnaceHearthIdle.clone();
     const core = new THREE.Mesh(
       getCachedGeo('var_heat_pipe_core', () => {
-        const c = new THREE.CylinderGeometry(0.3, 0.34, 0.14, 8);
-        c.translate(0, 0.74, 0);
+        const c = new THREE.BoxGeometry(0.64, 0.05, 0.64);
+        c.translate(0, 0.175, 0);
         return c;
       }),
       heatGlowMat
@@ -2565,12 +2596,12 @@ export function buildDedicatedVariantModel(
             ring.translate(i * 0.95, 1.52, 0);
             parts.push(ring);
           }
-          // Ground-level copper heat-pipe coupling port on South (+Z) center face (y = 0.54m)
-          const heatNozzle = new THREE.BoxGeometry(0.74, 0.48, 0.55);
-          heatNozzle.translate(0, 0.54, CAPYTORIO_TILE_SIZE * 0.88);
+          // Ground-level flat copper heat-pipe coupling port on South (+Z) center face (y = 0.08m)
+          const heatNozzle = new THREE.BoxGeometry(0.84, 0.18, 0.62);
+          heatNozzle.translate(0, 0.09, CAPYTORIO_TILE_SIZE * 0.87);
           parts.push(heatNozzle);
-          const heatFlange = new THREE.BoxGeometry(0.92, 0.58, 0.14);
-          heatFlange.translate(0, 0.54, CAPYTORIO_TILE_SIZE * 0.97);
+          const heatFlange = new THREE.BoxGeometry(1.0, 0.22, 0.14);
+          heatFlange.translate(0, 0.11, CAPYTORIO_TILE_SIZE * 0.97);
           parts.push(heatFlange);
           return mergeGeos(parts);
         }),
@@ -2611,13 +2642,29 @@ export function buildDedicatedVariantModel(
     const copperTrim = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_heating_tower_copper', () => {
+          const parts: THREE.BufferGeometry[] = [];
           const r1 = new THREE.TorusGeometry(1.42, 0.11, 8, 16);
           r1.rotateX(Math.PI * 0.5);
           r1.translate(0, 1.45, 0);
           const r2 = new THREE.TorusGeometry(1.24, 0.1, 8, 16);
           r2.rotateX(Math.PI * 0.5);
           r2.translate(0, 2.65, 0);
-          return mergeGeos([r1, r2]);
+          parts.push(r1, r2);
+          // 4 ground-level flat copper heat ports on N/E/S/W center edges (y = 0.08m)
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2;
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            const stub = new THREE.BoxGeometry(0.55, 0.18, 0.84);
+            stub.rotateY(-ang);
+            stub.translate(c * (CAPYTORIO_TILE_SIZE * 1.36), 0.09, s * (CAPYTORIO_TILE_SIZE * 1.36));
+            parts.push(stub);
+            const flange = new THREE.BoxGeometry(0.14, 0.22, 1.0);
+            flange.rotateY(-ang);
+            flange.translate(c * (CAPYTORIO_TILE_SIZE * 1.47), 0.11, s * (CAPYTORIO_TILE_SIZE * 1.47));
+            parts.push(flange);
+          }
+          return mergeGeos(parts);
         }),
         mats.copper
       )
