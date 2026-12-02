@@ -1713,47 +1713,64 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       <div className="text-[9px] font-mono uppercase tracking-wide text-[#86ef92]">
                                         Take from Chest to Pocket
                                       </div>
-                                      <div className="flex flex-wrap gap-1">
+                                      <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1">
                                         {storedEntries.map(([id, qty]) => {
                                           const meta = getCapytorioItemMeta(id);
                                           const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
                                           const shape =
                                             meta.shape ??
                                             resolveCapytorioItemShape(meta.id, meta.category);
+                                          const resolvedColor = placeable?.tintHex
+                                            ? hexToCss(placeable.tintHex)
+                                            : meta.cssColor;
+                                          const openTip = (el: HTMLElement) =>
+                                            showSlotTooltip(el, {
+                                              title: meta.name,
+                                              subtitle: 'Stored in Chest',
+                                              machineType: placeable?.baseType,
+                                              variantItemId: placeable ? meta.id : undefined,
+                                              itemShape: shape,
+                                              color: resolvedColor,
+                                              stockCount: qty,
+                                              hint: 'Tap Take to Pocket · Hold / Alt+Click Capypedia',
+                                            });
                                           return (
-                                            <button
+                                            <CapytorioSlotTile
                                               key={`modal-take-${id}`}
-                                              type="button"
-                                              data-testid={`capytorio-chest-take-item-${id}`}
-                                              onClick={() =>
+                                              mini
+                                              suppressNativeTitle
+                                              testId={`capytorio-chest-take-item-${id}`}
+                                              label={meta.shortName}
+                                              title={`Take ${meta.name} (×${qty}) to pocket`}
+                                              count={qty}
+                                              accent="craftable"
+                                              machineType={placeable?.baseType}
+                                              variantItemId={placeable ? meta.id : undefined}
+                                              itemShape={shape}
+                                              color={resolvedColor}
+                                              onMouseEnter={(e) => openTip(e.currentTarget)}
+                                              onFocus={(e) => openTip(e.currentTarget)}
+                                              onMouseLeave={hideSlotTooltip}
+                                              onBlur={hideSlotTooltip}
+                                              onLongPress={() => {
+                                                hideSlotTooltip();
+                                                onOpenPedia(meta.id);
+                                              }}
+                                              onClick={(e) => {
+                                                if (e.altKey) {
+                                                  e.preventDefault();
+                                                  hideSlotTooltip();
+                                                  onOpenPedia(meta.id);
+                                                  return;
+                                                }
                                                 onWithdrawChestItem(
                                                   inspected.gx,
                                                   inspected.gz,
                                                   id,
                                                   resolveQty()
-                                                )
-                                              }
-                                              title={`Move ${meta.name} from chest to pocket`}
-                                              className="px-2 py-1 rounded-[2px] bg-[#162518] hover:bg-[#1f3822] border border-[#45b649]/65 text-[#86ef92] font-mono text-[9.5px] flex items-center gap-1 cursor-pointer"
-                                            >
-                                              {placeable ? (
-                                                <CapytorioMachineIcon
-                                                  machineType={placeable.baseType}
-                                                  variantItemId={meta.id}
-                                                  color={hexToCss(placeable.tintHex ?? meta.colorHex)}
-                                                  size={13}
-                                                />
-                                              ) : (
-                                                <CapytorioItemIcon
-                                                  shape={shape}
-                                                  color={meta.cssColor}
-                                                  size={13}
-                                                />
-                                              )}
-                                              <span>
-                                                ← {meta.shortName} ({qty})
-                                              </span>
-                                            </button>
+                                                );
+                                              }}
+                                            />
                                           );
                                         })}
                                       </div>
@@ -1769,8 +1786,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       <div className="text-[9px] font-mono uppercase tracking-wide text-[#f4b054]">
                                         Put from Quick Slots into Chest
                                       </div>
-                                      <div className="flex flex-wrap gap-1">
-                                        {quickIds.map((id) => {
+                                      <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1">
+                                        {quickIds.map((id, idx) => {
                                           const meta = getCapytorioItemMeta(id);
                                           const have = snap.pocketItems[id] ?? 0;
                                           const disabled = !snap.freeBuildMode && have <= 0;
@@ -1778,46 +1795,63 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                           const shape =
                                             meta.shape ??
                                             resolveCapytorioItemShape(meta.id, meta.category);
+                                          const resolvedColor = placeable?.tintHex
+                                            ? hexToCss(placeable.tintHex)
+                                            : meta.cssColor;
+                                          const hotkey = idx === 9 ? '0' : String(idx + 1);
+                                          const openTip = (el: HTMLElement) =>
+                                            showSlotTooltip(el, {
+                                              title: meta.name,
+                                              subtitle: `Quick Slot [${hotkey}]`,
+                                              machineType: placeable?.baseType,
+                                              variantItemId: placeable ? meta.id : undefined,
+                                              itemShape: shape,
+                                              color: resolvedColor,
+                                              stockCount: have,
+                                              hint: disabled
+                                                ? 'None in pocket'
+                                                : 'Tap Move into Chest · Hold / Alt+Click Capypedia',
+                                            });
                                           return (
-                                            <button
+                                            <CapytorioSlotTile
                                               key={`modal-qput-${id}`}
-                                              type="button"
-                                              disabled={disabled}
-                                              data-testid={`capytorio-chest-deposit-quick-${id}`}
-                                              onClick={() =>
+                                              mini
+                                              recentSlot
+                                              hotkey={hotkey}
+                                              suppressNativeTitle
+                                              testId={`capytorio-chest-deposit-quick-${id}`}
+                                              label={meta.shortName}
+                                              title={`Put ${meta.name} into chest`}
+                                              count={have > 0 ? have : snap.freeBuildMode ? '∞' : 0}
+                                              dimmed={disabled}
+                                              machineType={placeable?.baseType}
+                                              variantItemId={placeable ? meta.id : undefined}
+                                              itemShape={shape}
+                                              color={resolvedColor}
+                                              onMouseEnter={(e) => openTip(e.currentTarget)}
+                                              onFocus={(e) => openTip(e.currentTarget)}
+                                              onMouseLeave={hideSlotTooltip}
+                                              onBlur={hideSlotTooltip}
+                                              onLongPress={() => {
+                                                hideSlotTooltip();
+                                                onOpenPedia(meta.id);
+                                              }}
+                                              onClick={(e) => {
+                                                if (e.altKey) {
+                                                  e.preventDefault();
+                                                  hideSlotTooltip();
+                                                  onOpenPedia(meta.id);
+                                                  return;
+                                                }
+                                                if (disabled) return;
                                                 onDepositChestItem(
                                                   inspected.gx,
                                                   inspected.gz,
                                                   id,
                                                   resolveQty()
-                                                )
-                                              }
-                                              title={`Put ${meta.name} into chest`}
-                                              className={`px-2 py-1 rounded-[2px] font-mono text-[9.5px] flex items-center gap-1 border ${
-                                                disabled
-                                                  ? 'opacity-40 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
-                                                  : 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/70 text-[#ffd58a]'
-                                              }`}
-                                            >
-                                              {placeable ? (
-                                                <CapytorioMachineIcon
-                                                  machineType={placeable.baseType}
-                                                  variantItemId={meta.id}
-                                                  color={hexToCss(placeable.tintHex ?? meta.colorHex)}
-                                                  size={13}
-                                                />
-                                              ) : (
-                                                <CapytorioItemIcon
-                                                  shape={shape}
-                                                  color={meta.cssColor}
-                                                  size={13}
-                                                />
-                                              )}
-                                              <span>
-                                                → {meta.shortName} (
-                                                {have > 0 ? have : snap.freeBuildMode ? '∞' : 0})
-                                              </span>
-                                            </button>
+                                                );
+                                              }}
+                                            />
                                           );
                                         })}
                                       </div>
@@ -1843,7 +1877,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         </span>
                                         <span className="text-[9px] text-[#9aa0ac]">
                                           {chestPocketOpen
-                                            ? 'Tap any item to move into chest'
+                                            ? 'Tap any tile to move into chest'
                                             : 'Expand to move items'}
                                         </span>
                                       </button>
@@ -1894,7 +1928,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                               </div>
                                             )}
                                           </div>
-                                          <div className="flex flex-wrap gap-1 max-h-40 overflow-y-auto pr-0.5">
+                                          <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-44 overflow-y-auto pr-0.5">
                                             {filteredPocket.length > 0 ? (
                                               filteredPocket.map((meta) => {
                                                 const qty = snap.pocketItems[meta.id] ?? 0;
@@ -1906,52 +1940,69 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     meta.id,
                                                     meta.category
                                                   );
+                                                const resolvedColor = placeable?.tintHex
+                                                  ? hexToCss(placeable.tintHex)
+                                                  : meta.cssColor;
+                                                const openTip = (el: HTMLElement) =>
+                                                  showSlotTooltip(el, {
+                                                    title: meta.name,
+                                                    subtitle: placeable
+                                                      ? 'Placeable Entity'
+                                                      : meta.category,
+                                                    machineType: placeable?.baseType,
+                                                    variantItemId: placeable ? meta.id : undefined,
+                                                    itemShape: shape,
+                                                    color: resolvedColor,
+                                                    stockCount: qty,
+                                                    hint: 'Tap Move into Chest · Hold / Alt+Click Capypedia',
+                                                  });
                                                 return (
-                                                  <button
+                                                  <CapytorioSlotTile
                                                     key={`modal-pput-${meta.id}`}
-                                                    type="button"
-                                                    data-testid={`capytorio-chest-deposit-pocket-${meta.id}`}
-                                                    onClick={() =>
+                                                    mini
+                                                    suppressNativeTitle
+                                                    testId={`capytorio-chest-deposit-pocket-${meta.id}`}
+                                                    label={meta.shortName}
+                                                    title={`Move ${meta.name} into chest`}
+                                                    count={
+                                                      qty > 0
+                                                        ? qty
+                                                        : snap.freeBuildMode
+                                                          ? '∞'
+                                                          : 0
+                                                    }
+                                                    dimmed={!snap.freeBuildMode && qty === 0}
+                                                    machineType={placeable?.baseType}
+                                                    variantItemId={placeable ? meta.id : undefined}
+                                                    itemShape={shape}
+                                                    color={resolvedColor}
+                                                    onMouseEnter={(e) => openTip(e.currentTarget)}
+                                                    onFocus={(e) => openTip(e.currentTarget)}
+                                                    onMouseLeave={hideSlotTooltip}
+                                                    onBlur={hideSlotTooltip}
+                                                    onLongPress={() => {
+                                                      hideSlotTooltip();
+                                                      onOpenPedia(meta.id);
+                                                    }}
+                                                    onClick={(e) => {
+                                                      if (e.altKey) {
+                                                        e.preventDefault();
+                                                        hideSlotTooltip();
+                                                        onOpenPedia(meta.id);
+                                                        return;
+                                                      }
                                                       onDepositChestItem(
                                                         inspected.gx,
                                                         inspected.gz,
                                                         meta.id,
                                                         resolveQty()
-                                                      )
-                                                    }
-                                                    title={`Move ${meta.name} into chest`}
-                                                    className="px-2 py-1 rounded-[2px] bg-[#1e222b] hover:bg-[#31281b] border border-[#3a3f4c] hover:border-[#e58926] text-[#e6e8ec] font-mono text-[9.5px] flex items-center gap-1 cursor-pointer"
-                                                  >
-                                                    {placeable ? (
-                                                      <CapytorioMachineIcon
-                                                        machineType={placeable.baseType}
-                                                        variantItemId={meta.id}
-                                                        color={hexToCss(
-                                                          placeable.tintHex ?? meta.colorHex
-                                                        )}
-                                                        size={13}
-                                                      />
-                                                    ) : (
-                                                      <CapytorioItemIcon
-                                                        shape={shape}
-                                                        color={meta.cssColor}
-                                                        size={13}
-                                                      />
-                                                    )}
-                                                    <span>
-                                                      → {meta.shortName} (
-                                                      {qty > 0
-                                                        ? qty
-                                                        : snap.freeBuildMode
-                                                          ? '∞'
-                                                          : 0}
-                                                      )
-                                                    </span>
-                                                  </button>
+                                                      );
+                                                    }}
+                                                  />
                                                 );
                                               })
                                             ) : (
-                                              <div className="text-[9.5px] font-mono text-[#7c8392] py-2 px-1">
+                                              <div className="col-span-full text-[9.5px] font-mono text-[#7c8392] py-2 px-1">
                                                 {needle
                                                   ? `No pocket items match "${chestPocketSearch}"`
                                                   : 'Pocket inventory is empty.'}
