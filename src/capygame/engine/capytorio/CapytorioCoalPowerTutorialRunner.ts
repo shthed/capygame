@@ -38,6 +38,7 @@ import {
 import { isCapytorioWaterTerrain, sampleCapytorioBaseResource, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 import {
   findNearestWalkableHeroTile,
+  hasClearHeroLineOfSight,
   routeWalkableHeroPath,
   tileKey,
   type GridCoord,
@@ -140,6 +141,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private phaseIndex: number = 0;
   private actionIndex: number = 0;
   private actionDetail: string = 'Ready to build Coal Power Plant';
+  private actionThought: string =
+    'A Coal Power Plant turns shoreline Water and Coal into 3.6 MW of reliable 165°C Steam power.';
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
   private blockedReason: string | null = null;
 
@@ -198,6 +201,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.status = 'blocked';
       this.blockedReason = planned.reason;
       this.actionDetail = planned.reason;
+      this.actionThought =
+        'Steam power needs reachable shoreline Water and a Coal patch. Try opening World Gen to adjust Water or Coal settings.';
       const snap = this.getSnapshot();
       this.host.onSnapshotChanged?.(snap);
       return snap;
@@ -297,6 +302,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.prepareCurrentAction(false);
       const label = cur?.label ?? 'Current Coal Power Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
+      this.actionThought =
+        cur?.thought ??
+        'Stepping back lets you watch that placement again slowly, or try placing it yourself!';
       this.host.onSnapshotChanged?.(this.getSnapshot());
       return { ok: true, label, changedCount };
     }
@@ -322,6 +330,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.prepareCurrentAction(false);
     this.currentActionHistoryStart = Math.min(rec.historyCountBefore, this.engine.getUndoCount());
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
+    const rewound = this.currentAction();
+    this.actionThought =
+      rewound?.thought ??
+      'We rewound the previous build step. Press Resume whenever you want to watch it replay!';
     this.host.onSnapshotChanged?.(this.getSnapshot());
     return { ok: true, label: rec.actionLabel, changedCount };
   }
@@ -414,19 +426,39 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const wz = gridToHeroLocalZ(wp.gz);
       const dist = Math.hypot(wx - this.heroPosScratch.x, wz - this.heroPosScratch.z);
       const threshold =
-        this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 1.15 : 1.35;
+        this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 1.25 : 1.55;
       if (dist <= threshold) {
         this.walkWaypointIdx++;
       } else {
         break;
       }
     }
+    if (this.walkWaypointIdx < this.walkWaypoints.length - 1) {
+      const heroTile = this.getHeroGridTile();
+      for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIdx; j--) {
+        const cand = this.walkWaypoints[j];
+        if (hasClearHeroLineOfSight(this.engine, heroTile.gx, heroTile.gz, cand.gx, cand.gz, 0.42)) {
+          this.walkWaypointIdx = j;
+          break;
+        }
+      }
+    }
   }
 
-  private ensureWalkNear(targetGx: number, targetGz: number, reachTiles: number): boolean {
+  private ensureWalkNear(
+    targetGx: number,
+    targetGz: number,
+    reachTiles: number,
+    settleBuildAim: boolean = false
+  ): boolean {
     this.advanceWalkProgress();
     if (this.distHeroToTile(targetGx, targetGz) <= reachTiles) {
+      const wasWalking = this.walkGoalTile !== null || this.walkWaypointIdx < this.walkWaypoints.length;
       this.clearWalk();
+      if (wasWalking && settleBuildAim && this.speed < 4) {
+        // Gentle aim-and-settle beat when arriving at a build site so placements feel deliberate
+        this.actionCooldown = Math.max(this.actionCooldown, 0.16);
+      }
       return true;
     }
 
@@ -484,12 +516,18 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (!act) return;
 
     this.actionDetail = act.label;
+    this.actionThought =
+      act.thought ??
+      this.plan?.phases[this.phaseIndex]?.summary ??
+      this.actionThought;
     const isComplexStep =
       act.kind === 'drag_pipe_line' ||
       act.kind === 'drag_belt_line' ||
       act.kind === 'place_pole_relay' ||
       act.kind === 'fuel_generator' ||
-      (act.kind === 'place_machine' && isComplexTutorialMachineType(act.machineType));
+      (act.kind === 'place_machine' &&
+        (isComplexTutorialMachineType(act.machineType) ||
+          (act.toolId !== undefined && isComplexTutorialMachineType(act.toolId))));
 
     if (this.status === 'running') {
       if (enteredNewPhase) {
@@ -559,6 +597,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
             : this.plan.mode === 'repair_existing'
               ? 'Existing Coal Power Station repaired — Steam power online & linked!'
               : 'Coal Power Plant online — 3.6 MW Steam power synced to Main Grid!';
+        this.actionThought =
+          'Your Coal Power Plant is self-sustaining: zero-electricity Offshore water + blackout-proof Burner Coal feed + 1:2 Boilers-to-Steam engines = 3.6 MW of steady factory power!';
         const snap = this.getSnapshot();
         this.host.onSnapshotChanged?.(snap);
         this.host.onCompleted?.(snap);
@@ -774,13 +814,16 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const tile = this.findNearestResourceTile('stone');
       if (!tile) return false;
       this.actionDetail = `Hand-mining Stone shortfall (${this.engine.getPocketItemCount('stone')} in pocket)`;
+      this.actionThought =
+        'Boilers need a Stone furnace to craft, so we are gathering just enough Stone to build them.';
       this.setBeacon(tile.gx, tile.gz, 'mine');
       if (!this.ensureWalkNear(tile.gx, tile.gz, MINE_REACH_TILES)) return false;
+      if (this.actionCooldown > 0) return false;
       const mined = this.engine.handMineAt(tile.gx, tile.gz, 2);
       if (mined) {
         this.oreHandMined += 2;
         this.host.onHandMineStrike?.(tile.gx, tile.gz, mined);
-        this.actionCooldown = 0.14;
+        this.actionCooldown = 0.22;
       }
       return false;
     }
@@ -789,11 +832,14 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const tree = this.findNearestTreeTile();
       if (!tree) return false;
       this.actionDetail = 'Harvesting nearby tree for Small electric poles';
+      this.actionThought =
+        'Small electric poles are crafted from Wood and Copper cables—chopping a nearby tree supplies the timber we need to wire the plant.';
       this.setBeacon(tree.gx, tree.gz, 'mine');
       if (!this.ensureWalkNear(tree.gx, tree.gz, MINE_REACH_TILES)) return false;
+      if (this.actionCooldown > 0) return false;
       if (this.engine.harvestTreeAt(tree.gx, tree.gz)) {
         this.host.onHandMineStrike?.(tree.gx, tree.gz, 'wood');
-        this.actionCooldown = 0.14;
+        this.actionCooldown = 0.22;
       }
       return false;
     }
@@ -830,6 +876,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.engine.insertPocketFuelToGenerator(fm.gx, fm.gz, 4);
         }
         this.actionDetail = `Smelting ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates (${this.engine.getPocketItemCount(rawItem)}/${this.tempSmeltNeedCount})`;
+        this.actionThought =
+          'Smelting a small batch of plates in a temporary Stone furnace so we can craft the next Steam power machines (we will pack the furnace back up afterward).';
         this.actionCooldown = 0.2;
         return false;
       }
@@ -840,13 +888,16 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const oreTile = this.findNearestResourceTile(oreId);
       if (!oreTile) return false;
       this.actionDetail = `Hand-mining ${oreId === 'iron_ore' ? 'Iron' : 'Copper'} ore shortfall`;
+      this.actionThought =
+        'We are short a few metal plates for crafting our Steam power hardware, so let us mine a quick scoop of ore to smelt.';
       this.setBeacon(oreTile.gx, oreTile.gz, 'mine');
       if (!this.ensureWalkNear(oreTile.gx, oreTile.gz, MINE_REACH_TILES)) return false;
+      if (this.actionCooldown > 0) return false;
       const mined = this.engine.handMineAt(oreTile.gx, oreTile.gz, 2);
       if (mined) {
         this.oreHandMined += 2;
         this.host.onHandMineStrike?.(oreTile.gx, oreTile.gz, mined);
-        this.actionCooldown = 0.14;
+        this.actionCooldown = 0.22;
       }
       return false;
     }
@@ -856,13 +907,16 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       const coalTile = this.findNearestResourceTile('coal');
       if (coalTile) {
         this.actionDetail = 'Hand-mining Coal to fuel temporary furnace';
+        this.actionThought =
+          'A Stone furnace burns Coal or Wood to smelt ore into plates for our upcoming power buildings.';
         this.setBeacon(coalTile.gx, coalTile.gz, 'mine');
         if (!this.ensureWalkNear(coalTile.gx, coalTile.gz, MINE_REACH_TILES)) return false;
+        if (this.actionCooldown > 0) return false;
         const mined = this.engine.handMineAt(coalTile.gx, coalTile.gz, 2);
         if (mined) {
           this.oreHandMined += 2;
           this.host.onHandMineStrike?.(coalTile.gx, coalTile.gz, mined);
-          this.actionCooldown = 0.14;
+          this.actionCooldown = 0.22;
         }
         return false;
       }
@@ -877,10 +931,13 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (this.engine.getPocketItemCount('stone') < 5) {
         return this.stepAcquireRawMaterial('stone', 5);
       }
+      if (this.actionCooldown > 0) return false;
       this.engine.pocketCraftRecipe('stone_furnace', 1);
-      this.actionCooldown = 0.12;
+      this.actionCooldown = 0.14;
       return false;
     }
+
+    if (this.actionCooldown > 0) return false;
 
     // Place temporary furnace near hero on clear 2x2 dry ground
     const hero = this.getHeroGridTile();
@@ -898,7 +955,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
               this.engine.insertPocketFuelToGenerator(gx, gz, 4);
               this.tempFurnaceTile = placed;
               this.tempSmeltNeedCount = this.engine.getPocketItemCount(rawItem) + wantBatch;
-              this.actionCooldown = 0.2;
+              this.actionCooldown = 0.25;
             }
           }
         }
@@ -921,11 +978,16 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (this.engine.getPocketItemCount(toolId) >= needCount) return true;
     }
 
+    if (this.actionCooldown > 0) return false;
     const step = this.stepRecursiveCraft(toolId, needCount);
     if (step.state === 'ready') return true;
     if (step.state === 'crafted') {
-      this.actionDetail = `Pocket-crafting ${toolId.replace(/_/g, ' ')}...`;
-      this.actionCooldown = 0.1;
+      const niceName = toolId.replace(/_/g, ' ');
+      this.actionDetail = `Pocket-crafting ${niceName}...`;
+      this.actionThought =
+        this.currentAction()?.thought ??
+        `Crafting ${niceName} in our pocket from plates and gears so we are ready to place it carefully.`;
+      this.actionCooldown = 0.12;
       return false;
     }
     // Missing raw material — salvage / mine / smelt
@@ -953,8 +1015,6 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         0,
         this.actionCooldown - computeTutorialActionCooldownDt(clampedDt, this.speed)
       );
-      this.advanceWalkProgress();
-      return this.getSnapshot();
     }
 
     const act = this.currentAction();
@@ -967,7 +1027,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       case 'survey_note': {
         this.verifyElapsed += effDt;
         this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
-        if (this.verifyElapsed >= 0.45) {
+        if (this.verifyElapsed >= 0.45 && this.actionCooldown <= 0) {
           this.advanceAction();
         }
         break;
@@ -984,8 +1044,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.ensureWalkNear(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 5.5);
           break;
         }
+        if (this.actionCooldown > 0) break;
         this.salvageFromUfoAndChests();
-        this.actionCooldown = 0.16;
+        this.actionCooldown = 0.24;
         this.advanceAction();
         break;
       }
@@ -1023,12 +1084,13 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         }
         this.setBeacon(act.tile.gx, act.tile.gz, 'mine');
         if (!this.ensureWalkNear(act.tile.gx, act.tile.gz, MINE_REACH_TILES)) break;
+        if (this.actionCooldown > 0) break;
         const mined = this.engine.handMineAt(act.tile.gx, act.tile.gz, 2);
         if (mined) {
           this.handMineDone += 2;
           this.oreHandMined += 2;
           this.host.onHandMineStrike?.(act.tile.gx, act.tile.gz, mined);
-          this.actionCooldown = 0.14;
+          this.actionCooldown = 0.22;
         } else {
           this.advanceAction();
         }
@@ -1037,15 +1099,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
       case 'fuel_generator': {
         this.setBeacon(act.gx, act.gz, 'smelt');
-        if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) break;
+        if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true)) break;
+        if (this.actionCooldown > 0) break;
         if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
           this.salvageFromUfoAndChests(['coal']);
         }
         const inserted = this.engine.insertPocketFuelToGenerator(act.gx, act.gz, act.amount);
         if (inserted > 0) {
           this.actionDetail = `Kick-started Boiler with ${inserted} Coal!`;
+          if (act.thought) this.actionThought = act.thought;
         }
-        this.actionCooldown = 0.2;
+        this.actionCooldown = 0.28;
         this.advanceAction();
         break;
       }
@@ -1084,14 +1148,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (!this.ensureItemInPocket(toolId, 1)) return;
 
     this.setBeacon(act.gx, act.gz, 'build');
-    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) return;
+    this.actionDetail = act.label;
+    if (act.thought) this.actionThought = act.thought;
+    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true)) return;
+    if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.(toolId);
     const res = this.engine.placeMachine(toolId, act.gx, act.gz, act.dir);
     if (res.ok) {
       this.machinesPlaced++;
       this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
-      this.actionCooldown = 0.16;
+      this.actionCooldown = 0.4;
       this.advanceAction();
     } else {
       // Clear any tree or retry once; if permanently occupied by a player machine, don't overwrite
@@ -1106,7 +1173,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
       }
-      this.actionCooldown = 0.16;
+      this.actionCooldown = 0.4;
       this.advanceAction();
     }
   }
@@ -1131,7 +1198,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (tunnel) {
       if (!this.ensureItemInPocket('pipe_to_ground', 2)) return;
       this.setBeacon(tunnel.entry.gx, tunnel.entry.gz, 'build');
-      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES)) return;
+      this.actionDetail = `${act.label} · placing Pipe to ground (${this.dragCursorIdx + 1}/${act.path.length})`;
+      this.actionThought =
+        'Pipe to ground plunges Water up to 10 tiles underground so you can walk right across and leap past obstacles cleanly!';
+      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES, true)) return;
+      if (this.actionCooldown > 0) return;
 
       this.host.setSelectedTool?.('pipe_to_ground');
       const r1 = this.engine.placeMachine('pipe_to_ground', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
@@ -1152,14 +1223,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       // Reset surface drag session after an explicit underground jump
       this.activePipeSession = null;
       this.dragCursorIdx++;
-      this.actionCooldown = 0.14;
+      this.actionCooldown = 0.28;
       return;
     }
 
     // Surface Pipe tile via real SmartPipeDragSession
     if (!this.ensureItemInPocket('pipe', 1)) return;
     this.setBeacon(pt.gx, pt.gz, 'build');
-    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+    this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.path.length})`;
+    if (act.thought) this.actionThought = act.thought;
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, true)) return;
+    if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.('pipe');
     if (!this.activePipeSession) {
@@ -1192,7 +1266,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.dragCursorIdx++;
-    this.actionCooldown = 0.08;
+    this.actionCooldown = 0.14;
   }
 
   private tickDragBeltLine(act: PlannedBeltDrag): void {
@@ -1219,7 +1293,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (tunnel) {
       if (!this.ensureItemInPocket('underground_belt', 2)) return;
       this.setBeacon(tunnel.entry.gx, tunnel.entry.gz, 'build');
-      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES)) return;
+      this.actionDetail = `${act.label} · placing Underground belt (${this.dragCursorIdx + 1}/${act.path.length})`;
+      this.actionThought =
+        'Underground belts let our Coal line duck neatly underneath pipes or crossing belts without blocking them.';
+      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES, true)) return;
+      if (this.actionCooldown > 0) return;
 
       this.host.setSelectedTool?.('underground_belt');
       const r1 = this.engine.placeMachine('underground_belt', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
@@ -1234,14 +1312,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
       this.activeBeltSession = null;
       this.dragCursorIdx++;
-      this.actionCooldown = 0.14;
+      this.actionCooldown = 0.28;
       return;
     }
 
     // Surface transport belt
     if (!this.ensureItemInPocket('transport_belt', 1)) return;
     this.setBeacon(pt.gx, pt.gz, 'build');
-    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+    this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.path.length})`;
+    if (act.thought) this.actionThought = act.thought;
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, true)) return;
+    if (this.actionCooldown > 0) return;
 
     // Infer clean forward belt direction from adjacent path tiles
     let beltDir: CapytorioDirection = 0;
@@ -1287,7 +1368,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.dragCursorIdx++;
-    this.actionCooldown = 0.06;
+    this.actionCooldown = 0.13;
   }
 
   private tickPlacePoleRelay(act: PlannedPoleRelay): void {
@@ -1306,7 +1387,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     if (!this.ensureItemInPocket(toolId, 1)) return;
     this.setBeacon(pt.gx, pt.gz, 'build');
-    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
+    this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.poles.length})`;
+    if (act.thought) this.actionThought = act.thought;
+    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, true)) return;
+    if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.(toolId);
     let res = this.engine.placeMachine(toolId, pt.gx, pt.gz, 0);
@@ -1324,7 +1408,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
     }
     this.dragCursorIdx++;
-    this.actionCooldown = 0.1;
+    this.actionCooldown = 0.34;
   }
 
   private tickVerifyColdStart(
@@ -1356,11 +1440,14 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     if (steamReady && drillsReady && this.verifyElapsed >= 0.75) {
       this.actionDetail = `Cold-start verified: ${Math.round(tel.steamTempC)}°C Steam online with ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active!`;
+      this.actionThought =
+        'Our Boilers reached 165°C Steam and the blackout-proof Burner drills are feeding steadily—now it is safe to connect to the Main Grid!';
       this.advanceAction();
       return;
     }
 
     this.actionDetail = `Warming up Boilers (${Math.round(tel.steamTempC)}°C Steam · ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active)...`;
+    if (act.thought) this.actionThought = act.thought;
 
     // Deterministic safety bound so a manual player edit mid-tutorial never hangs indefinitely
     if (this.verifyElapsed >= 16.0) {
@@ -1448,6 +1535,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.actionDetail = `Syncing Power Grid (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity · ${updatedTel.gridLinked ? 'Grid Linked' : 'Linking...'})`;
+    if (act.thought) this.actionThought = act.thought;
 
     if (this.verifyElapsed >= 10.0) {
       this.advanceAction();
@@ -1566,9 +1654,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.status === 'completed'
           ? 'Coal Power Plant Online'
           : curPhase?.title ?? 'Coal Power Plant',
-      phaseSummary: curPhase?.summary ?? '',
+      phaseSummary:
+        this.status === 'completed'
+          ? 'Goal Complete: 165°C Steam power is running on blackout-proof Burner Coal feed and synced to the Main Grid.'
+          : curPhase?.summary ?? '',
       phaseTitles: phases.map((p) => p.title),
       actionDetail: this.actionDetail,
+      actionThought:
+        this.actionThought ||
+        this.currentAction()?.thought ||
+        curPhase?.summary ||
+        '',
       progress01,
       targetBeacon: this.targetBeacon,
       machinesCrafted: this.machinesCrafted,

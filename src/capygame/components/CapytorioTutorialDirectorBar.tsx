@@ -5,9 +5,11 @@ import {
   ChevronUp,
   Globe,
   Hand,
+  Lightbulb,
   Pause,
   Play,
   RotateCcw,
+  Target,
   Undo2,
   X,
 } from 'lucide-react';
@@ -40,6 +42,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onOpenWorldGen,
 }) => {
   const [showPhases, setShowPhases] = useState(false);
+  const [showNotes, setShowNotes] = useState(true);
 
   if (snapshot.status === 'idle') return null;
 
@@ -73,6 +76,10 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
     (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
   const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
+  const actionThought = (snapshot.actionThought ?? '').trim();
+  const phaseSummary = (snapshot.phaseSummary ?? '').trim();
+  const hasNotes = !isBlocked && (actionThought.length > 0 || phaseSummary.length > 0);
+  const showGoalLine = phaseSummary.length > 0 && phaseSummary !== actionThought;
 
   return (
     <aside
@@ -82,7 +89,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           ? 'Coal Power Plant Tutorial Autopilot'
           : 'Smart Starter Factory Tutorial Autopilot'
       }
-      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[580px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[600px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
@@ -95,7 +102,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
       </div>
 
       <div className="px-3 py-2 space-y-1.5">
-        {/* Row 1: Top header — status, step index, phase title, steps toggle & close */}
+        {/* Row 1: Top header — status, step index, phase title, notes & steps toggles, close */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
             <span
@@ -128,6 +135,24 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {hasNotes && (
+              <button
+                type="button"
+                data-testid="autopilot-notes-toggle"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setShowNotes((prev) => !prev);
+                }}
+                aria-expanded={showNotes}
+                aria-label={showNotes ? 'Hide design thoughts' : 'Show design thoughts'}
+                className={`px-1.5 py-0.5 rounded hover:bg-white/10 text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  showNotes ? 'text-amber-200' : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Lightbulb className="w-3 h-3" />
+                <span>Why</span>
+              </button>
+            )}
             {canTogglePhases && (
               <button
                 type="button"
@@ -165,15 +190,45 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           </div>
         </div>
 
-        {/* Row 2: Full-width live caption & progress/production strip (never squished by buttons) */}
-        <div className="min-w-0 space-y-1">
+        {/* Row 2: Live action caption, Capybara design thought, phase goal & telemetry strip */}
+        <div className="min-w-0 space-y-1.5">
           <p
             data-testid="autopilot-action-detail"
-            className="text-xs text-zinc-100 leading-snug break-words"
+            className="text-xs font-medium text-zinc-100 leading-snug break-words"
             title={snapshot.actionDetail}
           >
             {snapshot.actionDetail}
           </p>
+          {hasNotes && showNotes && (
+            <div className="space-y-1">
+              {actionThought.length > 0 && (
+                <div
+                  data-testid="autopilot-action-thought"
+                  className="rounded-md bg-amber-400/10 border border-amber-400/20 px-2 py-1.5 flex items-start gap-1.5"
+                >
+                  <Lightbulb
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5"
+                  />
+                  <p className="text-[11px] leading-snug text-amber-100/95 break-words">
+                    {actionThought}
+                  </p>
+                </div>
+              )}
+              {showGoalLine && (
+                <div
+                  data-testid="autopilot-phase-summary"
+                  className="flex items-start gap-1.5 px-0.5 text-[11px] leading-snug text-zinc-300/90"
+                >
+                  <Target
+                    aria-hidden="true"
+                    className="w-3 h-3 text-sky-300 shrink-0 mt-0.5"
+                  />
+                  <p className="break-words">{phaseSummary}</p>
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
             <span>{pct}%</span>
             <span aria-hidden="true">·</span>

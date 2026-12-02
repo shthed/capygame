@@ -75,6 +75,7 @@ export const COAL_POWER_SMALL_POLE_SUPPLY =
 export interface PlannedPipeDrag {
   kind: 'drag_pipe_line';
   label: string;
+  thought?: string;
   /** Ordered surface tiles to connect with Pipe (tunnel entry/exit tiles included; buried spans omitted). */
   path: GridCoord[];
   /** Underground Pipe-to-ground jump pairs embedded along `path`. */
@@ -84,12 +85,14 @@ export interface PlannedPipeDrag {
 export interface PlannedPoleRelay {
   kind: 'place_pole_relay';
   label: string;
+  thought?: string;
   poles: Array<GridCoord & { toolId?: TutorialElectricPoleId }>;
 }
 
 export interface PlannedVerifyColdStart {
   kind: 'verify_cold_start';
   label: string;
+  thought?: string;
   standTile: GridCoord;
   boilerTiles: GridCoord[];
   steamEngineTiles: GridCoord[];
@@ -99,6 +102,7 @@ export interface PlannedVerifyColdStart {
 export interface PlannedVerifyCoalPowerGrid {
   kind: 'verify_coal_power_grid';
   label: string;
+  thought?: string;
   standTile: GridCoord;
   boilerTiles: GridCoord[];
   steamEngineTiles: GridCoord[];
@@ -109,6 +113,7 @@ export interface PlannedVerifyCoalPowerGrid {
 export interface PlannedSurveyNote {
   kind: 'survey_note';
   label: string;
+  thought?: string;
   targetTile: GridCoord;
 }
 
@@ -1243,6 +1248,8 @@ function tryPlanExistingStationAdoptionOrRepair(
       repairMachineActions.push({
         kind: 'place_machine',
         label: 'Attach Boiler to existing Steam engine',
+        thought:
+          'A Steam engine cannot produce electricity without 165°C Steam. Connecting a Boiler directly to its Steam input port completes the loop.',
         machineType: 'boiler',
         toolId: 'boiler',
         gx: placedBoiler.gx,
@@ -1305,6 +1312,8 @@ function tryPlanExistingStationAdoptionOrRepair(
               repairWaterActions.push({
                 kind: 'drag_pipe_line',
                 label: 'Connect existing water pipeline to Boiler',
+                thought:
+                  'One Offshore pump supplies up to 1,200 Water/sec (enough for 20 Boilers!), so tapping your existing water pipe feeds this Boiler without adding another pump.',
                 path: route.path,
                 tunnels: route.tunnels,
               });
@@ -1333,6 +1342,8 @@ function tryPlanExistingStationAdoptionOrRepair(
               repairWaterActions.push({
                 kind: 'place_machine',
                 label: 'Place Offshore pump on shoreline',
+                thought:
+                  'Offshore pumps pull Water from the lake for free with zero electricity—the essential first piece of any Steam power station.',
                 machineType: 'drill',
                 toolId: 'offshore_pump',
                 gx: shore.gx,
@@ -1343,6 +1354,8 @@ function tryPlanExistingStationAdoptionOrRepair(
               repairWaterActions.push({
                 kind: 'drag_pipe_line',
                 label: 'Route Water pipeline to existing Boiler',
+                thought:
+                  'Piping shoreline Water into the Boiler side port gives it cold Water to boil into 165°C Steam.',
                 path: route.path,
                 tunnels: route.tunnels,
               });
@@ -1394,6 +1407,8 @@ function tryPlanExistingStationAdoptionOrRepair(
             repairMachineActions.push({
               kind: 'place_machine',
               label: 'Attach Steam engine to existing Boiler',
+              thought:
+                'Direct-coupling a Steam engine to the Boiler’s Steam outlet turns 165°C Steam straight into 900 kW of clean electricity without extra pipes.',
               machineType: 'generator',
               toolId: 'steam_engine',
               gx: seGx,
@@ -1482,6 +1497,8 @@ function tryPlanExistingStationAdoptionOrRepair(
         repairFuelActions.push({
           kind: 'place_machine',
           label: 'Place Burner inserter to feed Boiler',
+          thought:
+            'Burner inserters run on Coal instead of electricity. Even during a complete factory blackout, they keep feeding the Boiler so power recovers automatically!',
           machineType: 'inserter',
           toolId: 'burner_inserter',
           gx: placedIns.gx,
@@ -1501,6 +1518,8 @@ function tryPlanExistingStationAdoptionOrRepair(
       repairFuelActions.unshift({
         kind: 'place_machine',
         label: 'Place Burner mining drill on Coal patch',
+        thought:
+          'A Burner mining drill fuels itself with Coal, making the Coal supply 100% blackout-proof—it will never stop mining during a power brownout.',
         machineType: 'drill',
         toolId: 'burner_mining_drill',
         gx: drill.gx,
@@ -1513,6 +1532,8 @@ function tryPlanExistingStationAdoptionOrRepair(
         repairFuelActions.push({
           kind: 'drag_belt_line',
           label: 'Drag Coal belt to Boiler Burner inserter',
+          thought:
+            'Transport belts use zero electricity, so carrying Coal on a belt from the Burner drill straight to the Boiler keeps fuel flowing no matter what.',
           path: beltRoute.path,
           tunnels: beltRoute.tunnels,
         });
@@ -1525,6 +1546,8 @@ function tryPlanExistingStationAdoptionOrRepair(
           repairFuelActions.push({
             kind: 'drag_belt_line',
             label: 'Extend Coal belt to next Boiler',
+            thought:
+              'Extending the same Coal belt lets one continuous line fuel every Boiler in the station.',
             path: extRoute.path,
             tunnels: extRoute.tunnels,
           });
@@ -1560,6 +1583,8 @@ function tryPlanExistingStationAdoptionOrRepair(
       repairFuelActions.push({
         kind: 'hand_mine',
         label: 'Hand-mine starter Coal to kick-start Boiler',
+        thought:
+          'A tiny scoop of hand-mined Coal lets us wake up the Boiler immediately while the automated Coal line fills up.',
         resource: 'coal',
         tile: kickStartCoalHandMineTile,
         amount: 6,
@@ -1568,6 +1593,8 @@ function tryPlanExistingStationAdoptionOrRepair(
     repairFuelActions.push({
       kind: 'fuel_generator',
       label: 'Kick-start Boiler with Coal',
+      thought:
+        'Dropping Coal straight into the Boiler starts boiling Water into 165°C Steam right away.',
       gx: boilerTiles[0].gx,
       gz: boilerTiles[0].gz,
       amount: 5,
@@ -1727,6 +1754,8 @@ function tryPlanExistingStationAdoptionOrRepair(
     repairLocalPoleActions.push({
       kind: 'place_pole_relay',
       label: formatPoleRelayLabel(plannedPoles, 'Wire uncovered Steam engines'),
+      thought:
+        'A Steam engine must sit inside an electric pole’s blue supply square to export its generated electricity onto the copper wire grid.',
       poles: plannedPoles,
     });
   }
@@ -1773,6 +1802,8 @@ function tryPlanExistingStationAdoptionOrRepair(
       repairGridPoleActions.push({
         kind: 'place_pole_relay',
         label: formatPoleRelayLabel(relay, 'Run pole relay to Main Grid'),
+        thought:
+          'Chaining electric poles bridges the power plant to your main UFO factory grid so every machine can share the Steam power.',
         poles: relay,
       });
     }
@@ -1801,16 +1832,20 @@ function tryPlanExistingStationAdoptionOrRepair(
             id: 'verify_existing',
             title: 'Existing Coal Power Station Online',
             summary:
-              'Detected an active Coal Power Station already connected — verifying Steam & Power without duplicating or rewiring.',
+              'Goal: Your existing Coal Power Station already has Water, Steam, Coal, and Grid poles connected—we will inspect it and confirm output without duplicating anything.',
             actions: [
               {
                 kind: 'survey_note',
                 label: 'Inspecting existing Coal Power Station...',
+                thought:
+                  'Great news—you already built a working Coal Power Station here! Let us inspect its water, steam temperature, and power wires.',
                 targetTile: standTile,
               },
               {
                 kind: 'verify_coal_power_grid',
                 label: 'Verifying existing Coal Power Station output',
+                thought:
+                  'Checking that 165°C Steam is flowing cleanly and electricity is synced with your active factory grid.',
                 standTile,
                 boilerTiles,
                 steamEngineTiles,
@@ -1829,16 +1864,20 @@ function tryPlanExistingStationAdoptionOrRepair(
     {
       id: 'diagnose_existing',
       title: 'Inspect Existing Coal Power Station',
-      summary: `Found existing Coal Power Station — repairing: ${repairSummary.join('; ')}.`,
+      summary: `Goal: Preserve your existing Coal Power Station and fix only what is missing (${repairSummary.join('; ')}).`,
       actions: [
         {
           kind: 'survey_note',
           label: `Inspecting existing station (${repairSummary[0]})`,
+          thought:
+            'Instead of building a duplicate plant, we diagnose why the existing station is stalled and repair only the missing links.',
           targetTile: standTile,
         },
         {
           kind: 'collect_ufo',
           label: 'Collect supplies from UFO Landing Pad & chests if needed',
+          thought:
+            'Grabbing spare pipes, poles, and plates from the UFO Landing Pad and nearby chests saves us extra hand-crafting.',
         },
       ],
     },
@@ -1849,8 +1888,8 @@ function tryPlanExistingStationAdoptionOrRepair(
       id: 'repair_water',
       title: 'Repair Water Supply',
       summary: adoptedWaterNetwork
-        ? 'Tapping existing starter water network into the Boiler.'
-        : 'Placing shoreline Offshore pump and smart Water pipeline.',
+        ? 'Goal: Tap your existing starter water network into the Boiler so cold Water flows steadily without adding a second pump.'
+        : 'Goal: Place a zero-electricity shoreline Offshore pump and pipe Water straight to the Boiler.',
       actions: repairWaterActions,
     });
   }
@@ -1858,7 +1897,8 @@ function tryPlanExistingStationAdoptionOrRepair(
     phases.push({
       id: 'repair_generators',
       title: 'Repair Boilers & Steam Engines',
-      summary: 'Attaching missing Steam generator hardware to the existing station.',
+      summary:
+        'Goal: Direct-couple any missing Boiler or Steam engine so heated 165°C Steam converts immediately into electricity.',
       actions: repairMachineActions,
     });
   }
@@ -1866,13 +1906,16 @@ function tryPlanExistingStationAdoptionOrRepair(
     phases.push({
       id: 'repair_fuel_and_cold_start',
       title: 'Repair Coal Feed & Cold-Start',
-      summary: 'Restoring blackout-proof Burner Coal feed and kick-starting 165°C Steam.',
+      summary:
+        'Goal: Wire blackout-proof Burner drills and Burner inserters so Coal feeds itself even at 0% power, then kick-start 165°C Steam.',
       actions: [
         ...repairLocalPoleActions,
         ...repairFuelActions,
         {
           kind: 'verify_cold_start',
           label: 'Verify 165°C Steam & active Coal feed',
+          thought:
+            'Watching the Boiler warm Water to 165°C Steam and checking that Coal is feeding smoothly before we connect the main factory load.',
           standTile,
           boilerTiles,
           steamEngineTiles,
@@ -1889,8 +1932,8 @@ function tryPlanExistingStationAdoptionOrRepair(
         : 'Verify Repaired Coal Power Station',
     summary:
       repairGridPoleActions.length > 0
-        ? 'Connecting the repaired Coal Power Station to the main factory grid.'
-        : 'Existing Coal Power Station is already electrically connected — verifying Steam power output.',
+        ? 'Goal: Bridge the repaired Coal Power Station into the main factory electric grid with Small electric poles.'
+        : 'Goal: Confirm the repaired station is producing steady 165°C Steam and powering your existing grid.',
     actions: [
       ...repairGridPoleActions,
       {
@@ -1899,6 +1942,8 @@ function tryPlanExistingStationAdoptionOrRepair(
           repairGridPoleActions.length > 0
             ? 'Verify repaired Coal Power Station is online & linked'
             : 'Verify repaired Coal Power Station output',
+        thought:
+          'Confirming steady Steam generation and electric grid sync so your whole factory runs smoothly.',
         standTile,
         boilerTiles,
         steamEngineTiles,
@@ -2358,6 +2403,8 @@ export function planCoalPowerTutorialForEngine(
       coalBeltActions.push({
         kind: 'drag_belt_line',
         label: 'Drag Coal belt from Drill #1 across both Boilers',
+        thought:
+          'Transport belts move Coal with zero electricity. Running the belt right past both Boiler fronts lets our Burner inserters grab Coal cleanly as it passes.',
         path: combinedPath,
         tunnels: mainBelt.tunnels,
       });
@@ -2383,6 +2430,8 @@ export function planCoalPowerTutorialForEngine(
           coalBeltActions.push({
             kind: 'drag_belt_line',
             label: 'Merge Coal Drill #2 onto Coal feed belt',
+            thought:
+              'Side-loading Drill #2 onto the main Coal belt merges both drills into one steady fuel stream—plenty of Coal to run both Boilers at full 3.6 MW load.',
             path: spurPath,
             tunnels: spur.tunnels.filter(
               (t) =>
@@ -2479,6 +2528,8 @@ export function planCoalPowerTutorialForEngine(
     phase3Actions.push({
       kind: 'place_machine',
       label: 'Place Offshore pump on dry shoreline beside water',
+      thought:
+        'An Offshore pump sits on the dry shoreline facing the lake and pumps up to 1,200 Water/sec for free using zero electricity—enough to feed up to 20 Boilers!',
       machineType: 'drill',
       toolId: 'offshore_pump',
       gx: waterSource.pumpTile.gx,
@@ -2489,6 +2540,8 @@ export function planCoalPowerTutorialForEngine(
     phase3Actions.push({
       kind: 'survey_note',
       label: 'Adopting existing starter-lake water pipeline (no duplicate pump needed)',
+      thought:
+        'One Offshore pump supplies 1,200 Water/sec while our 2 Boilers only use 120 Water/sec, so we can tap straight into your existing water pipe instead of building a second pump.',
       targetTile: waterSource.tapTile,
     });
   }
@@ -2498,6 +2551,10 @@ export function planCoalPowerTutorialForEngine(
       pipeRoute.tunnels.length > 0
         ? `Smart-drag Water pipeline (${pipeRoute.tunnels.length} underground jump${pipeRoute.tunnels.length > 1 ? 's' : ''})`
         : 'Smart-drag Water pipeline to Boilers',
+    thought:
+      pipeRoute.tunnels.length > 0
+        ? 'Pipes carry cold Water from the shoreline to our Boilers. Underground Pipe to ground sections hop cleanly under obstacles and keep walking lanes open.'
+        : 'Pipes bring pressurized cold Water straight from the lake to Boiler #1’s side water intake port.',
     path: pipeRoute.path,
     tunnels: pipeRoute.tunnels,
   });
@@ -2506,6 +2563,8 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'place_machine',
       label: 'Place Boiler #1 (6/s Water -> 60/s 165°C Steam)',
+      thought:
+        'A Boiler burns Coal to boil 6/s of Water into 60/s of hot 165°C Steam (Factorio 2.0/2.1 1:10 ratio). Its side ports pass extra Water straight through to neighboring Boilers.',
       machineType: 'boiler',
       toolId: 'boiler',
       gx: layout.boilers[0].gx,
@@ -2515,6 +2574,8 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'place_machine',
       label: 'Place Boiler #2 side-by-side (direct Water passthrough)',
+      thought:
+        'Snapping Boiler #2 directly beside Boiler #1 connects their side Water ports automatically—zero extra pipes needed between them!',
       machineType: 'boiler',
       toolId: 'boiler',
       gx: layout.boilers[1].gx,
@@ -2525,6 +2586,10 @@ export function planCoalPowerTutorialForEngine(
       (se, idx): PlannedMachineBuild => ({
         kind: 'place_machine',
         label: `Place Steam engine #${idx + 1} (900 kW, direct Steam passthrough)`,
+        thought:
+          idx % 2 === 0
+            ? 'Each Steam engine drinks 30/s of 165°C Steam to generate 900 kW. Direct-coupling it to the Boiler’s Steam port avoids extra pipe clutter.'
+            : 'Since one Boiler produces 60/s Steam and each Steam engine uses 30/s, snapping a 2nd engine end-to-end uses the exact 1:2 ratio (1.8 MW per Boiler, 3.6 MW total)!',
         machineType: 'generator',
         toolId: 'steam_engine',
         gx: se.gx,
@@ -2539,6 +2604,10 @@ export function planCoalPowerTutorialForEngine(
       (d, idx): PlannedMachineBuild => ({
         kind: 'place_machine',
         label: `Place Burner mining drill #${idx + 1} on Coal patch (blackout-proof)`,
+        thought:
+          idx === 0
+            ? 'Why use a Burner mining drill instead of an Electric drill? Because a Burner drill fuels itself with Coal—even during a total blackout, it keeps mining Coal so your power plant can recover!'
+            : 'Adding a second Burner mining drill guarantees plenty of Coal to keep both Boilers roaring even at full 3.6 MW load.',
         machineType: 'drill',
         toolId: 'burner_mining_drill',
         gx: d.gx,
@@ -2551,6 +2620,8 @@ export function planCoalPowerTutorialForEngine(
       (ins, idx): PlannedMachineBuild => ({
         kind: 'place_machine',
         label: `Place Burner inserter #${idx + 1} (blackout-proof Boiler feeder)`,
+        thought:
+          'Burner inserters grab Coal off the belt to fuel both themselves and the Boiler. Unlike electric inserters, they never slow down or stall when factory power drops!',
         machineType: 'inserter',
         toolId: 'burner_inserter',
         gx: ins.gx,
@@ -2564,11 +2635,15 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'place_pole_relay',
       label: 'Wire local Small electric poles beside the Steam engines',
+      thought:
+        'Placing Small electric poles right beside the Steam engines collects all 4 generators onto a single local power bus ready to export 3.6 MW.',
       poles: localPoles,
     },
     {
       kind: 'hand_mine',
       label: 'Hand-mine starter Coal to kick-start Burner drills & Boiler #1',
+      thought:
+        'Burner drills and Boilers need a small starter scoop of Coal to wake up before the self-sustaining fuel loop takes over.',
       resource: 'coal',
       tile: bestSite.coalHandMineTile,
       amount: 12,
@@ -2577,6 +2652,8 @@ export function planCoalPowerTutorialForEngine(
       (d, idx): CoalPowerTutorialAction => ({
         kind: 'fuel_generator',
         label: `Seed Burner mining drill #${idx + 1} with Coal for continuous mining`,
+        thought:
+          'Dropping a few pieces of Coal into the Burner drill starts it digging immediately so Coal streams down our belt toward the Boilers.',
         gx: d.gx,
         gz: d.gz,
         amount: 3,
@@ -2585,6 +2662,8 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'fuel_generator',
       label: 'Kick-start Boiler #1 with Coal to ignite 165°C Steam',
+      thought:
+        'Hand-loading Coal into Boiler #1 ignites 165°C Steam immediately while the Burner drills and Burner inserters take over continuous fueling.',
       gx: layout.boilers[0].gx,
       gz: layout.boilers[0].gz,
       amount: 6,
@@ -2592,6 +2671,8 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'verify_cold_start',
       label: 'Verify 165°C Steam & blackout-proof Burner Coal feed',
+      thought:
+        'Always verify a power plant before plugging it into a hungry factory: we check that Water flows, Steam hits 165°C, and Burner drills are mining steadily.',
       standTile,
       boilerTiles,
       steamEngineTiles,
@@ -2605,6 +2686,8 @@ export function planCoalPowerTutorialForEngine(
           {
             kind: 'place_pole_relay' as const,
             label: formatPoleRelayLabel(mainGridRelayPoles, 'Link pole relay to Main Factory Grid'),
+            thought:
+              'Stretching electric poles across the gap bridges our new 3.6 MW Steam plant straight into your main factory & UFO power grid.',
             poles: mainGridRelayPoles,
           },
         ]
@@ -2612,6 +2695,8 @@ export function planCoalPowerTutorialForEngine(
     {
       kind: 'verify_coal_power_grid',
       label: 'Confirm 3.6 MW Steam power online & synced with Main Grid',
+      thought:
+        'Checking that all 4 Steam engines are synced onto the Main Grid and ready to carry your growing factory!',
       standTile,
       boilerTiles,
       steamEngineTiles,
@@ -2625,14 +2710,16 @@ export function planCoalPowerTutorialForEngine(
       id: 'survey_site',
       title: 'Survey Shoreline & Coal Patch',
       summary: waterSource.adopted
-        ? 'Located existing starter-lake water line and Coal patch for a compact 1:2:4 (3.6 MW) plant.'
-        : 'Located shoreline Water and nearest Coal patch for a compact 1:2:4 (3.6 MW) steam plant.',
+        ? 'Goal: Pick a flat inland site near your existing starter-lake water line and Coal patch for a clean 1:2:4 (3.6 MW) Steam power plant.'
+        : 'Goal: Pick a flat inland site between shoreline Water and a Coal patch so our compact 1:2:4 (3.6 MW) Steam plant has short pipes and fuel belts.',
       actions: [
         {
           kind: 'survey_note',
           label: waterSource.adopted
             ? 'Found existing water network & Coal patch — planning 3.6 MW Steam plant'
             : 'Found shoreline Water & Coal patch — planning 1:2:4 (3.6 MW) Steam plant',
+          thought:
+            'A great Steam power plant sits between Water and Coal. The classic 1 Offshore pump -> 2 Boilers -> 4 Steam engines layout packs 3.6 MW into a neat 6x14 footprint.',
           targetTile: waterSource.tapTile,
         },
       ],
@@ -2640,11 +2727,14 @@ export function planCoalPowerTutorialForEngine(
     {
       id: 'gather_supplies',
       title: 'Gather & Craft Supplies',
-      summary: 'Salvaging UFO Landing Pad & chests and pocket-crafting Steam power hardware.',
+      summary:
+        'Goal: Salvage ready-made parts and plates from the UFO Landing Pad and nearby chests before pocket-crafting any remaining Steam power hardware.',
       actions: [
         {
           kind: 'collect_ufo',
           label: 'Collect Iron plates, gears, Stone & poles from UFO Landing Pad & chests',
+          thought:
+            'Checking the UFO Landing Pad and chests first saves time—we reuse plates, gears, pipes, and poles already on hand before crafting more.',
         },
       ],
     },
@@ -2652,32 +2742,36 @@ export function planCoalPowerTutorialForEngine(
       id: 'water_pipeline',
       title: 'Water Intake & Smart Pipeline',
       summary: waterSource.adopted
-        ? 'Tapping existing starter-lake water network with smart Pipes & Pipe to ground.'
-        : 'Placing shoreline Offshore pump and smart-dragging Water pipes to the Boiler site.',
+        ? 'Goal: Tap your existing starter-lake water pipe using smart Pipes and Pipe to ground jumps so cold Water reaches the Boiler block.'
+        : 'Goal: Place a zero-electricity shoreline Offshore pump and smart-drag a Water pipeline inland to the Boilers.',
       actions: phase3Actions,
     },
     {
       id: 'boilers_and_engines',
       title: 'Boilers & Steam Engines (3.6 MW)',
-      summary: 'Direct-coupling 2 Boilers side-by-side with 4 Steam engines in a 1:2 ratio.',
+      summary:
+        'Goal: Direct-couple 2 Boilers side-by-side with 4 Steam engines (1:2 ratio) so Water and 165°C Steam flow straight through with zero wasted capacity.',
       actions: phase4Actions,
     },
     {
       id: 'coal_supply',
       title: 'Burner Coal Drills, Belt & Inserters',
-      summary: 'Automating blackout-proof Burner mining drills and Burner inserter Boiler feeding.',
+      summary:
+        'Goal: Build a blackout-proof fuel line using Burner mining drills and Burner inserters so Coal keeps feeding the Boilers even if factory power drops to 0%.',
       actions: phase5Actions,
     },
     {
       id: 'cold_start',
       title: 'Cold-Start & Steam Ignition',
-      summary: 'Kick-starting Boiler #1 so 165°C Steam spins up all 4 Steam engines.',
+      summary:
+        'Goal: Wire local poles beside the Steam engines, seed starter Coal into the drills and Boiler #1, and verify 165°C Steam spins up cleanly.',
       actions: phase6Actions,
     },
     {
       id: 'grid_relay',
       title: 'Link Main Grid (+3.6 MW)',
-      summary: 'Running a multi-tier electric pole relay back to the main factory / UFO grid.',
+      summary:
+        'Goal: Chain a multi-tier electric pole relay back to the main factory / UFO grid so all 3.6 MW of Steam power supports your entire base.',
       actions: phase7Actions,
     },
   ];

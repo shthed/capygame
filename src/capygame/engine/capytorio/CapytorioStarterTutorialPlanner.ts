@@ -66,17 +66,20 @@ export interface PlannedTunnelPair {
 export interface PlannedCollectUfo {
   kind: 'collect_ufo';
   label: string;
+  thought?: string;
 }
 
 export interface PlannedAdoptExisting {
   kind: 'adopt_existing';
   label: string;
+  thought?: string;
   targetTile: GridCoord;
 }
 
 export interface PlannedMachineBuild {
   kind: 'place_machine';
   label: string;
+  thought?: string;
   machineType: CapytorioMachineType;
   /** Canonical Factorio 2.1 placeable item ID (defaults to CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType]) */
   toolId?: CapytorioItemId;
@@ -91,6 +94,7 @@ export interface PlannedMachineBuild {
 export interface PlannedBeltDrag {
   kind: 'drag_belt_line';
   label: string;
+  thought?: string;
   /** Ordered surface tiles to construct (entry & exit tiles of underground belts are included; underground spans are omitted) */
   path: GridCoord[];
   /** Optional underground belt pairs embedded along `path` */
@@ -102,6 +106,7 @@ export interface PlannedBeltDrag {
 export interface PlannedHandMine {
   kind: 'hand_mine';
   label: string;
+  thought?: string;
   resource: StarterResourceType;
   tile: GridCoord;
   amount: number;
@@ -110,6 +115,7 @@ export interface PlannedHandMine {
 export interface PlannedFuelGenerator {
   kind: 'fuel_generator';
   label: string;
+  thought?: string;
   gx: number;
   gz: number;
   amount: number;
@@ -118,6 +124,7 @@ export interface PlannedFuelGenerator {
 export interface PlannedVerifyOutput {
   kind: 'verify_output';
   label: string;
+  thought?: string;
   standTile: GridCoord;
   chestTiles: {
     ironGear: GridCoord;
@@ -400,7 +407,8 @@ export function transformHubMachine(
   dir: CapytorioDirection,
   label: string,
   recipeId?: CapytorioRecipeId,
-  chestSlotLimit?: number
+  chestSlotLimit?: number,
+  thought?: string
 ): PlannedMachineBuild {
   const { w, h } = computeMachineSizeForDir(machineType, dir);
   const a = transformHubPoint(t, lx, lz);
@@ -416,6 +424,7 @@ export function transformHubMachine(
   };
   if (recipeId) build.recipeId = recipeId;
   if (chestSlotLimit !== undefined) build.chestSlotLimit = chestSlotLimit;
+  if (thought) build.thought = thought;
   return build;
 }
 
@@ -2903,9 +2912,10 @@ export function planStarterFactoryForEngine(
     dir: CapytorioDirection,
     label: string,
     recipeId?: CapytorioRecipeId,
-    chestSlotLimit?: number
+    chestSlotLimit?: number,
+    thought?: string
   ): PlannedMachineBuild =>
-    transformHubMachine(symB, type, lx, unifiedLz + mallRowOffset, dir, label, recipeId, chestSlotLimit);
+    transformHubMachine(symB, type, lx, unifiedLz + mallRowOffset, dir, label, recipeId, chestSlotLimit, thought);
 
   // --- Transform key Hub machines ---
   const ironSplitterBuild = transformHubMachine(
@@ -2914,11 +2924,24 @@ export function planStarterFactoryForEngine(
     14,
     1,
     2,
-    'Placing Iron plate bus Splitter'
+    'Placing Iron plate bus Splitter',
+    undefined,
+    undefined,
+    'A Splitter divides our Iron plate belt evenly into two lanes: one feeds the Iron gear wheel row, while the other continues to the Starter Mall.'
   );
 
   // Extendable 3-Assembler Iron gear wheel production line (spatial sweep East -> West from Splitter)
-  const gearCol1In = transformHubMachine(symA, 'inserter', 9, 3, 2, 'Placing Gear input Inserter #1');
+  const gearCol1In = transformHubMachine(
+    symA,
+    'inserter',
+    9,
+    3,
+    2,
+    'Placing Gear input Inserter #1',
+    undefined,
+    undefined,
+    'This inserter grabs Iron plates off the top input belt and loads them into Gear Assembling machine #1.'
+  );
   const gearCol1Asm = transformHubMachine(
     symA,
     'assembler',
@@ -2926,11 +2949,33 @@ export function planStarterFactoryForEngine(
     4,
     2,
     'Placing Iron gear wheel Assembling machine #1',
-    'iron_gear_wheel'
+    'iron_gear_wheel',
+    undefined,
+    'Iron gear wheels take 2 Iron plates each and are used in almost every machine. Automating them first speeds up our whole factory.'
   );
-  const gearCol1Out = transformHubMachine(symA, 'inserter', 9, 7, 2, 'Placing Gear output Inserter #1');
+  const gearCol1Out = transformHubMachine(
+    symA,
+    'inserter',
+    9,
+    7,
+    2,
+    'Placing Gear output Inserter #1',
+    undefined,
+    undefined,
+    'This output inserter places finished Iron gear wheels onto the bottom output belt so they flow toward storage and the Mall.'
+  );
 
-  const gearCol2In = transformHubMachine(symA, 'inserter', 5, 3, 2, 'Placing Gear input Inserter #2');
+  const gearCol2In = transformHubMachine(
+    symA,
+    'inserter',
+    5,
+    3,
+    2,
+    'Placing Gear input Inserter #2',
+    undefined,
+    undefined,
+    'Repeating the exact same input-assembler-output pattern lets us double Gear production cleanly along the same parallel belts.'
+  );
   const gearCol2Asm = transformHubMachine(
     symA,
     'assembler',
@@ -2938,11 +2983,33 @@ export function planStarterFactoryForEngine(
     4,
     2,
     'Placing Iron gear wheel Assembling machine #2',
-    'iron_gear_wheel'
+    'iron_gear_wheel',
+    undefined,
+    'Two assemblers in a row share one input belt and one output belt—a repeatable modular pattern you can extend anytime.'
   );
-  const gearCol2Out = transformHubMachine(symA, 'inserter', 5, 7, 2, 'Placing Gear output Inserter #2');
+  const gearCol2Out = transformHubMachine(
+    symA,
+    'inserter',
+    5,
+    7,
+    2,
+    'Placing Gear output Inserter #2',
+    undefined,
+    undefined,
+    'Adding finished gears from Assembler #2 onto the same shared output belt keeps our layout neat and compact.'
+  );
 
-  const gearCol3In = transformHubMachine(symA, 'inserter', 1, 3, 2, 'Placing Gear input Inserter #3');
+  const gearCol3In = transformHubMachine(
+    symA,
+    'inserter',
+    1,
+    3,
+    2,
+    'Placing Gear input Inserter #3',
+    undefined,
+    undefined,
+    'Column #3 taps the far end of our input belt; leaving the end open means you can keep adding more Gear assemblers later.'
+  );
   const gearCol3Asm = transformHubMachine(
     symA,
     'assembler',
@@ -2950,9 +3017,21 @@ export function planStarterFactoryForEngine(
     4,
     2,
     'Placing Iron gear wheel Assembling machine #3',
-    'iron_gear_wheel'
+    'iron_gear_wheel',
+    undefined,
+    'Three Gear assemblers working together produce plenty of Iron gear wheels to feed both Transport belts and Inserters simultaneously.'
   );
-  const gearCol3Out = transformHubMachine(symA, 'inserter', 1, 7, 2, 'Placing Gear output Inserter #3');
+  const gearCol3Out = transformHubMachine(
+    symA,
+    'inserter',
+    1,
+    7,
+    2,
+    'Placing Gear output Inserter #3',
+    undefined,
+    undefined,
+    'Completing the 3rd column sends all three assemblers’ output down one unified Gear belt.'
+  );
 
   // 50/50 Gear Bus Splitter at (11, 7..8) facing East (dir=1) in both Unified Hub and Split Hub Block A:
   //   - North output (12, 7) -> Gear chest Inserter (13, 7) -> Iron gear wheel Iron chest (14, 7)
@@ -2964,7 +3043,10 @@ export function planStarterFactoryForEngine(
     11,
     7,
     1,
-    'Placing Iron gear wheel bus Splitter'
+    'Placing Iron gear wheel bus Splitter',
+    undefined,
+    undefined,
+    'Splitting the Gear belt 50/50 sends half to a grab-and-go Iron chest and half down to the Mall so neither side ever starves.'
   );
   const gearChestBranchBeltBuild = transformHubMachine(
     symA,
@@ -2972,7 +3054,10 @@ export function planStarterFactoryForEngine(
     12,
     7,
     1,
-    'Placing Gear chest branch belt'
+    'Placing Gear chest branch belt',
+    undefined,
+    undefined,
+    'This short belt stub guides the upper Splitter lane straight to the Gear storage chest inserter.'
   );
   const gearBeltBranchBuild = transformHubMachine(
     symA,
@@ -2980,7 +3065,10 @@ export function planStarterFactoryForEngine(
     12,
     8,
     1,
-    'Placing Gear -> Belt feed belt'
+    'Placing Gear -> Belt feed belt',
+    undefined,
+    undefined,
+    'This lower Splitter lane delivers Iron gear wheels directly beside the Transport belt and Inserter assemblers.'
   );
   const gearChestInsBuild = transformHubMachine(
     symA,
@@ -2988,7 +3076,10 @@ export function planStarterFactoryForEngine(
     13,
     7,
     1,
-    'Placing Gear chest Inserter'
+    'Placing Gear chest Inserter',
+    undefined,
+    undefined,
+    'Loads finished Iron gear wheels from the branch belt into our pickup chest automatically.'
   );
   const gearSupplyChestBuild = transformHubMachine(
     symA,
@@ -2996,7 +3087,10 @@ export function planStarterFactoryForEngine(
     14,
     7,
     1,
-    'Placing Iron gear wheel Iron chest'
+    'Placing Iron gear wheel Iron chest',
+    undefined,
+    undefined,
+    'Stores ready-to-grab Iron gear wheels so you can top up your pocket anytime without hand-crafting.'
   );
 
   // Copper Intake & Priority Iron chest (inside Mall block)
@@ -3006,8 +3100,26 @@ export function planStarterFactoryForEngine(
     [2, 14 + mallRowOffset],
     [3, 14 + mallRowOffset],
   ]);
-  const copperCableInsBuild = mallMachine('inserter', 1, 13, 0, 'Placing Copper plate -> Cable Inserter');
-  const copperChestInsBuild = mallMachine('inserter', 3, 13, 0, 'Placing Copper plate chest Inserter');
+  const copperCableInsBuild = mallMachine(
+    'inserter',
+    1,
+    13,
+    0,
+    'Placing Copper plate -> Cable Inserter',
+    undefined,
+    undefined,
+    'Pulls Copper plates off the incoming Copper belt into our Copper cable assembler.'
+  );
+  const copperChestInsBuild = mallMachine(
+    'inserter',
+    3,
+    13,
+    0,
+    'Placing Copper plate chest Inserter',
+    undefined,
+    undefined,
+    'Taps extra Copper plates into a small buffer chest so you always have Copper ready for poles and circuits.'
+  );
   const copperSupplyChestBuild = mallMachine(
     'chest',
     3,
@@ -3015,26 +3127,101 @@ export function planStarterFactoryForEngine(
     0,
     'Placing Copper plate Iron chest',
     undefined,
-    2
+    2,
+    'Capping this Copper chest to 2 slots gives us a handy personal supply without draining the belt meant for Electronic circuits.'
   );
 
   // Starter Mall Row (Copper cable -> Electronic circuit -> Inserter -> Transport belt)
-  const cableAsmBuild = mallMachine('assembler', 0, 10, 1, 'Placing Copper cable Assembling machine', 'copper_cable');
-  const cableToCircuitIns = mallMachine('inserter', 3, 11, 1, 'Placing Copper cable -> Circuit direct Inserter');
+  const cableAsmBuild = mallMachine(
+    'assembler',
+    0,
+    10,
+    1,
+    'Placing Copper cable Assembling machine',
+    'copper_cable',
+    undefined,
+    'One Copper plate turns into 2 Copper cables. Keeping this assembler right next to the Circuit assembler lets us pass cables directly!'
+  );
+  const cableToCircuitIns = mallMachine(
+    'inserter',
+    3,
+    11,
+    1,
+    'Placing Copper cable -> Circuit direct Inserter',
+    undefined,
+    undefined,
+    'Direct insertion passes Copper cables straight from one assembler to the next—preventing bulky cables from clogging a belt.'
+  );
   const circuitAsmBuild = mallMachine(
     'assembler',
     4,
     10,
     1,
     'Placing Electronic circuit Assembling machine',
-    'electronic_circuit'
+    'electronic_circuit',
+    undefined,
+    'Electronic circuits combine Copper cables and Iron plates. They are the brains inside Inserters, Drills, and advanced machines.'
   );
-  const ironToCircuitIns = mallMachine('inserter', 5, 13, 0, 'Placing Iron plate -> Circuit Inserter');
-  const circuitToInsArm = mallMachine('inserter', 7, 11, 1, 'Placing Circuit -> Inserter direct Inserter');
-  const inserterAsmBuild = mallMachine('assembler', 8, 10, 0, 'Placing Inserter Assembling machine', 'inserter');
-  const gearToInsArm = mallMachine('inserter', 8, 9, 2, 'Placing Iron gear wheel -> Inserter arm');
-  const ironToInsArm = mallMachine('inserter', 9, 13, 0, 'Placing Iron plate -> Inserter arm');
-  const inserterChestBuild = mallMachine('chest', 9, 9, 0, 'Placing Inserter Iron chest');
+  const ironToCircuitIns = mallMachine(
+    'inserter',
+    5,
+    13,
+    0,
+    'Placing Iron plate -> Circuit Inserter',
+    undefined,
+    undefined,
+    'Reaches down to the Main Iron bus so our Electronic circuit assembler gets its Iron plates right alongside its Copper cables.'
+  );
+  const circuitToInsArm = mallMachine(
+    'inserter',
+    7,
+    11,
+    1,
+    'Placing Circuit -> Inserter direct Inserter',
+    undefined,
+    undefined,
+    'Another clean direct-insertion handoff: fresh Electronic circuits swing straight into the Inserter assembler with zero extra belts.'
+  );
+  const inserterAsmBuild = mallMachine(
+    'assembler',
+    8,
+    10,
+    0,
+    'Placing Inserter Assembling machine',
+    'inserter',
+    undefined,
+    'Inserters need Electronic circuits, Iron gears, and Iron plates—all three now meet right here at our Starter Mall!'
+  );
+  const gearToInsArm = mallMachine(
+    'inserter',
+    8,
+    9,
+    2,
+    'Placing Iron gear wheel -> Inserter arm',
+    undefined,
+    undefined,
+    'Grabs Iron gear wheels from the Gear bus above and feeds them into the Inserter assembling machine.'
+  );
+  const ironToInsArm = mallMachine(
+    'inserter',
+    9,
+    13,
+    0,
+    'Placing Iron plate -> Inserter arm',
+    undefined,
+    undefined,
+    'Feeds Iron plates from the bottom Main Iron bus straight into the Inserter assembling machine.'
+  );
+  const inserterChestBuild = mallMachine(
+    'chest',
+    9,
+    9,
+    0,
+    'Placing Inserter Iron chest',
+    undefined,
+    undefined,
+    'Collects automated Inserters right beside the assembler so expanding your factory later is effortless.'
+  );
 
   const beltAsmBuild = mallMachine(
     'assembler',
@@ -3042,10 +3229,30 @@ export function planStarterFactoryForEngine(
     10,
     3,
     'Placing Transport belt Assembling machine',
-    'transport_belt'
+    'transport_belt',
+    undefined,
+    'Transport belts are the roads of every factory. Automating them in the Mall means you will never run out while expanding!'
   );
-  const gearToBeltArm = mallMachine('inserter', 12, 9, 2, 'Placing Iron gear wheel -> Belt Inserter');
-  const ironToBeltArm = mallMachine('inserter', 13, 13, 0, 'Placing Iron plate -> Belt Inserter');
+  const gearToBeltArm = mallMachine(
+    'inserter',
+    12,
+    9,
+    2,
+    'Placing Iron gear wheel -> Belt Inserter',
+    undefined,
+    undefined,
+    'Pulls Iron gear wheels from the top Gear lane directly into the Transport belt assembler.'
+  );
+  const ironToBeltArm = mallMachine(
+    'inserter',
+    13,
+    13,
+    0,
+    'Placing Iron plate -> Belt Inserter',
+    undefined,
+    undefined,
+    'Pulls Iron plates from the bottom Main Iron bus to pair with Gears inside the Transport belt assembler.'
+  );
   const beltChestBuild = mallMachine(
     'chest',
     11,
@@ -3053,7 +3260,8 @@ export function planStarterFactoryForEngine(
     3,
     'Placing Transport belt Iron chest',
     undefined,
-    1
+    1,
+    'Capping this chest to 1 slot (100 belts) keeps a fresh stack ready without over-consuming Iron before Inserters get going.'
   );
 
   // --- Assemble Belt Lines ---
@@ -3084,6 +3292,8 @@ export function planStarterFactoryForEngine(
     ironSmelterInsBuild = {
       kind: 'place_machine',
       label: 'Placing Iron smelter output Inserter',
+      thought:
+        'Side-tapping the smelter belt lets an inserter fill a buffer chest right away while still allowing the rest of the plates to flow downstream.',
       machineType: 'inserter',
       toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
       gx: ironSmelterPickup.inserter.gx,
@@ -3093,6 +3303,8 @@ export function planStarterFactoryForEngine(
     ironSmelterChestBuild = {
       kind: 'place_machine',
       label: 'Placing Iron plate Iron chest (4-smelter buffer)',
+      thought:
+        'Capping this buffer chest to 5 slots gives us plenty of Iron plates to pocket-craft machines while letting overflow plates continue straight to the Hub.',
       machineType: 'chest',
       toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
       gx: ironSmelterPickup.chest.gx,
@@ -3184,7 +3396,10 @@ export function planStarterFactoryForEngine(
     13,
     1,
     0,
-    'Placing Iron plate chest Inserter'
+    'Placing Iron plate chest Inserter',
+    undefined,
+    undefined,
+    'Taps Iron plates off the Hub entrance into a handy pickup chest so we always have plates for crafting.'
   );
   const fallbackHubIronChestBuild = transformHubMachine(
     symA,
@@ -3194,7 +3409,8 @@ export function planStarterFactoryForEngine(
     0,
     'Placing Iron plate Iron chest',
     undefined,
-    5
+    5,
+    'Capping this Iron chest to 5 slots saves plates for hand-crafting while keeping the main bus moving.'
   );
   const canonicalIronInsBuild = ironSmelterInsBuild ?? fallbackHubIronInsBuild;
   const canonicalIronChestBuild = ironSmelterChestBuild ?? fallbackHubIronChestBuild;
@@ -3336,12 +3552,16 @@ export function planStarterFactoryForEngine(
     {
       kind: 'collect_ufo',
       label: 'Collecting all starter items from UFO Landing Pad',
+      thought:
+        'First, let us gather the drills, electric furnaces, belts, inserters, and poles stowed in the UFO Landing Pad so we can start building right away without hand-crafting everything from scratch.',
     },
   ];
   if (stoneBootstrapOutpost.adopted) {
     phase1Actions.push({
       kind: 'adopt_existing',
       label: 'Adopting your existing Stone mining & Stone brick outpost',
+      thought:
+        'You already built a working Stone outpost here! Good factory builders reuse working infrastructure instead of tearing it down.',
       targetTile: stoneBootstrapOutpost.chest,
     });
   } else {
@@ -3350,6 +3570,10 @@ export function planStarterFactoryForEngine(
       phase1Actions.push({
         kind: 'place_machine',
         label: `Placing Stone Electric mining drill #${si + 1} (to belt)`,
+        thought:
+          si === 0
+            ? 'Electric mining drills dig up Stone automatically using clean UFO power. Pointing the chute outward drops ore straight onto our upcoming belt.'
+            : 'Adding a second Stone drill doubles our supply so we can stockpile raw Stone and bake Stone bricks at the exact same time.',
         machineType: 'drill',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
         gx: sd.gx,
@@ -3361,12 +3585,16 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Laying Stone output belt from drills',
+        thought:
+          'One shared belt collects Stone from both drills and carries it past our raw Stone chest straight to the Electric furnace.',
         path: stoneBootstrapOutpost.belt,
         finalDirOverride: stoneBootstrapOutpost.beltDir,
       },
       {
         kind: 'place_machine',
         label: 'Placing Stone chest Inserter',
+        thought:
+          'This inserter scoops raw Stone off the belt into a storage chest while letting the rest pass along to the brick furnace.',
         machineType: 'inserter',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.inserter.gx,
@@ -3376,6 +3604,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'place_machine',
         label: 'Placing Stone Iron chest (collects Stone)',
+        thought:
+          'Capping this chest to 5 slots keeps plenty of raw Stone ready for crafting furnaces and rails without draining the entire patch.',
         machineType: 'chest',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
         gx: stoneBootstrapOutpost.chest.gx,
@@ -3386,6 +3616,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'place_machine',
         label: 'Placing Stone -> Electric furnace Inserter',
+        thought:
+          'Feeds Stone from the belt into our Electric furnace so Stone bricks smelt automatically without any manual loading.',
         machineType: 'inserter',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.foundryInserter.gx,
@@ -3395,6 +3627,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'place_machine',
         label: 'Placing Stone brick Electric furnace',
+        thought:
+          'Electric furnaces bake 2 Stone into 1 Stone brick using UFO electricity—no Coal fuel belts needed!',
         machineType: 'furnace',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
         gx: stoneBootstrapOutpost.furnace.gx,
@@ -3404,12 +3638,16 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Laying Stone brick output belt',
+        thought:
+          'Carries freshly baked Stone bricks out of the furnace mouth so they never back up inside the furnace.',
         path: stoneBootstrapOutpost.brickBelt,
         finalDirOverride: stoneBootstrapOutpost.foundryDir,
       },
       {
         kind: 'place_machine',
         label: 'Placing Stone brick chest Inserter',
+        thought:
+          'Loads finished Stone bricks from the output belt into a dedicated storage chest.',
         machineType: 'inserter',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.inserter,
         gx: stoneBootstrapOutpost.brickInserter.gx,
@@ -3419,6 +3657,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'place_machine',
         label: 'Placing Stone brick Iron chest',
+        thought:
+          'Collects ready-to-use Stone bricks for paving factory paths and building mid-game structures.',
         machineType: 'chest',
         toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.chest,
         gx: stoneBootstrapOutpost.brickChest.gx,
@@ -3436,6 +3676,8 @@ export function planStarterFactoryForEngine(
       phase2Actions.push({
         kind: 'adopt_existing',
         label: `Adopting your existing direct-insertion Iron Smelter #${pi + 1}`,
+        thought:
+          'Your existing Iron smelter lines up cleanly with our central belt, so we will connect to it instead of replacing it.',
         targetTile: { gx: p.furnaceGx, gz: p.furnaceGz },
       });
     } else {
@@ -3443,6 +3685,10 @@ export function planStarterFactoryForEngine(
         {
           kind: 'place_machine',
           label: `Placing Iron Electric mining drill #${pi + 1} (direct insertion)`,
+          thought:
+            pi === 0
+              ? 'We aim the drill chute straight into where our furnace will sit. That technique is called direct insertion—zero belts or inserters needed between drill and furnace!'
+              : `Adding Iron drill #${pi + 1} in a neat row builds a balanced 4-smelter array that supplies plenty of Iron plates for the whole Starter Hub.`,
           machineType: 'drill',
           toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
           gx: p.drillGx,
@@ -3452,6 +3698,10 @@ export function planStarterFactoryForEngine(
         {
           kind: 'place_machine',
           label: `Placing Iron Electric furnace #${pi + 1} (direct insertion)`,
+          thought:
+            pi === 0
+              ? 'Placing the Electric furnace directly against the drill chute catches Iron ore automatically and smelts it straight into Iron plates.'
+              : `Furnace #${pi + 1} mirrors the same direct-insertion design and ejects hot Iron plates onto the shared center spine belt.`,
           machineType: 'furnace',
           toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
           gx: p.furnaceGx,
@@ -3466,6 +3716,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Laying central Iron smelter output belt',
+        thought:
+          'A single center spine belt catches Iron plates from all 4 furnaces on both sides, combining them into one dense, steady stream.',
         path: smelterSpineBelt,
         tunnels: smelterSpineTunnels.length > 0 ? smelterSpineTunnels : undefined,
         finalDirOverride: smelterSpineFinalDir,
@@ -3475,6 +3727,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Dragging Iron plate output belt to Starter Hub',
+        thought:
+          'This main Iron feed carries smelted plates from the ore patch straight into our Starter Hub Splitter, using Underground belts if anything stands in the way.',
         path: ironToHubBelt,
         tunnels: ironToHubTunnels.length > 0 ? ironToHubTunnels : undefined,
         finalDirOverride: ironIntakeFinalDir,
@@ -3486,6 +3740,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Dragging Iron plate output belt to Starter Hub',
+        thought:
+          'This main Iron feed carries smelted plates from all 4 furnaces straight into our Starter Hub Splitter.',
         path: fullIronPlateBelt,
         tunnels: chosenIronRoute.tunnels.length > 0 ? chosenIronRoute.tunnels : undefined,
         finalDirOverride: ironIntakeFinalDir,
@@ -3494,6 +3750,8 @@ export function planStarterFactoryForEngine(
       {
         kind: 'drag_belt_line',
         label: 'Connecting Splitter branch to Iron plate Iron chest',
+        thought:
+          'Routes one branch of the Iron Splitter past a pickup chest so plates stay handy for pocket-crafting.',
         path: buildStraightTransformedBelt(symA, [
           [14, 2],
           [13, 2],
@@ -3513,6 +3771,8 @@ export function planStarterFactoryForEngine(
       phase3Actions.push({
         kind: 'adopt_existing',
         label: `Adopting your existing Copper direct smelter #${pi + 1}`,
+        thought:
+          'Reusing your existing Copper smelter keeps your layout intact while feeding our upcoming Electronic circuit line.',
         targetTile: { gx: p.furnaceGx, gz: p.furnaceGz },
       });
     } else {
@@ -3520,6 +3780,8 @@ export function planStarterFactoryForEngine(
         {
           kind: 'place_machine',
           label: `Placing Copper Electric mining drill #${pi + 1} (direct insertion)`,
+          thought:
+            'Copper is essential for Copper cables, Electronic circuits, and Electric poles. Just like Iron, we aim the drill directly into a furnace.',
           machineType: 'drill',
           toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.drill,
           gx: p.drillGx,
@@ -3529,6 +3791,8 @@ export function planStarterFactoryForEngine(
         {
           kind: 'place_machine',
           label: `Placing Copper Electric furnace #${pi + 1} (direct insertion)`,
+          thought:
+            'Direct insertion turns raw Copper ore straight into Copper plates with zero extra moving parts between drill and furnace.',
           machineType: 'furnace',
           toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE.furnace,
           gx: p.furnaceGx,
@@ -3542,6 +3806,8 @@ export function planStarterFactoryForEngine(
     {
       kind: 'drag_belt_line',
       label: 'Dragging Copper plate belt to Starter Hub',
+      thought:
+        'Bringing Copper plates directly to the Mall entrance lets us craft Copper cables and Electronic circuits right next to the Main Iron bus.',
       path: fullCopperPlateBelt,
       tunnels: chosenCopperRoute.tunnels.length > 0 ? chosenCopperRoute.tunnels : undefined,
       finalDirOverride: copperFinalDir,
@@ -3555,6 +3821,8 @@ export function planStarterFactoryForEngine(
     {
       kind: 'drag_belt_line',
       label: 'Dragging extendable Iron gear wheel input belt',
+      thought:
+        'Running one straight Iron input belt along the top of our Gear row lets every assembler sip plates from the same line—and you can extend this belt further later!',
       path: gearInputBelt,
       finalDirOverride: gearInputFinalDir,
     },
@@ -3573,6 +3841,8 @@ export function planStarterFactoryForEngine(
     {
       kind: 'drag_belt_line',
       label: 'Dragging extendable Iron gear wheel output belt',
+      thought:
+        'A parallel output belt catches finished Iron gear wheels from all 3 assemblers and routes them into our 50/50 Gear Splitter.',
       path: gearOutputBelt,
       finalDirOverride: gearOutputFinalDir,
     },
@@ -3585,6 +3855,8 @@ export function planStarterFactoryForEngine(
           {
             kind: 'drag_belt_line' as const,
             label: 'Dragging Iron gear wheel bus to Starter Mall',
+            thought:
+              'Carries our second Gear lane cleanly over to the Starter Mall where Transport belts and Inserters both need Iron gear wheels.',
             path: gearSplitBranchBelt,
             tunnels: gearSplitBranchTunnels.length > 0 ? gearSplitBranchTunnels : undefined,
             finalDirOverride: gearSplitBranchFinalDir,
@@ -3598,6 +3870,8 @@ export function planStarterFactoryForEngine(
     {
       kind: 'drag_belt_line',
       label: 'Dragging Main Iron plate bus to Starter Mall',
+      thought:
+        'A clean straight Iron plate bus along the bottom of the Mall supplies Electronic circuits, Inserters, and Transport belts all from one easy-to-follow line.',
       path: mainIronBusPath,
       tunnels: mainIronBusTunnels.length > 0 ? mainIronBusTunnels : undefined,
       finalDirOverride: mainIronBusFinalDir,
@@ -3717,7 +3991,8 @@ export function planStarterFactoryForEngine(
     gx: number,
     gz: number,
     toolId: TutorialElectricPoleId,
-    label: string
+    label: string,
+    thought: string
   ): PlannedPowerNode => {
     reservePoleFootprint(poleOccupiedKeys, gx, gz, toolId);
     if (Number.isFinite(poleBudget[toolId])) {
@@ -3728,6 +4003,7 @@ export function planStarterFactoryForEngine(
     targetList.push({
       kind: 'place_machine',
       label,
+      thought,
       machineType: 'chest',
       toolId,
       gx,
@@ -3821,20 +4097,24 @@ export function planStarterFactoryForEngine(
       }
       for (let bi = 0; bi < bridge.length; bi++) {
         const bp = bridge[bi];
+        const poleName = formatTutorialPoleDisplayName(bp.toolId);
         addPlannedPole(
           list,
           bp.gx,
           bp.gz,
           bp.toolId,
-          `Wiring ${formatTutorialPoleDisplayName(bp.toolId)} to ${phaseLabel}`
+          `Wiring ${poleName} to ${phaseLabel}`,
+          `Placing a ${poleName} extends copper wire from the UFO Landing Pad hub toward our ${phaseLabel} so clean power reaches every outpost.`
         );
       }
+      const coverPoleName = formatTutorialPoleDisplayName(bestPole.toolId);
       addPlannedPole(
         list,
         bestPole.gx,
         bestPole.gz,
         bestPole.toolId,
-        `Placing ${formatTutorialPoleDisplayName(bestPole.toolId)} (${phaseLabel})`
+        `Placing ${coverPoleName} (${phaseLabel})`,
+        `Placing a ${coverPoleName} right beside these ${phaseLabel} machines blankets them inside its blue power supply area so everything switches on.`
       );
     }
   }
@@ -3844,53 +4124,55 @@ export function planStarterFactoryForEngine(
       id: 'ufo_salvage_and_stone_outpost',
       title: 'Salvage UFO, Stone chest & Brick smelter',
       summary:
-        'Collect starter supplies from the UFO Landing Pad, place 2 Stone electric mining drills onto a belt feeding both a Stone iron chest and a Stone brick electric furnace -> brick belt -> Stone brick iron chest.',
+        'Goal: Gather starter gear from the UFO Landing Pad, then automate Stone and Stone bricks in one trip so raw building materials stockpile while we build the rest of the base.',
       actions: phase1Actions,
     },
     {
       id: 'iron_direct_smelting',
       title: '4 Iron smelters, Plate chest & Hub bus',
       summary:
-        'Build 4 direct-insertion Iron drill -> Electric furnace pairs first, tap their central belt with an Inserter into a single Iron plate iron chest, then route the Iron bus to the Hub Splitter.',
+        'Goal: Iron plates power almost every recipe. We pair 4 drills directly into 4 Electric furnaces (no middle belts needed), fill a handy pickup chest, and belt the rest to our Hub Splitter.',
       actions: phase2Actions,
     },
     {
       id: 'copper_direct_smelting',
       title: 'Direct-insertion Copper smelting & chest',
       summary:
-        'Build direct-insertion Copper drill -> Electric furnace smelters and route Copper plates straight to the Starter Mall and Copper iron chest.',
+        'Goal: Set up direct-insertion Copper smelters and route Copper plates straight to the Mall so Copper cables and Electronic circuits have a dedicated, unblocked supply.',
       actions: phase3Actions,
     },
     {
       id: 'extendable_gear_line',
       title: 'Extendable Iron gear wheel production line',
       summary:
-        'Branch Iron plates off the bus Splitter into an extendable 3-assembler Iron gear wheel row with parallel input and output belts.',
+        'Goal: Turn half of our Iron bus into Iron gear wheels using a neat 3-assembler modular row. Because input and output belts run parallel, you can extend this row anytime as your factory grows.',
       actions: phase4Actions,
     },
     {
       id: 'automate_belts',
       title: 'Main Iron bus & Transport belts',
       summary:
-        'Run the Main Iron plate bus alongside the gear output belt and automate Transport belts into a capped Iron chest.',
+        'Goal: Run a straight Main Iron plate bus along the bottom of the Starter Mall so Transport belts craft automatically from Iron plates and Gears into a capped Iron chest.',
       actions: phase5Actions,
     },
     {
       id: 'automate_inserters',
       title: 'Automate Electronic circuits & Inserters',
       summary:
-        'Sweep West-to-East across Copper cables, Electronic circuits, and Inserters using clean direct insertion between assembling machines.',
+        'Goal: Chain Copper cables -> Electronic circuits -> Inserters using direct insertion between assemblers, keeping bulky Copper cables off the belts and automating Inserters for expansion.',
       actions: phase6Actions,
     },
     {
       id: 'verify_live_factory',
       title: 'Starter Factory Online',
       summary:
-        'Step back and watch Iron gear wheels, Transport belts, Inserters, and Stone bricks flow into their Iron chests.',
+        'Goal: Step back, watch ore smelt and flow down the belts, and confirm Iron gear wheels, Transport belts, Inserters, and Stone bricks all reach their chests cleanly.',
       actions: [
         {
           kind: 'verify_output',
           label: 'Waiting for Iron gear wheels, Transport belts & Inserters to reach Iron chests',
+          thought:
+            'Every machine is wired and running! Let us stand back and watch the full chain—from ore drills to smelters to assemblers—deliver finished parts into our pickup chests.',
           standTile,
           chestTiles: outputChests,
         },
