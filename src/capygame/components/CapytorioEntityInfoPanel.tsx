@@ -399,6 +399,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           : m.inserterReach === 2
             ? '2-Tile'
             : m.status;
+      } else if (m.variantItemId === 'pipe_to_ground') {
+        compactStat = m.undergroundPipePartner
+          ? `Linked ${m.undergroundPipePartner.spanTiles}t ${DIR_LABELS[m.undergroundPipePartner.dir]}`
+          : 'Unpaired';
       } else if (m.type === 'chest' && m.isStorageChest !== false) {
         const cap =
           m.chestCapacityItems ??
@@ -1050,6 +1054,23 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     data-testid="capytorio-info-fluid-boxes"
                     className="pt-1 border-t border-[#242730] space-y-1"
                   >
+                    {m.variantItemId === 'pipe_to_ground' && (
+                      <div
+                        data-testid="capytorio-info-ug-pipe-partner"
+                        className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums"
+                      >
+                        <span className="text-[#9aa0ac]">Linked Pipe</span>
+                        {m.undergroundPipePartner ? (
+                          <span className="text-[#fbbf24] font-semibold truncate">
+                            ({m.undergroundPipePartner.gx}, {m.undergroundPipePartner.gz}) ·{' '}
+                            {m.undergroundPipePartner.spanTiles}t{' '}
+                            {DIR_LABELS[m.undergroundPipePartner.dir]}
+                          </span>
+                        ) : (
+                          <span className="text-[#8e95a2]">Unpaired</span>
+                        )}
+                      </div>
+                    )}
                     {m.fluidBoxes.map((fb) => {
                       const pct =
                         fb.capacity > 0

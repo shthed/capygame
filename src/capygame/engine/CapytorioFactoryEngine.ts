@@ -564,6 +564,12 @@ export interface CapytorioInspectedMachineDetail {
   accumulatorCapacityMj?: number;
   fluidBoxes?: CapytorioFluidBoxUiSnapshot[];
   hasSteamConnection?: boolean;
+  undergroundPipePartner?: {
+    gx: number;
+    gz: number;
+    spanTiles: number;
+    dir: CapytorioDirection;
+  } | null;
   recipeId?: CapytorioRecipeId;
   recipeName?: string;
   craftProgress: number;
@@ -9345,6 +9351,10 @@ export class CapytorioFactoryEngine {
       const poleSupplyTiles = poleSpec ? Math.round(poleSpec.supplyAreaDistance * 2) : 0;
       this.ensureFluidNetworkSynced();
       const fluidBoxSnaps = this.fluidNetwork.getMachineFluidSnapshots(machine.id);
+      const ugPartner =
+        machine.variantItemId === 'pipe_to_ground'
+          ? this.fluidNetwork.getUndergroundPipePartner(machine.id)
+          : undefined;
 
       machineDetail = {
         gx: machine.gx,
@@ -9371,6 +9381,17 @@ export class CapytorioFactoryEngine {
           machine.variantItemId === 'accumulator' ? CAPYTORIO_ACCUMULATOR_CAPACITY_MJ : undefined,
         fluidBoxes: fluidBoxSnaps.length > 0 ? fluidBoxSnaps : undefined,
         hasSteamConnection: machine.hasSteamConnection ? true : undefined,
+        undergroundPipePartner:
+          machine.variantItemId === 'pipe_to_ground'
+            ? ugPartner
+              ? {
+                  gx: ugPartner.partnerGx,
+                  gz: ugPartner.partnerGz,
+                  spanTiles: ugPartner.spanTiles,
+                  dir: ugPartner.dir,
+                }
+              : null
+            : undefined,
         recipeId: machine.recipeId,
         recipeName: recipeMeta?.name,
         craftProgress: +machine.craftProgress.toFixed(2),

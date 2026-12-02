@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_TILE_SIZE,
+  getCapytorioFootprint,
   isCapytorioFluidEntityVariant,
   type CapytorioDirection,
 } from '../CapytorioData';
@@ -14,7 +15,13 @@ import {
   resolveCapytorioPlaceableSpec,
   type CapytorioFactoryEngine,
 } from '../CapytorioFactoryEngine';
-import { getMachineFluidBoxTemplates } from './CapytorioFluidNetwork';
+import {
+  createUndergroundPipeFocusScratch,
+  getMachineFluidBoxTemplates,
+  resolveFluidHighlightColorHex,
+  resolveUndergroundPipeFocus,
+  type UndergroundPipeFocusState,
+} from './CapytorioFluidNetwork';
 
 const MAX_PIPES = 2048;
 const MAX_PIPE_ARMS = 4096;
@@ -24,6 +31,8 @@ const DASHES_PER_LINK = 6;
 const MAX_LINK_VERTS = MAX_UNDERGROUND_LINKS * DASHES_PER_LINK * 2;
 const MAX_PREVIEW_VERTS = DASHES_PER_LINK * 2;
 const MAX_PORT_ARROWS = 768;
+const MAX_NETWORK_TILES = 2048;
+const MAX_NETWORK_TUNNEL_DASHES = 2048;
 
 const PIPE_CENTER_Y = 0.54;
 const HALF_TILE = CAPYTORIO_TILE_SIZE * 0.5;
@@ -33,7 +42,11 @@ const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _color = new THREE.Color();
+const _highlightColor = new THREE.Color();
+const _partnerColor = new THREE.Color();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _flatQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI * 0.5, 0, 0));
+const _seenNetworkMachineIds = new Set<number>();
 
 // Direction quaternions for pipe arms (geometry aligned along -Z = dir 0 North)
 const ARM_QUATS: readonly THREE.Quaternion[] = [
@@ -163,8 +176,41 @@ export class CapytorioFluidPipeRenderer {
   private readonly heatArmGlowGeo: THREE.BufferGeometry;
   private readonly heatArmGlowMesh: THREE.InstancedMesh;
 
+  // Fluid network highlight & connected underground pipe partner overlays (zero per-frame allocs)
+  private readonly networkTileGeo: THREE.BufferGeometry;
+  private readonly networkTileMat: THREE.MeshBasicMaterial;
+  private readonly networkTileMesh: THREE.InstancedMesh;
+
+  private readonly networkHubGlowGeo: THREE.BufferGeometry;
+  private readonly networkArmGlowGeo: THREE.BufferGeometry;
+  private readonly networkConduitMat: THREE.MeshBasicMaterial;
+  private readonly networkHubGlowMesh: THREE.InstancedMesh;
+  private readonly networkArmGlowMesh: THREE.InstancedMesh;
+
+  private readonly networkTunnelDashGeo: THREE.BufferGeometry;
+  private readonly networkTunnelDashMat: THREE.MeshBasicMaterial;
+  private readonly networkTunnelDashMesh: THREE.InstancedMesh;
+
+  private readonly partnerRingGeo: THREE.BufferGeometry;
+  private readonly partnerRingMat: THREE.MeshBasicMaterial;
+  private readonly partnerRingMesh: THREE.Mesh;
+
+  private readonly partnerBeaconGeo: THREE.BufferGeometry;
+  private readonly partnerBeaconMat: THREE.MeshBasicMaterial;
+  private readonly partnerBeaconMesh: THREE.Mesh;
+
+  private readonly partnerPointerMat: THREE.MeshBasicMaterial;
+  private readonly partnerPointerMesh: THREE.Mesh;
+
+  public readonly activeFocus: UndergroundPipeFocusState = createUndergroundPipeFocusScratch();
+  public highlightedTileCount = 0;
+  public highlightedConduitCount = 0;
+  public highlightedTunnelDashCount = 0;
+  public partnerHighlightVisible = false;
+
   constructor() {
     this.root.name = 'CapytorioFluidPipeRoot';
+    this.root.userData.ignoreCameraFade = true;
 
     // 1. Central pipe hub (octagonal iron manifold body + ground pedestal)
     this.hubGeo = new THREE.CylinderGeometry(0.44, 0.48, 0.72, 10);
@@ -303,13 +349,131 @@ export class CapytorioFluidPipeRenderer {
     this.heatArmGlowMesh.count = 0;
     this.heatArmGlowMesh.frustumCulled = false;
     this.root.add(this.heatArmGlowMesh);
+
+    // 10. Highlighted fluid network ground footprint pads (zero-allocation InstancedMesh)
+    this.networkTileGeo = new THREE.PlaneGeometry(1, 1);
+    this.networkTileMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.networkTileMesh = new THREE.InstancedMesh(
+      this.networkTileGeo,
+      this.networkTileMat,
+      MAX_NETWORK_TILES
+    );
+    this.networkTileMesh.count = 0;
+    this.networkTileMesh.frustumCulled = false;
+    this.networkTileMesh.renderOrder = 6;
+    this.networkTileMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.networkTileMesh);
+
+    // 11. Highlighted fluid network glowing pipe hub caps & arm spines
+    this.networkHubGlowGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.08, 12);
+    this.networkHubGlowGeo.translate(0, 0.98, 0);
+    this.networkArmGlowGeo = new THREE.BoxGeometry(0.32, 0.07, HALF_TILE + 0.06);
+    this.networkArmGlowGeo.translate(0, 0.89, -HALF_TILE * 0.5);
+    this.networkConduitMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    this.networkHubGlowMesh = new THREE.InstancedMesh(
+      this.networkHubGlowGeo,
+      this.networkConduitMat,
+      MAX_NETWORK_TILES
+    );
+    this.networkHubGlowMesh.count = 0;
+    this.networkHubGlowMesh.frustumCulled = false;
+    this.networkHubGlowMesh.renderOrder = 8;
+    this.networkHubGlowMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.networkHubGlowMesh);
+
+    this.networkArmGlowMesh = new THREE.InstancedMesh(
+      this.networkArmGlowGeo,
+      this.networkConduitMat,
+      MAX_PIPE_ARMS
+    );
+    this.networkArmGlowMesh.count = 0;
+    this.networkArmGlowMesh.frustumCulled = false;
+    this.networkArmGlowMesh.renderOrder = 8;
+    this.networkArmGlowMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.networkArmGlowMesh);
+
+    // 12. Solid 3D glowing dashes along highlighted underground pipe spans
+    this.networkTunnelDashGeo = new THREE.BoxGeometry(0.3, 0.09, 0.84);
+    this.networkTunnelDashMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    this.networkTunnelDashMesh = new THREE.InstancedMesh(
+      this.networkTunnelDashGeo,
+      this.networkTunnelDashMat,
+      MAX_NETWORK_TUNNEL_DASHES
+    );
+    this.networkTunnelDashMesh.count = 0;
+    this.networkTunnelDashMesh.frustumCulled = false;
+    this.networkTunnelDashMesh.renderOrder = 9;
+    this.networkTunnelDashMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.networkTunnelDashMesh);
+
+    // 13. Connected partner underground pipe halo ring, vertical beacon collar & directional chevron
+    this.partnerRingGeo = new THREE.RingGeometry(0.96, 1.38, 32);
+    this.partnerRingGeo.rotateX(-Math.PI * 0.5);
+    this.partnerRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.partnerRingMesh = new THREE.Mesh(this.partnerRingGeo, this.partnerRingMat);
+    this.partnerRingMesh.visible = false;
+    this.partnerRingMesh.renderOrder = 10;
+    this.partnerRingMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.partnerRingMesh);
+
+    this.partnerBeaconGeo = new THREE.CylinderGeometry(0.92, 1.12, 1.45, 24, 1, true);
+    this.partnerBeaconGeo.translate(0, 0.725, 0);
+    this.partnerBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.partnerBeaconMesh = new THREE.Mesh(this.partnerBeaconGeo, this.partnerBeaconMat);
+    this.partnerBeaconMesh.visible = false;
+    this.partnerBeaconMesh.renderOrder = 10;
+    this.partnerBeaconMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.partnerBeaconMesh);
+
+    this.partnerPointerMat = new THREE.MeshBasicMaterial({
+      map: this.arrowTex,
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.partnerPointerMesh = new THREE.Mesh(this.arrowGeo, this.partnerPointerMat);
+    this.partnerPointerMesh.visible = false;
+    this.partnerPointerMesh.renderOrder = 11;
+    this.partnerPointerMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.partnerPointerMesh);
   }
 
   public sync(
     engine: CapytorioFactoryEngine,
     camX: number,
     camZ: number,
-    maxVisibleDist: number
+    maxVisibleDist: number,
+    timeSec: number = 0
   ): void {
     engine.ensureFluidNetworkSynced();
     engine.ensureHeatNetworkSynced();
@@ -656,12 +820,6 @@ export class CapytorioFluidPipeRenderer {
       this.windowMesh.instanceColor.needsUpdate = true;
     }
 
-    this.arrowMesh.count = arrowCount;
-    this.arrowMesh.instanceMatrix.needsUpdate = true;
-    if (this.arrowMesh.instanceColor) {
-      this.arrowMesh.instanceColor.needsUpdate = true;
-    }
-
     this.heatHubMesh.count = heatHubCount;
     this.heatHubMesh.instanceMatrix.needsUpdate = true;
 
@@ -680,7 +838,7 @@ export class CapytorioFluidPipeRenderer {
       this.heatArmGlowMesh.instanceColor.needsUpdate = true;
     }
 
-    // 4. Existing underground pipe connector dashed lines
+    // 4. Existing underground pipe connector dashed lines (Alt-mode / holding fluid tool)
     let linkVerts = 0;
     if (showPortOverlays) {
       const links = fluidNet.undergroundLinks;
@@ -700,11 +858,7 @@ export class CapytorioFluidPipeRenderer {
           0.32,
           bz
         );
-        if (link.fluidId) {
-          _color.setHex(CAPYTORIO_FLUID_SPECS[link.fluidId].colorHex);
-        } else {
-          _color.setHex(0x38bdf8);
-        }
+        _color.setHex(resolveFluidHighlightColorHex(link.fluidId));
         for (let vIdx = linkVerts; vIdx < nextVerts; vIdx++) {
           const ci = vIdx * 3;
           this.linkColors[ci] = _color.r;
@@ -720,19 +874,161 @@ export class CapytorioFluidPipeRenderer {
       (this.linkGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // 5. Hover preview partner link when placing `pipe_to_ground`
+    // 5. Underground pipe selection / hover / placement preview:
+    //    highlight entire connected fluid network segment + clearly show the connected partner pipe.
+    const inspectedMachine = engine.inspectedKey
+      ? engine.machines.get(engine.inspectedKey) ?? null
+      : null;
+    const hoveredMachine = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz) ?? null;
+    const focus = resolveUndergroundPipeFocus(
+      engine.selectedTool,
+      engine.hoveredGx,
+      engine.hoveredGz,
+      engine.selectedDir,
+      inspectedMachine,
+      hoveredMachine,
+      fluidNet,
+      this.activeFocus
+    );
+
+    let netTileCount = 0;
+    let netHubCount = 0;
+    let netArmCount = 0;
+    let netDashCount = 0;
     let previewVerts = 0;
-    if (engine.selectedTool === 'pipe_to_ground') {
-      const partner = fluidNet.findUndergroundPipePartnerPreview(
-        engine.hoveredGx,
-        engine.hoveredGz,
-        engine.selectedDir
-      );
-      if (partner) {
-        const ax = capytorioGridToWorldX(engine.hoveredGx);
-        const az = capytorioGridToWorldZ(engine.hoveredGz);
-        const bx = capytorioGridToWorldX(partner.bx);
-        const bz = capytorioGridToWorldZ(partner.bz);
+
+    if (focus.active) {
+      const highlightHex = resolveFluidHighlightColorHex(focus.fluidId);
+      _highlightColor.setHex(highlightHex);
+      const pulse01 = 0.5 + 0.5 * Math.sin(timeSec * 4.5);
+      this.networkTileMat.opacity = 0.24 + pulse01 * 0.14;
+
+      // 5a. Highlight every fluid machine, pipe hub/arm & connected port in the active segment
+      if (focus.segmentId > 0) {
+        _seenNetworkMachineIds.clear();
+        const segBoxes = fluidNet.getSegmentBoxes(focus.segmentId);
+        for (let bi = 0; bi < segBoxes.length; bi++) {
+          const box = segBoxes[bi];
+          const m = box.machine;
+          const v = m.variantItemId;
+
+          if (!_seenNetworkMachineIds.has(m.id)) {
+            _seenNetworkMachineIds.add(m.id);
+            const fp = getCapytorioFootprint(m.type, v, m.dir);
+            const cx = capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5);
+            const cz = capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5);
+            const dxC = cx - camX;
+            const dzC = cz - camZ;
+            if (dxC * dxC + dzC * dzC <= maxDistSq) {
+              if (netTileCount < MAX_NETWORK_TILES) {
+                _pos.set(cx, 0.13, cz);
+                _scale.set(
+                  fp.width * CAPYTORIO_TILE_SIZE - 0.12,
+                  fp.height * CAPYTORIO_TILE_SIZE - 0.12,
+                  1
+                );
+                _mat4.compose(_pos, _flatQuat, _scale);
+                this.networkTileMesh.setMatrixAt(netTileCount, _mat4);
+                this.networkTileMesh.setColorAt(netTileCount, _highlightColor);
+                netTileCount++;
+              }
+
+              if (v === 'pipe' || v === 'pipe_to_ground') {
+                const wx = capytorioGridToWorldX(m.gx);
+                const wz = capytorioGridToWorldZ(m.gz);
+                if (netHubCount < MAX_NETWORK_TILES) {
+                  _pos.set(wx, 0, wz);
+                  _quat.identity();
+                  _scale.set(1, 1, 1);
+                  _mat4.compose(_pos, _quat, _scale);
+                  this.networkHubGlowMesh.setMatrixAt(netHubCount, _mat4);
+                  this.networkHubGlowMesh.setColorAt(netHubCount, _highlightColor);
+                  netHubCount++;
+                }
+                const mask = fluidNet.getPipeNeighborMask(m.id);
+                for (let dir = 0; dir < 4; dir++) {
+                  if ((mask & (1 << dir)) === 0) continue;
+                  if (netArmCount >= MAX_PIPE_ARMS) break;
+                  _pos.set(wx, 0, wz);
+                  _scale.set(1, 1, 1);
+                  _mat4.compose(_pos, ARM_QUATS[dir], _scale);
+                  this.networkArmGlowMesh.setMatrixAt(netArmCount, _mat4);
+                  this.networkArmGlowMesh.setColorAt(netArmCount, _highlightColor);
+                  netArmCount++;
+                }
+              }
+            }
+          }
+
+          // Reveal connected fluid ports of buildings in this segment even when Alt-mode is off
+          if (!showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS) {
+            const portHex = box.filterFluidId
+              ? resolveFluidHighlightColorHex(box.filterFluidId)
+              : highlightHex;
+            _color.setHex(portHex);
+            for (let pi = 0; pi < box.ports.length; pi++) {
+              if (arrowCount >= MAX_PORT_ARROWS) break;
+              const p = box.ports[pi];
+              const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
+              const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
+              const arrowDir: CapytorioDirection =
+                box.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
+              _pos.set(px, 0.17, pz);
+              _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
+              _quat.setFromEuler(_euler);
+              _scale.set(1.06, 1.06, 1.06);
+              _mat4.compose(_pos, _quat, _scale);
+              this.arrowMesh.setMatrixAt(arrowCount, _mat4);
+              this.arrowMesh.setColorAt(arrowCount, _color);
+              arrowCount++;
+            }
+          }
+        }
+
+        // 5b. Solid 3D dashes for any secondary underground pipe spans in the same fluid network
+        const links = fluidNet.undergroundLinks;
+        for (let i = 0; i < links.length; i++) {
+          const link = links[i];
+          if (fluidNet.getPrimarySegmentIdForMachine(link.machineIdA) !== focus.segmentId) {
+            continue;
+          }
+          // Skip the active focus pair here; it gets bright amber-gold hero dashes below
+          if (
+            focus.hasPartner &&
+            focus.sourceMachineId >= 0 &&
+            ((link.machineIdA === focus.sourceMachineId &&
+              link.machineIdB === focus.partnerMachineId) ||
+              (link.machineIdB === focus.sourceMachineId &&
+                link.machineIdA === focus.partnerMachineId))
+          ) {
+            continue;
+          }
+          const span = Math.abs(link.bx - link.ax) + Math.abs(link.bz - link.az);
+          const dashCount = Math.max(2, Math.min(18, span * 2));
+          const ax = capytorioGridToWorldX(link.ax);
+          const az = capytorioGridToWorldZ(link.az);
+          const bx = capytorioGridToWorldX(link.bx);
+          const bz = capytorioGridToWorldZ(link.bz);
+          for (let d = 0; d < dashCount; d++) {
+            if (netDashCount >= MAX_NETWORK_TUNNEL_DASHES) break;
+            const t = 0.08 + ((d + 0.5) / dashCount) * 0.84;
+            _pos.set(ax + (bx - ax) * t, 0.36, az + (bz - az) * t);
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, ARM_QUATS[link.dirA], _scale);
+            this.networkTunnelDashMesh.setMatrixAt(netDashCount, _mat4);
+            this.networkTunnelDashMesh.setColorAt(netDashCount, _highlightColor);
+            netDashCount++;
+          }
+        }
+      }
+
+      // 5c. Hero highlight for the directly connected partner underground pipe + animated tunnel dashes
+      if (focus.hasPartner) {
+        const ax = capytorioGridToWorldX(focus.sourceGx);
+        const az = capytorioGridToWorldZ(focus.sourceGz);
+        const bx = capytorioGridToWorldX(focus.partnerGx);
+        const bz = capytorioGridToWorldZ(focus.partnerGz);
+
         previewVerts = writeDashedSegment(
           this.previewPositions,
           0,
@@ -743,15 +1039,95 @@ export class CapytorioFluidPipeRenderer {
           0.42,
           bz
         );
-        this.previewMat.color.setHex(
-          partner.fluidId ? CAPYTORIO_FLUID_SPECS[partner.fluidId].colorHex : 0x38bdf8
-        );
+        this.previewMat.color.setHex(0xfbbf24);
+
+        const dashCount = Math.max(2, Math.min(18, focus.spanTiles * 2));
+        const phase = (timeSec * 0.9) % 1;
+        _partnerColor.setHex(0xfbbf24);
+        for (let d = 0; d < dashCount; d++) {
+          if (netDashCount >= MAX_NETWORK_TUNNEL_DASHES) break;
+          const t = 0.07 + ((d + phase) / dashCount) * 0.86;
+          _pos.set(ax + (bx - ax) * t, 0.44, az + (bz - az) * t);
+          _scale.set(1.42, 1.35, 1.05);
+          _mat4.compose(_pos, ARM_QUATS[focus.sourceDir], _scale);
+          this.networkTunnelDashMesh.setMatrixAt(netDashCount, _mat4);
+          this.networkTunnelDashMesh.setColorAt(netDashCount, _partnerColor);
+          netDashCount++;
+        }
+
+        const ringPulse = 1.0 + Math.sin(timeSec * 6.0) * 0.08;
+        this.partnerRingMesh.position.set(bx, 0.17, bz);
+        this.partnerRingMesh.scale.set(ringPulse, 1, ringPulse);
+        this.partnerRingMesh.visible = true;
+
+        this.partnerBeaconMesh.position.set(bx, 0.12, bz);
+        this.partnerBeaconMesh.scale.set(ringPulse, 1, ringPulse);
+        this.partnerBeaconMat.opacity = 0.28 + Math.sin(timeSec * 6.0) * 0.08;
+        this.partnerBeaconMesh.visible = true;
+
+        this.partnerPointerMesh.position.set(bx, 1.68 + Math.sin(timeSec * 5.0) * 0.12, bz);
+        _euler.set(-Math.PI * 0.5, -focus.partnerDir * (Math.PI * 0.5), 0, 'YXZ');
+        this.partnerPointerMesh.quaternion.setFromEuler(_euler);
+        this.partnerPointerMesh.scale.set(1.25, 1.25, 1.25);
+        this.partnerPointerMesh.visible = true;
+      } else {
+        this.partnerRingMesh.visible = false;
+        this.partnerBeaconMesh.visible = false;
+        this.partnerPointerMesh.visible = false;
+      }
+    } else {
+      this.partnerRingMesh.visible = false;
+      this.partnerBeaconMesh.visible = false;
+      this.partnerPointerMesh.visible = false;
+    }
+
+    this.arrowMesh.count = arrowCount;
+    this.arrowMesh.instanceMatrix.needsUpdate = true;
+    if (this.arrowMesh.instanceColor) {
+      this.arrowMesh.instanceColor.needsUpdate = true;
+    }
+
+    this.networkTileMesh.count = netTileCount;
+    if (netTileCount > 0) {
+      this.networkTileMesh.instanceMatrix.needsUpdate = true;
+      if (this.networkTileMesh.instanceColor) {
+        this.networkTileMesh.instanceColor.needsUpdate = true;
       }
     }
+
+    this.networkHubGlowMesh.count = netHubCount;
+    if (netHubCount > 0) {
+      this.networkHubGlowMesh.instanceMatrix.needsUpdate = true;
+      if (this.networkHubGlowMesh.instanceColor) {
+        this.networkHubGlowMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    this.networkArmGlowMesh.count = netArmCount;
+    if (netArmCount > 0) {
+      this.networkArmGlowMesh.instanceMatrix.needsUpdate = true;
+      if (this.networkArmGlowMesh.instanceColor) {
+        this.networkArmGlowMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    this.networkTunnelDashMesh.count = netDashCount;
+    if (netDashCount > 0) {
+      this.networkTunnelDashMesh.instanceMatrix.needsUpdate = true;
+      if (this.networkTunnelDashMesh.instanceColor) {
+        this.networkTunnelDashMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
     this.previewGeo.setDrawRange(0, previewVerts);
     if (previewVerts > 0) {
       (this.previewGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
+
+    this.highlightedTileCount = netTileCount;
+    this.highlightedConduitCount = netHubCount + netArmCount;
+    this.highlightedTunnelDashCount = netDashCount;
+    this.partnerHighlightVisible = this.partnerRingMesh.visible;
   }
 
   public dispose(): void {
@@ -775,5 +1151,17 @@ export class CapytorioFluidPipeRenderer {
     this.heatCoreGeo.dispose();
     this.heatCoreMat.dispose();
     this.heatArmGlowGeo.dispose();
+    this.networkTileGeo.dispose();
+    this.networkTileMat.dispose();
+    this.networkHubGlowGeo.dispose();
+    this.networkArmGlowGeo.dispose();
+    this.networkConduitMat.dispose();
+    this.networkTunnelDashGeo.dispose();
+    this.networkTunnelDashMat.dispose();
+    this.partnerRingGeo.dispose();
+    this.partnerRingMat.dispose();
+    this.partnerBeaconGeo.dispose();
+    this.partnerBeaconMat.dispose();
+    this.partnerPointerMat.dispose();
   }
 }

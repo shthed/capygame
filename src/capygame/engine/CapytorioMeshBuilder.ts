@@ -4780,7 +4780,7 @@ export class Capytorio3DRenderer {
     const showFluidPipes = altitudeRadius <= 340;
     this.fluidPipeRenderer.root.visible = showFluidPipes;
     if (showFluidPipes) {
-      this.fluidPipeRenderer.sync(engine, camX, camZ, 340);
+      this.fluidPipeRenderer.sync(engine, camX, camZ, 340, timeSec);
     }
 
     // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots

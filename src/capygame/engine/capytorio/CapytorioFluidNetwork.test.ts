@@ -32,6 +32,7 @@ import {
   isValidOffshorePumpShoreline,
   oppositeFluidDir,
   portEdgeKey,
+  resolveFluidHighlightColorHex,
   resolveOffshorePumpAutoDir,
 } from './CapytorioFluidNetwork.ts';
 import { buildDedicatedVariantModel } from './CapytorioVariantModels.ts';
@@ -1376,6 +1377,191 @@ test('Factorio 2.1.26 1:10 water-to-steam ratio: Boiler consumes 6/s Water -> 60
   assert.ok(
     Math.abs((hxSteamSeg?.temperature ?? 0) - 500) < 0.01,
     `Heat exchanger steam temperature must be 500 C, got ${hxSteamSeg?.temperature}`
+  );
+});
+
+test('Selecting an underground pipe highlights its fluid network segment and shows its connected partner pipe', () => {
+  // 1. Highlight color helper lifts empty networks to cyan and dark crude oil to luminous violet
+  assert.equal(resolveFluidHighlightColorHex(null), 0x38bdf8);
+  assert.equal(resolveFluidHighlightColorHex('crude_oil'), 0xa855f7);
+  assert.equal(resolveFluidHighlightColorHex('water'), CAPYTORIO_FLUID_SPECS.water.colorHex);
+
+  const engine = new CapytorioFactoryEngine();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    pipe: 30,
+    pipe_to_ground: 12,
+    storage_tank: 2,
+  });
+
+  // Build Network A (6 entities):
+  // pipe(10,10) -> ugA1(11,10, dir=1 East) === ugA2(15,10, dir=3 West) -> pipe(16,10)
+  //             -> ugA3(17,10, dir=1 East) === ugA4(20,10, dir=3 West)
+  assert.equal(engine.placeMachine('pipe', 10, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 11, 10, 1).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 15, 10, 3).ok, true);
+  assert.equal(engine.placeMachine('pipe', 16, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 17, 10, 1).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 20, 10, 3).ok, true);
+
+  // Build disconnected Network B (2 entities) nearby so we confirm highlight isolation:
+  assert.equal(engine.placeMachine('pipe', 10, 14, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 11, 14, 1).ok, true); // unpaired!
+
+  engine.ensureFluidNetworkSynced();
+  const ugA1 = engine.getMachineAt(11, 10);
+  const ugA2 = engine.getMachineAt(15, 10);
+  const ugUnpaired = engine.getMachineAt(11, 14);
+  assert.ok(ugA1 && ugA2 && ugUnpaired);
+
+  const segA = engine.fluidNetwork.getPrimarySegmentIdForMachine(ugA1.id);
+  const segB = engine.fluidNetwork.getPrimarySegmentIdForMachine(ugUnpaired.id);
+  assert.ok(segA > 0 && segB > 0 && segA !== segB);
+  assert.equal(engine.fluidNetwork.getSegmentBoxes(segA).length, 6);
+  assert.equal(engine.fluidNetwork.getSegmentBoxes(segB).length, 2);
+
+  // Inject water into Network A so highlight uses water fluid metadata
+  engine.fluidNetwork.pushFluidToSegment(segA, 'water', 250, 15);
+
+  // Verify symmetric partner lookup
+  const partnerOfA1 = engine.fluidNetwork.getUndergroundPipePartner(ugA1.id);
+  assert.ok(partnerOfA1);
+  assert.equal(partnerOfA1.partnerMachineId, ugA2.id);
+  assert.equal(partnerOfA1.partnerGx, 15);
+  assert.equal(partnerOfA1.partnerGz, 10);
+  assert.equal(partnerOfA1.spanTiles, 4);
+  assert.equal(partnerOfA1.dir, 1);
+
+  const partnerOfA2 = engine.fluidNetwork.getUndergroundPipePartner(ugA2.id);
+  assert.ok(partnerOfA2);
+  assert.equal(partnerOfA2.partnerMachineId, ugA1.id);
+  assert.equal(partnerOfA2.partnerGx, 11);
+  assert.equal(partnerOfA2.partnerGz, 10);
+  assert.equal(partnerOfA2.spanTiles, 4);
+  assert.equal(partnerOfA2.dir, 3);
+
+  assert.equal(engine.fluidNetwork.getUndergroundPipePartner(ugUnpaired.id), null);
+
+  // Verify inspectTileSnapshot carries undergroundPipePartner for paired & unpaired pipes
+  const snapA1 = engine.inspectTileSnapshot(11, 10);
+  assert.deepEqual(snapA1.machine?.undergroundPipePartner, {
+    gx: 15,
+    gz: 10,
+    spanTiles: 4,
+    dir: 1,
+  });
+  const snapUnpaired = engine.inspectTileSnapshot(11, 14);
+  assert.equal(snapUnpaired.machine?.undergroundPipePartner, null);
+
+  // Verify 3D FluidPipeRenderer highlights ONLY Network A + shows partner ring at (15, 10) even with Alt-mode OFF
+  const renderer = new Capytorio3DRenderer();
+  try {
+    engine.altModeEnabled = false;
+    engine.selectedTool = 'mine';
+    engine.inspectTileAt(11, 10);
+    // Move cursor far away to ensure inspected underground pipe stays pinned
+    engine.hoveredGx = 2;
+    engine.hoveredGz = 2;
+
+    const camX = capytorioGridToWorldX(15);
+    const camZ = capytorioGridToWorldZ(10);
+    renderer.sync(engine, camX, camZ, 0.016, 1.25, true, 26);
+
+    const fpr = renderer.fluidPipeRenderer;
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'selected');
+    assert.equal(fpr.activeFocus.segmentId, segA);
+    assert.equal(fpr.activeFocus.fluidId, 'water');
+    assert.equal(fpr.activeFocus.hasPartner, true);
+    assert.equal(fpr.activeFocus.partnerGx, 15);
+    assert.equal(fpr.activeFocus.partnerGz, 10);
+    assert.equal(
+      fpr.highlightedTileCount,
+      6,
+      'Only the 6 entities in Network A must be highlighted (Network B excluded)'
+    );
+    assert.ok(fpr.highlightedConduitCount >= 6, 'Pipe & underground pipe conduit spines must glow');
+    assert.equal(
+      fpr.highlightedTunnelDashCount,
+      4 * 2 + 3 * 2,
+      'Both underground spans in Network A (4-tile active pair + 3-tile secondary pair) must show 3D dashes'
+    );
+    assert.equal(fpr.partnerHighlightVisible, true);
+
+    const partnerRing = (fpr as unknown as { partnerRingMesh: THREE.Mesh }).partnerRingMesh;
+    assert.equal(partnerRing.visible, true);
+    assert.ok(Math.abs(partnerRing.position.x - capytorioGridToWorldX(15)) < 1e-4);
+    assert.ok(Math.abs(partnerRing.position.z - capytorioGridToWorldZ(10)) < 1e-4);
+
+    // Selecting the unpaired underground pipe highlights Network B (2 tiles) with NO partner beacon
+    engine.inspectTileAt(11, 14);
+    renderer.sync(engine, camX, camZ, 0.016, 1.5, true, 26);
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'selected');
+    assert.equal(fpr.activeFocus.segmentId, segB);
+    assert.equal(fpr.activeFocus.hasPartner, false);
+    assert.equal(fpr.highlightedTileCount, 2);
+    assert.equal(fpr.partnerHighlightVisible, false);
+
+    // Placement preview: holding `pipe_to_ground` aligned with unpaired (11,14, dir=1 East) from (16,14, dir=3 West)
+    // highlights Network B and shows the existing partner at (11,14)
+    engine.clearInspection();
+    engine.selectedTool = 'pipe_to_ground';
+    engine.selectedDir = 3; // West toward (11, 14)
+    engine.hoveredGx = 16;
+    engine.hoveredGz = 14;
+    renderer.sync(engine, camX, camZ, 0.016, 2.0, true, 26);
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'placement_preview');
+    assert.equal(fpr.activeFocus.segmentId, segB);
+    assert.equal(fpr.activeFocus.hasPartner, true);
+    assert.equal(fpr.activeFocus.partnerGx, 11);
+    assert.equal(fpr.activeFocus.partnerGz, 14);
+    assert.equal(fpr.highlightedTileCount, 2);
+    assert.equal(fpr.partnerHighlightVisible, true);
+    assert.ok(Math.abs(partnerRing.position.x - capytorioGridToWorldX(11)) < 1e-4);
+    assert.ok(Math.abs(partnerRing.position.z - capytorioGridToWorldZ(14)) < 1e-4);
+
+    // Interrupting same-direction pipe blocks partner preview
+    assert.equal(engine.placeMachine('pipe_to_ground', 14, 14, 3).ok, true);
+    engine.ensureFluidNetworkSynced();
+    assert.equal(
+      engine.fluidNetwork.findUndergroundPipePartnerPreview(16, 14, 3),
+      null,
+      'Same-direction interrupting underground pipe at (14,14) must block preview from (16,14) to (11,14)'
+    );
+
+    // Clearing selection & switching off fluid tool clears all highlights cleanly
+    engine.clearInspection();
+    engine.selectedTool = 'mine';
+    engine.hoveredGx = 2;
+    engine.hoveredGz = 2;
+    renderer.sync(engine, camX, camZ, 0.016, 2.5, true, 26);
+    assert.equal(fpr.activeFocus.active, false);
+    assert.equal(fpr.highlightedTileCount, 0);
+    assert.equal(fpr.highlightedConduitCount, 0);
+    assert.equal(fpr.highlightedTunnelDashCount, 0);
+    assert.equal(fpr.partnerHighlightVisible, false);
+  } finally {
+    renderer.dispose();
+  }
+
+  // Verify HUD & Entity Info Panel render connected partner readouts
+  const infoPanelSrc = readFileSync(
+    resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  const hudSrc = readFileSync(
+    resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    infoPanelSrc.includes('data-testid="capytorio-info-ug-pipe-partner"'),
+    'CapytorioEntityInfoPanel must render linked underground pipe readout'
+  );
+  assert.ok(
+    hudSrc.includes('data-testid="capytorio-modal-ug-pipe-partner"'),
+    'CapytorioHud full inspector modal must render linked underground pipe readout'
   );
 });
 

@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.47.0] - 2026-12-02
+
+- Added Capytorio underground pipe (`Pipe to ground`) fluid network highlighting and connected partner pipe visualization (`CapytorioFluidNetwork.ts`, `CapytorioFluidPipeRenderer.ts`, `CapytorioMeshBuilder.ts`, `CapytorioFactoryEngine.ts`, `CapytorioEntityInfoPanel.tsx`, `CapytorioHud.tsx`, `CapytorioFluidNetwork.test.ts`): selecting, hovering, or preview-placing a `Pipe to ground` now highlights every pipe, underground pipe, tunnel span, and connected fluid building port in the active fluid segment (tinted to the live fluid color, with sky-cyan for empty pipes and luminous violet for Crude oil) even when Alt-mode is off, renders animated amber-gold tunnel dashes and a pulsing halo ring, vertical beacon collar, and directional chevron directly on the other connected underground pipe, and displays the linked partner coordinates, span, and direction in both the Entity Info panel and full inspector modal.
+
 ## [1.46.1] - 2026-12-02
 
 - Started Capybara frozen-world anatomy exploration and auto-opening the Organs menu earlier at `4.5 m` (`CapyAnatomyExplorerMath.ts`, `CapySkeletalLocomotionSolver.ts`, `PlayStyleManager.ts`, `CapyGameView.tsx`): harmonizes with `1.45.0`'s `< 9.5 m` lazy rig preload and `< 7.5 m` early X-ray reveal so by `3.6`--`3.8 m` (while the entire Capybara fits comfortably on portrait mobile screens) the fur coat has already peeled translucent (`0.14`--`0.18`) and all living internal systems (skeleton, muscles, tendons, beating heart, lungs, viscera, vessels, brain, and nerves) are clearly visible simultaneously, raised `'overview'` (`Full Body Cutaway`) `idealRadiusM` to `3.5 m`, added mode- and scale-aware exit hysteresis floors strictly above `4.5 m` across Sanctuary, Spore (`0.5x`--`3.5x`), Runner, FallGuys, Capytorio Oblique, and Capytorio Chase, and added finite-coordinate seed overflow protection, `triggerDash()` anatomy gating, and placement-ghost cancellation on entry.
