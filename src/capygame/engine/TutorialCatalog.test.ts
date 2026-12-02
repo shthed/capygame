@@ -572,3 +572,31 @@ test('Source-available noncommercial dual license, third-party attribution, debu
   }
   /* capy-dev-only:end */
 });
+
+test('Capypedia surfaces Official Factorio Wiki and Factoriopedia Online links safely in About, Header, Tutorials, and Entry detail', () => {
+  assert.equal(CAPYTORIO_ATTRIBUTION_COPY.wikiUrl, 'https://wiki.factorio.com/');
+  assert.equal(CAPYTORIO_ATTRIBUTION_COPY.factoriopediaUrl, 'https://factoriopedia.lukasbach.com/');
+
+  const root = process.cwd();
+  const pediaViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    'utf8'
+  );
+
+  for (const testId of [
+    'capypedia-header-wiki-link',
+    'capypedia-header-factoriopedia-link',
+    'about-factorio-wiki-link',
+    'about-factoriopedia-online-link',
+    'capypedia-tutorials-wiki-link',
+    'capypedia-tutorials-factoriopedia-link',
+    'capypedia-entry-wiki-link',
+    'capypedia-entry-factoriopedia-link',
+  ]) {
+    assert.ok(
+      pediaViewSrc.includes(`data-testid="${testId}"`),
+      `CapytorioPediaView.tsx must render ${testId}`
+    );
+  }
+});
+

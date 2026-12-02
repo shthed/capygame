@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.42.0] - 2026-12-02
+
+- Added direct external reference links to the **Official Factorio Wiki** (`https://wiki.factorio.com/`) and **Factoriopedia Online** (`https://factoriopedia.lukasbach.com/`) throughout **Capypedia** (`CapytorioPedia.ts`, `CapytorioPediaView.tsx`, `TutorialCatalog.ts`): surfaces quick top-level portal links in the Capypedia header, the **About CapyGame** attribution card, and the **Capytorio Tutorials** view, plus per-entry deep links (`resolveCapytorioExternalLinks()`) across all 350+ Factorio-backed buildings, items, fluids, technologies, planets/space locations, and quality tiers using exact verified Wiki article titles and Factoriopedia Online hash routes (`/#/pedia/<type>/<slug>` and `/#/technology/<slug>`), while keeping Capytorio-original entries free of broken or misleading Factorio links.
+- Added deterministic unit tests in `CapytorioCatalogSchema.test.ts` and `TutorialCatalog.test.ts` validating external URL formatting, Factoriopedia prototype type routing (`item`, `tool`, `module`, `armor`, `gun`, `ammo`, `capsule`, `repair-tool`, `rail-planner`, `item-with-entity-data`, `fluid`, `planet`, `surface`, `space-location`, `quality`, `technology`), Capytorio-original exclusions, and UI link wiring.
+
 ## [1.41.0] - 2026-12-02
 
 - Added real biomechanical Capybara skeletal movement, analytical 2-bone limb IK, and world-locked foot placement (`CapySkeletalLocomotionSolver.ts`, `CapyModelGenerator.ts`, `PlayStyleManager.ts`, `CapytorioPlayController.ts`): forelimbs flex with anatomically authentic caudal elbows while hindlimbs flex with cranial stifles, planted paws lock cleanly to exact world coordinates with zero ice-skating and adapt to uneven terrain heights, and the articulated spine, pelvis, sliding scapulae, and stabilized head move dynamically with stride and terrain posture.

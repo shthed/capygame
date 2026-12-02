@@ -89,6 +89,16 @@ export interface CapytorioPediaRelatedEntry {
   description?: string;
 }
 
+export interface CapytorioPediaExternalLinks {
+  wikiUrl?: string;
+  wikiLabel?: string;
+  factoriopediaUrl?: string;
+  factoriopediaLabel?: string;
+}
+
+export const FACTORIO_WIKI_BASE_URL = 'https://wiki.factorio.com';
+export const FACTORIOPEDIA_ONLINE_BASE_URL = 'https://factoriopedia.lukasbach.com';
+
 export interface CapytorioPediaEntry {
   id: string;
   kind: 'about' | 'tutorials' | 'machine' | 'item' | 'fluid' | 'tech' | 'planet' | 'quality' | 'faction' | 'world';
@@ -103,6 +113,7 @@ export interface CapytorioPediaEntry {
   tips: string[];
   stats: CapytorioPediaStat[];
   icon: CapytorioPediaIcon;
+  externalLinks?: CapytorioPediaExternalLinks;
   relatedEntryIds?: CapytorioPediaRelatedEntry[];
   placeableToolId?: string;
   machineBaseType?: CapytorioMachineType;
@@ -237,6 +248,190 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
     'Walk-by pocket collection can be toggled anytime in Settings -> Capytorio.',
   ],
 };
+
+const CAPYTORIO_ORIGINAL_ENTRY_IDS = new Set<string>([
+  'orange',
+  'yuzu_sap',
+  'world:beacon',
+  'world:terrain',
+]);
+
+const WIKI_TITLE_OVERRIDES: Record<string, string> = {
+  fusion_plasma: 'Plasma',
+  'tech:modules_2': 'Module',
+  'tech:power_armor_equipment': 'Power armor (research)',
+  'tech:captive_biter_spawner': 'Captive biter spawner (research)',
+  'world:tree': 'Tree',
+};
+
+const FACTORIOPEDIA_TECH_SLUG_OVERRIDES: Record<string, string> = {
+  'tech:modules_2': 'speed-module-2',
+  'tech:power_armor_equipment': 'power-armor',
+};
+
+// Prototypes introduced in Factorio 2.1 that are absent from Factoriopedia Online's 2.0 data dump.
+const FACTORIOPEDIA_OMIT_IDS = new Set<string>(['landing_pad_unloading_bay']);
+
+// Exact Factorio prototype types required by factoriopedia.lukasbach.com/#/pedia/<type>/<slug>
+// for items whose data.json entry does not carry the generic "item" key.
+const FACTORIOPEDIA_ITEM_TYPE_OVERRIDES: Record<string, string> = {
+  rail: 'rail-planner',
+  rail_ramp: 'rail-planner',
+  repair_pack: 'repair-tool',
+  space_platform_starter_pack: 'space-platform-starter-pack',
+  locomotive: 'item-with-entity-data',
+  cargo_wagon: 'item-with-entity-data',
+  fluid_wagon: 'item-with-entity-data',
+  artillery_wagon: 'item-with-entity-data',
+  car: 'item-with-entity-data',
+  tank: 'item-with-entity-data',
+  spidertron: 'item-with-entity-data',
+  light_armor: 'armor',
+  heavy_armor: 'armor',
+  modular_armor: 'armor',
+  power_armor: 'armor',
+  power_armor_mk2: 'armor',
+  mech_armor: 'armor',
+  pistol: 'gun',
+  submachine_gun: 'gun',
+  shotgun: 'gun',
+  combat_shotgun: 'gun',
+  flamethrower: 'gun',
+  rocket_launcher: 'gun',
+  teslagun: 'gun',
+  railgun: 'gun',
+  firearm_magazine: 'ammo',
+  piercing_rounds_magazine: 'ammo',
+  uranium_rounds_magazine: 'ammo',
+  rocket: 'ammo',
+  artillery_shell: 'ammo',
+  tesla_ammo: 'ammo',
+  railgun_ammo: 'ammo',
+  capture_robot_rocket: 'ammo',
+  grenade: 'capsule',
+  raw_fish: 'capsule',
+  yumako: 'capsule',
+  jellynut: 'capsule',
+  yumako_mash: 'capsule',
+  jelly: 'capsule',
+  bioflux: 'capsule',
+};
+
+const FACTORIOPEDIA_MODULE_RE = /^(?:speed|efficiency|productivity|quality)_module(?:_[23])?$/;
+
+function encodeFactorioWikiTitle(title: string): string {
+  return encodeURIComponent(title.trim().replace(/\s+/g, '_'))
+    .replace(/%28/g, '(')
+    .replace(/%29/g, ')')
+    .replace(/%3A/g, ':')
+    .replace(/%2F/g, '/')
+    .replace(/%2C/g, ',')
+    .replace(/%27/g, "'");
+}
+
+function resolveFactoriopediaItemType(id: string): string {
+  if (Object.prototype.hasOwnProperty.call(FACTORIOPEDIA_ITEM_TYPE_OVERRIDES, id)) {
+    return FACTORIOPEDIA_ITEM_TYPE_OVERRIDES[id];
+  }
+  if (id.endsWith('_science_pack')) return 'tool';
+  if (FACTORIOPEDIA_MODULE_RE.test(id)) return 'module';
+  return 'item';
+}
+
+export function resolveCapytorioExternalLinks(
+  entry: Pick<CapytorioPediaEntry, 'id' | 'kind' | 'title'>
+): CapytorioPediaExternalLinks | undefined {
+  if (entry.kind === 'about' || entry.kind === 'tutorials') {
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/`,
+      wikiLabel: 'Official Factorio Wiki',
+      factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/`,
+      factoriopediaLabel: 'Factoriopedia Online',
+    };
+  }
+
+  if (entry.kind === 'faction' || CAPYTORIO_ORIGINAL_ENTRY_IDS.has(entry.id)) {
+    return undefined;
+  }
+
+  if (entry.kind === 'world') {
+    const wikiOverride = WIKI_TITLE_OVERRIDES[entry.id];
+    if (!wikiOverride) return undefined;
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiOverride)}`,
+      wikiLabel: 'Factorio Wiki',
+    };
+  }
+
+  if (entry.kind === 'quality') {
+    const slug = entry.id.replace(/^quality:/, '').replace(/_/g, '-');
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/Quality`,
+      wikiLabel: 'Factorio Wiki',
+      factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/quality/${encodeURIComponent(slug)}`,
+      factoriopediaLabel: 'Factoriopedia',
+    };
+  }
+
+  if (entry.kind === 'fluid') {
+    const slug = entry.id.replace(/_/g, '-');
+    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? entry.title;
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`,
+      wikiLabel: 'Factorio Wiki',
+      factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/fluid/${encodeURIComponent(slug)}`,
+      factoriopediaLabel: 'Factoriopedia',
+    };
+  }
+
+  if (entry.kind === 'planet') {
+    const slug = entry.id.replace(/^planet:/, '').replace(/_/g, '-');
+    const fpType =
+      slug === 'space-platform'
+        ? 'surface'
+        : slug === 'solar-system-edge' || slug === 'shattered-planet'
+          ? 'space-location'
+          : 'planet';
+    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? entry.title;
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`,
+      wikiLabel: 'Factorio Wiki',
+      factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/${fpType}/${encodeURIComponent(slug)}`,
+      factoriopediaLabel: 'Factoriopedia',
+    };
+  }
+
+  if (entry.kind === 'tech') {
+    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? `${entry.title} (research)`;
+    const fpSlug =
+      FACTORIOPEDIA_TECH_SLUG_OVERRIDES[entry.id] ??
+      entry.id.replace(/^tech:/, '').replace(/_/g, '-');
+    return {
+      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`,
+      wikiLabel: 'Factorio Wiki',
+      factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/technology/${encodeURIComponent(fpSlug)}`,
+      factoriopediaLabel: 'Factoriopedia',
+    };
+  }
+
+  // machine | item
+  const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? entry.title;
+  const wikiUrl = `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`;
+  if (FACTORIOPEDIA_OMIT_IDS.has(entry.id)) {
+    return {
+      wikiUrl,
+      wikiLabel: 'Factorio Wiki',
+    };
+  }
+  const slug = entry.id.replace(/_/g, '-');
+  const fpType = resolveFactoriopediaItemType(entry.id);
+  return {
+    wikiUrl,
+    wikiLabel: 'Factorio Wiki',
+    factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/${fpType}/${encodeURIComponent(slug)}`,
+    factoriopediaLabel: 'Factoriopedia',
+  };
+}
 
 function hexToCss(hex: number): string {
   return `#${hex.toString(16).padStart(6, '0')}`;
@@ -1285,6 +1480,13 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     seenIds.add(w.id);
   }
 
+  for (let i = 0; i < entries.length; i++) {
+    const ext = resolveCapytorioExternalLinks(entries[i]);
+    if (ext) {
+      entries[i].externalLinks = ext;
+    }
+  }
+
   return entries;
 }
 
@@ -1322,7 +1524,7 @@ export function getCapytorioPediaEntry(
     if (meta) {
       const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
       const activeAllRecipes = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
-      return {
+      const dynamicEntry: CapytorioPediaEntry = {
         id: meta.id,
         kind: 'item',
         title: meta.name,
@@ -1349,6 +1551,9 @@ export function getCapytorioPediaEntry(
         techPrerequisites: [],
         searchText: `${meta.id} ${meta.name}`.toLowerCase(),
       };
+      const ext = resolveCapytorioExternalLinks(dynamicEntry);
+      if (ext) dynamicEntry.externalLinks = ext;
+      return dynamicEntry;
     }
   }
 

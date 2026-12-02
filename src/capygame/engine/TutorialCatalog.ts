@@ -52,6 +52,12 @@ export const CAPYTORIO_ATTRIBUTION_COPY = {
     'Capytorio Nauvis terrain and ore autoplace generation is powered by factorio-mapgen by Frank Hamand (MIT License).',
   mapgenRepoLabel: 'frankh/factorio-mapgen',
   mapgenRepoUrl: 'https://github.com/frankh/factorio-mapgen',
+  externalReferencesNote:
+    'Explore full official Factorio mechanics on the Official Factorio Wiki or browse interactive prototype specs on Factoriopedia Online.',
+  wikiLabel: 'Official Factorio Wiki',
+  wikiUrl: 'https://wiki.factorio.com/',
+  factoriopediaLabel: 'Factoriopedia Online',
+  factoriopediaUrl: 'https://factoriopedia.lukasbach.com/',
   disclaimer:
     'Capytorio is an unofficial fan tribute and is not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.',
 } as const;
