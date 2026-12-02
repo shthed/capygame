@@ -9,6 +9,7 @@ import {
   resolveSuspensionMode,
   shouldAutoSuspendBackgroundLoop,
   shouldCapturePointerOnCanvasDown,
+  shouldExecutePointerReleaseAction,
   shouldRunDeferredSearchFocus,
   shouldUseHistoryBackSentinel,
   shouldUseNativePointerLock,
@@ -284,5 +285,11 @@ test('embedded iframe guards disable native pointer lock, mouse pointer capture,
 
   assert.equal(shouldUseHistoryBackSentinel(true), false);
   assert.equal(shouldUseHistoryBackSentinel(false), true);
+});
+
+test('shouldExecutePointerReleaseAction only fires click/tap actions on pointerup', () => {
+  assert.equal(shouldExecutePointerReleaseAction('pointerup'), true);
+  assert.equal(shouldExecutePointerReleaseAction('pointercancel'), false);
+  assert.equal(shouldExecutePointerReleaseAction('lostpointercapture'), false);
 });
 

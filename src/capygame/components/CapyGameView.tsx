@@ -53,6 +53,7 @@ import {
   readDocumentFocusState,
   resolveSuspensionMode,
   shouldCapturePointerOnCanvasDown,
+  shouldExecutePointerReleaseAction,
   shouldUseNativePointerLock,
 } from '../engine/FocusGuard';
 import { AudioService } from '../services/AudioService';
@@ -3086,6 +3087,7 @@ export const CapyGameView: React.FC = () => {
       const handleWindowPointerUpOrCancel = (e: PointerEvent) => {
         const g = pointerGestureRef.current;
         if (g.pointerId !== e.pointerId) return;
+        managerRef.current?.setCapytorioInspectDragActive(false);
         releaseCanvasPointerCapture();
         g.pointerId = null;
         anatomyDragModeRef.current = 'none';
@@ -3096,8 +3098,12 @@ export const CapyGameView: React.FC = () => {
           capytorioDragRef.current.mode = 'none';
           capytorioDragRef.current.placedAny = false;
           capytorioDragRef.current.batchStarted = false;
+          capytorioDragRef.current.prevGx = null;
+          capytorioDragRef.current.prevGz = null;
           capytorioDragRef.current.placedCount = 0;
           capytorioDragRef.current.reorientedCount = 0;
+          capytorioDragRef.current.lassoGridPoints = [];
+          capytorioDragRef.current.lassoScreenPoints = [];
           setCapytorioSelectionOverlay(null);
           if (managerRef.current) {
             if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
@@ -4069,6 +4075,19 @@ export const CapyGameView: React.FC = () => {
         batchLabel = `Build ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       }
       managerRef.current.commitCapytorioHistoryBatch(batchLabel);
+    }
+
+    if (!shouldExecutePointerReleaseAction(e.type)) {
+      g.pointerId = null;
+      if (syncMoveInputRef.current) {
+        syncMoveInputRef.current();
+      } else if (managerRef.current) {
+        managerRef.current.moveInput.x = 0;
+        managerRef.current.moveInput.z = 0;
+        managerRef.current.pointerTargetX = null;
+      }
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+      return;
     }
 
     if (wasCapytorioPress && dragMode === 'open_pedia' && managerRef.current) {

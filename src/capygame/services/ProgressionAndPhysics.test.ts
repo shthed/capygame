@@ -1804,6 +1804,10 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
     'privacy.html must use /issues/new/choose rather than bare /issues'
   );
   assert.ok(privacyHtml.includes('./terms.html'), 'privacy.html must link to ./terms.html');
+  assert.ok(
+    privacyHtml.includes('href="./" target="_top"'),
+    'privacy.html return link must use target="_top" so it never nests CapyGame inside a modal iframe'
+  );
 
   const termsHtml = fs.readFileSync(path.resolve(root, 'public/terms.html'), 'utf8');
   assert.ok(termsHtml.includes('zero developer-hosted servers'));
@@ -1813,6 +1817,10 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
   assert.ok(termsHtml.toLowerCase().includes('as is'));
   assert.ok(termsHtml.includes('./privacy.html'));
   assert.ok(termsHtml.includes('href="./"'));
+  assert.ok(
+    termsHtml.includes('href="./" target="_top"'),
+    'terms.html return link must use target="_top" so it never nests CapyGame inside a modal iframe'
+  );
   assert.ok(termsHtml.includes('https://github.com/capyboop/capygame/issues/new/choose'));
   assert.equal(
     termsHtml.includes('href="https://github.com/capyboop/capygame/issues"'),

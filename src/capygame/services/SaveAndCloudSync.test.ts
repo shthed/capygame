@@ -33,6 +33,8 @@ import {
   getConfiguredGoogleClientId,
   isGoogleDriveSyncConfigured,
   isPlayGamesBridgeAvailable,
+  loadGoogleIdentityServicesScript,
+  parseGisExpiresInSeconds,
   sanitizeHttpsAvatarUrl,
   uploadDriveSaveFile,
 } from './CloudSyncService';
@@ -722,6 +724,99 @@ test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchr
     );
   } finally {
     env.cleanup();
+  }
+});
+
+test('CloudSyncService: parseGisExpiresInSeconds and GIS script loader remove failed script tags so retries recover cleanly', async () => {
+  assert.equal(parseGisExpiresInSeconds(3599), 3599);
+  assert.equal(parseGisExpiresInSeconds('1800'), 1800);
+  assert.equal(parseGisExpiresInSeconds('  900  '), 900);
+  assert.equal(parseGisExpiresInSeconds(0), 3600);
+  assert.equal(parseGisExpiresInSeconds(-120), 3600);
+  assert.equal(parseGisExpiresInSeconds('not-a-number'), 3600);
+  assert.equal(parseGisExpiresInSeconds(undefined), 3600);
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+
+  interface FakeScript {
+    src: string;
+    async: boolean;
+    defer: boolean;
+    dataset: Record<string, string>;
+    onload: (() => void) | null;
+    onerror: (() => void) | null;
+    removed: boolean;
+    addEventListener: (type: string, fn: () => void) => void;
+    remove: () => void;
+  }
+
+  const headChildren: FakeScript[] = [];
+  const fakeWin: { google?: { accounts?: { oauth2?: { initTokenClient?: () => unknown } } } } = {};
+  const fakeDoc = {
+    querySelector: (selector: string) =>
+      headChildren.find((el) => selector.includes(el.src)) ?? null,
+    createElement: () => {
+      const el: FakeScript = {
+        src: '',
+        async: false,
+        defer: false,
+        dataset: {},
+        onload: null,
+        onerror: null,
+        removed: false,
+        addEventListener: () => undefined,
+        remove: () => {
+          el.removed = true;
+          const idx = headChildren.indexOf(el);
+          if (idx >= 0) headChildren.splice(idx, 1);
+        },
+      };
+      return el;
+    },
+    head: {
+      appendChild: (el: FakeScript) => {
+        headChildren.push(el);
+      },
+    },
+  };
+
+  try {
+    (globalThis as Record<string, unknown>).window = fakeWin;
+    (globalThis as Record<string, unknown>).document = fakeDoc;
+
+    // Preload is a safe no-op when unconfigured
+    CloudSyncService.preloadGoogleIdentityServices('');
+    assert.equal(headChildren.length, 0);
+
+    // First attempt fails (offline) -> must reject AND remove dead <script> tag from <head>
+    const firstAttempt = loadGoogleIdentityServicesScript();
+    assert.equal(headChildren.length, 1);
+    const failedScript = headChildren[0];
+    failedScript.onerror?.();
+    await assert.rejects(firstAttempt, /Could not load Google Sign-In script/);
+    assert.equal(failedScript.removed, true);
+    assert.equal(headChildren.length, 0);
+
+    // Second attempt after reconnecting -> creates fresh <script> tag and resolves cleanly
+    const secondAttempt = loadGoogleIdentityServicesScript();
+    assert.equal(headChildren.length, 1);
+    const retryScript = headChildren[0];
+    fakeWin.google = { accounts: { oauth2: { initTokenClient: () => ({}) } } };
+    retryScript.onload?.();
+    await secondAttempt;
+    assert.equal(retryScript.removed, false);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete (globalThis as Record<string, unknown>).document;
+    } else {
+      (globalThis as Record<string, unknown>).document = prevDocument;
+    }
   }
 });
 
