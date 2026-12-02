@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.41.0';
+      : '1.42.0';
   } catch {
-    return '1.41.0';
+    return '1.42.0';
   }
 })();
 
@@ -125,6 +125,7 @@ export default defineConfig(({ command }) => {
           }
           if (
             norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
+            norm.includes('/src/capygame/engine/capytorio/FactorioDataSourceIndex.ts') ||
             norm.includes('/src/capygame/components/CapytorioPediaView.tsx')
           ) {
             return 'feature-capytorio-pedia';

@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.42.0] - 2026-12-02
+
+- Added direct external reference links to the **Official Factorio Wiki** (`https://wiki.factorio.com/`), **Factoriopedia Online** (`https://factoriopedia.lukasbach.com/`), and **Wube Software's `wube/factorio-data` GitHub source** (`https://github.com/wube/factorio-data`, pinned to tag `2.1.26` with exact `#L<line>` prototype anchors) throughout **Capypedia** (`CapytorioPedia.ts`, `FactorioDataSourceIndex.ts`, `CapytorioPediaView.tsx`, `TutorialCatalog.ts`): surfaces quick top-level portal links in the Capypedia header, the **About CapyGame** attribution card, and the **Capytorio Tutorials** view, plus verified per-entry deep links (`resolveCapytorioExternalLinks()`) across all 351 Factorio-backed buildings, items, fluids, technologies, planets/space locations, and quality tiers using exact Wiki article titles, Factoriopedia Online hash routes (`/#/pedia/<type>/<slug>` and `/#/technology/<slug>`), and pinned `wube/factorio-data/blob/2.1.26/<file>.lua#L<line>` prototype lines, while keeping Capytorio-original entries free of broken or misleading Factorio links.
+- Isolated `FactorioDataSourceIndex.ts` inside the lazy `feature-capytorio-pedia` chunk (`vite.config.ts`) and added deterministic unit tests in `CapytorioCatalogSchema.test.ts` and `TutorialCatalog.test.ts` validating external URL formatting, pinned `#L<line>` prototype links, Factoriopedia prototype type routing, Capytorio-original exclusions, and UI link wiring.
+
 ## [1.41.0] - 2026-12-02
 
 - Added real biomechanical Capybara skeletal movement, analytical 2-bone limb IK, and world-locked foot placement (`CapySkeletalLocomotionSolver.ts`, `CapyModelGenerator.ts`, `PlayStyleManager.ts`, `CapytorioPlayController.ts`): forelimbs flex with anatomically authentic caudal elbows while hindlimbs flex with cranial stifles, planted paws lock cleanly to exact world coordinates with zero ice-skating and adapt to uneven terrain heights, and the articulated spine, pelvis, sliding scapulae, and stabilized head move dynamically with stride and terrain posture.

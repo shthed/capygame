@@ -343,3 +343,199 @@ test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sau
     );
   }
 });
+
+test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online URLs across all Factorio-backed entries', () => {
+  const catalog = buildCapytorioPediaCatalog();
+
+  // Guide entries link to all three top-level portals
+  const about = getCapytorioPediaEntry('about', catalog);
+  assert.equal(about?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/');
+  assert.equal(about?.externalLinks?.factoriopediaUrl, 'https://factoriopedia.lukasbach.com/');
+  assert.equal(about?.externalLinks?.factorioDataUrl, 'https://github.com/wube/factorio-data');
+
+  // Standard machine & item entries
+  const belt = getCapytorioPediaEntry('transport_belt', catalog);
+  assert.equal(belt?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Transport_belt');
+  assert.equal(
+    belt?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/item/transport-belt'
+  );
+  assert.equal(
+    belt?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/entity/transport-belts.lua#L151'
+  );
+
+  const nuclearReactor = getCapytorioPediaEntry('nuclear_reactor', catalog);
+  assert.equal(
+    nuclearReactor?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/entity/entities.lua#L8975'
+  );
+
+  // Non-item prototype types required by Factoriopedia Online
+  const sciPack = getCapytorioPediaEntry('automation_science_pack', catalog);
+  assert.equal(sciPack?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Automation_science_pack');
+  assert.equal(
+    sciPack?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/tool/automation-science-pack'
+  );
+
+  const speedMod = getCapytorioPediaEntry('speed_module_2', catalog);
+  assert.equal(speedMod?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Speed_module_2');
+  assert.equal(
+    speedMod?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/module/speed-module-2'
+  );
+  assert.equal(
+    speedMod?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/item.lua#L2567'
+  );
+
+  const loco = getCapytorioPediaEntry('locomotive', catalog);
+  assert.equal(
+    loco?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/item-with-entity-data/locomotive'
+  );
+
+  const armor = getCapytorioPediaEntry('power_armor_mk2', catalog);
+  assert.equal(
+    armor?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/armor/power-armor-mk2'
+  );
+
+  // Fluids (including fusion_plasma -> Wiki Plasma & exact fluid.lua lines)
+  const water = getCapytorioPediaEntry('water', catalog);
+  assert.equal(
+    water?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/fluid.lua#L28'
+  );
+  const plasma = getCapytorioPediaEntry('fusion_plasma', catalog);
+  assert.equal(plasma?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Plasma');
+  assert.equal(
+    plasma?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/fluid/fusion-plasma'
+  );
+  assert.equal(
+    plasma?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/fluid.lua#L152'
+  );
+
+  // Technologies (standard + combined/renamed Capytorio overrides + recycler mod)
+  const autoTech = getCapytorioPediaEntry('tech:automation', catalog);
+  assert.equal(autoTech?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Automation_(research)');
+  assert.equal(
+    autoTech?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/technology/automation'
+  );
+  assert.equal(
+    autoTech?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/technology.lua#L1914'
+  );
+
+  const recyclingTech = getCapytorioPediaEntry('tech:recycling', catalog);
+  assert.equal(
+    recyclingTech?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/recycler/data.lua#L73'
+  );
+
+  const captiveTech = getCapytorioPediaEntry('tech:captive_biter_spawner', catalog);
+  assert.equal(
+    captiveTech?.externalLinks?.wikiUrl,
+    'https://wiki.factorio.com/Captive_biter_spawner_(research)'
+  );
+  assert.equal(
+    captiveTech?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/technology/captive-biter-spawner'
+  );
+
+  // Planets, orbital surface & space locations
+  const vulcanus = getCapytorioPediaEntry('planet:vulcanus', catalog);
+  assert.equal(vulcanus?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Vulcanus');
+  assert.equal(
+    vulcanus?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/planet/vulcanus'
+  );
+  assert.equal(
+    vulcanus?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/planet/planet.lua#L18'
+  );
+  const spacePlatform = getCapytorioPediaEntry('planet:space_platform', catalog);
+  assert.equal(
+    spacePlatform?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/surface/space-platform'
+  );
+  assert.equal(
+    spacePlatform?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/surface.lua#L5'
+  );
+  const shattered = getCapytorioPediaEntry('planet:shattered_planet', catalog);
+  assert.equal(
+    shattered?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/space-location/shattered-planet'
+  );
+
+  // Quality tiers
+  const legendary = getCapytorioPediaEntry('quality:legendary', catalog);
+  assert.equal(legendary?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Quality');
+  assert.equal(
+    legendary?.externalLinks?.factoriopediaUrl,
+    'https://factoriopedia.lukasbach.com/#/pedia/quality/legendary'
+  );
+  assert.equal(
+    legendary?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/quality/prototypes/quality.lua#L59'
+  );
+
+  // Factorio 2.1-only prototype links to Wiki and exact 2.1.26 Lua line without a broken 2.0 Factoriopedia URL
+  const unloadingBay = getCapytorioPediaEntry('landing_pad_unloading_bay', catalog);
+  assert.equal(
+    unloadingBay?.externalLinks?.wikiUrl,
+    'https://wiki.factorio.com/Landing_pad_unloading_bay'
+  );
+  assert.equal(unloadingBay?.externalLinks?.factoriopediaUrl, undefined);
+  assert.equal(
+    unloadingBay?.externalLinks?.factorioDataUrl,
+    'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/entity/entities.lua#L546'
+  );
+
+  // Capytorio-original entries omit fake Factorio item URLs
+  for (const originalId of [
+    'orange',
+    'yuzu_sap',
+    'faction:nauvis_meadow_sausage_dog',
+    'world:beacon',
+    'world:terrain',
+  ]) {
+    const entry = getCapytorioPediaEntry(originalId, catalog);
+    assert.equal(
+      entry?.externalLinks,
+      undefined,
+      `Capytorio-original entry ${originalId} should not carry a fake Factorio prototype link`
+    );
+  }
+
+  // Every external URL in the catalog must use HTTPS and valid host/hash/line formats
+  for (const entry of catalog) {
+    if (entry.externalLinks?.wikiUrl) {
+      assert.match(
+        entry.externalLinks.wikiUrl,
+        /^https:\/\/wiki\.factorio\.com\//,
+        `Invalid Wiki URL on ${entry.id}: ${entry.externalLinks.wikiUrl}`
+      );
+      if (entry.kind !== 'about' && entry.kind !== 'tutorials') {
+        assert.match(
+          entry.externalLinks.factorioDataUrl ?? '',
+          /^https:\/\/github\.com\/wube\/factorio-data\/blob\/2\.1\.26\/.+\.lua#L[1-9]\d*$/,
+          `Missing or malformed pinned wube/factorio-data line URL on ${entry.id}: ${entry.externalLinks.factorioDataUrl}`
+        );
+      }
+    }
+    if (entry.externalLinks?.factoriopediaUrl) {
+      assert.match(
+        entry.externalLinks.factoriopediaUrl,
+        /^https:\/\/factoriopedia\.lukasbach\.com\/(?:$|#\/(?:pedia\/[^/]+\/[^/]+|technology\/[^/]+))$/,
+        `Invalid Factoriopedia URL on ${entry.id}: ${entry.externalLinks.factoriopediaUrl}`
+      );
+    }
+  }
+});
+
