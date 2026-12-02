@@ -52,6 +52,8 @@ import {
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   FACTORIO_WIKI_BASE_URL,
   FACTORIOPEDIA_ONLINE_BASE_URL,
+  WUBE_FACTORIO_DATA_REPO_URL,
+  WUBE_FACTORIO_DATA_TAG,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
   type CapytorioPediaCategory,
@@ -697,6 +699,18 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             <span>Factoriopedia</span>
             <ExternalLink className="w-2.5 h-2.5 text-[#f4b054] shrink-0" />
           </a>
+          <a
+            href={WUBE_FACTORIO_DATA_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="capypedia-header-factorio-data-link"
+            title={`Open Wube Software wube/factorio-data (v${WUBE_FACTORIO_DATA_TAG}) on GitHub`}
+            onClick={() => AudioService.playUiClick('tap')}
+            className={`hidden md:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+          >
+            <span>factorio-data</span>
+            <ExternalLink className="w-2.5 h-2.5 text-[#7ce680] shrink-0" />
+          </a>
           <button
             type="button"
             onClick={() => setMobileShowIndex((prev) => !prev)}
@@ -1229,6 +1243,17 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         <span>{CAPYTORIO_ATTRIBUTION_COPY.factoriopediaLabel}</span>
                         <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                       </a>
+                      <a
+                        href={CAPYTORIO_ATTRIBUTION_COPY.repoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="capypedia-tutorials-factorio-data-link"
+                        onClick={() => AudioService.playUiClick('tap')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#13251a] hover:bg-[#1a3324] border border-[#3c8f53]/70 text-[10px] font-mono text-[#86ef92] transition-colors"
+                      >
+                        <span>{CAPYTORIO_ATTRIBUTION_COPY.repoLabel}</span>
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                      </a>
                     </div>
                   )}
 
@@ -1387,7 +1412,9 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                   <span className="text-[#f4b054] font-semibold">Source:</span> {entry.sourceSummary}
                 </div>
 
-                {(entry.externalLinks?.wikiUrl || entry.externalLinks?.factoriopediaUrl) && (
+                {(entry.externalLinks?.wikiUrl ||
+                  entry.externalLinks?.factoriopediaUrl ||
+                  entry.externalLinks?.factorioDataUrl) && (
                   <div
                     data-testid="capypedia-entry-external-links"
                     className="flex flex-wrap items-center gap-1.5"
@@ -1420,6 +1447,23 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#271d12] hover:bg-[#352717] border border-[#b46d22]/70 text-[10px] font-mono text-[#f8c173] transition-colors"
                       >
                         <span>{entry.externalLinks.factoriopediaLabel ?? 'Factoriopedia'}</span>
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                      </a>
+                    )}
+                    {entry.externalLinks.factorioDataUrl && (
+                      <a
+                        href={entry.externalLinks.factorioDataUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="capypedia-entry-factorio-data-link"
+                        title={`Open ${entry.title} Lua source (${entry.externalLinks.factorioDataUrl.replace(
+                          `${WUBE_FACTORIO_DATA_REPO_URL}/blob/${WUBE_FACTORIO_DATA_TAG}/`,
+                          ''
+                        )}) on wube/factorio-data v${WUBE_FACTORIO_DATA_TAG}`}
+                        onClick={() => AudioService.playUiClick('tap')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#13251a] hover:bg-[#1a3324] border border-[#3c8f53]/70 text-[10px] font-mono text-[#86ef92] transition-colors"
+                      >
+                        <span>{entry.externalLinks.factorioDataLabel ?? 'wube/factorio-data'}</span>
                         <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                       </a>
                     )}

@@ -45,11 +45,19 @@ import {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
 } from './capytorio/CapytorioStateGuard';
+import {
+  WUBE_FACTORIO_DATA_REPO_URL,
+  WUBE_FACTORIO_DATA_TAG,
+  resolveWubeFactorioDataUrl,
+} from './capytorio/FactorioDataSourceIndex';
 
 export {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
+  WUBE_FACTORIO_DATA_REPO_URL,
+  WUBE_FACTORIO_DATA_TAG,
+  resolveWubeFactorioDataUrl,
 };
 
 export type CapytorioPediaCategory =
@@ -94,6 +102,8 @@ export interface CapytorioPediaExternalLinks {
   wikiLabel?: string;
   factoriopediaUrl?: string;
   factoriopediaLabel?: string;
+  factorioDataUrl?: string;
+  factorioDataLabel?: string;
 }
 
 export const FACTORIO_WIKI_BASE_URL = 'https://wiki.factorio.com';
@@ -347,6 +357,8 @@ export function resolveCapytorioExternalLinks(
       wikiLabel: 'Official Factorio Wiki',
       factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/`,
       factoriopediaLabel: 'Factoriopedia Online',
+      factorioDataUrl: WUBE_FACTORIO_DATA_REPO_URL,
+      factorioDataLabel: 'wube/factorio-data',
     };
   }
 
@@ -354,12 +366,22 @@ export function resolveCapytorioExternalLinks(
     return undefined;
   }
 
+  const factorioDataUrl = resolveWubeFactorioDataUrl(entry.id);
+  const dataLinkFields = factorioDataUrl
+    ? { factorioDataUrl, factorioDataLabel: 'wube/factorio-data' }
+    : {};
+
   if (entry.kind === 'world') {
     const wikiOverride = WIKI_TITLE_OVERRIDES[entry.id];
-    if (!wikiOverride) return undefined;
+    if (!wikiOverride && !factorioDataUrl) return undefined;
     return {
-      wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiOverride)}`,
-      wikiLabel: 'Factorio Wiki',
+      ...(wikiOverride
+        ? {
+            wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiOverride)}`,
+            wikiLabel: 'Factorio Wiki',
+          }
+        : {}),
+      ...dataLinkFields,
     };
   }
 
@@ -370,6 +392,7 @@ export function resolveCapytorioExternalLinks(
       wikiLabel: 'Factorio Wiki',
       factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/quality/${encodeURIComponent(slug)}`,
       factoriopediaLabel: 'Factoriopedia',
+      ...dataLinkFields,
     };
   }
 
@@ -381,6 +404,7 @@ export function resolveCapytorioExternalLinks(
       wikiLabel: 'Factorio Wiki',
       factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/fluid/${encodeURIComponent(slug)}`,
       factoriopediaLabel: 'Factoriopedia',
+      ...dataLinkFields,
     };
   }
 
@@ -398,6 +422,7 @@ export function resolveCapytorioExternalLinks(
       wikiLabel: 'Factorio Wiki',
       factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/${fpType}/${encodeURIComponent(slug)}`,
       factoriopediaLabel: 'Factoriopedia',
+      ...dataLinkFields,
     };
   }
 
@@ -411,6 +436,7 @@ export function resolveCapytorioExternalLinks(
       wikiLabel: 'Factorio Wiki',
       factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/technology/${encodeURIComponent(fpSlug)}`,
       factoriopediaLabel: 'Factoriopedia',
+      ...dataLinkFields,
     };
   }
 
@@ -421,6 +447,7 @@ export function resolveCapytorioExternalLinks(
     return {
       wikiUrl,
       wikiLabel: 'Factorio Wiki',
+      ...dataLinkFields,
     };
   }
   const slug = entry.id.replace(/_/g, '-');
@@ -430,6 +457,7 @@ export function resolveCapytorioExternalLinks(
     wikiLabel: 'Factorio Wiki',
     factoriopediaUrl: `${FACTORIOPEDIA_ONLINE_BASE_URL}/#/pedia/${fpType}/${encodeURIComponent(slug)}`,
     factoriopediaLabel: 'Factoriopedia',
+    ...dataLinkFields,
   };
 }
 

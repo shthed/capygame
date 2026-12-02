@@ -586,12 +586,16 @@ test('Capypedia surfaces Official Factorio Wiki and Factoriopedia Online links s
   for (const testId of [
     'capypedia-header-wiki-link',
     'capypedia-header-factoriopedia-link',
+    'capypedia-header-factorio-data-link',
+    'about-wube-repo-link',
     'about-factorio-wiki-link',
     'about-factoriopedia-online-link',
     'capypedia-tutorials-wiki-link',
     'capypedia-tutorials-factoriopedia-link',
+    'capypedia-tutorials-factorio-data-link',
     'capypedia-entry-wiki-link',
     'capypedia-entry-factoriopedia-link',
+    'capypedia-entry-factorio-data-link',
   ]) {
     assert.ok(
       pediaViewSrc.includes(`data-testid="${testId}"`),
