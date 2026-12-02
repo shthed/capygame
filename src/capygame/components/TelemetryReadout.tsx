@@ -102,18 +102,18 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
       <div
         data-testid="capy-anatomy-hud"
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-[calc(3.25rem+var(--sat))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums"
+        className="fixed top-[calc(3.25rem+var(--sat))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums"
       >
         {displayLayer && (
-          <span className="flex items-center gap-1.5 text-cyan-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-            <span className="font-sans font-semibold text-zinc-100">{displayLayer}</span>
-            <span className="text-rose-300">{Math.round(bpm)} BPM</span>
+          <span className="flex items-center gap-1.5 min-w-0 text-cyan-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
+            <span className="font-sans font-semibold text-zinc-100 truncate">{displayLayer}</span>
+            <span className="text-rose-300 shrink-0 whitespace-nowrap">{Math.round(bpm)} BPM</span>
           </span>
         )}
-        {displayLayer && isHotPaws && <span className="text-zinc-600">·</span>}
+        {displayLayer && isHotPaws && <span className="text-zinc-600 shrink-0">·</span>}
         {isHotPaws && (
-          <span className="font-semibold text-amber-300">
+          <span className="font-semibold text-amber-300 shrink-0 whitespace-nowrap">
             Hot Pipes {Math.round(pawTemp)}°C
           </span>
         )}
@@ -124,7 +124,7 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
             aria-expanded={Boolean(props.organsMenuOpen)}
             aria-label="Toggle Capybara Organs Menu"
             onClick={props.onToggleOrgansMenu}
-            className={`ml-0.5 px-2 py-0.5 rounded-full font-sans text-[10px] font-semibold transition-colors cursor-pointer border ${
+            className={`ml-0.5 shrink-0 px-2 py-0.5 rounded-full font-sans text-[10px] font-semibold transition-colors cursor-pointer border ${
               props.organsMenuOpen
                 ? 'bg-cyan-500/30 border-cyan-300/70 text-cyan-100'
                 : 'bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20 hover:text-white'

@@ -184,17 +184,17 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
   },
 ];
 
-export const ANATOMY_CAMERA_MIN_RADIUS_M = 0.26;
-export const ANATOMY_CAMERA_MAX_RADIUS_M = 2.68;
+export const ANATOMY_CAMERA_MIN_RADIUS_M = 0.18;
+export const ANATOMY_CAMERA_MAX_RADIUS_M = 2.75;
 export const ANATOMY_CAMERA_MIN_PITCH_RAD = -0.78;
 export const ANATOMY_CAMERA_MAX_PITCH_RAD = 1.28;
 
-export const ANATOMY_PAN_MIN_X = -0.58;
-export const ANATOMY_PAN_MAX_X = 0.58;
-export const ANATOMY_PAN_MIN_Y = 0.16;
-export const ANATOMY_PAN_MAX_Y = 1.42;
-export const ANATOMY_PAN_MIN_Z = -0.88;
-export const ANATOMY_PAN_MAX_Z = 1.18;
+export const ANATOMY_PAN_MIN_X = -0.85;
+export const ANATOMY_PAN_MAX_X = 0.85;
+export const ANATOMY_PAN_MIN_Y = 0.0;
+export const ANATOMY_PAN_MAX_Y = 1.65;
+export const ANATOMY_PAN_MIN_Z = -1.1;
+export const ANATOMY_PAN_MAX_Z = 1.6;
 
 export interface CapyAnatomyCameraState {
   /** True when the intelligent 3D anatomical orbit/pan explorer camera owns framing. */
@@ -341,10 +341,23 @@ export function focusAnatomySubsystem(
     heroWz: number;
     heroYaw: number;
     heroScale: number;
-  }
+  },
+  preserveSeededPose: boolean = false
 ): void {
   const spec = getAnatomySubsystemSpec(subsystemId);
-  if (!state.active && seedFromCurrentWorldCam) {
+  let seededLive = false;
+  if (
+    !state.active &&
+    seedFromCurrentWorldCam &&
+    Number.isFinite(seedFromCurrentWorldCam.camX) &&
+    Number.isFinite(seedFromCurrentWorldCam.camY) &&
+    Number.isFinite(seedFromCurrentWorldCam.camZ) &&
+    Number.isFinite(seedFromCurrentWorldCam.heroWx) &&
+    Number.isFinite(seedFromCurrentWorldCam.heroWy) &&
+    Number.isFinite(seedFromCurrentWorldCam.heroWz) &&
+    Number.isFinite(seedFromCurrentWorldCam.heroYaw) &&
+    Number.isFinite(seedFromCurrentWorldCam.heroScale)
+  ) {
     // Seed current spherical coordinates from live camera so the fly-in starts smoothly from where you were!
     const s = Math.max(0.5, seedFromCurrentWorldCam.heroScale);
     const cosY = Math.cos(seedFromCurrentWorldCam.heroYaw);
@@ -372,20 +385,34 @@ export function focusAnatomySubsystem(
       ANATOMY_CAMERA_MIN_PITCH_RAD,
       ANATOMY_CAMERA_MAX_PITCH_RAD
     );
-    state.radiusM = clamp(Math.hypot(horizRaw, ly), ANATOMY_CAMERA_MIN_RADIUS_M, 22.0);
+    state.radiusM = clamp(Math.hypot(horizRaw, ly), ANATOMY_CAMERA_MIN_RADIUS_M, 120.0);
     state.panX = seedPanX;
     state.panY = seedPanY;
     state.panZ = seedPanZ;
+    seededLive = true;
   }
 
   state.active = true;
   state.selectedSubsystem = spec.id;
-  state.targetYawRad = spec.idealYawRad;
-  state.targetPitchRad = spec.idealPitchRad;
-  state.targetRadiusM = spec.idealRadiusM;
-  state.targetPanX = spec.focusX;
-  state.targetPanY = spec.focusY;
-  state.targetPanZ = spec.focusZ;
+  if (preserveSeededPose && seededLive) {
+    state.targetYawRad = state.yawRad;
+    state.targetPitchRad = state.pitchRad;
+    state.targetRadiusM = clamp(
+      state.radiusM,
+      ANATOMY_CAMERA_MIN_RADIUS_M,
+      ANATOMY_CAMERA_MAX_RADIUS_M
+    );
+    state.targetPanX = state.panX;
+    state.targetPanY = state.panY;
+    state.targetPanZ = state.panZ;
+  } else {
+    state.targetYawRad = spec.idealYawRad;
+    state.targetPitchRad = spec.idealPitchRad;
+    state.targetRadiusM = spec.idealRadiusM;
+    state.targetPanX = spec.focusX;
+    state.targetPanY = spec.focusY;
+    state.targetPanZ = spec.focusZ;
+  }
 }
 
 /**
@@ -405,10 +432,23 @@ export function orbitAnatomyCameraDelta(
   deltaPxY: number,
   sensitivity: number = 0.0075
 ): void {
-  if (!Number.isFinite(deltaPxX) || !Number.isFinite(deltaPxY)) return;
-  state.targetYawRad -= deltaPxX * sensitivity;
+  if (
+    !Number.isFinite(deltaPxX) ||
+    !Number.isFinite(deltaPxY) ||
+    !Number.isFinite(sensitivity) ||
+    sensitivity <= 0
+  ) {
+    return;
+  }
+  const dYaw = deltaPxX * sensitivity;
+  const dPitch = deltaPxY * sensitivity;
+  if (!Number.isFinite(dYaw) || !Number.isFinite(dPitch)) return;
+  const nextYaw = state.targetYawRad - dYaw;
+  if (Number.isFinite(nextYaw)) {
+    state.targetYawRad = nextYaw;
+  }
   state.targetPitchRad = clamp(
-    state.targetPitchRad + deltaPxY * sensitivity,
+    state.targetPitchRad + dPitch,
     ANATOMY_CAMERA_MIN_PITCH_RAD,
     ANATOMY_CAMERA_MAX_PITCH_RAD
   );
@@ -424,8 +464,16 @@ export function panAnatomyCameraScreenDelta(
   deltaPxY: number,
   sensitivity: number = 0.0022
 ): void {
-  if (!Number.isFinite(deltaPxX) || !Number.isFinite(deltaPxY)) return;
+  if (
+    !Number.isFinite(deltaPxX) ||
+    !Number.isFinite(deltaPxY) ||
+    !Number.isFinite(sensitivity) ||
+    sensitivity <= 0
+  ) {
+    return;
+  }
   const scale = Math.max(0.28, state.radiusM) * sensitivity;
+  if (!Number.isFinite(scale)) return;
   const cosYaw = Math.cos(state.yawRad);
   const sinYaw = Math.sin(state.yawRad);
   const cosPitch = Math.cos(state.pitchRad);
@@ -443,6 +491,70 @@ export function panAnatomyCameraScreenDelta(
   // Dragging right moves focus left (natural grab-the-model feel), dragging down moves focus up
   const dx = -deltaPxX * scale;
   const dy = deltaPxY * scale;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+
+  state.targetPanX = clamp(
+    state.targetPanX + rightX * dx + upX * dy,
+    ANATOMY_PAN_MIN_X,
+    ANATOMY_PAN_MAX_X
+  );
+  state.targetPanY = clamp(
+    state.targetPanY + upY * dy,
+    ANATOMY_PAN_MIN_Y,
+    ANATOMY_PAN_MAX_Y
+  );
+  state.targetPanZ = clamp(
+    state.targetPanZ + rightZ * dx + upZ * dy,
+    ANATOMY_PAN_MIN_Z,
+    ANATOMY_PAN_MAX_Z
+  );
+}
+
+/**
+ * Smoothly pans the 3D anatomy focus target from directional keyboard/pad input
+ * (`moveX` in `[-1..1]` right/left, `moveZ` in `[-1..1]` back/forward where `-1` is W/Up)
+ * along the camera's local view plane without ever moving the player Capybara.
+ */
+export function panAnatomyCameraByMoveInput(
+  state: CapyAnatomyCameraState,
+  moveX: number,
+  moveZ: number,
+  dt: number,
+  speedMetersPerSec: number = 1.15
+): void {
+  if (
+    !Number.isFinite(moveX) ||
+    !Number.isFinite(moveZ) ||
+    !Number.isFinite(dt) ||
+    !Number.isFinite(speedMetersPerSec) ||
+    dt <= 0 ||
+    speedMetersPerSec <= 0
+  ) {
+    return;
+  }
+  const mag = Math.hypot(moveX, moveZ);
+  if (mag < 1e-4) return;
+  const norm = mag > 1 ? 1 / mag : 1;
+  const clampedDt = clamp(dt, 0, 0.08);
+  const step = clamp(state.radiusM * 0.72, 0.35, 1.8) * speedMetersPerSec * clampedDt;
+  if (!Number.isFinite(step) || step <= 0) return;
+
+  const inputRight = moveX * norm;
+  const inputUp = -moveZ * norm;
+
+  const cosYaw = Math.cos(state.yawRad);
+  const sinYaw = Math.sin(state.yawRad);
+  const cosPitch = Math.cos(state.pitchRad);
+  const sinPitch = Math.sin(state.pitchRad);
+
+  const rightX = cosYaw;
+  const rightZ = -sinYaw;
+  const upX = -sinYaw * sinPitch;
+  const upY = cosPitch;
+  const upZ = -cosYaw * sinPitch;
+
+  const dx = inputRight * step;
+  const dy = inputUp * step;
 
   state.targetPanX = clamp(
     state.targetPanX + rightX * dx + upX * dy,
@@ -493,9 +605,14 @@ export function stepAnatomyExplorerCamera(
   heroScale: number,
   out: AnatomyCameraWorldPose
 ): AnatomyCameraWorldPose {
-  const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0.001, 0.08);
+  const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.08);
   const blend = 1 - Math.exp(-10.5 * safeDt);
-  const scale = Math.max(0.5, heroScale);
+  const safeHeroWx = Number.isFinite(heroWx) ? heroWx : 0;
+  const safeHeroWy = Number.isFinite(heroWy) ? heroWy : 0;
+  const safeHeroWz = Number.isFinite(heroWz) ? heroWz : 0;
+  const safeHeroYaw = Number.isFinite(heroYaw) ? heroYaw : 0;
+  const safeHeroScale = Number.isFinite(heroScale) ? heroScale : 1;
+  const scale = Math.max(0.5, safeHeroScale);
 
   state.yawRad += shortestAngleDiff(state.yawRad, state.targetYawRad) * blend;
   state.pitchRad += (state.targetPitchRad - state.pitchRad) * blend;
@@ -516,20 +633,20 @@ export function stepAnatomyExplorerCamera(
   const focusLocalZ = state.panZ * scale;
 
   const camLocalX = focusLocalX + offsetLocalX * scale;
-  const camLocalY = Math.max(0.08, focusLocalY + offsetLocalY * scale);
+  const camLocalY = Math.max(0.04, focusLocalY + offsetLocalY * scale);
   const camLocalZ = focusLocalZ + offsetLocalZ * scale;
 
-  const cosH = Math.cos(heroYaw);
-  const sinH = Math.sin(heroYaw);
+  const cosH = Math.cos(safeHeroYaw);
+  const sinH = Math.sin(safeHeroYaw);
 
   // Transform hero-local coordinates into world space
-  out.lookX = heroWx + focusLocalX * cosH + focusLocalZ * sinH;
-  out.lookY = heroWy + focusLocalY;
-  out.lookZ = heroWz - focusLocalX * sinH + focusLocalZ * cosH;
+  out.lookX = safeHeroWx + focusLocalX * cosH + focusLocalZ * sinH;
+  out.lookY = safeHeroWy + focusLocalY;
+  out.lookZ = safeHeroWz - focusLocalX * sinH + focusLocalZ * cosH;
 
-  out.camX = heroWx + camLocalX * cosH + camLocalZ * sinH;
-  out.camY = heroWy + camLocalY;
-  out.camZ = heroWz - camLocalX * sinH + camLocalZ * cosH;
+  out.camX = safeHeroWx + camLocalX * cosH + camLocalZ * sinH;
+  out.camY = safeHeroWy + camLocalY;
+  out.camZ = safeHeroWz - camLocalX * sinH + camLocalZ * cosH;
   out.effectiveRadiusM = state.radiusM;
   return out;
 }
@@ -544,7 +661,8 @@ export function applyAnatomySubsystemHighlight(
   highlightPulseRad: number,
   outHighlight: AnatomySubsystemHighlightWeights
 ): AnatomySubsystemHighlightWeights {
-  const pulse01 = 0.5 + 0.5 * Math.sin(highlightPulseRad);
+  const safePulseRad = Number.isFinite(highlightPulseRad) ? highlightPulseRad : 0;
+  const pulse01 = 0.5 + 0.5 * Math.sin(safePulseRad);
   outHighlight.selectedSubsystem = selectedSubsystem;
   outHighlight.highlightPulse01 = pulse01;
   outHighlight.heartAlphaMult = 1;
