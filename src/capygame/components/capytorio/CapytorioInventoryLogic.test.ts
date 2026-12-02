@@ -211,6 +211,91 @@ test('Capypedia search always returns all matching entries across categories and
     searchOffs.some((e) => e.id === 'offshore_pump'),
     'Searching "Offs" in Capypedia while filtered to Tech + Upcoming must still return live offshore_pump'
   );
+  assert.equal(
+    searchOffs[0]?.id,
+    'offshore_pump',
+    'Searching "Offs" must rank prefix-matching Offshore pump at index 0'
+  );
+});
+
+test('Capypedia catalog sorts intelligently by Live-first, category progression, family tiers, and search relevance', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  assert.ok(catalog.length > 30, 'Expected populated Capypedia catalog');
+
+  // 1. Guide entries remain pinned at indices 0..2
+  assert.equal(catalog[0]?.category, 'guide');
+  assert.equal(catalog[1]?.category, 'guide');
+  assert.equal(catalog[2]?.category, 'guide');
+
+  // 2. All Live entries come before Upcoming Space Age entries in All view
+  const firstUpcomingIdx = catalog.findIndex((e) => (e.status ?? 'live') === 'upcoming');
+  if (firstUpcomingIdx >= 0) {
+    for (let i = 0; i < firstUpcomingIdx; i++) {
+      assert.equal(
+        catalog[i].status ?? 'live',
+        'live',
+        `Expected live entry before index ${firstUpcomingIdx}, got ${catalog[i].id} (${catalog[i].status})`
+      );
+    }
+    for (let i = firstUpcomingIdx; i < catalog.length; i++) {
+      assert.equal(
+        catalog[i].status,
+        'upcoming',
+        `Expected upcoming entry at/after index ${firstUpcomingIdx}, got ${catalog[i].id} (${catalog[i].status})`
+      );
+    }
+  }
+
+  // 3. Within Live entries, categories progress logically (Guide -> Buildings -> Logistics -> Ores -> Fluids -> Parts -> Science -> Tech -> Planets -> Quality -> World)
+  const idxOf = (id: string) => catalog.findIndex((e) => e.id === id);
+  assert.ok(idxOf('electric_mining_drill') > 2, 'Buildings must come immediately after Guide entries');
+  assert.ok(
+    idxOf('electric_mining_drill') < idxOf('transport_belt'),
+    'Buildings must precede Logistics'
+  );
+  assert.ok(idxOf('transport_belt') < idxOf('iron_ore'), 'Logistics must precede Ores');
+  assert.ok(idxOf('iron_ore') < idxOf('water'), 'Ores must precede Fluids');
+  assert.ok(idxOf('water') < idxOf('iron_plate'), 'Fluids must precede Parts');
+  assert.ok(
+    idxOf('iron_plate') < idxOf('automation_science_pack'),
+    'Parts must precede Science'
+  );
+
+  // 4. Within-category family & tier progression
+  assert.ok(
+    idxOf('iron_plate') < idxOf('uranium_235'),
+    'Basic Iron plate must sort before late-game Uranium-235 inside Parts'
+  );
+  assert.ok(
+    idxOf('automation_science_pack') < idxOf('rocket_part'),
+    'Automation science pack must sort before Rocket part inside Science'
+  );
+  assert.ok(
+    idxOf('small_electric_pole') < idxOf('medium_electric_pole') &&
+      idxOf('medium_electric_pole') < idxOf('big_electric_pole') &&
+      idxOf('big_electric_pole') < idxOf('substation'),
+    'Electric poles must sort Small -> Medium -> Big -> Substation'
+  );
+  assert.ok(
+    idxOf('quality:normal') < idxOf('quality:uncommon') &&
+      idxOf('quality:uncommon') < idxOf('quality:rare') &&
+      idxOf('quality:rare') < idxOf('quality:epic') &&
+      idxOf('quality:epic') < idxOf('quality:legendary'),
+    'Quality tiers must sort ascending from Normal to Legendary'
+  );
+
+  // 5. Search relevance ranks exact title matches ahead of prefix and body-only matches
+  const pipeResults = filterCapytorioPediaCatalog(catalog, {
+    categoryFilter: 'all',
+    statusFilter: 'all',
+    searchQuery: 'pipe',
+  });
+  assert.equal(pipeResults[0]?.id, 'pipe', 'Exact search "pipe" must rank Pipe first');
+  assert.equal(
+    pipeResults[1]?.id,
+    'pipe_to_ground',
+    'Prefix search "pipe" must rank Pipe to ground second'
+  );
 });
 
 test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machines tab, and tapping tiles selects without auto-crafting', () => {
