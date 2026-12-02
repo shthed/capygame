@@ -26,10 +26,10 @@ Built for smooth 60 FPS mobile and desktop play with WebGL2 PBR graphics, touch 
 
 ### Release Notes
 
-- Unified **Capypedia** Help & Encyclopedia across Infinite Zoom, Forest Games, and Capytorio (combining About CapyGame, all 5 Interactive Tutorials, and the full Capytorio item/recipe/machine/tech catalog with instant search and Back/Forward history).
-- Smart Starter-Factory Autopilot tutorial, unified Inventory & Crafting drawer, mobile 450 ms long-press Capypedia inspection, and contextual Help actions.
-- Multi-tab local save conflict protection (`capy_game_save_meta_v1`), full-profile v2 JSON Save Export/Import with drag-and-drop and side-by-side confirmation, and optional zero-server Google Drive / Play Games cloud sync.
-- Optional anonymous in-game **Send Feedback** form, instant first-interaction resume, and Android home-screen shortcuts for Infinite Zoom, Forest Games, and Capytorio.
+- Unified **Capypedia 2.0** Help & Encyclopedia across Infinite Zoom, Forest Games, and Capytorio (combining About CapyGame, Capytorio & CapyGame Tutorials, and the full 10-pack Factorio 2.1.25 item/fluid/recipe/machine/tech/planet/quality catalog with instant search and Back/Forward history).
+- Capytorio automation expansion: connected Electric, Fluid, and ground-level Thermal Heat networks (Nuclear Reactors with neighbor bonuses, Heat Exchangers, Heating Towers), 5-tier Quality & Recycler, Circuit Network & 4 Combinators, Roboport Bot Network & Personal Equipment Grid, Smart Starter & Coal Power Autopilot tutorials, Quickbar item pinning, two-way Chest storage transfers, and Free Build Mode testing toggle.
+- Multi-tab local save conflict protection (`capy_game_save_meta_v1`), automatic IndexedDB overflow for large factories (`capy_game_factory_idb_v1`), full-profile v2 JSON Save Export/Import with drag-and-drop and side-by-side confirmation, and optional zero-server Google Drive / Play Games cloud sync.
+- Optional anonymous in-game **Send Feedback** form, exact window-state resume, and Android home-screen shortcuts for Infinite Zoom, Forest Games, and Capytorio.
 
 ---
 
