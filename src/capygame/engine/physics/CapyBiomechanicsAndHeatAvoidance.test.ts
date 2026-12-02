@@ -250,7 +250,7 @@ test('stepCapySkeletalLocomotion stays calm on cold heat pipes and hops/recoils 
   );
 });
 
-test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat through early organ reveal while on screen to deep brain/nerves', () => {
+test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat through early X-ray organ reveal, full-body translucency, and deep brain/nerves', () => {
   const w = createAnatomyCutawayScratch();
 
   // Normal play distance (>= 7.5m, e.g. default Forest 11.4m / Capytorio 26m): coat 100% opaque, anatomy inactive
@@ -258,6 +258,9 @@ test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat throug
   assert.equal(w.active, false);
   assert.equal(w.furOpacity, 1.0);
   assert.equal(w.organsOpacity, 0);
+  evaluateAnatomyZoomReveal(7.5, w);
+  assert.equal(w.active, false);
+  assert.equal(w.layerLabel, 'Coat');
 
   // Early zoom-in while the full Capybara still fits comfortably on screen (~5.5m & ~4.0m)
   evaluateAnatomyZoomReveal(5.5, w);
@@ -273,6 +276,21 @@ test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat throug
   assert.ok(w.organsOpacity > 0.78, `Internal organs must be vividly visible at 4.0m while full Capybara fits on screen, got ${w.organsOpacity}`);
   assert.ok(w.skeletonOpacity > 0.65);
 
+  // Full Body Cutaway framing (~3.6-3.8m where the entire Capybara fits on portrait mobile screens):
+  // coat is already peeled translucent (<= 0.20) and ALL 6 internal systems are simultaneously clearly visible (>= 0.55)
+  for (const fullBodyDist of [3.8, 3.6]) {
+    evaluateAnatomyZoomReveal(fullBodyDist, w);
+    assert.equal(w.active, true);
+    assert.equal(w.layerLabel, 'Organs, Muscles & Skeleton');
+    assert.ok(w.furOpacity >= 0.10 && w.furOpacity <= 0.20, `at ${fullBodyDist}m expected translucent fur in [0.10,0.20], got ${w.furOpacity}`);
+    assert.ok(w.skeletonOpacity >= 0.55, `at ${fullBodyDist}m expected skeletonOpacity >= 0.55, got ${w.skeletonOpacity}`);
+    assert.ok(w.muscleOpacity >= 0.55, `at ${fullBodyDist}m expected muscleOpacity >= 0.55, got ${w.muscleOpacity}`);
+    assert.ok(w.tendonOpacity >= 0.55, `at ${fullBodyDist}m expected tendonOpacity >= 0.55, got ${w.tendonOpacity}`);
+    assert.ok(w.organsOpacity >= 0.55, `at ${fullBodyDist}m expected organsOpacity >= 0.55, got ${w.organsOpacity}`);
+    assert.ok(w.vascularOpacity >= 0.55, `at ${fullBodyDist}m expected vascularOpacity >= 0.55, got ${w.vascularOpacity}`);
+    assert.ok(w.nervousOpacity >= 0.55, `at ${fullBodyDist}m expected nervousOpacity >= 0.55, got ${w.nervousOpacity}`);
+  }
+
   // Mid-close Organs & Vascular System depth (~1.55m & ~0.95m)
   evaluateAnatomyZoomReveal(1.55, w);
   assert.equal(w.layerLabel, 'Organs & Vascular System');
@@ -284,12 +302,13 @@ test('evaluateAnatomyZoomReveal & continuous zoom peel smoothly from coat throug
   assert.equal(w.layerLabel, 'Organs & Vascular System');
   assert.ok(w.organsOpacity > 0.90);
   assert.ok(w.vascularOpacity > 0.90);
+  assert.ok(w.muscleOpacity < 0.35, 'Muscles should turn glassy closer in so organs read crisply');
 
   // Deep Brain & Nervous System depth (~0.40m)
   evaluateAnatomyZoomReveal(0.40, w);
   assert.equal(w.layerLabel, 'Brain & Nervous System');
   assert.ok(w.nervousOpacity > 0.95);
-  assert.ok(w.skeletonOpacity < 0.6, 'Bone skeleton should turn translucent at deep zoom so brain & organs stay clearly visible');
+  assert.ok(w.skeletonOpacity < 0.60, 'Bone skeleton should turn translucent at deep zoom so brain & organs stay clearly visible');
 
   // Cardiac double-peak lub-dub pulse stays bounded in [0..1] and peaks during systole
   const peakSystole = evaluateCardiacLubDubPulse(0.14 * Math.PI * 2);

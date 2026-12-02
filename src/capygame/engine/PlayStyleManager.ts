@@ -3266,6 +3266,9 @@ export class PlayStyleManager {
   }
 
   private getForestAutoEngageBaseRadius(heroScale: number): number {
+    if (this.currentMode === 'capytorio') {
+      return Math.hypot(15.5, 11.5);
+    }
     if (this.currentMode === 'sanctuary') {
       const lengthZoomFactor =
         1 + Math.min(0.78, Math.max(0, this.snakeSegmentCount - 1) * 0.035);
@@ -5107,7 +5110,9 @@ export class PlayStyleManager {
   }
 
   public triggerDash(): boolean {
-    if (this.seamlessZoomActive || this.cosmicStage !== 'playing') return false;
+    if (this.seamlessZoomActive || this.cosmicStage !== 'playing' || this.isAnatomyExplorerActive()) {
+      return false;
+    }
     if (this.heroDashCooldown > 0) return false;
 
     const hasGlowTail = this.stats.activeMutations.includes('glow_tail');
@@ -11824,6 +11829,9 @@ export class PlayStyleManager {
       this.moveInput.z = 0;
       this.pointerTargetX = null;
       this.capytorioController?.clearCapytorioPointerHover();
+      if (this.placementGhost.active) {
+        this.cancelBuildingPlacementGhost(true);
+      }
     }
     this.ensureHeroAnatomyRigLoaded();
     focusAnatomySubsystem(
@@ -11842,8 +11850,8 @@ export class PlayStyleManager {
 
   /**
    * Auto-engages 3D Anatomy Explorer cleanly when surface zoom-in crosses below
-   * `ANATOMY_CAMERA_MAX_RADIUS_M` (2.75 m), preserving the player's current viewing angle
-   * without forcing the Organs menu drawer open.
+   * `ANATOMY_CAMERA_MAX_RADIUS_M` (4.5 m), preserving the player's current viewing angle
+   * so the entire Capybara remains comfortably framed while organs become transparent.
    */
   private engageAnatomyExplorerFromZoomIn(nextScaledRadiusM: number): boolean {
     if (this.isAnatomyExplorerActive()) return true;
@@ -11851,7 +11859,7 @@ export class PlayStyleManager {
     const preCamDist = this.settings.cameraDistance ?? 1.0;
     const entered = this.focusAnatomySubsystem('overview', true);
     if (!entered) return false;
-    // Keep pre-crossing gameplay zoom so explicit Exit restores cleanly outside < 2.75 m
+    // Keep pre-crossing gameplay zoom so explicit Exit restores cleanly outside < 4.5 m
     this.anatomyPreExplorerCapytorioDist = preCapDist;
     this.anatomyPreExplorerCameraDist = preCamDist;
     const clampedTarget = THREE.MathUtils.clamp(
@@ -11953,7 +11961,7 @@ export class PlayStyleManager {
     const isCapytorioOblique =
       this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
     const minSafeCapytorioZoom =
-      (ANATOMY_CAMERA_MAX_RADIUS_M * heroScale + 0.72) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+      ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.75) * heroScale) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
 
     // Sync Forest/Chase camera angles to exiting anatomy angle so handoff never whips
     this.surfaceCamYaw = this.heroYaw + this.heroAnatomyCameraState.yawRad + Math.PI;
@@ -11981,8 +11989,11 @@ export class PlayStyleManager {
         this.anatomyPreExplorerCameraDist ?? this.settings.cameraDistance ?? 1.0
       );
     } else {
-      const scaleFactor = Math.max(1, (this.heroCapy?.scale.y || 1) * 0.7);
-      const safeForestFloor = Math.max(0.36, Math.min(0.85, 0.36 * scaleFactor));
+      const baseRadius = Math.max(8.0, this.getForestAutoEngageBaseRadius(heroScale));
+      const safeForestFloor = Math.max(
+        0.45,
+        Math.min(0.95, ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.85) * heroScale) / baseRadius)
+      );
       if (restorePreZoom) {
         this.settings.cameraDistance = Math.max(
           safeForestFloor,
@@ -12042,8 +12053,8 @@ export class PlayStyleManager {
       this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
       this.camera.position.z - this.heroCapy.position.z
     );
-    const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
     const scaledCamDist = camDistToHero / Math.max(0.5, scale);
+    const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
     if (!this.seamlessZoomActive && (scaledCamDist < 9.5 || explorerActive)) {
       this.ensureHeroAnatomyRigLoaded();
     }
