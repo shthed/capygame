@@ -51,6 +51,7 @@ import {
   isCapytorioFunctionalInserter,
   isCapytorioHeatPipeToolId,
   isCapytorioPipeToolId,
+  isCapytorioReplaceableChestVariant,
   isCapytorioResearchLab,
   isCapytorioStorageChest,
   type CapytorioDirection,
@@ -1210,11 +1211,14 @@ export class CapytorioFactoryEngine {
     onUpgradeMachine: (machineId, toVariant) => {
       for (const m of this.machines.values()) {
         if (m.id === machineId) {
-          if (this.getPocketItemCount(toVariant) < 1) return false;
+          if (!this.freeBuildMode && this.getPocketItemCount(toVariant) < 1) return false;
           const gx = m.gx;
           const gz = m.gz;
           const dir = m.dir;
           const rec = m.recipeId;
+          if (this.canFastReplaceChestAt(gx, gz, toVariant)) {
+            return this.placeMachine(toVariant, gx, gz, dir, rec).ok;
+          }
           if (this.demolishAt(gx, gz) !== null) {
             return this.placeMachine(toVariant, gx, gz, dir, rec).ok;
           }
@@ -1374,6 +1378,8 @@ export class CapytorioFactoryEngine {
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts) =>
         this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts),
+      canFastReplaceChestAt: (gx, gz, toolOrType) =>
+        this.canFastReplaceChestAt(gx, gz, toolOrType),
       findFirstOreInFootprint: (gx, gz, width, height) =>
         this.findFirstOreInFootprint(gx, gz, width, height),
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
@@ -1602,6 +1608,19 @@ export class CapytorioFactoryEngine {
       }
     }
     return true;
+  }
+
+  public canFastReplaceChestAt(gx: number, gz: number, toolOrType: string): boolean {
+    const resolved = resolveCapytorioPlaceableSpec(toolOrType);
+    if (!resolved || !isCapytorioReplaceableChestVariant(resolved.id)) return false;
+    const existing = this.getMachineAt(gx, gz);
+    if (!existing) return false;
+    const existingVariant =
+      existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
+    return (
+      isCapytorioReplaceableChestVariant(existingVariant) &&
+      existingVariant !== resolved.id
+    );
   }
 
   private readonly ejectCoordsScratch: MachineFrontEjectCoords = {
@@ -2166,6 +2185,115 @@ export class CapytorioFactoryEngine {
           return { ok: true, machine: existingAnchor };
         }
         return { ok: false, reason: 'Not enough room to rotate this building here' };
+      }
+      const isReplacingChest =
+        isCapytorioReplaceableChestVariant(variantItemId) &&
+        isCapytorioReplaceableChestVariant(existingVariant);
+      if (isReplacingChest) {
+        if (!this.freeBuildMode) {
+          const itemQty = this.getPocketItemCount(resolved.id);
+          if (itemQty > 0) {
+            this.consumePocketItem(resolved.id, 1);
+          } else {
+            let autoCrafted = false;
+            for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+              const rec = CAPYTORIO_RECIPES[i];
+              if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+                autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+                if (autoCrafted) {
+                  this.consumePocketItem(resolved.id, 1);
+                }
+                break;
+              }
+            }
+            if (!autoCrafted) {
+              return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+            }
+          }
+          // Friendly 100% refund of the replaced chest into the player's pocket
+          this.addPocketItem(existingVariant, 1);
+        }
+
+        const beforeSnap = this.snapshotMachineForUndo(existingAnchor);
+        const oldSpec = resolveCapytorioPlaceableSpec(existingVariant);
+        existingAnchor.variantItemId = variantItemId;
+        existingAnchor.tierMult = resolved.tierMult;
+
+        const newMaxSlots = getCapytorioChestSlotCount(variantItemId);
+        if (typeof existingAnchor.chestSlotLimit === 'number') {
+          if (existingAnchor.chestSlotLimit >= newMaxSlots) {
+            existingAnchor.chestSlotLimit = null;
+          } else {
+            existingAnchor.chestSlotLimit = Math.max(1, Math.round(existingAnchor.chestSlotLimit));
+          }
+        }
+
+        // Preserve stored items in-place; if downsizing (e.g., Steel 48 -> Wooden 16),
+        // safely refund any excess stacks to the player's pocket so zero items are lost.
+        let remainingSlots = newMaxSlots;
+        for (const [rawId, rawQty] of Object.entries(existingAnchor.outputBuffer) as Array<
+          [CapytorioItemId, number]
+        >) {
+          const qty = Math.max(0, Math.floor(rawQty ?? 0));
+          if (qty <= 0) {
+            delete existingAnchor.outputBuffer[rawId];
+            continue;
+          }
+          const stackSize = getCapytorioItemStackSize(rawId);
+          const maxFit = remainingSlots * stackSize;
+          if (qty <= maxFit) {
+            remainingSlots -= Math.ceil(qty / stackSize);
+          } else {
+            const overflow = qty - maxFit;
+            if (maxFit > 0) {
+              existingAnchor.outputBuffer[rawId] = maxFit;
+              remainingSlots = 0;
+            } else {
+              delete existingAnchor.outputBuffer[rawId];
+            }
+            if (overflow > 0) {
+              this.addPocketItem(rawId, overflow);
+            }
+          }
+        }
+
+        // Preserve compatible logistic settings when swapping between logistic chests,
+        // and clear logisticConfig when swapping to a standard wooden/iron/steel chest.
+        if (!isLogisticChestVariant(variantItemId)) {
+          existingAnchor.logisticConfig = undefined;
+        } else if (existingAnchor.logisticConfig) {
+          const keepsRequests =
+            variantItemId === 'requester_chest' || variantItemId === 'buffer_chest';
+          const keepsStorageFilter = variantItemId === 'storage_chest';
+          existingAnchor.logisticConfig = {
+            requests: keepsRequests ? existingAnchor.logisticConfig.requests : undefined,
+            requestFromBuffers:
+              variantItemId === 'requester_chest'
+                ? existingAnchor.logisticConfig.requestFromBuffers
+                : undefined,
+            trashUnrequested: keepsRequests
+              ? existingAnchor.logisticConfig.trashUnrequested
+              : undefined,
+            storageFilter: keepsStorageFilter
+              ? existingAnchor.logisticConfig.storageFilter
+              : undefined,
+          };
+        }
+
+        this.machineListDirty = true;
+        this.topologyRevision++;
+        this.circuitNetwork.markDirty();
+        this.inspectedKey = key;
+        this.inspectedTile = { gx, gz };
+        this.recordRecentTool(resolved.id);
+        this.recordHistoryDelta(
+          `Replace ${oldSpec?.shortName ?? existingVariant} -> ${resolved.shortName}`,
+          gx,
+          gz,
+          beforeSnap,
+          this.snapshotMachineForUndo(existingAnchor)
+        );
+        return { ok: true, machine: existingAnchor };
       }
       if (!(allowReplaceBelts && existingAnchor.type === 'belt')) {
         return { ok: false, reason: 'Tile already occupied — Right-click or press X to demolish first' };
@@ -3250,7 +3378,9 @@ export class CapytorioFactoryEngine {
     const resolvedDrag = resolveCapytorioPlaceableSpec(toolOrType);
     const allowReplaceBelts =
       resolvedDrag?.baseType === 'splitter' || resolvedDrag?.baseType === 'tunnel';
+    const canReplaceChest = this.canFastReplaceChestAt(gx, gz, toolOrType);
     if (
+      !canReplaceChest &&
       !this.canFootprintFit(
         gx,
         gz,
@@ -4305,6 +4435,7 @@ export class CapytorioFactoryEngine {
       width: fp.width,
       height: fp.height,
       maxWireDistance: poleSpec.maxWireDistance,
+      anchorMaxWireDistance: poleSpec.maxWireDistance,
       supplyAreaDistance: poleSpec.supplyAreaDistance,
       anchorCx: startGx + (fp.width - 1) * 0.5,
       anchorCz: startGz + (fp.height - 1) * 0.5,
@@ -4323,6 +4454,7 @@ export class CapytorioFactoryEngine {
       if (node) {
         session.anchorCx = node.cx;
         session.anchorCz = node.cz;
+        session.anchorMaxWireDistance = node.maxWireDistance;
         session.hasAnchor = true;
       }
       return session;
@@ -4333,6 +4465,7 @@ export class CapytorioFactoryEngine {
       if (hub) {
         session.anchorCx = hub.cx;
         session.anchorCz = hub.cz;
+        session.anchorMaxWireDistance = hub.maxWireDistance;
         session.hasAnchor = true;
       }
       return session;
@@ -4345,6 +4478,7 @@ export class CapytorioFactoryEngine {
     if (res.ok && res.machine) {
       session.anchorCx = res.machine.gx + (fp.width - 1) * 0.5;
       session.anchorCz = res.machine.gz + (fp.height - 1) * 0.5;
+      session.anchorMaxWireDistance = poleSpec.maxWireDistance;
       session.hasAnchor = true;
       session.placedCount = 1;
       return session;
@@ -4369,6 +4503,7 @@ export class CapytorioFactoryEngine {
     if (bestNode) {
       session.anchorCx = bestNode.cx;
       session.anchorCz = bestNode.cz;
+      session.anchorMaxWireDistance = bestNode.maxWireDistance;
       session.hasAnchor = true;
     }
     return session;
@@ -4397,14 +4532,19 @@ export class CapytorioFactoryEngine {
       return { changed: false, placedDelta: 0, placedTiles };
     }
 
+    const getEffectiveReach = () =>
+      Math.min(session.maxWireDistance, session.anchorMaxWireDistance ?? session.maxWireDistance);
+
     const tryPlaceAnchorAt = (gx: number, gz: number): boolean => {
       if (this.canFootprintFit(gx, gz, session.width, session.height)) {
         this.ensureAutoCraftSmartDragStock(session.toolId, 1);
       }
       const res = this.placeMachine(session.toolId, gx, gz, this.selectedDir);
       if (res.ok && res.machine) {
+        this.ensureMachineList();
         session.anchorCx = res.machine.gx + (session.width - 1) * 0.5;
         session.anchorCz = res.machine.gz + (session.height - 1) * 0.5;
+        session.anchorMaxWireDistance = session.maxWireDistance;
         session.hasAnchor = true;
         session.hasLastValid = false;
         session.placedCount++;
@@ -4430,20 +4570,22 @@ export class CapytorioFactoryEngine {
         continue;
       }
 
+      const effectiveReach = getEffectiveReach();
       const distFromAnchor = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
 
-      // 1. If cursor just stepped beyond max wire reach from anchor, drop a pole on the last valid in-reach tile
-      if (distFromAnchor > session.maxWireDistance - 0.05) {
+      // 1. If cursor just stepped beyond max wire reach from anchor, drop a pole/substation on the last valid in-reach tile
+      if (distFromAnchor > effectiveReach + 1e-4) {
         if (session.hasLastValid) {
           tryPlaceAnchorAt(session.lastValidGx, session.lastValidGz);
         }
         // Re-check distance against updated anchor; if still beyond reach and current tile fits, place here
+        const updatedReach = getEffectiveReach();
         const newDist = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
-        if (fits && newDist <= session.maxWireDistance - 0.05) {
+        if (fits && newDist <= updatedReach + 1e-4) {
           session.lastValidGx = st.gx;
           session.lastValidGz = st.gz;
           session.hasLastValid = true;
-        } else if (fits && newDist > session.maxWireDistance - 0.05) {
+        } else if (fits && newDist > updatedReach + 1e-4) {
           tryPlaceAnchorAt(st.gx, st.gz);
         }
         session.lastCursorGx = st.gx;
@@ -4451,7 +4593,7 @@ export class CapytorioFactoryEngine {
         continue;
       }
 
-      // 2. If last valid tile covered an unpowered machine that the new tile no longer covers, drop pole right before leaving coverage
+      // 2. If last valid tile covered an uncovered electric machine that the new tile no longer covers, drop right before leaving coverage
       if (session.hasLastValid) {
         const coveredPrev = doesPolePlacementCoverUnpoweredMachine(
           session.lastValidGx,
@@ -4479,8 +4621,9 @@ export class CapytorioFactoryEngine {
       }
 
       if (fits) {
+        const curReach = getEffectiveReach();
         const curDist = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
-        if (curDist <= session.maxWireDistance - 0.05) {
+        if (curDist <= curReach + 1e-4) {
           session.lastValidGx = st.gx;
           session.lastValidGz = st.gz;
           session.hasLastValid = true;

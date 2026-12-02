@@ -5884,15 +5884,22 @@ export class Capytorio3DRenderer {
       const allowWater = engine.selectedTool === 'offshore_pump';
       const allowReplaceBelts =
         resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
-      const fits = engine.canFootprintFit(
+      const canReplaceChest = engine.canFastReplaceChestAt(
         anchor.gx,
         anchor.gz,
-        fp.width,
-        fp.height,
-        undefined,
-        allowWater,
-        allowReplaceBelts
+        engine.selectedTool
       );
+      const fits =
+        canReplaceChest ||
+        engine.canFootprintFit(
+          anchor.gx,
+          anchor.gz,
+          fp.width,
+          fp.height,
+          undefined,
+          allowWater,
+          allowReplaceBelts
+        );
       const validDrill =
         allowWater ||
         resolvedGhost?.baseType !== 'drill' ||

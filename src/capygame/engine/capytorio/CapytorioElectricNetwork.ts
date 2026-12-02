@@ -942,6 +942,8 @@ export interface SmartPoleDragSession {
   width: number;
   height: number;
   maxWireDistance: number;
+  /** Wire reach of the currently adopted anchor pole (may be shorter than `maxWireDistance` on the first hop). */
+  anchorMaxWireDistance?: number;
   supplyAreaDistance: number;
   /** Center of the last placed or adopted anchor pole in tile coordinates. */
   anchorCx: number;
@@ -958,7 +960,8 @@ export interface SmartPoleDragSession {
 }
 
 /**
- * Pure helper evaluating whether an unpowered electric machine is covered by a pole placed at `(poleGx, poleGz)`.
+ * Pure helper evaluating whether an uncovered electric machine (consumer, generator, or accumulator)
+ * is covered by a pole/substation placed at `(poleGx, poleGz)`.
  */
 export function doesPolePlacementCoverUnpoweredMachine(
   poleGx: number,
@@ -971,8 +974,14 @@ export function doesPolePlacementCoverUnpoweredMachine(
   computePoleSupplyBounds(poleGx, poleGz, poleWidth, poleHeight, supplyAreaDistance, _boundsScratch);
   for (let i = 0; i < machines.length; i++) {
     const m = machines[i];
-    if (!doesCapytorioMachineRequireElectricPower(m)) continue;
-    if ((m.powerNetworkId ?? 0) !== 0 && (m.powerSatisfaction01 ?? 0) > 0) continue;
+    const needsGridConnection =
+      doesCapytorioMachineRequireElectricPower(m) ||
+      (m.type === 'generator' && m.variantItemId !== 'nuclear_reactor') ||
+      m.variantItemId === 'solar_panel' ||
+      m.variantItemId === 'accumulator';
+    if (!needsGridConnection) continue;
+    // Already covered by an existing pole/substation supply zone — do not drop duplicate poles
+    if ((m.powerNetworkId ?? 0) !== 0) continue;
     const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
     if (
       doesFootprintOverlapSupplyBounds(

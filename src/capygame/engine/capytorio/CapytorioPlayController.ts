@@ -1258,7 +1258,10 @@ export class CapytorioPlayController {
     }
     const isSplitterReplacingBelt =
       resolvedTool?.baseType === 'splitter' && existing?.type === 'belt';
-    if (existing && !isSplitterReplacingBelt) {
+    const isChestReplacingChest = Boolean(
+      existing && this.host.capytorioEngine.canFastReplaceChestAt(existing.gx, existing.gz, tool)
+    );
+    if (existing && !isSplitterReplacingBelt && !isChestReplacingChest) {
       const existingToolId = existing.variantItemId ?? existing.type;
       if (existingToolId !== tool) {
         const info = this.host.capytorioEngine.inspectTileAt(gx, gz);
@@ -1279,11 +1282,13 @@ export class CapytorioPlayController {
       tool,
       this.host.capytorioEngine.selectedDir
     );
-    const rotatingExisting = Boolean(existing && !isSplitterReplacingBelt);
+    const rotatingExisting = Boolean(
+      existing && !isSplitterReplacingBelt && !isChestReplacingChest
+    );
     const res = this.host.capytorioEngine.placeMachine(
       tool,
-      rotatingExisting ? existing!.gx : anchor.gx,
-      rotatingExisting ? existing!.gz : anchor.gz,
+      rotatingExisting || isChestReplacingChest ? existing!.gx : anchor.gx,
+      rotatingExisting || isChestReplacingChest ? existing!.gz : anchor.gz,
       this.host.capytorioEngine.selectedDir
     );
     if (res.ok) {
@@ -1307,7 +1312,9 @@ export class CapytorioPlayController {
         ok: true,
         message: rotatingExisting
           ? `Rotated ${resolvedTool?.shortName ?? tool}`
-          : `Placed ${resolvedTool?.name ?? tool}`,
+          : isChestReplacingChest
+            ? `Replaced with ${resolvedTool?.name ?? tool}`
+            : `Placed ${resolvedTool?.name ?? tool}`,
       };
     }
     this.host.capytorioEngine.inspectTileAt(gx, gz);

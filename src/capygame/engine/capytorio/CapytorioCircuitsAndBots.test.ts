@@ -244,3 +244,80 @@ test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunit
   stepPersonalEquipmentGrid(unpowered, 0.1, 0, outEff);
   assert.equal(outEff.walkSpeedMultiplier, 1.0);
 });
+
+test('In-place chest replacement swaps any 1x1 chest type cleanly while preserving ID, circuit wires, contents, slot limits, and overflow safety', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('wooden_chest', 2);
+  engine.addPocketItem('steel_chest', 2);
+  engine.addPocketItem('requester_chest', 2);
+  engine.addPocketItem('buffer_chest', 2);
+  engine.addPocketItem('roboport', 1);
+  engine.addPocketItem('constant_combinator', 1);
+  engine.addPocketItem('iron_plate', 2000);
+
+  // Place Wooden Chest + Constant Combinator wired together with Red wire
+  const woodRes = engine.placeMachine('wooden_chest', 6, 4, 0);
+  assert.equal(woodRes.ok, true);
+  const origId = woodRes.machine!.id;
+  assert.equal(engine.placeMachine('constant_combinator', 7, 4, 0).ok, true);
+  assert.equal(engine.connectCircuitWireAt(6, 4, 7, 4, 'red'), true);
+  assert.equal(engine.setChestSlotLimitAt(6, 4, 10), true);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'iron_plate', 400), 400);
+  assert.equal(woodRes.machine!.manualDepositHold, true);
+
+  // 1. Upgrade Wooden Chest -> Steel Chest in-place (refunds Wooden Chest, keeps ID/wires/contents/limit)
+  const woodBefore = engine.getPocketItemCount('wooden_chest');
+  const steelBefore = engine.getPocketItemCount('steel_chest');
+  assert.equal(engine.canFastReplaceChestAt(6, 4, 'steel_chest'), true);
+  const steelRes = engine.placeMachine('steel_chest', 6, 4, 0);
+  assert.equal(steelRes.ok, true);
+  assert.equal(steelRes.machine!.id, origId, 'In-place chest upgrade must preserve machine ID');
+  assert.equal(steelRes.machine!.variantItemId, 'steel_chest');
+  assert.equal(steelRes.machine!.outputBuffer.iron_plate, 400);
+  assert.equal(steelRes.machine!.chestSlotLimit, 10);
+  assert.equal(steelRes.machine!.manualDepositHold, true);
+  assert.equal(engine.getPocketItemCount('wooden_chest'), woodBefore + 1, 'Replaced chest refunded to pocket');
+  assert.equal(engine.getPocketItemCount('steel_chest'), steelBefore - 1, 'New chest consumed from pocket');
+  assert.equal(engine.circuitNetwork.wires.length, 1, 'Red circuit wire preserved across chest replacement');
+
+  // 2. Replace Steel Chest -> Requester Chest -> Buffer Chest preserving logistic requests
+  assert.equal(engine.placeMachine('requester_chest', 6, 4, 0).ok, true);
+  assert.equal(
+    engine.setLogisticChestConfigAt(6, 4, {
+      requests: [{ item: 'iron_plate', count: 500 }],
+      requestFromBuffers: true,
+    }),
+    true
+  );
+  assert.equal(engine.placeMachine('buffer_chest', 6, 4, 0).ok, true);
+  const bufChest = engine.getMachineAt(6, 4)!;
+  assert.equal(bufChest.id, origId);
+  assert.equal(bufChest.variantItemId, 'buffer_chest');
+  assert.equal(bufChest.logisticConfig?.requests?.[0]?.item, 'iron_plate');
+  assert.equal(bufChest.logisticConfig?.requests?.[0]?.count, 500);
+
+  // 3. Downgrade full 48-slot Buffer Chest (20 stacks = 2000 iron plates) -> 16-slot Wooden Chest
+  //    Must keep 1600 in chest and safely refund 400 overflow to player pocket (zero items lost!)
+  assert.equal(engine.setChestSlotLimitAt(6, 4, null), true);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'iron_plate', 1600), 1600);
+  assert.equal(bufChest.outputBuffer.iron_plate, 2000);
+  const pocketIronBeforeDowngrade = engine.getPocketItemCount('iron_plate');
+
+  assert.equal(engine.placeMachine('wooden_chest', 6, 4, 0).ok, true);
+  const downChest = engine.getMachineAt(6, 4)!;
+  assert.equal(downChest.id, origId);
+  assert.equal(downChest.variantItemId, 'wooden_chest');
+  assert.equal(downChest.logisticConfig, undefined, 'Non-logistic chest clears logisticConfig');
+  assert.equal(downChest.outputBuffer.iron_plate, 1600, 'Wooden chest retains full 16-slot capacity (1600 plates)');
+  assert.equal(
+    engine.getPocketItemCount('iron_plate'),
+    pocketIronBeforeDowngrade + 400,
+    'Overflow 400 plates safely refunded to player pocket on chest downgrade'
+  );
+
+  // 4. Guard: never fast-replace a 4x4 Roboport with a 1x1 chest
+  assert.equal(engine.placeMachine('roboport', 12, 4, 0).ok, true);
+  assert.equal(engine.canFastReplaceChestAt(12, 4, 'steel_chest'), false);
+  assert.equal(engine.placeMachine('steel_chest', 12, 4, 0).ok, false);
+});
+

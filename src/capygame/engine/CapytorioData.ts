@@ -745,6 +745,17 @@ export function getCapytorioBurnerFuelDurationSec(
   return (CAPYTORIO_FUEL_BURN_SECONDS as Record<string, number>)[itemId] ?? 0;
 }
 
+const REPLACEABLE_CHEST_VARIANTS = new Set<string>([
+  'wooden_chest',
+  'iron_chest',
+  'steel_chest',
+  'active_provider_chest',
+  'passive_provider_chest',
+  'storage_chest',
+  'buffer_chest',
+  'requester_chest',
+]);
+
 const STORAGE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',
   'iron_chest',
@@ -912,6 +923,10 @@ export function isCapytorioStorageChest(m: {
 }): boolean {
   if (m.type !== 'chest') return false;
   return !m.variantItemId || STORAGE_CHEST_VARIANTS.has(m.variantItemId);
+}
+
+export function isCapytorioReplaceableChestVariant(variantItemId?: string | null): boolean {
+  return Boolean(variantItemId && REPLACEABLE_CHEST_VARIANTS.has(variantItemId));
 }
 
 export function isCapytorioFunctionalInserter(m: {

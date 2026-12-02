@@ -51,6 +51,7 @@ export interface CapytorioBlueprintHost {
     allowWater?: boolean,
     allowReplaceBelts?: boolean
   ): boolean;
+  canFastReplaceChestAt?(gx: number, gz: number, toolOrType: string): boolean;
   findFirstOreInFootprint(
     gx: number,
     gz: number,
@@ -384,7 +385,10 @@ export function evaluateBlueprintPlacementAt(
     const key = tileKey(gx, gz);
     const existingAnchor = host.machines.get(key);
     if (existingAnchor) {
-      if (existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) {
+      if (
+        (existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) ||
+        Boolean(host.canFastReplaceChestAt?.(gx, gz, entry.toolId))
+      ) {
         results.push({ entry, gx, gz, valid: true });
       } else {
         results.push({ entry, gx, gz, valid: false, reason: 'occupied' });
@@ -474,7 +478,10 @@ export function pasteBlueprintAt(
     const existing = host.machines.get(key);
     const canFastReplaceBelt =
       entry.baseType === 'splitter' && existing !== undefined && existing.type === 'belt';
-    if (existing && !canFastReplaceBelt) {
+    const canFastReplaceChest = Boolean(
+      existing && host.canFastReplaceChestAt?.(gx, gz, entry.toolId)
+    );
+    if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
       if (
         existing.type === 'assembler' &&
         entry.baseType === 'assembler' &&

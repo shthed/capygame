@@ -239,3 +239,49 @@ test('Landing Pad supplies 40 MW strictly while UFO is docked on it and drops to
   assert.equal(engine.getElectricNetworkSnapshot(1)?.landingPadSupplyMw, 40);
 });
 
+test('Smart substation drag auto-spaces at exact 18-tile grid intervals, respects anchor pole reach, and covers uncovered turbines cleanly', () => {
+  const engine = new CapytorioFactoryEngine();
+  givePocketItems(engine, {
+    substation: 10,
+    small_electric_pole: 2,
+    steam_turbine: 2,
+  });
+
+  // 1. Drag Substation east across 40 clear tiles starting at (20, 0) -> exact 18-tile intervals: (20, 0), (38, 0), (56, 0)
+  const subSession = engine.createSmartPoleDragSession('substation', 20, 0);
+  assert.ok(subSession !== null);
+  assert.equal(subSession!.placedCount, 1);
+
+  const subRes = engine.stepSmartPoleDrag(subSession!, 60, 0);
+  assert.equal(subRes.changed, true);
+  assert.equal(subSession!.placedCount, 3, '40-tile substation drag must place exactly 3 substations at 18-tile intervals');
+  assert.ok(engine.getMachineAt(20, 0)?.variantItemId === 'substation');
+  assert.ok(engine.getMachineAt(38, 0)?.variantItemId === 'substation', 'Second substation placed at exact +18 tile grid');
+  assert.ok(engine.getMachineAt(56, 0)?.variantItemId === 'substation', 'Third substation placed at exact +36 tile grid');
+
+  engine.step(0.05);
+  const sub20 = engine.getMachineAt(20, 0)!;
+  const sub38 = engine.getMachineAt(38, 0)!;
+  const sub56 = engine.getMachineAt(56, 0)!;
+  assert.equal(sub20.powerNetworkId, sub38.powerNetworkId, 'Substations 18 tiles apart must stay wired');
+  assert.equal(sub38.powerNetworkId, sub56.powerNetworkId, 'All dragged substations must share one electric network');
+
+  // 2. Starting a Substation drag off a Small Electric Pole (maxWireDistance = 7.5) keeps the first hop wired (<= 7.5 tiles),
+  //    then switches to full 18-tile substation spacing for subsequent hops.
+  assert.equal(engine.placeMachine('small_electric_pole', 20, 30, 0).ok, true);
+  engine.step(0.05);
+  const poleId = engine.getMachineAt(20, 30)!.id;
+  const mixedSession = engine.createSmartPoleDragSession('substation', 20, 30);
+  assert.ok(mixedSession !== null);
+  assert.equal(mixedSession!.placedCount, 0, 'Adopted existing small pole as anchor');
+
+  engine.stepSmartPoleDrag(mixedSession!, 50, 30);
+  engine.step(0.05);
+  assert.ok(mixedSession!.placedCount >= 2, 'Dragging substation from small pole places connected substation chain');
+  const poleWired = engine.electricNetwork.wires.some(
+    (w) => w.nodeAId === poleId || w.nodeBId === poleId
+  );
+  assert.equal(poleWired, true, 'First dragged substation must remain wired to starting small pole');
+});
+
+

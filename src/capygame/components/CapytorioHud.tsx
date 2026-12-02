@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -35,6 +35,7 @@ import {
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
   getCapytorioItemMeta,
+  getCapytorioItemStackSize,
   isCapytorioBurnerMachine,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
@@ -494,11 +495,19 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const [hoverTooltip, setHoverTooltip] = useState<CapytorioHoverTooltipState | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
   const [chestPocketOpen, setChestPocketOpen] = useState(false);
-  const [chestMoveMode, setChestMoveMode] = useState<'1' | '10' | 'stack' | 'all'>('stack');
   const [chestPocketSearch, setChestPocketSearch] = useState('');
   const [chestPocketShowAll, setChestPocketShowAll] = useState(false);
   const [chestLimitMode, setChestLimitMode] = useState(false);
   const [selectedChestItemId, setSelectedChestItemId] = useState<CapytorioItemId | null>(null);
+  const [selectedPocketChestItemId, setSelectedPocketChestItemId] =
+    useState<CapytorioItemId | null>(null);
+  const clipboardRowRef = useRef<HTMLDivElement | null>(null);
+  const clipboardFullWidthRef = useRef<number>(0);
+  const clipboardPrevSigRef = useRef<string>('');
+  const [clipboardIconOnly, setClipboardIconOnly] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
 
   useEffect(() => {
     setHoverTooltip(null);
@@ -508,6 +517,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     setModulesExpanded(false);
     setChestLimitMode(false);
     setSelectedChestItemId(null);
+    setSelectedPocketChestItemId(null);
   }, [snap.inspectedMachine?.gx, snap.inspectedMachine?.gz]);
 
   const showSlotTooltip = (el: HTMLElement, data: CapytorioSlotTooltipData) => {
@@ -633,6 +643,47 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   };
   const clip = snap.clipboard;
   const isClipboardActive = clip.toolState !== 'off';
+  const clipboardLayoutSig = `${clip.toolState}|${clip.canUndoCut ? 1 : 0}|${clip.hasRememberedSelection ? 1 : 0}|${clip.count}|${clip.libraryCount}|${clip.previewCount}|${onToggleClipboardMoveMode ? 1 : 0}`;
+
+  useEffect(() => {
+    if (!isClipboardActive || typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, [isClipboardActive]);
+
+  useLayoutEffect(() => {
+    if (drawerTab !== 'none' || !isClipboardActive) {
+      clipboardFullWidthRef.current = 0;
+      clipboardPrevSigRef.current = '';
+      if (clipboardIconOnly) setClipboardIconOnly(false);
+      return;
+    }
+    if (clipboardPrevSigRef.current !== clipboardLayoutSig) {
+      clipboardPrevSigRef.current = clipboardLayoutSig;
+      clipboardFullWidthRef.current = 0;
+      if (clipboardIconOnly) {
+        setClipboardIconOnly(false);
+        return;
+      }
+    }
+    const row = clipboardRowRef.current;
+    if (!row) return;
+    if (!clipboardIconOnly) {
+      const fullNeeded = row.scrollWidth + 44;
+      clipboardFullWidthRef.current = fullNeeded;
+      if (row.scrollWidth > row.clientWidth + 1) {
+        setClipboardIconOnly(true);
+      }
+    } else if (
+      clipboardFullWidthRef.current > 0 &&
+      viewportWidth - 62 >= clipboardFullWidthRef.current
+    ) {
+      setClipboardIconOnly(false);
+    }
+  }, [drawerTab, isClipboardActive, clipboardLayoutSig, clipboardIconOnly, viewportWidth]);
+
   const recentSlots = snap.recentTools.slice(0, 10);
 
   const activeAssemblerRecipeId =
@@ -1564,14 +1615,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           inspectedTile.machine?.chestSlotLimit,
                           totalChestSlots
                         );
-                        const resolveQty = (): number | undefined =>
-                          chestMoveMode === '1'
-                            ? 1
-                            : chestMoveMode === '10'
-                              ? 10
-                              : chestMoveMode === 'all'
-                                ? 99999
-                                : undefined;
                         const storedEntries = Object.entries(inspected.outputBuffer).filter(
                           ([, q]) => (q ?? 0) > 0
                         ) as Array<[CapytorioItemId, number]>;
@@ -1665,7 +1708,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     ? `Limit chest to 1 active slot (block slots 2–${totalChestSlots})`
                                     : `Block slots ${cell.slotNum}–${totalChestSlots} with red X (allow ${cell.slotNum - 1} slots)`
                                   : meta
-                                    ? `${meta.name} (×${cell.count}) — Tap to select · Tap again to move to pocket`
+                                    ? `${meta.name} (×${cell.count}) — Tap to select`
                                     : cell.locked
                                       ? `Slot ${cell.slotNum}/${totalChestSlots} (Red-bar locked — tap Limit Slots to adjust)`
                                       : `Slot ${cell.slotNum}/${totalChestSlots} (Empty)`;
@@ -1686,16 +1729,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         return;
                                       }
                                       if (cell.itemId) {
-                                        if (selectedChestItemId === cell.itemId && onWithdrawChestItem) {
-                                          onWithdrawChestItem(
-                                            inspected.gx,
-                                            inspected.gz,
-                                            cell.itemId,
-                                            resolveQty()
-                                          );
-                                        } else {
-                                          setSelectedChestItemId(cell.itemId);
-                                        }
+                                        setSelectedChestItemId(cell.itemId);
                                       }
                                     }}
                                     title={slotTitle}
@@ -1759,7 +1793,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             >
                               {chestLimitMode
                                 ? 'Limit Mode active: tap the first slot to block with red × (slots from that point onward will not fill).'
-                                : 'Tap an item above to select it (tap again or use Take below to move to pocket). Use × Limit Slots to block slots.'}
+                                : 'Tap an item above to select it, then use the Take buttons below. Use × Limit Slots to block slots.'}
                             </div>
 
                             {(onDepositChestItem || onWithdrawChestItem) && (() => {
@@ -1803,151 +1837,195 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   (snap.pocketItems[item.id] ?? 0) > 0
                               ).length;
 
+                              const activeSelectedPocketId: CapytorioItemId | null =
+                                selectedPocketChestItemId &&
+                                (snap.freeBuildMode ||
+                                  (snap.pocketItems[selectedPocketChestItemId] ?? 0) > 0)
+                                  ? selectedPocketChestItemId
+                                  : null;
+                              const activeSelectedPocketMeta = activeSelectedPocketId
+                                ? getCapytorioItemMeta(activeSelectedPocketId)
+                                : null;
+                              const activeSelectedPocketQty = activeSelectedPocketId
+                                ? snap.pocketItems[activeSelectedPocketId] ?? 0
+                                : 0;
+                              const activeSelectedPocketPlaceable = activeSelectedPocketId
+                                ? CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[activeSelectedPocketId]
+                                : undefined;
+                              const activeSelectedPocketShape = activeSelectedPocketMeta
+                                ? activeSelectedPocketMeta.shape ??
+                                  resolveCapytorioItemShape(
+                                    activeSelectedPocketMeta.id,
+                                    activeSelectedPocketMeta.category
+                                  )
+                                : 'plate';
+                              const activeSelectedPocketStack = activeSelectedPocketId
+                                ? getCapytorioItemStackSize(activeSelectedPocketId)
+                                : CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+                              const activeSelectedChestStack = activeSelectedChestId
+                                ? getCapytorioItemStackSize(activeSelectedChestId)
+                                : CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+
                               return (
                                 <div className="pt-2 border-t border-[#282b33] space-y-2">
-                                  {/* Selected Chest Item Action Bar (Take to Pocket / Pin Quickbar / Capypedia) */}
+                                  {/* Selected Chest Item Action Bar (Explicit Take ×1 / ×10 / Stack / All) */}
                                   {activeSelectedChestId && activeSelectedChestMeta && (
                                     <div
                                       data-testid="capytorio-chest-take-items-bar"
-                                      className="p-1.5 rounded-[2px] bg-[#181b22] border border-[#f4b054]/45 flex flex-wrap items-center justify-between gap-2 font-mono"
+                                      className="p-1.5 rounded-[2px] bg-[#181b22] border border-[#f4b054]/45 space-y-1.5 font-mono"
                                     >
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        {activeSelectedPlaceable ? (
-                                          <CapytorioMachineIcon
-                                            machineType={activeSelectedPlaceable.baseType}
-                                            variantItemId={activeSelectedChestMeta.id}
-                                            color={hexToCss(
-                                              activeSelectedPlaceable.tintHex ??
-                                                activeSelectedChestMeta.colorHex
-                                            )}
-                                            size={20}
-                                          />
-                                        ) : (
-                                          <CapytorioItemIcon
-                                            shape={activeSelectedShape}
-                                            color={activeSelectedChestMeta.cssColor}
-                                            size={20}
-                                          />
-                                        )}
-                                        <span className="text-[10px] font-semibold text-[#eef1f5] truncate">
-                                          {activeSelectedChestMeta.name}
-                                        </span>
-                                        <span className="text-[9.5px] text-[#f4b054] font-bold shrink-0">
-                                          ×{activeSelectedChestQty}
-                                        </span>
-                                      </div>
-                                      <div className="flex flex-wrap items-center gap-1">
-                                        {onWithdrawChestItem && (
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          {activeSelectedPlaceable ? (
+                                            <CapytorioMachineIcon
+                                              machineType={activeSelectedPlaceable.baseType}
+                                              variantItemId={activeSelectedChestMeta.id}
+                                              color={hexToCss(
+                                                activeSelectedPlaceable.tintHex ??
+                                                  activeSelectedChestMeta.colorHex
+                                              )}
+                                              size={20}
+                                            />
+                                          ) : (
+                                            <CapytorioItemIcon
+                                              shape={activeSelectedShape}
+                                              color={activeSelectedChestMeta.cssColor}
+                                              size={20}
+                                            />
+                                          )}
+                                          <span className="text-[10px] font-semibold text-[#eef1f5] truncate">
+                                            {activeSelectedChestMeta.name}
+                                          </span>
+                                          <span className="text-[9.5px] text-[#f4b054] font-bold shrink-0">
+                                            ×{activeSelectedChestQty}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
                                           <button
                                             type="button"
-                                            data-testid={`capytorio-chest-take-item-${activeSelectedChestId}`}
-                                            onClick={() =>
-                                              onWithdrawChestItem(
+                                            data-testid="capytorio-chest-pin-selected"
+                                            onClick={() => onSelectTool(activeSelectedChestId, true)}
+                                            className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                          >
+                                            Pin Quick Slot
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenPedia(activeSelectedChestId)}
+                                            className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                            title={`Open ${activeSelectedChestMeta.name} in Capypedia`}
+                                          >
+                                            ?
+                                          </button>
+                                        </div>
+                                      </div>
+                                      {onWithdrawChestItem && (
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          <span className="text-[9px] text-[#9aa0ac] mr-0.5">
+                                            ← Take:
+                                          </span>
+                                          {(
+                                            [
+                                              { key: '1', label: '×1', qty: 1 },
+                                              { key: '10', label: '×10', qty: 10 },
+                                              {
+                                                key: 'stack',
+                                                label: `1 Stack (${activeSelectedChestStack})`,
+                                                qty: activeSelectedChestStack,
+                                              },
+                                              { key: 'all', label: 'All', qty: 99999 },
+                                            ] as const
+                                          ).map((opt) => (
+                                            <button
+                                              key={opt.key}
+                                              type="button"
+                                              data-testid={
+                                                opt.key === 'stack'
+                                                  ? `capytorio-chest-take-item-${activeSelectedChestId}`
+                                                  : `capytorio-chest-take-${opt.key}-${activeSelectedChestId}`
+                                              }
+                                              onClick={() =>
+                                                onWithdrawChestItem(
+                                                  inspected.gx,
+                                                  inspected.gz,
+                                                  activeSelectedChestId,
+                                                  opt.qty
+                                                )
+                                              }
+                                              className="px-2 py-0.5 rounded-[2px] text-[9px] font-semibold bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] cursor-pointer"
+                                            >
+                                              {opt.label}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Put Selected Quick Slot Item -> Chest (Explicit ×1 / ×10 / Stack / All) */}
+                                  {onDepositChestItem && selectedQuickId && selectedQuickMeta && (
+                                    <div
+                                      data-testid="capytorio-chest-put-selected-bar"
+                                      className="p-1.5 rounded-[2px] bg-[#16181f] border border-[#2f333d] flex flex-wrap items-center justify-between gap-1.5 font-mono"
+                                    >
+                                      <span className="text-[9.5px] text-[#d5dae3] truncate">
+                                        Quick Slot:{' '}
+                                        <strong className="text-[#ffd58a]">
+                                          {selectedQuickMeta.shortName}
+                                        </strong>{' '}
+                                        (
+                                        {selectedQuickHave > 0
+                                          ? selectedQuickHave
+                                          : snap.freeBuildMode
+                                            ? '∞'
+                                            : 0}
+                                        )
+                                      </span>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {(
+                                          [
+                                            { key: '1', label: '→ ×1', qty: 1 },
+                                            { key: '10', label: '×10', qty: 10 },
+                                            {
+                                              key: 'stack',
+                                              label: '1 Stack',
+                                              qty: getCapytorioItemStackSize(selectedQuickId),
+                                            },
+                                            { key: 'all', label: 'All', qty: 99999 },
+                                          ] as const
+                                        ).map((opt) => (
+                                          <button
+                                            key={opt.key}
+                                            type="button"
+                                            data-testid={
+                                              opt.key === 'stack'
+                                                ? 'capytorio-chest-put-selected'
+                                                : `capytorio-chest-put-selected-${opt.key}`
+                                            }
+                                            disabled={!canPutSelectedQuick}
+                                            onClick={() => {
+                                              if (!canPutSelectedQuick) return;
+                                              onDepositChestItem(
                                                 inspected.gx,
                                                 inspected.gz,
-                                                activeSelectedChestId,
-                                                resolveQty()
-                                              )
-                                            }
-                                            className="px-2 py-0.5 rounded-[2px] text-[9px] font-semibold bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] cursor-pointer"
+                                                selectedQuickId,
+                                                opt.qty
+                                              );
+                                            }}
+                                            className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
+                                              canPutSelectedQuick
+                                                ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                                : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                            }`}
                                           >
-                                            ← Take{' '}
-                                            {chestMoveMode === '1'
-                                              ? '×1'
-                                              : chestMoveMode === '10'
-                                                ? '×10'
-                                                : chestMoveMode === 'all'
-                                                  ? 'All'
-                                                  : '1 Stack'}
+                                            {opt.label}
                                           </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          data-testid="capytorio-chest-pin-selected"
-                                          onClick={() => onSelectTool(activeSelectedChestId, true)}
-                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
-                                        >
-                                          Pin Quick Slot
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => onOpenPedia(activeSelectedChestId)}
-                                          className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
-                                          title={`Open ${activeSelectedChestMeta.name} in Capypedia`}
-                                        >
-                                          ?
-                                        </button>
+                                        ))}
                                       </div>
                                     </div>
                                   )}
 
-                                  {/* Transfer Amount Selector + Single Put Selected Quick Slot Button */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
-                                    <span className="text-[9px] uppercase tracking-wide text-[#9aa0ac]">
-                                      Move Amount
-                                    </span>
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      {(['1', '10', 'stack', 'all'] as const).map((mode) => (
-                                        <button
-                                          key={mode}
-                                          type="button"
-                                          data-testid={`capytorio-chest-qty-${mode}`}
-                                          onClick={() => setChestMoveMode(mode)}
-                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${
-                                            chestMoveMode === mode
-                                              ? FACTORIO_BTN_ACTIVE
-                                              : FACTORIO_BTN_IDLE
-                                          }`}
-                                        >
-                                          {mode === '1'
-                                            ? '×1'
-                                            : mode === '10'
-                                              ? '×10'
-                                              : mode === 'stack'
-                                                ? '1 Stack'
-                                                : 'All'}
-                                        </button>
-                                      ))}
-                                      {onDepositChestItem && (
-                                        <button
-                                          type="button"
-                                          data-testid="capytorio-chest-put-selected"
-                                          disabled={!canPutSelectedQuick}
-                                          onClick={() => {
-                                            if (!selectedQuickId || !canPutSelectedQuick) return;
-                                            onDepositChestItem(
-                                              inspected.gx,
-                                              inspected.gz,
-                                              selectedQuickId,
-                                              resolveQty()
-                                            );
-                                          }}
-                                          title={
-                                            selectedQuickMeta
-                                              ? `Put ${selectedQuickMeta.name} from selected quick slot into chest`
-                                              : 'Select a quick slot at the bottom of the screen to put it into this chest'
-                                          }
-                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
-                                            canPutSelectedQuick
-                                              ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
-                                              : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
-                                          }`}
-                                        >
-                                          {selectedQuickMeta
-                                            ? `→ Put ${selectedQuickMeta.shortName} (${
-                                                selectedQuickHave > 0
-                                                  ? selectedQuickHave
-                                                  : snap.freeBuildMode
-                                                    ? '∞'
-                                                    : 0
-                                              })`
-                                            : '→ Select Quick Slot Below'}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Expandable Current Pocket Inventory -> Chest */}
+                                  {/* Expandable Current Pocket Inventory -> Chest (Tap to Select, Press Button to Transfer) */}
                                   {onDepositChestItem && (
                                     <div className="space-y-1.5">
                                       <button
@@ -1966,7 +2044,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         </span>
                                         <span className="text-[9px] text-[#9aa0ac]">
                                           {chestPocketOpen
-                                            ? 'Tap any tile to move into chest'
+                                            ? 'Tap tile to select, then transfer'
                                             : 'Expand to move items'}
                                         </span>
                                       </button>
@@ -2032,6 +2110,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                 const resolvedColor = placeable?.tintHex
                                                   ? hexToCss(placeable.tintHex)
                                                   : meta.cssColor;
+                                                const isPocketSelected =
+                                                  activeSelectedPocketId === meta.id;
                                                 const openTip = (el: HTMLElement) =>
                                                   showSlotTooltip(el, {
                                                     title: meta.name,
@@ -2043,16 +2123,17 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     itemShape: shape,
                                                     color: resolvedColor,
                                                     stockCount: qty,
-                                                    hint: 'Tap Move into Chest · Hold / Alt+Click Capypedia',
+                                                    hint: 'Tap to Select · Hold / Alt+Click Capypedia',
                                                   });
                                                 return (
                                                   <CapytorioSlotTile
                                                     key={`modal-pput-${meta.id}`}
                                                     mini
                                                     suppressNativeTitle
+                                                    selected={isPocketSelected}
                                                     testId={`capytorio-chest-deposit-pocket-${meta.id}`}
                                                     label={meta.shortName}
-                                                    title={`Move ${meta.name} into chest`}
+                                                    title={`Select ${meta.name}`}
                                                     count={
                                                       qty > 0
                                                         ? qty
@@ -2080,12 +2161,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                         onOpenPedia(meta.id);
                                                         return;
                                                       }
-                                                      onDepositChestItem(
-                                                        inspected.gx,
-                                                        inspected.gz,
-                                                        meta.id,
-                                                        resolveQty()
-                                                      );
+                                                      setSelectedPocketChestItemId(meta.id);
                                                     }}
                                                   />
                                                 );
@@ -2098,6 +2174,109 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                               </div>
                                             )}
                                           </div>
+
+                                          {/* Selected Pocket Item Transfer Bar (Explicit Put ×1 / ×10 / Stack / All) */}
+                                          {activeSelectedPocketId && activeSelectedPocketMeta ? (
+                                            <div
+                                              data-testid="capytorio-chest-put-items-bar"
+                                              className="p-1.5 rounded-[2px] bg-[#181b22] border border-[#e58926]/65 space-y-1.5 font-mono"
+                                            >
+                                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  {activeSelectedPocketPlaceable ? (
+                                                    <CapytorioMachineIcon
+                                                      machineType={
+                                                        activeSelectedPocketPlaceable.baseType
+                                                      }
+                                                      variantItemId={activeSelectedPocketMeta.id}
+                                                      color={hexToCss(
+                                                        activeSelectedPocketPlaceable.tintHex ??
+                                                          activeSelectedPocketMeta.colorHex
+                                                      )}
+                                                      size={20}
+                                                    />
+                                                  ) : (
+                                                    <CapytorioItemIcon
+                                                      shape={activeSelectedPocketShape}
+                                                      color={activeSelectedPocketMeta.cssColor}
+                                                      size={20}
+                                                    />
+                                                  )}
+                                                  <span className="text-[10px] font-semibold text-[#eef1f5] truncate">
+                                                    {activeSelectedPocketMeta.name}
+                                                  </span>
+                                                  <span className="text-[9.5px] text-[#ffd58a] font-bold shrink-0">
+                                                    ×
+                                                    {activeSelectedPocketQty > 0
+                                                      ? activeSelectedPocketQty
+                                                      : snap.freeBuildMode
+                                                        ? '∞'
+                                                        : 0}
+                                                  </span>
+                                                </div>
+                                                <div className="flex items-center gap-1">
+                                                  <button
+                                                    type="button"
+                                                    data-testid="capytorio-chest-pin-pocket-selected"
+                                                    onClick={() =>
+                                                      onSelectTool(activeSelectedPocketId, true)
+                                                    }
+                                                    className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                                  >
+                                                    Pin Quick Slot
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      onOpenPedia(activeSelectedPocketId)
+                                                    }
+                                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                                    title={`Open ${activeSelectedPocketMeta.name} in Capypedia`}
+                                                  >
+                                                    ?
+                                                  </button>
+                                                </div>
+                                              </div>
+                                              <div className="flex flex-wrap items-center gap-1">
+                                                <span className="text-[9px] text-[#9aa0ac] mr-0.5">
+                                                  → Put in Chest:
+                                                </span>
+                                                {(
+                                                  [
+                                                    { key: '1', label: '+1', qty: 1 },
+                                                    { key: '10', label: '+10', qty: 10 },
+                                                    {
+                                                      key: 'stack',
+                                                      label: `+1 Stack (${activeSelectedPocketStack})`,
+                                                      qty: activeSelectedPocketStack,
+                                                    },
+                                                    { key: 'all', label: '+All', qty: 99999 },
+                                                  ] as const
+                                                ).map((opt) => (
+                                                  <button
+                                                    key={opt.key}
+                                                    type="button"
+                                                    data-testid={`capytorio-chest-put-${opt.key}-${activeSelectedPocketId}`}
+                                                    onClick={() =>
+                                                      onDepositChestItem(
+                                                        inspected.gx,
+                                                        inspected.gz,
+                                                        activeSelectedPocketId,
+                                                        opt.qty
+                                                      )
+                                                    }
+                                                    className="px-2 py-0.5 rounded-[2px] text-[9px] font-semibold bg-[#2a2318] hover:bg-[#3a2f1d] border border-[#e58926]/75 text-[#ffd58a] cursor-pointer"
+                                                  >
+                                                    {opt.label}
+                                                  </button>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <div className="text-[9px] font-mono text-[#7c8392]">
+                                              Select an item tile above to choose how many to put into this chest.
+                                            </div>
+                                          )}
                                         </div>
                                       )}
                                     </div>
@@ -3095,11 +3274,21 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       {drawerTab === 'none' && isClipboardActive && (
         <div
           data-testid="capytorio-clipboard-bar"
+          data-compact={clipboardIconOnly ? 'icons' : 'labels'}
           aria-label="Cut Copy Paste Blueprint Controls"
-          className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-64px)] text-[#e6e8ec]"
+          className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-58px)] text-[#e6e8ec]"
         >
-          <div className={`${FACTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1`}>
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
+          <div
+            className={`${FACTORIO_PANEL_FRAME} ${
+              clipboardIconOnly ? 'px-1 py-1 gap-0.5' : 'px-1.5 py-1 gap-1'
+            } flex items-center`}
+          >
+            <div
+              ref={clipboardRowRef}
+              className={`flex items-center ${
+                clipboardIconOnly ? 'gap-0.5' : 'gap-1'
+              } overflow-x-auto no-scrollbar min-w-0`}
+            >
               {clip.toolState === 'paste' ? (
                 <>
                   {/* Primary Place button right up front for positioning + stamping */}
@@ -3115,10 +3304,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         ? `Place ${clip.count} building${clip.count === 1 ? '' : 's'} at (${clip.pasteAnchor.gx}, ${clip.pasteAnchor.gz}) [Enter]`
                         : `Place ${clip.count} building${clip.count === 1 ? '' : 's'} at ghost position [Enter]`
                     }
-                    className="h-6 px-2.5 rounded-[2px] text-[10px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap bg-[#2d7a36] hover:bg-[#379442] border border-[#6be678] border-b-[#153e1a] border-r-[#153e1a] text-[#f0fdf4]"
+                    aria-label={`Place (${clip.count})`}
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2.5'
+                    } rounded-[2px] text-[10px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap bg-[#2d7a36] hover:bg-[#379442] border border-[#6be678] border-b-[#153e1a] border-r-[#153e1a] text-[#f0fdf4] shrink-0`}
                   >
                     <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>Place ({clip.count})</span>
+                    {!clipboardIconOnly && <span>Place ({clip.count})</span>}
                   </button>
 
                   {onToggleClipboardMoveMode && (
@@ -3131,14 +3323,17 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         onToggleClipboardMoveMode();
                       }}
                       title="Move across factory while keeping blueprint ready [WASD / Right-Drag / Drag outside ghost]"
-                      className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                      aria-label="Move"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                         clipboardMoveMode
                           ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
                           : FACTORIO_BTN_IDLE
                       }`}
                     >
-                      <Move className="w-3 h-3 shrink-0" />
-                      <span>Move</span>
+                      <Move className="w-3.5 h-3.5 shrink-0" />
+                      {!clipboardIconOnly && <span>Move</span>}
                     </button>
                   )}
 
@@ -3147,43 +3342,53 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-rotate-btn"
                     onClick={onRotateDir}
                     title="Rotate blueprint 90° [R] (Shift+R CCW)"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label="Rotate 90°"
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <RotateCcw className="w-3 h-3 shrink-0" />
-                    <span>90°</span>
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>90°</span>}
                   </button>
                   <button
                     type="button"
                     data-testid="capytorio-clip-flip-h-btn"
                     onClick={onFlipBlueprintH}
                     title="Flip blueprint horizontally (East ↔ West) [H]"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label="Flip H"
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <FlipHorizontal2 className="w-3 h-3 shrink-0" />
-                    <span>Flip H</span>
+                    <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Flip H</span>}
                   </button>
                   <button
                     type="button"
                     data-testid="capytorio-clip-flip-v-btn"
                     onClick={onFlipBlueprintV}
                     title="Flip blueprint vertically (North ↔ South) [V]"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label="Flip V"
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <FlipVertical2 className="w-3 h-3 shrink-0" />
-                    <span>Flip V</span>
+                    <FlipVertical2 className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Flip V</span>}
                   </button>
 
-                  <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  {!clipboardIconOnly && (
+                    <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  )}
 
                   <button
                     type="button"
                     data-testid="capytorio-blueprint-library-btn"
                     onClick={() => setDrawerTab('blueprints')}
                     title="Open Blueprint Library (last 100 copied/cut selections) [B]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label={`Library${clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}`}
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <BookOpen className="w-3 h-3 shrink-0 text-[#38bdf8]" />
-                    <span>Library{clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}</span>
+                    <BookOpen className="w-3.5 h-3.5 shrink-0 text-[#38bdf8]" />
+                    {!clipboardIconOnly && (
+                      <span>Library{clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}</span>
+                    )}
                   </button>
 
                   <button
@@ -3191,10 +3396,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-copy-btn"
                     onClick={() => onSetClipboardMode('select_copy', clip.selectionShape)}
                     title="Select new area to copy [Ctrl+C]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label="Copy"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <Copy className="w-3 h-3 shrink-0" />
-                    <span>Copy</span>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Copy</span>}
                   </button>
 
                   <button
@@ -3202,10 +3410,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-cut-btn"
                     onClick={() => onSetClipboardMode('select_cut', clip.selectionShape)}
                     title="Select new area to cut [Ctrl+X]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label="Cut"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <Scissors className="w-3 h-3 shrink-0" />
-                    <span>Cut</span>
+                    <Scissors className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Cut</span>}
                   </button>
 
                   {clip.canUndoCut && (
@@ -3214,10 +3425,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       data-testid="capytorio-clip-undo-btn"
                       onClick={onUndoCut}
                       title="Restore cut buildings to original tiles"
-                      className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                      aria-label="Restore"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                     >
-                      <Undo2 className="w-3 h-3 shrink-0" />
-                      <span>Restore</span>
+                      <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                      {!clipboardIconOnly && <span>Restore</span>}
                     </button>
                   )}
                 </>
@@ -3229,12 +3443,15 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-copy-btn"
                     onClick={() => onSetClipboardMode('select_copy', clip.selectionShape)}
                     title="Copy buildings [Ctrl+C]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                    aria-label="Copy"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.toolState === 'select_copy' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
                     }`}
                   >
-                    <Copy className="w-3 h-3 shrink-0" />
-                    <span>Copy</span>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Copy</span>}
                   </button>
 
                   <button
@@ -3242,17 +3459,22 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-cut-btn"
                     onClick={() => onSetClipboardMode('select_cut', clip.selectionShape)}
                     title="Cut & move buildings [Ctrl+X]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                    aria-label="Cut"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.toolState === 'select_cut'
                         ? 'bg-[#b44b1e] hover:bg-[#c85624] border border-[#f59d6d] border-b-[#5a220a] border-r-[#5a220a] text-[#fff3eb] font-bold'
                         : FACTORIO_BTN_IDLE
                     }`}
                   >
-                    <Scissors className="w-3 h-3 shrink-0" />
-                    <span>Cut</span>
+                    <Scissors className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Cut</span>}
                   </button>
 
-                  <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  {!clipboardIconOnly && (
+                    <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  )}
 
                   {/* Square Box vs Freeform Lasso shape toggle */}
                   <button
@@ -3260,16 +3482,19 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-box-btn"
                     onClick={() => onSetClipboardMode(clip.toolState, 'box')}
                     title="Square box drag selection"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                    aria-label="Box selection"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.selectionShape === 'box'
                         ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
                         : FACTORIO_BTN_IDLE
                     }`}
                   >
-                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                       <rect x="1.5" y="1.5" width="9" height="9" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.5 1.5" />
                     </svg>
-                    <span>Box</span>
+                    {!clipboardIconOnly && <span>Box</span>}
                   </button>
 
                   <button
@@ -3277,13 +3502,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     data-testid="capytorio-clip-lasso-btn"
                     onClick={() => onSetClipboardMode(clip.toolState, 'lasso')}
                     title="Freeform lasso line selection"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                    aria-label="Lasso selection"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.selectionShape === 'lasso'
                         ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
                         : FACTORIO_BTN_IDLE
                     }`}
                   >
-                    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                       <path
                         d="M2.5 8.5C2 4.5 5 2 8.5 2.5C11.5 3 12.5 5.8 11 8.5C9.5 11.2 5.5 11.8 3.5 10.2"
                         stroke="currentColor"
@@ -3293,7 +3521,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       />
                       <circle cx="3" cy="10.2" r="1.4" fill="currentColor" />
                     </svg>
-                    <span>Lasso</span>
+                    {!clipboardIconOnly && <span>Lasso</span>}
                   </button>
 
                   {onToggleClipboardMoveMode && (
@@ -3306,51 +3534,66 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         onToggleClipboardMoveMode();
                       }}
                       title="Move across factory before selecting [WASD / Right-Drag]"
-                      className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                      aria-label="Move"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                         clipboardMoveMode
                           ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
                           : FACTORIO_BTN_IDLE
                       }`}
                     >
-                      <Move className="w-3 h-3 shrink-0" />
-                      <span>Move</span>
+                      <Move className="w-3.5 h-3.5 shrink-0" />
+                      {!clipboardIconOnly && <span>Move</span>}
                     </button>
                   )}
 
                   {/* Paste remembered selection when not currently pasting */}
                   {clip.hasRememberedSelection && (
                     <>
-                      <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                      {!clipboardIconOnly && (
+                        <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                      )}
                       <button
                         type="button"
                         data-testid="capytorio-clip-paste-btn"
                         onClick={onActivateLastBlueprint}
                         title="Paste last copied/cut selection [Ctrl+V]"
-                        className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                        aria-label="Paste"
+                        className={`h-6 ${
+                          clipboardIconOnly ? 'px-1.5' : 'px-2'
+                        } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                       >
-                        <ClipboardPaste className="w-3 h-3 shrink-0 text-[#7ce680]" />
-                        <span>Paste</span>
+                        <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-[#7ce680]" />
+                        {!clipboardIconOnly && <span>Paste</span>}
                       </button>
                     </>
                   )}
 
                   {clip.previewCount > 0 && (
                     <span className="text-[10px] font-mono tabular-nums text-[#38bdf8] font-semibold px-1 whitespace-nowrap">
-                      {clip.previewCount} sel
+                      {clipboardIconOnly ? clip.previewCount : `${clip.previewCount} sel`}
                     </span>
                   )}
 
-                  <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  {!clipboardIconOnly && (
+                    <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                  )}
 
                   <button
                     type="button"
                     data-testid="capytorio-blueprint-library-btn"
                     onClick={() => setDrawerTab('blueprints')}
                     title="Open Blueprint Library (last 100 copied/cut selections) [B]"
-                    className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+                    aria-label={`Library${clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}`}
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >
-                    <BookOpen className="w-3 h-3 shrink-0 text-[#38bdf8]" />
-                    <span>Library{clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}</span>
+                    <BookOpen className="w-3.5 h-3.5 shrink-0 text-[#38bdf8]" />
+                    {!clipboardIconOnly && (
+                      <span>Library{clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}</span>
+                    )}
                   </button>
                 </>
               )}
@@ -3364,7 +3607,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               aria-label="Cancel Cut/Copy/Paste"
               className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

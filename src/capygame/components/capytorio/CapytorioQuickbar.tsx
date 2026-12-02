@@ -129,7 +129,14 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
     statusMeta = 'Click or drag to remove (100% refund)';
   } else if (selectedPlaceable) {
     statusName = selectedPlaceable.name;
-    statusMeta = `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Facing ${DIR_LABELS[snap.selectedDir]}`;
+    statusMeta =
+      selectedPlaceable.id === 'substation'
+        ? '2×2 · Drag to auto-space (18×18 grid)'
+        : selectedPlaceable.id === 'small_electric_pole' ||
+            selectedPlaceable.id === 'medium_electric_pole' ||
+            selectedPlaceable.id === 'big_electric_pole'
+          ? `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Drag to auto-space poles`
+          : `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Facing ${DIR_LABELS[snap.selectedDir]}`;
   } else if (selectedPocketItem) {
     statusName = selectedPocketItem.name;
     statusMeta = 'Quick Slot Item · Tap chest or reactor to insert';

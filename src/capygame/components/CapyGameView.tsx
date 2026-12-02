@@ -3656,7 +3656,9 @@ export const CapyGameView: React.FC = () => {
             ? 'heat pipe'
             : 'pipe'
           : managerRef.current.isCapytorioElectricPoleToolSelected()
-            ? 'pole'
+            ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'substation'
+              ? 'substation'
+              : 'pole'
             : 'belt';
         if (finalDragCount > 0 && finalReorientedCount > 0) {
           batchLabel = `Place ${finalDragCount} & reorient ${finalReorientedCount} ${dragNoun}s`;
