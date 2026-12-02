@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ANATOMY_AUTO_ENGAGE_RADIUS_M,
   ANATOMY_CAMERA_MAX_PITCH_RAD,
   ANATOMY_CAMERA_MAX_RADIUS_M,
   ANATOMY_CAMERA_MIN_PITCH_RAD,
@@ -15,6 +16,7 @@ import {
   ANATOMY_PAN_MIN_Z,
   ANATOMY_SUBSYSTEM_SPECS,
   applyAnatomySubsystemHighlight,
+  computeAnatomyFramingRadiusM,
   createAnatomyCameraWorldPoseScratch,
   createAnatomyHighlightScratch,
   createCapyAnatomyCameraState,
@@ -619,7 +621,7 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
   // 6. Android hardware Back Step 2 tracks isAnatomyExplorerActive without pausing overlay
   assert.match(
     capyGameViewSrc,
-    /NativeBridge\.setBackModalOpen\(anyOpen,[\s\S]{0,650}else if \(isOrgansMenuOpen\) \{\s*organsDropdownCollapsedRef\.current = true;\s*setIsOrgansMenuOpen\(false\);\s*\}\s*else if \(isAnatomyExplorerActive\) handleExitAnatomyExplorer\(\);/
+    /NativeBridge\.setBackModalOpen\(anyOpen,[\s\S]{0,650}else if \(isOrgansMenuOpen\) \{\s*organsDropdownCollapsedRef\.current = true;\s*setIsOrgansMenuPinned\(false\);\s*setIsOrgansMenuOpen\(false\);\s*\}\s*else if \(isAnatomyExplorerActive\) handleExitAnatomyExplorer\(\);/
   );
 
   // 7. Reopening Organs menu preserves custom 3D orbit/pan pose while explorer is already active
@@ -648,7 +650,33 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.equal(ANATOMY_PAN_MIN_Z, -1.1);
   assert.equal(ANATOMY_PAN_MAX_Z, 1.6);
   assert.equal(ANATOMY_CAMERA_MIN_RADIUS_M, 0.18);
-  assert.equal(ANATOMY_CAMERA_MAX_RADIUS_M, 4.5);
+  assert.equal(ANATOMY_AUTO_ENGAGE_RADIUS_M, 4.5);
+  assert.equal(ANATOMY_CAMERA_MAX_RADIUS_M, 6.2);
+
+  // Every organ dropdown preset frames the full transparent Capybara comfortably on landscape and portrait screens
+  for (const spec of ANATOMY_SUBSYSTEM_SPECS) {
+    assert.ok(
+      spec.idealRadiusM >= 3.2 && spec.idealRadiusM <= 4.0,
+      `expected ${spec.id} idealRadiusM in [3.2, 4.0] for full-body framing, got ${spec.idealRadiusM}`
+    );
+    assert.ok(
+      Math.abs(spec.focusZ) <= 0.3,
+      `expected ${spec.id} focusZ near body center (|z| <= 0.30), got ${spec.focusZ}`
+    );
+    const landscapeR = computeAnatomyFramingRadiusM(spec.idealRadiusM, 16 / 9);
+    assert.equal(landscapeR, spec.idealRadiusM);
+    const portraitPhoneR = computeAnatomyFramingRadiusM(spec.idealRadiusM, 390 / 844);
+    assert.ok(
+      portraitPhoneR >= 5.2 && portraitPhoneR <= ANATOMY_CAMERA_MAX_RADIUS_M,
+      `expected portrait phone framing for ${spec.id} in [5.2, ${ANATOMY_CAMERA_MAX_RADIUS_M}], got ${portraitPhoneR}`
+    );
+  }
+  const portraitState = createCapyAnatomyCameraState();
+  focusAnatomySubsystem(portraitState, 'heart', undefined, false, 390 / 844);
+  assert.ok(
+    portraitState.targetRadiusM >= 5.2 && portraitState.targetRadiusM <= ANATOMY_CAMERA_MAX_RADIUS_M,
+    `expected focusAnatomySubsystem portrait phone targetRadiusM >= 5.2m, got ${portraitState.targetRadiusM}`
+  );
 
   // Verify extreme full-body targets (snout/orange, paws, tail, flanks) are reachable via pan
   const panState = createCapyAnatomyCameraState();
@@ -741,7 +769,7 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.ok(frozenMethodBody.includes('stepAnatomyExplorerCamera('));
   assert.ok(frozenMethodBody.includes('this.updateHeroAnatomyCutawayAndRig(safeDt, pose, false);'));
 
-  // Auto-engage on zoom-in crossing < ANATOMY_CAMERA_MAX_RADIUS_M in both adjustZoom and tickContinuousSurfaceZoomHold
+  // Auto-engage on zoom-in crossing < ANATOMY_AUTO_ENGAGE_RADIUS_M in both adjustZoom and tickContinuousSurfaceZoomHold
   const autoEngageMatches = playStyleSrc.match(/this\.engageAnatomyExplorerFromZoomIn\(/g) ?? [];
   assert.ok(
     autoEngageMatches.length >= 4,
@@ -754,14 +782,24 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
   assert.match(playStyleSrc, /public handleCapytorioSecondaryClick[\s\S]{0,120}if \(this\.isAnatomyExplorerActive\(\)\) return false;/);
   assert.match(playStyleSrc, /public mineCapytorioTileAt[\s\S]{0,120}if \(this\.isAnatomyExplorerActive\(\)\) return null;/);
 
-  // CapytorioEntityInfoPanel is suppressed when isAnatomyExplorerActive is true, and CapyGameView passes the prop
+  // CapytorioEntityInfoPanel is suppressed when either isAnatomyExplorerActive or isAnatomyCutawayActive is true
   assert.match(
     capytorioHudSrc,
-    /drawerTab === 'none' && activeInfoTarget && !isAnatomyExplorerActive && \(/
+    /drawerTab === 'none' &&\s*activeInfoTarget &&\s*!isAnatomyExplorerActive &&\s*!isAnatomyCutawayActive && \(/
   );
   assert.ok(
     capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}'),
     'CapyGameView.tsx must pass isAnatomyExplorerActive to LazyCapytorioHud'
+  );
+  assert.ok(
+    capyGameViewSrc.includes('isAnatomyCutawayActive={isAnatomyCutawayVisible || isOrgansMenuOpen}'),
+    'CapyGameView.tsx must pass isAnatomyCutawayActive to LazyCapytorioHud when zoomed into transparent organs'
+  );
+
+  // Heart button above zoom rail is removed
+  assert.ok(
+    !capyGameViewSrc.includes('toggle-organs-rail-btn'),
+    'CapyGameView.tsx must not render the heart button above zoom controls'
   );
 
   // capy-anatomy-hud prevents horizontal overflow on narrow mobile portrait viewports
@@ -1013,7 +1051,7 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
   // 3. Scale-aware exit hysteresis lands strictly > 4.5 m scaled across ALL 5 modes & heroScale in [0.5..3.5]
   const capytorioObliqueBase = 26.0;
   for (const heroScale of [0.5, 1.0, 2.0, 3.5]) {
-    const minSafeCapZoom = ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.75) * heroScale) / capytorioObliqueBase;
+    const minSafeCapZoom = ((ANATOMY_AUTO_ENGAGE_RADIUS_M + 0.75) * heroScale) / capytorioObliqueBase;
     const capExitScaledDist = (minSafeCapZoom * capytorioObliqueBase) / heroScale;
     assert.ok(
       capExitScaledDist > 5.2,
@@ -1030,12 +1068,12 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     for (const [modeName, baseRadius] of Object.entries(modeBaseRadii)) {
       const safeForestFloor = Math.max(
         0.45,
-        Math.min(0.95, ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.85) * heroScale) / Math.max(8.0, baseRadius))
+        Math.min(0.95, ((ANATOMY_AUTO_ENGAGE_RADIUS_M + 0.85) * heroScale) / Math.max(8.0, baseRadius))
       );
       const exitScaledDist = (safeForestFloor * baseRadius) / heroScale;
       if (modeName === 'spore' || heroScale <= 1.0) {
         assert.ok(
-          exitScaledDist > ANATOMY_CAMERA_MAX_RADIUS_M + 0.5,
+          exitScaledDist > ANATOMY_AUTO_ENGAGE_RADIUS_M + 0.5,
           `${modeName} exit at scale=${heroScale} must clear 4.5m with hysteresis margin, got ${exitScaledDist}`
         );
       }
@@ -1071,18 +1109,17 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     'getForestAutoEngageBaseRadius must include Capytorio Chase base radius'
   );
 
-  // Compact top-right dropdown classes, viewport-bounded flex clamping, toggle button, single-column list & micro-controls
+  // Ultra-compact top-right dropdown classes, split name (quick-pick auto-close) + down-chevron (pin open) controls
   for (const token of [
-    'top-[calc(3.15rem+var(--sat))]',
-    'right-[calc(0.625rem+var(--sar))]',
+    'top-[calc(44px+var(--sat))]',
+    'right-[calc(0.5rem+var(--sar))]',
     '[@media(max-height:500px)]:right-[calc(3.25rem+var(--sar))]',
     'flex flex-col',
-    'w-[196px]',
-    'max-h-[calc(100dvh-17rem-var(--sat)-var(--sab))]',
-    '[@media(max-height:500px)]:max-h-[calc(100dvh-8.75rem-var(--sat)-var(--sab))]',
+    'w-[158px]',
     'data-testid="organs-dropdown-toggle-btn"',
+    'data-testid="organs-dropdown-chevron-btn"',
     'aria-expanded={expanded}',
-    'min-h-0 flex-1 max-h-[256px]',
+    'role="listbox"',
     'overflow-y-auto',
     'line-clamp-2',
     'data-testid="anatomy-drag-orbit-btn"',
@@ -1097,31 +1134,33 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     'CapyOrgansMenu.tsx must use a compact single-column dropdown list instead of a 2-column grid'
   );
 
-  // Auto-open on zoom-in <= 4.5 m + per-session collapse tracking + dropdown mounted while active
+  // Quick-pick auto-close on selection unless explicitly pinned open with the down expand button
   assert.ok(
-    capyGameViewSrc.includes('const organsDropdownCollapsedRef = useRef<boolean>(false);') &&
-      capyGameViewSrc.includes('if (!organsDropdownCollapsedRef.current) {\n              setIsOrgansMenuOpen(true);') &&
-      capyGameViewSrc.includes('open={isAnatomyExplorerActive || isOrgansMenuOpen}') &&
+    capyGameViewSrc.includes('const [isOrgansMenuPinned, setIsOrgansMenuPinned] = useState<boolean>(false);') &&
+      capyGameViewSrc.includes('onToggleByName={handleToggleOrgansDropdownByName}') &&
+      capyGameViewSrc.includes('onTogglePinnedExpand={handleToggleOrgansDropdownPinnedExpand}') &&
+      capyGameViewSrc.includes('if (!isOrgansMenuPinnedRef.current) {\n      organsDropdownCollapsedRef.current = true;\n      setIsOrgansMenuOpen(false);\n    }') &&
+      capyGameViewSrc.includes('open={isAnatomyCutawayVisible || isAnatomyExplorerActive || isOrgansMenuOpen}') &&
       capyGameViewSrc.includes('expanded={isOrgansMenuOpen}') &&
-      capyGameViewSrc.includes('onToggleExpanded={handleToggleOrgansDropdown}'),
-    'CapyGameView.tsx must auto-open and track per-session collapse for the top-right Organs dropdown'
+      capyGameViewSrc.includes('pinnedExpanded={isOrgansMenuPinned}'),
+    'CapyGameView.tsx must auto-close Organs dropdown on selection unless explicitly expanded with down chevron'
   );
 
-  // Duplicate center-top Organs pill suppressed while Anatomy Explorer is active AND in Capytorio (4.5 m, 7.5 m) preview band
+  // Duplicate center-top Organs pill suppressed while Anatomy Explorer or cutaway dropdown is active
   assert.ok(
     telemetrySrc.includes('suppressAnatomyDetails?: boolean;') &&
       telemetrySrc.includes(
         'const showAnatomyDetails = !explorerActive && !props.suppressAnatomyDetails && Boolean(layer);'
       ) &&
       capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}') &&
-      capyGameViewSrc.includes('suppressAnatomyDetails={isCapytorioGame}'),
-    'TelemetryReadout.tsx & CapyGameView.tsx must suppress center-top Organs pill when explorer is active or in Capytorio preview band while keeping Hot Pipes visible'
+      capyGameViewSrc.includes('suppressAnatomyDetails={isCapytorioGame || isAnatomyCutawayVisible || isOrgansMenuOpen}'),
+    'TelemetryReadout.tsx & CapyGameView.tsx must suppress center-top Organs pill when top-right Organs dropdown owns display while keeping Hot Pipes visible'
   );
 
   // Forest abilities & combo overlays hidden while Anatomy Explorer is active
   assert.match(
     capyGameViewSrc,
-    /!isAnatomyExplorerActive &&[\s\S]{0,80}<TelemetryReadout variant="combo"/
+    /!isAnatomyExplorerActive &&[\s\S]{0,100}<TelemetryReadout variant="combo"/
   );
   assert.match(
     capyGameViewSrc,

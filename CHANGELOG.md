@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.47.1] - 2026-12-02
+
+- Removed the heart button above the bottom-right zoom controls (`CapyGameView.tsx`) to keep the zoom rail clean and focused on camera zoom and flight actions.
+- Replaced the top-right selected tile info window (`CapytorioEntityInfoPanel`) automatically with an ultra-compact `158px` top-right **Organs** dropdown (`CapyOrgansMenu.tsx`, `CapytorioHud.tsx`, `CapyGameView.tsx`) whenever zooming into transparent organs (`< 7.5 m`): starts cleanly collapsed as a single-row header (`Organs` / selected organ + live BPM + down expand chevron), auto-closes immediately after selecting an organ when opened by tapping the name, and stays pinned open across selections (with subsystem descriptions) when specifically expanded via the down expand chevron.
+- Zoomed out organ dropdown camera framing (`CapyAnatomyExplorerMath.ts`, `PlayStyleManager.ts`) so picking any organ or biological system keeps the entire transparent Capybara body centered and comfortably in frame (`3.2`--`3.8 m` on landscape screens, automatically scaling up to `~5.5 m` on narrow portrait phones via `computeAnatomyFramingRadiusM` within a `6.2 m` explorer ceiling while preserving full X-ray transparency and `< 4.5 m` passive auto-engage).
+
 ## [1.47.0] - 2026-12-02
 
 - Added Capytorio underground pipe (`Pipe to ground`) fluid network highlighting and connected partner pipe visualization (`CapytorioFluidNetwork.ts`, `CapytorioFluidPipeRenderer.ts`, `CapytorioMeshBuilder.ts`, `CapytorioFactoryEngine.ts`, `CapytorioEntityInfoPanel.tsx`, `CapytorioHud.tsx`, `CapytorioFluidNetwork.test.ts`): selecting, hovering, or preview-placing a `Pipe to ground` now highlights every pipe, underground pipe, tunnel span, and connected fluid building port in the active fluid segment (tinted to the live fluid color, with sky-cyan for empty pipes and luminous violet for Crude oil) even when Alt-mode is off, renders animated amber-gold tunnel dashes and a pulsing halo ring, vertical beacon collar, and directional chevron directly on the other connected underground pipe, and displays the linked partner coordinates, span, and direction in both the Entity Info panel and full inspector modal.
