@@ -404,8 +404,8 @@ export function findExistingStarterWaterTaps(
     if (seg.fluidId !== null && seg.fluidId !== 'water') continue;
 
     const boilersOnSegment = segmentBoilerCount.get(seg.segmentId) ?? 0;
-    // 1 Offshore pump = 1200/s water = 20 Boilers at 60/s each; keep 2-boiler margin
-    if (boilersOnSegment >= 18) continue;
+    // 1 Offshore pump = 1200/s water = 200 Boilers at 6/s each (1:10 ratio); keep 2-boiler margin
+    if (boilersOnSegment >= 198) continue;
 
     const templates = getMachineFluidBoxTemplates(m.type, m.variantItemId, m.gx, m.gz, m.dir, m.recipeId);
     const box0 = templates[0];
@@ -810,6 +810,7 @@ export function routePipeWithUndergrounds(
     if (cur.g > bestG[curStateIdx] + 1e-4) continue;
 
     for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+      if (cur.dir !== -1 && d === oppositeFluidDir(cur.dir as CapytorioDirection)) continue;
       const dx = CAPYTORIO_DIR_DX[d];
       const dz = CAPYTORIO_DIR_DZ[d];
       const nx = cur.gx + dx;
@@ -2504,7 +2505,7 @@ export function planCoalPowerTutorialForEngine(
   const phase4Actions: CoalPowerTutorialAction[] = [
     {
       kind: 'place_machine',
-      label: 'Place Boiler #1 (60/s Water -> 60/s 165°C Steam)',
+      label: 'Place Boiler #1 (6/s Water -> 60/s 165°C Steam)',
       machineType: 'boiler',
       toolId: 'boiler',
       gx: layout.boilers[0].gx,

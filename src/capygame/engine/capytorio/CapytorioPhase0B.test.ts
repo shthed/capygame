@@ -225,7 +225,7 @@ test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ 
   );
 });
 
-test('Phase 0B: Factorio 2.1.25 Fidelity Pack (steam_turbine /485, underground spans 5/7/9/11 + weaving, pumpjack richness & 20% floor, 16/32/48 chests, crafting categories, tech modifiers)', async () => {
+test('Phase 0B: Factorio 2.1.26 Fidelity Pack (steam_turbine /485, underground spans 5/7/9/11 + weaving, pumpjack richness & 20% floor, 16/32/48 chests, crafting categories, tech modifiers)', async () => {
   await ensureCapytorioCatalogLoaded();
   // 1. Steam turbine thermal scaling (/485): 165C steam -> ~1.80 MW, 500C steam -> ~5.82 MW
   const eng165 = new CapytorioFactoryEngine();

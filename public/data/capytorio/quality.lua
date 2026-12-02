@@ -1,4 +1,4 @@
--- Capytorio Canonical Quality Tier Prototypes (Factorio 2.1.25 Quality mod data:extend format)
+-- Capytorio Canonical Quality Tier Prototypes (Factorio 2.1.26 Quality mod data:extend format)
 -- Pinned verbatim to wube/factorio-data/quality/prototypes/quality.lua:
 -- 5 tiers with level = 0, 1, 2, 3, 5 (+30% machine speed / stat scaling per quality level).
 

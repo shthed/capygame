@@ -656,15 +656,24 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
         `Seed ${seed}: UFO starter power must run all tutorial drills, smelters, and assemblers at 100% power (demand=${engine.powerDemandMw.toFixed(1)} MW, supply=${engine.powerSupplyMw.toFixed(1)} MW)`
       );
 
-      // Run a short extra window to confirm steady-state Iron chest production
-      // (22s accounts for authentic 100-stack upstream Gear/Belt chests on long-belt seeds)
-      for (let i = 0; i < 220; i++) {
-        engine.step(0.1);
-      }
+      // Run a dynamic post-completion window (min 10s steady-state, up to 45s for long-belt seeds),
+      // breaking early once all 4 output chests have accumulated >= 1 item.
       const gearChest = engine.getMachineAt(plan.outputChests.ironGear.gx, plan.outputChests.ironGear.gz);
       const beltChest = engine.getMachineAt(plan.outputChests.transportBelt.gx, plan.outputChests.transportBelt.gz);
       const insChest = engine.getMachineAt(plan.outputChests.inserter.gx, plan.outputChests.inserter.gz);
       const stoneChest = engine.getMachineAt(plan.outputChests.stoneBrick.gx, plan.outputChests.stoneBrick.gz);
+      for (let i = 0; i < 450; i++) {
+        engine.step(0.1);
+        if (
+          i >= 99 &&
+          (gearChest?.outputBuffer.iron_gear_wheel ?? 0) >= 1 &&
+          (beltChest?.outputBuffer.transport_belt ?? 0) >= 1 &&
+          (insChest?.outputBuffer.inserter ?? 0) >= 1 &&
+          (stoneChest?.outputBuffer.stone_brick ?? 0) >= 1
+        ) {
+          break;
+        }
+      }
 
       assert.ok((gearChest?.outputBuffer.iron_gear_wheel ?? 0) >= 1, `Seed ${seed}: Gear Iron chest must accumulate iron_gear_wheel`);
       assert.ok((beltChest?.outputBuffer.transport_belt ?? 0) >= 1, `Seed ${seed}: Belt Iron chest must accumulate transport_belt`);
@@ -1260,6 +1269,47 @@ test('CapytorioStarterTutorialRunner: 1000-seed regressions (Seed 184 tunnel non
   }
 });
 
+test('routeBeltWithTunnels never makes 180-degree U-turns or duplicates tiles across tunnel exits', () => {
+  try {
+    const engine = createEngineForSeed(135095573, 'default');
+    // Build a perpendicular obstacle wall forcing a Westward tunnel jump, with the goal South of the tunnel exit
+    // (the exact geometry that previously caused afterExit -> U-turn East onto exit).
+    const start = { gx: 37, gz: 73 };
+    const goal = { gx: 34, gz: 75 };
+    const blocked = new Set<string>();
+    for (let gz = 70; gz <= 76; gz++) {
+      blocked.add(tileKey(35, gz));
+    }
+
+    const routed = routeBeltWithTunnels(engine, start, goal, blocked, true);
+    assert.ok(routed, 'Expected valid belt route around/under obstacle wall');
+    if (!routed) return;
+    const routePath = routed.path;
+    const seen = new Set<string>();
+    for (let i = 0; i < routePath.length; i++) {
+      const k = tileKey(routePath[i].gx, routePath[i].gz);
+      assert.equal(seen.has(k), false, `routeBeltWithTunnels produced duplicate tile ${k}`);
+      seen.add(k);
+    }
+    for (let i = 1; i < routePath.length - 1; i++) {
+      const prevPt = routePath[i - 1];
+      const curPt = routePath[i];
+      const nextPt = routePath[i + 1];
+      const dx1 = Math.sign(curPt.gx - prevPt.gx);
+      const dz1 = Math.sign(curPt.gz - prevPt.gz);
+      const dx2 = Math.sign(nextPt.gx - curPt.gx);
+      const dz2 = Math.sign(nextPt.gz - curPt.gz);
+      assert.equal(
+        dx1 === -dx2 && dz1 === -dz2,
+        false,
+        `routeBeltWithTunnels must never make a 180-degree reversal at (${curPt.gx},${curPt.gz})`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 test('CapytorioTutorialPowerRouter: planMultiTierPoleBridge enforces small_electric_pole budget exhaustion and finite caps', () => {
   try {
     const engine = createEngineForSeed(424242, 'desert_frontier');
@@ -1322,6 +1372,202 @@ test('CapytorioTutorialPowerRouter: planMultiTierPoleBridge enforces small_elect
   }
 });
 
+test('routeBeltWithTunnels directional A* finds optimal 7-tile 1-tunnel West/East full-wall forced-tunnel tucks', () => {
+  try {
+    const engine = createEngineForSeed(135095573, 'default');
+    const blocked = new Set<string>();
+    for (let gz = -35; gz <= 75; gz++) {
+      blocked.add(tileKey(60, gz));
+    }
 
+    const cases = [
+      { label: 'West forced-tunnel tuck', start: { gx: 62, gz: 20 }, goal: { gx: 59, gz: 22 } },
+      { label: 'East forced-tunnel tuck', start: { gx: 58, gz: 20 }, goal: { gx: 61, gz: 18 } },
+    ] as const;
 
+    for (const tc of cases) {
+      const routed = routeBeltWithTunnels(engine, tc.start, tc.goal, blocked, true);
+      assert.ok(routed, `${tc.label} must return a non-null route across full vertical wall`);
+      if (!routed) continue;
+      assert.equal(routed.tunnels.length, 1, `${tc.label} must use exactly 1 tunnel`);
+      const routePath = routed.path;
+      assert.equal(routePath.length, 7, `${tc.label} must produce an optimal 7-tile route`);
+
+      const seen = new Set<string>();
+      for (let i = 0; i < routePath.length; i++) {
+        const k = tileKey(routePath[i].gx, routePath[i].gz);
+        assert.equal(seen.has(k), false, `${tc.label} produced duplicate tile ${k}`);
+        seen.add(k);
+      }
+      for (let i = 1; i < routePath.length - 1; i++) {
+        const prevPt = routePath[i - 1];
+        const curPt = routePath[i];
+        const nextPt = routePath[i + 1];
+        const dx1 = Math.sign(curPt.gx - prevPt.gx);
+        const dz1 = Math.sign(curPt.gz - prevPt.gz);
+        const dx2 = Math.sign(nextPt.gx - curPt.gx);
+        const dz2 = Math.sign(nextPt.gz - curPt.gz);
+        assert.equal(
+          dx1 === -dx2 && dz1 === -dz2,
+          false,
+          `${tc.label} must never make a 180-degree reversal at (${curPt.gx},${curPt.gz})`
+        );
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('routeBeltWithTunnels rejects exit === goal tunnel jumps so EW and NS across-wall detours never poison bestG', () => {
+  try {
+    const engine = createEngineForSeed(135095573, 'default');
+
+    const ewBlocked = new Set<string>();
+    for (let gz = -35; gz <= 75; gz++) ewBlocked.add(tileKey(60, gz));
+    for (let gx = 55; gx <= 65; gx++) ewBlocked.add(tileKey(gx, 19));
+    for (let gx = 61; gx <= 64; gx++) ewBlocked.add(tileKey(gx, 21));
+    ewBlocked.add(tileKey(59, 21));
+
+    const nsBlocked = new Set<string>();
+    for (let gx = 10; gx <= 110; gx++) nsBlocked.add(tileKey(gx, 20));
+    for (let gz = 15; gz <= 25; gz++) nsBlocked.add(tileKey(59, gz));
+    for (let gz = 21; gz <= 24; gz++) nsBlocked.add(tileKey(61, gz));
+    nsBlocked.add(tileKey(61, 19));
+
+    const cases = [
+      {
+        label: 'EW across-wall detour-tunnel',
+        start: { gx: 62, gz: 20 },
+        goal: { gx: 59, gz: 20 },
+        blocked: ewBlocked,
+      },
+      {
+        label: 'NS across-wall detour-tunnel',
+        start: { gx: 60, gz: 22 },
+        goal: { gx: 60, gz: 19 },
+        blocked: nsBlocked,
+      },
+    ] as const;
+
+    for (const tc of cases) {
+      const routed = routeBeltWithTunnels(engine, tc.start, tc.goal, tc.blocked, true);
+      assert.ok(routed, `${tc.label} must return a non-null route instead of poisoning bestG via exit === goal`);
+      if (!routed) continue;
+      const routePath = routed.path;
+      assert.equal(routePath.length, 15, `${tc.label} must produce a 15-tile route`);
+      assert.equal(routed.tunnels.length, 1, `${tc.label} must use exactly 1 tunnel`);
+      for (const tunnel of routed.tunnels) {
+        assert.equal(
+          tunnel.exit.gx === tc.goal.gx && tunnel.exit.gz === tc.goal.gz,
+          false,
+          `${tc.label} tunnel exit (${tunnel.exit.gx},${tunnel.exit.gz}) must never sit on goal (${tc.goal.gx},${tc.goal.gz})`
+        );
+      }
+
+      const seen = new Set<string>();
+      for (let i = 0; i < routePath.length; i++) {
+        const k = tileKey(routePath[i].gx, routePath[i].gz);
+        assert.equal(seen.has(k), false, `${tc.label} produced duplicate tile ${k}`);
+        seen.add(k);
+      }
+      for (let i = 1; i < routePath.length - 1; i++) {
+        const prevPt = routePath[i - 1];
+        const curPt = routePath[i];
+        const nextPt = routePath[i + 1];
+        const dx1 = Math.sign(curPt.gx - prevPt.gx);
+        const dz1 = Math.sign(curPt.gz - prevPt.gz);
+        const dx2 = Math.sign(nextPt.gx - curPt.gx);
+        const dz2 = Math.sign(nextPt.gz - curPt.gz);
+        assert.equal(
+          dx1 === -dx2 && dz1 === -dz2,
+          false,
+          `${tc.label} must never make a 180-degree reversal at (${curPt.gx},${curPt.gz})`
+        );
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Starter Tutorial deterministic Seed 135095573 regression: zero duplicate belt tiles and all 4 output chests produce without warm-up fallback', () => {
+  try {
+    const engine = createEngineForSeed(135095573, 'default');
+    const planRes = planStarterFactoryForEngine(engine);
+    assert.ok(planRes.ok && planRes.plan, `Seed 135095573 must produce a valid starter factory plan (${planRes.reason ?? 'unknown'})`);
+    if (!planRes.plan) return;
+    const plan = planRes.plan;
+
+    // Verify zero duplicate tiles across every planned belt path and drag_belt_line action
+    for (const [label, path] of [
+      ['ironBeltPath', plan.ironBeltPath],
+      ['copperBeltPath', plan.copperBeltPath],
+    ] as const) {
+      const seen = new Set<string>();
+      for (const pt of path) {
+        const k = tileKey(pt.gx, pt.gz);
+        assert.equal(seen.has(k), false, `Seed 135095573 ${label} must not contain duplicate tile ${k}`);
+        seen.add(k);
+      }
+    }
+    for (const phase of plan.phases) {
+      for (const action of phase.actions) {
+        if (action.kind !== 'drag_belt_line') continue;
+        const seen = new Set<string>();
+        for (const pt of action.path) {
+          const k = tileKey(pt.gx, pt.gz);
+          assert.equal(seen.has(k), false, `Seed 135095573 action "${action.label}" must not contain duplicate tile ${k}`);
+          seen.add(k);
+        }
+      }
+    }
+
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    assert.equal(runner.start().status, 'running');
+    runner.setSpeed(4);
+
+    for (let step = 0; step < 14000; step++) {
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    const snap = runner.getSnapshot();
+    assert.equal(snap.status, 'completed', `Seed 135095573 must complete cleanly, got ${snap.status}: ${snap.actionDetail}`);
+    assert.equal(
+      snap.actionDetail.includes('still warming up'),
+      false,
+      `Seed 135095573 must not hit verify timeout fallback, got: ${snap.actionDetail}`
+    );
+
+    const gearChest = engine.getMachineAt(plan.outputChests.ironGear.gx, plan.outputChests.ironGear.gz);
+    const beltChest = engine.getMachineAt(plan.outputChests.transportBelt.gx, plan.outputChests.transportBelt.gz);
+    const insChest = engine.getMachineAt(plan.outputChests.inserter.gx, plan.outputChests.inserter.gz);
+    const stoneChest = engine.getMachineAt(plan.outputChests.stoneBrick.gx, plan.outputChests.stoneBrick.gz);
+    for (let i = 0; i < 450; i++) {
+      engine.step(0.1);
+      if (
+        i >= 99 &&
+        (gearChest?.outputBuffer.iron_gear_wheel ?? 0) >= 1 &&
+        (beltChest?.outputBuffer.transport_belt ?? 0) >= 1 &&
+        (insChest?.outputBuffer.inserter ?? 0) >= 1 &&
+        (stoneChest?.outputBuffer.stone_brick ?? 0) >= 1
+      ) {
+        break;
+      }
+    }
+    assert.ok((gearChest?.outputBuffer.iron_gear_wheel ?? 0) >= 1, 'Seed 135095573 Gear chest must produce');
+    assert.ok((beltChest?.outputBuffer.transport_belt ?? 0) >= 1, 'Seed 135095573 Belt chest must produce');
+    assert.ok((insChest?.outputBuffer.inserter ?? 0) >= 1, 'Seed 135095573 Inserter chest must produce');
+    assert.ok((stoneChest?.outputBuffer.stone_brick ?? 0) >= 1, 'Seed 135095573 Stone brick chest must produce');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
 

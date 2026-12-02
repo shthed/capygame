@@ -1,6 +1,6 @@
--- Capytorio Canonical Base Game Technologies (Factorio 2.1.25 data:extend format)
+-- Capytorio Canonical Base Game Technologies (Factorio 2.1.26 data:extend format)
 -- Lazy-fetched from ./data/capytorio/technologies-base.lua and precached offline in public/sw.js v3.
--- Contains all 41 live technologies plus upcoming Base 2.1.25 nuclear, circuit, rail, vehicle & equipment technologies.
+-- Contains all 41 live technologies plus upcoming Base 2.1.26 nuclear, circuit, rail, vehicle & equipment technologies.
 
 data:extend({
   {
@@ -889,7 +889,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- UPCOMING BASE GAME 2.1.25 TECHNOLOGIES
+  -- UPCOMING BASE GAME 2.1.26 TECHNOLOGIES
   -- =========================================================================
   {
     type = "technology",

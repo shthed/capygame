@@ -79,7 +79,7 @@ test('Quality System: 5-tier Factorio 2.0 encoding, metadata, caps, beacons & re
   assert.ok(Math.abs(computeFactorio20BeaconTransmissionScale(4) - 0.75) < 1e-6);
   assert.ok(Math.abs(scaleModuleDeltaForQuality(0.1, 'legendary') - 0.25) < 1e-6);
 
-  // All 12 T1-T3 + Quality modules registered with exact Factorio 2.1.25 effects
+  // All 12 T1-T3 + Quality modules registered with exact Factorio 2.1.26 effects
   assert.equal(CAPYTORIO_MODULE_IDS.length, 12);
   assert.equal(CAPYTORIO_MODULE_EFFECTS.speed_module.speedDelta, 0.2);
   assert.equal(CAPYTORIO_MODULE_EFFECTS.speed_module_3.speedDelta, 0.5);
@@ -584,6 +584,78 @@ test('Nuclear Reactor: inserters load fuel & extract spent fuel, corner heat pip
     'Corner heat pipe must receive thermal conduction from Nuclear Reactor corner port'
   );
 });
+
+test('Heating Tower 2.5x manual vs auto ignition parity, Heat Exchanger fuel rejection & Nuclear Reactor spent-cell cap', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // 1. Heating Tower manual ignition (insertPocketFuelToGenerator) must match heatNetwork.step() 2.5x efficiency
+  assert.equal(engine.placeMachine('heating_tower', 10, 10, 0).ok, true);
+  const tower = engine.getMachineAt(10, 10)!;
+  const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+
+  for (const [fuelId, expectedSec] of [
+    ['coal', 4.0 / 16.0], // 0.25s
+    ['rocket_fuel', 100.0 / 16.0], // 6.25s
+    ['nuclear_fuel', 1210.0 / 16.0], // 75.625s
+  ] as const) {
+    // Clear pocket fuels first so exact fuelId is loaded
+    for (const f of ['nuclear_fuel', 'rocket_fuel', 'solid_fuel', 'coal', 'yuzu_sap', 'wood', 'orange']) {
+      delete pocket[f];
+    }
+    tower.inputBuffer = {};
+    tower.fuelTimer = 0;
+    engine.addPocketItem(fuelId, 1);
+    assert.equal(engine.insertPocketFuelToGenerator(10, 10, 1), 1);
+    const manualTimer = tower.fuelTimer;
+    assert.ok(
+      Math.abs(manualTimer - expectedSec) < 1e-6,
+      `Heating tower manual ignition for ${fuelId} must be ${expectedSec}s (2.5x efficiency), got ${manualTimer}`
+    );
+
+    // Compare against automatic ignition in CapytorioHeatNetwork.step()
+    tower.inputBuffer = { [fuelId]: 1 };
+    tower.fuelTimer = 0;
+    engine.ensureHeatNetworkSynced();
+    engine.heatNetwork.step(0.01);
+    const autoTimerPlusDt = tower.fuelTimer + 0.01;
+    assert.ok(
+      Math.abs(autoTimerPlusDt - manualTimer) < 1e-4,
+      `Heating tower auto ignition (${autoTimerPlusDt}s) must match manual ignition (${manualTimer}s) for ${fuelId}`
+    );
+  }
+
+  // 2. Heat Exchanger rejects manual & inserter fuel loading and reports temperature-based status (never No Fuel)
+  assert.equal(engine.placeMachine('heat_exchanger', 16, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 14, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('burner_inserter', 15, 10, 1).ok, true);
+  const hx = engine.getMachineAt(16, 10)!;
+  const hxChest = engine.getMachineAt(14, 10)!;
+  const hxIns = engine.getMachineAt(15, 10)!;
+  hxChest.outputBuffer.coal = 20;
+  hxIns.fuelTimer = 60;
+  engine.addPocketItem('coal', 20);
+  assert.equal(engine.insertPocketFuelToGenerator(16, 10, 10), 0, 'Heat exchanger rejects manual fuel');
+  assert.equal(engine.inspectTileSnapshot(16, 10).machine?.status, 'Idle', 'Cold Heat exchanger reports Idle, not No Fuel');
+  for (let i = 0; i < 60; i++) engine.step(0.1);
+  assert.equal(hx.inputBuffer.coal ?? 0, 0, 'Inserter must never insert coal into Heat exchanger');
+  assert.equal(hx.fuelTimer, 0, 'Heat exchanger must never burn chemical fuel');
+
+  // 3. Nuclear Reactor spent-cell cap via shared getCapytorioBurntInventoryMaxCount (50)
+  assert.equal(engine.placeMachine('nuclear_reactor', 22, 10, 0).ok, true);
+  const reactor = engine.getMachineAt(22, 10)!;
+  reactor.inputBuffer.uranium_fuel_cell = 5;
+  reactor.outputBuffer.depleted_uranium_fuel_cell = 50;
+  reactor.fuelTimer = 0;
+  engine.step(0.1);
+  assert.equal(reactor.fuelTimer, 0, 'Nuclear reactor stalls when burnt inventory hits 50 depleted cells');
+  assert.equal(engine.inspectTileSnapshot(22, 10).machine?.status, 'Full');
+  // Removing 1 depleted cell resumes fission immediately
+  reactor.outputBuffer.depleted_uranium_fuel_cell = 49;
+  engine.step(0.1);
+  assert.ok(reactor.fuelTimer > 199, 'Nuclear reactor resumes immediately once depleted cell slot has room');
+});
+
 
 
 

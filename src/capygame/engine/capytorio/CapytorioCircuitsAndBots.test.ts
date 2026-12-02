@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  CAPYTORIO_ITEM_CATALOG,
+  getCapytorioItemMeta,
+  getCapytorioItemRocketCapacity,
+} from '../CapytorioData';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import {
   ARMOR_GRID_DIMENSIONS,
@@ -138,7 +143,7 @@ test('Bot Network: Roboport logistics priority, Construction repair, Upgrade & D
   assert.equal(markedUpgrades, 1);
 
   // Find a solid ore tile within the roboport's 110x110 construction zone, place a drill, mark depleted,
-  // and verify Factorio 2.1.25 depletedMinersOnly deconstruction filter removes it via construction bots.
+  // and verify Factorio 2.1.26 depletedMinersOnly deconstruction filter removes it via construction bots.
   let oreGx = 0;
   let oreGz = 0;
   let foundOre = false;
@@ -320,4 +325,141 @@ test('In-place chest replacement swaps any 1x1 chest type cleanly while preservi
   assert.equal(engine.canFastReplaceChestAt(12, 4, 'steel_chest'), false);
   assert.equal(engine.placeMachine('steel_chest', 12, 4, 0).ok, false);
 });
+
+test('Selector Combinator rocket_capacity uses authentic Factorio Space Age weightGrams, preserves quality tags, and omits fluids/virtual signals', () => {
+  // Direct helper spot-checks against hydrated catalog weights
+  assert.equal(getCapytorioItemRocketCapacity('uranium_fuel_cell'), 10, 'uranium_fuel_cell (100 kg) -> 10 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('tungsten_plate'), 250, 'tungsten_plate (4 kg) -> 250 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('iron_plate'), 1000, 'iron_plate (1 kg) -> 1000 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('electronic_circuit'), 2000, 'electronic_circuit (500 g) -> 2000 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('copper_cable'), 4000, 'copper_cable (250 g) -> 4000 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('processing_unit'), 300, 'processing_unit (3333 g) -> floor(1e6/3333) = 300');
+  assert.equal(getCapytorioItemRocketCapacity('power_armor'), 1, 'power_armor (1000 kg) -> 1 per rocket');
+  assert.equal(getCapytorioItemRocketCapacity('uranium_fuel_cell@rare'), 10, 'Quality tag uses base item weight');
+  // Solid entities without explicit weightGrams default to 1 stack per rocket
+  assert.equal(getCapytorioItemRocketCapacity('beacon'), 20, 'beacon falls back to stack size 20');
+  assert.equal(getCapytorioItemRocketCapacity('transport_belt'), 100, 'transport_belt falls back to stack size 100');
+  // Fluids and virtual/unknown signals cannot launch -> 0
+  assert.equal(getCapytorioItemRocketCapacity('water'), 0, 'Fluids return 0 rocket capacity');
+  assert.equal(getCapytorioItemRocketCapacity('signal_red'), 0, 'Virtual signals return 0 rocket capacity');
+  assert.equal(getCapytorioItemRocketCapacity('signal_A'), 0, 'Letter virtual signals return 0 rocket capacity');
+
+  // Verify overweight (> 1_000_000 g) and non-positive weightGrams return 0
+  const savedMeta = CAPYTORIO_ITEM_CATALOG.__test_overweight;
+  try {
+    CAPYTORIO_ITEM_CATALOG.__test_overweight = {
+      id: '__test_overweight',
+      name: 'Overweight Test',
+      shortName: 'Over',
+      category: 'intermediate',
+      colorHex: 0xffffff,
+      cssColor: '#ffffff',
+      weightGrams: 1_500_000,
+    };
+    assert.equal(getCapytorioItemRocketCapacity('__test_overweight'), 0, 'Overweight item (>1000 kg) returns 0');
+    CAPYTORIO_ITEM_CATALOG.__test_overweight.weightGrams = 0;
+    assert.equal(getCapytorioItemRocketCapacity('__test_overweight'), 0, 'Zero-weight item returns 0');
+  } finally {
+    if (savedMeta) CAPYTORIO_ITEM_CATALOG.__test_overweight = savedMeta;
+    else delete CAPYTORIO_ITEM_CATALOG.__test_overweight;
+  }
+
+  // End-to-end Selector Combinator wire evaluation:
+  // Constant Combinator -> green wire -> Selector Combinator -> red wire -> Small Lamp (reads selector output cleanly)
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('constant_combinator', 1);
+  engine.addPocketItem('selector_combinator', 1);
+  engine.addPocketItem('small_lamp', 1);
+  assert.equal(engine.placeMachine('constant_combinator', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('selector_combinator', 6, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('small_lamp', 9, 0, 1).ok, true);
+  assert.equal(engine.connectCircuitWireAt(4, 0, 6, 0, 'green'), true);
+  assert.equal(engine.connectCircuitWireAt(6, 0, 9, 0, 'red'), true);
+
+  engine.setMachineCircuitConfigAt(4, 0, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'uranium_fuel_cell', count: 1 },
+        { signal: 'uranium_fuel_cell@rare', count: 1 },
+        { signal: 'tungsten_plate', count: 1 },
+        { signal: 'electronic_circuit', count: 1 },
+        { signal: 'copper_cable', count: 1 },
+        { signal: 'beacon', count: 1 },
+        { signal: 'water', count: 100 },
+        { signal: 'signal_red', count: 5 },
+      ],
+    },
+  });
+  engine.setMachineCircuitConfigAt(6, 0, {
+    selectorConfig: { mode: 'rocket_capacity' },
+  });
+
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  const lampM = engine.getMachineAt(9, 0)!;
+  const out = engine.circuitNetwork.getSignalsForMachine(lampM.id);
+  assert.ok(out, 'Selector combinator must drive output signals onto red wire');
+  assert.equal(out.get('uranium_fuel_cell'), 10);
+  assert.equal(out.get('uranium_fuel_cell@rare'), 10, 'Quality tag preserved on selector output signal');
+  assert.equal(out.get('tungsten_plate'), 250);
+  assert.equal(out.get('electronic_circuit'), 2000);
+  assert.equal(out.get('copper_cable'), 4000);
+  assert.equal(out.get('beacon'), 20);
+  assert.equal(out.get('water'), undefined, 'Fluids must be omitted from rocket_capacity output');
+  assert.equal(out.get('signal_red'), undefined, 'Virtual signals must be omitted from rocket_capacity output');
+});
+
+test('getCapytorioItemMeta on virtual signals never pollutes CAPYTORIO_ITEM_CATALOG or selector_combinator rocket_capacity', () => {
+  const metaA = getCapytorioItemMeta('signal_A');
+  const metaRed = getCapytorioItemMeta('signal_red');
+  assert.equal(metaA.id, 'signal_A');
+  assert.equal(metaRed.id, 'signal_red');
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, 'signal_A'),
+    false,
+    'getCapytorioItemMeta must never insert procedural signal_A into CAPYTORIO_ITEM_CATALOG'
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, 'signal_red'),
+    false,
+    'getCapytorioItemMeta must never insert procedural signal_red into CAPYTORIO_ITEM_CATALOG'
+  );
+  assert.equal(getCapytorioItemRocketCapacity('signal_A'), 0, 'signal_A must remain 0 rocket capacity after getCapytorioItemMeta');
+  assert.equal(getCapytorioItemRocketCapacity('signal_red'), 0, 'signal_red must remain 0 rocket capacity after getCapytorioItemMeta');
+
+  // Verify live selector_combinator omits signal_A and signal_red after getCapytorioItemMeta calls
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('constant_combinator', 1);
+  engine.addPocketItem('selector_combinator', 1);
+  engine.addPocketItem('small_lamp', 1);
+  assert.equal(engine.placeMachine('constant_combinator', 4, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('selector_combinator', 6, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('small_lamp', 9, 2, 1).ok, true);
+  assert.equal(engine.connectCircuitWireAt(4, 2, 6, 2, 'green'), true);
+  assert.equal(engine.connectCircuitWireAt(6, 2, 9, 2, 'red'), true);
+
+  engine.setMachineCircuitConfigAt(4, 2, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'signal_A', count: 7 },
+        { signal: 'signal_red', count: 3 },
+        { signal: 'iron_plate', count: 1 },
+      ],
+    },
+  });
+  engine.setMachineCircuitConfigAt(6, 2, {
+    selectorConfig: { mode: 'rocket_capacity' },
+  });
+
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  const lampM = engine.getMachineAt(9, 2)!;
+  const out = engine.circuitNetwork.getSignalsForMachine(lampM.id);
+  assert.ok(out, 'Selector combinator must drive output onto red wire');
+  assert.equal(out.get('iron_plate'), 1000, 'Real item iron_plate must emit 1000');
+  assert.equal(out.get('signal_A'), undefined, 'signal_A must be omitted from selector_combinator rocket_capacity output');
+  assert.equal(out.get('signal_red'), undefined, 'signal_red must be omitted from selector_combinator rocket_capacity output');
+});
+
+
 

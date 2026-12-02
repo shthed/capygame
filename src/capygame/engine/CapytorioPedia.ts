@@ -6,7 +6,6 @@ import {
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_FLUID_IDS,
   CAPYTORIO_FLUID_SPECS,
-  CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_MACHINE_SPECS,
@@ -18,11 +17,15 @@ import {
   CAPYTORIO_SAUSAGE_DOG_CATALOG,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
+  CAPYTORIO_URANIUM_FUEL_CELL_BURN_SEC,
   TECH_BY_ID,
   getCapytorioBaseFootprint,
+  getCapytorioBurnerFuelDurationSec,
+  getCapytorioFuelEnergyMj,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
   getCapytorioMachineBasePowerDemandMw,
+  isCapytorioChemicalFuelItem,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
   type CapytorioCatalogStatus,
@@ -186,7 +189,7 @@ const VARIANT_DESCRIPTIONS: Record<string, string> = {
   solar_panel: 'Clean 3×3 photovoltaic collector array delivering 60 kW peak on Nauvis (400% on Vulcanus, 300% in orbit, 1% on Aquilo).',
   accumulator: 'High-voltage 2×2 5 MJ capacitor bank charging and discharging at up to 300 kW to buffer solar nights and Fulgora lightning.',
   nuclear_reactor: 'Containment-shielded 5×5 Cherenkov fission core generating 40 MW of thermal heat (+100% per adjacent active reactor).',
-  beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed speed and efficiency module bonuses to nearby machines within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`,
+  beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed speed and efficiency module bonuses across a ${CAPYTORIO_BEACON_SPEC.supplyAreaTiles}×${CAPYTORIO_BEACON_SPEC.supplyAreaTiles} square supply area (${CAPYTORIO_BEACON_SPEC.supplyAreaDistance} tiles outward).`,
   radar: '3×3 rotating long-range reconnaissance dish that continuously scans surrounding factory sectors and relays wireless circuit signals.',
   rocket_silo: '9×9 orbital launch complex crafting 50 Rocket parts to launch up to 1,000 kg of cargo directly to Space platforms and CapySol worlds.',
   offshore_pump: 'Zero-power 1×1 shoreline intake pump drawing 1,200/s of Water, Lava, Heavy oil, or Ammoniacal solution depending on planet.',
@@ -536,17 +539,20 @@ function formatSpoilDuration(spoilTicks: number): string {
 
 function buildFuelSummary(id: string): string | null {
   const meta = CAPYTORIO_ITEM_CATALOG[id];
-  const burnSec = CAPYTORIO_FUEL_BURN_SECONDS[id as keyof typeof CAPYTORIO_FUEL_BURN_SECONDS];
   const mjLabel = meta?.fuelValue;
   const catLabel = meta?.fuelCategories?.length ? ` (${meta.fuelCategories.join('/')})` : '';
-  if (mjLabel && typeof burnSec === 'number') {
-    return `${mjLabel}${catLabel} · ${burnSec.toFixed(1)}s burn`;
+  if (id === 'uranium_fuel_cell') {
+    const label = mjLabel ?? '8 GJ';
+    return `${label}${catLabel} · ${CAPYTORIO_URANIUM_FUEL_CELL_BURN_SEC.toFixed(0)}s in Reactor`;
+  }
+  if (isCapytorioChemicalFuelItem(id)) {
+    const boilerSec = getCapytorioBurnerFuelDurationSec(id, { type: 'boiler', variantItemId: 'boiler' });
+    const mj = getCapytorioFuelEnergyMj(id);
+    const label = mjLabel ?? `${mj} MJ`;
+    return `${label}${catLabel} · ${boilerSec.toFixed(1)}s in Boiler`;
   }
   if (mjLabel) {
     return `${mjLabel}${catLabel}`;
-  }
-  if (typeof burnSec === 'number') {
-    return `Fuel · ${burnSec.toFixed(1)}s burn`;
   }
   return null;
 }
@@ -1101,12 +1107,12 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
         tips.push('Provides a 50×50 logistic coverage area and 110×110 construction zone for Logistic and Construction robots.');
       } else if (meta.id === 'beacon') {
         tips.push(
-          `Socket Speed or Efficiency modules into a Beacon to broadcast +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed and ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% module power within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles.`
+          `Socket Speed or Efficiency modules into a Beacon to broadcast +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed and ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% module power across its ${CAPYTORIO_BEACON_SPEC.supplyAreaTiles}×${CAPYTORIO_BEACON_SPEC.supplyAreaTiles} square supply area.`
         );
       } else if (placeable) {
         tips.push(...(MACHINE_TIPS[placeable.baseType] ?? []));
       } else {
-        tips.push('Scheduled for upcoming Capytorio Factorio 2.1.25 + Space Age rollout phase.');
+        tips.push('Scheduled for upcoming Capytorio Factorio 2.1.26 + Space Age rollout phase.');
       }
       if (placeable) {
         tips.push(
@@ -1162,7 +1168,7 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
       } else {
         description =
           VARIANT_DESCRIPTIONS[meta.id] ??
-          `${meta.name} is an industrial component defined in Capytorio's canonical Factorio 2.1.25 .lua catalog.`;
+          `${meta.name} is an industrial component defined in Capytorio's canonical Factorio 2.1.26 .lua catalog.`;
         sourceSummary =
           primaryProdRecipes.length > 0
             ? primaryProdRecipes[0].station === 'furnace'
@@ -1389,7 +1395,7 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     seenIds.add(pediaId);
   }
 
-  // 5. Quality Tiers (5 Factorio 2.1.25 Quality levels)
+  // 5. Quality Tiers (5 Factorio 2.1.26 Quality levels)
   for (const q of CAPYTORIO_QUALITY_CATALOG) {
     const pediaId = `quality:${q.id}`;
     if (seenIds.has(pediaId)) continue;

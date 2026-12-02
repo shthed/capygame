@@ -67,7 +67,11 @@ import {
   CapytorioFactoryEngine,
   sanitizeCapytorioState,
 } from '../CapytorioFactoryEngine';
-import { CAPYTORIO_RECIPES, CAPYTORIO_FUEL_BURN_SECONDS } from '../CapytorioData';
+import {
+  CAPYTORIO_FUEL_ENERGY_MJ,
+  CAPYTORIO_RECIPES,
+  getCapytorioLegacyGeneratorFuelDurationSec,
+} from '../CapytorioData';
 import { Capytorio3DRenderer } from '../CapytorioMeshBuilder';
 
 function buildSyntheticFactorio11ExchangeString(seed: number): string {
@@ -518,9 +522,12 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'solid_fuel_from_petroleum_gas'));
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'uranium_processing'));
     assert.ok(CAPYTORIO_RECIPES.some((r) => r.id === 'uranium_fuel_cell'));
-    assert.ok(CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel > CAPYTORIO_FUEL_BURN_SECONDS.coal);
-    assert.ok(CAPYTORIO_FUEL_BURN_SECONDS.uranium_fuel_cell > CAPYTORIO_FUEL_BURN_SECONDS.solid_fuel);
-    assert.equal(CAPYTORIO_FUEL_BURN_SECONDS.wood, CAPYTORIO_FUEL_BURN_SECONDS.coal * 0.5);
+    assert.ok(CAPYTORIO_FUEL_ENERGY_MJ.solid_fuel > CAPYTORIO_FUEL_ENERGY_MJ.coal);
+    assert.ok(
+      getCapytorioLegacyGeneratorFuelDurationSec('uranium_fuel_cell') >
+        getCapytorioLegacyGeneratorFuelDurationSec('solid_fuel')
+    );
+    assert.equal(CAPYTORIO_FUEL_ENERGY_MJ.wood, CAPYTORIO_FUEL_ENERGY_MJ.coal * 0.5);
 
     // Steam engine burns uranium_fuel_cell for extended duration
     engine.addPocketItem('uranium_fuel_cell', 2);

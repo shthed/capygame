@@ -1,4 +1,4 @@
--- Capytorio Canonical Planets & Space Locations (Factorio 2.1.25 Space Age + CapySol 3D Orbits)
+-- Capytorio Canonical Planets & Space Locations (Factorio 2.1.26 Space Age + CapySol 3D Orbits)
 -- Pinned to wube/factorio-data/space-age/prototypes/planet/planet.lua.
 -- Supports both seamless CapySol 3D UFO flight and instant Factorio-style Remote View (M) once unlocked.
 

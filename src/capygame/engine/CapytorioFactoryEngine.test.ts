@@ -49,7 +49,7 @@ import {
 import {
   CAPYTORIO_BEACON_SPEC,
   CAPYTORIO_ENTITY_CATALOG,
-  CAPYTORIO_FUEL_BURN_SECONDS,
+  CAPYTORIO_FUEL_ENERGY_MJ,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_LANDING_PAD_STARTER_ITEMS,
@@ -68,6 +68,9 @@ import {
   CAPYTORIO_LUA_PACK_FILES,
   applyCapytorioLuaPackBundle,
   applyCapytorioLuaSources,
+  doesBeaconCoverMachine,
+  getCapytorioBurnerFuelDurationSec,
+  getCapytorioLegacyGeneratorFuelDurationSec,
   readAllCanonicalLuaPacksFromNodeDisk,
   getCapytorioFootprint,
   getCapytorioItemMeta,
@@ -90,8 +93,8 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 147, `expected 147 live Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 41, `expected 41 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(CAPYTORIO_RECIPES.length, 147, `expected 147 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 41, `expected 41 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
   assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 71);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
@@ -508,12 +511,20 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
   assert.equal(engine.getPocketItemCount('orange'), 1);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), false);
 
-  // Fuel Steam engine cleanly with coal + wood + orange after taking starter coal from Landing Pad chest
+  // Fuel Steam engine cleanly: 20 coal occupies the single shared fuel slot without mixing wood/orange,
+  // and clearing the slot lets wood load cleanly.
   assert.ok(engine.takeLandingPadItemsToPocket('coal') >= 20);
   assert.equal(engine.placeMachine('steam_engine', 4, 0, 1).ok, true);
   const loadedFuel = engine.insertPocketFuelToGenerator(4, 0, 30);
-  assert.ok(loadedFuel >= 20, `expected 16 coal (slot cap) + 3 wood + 1 orange loaded into Steam engine, got ${loadedFuel}`);
+  assert.equal(loadedFuel, 20, `expected 20 coal to fill the 1-slot Steam engine without mixing wood/orange, got ${loadedFuel}`);
+  assert.equal(engine.getPocketItemCount('wood'), 3, 'wood remains in pocket while coal occupies slot 1');
+  assert.equal(engine.getPocketItemCount('orange'), 1, 'orange remains in pocket while coal occupies slot 1');
+  const steamGen = engine.getMachineAt(4, 0)!;
+  delete steamGen.inputBuffer.coal;
+  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 3, 'wood loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('wood'), 0);
+  delete steamGen.inputBuffer.wood;
+  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 1, 'orange loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
   // Place a drill on a real starter iron tile & test tree auto-harvest on building placement
@@ -3019,7 +3030,7 @@ test('Modules socket into machines & beacons with real speed/efficiency/producti
   );
   assert.ok(
     modDirect.prodBonus >= 0.04,
-    `Productivity boosted by productivity_module (+4% Factorio 2.1.25), got ${modDirect.prodBonus}`
+    `Productivity boosted by productivity_module (+4% Factorio 2.1.26), got ${modDirect.prodBonus}`
   );
 
   // Place nearby Beacon within 6 tiles and socket speed_module -> aura adds half-strength speed
@@ -3295,7 +3306,7 @@ test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested in
   assert.equal(engine.getPocketItemCount('iron_plate'), 9);
   assert.equal(engine.getPocketItemCount('copper_plate'), 8);
 
-  // 2. Queue 1 Lab (Factorio 2.1.25: 10 electronic_circuit + 10 iron_gear_wheel + 4 transport_belt = 40 iron_plate + 15 copper_plate),
+  // 2. Queue 1 Lab (Factorio 2.1.26: 10 electronic_circuit + 10 iron_gear_wheel + 4 transport_belt = 40 iron_plate + 15 copper_plate),
   // complete 1 of 15 copper_cable batches, then cancel the root -> exact item mass conservation!
   engine.hydrate({
     ...engine.serialize(),
@@ -3627,15 +3638,21 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   const beaconEntry = getCapytorioPediaEntry('beacon');
   assert.ok(beaconEntry);
   assert.ok(
-    beaconEntry.description.includes(`within ${CAPYTORIO_BEACON_SPEC.rangeTiles} tiles`),
-    'Pedia beacon description matches CAPYTORIO_BEACON_SPEC'
+    beaconEntry.description.includes(
+      `${CAPYTORIO_BEACON_SPEC.supplyAreaTiles}×${CAPYTORIO_BEACON_SPEC.supplyAreaTiles}`
+    ),
+    'Pedia beacon description matches CAPYTORIO_BEACON_SPEC 9x9 supply area'
   );
   const coalEntry = getCapytorioPediaEntry('coal');
   assert.ok(coalEntry);
   const coalFuelStat = coalEntry.stats.find((s) => s.label === 'Fuel');
+  const expectedBoilerCoalSec = getCapytorioBurnerFuelDurationSec('coal', {
+    type: 'boiler',
+    variantItemId: 'boiler',
+  });
   assert.ok(
-    coalFuelStat?.value.includes(`${CAPYTORIO_FUEL_BURN_SECONDS.coal.toFixed(1)}s burn`),
-    'Pedia coal Fuel stat matches CAPYTORIO_FUEL_BURN_SECONDS'
+    coalFuelStat?.value.includes(`${expectedBoilerCoalSec.toFixed(1)}s in Boiler`),
+    `Pedia coal Fuel stat matches authentic Boiler burn duration (${expectedBoilerCoalSec.toFixed(1)}s), got ${coalFuelStat?.value}`
   );
 });
 
@@ -4286,7 +4303,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
 
   // Place Assembling machine 1 (3x3 footprint: gx=10..12, gz=10..12), output Inserter at (13, 11) facing East,
   // and a single dead-end output belt at (14, 11) facing East that is completely full, powered via poles from UFO hub.
-  // Use copper_cable (1 copper_plate -> 2 copper_cable) to verify multi-output x2 non-overfill & 1-ingredient inputCapacity 16.
+  // Use copper_cable (1 copper_plate [stack 100] -> 2 copper_cable [stack 200]) to verify multi-output x2 non-overfill & stack capacities.
   assert.equal(engine.placeMachine('small_electric_pole', 9, 10, 0).ok, true);
   assert.equal(engine.placeMachine('small_electric_pole', 13, 10, 0).ok, true);
   assert.equal(engine.placeMachine('assembling_machine_1', 10, 10, 1, 'copper_cable').ok, true);
@@ -4301,46 +4318,46 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     }
   }
   asm.inputBuffer.copper_plate = 16;
-  // Multi-output copper_cable yields 2 per craft: starting at 19/20 must NOT overfill to 21/20
-  asm.outputBuffer.copper_cable = 19;
+  // Multi-output copper_cable yields 2 per craft: starting at 199/200 must NOT overfill to 201/200
+  asm.outputBuffer.copper_cable = 199;
   for (let i = 0; i < 30; i++) {
     engine.step(0.1);
   }
   assert.equal(
     asm.outputBuffer.copper_cable,
-    19,
-    'Assembler yielding x2 per craft must not overfill 19/20 to 21/20'
+    199,
+    'Assembler yielding x2 per craft must not overfill 199/200 to 201/200'
   );
-  assert.equal(asm.craftProgress, 0, 'craftProgress stays 0 when next batch would exceed output cap');
+  assert.equal(asm.craftProgress, 0, 'craftProgress stays 0 when next batch would exceed output stack cap');
   assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Full');
 
-  // Drop to 18/20 with pending productivity bonus -> fills cleanly to exact 20/20 (never 22/20)
-  asm.outputBuffer.copper_cable = 18;
+  // Drop to 198/200 with pending productivity bonus -> fills cleanly to exact 200/200 (never 202/200)
+  asm.outputBuffer.copper_cable = 198;
   asm.productivityProgress = 0.99;
   for (let i = 0; i < 40; i++) {
     engine.step(0.1);
   }
   const outputAfterFull = asm.outputBuffer.copper_cable ?? 0;
-  assert.equal(outputAfterFull, 20, `Assembler output buffer stops at exact cap 20 (got ${outputAfterFull})`);
+  assert.equal(outputAfterFull, 200, `Assembler output buffer stops at exact stack cap 200 (got ${outputAfterFull})`);
   assert.equal(asm.craftProgress, 0, 'craftProgress must reset to 0 immediately when output buffer hits full');
   const platesAfterFull = asm.inputBuffer.copper_plate ?? 0;
   const producedAfterFull = engine.serialize().totalProduced;
   const detailFull = engine.inspectTileSnapshot(10, 10);
   assert.equal(detailFull.machine?.status, 'Full', 'Inspected assembler must report Full status');
   assert.equal(detailFull.machine?.craftProgress, 0, 'Inspected assembler must report 0 craftProgress when Full');
-  assert.equal(detailFull.machine?.inputCapacity, 16, '1-ingredient copper_cable assembler reports inputCapacity 16');
-  assert.equal(detailFull.machine?.outputCapacity, 20, 'Assembler reports outputCapacity 20');
+  assert.equal(detailFull.machine?.inputCapacity, 100, '1-ingredient copper_cable assembler reports inputCapacity 100 (1 stack of copper_plate)');
+  assert.equal(detailFull.machine?.outputCapacity, 200, 'copper_cable assembler reports outputCapacity 200 (1 stack of copper_cable)');
   engine.inspectTileAt(10, 10);
   const uiSnap = engine.getUiSnapshot();
-  assert.equal(uiSnap.inspectedMachine?.inputCapacity, 16, 'UI snapshot reports inputCapacity 16');
-  assert.equal(uiSnap.inspectedMachine?.outputCapacity, 20, 'UI snapshot reports outputCapacity 20');
+  assert.equal(uiSnap.inspectedMachine?.inputCapacity, 100, 'UI snapshot reports inputCapacity 100');
+  assert.equal(uiSnap.inspectedMachine?.outputCapacity, 200, 'UI snapshot reports outputCapacity 200');
 
-  // Switching to a 2-ingredient recipe scales inputCapacity to 32 (16 per ingredient slot)
+  // Switching to 2-ingredient electronic_circuit (iron_plate 100 + copper_cable 200) scales inputCapacity to 300
   assert.equal(engine.placeMachine('assembling_machine_1', 10, 15, 1, 'electronic_circuit').ok, true);
   assert.equal(
     engine.inspectTileSnapshot(10, 15).machine?.inputCapacity,
-    32,
-    '2-ingredient electronic_circuit assembler reports inputCapacity 32'
+    300,
+    '2-ingredient electronic_circuit assembler reports inputCapacity 300 (100 iron_plate + 200 copper_cable)'
   );
 
   // Step 100 more ticks while belt stays blocked: zero further crafting or ingredient drain
@@ -4374,9 +4391,9 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     assert.equal(statusLamp.material, matIdle, 'Assembler status lamp must switch to idle when output is full');
 
     // Clear space in output buffer -> assembler immediately resumes crafting and animating
-    asm.outputBuffer.copper_cable = 18;
+    asm.outputBuffer.copper_cable = 198;
     engine.step(0.1);
-    assert.ok(asm.craftProgress > 0.01, 'Assembler resumes crafting once output buffer drops below cap');
+    assert.ok(asm.craftProgress > 0.01, 'Assembler resumes crafting once output buffer drops below stack cap');
     assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Working');
 
     renderer3d.sync(engine, camX, camZ, 0.05, 2.6, true, 26);
@@ -4394,16 +4411,16 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(walkedNearAsm, 0, 'Walking near an Assembling Machine must not auto-vacuum its outputBuffer');
   assert.equal(asm.outputBuffer.copper_cable, asmCountBeforeWalk, 'Assembler outputBuffer stays untouched while player stands next to it');
 
-  // Verify 3x3 Electric furnace also resets craftProgress cleanly when output buffer hits cap 16 and is not auto-vacuumed
+  // Verify 3x3 Electric furnace also resets craftProgress cleanly when output buffer hits full stack (100 plates) and is not auto-vacuumed
   assert.equal(engine.placeMachine('small_electric_pole', 17, 10, 0).ok, true);
   assert.equal(engine.placeMachine('electric_furnace', 18, 10, 1).ok, true);
   const furnace = engine.machines.get(tileKey(18, 10))!;
   furnace.inputBuffer.iron_ore = 10;
-  furnace.outputBuffer.iron_plate = 15;
+  furnace.outputBuffer.iron_plate = 99;
   for (let i = 0; i < 40; i++) {
     engine.step(0.1);
   }
-  assert.equal(furnace.outputBuffer.iron_plate, 16, 'Furnace stops at output cap 16');
+  assert.equal(furnace.outputBuffer.iron_plate, 100, 'Furnace stops at full stack output cap 100');
   assert.equal(furnace.craftProgress, 0, 'Furnace craftProgress resets to 0 when output is full');
   assert.equal(engine.inspectTileSnapshot(18, 10).machine?.status, 'Full');
   assert.equal(
@@ -4411,9 +4428,9 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     0,
     'Walking near a Furnace must not auto-vacuum its outputBuffer'
   );
-  assert.equal(furnace.outputBuffer.iron_plate, 16);
+  assert.equal(furnace.outputBuffer.iron_plate, 100);
 
-  // Verify perpendicular belt far-lane backpressure with iron_gear_wheel (2 iron_plate -> 1 iron_gear_wheel):
+  // Verify perpendicular belt far-lane backpressure with iron_gear_wheel (2 iron_plate -> 1 iron_gear_wheel [stack 100]):
   // belt running South (dir=2, right=West) with East-facing inserter dropping onto far/East lane (lane 0, 4/4 full)
   assert.equal(engine.placeMachine('small_electric_pole', 23, 10, 0).ok, true);
   assert.equal(engine.placeMachine('small_electric_pole', 27, 10, 0).ok, true);
@@ -4427,16 +4444,17 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   for (let slot = 0; slot < 4; slot++) {
     beltPerp.beltItems.push({ item: 'iron_gear_wheel', progress: 0.12 + slot * 0.24, lane: 0 });
   }
-  asmPerp.inputBuffer.iron_plate = 44;
+  asmPerp.outputBuffer.iron_gear_wheel = 95;
+  asmPerp.inputBuffer.iron_plate = 20;
   for (let i = 0; i < 160; i++) {
     engine.step(0.1);
   }
   assert.equal(insPerp.holdingItem, null, 'Inserter must not grab extra item when perpendicular belt far lane is full');
-  assert.ok((asmPerp.outputBuffer.iron_gear_wheel ?? 0) >= 20, 'Assembler fills output buffer to >= 20 behind full far belt lane');
+  assert.equal(asmPerp.outputBuffer.iron_gear_wheel, 100, 'Assembler fills output buffer to full 100-stack behind full far belt lane');
   assert.equal(asmPerp.craftProgress, 0, 'Assembler stops crafting once output buffer fills behind full far belt lane');
 });
 
-test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicates, no rocket_control_unit, exact footprints, v2 rejection, categories parser, UFO furnaces & wood fuel', () => {
+test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicates, no rocket_control_unit, exact footprints, v2 rejection, categories parser, UFO furnaces & wood fuel', () => {
   // 1. Zero banned legacy strings across item, machine, recipe, tech, tutorial, and Capypedia catalogs
   const bannedLegacyPatterns: Array<{ label: string; regex: RegExp }> = [
     { label: 'Smart Inserter', regex: /Smart Inserter/i },
@@ -4514,7 +4532,7 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
     }
   }
 
-  // 3. Zero rocket_control_unit / rocket-control-unit entries anywhere + exact Factorio 2.1.25 rocket_part recipe
+  // 3. Zero rocket_control_unit / rocket-control-unit entries anywhere + exact Factorio 2.1.26 rocket_part recipe
   assert.equal(Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, 'rocket_control_unit'), false);
   assert.equal(RECIPE_BY_ID.has('rocket_control_unit'), false);
   assert.equal(
@@ -4612,7 +4630,7 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.equal(efRecipe.unlockedByDefault, false);
   assert.equal(efRecipe.requiredTechId, 'advanced_material_processing_2');
   assert.equal(freshEngine.isRecipeUnlocked('electric_furnace'), false);
-  assert.equal(CAPYTORIO_FUEL_BURN_SECONDS.wood, 5.0);
+  assert.equal(getCapytorioLegacyGeneratorFuelDurationSec('wood'), 5.0);
 
   let sampleTree: [number, number] | null = null;
   for (let gx = -80; gx <= 80 && !sampleTree; gx++) {
@@ -4628,10 +4646,10 @@ test('Factorio 2.1.25 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.equal(freshEngine.insertPocketFuelToGenerator(4, 0, 3), 3);
   assert.equal(freshEngine.getPocketItemCount('wood'), 0);
   const gen = freshEngine.getMachineAt(4, 0)!;
-  assert.ok(gen.fuelTimer > 0 && gen.fuelTimer <= CAPYTORIO_FUEL_BURN_SECONDS.wood + 0.01);
+  assert.ok(gen.fuelTimer > 0 && gen.fuelTimer <= getCapytorioLegacyGeneratorFuelDurationSec('wood') + 0.01);
 });
 
-test('Factorio 2.1.25 Furnace Smelting Tech Lock: steel_plate requires steel_processing across pocket load, belt/inserter delivery, and step()', () => {
+test('Factorio 2.1.26 Furnace Smelting Tech Lock: steel_plate requires steel_processing across pocket load, belt/inserter delivery, and step()', () => {
   const engine = new CapytorioFactoryEngine();
   engine.resetToBlankStarterField();
 
@@ -5019,28 +5037,34 @@ test('Factorio 2.1.26 fuel buffer limits: manual pocket loading fills 1 stack (5
   engine.addPocketItem('coal', 120);
   engine.addPocketItem('nuclear_fuel', 5);
 
-  // Place Boiler (3x2) and test manual fuel cap: 1 slot * 50 coal stack = 50 max buffered
+  // Place Boiler (3x2) and test shared 1-slot fuel inventory: nuclear_fuel (stack 1) occupies slot 1 completely,
+  // blocking coal from overflowing the same 1-slot boiler.
   assert.equal(engine.placeMachine('boiler', originX + 2, originZ + 1, 0).ok, true);
   const boiler = engine.getMachineAt(originX + 2, originZ + 1)!;
+  assert.equal(engine.getMachineInputCapacity(boiler), 50, 'Empty 1-slot Boiler reports inputCapacity 50');
   // Pre-ignite so manual loading measures exact buffer cap without consuming 1 item on ignition
   boiler.fuelTimer = 10;
-  const loadedCoal = engine.insertPocketFuelToGenerator(originX + 2, originZ + 1, 100);
-  // Priority order loads nuclear_fuel first (cap 1) + coal (cap 50)
+  const loadedNuclear = engine.insertPocketFuelToGenerator(originX + 2, originZ + 1, 100);
   assert.equal(boiler.inputBuffer.nuclear_fuel, 1, 'Boiler manual nuclear_fuel buffer caps at 1 stack (1 item)');
-  assert.equal(boiler.inputBuffer.coal, 50, 'Boiler manual coal buffer caps at 1 stack (50 items)');
-  assert.equal(loadedCoal, 51);
+  assert.equal(boiler.inputBuffer.coal ?? 0, 0, '1-slot Boiler must not load coal while nuclear_fuel occupies its single slot');
+  assert.equal(loadedNuclear, 1);
+  assert.equal(engine.getMachineInputCapacity(boiler), 1, 'Boiler holding 1 nuclear_fuel reports inputCapacity 1');
 
-  // Test inserter automatic fuel loading cap (Factorio C++ cap = 5 items)
-  delete boiler.inputBuffer.nuclear_fuel;
-  delete boiler.inputBuffer.coal;
-  boiler.fuelTimer = 60;
+  // Inserter must refuse to insert coal into 1-slot Boiler already occupied by 1 nuclear_fuel
   assert.equal(engine.placeMachine('iron_chest', originX, originZ + 1, 0).ok, true);
   assert.equal(engine.placeMachine('burner_inserter', originX + 1, originZ + 1, 1).ok, true);
   const chest = engine.getMachineAt(originX, originZ + 1)!;
   const ins = engine.getMachineAt(originX + 1, originZ + 1)!;
   chest.outputBuffer.coal = 30;
   ins.fuelTimer = 60;
+  boiler.fuelTimer = 60;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(boiler.inputBuffer.coal ?? 0, 0, 'Inserter must not overflow occupied 1-slot Boiler with coal');
 
+  // Clearing nuclear_fuel allows coal to fill up to 50 manually (when nuclear_fuel not in pocket) and 5 via inserter
+  delete boiler.inputBuffer.nuclear_fuel;
   for (let i = 0; i < 400; i++) {
     engine.step(0.1);
   }
@@ -5049,6 +5073,54 @@ test('Factorio 2.1.26 fuel buffer limits: manual pocket loading fills 1 stack (5
     5,
     'Inserter must stop auto-fueling boiler at Factorio 5-item cap'
   );
+
+  // Clear nuclear_fuel from pocket -> manual coal load fills 1 full stack (50) in 1-slot Boiler
+  const pocketMap = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  delete pocketMap.nuclear_fuel;
+  delete boiler.inputBuffer.coal;
+  assert.equal(engine.insertPocketFuelToGenerator(originX + 2, originZ + 1, 100), 50);
+  assert.equal(boiler.inputBuffer.coal, 50);
+
+  // 2-slot Heating tower fits 1 nuclear_fuel (slot 1) + 50 coal (slot 2) = 51 total, or 100 coal across 2 slots
+  engine.addPocketItem('heating_tower', 1);
+  engine.addPocketItem('nuclear_fuel', 1);
+  engine.addPocketItem('coal', 120);
+  assert.equal(engine.placeMachine('heating_tower', originX + 2, originZ + 4, 0).ok, true);
+  const tower = engine.getMachineAt(originX + 2, originZ + 4)!;
+  assert.equal(engine.getMachineInputCapacity(tower), 100, 'Empty 2-slot Heating tower reports inputCapacity 100');
+  tower.fuelTimer = 60;
+  const loadedTowerMixed = engine.insertPocketFuelToGenerator(originX + 2, originZ + 4, 200);
+  assert.equal(loadedTowerMixed, 51, '2-slot Heating tower fits 1 nuclear_fuel + 50 coal');
+  assert.equal(tower.inputBuffer.nuclear_fuel, 1);
+  assert.equal(tower.inputBuffer.coal, 50);
+  assert.equal(engine.getMachineInputCapacity(tower), 51, 'Heating tower holding 1 nuclear_fuel + 50 coal reports inputCapacity 51');
+
+  // Burner mining drill, Burner inserter, Stone furnace (ore + fuel), and Heat exchanger (no fuel) HUD capacities
+  engine.addPocketItem('burner_mining_drill', 1);
+  engine.addPocketItem('stone_furnace', 1);
+  engine.addPocketItem('heat_exchanger', 1);
+  engine.addPocketItem('iron_ore', 50);
+  assert.equal(engine.placeMachine('burner_mining_drill', originX + 6, originZ + 1, 0).ok, true);
+  const bDrill = engine.getMachineAt(originX + 6, originZ + 1)!;
+  assert.equal(engine.getMachineInputCapacity(bDrill), 50, 'Burner mining drill reports fuel inputCapacity 50');
+  assert.equal(engine.getMachineInputCapacity(ins), 50, 'Burner inserter reports fuel inputCapacity 50');
+
+  assert.equal(engine.placeMachine('stone_furnace', originX + 6, originZ + 4, 0).ok, true);
+  const sFurnace = engine.getMachineAt(originX + 6, originZ + 4)!;
+  assert.equal(engine.getMachineInputCapacity(sFurnace), 100, 'Stone furnace reports ore(50) + fuel(50) = 100 inputCapacity');
+  sFurnace.inputBuffer.iron_ore = 50;
+  sFurnace.fuelTimer = 10;
+  assert.equal(
+    engine.insertPocketFuelToGenerator(originX + 6, originZ + 4, 100),
+    50,
+    'Smeltable ore in Stone furnace must not block its 1-slot coal fuel inventory'
+  );
+  assert.equal(sFurnace.inputBuffer.coal, 50);
+
+  assert.equal(engine.placeMachine('heat_exchanger', originX + 9, originZ + 1, 0).ok, true);
+  const hx = engine.getMachineAt(originX + 9, originZ + 1)!;
+  assert.equal(engine.getMachineInputCapacity(hx), undefined, 'Heat exchanger has no fuel inputCapacity');
+  assert.equal(engine.insertPocketFuelToGenerator(originX + 9, originZ + 1, 10), 0, 'Heat exchanger rejects manual fuel');
 });
 
 test('moveMachineAt turns single & multi-tile buildings into a Cut-to-Paste ghost, preserves recipes/modules/configs on rotate+paste, and restores cleanly via undoCut & undoLastAction', () => {
@@ -5335,4 +5407,188 @@ test('moveMachineAt turns single & multi-tile buildings into a Cut-to-Paste ghos
   } finally {
     renderer.dispose();
   }
+});
+
+test('Factorio 2.1.26 machine input/output buffer parity: manual full-stack, inserter 2x/1s auto-cap, high-ingredient & multi-output recipes', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.addPocketItem('assembling_machine_1', 3);
+  engine.addPocketItem('assembling_machine_3', 2);
+  engine.addPocketItem('electric_furnace', 1);
+  engine.addPocketItem('stone_furnace', 1);
+  engine.addPocketItem('centrifuge', 1);
+  engine.addPocketItem('lab', 1);
+  engine.addPocketItem('iron_chest', 4);
+  engine.addPocketItem('fast_inserter', 4);
+  engine.addPocketItem('small_electric_pole', 6);
+  engine.addPocketItem('speed_module_3', 4);
+
+  // 1. Manual loading via insertPocketInputsForMachine loads up to full stack (50 ore, 100 plate, 200 science)
+  assert.equal(engine.placeMachine('electric_furnace', 10, 0, 0).ok, true);
+  engine.addPocketItem('iron_ore', 80);
+  assert.equal(engine.insertPocketInputsForMachine(10, 0, 100, 'iron_ore'), 50, 'Furnace manual load caps at 1 stack (50 iron_ore)');
+  assert.equal(engine.getMachineAt(10, 0)!.inputBuffer.iron_ore, 50);
+
+  assert.equal(engine.placeMachine('assembling_machine_1', 14, 0, 0, 'iron_gear_wheel').ok, true);
+  engine.addPocketItem('iron_plate', 150);
+  assert.equal(engine.insertPocketInputsForMachine(14, 0, 100), 100, 'Assembler manual load caps at 1 stack (100 iron_plate)');
+  assert.equal(engine.getMachineAt(14, 0)!.inputBuffer.iron_plate, 100);
+
+  assert.equal(engine.placeMachine('lab', 18, 0, 0).ok, true);
+  engine.selectActiveTech('automation');
+  engine.addPocketItem('automation_science_pack', 250);
+  assert.equal(engine.insertPocketInputsForMachine(18, 0, 250), 200, 'Lab manual load caps at 1 stack (200 science packs)');
+  assert.equal(engine.getMachineAt(18, 0)!.inputBuffer.automation_science_pack, 200);
+
+  // 2. Inserter auto-loading stops at Factorio 2x / 1s craft buffer (and scales up with speed modules)
+  assert.equal(engine.placeMachine('small_electric_pole', 11, 7, 0).ok, true);
+  assert.equal(engine.placeMachine('small_electric_pole', 15, 7, 0).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 10, 8, 0).ok, true);
+  assert.equal(engine.placeMachine('fast_inserter', 11, 8, 1).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 12, 7, 0, 'iron_gear_wheel').ok, true);
+  const gearAsm = engine.getMachineAt(12, 7)!;
+  const gearChest = engine.getMachineAt(10, 8)!;
+  // Block crafting by filling output so inserter only tests input auto-load cap
+  gearAsm.outputBuffer.iron_gear_wheel = 100;
+  gearChest.outputBuffer.iron_plate = 60;
+  for (let i = 0; i < 120; i++) engine.step(0.1);
+  assert.equal(gearAsm.inputBuffer.iron_plate, 4, 'ASM1 iron_gear_wheel auto-insert stops at 2x recipe (4 iron_plate)');
+
+  // Speed-moduled ASM3 increases crafts/sec -> higher 1s auto-insert cap
+  assert.equal(engine.placeMachine('assembling_machine_3', 18, 7, 0, 'iron_gear_wheel').ok, true);
+  const fastAsm = engine.getMachineAt(18, 7)!;
+  const baseAutoCap = engine.getMachineAutoInsertInputCap(fastAsm, 'iron_plate');
+  assert.equal(engine.installModuleOnMachine(18, 7, 'speed_module_3').ok, true);
+  assert.equal(engine.installModuleOnMachine(18, 7, 'speed_module_3').ok, true);
+  assert.equal(engine.installModuleOnMachine(18, 7, 'speed_module_3').ok, true);
+  assert.equal(engine.installModuleOnMachine(18, 7, 'speed_module_3').ok, true);
+  const boostedAutoCap = engine.getMachineAutoInsertInputCap(fastAsm, 'iron_plate');
+  assert.ok(boostedAutoCap > baseAutoCap, `Speed-moduled ASM3 auto-insert cap (${boostedAutoCap}) must exceed base (${baseAutoCap})`);
+
+  // 3. High-ingredient & multi-output recipes work end-to-end:
+  //    kovarex_enrichment_process (40 U-235 + 5 U-238 -> 41 U-235 + 2 U-238)
+  assert.equal(engine.placeMachine('small_electric_pole', 21, 7, 0).ok, true);
+  assert.equal(engine.placeMachine('small_electric_pole', 24, 7, 0).ok, true);
+  assert.equal(engine.placeMachine('centrifuge', 25, 7, 0, 'kovarex_enrichment_process').ok, true);
+  const cent = engine.getMachineAt(25, 7)!;
+  assert.ok(engine.getMachineAutoInsertInputCap(cent, 'uranium_235') >= 80, 'Kovarex auto-insert accepts >= 80 U-235');
+  cent.inputBuffer.uranium_235 = 40;
+  cent.inputBuffer.uranium_238 = 5;
+  for (let i = 0; i < 700; i++) {
+    engine.step(0.1);
+    if ((cent.outputBuffer.uranium_235 ?? 0) >= 41) break;
+  }
+  assert.equal(cent.outputBuffer.uranium_235, 41, 'Kovarex enrichment completes and emits 41 U-235');
+  assert.equal(cent.outputBuffer.uranium_238, 2, 'Kovarex enrichment completes and emits 2 U-238');
+
+  //    fission_reactor_equipment requires 200 processing_unit (> stack size 100)
+  assert.equal(engine.placeMachine('assembling_machine_3', 29, 7, 0, 'fission_reactor_equipment').ok, true);
+  const reactorAsm = engine.getMachineAt(29, 7)!;
+  assert.equal(
+    engine.getMachineManualInputSlotCap(reactorAsm, 'processing_unit'),
+    200,
+    'Manual cap accommodates recipes whose single ingredient exceeds stack_size (200 > 100)'
+  );
+  assert.equal(
+    engine.getMachineAutoInsertInputCap(reactorAsm, 'processing_unit'),
+    200,
+    'Auto-insert cap accommodates fission_reactor_equipment 200 processing_unit requirement'
+  );
+  engine.addPocketItem('processing_unit', 250);
+  engine.addPocketItem('low_density_structure', 100);
+  engine.addPocketItem('uranium_fuel_cell', 10);
+  engine.insertPocketInputsForMachine(29, 7, 1);
+  assert.equal(reactorAsm.inputBuffer.processing_unit, 200, 'Manual load delivers all 200 processing_unit');
+});
+
+test('Factorio 2.1.26 Beacon 9x9 square supply area: covers 12-beacon diagonal corners and symmetric 5x5 footprints, excludes 3-tile gaps', () => {
+  // Direct pure helper checks: 3x3 Beacon at (0, 0) covers [-3..5] x [-3..5]
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, 5, 0, 3, 3), true, '2-tile gap East (x=5..7) overlaps x=5');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, 6, 0, 3, 3), false, '3-tile gap East (x=6..8) is outside 9x9');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, -5, 0, 3, 3), true, '2-tile gap West (x=-5..-3) overlaps x=-3');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, -6, 0, 3, 3), false, '3-tile gap West (x=-6..-4) is outside 9x9');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, 5, 5, 3, 3), true, 'Diagonal corner (5,5) overlaps (5,5) for 12-beacon layout');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, -5, -5, 3, 3), true, 'NW diagonal corner (-5,-5) overlaps (-3,-3)');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, 6, 5, 3, 3), false, 'Just outside diagonal corner (6,5) is excluded');
+  // 5x5 Oil refinery symmetric West (-7,0 -> [-7..-3]) and East (5,0 -> [5..9])
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, -7, 0, 5, 5), true, '5x5 Refinery 2 tiles West overlaps x=-3');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, 5, 0, 5, 5), true, '5x5 Refinery 2 tiles East overlaps x=5');
+  assert.equal(doesBeaconCoverMachine(0, 0, 3, 3, -8, 0, 5, 5), false, '5x5 Refinery 3 tiles West is outside 9x9');
+
+  // Engine integration test
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  // Place Beacon at (20, 20) -> 3x3 [20..22, 20..22], supply area [17..25, 17..25]
+  assert.equal(engine.placeMachine('beacon', 20, 20, 0).ok, true);
+  assert.equal(engine.installModuleOnMachine(20, 20, 'speed_module_2').ok, true);
+
+  // Diagonal corner 3x3 Assembler at (25, 25) -> overlaps tile (25, 25) -> MUST receive boost
+  assert.equal(engine.placeMachine('assembling_machine_2', 25, 25, 0).ok, true);
+  const cornerMods = engine.computeMachineModuleModifiers(engine.getMachineAt(25, 25)!);
+  assert.ok(cornerMods.speedMult > 1.0, `Diagonal corner Assembler at (25,25) must be covered by 9x9 Beacon (speedMult=${cornerMods.speedMult})`);
+
+  // 3-tile gap East 3x3 Assembler at (26, 20) -> occupies [26..28] -> MUST NOT receive boost (was falsely covered by r=6 circle!)
+  assert.equal(engine.placeMachine('assembling_machine_2', 26, 20, 0).ok, true);
+  const outsideMods = engine.computeMachineModuleModifiers(engine.getMachineAt(26, 20)!);
+  assert.equal(outsideMods.speedMult, 1.0, '3-tile gap Assembler at (26,20) must NOT be covered by 9x9 Beacon');
+
+  // 5x5 Oil Refinery at West (13, 20) -> occupies [13..17] -> overlaps x=17 -> MUST receive boost
+  assert.equal(engine.placeMachine('oil_refinery', 13, 20, 0).ok, true);
+  const westRefMods = engine.computeMachineModuleModifiers(engine.getMachineAt(13, 20)!);
+  assert.ok(westRefMods.speedMult > 1.0, `5x5 West Oil Refinery at (13,20) must be covered by 9x9 Beacon (speedMult=${westRefMods.speedMult})`);
+});
+
+test('Recycler fluid guard rejects both plain and quality-tagged fluids across inserter pickup, direct insertion, and manual loading', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  assert.equal(engine.placeMachine('recycler', 10, 10, 0).ok, true);
+  const recycler = engine.getMachineAt(10, 10)!;
+
+  type InternalAcceptApi = {
+    wouldMachineAccept: (
+      target: typeof recycler,
+      item: string,
+      fromGx: number,
+      fromGz: number,
+      allowInsertIntoChest?: boolean
+    ) => boolean;
+    tryAcceptItemIntoTarget: (
+      target: typeof recycler,
+      item: string,
+      fromGx: number,
+      fromGz: number
+    ) => boolean;
+  };
+  const internal = engine as unknown as InternalAcceptApi;
+
+  // 1. Direct acceptance oracle & insertion must reject plain and quality-tagged fluids
+  assert.equal(internal.wouldMachineAccept(recycler, 'water', 9, 10, true), false, 'Recycler wouldMachineAccept must reject water');
+  assert.equal(internal.wouldMachineAccept(recycler, 'water@rare', 9, 10, true), false, 'Recycler wouldMachineAccept must reject water@rare');
+  assert.equal(internal.tryAcceptItemIntoTarget(recycler, 'water', 9, 10), false, 'Recycler tryAcceptItemIntoTarget must reject water');
+  assert.equal(internal.tryAcceptItemIntoTarget(recycler, 'water@rare', 9, 10), false, 'Recycler tryAcceptItemIntoTarget must reject water@rare');
+  assert.equal(recycler.inputBuffer.water ?? 0, 0);
+  assert.equal(recycler.inputBuffer['water@rare'] ?? 0, 0);
+
+  // 2. Manual pocket loading must also reject quality-tagged fluids
+  const pocketMap = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+  pocketMap['water@rare'] = 5;
+  assert.equal(engine.insertPocketInputsForMachine(10, 10, 5, 'water@rare'), 0, 'Recycler manual load must reject water@rare');
+  assert.equal(recycler.inputBuffer['water@rare'] ?? 0, 0);
+
+  // 3. Live powered inserter from chest must refuse water & water@rare while still delivering solid quality items (iron_plate@rare)
+  assert.equal(engine.placeMachine('small_electric_pole', 9, 9, 0).ok, true);
+  assert.equal(engine.placeMachine('iron_chest', 8, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('fast_inserter', 9, 10, 1).ok, true);
+  const chest = engine.getMachineAt(8, 10)!;
+  chest.outputBuffer.water = 5;
+  chest.outputBuffer['water@rare'] = 5;
+  for (let i = 0; i < 40; i++) engine.step(0.1);
+  assert.equal(recycler.inputBuffer.water ?? 0, 0, 'Inserter must never load water into recycler');
+  assert.equal(recycler.inputBuffer['water@rare'] ?? 0, 0, 'Inserter must never load water@rare into recycler');
+  assert.equal(chest.outputBuffer['water@rare'], 5, 'water@rare must remain untouched in source chest');
+
+  // Sanity: solid quality item is still accepted normally
+  assert.equal(internal.wouldMachineAccept(recycler, 'iron_plate@rare', 9, 10, true), true, 'Recycler still accepts solid quality items');
+  assert.equal(internal.tryAcceptItemIntoTarget(recycler, 'iron_plate@rare', 9, 10), true, 'Recycler direct insertion accepts solid quality items');
+  assert.equal(recycler.inputBuffer['iron_plate@rare'], 1);
 });

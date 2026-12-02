@@ -1681,6 +1681,39 @@ interface AStarNode {
   tunnelFrom?: PlannedTunnelPair;
 }
 
+function isTileOnAncestorChain(node: AStarNode | null, gx: number, gz: number): boolean {
+  let cur: AStarNode | null = node;
+  while (cur) {
+    if (cur.gx === gx && cur.gz === gz) return true;
+    const tf = cur.tunnelFrom;
+    if (tf && tf.exit.gx === gx && tf.exit.gz === gz) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function hasSameDirAncestorTunnelHood(
+  node: AStarNode | null,
+  gx: number,
+  gz: number,
+  dir: number
+): boolean {
+  let cur: AStarNode | null = node;
+  while (cur) {
+    const tf = cur.tunnelFrom;
+    if (
+      tf &&
+      tf.dir === dir &&
+      ((tf.entry.gx === gx && tf.entry.gz === gz) ||
+        (tf.exit.gx === gx && tf.exit.gz === gz))
+    ) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
 function heapPush(heap: AStarNode[], node: AStarNode): void {
   heap.push(node);
   let idx = heap.length - 1;
@@ -1743,7 +1776,7 @@ export function routeBeltWithTunnels(
   goal: GridCoord,
   blocked: ReadonlySet<string>,
   allowTunnels: boolean = true,
-  maxExpansions: number = 22000
+  maxExpansions: number = 44000
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -1757,13 +1790,16 @@ export function routeBeltWithTunnels(
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
 
-  // Flat typed arrays eliminate per-step string tileKey allocations & Map hashing inside A*
-  const bestG = new Float64Array(totalCells);
+  // Flat typed arrays eliminate per-step string tileKey allocations & Map hashing inside A*,
+  // while indexing 5 directional states per cell (dir in -1..3 -> offset dir + 1) so
+  // directional (gx, gz, dir) turn/tunnel entries never prune better-aligned arrivals.
+  const bestG = new Float64Array(totalCells * 5);
   bestG.fill(Infinity);
   // 0 = uncomputed, 1 = clear, 2 = blocked
   const clearCache = new Int8Array(totalCells);
 
   const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
+  const stateIdx = (idx: number, dir: number): number => idx * 5 + (dir + 1);
   const isClearCached = (gx: number, gz: number, idx: number): boolean => {
     const cached = clearCache[idx];
     if (cached !== 0) return cached === 1;
@@ -1784,13 +1820,13 @@ export function routeBeltWithTunnels(
     f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
     parent: null,
   });
-  bestG[startIdx] = 0;
+  bestG[stateIdx(startIdx, -1)] = 0;
 
   let expansions = 0;
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = heapPop(open);
     const curIdx = cellIdx(cur.gx, cur.gz);
-    if (cur.g > bestG[curIdx] + 1e-5) continue;
+    if (cur.g > bestG[stateIdx(curIdx, cur.dir)] + 1e-6) continue;
     expansions++;
 
     if (curIdx === goalIdx) {
@@ -1831,22 +1867,12 @@ export function routeBeltWithTunnels(
       // 1. Standard surface step
       const canSurface = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
       if (canSurface) {
-        let hitsAncestorTunnel = false;
-        for (let anc: AStarNode | null = cur; anc !== null; anc = anc.parent) {
-          if (
-            anc.tunnelFrom &&
-            ((anc.tunnelFrom.entry.gx === nx && anc.tunnelFrom.entry.gz === nz) ||
-              (anc.tunnelFrom.exit.gx === nx && anc.tunnelFrom.exit.gz === nz))
-          ) {
-            hitsAncestorTunnel = true;
-            break;
-          }
-        }
-        if (!hitsAncestorTunnel) {
+        if (!isTileOnAncestorChain(cur, nx, nz)) {
           const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
           const ng = cur.g + 1 + turnCost;
-          if (ng < bestG[nIdx] - 1e-5) {
-            bestG[nIdx] = ng;
+          const nState = stateIdx(nIdx, d);
+          if (ng < bestG[nState] - 1e-6) {
+            bestG[nState] = ng;
             const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
             heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
           }
@@ -1869,13 +1895,16 @@ export function routeBeltWithTunnels(
           for (let step = 1; step <= gap; step++) {
             const sx = cur.gx + dx * step;
             const sz = cur.gz + dz * step;
-            if (isLandingPadCenter(sx, sz)) {
+            if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
               spanValid = false;
               break;
             }
             const existing = engine.getMachineAt(sx, sz);
             // Never tunnel across another tunnel facing the same direction (would steal pairing)
-            if (existing && existing.type === 'tunnel' && existing.dir === d) {
+            if (
+              (existing && existing.type === 'tunnel' && existing.dir === d) ||
+              hasSameDirAncestorTunnelHood(cur, sx, sz, d)
+            ) {
               spanValid = false;
               break;
             }
@@ -1908,34 +1937,25 @@ export function routeBeltWithTunnels(
 
           // Exit hood must sit on a clean dry tile (never on goal itself because tunnel teleports past exit)
           const exitIdx = cellIdx(exitGx, exitGz);
-          if (!isClearCached(exitGx, exitGz, exitIdx)) continue;
+          if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
           const afterIdx = cellIdx(afterGx, afterGz);
           if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) {
             continue;
           }
-
-          let overlapsAncestor = false;
-          for (let anc: AStarNode | null = cur; anc !== null; anc = anc.parent) {
-            if (
-              (anc.gx === exitGx && anc.gz === exitGz) ||
-              (anc.gx === afterGx && anc.gz === afterGz) ||
-              (anc.tunnelFrom &&
-                ((anc.tunnelFrom.entry.gx === exitGx && anc.tunnelFrom.entry.gz === exitGz) ||
-                  (anc.tunnelFrom.exit.gx === exitGx && anc.tunnelFrom.exit.gz === exitGz) ||
-                  (anc.tunnelFrom.entry.gx === afterGx && anc.tunnelFrom.entry.gz === afterGz) ||
-                  (anc.tunnelFrom.exit.gx === afterGx && anc.tunnelFrom.exit.gz === afterGz)))
-            ) {
-              overlapsAncestor = true;
-              break;
-            }
+          // Never land tunnel exit or post-exit continuation on an ancestor tile or earlier tunnel exit
+          if (
+            isTileOnAncestorChain(cur, exitGx, exitGz) ||
+            isTileOnAncestorChain(cur, afterGx, afterGz)
+          ) {
+            continue;
           }
-          if (overlapsAncestor) continue;
 
           // Mild tunnel preference penalty (cheaper than huge detours, pricier than trivial 1-2 tile detours)
           const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.5 : 0;
           const ng = cur.g + gap + 2 + 4.5 + turnCost;
-          if (ng >= bestG[afterIdx] - 1e-5) continue;
-          bestG[afterIdx] = ng;
+          const afterState = stateIdx(afterIdx, d);
+          if (ng >= bestG[afterState] - 1e-6) continue;
+          bestG[afterState] = ng;
 
           const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
           heapPush(open, {
@@ -1967,7 +1987,7 @@ export function routeOrthogonalBeltPath(
   start: GridCoord,
   goal: GridCoord,
   blocked: ReadonlySet<string>,
-  maxExpansions: number = 22000
+  maxExpansions: number = 44000
 ): GridCoord[] | null {
   const res = routeBeltWithTunnels(engine, start, goal, blocked, false, maxExpansions);
   return res ? res.path : null;

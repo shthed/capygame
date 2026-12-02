@@ -1,5 +1,5 @@
--- Capytorio Canonical Item Prototypes (Factorio 2.1.25 Base + Space Age + Quality + Elevated Rails)
--- Pinned to wube/factorio-data v2.1.25: stack_size, weight (grams), fuel_categories, fuel_value,
+-- Capytorio Canonical Item Prototypes (Factorio 2.1.26 Base + Space Age + Quality + Elevated Rails)
+-- Pinned to wube/factorio-data v2.1.26: stack_size, weight (grams), fuel_categories, fuel_value,
 -- spoil_ticks (at 60 ticks/sec), spoil_result, and capytorio_status ("live" | "upcoming").
 
 data:extend({

@@ -1,12 +1,15 @@
 import {
-  getCapytorioBurnerPowerMw,
+  CAPYTORIO_HEATING_TOWER_EFFICIENCY,
+  getCapytorioBurnerFuelDurationSec,
+  getCapytorioBurntInventoryMaxCount,
   getCapytorioFootprint,
-  getCapytorioFuelEnergyMj,
   isCapytorioChemicalFuelItem,
   type CapytorioDirection,
   type CapytorioItemId,
   type CapytorioMachineType,
 } from '../CapytorioData';
+
+export { CAPYTORIO_HEATING_TOWER_EFFICIENCY };
 
 export const CAPYTORIO_AMBIENT_TEMP_C = 15;
 export const CAPYTORIO_MAX_HEAT_TEMP_C = 1000;
@@ -17,7 +20,6 @@ export const CAPYTORIO_NUCLEAR_REACTOR_BASE_MW = 40.0;
 export const CAPYTORIO_NUCLEAR_FUEL_CELL_ENERGY_MJ = 8000.0; // 8 GJ -> 200s at 40 MW
 export const CAPYTORIO_NUCLEAR_FUEL_CELL_BURN_SEC = 200.0;
 export const CAPYTORIO_HEATING_TOWER_POWER_MW = 40.0;
-export const CAPYTORIO_HEATING_TOWER_EFFICIENCY = 2.5; // 250% Factorio 2.0 efficiency
 
 export interface HeatMachineRef {
   id: number;
@@ -121,13 +123,13 @@ export function isNuclearReactorHeatPortAdjacent(
 }
 
 /**
- * Zero-allocation Factorio 2.1.25 finite-difference Heat Network solver.
+ * Zero-allocation Factorio 2.1.26 finite-difference Heat Network solver.
  *
  * Models:
  * - 5x5 Nuclear reactor (40 MW base + 100% per orthogonally aligned active neighbor, 12 ground-level corner & center heat ports, 8 GJ / 200s per uranium_fuel_cell -> 1 depleted_uranium_fuel_cell)
  * - 3x3 Heating tower (40 MW thermal output at 250% chemical fuel efficiency, burns fuel even at 1000 C)
  * - 1x1 Heat pipe (1 MJ/C capacity, ground-level copper conduit conducting heat orthogonally up to 1000 C)
- * - 3x2 Heat exchanger (10 MW, requires >= 500 C to boil 103/s 15 C Water -> 500 C Steam in CapytorioFluidNetwork)
+ * - 3x2 Heat exchanger (10 MW, requires >= 500 C to boil 10.3/s 15 C Water -> 103/s 500 C Steam in CapytorioFluidNetwork)
  */
 export class CapytorioHeatNetwork {
   private readonly nodes: HeatNodeRuntime[] = [];
@@ -452,8 +454,9 @@ export class CapytorioHeatNetwork {
         if (m.fuelTimer <= 0) {
           const cells = m.inputBuffer.uranium_fuel_cell ?? 0;
           const spent = m.outputBuffer.depleted_uranium_fuel_cell ?? 0;
-          // Factorio rule: reactor burns 1 uranium_fuel_cell (200s) only while spent-fuel output slot (<50) has room
-          if (cells >= 1 && spent < 50) {
+          const maxSpent = getCapytorioBurntInventoryMaxCount(m, 'depleted_uranium_fuel_cell');
+          // Factorio rule: reactor burns 1 uranium_fuel_cell (200s) only while spent-fuel output slot has room
+          if (cells >= 1 && spent < maxSpent) {
             m.inputBuffer.uranium_fuel_cell = cells - 1;
             if (m.inputBuffer.uranium_fuel_cell <= 0) delete m.inputBuffer.uranium_fuel_cell;
             m.fuelTimer = CAPYTORIO_NUCLEAR_FUEL_CELL_BURN_SEC;
@@ -479,12 +482,8 @@ export class CapytorioHeatNetwork {
             if (avail >= 1 && isCapytorioChemicalFuelItem(fId)) {
               m.inputBuffer[fId] = avail - 1;
               if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
-              const mj = getCapytorioFuelEnergyMj(fId);
-              // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate
-              const fuelDrawMw =
-                (getCapytorioBurnerPowerMw(m) || CAPYTORIO_HEATING_TOWER_POWER_MW) /
-                CAPYTORIO_HEATING_TOWER_EFFICIENCY;
-              m.fuelTimer = mj / Math.max(0.1, fuelDrawMw);
+              // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
+              m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
               break;
             }
           }

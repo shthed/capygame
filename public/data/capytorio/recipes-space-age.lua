@@ -1,5 +1,5 @@
--- Capytorio Canonical Space Age, Quality & Elevated Rails Recipe Prototypes (Factorio 2.1.25)
--- Pinned to wube/factorio-data v2.1.25: includes Space Platform, Vulcanus, Fulgora (`scrap-recycling`
+-- Capytorio Canonical Space Age, Quality & Elevated Rails Recipe Prototypes (Factorio 2.1.26)
+-- Pinned to wube/factorio-data v2.1.26: includes Space Platform, Vulcanus, Fulgora (`scrap-recycling`
 -- exact 12-output shared_probability table), Gleba, Aquilo, Promethium, Quality modules, Recycler,
 -- Elevated Rails, and Factorio 2.1 Landing pad unloading bay.
 
@@ -163,7 +163,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 3. SPACE PLATFORMS & ORBITAL LOGISTICS (Factorio 2.1.25 — Upcoming)
+  -- 3. SPACE PLATFORMS & ORBITAL LOGISTICS (Factorio 2.1.26 — Upcoming)
   -- =========================================================================
   {
     type = "recipe",

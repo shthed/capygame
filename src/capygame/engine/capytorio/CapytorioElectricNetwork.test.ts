@@ -14,7 +14,7 @@ import { computePoleSupplyBounds } from './CapytorioElectricNetwork.ts';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
 import { computeFactorioSolarOutput01 } from '../gpu/FramePerformanceGovernor.ts';
 
-test('Factorio 2.1.25 pole specs, 2x2 big electric pole footprint, supply bounds, and power techs', () => {
+test('Factorio 2.1.26 pole specs, 2x2 big electric pole footprint, supply bounds, and power techs', () => {
   assert.equal(isCapytorioElectricPoleVariant('small_electric_pole'), true);
   assert.equal(isCapytorioElectricPoleVariant('medium_electric_pole'), true);
   assert.equal(isCapytorioElectricPoleVariant('big_electric_pole'), true);
@@ -109,7 +109,7 @@ test('UFO Landing Pad acts as 18x18 built-in Substation hub; distant machines ha
 });
 
 test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discharge on isolated network', () => {
-  // Verify Factorio 2.1.25 solar curve at exact cycle phases
+  // Verify Factorio 2.1.26 solar curve at exact cycle phases
   assert.equal(computeFactorioSolarOutput01(12.0), 1.0, 'Noon must be 100% solar');
   assert.ok(Math.abs(computeFactorioSolarOutput01(20.4) - 0.5) < 0.01, 'Mid-Dusk (20:24) must be 50% solar');
   assert.equal(computeFactorioSolarOutput01(23.5), 0.0, 'Night must be 0% solar');

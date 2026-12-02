@@ -824,7 +824,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               data-testid="capypedia-hydrating-banner"
               className="px-2 py-1 rounded-[2px] bg-[#16202e] border border-[#2d4868] text-[9.5px] font-mono text-[#93c5fd]"
             >
-              Loading Factorio 2.1.25 .lua catalog packs...
+              Loading Factorio 2.1.26 .lua catalog packs...
             </div>
           )}
 

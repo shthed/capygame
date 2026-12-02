@@ -374,7 +374,7 @@ export interface BotNetworkSnapshot {
  * - Connects Roboports within 50 tiles into unified logistic networks (50x50 logistic / 110x110 construction)
  * - Dispatches Logistic bots with authentic Factorio chest priority:
  *     Active provider > Storage / Buffer > Passive provider -> Requester > Buffer > Storage
- * - Dispatches Construction bots to build ghosts, deconstruct marked entities (including 2.1.25 depleted drills),
+ * - Dispatches Construction bots to build ghosts, deconstruct marked entities (including 2.1.26 depleted drills),
  *   execute Upgrade Planner swaps, and repair damaged machines.
  */
 export class CapytorioBotNetwork {
@@ -421,7 +421,7 @@ export class CapytorioBotNetwork {
 
   /**
    * Marks matching machines inside `[minGx..maxGx, minGz..maxGz]` for construction-bot deconstruction.
-   * Supports Factorio 2.1.25 `depletedMinersOnly` filter.
+   * Supports Factorio 2.1.26 `depletedMinersOnly` filter.
    */
   public applyDeconstructionPlanner(
     machines: Iterable<BotNetworkMachineRef>,

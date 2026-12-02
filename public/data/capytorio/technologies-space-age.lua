@@ -1,5 +1,5 @@
--- Capytorio Canonical Space Age, Quality & Elevated Rails Technologies (Factorio 2.1.25)
--- Includes authentic Factorio 2.1.25 `research_trigger` definitions (`mine-entity`, `craft-item`,
+-- Capytorio Canonical Space Age, Quality & Elevated Rails Technologies (Factorio 2.1.26)
+-- Includes authentic Factorio 2.1.26 `research_trigger` definitions (`mine-entity`, `craft-item`,
 -- `craft-fluid`, `build-entity`, `capture-spawner`, `send-item-to-orbit`) and planet discovery nodes.
 
 data:extend({
