@@ -84,6 +84,7 @@ export type TelemetryReadoutProps =
       variant: 'anatomy';
       store: LiveTelemetryStore;
       isAnatomyExplorerActive?: boolean;
+      suppressAnatomyDetails?: boolean;
       organsMenuOpen?: boolean;
       onToggleOrgansMenu?: () => void;
     };
@@ -98,7 +99,7 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
     );
     const pawTemp = telemetry.pawMaxTempC ?? 0;
     const isHotPaws = pawTemp >= 110;
-    const showAnatomyDetails = !explorerActive && Boolean(layer);
+    const showAnatomyDetails = !explorerActive && !props.suppressAnatomyDetails && Boolean(layer);
     if (!showAnatomyDetails && !isHotPaws) return null;
     const bpm = telemetry.anatomyHeartBpm ?? 96;
     const isHotPipesOnly = !showAnatomyDetails && isHotPaws;

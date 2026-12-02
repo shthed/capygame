@@ -57,7 +57,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
       <aside
         data-testid="capy-organs-menu"
         aria-label="Capybara Organs and Internal Biology Explorer"
-        className="fixed top-[calc(3.15rem+var(--sat))] right-[calc(0.625rem+var(--sar))] z-30 w-[196px] max-w-[calc(100vw-1.25rem)] rounded-xl bg-zinc-950/92 border border-cyan-400/25 shadow-2xl backdrop-blur-md text-zinc-100 pointer-events-auto overflow-hidden"
+        className="fixed top-[calc(3.15rem+var(--sat))] right-[calc(0.625rem+var(--sar))] [@media(max-height:500px)]:right-[calc(3.25rem+var(--sar))] z-30 flex flex-col w-[196px] max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-17rem-var(--sat)-var(--sab))] [@media(max-height:500px)]:max-h-[calc(100dvh-8.75rem-var(--sat)-var(--sab))] rounded-xl bg-zinc-950/92 border border-cyan-400/25 shadow-2xl backdrop-blur-md text-zinc-100 pointer-events-auto overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
@@ -68,7 +68,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
           aria-expanded={expanded}
           aria-label={expanded ? 'Collapse Organs dropdown' : 'Expand Organs dropdown'}
           onClick={onToggleExpanded}
-          className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer text-left"
+          className="shrink-0 w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer text-left"
         >
           <span className="flex items-center gap-1.5 min-w-0">
             <span
@@ -97,7 +97,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
         {expanded && (
           <>
             {/* Compact Single-Column Scrollable List of 11 Subsystems */}
-            <div className="p-1.5 space-y-0.5 max-h-[min(46vh,256px)] overflow-y-auto border-t border-white/10">
+            <div className="min-h-0 flex-1 max-h-[256px] p-1.5 space-y-0.5 overflow-y-auto border-t border-white/10">
               {ANATOMY_SUBSYSTEM_SPECS.map((spec) => {
                 const isSelected = spec.id === selectedSubsystem;
                 return (
@@ -127,7 +127,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
             </div>
 
             {/* Compact 1-2 Line Active Subsystem Summary */}
-            <div className="px-2.5 py-1.5 border-t border-white/10 bg-black/30">
+            <div className="shrink-0 px-2.5 py-1.5 border-t border-white/10 bg-black/30">
               <div className="text-[10px] font-semibold text-cyan-200 truncate">
                 {activeSpec.label}
               </div>
@@ -137,7 +137,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
             </div>
 
             {/* Single-Row Micro-Controls: Orbit/Pan, Reset, Exit */}
-            <div className="px-1.5 py-1.5 border-t border-white/10 flex items-center justify-between gap-1 bg-white/[0.02]">
+            <div className="shrink-0 px-1.5 py-1.5 border-t border-white/10 flex items-center justify-between gap-1 bg-white/[0.02]">
               <div
                 role="group"
                 aria-label="3D Camera Drag Tool"
@@ -200,7 +200,7 @@ export const CapyOrgansMenu: React.FC<CapyOrgansMenuProps> = React.memo(
               </div>
             </div>
 
-            <div className="px-2 pb-1.5 text-[9px] text-zinc-400 truncate text-center">
+            <div className="shrink-0 px-2 pb-1.5 text-[9px] text-zinc-400 truncate text-center">
               {dragTool === 'orbit' ? 'Drag: Orbit' : 'Drag: Pan'} · Pinch/Wheel: Zoom
             </div>
           </>

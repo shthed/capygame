@@ -1071,14 +1071,19 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     'getForestAutoEngageBaseRadius must include Capytorio Chase base radius'
   );
 
-  // Compact top-right dropdown classes, toggle button, single-column list & micro-controls
+  // Compact top-right dropdown classes, viewport-bounded flex clamping, toggle button, single-column list & micro-controls
   for (const token of [
     'top-[calc(3.15rem+var(--sat))]',
     'right-[calc(0.625rem+var(--sar))]',
+    '[@media(max-height:500px)]:right-[calc(3.25rem+var(--sar))]',
+    'flex flex-col',
     'w-[196px]',
+    'max-h-[calc(100dvh-17rem-var(--sat)-var(--sab))]',
+    '[@media(max-height:500px)]:max-h-[calc(100dvh-8.75rem-var(--sat)-var(--sab))]',
     'data-testid="organs-dropdown-toggle-btn"',
     'aria-expanded={expanded}',
-    'max-h-[min(46vh,256px)]',
+    'min-h-0 flex-1 max-h-[256px]',
+    'overflow-y-auto',
     'line-clamp-2',
     'data-testid="anatomy-drag-orbit-btn"',
     'data-testid="anatomy-drag-pan-btn"',
@@ -1102,11 +1107,15 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     'CapyGameView.tsx must auto-open and track per-session collapse for the top-right Organs dropdown'
   );
 
-  // Duplicate center-top Organs pill suppressed while Anatomy Explorer is active
+  // Duplicate center-top Organs pill suppressed while Anatomy Explorer is active AND in Capytorio (4.5 m, 7.5 m) preview band
   assert.ok(
-    telemetrySrc.includes('const showAnatomyDetails = !explorerActive && Boolean(layer);') &&
-      capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}'),
-    'TelemetryReadout.tsx must suppress duplicate center-top Organs pill while Anatomy Explorer is active'
+    telemetrySrc.includes('suppressAnatomyDetails?: boolean;') &&
+      telemetrySrc.includes(
+        'const showAnatomyDetails = !explorerActive && !props.suppressAnatomyDetails && Boolean(layer);'
+      ) &&
+      capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}') &&
+      capyGameViewSrc.includes('suppressAnatomyDetails={isCapytorioGame}'),
+    'TelemetryReadout.tsx & CapyGameView.tsx must suppress center-top Organs pill when explorer is active or in Capytorio preview band while keeping Hot Pipes visible'
   );
 
   // Forest abilities & combo overlays hidden while Anatomy Explorer is active

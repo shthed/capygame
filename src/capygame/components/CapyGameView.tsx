@@ -6585,12 +6585,13 @@ export const CapyGameView: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Compact Anatomy Depth & Hot-Pipe Paw Readout (suppressed when top-right Organs dropdown owns display; keeps Hot Pipes clear) */}
+      {/* Compact Anatomy Depth & Hot-Pipe Paw Readout (suppressed in Capytorio & when top-right Organs dropdown owns display; keeps Hot Pipes clear) */}
       {cosmicStage === 'playing' && !universeScale.active && !webglError && (
         <TelemetryReadout
           variant="anatomy"
           store={telemetryStore}
           isAnatomyExplorerActive={isAnatomyExplorerActive}
+          suppressAnatomyDetails={isCapytorioGame}
           organsMenuOpen={isOrgansMenuOpen}
           onToggleOrgansMenu={handleOpenOrToggleOrgansMenu}
         />
