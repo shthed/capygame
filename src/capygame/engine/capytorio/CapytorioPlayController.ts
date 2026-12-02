@@ -456,6 +456,7 @@ export class CapytorioPlayController {
       this.host.capytorioEngine.hoveredGx = nextGx;
       this.host.capytorioEngine.hoveredGz = nextGz;
       this.host.capytorioEngine.autoOrientOffshorePumpForTile(nextGx, nextGz);
+      this.host.capytorioEngine.autoOrientUndergroundPipeForTile(nextGx, nextGz);
     }
     let inspectChanged = false;
     if (
@@ -1285,7 +1286,14 @@ export class CapytorioPlayController {
     const isChestReplacingChest = Boolean(
       existing && this.host.capytorioEngine.canFastReplaceChestAt(existing.gx, existing.gz, tool)
     );
-    if (existing && !isSplitterReplacingBelt && !isChestReplacingChest) {
+    const isUndergroundPipeReplacingPipe =
+      tool === 'pipe_to_ground' && existing?.variantItemId === 'pipe';
+    if (
+      existing &&
+      !isSplitterReplacingBelt &&
+      !isChestReplacingChest &&
+      !isUndergroundPipeReplacingPipe
+    ) {
       const existingToolId = existing.variantItemId ?? existing.type;
       if (existingToolId !== tool) {
         const info = this.host.capytorioEngine.inspectTileAt(gx, gz);
@@ -1307,16 +1315,33 @@ export class CapytorioPlayController {
       this.host.capytorioEngine.selectedDir
     );
     const rotatingExisting = Boolean(
-      existing && !isSplitterReplacingBelt && !isChestReplacingChest
+      existing &&
+        !isSplitterReplacingBelt &&
+        !isChestReplacingChest &&
+        !isUndergroundPipeReplacingPipe
     );
     const res = this.host.capytorioEngine.placeMachine(
       tool,
-      rotatingExisting || isChestReplacingChest ? existing!.gx : anchor.gx,
-      rotatingExisting || isChestReplacingChest ? existing!.gz : anchor.gz,
+      rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
+        ? existing!.gx
+        : anchor.gx,
+      rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
+        ? existing!.gz
+        : anchor.gz,
       this.host.capytorioEngine.selectedDir
     );
     if (res.ok) {
       this.host.pauseCapytorioStarterTutorialByInput();
+      // Factorio convenience: after clicking to place an unpaired underground pipe entry,
+      // automatically flip the cursor direction 180 degrees so the exit is already oriented to pair.
+      if (
+        !rotatingExisting &&
+        tool === 'pipe_to_ground' &&
+        res.machine &&
+        !this.host.capytorioEngine.fluidNetwork.getUndergroundLinkForMachine(res.machine.id)
+      ) {
+        this.host.capytorioEngine.selectedDir = ((res.machine.dir + 2) & 3) as 0 | 1 | 2 | 3;
+      }
       if (rotatingExisting) {
         AudioService.playCapytorioRotate();
       } else {
@@ -1336,7 +1361,7 @@ export class CapytorioPlayController {
         ok: true,
         message: rotatingExisting
           ? `Rotated ${resolvedTool?.shortName ?? tool}`
-          : isChestReplacingChest
+          : isChestReplacingChest || isUndergroundPipeReplacingPipe
             ? `Replaced with ${resolvedTool?.name ?? tool}`
             : `Placed ${resolvedTool?.name ?? tool}`,
       };
@@ -1971,6 +1996,11 @@ export class CapytorioPlayController {
     return this.host.capytorioEngine.isUndergroundBeltToolSelected();
   }
 
+  public isCapytorioUndergroundPipeToolSelected(): boolean {
+    if (!this.host.capytorioEngine) return false;
+    return this.host.capytorioEngine.isUndergroundPipeToolSelected();
+  }
+
   public isCapytorioElectricPoleToolSelected(): boolean {
     if (!this.host.capytorioEngine) return false;
     return this.host.capytorioEngine.isElectricPoleToolSelected();
@@ -2032,6 +2062,7 @@ export class CapytorioPlayController {
     ) {
       this.host.activeSmartBeltDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
       return false;
@@ -2040,6 +2071,7 @@ export class CapytorioPlayController {
     if (!hit) {
       this.host.activeSmartBeltDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
       return false;
@@ -2055,6 +2087,7 @@ export class CapytorioPlayController {
     if (allowPlace && this.host.capytorioEngine.isElectricPoleToolSelected()) {
       this.host.activeSmartBeltDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPipeDragSession = null;
       this.host.activeSmartPoleDragSession = this.host.capytorioEngine.createSmartPoleDragSession(
         this.host.capytorioEngine.selectedTool,
@@ -2080,6 +2113,7 @@ export class CapytorioPlayController {
     if (allowPlace && this.host.capytorioEngine.isPipeToolSelected()) {
       this.host.activeSmartBeltDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = this.host.capytorioEngine.createSmartPipeDragSession(
         this.host.capytorioEngine.selectedTool,
@@ -2102,8 +2136,22 @@ export class CapytorioPlayController {
       }
       return Boolean(this.host.activeSmartPipeDragSession);
     }
+    if (allowPlace && this.host.capytorioEngine.isUndergroundPipeToolSelected()) {
+      this.host.activeSmartBeltDragSession = null;
+      this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartPoleDragSession = null;
+      this.host.activeSmartPipeDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession =
+        this.host.capytorioEngine.createSmartUndergroundPipeDragSession(
+          this.host.capytorioEngine.selectedTool,
+          hit.gx,
+          hit.gz
+        );
+      return Boolean(this.host.activeSmartUndergroundPipeDragSession);
+    }
     if (allowPlace && this.host.capytorioEngine.isUndergroundBeltToolSelected()) {
       this.host.activeSmartBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession =
@@ -2115,6 +2163,7 @@ export class CapytorioPlayController {
       return Boolean(this.host.activeSmartUndergroundBeltDragSession);
     }
     this.host.activeSmartUndergroundBeltDragSession = null;
+    this.host.activeSmartUndergroundPipeDragSession = null;
     this.host.activeSmartPoleDragSession = null;
     this.host.activeSmartPipeDragSession = null;
     this.host.activeSmartBeltDragSession = this.host.capytorioEngine.createSmartBeltDragSession(
@@ -2135,6 +2184,7 @@ export class CapytorioPlayController {
       !this.host.capytorioRuntime ||
       (!this.host.activeSmartBeltDragSession &&
         !this.host.activeSmartUndergroundBeltDragSession &&
+        !this.host.activeSmartUndergroundPipeDragSession &&
         !this.host.activeSmartPoleDragSession &&
         !this.host.activeSmartPipeDragSession) ||
       this.host.currentMode !== 'capytorio' ||
@@ -2200,6 +2250,32 @@ export class CapytorioPlayController {
         this.host.emitTelemetry();
       }
       return { changed: pipeRes.changed, placedDelta: pipeRes.placedDelta, reorientedDelta: 0 };
+    }
+    if (this.host.activeSmartUndergroundPipeDragSession) {
+      const ugPipeRes = this.host.capytorioEngine.stepSmartUndergroundPipeDrag(
+        this.host.activeSmartUndergroundPipeDragSession,
+        this.host.capytorioEngine.hoveredGx,
+        this.host.capytorioEngine.hoveredGz
+      );
+      if (ugPipeRes.changed) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('chest', true);
+        const maxBursts = Math.min(4, ugPipeRes.placedTiles.length);
+        for (let i = 0; i < maxBursts; i++) {
+          const tile = ugPipeRes.placedTiles[i];
+          this.host.vfxEngine?.emitBurst(
+            capytorioGridToWorldX(tile.gx),
+            0.55,
+            capytorioGridToWorldZ(tile.gz),
+            'citrus_burst',
+            4,
+            0x38bdf8
+          );
+        }
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+      }
+      return { changed: ugPipeRes.changed, placedDelta: ugPipeRes.placedDelta, reorientedDelta: 0 };
     }
     if (this.host.activeSmartUndergroundBeltDragSession) {
       const ugRes = this.host.capytorioEngine.stepSmartUndergroundBeltDrag(
@@ -2279,6 +2355,11 @@ export class CapytorioPlayController {
     if (this.host.activeSmartPipeDragSession) {
       const placedCount = this.host.activeSmartPipeDragSession.placedCount;
       this.host.activeSmartPipeDragSession = null;
+      return { placedCount, reorientedCount: 0 };
+    }
+    if (this.host.activeSmartUndergroundPipeDragSession) {
+      const placedCount = this.host.activeSmartUndergroundPipeDragSession.placedCount;
+      this.host.activeSmartUndergroundPipeDragSession = null;
       return { placedCount, reorientedCount: 0 };
     }
     if (this.host.activeSmartUndergroundBeltDragSession) {
@@ -2760,6 +2841,7 @@ export class CapytorioPlayController {
       (this.host.activeSmartPipeDragSession !== null ||
         this.host.activeSmartBeltDragSession !== null ||
         this.host.activeSmartUndergroundBeltDragSession !== null ||
+        this.host.activeSmartUndergroundPipeDragSession !== null ||
         this.host.activeSmartPoleDragSession !== null) &&
       this.host.capytorioEngine &&
       this.host.ufoFlightState.phase === 'parked_on_ground'
@@ -3435,6 +3517,7 @@ export class CapytorioPlayController {
       (this.host.activeSmartPipeDragSession !== null ||
         this.host.activeSmartBeltDragSession !== null ||
         this.host.activeSmartUndergroundBeltDragSession !== null ||
+        this.host.activeSmartUndergroundPipeDragSession !== null ||
         this.host.activeSmartPoleDragSession !== null)
     ) {
       this.host.stepCapytorioSmartBeltDrag(

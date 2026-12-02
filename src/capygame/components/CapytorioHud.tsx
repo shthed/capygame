@@ -2517,6 +2517,24 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               {inspectedTile.machine.fluidBoxes.length === 1 ? 'box' : 'boxes'}
                             </span>
                           </div>
+                          {inspectedTile.machine.variantItemId === 'pipe_to_ground' && (
+                            <div
+                              data-testid="capytorio-modal-ug-pipe-partner"
+                              className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums pt-0.5 pb-1 border-b border-[#242730]"
+                            >
+                              <span className="text-[#9aa0ac]">Linked Pipe</span>
+                              {inspectedTile.machine.undergroundPipePartner ? (
+                                <span className="text-[#fbbf24] font-semibold">
+                                  ({inspectedTile.machine.undergroundPipePartner.gx},{' '}
+                                  {inspectedTile.machine.undergroundPipePartner.gz}) ·{' '}
+                                  {inspectedTile.machine.undergroundPipePartner.spanTiles}t{' '}
+                                  {(['N', 'E', 'S', 'W'] as const)[inspectedTile.machine.undergroundPipePartner.dir]}
+                                </span>
+                              ) : (
+                                <span className="text-[#8e95a2]">Unpaired (max 10t)</span>
+                              )}
+                            </div>
+                          )}
                           <div className="space-y-1.5">
                             {inspectedTile.machine.fluidBoxes.map((fb) => {
                               const pct =

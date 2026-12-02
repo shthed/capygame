@@ -32,6 +32,7 @@ import {
   isValidOffshorePumpShoreline,
   oppositeFluidDir,
   portEdgeKey,
+  resolveFluidHighlightColorHex,
   resolveOffshorePumpAutoDir,
 } from './CapytorioFluidNetwork.ts';
 import { buildDedicatedVariantModel } from './CapytorioVariantModels.ts';
@@ -1377,6 +1378,360 @@ test('Factorio 2.1.26 1:10 water-to-steam ratio: Boiler consumes 6/s Water -> 60
     Math.abs((hxSteamSeg?.temperature ?? 0) - 500) < 0.01,
     `Heat exchanger steam temperature must be 500 C, got ${hxSteamSeg?.temperature}`
   );
+});
+
+test('Selecting an underground pipe highlights its fluid network segment and shows its connected partner pipe', () => {
+  // 1. Highlight color helper lifts empty networks to cyan and dark crude oil to luminous violet
+  assert.equal(resolveFluidHighlightColorHex(null), 0x38bdf8);
+  assert.equal(resolveFluidHighlightColorHex('crude_oil'), 0xa855f7);
+  assert.equal(resolveFluidHighlightColorHex('water'), CAPYTORIO_FLUID_SPECS.water.colorHex);
+
+  const engine = new CapytorioFactoryEngine();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    pipe: 30,
+    pipe_to_ground: 12,
+    storage_tank: 2,
+  });
+
+  // Build Network A (6 entities):
+  // pipe(10,10) -> ugA1(11,10, dir=1 East) === ugA2(15,10, dir=3 West) -> pipe(16,10)
+  //             -> ugA3(17,10, dir=1 East) === ugA4(20,10, dir=3 West)
+  assert.equal(engine.placeMachine('pipe', 10, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 11, 10, 1).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 15, 10, 3).ok, true);
+  assert.equal(engine.placeMachine('pipe', 16, 10, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 17, 10, 1).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 20, 10, 3).ok, true);
+
+  // Build disconnected Network B (2 entities) nearby so we confirm highlight isolation:
+  assert.equal(engine.placeMachine('pipe', 10, 14, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 11, 14, 1).ok, true); // unpaired!
+
+  engine.ensureFluidNetworkSynced();
+  const ugA1 = engine.getMachineAt(11, 10);
+  const ugA2 = engine.getMachineAt(15, 10);
+  const ugUnpaired = engine.getMachineAt(11, 14);
+  assert.ok(ugA1 && ugA2 && ugUnpaired);
+
+  const segA = engine.fluidNetwork.getPrimarySegmentIdForMachine(ugA1.id);
+  const segB = engine.fluidNetwork.getPrimarySegmentIdForMachine(ugUnpaired.id);
+  assert.ok(segA > 0 && segB > 0 && segA !== segB);
+  assert.equal(engine.fluidNetwork.getSegmentBoxes(segA).length, 6);
+  assert.equal(engine.fluidNetwork.getSegmentBoxes(segB).length, 2);
+
+  // Inject water into Network A so highlight uses water fluid metadata
+  engine.fluidNetwork.pushFluidToSegment(segA, 'water', 250, 15);
+
+  // Verify symmetric partner lookup
+  const partnerOfA1 = engine.fluidNetwork.getUndergroundPipePartner(ugA1.id);
+  assert.ok(partnerOfA1);
+  assert.equal(partnerOfA1.partnerMachineId, ugA2.id);
+  assert.equal(partnerOfA1.partnerGx, 15);
+  assert.equal(partnerOfA1.partnerGz, 10);
+  assert.equal(partnerOfA1.spanTiles, 4);
+  assert.equal(partnerOfA1.dir, 1);
+
+  const partnerOfA2 = engine.fluidNetwork.getUndergroundPipePartner(ugA2.id);
+  assert.ok(partnerOfA2);
+  assert.equal(partnerOfA2.partnerMachineId, ugA1.id);
+  assert.equal(partnerOfA2.partnerGx, 11);
+  assert.equal(partnerOfA2.partnerGz, 10);
+  assert.equal(partnerOfA2.spanTiles, 4);
+  assert.equal(partnerOfA2.dir, 3);
+
+  assert.equal(engine.fluidNetwork.getUndergroundPipePartner(ugUnpaired.id), null);
+
+  // Verify inspectTileSnapshot carries undergroundPipePartner for paired & unpaired pipes
+  const snapA1 = engine.inspectTileSnapshot(11, 10);
+  assert.deepEqual(snapA1.machine?.undergroundPipePartner, {
+    gx: 15,
+    gz: 10,
+    spanTiles: 4,
+    dir: 1,
+  });
+  const snapUnpaired = engine.inspectTileSnapshot(11, 14);
+  assert.equal(snapUnpaired.machine?.undergroundPipePartner, null);
+
+  // Verify 3D FluidPipeRenderer highlights ONLY Network A + shows partner ring at (15, 10) even with Alt-mode OFF
+  const renderer = new Capytorio3DRenderer();
+  try {
+    engine.altModeEnabled = false;
+    engine.selectedTool = 'mine';
+    engine.inspectTileAt(11, 10);
+    // Move cursor far away to ensure inspected underground pipe stays pinned
+    engine.hoveredGx = 2;
+    engine.hoveredGz = 2;
+
+    const camX = capytorioGridToWorldX(15);
+    const camZ = capytorioGridToWorldZ(10);
+    renderer.sync(engine, camX, camZ, 0.016, 1.25, true, 26);
+
+    const fpr = renderer.fluidPipeRenderer;
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'selected');
+    assert.equal(fpr.activeFocus.segmentId, segA);
+    assert.equal(fpr.activeFocus.fluidId, 'water');
+    assert.equal(fpr.activeFocus.hasPartner, true);
+    assert.equal(fpr.activeFocus.partnerGx, 15);
+    assert.equal(fpr.activeFocus.partnerGz, 10);
+    assert.equal(
+      fpr.highlightedTileCount,
+      6,
+      'Only the 6 entities in Network A must be highlighted (Network B excluded)'
+    );
+    assert.ok(fpr.highlightedConduitCount >= 6, 'Pipe & underground pipe conduit spines must glow');
+    assert.equal(
+      fpr.highlightedTunnelDashCount,
+      4 * 2 + 3 * 2,
+      'Both underground spans in Network A (4-tile active pair + 3-tile secondary pair) must show 3D dashes'
+    );
+    assert.equal(fpr.partnerHighlightVisible, true);
+
+    const partnerRing = (fpr as unknown as { partnerRingMesh: THREE.Mesh }).partnerRingMesh;
+    assert.equal(partnerRing.visible, true);
+    assert.ok(Math.abs(partnerRing.position.x - capytorioGridToWorldX(15)) < 1e-4);
+    assert.ok(Math.abs(partnerRing.position.z - capytorioGridToWorldZ(10)) < 1e-4);
+
+    // Selecting the unpaired underground pipe highlights Network B (2 tiles) with NO partner beacon
+    engine.inspectTileAt(11, 14);
+    renderer.sync(engine, camX, camZ, 0.016, 1.5, true, 26);
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'selected');
+    assert.equal(fpr.activeFocus.segmentId, segB);
+    assert.equal(fpr.activeFocus.hasPartner, false);
+    assert.equal(fpr.highlightedTileCount, 2);
+    assert.equal(fpr.partnerHighlightVisible, false);
+
+    // Placement preview: holding `pipe_to_ground` aligned with unpaired (11,14, dir=1 East) from (16,14, dir=3 West)
+    // highlights Network B and shows the existing partner at (11,14)
+    engine.clearInspection();
+    engine.selectedTool = 'pipe_to_ground';
+    engine.selectedDir = 3; // West toward (11, 14)
+    engine.hoveredGx = 16;
+    engine.hoveredGz = 14;
+    renderer.sync(engine, camX, camZ, 0.016, 2.0, true, 26);
+    assert.equal(fpr.activeFocus.active, true);
+    assert.equal(fpr.activeFocus.mode, 'placement_preview');
+    assert.equal(fpr.activeFocus.segmentId, segB);
+    assert.equal(fpr.activeFocus.hasPartner, true);
+    assert.equal(fpr.activeFocus.partnerGx, 11);
+    assert.equal(fpr.activeFocus.partnerGz, 14);
+    assert.equal(fpr.highlightedTileCount, 2);
+    assert.equal(fpr.partnerHighlightVisible, true);
+    assert.ok(Math.abs(partnerRing.position.x - capytorioGridToWorldX(11)) < 1e-4);
+    assert.ok(Math.abs(partnerRing.position.z - capytorioGridToWorldZ(14)) < 1e-4);
+
+    // Interrupting same-direction pipe blocks partner preview
+    assert.equal(engine.placeMachine('pipe_to_ground', 14, 14, 3).ok, true);
+    engine.ensureFluidNetworkSynced();
+    assert.equal(
+      engine.fluidNetwork.findUndergroundPipePartnerPreview(16, 14, 3),
+      null,
+      'Same-direction interrupting underground pipe at (14,14) must block preview from (16,14) to (11,14)'
+    );
+
+    // Clearing selection & switching off fluid tool clears all highlights cleanly
+    engine.clearInspection();
+    engine.selectedTool = 'mine';
+    engine.hoveredGx = 2;
+    engine.hoveredGz = 2;
+    renderer.sync(engine, camX, camZ, 0.016, 2.5, true, 26);
+    assert.equal(fpr.activeFocus.active, false);
+    assert.equal(fpr.highlightedTileCount, 0);
+    assert.equal(fpr.highlightedConduitCount, 0);
+    assert.equal(fpr.highlightedTunnelDashCount, 0);
+    assert.equal(fpr.partnerHighlightVisible, false);
+  } finally {
+    renderer.dispose();
+  }
+
+  // Verify HUD & Entity Info Panel render connected partner readouts
+  const infoPanelSrc = readFileSync(
+    resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  const hudSrc = readFileSync(
+    resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    infoPanelSrc.includes('data-testid="capytorio-info-ug-pipe-partner"'),
+    'CapytorioEntityInfoPanel must render linked underground pipe readout'
+  );
+  assert.ok(
+    hudSrc.includes('data-testid="capytorio-modal-ug-pipe-partner"'),
+    'CapytorioHud full inspector modal must render linked underground pipe readout'
+  );
+});
+
+test('Smart-dragging Pipe to ground places paired entry/exit with automatic exit rotation, pipe fast-replace, pull-back restore, chaining, and hover auto-orient', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    pipe: 40,
+    pipe_to_ground: 20,
+  });
+
+  // 1. Smart drag across empty tiles in all 4 cardinal directions auto-rotates exit to opposite(travelDir)
+  const dirCases: Array<{
+    name: string;
+    sx: number;
+    sz: number;
+    ex: number;
+    ez: number;
+    expectedEntryDir: CapytorioDirection;
+    expectedExitDir: CapytorioDirection;
+  }> = [
+    { name: 'East', sx: -12, sz: -12, ex: -7, ez: -12, expectedEntryDir: 1, expectedExitDir: 3 },
+    { name: 'West', sx: -7, sz: -10, ex: -12, ez: -10, expectedEntryDir: 3, expectedExitDir: 1 },
+    { name: 'South', sx: -16, sz: -14, ex: -16, ez: -9, expectedEntryDir: 2, expectedExitDir: 0 },
+    { name: 'North', sx: -18, sz: -9, ex: -18, ez: -14, expectedEntryDir: 0, expectedExitDir: 2 },
+  ];
+
+  for (const tc of dirCases) {
+    const ugBefore = engine.getPocketItemCount('pipe_to_ground');
+    const sess = engine.createSmartUndergroundPipeDragSession('pipe_to_ground', tc.sx, tc.sz, false);
+    assert.ok(sess, `${tc.name}: must create SmartUndergroundPipeDragSession`);
+    assert.equal(sess.entryPlaced, false, `${tc.name}: defers entry placement until first drag step`);
+
+    const step1 = engine.stepSmartUndergroundPipeDrag(sess, tc.ex, tc.ez);
+    assert.equal(step1.changed, true, `${tc.name}: drag step must place entry + exit`);
+    assert.equal(step1.appliedDir, tc.expectedExitDir, `${tc.name}: appliedDir must match exitDir`);
+
+    const entryM = engine.getMachineAt(tc.sx, tc.sz);
+    const exitM = engine.getMachineAt(tc.ex, tc.ez);
+    assert.ok(entryM && exitM, `${tc.name}: entry and exit must exist`);
+    assert.equal(entryM.variantItemId, 'pipe_to_ground');
+    assert.equal(exitM.variantItemId, 'pipe_to_ground');
+    assert.equal(entryM.dir, tc.expectedEntryDir, `${tc.name}: entry must face travelDir`);
+    assert.equal(exitM.dir, tc.expectedExitDir, `${tc.name}: exit must auto-rotate to opposite(travelDir)`);
+
+    engine.ensureFluidNetworkSynced();
+    const partner = engine.fluidNetwork.getUndergroundPipePartner(entryM.id);
+    assert.ok(partner, `${tc.name}: entry and exit must immediately pair in fluidNetwork`);
+    assert.equal(partner.partnerMachineId, exitM.id);
+    assert.equal(
+      engine.getPocketItemCount('pipe_to_ground'),
+      ugBefore - 2,
+      `${tc.name}: must consume exactly 2 pipe_to_ground`
+    );
+  }
+
+  // 2. Smart drag along a straight line of regular pipes (gx=4..10, gz=10) + perpendicular branch at (7,11)
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.placeMachine('pipe', gx, 10, 0).ok, true);
+  }
+  // Add a T-branch South off (7,10) so we verify straight-only cleanup preserves branches
+  assert.equal(engine.placeMachine('pipe', 7, 11, 0).ok, true);
+
+  const pipesBefore = engine.getPocketItemCount('pipe');
+  const ugBeforePipeDrag = engine.getPocketItemCount('pipe_to_ground');
+
+  engine.beginHistoryBatch('Smart underground pipe');
+  const pipeSess = engine.createSmartUndergroundPipeDragSession('pipe_to_ground', 4, 10, false)!;
+  for (let gx = 5; gx <= 9; gx++) {
+    const r = engine.stepSmartUndergroundPipeDrag(pipeSess, gx, 10);
+    assert.equal(r.changed, true);
+  }
+  assert.equal(engine.getMachineAt(4, 10)?.variantItemId, 'pipe_to_ground');
+  assert.equal(engine.getMachineAt(4, 10)?.dir, 1, 'Entry faces East');
+  assert.equal(engine.getMachineAt(9, 10)?.variantItemId, 'pipe_to_ground');
+  assert.equal(engine.getMachineAt(9, 10)?.dir, 3, 'Exit auto-rotated West');
+  assert.equal(engine.getMachineAt(5, 10), undefined, 'Straight intermediate pipe (5,10) cleared');
+  assert.equal(engine.getMachineAt(6, 10), undefined, 'Straight intermediate pipe (6,10) cleared');
+  assert.equal(engine.getMachineAt(7, 10)?.variantItemId, 'pipe', 'Perpendicular T-branch junction at (7,10) preserved');
+  assert.equal(engine.getMachineAt(8, 10), undefined, 'Straight intermediate pipe (8,10) cleared');
+  assert.equal(engine.getMachineAt(10, 10)?.variantItemId, 'pipe', 'Pipe past exit stays intact');
+  assert.equal(
+    engine.getPocketItemCount('pipe_to_ground'),
+    ugBeforePipeDrag - 2,
+    'Sliding exit consumes only 2 pipe_to_ground total'
+  );
+  assert.equal(
+    engine.getPocketItemCount('pipe'),
+    pipesBefore + 5,
+    'All 5 replaced/cleared straight pipes (4,5,6,8,9) refunded cleanly'
+  );
+
+  // Pull back shorter to (6,10) before releasing -> pipes at (8,10) & (9,10) restore cleanly!
+  const pullBack = engine.stepSmartUndergroundPipeDrag(pipeSess, 6, 10);
+  assert.equal(pullBack.changed, true);
+  assert.equal(engine.getMachineAt(6, 10)?.variantItemId, 'pipe_to_ground');
+  assert.equal(engine.getMachineAt(6, 10)?.dir, 3);
+  assert.equal(engine.getMachineAt(8, 10)?.variantItemId, 'pipe', 'Pulled-back pipe (8,10) restored');
+  assert.equal(engine.getMachineAt(9, 10)?.variantItemId, 'pipe', 'Pulled-back pipe (9,10) restored');
+  assert.equal(engine.getMachineAt(5, 10), undefined);
+  engine.commitHistoryBatch();
+
+  // Single Undo reverts the entire smart underground pipe drag and restores every regular pipe!
+  assert.equal(engine.undoLastAction().ok, true);
+  for (let gx = 4; gx <= 10; gx++) {
+    assert.equal(engine.getMachineAt(gx, 10)?.variantItemId, 'pipe', `Undo restores regular pipe at (${gx},10)`);
+  }
+
+  // 3. Dragging directly OUT from an already-placed pipe_to_ground entry places only the opposite-facing exit!
+  assert.equal(engine.placeMachine('pipe', 4, 15, 0).ok, true);
+  assert.equal(engine.placeMachine('pipe_to_ground', 5, 15, 1).ok, true); // surface West connects to (4,15), tunnel East
+  const ugBeforeExisting = engine.getPocketItemCount('pipe_to_ground');
+  const fromExistingSess = engine.createSmartUndergroundPipeDragSession('pipe_to_ground', 5, 15, false)!;
+  assert.equal(fromExistingSess.anchoredOnExistingEntry, true);
+  assert.equal(fromExistingSess.existingEntryLocked, true);
+
+  // Dragging backward (West) off a surface-connected entry does nothing (preserves connection)
+  const backRes = engine.stepSmartUndergroundPipeDrag(fromExistingSess, 3, 15);
+  assert.equal(backRes.changed, false);
+  assert.equal(engine.getMachineAt(5, 15)?.dir, 1);
+
+  // Dragging forward (East) to (11,15) places ONLY the exit rotated West (dir=3) and pairs them!
+  const fwdRes = engine.stepSmartUndergroundPipeDrag(fromExistingSess, 11, 15);
+  assert.equal(fwdRes.changed, true);
+  const existEntry = engine.getMachineAt(5, 15)!;
+  const existExit = engine.getMachineAt(11, 15)!;
+  assert.equal(existExit.variantItemId, 'pipe_to_ground');
+  assert.equal(existExit.dir, 3, 'Exit dragged out of existing East entry auto-rotates to West');
+  assert.equal(engine.getPocketItemCount('pipe_to_ground'), ugBeforeExisting - 1);
+  engine.ensureFluidNetworkSynced();
+  assert.equal(engine.fluidNetwork.getUndergroundPipePartner(existEntry.id)?.partnerMachineId, existExit.id);
+
+  // 4. Dragging straight past 10-tile maxSpan chains cleanly into a second flush-connected pair!
+  const chainSess = engine.createSmartUndergroundPipeDragSession('pipe_to_ground', 2, 20, false)!;
+  // Drag first to maxSpan=10 at (12,20), then continue past to (16,20)
+  assert.equal(engine.stepSmartUndergroundPipeDrag(chainSess, 12, 20).changed, true);
+  assert.equal(engine.stepSmartUndergroundPipeDrag(chainSess, 16, 20).changed, true);
+  const c1 = engine.getMachineAt(2, 20)!;
+  const c2 = engine.getMachineAt(12, 20)!;
+  const c3 = engine.getMachineAt(13, 20)!;
+  const c4 = engine.getMachineAt(16, 20)!;
+  assert.equal(c1.dir, 1);
+  assert.equal(c2.dir, 3);
+  assert.equal(c3.dir, 1);
+  assert.equal(c4.dir, 3);
+  engine.ensureFluidNetworkSynced();
+  const seg1 = engine.fluidNetwork.getPrimarySegmentIdForMachine(c1.id);
+  assert.equal(engine.fluidNetwork.getPrimarySegmentIdForMachine(c2.id), seg1);
+  assert.equal(engine.fluidNetwork.getPrimarySegmentIdForMachine(c3.id), seg1);
+  assert.equal(engine.fluidNetwork.getPrimarySegmentIdForMachine(c4.id), seg1);
+
+  // 5. Hover auto-orientation snaps selectedDir toward nearest unpaired underground pipe
+  assert.equal(engine.placeMachine('pipe_to_ground', 20, 4, 2).ok, true); // facing South
+  engine.selectedTool = 'pipe_to_ground';
+  engine.selectedDir = 1; // currently facing wrong way (East)
+  assert.equal(engine.autoOrientUndergroundPipeForTile(20, 9), true);
+  assert.equal(engine.selectedDir, 0, 'Hovering South of a South-facing unpaired entry snaps selectedDir North');
+
+  // 6. Verify wiring contracts across CapyGameView, PlayStyleManager, and CapytorioPlayController
+  const viewSrc = readFileSync(resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'), 'utf8');
+  const psmSrc = readFileSync(resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'), 'utf8');
+  const ctrlSrc = readFileSync(
+    resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    'utf8'
+  );
+  assert.ok(viewSrc.includes('isCapytorioUndergroundPipeToolSelected()'));
+  assert.ok(psmSrc.includes('activeSmartUndergroundPipeDragSession'));
+  assert.ok(ctrlSrc.includes('autoOrientUndergroundPipeForTile'));
+  assert.ok(ctrlSrc.includes('stepSmartUndergroundPipeDrag'));
 });
 
 

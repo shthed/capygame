@@ -349,6 +349,7 @@ import type {
   CapytorioUiSnapshot,
   SmartBeltDragSession,
   SmartUndergroundBeltDragSession,
+  SmartUndergroundPipeDragSession,
 } from './CapytorioFactoryEngine';
 import type { SmartPoleDragSession } from './capytorio/CapytorioElectricNetwork';
 import type { SmartPipeDragSession } from './capytorio/CapytorioSmartDragPlanner';
@@ -1201,6 +1202,7 @@ export class PlayStyleManager {
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
   private activeSmartBeltDragSession: SmartBeltDragSession | null = null;
   private activeSmartUndergroundBeltDragSession: SmartUndergroundBeltDragSession | null = null;
+  private activeSmartUndergroundPipeDragSession: SmartUndergroundPipeDragSession | null = null;
   private activeSmartPoleDragSession: SmartPoleDragSession | null = null;
   private activeSmartPipeDragSession: SmartPipeDragSession | null = null;
   private smartDragFollowActive: boolean = false;
@@ -8305,6 +8307,10 @@ export class PlayStyleManager {
 
   public isCapytorioUndergroundBeltToolSelected(): boolean {
     return this.capytorioController ? this.capytorioController.isCapytorioUndergroundBeltToolSelected() : false;
+  }
+
+  public isCapytorioUndergroundPipeToolSelected(): boolean {
+    return this.capytorioController ? this.capytorioController.isCapytorioUndergroundPipeToolSelected() : false;
   }
 
   public isCapytorioElectricPoleToolSelected(): boolean {

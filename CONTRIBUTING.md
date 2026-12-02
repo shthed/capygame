@@ -48,6 +48,7 @@ npm run lint && npm run test:unit && npm run build && npm run verify:playstore
 - Keep relative asset paths (`./assets/...` and `base: './'`) so builds work at both root domains and subpaths.
 - Add or update unit tests when changing engine, physics, Capytorio factory, or progression logic.
 - Keep relevant documentation in sync (`README.md`, `GAME.md`, `CAPYTORIO.md`, `TESTING.md`) without emojis or ASCII box-drawing art.
+- Include and keep updated a brief `## Human Testing` section in every PR description explaining how a human reviewer can actually test the fix or feature in the browser or live preview.
 - Never commit secrets, API tokens, or personal data.
 
 ---

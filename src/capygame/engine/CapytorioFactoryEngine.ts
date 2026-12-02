@@ -23,6 +23,7 @@ import {
   CAPYTORIO_TECHS,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
+  CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
@@ -258,6 +259,24 @@ export interface SmartUndergroundBeltDragSession {
   currentExitGz: number | null;
   currentExitReplacedBelt: { toolId: string; dir: CapytorioDirection } | null;
   removedIntermediates: Array<{ gx: number; gz: number; toolId: string; dir: CapytorioDirection }>;
+  placedCount: number;
+}
+
+export interface SmartUndergroundPipeDragSession {
+  toolId: CapytorioItemId;
+  autoCraft: boolean;
+  maxSpan: number;
+  anchorEntryGx: number;
+  anchorEntryGz: number;
+  entryPlaced: boolean;
+  anchoredOnExistingEntry: boolean;
+  existingEntryLocked: boolean;
+  entryDir: CapytorioDirection;
+  travelDir: CapytorioDirection | null;
+  currentExitGx: number | null;
+  currentExitGz: number | null;
+  currentExitReplacedPipe: boolean;
+  removedIntermediatePipes: Array<{ gx: number; gz: number }>;
   placedCount: number;
 }
 
@@ -564,6 +583,12 @@ export interface CapytorioInspectedMachineDetail {
   accumulatorCapacityMj?: number;
   fluidBoxes?: CapytorioFluidBoxUiSnapshot[];
   hasSteamConnection?: boolean;
+  undergroundPipePartner?: {
+    gx: number;
+    gz: number;
+    spanTiles: number;
+    dir: CapytorioDirection;
+  } | null;
   recipeId?: CapytorioRecipeId;
   recipeName?: string;
   craftProgress: number;
@@ -1618,7 +1643,8 @@ export class CapytorioFactoryEngine {
     height: number,
     ignoreMachine?: CapytorioMachine,
     allowWater: boolean = false,
-    allowReplaceBelts: boolean = false
+    allowReplaceBelts: boolean = false,
+    allowReplacePipes: boolean = false
   ): boolean {
     for (let dx = 0; dx < width; dx++) {
       for (let dz = 0; dz < height; dz++) {
@@ -1626,7 +1652,9 @@ export class CapytorioFactoryEngine {
         const tz = gz + dz;
         const occ = this.occupancyGrid.get(tileKey(tx, tz));
         if (occ && occ !== ignoreMachine) {
-          if (!(allowReplaceBelts && occ.type === 'belt')) {
+          const canReplaceBelt = allowReplaceBelts && occ.type === 'belt';
+          const canReplacePipe = allowReplacePipes && occ.variantItemId === 'pipe';
+          if (!canReplaceBelt && !canReplacePipe) {
             return false;
           }
         }
@@ -2194,6 +2222,7 @@ export class CapytorioFactoryEngine {
 
     const key = tileKey(gx, gz);
     const allowReplaceBelts = baseType === 'splitter' || baseType === 'tunnel';
+    const allowReplacePipes = variantItemId === 'pipe_to_ground';
     const existingAnchor = this.machines.get(key);
     if (
       baseType === 'tunnel' &&
@@ -2323,13 +2352,27 @@ export class CapytorioFactoryEngine {
         );
         return { ok: true, machine: existingAnchor };
       }
-      if (!(allowReplaceBelts && existingAnchor.type === 'belt')) {
+      if (
+        !(allowReplaceBelts && existingAnchor.type === 'belt') &&
+        !(allowReplacePipes && existingAnchor.variantItemId === 'pipe')
+      ) {
         return { ok: false, reason: 'Tile already occupied — Right-click or press X to demolish first' };
       }
     }
 
     const allowWater = false;
-    if (!this.canFootprintFit(gx, gz, fp.width, fp.height, undefined, allowWater, allowReplaceBelts)) {
+    if (
+      !this.canFootprintFit(
+        gx,
+        gz,
+        fp.width,
+        fp.height,
+        undefined,
+        allowWater,
+        allowReplaceBelts,
+        allowReplacePipes
+      )
+    ) {
       let hasWater = false;
       if (!allowWater) {
         for (let dx = 0; dx < fp.width && !hasWater; dx++) {
@@ -2402,13 +2445,16 @@ export class CapytorioFactoryEngine {
 
     // Factorio 2.0/2.1 Fluid-Mixing Prevention check before committing placement
     this.ensureFluidNetworkSynced();
+    const replacedPipeForMix =
+      allowReplacePipes && existingAnchor?.variantItemId === 'pipe' ? existingAnchor : null;
     const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
       baseType,
       variantItemId,
       gx,
       gz,
       placeDir,
-      resolvedRecipeId
+      resolvedRecipeId,
+      replacedPipeForMix?.id
     );
     if (!mixCheck.ok) {
       return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
@@ -2436,8 +2482,8 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // Fast-replace any existing belts inside a splitter footprint cleanly (refunding belts & items)
-    // Order non-anchor belts first and anchor belt last so batched Undo/Redo replays without collisions.
+    // Fast-replace any existing belts inside a splitter/tunnel footprint or a regular pipe under pipe_to_ground
+    // Order non-anchor belts first and anchor last so batched Undo/Redo replays without collisions.
     const beltsToReplace: CapytorioMachine[] = [];
     if (allowReplaceBelts) {
       let anchorBelt: CapytorioMachine | null = null;
@@ -2456,6 +2502,9 @@ export class CapytorioFactoryEngine {
       if (anchorBelt) {
         beltsToReplace.push(anchorBelt);
       }
+    }
+    if (replacedPipeForMix) {
+      beltsToReplace.push(replacedPipeForMix);
     }
 
     // Intelligent Underground Belt span cleanup: when fast-replacing an existing regular belt
@@ -4378,6 +4427,10 @@ export class CapytorioFactoryEngine {
     return isCapytorioPipeToolId(this.selectedTool) || isCapytorioHeatPipeToolId(this.selectedTool);
   }
 
+  public isUndergroundPipeToolSelected(): boolean {
+    return this.selectedTool === 'pipe_to_ground';
+  }
+
   /**
    * Flushes the fluid segment(s) attached to the machine at `(gx, gz)`.
    */
@@ -4398,6 +4451,453 @@ export class CapytorioFactoryEngine {
     if (autoDir !== null) {
       this.selectedDir = autoDir;
     }
+  }
+
+  /**
+   * Auto-snaps `selectedDir` when hovering a `Pipe to ground` over a tile aligned with an
+   * unpaired underground pipe within 10 tiles so the exit automatically rotates to pair.
+   */
+  public autoOrientUndergroundPipeForTile(gx: number, gz: number): boolean {
+    if (this.selectedTool !== 'pipe_to_ground') return false;
+    this.ensureFluidNetworkSynced();
+    const autoDir = this.fluidNetwork.resolveUndergroundPipeAutoDir(gx, gz, this.selectedDir);
+    if (autoDir !== null && autoDir !== this.selectedDir) {
+      this.selectedDir = autoDir;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Begins a stateful smart Underground Pipe (`pipe_to_ground`) drag session anchored at `(startGx, startGz)`.
+   * - Starting on an empty tile or regular `pipe` defers entry placement until the first drag step so
+   *   single clicks behave normally while dragging places a properly facing entry + opposite-facing exit pair.
+   * - Starting on an already-placed `pipe_to_ground` anchors directly to it and drags out its paired exit!
+   */
+  public createSmartUndergroundPipeDragSession(
+    toolId: string,
+    startGx: number,
+    startGz: number,
+    autoCraft: boolean = true
+  ): SmartUndergroundPipeDragSession | null {
+    if (toolId !== 'pipe_to_ground') return null;
+    const startM = this.getMachineAt(startGx, startGz);
+    if (startM && startM.variantItemId === 'pipe_to_ground') {
+      this.ensureFluidNetworkSynced();
+      const hasPartner = Boolean(this.fluidNetwork.getUndergroundLinkForMachine(startM.id));
+      const hasSurfaceConn = this.fluidNetwork.getPipeNeighborMask(startM.id) !== 0;
+      const locked = hasPartner || hasSurfaceConn;
+      return {
+        toolId: 'pipe_to_ground',
+        autoCraft,
+        maxSpan: CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+        anchorEntryGx: startGx,
+        anchorEntryGz: startGz,
+        entryPlaced: true,
+        anchoredOnExistingEntry: true,
+        existingEntryLocked: locked,
+        entryDir: startM.dir,
+        travelDir: locked ? startM.dir : null,
+        currentExitGx: null,
+        currentExitGz: null,
+        currentExitReplacedPipe: false,
+        removedIntermediatePipes: [],
+        placedCount: 0,
+      };
+    }
+    return {
+      toolId: 'pipe_to_ground',
+      autoCraft,
+      maxSpan: CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+      anchorEntryGx: startGx,
+      anchorEntryGz: startGz,
+      entryPlaced: false,
+      anchoredOnExistingEntry: false,
+      existingEntryLocked: false,
+      entryDir: this.selectedDir,
+      travelDir: null,
+      currentExitGx: null,
+      currentExitGz: null,
+      currentExitReplacedPipe: false,
+      removedIntermediatePipes: [],
+      placedCount: 0,
+    };
+  }
+
+  /**
+   * Steps a smart Underground Pipe (`pipe_to_ground`) drag along the dominant cardinal axis:
+   * - Entry `pipe_to_ground` faces `travelDir` (tunnel shoots toward exit; surface port connects behind).
+   * - Exit `pipe_to_ground` automatically rotates to `opposite(travelDir)` (tunnel receives from entry;
+   *   surface port continues forward along `travelDir`).
+   * - Fast-replaces regular `pipe` tiles at entry/exit, clears & refunds straight-through intermediate
+   *   regular `pipe`s (preserving perpendicular T-branches and crossing belts/buildings), restores
+   *   pulled-back regular `pipe`s cleanly, and chains seamlessly past the 10-tile max span.
+   */
+  public stepSmartUndergroundPipeDrag(
+    session: SmartUndergroundPipeDragSession,
+    cursorGx: number,
+    cursorGz: number
+  ): {
+    changed: boolean;
+    placedDelta: number;
+    appliedDir: CapytorioDirection;
+    placedTiles: Array<{ gx: number; gz: number }>;
+  } {
+    const placedTiles: Array<{ gx: number; gz: number }> = [];
+    let placedDelta = 0;
+
+    let dx = cursorGx - session.anchorEntryGx;
+    let dz = cursorGz - session.anchorEntryGz;
+    if (dx === 0 && dz === 0) {
+      return {
+        changed: false,
+        placedDelta: 0,
+        appliedDir: oppositeCapytorioDir(session.entryDir),
+        placedTiles,
+      };
+    }
+
+    const pickAxis = (
+      ddx: number,
+      ddz: number
+    ): { travelDir: CapytorioDirection; spanDist: number } => {
+      if (Math.abs(ddx) >= Math.abs(ddz)) {
+        return { travelDir: ddx > 0 ? 1 : 3, spanDist: Math.abs(ddx) };
+      }
+      return { travelDir: ddz > 0 ? 2 : 0, spanDist: Math.abs(ddz) };
+    };
+
+    let { travelDir, spanDist } = pickAxis(dx, dz);
+
+    // If anchored on an existing connected/paired underground pipe, only drag forward along its tunnel axis
+    if (session.anchoredOnExistingEntry && session.existingEntryLocked && travelDir !== session.entryDir) {
+      return {
+        changed: false,
+        placedDelta: 0,
+        appliedDir: oppositeCapytorioDir(session.entryDir),
+        placedTiles,
+      };
+    }
+
+    let entryDir: CapytorioDirection = travelDir;
+    let exitDir: CapytorioDirection = oppositeCapytorioDir(travelDir);
+
+    const ensureStock = (): boolean => {
+      if (this.freeBuildMode) return true;
+      if (this.getPocketItemCount(session.toolId) > 0) return true;
+      if (!session.autoCraft) return false;
+      return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
+    };
+
+    // 1. Place entry pipe_to_ground on first drag step (facing travelDir)
+    if (!session.entryPlaced) {
+      if (
+        !this.canFootprintFit(
+          session.anchorEntryGx,
+          session.anchorEntryGz,
+          1,
+          1,
+          undefined,
+          false,
+          false,
+          true
+        )
+      ) {
+        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
+      }
+      if (!ensureStock()) {
+        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
+      }
+      const entryRes = this.placeMachine(
+        session.toolId,
+        session.anchorEntryGx,
+        session.anchorEntryGz,
+        entryDir
+      );
+      if (!entryRes.ok || !entryRes.machine) {
+        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
+      }
+      session.entryPlaced = true;
+      session.entryDir = entryDir;
+      session.travelDir = travelDir;
+      session.placedCount++;
+      placedDelta++;
+      placedTiles.push({ gx: session.anchorEntryGx, gz: session.anchorEntryGz });
+      this.selectedDir = exitDir;
+    }
+
+    // 2. Chain seamlessly past maxSpan (10 tiles) by placing the next entry right after currentExit
+    if (
+      session.travelDir !== null &&
+      travelDir === session.travelDir &&
+      spanDist > session.maxSpan &&
+      session.currentExitGx !== null &&
+      session.currentExitGz !== null
+    ) {
+      const nextEntryGx = session.currentExitGx + DIR_DX[travelDir];
+      const nextEntryGz = session.currentExitGz + DIR_DZ[travelDir];
+      if (
+        this.canFootprintFit(nextEntryGx, nextEntryGz, 1, 1, undefined, false, false, true) &&
+        ensureStock()
+      ) {
+        const nextRes = this.placeMachine(session.toolId, nextEntryGx, nextEntryGz, entryDir);
+        if (nextRes.ok && nextRes.machine) {
+          session.anchorEntryGx = nextEntryGx;
+          session.anchorEntryGz = nextEntryGz;
+          session.anchoredOnExistingEntry = false;
+          session.existingEntryLocked = false;
+          session.entryDir = entryDir;
+          session.currentExitGx = null;
+          session.currentExitGz = null;
+          session.currentExitReplacedPipe = false;
+          session.removedIntermediatePipes = [];
+          session.placedCount++;
+          placedDelta++;
+          placedTiles.push({ gx: nextEntryGx, gz: nextEntryGz });
+          dx = cursorGx - session.anchorEntryGx;
+          dz = cursorGz - session.anchorEntryGz;
+          if (dx === 0 && dz === 0) {
+            this.selectedDir = exitDir;
+            return { changed: true, placedDelta, appliedDir: exitDir, placedTiles };
+          }
+          const nextAxis = pickAxis(dx, dz);
+          travelDir = nextAxis.travelDir;
+          spanDist = nextAxis.spanDist;
+          entryDir = travelDir;
+          exitDir = oppositeCapytorioDir(travelDir);
+        }
+      }
+    }
+
+    // 3. Slide exit pipe_to_ground to targetDist along straight axis (clamped to maxSpan = 10)
+    const targetDist = Math.min(spanDist, session.maxSpan);
+    const tDx = DIR_DX[travelDir];
+    const tDz = DIR_DZ[travelDir];
+    const targetExitGx = session.anchorEntryGx + tDx * targetDist;
+    const targetExitGz = session.anchorEntryGz + tDz * targetDist;
+
+    if (
+      targetExitGx === session.currentExitGx &&
+      targetExitGz === session.currentExitGz &&
+      entryDir === session.entryDir
+    ) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: exitDir,
+        placedTiles,
+      };
+    }
+
+    // Validate target exit tile (empty dry land, regular pipe, or our current sliding exit)
+    const isCurrentExitTile =
+      targetExitGx === session.currentExitGx && targetExitGz === session.currentExitGz;
+    if (
+      !isCurrentExitTile &&
+      !this.canFootprintFit(targetExitGx, targetExitGz, 1, 1, undefined, false, false, true)
+    ) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: exitDir,
+        placedTiles,
+      };
+    }
+
+    // Pre-check fluid mixing at target exit before tearing down the previous sliding exit
+    this.ensureFluidNetworkSynced();
+    const targetOccPre = this.getMachineAt(targetExitGx, targetExitGz);
+    const ignoreTargetId =
+      targetOccPre && (targetOccPre.variantItemId === 'pipe' || isCurrentExitTile)
+        ? targetOccPre.id
+        : undefined;
+    const exitMixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
+      'chest',
+      'pipe_to_ground',
+      targetExitGx,
+      targetExitGz,
+      exitDir,
+      undefined,
+      ignoreTargetId
+    );
+    if (!exitMixCheck.ok) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: exitDir,
+        placedTiles,
+      };
+    }
+
+    // Auto-align entry pipe_to_ground if drag swung to another cardinal axis (when not locked)
+    const entryM = this.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
+    if (
+      entryM &&
+      entryM.variantItemId === 'pipe_to_ground' &&
+      !session.existingEntryLocked &&
+      entryM.dir !== entryDir
+    ) {
+      const entryMix = this.fluidNetwork.checkFluidMixingForPlacement(
+        'chest',
+        'pipe_to_ground',
+        entryM.gx,
+        entryM.gz,
+        entryDir,
+        undefined,
+        entryM.id
+      );
+      if (!entryMix.ok) {
+        return {
+          changed: placedDelta > 0,
+          placedDelta,
+          appliedDir: oppositeCapytorioDir(session.entryDir),
+          placedTiles,
+        };
+      }
+      const beforeSnap = this.snapshotMachineForUndo(entryM);
+      entryM.dir = entryDir;
+      this.topologyRevision++;
+      this.fluidNetwork.markDirty();
+      this.ensureFluidNetworkSynced();
+      this.recordHistoryDelta(
+        'Align Pipe to ground',
+        entryM.gx,
+        entryM.gz,
+        beforeSnap,
+        this.snapshotMachineForUndo(entryM)
+      );
+    }
+
+    // Helper: checks if a tile (gx, gz) sits strictly inside or on the new span [1..targetDist]
+    const isInsideNewSpan = (gx: number, gz: number): boolean => {
+      const rdx = gx - session.anchorEntryGx;
+      const rdz = gz - session.anchorEntryGz;
+      if (tDx !== 0) {
+        if (rdz !== 0) return false;
+        const proj = rdx * tDx;
+        return proj >= 1 && proj <= targetDist;
+      }
+      if (rdx !== 0) return false;
+      const proj = rdz * tDz;
+      return proj >= 1 && proj <= targetDist;
+    };
+
+    // Remove previous sliding exit pipe_to_ground so we can relocate cleanly
+    const prevExitGx = session.currentExitGx;
+    const prevExitGz = session.currentExitGz;
+    const prevExitReplaced = session.currentExitReplacedPipe;
+    const axisMask = (1 << travelDir) | (1 << exitDir);
+    if (prevExitGx !== null && prevExitGz !== null) {
+      const prevM = this.getMachineAt(prevExitGx, prevExitGz);
+      if (prevM && prevM.variantItemId === 'pipe_to_ground') {
+        this.demolishAt(prevExitGx, prevExitGz);
+      }
+      if (prevExitReplaced) {
+        this.ensureFluidNetworkSynced();
+        const hasPerpBranch =
+          (this.fluidNetwork.computePipePreviewNeighborMask(prevExitGx, prevExitGz) & ~axisMask) !==
+          0;
+        if (isInsideNewSpan(prevExitGx, prevExitGz) && !hasPerpBranch) {
+          if (
+            !session.removedIntermediatePipes.some(
+              (r) => r.gx === prevExitGx && r.gz === prevExitGz
+            )
+          ) {
+            session.removedIntermediatePipes.push({ gx: prevExitGx, gz: prevExitGz });
+          }
+        } else if (this.canFootprintFit(prevExitGx, prevExitGz, 1, 1)) {
+          this.placeMachine('pipe', prevExitGx, prevExitGz, 0);
+        }
+      }
+      session.currentExitGx = null;
+      session.currentExitGz = null;
+      session.currentExitReplacedPipe = false;
+    }
+
+    // Restore any previously cleared intermediate regular pipes now outside the shortened span
+    if (session.removedIntermediatePipes.length > 0) {
+      const stillRemoved: Array<{ gx: number; gz: number }> = [];
+      for (const rem of session.removedIntermediatePipes) {
+        if (isInsideNewSpan(rem.gx, rem.gz)) {
+          stillRemoved.push(rem);
+        } else if (this.canFootprintFit(rem.gx, rem.gz, 1, 1)) {
+          this.placeMachine('pipe', rem.gx, rem.gz, 0);
+        }
+      }
+      session.removedIntermediatePipes = stillRemoved;
+    }
+
+    // Remember if targetExit currently holds a regular pipe (for clean pull-back restore)
+    const targetOcc = this.getMachineAt(targetExitGx, targetExitGz);
+    let savedTargetPipe = false;
+    if (targetOcc && targetOcc.variantItemId === 'pipe') {
+      savedTargetPipe = true;
+    } else {
+      const remIdx = session.removedIntermediatePipes.findIndex(
+        (r) => r.gx === targetExitGx && r.gz === targetExitGz
+      );
+      if (remIdx >= 0) {
+        session.removedIntermediatePipes.splice(remIdx, 1);
+        savedTargetPipe = true;
+      }
+    }
+
+    // Identify straight-through regular pipes strictly between entry and exit (preserve T-branches!)
+    this.ensureFluidNetworkSynced();
+    const intermediatesToClear: Array<{ gx: number; gz: number }> = [];
+    for (let k = 1; k < targetDist; k++) {
+      const mx = session.anchorEntryGx + tDx * k;
+      const mz = session.anchorEntryGz + tDz * k;
+      const mid = this.getMachineAt(mx, mz);
+      if (mid && mid.variantItemId === 'pipe') {
+        const mask = this.fluidNetwork.getPipeNeighborMask(mid.id);
+        if ((mask & ~axisMask) === 0) {
+          intermediatesToClear.push({ gx: mx, gz: mz });
+          if (!session.removedIntermediatePipes.some((r) => r.gx === mx && r.gz === mz)) {
+            session.removedIntermediatePipes.push({ gx: mx, gz: mz });
+          }
+        }
+      }
+    }
+
+    if (!ensureStock()) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: exitDir,
+        placedTiles,
+      };
+    }
+
+    // Place sliding exit pipe_to_ground automatically rotated to opposite(travelDir)!
+    const exitRes = this.placeMachine(session.toolId, targetExitGx, targetExitGz, exitDir);
+    if (exitRes.ok && exitRes.machine) {
+      for (let i = 0; i < intermediatesToClear.length; i++) {
+        const pt = intermediatesToClear[i];
+        const mid = this.getMachineAt(pt.gx, pt.gz);
+        if (mid && mid.variantItemId === 'pipe') {
+          this.demolishAt(pt.gx, pt.gz);
+        }
+      }
+      this.ensureFluidNetworkSynced();
+      session.currentExitGx = targetExitGx;
+      session.currentExitGz = targetExitGz;
+      session.currentExitReplacedPipe = savedTargetPipe;
+      session.travelDir = travelDir;
+      session.entryDir = entryDir;
+      session.placedCount++;
+      placedDelta++;
+      placedTiles.push({ gx: targetExitGx, gz: targetExitGz });
+      this.selectedDir = exitDir;
+      return { changed: true, placedDelta, appliedDir: exitDir, placedTiles };
+    }
+
+    return {
+      changed: placedDelta > 0,
+      placedDelta,
+      appliedDir: exitDir,
+      placedTiles,
+    };
   }
 
   /**
@@ -9345,6 +9845,10 @@ export class CapytorioFactoryEngine {
       const poleSupplyTiles = poleSpec ? Math.round(poleSpec.supplyAreaDistance * 2) : 0;
       this.ensureFluidNetworkSynced();
       const fluidBoxSnaps = this.fluidNetwork.getMachineFluidSnapshots(machine.id);
+      const ugPartner =
+        machine.variantItemId === 'pipe_to_ground'
+          ? this.fluidNetwork.getUndergroundPipePartner(machine.id)
+          : undefined;
 
       machineDetail = {
         gx: machine.gx,
@@ -9371,6 +9875,17 @@ export class CapytorioFactoryEngine {
           machine.variantItemId === 'accumulator' ? CAPYTORIO_ACCUMULATOR_CAPACITY_MJ : undefined,
         fluidBoxes: fluidBoxSnaps.length > 0 ? fluidBoxSnaps : undefined,
         hasSteamConnection: machine.hasSteamConnection ? true : undefined,
+        undergroundPipePartner:
+          machine.variantItemId === 'pipe_to_ground'
+            ? ugPartner
+              ? {
+                  gx: ugPartner.partnerGx,
+                  gz: ugPartner.partnerGz,
+                  spanTiles: ugPartner.spanTiles,
+                  dir: ugPartner.dir,
+                }
+              : null
+            : undefined,
         recipeId: machine.recipeId,
         recipeName: recipeMeta?.name,
         craftProgress: +machine.craftProgress.toFixed(2),

@@ -146,6 +146,194 @@ export interface FluidMixingCheckResult {
   conflictFluidB?: CapytorioFluidId;
 }
 
+export interface FluidSegmentBoxNodeView {
+  readonly nodeIdx: number;
+  readonly machine: FluidMachineRef;
+  readonly boxIndex: number;
+  readonly role: FluidPortRole;
+  readonly filterFluidId: CapytorioFluidId | null;
+  readonly segmentId: number;
+  readonly ports: ReadonlyArray<{
+    readonly gx: number;
+    readonly gz: number;
+    readonly outDir: CapytorioDirection;
+    readonly role: FluidPortRole;
+  }>;
+}
+
+export interface UndergroundPipePartnerInfo {
+  partnerMachineId: number;
+  partnerGx: number;
+  partnerGz: number;
+  spanTiles: number;
+  dir: CapytorioDirection;
+  fluidId: CapytorioFluidId | null;
+  segmentId: number;
+}
+
+export interface UndergroundPipePartnerPreview {
+  bx: number;
+  bz: number;
+  fluidId: CapytorioFluidId | null;
+  partnerMachineId: number;
+  segmentId: number;
+  spanTiles: number;
+}
+
+export interface UndergroundPipeFocusState {
+  active: boolean;
+  mode: 'none' | 'selected' | 'hovered' | 'placement_preview';
+  sourceGx: number;
+  sourceGz: number;
+  sourceDir: CapytorioDirection;
+  sourceMachineId: number;
+  segmentId: number;
+  fluidId: CapytorioFluidId | null;
+  hasPartner: boolean;
+  partnerMachineId: number;
+  partnerGx: number;
+  partnerGz: number;
+  partnerDir: CapytorioDirection;
+  spanTiles: number;
+}
+
+/**
+ * Returns a high-contrast luminous highlight hex color for a fluid network overlay.
+ * Empty networks use crisp sky-cyan; near-black Crude oil lifts to luminous violet.
+ */
+export function resolveFluidHighlightColorHex(fluidId: CapytorioFluidId | null): number {
+  if (!fluidId) return 0x38bdf8;
+  if (fluidId === 'crude_oil') return 0xa855f7;
+  return CAPYTORIO_FLUID_SPECS[fluidId]?.colorHex ?? 0x38bdf8;
+}
+
+export function createUndergroundPipeFocusScratch(): UndergroundPipeFocusState {
+  return {
+    active: false,
+    mode: 'none',
+    sourceGx: 0,
+    sourceGz: 0,
+    sourceDir: 0,
+    sourceMachineId: -1,
+    segmentId: 0,
+    fluidId: null,
+    hasPartner: false,
+    partnerMachineId: -1,
+    partnerGx: 0,
+    partnerGz: 0,
+    partnerDir: 0,
+    spanTiles: 0,
+  };
+}
+
+const _previewFocusScratch: UndergroundPipePartnerPreview = {
+  bx: 0,
+  bz: 0,
+  fluidId: null,
+  partnerMachineId: -1,
+  segmentId: 0,
+  spanTiles: 0,
+};
+
+/**
+ * Zero-allocation resolver for which underground pipe (`pipe_to_ground`) should drive
+ * the 3D fluid network highlight & partner pipe indicator:
+ * 1. Holding `pipe_to_ground` over a tile that aligns with a placed partner -> highlight partner & its network.
+ * 2. Selected/inspected placed `pipe_to_ground` -> highlight its network & paired partner (stays pinned!).
+ * 3. Hovered placed `pipe_to_ground` -> live highlight of its network & paired partner.
+ */
+export function resolveUndergroundPipeFocus(
+  selectedTool: string,
+  hoveredGx: number,
+  hoveredGz: number,
+  selectedDir: CapytorioDirection,
+  inspectedMachine: FluidMachineRef | null,
+  hoveredMachine: FluidMachineRef | null,
+  fluidNet: CapytorioFluidNetwork,
+  out: UndergroundPipeFocusState
+): UndergroundPipeFocusState {
+  if (selectedTool === 'pipe_to_ground') {
+    const preview = fluidNet.findUndergroundPipePartnerPreview(
+      hoveredGx,
+      hoveredGz,
+      selectedDir,
+      _previewFocusScratch
+    );
+    if (preview) {
+      out.active = true;
+      out.mode = 'placement_preview';
+      out.sourceGx = hoveredGx;
+      out.sourceGz = hoveredGz;
+      out.sourceDir = selectedDir;
+      out.sourceMachineId = -1;
+      out.segmentId = preview.segmentId;
+      out.fluidId = preview.fluidId;
+      out.hasPartner = true;
+      out.partnerMachineId = preview.partnerMachineId;
+      out.partnerGx = preview.bx;
+      out.partnerGz = preview.bz;
+      out.partnerDir = oppositeFluidDir(selectedDir);
+      out.spanTiles = preview.spanTiles;
+      return out;
+    }
+  }
+
+  let target: FluidMachineRef | null = null;
+  let mode: 'selected' | 'hovered' | 'none' = 'none';
+  if (inspectedMachine && inspectedMachine.variantItemId === 'pipe_to_ground') {
+    target = inspectedMachine;
+    mode = 'selected';
+  } else if (hoveredMachine && hoveredMachine.variantItemId === 'pipe_to_ground') {
+    target = hoveredMachine;
+    mode = 'hovered';
+  }
+
+  if (target) {
+    out.active = true;
+    out.mode = mode;
+    out.sourceGx = target.gx;
+    out.sourceGz = target.gz;
+    out.sourceDir = target.dir;
+    out.sourceMachineId = target.id;
+    out.segmentId = fluidNet.getPrimarySegmentIdForMachine(target.id);
+    out.fluidId = fluidNet.getPrimaryFluidIdForMachine(target.id);
+    const link = fluidNet.getUndergroundLinkForMachine(target.id);
+    if (link) {
+      const isA = link.machineIdA === target.id;
+      out.hasPartner = true;
+      out.partnerMachineId = isA ? link.machineIdB : link.machineIdA;
+      out.partnerGx = isA ? link.bx : link.ax;
+      out.partnerGz = isA ? link.bz : link.az;
+      out.partnerDir = isA ? oppositeFluidDir(link.dirA) : link.dirA;
+      out.spanTiles = Math.abs(link.bx - link.ax) + Math.abs(link.bz - link.az);
+    } else {
+      out.hasPartner = false;
+      out.partnerMachineId = -1;
+      out.partnerGx = 0;
+      out.partnerGz = 0;
+      out.partnerDir = 0;
+      out.spanTiles = 0;
+    }
+    return out;
+  }
+
+  out.active = false;
+  out.mode = 'none';
+  out.sourceGx = 0;
+  out.sourceGz = 0;
+  out.sourceDir = 0;
+  out.sourceMachineId = -1;
+  out.segmentId = 0;
+  out.fluidId = null;
+  out.hasPartner = false;
+  out.partnerMachineId = -1;
+  out.partnerGx = 0;
+  out.partnerGz = 0;
+  out.partnerDir = 0;
+  out.spanTiles = 0;
+  return out;
+}
+
 interface BuiltFluidBoxNode {
   nodeIdx: number;
   machine: FluidMachineRef;
@@ -613,6 +801,9 @@ export class CapytorioFluidNetwork {
 
   private readonly boxes: BuiltFluidBoxNode[] = [];
   private readonly boxIndicesByMachineId = new Map<number, number[]>();
+  private readonly boxesBySegmentId = new Map<number, BuiltFluidBoxNode[]>();
+  private readonly undergroundLinkByMachineId = new Map<number, UndergroundPipeLink>();
+  private readonly emptySegmentBoxes: readonly FluidSegmentBoxNodeView[] = [];
   private readonly portLookup = new Map<string, number>(); // "gx,gz,outDir" -> box nodeIdx
   private readonly connectedPortKeys = new Set<string>();
   private readonly pipeNeighborMaskByMachineId = new Map<number, number>();
@@ -692,6 +883,8 @@ export class CapytorioFluidNetwork {
 
     this.boxes.length = 0;
     this.boxIndicesByMachineId.clear();
+    this.boxesBySegmentId.clear();
+    this.undergroundLinkByMachineId.clear();
     this.portLookup.clear();
     this.connectedPortKeys.clear();
     this.pipeNeighborMaskByMachineId.clear();
@@ -866,7 +1059,7 @@ export class CapytorioFluidNetwork {
             this.ufUnion(entry.boxIdx, cand.boxIdx);
             pairedUndergroundIds.add(mA.id);
             pairedUndergroundIds.add(cand.machine.id);
-            this.undergroundLinks.push({
+            const link: UndergroundPipeLink = {
               machineIdA: mA.id,
               machineIdB: cand.machine.id,
               ax: mA.gx,
@@ -875,7 +1068,10 @@ export class CapytorioFluidNetwork {
               bz: cand.machine.gz,
               dirA: mA.dir,
               fluidId: null,
-            });
+            };
+            this.undergroundLinks.push(link);
+            this.undergroundLinkByMachineId.set(mA.id, link);
+            this.undergroundLinkByMachineId.set(cand.machine.id, link);
           }
           break;
         }
@@ -933,6 +1129,12 @@ export class CapytorioFluidNetwork {
       }
 
       box.segmentId = seg.segmentId;
+      let segBoxes = this.boxesBySegmentId.get(seg.segmentId);
+      if (!segBoxes) {
+        segBoxes = [];
+        this.boxesBySegmentId.set(seg.segmentId, segBoxes);
+      }
+      segBoxes.push(box);
       seg.capacity += box.volume;
       seg.boxCount += 1;
       for (let pi = 0; pi < box.ports.length; pi++) {
@@ -1442,13 +1644,50 @@ export class CapytorioFluidNetwork {
   }
 
   /**
+   * Returns the paired underground link for a placed `pipe_to_ground` machine in O(1), or `null` if unpaired.
+   */
+  public getUndergroundLinkForMachine(machineId: number): UndergroundPipeLink | null {
+    return this.undergroundLinkByMachineId.get(machineId) ?? null;
+  }
+
+  /**
+   * Returns structured partner details for a placed `pipe_to_ground` machine, or `null` if unpaired.
+   */
+  public getUndergroundPipePartner(machineId: number): UndergroundPipePartnerInfo | null {
+    const link = this.undergroundLinkByMachineId.get(machineId);
+    if (!link) return null;
+    const isA = link.machineIdA === machineId;
+    const segId = this.getPrimarySegmentIdForMachine(machineId);
+    const seg = segId ? this.segmentById.get(segId) : undefined;
+    return {
+      partnerMachineId: isA ? link.machineIdB : link.machineIdA,
+      partnerGx: isA ? link.bx : link.ax,
+      partnerGz: isA ? link.bz : link.az,
+      spanTiles: Math.abs(link.bx - link.ax) + Math.abs(link.bz - link.az),
+      dir: isA ? link.dirA : oppositeFluidDir(link.dirA),
+      fluidId: seg && seg.amount > 1e-4 ? seg.fluidId : null,
+      segmentId: segId,
+    };
+  }
+
+  /**
+   * Returns all fluidbox nodes belonging to `segmentId` (zero-allocation read-only view).
+   */
+  public getSegmentBoxes(segmentId: number): readonly FluidSegmentBoxNodeView[] {
+    if (segmentId <= 0) return this.emptySegmentBoxes;
+    return this.boxesBySegmentId.get(segmentId) ?? this.emptySegmentBoxes;
+  }
+
+  /**
    * Finds any matching partner `pipe_to_ground` within 10 tiles when hovering/placing a `pipe_to_ground`.
+   * Pass an optional scratch `out` object to avoid heap allocations in hot render loops.
    */
   public findUndergroundPipePartnerPreview(
     gx: number,
     gz: number,
-    dir: CapytorioDirection
-  ): { bx: number; bz: number; fluidId: CapytorioFluidId | null } | null {
+    dir: CapytorioDirection,
+    out?: UndergroundPipePartnerPreview
+  ): UndergroundPipePartnerPreview | null {
     const dx = DIR_DX[dir];
     const dz = DIR_DZ[dir];
     const oppDir = oppositeFluidDir(dir);
@@ -1456,22 +1695,84 @@ export class CapytorioFluidNetwork {
       const tx = gx + dx * step;
       const tz = gz + dz * step;
       const partnerIdx = this.portLookup.get(portEdgeKey(tx, tz, dir));
-      if (partnerIdx === undefined) continue;
-      const partner = this.boxes[partnerIdx];
-      if (partner.machine.variantItemId !== 'pipe_to_ground') continue;
-      if (partner.machine.dir === oppDir) {
-        const seg = this.segmentById.get(partner.segmentId);
-        return {
-          bx: tx,
-          bz: tz,
-          fluidId: seg && seg.amount > 1e-4 ? seg.fluidId : null,
-        };
+      if (partnerIdx !== undefined) {
+        const partner = this.boxes[partnerIdx];
+        if (partner.machine.variantItemId === 'pipe_to_ground' && partner.machine.dir === oppDir) {
+          const seg = this.segmentById.get(partner.segmentId);
+          const fluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+          if (out) {
+            out.bx = tx;
+            out.bz = tz;
+            out.fluidId = fluidId;
+            out.partnerMachineId = partner.machine.id;
+            out.segmentId = partner.segmentId;
+            out.spanTiles = step;
+            return out;
+          }
+          return {
+            bx: tx,
+            bz: tz,
+            fluidId,
+            partnerMachineId: partner.machine.id,
+            segmentId: partner.segmentId,
+            spanTiles: step,
+          };
+        }
       }
-      if (partner.machine.dir === dir) {
-        return null;
+      // Same-direction underground pipe interrupts the tunnel span (surface port faces oppDir)
+      const blockerIdx = this.portLookup.get(portEdgeKey(tx, tz, oppDir));
+      if (blockerIdx !== undefined) {
+        const blocker = this.boxes[blockerIdx];
+        if (blocker.machine.variantItemId === 'pipe_to_ground' && blocker.machine.dir === dir) {
+          return null;
+        }
       }
     }
     return null;
+  }
+
+  /**
+   * Resolves the optimal exit facing direction for a `pipe_to_ground` hovered at `(gx, gz)`:
+   * keeps `preferredDir` when it already aligns with an unpaired entry pipe; otherwise scans
+   * all 4 cardinal directions for the nearest unpaired `pipe_to_ground` within 10 tiles facing
+   * `(gx, gz)` and returns the opposite direction so the exit rotates automatically to pair.
+   */
+  public resolveUndergroundPipeAutoDir(
+    gx: number,
+    gz: number,
+    preferredDir: CapytorioDirection
+  ): CapytorioDirection | null {
+    const prefMatch = this.findUndergroundPipePartnerPreview(
+      gx,
+      gz,
+      preferredDir,
+      _previewFocusScratch
+    );
+    if (prefMatch && !this.undergroundLinkByMachineId.has(prefMatch.partnerMachineId)) {
+      return preferredDir;
+    }
+
+    let bestDir: CapytorioDirection | null = null;
+    let bestSpan = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN + 1;
+    for (let d = 0; d < 4; d++) {
+      const candDir = d as CapytorioDirection;
+      if (candDir === preferredDir) continue;
+      const match = this.findUndergroundPipePartnerPreview(
+        gx,
+        gz,
+        candDir,
+        _previewFocusScratch
+      );
+      if (
+        match &&
+        !this.undergroundLinkByMachineId.has(match.partnerMachineId) &&
+        match.spanTiles < bestSpan
+      ) {
+        bestSpan = match.spanTiles;
+        bestDir = candDir;
+      }
+    }
+    return bestDir;
   }
 
   /**
