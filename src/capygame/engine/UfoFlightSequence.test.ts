@@ -1766,6 +1766,106 @@ test('1:1 planet anchor orientation lock, natural gravity-turn orbital insertion
   assert.match(audioSrc, /public updateReentryAudio\(/);
 });
 
+test('Orbital UFO landing into Capytorio keeps PhysicsWorldBridge activeDistrict synced so hero stays grounded at y=0 (never sinking to -1.65m ocean seabed)', async () => {
+  const { PhysicsWorldBridge } = await import('./physics/PhysicsWorldBridge');
+  // 1. Reproduce the exact failure mode: stepping at Capytorio origin (1200, 0, 4.35)
+  //    while activeDistrict is stale ('sanctuary') drops hero below Dry Dirt toward OPEN_OCEAN_SEABED_Y (-1.65m),
+  //    whereas syncing activeDistrict='capytorio' keeps hero cleanly grounded at y=0.
+  const bridge = new PhysicsWorldBridge();
+  try {
+    let wyStale = 0;
+    let vyStale = 0;
+    for (let i = 0; i < 60; i++) {
+      const step = bridge.stepContiguousCharacterAndWorld(
+        {
+          wx: 1200,
+          wy: wyStale,
+          wz: 4.35,
+          vx: 0,
+          vy: vyStale,
+          vz: 0,
+          desiredMoveVx: 0,
+          desiredMoveVz: 0,
+          radius: 0.68,
+          halfHeight: 0.25,
+          gravityScale: 1,
+          jumpImpulseY: 0,
+          dt: 1 / 60,
+        },
+        0,
+        []
+      );
+      wyStale = step.wy;
+      vyStale = step.vy;
+    }
+    assert.ok(
+      wyStale <= -1.2,
+      `Stale 'sanctuary' district at wx=1200 reproduces seabed sinking (got wy=${wyStale.toFixed(3)})`
+    );
+
+    // Now sync activeDistrict='capytorio' and verify hero stays strictly on top of Dry Dirt at y=0
+    bridge.setActiveDistrict('capytorio');
+    let wyCapy = 0;
+    let vyCapy = 0;
+    for (let i = 0; i < 60; i++) {
+      const step = bridge.stepContiguousCharacterAndWorld(
+        {
+          wx: 1200 + i * 0.1,
+          wy: wyCapy,
+          wz: 4.35,
+          vx: 0,
+          vy: vyCapy,
+          vz: 0,
+          desiredMoveVx: 6,
+          desiredMoveVz: 0,
+          radius: 0.68,
+          halfHeight: 0.25,
+          gravityScale: 1,
+          jumpImpulseY: 0,
+          dt: 1 / 60,
+        },
+        0,
+        []
+      );
+      wyCapy = step.wy;
+      vyCapy = step.vy;
+      assert.equal(step.wy, 0, 'Capytorio hero must never sink below y=0 Dry Dirt');
+      assert.equal(step.grounded, true);
+      assert.equal(step.inFluid, false);
+      assert.equal(step.activeDistrict, 'capytorio');
+    }
+  } finally {
+    bridge.dispose();
+  }
+
+  // 2. Static invariant: every orbital/touchdown/tick path in PlayStyleManager and CapytorioPlayController
+  //    must synchronize physicsBridge.setActiveDistrict(...) so activeDistrict can never drift from currentMode.
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const controllerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    'utf8'
+  );
+
+  const touchdownIdx = managerSrc.indexOf('beginSurfaceTouchdownFromDescent(');
+  assert.ok(touchdownIdx >= 0);
+  const touchdownBody = managerSrc.slice(touchdownIdx, touchdownIdx + 1600);
+  assert.match(touchdownBody, /this\.physicsBridge\?\.setActiveDistrict\(targetMode\)/);
+
+  const unifiedTickIdx = managerSrc.indexOf('private tickContiguousUnifiedWorld(');
+  assert.ok(unifiedTickIdx >= 0);
+  const unifiedTickBody = managerSrc.slice(unifiedTickIdx, unifiedTickIdx + 300);
+  assert.match(unifiedTickBody, /this\.physicsBridge\?\.setActiveDistrict\(this\.currentMode\)/);
+
+  assert.match(
+    controllerSrc,
+    /this\.host\.physicsBridge\.setActiveDistrict\('capytorio'\);\s*const phys = this\.host\.physicsBridge\.stepContiguousCharacterAndWorld/
+  );
+});
+
 
 
 

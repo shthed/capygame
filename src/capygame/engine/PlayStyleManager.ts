@@ -1669,6 +1669,7 @@ export class PlayStyleManager {
             )
           : MAX_UNIVERSE_LOG_METERS;
       this.currentMode = this.stats.selectedPlayStyle;
+      this.physicsBridge?.setActiveDistrict(this.currentMode);
       this.cosmicStage = 'playing';
       this.seamlessZoomActive = true;
       this.vesselMode = 'chase_pod';
@@ -2714,6 +2715,7 @@ export class PlayStyleManager {
       this.currentMode = 'capytorio';
       this.callbacks.onPortalEntered?.('capytorio');
     }
+    this.physicsBridge?.setActiveDistrict('capytorio');
     this.settings.capytorioCameraMode = 'oblique';
     this.capytorioObliqueZoomDist = handoffDist;
     this.capytorioAirDescentCoastLogVel =
@@ -2861,6 +2863,7 @@ export class PlayStyleManager {
       this.currentMode = 'capytorio';
       this.callbacks.onPortalEntered?.('capytorio');
     }
+    this.physicsBridge?.setActiveDistrict('capytorio');
     this.settings.capytorioCameraMode = 'oblique';
     this.capytorioObliqueZoomDist = handoffDist;
     this.ufoFlightState.phase = 'parked_on_ground';
@@ -2949,6 +2952,7 @@ export class PlayStyleManager {
     this.settings.cameraDistance = 1.0;
     ProgressionService.saveSettings(this.settings);
     this.currentMode = returnMode;
+    this.physicsBridge?.setActiveDistrict(returnMode);
     this.ufoFlightState.phase = 'parked_on_ground';
     this.ufoFlightState.phaseElapsedSec = 0;
     this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
@@ -4408,6 +4412,7 @@ export class PlayStyleManager {
       this.currentMode = targetMode;
       this.callbacks.onPortalEntered?.(targetMode);
     }
+    this.physicsBridge?.setActiveDistrict(targetMode);
     if (targetMode === 'capytorio') {
       this.settings.capytorioCameraMode = 'oblique';
       this.resetCapytorioZoomToGroundLevel();
@@ -4640,6 +4645,7 @@ export class PlayStyleManager {
       this.vesselMode = 'landed';
       this.chronoVessel?.setMode('landed');
       this.isGrounded = true;
+      this.physicsBridge?.setActiveDistrict(isCapytorio ? 'capytorio' : this.currentMode);
       this.heroVelocity.set(0, 0, 0);
       this.heroLocalPos.set(
         site.disembarkX - originX,
@@ -5512,6 +5518,7 @@ export class PlayStyleManager {
     this.pointerTargetX = null;
     this.heroCapy.scale.setScalar(1.0);
     this.heroCapy.visible = true;
+    this.heroCapy.matrixWorldAutoUpdate = true;
     resetWaterSwimState(this.heroWaterSwimState);
     resetUndergroundBeltTransitState(this.heroTunnelTransit);
     resetInserterHeroPickupState(this.heroInserterPickup);
@@ -12377,6 +12384,7 @@ export class PlayStyleManager {
    * 3. Detects overland walking across any of the 4 Grand Promenade Causeways for zero-cut handover
    */
   private tickContiguousUnifiedWorld(dt: number) {
+    this.physicsBridge?.setActiveDistrict(this.currentMode);
     // Standalone Capytorio mode: run ONLY the Capytorio factory & character loop; Forest Games remain paused
     if (this.currentMode === 'capytorio') {
       this.tickCapytorio(dt);
@@ -13989,6 +13997,7 @@ export class PlayStyleManager {
     // Keep Capytorio active before touchdown so the factory pad aligns under the approaching UFO
     if (this.autoLandAtForestPending && this.autoLandTargetMode === 'capytorio' && logVal <= 2.8) {
       this.currentMode = 'capytorio';
+      this.physicsBridge?.setActiveDistrict('capytorio');
     }
 
     // Build Capytorio surface only for Capytorio orbital flight — never builds Forest districts or downloads physics worker

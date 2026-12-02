@@ -3042,6 +3042,7 @@ export class CapytorioPlayController {
       _charStepInputScratch.jumpImpulseY = jumpImpCap;
       _charStepInputScratch.gravityScale = this.host.proceduralConfig.player.gravityScale ?? 1.0;
       _charStepInputScratch.dt = dt;
+      this.host.physicsBridge.setActiveDistrict('capytorio');
       const phys = this.host.physicsBridge.stepContiguousCharacterAndWorld(
         _charStepInputScratch,
         0,
