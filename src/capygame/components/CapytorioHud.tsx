@@ -1803,9 +1803,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                 onOpenPedia(meta.id);
                                               }}
                                               onClick={(e) => {
+                                                hideSlotTooltip();
                                                 if (e.altKey) {
                                                   e.preventDefault();
-                                                  hideSlotTooltip();
                                                   onOpenPedia(meta.id);
                                                   return;
                                                 }
@@ -1950,9 +1950,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                       onOpenPedia(meta.id);
                                                     }}
                                                     onClick={(e) => {
+                                                      hideSlotTooltip();
                                                       if (e.altKey) {
                                                         e.preventDefault();
-                                                        hideSlotTooltip();
                                                         onOpenPedia(meta.id);
                                                         return;
                                                       }

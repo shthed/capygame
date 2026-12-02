@@ -129,6 +129,7 @@ export function serializeCapytorioEngineState(
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
       inserterStackLimit: m.inserterStackLimit,
       chestSlotLimit: m.chestSlotLimit,
+      manualDepositHold: m.manualDepositHold ? true : undefined,
       modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
       integrity: typeof m.integrity === 'number' && m.integrity < 100 ? m.integrity : undefined,
       accumulatorEnergyMj:
@@ -642,6 +643,7 @@ export function hydrateCapytorioEngineState(
             : storageChest
               ? null
               : undefined,
+        manualDepositHold: storageChest && sm.manualDepositHold === true ? true : undefined,
         modules: undefined,
         integrity:
           typeof sm.integrity === 'number' && Number.isFinite(sm.integrity)

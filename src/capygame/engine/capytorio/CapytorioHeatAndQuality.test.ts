@@ -432,6 +432,64 @@ test('Quickbar Items & Chest Transfer: pin fuel to quick slots, move items betwe
   const freeDep = engine.depositPocketItemToChest(6, 6, 'uranium_fuel_cell', 100);
   assert.equal(freeDep, 44, '1-slot chest with 6/50 fuel cells should accept exactly 44 more');
   assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+
+  // 6. Auto-collect (standing right next to chest) must NOT vacuum manually stocked chests,
+  //    must persist manualDepositHold across serialize/hydrate, and must skip inspected & logistic chests.
+  const chestLocalX = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  const chestLocalZ = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  assert.equal(
+    engine.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    0,
+    'Walk-by auto-collect must not steal items manually deposited into a supply chest'
+  );
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+  assert.equal(
+    engine.collectAllChestsAndOutputs(),
+    0,
+    'Collect Outputs must not drain a manually stocked supply chest'
+  );
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+
+  // Save/hydrate roundtrip must preserve manualDepositHold
+  const savedWithHold = engine.serialize();
+  const restoredHold = new CapytorioFactoryEngine(savedWithHold);
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    0,
+    'Saved manually stocked chest must remain protected from walk-by auto-collect after reload'
+  );
+  assert.equal(restoredHold.getMachineAt(6, 6)?.outputBuffer.uranium_fuel_cell, 50);
+
+  // Explicit Take All clears the chest AND resets manualDepositHold so inserter outputs can auto-collect later
+  const takenAll = restoredHold.takeMachineOutputsToPocket(6, 6);
+  assert.equal(takenAll, 50);
+  const restoredChest = restoredHold.getMachineAt(6, 6)!;
+  assert.equal(restoredChest.manualDepositHold, false);
+  restoredChest.outputBuffer.iron_plate = 12;
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    12,
+    'Regular output chest resumes normal walk-by auto-collect after Take All'
+  );
+
+  // Logistic chests (e.g. requester_chest) are never auto-vacuumed by walk-by pickup or Collect Outputs
+  restoredHold.freeBuildMode = true;
+  const reqRes = restoredHold.placeMachine('requester_chest', 8, 6, 0);
+  assert.ok(reqRes.ok && reqRes.machine);
+  reqRes.machine.outputBuffer.uranium_fuel_cell = 10;
+  const reqLocalX = (8 + 0.5) * CAPYTORIO_TILE_SIZE;
+  const reqLocalZ = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(reqLocalX, reqLocalZ, 4.0, true),
+    0,
+    'Logistic chests must not be vacuumed by walk-by auto-collect'
+  );
+  assert.equal(
+    restoredHold.collectAllChestsAndOutputs(),
+    0,
+    'Logistic chests must not be drained by Collect Outputs'
+  );
+  assert.equal(reqRes.machine.outputBuffer.uranium_fuel_cell, 10);
 });
 
 

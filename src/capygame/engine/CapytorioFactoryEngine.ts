@@ -99,6 +99,7 @@ import {
 import {
   CapytorioBotNetwork,
   canPlaceEquipmentInGrid,
+  isLogisticChestVariant,
   stepPersonalEquipmentGrid,
   type ArmorVariantId,
   type BotNetworkCallbacks,
@@ -411,6 +412,7 @@ export interface CapytorioMachine {
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
   chestSlotLimit?: number | null;
+  manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
   integrity?: number; // 0..100 structural condition (restored by repair_pack)
   overclockTimer?: number; // Seconds of +20% maintenance tune-up boost from repair_pack
@@ -479,6 +481,7 @@ export interface CapytorioSerializedState {
     inserterFilters?: CapytorioItemId[];
     inserterStackLimit?: number | null;
     chestSlotLimit?: number | null;
+    manualDepositHold?: boolean;
     modules?: CapytorioItemId[];
     integrity?: number;
     accumulatorEnergyMj?: number;
@@ -5448,6 +5451,7 @@ export class CapytorioFactoryEngine {
     }
 
     m.outputBuffer[itemId] = (m.outputBuffer[itemId] ?? 0) + move;
+    m.manualDepositHold = true;
     if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
       this.inspectTileAt(m.gx, m.gz);
     }
@@ -5708,6 +5712,9 @@ export class CapytorioFactoryEngine {
         taken += 1;
       }
       m.beltItems.length = 0;
+    }
+    if (isCapytorioStorageChest(m) && taken > 0) {
+      m.manualDepositHold = false;
     }
     if (
       taken > 0 &&
@@ -6014,6 +6021,10 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < this.machineStepList.length; i++) {
         const m = this.machineStepList[i];
         if (!isCapytorioStorageChest(m)) continue;
+        // Never auto-vacuum supply chests stocked manually by the player or bot-managed
+        // logistic chests (requester/provider/buffer/storage).
+        if (m.manualDepositHold) continue;
+        if (isLogisticChestVariant(m.variantItemId)) continue;
         const fp = this.getMachineFootprint(m);
         const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
         const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
@@ -6048,6 +6059,9 @@ export class CapytorioFactoryEngine {
     this.ensureMachineList();
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
+      if (isCapytorioStorageChest(m) && (m.manualDepositHold || isLogisticChestVariant(m.variantItemId))) {
+        continue;
+      }
       for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
         if (v > 0) {
           this.addPocketItem(k, v);
