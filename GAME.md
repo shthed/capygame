@@ -80,6 +80,12 @@ This document details the architecture, multi-scale astrophysical simulation, co
 | `2` | `High Anatomy LOD` | `~3,420` | Adds 4-front / 3-hind webbed toes and claws, cheek jowls, supraorbital brow ridges, animated blinking eyelids, 5-sepal citrus calyx and stem |
 | `3` | `Ultra Bristle LOD` | `~6,480` | Adds 16 tapered muzzle/brow vibrissae whiskers and 96 instanced 3D layered bristle-fur coat tufts |
 
+### Biomechanical Skeletal Movement, 2-Bone Foot IK & Deep-Zoom Internal Anatomy
+
+- **Analytical 2-Bone Limb IK & World-Locked Foot Placement (`src/capygame/engine/physics/CapySkeletalLocomotionSolver.ts`)**: Forelimbs articulate with authentic caudal-apex elbows while hindlimbs articulate with cranial-apex stifles. Planted paws lock to world coordinates to eliminate ice-skating, lift over parabolic swing arcs when hips exceed the stride envelope, adapt to uneven ground heights, and drive coupled spine/pelvis/thorax/scapula/head stabilization.
+- **Hot Heat-Pipe Foot Avoidance & Reactive Hopping (`src/capygame/engine/physics/HeatPipeFootAvoidance.ts`)**: In Capytorio, ground-level copper `heat_pipe` conduits are walkable. Cold pipes (`< 110 C`) support calm walking, while hot glowing copper bars (`>= 110 C`) steer paws into cool corner pockets between pipes, trigger reactive paw curls, steam puffs, thermal sparks, and synthesized sizzle SFX (`AudioService.playHotPipeSizzle`), nudge idle Capybaras toward cool pockets, and launch lively hops across scorching grids.
+- **Lazy-Loaded Living Internal Anatomy Rig (`src/capygame/engine/CapyAnatomyRig.ts`, chunk `feature-capy-anatomy`)**: Zooming continuously below `0.45` in Capytorio or Forest Games shifts camera framing into an anatomical cross-section angle, scales `camera.near` down to `0.012`, and progressively fades coat and translucent dermis to expose flexing muscles, tautening tendons, moving bone skeleton (skull, articulated vertebrae, breathing ribcage, scapulae, pelvis, and limb bones), a beating 4-chambered heart synced to exertion and heat stress, inflating lungs and diaphragm, digestive viscera (liver, stomach, capybara cecum, kidneys), arterial/venous vascular trees with flowing blood-cell pulses, and the brain (cerebrum, cerebellum, olfactory bulbs) and spinal/peripheral nervous system with live motor and afferent hot-paw pain impulses.
+
 ---
 
 ## 3. Dachshund Capy-Snake, Articulated Spine, Sightline Transparency & Botany

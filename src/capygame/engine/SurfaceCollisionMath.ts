@@ -228,15 +228,26 @@ export function isCapytorioJumpablePipeVariant(variantItemId?: string): boolean 
 }
 
 /**
+ * Ground-level copper heat pipe conduits that the Capybara walks over (and hops/avoids when hot).
+ */
+export function isCapytorioHeatPipeVariant(variantItemId?: string): boolean {
+  return variantItemId === 'heat_pipe';
+}
+
+/**
  * Transport belts, splitters, underground belts (tunnel riding), electric power poles (weaving),
- * and surface/underground pipes (vault-jumping) stay non-blocking so movement feels fluid;
- * all other Capytorio buildings and structures remain solid colliders.
+ * surface/underground pipes (vault-jumping), and ground-level heat pipes (thermal foot-hopping)
+ * stay non-blocking so movement feels fluid; all other Capytorio buildings remain solid colliders.
  */
 export function isCapytorioMachineSolid(machineType: string, variantItemId?: string): boolean {
   if (machineType === 'belt' || machineType === 'splitter' || machineType === 'tunnel') {
     return false;
   }
-  if (isCapytorioWeavablePoleVariant(variantItemId) || isCapytorioJumpablePipeVariant(variantItemId)) {
+  if (
+    isCapytorioWeavablePoleVariant(variantItemId) ||
+    isCapytorioJumpablePipeVariant(variantItemId) ||
+    isCapytorioHeatPipeVariant(variantItemId)
+  ) {
     return false;
   }
   return true;

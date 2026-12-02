@@ -6218,6 +6218,11 @@ export const CapyGameView: React.FC = () => {
         </Suspense>
       )}
 
+      {/* Compact Anatomy Depth & Hot-Pipe Paw Readout (only visible when zoomed into anatomy or on hot pipes) */}
+      {cosmicStage === 'playing' && !universeScale.active && !webglError && (
+        <TelemetryReadout variant="anatomy" store={telemetryStore} />
+      )}
+
       {/* Compact Arcade Combo Multiplier HUD (Forest Games Only) */}
       {isForestGames &&
         cosmicStage === 'playing' &&

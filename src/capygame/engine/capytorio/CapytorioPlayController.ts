@@ -33,6 +33,7 @@ import {
   stepUndergroundBeltTransit,
 } from '../SurfaceCollisionMath';
 import {
+  CAPYTORIO_ANATOMY_ZOOM_MIN_DIST,
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
   CAPYTORIO_ORBIT_HANDOFF_DIST,
   CAPYTORIO_WALK_MAX_ZOOM_DIST,
@@ -76,6 +77,7 @@ import type { CapytorioRuntimeBundle } from './CapytorioModuleLoader';
 
 const CAPYTORIO_OBLIQUE_PITCH_RAD = (68 * Math.PI) / 180;
 const CAPYTORIO_HIGH_ORBIT_PITCH_RAD = (84 * Math.PI) / 180;
+const CAPYTORIO_ANATOMY_PITCH_RAD = (22 * Math.PI) / 180;
 
 const _capytorioAltPose = {
   distScale: 1.0,
@@ -89,16 +91,18 @@ const _capytorioAltPose = {
 function evaluateCapytorioAltitudePose(distScale: number) {
   const safeDist =
     Number.isFinite(distScale) && distScale > 0
-      ? Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, distScale))
+      ? Math.max(CAPYTORIO_ANATOMY_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, distScale))
       : 1.0;
   const altitudeRadius = CAPYTORIO_OBLIQUE_BASE_RADIUS_M * safeDist;
-  const logAlt = Math.log10(Math.max(1.0, altitudeRadius));
+  const logAlt = Math.log10(Math.max(0.1, altitudeRadius));
   const overheadBlend = THREE.MathUtils.smoothstep(logAlt, 2.0, 4.2);
-  const pitchRad = THREE.MathUtils.lerp(
+  const anatomyBlend = 1.0 - THREE.MathUtils.smoothstep(altitudeRadius, 1.35, 6.5);
+  const basePitchRad = THREE.MathUtils.lerp(
     CAPYTORIO_OBLIQUE_PITCH_RAD,
     CAPYTORIO_HIGH_ORBIT_PITCH_RAD,
     overheadBlend
   );
+  const pitchRad = THREE.MathUtils.lerp(basePitchRad, CAPYTORIO_ANATOMY_PITCH_RAD, anatomyBlend);
   _capytorioAltPose.distScale = safeDist;
   _capytorioAltPose.altitudeRadius = altitudeRadius;
   _capytorioAltPose.logAlt = logAlt;
@@ -3305,6 +3309,30 @@ export class CapytorioPlayController {
       this.host.heroCapy.rotation.x = hopPitch;
       this.host.heroCapy.rotation.z = this.host.heroPoleWeaveRoll;
 
+      const heroOnGroundInCapytorio = this.host.ufoFlightState.phase === 'parked_on_ground';
+      const heroInWaterNow = heroOnGroundInCapytorio && this.host.capytorioEngine.isTileWater(heroGx, heroGz);
+      const heroAirborneNow =
+        !heroOnGroundInCapytorio ||
+        !this.host.isGrounded ||
+        hopY > 0.04;
+      const heroWalkIntentNow =
+        movedSq > 0.00025 ||
+        Math.abs(this.host.moveInput.x) > 0.04 ||
+        Math.abs(this.host.moveInput.z) > 0.04;
+      const inserterHeadActive =
+        this.host.heroInserterPickup.active && this.host.heroInserterPickup.phase === 'reaching';
+      this.host.applyHeroSkeletalAndAnatomyTick(
+        dt,
+        (this.host.heroLocalPos.x - prevLx) / Math.max(0.001, dt),
+        (this.host.heroLocalPos.z - prevLz) / Math.max(0.001, dt),
+        heroAirborneNow,
+        heroInWaterNow,
+        heroWalkIntentNow,
+        1,
+        heroOnGroundInCapytorio && !heroInWaterNow,
+        !heroInWaterNow && !inserterHeadActive
+      );
+
       if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
         if (this.host.heroWaterSwimState.phase !== 'dry') {
           resetWaterSwimState(this.host.heroWaterSwimState);
@@ -3314,9 +3342,8 @@ export class CapytorioPlayController {
           this.host.heroCapy.scale.setScalar(1.0);
         }
       } else {
-        const heroInWater = this.host.capytorioEngine.isTileWater(heroGx, heroGz);
         this.host.applyHeroWaterSwimEffects(
-          heroInWater,
+          heroInWaterNow,
           movedSq > 0.0004,
           dt,
           heroWx,
@@ -3330,8 +3357,7 @@ export class CapytorioPlayController {
           true
         );
         if (
-          this.host.heroInserterPickup.active &&
-          this.host.heroInserterPickup.phase === 'reaching' &&
+          inserterHeadActive &&
           this.host.heroCapy.userData.head
         ) {
           this.host.heroCapy.userData.head.rotation.x = this.host.heroInserterPickup.heroHeadPitchRad;

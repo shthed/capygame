@@ -15,6 +15,7 @@ export const SUITE_GROUPS = {
     'src/capygame/services/SaveAndCloudSync.test.ts',
     'src/capygame/services/AudioSynthesisMath.test.ts',
     'src/capygame/services/FeedbackAndWorker.test.ts',
+    'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
   ],
   universe: [
     'src/capygame/engine/UniverseAndGpuMath.test.ts',
@@ -202,7 +203,8 @@ export function selectTestSuitesForFiles(changedFiles) {
       add(
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/services/SaveAndCloudSync.test.ts',
-        'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts'
+        'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
+        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts'
       );
       continue;
     }
@@ -224,10 +226,16 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
-    if (file.includes('Forest') || file.includes('CapyModel') || file.includes('RealisticWorld')) {
+    if (
+      file.includes('Forest') ||
+      file.includes('CapyModel') ||
+      file.includes('CapyAnatomy') ||
+      file.includes('RealisticWorld')
+    ) {
       add(
         'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
-        'src/capygame/services/ProgressionAndPhysics.test.ts'
+        'src/capygame/services/ProgressionAndPhysics.test.ts',
+        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts'
       );
       continue;
     }

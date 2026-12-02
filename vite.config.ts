@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.40.1';
+      : '1.41.0';
   } catch {
-    return '1.40.1';
+    return '1.41.0';
   }
 })();
 
@@ -101,6 +101,9 @@ export default defineConfig(({ command }) => {
           }
           if (norm.includes('/node_modules/three/')) {
             return 'vendor-three';
+          }
+          if (norm.includes('/src/capygame/engine/CapyAnatomyRig.ts')) {
+            return 'feature-capy-anatomy';
           }
           if (
             norm.includes('/src/capygame/engine/CapyModelGenerator.ts') ||
