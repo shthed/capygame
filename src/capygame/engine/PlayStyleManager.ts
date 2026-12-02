@@ -5130,9 +5130,20 @@ export class PlayStyleManager {
       this.setCapytorioCameraMode(nextCapytorioCam);
     }
     const nextBeltSpill = Boolean(newSettings.capytorioBeltEndSpill);
-    if (this.capytorioEngine && this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
-      this.capytorioEngine.beltEndSpillEnabled = nextBeltSpill;
-      this.emitCapytorioSnapshot();
+    const nextFreeBuild = Boolean(newSettings.capytorioFreeBuildMode);
+    if (this.capytorioEngine) {
+      let capytorioSettingChanged = false;
+      if (this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
+        this.capytorioEngine.beltEndSpillEnabled = nextBeltSpill;
+        capytorioSettingChanged = true;
+      }
+      if (this.capytorioEngine.freeBuildMode !== nextFreeBuild) {
+        this.capytorioEngine.freeBuildMode = nextFreeBuild;
+        capytorioSettingChanged = true;
+      }
+      if (capytorioSettingChanged) {
+        this.emitCapytorioSnapshot();
+      }
     }
     this.performanceLog.lock60FpsEnabled = newSettings.lock60FpsGovernor !== false;
     this.performanceLog.fpsTarget = newSettings.fpsTarget ?? 60;
@@ -7517,6 +7528,9 @@ export class PlayStyleManager {
             this.capytorioEngine.beltEndSpillEnabled = Boolean(
               this.settings.capytorioBeltEndSpill
             );
+            this.capytorioEngine.freeBuildMode = Boolean(
+              this.settings.capytorioFreeBuildMode
+            );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
               initialFactory?.activeSurfaceId ?? 'nauvis'
@@ -7877,6 +7891,26 @@ export class PlayStyleManager {
     }
     AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
     this.emitCapytorioSnapshot();
+  }
+
+  public getCapytorioFreeBuildMode(): boolean {
+    return Boolean(this.settings.capytorioFreeBuildMode);
+  }
+
+  public setCapytorioFreeBuildMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.settings.capytorioFreeBuildMode = next;
+    if (this.capytorioEngine) {
+      this.capytorioEngine.freeBuildMode = next;
+    }
+    AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
+    this.emitCapytorioSnapshot();
+  }
+
+  public grantCapytorioFreeItem(itemId: CapytorioItemId, count: number = 10): boolean {
+    return this.capytorioController
+      ? this.capytorioController.grantCapytorioFreeItem(itemId, count)
+      : false;
   }
 
   public setCapytorioAutoCollectChests(enabled: boolean): void {

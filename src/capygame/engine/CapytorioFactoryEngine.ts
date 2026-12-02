@@ -788,6 +788,7 @@ export interface CapytorioUiSnapshot {
   milestonesCompletedCount: number;
   spilledItemCount: number;
   beltEndSpillEnabled: boolean;
+  freeBuildMode: boolean;
   clipboard: {
     toolState: CapytorioClipboardToolState;
     selectionShape: CapytorioSelectionShape;
@@ -1254,6 +1255,7 @@ export class CapytorioFactoryEngine {
   public configBeltSpeedMult = 1.0;
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
+  public freeBuildMode = false;
   public readonly spilledItems: CapytorioSpilledItem[] = [];
   private nextSpilledItemUid = 1;
 
@@ -1309,6 +1311,7 @@ export class CapytorioFactoryEngine {
       },
       allocateCraftQueueUid: () => this.nextCraftQueueUid++,
       isRecipeUnlocked: (recipeId) => this.isRecipeUnlocked(recipeId),
+      isFreeBuildMode: () => this.freeBuildMode,
       addPocketItem: (item, count) => this.addPocketItem(item, count),
       consumePocketItem: (item, count) => this.consumePocketItem(item, count),
       recordRecentTool: (toolId) => this.recordRecentTool(toolId),
@@ -1357,6 +1360,7 @@ export class CapytorioFactoryEngine {
         self.undoCutSnapshot = v;
       },
       allocateBlueprintUid: () => this.nextBlueprintUid++,
+      isFreeBuildMode: () => this.freeBuildMode,
       getMachineFootprint: (m) => this.getMachineFootprint(m),
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts) =>
@@ -1904,8 +1908,19 @@ export class CapytorioFactoryEngine {
   public isRecipeUnlocked(recipeId: CapytorioRecipeId): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
     if (!rec) return false;
+    if (this.freeBuildMode) return true;
     if (rec.unlockedByDefault) return true;
     return rec.requiredTechId ? this.unlockedTechs.has(rec.requiredTechId) : true;
+  }
+
+  public grantFreePocketItem(itemId: CapytorioItemId, count: number = 10): boolean {
+    if (!this.freeBuildMode || !itemId || isCapytorioFluidId(itemId)) return false;
+    const safeCount = Math.max(1, Math.min(500, Math.round(count)));
+    this.addPocketItem(itemId, safeCount);
+    if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[itemId]) {
+      this.recordRecentTool(itemId);
+    }
+    return true;
   }
 
   public isTechAvailable(techId: CapytorioTechId): boolean {
@@ -1996,7 +2011,9 @@ export class CapytorioFactoryEngine {
 
   public canAffordPocketRecipe(recipeId: CapytorioRecipeId): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
-    if (!rec || !rec.pocketCraftable || !this.isRecipeUnlocked(recipeId)) return false;
+    if (!rec) return false;
+    if (this.freeBuildMode) return true;
+    if (!rec.pocketCraftable || !this.isRecipeUnlocked(recipeId)) return false;
     for (let i = 0; i < rec.ingredients.length; i++) {
       const ing = rec.ingredients[i];
       if (this.getPocketItemCount(ing.item) < ing.count) return false;
@@ -2007,6 +2024,16 @@ export class CapytorioFactoryEngine {
   public pocketCraftRecipe(recipeId: CapytorioRecipeId, batches: number = 1): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
     if (!rec || batches < 1) return false;
+    if (this.freeBuildMode) {
+      const safeBatches = Math.max(1, Math.min(50, Math.floor(batches)));
+      const totalOut = Math.max(1, rec.resultCount) * safeBatches;
+      this.addPocketItem(rec.result, totalOut);
+      this.totalProduced += totalOut;
+      if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
+        this.recordRecentTool(rec.result);
+      }
+      return true;
+    }
     let craftedAny = false;
     for (let b = 0; b < batches; b++) {
       if (!this.canAffordPocketRecipe(recipeId)) break;
@@ -2208,23 +2235,25 @@ export class CapytorioFactoryEngine {
       return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
     }
 
-    const itemQty = this.getPocketItemCount(resolved.id);
-    if (itemQty > 0) {
-      this.consumePocketItem(resolved.id, 1);
-    } else {
-      let autoCrafted = false;
-      for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
-        const rec = CAPYTORIO_RECIPES[i];
-        if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
-          autoCrafted = this.pocketCraftRecipe(rec.id, 1);
-          if (autoCrafted) {
-            this.consumePocketItem(resolved.id, 1);
+    if (!this.freeBuildMode) {
+      const itemQty = this.getPocketItemCount(resolved.id);
+      if (itemQty > 0) {
+        this.consumePocketItem(resolved.id, 1);
+      } else {
+        let autoCrafted = false;
+        for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+          const rec = CAPYTORIO_RECIPES[i];
+          if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+            autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+            if (autoCrafted) {
+              this.consumePocketItem(resolved.id, 1);
+            }
+            break;
           }
-          break;
         }
-      }
-      if (!autoCrafted) {
-        return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+        if (!autoCrafted) {
+          return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+        }
       }
     }
 
@@ -2661,10 +2690,12 @@ export class CapytorioFactoryEngine {
     if (m.modules.length >= limit) {
       return { ok: false, reason: `All ${limit} module slots are full` };
     }
-    if (this.getPocketItemCount(moduleItemId) < 1) {
-      return { ok: false, reason: `No ${getCapytorioItemMeta(moduleItemId).name} in pocket` };
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount(moduleItemId) < 1) {
+        return { ok: false, reason: `No ${getCapytorioItemMeta(moduleItemId).name} in pocket` };
+      }
+      this.consumePocketItem(moduleItemId, 1);
     }
-    this.consumePocketItem(moduleItemId, 1);
     m.modules.push(moduleItemId);
     this.powerDirty = true;
     this.topologyRevision++;
@@ -2885,8 +2916,10 @@ export class CapytorioFactoryEngine {
       stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
       return true;
     }
-    if (this.getPocketItemCount(armorId) < 1) return false;
-    this.consumePocketItem(armorId, 1);
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount(armorId) < 1) return false;
+      this.consumePocketItem(armorId, 1);
+    }
     if (this.equipmentGrid.armorId) {
       this.addPocketItem(this.equipmentGrid.armorId, 1);
     }
@@ -2912,9 +2945,11 @@ export class CapytorioFactoryEngine {
     quality?: CapytorioQualityId
   ): boolean {
     if (!canPlaceEquipmentInGrid(this.equipmentGrid, moduleId, x, y)) return false;
-    const key = encodeQualityItemKey(moduleId, quality);
-    if (this.getPocketItemCount(key) < 1) return false;
-    this.consumePocketItem(key, 1);
+    if (!this.freeBuildMode) {
+      const key = encodeQualityItemKey(moduleId, quality);
+      if (this.getPocketItemCount(key) < 1) return false;
+      this.consumePocketItem(key, 1);
+    }
     this.equipmentGrid.modules.push({ id: moduleId, x, y, quality: normalizeCapytorioQuality(quality) });
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     return true;
@@ -2957,12 +2992,14 @@ export class CapytorioFactoryEngine {
     if (!m) {
       return { ok: false, reason: 'No building at target tile to repair', restored: 0, overclockSec: 0 };
     }
-    if (this.getPocketItemCount('repair_pack') < 1) {
-      return { ok: false, reason: 'Craft a Repair Pack first', restored: 0, overclockSec: 0 };
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount('repair_pack') < 1) {
+        return { ok: false, reason: 'Craft a Repair Pack first', restored: 0, overclockSec: 0 };
+      }
+      this.consumePocketItem('repair_pack', 1);
     }
     const prev = m.integrity ?? 100;
     const restored = Math.max(0, 100 - prev);
-    this.consumePocketItem('repair_pack', 1);
     m.integrity = 100;
     m.overclockTimer = 30.0;
     this.score += 10;
@@ -3446,7 +3483,9 @@ export class CapytorioFactoryEngine {
               const candEz = step.gz + backDz * span;
               const candM = this.getMachineAt(candEx, candEz);
               if (candM && candM.type === 'belt' && candM.dir === targetDir) {
-                const ugStock = this.getPocketItemCount(beltJumpMap.undergroundToolId);
+                const ugStock = this.freeBuildMode
+                  ? 999
+                  : this.getPocketItemCount(beltJumpMap.undergroundToolId);
                 const ugAvailable =
                   ugStock >= 2
                     ? ugStock
@@ -3624,6 +3663,7 @@ export class CapytorioFactoryEngine {
     let flowDir = resolveFlowDir(travelDir);
 
     const ensureStock = (): boolean => {
+      if (this.freeBuildMode) return true;
       if (this.getPocketItemCount(session.toolId) > 0) return true;
       if (!session.autoCraft) return false;
       return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
@@ -4076,7 +4116,9 @@ export class CapytorioFactoryEngine {
         const entryExisting = this.getMachineAt(entryGx, entryGz);
         if (entryExisting && entryExisting.variantItemId === 'pipe') {
           this.ensureFluidNetworkSynced();
-          const ugStock = this.getPocketItemCount(mapping.undergroundToolId);
+          const ugStock = this.freeBuildMode
+            ? 999
+            : this.getPocketItemCount(mapping.undergroundToolId);
           const ugAvailable =
             ugStock >= 2
               ? ugStock
@@ -6830,7 +6872,9 @@ export class CapytorioFactoryEngine {
     const prodBonus = this.getProductivityBonusFraction();
     const miningProdBonus = this.getMiningProductivityBonusFraction();
     const labSpeedMult = this.getLabSpeedMultiplier();
-    const maxUnlockedQuality = getMaxUnlockedQuality(this.unlockedTechs);
+    const maxUnlockedQuality = this.freeBuildMode
+      ? 'legendary'
+      : getMaxUnlockedQuality(this.unlockedTechs);
 
     // Advance belt surface phase strictly 1:1 with simulation item advancement
     this.beltScrollPhase = (this.beltScrollPhase + clampedDt * beltRate) % 1000.0;
@@ -8857,7 +8901,9 @@ export class CapytorioFactoryEngine {
       selectedDir: this.selectedDir,
       selectedRecipeId: this.selectedRecipeId,
       selectedRecipeQuality: this.selectedRecipeQuality,
-      maxUnlockedQuality: getMaxUnlockedQuality(this.unlockedTechs),
+      maxUnlockedQuality: this.freeBuildMode
+        ? 'legendary'
+        : getMaxUnlockedQuality(this.unlockedTechs),
       recentTools: this.getRecentTools(),
       harvestedTreeCount: this.harvestedTrees.size,
       inspectedMachine: inspected
@@ -8909,6 +8955,7 @@ export class CapytorioFactoryEngine {
       milestonesCompletedCount,
       spilledItemCount: this.spilledItems.length,
       beltEndSpillEnabled: this.beltEndSpillEnabled,
+      freeBuildMode: this.freeBuildMode,
       clipboard: {
         toolState: this.clipboardToolState,
         selectionShape: this.selectionShape,

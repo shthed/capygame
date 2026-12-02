@@ -152,6 +152,14 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             >
               {statusName}
             </span>
+            {snap.freeBuildMode && (
+              <span
+                data-testid="capytorio-quickbar-free-badge"
+                className="px-1 py-[1px] rounded-[2px] bg-amber-500/20 border border-amber-400/60 text-amber-300 font-mono text-[8.5px] font-bold uppercase tracking-wider shrink-0"
+              >
+                FREE
+              </span>
+            )}
             <span className="text-[#4a505d] shrink-0" aria-hidden="true">
               ·
             </span>
@@ -160,11 +168,13 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 <span
                   className={
                     selectedStock === 0
-                      ? 'text-[#f2857c] font-semibold'
+                      ? snap.freeBuildMode
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-[#f2857c] font-semibold'
                       : 'text-[#86ef92] font-semibold'
                   }
                 >
-                  ×{selectedStock}
+                  {selectedStock === 0 && snap.freeBuildMode ? '∞' : `×${selectedStock}`}
                 </span>
                 {' · '}
                 {statusMeta}
@@ -201,7 +211,9 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   color: hexToCss(resolved.tintHex),
                   footprint: `${fp.width}×${fp.height}`,
                   stockCount: count,
-                  hint: 'Tap Equip · Hold / Alt+Click Pedia',
+                  hint: snap.freeBuildMode
+                    ? 'Free Build · Tap Equip · Hold / Alt+Click Pedia'
+                    : 'Tap Equip · Hold / Alt+Click Pedia',
                 });
               return (
                 <CapytorioSlotTile
@@ -213,9 +225,9 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   label={resolved.shortName}
                   title={`${resolved.name} [${hotkey}]`}
                   hotkey={hotkey}
-                  count={count}
+                  count={snap.freeBuildMode && count === 0 ? '∞' : count}
                   selected={selected}
-                  dimmed={count === 0 && !selected}
+                  dimmed={!snap.freeBuildMode && count === 0 && !selected}
                   machineType={resolved.baseType}
                   variantItemId={resolved.id}
                   color={hexToCss(resolved.tintHex)}

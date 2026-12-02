@@ -90,6 +90,7 @@ import {
   type PersistedPediaCategory,
 } from '../engine/WindowUiState';
 import type {
+  CapytorioItemId,
   CapytorioLuaCatalogInfo,
   CapytorioRecipeId,
 } from '../engine/CapytorioData';
@@ -1638,6 +1639,14 @@ export const CapyGameView: React.FC = () => {
       },
       onRemoveEquipmentModule: (index: number) => {
         managerRef.current?.removeCapytorioEquipmentModule(index);
+      },
+      onGrantFreeItem: (itemId: CapytorioItemId, count: number = 10) => {
+        const ok = managerRef.current?.grantCapytorioFreeItem(itemId, count);
+        if (ok) {
+          const rt = getLoadedCapytorioRuntime();
+          const name = rt?.getCapytorioItemMeta(itemId).name ?? itemId;
+          showToast(`Free Build: +${count} ${name}`);
+        }
       },
       onRepairMachine: (gx, gz) => {
         const res = managerRef.current?.repairCapytorioMachine(gx, gz);
@@ -6720,6 +6729,15 @@ export const CapyGameView: React.FC = () => {
             onSetCapytorioBeltEndSpill={(nextSpill) => {
               updateGameSettings({ capytorioBeltEndSpill: nextSpill });
               managerRef.current?.setCapytorioBeltEndSpill(nextSpill);
+            }}
+            onSetCapytorioFreeBuildMode={(nextFreeBuild) => {
+              updateGameSettings({ capytorioFreeBuildMode: nextFreeBuild });
+              managerRef.current?.setCapytorioFreeBuildMode(nextFreeBuild);
+              showToast(
+                nextFreeBuild
+                  ? 'Free Build Mode ON — craft & place any item freely'
+                  : 'Free Build Mode OFF — normal crafting & tech rules restored'
+              );
             }}
             onSetCapytorioAutoCollectChests={(nextAutoCollect) => {
               updateGameSettings({ capytorioAutoCollectChests: nextAutoCollect });

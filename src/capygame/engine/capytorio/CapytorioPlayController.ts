@@ -1764,6 +1764,17 @@ export class CapytorioPlayController {
     return removed;
   }
 
+  public grantCapytorioFreeItem(itemId: CapytorioItemId, count: number = 10): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.grantFreePocketItem(itemId, count);
+    if (ok) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return ok;
+  }
+
   public repairCapytorioMachine(
     gx: number,
     gz: number

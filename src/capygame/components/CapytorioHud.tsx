@@ -36,6 +36,7 @@ import {
   getCapytorioFootprint,
   getCapytorioItemMeta,
   isCapytorioBurnerMachine,
+  isCapytorioFluidId,
   resolveCapytorioItemShape,
   type CapytorioItemId,
   type CapytorioLuaCatalogInfo,
@@ -191,6 +192,7 @@ export interface CapytorioHudProps {
   onFeedScience: () => void;
   onLaunchRocket: () => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
+  onGrantFreeItem?: (itemId: CapytorioItemId, count?: number) => void;
   onCancelCraftQueueItem: (uid: number) => void;
   onSelectTech: (techId: CapytorioTechId) => void;
   onFuelGenerator: (gx: number, gz: number) => void;
@@ -435,6 +437,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onFeedScience,
   onLaunchRocket,
   onCraftRecipe,
+  onGrantFreeItem,
   onCancelCraftQueueItem,
   onSelectTech,
   onFuelGenerator,
@@ -573,13 +576,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       qty && qty > 0 && getCapytorioItemMeta(id).category === 'science' ? sum + qty : sum,
     0
   );
-  const pocketCraftableRecipes = CAPYTORIO_RECIPES.filter(
-    (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
+  const pocketCraftableRecipes = CAPYTORIO_RECIPES.filter((r) =>
+    snap.freeBuildMode
+      ? !isCapytorioFluidId(r.result)
+      : r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
   );
   const inspected = snap.inspectedMachine;
   const inspectedVariant = inspected?.variantItemId;
   const assemblerRecipes = CAPYTORIO_RECIPES.filter((r) => {
-    if (r.station !== 'assembler' || !snap.unlockedRecipes.includes(r.id)) return false;
+    if (r.station !== 'assembler' || (!snap.freeBuildMode && !snap.unlockedRecipes.includes(r.id)))
+      return false;
     if (!inspected || inspected.type !== 'assembler') return true;
     return canMachineCraftRecipe(inspectedVariant, r);
   });
@@ -601,7 +607,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const handlePlaceMoreBuilding = (state: InspectedBuildingBuildState) => {
     onSelectTool(state.toolId, true);
     setDrawerTab('none');
-    showToast(`Equipped ${state.displayName} (×${state.stockCount})`);
+    showToast(
+      snap.freeBuildMode && state.stockCount === 0
+        ? `Equipped ${state.displayName} (Free Build)`
+        : `Equipped ${state.displayName} (×${state.stockCount})`
+    );
   };
 
   const handleCraftMoreBuilding = (state: InspectedBuildingBuildState) => {
@@ -760,6 +770,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onFeedScience={onFeedScience}
               onSelectTool={onSelectTool}
               onCraftRecipe={onCraftRecipe}
+              onGrantFreeItem={onGrantFreeItem}
               onOpenPedia={(entryId) => onOpenPedia(entryId)}
               onSelectedPediaEntryChange={onSelectedPediaEntryChange}
               showSlotTooltip={showSlotTooltip}
@@ -1274,28 +1285,31 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
                                   {CAPYTORIO_MODULE_IDS.map((modId) => {
                                     const stock = snap.pocketItems[modId] ?? 0;
+                                    const canInstallMod = stock > 0 || snap.freeBuildMode;
                                     const meta = getCapytorioItemMeta(modId);
                                     return (
                                       <button
                                         key={modId}
                                         type="button"
                                         data-testid={`capytorio-module-install-${modId}`}
-                                        disabled={stock <= 0}
+                                        disabled={!canInstallMod}
                                         onClick={() =>
                                           onInstallModule!(inspected.gx, inspected.gz, modId)
                                         }
                                         title={
                                           stock > 0
                                             ? `Install ${meta.name} (${stock} in pocket)`
-                                            : `Craft ${meta.name} first`
+                                            : snap.freeBuildMode
+                                              ? `Install ${meta.name} (Free Build)`
+                                              : `Craft ${meta.name} first`
                                         }
                                         className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] ${
-                                          stock > 0
+                                          canInstallMod
                                             ? `cursor-pointer ${FACTORIO_BTN_IDLE}`
                                             : 'opacity-40 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
                                         }`}
                                       >
-                                        + {meta.shortName} ({stock})
+                                        + {meta.shortName} ({stock > 0 ? stock : snap.freeBuildMode ? 'Free' : 0})
                                       </button>
                                     );
                                   })}
@@ -1632,18 +1646,28 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           <button
                             type="button"
                             data-testid="capytorio-inspect-repair-btn"
-                            disabled={(snap.pocketItems.repair_pack ?? 0) <= 0}
+                            disabled={!snap.freeBuildMode && (snap.pocketItems.repair_pack ?? 0) <= 0}
                             onClick={() => onRepairMachine(inspected.gx, inspected.gz)}
-                            title="Use 1 Repair Pack to restore integrity and grant 30s +20% speed overclock"
+                            title={
+                              snap.freeBuildMode && (snap.pocketItems.repair_pack ?? 0) <= 0
+                                ? 'Restore integrity and grant 30s +20% speed overclock (Free Build)'
+                                : 'Use 1 Repair Pack to restore integrity and grant 30s +20% speed overclock'
+                            }
                             className={`px-2 py-0.5 rounded-[2px] flex items-center gap-1 ${
-                              (snap.pocketItems.repair_pack ?? 0) > 0
+                              (snap.pocketItems.repair_pack ?? 0) > 0 || snap.freeBuildMode
                                 ? `cursor-pointer ${FACTORIO_BTN_ACTIVE}`
                                 : 'opacity-45 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
                             }`}
                           >
                             <Wrench className="w-2.5 h-2.5 shrink-0" />
                             <span>
-                              Repair / Tune ({snap.pocketItems.repair_pack ?? 0})
+                              Repair / Tune (
+                              {(snap.pocketItems.repair_pack ?? 0) > 0
+                                ? (snap.pocketItems.repair_pack ?? 0)
+                                : snap.freeBuildMode
+                                  ? 'Free'
+                                  : 0}
+                              )
                             </span>
                           </button>
                         )}

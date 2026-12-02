@@ -885,6 +885,7 @@ export class ProgressionService {
       cameraFollowBehind: cleanBool(parsed.cameraFollowBehind, DEFAULT_CAPY_SETTINGS.cameraFollowBehind),
       capytorioCameraMode: parsed.capytorioCameraMode === 'chase' ? 'chase' : 'oblique',
       capytorioBeltEndSpill: Boolean(parsed.capytorioBeltEndSpill),
+      capytorioFreeBuildMode: Boolean(parsed.capytorioFreeBuildMode),
       capytorioAutoCollectChests: parsed.capytorioAutoCollectChests !== false,
       mouselookEnabled: cleanBool(parsed.mouselookEnabled, DEFAULT_CAPY_SETTINGS.mouselookEnabled),
       mouselookSensitivity:

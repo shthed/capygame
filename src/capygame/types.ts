@@ -305,6 +305,8 @@ export interface CapyGameSettings {
   cameraFollowBehind: boolean;
   capytorioCameraMode: 'oblique' | 'chase';
   capytorioBeltEndSpill: boolean;
+  /** Cheat/Creative sandbox mode: freely craft & place any building or item without ingredients or tech unlocks (default false). */
+  capytorioFreeBuildMode?: boolean;
   capytorioAutoCollectChests: boolean;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
@@ -356,6 +358,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   cameraFollowBehind: true,
   capytorioCameraMode: 'oblique',
   capytorioBeltEndSpill: false,
+  capytorioFreeBuildMode: false,
   capytorioAutoCollectChests: true,
   mouselookEnabled: true,
   mouselookSensitivity: 1.0,

@@ -107,6 +107,7 @@ Non-bundled entry shims ([`CapytorioStateGuard.ts`](./src/capygame/engine/capyto
   - **`[H]`** walks back to the landed UFO (or recalls to the Landing Pad while flying).
   - **Alt-Mode** overlays active recipes, contents, fluid port arrows, underground pipe connectors, and power/fuel alerts cleanly above machines.
   - **Belt End Spill** (`capytorioBeltEndSpill`, default `false`) lets players toggle whether open belt ends back up cleanly or spill items onto the ground.
+  - **Free Build Mode** (`capytorioFreeBuildMode`, default `false`, labeled `Cheat` in Capytorio Settings) unlocks all recipes and Legendary quality without researching tech, allows free placement of any building/blueprint/module/equipment with zero pocket stock, enables instant zero-ingredient crafting for every non-fluid recipe, and exposes `+10 Free` / `+50 Free` item spawning in the Inventory drawer for testing builds.
 - **Blueprints & Undo/Redo**: Box or polygon select machines to copy/cut/paste with live move-while-pasting ghosts, 90-degree rotation, horizontal/vertical flipping, persistent Blueprint Library storage, and compact Undo/Redo history.
 - **Mobile & Touch Support**: On-screen quickbar, unified Inventory & Crafting drawer, contextual Help, and `450 ms` long-press on slots to open the matching Capypedia entry.
 - **URL Hash Deep-Linking**: Capytorio supports `#capytorio,<gx>,<gz>` URL hashes and persists the last visited mode/coordinates strictly on-device (`capy_game_last_route_v1` and `capy_last_route`).
@@ -115,7 +116,7 @@ Non-bundled entry shims ([`CapytorioStateGuard.ts`](./src/capygame/engine/capyto
 
 ## 4. Persistence & Multi-Tab Safety
 
-- Factory machines, belts, accumulator charge (`accumulatorEnergyMj`), fluid segment amounts & temperatures (`fluidBoxes`), unified `pocketItems` inventory, crafting queue, unlocked technologies, quickbar MRU slots, blueprint library, and world-gen settings serialize via [`CapytorioSerializer.ts`](./src/capygame/engine/capytorio/CapytorioSerializer.ts) (`version: 5`, cleanly discarding legacy `version: 4` factory saves) into the unified `capy_game_save_v3` profile managed by [`ProgressionService.ts`](./src/capygame/services/ProgressionService.ts).
+- Factory machines, belts, accumulator charge (`accumulatorEnergyMj`), fluid segment amounts & temperatures (`fluidBoxes`), thermal temperatures, quality tiers, circuit wires, personal equipment grid, unified `pocketItems` inventory, crafting queue, unlocked technologies, quickbar MRU slots, blueprint library, and world-gen settings serialize via [`CapytorioSerializer.ts`](./src/capygame/engine/capytorio/CapytorioSerializer.ts) (`version: 6`, cleanly discarding legacy `version: 5` factory saves) into the unified `capy_game_save_v3` profile managed by [`ProgressionService.ts`](./src/capygame/services/ProgressionService.ts).
 - Leaving Capytorio mode flushes pending factory saves immediately; idle autosaves run periodically while playing.
 - All factory saves automatically participate in multi-tab revision protection (`capy_game_save_meta_v1`), full-profile `capygame-save-bundle-v2` JSON export/import, and optional Google Drive / Google Play Games cloud sync.
 

@@ -39,6 +39,7 @@ export interface CapytorioBlueprintHost {
   previewSelectedKeys: Set<string>;
   undoCutSnapshot: CapytorioMachineUndoSnapshot[];
   allocateBlueprintUid(): number;
+  isFreeBuildMode?: () => boolean;
   getMachineFootprint(m: CapytorioMachine): { width: number; height: number };
   getMachineAt(gx: number, gz: number): CapytorioMachine | undefined;
   canFootprintFit(
@@ -426,16 +427,18 @@ export function evaluateBlueprintPlacementAt(
       results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
       continue;
     }
-    const stockKey = resolved.id;
-    let avail = remainingStock.get(stockKey);
-    if (avail === undefined) {
-      avail = host.pocketItems[resolved.id] ?? 0;
+    if (!host.isFreeBuildMode?.()) {
+      const stockKey = resolved.id;
+      let avail = remainingStock.get(stockKey);
+      if (avail === undefined) {
+        avail = host.pocketItems[resolved.id] ?? 0;
+      }
+      if (avail <= 0) {
+        results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
+        continue;
+      }
+      remainingStock.set(stockKey, avail - 1);
     }
-    if (avail <= 0) {
-      results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
-      continue;
-    }
-    remainingStock.set(stockKey, avail - 1);
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         plannedTiles.add(tileKey(gx + dx, gz + dz));

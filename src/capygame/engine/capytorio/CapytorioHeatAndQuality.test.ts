@@ -178,3 +178,69 @@ test('Factory Engine: Nuclear fuel burn, Recycler salvage, Uranium processing & 
   assert.equal(restoredAsm.recipeQuality, 'uncommon');
   assert.ok((restoredAsm.outputBuffer['iron_gear_wheel@uncommon'] ?? 0) >= 1);
 });
+
+test('Factory Engine: Free Build Mode bypasses tech, ingredient, and stock gates and restores cleanly when disabled', () => {
+  const engine = new CapytorioFactoryEngine();
+  assert.equal(engine.freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().maxUnlockedQuality, 'normal');
+
+  // Normal mode blocks unresearched recipes, 0-stock placement, and free item grants
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), false);
+  assert.equal(engine.isRecipeUnlocked('uranium_fuel_cell'), false);
+  assert.equal(engine.grantFreePocketItem('uranium_ore', 25), false);
+  const blockedPlace = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.equal(blockedPlace.ok, false);
+
+  // Enable Free Build Mode
+  engine.freeBuildMode = true;
+  const freeSnap = engine.getUiSnapshot();
+  assert.equal(freeSnap.freeBuildMode, true);
+  assert.equal(freeSnap.maxUnlockedQuality, 'legendary');
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), true);
+  assert.equal(engine.isRecipeUnlocked('uranium_fuel_cell'), true);
+  assert.ok(freeSnap.unlockedRecipes.includes('nuclear_reactor'));
+
+  // 1. Place locked buildings with 0 pocket stock without deducting stock
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_reactor ?? 0, 0);
+  const reactorRes = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine, `Expected free nuclear_reactor placement: ${reactorRes.reason}`);
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_reactor ?? 0, 0);
+
+  const recyclerRes = engine.placeMachine('recycler', 2, 2, 1);
+  assert.ok(recyclerRes.ok && recyclerRes.machine, `Expected free recycler placement: ${recyclerRes.reason}`);
+
+  const combRes = engine.placeMachine('arithmetic_combinator', -4, 4, 0);
+  assert.ok(combRes.ok && combRes.machine, `Expected free combinator placement: ${combRes.reason}`);
+
+  // 2. Instant zero-ingredient crafting (including non-pocketCraftable recipes) capped at 50 batches
+  const beforeCells = engine.getUiSnapshot().pocketItems.uranium_fuel_cell ?? 0;
+  const craftRes = engine.enqueuePocketCraft('uranium_fuel_cell', 9999);
+  assert.equal(craftRes.ok, true);
+  assert.equal(craftRes.queuedBatches, 50);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, beforeCells + 50 * 10);
+
+  // 3. Free item grant spawns solids and rejects fluids
+  assert.equal(engine.grantFreePocketItem('uranium_ore', 25), true);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_ore, 25);
+  assert.equal(engine.grantFreePocketItem('water', 10), false);
+
+  // 4. Free module socketing, armor/equipment installation, repair, and blueprint placement
+  assert.equal(engine.getUiSnapshot().pocketItems.quality_module_3 ?? 0, 0);
+  assert.equal(engine.installModuleOnMachine(2, 2, 'quality_module_3').ok, true);
+  assert.equal(engine.getUiSnapshot().pocketItems.quality_module_3 ?? 0, 0);
+
+  assert.equal(engine.equipArmor('power_armor_mk2'), true);
+  assert.equal(engine.installEquipmentModule('exoskeleton_equipment', 0, 0), true);
+  assert.equal(engine.useRepairPackAt(2, 2).ok, true);
+
+  // 5. Disabling Free Build Mode cleanly restores normal tech & stock enforcement
+  engine.freeBuildMode = false;
+  assert.equal(engine.getUiSnapshot().freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().maxUnlockedQuality, 'normal');
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), false);
+  assert.equal(engine.grantFreePocketItem('iron_ore', 10), false);
+  const blockedAgain = engine.placeMachine('roboport', 16, 10, 0);
+  assert.equal(blockedAgain.ok, false);
+});
+
