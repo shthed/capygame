@@ -1732,6 +1732,50 @@ export class CapytorioFluidNetwork {
   }
 
   /**
+   * Resolves the optimal exit facing direction for a `pipe_to_ground` hovered at `(gx, gz)`:
+   * keeps `preferredDir` when it already aligns with an unpaired entry pipe; otherwise scans
+   * all 4 cardinal directions for the nearest unpaired `pipe_to_ground` within 10 tiles facing
+   * `(gx, gz)` and returns the opposite direction so the exit rotates automatically to pair.
+   */
+  public resolveUndergroundPipeAutoDir(
+    gx: number,
+    gz: number,
+    preferredDir: CapytorioDirection
+  ): CapytorioDirection | null {
+    const prefMatch = this.findUndergroundPipePartnerPreview(
+      gx,
+      gz,
+      preferredDir,
+      _previewFocusScratch
+    );
+    if (prefMatch && !this.undergroundLinkByMachineId.has(prefMatch.partnerMachineId)) {
+      return preferredDir;
+    }
+
+    let bestDir: CapytorioDirection | null = null;
+    let bestSpan = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN + 1;
+    for (let d = 0; d < 4; d++) {
+      const candDir = d as CapytorioDirection;
+      if (candDir === preferredDir) continue;
+      const match = this.findUndergroundPipePartnerPreview(
+        gx,
+        gz,
+        candDir,
+        _previewFocusScratch
+      );
+      if (
+        match &&
+        !this.undergroundLinkByMachineId.has(match.partnerMachineId) &&
+        match.spanTiles < bestSpan
+      ) {
+        bestSpan = match.spanTiles;
+        bestDir = candDir;
+      }
+    }
+    return bestDir;
+  }
+
+  /**
    * Steps all fluid producers, boilers, directional pumps, and computes available steam power
    * for Steam engines / Steam turbines BEFORE `CapytorioElectricNetwork.step()`.
    * Zero per-frame heap allocations.

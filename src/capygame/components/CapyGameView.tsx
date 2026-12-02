@@ -3551,6 +3551,7 @@ export const CapyGameView: React.FC = () => {
         const isBeltTool =
           managerRef.current.isCapytorioBeltToolSelected() ||
           managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
+          managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
           managerRef.current.isCapytorioPipeToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
@@ -3964,15 +3965,17 @@ export const CapyGameView: React.FC = () => {
       if (dragMode === 'demolish') {
         batchLabel = `Demolish ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
-        const dragNoun = managerRef.current.isCapytorioPipeToolSelected()
-          ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'heat_pipe'
-            ? 'heat pipe'
-            : 'pipe'
-          : managerRef.current.isCapytorioElectricPoleToolSelected()
-            ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'substation'
-              ? 'substation'
-              : 'pole'
-            : 'belt';
+        const dragNoun = managerRef.current.isCapytorioUndergroundPipeToolSelected()
+          ? 'underground pipe'
+          : managerRef.current.isCapytorioPipeToolSelected()
+            ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'heat_pipe'
+              ? 'heat pipe'
+              : 'pipe'
+            : managerRef.current.isCapytorioElectricPoleToolSelected()
+              ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'substation'
+                ? 'substation'
+                : 'pole'
+              : 'belt';
         if (finalDragCount > 0 && finalReorientedCount > 0) {
           batchLabel = `Place ${finalDragCount} & reorient ${finalReorientedCount} ${dragNoun}s`;
         } else if (finalReorientedCount > 0) {
