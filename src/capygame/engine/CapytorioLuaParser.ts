@@ -1231,6 +1231,7 @@ export function parseCapytorioLuaPackBundle(
       defaultTemperature: getNumber(protoVal, 'default_temperature') ?? 15,
       maxTemperature: getNumber(protoVal, 'max_temperature') ?? 100,
       heatCapacity: getString(protoVal, 'heat_capacity') ?? '0.2kJ',
+      fuelValue: getString(protoVal, 'fuel_value'),
       colorHex,
       cssColor,
       autoBarrel: getBoolean(protoVal, 'auto_barrel') ?? true,
@@ -1256,12 +1257,15 @@ export function parseCapytorioLuaPackBundle(
   const ITEM_PROTO_TYPES = new Set([
     'item',
     'tool',
+    'repair-tool',
     'ammo',
     'armor',
+    'gun',
     'capsule',
     'module',
     'rail-planner',
     'item-with-entity-data',
+    'space-platform-starter-pack',
   ]);
   for (const protoVal of parseExtendPrototypes(packs.itemsLua)) {
     const pType = getString(protoVal, 'type') ?? '';
@@ -1278,6 +1282,7 @@ export function parseCapytorioLuaPackBundle(
     const status = normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
     const fuelCategories = parseStringArray(getTable(protoVal, 'fuel_categories'));
     const spoilResultRaw = getString(protoVal, 'spoil_result');
+    const burntResultRaw = getString(protoVal, 'burnt_result');
     items[id] = {
       ...(existing ?? createProceduralItemMeta(id)),
       id,
@@ -1291,6 +1296,7 @@ export function parseCapytorioLuaPackBundle(
       weightGrams: getNumber(protoVal, 'weight') ?? existing?.weightGrams,
       fuelValue: getString(protoVal, 'fuel_value') ?? existing?.fuelValue,
       ...(fuelCategories.length > 0 ? { fuelCategories } : {}),
+      ...(burntResultRaw ? { burntResult: normalizeFactorioId(burntResultRaw) } : {}),
       spoilTicks: getNumber(protoVal, 'spoil_ticks') ?? existing?.spoilTicks,
       ...(spoilResultRaw ? { spoilResult: normalizeFactorioId(spoilResultRaw) } : {}),
       status,
@@ -1332,6 +1338,8 @@ export function parseCapytorioLuaPackBundle(
       pumpingSpeed: getNumber(protoVal, 'pumping_speed'),
       moduleSlots: getNumber(protoVal, 'module_slots'),
       inventorySize: getNumber(protoVal, 'inventory_size'),
+      fuelInventorySize: getNumber(protoVal, 'fuel_inventory_size'),
+      burntInventorySize: getNumber(protoVal, 'burnt_inventory_size'),
       fluidCapacity: getNumber(protoVal, 'fluid_capacity'),
       maxDistance: getNumber(protoVal, 'max_distance'),
       supplyArea: getNumber(protoVal, 'supply_area'),
@@ -1354,10 +1362,13 @@ export function parseCapytorioLuaPackBundle(
         stackSize: entry.stackSize,
         status,
       };
-    } else if (items[id].status !== 'live' && status === 'live') {
-      items[id].status = 'live';
-    } else if (!items[id].stackSize && entry.stackSize) {
-      items[id].stackSize = entry.stackSize;
+    } else {
+      if (items[id].status !== 'live' && status === 'live') {
+        items[id].status = 'live';
+      }
+      if (!items[id].stackSize && entry.stackSize) {
+        items[id].stackSize = entry.stackSize;
+      }
     }
   }
 

@@ -308,7 +308,7 @@ data:extend({
       { type = "unlock-recipe", recipe = "heating-tower" },
       { type = "unlock-recipe", recipe = "rocket-turret" },
       { type = "unlock-recipe", recipe = "stack-inserter" },
-      { type = "unlock-recipe", recipe = "capture-bot-rocket" },
+      { type = "unlock-recipe", recipe = "capture-robot-rocket" },
     },
   },
   {

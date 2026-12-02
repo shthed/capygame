@@ -3515,12 +3515,23 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
   assert.ok(spot);
   engine.hydrate({
     ...engine.serialize(),
-    pocketItems: { ...engine.serialize().pocketItems, assembling_machine_1: 2 },
+    pocketItems: { ...engine.serialize().pocketItems, assembling_machine_2: 2 },
   });
   engine.addPocketItem('speed_module', 2);
-  assert.equal(engine.placeMachine('assembling_machine_1', spot![0], spot![1], 0).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_2', spot![0], spot![1], 0).ok, true);
   assert.equal(engine.installModuleOnMachine(spot![0], spot![1], 'speed_module').ok, true);
   const asm = engine.getMachineAt(spot![0], spot![1])!;
+  assert.equal(engine.getMachineModuleSlotLimit(asm), 2, 'Assembling machine 2 has 2 module slots');
+  assert.equal(
+    engine.getMachineModuleSlotLimit({ ...asm, variantItemId: 'assembling_machine_1' }),
+    0,
+    'Assembling machine 1 has 0 module slots in Factorio 2.1'
+  );
+  assert.equal(
+    engine.getMachineModuleSlotLimit({ ...asm, type: 'lab', variantItemId: 'beacon' }),
+    2,
+    'Beacon has 2 module slots in Factorio 2.1'
+  );
   asm.integrity = 0.72;
   assert.equal(engine.demolishAt(spot![0], spot![1]), 'assembler');
   assert.equal(engine.undoLastAction().ok, true);
@@ -4985,4 +4996,57 @@ test('Playful idle inserter hero pickup: detects idle powered inserters, picks e
   );
 });
 
+test('Factorio 2.1.26 fuel buffer limits: manual pocket loading fills 1 stack (50 coal / 1 nuclear fuel) while inserters stop at 5 items', () => {
+  const engine = new CapytorioFactoryEngine();
+  // Find open 7x5 patch near origin
+  let originX = 12;
+  let originZ = 0;
+  let found = false;
+  for (let gx = 8; gx <= 40 && !found; gx++) {
+    for (let gz = -16; gz <= 16 && !found; gz++) {
+      if (engine.canFootprintFit(gx, gz, 7, 5)) {
+        originX = gx;
+        originZ = gz;
+        found = true;
+      }
+    }
+  }
+  assert.equal(found, true, 'Found open area for boiler + inserter fuel limit test');
 
+  engine.addPocketItem('boiler', 2);
+  engine.addPocketItem('iron_chest', 2);
+  engine.addPocketItem('burner_inserter', 2);
+  engine.addPocketItem('coal', 120);
+  engine.addPocketItem('nuclear_fuel', 5);
+
+  // Place Boiler (3x2) and test manual fuel cap: 1 slot * 50 coal stack = 50 max buffered
+  assert.equal(engine.placeMachine('boiler', originX + 2, originZ + 1, 0).ok, true);
+  const boiler = engine.getMachineAt(originX + 2, originZ + 1)!;
+  // Pre-ignite so manual loading measures exact buffer cap without consuming 1 item on ignition
+  boiler.fuelTimer = 10;
+  const loadedCoal = engine.insertPocketFuelToGenerator(originX + 2, originZ + 1, 100);
+  // Priority order loads nuclear_fuel first (cap 1) + coal (cap 50)
+  assert.equal(boiler.inputBuffer.nuclear_fuel, 1, 'Boiler manual nuclear_fuel buffer caps at 1 stack (1 item)');
+  assert.equal(boiler.inputBuffer.coal, 50, 'Boiler manual coal buffer caps at 1 stack (50 items)');
+  assert.equal(loadedCoal, 51);
+
+  // Test inserter automatic fuel loading cap (Factorio C++ cap = 5 items)
+  delete boiler.inputBuffer.nuclear_fuel;
+  delete boiler.inputBuffer.coal;
+  boiler.fuelTimer = 60;
+  assert.equal(engine.placeMachine('iron_chest', originX, originZ + 1, 0).ok, true);
+  assert.equal(engine.placeMachine('burner_inserter', originX + 1, originZ + 1, 1).ok, true);
+  const chest = engine.getMachineAt(originX, originZ + 1)!;
+  const ins = engine.getMachineAt(originX + 1, originZ + 1)!;
+  chest.outputBuffer.coal = 30;
+  ins.fuelTimer = 60;
+
+  for (let i = 0; i < 400; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(
+    boiler.inputBuffer.coal ?? 0,
+    5,
+    'Inserter must stop auto-fueling boiler at Factorio 5-item cap'
+  );
+});

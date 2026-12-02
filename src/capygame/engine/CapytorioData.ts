@@ -80,6 +80,7 @@ export interface CapytorioItemMeta {
   fuelCategories?: string[];
   spoilTicks?: number;
   spoilResult?: CapytorioItemId;
+  burntResult?: CapytorioItemId;
   status?: CapytorioCatalogStatus;
   synthesizedBarrelFluid?: CapytorioFluidId;
 }
@@ -120,6 +121,7 @@ export interface CapytorioFluidSpec {
   defaultTemperature: number;
   maxTemperature: number;
   heatCapacity?: string;
+  fuelValue?: string;
   colorHex: number;
   cssColor: string;
   autoBarrel?: boolean;
@@ -129,15 +131,15 @@ export interface CapytorioFluidSpec {
 
 export const CAPYTORIO_FLUID_SPECS: Record<CapytorioFluidId, CapytorioFluidSpec> = {
   water: { id: 'water', name: 'Water', shortName: 'Water', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '2kJ', colorHex: 0x0088cc, cssColor: '#0088cc', autoBarrel: true, status: 'live' },
-  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', defaultTemperature: 15, maxTemperature: 1000, heatCapacity: '0.2kJ', colorHex: 0xe2e8f0, cssColor: '#e2e8f0', autoBarrel: false, status: 'live' },
+  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', defaultTemperature: 15, maxTemperature: 500, heatCapacity: '0.2kJ', colorHex: 0xe2e8f0, cssColor: '#e2e8f0', autoBarrel: false, status: 'live' },
   crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1e1b24, cssColor: '#4c1d95', autoBarrel: true, status: 'live' },
   heavy_oil: { id: 'heavy_oil', name: 'Heavy oil', shortName: 'Heavy oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xb45309, cssColor: '#b45309', autoBarrel: true, status: 'live' },
   light_oil: { id: 'light_oil', name: 'Light oil', shortName: 'Light oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xd97706, cssColor: '#d97706', autoBarrel: true, status: 'live' },
   petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x9333ea, cssColor: '#9333ea', autoBarrel: true, status: 'live' },
   lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x16a34a, cssColor: '#16a34a', autoBarrel: true, status: 'live' },
   sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
-  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'upcoming' },
-  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'upcoming' },
+  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'upcoming' },
+  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'upcoming' },
   lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'upcoming' },
   molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
   molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'upcoming' },
@@ -301,7 +303,7 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   uranium_ore: 50,
   wood: 100,
   solid_fuel: 50,
-  rocket_fuel: 10,
+  rocket_fuel: 20,
   nuclear_fuel: 1,
 
   // Plates, bricks, intermediates
@@ -329,8 +331,11 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   depleted_uranium_fuel_cell: 50,
   barrel: 10,
   concrete: 100,
+  hazard_concrete: 100,
   refined_concrete: 100,
   landfill: 100,
+  foundation: 50,
+  supercapacitor: 100,
 
   // Logistics
   wooden_chest: 50,
@@ -369,6 +374,9 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   logistic_robot: 50,
   roboport: 10,
   small_lamp: 50,
+  power_switch: 10,
+  programmable_speaker: 10,
+  display_panel: 10,
 
   // Production & Power
   boiler: 50,
@@ -386,14 +394,16 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   assembling_machine_3: 50,
   oil_refinery: 10,
   chemical_plant: 10,
-  centrifuge: 50,
+  centrifuge: 10,
   solar_panel: 50,
   accumulator: 50,
   nuclear_reactor: 10,
+  fusion_reactor: 1,
+  lightning_collector: 20,
   heat_exchanger: 50,
   heat_pipe: 50,
   lab: 10,
-  beacon: 10,
+  beacon: 20,
   rocket_silo: 1,
   repair_pack: 100,
 
@@ -408,27 +418,36 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   productivity_module_2: 50,
   productivity_module_3: 50,
 
-  // Combat & Science
+  // Combat, Equipment & Science
   stone_wall: 100,
   gate: 50,
   radar: 50,
   gun_turret: 50,
   laser_turret: 50,
+  rocket_turret: 10,
   firearm_magazine: 100,
   piercing_rounds_magazine: 100,
   grenade: 100,
+  rocket_launcher: 5,
+  teslagun: 5,
+  light_armor: 1,
+  heavy_armor: 1,
+  modular_armor: 1,
+  power_armor: 1,
+  power_armor_mk2: 1,
+  mech_armor: 1,
   automation_science_pack: 200,
   logistic_science_pack: 200,
   military_science_pack: 200,
   chemical_science_pack: 200,
   production_science_pack: 200,
   utility_science_pack: 200,
-  space_science_pack: 2000,
+  space_science_pack: 200,
 };
 
 /**
- * Returns the authentic Factorio 2.1.25 chest stack size for `itemId` (default 100).
- * Used only for chest storage slots; player pocket inventory stays unlimited.
+ * Returns the authentic Factorio 2.1.26 (Base + Space Age) stack size for `itemId` (default 100).
+ * Used for chest storage slots and machine fuel inventories; player pocket inventory stays unlimited.
  */
 export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
   const atIdx = itemId.indexOf('@');
@@ -436,6 +455,10 @@ export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
   const fromCatalog = CAPYTORIO_ITEM_CATALOG[baseId]?.stackSize;
   if (typeof fromCatalog === 'number' && fromCatalog >= 1) {
     return fromCatalog;
+  }
+  const fromEntity = CAPYTORIO_ENTITY_CATALOG[baseId]?.stackSize;
+  if (typeof fromEntity === 'number' && fromEntity >= 1) {
+    return fromEntity;
   }
   const configured = CAPYTORIO_ITEM_STACK_SIZES[baseId];
   return typeof configured === 'number' && configured >= 1
@@ -675,26 +698,92 @@ export const CAPYTORIO_FUEL_BURN_SECONDS = {
   orange: 5.0,
 } as const;
 
-/** Authentic Factorio 2.1.25 chemical fuel energy values in Megajoules (MJ). */
+/** Authentic Factorio 2.1.26 chemical fuel energy values in Megajoules (MJ). */
 export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
   wood: 2.0,
   coal: 4.0,
   solid_fuel: 12.0,
   rocket_fuel: 100.0,
   nuclear_fuel: 1210.0,
-  yuzu_sap: 2.6,
+  yuzu_sap: 3.0,
   orange: 2.0,
 };
 
-/** Authentic Factorio 2.1.25 burner machine thermal power draw in Megawatts (MW) while active. */
+/** Authentic Factorio 2.1.26 burner machine thermal power draw in Megawatts (MW) while active. */
 export const CAPYTORIO_BURNER_POWER_MW: Readonly<Record<string, number>> = {
   boiler: 1.8,
   heating_tower: 40.0,
   burner_mining_drill: 0.15,
   stone_furnace: 0.09,
   steel_furnace: 0.09,
-  burner_inserter: 0.094,
+  burner_inserter: 0.144,
 };
+
+/**
+ * Factorio C++ inserter automatic fuel loading cap (`5` fuel items, capped by fuel inventory capacity).
+ * Manual loading allows up to `fuel_inventory_size * stack_size` items.
+ */
+export const CAPYTORIO_BURNER_AUTO_INSERT_FUEL_LIMIT = 5;
+
+const FALLBACK_FUEL_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
+  nuclear_reactor: 1,
+  heating_tower: 2,
+  fusion_reactor: 1,
+  boiler: 1,
+  burner_mining_drill: 1,
+  stone_furnace: 1,
+  steel_furnace: 1,
+  burner_inserter: 1,
+  biochamber: 1,
+  car: 1,
+  tank: 2,
+  locomotive: 3,
+};
+
+/**
+ * Returns the authentic Factorio 2.1.26 `fuel_inventory_size` (slot count) for a machine.
+ */
+export function getCapytorioFuelInventorySlots(m: {
+  type?: CapytorioMachineType;
+  variantItemId?: string;
+}): number {
+  const v = m.variantItemId;
+  if (v) {
+    const fromCatalog = CAPYTORIO_ENTITY_CATALOG[v]?.fuelInventorySize;
+    if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+      return Math.floor(fromCatalog);
+    }
+    const fallback = FALLBACK_FUEL_INVENTORY_SLOTS[v];
+    if (typeof fallback === 'number') {
+      return fallback;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Returns the hard manual fuel buffer item cap (`fuel_inventory_size * stack_size`) for a machine
+ * and fuel item (e.g. Nuclear reactor + Uranium fuel cell = `1 * 50 = 50`; Nuclear fuel = `1 * 1 = 1`).
+ */
+export function getCapytorioFuelInventoryMaxCount(
+  m: { type?: CapytorioMachineType; variantItemId?: string },
+  fuelItemId: CapytorioItemId
+): number {
+  return getCapytorioFuelInventorySlots(m) * getCapytorioItemStackSize(fuelItemId);
+}
+
+/**
+ * Returns the Factorio inserter automatic fuel cap: `min(5, fuel_inventory_size * stack_size)`.
+ */
+export function getCapytorioInserterFuelInsertLimit(
+  m: { type?: CapytorioMachineType; variantItemId?: string },
+  fuelItemId: CapytorioItemId
+): number {
+  return Math.min(
+    CAPYTORIO_BURNER_AUTO_INSERT_FUEL_LIMIT,
+    getCapytorioFuelInventoryMaxCount(m, fuelItemId)
+  );
+}
 
 export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
   'nuclear_fuel',
@@ -730,7 +819,7 @@ export function getCapytorioBurnerPowerMw(m: {
 /**
  * Returns how many active seconds 1 unit of `itemId` burns inside burner machine `m`.
  * Boilers use authentic Factorio MJ/MW scaling (`4 MJ / 1.8 MW = 2.222s` for coal at full steam load,
- * scaled gracefully when throttled); burner drills (150 kW), furnaces (90 kW), and burner inserters (94 kW)
+ * scaled gracefully when throttled); burner drills (150 kW), furnaces (90 kW), and burner inserters (144 kW)
  * scale proportionally from exact MJ fuel values.
  */
 export function getCapytorioBurnerFuelDurationSec(
@@ -971,12 +1060,12 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
     return 0;
   }
-  if (v === 'roboport') return 0.5;
+  if (v === 'roboport') return 0.05;
   if (v === 'beacon') return 0.48;
   if (v === 'radar') return 0.3;
   if (v === 'recycler') return 0.18;
-  if (v === 'arithmetic_combinator' || v === 'decider_combinator') return 0.001;
-  if (v === 'selector_combinator' || v === 'small_lamp') return 0.005;
+  if (v === 'arithmetic_combinator' || v === 'decider_combinator' || v === 'selector_combinator') return 0.001;
+  if (v === 'small_lamp') return 0.005;
   if (v === 'pump') return 0.029;
   if (v === 'laser_turret') return 0.024;
   if (v === 'assembling_machine_2') return 0.15;
@@ -985,9 +1074,9 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'chemical_plant') return 0.21;
   if (v === 'centrifuge') return 0.35;
   if (v === 'rocket_silo') return 4.0;
-  if (v === 'fast_inserter') return 0.046;
-  if (v === 'bulk_inserter') return 0.132;
-  if (v === 'long_handed_inserter') return 0.018;
+  if (v === 'fast_inserter') return 0.0593;
+  if (v === 'bulk_inserter') return 0.169;
+  if (v === 'long_handed_inserter') return 0.0214;
   return CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
 }
 
@@ -1098,6 +1187,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'pump' ||
     variantItemId === 'arithmetic_combinator' ||
     variantItemId === 'decider_combinator' ||
+    variantItemId === 'selector_combinator' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon'
   ) {
@@ -1109,8 +1199,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||
-    variantItemId === 'steel_furnace' ||
-    variantItemId === 'selector_combinator'
+    variantItemId === 'steel_furnace'
   ) {
     return FP_2X2;
   }
@@ -1128,6 +1217,9 @@ export function getCapytorioBaseFootprint(
   }
   if (variantItemId === 'oil_refinery' || variantItemId === 'nuclear_reactor') {
     return FP_5X5;
+  }
+  if (variantItemId === 'rocket_silo') {
+    return FP_9X9;
   }
   if (
     variantItemId === 'electric_furnace' ||
@@ -1249,7 +1341,7 @@ export const CAPYTORIO_MACHINE_SPECS: Record<CapytorioMachineType, CapytorioMach
     name: 'Inserter',
     shortName: 'Inserter',
     description: 'Swings items from the tile behind it into belts, chests, furnaces, assembling machines, and labs.',
-    powerDemandMw: 0.013,
+    powerDemandMw: 0.0151,
     powerSupplyMw: 0,
     colorHex: 0xf59e0b,
     starterCount: 8,
@@ -1544,6 +1636,8 @@ export interface CapytorioEntityCatalogEntry {
   pumpingSpeed?: number;
   moduleSlots?: number;
   inventorySize?: number;
+  fuelInventorySize?: number;
+  burntInventorySize?: number;
   fluidCapacity?: number;
   maxDistance?: number;
   supplyArea?: number;
