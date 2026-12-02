@@ -1382,52 +1382,90 @@ export class CapytorioStarterTutorialRunner {
       }
     }
 
-    // 3. Verify every surface belt / underground belt tile on the upstream plate belt line
-    const beltPath = item === 'iron_plate' ? this.plan.ironBeltPath : this.plan.copperBeltPath;
-    const tunnels =
-      item === 'iron_plate' ? this.plan.ironBeltTunnels : this.plan.copperBeltTunnels;
-    const tunnelMap = new Map<string, CapytorioDirection>();
-    for (let i = 0; i < tunnels.length; i++) {
-      tunnelMap.set(tileKey(tunnels[i].entry.gx, tunnels[i].entry.gz), tunnels[i].dir);
-      tunnelMap.set(tileKey(tunnels[i].exit.gx, tunnels[i].exit.gz), tunnels[i].dir);
+    // 3. Verify every surface belt / underground belt tile on upstream ore & plate belt lines
+    const beltLinesToVerify: Array<{
+      path: readonly GridCoord[];
+      tunnels: readonly PlannedTunnelPair[];
+      finalDirOverride?: CapytorioDirection;
+    }> = [];
+    if (item === 'iron_plate') {
+      if (this.plan.ironOreBeltPath.length > 0) {
+        beltLinesToVerify.push({
+          path: this.plan.ironOreBeltPath,
+          tunnels: this.plan.ironOreBeltTunnels,
+          finalDirOverride: this.plan.ironSmelterArray?.intakeDir,
+        });
+      }
+      if (this.plan.ironSmelterArray) {
+        for (let bi = 0; bi < this.plan.ironSmelterArray.oreBelts.length; bi++) {
+          const ob = this.plan.ironSmelterArray.oreBelts[bi];
+          beltLinesToVerify.push({
+            path: ob.path,
+            tunnels: [],
+            finalDirOverride: ob.finalDir,
+          });
+        }
+      }
+      beltLinesToVerify.push({
+        path: this.plan.ironBeltPath,
+        tunnels: this.plan.ironBeltTunnels,
+      });
+    } else {
+      beltLinesToVerify.push({
+        path: this.plan.copperBeltPath,
+        tunnels: this.plan.copperBeltTunnels,
+      });
     }
 
-    for (let i = 0; i < beltPath.length; i++) {
-      const pt = beltPath[i];
-      const existing = this.engine.getMachineAt(pt.gx, pt.gz);
-      const tDir = tunnelMap.get(tileKey(pt.gx, pt.gz));
-      const expectedType: CapytorioMachineType = tDir !== undefined ? 'tunnel' : 'belt';
-      if (!existing || existing.type !== expectedType) {
-        if (existing) continue;
-        const k = `b:${expectedType}:${pt.gx},${pt.gz}`;
-        const attempts = this.repairAttemptsByTile.get(k) ?? 0;
-        if (attempts >= 3) continue;
-        this.repairAttemptsByTile.set(k, attempts + 1);
-        let dir: CapytorioDirection = tDir ?? 1;
-        if (tDir === undefined) {
-          const next = beltPath[i + 1];
-          const prev = beltPath[i - 1];
-          if (next && Math.abs(next.gx - pt.gx) + Math.abs(next.gz - pt.gz) === 1) {
-            dir = dirBetweenAdjacent(pt, next);
-          } else if (prev && Math.abs(pt.gx - prev.gx) + Math.abs(pt.gz - prev.gz) === 1) {
-            dir = dirBetweenAdjacent(prev, pt);
+    for (let li = 0; li < beltLinesToVerify.length; li++) {
+      const line = beltLinesToVerify[li];
+      const beltPath = line.path;
+      const tunnels = line.tunnels;
+      const tunnelMap = new Map<string, CapytorioDirection>();
+      for (let i = 0; i < tunnels.length; i++) {
+        tunnelMap.set(tileKey(tunnels[i].entry.gx, tunnels[i].entry.gz), tunnels[i].dir);
+        tunnelMap.set(tileKey(tunnels[i].exit.gx, tunnels[i].exit.gz), tunnels[i].dir);
+      }
+
+      for (let i = 0; i < beltPath.length; i++) {
+        const pt = beltPath[i];
+        const existing = this.engine.getMachineAt(pt.gx, pt.gz);
+        const tDir = tunnelMap.get(tileKey(pt.gx, pt.gz));
+        const expectedType: CapytorioMachineType = tDir !== undefined ? 'tunnel' : 'belt';
+        if (!existing || existing.type !== expectedType) {
+          if (existing) continue;
+          const k = `b:${expectedType}:${pt.gx},${pt.gz}`;
+          const attempts = this.repairAttemptsByTile.get(k) ?? 0;
+          if (attempts >= 3) continue;
+          this.repairAttemptsByTile.set(k, attempts + 1);
+          let dir: CapytorioDirection = tDir ?? 1;
+          if (tDir === undefined) {
+            const next = beltPath[i + 1];
+            const prev = beltPath[i - 1];
+            if (next && Math.abs(next.gx - pt.gx) + Math.abs(next.gz - pt.gz) === 1) {
+              dir = dirBetweenAdjacent(pt, next);
+            } else if (line.finalDirOverride !== undefined && i === beltPath.length - 1) {
+              dir = line.finalDirOverride;
+            } else if (prev && Math.abs(pt.gx - prev.gx) + Math.abs(pt.gz - prev.gz) === 1) {
+              dir = dirBetweenAdjacent(prev, pt);
+            }
           }
+          this.reactiveQueue.unshift({
+            kind: 'repair_machine',
+            build: {
+              kind: 'place_machine',
+              label: expectedType === 'tunnel' ? 'Underground belt' : 'Transport belt',
+              machineType: expectedType,
+              toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[expectedType],
+              gx: pt.gx,
+              gz: pt.gz,
+              dir,
+            },
+            reason: `Upstream self-repair · patching broken ${expectedType === 'tunnel' ? 'underground belt' : 'transport belt'} at (${pt.gx}, ${pt.gz})`,
+            skipChestItem: item,
+          });
+          return true;
         }
-        this.reactiveQueue.unshift({
-          kind: 'repair_machine',
-          build: {
-            kind: 'place_machine',
-            label: expectedType === 'tunnel' ? 'Underground belt' : 'Transport belt',
-            machineType: expectedType,
-            toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[expectedType],
-            gx: pt.gx,
-            gz: pt.gz,
-            dir,
-          },
-          reason: `Upstream self-repair · patching broken ${expectedType === 'tunnel' ? 'underground belt' : 'transport belt'} at (${pt.gx}, ${pt.gz})`,
-          skipChestItem: item,
-        });
-        return true;
       }
     }
 
@@ -2135,6 +2173,24 @@ export class CapytorioStarterTutorialRunner {
 
   private isOrePipelineConnected(ore: 'iron_ore' | 'copper_ore'): boolean {
     if (!this.plan) return false;
+    if (ore === 'iron_ore' && this.plan.ironMiningDrills.length > 0 && this.plan.ironFurnaceTiles.length > 0) {
+      let hasDrill = false;
+      for (let i = 0; i < this.plan.ironMiningDrills.length; i++) {
+        const d = this.plan.ironMiningDrills[i];
+        if (this.engine.getMachineAt(d.gx, d.gz)?.type === 'drill') {
+          hasDrill = true;
+          break;
+        }
+      }
+      if (hasDrill) {
+        for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
+          const f = this.plan.ironFurnaceTiles[i];
+          if (this.engine.getMachineAt(f.gx, f.gz)?.type === 'furnace') {
+            return true;
+          }
+        }
+      }
+    }
     const pairs =
       ore === 'iron_ore' ? this.plan.ironSmelterPairs : this.plan.copperSmelterPairs;
     for (let i = 0; i < pairs.length; i++) {
@@ -2148,15 +2204,53 @@ export class CapytorioStarterTutorialRunner {
     return false;
   }
 
-  private isFurnaceDrainedToBelt(gx: number, gz: number): boolean {
+  private findFurnaceOutputBeltTile(gx: number, gz: number): GridCoord | null {
     const m = this.engine.getMachineAt(gx, gz);
-    if (!m || m.type !== 'furnace') return false;
+    if (!m || m.type !== 'furnace') return null;
     const eject = this.engine.getMachineFrontEjectTile(m);
     const target = this.engine.getMachineAt(eject.targetGx, eject.targetGz);
-    return Boolean(
+    if (
       target &&
-        (target.type === 'belt' || target.type === 'splitter' || target.type === 'tunnel')
-    );
+      (target.type === 'belt' || target.type === 'splitter' || target.type === 'tunnel')
+    ) {
+      return { gx: target.gx, gz: target.gz };
+    }
+    // Check perimeter for an output Inserter unloading this furnace onto a belt/splitter/tunnel
+    const fp = this.engine.getMachineFootprint(m);
+    for (let dx = -1; dx <= fp.width; dx++) {
+      for (let dz = -1; dz <= fp.height; dz++) {
+        const onEdge =
+          (dx === -1 || dx === fp.width) !== (dz === -1 || dz === fp.height);
+        if (!onEdge) continue;
+        const ix = m.gx + dx;
+        const iz = m.gz + dz;
+        const ins = this.engine.getMachineAt(ix, iz);
+        if (!ins || ins.type !== 'inserter') continue;
+        const srcGx = ins.gx - CAPYTORIO_DIR_DX[ins.dir];
+        const srcGz = ins.gz - CAPYTORIO_DIR_DZ[ins.dir];
+        if (
+          srcGx >= m.gx &&
+          srcGx < m.gx + fp.width &&
+          srcGz >= m.gz &&
+          srcGz < m.gz + fp.height
+        ) {
+          const dstGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir];
+          const dstGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir];
+          const dst = this.engine.getMachineAt(dstGx, dstGz);
+          if (
+            dst &&
+            (dst.type === 'belt' || dst.type === 'splitter' || dst.type === 'tunnel')
+          ) {
+            return { gx: dst.gx, gz: dst.gz };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private isFurnaceDrainedToBelt(gx: number, gz: number): boolean {
+    return this.findFurnaceOutputBeltTile(gx, gz) !== null;
   }
 
   private findActiveFurnaceTileFor(plate: 'iron_plate' | 'copper_plate'): GridCoord | null {
@@ -2701,17 +2795,16 @@ export class CapytorioStarterTutorialRunner {
         goal.plateStallSec += scaledDt;
       }
 
-      // Anti-stall recovery for pre-existing player belt-draining furnaces: if a player's furnace
-      // immediately ejects every smelted plate straight onto a belt (leaving furnace outputBuffer at 0),
-      // collect the freshly ejected plates along its immediate output belt instead of freezing at 0/N!
-      if (
-        goal.plateStallSec >= 2.5 &&
-        (furnace.outputBuffer[goal.plate] ?? 0) === 0 &&
-        ejectTarget &&
-        (ejectTarget.type === 'belt' || ejectTarget.type === 'splitter' || ejectTarget.type === 'tunnel')
-      ) {
-        let curGx = ejectTarget.gx;
-        let curGz = ejectTarget.gz;
+      // Anti-stall recovery for belt-draining furnaces (direct-eject or output-inserter): if a furnace
+      // immediately empties every smelted plate onto a belt (leaving furnace outputBuffer at 0),
+      // collect the freshly smelted plates along its immediate output belt instead of freezing at 0/N!
+      const drainBeltStart =
+        goal.plateStallSec >= 2.5 && (furnace.outputBuffer[goal.plate] ?? 0) === 0
+          ? this.findFurnaceOutputBeltTile(furnace.gx, furnace.gz)
+          : null;
+      if (drainBeltStart) {
+        let curGx = drainBeltStart.gx;
+        let curGz = drainBeltStart.gz;
         const visited = new Set<string>();
         for (let step = 0; step < 10 && nowHave < goal.targetPocketCount; step++) {
           const k = tileKey(curGx, curGz);

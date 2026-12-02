@@ -199,17 +199,22 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
           ),
         `Seed ${seed}: Phase 1 must build Stone Drill(s) -> Stone Belt -> Stone Iron chest AND belt-fed 3x3 Stone brick Electric furnace -> Brick Belt -> Brick Inserter -> Stone brick Iron chest in one visit`
       );
-      // Verify Phase 2 builds ALL Iron Drill+Electric furnace pairs before laying belts,
-      // and places EXACTLY ONE Iron plate Iron chest (no duplicate Hub chest)!
+      // Verify Phase 2 builds scalable on-patch Iron drills -> Iron ore belt -> separate off-patch
+      // Iron smelting array (zero direct insertion on Iron!) and places EXACTLY ONE Iron plate Iron chest!
       const phase2 = plan.phases[1];
-      const firstBeltIdx = phase2.actions.findIndex((a) => a.kind === 'drag_belt_line');
-      const ironPairsBeforeBelt = phase2.actions
-        .slice(0, firstBeltIdx >= 0 ? firstBeltIdx : phase2.actions.length)
-        .filter((a) => a.kind === 'place_machine' && a.machineType === 'furnace').length;
       assert.equal(
-        ironPairsBeforeBelt,
-        plan.ironSmelterPairs.length,
-        `Seed ${seed}: Phase 2 must build all ${plan.ironSmelterPairs.length} Iron Electric furnaces before laying belts`
+        phase2.id,
+        'iron_mining_and_smelting',
+        `Seed ${seed}: Phase 2 should be iron_mining_and_smelting, got ${phase2.id}`
+      );
+      const firstBeltIdx = phase2.actions.findIndex((a) => a.kind === 'drag_belt_line');
+      const ironDrillsBeforeBelt = phase2.actions
+        .slice(0, firstBeltIdx >= 0 ? firstBeltIdx : phase2.actions.length)
+        .filter((a) => a.kind === 'place_machine' && a.machineType === 'drill').length;
+      assert.equal(
+        ironDrillsBeforeBelt,
+        plan.ironMiningDrills.length,
+        `Seed ${seed}: Phase 2 must place all ${plan.ironMiningDrills.length} scalable Iron mining drills before laying the Iron ore belt`
       );
       const phase2Chests = phase2.actions.filter(
         (a) => a.kind === 'place_machine' && a.machineType === 'chest' && a.toolId === 'iron_chest'
@@ -228,7 +233,7 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
       );
       assert.ok(
         canonicalIronChestIdx > firstBeltIdx,
-        `Seed ${seed}: Canonical Iron plate Iron chest must be placed right after the Iron smelter spine belt`
+        `Seed ${seed}: Canonical Iron plate Iron chest must be placed right after the Iron smelter plate belt`
       );
 
       // Verify all 3 required starter resource patches (Iron, Copper, Stone) were discovered
@@ -248,15 +253,68 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         );
       }
 
-      // Verify direct-insertion Iron Drill -> 3x3 Electric furnace pairs (zero ore belts or ore inserters between them!)
-      assert.ok(
-        plan.ironSmelterPairs.length >= 2,
-        `Seed ${seed}: expected >= 2 direct-insertion Iron pairs, got ${plan.ironSmelterPairs.length}`
+      // Verify scalable on-patch Iron mining drills + separate off-patch Iron smelting array (ZERO direct insertion!)
+      assert.equal(
+        plan.ironSmelterPairs.length,
+        0,
+        `Seed ${seed}: Fresh tutorial plan must NOT use direct-insertion Iron drill->furnace pairs`
       );
-      for (const pair of plan.ironSmelterPairs) {
-        const expected = computeDirectInsertionFoundryForDrill(pair.drillGx, pair.drillGz, pair.dir);
-        assert.equal(pair.furnaceGx, expected.furnaceGx, `Seed ${seed}: Iron Electric furnace must directly face Drill`);
-        assert.equal(pair.furnaceGz, expected.furnaceGz, `Seed ${seed}: Iron Electric furnace must directly face Drill`);
+      assert.ok(
+        plan.ironMiningDrills.length >= 2,
+        `Seed ${seed}: expected >= 2 scalable Iron mining drills, got ${plan.ironMiningDrills.length}`
+      );
+      assert.ok(
+        plan.ironSmelterArray !== null,
+        `Seed ${seed}: expected separate off-patch Iron smelting array`
+      );
+      assert.ok(
+        plan.ironOreBeltPath.length >= 2,
+        `Seed ${seed}: expected Iron ore belt connecting mining array to off-patch smelting array`
+      );
+      for (const pt of plan.ironOreBeltPath) {
+        assert.equal(
+          isCapytorioWaterTerrain(sampleCapytorioTerrain(pt.gx, pt.gz)),
+          false,
+          `Seed ${seed}: iron ore surface belt/underground belt tile (${pt.gx},${pt.gz}) must be dry`
+        );
+      }
+      const ironSmelt = plan.ironSmelterArray!;
+      assert.ok(
+        ironSmelt.furnaces.length >= 2,
+        `Seed ${seed}: off-patch Iron smelting array should plan >= 2 Electric furnaces`
+      );
+      assert.equal(
+        ironSmelt.inputInserters.length,
+        ironSmelt.furnaces.length,
+        `Seed ${seed}: every off-patch Iron Electric furnace must have a dedicated ore input Inserter`
+      );
+      assert.equal(
+        ironSmelt.outputInserters.length,
+        ironSmelt.furnaces.length,
+        `Seed ${seed}: every off-patch Iron Electric furnace must have a dedicated plate output Inserter`
+      );
+      // Confirm ZERO Iron Electric furnace tiles overlap iron_ore and zero drills directly insert into a furnace
+      const ironFurnaceTilesSet = new Set<string>();
+      for (const f of ironSmelt.furnaces) {
+        for (let dx = 0; dx < 3; dx++) {
+          for (let dz = 0; dz < 3; dz++) {
+            const tx = f.gx + dx;
+            const tz = f.gz + dz;
+            ironFurnaceTilesSet.add(tileKey(tx, tz));
+            assert.notEqual(
+              engine.getResourceAt(tx, tz)?.resource,
+              'iron_ore',
+              `Seed ${seed}: Iron Electric furnace tile (${tx},${tz}) must sit OFF the Iron ore patch`
+            );
+          }
+        }
+      }
+      for (const d of plan.ironMiningDrills) {
+        assert.equal(
+          ironFurnaceTilesSet.has(tileKey(d.ejectTile.gx, d.ejectTile.gz)),
+          false,
+          `Seed ${seed}: Iron drill at (${d.gx},${d.gz}) must eject onto belt, not directly into a furnace`
+        );
       }
 
       // Verify direct-insertion Copper Drill -> 3x3 Electric furnace pair(s)
@@ -276,8 +334,8 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         3,
         `Seed ${seed}: extendable Gear line should plan 3 Iron gear wheel Assembling machines`
       );
-      const ironPhase = plan.phases.find((p) => p.id === 'iron_direct_smelting');
-      assert.ok(ironPhase, `Seed ${seed}: missing iron_direct_smelting phase`);
+      const ironPhase = plan.phases.find((p) => p.id === 'iron_mining_and_smelting');
+      assert.ok(ironPhase, `Seed ${seed}: missing iron_mining_and_smelting phase`);
       const hasBusSplitter = ironPhase.actions.some(
         (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
       );
@@ -887,21 +945,23 @@ test('CapytorioStarterTutorialRunner: never stalls smelting iron plates when exi
     assert.equal(engine.getPocketItemCount('iron_gear_wheel'), 0);
     assert.equal(engine.getPocketItemCount('stone'), 0);
     assert.ok(engine.getPocketItemCount('electric_furnace') >= 16);
-    for (let i = 0; i < Math.min(2, plan.ironSmelterPairs.length); i++) {
-      const p = plan.ironSmelterPairs[i];
-      engine.placeMachine('electric_mining_drill', p.drillGx, p.drillGz, p.dir);
-      engine.placeMachine('electric_furnace', p.furnaceGx, p.furnaceGz, p.dir);
-    }
-    for (let bi = 0; bi < Math.min(5, plan.ironBeltPath.length); bi++) {
-      const pt = plan.ironBeltPath[bi];
-      const next = plan.ironBeltPath[bi + 1];
-      let dir: 0 | 1 | 2 | 3 = 2;
-      if (next) {
-        const dx = next.gx - pt.gx;
-        const dz = next.gz - pt.gz;
-        dir = dx > 0 ? 1 : dx < 0 ? 3 : dz > 0 ? 2 : 0;
+    const sameSideDrills = plan.ironMiningDrills.filter((d) => d.side === 'left').slice(0, 2);
+    assert.ok(sameSideDrills.length >= 1, 'Expected at least 1 Iron drill on the left row');
+    for (let i = 0; i < sameSideDrills.length; i++) {
+      const d = sameSideDrills[i];
+      const f = computeDirectInsertionFoundryForDrill(d.gx, d.gz, d.dir);
+      engine.placeMachine('electric_mining_drill', d.gx, d.gz, d.dir);
+      engine.placeMachine('electric_furnace', f.furnaceGx, f.furnaceGz, d.dir);
+      for (let bi = 0; bi < 3; bi++) {
+        const dx = d.dir === 1 ? 1 : d.dir === 3 ? -1 : 0;
+        const dz = d.dir === 2 ? 1 : d.dir === 0 ? -1 : 0;
+        engine.placeMachine(
+          'transport_belt',
+          f.ejectTile.gx + dx * bi,
+          f.ejectTile.gz + dz * bi,
+          d.dir
+        );
       }
-      engine.placeMachine('transport_belt', pt.gx, pt.gz, dir);
     }
     // Let the player's furnaces smelt a few iron plates onto the belt
     for (let i = 0; i < 40; i++) engine.step(0.1);
@@ -1236,13 +1296,20 @@ test('CapytorioStarterTutorialRunner: 1000-seed regressions (Seed 184 tunnel non
         assert.equal(seenCopper.has(k), false, `Seed ${seed}: copperBeltPath must not self-intersect at (${pt.gx},${pt.gz})`);
         seenCopper.add(k);
       }
+      const seenIronOre = new Set<string>();
+      for (const pt of plan.ironOreBeltPath) {
+        const k = tileKey(pt.gx, pt.gz);
+        assert.equal(seenIronOre.has(k), false, `Seed ${seed}: ironOreBeltPath must not self-intersect at (${pt.gx},${pt.gz})`);
+        seenIronOre.add(k);
+      }
       // Verify every planned Iron drill resolves first solid ore as iron_ore
-      for (const p of plan.ironSmelterPairs) {
-        const first = engine.findFirstOreInFootprint(p.drillGx, p.drillGz, 3, 3, 'solid');
+      assert.ok(plan.ironMiningDrills.length >= 2, `Seed ${seed}: expected >= 2 Iron mining drills`);
+      for (const d of plan.ironMiningDrills) {
+        const first = engine.findFirstOreInFootprint(d.gx, d.gz, 3, 3, 'solid');
         assert.equal(
           first?.resource,
           'iron_ore',
-          `Seed ${seed}: Iron drill at (${p.drillGx},${p.drillGz}) must mine iron_ore first, got ${first?.resource}`
+          `Seed ${seed}: Iron drill at (${d.gx},${d.gz}) must mine iron_ore first, got ${first?.resource}`
         );
       }
 
@@ -1305,6 +1372,61 @@ test('routeBeltWithTunnels never makes 180-degree U-turns or duplicates tiles ac
         `routeBeltWithTunnels must never make a 180-degree reversal at (${curPt.gx},${curPt.gz})`
       );
     }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron mining columns on-patch and a separate off-patch double-row Iron smelting array with zero direct insertion', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const res = planStarterFactoryForEngine(engine);
+    assert.equal(res.ok, true, `Seed 421337 should plan cleanly: ${res.reason ?? ''}`);
+    const plan = res.plan!;
+
+    assert.equal(plan.ironSmelterPairs.length, 0, 'Fresh plan must never use direct-insertion Iron pairs');
+    assert.equal(plan.ironMiningDrills.length, 4, 'Default seed should plan 4 opposing scalable Iron drills');
+    const leftDrills = plan.ironMiningDrills.filter((d) => d.side === 'left');
+    const rightDrills = plan.ironMiningDrills.filter((d) => d.side === 'right');
+    assert.equal(leftDrills.length, 2, 'Expected 2 drills on left side of Iron ore belt');
+    assert.equal(rightDrills.length, 2, 'Expected 2 drills on right side of Iron ore belt');
+
+    assert.ok(plan.ironSmelterArray, 'Expected separate off-patch Iron smelting array');
+    const smelt = plan.ironSmelterArray!;
+    assert.equal(smelt.layout, 'double_row', 'Default seed should build classic 2-sided double-row Iron smelting column');
+    assert.ok(smelt.splitter, 'Double-row smelting array must split incoming Iron ore onto outer belts via a Splitter');
+    assert.equal(smelt.oreBelts.length, 2, 'Double-row smelting array must run 2 parallel outer Iron ore belts');
+    assert.equal(smelt.furnaces.length, 4, 'Double-row smelting array must place 4 off-patch Electric furnaces');
+    assert.equal(smelt.inputInserters.length, 4, 'Must place 4 explicit Iron ore input Inserters');
+    assert.equal(smelt.outputInserters.length, 4, 'Must place 4 explicit Iron plate output Inserters');
+    assert.equal(smelt.oreOverlap, 0, 'Default seed off-patch Iron smelting array should sit completely off all ore');
+
+    // Verify full runner simulation completes and delivers Iron plates from the off-patch array to the buffer chest
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    runner.setSpeed(4);
+    for (let step = 0; step < 16000; step++) {
+      const st = runner.getStatus();
+      if (st === 'completed' || st === 'blocked' || st === 'paused') break;
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Scalable Iron mining + off-patch smelting tutorial must complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
+    const ironChest = engine.getMachineAt(plan.supplyChests.ironPlate.gx, plan.supplyChests.ironPlate.gz);
+    assert.ok(
+      (ironChest?.outputBuffer.iron_plate ?? 0) >= 1,
+      'Off-patch Iron smelting array must deliver live Iron plates into the buffer chest'
+    );
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
