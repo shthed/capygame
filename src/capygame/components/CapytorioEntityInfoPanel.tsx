@@ -147,7 +147,7 @@ export interface CapytorioEntityInfoPanelProps {
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
   onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
-  recentTools?: string[];
+  selectedTool?: string;
   pocketItems?: Partial<Record<CapytorioItemId, number>>;
   freeBuildMode?: boolean;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
@@ -182,7 +182,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetChestSlotLimit,
   onDepositChestItem,
   onWithdrawChestItem,
-  recentTools = [],
+  selectedTool,
   pocketItems = {},
   freeBuildMode = false,
   onFlushFluidAt,
@@ -1316,12 +1316,22 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           const chestStoredEntries = Object.entries(m.outputBuffer).filter(
                             ([, q]) => (q ?? 0) > 0
                           ) as Array<[CapytorioItemId, number]>;
-                          const quickDepositIds = recentTools.filter((tid) => {
-                            if (!CAPYTORIO_ITEM_CATALOG[tid as CapytorioItemId]) return false;
-                            const have = pocketItems[tid as CapytorioItemId] ?? 0;
-                            const isNonPlaceable = !CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[tid as CapytorioItemId];
-                            return freeBuildMode || have > 0 || isNonPlaceable;
-                          }) as CapytorioItemId[];
+                          const selectedQuickId =
+                            selectedTool &&
+                            selectedTool !== 'mine' &&
+                            selectedTool !== 'demolish' &&
+                            Boolean(CAPYTORIO_ITEM_CATALOG[selectedTool as CapytorioItemId])
+                              ? (selectedTool as CapytorioItemId)
+                              : null;
+                          const selectedQuickMeta = selectedQuickId
+                            ? getCapytorioItemMeta(selectedQuickId)
+                            : null;
+                          const selectedQuickHave = selectedQuickId
+                            ? pocketItems[selectedQuickId] ?? 0
+                            : 0;
+                          const canPutSelected = Boolean(
+                            selectedQuickId && (freeBuildMode || selectedQuickHave > 0)
+                          );
                           const ownedPocketEntries = Object.entries(pocketItems)
                             .filter(
                               ([id, q]) =>
@@ -1359,6 +1369,37 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                 </div>
                               </div>
 
+                              {/* Put currently selected bottom Quick Slot item into Chest */}
+                              {onDepositChestItem && selectedQuickMeta && (
+                                <button
+                                  type="button"
+                                  data-testid="capytorio-info-chest-put-selected"
+                                  disabled={!canPutSelected}
+                                  onClick={() => {
+                                    if (!selectedQuickId || !canPutSelected) return;
+                                    onDepositChestItem(
+                                      m.gx,
+                                      m.gz,
+                                      selectedQuickId,
+                                      resolveQty(selectedQuickId)
+                                    );
+                                  }}
+                                  className={`w-full px-1.5 py-1 rounded-[2px] font-mono text-[8.5px] font-semibold border ${
+                                    canPutSelected
+                                      ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                      : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                  }`}
+                                >
+                                  → Put {selectedQuickMeta.shortName} (
+                                  {selectedQuickHave > 0
+                                    ? selectedQuickHave
+                                    : freeBuildMode
+                                      ? '∞'
+                                      : 0}
+                                  ) into Chest
+                                </button>
+                              )}
+
                               {/* Take specific item from Chest -> Pocket */}
                               {onWithdrawChestItem && chestStoredEntries.length > 0 && (
                                 <div className="space-y-1">
@@ -1391,54 +1432,6 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                           onClick={() =>
                                             onWithdrawChestItem(m.gx, m.gz, id, resolveQty(id))
                                           }
-                                        />
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Put from Quick Slots -> Chest */}
-                              {onDepositChestItem && quickDepositIds.length > 0 && (
-                                <div
-                                  data-testid="capytorio-info-chest-deposit-bar"
-                                  className="space-y-1"
-                                >
-                                  <div className="text-[8px] font-mono text-[#f4b054] uppercase tracking-wide">
-                                    Put from Quick Slots
-                                  </div>
-                                  <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1">
-                                    {quickDepositIds.map((id, idx) => {
-                                      const meta = getCapytorioItemMeta(id);
-                                      const have = pocketItems[id] ?? 0;
-                                      const disabled = !freeBuildMode && have <= 0;
-                                      const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
-                                      const shape =
-                                        meta.shape ??
-                                        resolveCapytorioItemShape(meta.id, meta.category);
-                                      const resolvedColor = placeable?.tintHex
-                                        ? hexToCss(placeable.tintHex)
-                                        : meta.cssColor;
-                                      const hotkey = idx === 9 ? '0' : String(idx + 1);
-                                      return (
-                                        <CapytorioSlotTile
-                                          key={`qdep-${id}`}
-                                          mini
-                                          recentSlot
-                                          hotkey={hotkey}
-                                          testId={`capytorio-info-chest-put-${id}`}
-                                          label={meta.shortName}
-                                          title={`Put ${meta.name} (${have > 0 ? `×${have}` : freeBuildMode ? 'Free' : '×0'}) into chest`}
-                                          count={have > 0 ? have : freeBuildMode ? '∞' : 0}
-                                          dimmed={disabled}
-                                          machineType={placeable?.baseType}
-                                          variantItemId={placeable ? meta.id : undefined}
-                                          itemShape={shape}
-                                          color={resolvedColor}
-                                          onClick={() => {
-                                            if (disabled) return;
-                                            onDepositChestItem(m.gx, m.gz, id, resolveQty(id));
-                                          }}
                                         />
                                       );
                                     })}

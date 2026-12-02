@@ -1642,13 +1642,23 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               const storedEntries = Object.entries(inspected.outputBuffer).filter(
                                 ([, q]) => (q ?? 0) > 0
                               ) as Array<[CapytorioItemId, number]>;
-                              const quickIds = snap.recentTools.filter((tid) => {
-                                if (!CAPYTORIO_ITEM_CATALOG[tid as CapytorioItemId]) return false;
-                                const have = snap.pocketItems[tid as CapytorioItemId] ?? 0;
-                                const isNonPlaceable =
-                                  !CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[tid as CapytorioItemId];
-                                return snap.freeBuildMode || have > 0 || isNonPlaceable;
-                              }) as CapytorioItemId[];
+                              const selectedQuickId =
+                                snap.selectedTool &&
+                                snap.selectedTool !== 'mine' &&
+                                snap.selectedTool !== 'demolish' &&
+                                !isCapytorioFluidId(snap.selectedTool) &&
+                                Boolean(CAPYTORIO_ITEM_CATALOG[snap.selectedTool as CapytorioItemId])
+                                  ? (snap.selectedTool as CapytorioItemId)
+                                  : null;
+                              const selectedQuickMeta = selectedQuickId
+                                ? getCapytorioItemMeta(selectedQuickId)
+                                : null;
+                              const selectedQuickHave = selectedQuickId
+                                ? snap.pocketItems[selectedQuickId] ?? 0
+                                : 0;
+                              const canPutSelectedQuick = Boolean(
+                                selectedQuickId && (snap.freeBuildMode || selectedQuickHave > 0)
+                              );
                               const needle = chestPocketSearch.trim().toLowerCase();
                               const pocketSource =
                                 snap.freeBuildMode && chestPocketShowAll
@@ -1674,12 +1684,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
                               return (
                                 <div className="pt-2 border-t border-[#282b33] space-y-2">
-                                  {/* Transfer Amount Selector */}
+                                  {/* Transfer Amount Selector + Single Put Selected Quick Slot Button */}
                                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
                                     <span className="text-[9px] uppercase tracking-wide text-[#9aa0ac]">
                                       Move Between Chest &amp; Inventory
                                     </span>
-                                    <div className="flex items-center gap-1">
+                                    <div className="flex flex-wrap items-center gap-1">
                                       {(['1', '10', 'stack', 'all'] as const).map((mode) => (
                                         <button
                                           key={mode}
@@ -1701,6 +1711,42 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                 : 'All'}
                                         </button>
                                       ))}
+                                      {onDepositChestItem && (
+                                        <button
+                                          type="button"
+                                          data-testid="capytorio-chest-put-selected"
+                                          disabled={!canPutSelectedQuick}
+                                          onClick={() => {
+                                            if (!selectedQuickId || !canPutSelectedQuick) return;
+                                            onDepositChestItem(
+                                              inspected.gx,
+                                              inspected.gz,
+                                              selectedQuickId,
+                                              resolveQty()
+                                            );
+                                          }}
+                                          title={
+                                            selectedQuickMeta
+                                              ? `Put ${selectedQuickMeta.name} from selected quick slot into chest`
+                                              : 'Select a quick slot at the bottom of the screen to put it into this chest'
+                                          }
+                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
+                                            canPutSelectedQuick
+                                              ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                              : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                          }`}
+                                        >
+                                          {selectedQuickMeta
+                                            ? `→ Put ${selectedQuickMeta.shortName} (${
+                                                selectedQuickHave > 0
+                                                  ? selectedQuickHave
+                                                  : snap.freeBuildMode
+                                                    ? '∞'
+                                                    : 0
+                                              })`
+                                            : '→ Select Quick Slot Below'}
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
 
@@ -1764,87 +1810,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                   return;
                                                 }
                                                 onWithdrawChestItem(
-                                                  inspected.gx,
-                                                  inspected.gz,
-                                                  id,
-                                                  resolveQty()
-                                                );
-                                              }}
-                                            />
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  {/* Put Items from Quick Slots -> Chest */}
-                                  {onDepositChestItem && quickIds.length > 0 && (
-                                    <div
-                                      data-testid="capytorio-chest-deposit-quickbar"
-                                      className="space-y-1"
-                                    >
-                                      <div className="text-[9px] font-mono uppercase tracking-wide text-[#f4b054]">
-                                        Put from Quick Slots into Chest
-                                      </div>
-                                      <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1">
-                                        {quickIds.map((id, idx) => {
-                                          const meta = getCapytorioItemMeta(id);
-                                          const have = snap.pocketItems[id] ?? 0;
-                                          const disabled = !snap.freeBuildMode && have <= 0;
-                                          const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
-                                          const shape =
-                                            meta.shape ??
-                                            resolveCapytorioItemShape(meta.id, meta.category);
-                                          const resolvedColor = placeable?.tintHex
-                                            ? hexToCss(placeable.tintHex)
-                                            : meta.cssColor;
-                                          const hotkey = idx === 9 ? '0' : String(idx + 1);
-                                          const openTip = (el: HTMLElement) =>
-                                            showSlotTooltip(el, {
-                                              title: meta.name,
-                                              subtitle: `Quick Slot [${hotkey}]`,
-                                              machineType: placeable?.baseType,
-                                              variantItemId: placeable ? meta.id : undefined,
-                                              itemShape: shape,
-                                              color: resolvedColor,
-                                              stockCount: have,
-                                              hint: disabled
-                                                ? 'None in pocket'
-                                                : 'Tap Move into Chest · Hold / Alt+Click Capypedia',
-                                            });
-                                          return (
-                                            <CapytorioSlotTile
-                                              key={`modal-qput-${id}`}
-                                              mini
-                                              recentSlot
-                                              hotkey={hotkey}
-                                              suppressNativeTitle
-                                              testId={`capytorio-chest-deposit-quick-${id}`}
-                                              label={meta.shortName}
-                                              title={`Put ${meta.name} into chest`}
-                                              count={have > 0 ? have : snap.freeBuildMode ? '∞' : 0}
-                                              dimmed={disabled}
-                                              machineType={placeable?.baseType}
-                                              variantItemId={placeable ? meta.id : undefined}
-                                              itemShape={shape}
-                                              color={resolvedColor}
-                                              onMouseEnter={(e) => openTip(e.currentTarget)}
-                                              onFocus={(e) => openTip(e.currentTarget)}
-                                              onMouseLeave={hideSlotTooltip}
-                                              onBlur={hideSlotTooltip}
-                                              onLongPress={() => {
-                                                hideSlotTooltip();
-                                                onOpenPedia(meta.id);
-                                              }}
-                                              onClick={(e) => {
-                                                if (e.altKey) {
-                                                  e.preventDefault();
-                                                  hideSlotTooltip();
-                                                  onOpenPedia(meta.id);
-                                                  return;
-                                                }
-                                                if (disabled) return;
-                                                onDepositChestItem(
                                                   inspected.gx,
                                                   inspected.gz,
                                                   id,
@@ -2874,7 +2839,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetChestSlotLimit={onSetChestSlotLimit}
             onDepositChestItem={onDepositChestItem}
             onWithdrawChestItem={onWithdrawChestItem}
-            recentTools={snap.recentTools}
+            selectedTool={snap.selectedTool}
             pocketItems={snap.pocketItems}
             freeBuildMode={snap.freeBuildMode}
             onFlushFluidAt={onFlushFluidAt}
