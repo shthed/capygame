@@ -32,6 +32,7 @@ import {
   computeEffectivePixelRatio,
   computeMouseLookAngles,
   computeVesselOneToOneTransform,
+  computeZoomAdaptiveShadowHalfExtent,
   dampShortestAngle,
   doesSphereBlockPlayerSightline,
   findNextEffectiveMitigationLevel,
@@ -2604,8 +2605,21 @@ export class PlayStyleManager {
   }
 
   private computeDynamicShadowHalfExtent(): number {
-    const camH = Math.max(12, Math.abs(this.camera.position.y));
-    return THREE.MathUtils.clamp(Math.max(88, camH * 1.45), 88, 220);
+    const scale = this.heroCapy?.scale.y || 1.0;
+    const camDistToHero = this.heroCapyBuilt
+      ? Math.hypot(
+          this.camera.position.x - this.heroCapy.position.x,
+          this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
+          this.camera.position.z - this.heroCapy.position.z
+        )
+      : Math.max(12, Math.abs(this.camera.position.y));
+    const camHeight = Math.abs(this.camera.position.y - (this.heroCapy?.position.y ?? 0));
+    const effectiveDist = Math.max(camDistToHero, camHeight);
+    const isSteepOblique =
+      this.currentMode === 'capytorio' &&
+      this.getCapytorioCameraMode() === 'oblique' &&
+      !this.isAnatomyExplorerActive();
+    return computeZoomAdaptiveShadowHalfExtent(effectiveDist, isSteepOblique);
   }
 
   public getUfoFlightPhase(): UfoFlightPhase {
@@ -11880,6 +11894,31 @@ export class PlayStyleManager {
     pose.heartPulse01 = Math.min(1, s1 + s2);
     pose.peristalsisPhase = skel.peristalsisPhase;
     this.updateHeroAnatomyCutawayAndRig(safeDt, pose, false);
+
+    // Keep shadow cascade tightened to macro close-up precision during frozen anatomy inspection
+    const heroGroundY = sampleContiguousGroundY(
+      this.heroCapy.position.x,
+      this.heroCapy.position.z,
+      this.homePool ? _cachedPoolSpec : null,
+      this.physicsBridge?.getSeeSawTiltAngle() ?? 0,
+      this.currentMode
+    );
+    this.gpuEngine.updateLightingAndShadowCascade(
+      safeDt,
+      this.heroCapy.position.x,
+      this.heroCapy.position.y,
+      this.heroCapy.position.z,
+      heroGroundY,
+      this.heroCapy.visible,
+      this.worldEnv.currentNightFactor,
+      this.worldEnv.currentSunDir,
+      this.worldEnv.currentMoonDir,
+      this.worldEnv.activeShadowCaster,
+      this.worldEnv.getDayPhaseLabel(),
+      this.worldEnv.timeOfDayHours,
+      this.worldEnv.currentIblEnvIntensity,
+      this.computeDynamicShadowHalfExtent()
+    );
   }
 
   public exitAnatomyExplorer(restorePreZoom: boolean = true): void {
@@ -11979,10 +12018,10 @@ export class PlayStyleManager {
       this.camera.position.z - this.heroCapy.position.z
     );
     const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
-    if (!this.seamlessZoomActive && (camDistToHero < 4.5 || explorerActive)) {
+    const scaledCamDist = camDistToHero / Math.max(0.5, scale);
+    if (!this.seamlessZoomActive && (scaledCamDist < 9.5 || explorerActive)) {
       this.ensureHeroAnatomyRigLoaded();
     }
-    const scaledCamDist = camDistToHero / Math.max(0.5, scale);
     const effectiveRevealDist = explorerActive
       ? Math.min(scaledCamDist, this.heroAnatomyCameraState.radiusM)
       : scaledCamDist;
@@ -12030,10 +12069,11 @@ export class PlayStyleManager {
       this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
       this.camera.position.z - this.heroCapy.position.z
     );
+    const scaledCamDist = camDistToHero / Math.max(0.5, scale);
     if (
       !this.heroAnatomyCameraState.active &&
       !this.heroAnatomyCutaway.active &&
-      (this.seamlessZoomActive || camDistToHero >= 4.5)
+      (this.seamlessZoomActive || scaledCamDist >= 9.5)
     ) {
       return;
     }

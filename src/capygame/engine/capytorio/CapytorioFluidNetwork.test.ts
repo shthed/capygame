@@ -1081,6 +1081,197 @@ test('pipe_to_ground connects strictly on surfaceDir in all 4 directions for pla
   }
 });
 
+test('Fluid buildings with pass-throughs/inputs (Steam turbines, Boilers, Heat exchangers) auto-connect logically and visually with flanged pipe bridges', async () => {
+  const { CapytorioFluidPipeRenderer } = await import('./CapytorioFluidPipeRenderer.ts');
+
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    steam_turbine: 4,
+    heat_exchanger: 2,
+    boiler: 2,
+    steam_engine: 2,
+    pipe: 4,
+    storage_tank: 2,
+    pump: 2,
+  });
+
+  // 1. Two horizontal 5x3 Steam turbines placed end-to-end (dir=1, 0-tile gap) + a vertical feed pipe on the West
+  const pipeRes = engine.placeMachine('pipe', 9, 11, 0);
+  const turb1 = engine.placeMachine('steam_turbine', 10, 10, 1);
+  const turb2 = engine.placeMachine('steam_turbine', 15, 10, 1);
+  assert.equal(pipeRes.ok, true);
+  assert.equal(turb1.ok, true);
+  assert.equal(turb2.ok, true);
+
+  // 2. Two Boilers placed side-by-side (dir=0, 3x2) sharing water pass-through + a Steam engine directly on North steam port
+  const boil1 = engine.placeMachine('boiler', 10, 20, 0);
+  const boil2 = engine.placeMachine('boiler', 13, 20, 0);
+  const se1 = engine.placeMachine('steam_engine', 10, 15, 0);
+  assert.equal(boil1.ok, true);
+  assert.equal(boil2.ok, true);
+  assert.equal(se1.ok, true);
+
+  engine.ensureFluidNetworkSynced();
+
+  // Verify logical segment merging across pass-throughs
+  const segPipe = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeRes.machine!.id);
+  const segT1 = engine.fluidNetwork.getPrimarySegmentIdForMachine(turb1.machine!.id);
+  const segT2 = engine.fluidNetwork.getPrimarySegmentIdForMachine(turb2.machine!.id);
+  assert.ok(segT1 > 0);
+  assert.equal(segT1, segPipe, 'Pipe must merge into first Steam turbine segment');
+  assert.equal(segT2, segT1, 'Adjacent Steam turbines must auto-connect end-to-end into the same steam segment');
+
+  // Verify steam fed into the pipe supplies BOTH chained Steam turbines
+  engine.fluidNetwork.pushFluidToSegment(segPipe, 'steam', 600, 500);
+  engine.fluidNetwork.step(0.1, Array.from(engine.machines.values()));
+  assert.ok((turb1.machine!.steamSupplyMw ?? 0) > 5.0, 'First Steam turbine must receive 500 C steam');
+  assert.ok((turb2.machine!.steamSupplyMw ?? 0) > 5.0, 'Second chained Steam turbine must receive pass-through 500 C steam');
+
+  // Verify Boiler <-> Boiler water pass-through and Boiler -> Steam engine direct steam link
+  const boil1WaterSeg = engine.fluidNetwork.getMachineBoxSegment(boil1.machine!.id, 0);
+  const boil2WaterSeg = engine.fluidNetwork.getMachineBoxSegment(boil2.machine!.id, 0);
+  assert.ok(boil1WaterSeg && boil2WaterSeg);
+  assert.equal(boil1WaterSeg.segmentId, boil2WaterSeg.segmentId, 'Side-by-side Boilers must auto-connect water pass-throughs');
+  const boil1SteamSeg = engine.fluidNetwork.getMachineBoxSegment(boil1.machine!.id, 1);
+  const se1SteamSeg = engine.fluidNetwork.getMachineBoxSegment(se1.machine!.id, 0);
+  assert.ok(boil1SteamSeg && se1SteamSeg);
+  assert.equal(boil1SteamSeg.segmentId, se1SteamSeg.segmentId, 'Boiler North steam output must auto-connect directly into adjacent Steam engine');
+
+  // Verify connectedBuildingSeams records both building-to-building and pipe-to-building seams
+  const seams = engine.fluidNetwork.getConnectedBuildingSeams();
+  const turbineToTurbineSeam = seams.find(
+    (s) => !s.isPipeA && !s.isPipeB && ((s.ax === 14 && s.bx === 15) || (s.ax === 15 && s.bx === 14))
+  );
+  assert.ok(turbineToTurbineSeam, 'Adjacent Steam turbines must emit a direct building-to-building connector seam');
+  assert.equal(engine.fluidNetwork.isPortConnected(14, 11, 1), true);
+  assert.equal(engine.fluidNetwork.isPortConnected(15, 11, 3), true);
+
+  // Verify CapytorioFluidPipeRenderer renders physical pipe connector arms + central coupler hub/sight-glass across the seam
+  const pipeRenderer = new CapytorioFluidPipeRenderer();
+  try {
+    pipeRenderer.sync(engine, capytorioGridToWorldX(13), capytorioGridToWorldZ(14), 200);
+    const priv = pipeRenderer as unknown as {
+      hubMesh: THREE.InstancedMesh;
+      armMesh: THREE.InstancedMesh;
+      windowMesh: THREE.InstancedMesh;
+      arrowMesh: THREE.InstancedMesh;
+    };
+    // 1 real pipe hub + >= 3 building-to-building central coupler hubs (turb1<->turb2, boil1<->boil2, boil1<->se1)
+    assert.ok(priv.hubMesh.count >= 4, `Expected >= 4 pipe/coupler hubs, got ${priv.hubMesh.count}`);
+    // 1 pipe arm + building-side arms for all connected seams
+    assert.ok(priv.armMesh.count >= 8, `Expected >= 8 pipe/building connector arms, got ${priv.armMesh.count}`);
+    // Connected ports must NOT spawn colliding arrows (only open ports remain)
+    assert.ok(priv.arrowMesh.count <= 6, `Connected seams should suppress redundant port arrows, got ${priv.arrowMesh.count}`);
+  } finally {
+    pipeRenderer.dispose();
+  }
+});
+
+test('Alt-mode renders spaced fluid content indicators on pipe networks, underground pipes, storage tanks, pumps, and steam turbines', async () => {
+  const { populateCapytorioAltBadgeSpec } = await import('../CapytorioMeshBuilder.ts');
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  unlockAllTechs(engine);
+  givePocketItems(engine, {
+    pipe: 12,
+    pipe_to_ground: 2,
+    storage_tank: 1,
+    pump: 1,
+    steam_turbine: 1,
+  });
+
+  // Build a 10-tile horizontal pipe line + underground pipe + storage tank + pump + steam turbine
+  const pipes = [];
+  for (let i = 0; i < 10; i++) {
+    const res = engine.placeMachine('pipe', 10 + i, 10, 0);
+    assert.equal(res.ok, true);
+    pipes.push(res.machine!);
+  }
+  const ugA = engine.placeMachine('pipe_to_ground', 20, 10, 1).machine!; // surface port West -> links to pipe at (19,10)
+  const tank = engine.placeMachine('storage_tank', 10, 14, 0).machine!;
+  const pump = engine.placeMachine('pump', 16, 14, 0).machine!;
+  const turbine = engine.placeMachine('steam_turbine', 24, 10, 1).machine!;
+  const turbFeedPipe = engine.placeMachine('pipe', 23, 11, 0).machine!;
+
+  engine.ensureFluidNetworkSynced();
+
+  const scratch = {
+    key: '',
+    iconKind: 'item' as const,
+    itemShape: 'ore' as const,
+    machineType: '' as const,
+    variantItemId: '',
+    accentCss: '#38bdf8',
+    warn: false,
+    blacklist: false,
+  };
+
+  // 1. Empty pipe network shows NO fluid badge (immediately distinguishes dry vs filled pipes)
+  for (const p of pipes) {
+    assert.equal(populateCapytorioAltBadgeSpec(engine, p, scratch), false);
+  }
+  assert.equal(populateCapytorioAltBadgeSpec(engine, ugA, scratch), false);
+  assert.equal(populateCapytorioAltBadgeSpec(engine, tank, scratch), false);
+
+  // Connected dry Steam turbine shows warn_steam (not coal warn_fuel)
+  assert.equal(populateCapytorioAltBadgeSpec(engine, turbine, scratch), true);
+  assert.equal(scratch.iconKind, 'warn_steam');
+
+  // 2. Fill pipe network with Crude oil -> spaced anchor pipes & underground pipe emit crisp 'fluid' crude_oil badges
+  const pipeSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipes[0].id);
+  engine.fluidNetwork.pushFluidToSegment(pipeSeg, 'crude_oil', 500, 25);
+
+  const anchoredPipes = pipes.filter((p) => populateCapytorioAltBadgeSpec(engine, p, scratch));
+  assert.ok(
+    anchoredPipes.length >= 2 && anchoredPipes.length <= 4,
+    `10-tile pipe run should show 2-4 spaced Alt fluid badges without spam, got ${anchoredPipes.length}`
+  );
+  // Check minimum 4-tile Manhattan spacing between anchors
+  for (let i = 0; i < anchoredPipes.length; i++) {
+    for (let j = i + 1; j < anchoredPipes.length; j++) {
+      const dist = Math.abs(anchoredPipes[i].gx - anchoredPipes[j].gx) + Math.abs(anchoredPipes[i].gz - anchoredPipes[j].gz);
+      assert.ok(dist >= 4, `Pipe Alt anchors must stay >= 4 tiles apart, got ${dist}`);
+    }
+  }
+  assert.equal(populateCapytorioAltBadgeSpec(engine, anchoredPipes[0], scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'crude_oil');
+  assert.equal(scratch.accentCss, CAPYTORIO_FLUID_SPECS.crude_oil.cssColor);
+
+  // Underground pipe shows crude_oil badge too
+  assert.equal(populateCapytorioAltBadgeSpec(engine, ugA, scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'crude_oil');
+
+  // 3. Storage tank with Sulfuric acid shows sulfuric_acid fluid badge
+  const tankSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(tank.id);
+  engine.fluidNetwork.pushFluidToSegment(tankSeg, 'sulfuric_acid', 1000, 25);
+  assert.equal(populateCapytorioAltBadgeSpec(engine, tank, scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'sulfuric_acid');
+  assert.equal(scratch.accentCss, CAPYTORIO_FLUID_SPECS.sulfuric_acid.cssColor);
+
+  // 4. Pump with Petroleum gas in output box shows petroleum_gas fluid badge
+  const pumpOutSeg = engine.fluidNetwork.getMachineBoxSegment(pump.id, 1)!;
+  engine.fluidNetwork.pushFluidToSegment(pumpOutSeg.segmentId, 'petroleum_gas', 100, 25);
+  assert.equal(populateCapytorioAltBadgeSpec(engine, pump, scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'petroleum_gas');
+
+  // 5. Single-tile pipe feeding Steam turbine with Steam always gets an anchor badge AND turbine switches to steam fluid icon
+  const turbSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(turbFeedPipe.id);
+  engine.fluidNetwork.pushFluidToSegment(turbSeg, 'steam', 250, 500);
+  engine.fluidNetwork.step(0.1, Array.from(engine.machines.values()));
+  assert.equal(populateCapytorioAltBadgeSpec(engine, turbFeedPipe, scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'steam');
+  assert.equal(populateCapytorioAltBadgeSpec(engine, turbine, scratch), true);
+  assert.equal(scratch.iconKind, 'fluid');
+  assert.equal(scratch.variantItemId, 'steam');
+});
+
 
 
 

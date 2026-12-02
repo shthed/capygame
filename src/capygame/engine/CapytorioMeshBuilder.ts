@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
@@ -104,7 +105,7 @@ const MAX_SHAPE_ITEM_INSTANCES = 2048;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
-const MAX_ALT_MODE_SPRITES = 256;
+const MAX_ALT_MODE_SPRITES = 384;
 const MAX_VISIBLE_RADIUS_TILES = CAPYTORIO_MIN_VIEW_RADIUS_TILES;
 const BELT_SURFACE_Y = 0.145;
 const INSERTER_UPPER_ARM_LEN = 1.65;
@@ -230,12 +231,15 @@ export function populateCapytorioAltBadgeSpec(
     ) {
       if ((m.steamSupplyMw ?? 0) <= 0.001) {
         out.key = 'warn:nosteam';
-        out.iconKind = 'warn_fuel';
+        out.iconKind = 'warn_steam';
         out.accentCss = '#38bdf8';
         out.warn = true;
         return true;
       }
-      populateAltBadgeForItem('steam', 'gen', false, out);
+      out.key = 'fluid:steam';
+      out.iconKind = 'fluid';
+      out.variantItemId = 'steam';
+      out.accentCss = CAPYTORIO_FLUID_SPECS.steam.cssColor;
       return true;
     }
     if (m.fuelTimer <= 0) {
@@ -248,9 +252,10 @@ export function populateCapytorioAltBadgeSpec(
   }
   if (m.type === 'drill') {
     if (m.variantItemId === 'offshore_pump') {
-      out.key = 'pump:water';
-      out.iconKind = 'water';
-      out.accentCss = '#38bdf8';
+      out.key = 'fluid:water';
+      out.iconKind = 'fluid';
+      out.variantItemId = 'water';
+      out.accentCss = CAPYTORIO_FLUID_SPECS.water.cssColor;
       return true;
     }
     const fp = engine.getMachineFootprint(m);
@@ -333,7 +338,37 @@ export function populateCapytorioAltBadgeSpec(
     return true;
   }
   if (m.type === 'chest') {
+    if (m.variantItemId === 'pipe') {
+      engine.ensureFluidNetworkSynced();
+      if (!engine.fluidNetwork.isPipeAltBadgeAnchor(m.id)) return false;
+      const fluidId = engine.fluidNetwork.getPrimaryFluidIdForMachine(m.id);
+      if (!fluidId) return false;
+      out.key = `fluid:${fluidId}`;
+      out.iconKind = 'fluid';
+      out.variantItemId = fluidId;
+      out.accentCss = CAPYTORIO_FLUID_SPECS[fluidId].cssColor;
+      return true;
+    }
+    if (m.variantItemId === 'pipe_to_ground' || m.variantItemId === 'storage_tank') {
+      engine.ensureFluidNetworkSynced();
+      const fluidId = engine.fluidNetwork.getPrimaryFluidIdForMachine(m.id);
+      if (!fluidId) return false;
+      out.key = `fluid:${fluidId}`;
+      out.iconKind = 'fluid';
+      out.variantItemId = fluidId;
+      out.accentCss = CAPYTORIO_FLUID_SPECS[fluidId].cssColor;
+      return true;
+    }
     if (m.variantItemId === 'pump') {
+      engine.ensureFluidNetworkSynced();
+      const fluidId = engine.fluidNetwork.getActiveFluidIdForMachine(m.id);
+      if (fluidId) {
+        out.key = `fluid:${fluidId}`;
+        out.iconKind = 'fluid';
+        out.variantItemId = fluidId;
+        out.accentCss = CAPYTORIO_FLUID_SPECS[fluidId].cssColor;
+        return true;
+      }
       out.key = 'pump:fluid';
       out.iconKind = 'water';
       out.accentCss = '#38bdf8';
@@ -5743,8 +5778,19 @@ export class Capytorio3DRenderer {
             sprite.material = mat;
           }
           const span = Math.max(fp.width, fp.height);
-          const badgeY = span >= 3 ? 3.55 : span === 2 ? 2.85 : m.type === 'splitter' ? 1.85 : 1.75;
-          const badgeSize = (span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) * subPixelShrink;
+          const isPipeFluid =
+            m.variantItemId === 'pipe' || m.variantItemId === 'pipe_to_ground';
+          const badgeY = isPipeFluid
+            ? 1.48
+            : span >= 3
+              ? 3.55
+              : span === 2
+                ? 2.85
+                : m.type === 'splitter'
+                  ? 1.85
+                  : 1.75;
+          const badgeSize =
+            (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) * subPixelShrink;
           sprite.position.set(wx, badgeY, wz);
           sprite.scale.set(badgeSize, badgeSize, 1);
           sprite.visible = true;

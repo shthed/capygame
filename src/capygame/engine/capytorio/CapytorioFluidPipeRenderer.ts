@@ -446,6 +446,7 @@ export class CapytorioFluidPipeRenderer {
       }
 
       // Fluid port arrows on non-pipe fluid entities when Alt-mode or holding fluid tool
+      // (skip already-connected ports since physical iron pipe couplings visibly bridge them)
       if (showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS) {
         const templates = getMachineFluidBoxTemplates(
           m.type,
@@ -469,6 +470,7 @@ export class CapytorioFluidPipeRenderer {
           for (let pi = 0; pi < tpl.ports.length; pi++) {
             if (arrowCount >= MAX_PORT_ARROWS) break;
             const p = tpl.ports[pi];
+            if (fluidNet.isPortConnected(p.gx, p.gz, p.outDir)) continue;
             const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
             const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
             // Input arrows point INTO the machine (opposite outDir); outputs point OUT along outDir
@@ -483,6 +485,68 @@ export class CapytorioFluidPipeRenderer {
             this.arrowMesh.setColorAt(arrowCount, _color);
             arrowCount++;
           }
+        }
+      }
+    }
+
+    // 3a. Render automatic physical iron pipe couplings across connected fluid building seams
+    //     (e.g. Steam turbine <-> Steam turbine, Boiler <-> Steam engine, Heat exchanger <-> Steam turbine,
+    //      Boiler <-> Boiler, Storage tank <-> Pump, Pipe <-> Steam turbine, etc.)
+    const connectedFluidSeams = fluidNet.getConnectedBuildingSeams();
+    for (let si = 0; si < connectedFluidSeams.length; si++) {
+      const seam = connectedFluidSeams[si];
+      const wxA = capytorioGridToWorldX(seam.ax);
+      const wzA = capytorioGridToWorldZ(seam.az);
+      const dxC = wxA - camX;
+      const dzC = wzA - camZ;
+      if (dxC * dxC + dzC * dzC > maxDistSq) continue;
+
+      const wxB = capytorioGridToWorldX(seam.bx);
+      const wzB = capytorioGridToWorldZ(seam.bz);
+      const seg = fluidNet.getSegmentById(seam.segmentId);
+      const seamFluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+      if (seamFluidId) {
+        _color.setHex(CAPYTORIO_FLUID_SPECS[seamFluidId].colorHex);
+      } else {
+        _color.setHex(0x283545);
+      }
+
+      // Tuck building-side pipe arm 0.24m inward so it seats flush into scaled building plinths/manifolds
+      if (!seam.isPipeA && armCount < MAX_PIPE_ARMS) {
+        _pos.set(wxA - DIR_DX[seam.dirA] * 0.24, 0, wzA - DIR_DZ[seam.dirA] * 0.24);
+        _scale.set(1, 1, 1.2);
+        _mat4.compose(_pos, ARM_QUATS[seam.dirA], _scale);
+        this.armMesh.setMatrixAt(armCount, _mat4);
+        armCount++;
+      }
+      if (!seam.isPipeB && armCount < MAX_PIPE_ARMS) {
+        _pos.set(wxB - DIR_DX[seam.dirB] * 0.24, 0, wzB - DIR_DZ[seam.dirB] * 0.24);
+        _scale.set(1, 1, 1.2);
+        _mat4.compose(_pos, ARM_QUATS[seam.dirB], _scale);
+        this.armMesh.setMatrixAt(armCount, _mat4);
+        armCount++;
+      }
+
+      // On direct building-to-building connections, place a central flanged manifold collar + fluid sight-glass
+      if (!seam.isPipeA && !seam.isPipeB) {
+        const midX = (wxA + wxB) * 0.5;
+        const midZ = (wzA + wzB) * 0.5;
+        if (hubCount < MAX_PIPES) {
+          _pos.set(midX, 0, midZ);
+          _quat.identity();
+          _scale.set(0.84, 0.92, 0.84);
+          _mat4.compose(_pos, _quat, _scale);
+          this.hubMesh.setMatrixAt(hubCount, _mat4);
+          hubCount++;
+        }
+        if (winCount < MAX_FLUID_WINDOWS) {
+          _pos.set(midX, 0.68, midZ);
+          _quat.identity();
+          _scale.set(0.84, 0.92, 0.84);
+          _mat4.compose(_pos, _quat, _scale);
+          this.windowMesh.setMatrixAt(winCount, _mat4);
+          this.windowMesh.setColorAt(winCount, _color);
+          winCount++;
         }
       }
     }

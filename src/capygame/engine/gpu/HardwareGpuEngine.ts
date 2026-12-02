@@ -23,6 +23,7 @@ import {
   computeBloomRenderScale,
   computeEffectivePixelRatio,
   computeTexelSnappedShadowOrigin,
+  quantizeShadowFrustumHalfExtent,
   isLowMemoryEnvironment,
   isMobileEnvironment,
   measureSceneMemoryFootprint,
@@ -929,9 +930,9 @@ export class HardwareGpuEngine {
         ? 1024
         : this.config.qualityPreset === 'ultra'
           ? Math.min(4096, this.maxTextureSize)
-          : this.config.qualityPreset === 'balanced'
+          : this.config.qualityPreset === 'performance'
             ? 1024
-            : 2048;
+            : Math.min(2048, this.maxTextureSize);
 
       if (
         this.sunLight.shadow.mapSize.width !== desiredMapSize ||
@@ -1097,11 +1098,10 @@ export class HardwareGpuEngine {
         this.moonLight.castShadow = casterLight === this.moonLight;
       }
 
-      const clampedHalfExtent = Number.isFinite(shadowFrustumHalfExtent)
-        ? Math.max(48, Math.min(220, Math.round(shadowFrustumHalfExtent / 8) * 8))
-        : 88;
-      const frustumHalfExtent = clampedHalfExtent;
-      const desiredFar = Math.max(480, frustumHalfExtent * 4.5);
+      const frustumHalfExtent = quantizeShadowFrustumHalfExtent(shadowFrustumHalfExtent);
+      const mapRes = Math.max(512, this.activeShadowMapSize || 2048);
+      const texelSizeWorld = (frustumHalfExtent * 2) / mapRes;
+      const desiredFar = Math.max(140, frustumHalfExtent * 4.5);
       const shCam = casterLight.shadow.camera;
       if (shCam.right !== frustumHalfExtent || shCam.far !== desiredFar) {
         shCam.left = -frustumHalfExtent;
@@ -1110,7 +1110,16 @@ export class HardwareGpuEngine {
         shCam.bottom = -frustumHalfExtent;
         shCam.far = desiredFar;
         shCam.updateProjectionMatrix();
-        casterLight.shadow.normalBias = frustumHalfExtent > 110 ? 0.045 : 0.028;
+        casterLight.shadow.normalBias = Math.max(0.005, Math.min(0.045, texelSizeWorld * 0.55));
+        casterLight.shadow.bias = -Math.max(
+          0.00012,
+          Math.min(0.00045, 0.0001 + texelSizeWorld * 0.0025)
+        );
+        casterLight.shadow.radius =
+          frustumHalfExtent <= 16 ? 1.6 : frustumHalfExtent <= 48 ? 2.2 : 2.6;
+        // Re-snap shadow camera immediately onto the new texel grid
+        this.lastSnappedShadowX = Number.NaN;
+        this.lastSnappedShadowZ = Number.NaN;
       }
 
       const chosenDir =
@@ -1123,8 +1132,7 @@ export class HardwareGpuEngine {
         _sunOffsetDir.set(0.44, 0.82, 0.37).normalize();
       }
 
-      const mapRes = Math.max(512, this.activeShadowMapSize || 2048);
-      const lightDist = Math.max(150, frustumHalfExtent * 1.65);
+      const lightDist = Math.max(52, frustumHalfExtent * 1.85);
       const snappedPose = computeTexelSnappedShadowOrigin(
         heroWorldX,
         heroWorldZ,
