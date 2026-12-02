@@ -9,6 +9,8 @@ import {
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
+  doesCapytorioMachineRequireElectricPower,
+  isCapytorioElectricPoleVariant,
 } from '../CapytorioData';
 import {
   getActiveCapytorioMapGen,
@@ -34,6 +36,13 @@ import {
   CapytorioStarterTutorialRunner,
   computeRawMaterialsForItem,
 } from './CapytorioStarterTutorialRunner';
+import {
+  createPlannedPowerNode,
+  pickBestCoveragePole,
+  planMultiTierPoleBridge,
+  type PlannedPowerNode,
+  type TutorialPoleBudget,
+} from './CapytorioTutorialPowerRouter';
 
 function createEngineForSeed(
   seed: number,
@@ -913,5 +922,406 @@ test('CapytorioStarterTutorialRunner: never stalls smelting iron plates when exi
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioTutorialPowerRouter: selects Big poles for long spans, Substations for dense clusters & fallback, Medium poles for 7.4..8.85 gaps, and Small poles on budget exhaustion', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // Pick a wide dry clearing by using a deterministic seed and scanning for a clean corridor
+    const hubNode: PlannedPowerNode = {
+      cx: 0,
+      cz: 0,
+      minGx: -8,
+      maxGx: 8,
+      minGz: -8,
+      maxGz: 8,
+      wireReach: 18,
+      isHub: true,
+    };
+
+    // 1. Long-distance span (> 25 tiles) chooses big_electric_pole
+    const fullBudget: TutorialPoleBudget = {
+      small_electric_pole: Infinity,
+      medium_electric_pole: 8,
+      big_electric_pole: 8,
+      substation: 4,
+    };
+    // Find a dry destination ~42 tiles away from origin
+    let farDry: { gx: number; gz: number } | null = null;
+    for (let gx = 40; gx <= 52 && !farDry; gx++) {
+      for (let gz = -10; gz <= 10 && !farDry; gz++) {
+        if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+          farDry = { gx, gz };
+        }
+      }
+    }
+    assert.ok(farDry, 'Expected a dry destination ~42 tiles east of origin');
+    const longBridge = planMultiTierPoleBridge(
+      engine,
+      [hubNode],
+      farDry.gx,
+      farDry.gz,
+      7.5,
+      new Set<string>(),
+      fullBudget
+    );
+    assert.ok(longBridge && longBridge.length > 0, 'Long-distance bridge must succeed');
+    assert.ok(
+      longBridge.some((p) => p.toolId === 'big_electric_pole'),
+      `Long span (>25 tiles) should use big_electric_pole, got: ${longBridge.map((p) => p.toolId).join(', ')}`
+    );
+
+    // 2. When Big poles are exhausted, Substation bridges wide gaps (> 10 tiles)
+    const subOnlyBudget: TutorialPoleBudget = {
+      small_electric_pole: Infinity,
+      medium_electric_pole: 0,
+      big_electric_pole: 0,
+      substation: 4,
+    };
+    const subBridge = planMultiTierPoleBridge(
+      engine,
+      [hubNode],
+      farDry.gx,
+      farDry.gz,
+      7.5,
+      new Set<string>(),
+      subOnlyBudget
+    );
+    assert.ok(subBridge && subBridge.length > 0, 'Substation fallback bridge must succeed');
+    assert.ok(
+      subBridge.some((p) => p.toolId === 'substation'),
+      `Exhausted Big pole budget should fall back to substation, got: ${subBridge.map((p) => p.toolId).join(', ')}`
+    );
+
+    // 3. Budget depletion gracefully falls back to small_electric_pole
+    const smallOnlyBudget: TutorialPoleBudget = {
+      small_electric_pole: Infinity,
+      medium_electric_pole: 0,
+      big_electric_pole: 0,
+      substation: 0,
+    };
+    const smallBridge = planMultiTierPoleBridge(
+      engine,
+      [hubNode],
+      farDry.gx,
+      farDry.gz,
+      7.5,
+      new Set<string>(),
+      smallOnlyBudget
+    );
+    assert.ok(smallBridge && smallBridge.length > 0, 'Small-only fallback bridge must succeed');
+    assert.ok(
+      smallBridge.every((p) => p.toolId === 'small_electric_pole'),
+      `Small-only budget must emit only small_electric_pole, got: ${smallBridge.map((p) => p.toolId).join(', ')}`
+    );
+
+    // 4. Dense cluster (>= 5 buildings spread over 14x14) picks substation via pickBestCoveragePole
+    let clearCenter: { gx: number; gz: number } | null = null;
+    for (let cx = -30; cx <= 30 && !clearCenter; cx += 2) {
+      for (let cz = -30; cz <= 30 && !clearCenter; cz += 2) {
+        if (Math.hypot(cx, cz) < 10) continue;
+        let allDry = true;
+        for (let dx = -8; dx <= 8 && allDry; dx++) {
+          for (let dz = -8; dz <= 8 && allDry; dz++) {
+            if (isCapytorioWaterTerrain(sampleCapytorioTerrain(cx + dx, cz + dz))) allDry = false;
+          }
+        }
+        if (allDry) clearCenter = { gx: cx, gz: cz };
+      }
+    }
+    assert.ok(clearCenter, 'Expected a 17x17 dry clearing for cluster coverage test');
+    const denseBuildings = [
+      { gx: clearCenter.gx - 7, gz: clearCenter.gz - 7, w: 3, h: 3 },
+      { gx: clearCenter.gx - 7, gz: clearCenter.gz + 4, w: 3, h: 3 },
+      { gx: clearCenter.gx + 4, gz: clearCenter.gz - 7, w: 3, h: 3 },
+      { gx: clearCenter.gx + 4, gz: clearCenter.gz + 4, w: 3, h: 3 },
+      { gx: clearCenter.gx - 1, gz: clearCenter.gz - 7, w: 3, h: 3 },
+      { gx: clearCenter.gx - 1, gz: clearCenter.gz + 4, w: 3, h: 3 },
+    ];
+    const clusterOccupied = new Set<string>();
+    for (const b of denseBuildings) {
+      for (let dx = 0; dx < b.w; dx++) {
+        for (let dz = 0; dz < b.h; dz++) {
+          clusterOccupied.add(tileKey(b.gx + dx, b.gz + dz));
+        }
+      }
+    }
+    const subPick = pickBestCoveragePole(engine, denseBuildings, [hubNode], clusterOccupied, fullBudget);
+    assert.ok(subPick, 'Dense cluster must find a coverage pole');
+    assert.equal(subPick.toolId, 'substation', `Dense 6-building cluster should pick substation, got ${subPick.toolId}`);
+    assert.ok(subPick.coverCount >= 5, `Substation should cover >=5 buildings, got ${subPick.coverCount}`);
+
+    // 5. Medium electric pole directly bridges a 7.4..8.85 gap from an existing Medium pole
+    const medAnchor = createPlannedPowerNode(clearCenter.gx - 9, clearCenter.gz, 'medium_electric_pole');
+    const singleBuilding = [{ gx: clearCenter.gx + 2, gz: clearCenter.gz - 1, w: 3, h: 3 }];
+    const medOccupied = new Set<string>([tileKey(clearCenter.gx - 9, clearCenter.gz)]);
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        medOccupied.add(tileKey(clearCenter.gx + 2 + dx, clearCenter.gz - 1 + dz));
+      }
+    }
+    const medPick = pickBestCoveragePole(engine, singleBuilding, [medAnchor], medOccupied, {
+      small_electric_pole: Infinity,
+      medium_electric_pole: 4,
+      big_electric_pole: 0,
+      substation: 0,
+    });
+    assert.ok(medPick, 'Medium gap test must find a coverage pole');
+    assert.equal(
+      medPick.toolId,
+      'medium_electric_pole',
+      `7.4..8.85 gap should pick medium_electric_pole, got ${medPick.toolId}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: Seed 1593868273 regression completes with 100% power efficiency, 0 unpowered machines, and all 4 output chests live', () => {
+  try {
+    const engine = createEngineForSeed(1593868273, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running', `Seed 1593868273 start failed: ${startSnap.actionDetail}`);
+    runner.setSpeed(4);
+
+    for (let step = 0; step < 16000; step++) {
+      const st = runner.getStatus();
+      if (st === 'completed' || st === 'blocked' || st === 'paused') break;
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    const snap = runner.getSnapshot();
+    assert.equal(
+      snap.status,
+      'completed',
+      `Seed 1593868273 must complete cleanly, got ${snap.status}: ${snap.actionDetail}`
+    );
+    engine.getElectricNetworkSnapshot(1);
+    assert.ok(
+      engine.powerEfficiency >= 1.0,
+      `Seed 1593868273 must have >= 1.0 powerEfficiency, got ${engine.powerEfficiency}`
+    );
+
+    let unpoweredCount = 0;
+    let totalPoles = 0;
+    for (const m of engine.machines.values()) {
+      if (isCapytorioElectricPoleVariant(m.variantItemId)) totalPoles++;
+      if (doesCapytorioMachineRequireElectricPower(m)) {
+        if ((m.powerNetworkId ?? 0) !== 1 || (m.powerSatisfaction01 ?? 0) < 0.99) {
+          unpoweredCount++;
+        }
+      }
+    }
+    assert.equal(unpoweredCount, 0, `Seed 1593868273 must have 0 unpowered electric machines, got ${unpoweredCount}`);
+    assert.ok(totalPoles > 0, 'Seed 1593868273 must place electric poles');
+
+    const plan = runner.getPlan()!;
+    const oc = plan.outputChests;
+    for (let i = 0; i < 600; i++) {
+      const b = engine.getMachineAt(oc.stoneBrick.gx, oc.stoneBrick.gz)?.outputBuffer.stone_brick ?? 0;
+      const g = engine.getMachineAt(oc.ironGear.gx, oc.ironGear.gz)?.outputBuffer.iron_gear_wheel ?? 0;
+      const t = engine.getMachineAt(oc.transportBelt.gx, oc.transportBelt.gz)?.outputBuffer.transport_belt ?? 0;
+      const ins = engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0;
+      if (b >= 1 && g >= 1 && t >= 1 && ins >= 1) break;
+      engine.step(0.1);
+    }
+    assert.ok((engine.getMachineAt(oc.stoneBrick.gx, oc.stoneBrick.gz)?.outputBuffer.stone_brick ?? 0) >= 1, 'Stone brick chest >= 1');
+    assert.ok((engine.getMachineAt(oc.ironGear.gx, oc.ironGear.gz)?.outputBuffer.iron_gear_wheel ?? 0) >= 1, 'Iron gear chest >= 1');
+    assert.ok((engine.getMachineAt(oc.transportBelt.gx, oc.transportBelt.gz)?.outputBuffer.transport_belt ?? 0) >= 1, 'Transport belt chest >= 1');
+    assert.ok((engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0) >= 1, 'Inserter chest >= 1');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: completes cleanly in Free Build Mode with 0 UFO items and 0 pocket items', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    engine.freeBuildMode = true;
+    engine.takeLandingPadItemsToPocket();
+    const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+    for (const k of Object.keys(pocket)) {
+      delete pocket[k];
+    }
+    assert.equal(engine.getLandingPadStoredCount(), 0, 'UFO Landing Pad must start empty');
+    for (const itemId of CAPYTORIO_HOTBAR_ORDER) {
+      assert.equal(engine.getPocketItemCount(itemId), 0, `Pocket ${itemId} must start at 0`);
+    }
+
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running', `Free Build start failed: ${startSnap.actionDetail}`);
+    runner.setSpeed(4);
+
+    for (let step = 0; step < 14000; step++) {
+      const st = runner.getStatus();
+      if (st === 'completed' || st === 'blocked' || st === 'paused') break;
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+
+    const snap = runner.getSnapshot();
+    assert.equal(
+      snap.status,
+      'completed',
+      `Free Build Starter Tutorial must complete, got ${snap.status}: ${snap.actionDetail}`
+    );
+    assert.ok(snap.machinesPlaced >= 40, `Expected >= 40 machines placed, got ${snap.machinesPlaced}`);
+    assert.equal(snap.machinesFromUfo, 0, 'Free Build must skip UFO salvage');
+    assert.equal(snap.machinesCrafted, 0, 'Free Build must skip pocket crafting');
+    assert.equal(snap.oreHandMined, 0, 'Free Build must skip hand-mining');
+
+    engine.getElectricNetworkSnapshot(1);
+    assert.ok(engine.powerEfficiency >= 1.0, `Expected >= 1.0 powerEfficiency, got ${engine.powerEfficiency}`);
+
+    const plan = runner.getPlan()!;
+    const oc = plan.outputChests;
+    for (let i = 0; i < 400; i++) {
+      const b = engine.getMachineAt(oc.stoneBrick.gx, oc.stoneBrick.gz)?.outputBuffer.stone_brick ?? 0;
+      const g = engine.getMachineAt(oc.ironGear.gx, oc.ironGear.gz)?.outputBuffer.iron_gear_wheel ?? 0;
+      const t = engine.getMachineAt(oc.transportBelt.gx, oc.transportBelt.gz)?.outputBuffer.transport_belt ?? 0;
+      const ins = engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0;
+      if (b >= 1 && g >= 1 && t >= 1 && ins >= 1) break;
+      engine.step(0.1);
+    }
+    assert.ok((engine.getMachineAt(oc.stoneBrick.gx, oc.stoneBrick.gz)?.outputBuffer.stone_brick ?? 0) >= 1, 'Free Build Stone brick chest >= 1');
+    assert.ok((engine.getMachineAt(oc.ironGear.gx, oc.ironGear.gz)?.outputBuffer.iron_gear_wheel ?? 0) >= 1, 'Free Build Iron gear chest >= 1');
+    assert.ok((engine.getMachineAt(oc.transportBelt.gx, oc.transportBelt.gz)?.outputBuffer.transport_belt ?? 0) >= 1, 'Free Build Transport belt chest >= 1');
+    assert.ok((engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0) >= 1, 'Free Build Inserter chest >= 1');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: 1000-seed regressions (Seed 184 tunnel non-reversal & Seed 840 center-tile ore purity) produce live Inserters', () => {
+  try {
+    for (const seed of [184, 840]) {
+      const engine = createEngineForSeed(seed, 'default');
+      const hero = { x: 0, z: 4.35 };
+      const runner = new CapytorioStarterTutorialRunner(engine, {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      });
+      const startSnap = runner.start();
+      assert.equal(startSnap.status, 'running', `Seed ${seed} start failed: ${startSnap.actionDetail}`);
+      runner.setSpeed(4);
+
+      const plan = runner.getPlan()!;
+      // Verify no belt path ever visits the same tile twice (prevents tunnel exit 180-deg reversal)
+      const seenCopper = new Set<string>();
+      for (const pt of plan.copperBeltPath) {
+        const k = tileKey(pt.gx, pt.gz);
+        assert.equal(seenCopper.has(k), false, `Seed ${seed}: copperBeltPath must not self-intersect at (${pt.gx},${pt.gz})`);
+        seenCopper.add(k);
+      }
+      // Verify every planned Iron drill resolves first solid ore as iron_ore
+      for (const p of plan.ironSmelterPairs) {
+        const first = engine.findFirstOreInFootprint(p.drillGx, p.drillGz, 3, 3, 'solid');
+        assert.equal(
+          first?.resource,
+          'iron_ore',
+          `Seed ${seed}: Iron drill at (${p.drillGx},${p.drillGz}) must mine iron_ore first, got ${first?.resource}`
+        );
+      }
+
+      for (let step = 0; step < 16000; step++) {
+        const st = runner.getStatus();
+        if (st === 'completed' || st === 'blocked' || st === 'paused') break;
+        stepRunnerSim(engine, runner, hero, 0.05);
+      }
+      assert.equal(runner.getStatus(), 'completed', `Seed ${seed} must complete cleanly`);
+
+      const oc = plan.outputChests;
+      for (let i = 0; i < 600; i++) {
+        const ins = engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0;
+        if (ins >= 1) break;
+        engine.step(0.1);
+      }
+      assert.ok(
+        (engine.getMachineAt(oc.inserter.gx, oc.inserter.gz)?.outputBuffer.inserter ?? 0) >= 1,
+        `Seed ${seed} must deliver >= 1 Inserter to output chest`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioTutorialPowerRouter: planMultiTierPoleBridge enforces small_electric_pole budget exhaustion and finite caps', () => {
+  try {
+    const engine = createEngineForSeed(424242, 'desert_frontier');
+    const start = createPlannedPowerNode(-155, -160, 'small_electric_pole');
+
+    const zeroBudget: TutorialPoleBudget = {
+      small_electric_pole: 0,
+      medium_electric_pole: 0,
+      big_electric_pole: 0,
+      substation: 0,
+    };
+
+    // Already within wire reach must still return [] even with 0/0/0/0 budget
+    const alreadyReachable = planMultiTierPoleBridge(
+      engine,
+      [start],
+      -150,
+      -160,
+      7.5,
+      new Set(),
+      zeroBudget
+    );
+    assert.deepEqual(alreadyReachable, [], 'Already-connected target must return [] even with 0/0/0/0 budget');
+
+    // Out of reach with 0/0/0/0 budget must return null
+    const exhausted = planMultiTierPoleBridge(
+      engine,
+      [start],
+      -125,
+      -160,
+      7.5,
+      new Set(),
+      zeroBudget
+    );
+    assert.equal(exhausted, null, 'Exhausted 0/0/0/0 budget must return null');
+
+    // Finite insufficient small_electric_pole=1 budget across 30 tiles must return null (never exceed budget)
+    const finiteInsufficient: TutorialPoleBudget = {
+      small_electric_pole: 1,
+      medium_electric_pole: 0,
+      big_electric_pole: 0,
+      substation: 0,
+    };
+    const overBudget = planMultiTierPoleBridge(
+      engine,
+      [start],
+      -125,
+      -160,
+      7.5,
+      new Set(),
+      finiteInsufficient
+    );
+    assert.equal(
+      overBudget,
+      null,
+      'Finite small_electric_pole=1 budget over 30 tiles must return null instead of exceeding budget'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
 
 

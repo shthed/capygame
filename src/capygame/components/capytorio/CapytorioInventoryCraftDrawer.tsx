@@ -336,39 +336,51 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
           </div>
 
           {/* Owned vs All Items Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div
-              role="group"
-              aria-label="Inventory items filter"
-              className="inline-flex items-center gap-1"
-            >
-              <button
-                type="button"
-                data-testid="capytorio-inv-filter-owned"
-                aria-pressed={!showAllInventoryItems}
-                onClick={() => setShowAllInventoryItems(false)}
-                className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                  !showAllInventoryItems ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-                }`}
-              >
-                Owned ({unifiedInventory.ownedCount})
-              </button>
-              <button
-                type="button"
-                data-testid="capytorio-inv-filter-all"
-                aria-pressed={showAllInventoryItems}
-                onClick={() => setShowAllInventoryItems(true)}
-                className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                  showAllInventoryItems ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-                }`}
-              >
-                All Items ({unifiedInventory.allCount})
-              </button>
-            </div>
-            <span className="text-[9px] font-mono text-[#8e95a2]">
-              Tap Equip · Hold / Alt+Click Capypedia
-            </span>
-          </div>
+          {(() => {
+            const invNeedle = invSearchQuery.trim();
+            const ownedActive = !invNeedle && !showAllInventoryItems;
+            const allActive = Boolean(invNeedle) || showAllInventoryItems;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Inventory items filter"
+                  className="inline-flex items-center gap-1"
+                >
+                  <button
+                    type="button"
+                    data-testid="capytorio-inv-filter-owned"
+                    aria-pressed={ownedActive}
+                    onClick={() => {
+                      if (invNeedle) setInvSearchQuery('');
+                      setShowAllInventoryItems(false);
+                    }}
+                    className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
+                      ownedActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                    }`}
+                  >
+                    Owned ({unifiedInventory.ownedCount})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="capytorio-inv-filter-all"
+                    aria-pressed={allActive}
+                    onClick={() => setShowAllInventoryItems(true)}
+                    className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
+                      allActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                    }`}
+                  >
+                    All Items ({unifiedInventory.allCount})
+                  </button>
+                </div>
+                <span className="text-[9px] font-mono text-[#8e95a2]">
+                  {invNeedle
+                    ? `${unifiedInventory.entries.length} matches · All items`
+                    : 'Tap Equip · Hold / Alt+Click Capypedia'}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Single Unified Inventory Grid */}
           <div className="flex-1 min-h-0 flex flex-col">
@@ -675,7 +687,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   </button>
                 )}
               </div>
-              {craftGroup !== 'lua' && (
+              {(craftGroup !== 'lua' || Boolean(craftNeedle)) && (
                 <div
                   role="group"
                   aria-label="Crafting recipes filter"
@@ -684,10 +696,12 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   <button
                     type="button"
                     data-testid="capytorio-craft-filter-all"
-                    aria-pressed={!showOnlyCraftable}
+                    aria-pressed={Boolean(craftNeedle) || !showOnlyCraftable}
                     onClick={() => setShowOnlyCraftable(false)}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      !showOnlyCraftable ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      Boolean(craftNeedle) || !showOnlyCraftable
+                        ? FACTORIO_BTN_ACTIVE
+                        : FACTORIO_BTN_IDLE
                     }`}
                   >
                     All ({craftCatalog.totalInViewCount})
@@ -695,10 +709,13 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   <button
                     type="button"
                     data-testid="capytorio-craft-filter-craftable"
-                    aria-pressed={showOnlyCraftable}
-                    onClick={() => setShowOnlyCraftable(true)}
+                    aria-pressed={!craftNeedle && showOnlyCraftable}
+                    onClick={() => {
+                      if (craftNeedle) setCraftSearchQuery('');
+                      setShowOnlyCraftable(true);
+                    }}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      showOnlyCraftable ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      !craftNeedle && showOnlyCraftable ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
                     }`}
                   >
                     Craftable ({craftCatalog.craftableCount})
@@ -925,7 +942,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                           ? 'No craftable items in this category with your current ingredients.'
                           : 'No unlocked recipes in this category.'}
                     </div>
-                    {showOnlyCraftable && (
+                    {showOnlyCraftable && !craftNeedle && (
                       <button
                         type="button"
                         onClick={() => setShowOnlyCraftable(false)}
@@ -943,7 +960,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
           {/* Highlighted / Selected Recipe Name, Ingredients & Craft Action Bar */}
           {highlightedRecipe &&
             detailRecipe &&
-            craftGroup !== 'lua' &&
+            (craftGroup !== 'lua' || Boolean(craftNeedle)) &&
             (() => {
               const shownRecipe = highlightedRecipe;
               const maxCraftable = computeMaxCraftableForRecipe(

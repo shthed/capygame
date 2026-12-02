@@ -671,6 +671,7 @@ export interface CapytorioBlueprintEntry {
   baseType: CapytorioMachineType;
   dir: CapytorioDirection;
   recipeId?: CapytorioRecipeId;
+  recipeQuality?: CapytorioQualityId;
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
@@ -678,6 +679,14 @@ export interface CapytorioBlueprintEntry {
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
   chestSlotLimit?: number | null;
+  manualDepositHold?: boolean;
+  modules?: CapytorioItemId[];
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
+  circuitBehavior?: EntityCircuitBehavior;
+  logisticConfig?: LogisticChestConfig;
 }
 
 export interface CapytorioSavedBlueprint {
@@ -713,6 +722,7 @@ export interface CapytorioMachineUndoSnapshot {
   baseType: CapytorioMachineType;
   dir: CapytorioDirection;
   recipeId?: CapytorioRecipeId;
+  recipeQuality?: CapytorioQualityId;
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
@@ -720,7 +730,14 @@ export interface CapytorioMachineUndoSnapshot {
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
   chestSlotLimit?: number | null;
+  manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
+  circuitBehavior?: EntityCircuitBehavior;
+  logisticConfig?: LogisticChestConfig;
   integrity?: number;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
@@ -1392,6 +1409,7 @@ export class CapytorioFactoryEngine {
         this.placeMachine(toolOrType, gx, gz, dir, recipeId),
       setAssemblerRecipeAt: (gx, gz, recipeId) => this.setAssemblerRecipeAt(gx, gz, recipeId),
       applyConfigSnapshotToMachine: (m, src) => this.applyConfigSnapshotToMachine(m, src),
+      reinstallModulesFromPocket: (m, modules) => this.reinstallModulesFromPocket(m, modules),
     };
 
     this.serializerHost = {
@@ -4689,6 +4707,7 @@ export class CapytorioFactoryEngine {
       baseType: m.type,
       dir: m.dir,
       recipeId: m.recipeId,
+      recipeQuality: m.recipeQuality,
       splitterInputPriority: m.splitterInputPriority,
       splitterOutputPriority: m.splitterOutputPriority,
       splitterFilterItem: m.splitterFilterItem,
@@ -4696,7 +4715,36 @@ export class CapytorioFactoryEngine {
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
       inserterStackLimit: m.inserterStackLimit,
       chestSlotLimit: m.chestSlotLimit,
+      manualDepositHold: m.manualDepositHold,
       modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
+      constantConfig: m.constantConfig
+        ? {
+            enabled: m.constantConfig.enabled,
+            signals: m.constantConfig.signals.map((s) => ({ ...s })),
+          }
+        : undefined,
+      arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
+      deciderConfig: m.deciderConfig
+        ? {
+            conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
+            outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+          }
+        : undefined,
+      selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
+      circuitBehavior: m.circuitBehavior
+        ? {
+            ...m.circuitBehavior,
+            condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+          }
+        : undefined,
+      logisticConfig: m.logisticConfig
+        ? {
+            ...m.logisticConfig,
+            requests: m.logisticConfig.requests
+              ? m.logisticConfig.requests.map((r) => ({ ...r }))
+              : undefined,
+          }
+        : undefined,
       integrity: m.integrity,
       inputBuffer: { ...m.inputBuffer },
       outputBuffer: { ...m.outputBuffer },
@@ -4763,6 +4811,7 @@ export class CapytorioFactoryEngine {
     snap: Pick<
       CapytorioMachineUndoSnapshot,
       | 'recipeId'
+      | 'recipeQuality'
       | 'splitterInputPriority'
       | 'splitterOutputPriority'
       | 'splitterFilterItem'
@@ -4770,10 +4819,20 @@ export class CapytorioFactoryEngine {
       | 'inserterFilters'
       | 'inserterStackLimit'
       | 'chestSlotLimit'
+      | 'manualDepositHold'
+      | 'constantConfig'
+      | 'arithmeticConfig'
+      | 'deciderConfig'
+      | 'selectorConfig'
+      | 'circuitBehavior'
+      | 'logisticConfig'
     >
   ): void {
     if (m.type === 'assembler' && snap.recipeId) {
       m.recipeId = snap.recipeId;
+    }
+    if (snap.recipeQuality !== undefined) {
+      m.recipeQuality = snap.recipeQuality;
     }
     if (m.type === 'splitter') {
       m.splitterInputPriority = snap.splitterInputPriority ?? 'none';
@@ -4787,7 +4846,83 @@ export class CapytorioFactoryEngine {
     }
     if (m.type === 'chest') {
       m.chestSlotLimit = snap.chestSlotLimit ?? null;
+      if (snap.manualDepositHold !== undefined) {
+        m.manualDepositHold = snap.manualDepositHold;
+      }
+      if (snap.logisticConfig) {
+        m.logisticConfig = {
+          ...snap.logisticConfig,
+          requests: snap.logisticConfig.requests
+            ? snap.logisticConfig.requests.map((r) => ({ ...r }))
+            : undefined,
+        };
+      }
     }
+    let circuitTouched = false;
+    if (snap.constantConfig) {
+      m.constantConfig = {
+        enabled: snap.constantConfig.enabled,
+        signals: snap.constantConfig.signals.map((s) => ({ ...s })),
+      };
+      circuitTouched = true;
+    }
+    if (snap.arithmeticConfig) {
+      m.arithmeticConfig = { ...snap.arithmeticConfig };
+      circuitTouched = true;
+    }
+    if (snap.deciderConfig) {
+      m.deciderConfig = {
+        conditions: snap.deciderConfig.conditions.map((c) => ({ ...c })),
+        outputs: snap.deciderConfig.outputs.map((o) => ({ ...o })),
+      };
+      circuitTouched = true;
+    }
+    if (snap.selectorConfig) {
+      m.selectorConfig = { ...snap.selectorConfig };
+      circuitTouched = true;
+    }
+    if (snap.circuitBehavior) {
+      m.circuitBehavior = {
+        ...snap.circuitBehavior,
+        condition: snap.circuitBehavior.condition ? { ...snap.circuitBehavior.condition } : undefined,
+      };
+      circuitTouched = true;
+    }
+    if (circuitTouched) {
+      this.circuitNetwork.markDirty();
+    }
+  }
+
+  private reinstallModulesFromPocket(
+    m: CapytorioMachine,
+    modules?: ReadonlyArray<CapytorioItemId>
+  ): number {
+    if (!modules || modules.length === 0) return 0;
+    const limit = this.getMachineModuleSlotLimit(m);
+    if (limit <= 0) return 0;
+    if (!m.modules) m.modules = [];
+    let installed = 0;
+    for (let i = 0; i < modules.length && m.modules.length < limit; i++) {
+      const modId = modules[i];
+      if (!isCapytorioModuleItem(modId)) continue;
+      if (
+        m.variantItemId === 'beacon' &&
+        (modId.startsWith('productivity_') || modId.startsWith('quality_'))
+      ) {
+        continue;
+      }
+      const consumed = this.consumePocketItem(modId, 1);
+      if (consumed || this.freeBuildMode) {
+        m.modules.push(modId);
+        installed++;
+      }
+    }
+    if (installed > 0) {
+      this.powerDirty = true;
+      this.topologyRevision++;
+      this.recomputePowerMetrics();
+    }
+    return installed;
   }
 
   private restoreMachineSnapshotFromPocket(snap: CapytorioMachineUndoSnapshot): boolean {
@@ -5373,6 +5508,7 @@ export class CapytorioFactoryEngine {
         baseType: m.type,
         dir: m.dir,
         recipeId: m.recipeId,
+        recipeQuality: m.recipeQuality,
         splitterInputPriority: m.splitterInputPriority,
         splitterOutputPriority: m.splitterOutputPriority,
         splitterFilterItem: m.splitterFilterItem,
@@ -5380,6 +5516,36 @@ export class CapytorioFactoryEngine {
         inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
         inserterStackLimit: m.inserterStackLimit,
         chestSlotLimit: m.chestSlotLimit,
+        manualDepositHold: m.manualDepositHold,
+        modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
+        constantConfig: m.constantConfig
+          ? {
+              enabled: m.constantConfig.enabled,
+              signals: m.constantConfig.signals.map((s) => ({ ...s })),
+            }
+          : undefined,
+        arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
+        deciderConfig: m.deciderConfig
+          ? {
+              conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
+              outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+            }
+          : undefined,
+        selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
+        circuitBehavior: m.circuitBehavior
+          ? {
+              ...m.circuitBehavior,
+              condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+            }
+          : undefined,
+        logisticConfig: m.logisticConfig
+          ? {
+              ...m.logisticConfig,
+              requests: m.logisticConfig.requests
+                ? m.logisticConfig.requests.map((r) => ({ ...r }))
+                : undefined,
+            }
+          : undefined,
       });
       if (mode === 'cut') {
         this.undoCutSnapshot.push(this.snapshotMachineForUndo(m));
@@ -5407,6 +5573,31 @@ export class CapytorioFactoryEngine {
     this.clipboardToolState = 'paste';
     this.pasteAnchor = null;
     return { count: entries.length, mode };
+  }
+
+  public moveMachineAt(
+    gx: number,
+    gz: number
+  ): { ok: boolean; label?: string; anchorGx?: number; anchorGz?: number; reason?: string } {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) {
+      return { ok: false, reason: 'No movable building on this tile' };
+    }
+    const fp = this.getMachineFootprint(m);
+    const anchorGx = Math.round((m.gx + m.gx + fp.width - 1) * 0.5);
+    const anchorGz = Math.round((m.gz + m.gz + fp.height - 1) * 0.5);
+    const res = this.captureBlueprint([m], 'cut');
+    if (res.count === 0) {
+      return { ok: false, reason: 'Could not capture building to move' };
+    }
+    this.setBlueprintAnchor(anchorGx, anchorGz);
+    this.clearInspection();
+    return {
+      ok: true,
+      label: this.clipboard?.label,
+      anchorGx,
+      anchorGz,
+    };
   }
 
   public rotateBlueprint90(ccw: boolean = false): boolean {
@@ -5557,6 +5748,16 @@ export class CapytorioFactoryEngine {
       if (take > 0 && this.consumePocketItem(fuelId, take)) {
         m.inputBuffer[fuelId] = curBuf + take;
         loaded += take;
+      }
+    }
+
+    if (loaded === 0 && this.freeBuildMode) {
+      const curBuf = m.inputBuffer.coal ?? 0;
+      const maxFuelBuf = getCapytorioFuelInventoryMaxCount(m, 'coal');
+      const freeTake = Math.min(maxAmount, Math.max(0, maxFuelBuf - curBuf));
+      if (freeTake > 0) {
+        m.inputBuffer.coal = curBuf + freeTake;
+        loaded += freeTake;
       }
     }
 

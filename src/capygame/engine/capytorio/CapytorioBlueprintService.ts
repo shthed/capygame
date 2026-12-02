@@ -73,6 +73,8 @@ export interface CapytorioBlueprintHost {
     m: CapytorioMachine,
     src: Pick<
       CapytorioBlueprintEntry,
+      | 'recipeId'
+      | 'recipeQuality'
       | 'splitterInputPriority'
       | 'splitterOutputPriority'
       | 'splitterFilterItem'
@@ -80,8 +82,19 @@ export interface CapytorioBlueprintHost {
       | 'inserterFilters'
       | 'inserterStackLimit'
       | 'chestSlotLimit'
+      | 'manualDepositHold'
+      | 'constantConfig'
+      | 'arithmeticConfig'
+      | 'deciderConfig'
+      | 'selectorConfig'
+      | 'circuitBehavior'
+      | 'logisticConfig'
     >
   ): void;
+  reinstallModulesFromPocket?(
+    m: CapytorioMachine,
+    modules?: ReadonlyArray<CapytorioItemId>
+  ): number;
 }
 
 export function buildBlueprintLabel(entries: ReadonlyArray<CapytorioBlueprintEntry>): string {
@@ -136,15 +149,50 @@ export function computeBlueprintBounds(entries: ReadonlyArray<CapytorioBlueprint
   };
 }
 
+function cloneBlueprintEntry(e: CapytorioBlueprintEntry): CapytorioBlueprintEntry {
+  return {
+    ...e,
+    inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
+    modules: e.modules ? [...e.modules] : undefined,
+    constantConfig: e.constantConfig
+      ? {
+          enabled: e.constantConfig.enabled,
+          signals: e.constantConfig.signals.map((s) => ({ ...s })),
+        }
+      : undefined,
+    arithmeticConfig: e.arithmeticConfig ? { ...e.arithmeticConfig } : undefined,
+    deciderConfig: e.deciderConfig
+      ? {
+          conditions: e.deciderConfig.conditions.map((c) => ({ ...c })),
+          outputs: e.deciderConfig.outputs.map((o) => ({ ...o })),
+        }
+      : undefined,
+    selectorConfig: e.selectorConfig ? { ...e.selectorConfig } : undefined,
+    circuitBehavior: e.circuitBehavior
+      ? {
+          ...e.circuitBehavior,
+          condition: e.circuitBehavior.condition
+            ? { ...e.circuitBehavior.condition }
+            : undefined,
+        }
+      : undefined,
+    logisticConfig: e.logisticConfig
+      ? {
+          ...e.logisticConfig,
+          requests: e.logisticConfig.requests
+            ? e.logisticConfig.requests.map((r) => ({ ...r }))
+            : undefined,
+        }
+      : undefined,
+  };
+}
+
 export function recordBlueprintToLibrary(
   host: CapytorioBlueprintHost,
   entries: ReadonlyArray<CapytorioBlueprintEntry>,
   sourceMode: 'copy' | 'cut'
 ): CapytorioSavedBlueprint {
-  const clonedEntries = entries.map((e) => ({
-    ...e,
-    inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-  }));
+  const clonedEntries = entries.map(cloneBlueprintEntry);
   const bounds = computeBlueprintBounds(clonedEntries);
   const saved: CapytorioSavedBlueprint = {
     id: `bp_${Date.now().toString(36)}_${host.allocateBlueprintUid()}`,
@@ -174,10 +222,7 @@ export function selectBlueprintFromLibrary(
   if (!found || found.entries.length === 0) return null;
   host.clipboard = {
     mode: 'copy',
-    entries: found.entries.map((e) => ({
-      ...e,
-      inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-    })),
+    entries: found.entries.map(cloneBlueprintEntry),
     canUndoCut: false,
     blueprintId: found.id,
     label: found.label,
@@ -377,6 +422,8 @@ export function evaluateBlueprintPlacementAt(
   const plannedTiles = new Set<string>();
   const results: CapytorioBlueprintPlacementCheck[] = [];
 
+  const isCut = host.clipboard.mode === 'cut';
+
   for (let i = 0; i < host.clipboard.entries.length; i++) {
     const entry = host.clipboard.entries[i];
     const gx = originGx + entry.dx;
@@ -386,7 +433,7 @@ export function evaluateBlueprintPlacementAt(
     const existingAnchor = host.machines.get(key);
     if (existingAnchor) {
       if (
-        (existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) ||
+        (!isCut && existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) ||
         Boolean(host.canFastReplaceChestAt?.(gx, gz, entry.toolId))
       ) {
         results.push({ entry, gx, gz, valid: true });
@@ -483,6 +530,7 @@ export function pasteBlueprintAt(
     );
     if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
       if (
+        !wasCut &&
         existing.type === 'assembler' &&
         entry.baseType === 'assembler' &&
         entry.recipeId &&
@@ -492,12 +540,6 @@ export function pasteBlueprintAt(
           updatedRecipesCount++;
         } else {
           skippedCount++;
-          if (wasCut) {
-            remainingEntries.push(entry);
-            if (host.undoCutSnapshot[i]) {
-              remainingCutSnapshots.push(host.undoCutSnapshot[i]);
-            }
-          }
         }
       } else {
         skippedCount++;
@@ -516,12 +558,10 @@ export function pasteBlueprintAt(
       placedCount++;
       if (entry.baseType === 'assembler' && entry.recipeId) {
         host.setAssemblerRecipeAt(gx, gz, entry.recipeId);
-      } else if (
-        entry.baseType === 'splitter' ||
-        entry.baseType === 'inserter' ||
-        entry.baseType === 'chest'
-      ) {
-        host.applyConfigSnapshotToMachine(placed.machine, entry);
+      }
+      host.applyConfigSnapshotToMachine(placed.machine, entry);
+      if (entry.modules && entry.modules.length > 0) {
+        host.reinstallModulesFromPocket?.(placed.machine, entry.modules);
       }
     } else {
       skippedCount++;

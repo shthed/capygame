@@ -1457,6 +1457,9 @@ export const CAPYTORIO_LANDING_PAD_STORAGE_CAPACITY = 2400;
 export const CAPYTORIO_LANDING_PAD_STARTER_ITEMS: Partial<Record<CapytorioItemId, number>> = {
   electric_furnace: 16,
   small_electric_pole: 36,
+  medium_electric_pole: 8,
+  big_electric_pole: 8,
+  substation: 4,
   iron_plate: 420,
   copper_plate: 140,
   iron_gear_wheel: 200,

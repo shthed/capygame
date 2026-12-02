@@ -140,10 +140,9 @@ export function buildUnifiedInventory(
 
   const needle = options.searchQuery.trim().toLowerCase();
   const entries = unified.filter((entry) => {
-    if (!options.showAllItems && entry.count <= 0) {
-      return false;
+    if (!needle) {
+      return options.showAllItems || entry.count > 0;
     }
-    if (!needle) return true;
     return (
       entry.name.toLowerCase().includes(needle) ||
       entry.shortName.toLowerCase().includes(needle) ||
@@ -217,7 +216,7 @@ export function filterCraftCatalog(
   );
 
   return {
-    recipes: options.showOnlyCraftable ? craftableRecipes : rawRecipes,
+    recipes: !needle && options.showOnlyCraftable ? craftableRecipes : rawRecipes,
     craftableCount: craftableRecipes.length,
     totalInViewCount: rawRecipes.length,
   };

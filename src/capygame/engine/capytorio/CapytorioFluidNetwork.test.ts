@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   CAPYTORIO_FLUID_IDS,
   CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_TILE_SIZE,
   CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   RECIPE_BY_ID,
@@ -14,12 +17,24 @@ import {
   getCapytorioBaseFootprint,
   isCapytorioFluidId,
   readAllCanonicalLuaPacksFromNodeDisk,
+  type CapytorioDirection,
 } from '../CapytorioData.ts';
-import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine.ts';
 import {
+  CapytorioFactoryEngine,
+  DIR_DX,
+  DIR_DZ,
+  capytorioGridToWorldX,
+  capytorioGridToWorldZ,
+} from '../CapytorioFactoryEngine.ts';
+import { Capytorio3DRenderer } from '../CapytorioMeshBuilder.ts';
+import {
+  getMachineFluidBoxTemplates,
   isValidOffshorePumpShoreline,
+  oppositeFluidDir,
+  portEdgeKey,
   resolveOffshorePumpAutoDir,
 } from './CapytorioFluidNetwork.ts';
+import { buildDedicatedVariantModel } from './CapytorioVariantModels.ts';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
 import {
   SMART_DRAG_FOLLOW_DEADZONE_M,
@@ -695,6 +710,377 @@ test('Chests use Factorio stack sizes (100 iron plates, 50 coal) while player po
   assert.equal(autoCollected, 63, 'Default auto-collect picks up items from nearby chest');
   assert.equal(chest.outputBuffer.iron_plate ?? 0, 0);
 });
+
+test('pipe_to_ground 3D elbow aligns with surfaceDir = oppositeFluidDir(dir) and reaches flush across 1.25m boundary in all 4 directions (placed & ghost)', () => {
+  const halfTile = CAPYTORIO_TILE_SIZE * 0.5; // 1.25 m
+  const pipeCenterY = 0.54;
+  const pipeRadius = 0.32;
+
+  const dummyMat = new THREE.MeshStandardMaterial();
+  const geoCache = new Map<string, THREE.BufferGeometry>();
+  const mats: Record<string, THREE.Material> = {};
+  for (const k of [
+    'steelDark',
+    'steelMid',
+    'steelLight',
+    'brass',
+    'copper',
+    'hazardYellow',
+    'cyanGlow',
+    'emeraldGlow',
+    'rubyGlow',
+    'ceramicWhite',
+    'concrete',
+    'rubberDark',
+    'furnaceHearthIdle',
+    'generatorFireboxIdle',
+    'labCoreIdle',
+    'statusLampIdle',
+  ]) {
+    mats[k] = dummyMat;
+  }
+  const ctx = {
+    chamferedBox: (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d),
+    getCachedGeo: (key: string, factory: () => THREE.BufferGeometry) => {
+      let geo = geoCache.get(key);
+      if (!geo) {
+        geo = factory();
+        geoCache.set(key, geo);
+      }
+      return geo;
+    },
+    mergeGeos: (geos: THREE.BufferGeometry[]) =>
+      mergeGeometries(
+        geos.map((g) => (g.index ? g.toNonIndexed() : g)),
+        false
+      )!,
+    mats: mats as unknown as Parameters<typeof buildDedicatedVariantModel>[2]['mats'],
+    accentMat: dummyMat,
+    accentMeshes: [] as THREE.Mesh[],
+  };
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const internal = renderer as unknown as {
+      createCompositeMachineMesh: (type: string, variantItemId?: string) => THREE.Group;
+      createGhostMachineGroup: (type: string, variantItemId?: string) => THREE.Group;
+    };
+
+    const directGroup = new THREE.Group();
+    assert.equal(buildDedicatedVariantModel('pipe_to_ground', directGroup, ctx), true);
+    const placedGroup = internal.createCompositeMachineMesh('chest', 'pipe_to_ground');
+    const ghostGroup = internal.createGhostMachineGroup('chest', 'pipe_to_ground');
+
+    const modelsToVerify: Array<{ label: string; group: THREE.Group }> = [
+      { label: 'buildDedicatedVariantModel', group: directGroup },
+      { label: 'createCompositeMachineMesh', group: placedGroup },
+      { label: 'createGhostMachineGroup', group: ghostGroup },
+    ];
+
+    const v = new THREE.Vector3();
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+
+    for (const dir of [0, 1, 2, 3] as CapytorioDirection[]) {
+      const surfaceDir = oppositeFluidDir(dir);
+      const tpls = getMachineFluidBoxTemplates('chest', 'pipe_to_ground', 10, 10, dir);
+      assert.equal(tpls.length, 1);
+      assert.equal(tpls[0].ports.length, 1);
+      assert.equal(
+        tpls[0].ports[0].outDir,
+        surfaceDir,
+        `Fluid port outDir for pipe_to_ground dir=${dir} must be oppositeFluidDir(dir)=${surfaceDir}`
+      );
+
+      const sDx = DIR_DX[surfaceDir];
+      const sDz = DIR_DZ[surfaceDir];
+      const uDx = DIR_DX[dir];
+      const uDz = DIR_DZ[dir];
+      const rotY = -dir * (Math.PI * 0.5); // exact dirToRotY(dir)
+
+      for (const { label, group } of modelsToVerify) {
+        group.position.set(0, 0, 0);
+        group.rotation.set(0, rotY, 0);
+        group.scale.set(1, 1, 1);
+        group.updateMatrixWorld(true);
+
+        const meshes: THREE.Mesh[] = [];
+        group.traverse((n) => {
+          if (n instanceof THREE.Mesh) meshes.push(n);
+        });
+        assert.equal(meshes.length, 3, `${label} pipe_to_ground must have collar, elbow, hazardRing`);
+        const [collarMesh, elbowMesh] = meshes;
+
+        // 1. Inspect world-space vertices of the elbow + endFlange
+        const posAttr = elbowMesh.geometry.getAttribute('position');
+        assert.ok(posAttr && posAttr.count > 0);
+        let maxAlongSurface = Number.NEGATIVE_INFINITY;
+        let minAlongSurface = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < posAttr.count; i++) {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(elbowMesh.matrixWorld);
+          const proj = v.x * sDx + v.z * sDz;
+          if (proj > maxAlongSurface) maxAlongSurface = proj;
+          if (proj < minAlongSurface) minAlongSurface = proj;
+        }
+        assert.ok(
+          Math.abs(maxAlongSurface - 1.27) <= 0.01 && maxAlongSurface >= halfTile,
+          `${label} dir=${dir}: elbow tip along surfaceDir=${surfaceDir} expected ~1.27m (>= ${halfTile}m), got ${maxAlongSurface.toFixed(4)}m`
+        );
+
+        // Verify the tip ring is level at y = 0.54 (radius 0.32 -> y in [0.22, 0.86]) and centered laterally
+        let tipCount = 0;
+        let tipYMin = Number.POSITIVE_INFINITY;
+        let tipYMax = Number.NEGATIVE_INFINITY;
+        let tipLatMin = Number.POSITIVE_INFINITY;
+        let tipLatMax = Number.NEGATIVE_INFINITY;
+        const perpX = -sDz;
+        const perpZ = sDx;
+        for (let i = 0; i < posAttr.count; i++) {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(elbowMesh.matrixWorld);
+          const proj = v.x * sDx + v.z * sDz;
+          if (proj >= maxAlongSurface - 0.01) {
+            tipCount++;
+            if (v.y < tipYMin) tipYMin = v.y;
+            if (v.y > tipYMax) tipYMax = v.y;
+            const lat = v.x * perpX + v.z * perpZ;
+            if (lat < tipLatMin) tipLatMin = lat;
+            if (lat > tipLatMax) tipLatMax = lat;
+          }
+        }
+        assert.ok(tipCount >= 8, `${label} dir=${dir}: tip ring should have >= 8 vertices`);
+        const tipCenterY = 0.5 * (tipYMin + tipYMax);
+        const tipCenterLat = 0.5 * (tipLatMin + tipLatMax);
+        assert.ok(
+          Math.abs(tipCenterY - pipeCenterY) <= 0.02,
+          `${label} dir=${dir}: elbow tip centerline y expected ${pipeCenterY}m, got ${tipCenterY.toFixed(4)}m`
+        );
+        assert.ok(
+          Math.abs(tipYMax - (pipeCenterY + pipeRadius)) <= 0.02 &&
+            Math.abs(tipYMin - (pipeCenterY - pipeRadius)) <= 0.02,
+          `${label} dir=${dir}: elbow tip y span expected [${(pipeCenterY - pipeRadius).toFixed(2)}, ${(pipeCenterY + pipeRadius).toFixed(2)}], got [${tipYMin.toFixed(3)}, ${tipYMax.toFixed(3)}]`
+        );
+        assert.ok(
+          Math.abs(tipCenterLat) <= 0.01 &&
+            Math.abs(tipLatMax - pipeRadius) <= 0.02 &&
+            Math.abs(tipLatMin + pipeRadius) <= 0.02,
+          `${label} dir=${dir}: elbow tip lateral span expected [-${pipeRadius}, +${pipeRadius}], got [${tipLatMin.toFixed(3)}, ${tipLatMax.toFixed(3)}]`
+        );
+
+        // 2. Verify end flange front face sits flush at exact +1.25m tile boundary (flange crown y = 0.54 + 0.45 = 0.99 > tube top 0.86)
+        let maxFlangeAlongSurface = Number.NEGATIVE_INFINITY;
+        let minFlangeAlongSurface = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < posAttr.count; i++) {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(elbowMesh.matrixWorld);
+          if (v.y > pipeCenterY + 0.40) {
+            const proj = v.x * sDx + v.z * sDz;
+            if (proj > maxFlangeAlongSurface) maxFlangeAlongSurface = proj;
+            if (proj < minFlangeAlongSurface) minFlangeAlongSurface = proj;
+          }
+        }
+        assert.ok(
+          Math.abs(maxFlangeAlongSurface - halfTile) <= 0.01 &&
+            Math.abs(minFlangeAlongSurface - 1.11) <= 0.01,
+          `${label} dir=${dir}: endFlange expected [1.11, 1.25]m along surfaceDir, got [${minFlangeAlongSurface.toFixed(3)}, ${maxFlangeAlongSurface.toFixed(3)}]m`
+        );
+
+        // 3. Verify underground collar sits on the opposite (DIR[dir]) side at +0.24m
+        box.setFromObject(collarMesh);
+        box.getCenter(center);
+        const collarAlongUnderground = center.x * uDx + center.z * uDz;
+        assert.ok(
+          Math.abs(collarAlongUnderground - 0.24) <= 0.02,
+          `${label} dir=${dir}: collar center along underground dir=${dir} expected +0.24m, got ${collarAlongUnderground.toFixed(4)}m`
+        );
+      }
+    }
+  } finally {
+    renderer.dispose();
+    dummyMat.dispose();
+    for (const geo of geoCache.values()) {
+      geo.dispose();
+    }
+  }
+});
+
+test('pipe_to_ground connects strictly on surfaceDir in all 4 directions for placed pipes, computePipePreviewNeighborMask, and blueprint ghost pipes', () => {
+  // 1. All 4 directions: placed pipe_to_ground surrounded by 4 regular pipes + isolated preview mask + ghost-only extraPorts mask
+  for (const dir of [0, 1, 2, 3] as CapytorioDirection[]) {
+    const surfaceDir = oppositeFluidDir(dir);
+
+    // 1a. Isolated placed pipe_to_ground -> verify computePipePreviewNeighborMask at all 4 cardinal neighbors
+    const previewEng = new CapytorioFactoryEngine();
+    givePocketItems(previewEng, { pipe_to_ground: 2, pipe: 10 });
+    const gx = 16;
+    const gz = 16;
+    const ugRes = previewEng.placeMachine('pipe_to_ground', gx, gz, dir);
+    assert.equal(ugRes.ok, true, `Failed to place pipe_to_ground dir=${dir}`);
+    previewEng.ensureFluidNetworkSynced();
+
+    for (const side of [0, 1, 2, 3] as CapytorioDirection[]) {
+      const nx = gx + DIR_DX[side];
+      const nz = gz + DIR_DZ[side];
+      const expectedMask = side === surfaceDir ? 1 << dir : 0;
+      assert.equal(
+        previewEng.fluidNetwork.computePipePreviewNeighborMask(nx, nz),
+        expectedMask,
+        `Placed pipe_to_ground dir=${dir}: preview mask at side=${side} expected ${expectedMask}`
+      );
+    }
+
+    // 1b. Now place 4 regular pipes around pipe_to_ground and verify ONLY surfaceDir pipe connects & shares segment
+    const neighborPipeIds = new Map<CapytorioDirection, number>();
+    for (const side of [0, 1, 2, 3] as CapytorioDirection[]) {
+      const nx = gx + DIR_DX[side];
+      const nz = gz + DIR_DZ[side];
+      const pRes = previewEng.placeMachine('pipe', nx, nz, 0);
+      assert.equal(pRes.ok, true, `Failed to place adjacent pipe side=${side} for dir=${dir}`);
+      neighborPipeIds.set(side, pRes.machine!.id);
+    }
+    previewEng.ensureFluidNetworkSynced();
+
+    const ugSeg = previewEng.fluidNetwork.getPrimarySegmentIdForMachine(ugRes.machine!.id);
+    assert.ok(ugSeg > 0);
+    assert.equal(
+      previewEng.fluidNetwork.getPipeNeighborMask(ugRes.machine!.id),
+      1 << surfaceDir,
+      `pipe_to_ground dir=${dir} should report surface-only neighbor bit ${1 << surfaceDir}`
+    );
+
+    for (const side of [0, 1, 2, 3] as CapytorioDirection[]) {
+      const pid = neighborPipeIds.get(side)!;
+      const mask = previewEng.fluidNetwork.getPipeNeighborMask(pid);
+      const towardUgBit = 1 << oppositeFluidDir(side);
+      const pSeg = previewEng.fluidNetwork.getPrimarySegmentIdForMachine(pid);
+      if (side === surfaceDir) {
+        assert.equal(
+          (mask & towardUgBit) !== 0,
+          true,
+          `dir=${dir}: surface-side pipe (side=${side}) must set bit toward pipe_to_ground`
+        );
+        assert.equal(
+          pSeg,
+          ugSeg,
+          `dir=${dir}: surface-side pipe must share fluid segment with pipe_to_ground`
+        );
+      } else {
+        assert.equal(
+          mask & towardUgBit,
+          0,
+          `dir=${dir}: non-surface pipe (side=${side}) must NOT connect to pipe_to_ground`
+        );
+        assert.notEqual(
+          pSeg,
+          ugSeg,
+          `dir=${dir}: non-surface pipe (side=${side}) must be in a distinct fluid segment`
+        );
+      }
+    }
+
+    // 1c. Blueprint-only pipe_to_ground (nothing placed in world) -> computePipePreviewNeighborMask via extraPorts
+    const emptyEng = new CapytorioFactoryEngine();
+    emptyEng.ensureFluidNetworkSynced();
+    const extraPorts = new Set<string>();
+    const ugTpls = getMachineFluidBoxTemplates('chest', 'pipe_to_ground', gx, gz, dir);
+    for (const tpl of ugTpls) {
+      for (const p of tpl.ports) {
+        extraPorts.add(portEdgeKey(p.gx, p.gz, p.outDir));
+      }
+    }
+    for (const side of [0, 1, 2, 3] as CapytorioDirection[]) {
+      const nx = gx + DIR_DX[side];
+      const nz = gz + DIR_DZ[side];
+      const expectedMask = side === surfaceDir ? 1 << dir : 0;
+      assert.equal(
+        emptyEng.fluidNetwork.computePipePreviewNeighborMask(nx, nz, extraPorts),
+        expectedMask,
+        `Ghost-only pipe_to_ground dir=${dir}: preview mask at side=${side} expected ${expectedMask}`
+      );
+    }
+  }
+
+  // 2. Live Capytorio3DRenderer paste-mode 4-arm ghost pipe parity & blueprint rotation invariance
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const engine = new CapytorioFactoryEngine();
+    givePocketItems(engine, { pipe: 20, pipe_to_ground: 6 });
+
+    // Place pipe_to_ground at (16, 16) dir=1 (East tunnel, West surface opening dir=3)
+    assert.equal(engine.placeMachine('pipe_to_ground', 16, 16, 1).ok, true);
+    engine.ensureFluidNetworkSynced();
+
+    // Case A: Paste two rotated pipe ghosts (entry.dir=2) on West (surface) and East (underground) sides
+    engine.clipboardToolState = 'paste';
+    engine.pasteAnchor = { gx: 15, gz: 16 };
+    engine.clipboard = {
+      mode: 'copy',
+      canUndoCut: false,
+      entries: [
+        { dx: 0, dz: 0, toolId: 'pipe', baseType: 'chest', dir: 2 }, // (15,16): West surface side -> East arm (1) only
+        { dx: 2, dz: 0, toolId: 'pipe', baseType: 'chest', dir: 3 }, // (17,16): East underground side -> 0 arms
+      ],
+    };
+
+    const camX = capytorioGridToWorldX(16);
+    const camZ = capytorioGridToWorldZ(16);
+    renderer.sync(engine, camX, camZ, 0.016, 1.0, true, 26);
+
+    const ghostPoolByType = (
+      renderer as unknown as { ghostPoolByType: Map<string, THREE.Group[]> }
+    ).ghostPoolByType;
+    const pipeGhosts = ghostPoolByType.get('pipe');
+    assert.ok(pipeGhosts && pipeGhosts.length >= 2, 'Two regular pipe ghosts should be pooled');
+
+    const surfaceGhost = pipeGhosts[0];
+    const undergroundGhost = pipeGhosts[1];
+    assert.equal(surfaceGhost.visible, true);
+    assert.equal(surfaceGhost.rotation.y, 0, 'Pipe ghost stays world-aligned regardless of blueprint entry.dir');
+    const surfaceArms = surfaceGhost.userData.pipeGhostArms as THREE.Mesh[];
+    assert.equal(surfaceArms.length, 4);
+    assert.deepEqual(
+      surfaceArms.map((a) => a.visible),
+      [false, true, false, false],
+      'Ghost pipe on West surface side of dir=1 pipe_to_ground must show ONLY East arm (index 1)'
+    );
+
+    assert.equal(undergroundGhost.visible, true);
+    assert.equal(undergroundGhost.rotation.y, 0);
+    const ugArms = undergroundGhost.userData.pipeGhostArms as THREE.Mesh[];
+    assert.deepEqual(
+      ugArms.map((a) => a.visible),
+      [false, false, false, false],
+      'Ghost pipe on East underground side of dir=1 pipe_to_ground must show ZERO arms'
+    );
+
+    // Case B: Blueprint-to-blueprint ghost pipe_to_ground (dir=0, surface South) + ghost pipes on South & North
+    engine.pasteAnchor = { gx: 24, gz: 24 };
+    engine.clipboard = {
+      mode: 'copy',
+      canUndoCut: false,
+      entries: [
+        { dx: 0, dz: 0, toolId: 'pipe_to_ground', baseType: 'chest', dir: 0 }, // surface port South (2)
+        { dx: 0, dz: 1, toolId: 'pipe', baseType: 'chest', dir: 1 }, // South side -> North arm (0) only
+        { dx: 0, dz: -1, toolId: 'pipe', baseType: 'chest', dir: 1 }, // North underground side -> 0 arms
+      ],
+    };
+    renderer.sync(engine, capytorioGridToWorldX(24), capytorioGridToWorldZ(24), 0.016, 2.0, true, 26);
+
+    const bpSurfaceArms = pipeGhosts[0].userData.pipeGhostArms as THREE.Mesh[];
+    const bpUgArms = pipeGhosts[1].userData.pipeGhostArms as THREE.Mesh[];
+    assert.deepEqual(
+      bpSurfaceArms.map((a) => a.visible),
+      [true, false, false, false],
+      'Blueprint ghost pipe on South surface side of ghost pipe_to_ground dir=0 must show ONLY North arm (index 0)'
+    );
+    assert.deepEqual(
+      bpUgArms.map((a) => a.visible),
+      [false, false, false, false],
+      'Blueprint ghost pipe on North underground side of ghost pipe_to_ground dir=0 must show ZERO arms'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

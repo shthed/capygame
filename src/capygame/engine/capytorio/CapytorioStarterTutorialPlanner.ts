@@ -31,6 +31,17 @@ import {
   sampleCapytorioTerrain,
 } from './CapytorioTerrainGen';
 import { isCapytorioMachineSolid } from '../SurfaceCollisionMath';
+import {
+  createPlannedPowerNode,
+  createTutorialPoleBudget,
+  formatTutorialPoleDisplayName,
+  getTutorialPoleCenter,
+  pickBestCoveragePole,
+  planMultiTierPoleBridge,
+  reservePoleFootprint,
+  type PlannedPowerNode,
+  type TutorialElectricPoleId,
+} from './CapytorioTutorialPowerRouter';
 
 export type StarterResourceType = 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
 
@@ -418,25 +429,28 @@ function evaluateDrillOreMatch(
   gz: number,
   targetResource: StarterResourceType
 ): { valid: boolean; matchingTiles: number; totalRichness: number } {
-  let firstSolid: CapytorioItemId | null = null;
+  const firstSolid = engine.findFirstOreInFootprint(gx, gz, 3, 3, 'solid')?.resource ?? null;
+  if (firstSolid !== targetResource) {
+    return { valid: false, matchingTiles: 0, totalRichness: 0 };
+  }
   let matchingTiles = 0;
+  let otherSolidTiles = 0;
   let totalRichness = 0;
   for (let dx = 0; dx < 3; dx++) {
     for (let dz = 0; dz < 3; dz++) {
       const res = engine.getResourceAt(gx + dx, gz + dz);
       if (!res || res.resource === 'crude_oil') continue;
-      if (firstSolid === null) {
-        firstSolid = res.resource;
-      }
       if (res.resource === targetResource) {
         matchingTiles++;
         totalRichness += res.richness;
+      } else {
+        otherSolidTiles++;
       }
     }
   }
   return {
-    valid: firstSolid === targetResource && matchingTiles > 0,
-    matchingTiles,
+    valid: matchingTiles > 0,
+    matchingTiles: Math.max(1, matchingTiles - otherSolidTiles * 3),
     totalRichness,
   };
 }
@@ -1735,13 +1749,31 @@ export function routeBeltWithTunnels(
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
   }
 
-  const startKey = tileKey(start.gx, start.gz);
-  const goalKey = tileKey(goal.gx, goal.gz);
-
   const minGx = Math.min(start.gx, goal.gx) - 48;
   const maxGx = Math.max(start.gx, goal.gx) + 48;
   const minGz = Math.min(start.gz, goal.gz) - 48;
   const maxGz = Math.max(start.gz, goal.gz) + 48;
+  const spanX = maxGx - minGx + 1;
+  const spanZ = maxGz - minGz + 1;
+  const totalCells = spanX * spanZ;
+
+  // Flat typed arrays eliminate per-step string tileKey allocations & Map hashing inside A*
+  const bestG = new Float64Array(totalCells);
+  bestG.fill(Infinity);
+  // 0 = uncomputed, 1 = clear, 2 = blocked
+  const clearCache = new Int8Array(totalCells);
+
+  const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
+  const isClearCached = (gx: number, gz: number, idx: number): boolean => {
+    const cached = clearCache[idx];
+    if (cached !== 0) return cached === 1;
+    const ok = isSurfaceTileClearForBelt(engine, blocked, gx, gz);
+    clearCache[idx] = ok ? 1 : 2;
+    return ok;
+  };
+
+  const startIdx = cellIdx(start.gx, start.gz);
+  const goalIdx = cellIdx(goal.gx, goal.gz);
 
   const open: AStarNode[] = [];
   heapPush(open, {
@@ -1752,15 +1784,16 @@ export function routeBeltWithTunnels(
     f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
     parent: null,
   });
-  const bestG = new Map<string, number>();
-  bestG.set(startKey, 0);
+  bestG[startIdx] = 0;
 
   let expansions = 0;
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = heapPop(open);
+    const curIdx = cellIdx(cur.gx, cur.gz);
+    if (cur.g > bestG[curIdx] + 1e-5) continue;
     expansions++;
 
-    if (cur.gx === goal.gx && cur.gz === goal.gz) {
+    if (curIdx === goalIdx) {
       const reversedNodes: AStarNode[] = [];
       let n: AStarNode | null = cur;
       while (n) {
@@ -1784,24 +1817,39 @@ export function routeBeltWithTunnels(
     }
 
     for (let d = 0; d < 4; d++) {
+      // Never allow a 180-degree U-turn back onto the predecessor tile (especially reversing from
+      // a tunnel's `afterExit` straight back into its own `exit` hood, which halts the belt!).
+      if (cur.dir !== -1 && d === ((cur.dir + 2) & 3)) continue;
+
       const dx = CAPYTORIO_DIR_DX[d];
       const dz = CAPYTORIO_DIR_DZ[d];
       const nx = cur.gx + dx;
       const nz = cur.gz + dz;
       if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
-      const nKey = tileKey(nx, nz);
+      const nIdx = cellIdx(nx, nz);
 
       // 1. Standard surface step
-      const canSurface =
-        nKey === goalKey || isSurfaceTileClearForBelt(engine, blocked, nx, nz);
+      const canSurface = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
       if (canSurface) {
-        const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
-        const ng = cur.g + 1 + turnCost;
-        const prevBest = bestG.get(nKey);
-        if (prevBest === undefined || ng < prevBest - 1e-6) {
-          bestG.set(nKey, ng);
-          const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
-          heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+        let hitsAncestorTunnel = false;
+        for (let anc: AStarNode | null = cur; anc !== null; anc = anc.parent) {
+          if (
+            anc.tunnelFrom &&
+            ((anc.tunnelFrom.entry.gx === nx && anc.tunnelFrom.entry.gz === nz) ||
+              (anc.tunnelFrom.exit.gx === nx && anc.tunnelFrom.exit.gz === nz))
+          ) {
+            hitsAncestorTunnel = true;
+            break;
+          }
+        }
+        if (!hitsAncestorTunnel) {
+          const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
+          const ng = cur.g + 1 + turnCost;
+          if (ng < bestG[nIdx] - 1e-5) {
+            bestG[nIdx] = ng;
+            const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
+            heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+          }
         }
       }
 
@@ -1831,7 +1879,11 @@ export function routeBeltWithTunnels(
               spanValid = false;
               break;
             }
-            if (!isSurfaceTileClearForBelt(engine, blocked, sx, sz)) {
+            const inBounds = sx >= minGx && sx <= maxGx && sz >= minGz && sz <= maxGz;
+            const clear = inBounds
+              ? isClearCached(sx, sz, cellIdx(sx, sz))
+              : isSurfaceTileClearForBelt(engine, blocked, sx, sz);
+            if (!clear) {
               hasObstacle = true;
             }
           }
@@ -1855,21 +1907,35 @@ export function routeBeltWithTunnels(
           }
 
           // Exit hood must sit on a clean dry tile (never on goal itself because tunnel teleports past exit)
-          if (!isSurfaceTileClearForBelt(engine, blocked, exitGx, exitGz)) continue;
-          const afterKey = tileKey(afterGx, afterGz);
-          if (
-            afterKey !== goalKey &&
-            !isSurfaceTileClearForBelt(engine, blocked, afterGx, afterGz)
-          ) {
+          const exitIdx = cellIdx(exitGx, exitGz);
+          if (!isClearCached(exitGx, exitGz, exitIdx)) continue;
+          const afterIdx = cellIdx(afterGx, afterGz);
+          if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) {
             continue;
           }
+
+          let overlapsAncestor = false;
+          for (let anc: AStarNode | null = cur; anc !== null; anc = anc.parent) {
+            if (
+              (anc.gx === exitGx && anc.gz === exitGz) ||
+              (anc.gx === afterGx && anc.gz === afterGz) ||
+              (anc.tunnelFrom &&
+                ((anc.tunnelFrom.entry.gx === exitGx && anc.tunnelFrom.entry.gz === exitGz) ||
+                  (anc.tunnelFrom.exit.gx === exitGx && anc.tunnelFrom.exit.gz === exitGz) ||
+                  (anc.tunnelFrom.entry.gx === afterGx && anc.tunnelFrom.entry.gz === afterGz) ||
+                  (anc.tunnelFrom.exit.gx === afterGx && anc.tunnelFrom.exit.gz === afterGz)))
+            ) {
+              overlapsAncestor = true;
+              break;
+            }
+          }
+          if (overlapsAncestor) continue;
 
           // Mild tunnel preference penalty (cheaper than huge detours, pricier than trivial 1-2 tile detours)
           const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.5 : 0;
           const ng = cur.g + gap + 2 + 4.5 + turnCost;
-          const prevBest = bestG.get(afterKey);
-          if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
-          bestG.set(afterKey, ng);
+          if (ng >= bestG[afterIdx] - 1e-5) continue;
+          bestG[afterIdx] = ng;
 
           const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
           heapPush(open, {
@@ -3575,18 +3641,6 @@ export function planStarterFactoryForEngine(
     reserveActionTiles(allPhaseActionLists[i].list);
   }
 
-  interface PlannedPowerNode {
-    cx: number;
-    cz: number;
-    minGx: number;
-    maxGx: number;
-    minGz: number;
-    maxGz: number;
-    wireReach: number;
-    isHub: boolean;
-  }
-
-  const smallPoleSpec = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole;
   const hubSpec = CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC;
   const tmpPoleBounds: PoleSupplyBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0, cx: 0, cz: 0 };
   computePoleSupplyBounds(
@@ -3622,19 +3676,11 @@ export function planStarterFactoryForEngine(
       maxGz: existingNode.maxSupplyGz,
       wireReach: existingNode.maxWireDistance,
       isHub: false,
+      toolId: (existingNode.variantId as TutorialElectricPoleId) ?? 'small_electric_pole',
     });
   }
 
-  const isPoleTilePlaceable = (gx: number, gz: number): boolean => {
-    const k = tileKey(gx, gz);
-    if (poleOccupiedKeys.has(k)) return false;
-    if (Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 1 && Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 1) {
-      return false;
-    }
-    if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) return false;
-    if (engine.getMachineAt(gx, gz)) return false;
-    return true;
-  };
+  const poleBudget = createTutorialPoleBudget(engine);
 
   const isMachineCoveredByNodes = (gx: number, gz: number, w: number, h: number): boolean => {
     for (let i = 0; i < poweredNodes.length; i++) {
@@ -3650,109 +3696,25 @@ export function planStarterFactoryForEngine(
     targetList: StarterTutorialAction[],
     gx: number,
     gz: number,
+    toolId: TutorialElectricPoleId,
     label: string
   ): PlannedPowerNode => {
-    poleOccupiedKeys.add(tileKey(gx, gz));
-    computePoleSupplyBounds(gx, gz, 1, 1, smallPoleSpec.supplyAreaDistance, tmpPoleBounds);
-    const node: PlannedPowerNode = {
-      cx: gx,
-      cz: gz,
-      minGx: tmpPoleBounds.minGx,
-      maxGx: tmpPoleBounds.maxGx,
-      minGz: tmpPoleBounds.minGz,
-      maxGz: tmpPoleBounds.maxGz,
-      wireReach: smallPoleSpec.maxWireDistance,
-      isHub: false,
-    };
+    reservePoleFootprint(poleOccupiedKeys, gx, gz, toolId);
+    if (Number.isFinite(poleBudget[toolId])) {
+      poleBudget[toolId] = Math.max(0, poleBudget[toolId] - 1);
+    }
+    const node = createPlannedPowerNode(gx, gz, toolId);
     poweredNodes.push(node);
     targetList.push({
       kind: 'place_machine',
       label,
       machineType: 'chest',
-      toolId: 'small_electric_pole',
+      toolId,
       gx,
       gz,
       dir: 0,
     });
     return node;
-  };
-
-  const findNearestPoweredNode = (gx: number, gz: number): PlannedPowerNode => {
-    let best = poweredNodes[0];
-    let bestMargin = Infinity;
-    for (let i = 0; i < poweredNodes.length; i++) {
-      const pn = poweredNodes[i];
-      const reach = pn.isHub ? pn.wireReach : Math.min(pn.wireReach, smallPoleSpec.maxWireDistance);
-      const dist = Math.hypot(gx - pn.cx, gz - pn.cz);
-      const excess = dist - reach;
-      if (excess < bestMargin) {
-        bestMargin = excess;
-        best = pn;
-      }
-    }
-    return best;
-  };
-
-  const bridgePowerToTile = (
-    targetList: StarterTutorialAction[],
-    destGx: number,
-    destGz: number,
-    phaseLabel: string
-  ): void => {
-    for (let hop = 0; hop < 14; hop++) {
-      const cur = findNearestPoweredNode(destGx, destGz);
-      const reach = cur.isHub ? cur.wireReach : Math.min(cur.wireReach, smallPoleSpec.maxWireDistance);
-      const dist = Math.hypot(destGx - cur.cx, destGz - cur.cz);
-      if (dist <= reach - 0.1) return;
-
-      // Pick the reachable dry tile within `reach - 0.15` of `cur` that gets closest to `(destGx, destGz)`
-      const maxR = Math.floor(reach);
-      let bestGx = 0;
-      let bestGz = 0;
-      let bestDestDist = dist - 0.5;
-      let found = false;
-      const idealStep = Math.min(dist, reach - 0.35);
-      const idealX = Math.round(cur.cx + ((destGx - cur.cx) / dist) * idealStep);
-      const idealZ = Math.round(cur.cz + ((destGz - cur.cz) / dist) * idealStep);
-
-      // Fast search around ideal step first, then full reachable disk
-      for (let rad = 0; rad <= 3 && !found; rad++) {
-        for (let dx = -rad; dx <= rad; dx++) {
-          for (let dz = -rad; dz <= rad; dz++) {
-            const tx = idealX + dx;
-            const tz = idealZ + dz;
-            if (Math.hypot(tx - cur.cx, tz - cur.cz) > reach - 0.12) continue;
-            if (!isPoleTilePlaceable(tx, tz)) continue;
-            const dDest = Math.hypot(destGx - tx, destGz - tz);
-            if (dDest < bestDestDist) {
-              bestDestDist = dDest;
-              bestGx = tx;
-              bestGz = tz;
-              found = true;
-            }
-          }
-        }
-      }
-      if (!found) {
-        for (let dx = -maxR; dx <= maxR; dx++) {
-          for (let dz = -maxR; dz <= maxR; dz++) {
-            const tx = Math.round(cur.cx) + dx;
-            const tz = Math.round(cur.cz) + dz;
-            if (Math.hypot(tx - cur.cx, tz - cur.cz) > reach - 0.12) continue;
-            if (!isPoleTilePlaceable(tx, tz)) continue;
-            const dDest = Math.hypot(destGx - tx, destGz - tz);
-            if (dDest < bestDestDist) {
-              bestDestDist = dDest;
-              bestGx = tx;
-              bestGz = tz;
-              found = true;
-            }
-          }
-        }
-      }
-      if (!found) return;
-      addPlannedPole(targetList, bestGx, bestGz, `Wiring Small electric pole to ${phaseLabel}`);
-    }
   };
 
   for (let pIdx = 0; pIdx < allPhaseActionLists.length; pIdx++) {
@@ -3799,71 +3761,61 @@ export function planStarterFactoryForEngine(
       }
     }
 
-    for (let guard = 0; guard < 16; guard++) {
+    for (let guard = 0; guard < 18; guard++) {
       const uncovered = electricBuildings.filter((b) => !isMachineCoveredByNodes(b.gx, b.gz, b.w, b.h));
       if (uncovered.length === 0) break;
 
-      // Greedy set-cover: pick the clear dry 1x1 pole tile around the first uncovered building that covers the most uncovered buildings
-      const seedB = uncovered[0];
-      let bestGx = 0;
-      let bestGz = 0;
-      let bestScore = -Infinity;
-      let foundPole = false;
-      const minCandX = seedB.gx - 2;
-      const maxCandX = seedB.gx + seedB.w - 1 + 2;
-      const minCandZ = seedB.gz - 2;
-      const maxCandZ = seedB.gz + seedB.h - 1 + 2;
+      const bestPole = pickBestCoveragePole(
+        engine,
+        uncovered,
+        poweredNodes,
+        poleOccupiedKeys,
+        poleBudget
+      );
+      if (!bestPole) break;
 
-      for (let tx = minCandX; tx <= maxCandX; tx++) {
-        for (let tz = minCandZ; tz <= maxCandZ; tz++) {
-          if (!isPoleTilePlaceable(tx, tz)) continue;
-          computePoleSupplyBounds(tx, tz, 1, 1, smallPoleSpec.supplyAreaDistance, tmpPoleBounds);
-          if (
-            !doesFootprintOverlapSupplyBounds(
-              seedB.gx,
-              seedB.gz,
-              seedB.w,
-              seedB.h,
-              tmpPoleBounds.minGx,
-              tmpPoleBounds.maxGx,
-              tmpPoleBounds.minGz,
-              tmpPoleBounds.maxGz
-            )
-          ) {
-            continue;
-          }
-          let coverCount = 0;
-          for (let u = 0; u < uncovered.length; u++) {
-            const ub = uncovered[u];
-            if (
-              doesFootprintOverlapSupplyBounds(
-                ub.gx,
-                ub.gz,
-                ub.w,
-                ub.h,
-                tmpPoleBounds.minGx,
-                tmpPoleBounds.maxGx,
-                tmpPoleBounds.minGz,
-                tmpPoleBounds.maxGz
-              )
-            ) {
-              coverCount++;
-            }
-          }
-          const near = findNearestPoweredNode(tx, tz);
-          const distNear = Math.hypot(tx - near.cx, tz - near.cz);
-          const score = coverCount * 100 - distNear * 0.5;
-          if (score > bestScore) {
-            bestScore = score;
-            bestGx = tx;
-            bestGz = tz;
-            foundPole = true;
-          }
-        }
+      const destCenter = getTutorialPoleCenter(bestPole.gx, bestPole.gz, bestPole.toolId);
+      const destSpec = CAPYTORIO_ELECTRIC_POLE_SPECS[bestPole.toolId];
+      // Temporarily reserve destination pole footprint & decrement its budget so bridge never overlaps or overspends it
+      const bridgeOccupied = new Set(poleOccupiedKeys);
+      reservePoleFootprint(bridgeOccupied, bestPole.gx, bestPole.gz, bestPole.toolId);
+      const bridgeBudget = {
+        ...poleBudget,
+        [bestPole.toolId]: Number.isFinite(poleBudget[bestPole.toolId])
+          ? Math.max(0, poleBudget[bestPole.toolId] - 1)
+          : Infinity,
+      };
+      const bridge = planMultiTierPoleBridge(
+        engine,
+        poweredNodes,
+        destCenter.cx,
+        destCenter.cz,
+        destSpec.maxWireDistance,
+        bridgeOccupied,
+        bridgeBudget
+      );
+      if (bridge === null) {
+        // Reserve failed tile so next iteration can pick an alternate connected pole site
+        poleOccupiedKeys.add(tileKey(bestPole.gx, bestPole.gz));
+        continue;
       }
-      if (!foundPole) break;
-      bridgePowerToTile(list, bestGx, bestGz, phaseLabel);
-      addPlannedPole(list, bestGx, bestGz, `Placing Small electric pole (${phaseLabel})`);
+      for (let bi = 0; bi < bridge.length; bi++) {
+        const bp = bridge[bi];
+        addPlannedPole(
+          list,
+          bp.gx,
+          bp.gz,
+          bp.toolId,
+          `Wiring ${formatTutorialPoleDisplayName(bp.toolId)} to ${phaseLabel}`
+        );
+      }
+      addPlannedPole(
+        list,
+        bestPole.gx,
+        bestPole.gz,
+        bestPole.toolId,
+        `Placing ${formatTutorialPoleDisplayName(bestPole.toolId)} (${phaseLabel})`
+      );
     }
   }
 

@@ -9,6 +9,7 @@ import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
+  isCapytorioElectricPoleVariant,
   type CapytorioDirection,
 } from '../CapytorioData';
 import {
@@ -104,6 +105,14 @@ function countVariant(engine: CapytorioFactoryEngine, variantId: string): number
   for (const m of engine.machines.values()) {
     const v = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     if (v === variantId) count++;
+  }
+  return count;
+}
+
+function countAllPoles(engine: CapytorioFactoryEngine): number {
+  let count = 0;
+  for (const m of engine.machines.values()) {
+    if (isCapytorioElectricPoleVariant(m.variantItemId)) count++;
   }
   return count;
 }
@@ -276,7 +285,7 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     const boilersBefore = countVariant(engine, 'boiler');
     const enginesBefore = countVariant(engine, 'steam_engine');
     const pumpsBefore = countVariant(engine, 'offshore_pump');
-    const polesBefore = countVariant(engine, 'small_electric_pole');
+    const polesBefore = countAllPoles(engine);
 
     const secondPlan = planCoalPowerTutorialForEngine(engine);
     assert.equal(secondPlan.ok, true);
@@ -289,7 +298,7 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     assert.equal(countVariant(engine, 'boiler'), boilersBefore, 'Must NOT duplicate Boilers');
     assert.equal(countVariant(engine, 'steam_engine'), enginesBefore, 'Must NOT duplicate Steam engines');
     assert.equal(countVariant(engine, 'offshore_pump'), pumpsBefore, 'Must NOT duplicate Offshore pumps');
-    assert.equal(countVariant(engine, 'small_electric_pole'), polesBefore, 'Must NOT add reconnect poles to an already-connected plant');
+    assert.equal(countAllPoles(engine), polesBefore, 'Must NOT add reconnect poles to an already-connected plant');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -451,7 +460,7 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
     const seAnchor = steamEngines[0];
 
     for (const m of engine.machines.values()) {
-      if (m.variantItemId !== 'small_electric_pole') continue;
+      if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
       const distToStation = Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz);
       // Keep station flank poles (within 8 tiles of steam engines), remove relay poles back toward UFO
       if (distToStation > 8) {
@@ -463,8 +472,8 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
     }
 
     // Place a consumer (Assembling machine 1) covered by a remaining station pole so network 2 is an active factory grid
-    const stationPole = Array.from(engine.machines.values()).find(
-      (m) => m.variantItemId === 'small_electric_pole'
+    const stationPole = Array.from(engine.machines.values()).find((m) =>
+      isCapytorioElectricPoleVariant(m.variantItemId)
     );
     assert.ok(stationPole, 'Station must still have its local electric pole');
     engine.addPocketItem('assembling_machine_1', 2);
@@ -479,7 +488,7 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
 
     engine.electricNetwork.markDirty();
     engine.getElectricNetworkSnapshot(1);
-    const polesBefore = countVariant(engine, 'small_electric_pole');
+    const polesBefore = countAllPoles(engine);
 
     // Re-plan and re-run Coal Power Tutorial — MUST NOT try to reconnect the already-connected plant!
     const planRes = planCoalPowerTutorialForEngine(engine);
@@ -495,7 +504,7 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
     const { runner: secondRunner } = runCoalPowerToCompletion(engine, 600);
     assert.equal(secondRunner.getStatus(), 'completed');
     assert.equal(
-      countVariant(engine, 'small_electric_pole'),
+      countAllPoles(engine),
       polesBefore,
       'Must NOT place any reconnect poles when existing Coal Power Plant is already connected'
     );
@@ -749,4 +758,127 @@ test('CapytorioTutorialDirectorBar & PlayStyleManager wire 0.1x/0.5x speeds and 
     'PlayStyleManager/CapytorioPlayController.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
   );
 });
+
+test('CapytorioCoalPowerTutorialRunner: Seed 1593868273 regression builds 3.6 MW plant, reaches 165C steam, and links Main Grid', () => {
+  try {
+    const engine = createEngineForSeed(1593868273, 'default');
+    const { runner } = runCoalPowerToCompletion(engine, 4800);
+    const snap = runner.getSnapshot();
+
+    assert.equal(
+      snap.status,
+      'completed',
+      `Seed 1593868273 Coal Power must complete, got ${snap.status}: ${snap.actionDetail}`
+    );
+    assert.ok(snap.coalPower, 'Snapshot must include coalPower telemetry');
+    assert.ok(
+      snap.coalPower.steamTempC >= 165,
+      `Seed 1593868273 must reach >= 165C steam, got ${snap.coalPower.steamTempC}`
+    );
+    assert.equal(snap.coalPower.gridLinked, true, 'Seed 1593868273 must link Main Grid');
+    assert.equal(snap.coalPower.steamCapacityKw, 3600, 'Seed 1593868273 must have 3600 kW steam capacity');
+    assert.ok(countAllPoles(engine) >= 2, 'Seed 1593868273 must place electric poles');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialRunner: completes cleanly in Free Build Mode with 0 UFO items and 0 pocket items', () => {
+  try {
+    const engine = createEngineForSeed(1042, 'default');
+    engine.freeBuildMode = true;
+    engine.takeLandingPadItemsToPocket();
+    const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+    for (const k of Object.keys(pocket)) {
+      delete pocket[k];
+    }
+    assert.equal(engine.getLandingPadStoredCount(), 0, 'UFO Landing Pad must start empty');
+    assert.equal(engine.getPocketItemCount('coal'), 0, 'Pocket coal must start at 0');
+    assert.equal(engine.getPocketItemCount('iron_plate'), 0, 'Pocket iron_plate must start at 0');
+    assert.equal(engine.getPocketItemCount('boiler'), 0, 'Pocket boiler must start at 0');
+
+    const { runner } = runCoalPowerToCompletion(engine, 4200);
+    const snap = runner.getSnapshot();
+
+    assert.equal(
+      snap.status,
+      'completed',
+      `Free Build Coal Power Tutorial must complete, got ${snap.status}: ${snap.actionDetail}`
+    );
+    assert.equal(snap.machinesFromUfo, 0, 'Free Build must skip UFO salvage');
+    assert.equal(snap.machinesCrafted, 0, 'Free Build must skip pocket crafting');
+    assert.equal(snap.oreHandMined, 0, 'Free Build must skip hand-mining');
+    assert.ok(snap.coalPower, 'Snapshot must include coalPower telemetry');
+    assert.ok(
+      snap.coalPower.steamTempC >= 165,
+      `Free Build must reach >= 165C steam, got ${snap.coalPower.steamTempC}`
+    );
+    assert.equal(snap.coalPower.gridLinked, true, 'Free Build Coal Power must link Main Grid');
+    assert.equal(snap.coalPower.steamCapacityKw, 3600, 'Free Build must have 3600 kW steam capacity');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialPlanner: isolated running Coal Power Station with walled-off Main Grid returns ok:false (never false already_healthy)', () => {
+  try {
+    const engine = createEngineForSeed(1593868273, 'default');
+    const { runner } = runCoalPowerToCompletion(engine, 4800);
+    assert.equal(runner.getStatus(), 'completed', 'Initial Coal Power plant must complete');
+
+    const steamEngines = Array.from(engine.machines.values()).filter(
+      (m) => m.variantItemId === 'steam_engine'
+    );
+    assert.ok(steamEngines.length >= 2, 'Expected built Steam engines');
+    const seAnchor = steamEngines[0];
+    assert.ok(
+      Math.hypot(seAnchor.gx, seAnchor.gz) > 40,
+      `Expected Seed 1593868273 station > 40 tiles from UFO, got (${seAnchor.gx},${seAnchor.gz})`
+    );
+
+    // Demolish all relay poles between station and UFO Landing Pad, keeping only local station poles
+    const toRemove: Array<{ gx: number; gz: number }> = [];
+    for (const m of engine.machines.values()) {
+      if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
+      if (Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz) > 8) {
+        toRemove.push({ gx: m.gx, gz: m.gz });
+      }
+    }
+    for (const p of toRemove) {
+      engine.demolishAt(p.gx, p.gz);
+    }
+
+    // Wall off UFO Landing Pad (0,0) across r=2..38 so no pole tier (even 32-tile Big pole) can bridge to Network 1
+    engine.freeBuildMode = true;
+    for (let gx = -38; gx <= 38; gx++) {
+      for (let gz = -38; gz <= 38; gz++) {
+        if (Math.abs(gx) <= 1 && Math.abs(gz) <= 1) continue;
+        if (engine.getMachineAt(gx, gz)) continue;
+        engine.placeMachine('wooden_chest', gx, gz, 0);
+      }
+    }
+    engine.freeBuildMode = false;
+
+    engine.electricNetwork.markDirty();
+    engine.getElectricNetworkSnapshot(1);
+    const isolatedNetId = seAnchor.powerNetworkId ?? 0;
+    assert.ok(
+      isolatedNetId > 1,
+      `Isolated station Steam engine must sit on separate network > 1, got ${isolatedNetId}`
+    );
+
+    const planRes = planCoalPowerTutorialForEngine(engine);
+    assert.equal(
+      planRes.ok,
+      false,
+      `Disconnected Coal Power Station with unreachable Main Grid must return ok:false, got ${planRes.ok ? planRes.plan.mode : planRes.reason}`
+    );
+    if (!planRes.ok) {
+      assert.match(planRes.reason, /Main Grid|no reachable electric pole path/i);
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 

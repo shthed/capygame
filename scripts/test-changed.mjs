@@ -112,6 +112,13 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
+    if (file.includes('CapytorioTutorialPowerRouter')) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
+        'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
+      );
+      continue;
+    }
     if (file.includes('CapytorioCoalPowerTutorial')) {
       add('src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts');
       continue;

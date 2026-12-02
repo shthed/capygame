@@ -1587,3 +1587,27 @@ export function getCapytorioPediaEntry(
 
   return fallbackAbout;
 }
+
+/**
+ * Filters Capypedia catalog entries for the index sidebar.
+ * When `searchQuery` is non-empty, category and status filters are bypassed so search always
+ * returns all matching entries across the entire catalog.
+ */
+export function filterCapytorioPediaCatalog(
+  catalog: readonly CapytorioPediaEntry[],
+  options: {
+    categoryFilter: 'all' | CapytorioPediaCategory;
+    statusFilter: 'all' | CapytorioCatalogStatus;
+    searchQuery: string;
+  }
+): CapytorioPediaEntry[] {
+  const q = options.searchQuery.trim().toLowerCase();
+  if (q.length > 0) {
+    return catalog.filter((item) => item.searchText.includes(q));
+  }
+  return catalog.filter((item) => {
+    if (options.categoryFilter !== 'all' && item.category !== options.categoryFilter) return false;
+    if (options.statusFilter !== 'all' && (item.status ?? 'live') !== options.statusFilter) return false;
+    return true;
+  });
+}

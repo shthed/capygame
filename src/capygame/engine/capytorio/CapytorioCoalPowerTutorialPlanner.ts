@@ -54,6 +54,17 @@ import {
   type PlannedMachineBuild,
   type PlannedTunnelPair,
 } from './CapytorioStarterTutorialPlanner';
+import {
+  createTutorialPoleBudget,
+  formatTutorialPoleDisplayName,
+  getTutorialPoleCenter,
+  planMultiTierPoleBridge,
+  reservePoleFootprint,
+  type PlannedPolePlacement,
+  type PlannedPowerNode,
+  type TutorialElectricPoleId,
+  type TutorialPoleBudget,
+} from './CapytorioTutorialPowerRouter';
 
 export const COAL_POWER_UNDERGROUND_PIPE_MAX_SPAN = 10;
 export const COAL_POWER_SMALL_POLE_WIRE_REACH =
@@ -73,7 +84,7 @@ export interface PlannedPipeDrag {
 export interface PlannedPoleRelay {
   kind: 'place_pole_relay';
   label: string;
-  poles: GridCoord[];
+  poles: Array<GridCoord & { toolId?: TutorialElectricPoleId }>;
 }
 
 export interface PlannedVerifyColdStart {
@@ -242,19 +253,24 @@ function canPlaceDryRect(
   height: number,
   reserved: ReadonlySet<string>
 ): boolean {
-  if (!engine.canFootprintFit(gx, gz, width, height, undefined, false, false)) {
+  // O(1) landing pad 3x3 bounding-box overlap rejection
+  if (
+    gx <= CAPYTORIO_LANDING_PAD_GX + 1 &&
+    gx + width - 1 >= CAPYTORIO_LANDING_PAD_GX - 1 &&
+    gz <= CAPYTORIO_LANDING_PAD_GZ + 1 &&
+    gz + height - 1 >= CAPYTORIO_LANDING_PAD_GZ - 1
+  ) {
     return false;
   }
-  for (let dx = 0; dx < width; dx++) {
-    for (let dz = 0; dz < height; dz++) {
-      const tx = gx + dx;
-      const tz = gz + dz;
-      if (isTileInsideLandingPad(tx, tz)) return false;
-      if (reserved.has(tileKey(tx, tz))) return false;
-      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) return false;
+  if (reserved.size > 0) {
+    for (let dx = 0; dx < width; dx++) {
+      for (let dz = 0; dz < height; dz++) {
+        if (reserved.has(tileKey(gx + dx, gz + dz))) return false;
+      }
     }
   }
-  return true;
+  // `canFootprintFit(..., allowWater = false)` checks both machine occupancy and water terrain
+  return engine.canFootprintFit(gx, gz, width, height, undefined, false, false);
 }
 
 function markRectReserved(
@@ -430,16 +446,10 @@ export interface CoalDrillCandidate {
 }
 
 /**
- * Finds the best Coal patch near the starter area (and optionally near `preferNear`), returning
- * 1-2 non-overlapping blackout-proof `Burner mining drill` (2x2) placements plus a hand-mineable Coal tile.
+ * Scans expanding rings around the UFO Landing Pad once for dry Coal ore tiles.
+ * Callers can cache the returned array across multiple `findCoalDrillPlacements` calls per seed.
  */
-export function findCoalDrillPlacements(
-  engine: CapytorioFactoryEngine,
-  reserved: ReadonlySet<string>,
-  preferNear?: GridCoord,
-  maxRadius: number = 150
-): { drills: CoalDrillCandidate[]; handMineTile: GridCoord } | null {
-  // 1. Locate Coal ore tiles in expanding radius around origin
+export function scanStarterCoalTiles(maxRadius: number = 150): GridCoord[] {
   const coalTiles: GridCoord[] = [];
   let firstHitRing = -1;
   for (let r = 2; r <= maxRadius; r++) {
@@ -465,6 +475,24 @@ export function findCoalDrillPlacements(
     }
     if (firstHitRing >= 0 && coalTiles.length >= 40 && r >= firstHitRing + 12) break;
   }
+  return coalTiles;
+}
+
+/**
+ * Finds the best Coal patch near the starter area (and optionally near `preferNear`), returning
+ * 1-2 non-overlapping blackout-proof `Burner mining drill` (2x2) placements plus a hand-mineable Coal tile.
+ */
+export function findCoalDrillPlacements(
+  engine: CapytorioFactoryEngine,
+  reserved: ReadonlySet<string>,
+  preferNear?: GridCoord,
+  maxRadius: number = 150,
+  cachedCoalTiles?: readonly GridCoord[]
+): { drills: CoalDrillCandidate[]; handMineTile: GridCoord } | null {
+  // 1. Reuse cached Coal tiles if provided, otherwise scan once around origin
+  const coalTiles: GridCoord[] = cachedCoalTiles
+    ? cachedCoalTiles.slice()
+    : scanStarterCoalTiles(maxRadius);
 
   if (coalTiles.length === 0) return null;
 
@@ -473,7 +501,7 @@ export function findCoalDrillPlacements(
   coalTiles.sort((a, b) => manhattan(a, anchor) - manhattan(b, anchor));
 
   // Score candidate 2x2 Burner mining drill footprints over Coal tiles
-  const triedAnchors = new Set<string>();
+  const triedAnchors = new Set<number>();
   const scored: Array<{ cand: CoalDrillCandidate; score: number }> = [];
 
   const maxSeedTiles = Math.min(coalTiles.length, 48);
@@ -483,7 +511,7 @@ export function findCoalDrillPlacements(
       for (let oz = -1; oz <= 0; oz++) {
         const gx = ct.gx + ox;
         const gz = ct.gz + oz;
-        const aKey = tileKey(gx, gz);
+        const aKey = (gx + 32768) * 65536 + (gz + 32768);
         if (triedAnchors.has(aKey)) continue;
         triedAnchors.add(aKey);
 
@@ -601,8 +629,10 @@ export function findShorelinePumpCandidates(
 
   for (let r = 3; r <= maxRadius; r++) {
     const checkTile = (gx: number, gz: number): void => {
+      // Fast water pre-rejection before string key allocation or footprint checks
+      if (isWaterFn(gx, gz)) return;
       if (isTileInsideLandingPad(gx, gz)) return;
-      if (reserved.has(tileKey(gx, gz))) return;
+      if (reserved.size > 0 && reserved.has(tileKey(gx, gz))) return;
       if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return;
 
       const autoDir = resolveOffshorePumpAutoDir(gx, gz, 0, isWaterFn);
@@ -640,6 +670,53 @@ export interface PipeRouteWithUndergroundsResult {
   tunnels: PlannedTunnelPair[];
 }
 
+interface PipeAStarNode {
+  gx: number;
+  gz: number;
+  dir: number; // -1 for start, 0..3 for arrival dir
+  g: number;
+  f: number;
+  parent: PipeAStarNode | null;
+  tunnelFrom: GridCoord | null;
+  tunnelDir: CapytorioDirection | null;
+}
+
+function pipeHeapPush(heap: PipeAStarNode[], node: PipeAStarNode): void {
+  heap.push(node);
+  let idx = heap.length - 1;
+  while (idx > 0) {
+    const p = (idx - 1) >> 1;
+    if (heap[p].f <= heap[idx].f) break;
+    const tmp = heap[p];
+    heap[p] = heap[idx];
+    heap[idx] = tmp;
+    idx = p;
+  }
+}
+
+function pipeHeapPop(heap: PipeAStarNode[]): PipeAStarNode {
+  const top = heap[0];
+  const last = heap.pop()!;
+  if (heap.length > 0) {
+    heap[0] = last;
+    let idx = 0;
+    const len = heap.length;
+    while (true) {
+      const l = (idx << 1) + 1;
+      const r = l + 1;
+      let smallest = idx;
+      if (l < len && heap[l].f < heap[smallest].f) smallest = l;
+      if (r < len && heap[r].f < heap[smallest].f) smallest = r;
+      if (smallest === idx) break;
+      const tmp = heap[idx];
+      heap[idx] = heap[smallest];
+      heap[smallest] = tmp;
+      idx = smallest;
+    }
+  }
+  return top;
+}
+
 /**
  * Deterministic A* pipe router supporting surface `Pipe` segments AND `Pipe to ground` underground
  * jumps (span 2..10 tiles center-to-center) over belts, machines, water inlets, or reserved areas.
@@ -652,20 +729,42 @@ export function routePipeWithUndergrounds(
   blockedTiles: ReadonlySet<string>,
   maxSteps: number = 9000
 ): PipeRouteWithUndergroundsResult | null {
+  const minGx = Math.min(start.gx, goal.gx) - 24;
+  const maxGx = Math.max(start.gx, goal.gx) + 24;
+  const minGz = Math.min(start.gz, goal.gz) - 24;
+  const maxGz = Math.max(start.gz, goal.gz) + 24;
+  const spanX = maxGx - minGx + 1;
+  const spanZ = maxGz - minGz + 1;
+  const totalCells = spanX * spanZ;
+
+  // Flat typed-array cache for surface pipe passability: 0 = uncomputed, 1 = ok, 2 = blocked
+  const surfaceOk = new Int8Array(totalCells);
+
   const canPlaceSurfacePipe = (gx: number, gz: number): boolean => {
-    const k = tileKey(gx, gz);
-    if (k === tileKey(start.gx, start.gz) || k === tileKey(goal.gx, goal.gz)) {
-      if (isWaterFn(gx, gz) || isTileInsideLandingPad(gx, gz)) return false;
-      if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return false;
-      const mix = engine.fluidNetwork.checkFluidMixingForPlacement('chest', 'pipe', gx, gz, 0);
-      return mix.ok;
+    const inBounds = gx >= minGx && gx <= maxGx && gz >= minGz && gz <= maxGz;
+    const cellIdx = inBounds ? (gz - minGz) * spanX + (gx - minGx) : -1;
+    if (cellIdx >= 0) {
+      const cached = surfaceOk[cellIdx];
+      if (cached !== 0) return cached === 1;
     }
-    if (blockedTiles.has(k)) return false;
-    if (isTileInsideLandingPad(gx, gz)) return false;
-    if (isWaterFn(gx, gz)) return false;
-    if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return false;
-    const mix = engine.fluidNetwork.checkFluidMixingForPlacement('chest', 'pipe', gx, gz, 0);
-    return mix.ok;
+
+    let ok = true;
+    const isEndpoint =
+      (gx === start.gx && gz === start.gz) || (gx === goal.gx && gz === goal.gz);
+    if (isTileInsideLandingPad(gx, gz) || isWaterFn(gx, gz)) {
+      ok = false;
+    } else if (!isEndpoint && blockedTiles.has(tileKey(gx, gz))) {
+      ok = false;
+    } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
+      ok = false;
+    } else if (!engine.fluidNetwork.checkFluidMixingForPlacement('chest', 'pipe', gx, gz, 0).ok) {
+      ok = false;
+    }
+
+    if (cellIdx >= 0) {
+      surfaceOk[cellIdx] = ok ? 1 : 2;
+    }
+    return ok;
   };
 
   if (!canPlaceSurfacePipe(start.gx, start.gz) || !canPlaceSurfacePipe(goal.gx, goal.gz)) {
@@ -676,49 +775,30 @@ export function routePipeWithUndergrounds(
     return { path: [start], tunnels: [] };
   }
 
-  const minGx = Math.min(start.gx, goal.gx) - 24;
-  const maxGx = Math.max(start.gx, goal.gx) + 24;
-  const minGz = Math.min(start.gz, goal.gz) - 24;
-  const maxGz = Math.max(start.gz, goal.gz) + 24;
+  // Flat typed-array bestG indexed by cellIdx * 5 + (dir + 1)
+  const bestG = new Float32Array(totalCells * 5);
+  bestG.fill(Infinity);
 
-  interface Node {
-    gx: number;
-    gz: number;
-    dir: number; // -1 for start, 0..3 for arrival dir
-    g: number;
-    f: number;
-    parent: Node | null;
-    tunnelFrom: GridCoord | null;
-    tunnelDir: CapytorioDirection | null;
-  }
+  const startCellIdx = (start.gz - minGz) * spanX + (start.gx - minGx);
+  bestG[startCellIdx * 5] = 0;
 
-  const open: Node[] = [
-    {
-      gx: start.gx,
-      gz: start.gz,
-      dir: -1,
-      g: 0,
-      f: manhattan(start, goal),
-      parent: null,
-      tunnelFrom: null,
-      tunnelDir: null,
-    },
-  ];
-  const bestG = new Map<string, number>();
-  bestG.set(`${start.gx},${start.gz},-1`, 0);
+  const open: PipeAStarNode[] = [];
+  pipeHeapPush(open, {
+    gx: start.gx,
+    gz: start.gz,
+    dir: -1,
+    g: 0,
+    f: Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz),
+    parent: null,
+    tunnelFrom: null,
+    tunnelDir: null,
+  });
 
   let expanded = 0;
-  let goalNode: Node | null = null;
+  let goalNode: PipeAStarNode | null = null;
 
   while (open.length > 0 && expanded < maxSteps) {
-    // Pop lowest-f node
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i++) {
-      if (open[i].f < open[bestIdx].f) bestIdx = i;
-    }
-    const cur = open[bestIdx];
-    open[bestIdx] = open[open.length - 1];
-    open.pop();
+    const cur = pipeHeapPop(open);
     expanded++;
 
     if (cur.gx === goal.gx && cur.gz === goal.gz) {
@@ -726,8 +806,8 @@ export function routePipeWithUndergrounds(
       break;
     }
 
-    const curStateKey = `${cur.gx},${cur.gz},${cur.dir}`;
-    if (cur.g > (bestG.get(curStateKey) ?? Infinity)) continue;
+    const curStateIdx = ((cur.gz - minGz) * spanX + (cur.gx - minGx)) * 5 + (cur.dir + 1);
+    if (cur.g > bestG[curStateIdx] + 1e-4) continue;
 
     for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
       const dx = CAPYTORIO_DIR_DX[d];
@@ -741,15 +821,15 @@ export function routePipeWithUndergrounds(
       // 1. Standard adjacent surface pipe step
       if (canPlaceSurfacePipe(nx, nz)) {
         const ng = cur.g + 1 + turnPenalty;
-        const nKey = `${nx},${nz},${d}`;
-        if (ng < (bestG.get(nKey) ?? Infinity)) {
-          bestG.set(nKey, ng);
-          open.push({
+        const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 5 + (d + 1);
+        if (ng < bestG[nStateIdx]) {
+          bestG[nStateIdx] = ng;
+          pipeHeapPush(open, {
             gx: nx,
             gz: nz,
             dir: d,
             g: ng,
-            f: ng + manhattan({ gx: nx, gz: nz }, goal),
+            f: ng + Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz),
             parent: cur,
             tunnelFrom: null,
             tunnelDir: null,
@@ -802,15 +882,15 @@ export function routePipeWithUndergrounds(
 
         // Slight cost preference for shorter tunnels while still strongly enabling obstacle jumps
         const ng = cur.g + span + 2.2 + turnPenalty;
-        const nKey = `${ex},${ez},${d}`;
-        if (ng < (bestG.get(nKey) ?? Infinity)) {
-          bestG.set(nKey, ng);
-          open.push({
+        const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 5 + (d + 1);
+        if (ng < bestG[nStateIdx]) {
+          bestG[nStateIdx] = ng;
+          pipeHeapPush(open, {
             gx: ex,
             gz: ez,
             dir: d,
             g: ng,
-            f: ng + manhattan({ gx: ex, gz: ez }, goal),
+            f: ng + Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz),
             parent: cur,
             tunnelFrom: { gx: cur.gx, gz: cur.gz },
             tunnelDir: d,
@@ -825,7 +905,7 @@ export function routePipeWithUndergrounds(
 
   const revPath: GridCoord[] = [];
   const revTunnels: PlannedTunnelPair[] = [];
-  let cursor: Node | null = goalNode;
+  let cursor: PipeAStarNode | null = goalNode;
   while (cursor) {
     revPath.push({ gx: cursor.gx, gz: cursor.gz });
     if (cursor.tunnelFrom && cursor.tunnelDir !== null) {
@@ -896,116 +976,151 @@ export function findCoveringPoleTile(
   return best;
 }
 
+export type PoleRelayTargetNode =
+  | PlannedPowerNode
+  | {
+      cx: number;
+      cz: number;
+      maxWireDistance: number;
+      isHub?: boolean;
+      toolId?: TutorialElectricPoleId;
+    };
+
+function normalizeRelayTargetNodes(
+  targetNodes: ReadonlyArray<PoleRelayTargetNode>
+): PlannedPowerNode[] {
+  const out: PlannedPowerNode[] = [];
+  for (let i = 0; i < targetNodes.length; i++) {
+    const t = targetNodes[i];
+    if ('wireReach' in t) {
+      out.push(t);
+    } else {
+      out.push({
+        cx: t.cx,
+        cz: t.cz,
+        minGx: Math.floor(t.cx),
+        maxGx: Math.ceil(t.cx),
+        minGz: Math.floor(t.cz),
+        maxGz: Math.ceil(t.cz),
+        wireReach: t.maxWireDistance,
+        isHub: Boolean(t.isHub),
+        toolId: t.toolId,
+      });
+    }
+  }
+  return out;
+}
+
 /**
- * Plans a relay chain of `Small electric pole` tiles bridging from `fromPole` to any target node
- * in `targetNodes` (each carrying its own `maxWireDistance`), keeping every consecutive hop within
- * `min(poleReach, otherReach) - 0.35` so copper wires ALWAYS connect reliably!
+ * Multi-tier pole relay planner returning `[]` when `fromPole` is already within wire reach of
+ * `targetNodes`, an ordered chain of `PlannedPolePlacement` from `fromPole` toward `targetNodes`,
+ * or `null` if no valid path exists (allowing candidate-site rejection).
+ */
+export function planMultiTierPoleRelayOrNull(
+  engine: CapytorioFactoryEngine,
+  fromPole: GridCoord & { toolId?: TutorialElectricPoleId },
+  targetNodes: ReadonlyArray<PoleRelayTargetNode>,
+  reserved: ReadonlySet<string>,
+  existingPlannedPoles: ReadonlyArray<GridCoord & { toolId?: TutorialElectricPoleId }> = [],
+  budget?: TutorialPoleBudget
+): PlannedPolePlacement[] | null {
+  if (targetNodes.length === 0) return [];
+
+  const fromToolId: TutorialElectricPoleId = fromPole.toolId ?? 'small_electric_pole';
+  const fromCenter = getTutorialPoleCenter(fromPole.gx, fromPole.gz, fromToolId);
+  const fromWireReach = CAPYTORIO_ELECTRIC_POLE_SPECS[fromToolId].maxWireDistance;
+
+  const occupiedKeys = new Set<string>(reserved);
+  reservePoleFootprint(occupiedKeys, fromPole.gx, fromPole.gz, fromToolId);
+  for (let i = 0; i < existingPlannedPoles.length; i++) {
+    const p = existingPlannedPoles[i];
+    reservePoleFootprint(occupiedKeys, p.gx, p.gz, p.toolId ?? 'small_electric_pole');
+  }
+
+  const poweredTargets = normalizeRelayTargetNodes(targetNodes);
+  const poleBudget = budget ?? createTutorialPoleBudget(engine);
+
+  const bridge = planMultiTierPoleBridge(
+    engine,
+    poweredTargets,
+    fromCenter.cx,
+    fromCenter.cz,
+    fromWireReach,
+    occupiedKeys,
+    poleBudget,
+    false
+  );
+  if (bridge === null) return null;
+  // Reverse so the hero walks smoothly from the power station anchor pole toward the Main Grid
+  bridge.reverse();
+  return bridge;
+}
+
+/**
+ * Plans a multi-tier relay chain (`small_electric_pole`, `medium_electric_pole`, `big_electric_pole`,
+ * or fallback `substation`) bridging from `fromPole` to any target node in `targetNodes`.
  */
 export function planPoleRelayChain(
   engine: CapytorioFactoryEngine,
-  fromPole: GridCoord,
-  targetNodes: ReadonlyArray<{ cx: number; cz: number; maxWireDistance: number }>,
+  fromPole: GridCoord & { toolId?: TutorialElectricPoleId },
+  targetNodes: ReadonlyArray<PoleRelayTargetNode>,
   reserved: ReadonlySet<string>,
-  existingPlannedPoles: ReadonlyArray<GridCoord> = []
-): GridCoord[] {
-  if (targetNodes.length === 0) return [];
-
-  const isWithinAnyTarget = (gx: number, gz: number): boolean => {
-    for (const t of targetNodes) {
-      const reach = Math.min(COAL_POWER_SMALL_POLE_WIRE_REACH, t.maxWireDistance);
-      if (euclid(gx, gz, t.cx, t.cz) <= reach - 0.15) return true;
-    }
-    return false;
-  };
-
-  if (isWithinAnyTarget(fromPole.gx, fromPole.gz)) return [];
-
-  // Pick closest target as steering anchor
-  let bestTarget = targetNodes[0];
-  let bestDist = euclid(fromPole.gx, fromPole.gz, bestTarget.cx, bestTarget.cz);
-  for (let i = 1; i < targetNodes.length; i++) {
-    const d = euclid(fromPole.gx, fromPole.gz, targetNodes[i].cx, targetNodes[i].cz);
-    if (d < bestDist) {
-      bestDist = d;
-      bestTarget = targetNodes[i];
-    }
-  }
-
-  const placed: GridCoord[] = [];
-  const localReserved = new Set<string>(reserved);
-  for (const p of existingPlannedPoles) {
-    localReserved.add(tileKey(p.gx, p.gz));
-  }
-
-  let curGx = fromPole.gx;
-  let curGz = fromPole.gz;
-  const maxHop = COAL_POWER_SMALL_POLE_WIRE_REACH - 0.45; // 7.05 tiles safe hop
-
-  for (let step = 0; step < 32; step++) {
-    if (isWithinAnyTarget(curGx, curGz)) break;
-
-    // If an already-planned or existing pole within reach gets us significantly closer, step there
-    let bestCand: GridCoord | null = null;
-    let bestScore = Infinity;
-
-    const minX = Math.floor(curGx - maxHop);
-    const maxX = Math.ceil(curGx + maxHop);
-    const minZ = Math.floor(curGz - maxHop);
-    const maxZ = Math.ceil(curGz + maxHop);
-
-    for (let px = minX; px <= maxX; px++) {
-      for (let pz = minZ; pz <= maxZ; pz++) {
-        if (px === curGx && pz === curGz) continue;
-        const hopDist = euclid(curGx, curGz, px, pz);
-        if (hopDist > maxHop || hopDist < 1.5) continue;
-        if (!canPlaceDryRect(engine, px, pz, 1, 1, localReserved)) continue;
-
-        const targetDist = euclid(px, pz, bestTarget.cx, bestTarget.cz);
-        const connectsNow = isWithinAnyTarget(px, pz);
-        const orePenalty = sampleCapytorioBaseResource(px, pz) !== null ? 1.5 : 0;
-        const score = (connectsNow ? -1000 : targetDist) + orePenalty + hopDist * 0.02;
-        if (score < bestScore) {
-          bestScore = score;
-          bestCand = { gx: px, gz: pz };
-        }
-      }
-    }
-
-    if (!bestCand) break;
-    // Ensure we are actually making forward progress
-    const prevDist = euclid(curGx, curGz, bestTarget.cx, bestTarget.cz);
-    const nextDist = euclid(bestCand.gx, bestCand.gz, bestTarget.cx, bestTarget.cz);
-    if (!isWithinAnyTarget(bestCand.gx, bestCand.gz) && nextDist >= prevDist - 0.25) {
-      break;
-    }
-
-    placed.push(bestCand);
-    localReserved.add(tileKey(bestCand.gx, bestCand.gz));
-    curGx = bestCand.gx;
-    curGz = bestCand.gz;
-  }
-
-  return placed;
+  existingPlannedPoles: ReadonlyArray<GridCoord & { toolId?: TutorialElectricPoleId }> = [],
+  budget?: TutorialPoleBudget
+): PlannedPolePlacement[] {
+  return (
+    planMultiTierPoleRelayOrNull(
+      engine,
+      fromPole,
+      targetNodes,
+      reserved,
+      existingPlannedPoles,
+      budget
+    ) ?? []
+  );
 }
 
-function getMainGridNodes(
-  engine: CapytorioFactoryEngine
-): Array<{ cx: number; cz: number; maxWireDistance: number }> {
+function getMainGridNodes(engine: CapytorioFactoryEngine): PlannedPowerNode[] {
   engine.getElectricNetworkSnapshot(1);
-  const out: Array<{ cx: number; cz: number; maxWireDistance: number }> = [];
+  const out: PlannedPowerNode[] = [];
   for (const node of engine.electricNetwork.nodes) {
     if (node.networkId === 1) {
-      out.push({ cx: node.cx, cz: node.cz, maxWireDistance: node.maxWireDistance });
+      out.push({
+        cx: node.cx,
+        cz: node.cz,
+        minGx: node.minSupplyGx,
+        maxGx: node.maxSupplyGx,
+        minGz: node.minSupplyGz,
+        maxGz: node.maxSupplyGz,
+        wireReach: node.maxWireDistance,
+        isHub: node.nodeId < 0,
+        toolId: isCapytorioElectricPoleVariant(node.variantId)
+          ? (node.variantId as TutorialElectricPoleId)
+          : undefined,
+      });
     }
   }
   if (out.length === 0) {
     out.push({
       cx: CAPYTORIO_LANDING_PAD_GX,
       cz: CAPYTORIO_LANDING_PAD_GZ,
-      maxWireDistance: 18,
+      minGx: CAPYTORIO_LANDING_PAD_GX - 8,
+      maxGx: CAPYTORIO_LANDING_PAD_GX + 8,
+      minGz: CAPYTORIO_LANDING_PAD_GZ - 8,
+      maxGz: CAPYTORIO_LANDING_PAD_GZ + 8,
+      wireReach: 18,
+      isHub: true,
     });
   }
   return out;
+}
+
+function formatPoleRelayLabel(poles: readonly PlannedPolePlacement[], fallbackPrefix: string): string {
+  if (poles.length === 0) return fallbackPrefix;
+  const firstTier = poles[0].toolId;
+  const allSame = poles.every((p) => p.toolId === firstTier);
+  const tierName = allSame ? formatTutorialPoleDisplayName(firstTier) : 'power pole';
+  return `${fallbackPrefix} (${poles.length} ${tierName}${poles.length === 1 ? '' : 's'})`;
 }
 
 function doesInserterFeedMachine(ins: CapytorioMachine, target: CapytorioMachine): boolean {
@@ -1473,15 +1588,22 @@ function tryPlanExistingStationAdoptionOrRepair(
     );
   };
 
-  const findNearestPoleOnNetwork = (netId: number, nearGx: number, nearGz: number): GridCoord | null => {
-    let best: GridCoord | null = null;
+  const findNearestPoleOnNetwork = (
+    netId: number,
+    nearGx: number,
+    nearGz: number
+  ): PlannedPolePlacement | null => {
+    let best: PlannedPolePlacement | null = null;
     let bestDist = Infinity;
     for (const node of engine.electricNetwork.nodes) {
       if (node.networkId !== netId) continue;
       const d = euclid(node.cx, node.cz, nearGx, nearGz);
       if (d < bestDist) {
         bestDist = d;
-        best = { gx: Math.round(node.cx), gz: Math.round(node.cz) };
+        const toolId: TutorialElectricPoleId = isCapytorioElectricPoleVariant(node.variantId)
+          ? (node.variantId as TutorialElectricPoleId)
+          : 'small_electric_pole';
+        best = { gx: node.gx, gz: node.gz, toolId };
       }
     }
     return best;
@@ -1491,8 +1613,9 @@ function tryPlanExistingStationAdoptionOrRepair(
     isNetworkAlreadyServingGrid(se.powerNetworkId ?? 0)
   );
 
-  const plannedPoles: GridCoord[] = [];
-  const stationAnchorPoles: GridCoord[] = [];
+  const repairPoleBudget = createTutorialPoleBudget(engine);
+  const plannedPoles: PlannedPolePlacement[] = [];
+  const stationAnchorPoles: PlannedPolePlacement[] = [];
 
   for (const se of existingEngines) {
     if ((se.powerNetworkId ?? 0) > 0) {
@@ -1514,8 +1637,9 @@ function tryPlanExistingStationAdoptionOrRepair(
         stationAnchorPoles[0]
       );
       if (pole) {
-        plannedPoles.push(pole);
-        stationAnchorPoles.push(pole);
+        const placed: PlannedPolePlacement = { gx: pole.gx, gz: pole.gz, toolId: 'small_electric_pole' };
+        plannedPoles.push(placed);
+        stationAnchorPoles.push(placed);
         reserved.add(tileKey(pole.gx, pole.gz));
       }
     }
@@ -1535,15 +1659,16 @@ function tryPlanExistingStationAdoptionOrRepair(
         stationAnchorPoles[0]
       );
       if (pole) {
-        plannedPoles.push(pole);
-        stationAnchorPoles.push(pole);
+        const placed: PlannedPolePlacement = { gx: pole.gx, gz: pole.gz, toolId: 'small_electric_pole' };
+        plannedPoles.push(placed);
+        stationAnchorPoles.push(placed);
         reserved.add(tileKey(pole.gx, pole.gz));
       }
     }
   }
 
   // Only cover existing unpowered electric Coal drills (Burner mining drills need zero electricity!)
-  const drillPoles: GridCoord[] = [];
+  const drillPoles: PlannedPolePlacement[] = [];
   for (const dt of coalDrillTiles) {
     const dm = engine.getMachineAt(dt.gx, dt.gz);
     if (dm && getMachineVariant(dm) !== 'burner_mining_drill' && (dm.powerNetworkId ?? 0) === 0) {
@@ -1558,38 +1683,62 @@ function tryPlanExistingStationAdoptionOrRepair(
         stationAnchorPoles[0] ?? boilerTiles[0]
       );
       if (pole) {
-        plannedPoles.push(pole);
-        drillPoles.push(pole);
+        const placed: PlannedPolePlacement = { gx: pole.gx, gz: pole.gz, toolId: 'small_electric_pole' };
+        plannedPoles.push(placed);
+        drillPoles.push(placed);
         reserved.add(tileKey(pole.gx, pole.gz));
       }
     }
   }
 
   if (stationAnchorPoles.length > 0 && drillPoles.length > 0) {
-    const bridge = planPoleRelayChain(
+    const bridge = planMultiTierPoleRelayOrNull(
       engine,
       stationAnchorPoles[0],
-      drillPoles.map((p) => ({ cx: p.gx, cz: p.gz, maxWireDistance: COAL_POWER_SMALL_POLE_WIRE_REACH })),
+      drillPoles.map((p) => ({
+        cx: p.gx,
+        cz: p.gz,
+        maxWireDistance: CAPYTORIO_ELECTRIC_POLE_SPECS[p.toolId].maxWireDistance,
+        toolId: p.toolId,
+      })),
       reserved,
-      plannedPoles
+      plannedPoles,
+      repairPoleBudget
     );
+    if (bridge === null) {
+      return {
+        ok: false,
+        reason:
+          'Coal Power Tutorial could not connect the existing electric Coal drill to the Coal Power Station: no reachable electric pole path found.',
+      };
+    }
     for (const bp of bridge) {
       plannedPoles.push(bp);
-      reserved.add(tileKey(bp.gx, bp.gz));
+      reservePoleFootprint(reserved, bp.gx, bp.gz, bp.toolId);
+      if (Number.isFinite(repairPoleBudget[bp.toolId])) {
+        repairPoleBudget[bp.toolId] = Math.max(0, repairPoleBudget[bp.toolId] - 1);
+      }
     }
   }
 
   if (plannedPoles.length > 0) {
-    repairSummary.push('Wire uncovered Steam engines with Small electric poles');
+    repairSummary.push('Wire uncovered Steam engines with electric poles');
     repairLocalPoleActions.push({
       kind: 'place_pole_relay',
-      label: 'Wire uncovered Steam engines',
+      label: formatPoleRelayLabel(plannedPoles, 'Wire uncovered Steam engines'),
       poles: plannedPoles,
     });
   }
 
   // Only plan a main-grid pole relay if the existing Coal Power Station is NOT already connected!
-  if (!alreadyConnectedToGrid && stationAnchorPoles.length > 0) {
+  if (!alreadyConnectedToGrid) {
+    if (stationAnchorPoles.length === 0) {
+      return {
+        ok: false,
+        reason:
+          'Coal Power Tutorial could not link the existing Coal Power Station to the Main Grid: no clear tile for a station power pole.',
+      };
+    }
     const mainNodes = getMainGridNodes(engine);
     // Start from the station anchor pole closest to the main grid
     let bestAnchor = stationAnchorPoles[0];
@@ -1603,12 +1752,26 @@ function tryPlanExistingStationAdoptionOrRepair(
         }
       }
     }
-    const relay = planPoleRelayChain(engine, bestAnchor, mainNodes, reserved, plannedPoles);
+    const relay = planMultiTierPoleRelayOrNull(
+      engine,
+      bestAnchor,
+      mainNodes,
+      reserved,
+      plannedPoles,
+      repairPoleBudget
+    );
+    if (relay === null) {
+      return {
+        ok: false,
+        reason:
+          'Coal Power Tutorial could not link the existing Coal Power Station to the Main Grid: no reachable electric pole path found.',
+      };
+    }
     if (relay.length > 0) {
       repairSummary.push('Link Coal Power Station to Main Factory / UFO Grid');
       repairGridPoleActions.push({
         kind: 'place_pole_relay',
-        label: 'Run Small electric pole relay to Main Grid',
+        label: formatPoleRelayLabel(relay, 'Run pole relay to Main Grid'),
         poles: relay,
       });
     }
@@ -1779,26 +1942,46 @@ interface PowerBlockLayout {
   oreOverlap: number;
 }
 
+function isDryRectFast(
+  engine: CapytorioFactoryEngine,
+  gx: number,
+  gz: number,
+  width: number,
+  height: number,
+  reserved: ReadonlySet<string>
+): boolean {
+  // Fast 5-point corner + center water/pad pre-rejection before full 84-tile scan
+  const maxX = gx + width - 1;
+  const maxZ = gz + height - 1;
+  const midX = gx + (width >> 1);
+  const midZ = gz + (height >> 1);
+  if (
+    isWaterFn(gx, gz) ||
+    isWaterFn(maxX, gz) ||
+    isWaterFn(gx, maxZ) ||
+    isWaterFn(maxX, maxZ) ||
+    isWaterFn(midX, midZ) ||
+    isTileInsideLandingPad(midX, midZ)
+  ) {
+    return false;
+  }
+  return canPlaceDryRect(engine, gx, gz, width, height, reserved);
+}
+
 function buildPowerBlockLayout(
   originGx: number,
   originGz: number,
   blockDir: CapytorioDirection,
   engine: CapytorioFactoryEngine,
-  reserved: ReadonlySet<string>
+  reserved: ReadonlySet<string>,
+  skipDryRectCheck: boolean = false,
+  getOreOverlap?: () => number
 ): PowerBlockLayout | null {
-  const b1 = transformBlockSubRect(originGx, originGz, blockDir, 0, 10, 3, 2, 0);
-  const b2 = transformBlockSubRect(originGx, originGz, blockDir, 3, 10, 3, 2, 0);
-  const se1 = transformBlockSubRect(originGx, originGz, blockDir, 0, 5, 3, 5, 0);
-  const se2 = transformBlockSubRect(originGx, originGz, blockDir, 0, 0, 3, 5, 0);
-  const se3 = transformBlockSubRect(originGx, originGz, blockDir, 3, 5, 3, 5, 0);
-  const se4 = transformBlockSubRect(originGx, originGz, blockDir, 3, 0, 3, 5, 0);
-  const ins1 = transformBlockSubRect(originGx, originGz, blockDir, 1, 12, 1, 1, 0);
-  const ins2 = transformBlockSubRect(originGx, originGz, blockDir, 4, 12, 1, 1, 0);
-
-  // Check full 6x14 rotated bounding box is dry & free of machines/landing pad
   const blockW = blockDir === 0 || blockDir === 2 ? BLOCK_W : BLOCK_H;
   const blockH = blockDir === 0 || blockDir === 2 ? BLOCK_H : BLOCK_W;
-  if (!canPlaceDryRect(engine, originGx, originGz, blockW, blockH, reserved)) {
+
+  // Check full 6x14 rotated bounding box BEFORE allocating sub-rects
+  if (!skipDryRectCheck && !isDryRectFast(engine, originGx, originGz, blockW, blockH, reserved)) {
     return null;
   }
 
@@ -1807,11 +1990,9 @@ function buildPowerBlockLayout(
   let poleEast: GridCoord | null = null;
   for (const lz of [4, 3, 5]) {
     const pw = transformBlockTile(originGx, originGz, blockDir, -1, lz);
+    if (!canPlaceDryRect(engine, pw.gx, pw.gz, 1, 1, reserved)) continue;
     const pe = transformBlockTile(originGx, originGz, blockDir, 6, lz);
-    if (
-      canPlaceDryRect(engine, pw.gx, pw.gz, 1, 1, reserved) &&
-      canPlaceDryRect(engine, pe.gx, pe.gz, 1, 1, reserved)
-    ) {
+    if (canPlaceDryRect(engine, pe.gx, pe.gz, 1, 1, reserved)) {
       poleWest = pw;
       poleEast = pe;
       break;
@@ -1826,13 +2007,25 @@ function buildPowerBlockLayout(
   const eastOk = canPlaceDryRect(engine, waterIntakeEast.gx, waterIntakeEast.gz, 1, 1, reserved);
   if (!westOk && !eastOk) return null;
 
+  // Defer sub-rect allocations & 84-tile ore count until dry-rect, pole, and water checks all pass
+  const b1 = transformBlockSubRect(originGx, originGz, blockDir, 0, 10, 3, 2, 0);
+  const b2 = transformBlockSubRect(originGx, originGz, blockDir, 3, 10, 3, 2, 0);
+  const se1 = transformBlockSubRect(originGx, originGz, blockDir, 0, 5, 3, 5, 0);
+  const se2 = transformBlockSubRect(originGx, originGz, blockDir, 0, 0, 3, 5, 0);
+  const se3 = transformBlockSubRect(originGx, originGz, blockDir, 3, 5, 3, 5, 0);
+  const se4 = transformBlockSubRect(originGx, originGz, blockDir, 3, 0, 3, 5, 0);
+  const ins1 = transformBlockSubRect(originGx, originGz, blockDir, 1, 12, 1, 1, 0);
+  const ins2 = transformBlockSubRect(originGx, originGz, blockDir, 4, 12, 1, 1, 0);
+
   // Coal belt row runs along local (0..5, 13)
   const coalBeltTiles: GridCoord[] = [];
   for (let lx = 0; lx < 6; lx++) {
     coalBeltTiles.push(transformBlockTile(originGx, originGz, blockDir, lx, 13));
   }
 
-  const oreOverlap = countOreTilesInRect(originGx, originGz, blockW, blockH);
+  const oreOverlap = getOreOverlap
+    ? getOreOverlap()
+    : countOreTilesInRect(originGx, originGz, blockW, blockH);
 
   return {
     originGx,
@@ -1872,9 +2065,10 @@ export function planCoalPowerTutorialForEngine(
     return existingPlan;
   }
 
-  // 2. Survey Coal + Water (existing water network first, else dry shoreline)
+  // 2. Survey Coal + Water (scan starter Coal tiles ONCE and reuse across all candidate sites)
   const baseReserved = new Set<string>();
-  const coalInfo = findCoalDrillPlacements(engine, baseReserved);
+  const cachedCoalTiles = scanStarterCoalTiles(150);
+  const coalInfo = findCoalDrillPlacements(engine, baseReserved, undefined, 150, cachedCoalTiles);
   if (!coalInfo) {
     return {
       ok: false,
@@ -1949,10 +2143,62 @@ export function planCoalPowerTutorialForEngine(
     coalHandMineTile: GridCoord;
     coalBeltActions: PlannedBeltDrag[];
     coalBeltEntryRightToLeft: boolean;
-    localPoles: GridCoord[];
-    mainGridRelayPoles: GridCoord[];
+    localPoles: PlannedPolePlacement[];
+    mainGridRelayPoles: PlannedPolePlacement[];
     score: number;
   }
+
+  const mainNodes = getMainGridNodes(engine);
+  const basePoleBudget = createTutorialPoleBudget(engine);
+
+  // Cache dry-rect & ore-overlap checks across all water-source iterations (adjacent shoreline
+  // candidates overlap >90% of the same candidate block origins!)
+  const dryCache6x14 = new Map<number, boolean>();
+  const dryCache14x6 = new Map<number, boolean>();
+  const oreCache6x14 = new Map<number, number>();
+  const oreCache14x6 = new Map<number, number>();
+
+  const checkCachedDry = (
+    cache: Map<number, boolean>,
+    ox: number,
+    oz: number,
+    w: number,
+    h: number,
+    pumpTile: GridCoord | null
+  ): boolean => {
+    if (
+      pumpTile &&
+      pumpTile.gx >= ox &&
+      pumpTile.gx < ox + w &&
+      pumpTile.gz >= oz &&
+      pumpTile.gz < oz + h
+    ) {
+      return false;
+    }
+    const key = (ox + 32768) * 65536 + (oz + 32768);
+    let ok = cache.get(key);
+    if (ok === undefined) {
+      ok = isDryRectFast(engine, ox, oz, w, h, baseReserved);
+      cache.set(key, ok);
+    }
+    return ok;
+  };
+
+  const getCachedOre = (
+    cache: Map<number, number>,
+    ox: number,
+    oz: number,
+    w: number,
+    h: number
+  ): number => {
+    const key = (ox + 32768) * 65536 + (oz + 32768);
+    let val = cache.get(key);
+    if (val === undefined) {
+      val = countOreTilesInRect(ox, oz, w, h);
+      cache.set(key, val);
+    }
+    return val;
+  };
 
   let bestSite: ChosenSite | null = null;
   const maxWaterToTry = Math.min(allWaterSources.length, 10);
@@ -1968,22 +2214,49 @@ export function planCoalPowerTutorialForEngine(
       for (let dz = -22; dz <= 22; dz += 2) {
         const ox = ws.tapTile.gx + dx;
         const oz = ws.tapTile.gz + dz;
-        for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
-          const layout = buildPowerBlockLayout(ox, oz, dir, engine, searchReserved);
-          if (!layout) continue;
-          const bCenter = {
-            gx: layout.boilers[0].gx + 2,
-            gz: layout.boilers[0].gz + 1,
-          };
-          const distWater = Math.min(
-            manhattan(ws.tapTile, layout.waterIntakeWest),
-            manhattan(ws.tapTile, layout.waterIntakeEast)
-          );
-          const distCoal = manhattan(bCenter, coalCenter);
-          const distBase = manhattan(bCenter, { gx: 0, gz: 0 });
-          const distScore =
-            distWater * 2.2 + distCoal * 1.0 + distBase * 0.4 + layout.oreOverlap * 18;
-          blockCandidates.push({ layout, distScore });
+
+        // Share cached 6x14 dry-rect & ore-overlap checks across dir=0, dir=2, and all water sources
+        if (checkCachedDry(dryCache6x14, ox, oz, BLOCK_W, BLOCK_H, ws.pumpTile)) {
+          const getOre6x14 = (): number => getCachedOre(oreCache6x14, ox, oz, BLOCK_W, BLOCK_H);
+          for (const dir of [0, 2] as const) {
+            const layout = buildPowerBlockLayout(ox, oz, dir, engine, searchReserved, true, getOre6x14);
+            if (!layout) continue;
+            const bCenter = {
+              gx: layout.boilers[0].gx + 2,
+              gz: layout.boilers[0].gz + 1,
+            };
+            const distWater = Math.min(
+              manhattan(ws.tapTile, layout.waterIntakeWest),
+              manhattan(ws.tapTile, layout.waterIntakeEast)
+            );
+            const distCoal = manhattan(bCenter, coalCenter);
+            const distBase = manhattan(bCenter, { gx: 0, gz: 0 });
+            const distScore =
+              distWater * 2.2 + distCoal * 1.0 + distBase * 0.4 + layout.oreOverlap * 18;
+            blockCandidates.push({ layout, distScore });
+          }
+        }
+
+        // Share cached 14x6 dry-rect & ore-overlap checks across dir=1, dir=3, and all water sources
+        if (checkCachedDry(dryCache14x6, ox, oz, BLOCK_H, BLOCK_W, ws.pumpTile)) {
+          const getOre14x6 = (): number => getCachedOre(oreCache14x6, ox, oz, BLOCK_H, BLOCK_W);
+          for (const dir of [1, 3] as const) {
+            const layout = buildPowerBlockLayout(ox, oz, dir, engine, searchReserved, true, getOre14x6);
+            if (!layout) continue;
+            const bCenter = {
+              gx: layout.boilers[0].gx + 2,
+              gz: layout.boilers[0].gz + 1,
+            };
+            const distWater = Math.min(
+              manhattan(ws.tapTile, layout.waterIntakeWest),
+              manhattan(ws.tapTile, layout.waterIntakeEast)
+            );
+            const distCoal = manhattan(bCenter, coalCenter);
+            const distBase = manhattan(bCenter, { gx: 0, gz: 0 });
+            const distScore =
+              distWater * 2.2 + distCoal * 1.0 + distBase * 0.4 + layout.oreOverlap * 18;
+            blockCandidates.push({ layout, distScore });
+          }
         }
       }
     }
@@ -1991,9 +2264,13 @@ export function planCoalPowerTutorialForEngine(
     blockCandidates.sort((a, b) => a.distScore - b.distScore);
 
     const maxBlocksPerSource = Math.min(blockCandidates.length, 6);
+    const adoptedBonus = ws.adopted ? -15 : 0;
     for (let bi = 0; bi < maxBlocksPerSource; bi++) {
       const { layout, distScore } = blockCandidates[bi];
-      if (bestSite && distScore > bestSite.score + 40) break;
+      // Exact branch-and-bound: pipe, belt, and pole costs are all non-negative, and blockCandidates
+      // is sorted ascending by distScore, so once distScore + adoptedBonus >= bestSite.score no later
+      // candidate for this water source can beat bestSite.
+      if (bestSite && distScore + adoptedBonus >= bestSite.score) break;
 
       const blockReserved = new Set<string>(searchReserved);
       const bW = layout.dir === 0 || layout.dir === 2 ? BLOCK_W : BLOCK_H;
@@ -2002,8 +2279,14 @@ export function planCoalPowerTutorialForEngine(
       blockReserved.add(tileKey(layout.poleWest.gx, layout.poleWest.gz));
       blockReserved.add(tileKey(layout.poleEast.gx, layout.poleEast.gz));
 
-      // Re-pick Coal drills avoiding the power block itself
-      const refinedCoal = findCoalDrillPlacements(engine, blockReserved, layout.coalBeltEntry);
+      // Re-pick Coal drills avoiding the power block itself (reusing cachedCoalTiles!)
+      const refinedCoal = findCoalDrillPlacements(
+        engine,
+        blockReserved,
+        layout.coalBeltEntry,
+        150,
+        cachedCoalTiles
+      );
       if (!refinedCoal) continue;
 
       const routeReserved = new Set<string>(blockReserved);
@@ -2030,11 +2313,9 @@ export function planCoalPowerTutorialForEngine(
       }
       if (!pipeRoute || !chosenWaterPort) continue;
 
-      // Reserve pipe path tiles before routing Coal belt (belt can tunnel under pipes!)
-      const beltBlocked = new Set<string>(routeReserved);
-      for (const pt of pipeRoute.path) {
-        beltBlocked.add(tileKey(pt.gx, pt.gz));
-      }
+      // Exact lower bound after pipe routing (before expensive belt + pole A*)
+      const scoreAfterPipe =
+        distScore + pipeRoute.path.length * 1.2 + pipeRoute.tunnels.length * 4 + adoptedBonus;
 
       // Choose which end of the 6-tile Coal belt row is closer to Coal Drill #1
       const beltLeft = layout.coalBeltTiles[0];
@@ -2048,12 +2329,24 @@ export function planCoalPowerTutorialForEngine(
         : [...layout.coalBeltTiles];
       const rowEntry = orderedRow[0];
 
+      const minBeltLen = 1 + Math.ceil(manhattan(refinedCoal.drills[0].ejectTile, rowEntry) / 3);
+      if (bestSite && scoreAfterPipe + minBeltLen * 0.9 >= bestSite.score) continue;
+
+      // Reserve pipe path tiles before routing Coal belt (belt can tunnel under pipes!)
+      const beltBlocked = new Set<string>(routeReserved);
+      for (const pt of pipeRoute.path) {
+        beltBlocked.add(tileKey(pt.gx, pt.gz));
+      }
+
       // Allow Coal belt to enter `rowEntry` (it's inside blockReserved so exclude it from beltBlocked)
       beltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
       beltBlocked.delete(tileKey(refinedCoal.drills[0].ejectTile.gx, refinedCoal.drills[0].ejectTile.gz));
 
       const mainBelt = routeBeltWithTunnels(engine, refinedCoal.drills[0].ejectTile, rowEntry, beltBlocked);
       if (!mainBelt || mainBelt.path.length === 0) continue;
+
+      const scoreAfterBelt = scoreAfterPipe + mainBelt.path.length * 0.9;
+      if (bestSite && scoreAfterBelt >= bestSite.score) continue;
 
       const coalBeltActions: PlannedBeltDrag[] = [];
       // Combine mainBelt + boiler front row cleanly into one continuous belt drag
@@ -2104,10 +2397,12 @@ export function planCoalPowerTutorialForEngine(
       for (const act of coalBeltActions) {
         for (const p of act.path) poleReserved.add(tileKey(p.gx, p.gz));
       }
-      const localPoles: GridCoord[] = [layout.poleWest, layout.poleEast];
+      const localPoles: PlannedPolePlacement[] = [
+        { gx: layout.poleWest.gx, gz: layout.poleWest.gz, toolId: 'small_electric_pole' },
+        { gx: layout.poleEast.gx, gz: layout.poleEast.gz, toolId: 'small_electric_pole' },
+      ];
 
-      // Plan Main-Grid Pole Relay from closest outpost pole to Network 1 (UFO / existing factory poles)
-      const mainNodes = getMainGridNodes(engine);
+      // Plan Multi-Tier Main-Grid Pole Relay from closest outpost pole to Network 1 (UFO / existing factory poles)
       let relayStart = localPoles[0];
       let bestRelayDist = Infinity;
       for (const lp of localPoles) {
@@ -2119,13 +2414,16 @@ export function planCoalPowerTutorialForEngine(
           }
         }
       }
-      const mainGridRelayPoles = planPoleRelayChain(
+      const mainGridRelayPoles = planMultiTierPoleRelayOrNull(
         engine,
         relayStart,
         mainNodes,
         poleReserved,
-        localPoles
+        localPoles,
+        { ...basePoleBudget }
       );
+      // Cleanly reject candidate sites that cannot reach the Main Grid even with Big/Medium/Substation poles
+      if (mainGridRelayPoles === null) continue;
 
       const totalScore =
         distScore +
@@ -2305,7 +2603,7 @@ export function planCoalPowerTutorialForEngine(
       ? [
           {
             kind: 'place_pole_relay' as const,
-            label: `Link Small electric pole relay to Main Factory Grid (${mainGridRelayPoles.length} pole${mainGridRelayPoles.length === 1 ? '' : 's'})`,
+            label: formatPoleRelayLabel(mainGridRelayPoles, 'Link pole relay to Main Factory Grid'),
             poles: mainGridRelayPoles,
           },
         ]
@@ -2378,7 +2676,7 @@ export function planCoalPowerTutorialForEngine(
     {
       id: 'grid_relay',
       title: 'Link Main Grid (+3.6 MW)',
-      summary: 'Running a Small electric pole relay back to the main factory / UFO grid.',
+      summary: 'Running a multi-tier electric pole relay back to the main factory / UFO grid.',
       actions: phase7Actions,
     },
   ];

@@ -5050,3 +5050,289 @@ test('Factorio 2.1.26 fuel buffer limits: manual pocket loading fills 1 stack (5
     'Inserter must stop auto-fueling boiler at Factorio 5-item cap'
   );
 });
+
+test('moveMachineAt turns single & multi-tile buildings into a Cut-to-Paste ghost, preserves recipes/modules/configs on rotate+paste, and restores cleanly via undoCut & undoLastAction', () => {
+  const engine = new CapytorioFactoryEngine();
+
+  // Locate a generous open 16x10 buildable region near origin
+  let ox = 12;
+  let oz = 0;
+  let found = false;
+  for (let gx = 8; gx <= 48 && !found; gx++) {
+    for (let gz = -24; gz <= 24 && !found; gz++) {
+      if (engine.canFootprintFit(gx, gz, 16, 10)) {
+        ox = gx;
+        oz = gz;
+        found = true;
+      }
+    }
+  }
+  assert.equal(found, true, 'Found open 16x10 buildable region for Move tests');
+
+  // 1. Non-movable tiles return ok:false without mutating clipboard or machines
+  assert.equal(engine.moveMachineAt(0, 0).ok, false, 'Landing Pad beacon must not be movable');
+  assert.equal(engine.moveMachineAt(ox, oz).ok, false, 'Empty grass tile must not be movable');
+  assert.equal(engine.clipboardToolState, 'off');
+  assert.equal(engine.clipboard, null);
+
+  // Locate an ore seam and a tree to confirm neither is movable
+  let oreCoord: { gx: number; gz: number } | null = null;
+  let treeCoord: { gx: number; gz: number } | null = null;
+  for (let gx = -40; gx <= 40 && (!oreCoord || !treeCoord); gx++) {
+    for (let gz = -40; gz <= 40 && (!oreCoord || !treeCoord); gz++) {
+      if (!oreCoord && sampleCapytorioBaseResource(gx, gz) && !engine.getMachineAt(gx, gz)) {
+        oreCoord = { gx, gz };
+      }
+      if (!treeCoord && sampleCapytorioTreeAt(gx, gz) && !engine.getMachineAt(gx, gz)) {
+        treeCoord = { gx, gz };
+      }
+    }
+  }
+  if (oreCoord) {
+    assert.equal(engine.moveMachineAt(oreCoord.gx, oreCoord.gz).ok, false, 'Ore tile must not be movable');
+  }
+  if (treeCoord) {
+    assert.equal(engine.moveMachineAt(treeCoord.gx, treeCoord.gz).ok, false, 'Tree tile must not be movable');
+  }
+
+  // 2. Single-tile Chest with slotLimit, manualDepositHold, and stored items
+  engine.addPocketItem('iron_chest', 1);
+  assert.equal(engine.placeMachine('iron_chest', ox + 1, oz + 1, 0).ok, true);
+  const chest = engine.getMachineAt(ox + 1, oz + 1)!;
+  chest.chestSlotLimit = 4;
+  chest.manualDepositHold = true;
+  chest.outputBuffer.iron_plate = 15;
+  engine.inspectTileAt(ox + 1, oz + 1);
+  assert.ok(engine.inspectedTile !== null);
+
+  const platesBeforeMove = engine.getPocketItemCount('iron_plate');
+  const chestsBeforeMove = engine.getPocketItemCount('iron_chest');
+  const moveChestRes = engine.moveMachineAt(ox + 1, oz + 1);
+  assert.equal(moveChestRes.ok, true);
+  assert.equal(moveChestRes.anchorGx, ox + 1);
+  assert.equal(moveChestRes.anchorGz, oz + 1);
+  assert.equal(engine.clipboardToolState, 'paste');
+  assert.equal(engine.getUiSnapshot().clipboard.mode, 'cut');
+  assert.deepEqual(engine.pasteAnchor, { gx: ox + 1, gz: oz + 1 });
+  assert.equal(engine.inspectedTile, null, 'moveMachineAt clears pinned inspection');
+  assert.equal(engine.getMachineAt(ox + 1, oz + 1), undefined, 'Original chest tile cleared');
+  assert.equal(engine.getPocketItemCount('iron_chest'), chestsBeforeMove + 1, 'Chest refunded to pocket');
+  assert.equal(engine.getPocketItemCount('iron_plate'), platesBeforeMove + 15, 'Chest contents refunded to pocket');
+
+  // Paste chest at new tile -> net chest stock delta = 0, config preserved
+  const pasteChestRes = engine.pasteBlueprintAt(ox + 3, oz + 1);
+  assert.equal(pasteChestRes.placedCount, 1);
+  assert.equal(pasteChestRes.skippedCount, 0);
+  assert.equal(engine.clipboardToolState, 'off', 'Cut paste clears clipboard on completion');
+  assert.equal(engine.clipboard, null);
+  assert.equal(engine.getPocketItemCount('iron_chest'), chestsBeforeMove, 'Zero net chest duplication/loss');
+  const movedChest = engine.getMachineAt(ox + 3, oz + 1);
+  assert.ok(movedChest);
+  assert.equal(movedChest.chestSlotLimit, 4);
+  assert.equal(movedChest.manualDepositHold, true);
+
+  // 3. Multi-tile Assembling Machine 2 (3x3) with recipe, recipeQuality, and modules -> rotate 90 deg + paste
+  engine.addPocketItem('assembling_machine_2', 1);
+  engine.addPocketItem('speed_module', 1);
+  engine.addPocketItem('efficiency_module', 1);
+  assert.equal(engine.placeMachine('assembling_machine_2', ox + 1, oz + 4, 0, 'iron_gear_wheel').ok, true);
+  const asm = engine.getMachineAt(ox + 1, oz + 4)!;
+  asm.recipeQuality = 'rare';
+  assert.equal(engine.installModuleOnMachine(ox + 1, oz + 4, 'speed_module').ok, true);
+  assert.equal(engine.installModuleOnMachine(ox + 1, oz + 4, 'efficiency_module').ok, true);
+  const speedBefore = engine.getPocketItemCount('speed_module');
+  const effBefore = engine.getPocketItemCount('efficiency_module');
+  const asmBefore = engine.getPocketItemCount('assembling_machine_2');
+
+  const moveAsmRes = engine.moveMachineAt(ox + 2, oz + 5); // click interior tile of 3x3 machine
+  assert.equal(moveAsmRes.ok, true);
+  assert.equal(moveAsmRes.anchorGx, ox + 2, '3x3 anchor centered on middle X');
+  assert.equal(moveAsmRes.anchorGz, oz + 5, '3x3 anchor centered on middle Z');
+  assert.equal(engine.getMachineAt(ox + 1, oz + 4), undefined);
+  assert.equal(engine.getPocketItemCount('speed_module'), speedBefore + 1);
+  assert.equal(engine.getPocketItemCount('efficiency_module'), effBefore + 1);
+
+  assert.equal(engine.rotateBlueprint90(false), true);
+  const pasteAsmRes = engine.pasteBlueprintAt(ox + 7, oz + 5);
+  assert.equal(pasteAsmRes.placedCount, 1);
+  assert.equal(engine.clipboardToolState, 'off');
+  const movedAsm = engine.getMachineAt(ox + 7, oz + 5);
+  assert.ok(movedAsm);
+  assert.equal(movedAsm.dir, 1, 'Rotated 90 deg CW preserved');
+  assert.equal(movedAsm.recipeId, 'iron_gear_wheel');
+  assert.equal(movedAsm.recipeQuality, 'rare');
+  assert.deepEqual(movedAsm.modules, ['speed_module', 'efficiency_module']);
+  assert.equal(engine.getPocketItemCount('assembling_machine_2'), asmBefore);
+  assert.equal(engine.getPocketItemCount('speed_module'), speedBefore);
+  assert.equal(engine.getPocketItemCount('efficiency_module'), effBefore);
+
+  // 4. Splitter (2x1), Inserter (filters + stackLimit), and Constant Combinator config preservation
+  engine.addPocketItem('splitter', 1);
+  engine.addPocketItem('fast_inserter', 1);
+  engine.addPocketItem('constant_combinator', 1);
+  assert.equal(engine.placeMachine('splitter', ox + 10, oz + 1, 0).ok, true);
+  const splitter = engine.getMachineAt(ox + 10, oz + 1)!;
+  splitter.splitterInputPriority = 'left';
+  splitter.splitterOutputPriority = 'right';
+  splitter.splitterFilterItem = 'copper_plate';
+  assert.equal(engine.moveMachineAt(ox + 10, oz + 1).ok, true);
+  assert.equal(engine.pasteBlueprintAt(ox + 10, oz + 3).placedCount, 1);
+  const movedSplitter = engine.getMachineAt(ox + 10, oz + 3);
+  assert.ok(movedSplitter);
+  assert.equal(movedSplitter.splitterInputPriority, 'left');
+  assert.equal(movedSplitter.splitterOutputPriority, 'right');
+  assert.equal(movedSplitter.splitterFilterItem, 'copper_plate');
+
+  assert.equal(engine.placeMachine('fast_inserter', ox + 13, oz + 1, 1).ok, true);
+  const ins = engine.getMachineAt(ox + 13, oz + 1)!;
+  ins.inserterFilterMode = 'blacklist';
+  ins.inserterFilters = ['coal', 'stone'];
+  ins.inserterStackLimit = 2;
+  assert.equal(engine.moveMachineAt(ox + 13, oz + 1).ok, true);
+  assert.equal(engine.pasteBlueprintAt(ox + 13, oz + 3).placedCount, 1);
+  const movedIns = engine.getMachineAt(ox + 13, oz + 3);
+  assert.ok(movedIns);
+  assert.equal(movedIns.inserterFilterMode, 'blacklist');
+  assert.deepEqual(movedIns.inserterFilters, ['coal', 'stone']);
+  assert.equal(movedIns.inserterStackLimit, 2);
+
+  assert.equal(engine.placeMachine('constant_combinator', ox + 14, oz + 1, 0).ok, true);
+  const comb = engine.getMachineAt(ox + 14, oz + 1)!;
+  comb.constantConfig = { enabled: true, signals: [{ signal: 'iron_plate', count: 42 }] };
+  assert.equal(engine.moveMachineAt(ox + 14, oz + 1).ok, true);
+  assert.equal(engine.pasteBlueprintAt(ox + 14, oz + 3).placedCount, 1);
+  const movedComb = engine.getMachineAt(ox + 14, oz + 3);
+  assert.ok(movedComb);
+  assert.deepEqual(movedComb.constantConfig, {
+    enabled: true,
+    signals: [{ signal: 'iron_plate', count: 42 }],
+  });
+
+  // 5. Restore via undoCut() returns building + modules + config with zero item loss/duplication
+  assert.equal(engine.moveMachineAt(ox + 7, oz + 5).ok, true);
+  assert.equal(engine.clipboardToolState, 'paste');
+  const undoCutRes = engine.undoCut();
+  assert.equal(undoCutRes.restoredCount, 1);
+  assert.equal(engine.clipboardToolState, 'off');
+  const restoredAsm = engine.getMachineAt(ox + 7, oz + 5);
+  assert.ok(restoredAsm);
+  assert.equal(restoredAsm.recipeId, 'iron_gear_wheel');
+  assert.equal(restoredAsm.recipeQuality, 'rare');
+  assert.deepEqual(restoredAsm.modules, ['speed_module', 'efficiency_module']);
+  assert.equal(engine.getPocketItemCount('assembling_machine_2'), asmBefore);
+  assert.equal(engine.getPocketItemCount('speed_module'), speedBefore);
+  assert.equal(engine.getPocketItemCount('efficiency_module'), effBefore);
+
+  // 6. Restore via undoLastAction() (Ctrl+Z) also exits paste mode and restores combinator config
+  const combStockBeforeUndo = engine.getPocketItemCount('constant_combinator');
+  assert.equal(engine.moveMachineAt(ox + 14, oz + 3).ok, true);
+  assert.equal(engine.clipboardToolState, 'paste');
+  const undoActionRes = engine.undoLastAction();
+  assert.equal(undoActionRes.ok, true);
+  assert.ok(undoActionRes.label.startsWith('Cut '));
+  assert.equal(engine.clipboardToolState, 'off', 'Ctrl+Z undo of Move exits paste mode cleanly');
+  const restoredComb = engine.getMachineAt(ox + 14, oz + 3);
+  assert.ok(restoredComb);
+  assert.deepEqual(restoredComb.constantConfig, {
+    enabled: true,
+    signals: [{ signal: 'iron_plate', count: 42 }],
+  });
+  assert.equal(engine.getPocketItemCount('constant_combinator'), combStockBeforeUndo);
+
+  // 7. Moving an assembler onto another assembler (different recipe) rejects cleanly without mutating target or dropping Restore
+  engine.addPocketItem('assembling_machine_2', 2);
+  assert.equal(engine.placeMachine('assembling_machine_2', ox + 1, oz + 7, 0, 'iron_gear_wheel').ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_2', ox + 5, oz + 7, 0, 'copper_cable').ok, true);
+
+  const moveA = engine.moveMachineAt(ox + 2, oz + 8);
+  assert.equal(moveA.ok, true);
+  assert.equal(engine.clipboardToolState, 'paste');
+
+  // Preview evaluation must report occupied (valid: false), NOT recipe-overlay valid
+  const evalOnOther = engine.evaluateBlueprintPlacementAt(ox + 6, oz + 8);
+  assert.equal(evalOnOther.length, 1);
+  assert.equal(evalOnOther[0].valid, false, 'Cut/Move onto existing assembler must evaluate as invalid');
+  assert.equal(evalOnOther[0].reason, 'occupied');
+
+  // Pasting moved assembler onto existing assembler B must skip cleanly and preserve B's recipe + clipboard + undoCut
+  const pasteOnOther = engine.pasteBlueprintAt(ox + 6, oz + 8);
+  assert.equal(pasteOnOther.placedCount, 0);
+  assert.equal(pasteOnOther.skippedCount, 1);
+  assert.equal(pasteOnOther.updatedRecipesCount, 0);
+  assert.equal(
+    engine.getMachineAt(ox + 5, oz + 7)?.recipeId,
+    'copper_cable',
+    'Neighbor assembler recipe must remain untouched when Move paste is rejected'
+  );
+  assert.equal(engine.clipboardToolState, 'paste', 'Move paste mode must stay active after occupied rejection');
+  assert.equal(engine.getUiSnapshot().clipboard.mode, 'cut');
+  assert.equal(engine.getUiSnapshot().clipboard.count, 1);
+
+  const restoreAfterReject = engine.undoCut();
+  assert.equal(restoreAfterReject.restoredCount, 1, 'undoCut must still restore moved assembler cleanly');
+  assert.equal(engine.getMachineAt(ox + 1, oz + 7)?.recipeId, 'iron_gear_wheel');
+  assert.equal(engine.getMachineAt(ox + 5, oz + 7)?.recipeId, 'copper_cable');
+
+  // 8. 3D ghost validity parity: Move steel_chest -> wooden_chest fast-replace tints green, while Move assembler -> assembler tints red
+  const renderer = new Capytorio3DRenderer();
+  try {
+    // Move assembler A onto assembler B -> ghostValid must be false (red)
+    assert.equal(engine.moveMachineAt(ox + 2, oz + 8).ok, true);
+    engine.setBlueprintAnchor(ox + 6, oz + 8);
+    renderer.sync(
+      engine,
+      capytorioGridToWorldX(ox + 6),
+      capytorioGridToWorldZ(oz + 8),
+      0.016,
+      1.0,
+      true,
+      28
+    );
+    const ghostRoot = renderer.root.getObjectByName('CapytorioBlueprintGhostRoot');
+    assert.ok(ghostRoot, 'Blueprint ghost root group exists');
+    const asmVisibleGhosts = ghostRoot.children.filter((c) => c.visible);
+    assert.equal(asmVisibleGhosts.length, 1);
+    assert.equal(
+      asmVisibleGhosts[0].userData.ghostValid,
+      false,
+      'Move assembler onto existing assembler must tint 3D ghost red'
+    );
+    assert.equal(engine.undoCut().restoredCount, 1);
+
+    // Move steel_chest onto wooden_chest -> both evaluateBlueprintPlacementAt and 3D ghostValid must be true (green)
+    engine.addPocketItem('steel_chest', 1);
+    engine.addPocketItem('wooden_chest', 1);
+    assert.equal(engine.placeMachine('steel_chest', ox + 9, oz + 7, 0).ok, true);
+    assert.equal(engine.placeMachine('wooden_chest', ox + 11, oz + 7, 0).ok, true);
+    assert.equal(engine.moveMachineAt(ox + 9, oz + 7).ok, true);
+
+    const evalChestReplace = engine.evaluateBlueprintPlacementAt(ox + 11, oz + 7);
+    assert.equal(evalChestReplace.length, 1);
+    assert.equal(
+      evalChestReplace[0].valid,
+      true,
+      'Move steel_chest onto wooden_chest must evaluate valid for fast-replace'
+    );
+
+    engine.setBlueprintAnchor(ox + 11, oz + 7);
+    renderer.sync(
+      engine,
+      capytorioGridToWorldX(ox + 11),
+      capytorioGridToWorldZ(oz + 7),
+      0.016,
+      1.1,
+      true,
+      28
+    );
+    const chestVisibleGhosts = ghostRoot.children.filter((c) => c.visible);
+    assert.equal(chestVisibleGhosts.length, 1);
+    assert.equal(
+      chestVisibleGhosts[0].userData.ghostValid,
+      true,
+      'Move steel_chest onto wooden_chest must tint 3D ghost green matching evaluateBlueprintPlacementAt'
+    );
+    assert.equal(engine.undoCut().restoredCount, 1);
+  } finally {
+    renderer.dispose();
+  }
+});

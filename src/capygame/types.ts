@@ -356,6 +356,8 @@ export interface CapyGameSettings {
   sfxVolume: number;
   musicVolume: number;
   uiSoundsEnabled: boolean;
+  uiScale: number;
+  textScale: number;
 }
 
 export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
@@ -408,6 +410,8 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   sfxVolume: 0.75,
   musicVolume: 0.45,
   uiSoundsEnabled: true,
+  uiScale: 1.0,
+  textScale: 1.0,
 };
 
 export interface ProgressiveUnlockMilestone {
