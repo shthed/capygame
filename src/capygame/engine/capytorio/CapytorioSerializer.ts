@@ -1,5 +1,6 @@
 import {
   CAPYTORIO_HOTBAR_ORDER,
+  CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
@@ -324,9 +325,15 @@ export function hydrateCapytorioEngineState(
     const cleaned: string[] = [];
     for (let i = 0; i < raw.recentTools.length && cleaned.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
       const tid = raw.recentTools[i];
-      const resolved = typeof tid === 'string' ? resolveCapytorioPlaceableSpec(tid) : null;
-      if (resolved && !cleaned.includes(resolved.id)) {
-        cleaned.push(resolved.id);
+      if (typeof tid !== 'string') continue;
+      const resolved = resolveCapytorioPlaceableSpec(tid);
+      const canonical = resolved
+        ? resolved.id
+        : !isCapytorioFluidId(tid) && Boolean(CAPYTORIO_ITEM_CATALOG[tid])
+          ? tid
+          : null;
+      if (canonical && !cleaned.includes(canonical)) {
+        cleaned.push(canonical);
       }
     }
     for (

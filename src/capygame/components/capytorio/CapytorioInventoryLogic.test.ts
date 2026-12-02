@@ -905,7 +905,22 @@ test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalo
   assert.ok(settingsSrc.includes('settings-capytorio-free-build'));
   assert.ok(drawerSrc.includes('capytorio-free-build-badge'));
   assert.ok(drawerSrc.includes('capytorio-inv-free-grant-10'));
+  assert.ok(drawerSrc.includes('capytorio-inv-pin-quickbar'));
   assert.ok(quickbarSrc.includes('capytorio-quickbar-free-badge'));
+
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const infoPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(hudSrc.includes('capytorio-chest-deposit-quickbar'));
+  assert.ok(hudSrc.includes('capytorio-chest-pocket-toggle'));
+  assert.ok(hudSrc.includes('capytorio-chest-take-items-bar'));
+  assert.ok(infoPanelSrc.includes('capytorio-info-chest-deposit-bar'));
+  assert.ok(infoPanelSrc.includes('capytorio-info-chest-pocket-toggle'));
 });
 
 

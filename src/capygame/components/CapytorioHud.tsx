@@ -224,6 +224,8 @@ export interface CapytorioHudProps {
     }
   ) => void;
   onSetChestSlotLimit: (gx: number, gz: number, slotLimit: number | null) => void;
+  onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
@@ -452,6 +454,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onDepositChestItem,
+  onWithdrawChestItem,
   onFlushFluidAt,
   onInstallModule,
   onRemoveModule,
@@ -489,6 +493,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     useState<CapytorioRecipeGroup>('logistics');
   const [hoverTooltip, setHoverTooltip] = useState<CapytorioHoverTooltipState | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
+  const [chestPocketOpen, setChestPocketOpen] = useState(false);
+  const [chestMoveMode, setChestMoveMode] = useState<'1' | '10' | 'stack' | 'all'>('stack');
+  const [chestPocketSearch, setChestPocketSearch] = useState('');
+  const [chestPocketShowAll, setChestPocketShowAll] = useState(false);
 
   useEffect(() => {
     setHoverTooltip(null);
@@ -1619,8 +1627,344 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               })}
                             </div>
                             <div className="text-[9px] font-mono text-[#7c8392]">
-                              Tap any slot to set the red-bar slot limit (Factorio stack sizes — 100 plates, 50 ore, 200 circuits).
+                              Tap any slot above to set the red-bar slot limit (Factorio stack sizes — 100 plates, 50 ore, 200 circuits).
                             </div>
+
+                            {(onDepositChestItem || onWithdrawChestItem) && (() => {
+                              const resolveQty = (): number | undefined =>
+                                chestMoveMode === '1'
+                                  ? 1
+                                  : chestMoveMode === '10'
+                                    ? 10
+                                    : chestMoveMode === 'all'
+                                      ? 99999
+                                      : undefined;
+                              const storedEntries = Object.entries(inspected.outputBuffer).filter(
+                                ([, q]) => (q ?? 0) > 0
+                              ) as Array<[CapytorioItemId, number]>;
+                              const quickIds = snap.recentTools.filter((tid) => {
+                                if (!CAPYTORIO_ITEM_CATALOG[tid as CapytorioItemId]) return false;
+                                const have = snap.pocketItems[tid as CapytorioItemId] ?? 0;
+                                const isNonPlaceable =
+                                  !CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[tid as CapytorioItemId];
+                                return snap.freeBuildMode || have > 0 || isNonPlaceable;
+                              }) as CapytorioItemId[];
+                              const needle = chestPocketSearch.trim().toLowerCase();
+                              const pocketSource =
+                                snap.freeBuildMode && chestPocketShowAll
+                                  ? filterableItems.filter((item) => !isCapytorioFluidId(item.id))
+                                  : filterableItems.filter(
+                                      (item) =>
+                                        !isCapytorioFluidId(item.id) &&
+                                        (snap.pocketItems[item.id] ?? 0) > 0
+                                    );
+                              const filteredPocket = needle
+                                ? pocketSource.filter(
+                                    (item) =>
+                                      item.name.toLowerCase().includes(needle) ||
+                                      item.shortName.toLowerCase().includes(needle) ||
+                                      item.id.toLowerCase().includes(needle)
+                                  )
+                                : pocketSource;
+                              const ownedCount = filterableItems.filter(
+                                (item) =>
+                                  !isCapytorioFluidId(item.id) &&
+                                  (snap.pocketItems[item.id] ?? 0) > 0
+                              ).length;
+
+                              return (
+                                <div className="pt-2 border-t border-[#282b33] space-y-2">
+                                  {/* Transfer Amount Selector */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                                    <span className="text-[9px] uppercase tracking-wide text-[#9aa0ac]">
+                                      Move Between Chest &amp; Inventory
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      {(['1', '10', 'stack', 'all'] as const).map((mode) => (
+                                        <button
+                                          key={mode}
+                                          type="button"
+                                          data-testid={`capytorio-chest-qty-${mode}`}
+                                          onClick={() => setChestMoveMode(mode)}
+                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${
+                                            chestMoveMode === mode
+                                              ? FACTORIO_BTN_ACTIVE
+                                              : FACTORIO_BTN_IDLE
+                                          }`}
+                                        >
+                                          {mode === '1'
+                                            ? '×1'
+                                            : mode === '10'
+                                              ? '×10'
+                                              : mode === 'stack'
+                                                ? '1 Stack'
+                                                : 'All'}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  {/* Move Specific Items Out of Chest -> Pocket */}
+                                  {onWithdrawChestItem && storedEntries.length > 0 && (
+                                    <div
+                                      data-testid="capytorio-chest-take-items-bar"
+                                      className="space-y-1"
+                                    >
+                                      <div className="text-[9px] font-mono uppercase tracking-wide text-[#86ef92]">
+                                        Take from Chest to Pocket
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {storedEntries.map(([id, qty]) => {
+                                          const meta = getCapytorioItemMeta(id);
+                                          const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
+                                          const shape =
+                                            meta.shape ??
+                                            resolveCapytorioItemShape(meta.id, meta.category);
+                                          return (
+                                            <button
+                                              key={`modal-take-${id}`}
+                                              type="button"
+                                              data-testid={`capytorio-chest-take-item-${id}`}
+                                              onClick={() =>
+                                                onWithdrawChestItem(
+                                                  inspected.gx,
+                                                  inspected.gz,
+                                                  id,
+                                                  resolveQty()
+                                                )
+                                              }
+                                              title={`Move ${meta.name} from chest to pocket`}
+                                              className="px-2 py-1 rounded-[2px] bg-[#162518] hover:bg-[#1f3822] border border-[#45b649]/65 text-[#86ef92] font-mono text-[9.5px] flex items-center gap-1 cursor-pointer"
+                                            >
+                                              {placeable ? (
+                                                <CapytorioMachineIcon
+                                                  machineType={placeable.baseType}
+                                                  variantItemId={meta.id}
+                                                  color={hexToCss(placeable.tintHex ?? meta.colorHex)}
+                                                  size={13}
+                                                />
+                                              ) : (
+                                                <CapytorioItemIcon
+                                                  shape={shape}
+                                                  color={meta.cssColor}
+                                                  size={13}
+                                                />
+                                              )}
+                                              <span>
+                                                ← {meta.shortName} ({qty})
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Put Items from Quick Slots -> Chest */}
+                                  {onDepositChestItem && quickIds.length > 0 && (
+                                    <div
+                                      data-testid="capytorio-chest-deposit-quickbar"
+                                      className="space-y-1"
+                                    >
+                                      <div className="text-[9px] font-mono uppercase tracking-wide text-[#f4b054]">
+                                        Put from Quick Slots into Chest
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {quickIds.map((id) => {
+                                          const meta = getCapytorioItemMeta(id);
+                                          const have = snap.pocketItems[id] ?? 0;
+                                          const disabled = !snap.freeBuildMode && have <= 0;
+                                          const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
+                                          const shape =
+                                            meta.shape ??
+                                            resolveCapytorioItemShape(meta.id, meta.category);
+                                          return (
+                                            <button
+                                              key={`modal-qput-${id}`}
+                                              type="button"
+                                              disabled={disabled}
+                                              data-testid={`capytorio-chest-deposit-quick-${id}`}
+                                              onClick={() =>
+                                                onDepositChestItem(
+                                                  inspected.gx,
+                                                  inspected.gz,
+                                                  id,
+                                                  resolveQty()
+                                                )
+                                              }
+                                              title={`Put ${meta.name} into chest`}
+                                              className={`px-2 py-1 rounded-[2px] font-mono text-[9.5px] flex items-center gap-1 border ${
+                                                disabled
+                                                  ? 'opacity-40 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                                  : 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/70 text-[#ffd58a]'
+                                              }`}
+                                            >
+                                              {placeable ? (
+                                                <CapytorioMachineIcon
+                                                  machineType={placeable.baseType}
+                                                  variantItemId={meta.id}
+                                                  color={hexToCss(placeable.tintHex ?? meta.colorHex)}
+                                                  size={13}
+                                                />
+                                              ) : (
+                                                <CapytorioItemIcon
+                                                  shape={shape}
+                                                  color={meta.cssColor}
+                                                  size={13}
+                                                />
+                                              )}
+                                              <span>
+                                                → {meta.shortName} (
+                                                {have > 0 ? have : snap.freeBuildMode ? '∞' : 0})
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Expandable Current Pocket Inventory -> Chest */}
+                                  {onDepositChestItem && (
+                                    <div className="space-y-1.5">
+                                      <button
+                                        type="button"
+                                        data-testid="capytorio-chest-pocket-toggle"
+                                        onClick={() => setChestPocketOpen((v) => !v)}
+                                        className="w-full px-2 py-1.5 rounded-[2px] bg-[#1a1d24] hover:bg-[#232833] border border-[#343946] text-[10px] font-mono text-[#e6e8ec] flex items-center justify-between cursor-pointer"
+                                      >
+                                        <span className="flex items-center gap-1.5 font-semibold">
+                                          {chestPocketOpen ? (
+                                            <ChevronDown className="w-3.5 h-3.5 text-[#f4b054]" />
+                                          ) : (
+                                            <ChevronRight className="w-3.5 h-3.5 text-[#f4b054]" />
+                                          )}
+                                          <span>Pocket Inventory ({ownedCount} items)</span>
+                                        </span>
+                                        <span className="text-[9px] text-[#9aa0ac]">
+                                          {chestPocketOpen
+                                            ? 'Tap any item to move into chest'
+                                            : 'Expand to move items'}
+                                        </span>
+                                      </button>
+
+                                      {chestPocketOpen && (
+                                        <div
+                                          data-testid="capytorio-chest-pocket-panel"
+                                          className="p-2 rounded-[2px] bg-[#0e1013] border border-[#2b2e35] space-y-2"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div className="relative flex-1 min-w-[140px]">
+                                              <Search className="w-3 h-3 text-[#8e95a2] absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                              <input
+                                                type="text"
+                                                value={chestPocketSearch}
+                                                onChange={(e) =>
+                                                  setChestPocketSearch(e.target.value)
+                                                }
+                                                data-testid="capytorio-chest-pocket-search"
+                                                placeholder="Filter inventory..."
+                                                className="w-full h-6 pl-5 pr-2 rounded-[2px] bg-[#15181e] border border-[#2f333d] focus:border-[#e58926] outline-none text-[10px] text-[#eef1f5] placeholder-[#6c7382]"
+                                              />
+                                            </div>
+                                            {snap.freeBuildMode && (
+                                              <div className="flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setChestPocketShowAll(false)}
+                                                  className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
+                                                    !chestPocketShowAll
+                                                      ? FACTORIO_BTN_ACTIVE
+                                                      : FACTORIO_BTN_IDLE
+                                                  }`}
+                                                >
+                                                  Owned ({ownedCount})
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setChestPocketShowAll(true)}
+                                                  className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
+                                                    chestPocketShowAll
+                                                      ? FACTORIO_BTN_ACTIVE
+                                                      : FACTORIO_BTN_IDLE
+                                                  }`}
+                                                >
+                                                  All Free
+                                                </button>
+                                              </div>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-wrap gap-1 max-h-40 overflow-y-auto pr-0.5">
+                                            {filteredPocket.length > 0 ? (
+                                              filteredPocket.map((meta) => {
+                                                const qty = snap.pocketItems[meta.id] ?? 0;
+                                                const placeable =
+                                                  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id];
+                                                const shape =
+                                                  meta.shape ??
+                                                  resolveCapytorioItemShape(
+                                                    meta.id,
+                                                    meta.category
+                                                  );
+                                                return (
+                                                  <button
+                                                    key={`modal-pput-${meta.id}`}
+                                                    type="button"
+                                                    data-testid={`capytorio-chest-deposit-pocket-${meta.id}`}
+                                                    onClick={() =>
+                                                      onDepositChestItem(
+                                                        inspected.gx,
+                                                        inspected.gz,
+                                                        meta.id,
+                                                        resolveQty()
+                                                      )
+                                                    }
+                                                    title={`Move ${meta.name} into chest`}
+                                                    className="px-2 py-1 rounded-[2px] bg-[#1e222b] hover:bg-[#31281b] border border-[#3a3f4c] hover:border-[#e58926] text-[#e6e8ec] font-mono text-[9.5px] flex items-center gap-1 cursor-pointer"
+                                                  >
+                                                    {placeable ? (
+                                                      <CapytorioMachineIcon
+                                                        machineType={placeable.baseType}
+                                                        variantItemId={meta.id}
+                                                        color={hexToCss(
+                                                          placeable.tintHex ?? meta.colorHex
+                                                        )}
+                                                        size={13}
+                                                      />
+                                                    ) : (
+                                                      <CapytorioItemIcon
+                                                        shape={shape}
+                                                        color={meta.cssColor}
+                                                        size={13}
+                                                      />
+                                                    )}
+                                                    <span>
+                                                      → {meta.shortName} (
+                                                      {qty > 0
+                                                        ? qty
+                                                        : snap.freeBuildMode
+                                                          ? '∞'
+                                                          : 0}
+                                                      )
+                                                    </span>
+                                                  </button>
+                                                );
+                                              })
+                                            ) : (
+                                              <div className="text-[9.5px] font-mono text-[#7c8392] py-2 px-1">
+                                                {needle
+                                                  ? `No pocket items match "${chestPocketSearch}"`
+                                                  : 'Pocket inventory is empty.'}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })()
@@ -1908,6 +2252,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {/* Action Controls */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {(isCapytorioBurnerMachine(inspected) ||
+                        inspected.variantItemId === 'nuclear_reactor' ||
                         (inspected.type === 'generator' &&
                           inspectedTile?.machine?.isFuelGenerator !== false)) && (
                         <button
@@ -1917,7 +2262,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           className={`px-2.5 py-1 rounded-[2px] cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
                         >
                           <Flame className="w-3 h-3 shrink-0" />
-                          <span>Feed Fuel (+5)</span>
+                          <span>
+                            {inspected.variantItemId === 'nuclear_reactor'
+                              ? 'Feed Fuel Cells (+5)'
+                              : 'Feed Fuel (+5)'}
+                          </span>
                         </button>
                       )}
 
@@ -2472,6 +2821,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSplitterConfig={onSetSplitterConfig}
             onSetInserterConfig={onSetInserterConfig}
             onSetChestSlotLimit={onSetChestSlotLimit}
+            onDepositChestItem={onDepositChestItem}
+            onWithdrawChestItem={onWithdrawChestItem}
+            recentTools={snap.recentTools}
+            pocketItems={snap.pocketItems}
+            freeBuildMode={snap.freeBuildMode}
             onFlushFluidAt={onFlushFluidAt}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}

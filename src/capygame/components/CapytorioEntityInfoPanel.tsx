@@ -144,6 +144,11 @@ export interface CapytorioEntityInfoPanelProps {
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
+  onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  recentTools?: string[];
+  pocketItems?: Partial<Record<CapytorioItemId, number>>;
+  freeBuildMode?: boolean;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
@@ -174,6 +179,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onDepositChestItem,
+  onWithdrawChestItem,
+  recentTools = [],
+  pocketItems = {},
+  freeBuildMode = false,
   onFlushFluidAt,
   buildingStockCount,
   buildingQueuedCount = 0,
@@ -184,6 +194,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onCraftBuilding,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [chestPocketOpen, setChestPocketOpen] = useState<boolean>(false);
+  const [chestMoveMode, setChestMoveMode] = useState<'1' | '10' | 'stack' | 'all'>('stack');
 
   const filterableItems = useMemo(() => {
     const order: Record<string, number> = {
@@ -1291,6 +1303,178 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             );
                           })}
                         </div>
+                        {(onDepositChestItem || onWithdrawChestItem) && (() => {
+                          const resolveQty = (id: CapytorioItemId): number | undefined =>
+                            chestMoveMode === '1'
+                              ? 1
+                              : chestMoveMode === '10'
+                                ? 10
+                                : chestMoveMode === 'all'
+                                  ? 99999
+                                  : undefined;
+                          const chestStoredEntries = Object.entries(m.outputBuffer).filter(
+                            ([, q]) => (q ?? 0) > 0
+                          ) as Array<[CapytorioItemId, number]>;
+                          const quickDepositIds = recentTools.filter((tid) => {
+                            if (!CAPYTORIO_ITEM_CATALOG[tid as CapytorioItemId]) return false;
+                            const have = pocketItems[tid as CapytorioItemId] ?? 0;
+                            const isNonPlaceable = !CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[tid as CapytorioItemId];
+                            return freeBuildMode || have > 0 || isNonPlaceable;
+                          }) as CapytorioItemId[];
+                          const ownedPocketEntries = Object.entries(pocketItems)
+                            .filter(
+                              ([id, q]) =>
+                                (q ?? 0) > 0 && Boolean(CAPYTORIO_ITEM_CATALOG[id as CapytorioItemId])
+                            )
+                            .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)) as Array<[CapytorioItemId, number]>;
+                          return (
+                            <div className="pt-1 border-t border-[#282b33] space-y-1.5">
+                              {/* Transfer Quantity Bar */}
+                              <div className="flex items-center justify-between gap-1 font-mono text-[8px]">
+                                <span className="text-[#9aa0ac] uppercase tracking-wide">
+                                  Move Qty
+                                </span>
+                                <div className="flex items-center gap-0.5">
+                                  {(['1', '10', 'stack', 'all'] as const).map((mode) => (
+                                    <button
+                                      key={mode}
+                                      type="button"
+                                      onClick={() => setChestMoveMode(mode)}
+                                      className={`px-1.5 py-0.5 rounded-[1px] cursor-pointer ${
+                                        chestMoveMode === mode
+                                          ? 'bg-[#e58926] text-[#111317] font-bold'
+                                          : 'bg-[#1a1d24] text-[#9aa0ac] border border-[#343946] hover:text-white'
+                                      }`}
+                                    >
+                                      {mode === '1'
+                                        ? '×1'
+                                        : mode === '10'
+                                          ? '×10'
+                                          : mode === 'stack'
+                                            ? 'Stack'
+                                            : 'All'}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Take specific item from Chest -> Pocket */}
+                              {onWithdrawChestItem && chestStoredEntries.length > 0 && (
+                                <div className="space-y-0.5">
+                                  <div className="text-[8px] font-mono text-[#86ef92] uppercase tracking-wide">
+                                    Take to Pocket
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {chestStoredEntries.map(([id, qty]) => {
+                                      const meta = getCapytorioItemMeta(id);
+                                      return (
+                                        <button
+                                          key={`take-${id}`}
+                                          type="button"
+                                          data-testid={`capytorio-info-chest-take-${id}`}
+                                          onClick={() =>
+                                            onWithdrawChestItem(m.gx, m.gz, id, resolveQty(id))
+                                          }
+                                          title={`Take ${meta.name} to pocket`}
+                                          className="px-1.5 py-0.5 rounded-[2px] bg-[#162518] hover:bg-[#1f3822] border border-[#45b649]/65 text-[#86ef92] font-mono text-[8.5px] cursor-pointer"
+                                        >
+                                          ← {meta.shortName} ({qty})
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Put from Quick Slots -> Chest */}
+                              {onDepositChestItem && quickDepositIds.length > 0 && (
+                                <div
+                                  data-testid="capytorio-info-chest-deposit-bar"
+                                  className="space-y-0.5"
+                                >
+                                  <div className="text-[8px] font-mono text-[#f4b054] uppercase tracking-wide">
+                                    Put from Quick Slots
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {quickDepositIds.slice(0, 8).map((id) => {
+                                      const meta = getCapytorioItemMeta(id);
+                                      const have = pocketItems[id] ?? 0;
+                                      const disabled = !freeBuildMode && have <= 0;
+                                      return (
+                                        <button
+                                          key={`qdep-${id}`}
+                                          type="button"
+                                          disabled={disabled}
+                                          data-testid={`capytorio-info-chest-put-${id}`}
+                                          onClick={() =>
+                                            onDepositChestItem(m.gx, m.gz, id, resolveQty(id))
+                                          }
+                                          title={`Put ${meta.name} into chest`}
+                                          className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[8.5px] border ${
+                                            disabled
+                                              ? 'opacity-40 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                              : 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/70 text-[#ffd58a]'
+                                          }`}
+                                        >
+                                          → {meta.shortName} ({have > 0 ? have : freeBuildMode ? '∞' : 0})
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Expandable Pocket Inventory -> Chest */}
+                              {onDepositChestItem && (
+                                <div className="space-y-1">
+                                  <button
+                                    type="button"
+                                    data-testid="capytorio-info-chest-pocket-toggle"
+                                    onClick={() => setChestPocketOpen((v) => !v)}
+                                    className="w-full px-1.5 py-1 rounded-[2px] bg-[#1a1d24] hover:bg-[#242834] border border-[#343946] text-[8.5px] font-mono text-[#dce0e8] flex items-center justify-between cursor-pointer"
+                                  >
+                                    <span>
+                                      {chestPocketOpen ? '▾' : '▸'} Pocket Inventory ({ownedPocketEntries.length})
+                                    </span>
+                                    <span className="text-[#9aa0ac]">
+                                      {chestPocketOpen ? 'Hide' : 'Tap to move'}
+                                    </span>
+                                  </button>
+                                  {chestPocketOpen && (
+                                    <div
+                                      data-testid="capytorio-info-chest-pocket-panel"
+                                      className="flex flex-wrap gap-1 max-h-28 overflow-y-auto p-1 rounded-[2px] bg-[#101216] border border-[#282b33]"
+                                    >
+                                      {ownedPocketEntries.length > 0 ? (
+                                        ownedPocketEntries.map(([id, qty]) => {
+                                          const meta = getCapytorioItemMeta(id);
+                                          return (
+                                            <button
+                                              key={`pdep-${id}`}
+                                              type="button"
+                                              data-testid={`capytorio-info-chest-pocket-item-${id}`}
+                                              onClick={() =>
+                                                onDepositChestItem(m.gx, m.gz, id, resolveQty(id))
+                                              }
+                                              title={`Move ${meta.name} from pocket into chest`}
+                                              className="px-1.5 py-0.5 rounded-[2px] bg-[#222630] hover:bg-[#32291c] border border-[#3f4554] hover:border-[#e58926] text-[#e6e8ec] font-mono text-[8.5px] cursor-pointer"
+                                            >
+                                              → {meta.shortName} ({qty})
+                                            </button>
+                                          );
+                                        })
+                                      ) : (
+                                        <span className="text-[8.5px] font-mono text-[#6d7380] px-1">
+                                          Pocket is empty
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })()

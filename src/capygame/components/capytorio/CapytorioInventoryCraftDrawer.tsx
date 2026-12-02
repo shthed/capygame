@@ -463,10 +463,12 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         setLastInteractedPane('inventory');
                         onSelectedPediaEntryChange?.(meta.id);
                         setFocusedInvText(`${meta.name} ×${qty}`);
-                        if (placeable) {
-                          onSelectTool(meta.id, true);
-                          showToast(`Equipped ${meta.name} into Quickbar Slot 1`);
-                        }
+                        onSelectTool(meta.id, true);
+                        showToast(
+                          placeable
+                            ? `Equipped ${meta.name} into Quickbar Slot 1`
+                            : `Pinned ${meta.name} to Quickbar Slot 1`
+                        );
                       }}
                     />
                   );
@@ -508,10 +510,27 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   >
                     {activeMeta.name}
                   </span>
-                  <span className="text-[10px] font-mono tabular-nums text-[#9aa0ac] shrink-0">
-                    In pocket: {activeQty}
-                    {invRecipe ? ` · ×${invRecipe.resultCount} · ${invRecipe.craftTimeSec}s` : ''}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono tabular-nums text-[#9aa0ac]">
+                      In pocket: {activeQty}
+                      {invRecipe ? ` · ×${invRecipe.resultCount} · ${invRecipe.craftTimeSec}s` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="capytorio-inv-pin-quickbar"
+                      onClick={() => {
+                        onSelectTool(activeInvId, true);
+                        showToast(
+                          activePlaceable
+                            ? `Equipped ${activeMeta.name} into Quickbar Slot 1`
+                            : `Pinned ${activeMeta.name} to Quickbar Slot 1`
+                        );
+                      }}
+                      className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                    >
+                      {activePlaceable ? 'Equip' : '+ Quick Slot'}
+                    </button>
+                  </div>
                 </div>
                 {snap.freeBuildMode && onGrantFreeItem && (
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -535,19 +554,6 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       >
                         +50 Free
                       </button>
-                      {activePlaceable && (
-                        <button
-                          type="button"
-                          data-testid="capytorio-inv-free-equip"
-                          onClick={() => {
-                            onSelectTool(activeInvId, true);
-                            showToast(`Equipped ${activeMeta.name} (Free Build)`);
-                          }}
-                          className={`px-2 py-0.5 rounded-[2px] font-mono cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
-                        >
-                          Equip
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}

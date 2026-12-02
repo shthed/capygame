@@ -1206,6 +1206,56 @@ export class CapytorioPlayController {
     }
 
     const resolvedTool = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
+    if (!resolvedTool && tool !== 'mine' && tool !== 'demolish') {
+      // Holding a non-placeable quickbar item (e.g. uranium_fuel_cell, nuclear_fuel, coal, plate)
+      if (existing) {
+        const itemId = tool as CapytorioItemId;
+        const meta = this.host.capytorioRuntime.getCapytorioItemMeta(itemId);
+        let moved = 0;
+        if (existing.type === 'chest' && existing.variantItemId !== 'roboport') {
+          moved = this.host.capytorioEngine.depositPocketItemToChest(
+            existing.gx,
+            existing.gz,
+            itemId
+          );
+        } else if (existing.variantItemId === 'nuclear_reactor' && itemId === 'uranium_fuel_cell') {
+          moved = this.host.capytorioEngine.insertPocketFuelToGenerator(existing.gx, existing.gz, 5);
+        } else {
+          moved = this.host.capytorioEngine.insertPocketInputsForMachine(
+            existing.gx,
+            existing.gz,
+            5,
+            itemId
+          );
+        }
+        const info = this.host.capytorioEngine.inspectTileAt(gx, gz);
+        if (moved > 0) {
+          AudioService.playCapytorioUiClick('tool');
+          this.host.markCapytorioDirty();
+          this.host.emitTelemetry();
+          return {
+            ok: true,
+            inspected: true,
+            message: `Inserted +${moved} ${meta.name} into ${info.title}`,
+          };
+        }
+        AudioService.playCapytorioUiClick('tool');
+        this.host.emitCapytorioSnapshot();
+        return {
+          ok: true,
+          inspected: true,
+          openInspectorModal: alreadyInspectingMachine,
+          message: `Inspecting ${info.title}`,
+        };
+      }
+      const info = this.host.capytorioEngine.inspectTileAt(gx, gz);
+      this.host.emitCapytorioSnapshot();
+      return {
+        ok: true,
+        inspected: true,
+        message: `Inspecting ${info.title}`,
+      };
+    }
     const isSplitterReplacingBelt =
       resolvedTool?.baseType === 'splitter' && existing?.type === 'belt';
     if (existing && !isSplitterReplacingBelt) {
@@ -2314,6 +2364,38 @@ export class CapytorioPlayController {
       this.host.emitTelemetry();
     }
     return deposited;
+  }
+
+  public depositCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const deposited = this.host.capytorioEngine.depositPocketItemToChest(gx, gz, itemId, count);
+    if (deposited > 0) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return deposited;
+  }
+
+  public withdrawCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const taken = this.host.capytorioEngine.withdrawChestItemToPocket(gx, gz, itemId, count);
+    if (taken > 0) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return taken;
   }
 
   public takeOutputsCapytorioMachine(gx: number, gz: number): number {

@@ -108,6 +108,13 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'pump' ||
     variantItemId === 'boiler' ||
     variantItemId === 'heat_pipe' ||
+    variantItemId === 'heat_exchanger' ||
+    variantItemId === 'heating_tower' ||
+    variantItemId === 'recycler' ||
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'selector_combinator' ||
     variantItemId === 'small_lamp' ||
     variantItemId === 'rail' ||
     variantItemId === 'train_stop' ||
@@ -2558,6 +2565,13 @@ export function buildDedicatedVariantModel(
             ring.translate(i * 0.95, 1.52, 0);
             parts.push(ring);
           }
+          // Ground-level copper heat-pipe coupling port on South (+Z) center face (y = 0.54m)
+          const heatNozzle = new THREE.BoxGeometry(0.74, 0.48, 0.55);
+          heatNozzle.translate(0, 0.54, CAPYTORIO_TILE_SIZE * 0.88);
+          parts.push(heatNozzle);
+          const heatFlange = new THREE.BoxGeometry(0.92, 0.58, 0.14);
+          heatFlange.translate(0, 0.54, CAPYTORIO_TILE_SIZE * 0.97);
+          parts.push(heatFlange);
           return mergeGeos(parts);
         }),
         mats.copper

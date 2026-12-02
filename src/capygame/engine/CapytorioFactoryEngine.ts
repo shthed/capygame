@@ -7,6 +7,7 @@ import {
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_FUEL_PRIORITY_ORDER,
   CAPYTORIO_HOTBAR_ORDER,
+  CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
@@ -32,11 +33,13 @@ import {
   doesCapytorioMachineRequireElectricPower,
   formatCapytorioPowerMw,
   getCapytorioBurnerFuelDurationSec,
+  getCapytorioChestRemainingCapacityForItem,
   getCapytorioChestSlotCount,
   getCapytorioElectricPoleSpec,
   getCapytorioFootprint,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
+  getCapytorioItemStackSize,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachinePowerSupplyMw,
   getCapytorioSmeltSpec,
@@ -1759,16 +1762,25 @@ export class CapytorioFactoryEngine {
     return this.recentTools.slice(0, MAX_RECENT_CAPYTORIO_TOOLS);
   }
 
-  public recordRecentTool(toolId: string): void {
+  public recordRecentTool(toolId: string, allowNonPlaceable: boolean = false): void {
     const resolved = resolveCapytorioPlaceableSpec(toolId);
-    if (!resolved) return;
-    const canonical = resolved.id;
+    const canonical = resolved
+      ? resolved.id
+      : allowNonPlaceable &&
+          !isCapytorioFluidId(toolId) &&
+          Boolean(CAPYTORIO_ITEM_CATALOG[toolId as CapytorioItemId])
+        ? toolId
+        : null;
+    if (!canonical) return;
     if (this.recentTools[0] === canonical && this.recentTools.length === MAX_RECENT_CAPYTORIO_TOOLS) {
       return;
     }
     const next: string[] = [canonical];
     for (let i = 0; i < this.recentTools.length && next.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
-      const existing = resolveCapytorioPlaceableSpec(this.recentTools[i])?.id;
+      const raw = this.recentTools[i];
+      const existing =
+        resolveCapytorioPlaceableSpec(raw)?.id ??
+        (!isCapytorioFluidId(raw) && CAPYTORIO_ITEM_CATALOG[raw as CapytorioItemId] ? raw : null);
       if (existing && existing !== canonical && !next.includes(existing)) {
         next.push(existing);
       }
@@ -1788,10 +1800,15 @@ export class CapytorioFactoryEngine {
       return true;
     }
     const resolved = resolveCapytorioPlaceableSpec(toolId);
-    if (!resolved) return false;
-    this.selectedTool = resolved.id;
+    const canonical = resolved
+      ? resolved.id
+      : !isCapytorioFluidId(toolId) && Boolean(CAPYTORIO_ITEM_CATALOG[toolId as CapytorioItemId])
+        ? toolId
+        : null;
+    if (!canonical) return false;
+    this.selectedTool = canonical;
     if (promoteToRecent) {
-      this.recordRecentTool(resolved.id);
+      this.recordRecentTool(canonical, true);
     }
     return true;
   }
@@ -5322,8 +5339,33 @@ export class CapytorioFactoryEngine {
    */
   public insertPocketFuelToGenerator(gx: number, gz: number, maxAmount: number = 5): number {
     const m = this.getMachineAt(gx, gz);
-    const isBurner = Boolean(m && isCapytorioBurnerMachine(m));
-    if (!m || (!isBurner && !isCapytorioFuelGenerator(m))) return 0;
+    if (!m) return 0;
+
+    if (m.variantItemId === 'nuclear_reactor') {
+      const curBuf = m.inputBuffer.uranium_fuel_cell ?? 0;
+      const room = Math.max(0, 16 - curBuf);
+      if (room <= 0) return 0;
+      const avail = this.getPocketItemCount('uranium_fuel_cell');
+      const take = this.freeBuildMode
+        ? Math.min(maxAmount, room)
+        : Math.min(maxAmount, room, avail);
+      if (take <= 0) return 0;
+      if (avail >= take) {
+        this.consumePocketItem('uranium_fuel_cell', take);
+      } else if (avail > 0) {
+        this.consumePocketItem('uranium_fuel_cell', avail);
+      }
+      m.inputBuffer.uranium_fuel_cell = curBuf + take;
+      this.heatNetwork.markDirty();
+      this.recomputePowerMetrics();
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return take;
+    }
+
+    const isBurner = Boolean(isCapytorioBurnerMachine(m));
+    if (!isBurner && !isCapytorioFuelGenerator(m)) return 0;
 
     let loaded = 0;
     for (let f = 0; f < CAPYTORIO_FUEL_PRIORITY_ORDER.length && loaded < maxAmount; f++) {
@@ -5358,6 +5400,95 @@ export class CapytorioFactoryEngine {
       this.score += loaded * 2;
     }
     return loaded;
+  }
+
+  /**
+   * Moves `itemId` from player pocket inventory into a storage chest (`outputBuffer`),
+   * respecting per-item stack sizes and any red-bar `chestSlotLimit`.
+   * When Free Build Mode is enabled, grants missing stock automatically so chests can be stocked freely.
+   */
+  public depositPocketItemToChest(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    const m = this.getMachineAt(gx, gz);
+    if (!m || !isCapytorioStorageChest(m)) return 0;
+
+    const totalSlots = getCapytorioChestSlotCount(m.variantItemId);
+    const room = getCapytorioChestRemainingCapacityForItem(
+      m.outputBuffer,
+      itemId,
+      m.chestSlotLimit,
+      totalSlots
+    );
+    if (room <= 0) return 0;
+
+    const stackSize = getCapytorioItemStackSize(itemId);
+    const requested =
+      typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+        ? Math.max(1, Math.floor(maxAmount))
+        : stackSize;
+    const pocketHave = this.getPocketItemCount(itemId);
+    const move = this.freeBuildMode
+      ? Math.min(requested, room)
+      : Math.min(requested, pocketHave, room);
+    if (move <= 0) return 0;
+
+    if (pocketHave >= move) {
+      if (!this.consumePocketItem(itemId, move)) return 0;
+    } else if (this.freeBuildMode) {
+      if (pocketHave > 0) {
+        this.consumePocketItem(itemId, pocketHave);
+      }
+    } else {
+      return 0;
+    }
+
+    m.outputBuffer[itemId] = (m.outputBuffer[itemId] ?? 0) + move;
+    if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+      this.inspectTileAt(m.gx, m.gz);
+    }
+    return move;
+  }
+
+  /**
+   * Withdraws `itemId` from a storage chest (`outputBuffer`) back into player pocket inventory.
+   */
+  public withdrawChestItemToPocket(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    const m = this.getMachineAt(gx, gz);
+    if (!m || !isCapytorioStorageChest(m)) return 0;
+
+    const stored = Math.max(0, Math.floor(m.outputBuffer[itemId] ?? 0));
+    if (stored <= 0) return 0;
+
+    const stackSize = getCapytorioItemStackSize(itemId);
+    const requested =
+      typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+        ? Math.max(1, Math.floor(maxAmount))
+        : stackSize;
+    const take = Math.min(stored, requested);
+    if (take <= 0) return 0;
+
+    const remaining = stored - take;
+    if (remaining <= 0) {
+      delete m.outputBuffer[itemId];
+    } else {
+      m.outputBuffer[itemId] = remaining;
+    }
+    this.addPocketItem(itemId, take);
+    if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+      this.inspectTileAt(m.gx, m.gz);
+    }
+    return take;
   }
 
   public insertPocketFuelToBurner(gx: number, gz: number, maxAmount: number = 5): number {

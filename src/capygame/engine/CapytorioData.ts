@@ -479,6 +479,40 @@ export function canChestAcceptItem(
 }
 
 /**
+ * Computes the exact maximum additional count of `itemId` that can fit into a storage chest
+ * respecting authentic per-item stack sizes and any red-bar `slotLimit`.
+ */
+export function getCapytorioChestRemainingCapacityForItem(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS
+): number {
+  if (!itemId || isCapytorioFluidId(itemId)) return 0;
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+
+  let otherSlotsUsed = 0;
+  let currentItemQty = 0;
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    const qty = Math.max(0, Math.floor(buffer[rawId] ?? 0));
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
+  const availableSlots = Math.max(0, activeLimit - otherSlotsUsed);
+  const stackSize = getCapytorioItemStackSize(itemId);
+  return Math.max(0, availableSlots * stackSize - currentItemQty);
+}
+
+/**
  * Computes the effective total item capacity of a storage chest for HUD display
  * based on its active slot limit and stored item stack sizes (defaults to 100/slot when empty).
  */
@@ -867,7 +901,7 @@ export function isCapytorioBurnerMachine(m: {
   variantItemId?: string;
 }): boolean {
   return (
-    m.type === 'boiler' ||
+    (m.type === 'boiler' && m.variantItemId !== 'heat_exchanger') ||
     Boolean(m.variantItemId && BURNER_NO_ELECTRIC_VARIANTS.has(m.variantItemId))
   );
 }

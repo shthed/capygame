@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   CAPYTORIO_BEACON_SPEC,
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_MODULE_IDS,
+  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_TILE_SIZE,
   RECIPE_BY_ID,
+  getCapytorioBaseFootprint,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
+  isCapytorioBurnerMachine,
 } from '../CapytorioData';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import { resolveMachineVisualScale } from '../CapytorioMeshBuilder';
+import {
+  DEDICATED_CAPYTORIO_VARIANT_MODELS,
+  buildDedicatedVariantModel,
+  variantSkipsDefaultPlinth,
+} from './CapytorioVariantModels';
 import { CapytorioHeatNetwork } from './CapytorioHeatNetwork';
 import {
   computeFactorio20BeaconTransmissionScale,
@@ -290,5 +302,138 @@ test('Heat Pipes: 4-way neighbor masks connect to nuclear reactors & adjacent pi
   assert.ok(tailPipe && tailPipe.variantItemId === 'heat_pipe');
   assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(tailPipe.id), 1);
 });
+
+test('3D Model Footprint Guard: all 43 dedicated buildings fit their exact tile footprints and heat_exchanger is not a coal burner', () => {
+  // Heat exchanger is heated via heat pipes (>= 500 C), never coal/wood fuel
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'heat_exchanger' }), false);
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'boiler' }), true);
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'heating_tower' }), true);
+
+  const dummyMat = new THREE.MeshStandardMaterial();
+  const mats = new Proxy({} as Record<string, THREE.Material>, {
+    get: () => dummyMat,
+  });
+  const ctx = {
+    getCachedGeo: (_k: string, fn: () => THREE.BufferGeometry) => fn(),
+    chamferedBox: (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d),
+    mergeGeos: (geos: THREE.BufferGeometry[]) =>
+      mergeGeometries(
+        geos.map((g) => (g.index ? g.toNonIndexed() : g)),
+        false
+      )!,
+    mats: mats as unknown as Parameters<typeof buildDedicatedVariantModel>[2]['mats'],
+    accentMat: dummyMat,
+    accentMeshes: [] as THREE.Mesh[],
+  };
+  const scaleOut: [number, number, number] = [1, 1, 1];
+  const sz = new THREE.Vector3();
+
+  for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
+    const spec = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
+    assert.ok(spec, `Dedicated variant ${variantId} must have a placeable spec`);
+    const fp = getCapytorioBaseFootprint(spec.baseType, variantId);
+    const g = new THREE.Group();
+    const built = buildDedicatedVariantModel(variantId, g, ctx);
+    assert.equal(built, true, `Dedicated model builder must return true for ${variantId}`);
+
+    resolveMachineVisualScale(spec.baseType, variantId, fp.width, fp.height, scaleOut);
+    g.scale.set(scaleOut[0], scaleOut[1], scaleOut[2]);
+    g.updateMatrixWorld(true);
+    new THREE.Box3().setFromObject(g).getSize(sz);
+
+    const targetW = fp.width * CAPYTORIO_TILE_SIZE;
+    const targetH = fp.height * CAPYTORIO_TILE_SIZE;
+    const ratioX = sz.x / targetW;
+    const ratioZ = sz.z / targetH;
+    assert.ok(
+      ratioX <= 1.06 && ratioZ <= 1.06,
+      `${variantId} (${fp.width}x${fp.height}) exceeds tile footprint: actual ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m vs target ${targetW}x${targetH}m (ratio ${ratioX.toFixed(2)}x${ratioZ.toFixed(2)})`
+    );
+    assert.ok(
+      ratioX >= 0.25 && ratioZ >= 0.25,
+      `${variantId} (${fp.width}x${fp.height}) is unexpectedly tiny: ratio ${ratioX.toFixed(2)}x${ratioZ.toFixed(2)}`
+    );
+  }
+
+  // Spot-check Milestone 1 multi-tile buildings specifically for tight footprint fit & native plinth skipping
+  for (const id of [
+    'heat_exchanger',
+    'heating_tower',
+    'recycler',
+    'arithmetic_combinator',
+    'decider_combinator',
+    'constant_combinator',
+    'selector_combinator',
+  ] as const) {
+    assert.equal(variantSkipsDefaultPlinth(id), true, `${id} should skip generic 1x1 plinth`);
+  }
+
+  // Verify 4x4 roboport scales cleanly into its 10x10m footprint (0.70..0.95)
+  const roboGroup = new THREE.Group();
+  buildDedicatedVariantModel('roboport', roboGroup, ctx);
+  resolveMachineVisualScale('chest', 'roboport', 4, 4, scaleOut);
+  roboGroup.scale.set(scaleOut[0], scaleOut[1], scaleOut[2]);
+  roboGroup.updateMatrixWorld(true);
+  new THREE.Box3().setFromObject(roboGroup).getSize(sz);
+  assert.ok(
+    sz.x >= 7.0 && sz.x <= 9.8 && sz.z >= 7.0 && sz.z <= 9.8,
+    `4x4 roboport should fill ~7.6-7.8m of its 10x10m footprint, got ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m`
+  );
+  dummyMat.dispose();
+});
+
+test('Quickbar Items & Chest Transfer: pin fuel to quick slots, move items between pocket & chest, and fuel nuclear reactors', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('iron_chest', 2);
+  engine.addPocketItem('uranium_fuel_cell', 25);
+  engine.addPocketItem('nuclear_reactor', 1);
+
+  // 1. Pin non-placeable uranium_fuel_cell to Quickbar Slot 1 & verify persistence across save/hydrate
+  assert.equal(engine.equipPlaceableTool('uranium_fuel_cell', true), true);
+  assert.equal(engine.selectedTool, 'uranium_fuel_cell');
+  assert.equal(engine.getRecentTools()[0], 'uranium_fuel_cell');
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(
+    restored.getRecentTools()[0],
+    'uranium_fuel_cell',
+    'Pinned non-placeable quickbar item must persist across save/hydrate'
+  );
+
+  // 2. Deposit items from pocket into an Iron Chest respecting red-bar slot limit
+  const chestRes = engine.placeMachine('iron_chest', 6, 6, 0);
+  assert.ok(chestRes.ok && chestRes.machine);
+  // Limit chest to 1 slot (uranium_fuel_cell stack size = 50)
+  engine.setChestSlotLimitAt(6, 6, 1);
+
+  const dep1 = engine.depositPocketItemToChest(6, 6, 'uranium_fuel_cell', 10);
+  assert.equal(dep1, 10);
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 10);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 15);
+
+  // 3. Withdraw specific item count from chest back to pocket
+  const taken = engine.withdrawChestItemToPocket(6, 6, 'uranium_fuel_cell', 4);
+  assert.equal(taken, 4);
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 6);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 19);
+
+  // 4. Direct nuclear reactor fuel loading via insertPocketFuelToGenerator
+  const reactorRes = engine.placeMachine('nuclear_reactor', 12, 6, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine);
+  const loaded = engine.insertPocketFuelToGenerator(12, 6, 5);
+  assert.equal(loaded, 5);
+  assert.equal(reactorRes.machine.inputBuffer.uranium_fuel_cell, 5);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 14);
+
+  // 5. Free Build Mode lets players deposit into chest even with 0 pocket stock (clamped to chest capacity)
+  engine.freeBuildMode = true;
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_fuel ?? 0, 0);
+  const freeDep = engine.depositPocketItemToChest(6, 6, 'uranium_fuel_cell', 100);
+  assert.equal(freeDep, 44, '1-slot chest with 6/50 fuel cells should accept exactly 44 more');
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+});
+
+
 
 

@@ -8134,6 +8134,28 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.depositCapytorioLandingPadItems(itemId) : 0;
   }
 
+  public depositCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.depositCapytorioChestItem(gx, gz, itemId, count)
+      : 0;
+  }
+
+  public withdrawCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.withdrawCapytorioChestItem(gx, gz, itemId, count)
+      : 0;
+  }
+
   public takeOutputsCapytorioMachine(gx: number, gz: number): number {
     return this.capytorioController ? this.capytorioController.takeOutputsCapytorioMachine(gx, gz) : 0;
   }

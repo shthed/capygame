@@ -392,7 +392,7 @@ function resolveMachineMeshKey(type: CapytorioMachineType, variantItemId?: strin
   return type;
 }
 
-function resolveMachineVisualScale(
+export function resolveMachineVisualScale(
   type: CapytorioMachineType,
   variantItemId: string | undefined,
   width: number,
@@ -422,21 +422,27 @@ function resolveMachineVisualScale(
   const baseFp = getCapytorioBaseFootprint(type, variantItemId);
   const bw = baseFp.width;
   const bh = baseFp.height;
+  const axisScale = (tiles: number): number =>
+    tiles >= 5 ? 4.72 : tiles === 4 ? 3.8 : tiles === 3 ? 2.86 : tiles === 2 ? 1.92 : 1.0;
   if (bw >= 5 || bh >= 5) {
-    out[0] = bw >= 5 ? 4.72 : bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
+    out[0] = axisScale(bw);
     out[1] = bw >= 5 && bh >= 5 ? 2.35 : 1.78;
-    out[2] = bh >= 5 ? 4.72 : bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
     return;
   }
   const span = Math.max(width, height, bw, bh);
-  if (span >= 3) {
-    out[0] = bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
+  if (span >= 4) {
+    out[0] = axisScale(bw);
+    out[1] = 2.02;
+    out[2] = axisScale(bh);
+  } else if (span >= 3) {
+    out[0] = axisScale(bw);
     out[1] = 1.72;
-    out[2] = bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
   } else if (span === 2) {
-    out[0] = bw === 2 ? 1.92 : 1.0;
+    out[0] = axisScale(bw);
     out[1] = 1.44;
-    out[2] = bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
   } else {
     out[0] = 1.0;
     out[1] = 1.0;

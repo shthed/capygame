@@ -1246,6 +1246,8 @@ export const CapyGameView: React.FC = () => {
     | 'onSetSplitterConfig'
     | 'onSetInserterConfig'
     | 'onSetChestSlotLimit'
+    | 'onDepositChestItem'
+    | 'onWithdrawChestItem'
     | 'onFlushFluidAt'
     | 'onInstallModule'
     | 'onRemoveModule'
@@ -1521,8 +1523,8 @@ export const CapyGameView: React.FC = () => {
         const loaded = managerRef.current?.fuelCapytorioGenerator(gx, gz, 5) ?? 0;
         showToast(
           loaded > 0
-            ? `Loaded +${loaded} fuel into Steam engine (6.0 MW active)`
-            : 'Need Wood, Coal, or fuel in pocket to fuel Steam engine'
+            ? `Loaded +${loaded} fuel into machine`
+            : 'Need matching fuel (Uranium fuel cell, Coal, or Wood) in pocket'
         );
       },
       onInsertInputs: (gx, gz) => {
@@ -1531,6 +1533,26 @@ export const CapyGameView: React.FC = () => {
           moved > 0
             ? `Loaded +${moved} inputs into machine`
             : 'No matching ingredients/science in pocket'
+        );
+      },
+      onDepositChestItem: (gx, gz, itemId, count) => {
+        const moved = managerRef.current?.depositCapytorioChestItem(gx, gz, itemId, count) ?? 0;
+        const label =
+          getLoadedCapytorioRuntime()?.getCapytorioItemMeta(itemId)?.name ??
+          itemId.replace(/_/g, ' ');
+        showToast(
+          moved > 0
+            ? `Moved +${moved} ${label} into chest`
+            : `Could not deposit ${label} (chest full or none in pocket)`
+        );
+      },
+      onWithdrawChestItem: (gx, gz, itemId, count) => {
+        const taken = managerRef.current?.withdrawCapytorioChestItem(gx, gz, itemId, count) ?? 0;
+        const label =
+          getLoadedCapytorioRuntime()?.getCapytorioItemMeta(itemId)?.name ??
+          itemId.replace(/_/g, ' ');
+        showToast(
+          taken > 0 ? `Took +${taken} ${label} to pocket` : `No ${label} in chest`
         );
       },
       onTakeOutputs: (gx, gz) => {
