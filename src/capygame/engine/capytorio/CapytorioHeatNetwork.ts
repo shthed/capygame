@@ -137,6 +137,50 @@ export class CapytorioHeatNetwork {
     return node ? node.tempC : this.ambientTempC;
   }
 
+  /**
+   * Returns a 4-bit orthogonal neighbor bitmask (bit 0=N/-Z, 1=E/+X, 2=S/+Z, 3=W/-X)
+   * for any heat node (`heat_pipe`, `nuclear_reactor`, `heating_tower`, `heat_exchanger`)
+   * occupying the tiles orthogonally adjacent to a `1x1` heat pipe.
+   */
+  public getHeatPipeNeighborMask(machineId: number): number {
+    const node = this.nodeByMachineId.get(machineId);
+    if (!node) return 0;
+    let mask = 0;
+    const gx = node.gx;
+    const gz = node.gz;
+    const nIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz - 1));
+    if (nIdx !== undefined && nIdx !== node.nodeIdx) mask |= 1;
+    const eIdx = this.tileToNodeIdx.get(tileKeyNum(gx + 1, gz));
+    if (eIdx !== undefined && eIdx !== node.nodeIdx) mask |= 2;
+    const sIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz + 1));
+    if (sIdx !== undefined && sIdx !== node.nodeIdx) mask |= 4;
+    const wIdx = this.tileToNodeIdx.get(tileKeyNum(gx - 1, gz));
+    if (wIdx !== undefined && wIdx !== node.nodeIdx) mask |= 8;
+    return mask;
+  }
+
+  /**
+   * Returns a 4-bit bitmask indicating which orthogonal neighbors of a `heat_pipe`
+   * are multi-tile thermal buildings (`nuclear_reactor`, `heating_tower`, `heat_exchanger`)
+   * so the 3D renderer extends the copper pipe arm flush into the building's heat port.
+   */
+  public getHeatPipeBuildingNeighborMask(machineId: number): number {
+    const node = this.nodeByMachineId.get(machineId);
+    if (!node) return 0;
+    let mask = 0;
+    const gx = node.gx;
+    const gz = node.gz;
+    const nIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz - 1));
+    if (nIdx !== undefined && nIdx !== node.nodeIdx && this.nodes[nIdx]?.kind !== 'pipe') mask |= 1;
+    const eIdx = this.tileToNodeIdx.get(tileKeyNum(gx + 1, gz));
+    if (eIdx !== undefined && eIdx !== node.nodeIdx && this.nodes[eIdx]?.kind !== 'pipe') mask |= 2;
+    const sIdx = this.tileToNodeIdx.get(tileKeyNum(gx, gz + 1));
+    if (sIdx !== undefined && sIdx !== node.nodeIdx && this.nodes[sIdx]?.kind !== 'pipe') mask |= 4;
+    const wIdx = this.tileToNodeIdx.get(tileKeyNum(gx - 1, gz));
+    if (wIdx !== undefined && wIdx !== node.nodeIdx && this.nodes[wIdx]?.kind !== 'pipe') mask |= 8;
+    return mask;
+  }
+
   public getSnapshotForMachine(machineId: number): HeatNodeSnapshot | null {
     const node = this.nodeByMachineId.get(machineId);
     if (!node) return null;

@@ -46,6 +46,7 @@ import {
   isCapytorioFluidId,
   isCapytorioFuelGenerator,
   isCapytorioFunctionalInserter,
+  isCapytorioHeatPipeToolId,
   isCapytorioPipeToolId,
   isCapytorioResearchLab,
   isCapytorioStorageChest,
@@ -3941,7 +3942,7 @@ export class CapytorioFactoryEngine {
   }
 
   public isPipeToolSelected(): boolean {
-    return isCapytorioPipeToolId(this.selectedTool);
+    return isCapytorioPipeToolId(this.selectedTool) || isCapytorioHeatPipeToolId(this.selectedTool);
   }
 
   /**
@@ -3967,21 +3968,22 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Starts a Factorio-style smart pipeline drag session for `Pipe`, automatically
-   * interpolating orthogonal L-paths and jumping obstacles with `Pipe to ground`
-   * (up to 10 tiles center-to-center) when `>= 2` underground pipes are in stock.
+   * Starts a Factorio-style smart pipeline drag session for `Pipe` (auto-jumping obstacles with
+   * `Pipe to ground`) or `Heat pipe` (laying continuous 4-connected orthogonal thermal lines).
    */
   public createSmartPipeDragSession(
     toolId: string,
     startGx: number,
     startGz: number
   ): SmartPipeDragSession | null {
-    const mapping = resolveSmartDragUndergroundMapping(toolId);
-    if (!mapping || mapping.kind !== 'pipe') return null;
+    const isHeatPipe = toolId === 'heat_pipe';
+    const mapping = isHeatPipe ? null : resolveSmartDragUndergroundMapping(toolId);
+    if (!isHeatPipe && (!mapping || mapping.kind !== 'pipe')) return null;
 
+    const straightToolId: CapytorioItemId = isHeatPipe ? 'heat_pipe' : mapping!.straightToolId;
     const session: SmartPipeDragSession = {
-      toolId: mapping.straightToolId,
-      undergroundToolId: mapping.undergroundToolId,
+      toolId: straightToolId,
+      undergroundToolId: isHeatPipe ? null : mapping!.undergroundToolId,
       lastGx: startGx,
       lastGz: startGz,
       lastPlacedGx: null,
@@ -3998,6 +4000,36 @@ export class CapytorioFactoryEngine {
     };
 
     const existing = this.getMachineAt(startGx, startGz);
+    if (isHeatPipe) {
+      if (existing && existing.variantItemId === 'heat_pipe') {
+        session.lastPlacedGx = startGx;
+        session.lastPlacedGz = startGz;
+        session.lastPlacedWasThisDrag = false;
+        return session;
+      }
+      if (
+        existing &&
+        (existing.variantItemId === 'nuclear_reactor' ||
+          existing.variantItemId === 'heating_tower' ||
+          existing.variantItemId === 'heat_exchanger')
+      ) {
+        // Allow starting a drag directly on a reactor/tower/exchanger and pulling a heat pipe line outward
+        return session;
+      }
+      if (this.canFootprintFit(startGx, startGz, 1, 1)) {
+        this.ensureAutoCraftSmartDragStock('heat_pipe', 1);
+      }
+      const res = this.placeMachine('heat_pipe', startGx, startGz, this.selectedDir);
+      if (res.ok) {
+        session.lastPlacedGx = startGx;
+        session.lastPlacedGz = startGz;
+        session.lastPlacedWasThisDrag = true;
+        session.placedCount = 1;
+        session.placedTileKeys.add(tileKey(startGx, startGz));
+      }
+      return session;
+    }
+
     if (existing && (existing.variantItemId === 'pipe' || existing.variantItemId === 'pipe_to_ground')) {
       session.lastPlacedGx = startGx;
       session.lastPlacedGz = startGz;
@@ -4016,10 +4048,10 @@ export class CapytorioFactoryEngine {
           0
         ).ok
       ) {
-        this.ensureAutoCraftSmartDragStock(mapping.straightToolId, 1);
+        this.ensureAutoCraftSmartDragStock(straightToolId, 1);
       }
     }
-    const res = this.placeMachine(mapping.straightToolId, startGx, startGz, this.selectedDir);
+    const res = this.placeMachine(straightToolId, startGx, startGz, this.selectedDir);
     if (res.ok) {
       session.lastPlacedGx = startGx;
       session.lastPlacedGz = startGz;
@@ -4044,8 +4076,9 @@ export class CapytorioFactoryEngine {
     if (targetGx === session.lastGx && targetGz === session.lastGz) {
       return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
     }
-    const mapping = resolveSmartDragUndergroundMapping(session.toolId);
-    if (!mapping) {
+    const isHeatPipe = session.toolId === 'heat_pipe';
+    const mapping = isHeatPipe ? null : resolveSmartDragUndergroundMapping(session.toolId);
+    if (!isHeatPipe && !mapping) {
       return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
     }
 
@@ -4065,9 +4098,9 @@ export class CapytorioFactoryEngine {
       const existing = this.getMachineAt(step.gx, step.gz);
       const tileWater = isCapytorioWaterTerrain(sampleCapytorioTerrain(step.gx, step.gz));
 
-      // Check whether this tile is blocked (non-empty, water, or would cause a fluid-mix conflict)
+      // Check whether this tile is blocked (non-empty, water, or fluid-mix conflict for fluid pipes)
       let isBlocked = Boolean(existing) || tileWater;
-      if (!isBlocked) {
+      if (!isBlocked && !isHeatPipe) {
         this.ensureFluidNetworkSynced();
         const mix = this.fluidNetwork.checkFluidMixingForPlacement(
           'chest',
@@ -4080,24 +4113,26 @@ export class CapytorioFactoryEngine {
       }
 
       if (isBlocked) {
-        // Track straight obstacle run from last placed pipe
-        if (
-          session.pendingObstacleStartGx === null &&
-          session.lastPlacedGx !== null &&
-          session.lastPlacedGz !== null
-        ) {
-          session.pendingObstacleStartGx = session.lastPlacedGx;
-          session.pendingObstacleStartGz = session.lastPlacedGz;
-          session.pendingObstacleDir = step.travelDir;
-          session.pendingObstacleLength = 1;
-        } else if (session.pendingObstacleDir === step.travelDir) {
-          session.pendingObstacleLength++;
-        } else {
-          // Turned while inside an obstacle — cancel pending straight jump
-          session.pendingObstacleStartGx = null;
-          session.pendingObstacleStartGz = null;
-          session.pendingObstacleDir = null;
-          session.pendingObstacleLength = 0;
+        if (!isHeatPipe) {
+          // Track straight obstacle run from last placed fluid pipe
+          if (
+            session.pendingObstacleStartGx === null &&
+            session.lastPlacedGx !== null &&
+            session.lastPlacedGz !== null
+          ) {
+            session.pendingObstacleStartGx = session.lastPlacedGx;
+            session.pendingObstacleStartGz = session.lastPlacedGz;
+            session.pendingObstacleDir = step.travelDir;
+            session.pendingObstacleLength = 1;
+          } else if (session.pendingObstacleDir === step.travelDir) {
+            session.pendingObstacleLength++;
+          } else {
+            // Turned while inside an obstacle — cancel pending straight jump
+            session.pendingObstacleStartGx = null;
+            session.pendingObstacleStartGz = null;
+            session.pendingObstacleDir = null;
+            session.pendingObstacleLength = 0;
+          }
         }
         session.lastGx = step.gx;
         session.lastGz = step.gz;
@@ -4107,6 +4142,8 @@ export class CapytorioFactoryEngine {
       // Tile is clear! Check if we just exited an obstacle and can jump with Pipe to ground
       let didJump = false;
       if (
+        !isHeatPipe &&
+        mapping &&
         session.pendingObstacleStartGx !== null &&
         session.pendingObstacleStartGz !== null &&
         session.pendingObstacleDir === step.travelDir
@@ -6306,6 +6343,13 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  public ensureHeatNetworkSynced(): void {
+    this.ensureMachineList();
+    if (this.heatNetwork.isDirty()) {
+      this.heatNetwork.syncFromMachines(this.machineStepList);
+    }
+  }
+
   private recomputePowerMetrics(dt: number = 0): void {
     this.ensureMachineList();
     const genBonus = this.getGeneratorPowerBonusMultiplier();
@@ -6799,12 +6843,6 @@ export class CapytorioFactoryEngine {
 
   private static readonly URANIUM_ACID_REQ: readonly { fluid: CapytorioFluidId; amount: number }[] =
     Object.freeze([Object.freeze({ fluid: 'sulfuric_acid' as CapytorioFluidId, amount: 1 })]);
-
-  private ensureHeatNetworkSynced(): void {
-    if (this.heatNetwork.isDirty()) {
-      this.heatNetwork.syncFromMachines(this.machineStepList);
-    }
-  }
 
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
     if (dt <= 0) return;

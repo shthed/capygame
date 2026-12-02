@@ -3630,7 +3630,9 @@ export const CapyGameView: React.FC = () => {
         batchLabel = `Demolish ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
         const dragNoun = managerRef.current.isCapytorioPipeToolSelected()
-          ? 'pipe'
+          ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'heat_pipe'
+            ? 'heat pipe'
+            : 'pipe'
           : managerRef.current.isCapytorioElectricPoleToolSelected()
             ? 'pole'
             : 'belt';

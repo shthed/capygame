@@ -773,6 +773,10 @@ export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined):
   return toolOrVariant === 'pipe';
 }
 
+export function isCapytorioHeatPipeToolId(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'heat_pipe';
+}
+
 export function isCapytorioFluidEntityVariant(variantItemId: string | null | undefined): boolean {
   return Boolean(variantItemId && FLUID_ENTITY_VARIANTS.has(variantItemId));
 }

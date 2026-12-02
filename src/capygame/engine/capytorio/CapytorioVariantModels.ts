@@ -952,15 +952,29 @@ export function buildDedicatedVariantModel(
           const parts: THREE.BufferGeometry[] = [];
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2;
-            const pipe = new THREE.CylinderGeometry(0.13, 0.13, 0.72, 8);
-            pipe.rotateZ(Math.PI * 0.5);
-            pipe.rotateY(ang);
-            pipe.translate(Math.cos(ang) * 0.76, 0.76, Math.sin(ang) * 0.76);
-            parts.push(pipe);
-            const flange = new THREE.CylinderGeometry(0.19, 0.19, 0.1, 8);
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            // Upper radial stub from reactor shroud
+            const upperStub = new THREE.CylinderGeometry(0.12, 0.12, 0.52, 8);
+            upperStub.rotateZ(Math.PI * 0.5);
+            upperStub.rotateY(-ang);
+            upperStub.translate(c * 0.86, 0.72, s * 0.86);
+            parts.push(upperStub);
+            // Vertical drop riser down to ground heat-pipe level (y = 0.23 -> 0.54m world)
+            const riser = new THREE.CylinderGeometry(0.115, 0.115, 0.54, 8);
+            riser.translate(c * 1.06, 0.48, s * 1.06);
+            parts.push(riser);
+            // Lower horizontal heat port extending flush to the 5x5 tile edge (r = 1.32 -> 6.23m)
+            const lowerPort = new THREE.CylinderGeometry(0.125, 0.125, 0.36, 8);
+            lowerPort.rotateZ(Math.PI * 0.5);
+            lowerPort.rotateY(-ang);
+            lowerPort.translate(c * 1.18, 0.23, s * 1.18);
+            parts.push(lowerPort);
+            // Bolted copper coupling flange right at the reactor footprint boundary
+            const flange = new THREE.CylinderGeometry(0.175, 0.175, 0.08, 8);
             flange.rotateZ(Math.PI * 0.5);
-            flange.rotateY(ang);
-            flange.translate(Math.cos(ang) * 1.04, 0.76, Math.sin(ang) * 1.04);
+            flange.rotateY(-ang);
+            flange.translate(c * 1.31, 0.23, s * 1.31);
             parts.push(flange);
           }
           return mergeGeos(parts);
@@ -2495,13 +2509,11 @@ export function buildDedicatedVariantModel(
     const base = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_heat_pipe_base', () => {
-          const pad = chamferedBox(1.56, 0.24, 1.56, 0.04);
-          pad.translate(0, 0.12, 0);
-          const armX = chamferedBox(1.88, 0.34, 0.68, 0.04);
-          armX.translate(0, 0.28, 0);
-          const armZ = chamferedBox(0.68, 0.34, 1.88, 0.04);
-          armZ.translate(0, 0.28, 0);
-          return mergeGeos([pad, armX, armZ]);
+          const hub = new THREE.CylinderGeometry(0.48, 0.54, 0.7, 8);
+          hub.translate(0, 0.35, 0);
+          const armX = chamferedBox(CAPYTORIO_TILE_SIZE + 0.04, 0.42, 0.68, 0.04);
+          armX.translate(0, 0.54, 0);
+          return mergeGeos([hub, armX]);
         }),
         mats.copper
       )
@@ -2510,8 +2522,8 @@ export function buildDedicatedVariantModel(
     const heatGlowMat = mats.furnaceHearthIdle.clone();
     const core = new THREE.Mesh(
       getCachedGeo('var_heat_pipe_core', () => {
-        const c = new THREE.BoxGeometry(0.92, 0.18, 0.92);
-        c.translate(0, 0.44, 0);
+        const c = new THREE.CylinderGeometry(0.3, 0.34, 0.14, 8);
+        c.translate(0, 0.74, 0);
         return c;
       }),
       heatGlowMat

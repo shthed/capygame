@@ -244,3 +244,51 @@ test('Factory Engine: Free Build Mode bypasses tech, ingredient, and stock gates
   assert.equal(blockedAgain.ok, false);
 });
 
+test('Heat Pipes: 4-way neighbor masks connect to nuclear reactors & adjacent pipes, and smart drag lays continuous lines', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.selectedTool = 'heat_pipe';
+  assert.equal(engine.isPipeToolSelected(), true, 'heat_pipe must enable smart pipe drag');
+
+  // Place a 5x5 Nuclear Reactor covering gx=10..14, gz=10..14
+  const reactorRes = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine);
+
+  // Start smart drag directly on the reactor edge (14, 12) and drag East to (18, 12) then South to (18, 14)
+  const session = engine.createSmartPipeDragSession('heat_pipe', 14, 12);
+  assert.ok(session, 'Smart drag starting on a nuclear reactor must open a heat_pipe session');
+  assert.equal(session.undergroundToolId, null);
+
+  const dragEast = engine.stepSmartPipeDrag(session, 18, 12);
+  assert.equal(dragEast.changed, true);
+  assert.equal(dragEast.placedDelta, 4, 'Should place 4 heat pipes along gx=15..18, gz=12');
+
+  const dragSouth = engine.stepSmartPipeDrag(session, 18, 14);
+  assert.equal(dragSouth.changed, true);
+  assert.equal(dragSouth.placedDelta, 2, 'Should turn corner and place 2 heat pipes along gz=13..14');
+
+  engine.ensureHeatNetworkSynced();
+
+  // Pipe at (15, 12) touches Nuclear Reactor to the West (bit 3 = 8) and Heat Pipe to the East (bit 1 = 2)
+  const firstPipe = engine.getMachineAt(15, 12);
+  assert.ok(firstPipe && firstPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(firstPipe.id), 2 | 8);
+  assert.equal(
+    engine.heatNetwork.getHeatPipeBuildingNeighborMask(firstPipe.id),
+    8,
+    'West neighbor must be flagged as a multi-tile thermal building for flush reactor coupling'
+  );
+
+  // Corner pipe at (18, 12) connects West (8) and South (4)
+  const cornerPipe = engine.getMachineAt(18, 12);
+  assert.ok(cornerPipe && cornerPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(cornerPipe.id), 4 | 8);
+  assert.equal(engine.heatNetwork.getHeatPipeBuildingNeighborMask(cornerPipe.id), 0);
+
+  // Tail pipe at (18, 14) connects North (1) only
+  const tailPipe = engine.getMachineAt(18, 14);
+  assert.ok(tailPipe && tailPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(tailPipe.id), 1);
+});
+
+

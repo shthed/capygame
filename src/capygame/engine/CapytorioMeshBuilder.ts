@@ -404,9 +404,16 @@ function resolveMachineVisualScale(
     variantItemId === 'boiler' ||
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
-    variantItemId === 'cargo_wagon'
+    variantItemId === 'cargo_wagon' ||
+    variantItemId === 'heat_exchanger' ||
+    variantItemId === 'heating_tower' ||
+    variantItemId === 'recycler' ||
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'selector_combinator'
   ) {
-    // Constructed natively at exact local tile proportions (2x1, 3x2, 1x2)
+    // Constructed natively at exact local tile proportions
     out[0] = 1.0;
     out[1] = 1.0;
     out[2] = 1.0;
@@ -5302,7 +5309,7 @@ export class Capytorio3DRenderer {
           }
         }
         }
-      } else if (useDetailedMachines && m.variantItemId !== 'pipe') {
+      } else if (useDetailedMachines && m.variantItemId !== 'pipe' && m.variantItemId !== 'heat_pipe') {
         _activeKeysScratch.add(k);
         const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
         let group = this.activeMachineGroups.get(k);
@@ -5342,6 +5349,22 @@ export class Capytorio3DRenderer {
           }
         }
 
+        const heatGlowMat = group.userData.heatGlowMat as THREE.MeshStandardMaterial | undefined;
+        if (heatGlowMat) {
+          const tempC = engine.heatNetwork.getMachineTemperatureC(m.id);
+          const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+          heatGlowMat.emissive.setRGB(heat01 * 1.0, heat01 * heat01 * 0.55, heat01 * heat01 * heat01 * 0.18);
+          heatGlowMat.emissiveIntensity = heat01 > 0.02 ? 0.35 + heat01 * 2.1 : 0.0;
+        }
+        const lampBulbMat = group.userData.lampBulbMat as THREE.MeshStandardMaterial | undefined;
+        if (lampBulbMat) {
+          const lampOn = (m.powerSatisfaction01 ?? 0) > 0.05 && m.circuitEnabled !== false;
+          const hex = m.lampColorHex ?? 0xfef08a;
+          lampBulbMat.color.setHex(lampOn ? hex : 0x475569);
+          lampBulbMat.emissive.setHex(lampOn ? hex : 0x000000);
+          lampBulbMat.emissiveIntensity = lampOn ? 1.85 : 0.0;
+        }
+
         // Zero-allocation mechanical animations & 2-bone analytical inserter IK
         if (group.userData.isPumpImpeller && group.userData.spinPart) {
           const impeller = group.userData.spinPart as THREE.Object3D;
@@ -5373,21 +5396,6 @@ export class Capytorio3DRenderer {
                 drone.visible = false;
               }
             }
-          }
-          const heatGlowMat = group.userData.heatGlowMat as THREE.MeshStandardMaterial | undefined;
-          if (heatGlowMat) {
-            const tempC = engine.heatNetwork.getMachineTemperatureC(m.id);
-            const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
-            heatGlowMat.emissive.setRGB(heat01 * 1.0, heat01 * heat01 * 0.55, heat01 * heat01 * heat01 * 0.18);
-            heatGlowMat.emissiveIntensity = heat01 > 0.02 ? 0.35 + heat01 * 2.1 : 0.0;
-          }
-          const lampBulbMat = group.userData.lampBulbMat as THREE.MeshStandardMaterial | undefined;
-          if (lampBulbMat) {
-            const lampOn = (m.powerSatisfaction01 ?? 0) > 0.05 && m.circuitEnabled !== false;
-            const hex = m.lampColorHex ?? 0xfef08a;
-            lampBulbMat.color.setHex(lampOn ? hex : 0x475569);
-            lampBulbMat.emissive.setHex(lampOn ? hex : 0x000000);
-            lampBulbMat.emissiveIntensity = lampOn ? 1.85 : 0.0;
           }
         } else if (group.userData.isBeaconAntennas) {
           const beaconRate = Math.max(0.25, engine.powerEfficiency);
