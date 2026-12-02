@@ -1369,6 +1369,7 @@ export const CapyGameView: React.FC = () => {
     | 'onDemolishMachineAt'
     | 'onMoveMachineAt'
     | 'onRotateDir'
+    | 'onFlipDir'
     | 'onFlipBlueprintH'
     | 'onFlipBlueprintV'
     | 'onActivateLastBlueprint'
@@ -1398,6 +1399,7 @@ export const CapyGameView: React.FC = () => {
     | 'onTakeLandingPadItems'
     | 'onDepositLandingPadItems'
     | 'onRotateMachineAt'
+    | 'onFlipMachineAt'
     | 'onSelectAssemblerRecipe'
     | 'onToggleAltMode'
     | 'onCopyEntitySettings'
@@ -1479,6 +1481,18 @@ export const CapyGameView: React.FC = () => {
             ? rt.CAPYTORIO_MACHINE_SPECS[snapBefore.inspectedMachine.type].shortName
             : snapBefore.inspectedMachine.type;
           showToast(`Rotated ${shortName}: ${dirNames[nextDir]}`);
+        }
+      },
+      onFlipDir: () => {
+        const flippedRes = managerRef.current?.flipCapytorioBuilding();
+        if (flippedRes) {
+          if (flippedRes.target === 'blueprint') {
+            showToast('Flipped blueprint horizontally');
+          } else {
+            showToast(
+              `Flipped ${flippedRes.label ?? 'building'}: ${flippedRes.flipped ? 'Right' : 'Left'} output`
+            );
+          }
         }
       },
       onFlipBlueprintH: () => {
@@ -1751,6 +1765,12 @@ export const CapyGameView: React.FC = () => {
       },
       onRotateMachineAt: (gx, gz) => {
         managerRef.current?.rotateCapytorioMachineAt(gx, gz);
+      },
+      onFlipMachineAt: (gx, gz) => {
+        const flipped = managerRef.current?.flipCapytorioMachineAt(gx, gz);
+        if (flipped !== null && flipped !== undefined) {
+          showToast(`Flipped output side: ${flipped ? 'Right' : 'Left'}`);
+        }
       },
       onSelectAssemblerRecipe: (recipeId) => {
         managerRef.current?.setCapytorioAssemblerRecipe(recipeId);
@@ -2865,8 +2885,15 @@ export const CapyGameView: React.FC = () => {
                 showToast('Flipped blueprint horizontally');
               }
             } else {
-              managerRef.current.returnToCapytorioBeacon();
-              showToast('Returned to Survey Beacon (0, 0)');
+              const flippedRes = managerRef.current.flipCapytorioBuilding();
+              if (flippedRes) {
+                showToast(
+                  `Flipped ${flippedRes.label ?? 'building'}: ${flippedRes.flipped ? 'Right' : 'Left'} output`
+                );
+              } else {
+                managerRef.current.returnToCapytorioBeacon();
+                showToast('Returned to Survey Beacon (0, 0)');
+              }
             }
           } else if (key === 'b' && !e.repeat) {
             setCapytorioDrawerTab((prev) => (prev === 'blueprints' ? 'none' : 'blueprints'));

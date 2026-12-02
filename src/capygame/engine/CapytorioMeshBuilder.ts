@@ -25,6 +25,7 @@ import {
   CapytorioFactoryEngine,
   DIR_DX,
   DIR_DZ,
+  canCapytorioToolFlip,
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
   capytorioMachineCenterWorldX,
@@ -438,6 +439,7 @@ export function resolveMachineVisualScale(
 ): void {
   if (
     type === 'splitter' ||
+    variantItemId === 'burner_mining_drill' ||
     variantItemId === 'boiler' ||
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
@@ -484,6 +486,26 @@ export function resolveMachineVisualScale(
     out[0] = 1.0;
     out[1] = 1.0;
     out[2] = 1.0;
+  }
+}
+
+function syncAsymmetricBuildingFlip(group: THREE.Group, flipped: boolean): void {
+  const chute = group.userData.asymmetricChute as THREE.Object3D | undefined;
+  if (!chute) return;
+  const sideSign = flipped ? 1 : -1;
+  const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+  chute.position.x = sideSign * halfTile;
+  const mirrorPart = group.userData.asymmetricMirrorPart as THREE.Object3D | undefined;
+  if (mirrorPart) {
+    mirrorPart.position.x = -sideSign * (halfTile * 0.96);
+  }
+  const leftPart = group.userData.asymmetricLeftPart as THREE.Object3D | undefined;
+  if (leftPart) {
+    leftPart.visible = !flipped;
+  }
+  const rightPart = group.userData.asymmetricRightPart as THREE.Object3D | undefined;
+  if (rightPart) {
+    rightPart.visible = flipped;
   }
 }
 
@@ -5438,6 +5460,7 @@ export class Capytorio3DRenderer {
           _scaleScratch[1] * subPixelShrink,
           _scaleScratch[2] * subPixelShrink
         );
+        syncAsymmetricBuildingFlip(group, Boolean(m.flipped));
         const accentMeshes = group.userData.accentMeshes as THREE.Mesh[] | undefined;
         if (accentMeshes && accentMeshes.length > 0) {
           const tint = m.variantItemId
@@ -5519,20 +5542,33 @@ export class Capytorio3DRenderer {
         } else if (m.type === 'drill' && group.userData.spinPart) {
           const auger = group.userData.spinPart as THREE.Object3D;
           const animDt = Math.min(0.1, Math.max(0, dt));
-          const drillWorking = m.craftProgress > 0.005 && engine.powerEfficiency > 0.05;
+          const isBurnerDrill = m.variantItemId === 'burner_mining_drill';
+          const drillEnergy = isBurnerDrill
+            ? m.fuelTimer > 0
+              ? 1.0
+              : 0.0
+            : (m.powerSatisfaction01 ?? engine.powerEfficiency);
+          const drillWorking = m.craftProgress > 0.005 && drillEnergy > 0.05;
+          const baseY = (group.userData.spinBaseY as number | undefined) ?? 0.88;
           if (drillWorking) {
-            const drillSpeed = engine.powerEfficiency;
-            const augerAngle = ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillSpeed;
+            const augerAngle =
+              ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillEnergy;
             group.userData.augerAngle = augerAngle;
             auger.rotation.y = augerAngle;
-            auger.position.y = 0.88 + Math.sin(timeSec * 14.0) * 0.045 * drillSpeed;
+            auger.position.y = baseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
           } else {
-            auger.position.y = 0.88;
+            auger.position.y = baseY;
           }
           const lamp = group.userData.statusLamp as THREE.Mesh | undefined;
           if (lamp) {
             const desiredLamp = drillWorking ? this.matStatusLampOn : this.matStatusLampIdle;
             if (lamp.material !== desiredLamp) lamp.material = desiredLamp;
+          }
+          const hearthMesh = group.userData.hearthMesh as THREE.Mesh | undefined;
+          if (hearthMesh) {
+            const desiredHearth =
+              m.fuelTimer > 0 ? this.matFurnaceHearthActive : this.matFurnaceHearthIdle;
+            if (hearthMesh.material !== desiredHearth) hearthMesh.material = desiredHearth;
           }
         } else if (m.type === 'assembler') {
           const animDt = Math.min(0.1, Math.max(0, dt));
@@ -5983,10 +6019,18 @@ export class Capytorio3DRenderer {
       this.cursorGroup.rotation.y = 0;
       this.ghostBodyMesh.scale.set(fp.width, 1, fp.height);
       const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
+      let lateralArrowX = 0;
+      let lateralArrowZ = 0;
+      if (canCapytorioToolFlip(engine.selectedTool)) {
+        const sideSign = engine.selectedFlipped ? 1 : -1;
+        const sideDist = CAPYTORIO_TILE_SIZE * 0.5;
+        lateralArrowX = -DIR_DZ[engine.selectedDir] * sideSign * sideDist;
+        lateralArrowZ = DIR_DX[engine.selectedDir] * sideSign * sideDist;
+      }
       this.ghostArrowMesh.position.set(
-        DIR_DX[engine.selectedDir] * arrowOffset,
+        DIR_DX[engine.selectedDir] * arrowOffset + lateralArrowX,
         0.48,
-        DIR_DZ[engine.selectedDir] * arrowOffset
+        DIR_DZ[engine.selectedDir] * arrowOffset + lateralArrowZ
       );
       this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       const allowWater = engine.selectedTool === 'offshore_pump';
@@ -6194,6 +6238,7 @@ export class Capytorio3DRenderer {
           _scaleScratch[1] * subPixelShrink,
           _scaleScratch[2] * subPixelShrink
         );
+        syncAsymmetricBuildingFlip(ghostGroup, Boolean(entry.flipped));
         if (entry.baseType === 'belt') {
           const shape = this.getGhostBeltCurveShape(gx, gz, entry.dir, engine);
           const variants = ghostGroup.userData.beltVariants as

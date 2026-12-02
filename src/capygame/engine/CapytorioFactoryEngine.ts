@@ -164,6 +164,7 @@ import {
   type CapytorioCraftingQueueHost,
 } from './capytorio/CapytorioCraftingQueue';
 import {
+  canCapytorioToolFlip,
   computeMachineFrontEjectTile,
   computeMachineFrontEjectTileInto,
   computeSmartBeltDragSteps,
@@ -177,6 +178,7 @@ import {
   type SmartBeltDragFlowMode,
   type SplitterPortCoords,
 } from './capytorio/CapytorioLogisticsMath';
+export { canCapytorioToolFlip };
 import {
   buildBlueprintLabel as buildBlueprintLabelPure,
   computeBlueprintBounds as computeBlueprintBoundsPure,
@@ -413,6 +415,7 @@ export interface CapytorioMachine {
   gx: number;
   gz: number;
   dir: CapytorioDirection;
+  flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   craftProgress: number;
   productivityProgress: number;
@@ -496,6 +499,7 @@ export interface CapytorioSerializedState {
     gx: number;
     gz: number;
     dir: CapytorioDirection;
+    flipped?: boolean;
     recipeId?: CapytorioRecipeId;
     recipeQuality?: CapytorioQualityId;
     quality?: CapytorioQualityId;
@@ -570,6 +574,8 @@ export interface CapytorioInspectedMachineDetail {
   name: string;
   shortName: string;
   dir: CapytorioDirection;
+  flipped?: boolean;
+  canFlip?: boolean;
   tierMult: number;
   colorHex: number;
   status: 'Working' | 'Idle' | 'No Power' | 'No Fuel' | 'Full' | 'No Resource';
@@ -698,6 +704,7 @@ export interface CapytorioBlueprintEntry {
   toolId: string;
   baseType: CapytorioMachineType;
   dir: CapytorioDirection;
+  flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   recipeQuality?: CapytorioQualityId;
   splitterInputPriority?: CapytorioSplitterPriority;
@@ -749,6 +756,7 @@ export interface CapytorioMachineUndoSnapshot {
   toolId: string;
   baseType: CapytorioMachineType;
   dir: CapytorioDirection;
+  flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   recipeQuality?: CapytorioQualityId;
   splitterInputPriority?: CapytorioSplitterPriority;
@@ -794,6 +802,7 @@ export interface CapytorioUiSnapshot {
   solarOutput01: number;
   selectedTool: string;
   selectedDir: CapytorioDirection;
+  selectedFlipped: boolean;
   selectedRecipeId: CapytorioRecipeId;
   selectedRecipeQuality?: CapytorioQualityId;
   maxUnlockedQuality?: CapytorioQualityId;
@@ -805,6 +814,8 @@ export interface CapytorioUiSnapshot {
     type: CapytorioMachineType;
     variantItemId?: CapytorioItemId;
     dir: CapytorioDirection;
+    flipped?: boolean;
+    canFlip?: boolean;
     recipeId?: CapytorioRecipeId;
     craftProgress: number;
     fuelTimer: number;
@@ -1186,6 +1197,7 @@ export class CapytorioFactoryEngine {
   // Player build tool state (Inspect / Mine activated by default)
   public selectedTool: string = 'mine';
   public selectedDir: CapytorioDirection = 1; // East (+X) by default
+  public selectedFlipped = false; // Left output by default; true = flipped Right output for asymmetric buildings
   public selectedRecipeId: CapytorioRecipeId = getDefaultAssemblerRecipeId();
   public selectedRecipeQuality: CapytorioQualityId = 'normal';
   public hoveredGx = 0;
@@ -1437,8 +1449,8 @@ export class CapytorioFactoryEngine {
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
       beginHistoryBatch: (label) => this.beginHistoryBatch(label),
       commitHistoryBatch: (overrideLabel) => this.commitHistoryBatch(overrideLabel),
-      placeMachine: (toolOrType, gx, gz, dir, recipeId) =>
-        this.placeMachine(toolOrType, gx, gz, dir, recipeId),
+      placeMachine: (toolOrType, gx, gz, dir, recipeId, flipped) =>
+        this.placeMachine(toolOrType, gx, gz, dir, recipeId, flipped),
       setAssemblerRecipeAt: (gx, gz, recipeId) => this.setAssemblerRecipeAt(gx, gz, recipeId),
       applyConfigSnapshotToMachine: (m, src) => this.applyConfigSnapshotToMachine(m, src),
       reinstallModulesFromPocket: (m, modules) => this.reinstallModulesFromPocket(m, modules),
@@ -1738,7 +1750,7 @@ export class CapytorioFactoryEngine {
 
   public getMachineFrontEjectTile(m: CapytorioMachine): MachineFrontEjectCoords {
     const fp = this.getMachineFootprint(m);
-    return computeMachineFrontEjectTile(m.gx, m.gz, fp.width, fp.height, m.dir);
+    return computeMachineFrontEjectTile(m.gx, m.gz, fp.width, fp.height, m.dir, Boolean(m.flipped));
   }
 
   private getMachineFrontEjectTileScratch(m: CapytorioMachine): MachineFrontEjectCoords {
@@ -1749,7 +1761,8 @@ export class CapytorioFactoryEngine {
       fp.width,
       fp.height,
       m.dir,
-      this.ejectCoordsScratch
+      this.ejectCoordsScratch,
+      Boolean(m.flipped)
     );
   }
 
@@ -1823,6 +1836,7 @@ export class CapytorioFactoryEngine {
     this.activeHistoryBatch = null;
     this.selectedTool = 'mine';
     this.selectedDir = 1;
+    this.selectedFlipped = false;
     this.selectedRecipeId = getDefaultAssemblerRecipeId();
     this.selectedRecipeQuality = 'normal';
     this.heroSplitterRideId = -1;
@@ -2198,7 +2212,8 @@ export class CapytorioFactoryEngine {
     gx: number,
     gz: number,
     dir: CapytorioDirection = this.selectedDir,
-    recipeId?: CapytorioRecipeId
+    recipeId?: CapytorioRecipeId,
+    flipped?: boolean
   ): { ok: boolean; reason?: string; machine?: CapytorioMachine } {
     const resolved = resolveCapytorioPlaceableSpec(toolOrType);
     if (!resolved) {
@@ -2206,6 +2221,12 @@ export class CapytorioFactoryEngine {
     }
     const baseType = resolved.baseType;
     const variantItemId = resolved.id;
+    const resolvedFlipped =
+      canCapytorioToolFlip(variantItemId)
+        ? flipped !== undefined
+          ? Boolean(flipped)
+          : this.selectedFlipped
+        : false;
     let placeDir = dir;
     if (variantItemId === 'offshore_pump') {
       const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileWaterFn);
@@ -2582,6 +2603,7 @@ export class CapytorioFactoryEngine {
       gx,
       gz,
       dir: placeDir,
+      flipped: resolvedFlipped ? true : undefined,
       recipeId: resolvedRecipeId,
       craftProgress: 0,
       productivityProgress: 0,
@@ -2675,6 +2697,29 @@ export class CapytorioFactoryEngine {
       this.snapshotMachineForUndo(m)
     );
     return m.dir;
+  }
+
+  /**
+   * Flips an asymmetric placed building horizontally across its forward axis (e.g., switching a
+   * 2×2 Burner mining drill between Left and Right front output chutes) with full Undo/Redo support.
+   */
+  public flipMachineAt(gx: number, gz: number): boolean | null {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return null;
+    const toolId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
+    if (!canCapytorioToolFlip(toolId)) return null;
+    const beforeSnap = this.snapshotMachineForUndo(m);
+    m.flipped = m.flipped ? undefined : true;
+    this.topologyRevision++;
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+    this.recordHistoryDelta(
+      `Flip ${resolved?.shortName ?? CAPYTORIO_MACHINE_SPECS[m.type].shortName}`,
+      m.gx,
+      m.gz,
+      beforeSnap,
+      this.snapshotMachineForUndo(m)
+    );
+    return Boolean(m.flipped);
   }
 
   public setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean {
@@ -5438,6 +5483,7 @@ export class CapytorioFactoryEngine {
       toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
       baseType: m.type,
       dir: m.dir,
+      flipped: m.flipped ? true : undefined,
       recipeId: m.recipeId,
       recipeQuality: m.recipeQuality,
       splitterInputPriority: m.splitterInputPriority,
@@ -5542,6 +5588,7 @@ export class CapytorioFactoryEngine {
     m: CapytorioMachine,
     snap: Pick<
       CapytorioMachineUndoSnapshot,
+      | 'flipped'
       | 'recipeId'
       | 'recipeQuality'
       | 'splitterInputPriority'
@@ -5560,6 +5607,10 @@ export class CapytorioFactoryEngine {
       | 'logisticConfig'
     >
   ): void {
+    const mToolId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
+    if (canCapytorioToolFlip(mToolId)) {
+      m.flipped = snap.flipped ? true : undefined;
+    }
     if (m.type === 'assembler' && snap.recipeId) {
       m.recipeId = snap.recipeId;
     }
@@ -6239,6 +6290,7 @@ export class CapytorioFactoryEngine {
         toolId,
         baseType: m.type,
         dir: m.dir,
+        flipped: m.flipped ? true : undefined,
         recipeId: m.recipeId,
         recipeQuality: m.recipeQuality,
         splitterInputPriority: m.splitterInputPriority,
@@ -6418,6 +6470,7 @@ export class CapytorioFactoryEngine {
       const toolId = existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
       this.selectedTool = toolId;
       this.selectedDir = existing.dir;
+      this.selectedFlipped = canCapytorioToolFlip(toolId) ? Boolean(existing.flipped) : false;
       this.inspectedKey = tileKey(existing.gx, existing.gz);
       this.inspectedTile = { gx: existing.gx, gz: existing.gz };
       if (existing.type === 'assembler' && existing.recipeId) {
@@ -9860,6 +9913,10 @@ export class CapytorioFactoryEngine {
         name: resolved?.name ?? baseSpec.name,
         shortName: resolved?.shortName ?? baseSpec.shortName,
         dir: machine.dir,
+        flipped: machine.flipped ? true : undefined,
+        canFlip: canCapytorioToolFlip(
+          machine.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machine.type]
+        ),
         tierMult: +tierMult.toFixed(2),
         colorHex: resolved?.tintHex ?? baseSpec.colorHex,
         status,
@@ -10070,6 +10127,12 @@ export class CapytorioFactoryEngine {
         if (machineDetail.variantItemId === 'offshore_pump') {
           subtitle = `${fpLabel} Shoreline Water Intake · 0 MW`;
           actionHint = 'Pumps coastal water to feed boilers and chemical lines';
+        } else if (machineDetail.variantItemId === 'burner_mining_drill') {
+          const sideLabel = machineDetail.flipped ? 'Right Output' : 'Left Output';
+          subtitle = resourceDetail
+            ? `${fpLabel} Mining ${resourceDetail.shortName} · ${sideLabel}`
+            : `${fpLabel} Burner mining drill · ${sideLabel} · No Resource Below`;
+          actionHint = 'Drops ore off one front side · [R] Rotate · [H] Flip side';
         } else {
           subtitle = resourceDetail
             ? `${fpLabel} Mining ${resourceDetail.shortName} · ${machineDetail.tierMult.toFixed(1)}x`
@@ -10280,6 +10343,7 @@ export class CapytorioFactoryEngine {
       solarOutput01: +this.solarOutput01.toFixed(3),
       selectedTool: this.selectedTool,
       selectedDir: this.selectedDir,
+      selectedFlipped: this.selectedFlipped,
       selectedRecipeId: this.selectedRecipeId,
       selectedRecipeQuality: this.selectedRecipeQuality,
       maxUnlockedQuality: this.freeBuildMode
@@ -10294,6 +10358,10 @@ export class CapytorioFactoryEngine {
             type: inspected.type,
             variantItemId: inspected.variantItemId,
             dir: inspected.dir,
+            flipped: inspected.flipped ? true : undefined,
+            canFlip: canCapytorioToolFlip(
+              inspected.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[inspected.type]
+            ),
             recipeId: inspected.recipeId,
             craftProgress: +inspected.craftProgress.toFixed(2),
             fuelTimer: +inspected.fuelTimer.toFixed(1),

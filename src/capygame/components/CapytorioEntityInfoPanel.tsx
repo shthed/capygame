@@ -6,6 +6,7 @@ import {
   ClipboardPaste,
   Copy,
   Flame,
+  FlipHorizontal2,
   Hammer,
   Move,
   Package,
@@ -121,6 +122,7 @@ export interface CapytorioEntityInfoPanelProps {
   onOpenMachineModal: (gx: number, gz: number) => void;
   onMoveMachineAt?: (gx: number, gz: number) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
+  onFlipMachineAt?: (gx: number, gz: number) => void;
   onDemolishMachineAt: (gx: number, gz: number) => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onTakeOutputs: (gx: number, gz: number) => void;
@@ -173,6 +175,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onOpenMachineModal,
   onMoveMachineAt,
   onRotateMachineAt,
+  onFlipMachineAt,
   onDemolishMachineAt,
   onMineTileAt,
   onTakeOutputs,
@@ -456,6 +459,20 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
+            {m.canFlip && onFlipMachineAt && (
+              <button
+                type="button"
+                data-testid="capytorio-info-flip-btn"
+                onClick={() => onFlipMachineAt(m.gx, m.gz)}
+                title={`Flip output side (${m.flipped ? 'Right' : 'Left'}) [H]`}
+                aria-label="Flip output side"
+                className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${
+                  m.flipped ? FACTORIO_INFO_BTN_AMBER : FACTORIO_INFO_BTN
+                }`}
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               data-testid="capytorio-info-delete-btn"
@@ -1872,6 +1889,21 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                       <span>R</span>
                     </button>
+                    {m.canFlip && onFlipMachineAt && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-info-flip-btn"
+                        onClick={() => onFlipMachineAt(m.gx, m.gz)}
+                        title={`Flip output side (${m.flipped ? 'Right' : 'Left'}) [H]`}
+                        aria-label="Flip output side"
+                        className={`h-7 px-2 rounded-[2px] text-[9.5px] font-mono cursor-pointer flex items-center justify-center gap-1 shrink-0 ${
+                          m.flipped ? FACTORIO_INFO_BTN_AMBER : FACTORIO_INFO_BTN
+                        }`}
+                      >
+                        <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{m.flipped ? 'R' : 'L'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="capytorio-info-delete-btn"

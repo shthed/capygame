@@ -9,6 +9,7 @@ import {
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from './CapytorioData';
+import { canCapytorioToolFlip } from './capytorio/CapytorioLogisticsMath';
 import type {
   CapytorioBlueprintEntry,
   CapytorioSavedBlueprint,
@@ -295,6 +296,7 @@ interface FactorioRawEntity {
   name?: string;
   position?: { x?: number; y?: number };
   direction?: number;
+  mirror?: boolean;
   recipe?: string;
   type?: 'input' | 'output';
   input_priority?: string;
@@ -406,6 +408,7 @@ function decodeSingleBlueprintObject(
       toolId: mapped.toolId,
       baseType: mapped.baseType,
       dir,
+      flipped: ent.mirror === true && canCapytorioToolFlip(mapped.toolId) ? true : undefined,
     };
 
     if (mapped.baseType === 'assembler' && typeof ent.recipe === 'string') {
@@ -756,6 +759,9 @@ function buildFactorioBlueprintPayload(input: {
     const fDir = encodeFactorioDirectionV1(e.dir);
     if (fDir !== 0) {
       ent.direction = fDir;
+    }
+    if (e.flipped && canCapytorioToolFlip(e.toolId)) {
+      ent.mirror = true;
     }
 
     if (e.baseType === 'tunnel') {

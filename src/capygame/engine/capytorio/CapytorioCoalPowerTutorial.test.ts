@@ -6,12 +6,21 @@ import {
   capytorioGridToWorldZ,
 } from '../CapytorioFactoryEngine';
 import {
+  decodeFactorioBlueprintString,
+  encodeFactorioBlueprintString,
+} from '../FactorioBlueprintCodec';
+import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   isCapytorioElectricPoleVariant,
   type CapytorioDirection,
 } from '../CapytorioData';
+import {
+  computePoleSupplyBounds,
+  doesFootprintOverlapSupplyBounds,
+} from './CapytorioElectricNetwork';
 import {
   getMachineFluidBoxTemplates,
   oppositeFluidDir,
@@ -23,10 +32,18 @@ import {
   type CapytorioMapPresetId,
 } from './FactorioMapExchangeCodec';
 import {
+  COAL_POWER_BLOCK_W,
+  COAL_POWER_BOILER_COAL_PER_SEC,
+  COAL_POWER_BURNER_DRILL_NET_COAL_PER_SEC,
+  COAL_POWER_EXPANSION_COLUMN_W,
+  COAL_POWER_SMALL_POLE_SUPPLY,
+  COAL_POWER_SMALL_POLE_WIRE_REACH,
+  computeCoalPowerFuelBudget,
   findShorelinePumpCandidates,
   planCoalPowerTutorialForEngine,
   routePipeWithUndergrounds,
   transformBlockSubRect,
+  transformBlockTile,
 } from './CapytorioCoalPowerTutorialPlanner';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,11 +52,13 @@ import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRu
 import {
   CapytorioStarterTutorialRunner,
   STARTER_TUTORIAL_SPEEDS,
+  TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
   computeTutorialActionCooldownDt,
   computeTutorialAutopilotWalkSpeed,
   computeTutorialReadingHoldSec,
   isComplexTutorialMachineType,
   isValidStarterTutorialSpeed,
+  stepTutorialTravelZoomAndWalkSpeed,
 } from './CapytorioStarterTutorialRunner';
 
 function createEngineForSeed(
@@ -139,32 +158,43 @@ if (!RUN_FULL_SEED_SOAK) {
   );
 }
 
-test('CapytorioCoalPowerTutorialPlanner: 4-orientation 6x14 power block aligns Boiler<->Boiler Water ports and Boiler<->Steam Engine Steam ports directly with zero intermediate pipes', () => {
+test('CapytorioCoalPowerTutorialPlanner: 4-orientation 6x15 expandable power block couples Boiler/Steam/Corridor pipes, powers all 4 Steam engines from 1 central inline pole, and tiles cleanly along expansion axis', () => {
+  const boundsScratch = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0, cx: 0, cz: 0 };
   for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
-    const b1 = transformBlockSubRect(20, 20, dir, 0, 10, 3, 2, 0);
-    const b2 = transformBlockSubRect(20, 20, dir, 3, 10, 3, 2, 0);
-    const se1 = transformBlockSubRect(20, 20, dir, 0, 5, 3, 5, 0);
+    const b1 = transformBlockSubRect(20, 20, dir, 0, 11, 3, 2, 0);
+    const b2 = transformBlockSubRect(20, 20, dir, 3, 11, 3, 2, 0);
+    const b3 = transformBlockSubRect(20, 20, dir, 6, 11, 3, 2, 0); // Next expansion Boiler #3
+    const se1 = transformBlockSubRect(20, 20, dir, 0, 6, 3, 5, 0);
     const se2 = transformBlockSubRect(20, 20, dir, 0, 0, 3, 5, 0);
+    const se3 = transformBlockSubRect(20, 20, dir, 3, 6, 3, 5, 0);
+    const se4 = transformBlockSubRect(20, 20, dir, 3, 0, 3, 5, 0);
+    const pipe1 = transformBlockTile(20, 20, dir, 1, 5);
+    const pole1 = transformBlockTile(20, 20, dir, 2, 5);
+    const pole2 = transformBlockTile(20, 20, dir, 8, 5); // Next expansion pole (6 tiles away!)
 
     const b1Boxes = getMachineFluidBoxTemplates('boiler', 'boiler', b1.gx, b1.gz, b1.dir);
     const b2Boxes = getMachineFluidBoxTemplates('boiler', 'boiler', b2.gx, b2.gz, b2.dir);
+    const b3Boxes = getMachineFluidBoxTemplates('boiler', 'boiler', b3.gx, b3.gz, b3.dir);
     const se1Boxes = getMachineFluidBoxTemplates('generator', 'steam_engine', se1.gx, se1.gz, se1.dir);
     const se2Boxes = getMachineFluidBoxTemplates('generator', 'steam_engine', se2.gx, se2.gz, se2.dir);
 
-    // Check Boiler #1 <-> Boiler #2 Water ports touch directly with opposite directions
-    let waterTouch = false;
-    for (const p1 of b1Boxes[0].ports) {
-      const nx = p1.gx + CAPYTORIO_DIR_DX[p1.outDir];
-      const nz = p1.gz + CAPYTORIO_DIR_DZ[p1.outDir];
-      for (const p2 of b2Boxes[0].ports) {
-        if (p2.gx === nx && p2.gz === nz && p2.outDir === oppositeFluidDir(p1.outDir)) {
-          waterTouch = true;
+    // Check Boiler #1 <-> Boiler #2 AND Boiler #2 <-> expansion Boiler #3 Water ports touch directly
+    const checkWaterTouch = (aBoxes: typeof b1Boxes, bBoxes: typeof b2Boxes): boolean => {
+      for (const p1 of aBoxes[0].ports) {
+        const nx = p1.gx + CAPYTORIO_DIR_DX[p1.outDir];
+        const nz = p1.gz + CAPYTORIO_DIR_DZ[p1.outDir];
+        for (const p2 of bBoxes[0].ports) {
+          if (p2.gx === nx && p2.gz === nz && p2.outDir === oppositeFluidDir(p1.outDir)) {
+            return true;
+          }
         }
       }
-    }
-    assert.equal(waterTouch, true, `dir=${dir}: Boiler #1 and Boiler #2 water ports must couple directly`);
+      return false;
+    };
+    assert.equal(checkWaterTouch(b1Boxes, b2Boxes), true, `dir=${dir}: Boiler #1 and Boiler #2 water ports must couple directly`);
+    assert.equal(checkWaterTouch(b2Boxes, b3Boxes), true, `dir=${dir}: Boiler #2 and expansion Boiler #3 water ports must couple directly`);
 
-    // Check Boiler #1 Steam output couples directly to Steam Engine #1
+    // Check Boiler #1 Steam output couples directly to Front Steam Engine #1
     const b1Steam = b1Boxes[1].ports[0];
     const s1TargetGx = b1Steam.gx + CAPYTORIO_DIR_DX[b1Steam.outDir];
     const s1TargetGz = b1Steam.gz + CAPYTORIO_DIR_DZ[b1Steam.outDir];
@@ -173,18 +203,38 @@ test('CapytorioCoalPowerTutorialPlanner: 4-orientation 6x14 power block aligns B
     );
     assert.equal(se1Match, true, `dir=${dir}: Boiler #1 Steam output must couple directly to Steam Engine #1`);
 
-    // Check Steam Engine #1 couples directly to Steam Engine #2
-    let seChain = false;
-    for (const p1 of se1Boxes[0].ports) {
-      const nx = p1.gx + CAPYTORIO_DIR_DX[p1.outDir];
-      const nz = p1.gz + CAPYTORIO_DIR_DZ[p1.outDir];
-      for (const p2 of se2Boxes[0].ports) {
-        if (p2.gx === nx && p2.gz === nz && p2.outDir === oppositeFluidDir(p1.outDir)) {
-          seChain = true;
-        }
-      }
+    // Check Front Steam Engine #1 -> Corridor Pipe (1,5) -> Back Steam Engine #2 couple cleanly
+    const se1TouchesPipe = se1Boxes[0].ports.some(
+      (p) => p.gx + CAPYTORIO_DIR_DX[p.outDir] === pipe1.gx && p.gz + CAPYTORIO_DIR_DZ[p.outDir] === pipe1.gz
+    );
+    const se2TouchesPipe = se2Boxes[0].ports.some(
+      (p) => p.gx + CAPYTORIO_DIR_DX[p.outDir] === pipe1.gx && p.gz + CAPYTORIO_DIR_DZ[p.outDir] === pipe1.gz
+    );
+    assert.equal(se1TouchesPipe && se2TouchesPipe, true, `dir=${dir}: Corridor pipe must couple Steam Engine #1 and #2`);
+
+    // Check ONE central inline Small electric pole covers ALL 4 Steam Engines & auto-wires to next expansion pole
+    computePoleSupplyBounds(pole1.gx, pole1.gz, 1, 1, COAL_POWER_SMALL_POLE_SUPPLY, boundsScratch);
+    for (const [idx, se] of [se1, se2, se3, se4].entries()) {
+      assert.equal(
+        doesFootprintOverlapSupplyBounds(
+          se.gx,
+          se.gz,
+          se.width,
+          se.height,
+          boundsScratch.minGx,
+          boundsScratch.maxGx,
+          boundsScratch.minGz,
+          boundsScratch.maxGz
+        ),
+        true,
+        `dir=${dir}: Central inline Small pole must cover Steam Engine #${idx + 1}`
+      );
     }
-    assert.equal(seChain, true, `dir=${dir}: Steam Engine #1 and #2 must chain Steam directly`);
+    const polePitch = Math.hypot(pole2.gx - pole1.gx, pole2.gz - pole1.gz);
+    assert.ok(
+      polePitch <= COAL_POWER_SMALL_POLE_WIRE_REACH,
+      `dir=${dir}: Inline expansion pole pitch (${polePitch}) must be <= Small electric pole wire reach (${COAL_POWER_SMALL_POLE_WIRE_REACH})`
+    );
   }
 });
 
@@ -264,7 +314,7 @@ test('routePipeWithUndergrounds: inserts Pipe-to-ground tunnel pairs cleanly ove
   }
 });
 
-test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power Plant, links Main Grid, and does NOT duplicate when re-run', () => {
+test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power Plant, links Main Grid, and doubles in-place to 1:4:8 (7.2 MW) on 2nd run without running a new belt', () => {
   try {
     const engine = createEngineForSeed(1042, 'default');
     const { runner } = runCoalPowerToCompletion(engine);
@@ -275,7 +325,7 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     assert.equal(countVariant(engine, 'boiler'), 2, 'Must place exactly 2 Boilers');
     assert.equal(countVariant(engine, 'steam_engine'), 4, 'Must place exactly 4 Steam engines');
     assert.ok(countVariant(engine, 'burner_inserter') >= 2, 'Must place 2 Burner inserters');
-    assert.ok(countVariant(engine, 'burner_mining_drill') >= 1, 'Must place blackout-proof Coal Burner mining drill(s)');
+    assert.ok(countVariant(engine, 'burner_mining_drill') >= 6, 'Must place 6 blackout-proof Coal Burner mining drills');
     assert.equal(countVariant(engine, 'electric_mining_drill'), 0, 'Coal Power Tutorial must use Burner mining drills instead of Electric');
 
     assert.ok(snap.coalPower, 'Snapshot must publish coalPower telemetry');
@@ -283,24 +333,47 @@ test('CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power P
     assert.equal(snap.coalPower.steamCapacityKw, 3600, 'Expected 3.6 MW (3600 kW) Steam engine capacity');
     assert.equal(snap.coalPower.gridLinked, true, 'All 4 Steam engines must be linked to Main Grid (network 1)');
 
-    // Re-running Coal Power Tutorial on the now-healthy station must adopt without duplicating OR placing extra poles!
-    const boilersBefore = countVariant(engine, 'boiler');
-    const enginesBefore = countVariant(engine, 'steam_engine');
-    const pumpsBefore = countVariant(engine, 'offshore_pump');
-    const polesBefore = countAllPoles(engine);
+    // Re-running Coal Power Tutorial a 2nd time must expand the EXISTING station & Coal mine IN-PLACE:
+    // 2->4 Boilers, 4->8 Steam engines (7.2 MW), 6->12 Burner mining drills, 1 Offshore pump, and ZERO new trunk belt!
+    const drillsBefore = countVariant(engine, 'burner_mining_drill');
+    const beltsBefore = Array.from(engine.machines.values()).filter(
+      (m) => m.type === 'belt' || m.type === 'tunnel'
+    ).length;
 
     const secondPlan = planCoalPowerTutorialForEngine(engine);
     assert.equal(secondPlan.ok, true);
     if (secondPlan.ok) {
-      assert.equal(secondPlan.plan.mode, 'already_healthy', 'Re-run must detect already-healthy Coal Power Station');
+      assert.equal(secondPlan.plan.mode, 'expand_existing', '2nd run must expand the existing Coal Power Station in-place');
+      assert.equal(secondPlan.plan.offshorePumpTile, null, '2nd run must reuse existing Offshore pump');
     }
 
-    const secondRun = runCoalPowerToCompletion(engine, 600);
-    assert.equal(secondRun.runner.getStatus(), 'completed');
-    assert.equal(countVariant(engine, 'boiler'), boilersBefore, 'Must NOT duplicate Boilers');
-    assert.equal(countVariant(engine, 'steam_engine'), enginesBefore, 'Must NOT duplicate Steam engines');
-    assert.equal(countVariant(engine, 'offshore_pump'), pumpsBefore, 'Must NOT duplicate Offshore pumps');
-    assert.equal(countAllPoles(engine), polesBefore, 'Must NOT add reconnect poles to an already-connected plant');
+    const secondRun = runCoalPowerToCompletion(engine, 4800);
+    const snap2 = secondRun.runner.getSnapshot();
+    assert.equal(snap2.status, 'completed', `2nd run expansion failed: ${snap2.actionDetail}`);
+    assert.equal(countVariant(engine, 'offshore_pump'), 1, 'Must NOT duplicate Offshore pump on 2nd run');
+    assert.equal(countVariant(engine, 'boiler'), 4, '2nd run must double Boilers (2 -> 4)');
+    assert.equal(countVariant(engine, 'steam_engine'), 8, '2nd run must double Steam engines (4 -> 8 = 7.2 MW)');
+    assert.equal(
+      countVariant(engine, 'burner_mining_drill'),
+      drillsBefore * 2,
+      '2nd run must double Coal mining production in-place (6 -> 12 Burner mining drills)'
+    );
+    const beltsAfter = Array.from(engine.machines.values()).filter(
+      (m) => m.type === 'belt' || m.type === 'tunnel'
+    ).length;
+    assert.ok(
+      beltsAfter - beltsBefore <= 24,
+      `2nd run must extend existing belts locally instead of running a new trunk belt (added ${beltsAfter - beltsBefore} belt tiles)`
+    );
+    assert.ok(snap2.coalPower, '2nd run snapshot must publish coalPower telemetry');
+    assert.equal(snap2.coalPower.mode, 'expand_existing');
+    assert.equal(snap2.coalPower.steamCapacityKw, 7200, 'Expanded station must have 7.2 MW (7200 kW) capacity');
+    assert.ok(snap2.coalPower.steamTempC >= 165, `Expanded station must reach 165C steam, got ${snap2.coalPower.steamTempC}`);
+    assert.equal(snap2.coalPower.gridLinked, true, 'All 8 Steam engines must stay linked to Main Grid');
+    assert.ok(
+      snap2.coalPower.coalDrillsActive >= 12,
+      `All 12 expanded Coal drills must be active (got ${snap2.coalPower.coalDrillsActive})`
+    );
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -446,9 +519,9 @@ test('CapytorioCoalPowerTutorialRunner: coexists cleanly alongside a live Smart 
 
 test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Coal Power Plant already connected to an active grid', () => {
   try {
-    const engine = createEngineForSeed(1042, 'default');
+    const engine = createEngineForSeed(7005, 'default');
     // Build a complete Coal Power Plant first
-    const { runner: firstRunner } = runCoalPowerToCompletion(engine);
+    const { runner: firstRunner } = runCoalPowerToCompletion(engine, 4800);
     assert.equal(firstRunner.getStatus(), 'completed');
 
     // Now simulate an existing Coal Power Plant connected to its OWN dedicated active factory grid (network 2):
@@ -473,16 +546,17 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
       engine.demolishAt(p.gx, p.gz);
     }
 
-    // Place a consumer (Assembling machine 1) covered by a remaining station pole so network 2 is an active factory grid
+    // Place a consumer (electric inserter inside the central pole corridor, or an Assembling machine wired to stationPole)
+    // so network 2 actively serves a consumer on its own dedicated grid!
     const stationPole = Array.from(engine.machines.values()).find((m) =>
       isCapytorioElectricPoleVariant(m.variantItemId)
     );
     assert.ok(stationPole, 'Station must still have its local electric pole');
-    engine.addPocketItem('assembling_machine_1', 2);
+    engine.addPocketItem('inserter', 2);
     let placedConsumer = false;
-    for (let dx = -3; dx <= 3 && !placedConsumer; dx++) {
-      for (let dz = -3; dz <= 3 && !placedConsumer; dz++) {
-        const res = engine.placeMachine('assembling_machine_1', stationPole.gx + dx, stationPole.gz + dz, 0);
+    for (let dx = -2; dx <= 2 && !placedConsumer; dx++) {
+      for (let dz = -2; dz <= 2 && !placedConsumer; dz++) {
+        const res = engine.placeMachine('inserter', stationPole.gx + dx, stationPole.gz + dz, 0);
         if (res.ok) placedConsumer = true;
       }
     }
@@ -490,25 +564,36 @@ test('CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Co
 
     engine.electricNetwork.markDirty();
     engine.getElectricNetworkSnapshot(1);
+    const dedicatedNetId = seAnchor.powerNetworkId ?? 0;
+    assert.ok(dedicatedNetId > 1, `Station must sit on its own dedicated network > 1, got ${dedicatedNetId}`);
     const polesBefore = countAllPoles(engine);
 
-    // Re-plan and re-run Coal Power Tutorial — MUST NOT try to reconnect the already-connected plant!
+    // Re-plan and re-run Coal Power Tutorial — expands in-place on Network 2 and MUST NOT reconnect back to UFO (Network 1)!
     const planRes = planCoalPowerTutorialForEngine(engine);
     assert.equal(planRes.ok, true);
     if (planRes.ok) {
       assert.equal(
         planRes.plan.mode,
-        'already_healthy',
-        `Already-connected station must be already_healthy, got ${planRes.plan.mode} (${planRes.plan.repairSummary.join(', ')})`
+        'expand_existing',
+        `Healthy expandable station on dedicated grid must expand_existing, got ${planRes.plan.mode}`
       );
     }
 
-    const { runner: secondRunner } = runCoalPowerToCompletion(engine, 600);
+    const { runner: secondRunner } = runCoalPowerToCompletion(engine, 4800);
     assert.equal(secondRunner.getStatus(), 'completed');
-    assert.equal(
-      countAllPoles(engine),
-      polesBefore,
-      'Must NOT place any reconnect poles when existing Coal Power Plant is already connected'
+    engine.electricNetwork.markDirty();
+    engine.getElectricNetworkSnapshot(1);
+    const expandedEngines = Array.from(engine.machines.values()).filter(
+      (m) => m.variantItemId === 'steam_engine'
+    );
+    assert.equal(expandedEngines.length, 8, 'Must expand in-place to 8 Steam engines on dedicated grid');
+    assert.ok(
+      expandedEngines.every((se) => (se.powerNetworkId ?? 0) === dedicatedNetId),
+      'All expanded Steam engines must stay on dedicated Network 2 without reconnecting to UFO (Network 1)'
+    );
+    assert.ok(
+      countAllPoles(engine) <= polesBefore + 2,
+      `Must ONLY add local inline expansion pole(s), zero reconnect relay poles (before=${polesBefore}, after=${countAllPoles(engine)})`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
@@ -645,7 +730,7 @@ test('Both tutorials provide rich goal summaries and action design thoughts for 
     const coalRes = planCoalPowerTutorialForEngine(engine);
     assert.equal(coalRes.ok, true);
     if (coalRes.ok) {
-      assert.ok(coalRes.plan.phases.length >= 6);
+      assert.ok(coalRes.plan.phases.length >= 5);
       for (const phase of coalRes.plan.phases) {
         assert.ok(
           phase.summary.trim().length >= 35,
@@ -842,9 +927,10 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
     'PlayStyleManager/CapytorioPlayController.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
   );
   assert.ok(
-    ctrlSrc.includes('computeTutorialAutopilotWalkSpeed(moveSpeed, tutorialSimSpeed)') ||
-      ctrlSrc.includes('computeTutorialAutopilotWalkSpeed(\n              moveSpeed,\n              tutorialSimSpeed'),
-    'CapytorioPlayController must drive tutorial walking with computeTutorialAutopilotWalkSpeed(moveSpeed, tutorialSimSpeed)'
+    ctrlSrc.includes('stepTutorialTravelZoomAndWalkSpeed(') &&
+      ctrlSrc.includes('computeTutorialAutopilotWalkSpeed(') &&
+      ctrlSrc.includes('zoomStep.walkSpeedMetersPerSec'),
+    'CapytorioPlayController must drive tutorial walking with stepTutorialTravelZoomAndWalkSpeed + computeTutorialAutopilotWalkSpeed'
   );
 });
 
@@ -866,7 +952,7 @@ test('CapytorioCoalPowerTutorialRunner: Seed 1593868273 regression builds 3.6 MW
     );
     assert.equal(snap.coalPower.gridLinked, true, 'Seed 1593868273 must link Main Grid');
     assert.equal(snap.coalPower.steamCapacityKw, 3600, 'Seed 1593868273 must have 3600 kW steam capacity');
-    assert.ok(countAllPoles(engine) >= 2, 'Seed 1593868273 must place electric poles');
+    assert.ok(countAllPoles(engine) >= 1, 'Seed 1593868273 must place at least the central inline electric pole');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -915,26 +1001,67 @@ test('CapytorioCoalPowerTutorialPlanner: isolated running Coal Power Station wit
     const { runner } = runCoalPowerToCompletion(engine, 4800);
     assert.equal(runner.getStatus(), 'completed', 'Initial Coal Power plant must complete');
 
-    const steamEngines = Array.from(engine.machines.values()).filter(
+    // Place an isolated running station fixture > 44 tiles from UFO, or use the existing station if > 40 tiles away,
+    // then wall off r=2..38 around (0,0) so NO pole tier (even 32-tile Big electric pole) can bridge to Network 1.
+    const existingEngines = Array.from(engine.machines.values()).filter(
       (m) => m.variantItemId === 'steam_engine'
     );
-    assert.ok(steamEngines.length >= 2, 'Expected built Steam engines');
-    const seAnchor = steamEngines[0];
-    assert.ok(
-      Math.hypot(seAnchor.gx, seAnchor.gz) > 40,
-      `Expected Seed 1593868273 station > 40 tiles from UFO, got (${seAnchor.gx},${seAnchor.gz})`
-    );
+    let seAnchor = existingEngines[0];
+    assert.ok(seAnchor, 'Expected built Steam engines');
 
-    // Demolish all relay poles between station and UFO Landing Pad, keeping only local station poles
-    const toRemove: Array<{ gx: number; gz: number }> = [];
-    for (const m of engine.machines.values()) {
-      if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
-      if (Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz) > 8) {
-        toRemove.push({ gx: m.gx, gz: m.gz });
+    if (Math.hypot(seAnchor.gx, seAnchor.gz) <= 40) {
+      // Midpoint placement put the station right next to the UFO! Create a clean isolated station > 45 tiles away.
+      engine.freeBuildMode = true;
+      for (const m of Array.from(engine.machines.values())) {
+        engine.demolishAt(m.gx, m.gz);
       }
-    }
-    for (const p of toRemove) {
-      engine.demolishAt(p.gx, p.gz);
+      const shores = findShorelinePumpCandidates(engine, new Set<string>(), 110)
+        .filter((s) => Math.hypot(s.gx, s.gz) >= 48)
+        .sort((a, b) => Math.hypot(a.gx, a.gz) - Math.hypot(b.gx, b.gz));
+      assert.ok(shores.length > 0, 'Seed 1593868273 must have a distant shoreline >= 48 tiles from UFO');
+      let placed = false;
+      for (const shore of shores) {
+        const offsets = [
+          { bx: shore.outTile.gx + 1, bz: shore.outTile.gz - 1 },
+          { bx: shore.outTile.gx - 3, bz: shore.outTile.gz - 1 },
+        ];
+        for (const { bx, bz } of offsets) {
+          if (
+            Math.hypot(bx, bz) >= 44 &&
+            engine.canFootprintFit(bx, bz - 6, 4, 10, undefined, false, false)
+          ) {
+            if (
+              engine.placeMachine('offshore_pump', shore.gx, shore.gz, shore.dir).ok &&
+              engine.placeMachine('pipe', shore.outTile.gx, shore.outTile.gz, 0).ok &&
+              engine.placeMachine('boiler', bx, bz, 0).ok &&
+              engine.placeMachine('steam_engine', bx, bz - 5, 0).ok &&
+              engine.placeMachine('burner_inserter', bx + 1, bz + 2, 0).ok &&
+              engine.placeMachine('small_electric_pole', bx + 3, bz - 3, 0).ok
+            ) {
+              engine.insertPocketFuelToGenerator(bx, bz, 10);
+              engine.step(0.5);
+              seAnchor = engine.getMachineAt(bx, bz - 5)!;
+              placed = true;
+              break;
+            }
+          }
+        }
+        if (placed) break;
+      }
+      engine.freeBuildMode = false;
+      assert.equal(placed, true, 'Must place isolated distant station fixture > 44 tiles from UFO');
+    } else {
+      // Demolish all relay poles between station and UFO Landing Pad, keeping only local station poles
+      const toRemove: Array<{ gx: number; gz: number }> = [];
+      for (const m of engine.machines.values()) {
+        if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
+        if (Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz) > 8) {
+          toRemove.push({ gx: m.gx, gz: m.gz });
+        }
+      }
+      for (const p of toRemove) {
+        engine.demolishAt(p.gx, p.gz);
+      }
     }
 
     // Wall off UFO Landing Pad (0,0) across r=2..38 so no pole tier (even 32-tile Big pole) can bridge to Network 1
@@ -969,5 +1096,570 @@ test('CapytorioCoalPowerTutorialPlanner: isolated running Coal Power Station wit
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioCoalPowerTutorialRunner: builds a 6-drill dual-lane Coal mining site and cuts hero walking distance with single-circuit build order', () => {
+  try {
+    for (const seed of [1042, 1593868273]) {
+      const engine = createEngineForSeed(seed, 'default');
+      const hero = {
+        x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+        z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+      };
+      const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      });
+      runner.setSpeed(4);
+      runner.start();
+
+      let totalWalkTiles = 0;
+      for (let ticks = 0; ticks < 4800; ticks++) {
+        const st = runner.getStatus();
+        if (st === 'completed' || st === 'blocked' || st === 'idle') break;
+        const wt = runner.getWalkTarget();
+        if (wt) {
+          const dx = wt.localX - hero.x;
+          const dz = wt.localZ - hero.z;
+          const dist = Math.hypot(dx, dz);
+          const walkStep = Math.min(dist, 24 * runner.getSpeed() * 0.05);
+          if (dist > 1e-4) {
+            hero.x += (dx / dist) * walkStep;
+            hero.z += (dz / dist) * walkStep;
+            totalWalkTiles += walkStep / CAPYTORIO_TILE_SIZE;
+          }
+        }
+        runner.tick(0.05);
+        engine.step(0.05 * runner.getSpeed());
+      }
+
+      const snap = runner.getSnapshot();
+      assert.equal(snap.status, 'completed', `Seed ${seed} must complete: ${snap.actionDetail}`);
+      const burnerDrills = Array.from(engine.machines.values()).filter(
+        (m) => m.variantItemId === 'burner_mining_drill'
+      );
+      assert.ok(
+        burnerDrills.length >= 6,
+        `Seed ${seed}: Expected >= 6 Burner mining drills in Coal mining site, got ${burnerDrills.length}`
+      );
+      assert.equal(
+        countVariant(engine, 'electric_mining_drill'),
+        0,
+        'Coal Power Tutorial must keep Coal mining blackout-proof (0 electric drills)'
+      );
+      // Verify drills face two opposing directions onto a shared central collector belt (dual-lane fill)
+      const uniqueDirs = new Set(burnerDrills.map((d) => d.dir));
+      assert.equal(
+        uniqueDirs.size,
+        2,
+        `Seed ${seed}: Expected 2 opposing drill rows filling both belt lanes, got dirs=${[...uniqueDirs].join(',')}`
+      );
+      assert.ok(
+        snap.coalPower && snap.coalPower.coalDrillsActive >= 6,
+        `Seed ${seed}: All 6 Coal drills must be active & fueled (got ${snap.coalPower?.coalDrillsActive})`
+      );
+      // Single-circuit order (UFO -> Coal -> Power Row -> Shoreline -> Main Grid) cuts walk distance by >60%
+      assert.ok(
+        totalWalkTiles < 420,
+        `Seed ${seed}: Expected minimal single-circuit walk (<420 tiles), got ${Math.round(totalWalkTiles)} tiles`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialRunner: open expansion runway scales cleanly from 1:2:4 (3.6 MW) to full 1:20:40 (36 MW) capacity with zero obstructions', () => {
+  try {
+    const engine = createEngineForSeed(1042, 'default');
+    const { runner } = runCoalPowerToCompletion(engine, 4800);
+    assert.equal(runner.getStatus(), 'completed');
+
+    const plan = runner.getPlan();
+    assert.ok(plan?.expansionMeta, 'Build plan must publish expansionMeta');
+    const meta = plan.expansionMeta;
+    assert.ok(
+      meta.expansionColumns >= 18,
+      `Expected >= 18 open expansion columns for full 1:20:40 (36 MW) capacity, got ${meta.expansionColumns}`
+    );
+
+    // Simulate the player extending the power generation row by 18 more columns (2 -> 20 Boilers, 4 -> 40 Steam engines = 36 MW!)
+    engine.freeBuildMode = true;
+    const beltDir: CapytorioDirection =
+      meta.headSide === 'west'
+        ? (((1 + meta.blockDir) & 3) as CapytorioDirection)
+        : (((3 + meta.blockDir) & 3) as CapytorioDirection);
+
+    for (let col = 1; col <= 18; col++) {
+      const lx =
+        meta.headSide === 'west'
+          ? COAL_POWER_BLOCK_W + (col - 1) * COAL_POWER_EXPANSION_COLUMN_W
+          : -col * COAL_POWER_EXPANSION_COLUMN_W;
+
+      const boiler = transformBlockSubRect(meta.originGx, meta.originGz, meta.blockDir, lx, 11, 3, 2, 0);
+      const seFront = transformBlockSubRect(meta.originGx, meta.originGz, meta.blockDir, lx, 6, 3, 5, 0);
+      const seBack = transformBlockSubRect(meta.originGx, meta.originGz, meta.blockDir, lx, 0, 3, 5, 0);
+      const corrPipe = transformBlockTile(meta.originGx, meta.originGz, meta.blockDir, lx + 1, 5);
+      const inserter = transformBlockSubRect(meta.originGx, meta.originGz, meta.blockDir, lx + 1, 13, 1, 1, 0);
+
+      assert.equal(
+        engine.placeMachine('boiler', boiler.gx, boiler.gz, boiler.dir).ok,
+        true,
+        `Expansion column #${col} Boiler must place cleanly without obstructions`
+      );
+      assert.equal(
+        engine.placeMachine('steam_engine', seFront.gx, seFront.gz, seFront.dir).ok,
+        true,
+        `Expansion column #${col} Front Steam engine must place cleanly`
+      );
+      assert.equal(
+        engine.placeMachine('steam_engine', seBack.gx, seBack.gz, seBack.dir).ok,
+        true,
+        `Expansion column #${col} Back Steam engine must place cleanly`
+      );
+      assert.equal(
+        engine.placeMachine('pipe', corrPipe.gx, corrPipe.gz, 0).ok,
+        true,
+        `Expansion column #${col} Corridor Steam pipe must place cleanly`
+      );
+      assert.equal(
+        engine.placeMachine('burner_inserter', inserter.gx, inserter.gz, inserter.dir).ok,
+        true,
+        `Expansion column #${col} Burner inserter must place cleanly`
+      );
+
+      // Extend straight Coal belt along local lz = 14
+      for (let bx = 0; bx < COAL_POWER_EXPANSION_COLUMN_W; bx++) {
+        const bt = transformBlockTile(meta.originGx, meta.originGz, meta.blockDir, lx + bx, 14);
+        assert.equal(
+          engine.placeMachine('transport_belt', bt.gx, bt.gz, beltDir).ok,
+          true,
+          `Expansion column #${col} Coal belt tile ${bx} must place cleanly`
+        );
+      }
+
+      // Stamp 1 inline Small electric pole every 2 columns (6-tile pitch <= 7.5 wire reach!)
+      if (col % 2 === 1) {
+        const poleLx = meta.headSide === 'west' ? lx + 2 : lx;
+        const pt = transformBlockTile(meta.originGx, meta.originGz, meta.blockDir, poleLx, 5);
+        assert.equal(
+          engine.placeMachine('small_electric_pole', pt.gx, pt.gz, 0).ok,
+          true,
+          `Expansion column #${col} Inline Small electric pole must place cleanly`
+        );
+      }
+
+      // Seed fuel into newly added Boiler so we verify end-to-end water & steam flow across all 20 Boilers
+      engine.insertPocketFuelToGenerator(boiler.gx, boiler.gz, 4);
+    }
+
+    // Step simulation and verify all 20 Boilers + 40 Steam Engines (36 MW) share water, produce 165C steam, and link Main Grid!
+    for (let i = 0; i < 40; i++) {
+      engine.step(0.1);
+    }
+    engine.ensureFluidNetworkSynced();
+    engine.electricNetwork.markDirty();
+    engine.getElectricNetworkSnapshot(1);
+
+    const allBoilers = Array.from(engine.machines.values()).filter((m) => m.variantItemId === 'boiler');
+    const allEngines = Array.from(engine.machines.values()).filter((m) => m.variantItemId === 'steam_engine');
+    assert.equal(allBoilers.length, 20, 'Expanded plant must have 20 Boilers');
+    assert.equal(allEngines.length, 40, 'Expanded plant must have 40 Steam engines (36 MW)');
+
+    let enginesOnMainGrid = 0;
+    let enginesWithSteam = 0;
+    for (const se of allEngines) {
+      if ((se.powerNetworkId ?? 0) === 1) enginesOnMainGrid++;
+      const sBox = engine.fluidNetwork.getMachineFluidSnapshots(se.id)[0];
+      if (sBox && sBox.fluidId === 'steam' && sBox.temperature >= 165 && sBox.segmentAmount > 0.05) {
+        enginesWithSteam++;
+      }
+    }
+    assert.equal(enginesOnMainGrid, 40, 'All 40 expanded Steam engines must link seamlessly to Main Grid (Network 1)');
+    assert.equal(enginesWithSteam, 40, 'All 40 expanded Steam engines must receive 165C Steam from the 1 Offshore pump');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioCoalPowerTutorialPlanner: calculates exact Boiler Coal demand, places plant neatly halfway between Water and Coal, and scales 2->4->8 Boilers in-place until full capacity', () => {
+  try {
+    // 1. Verify exact Boiler Coal consumption & net Burner mining drill math (1.8 MW / 4 MJ = 0.45 coal/s)
+    assert.ok(
+      Math.abs(COAL_POWER_BOILER_COAL_PER_SEC - 0.45) < 1e-6,
+      `Boiler full-load Coal rate must be 0.45 coal/s, got ${COAL_POWER_BOILER_COAL_PER_SEC}`
+    );
+    assert.ok(
+      COAL_POWER_BURNER_DRILL_NET_COAL_PER_SEC > 0.29 &&
+        COAL_POWER_BURNER_DRILL_NET_COAL_PER_SEC < 0.32,
+      `Burner mining drill net Coal rate must be ~0.3034 coal/s, got ${COAL_POWER_BURNER_DRILL_NET_COAL_PER_SEC}`
+    );
+    const budget4 = computeCoalPowerFuelBudget(4, 6, 0, true);
+    assert.ok(budget4.boilerCoalDemandPerSec >= 1.8, '4 Boilers must demand >= 1.8 coal/s');
+    assert.equal(budget4.targetAdditionalBurnerDrills, 6, 'Run #2 (4 Boilers, 6 existing drills) must add +6 drills -> 12 total');
+    assert.ok(
+      budget4.projectedTotalCoalSupplyPerSec > budget4.boilerCoalDemandPerSec * 1.5,
+      'Expanded 12-drill Coal mine must comfortably exceed 4-Boiler full-load consumption'
+    );
+    // Custom under-supplied station (2 existing drills scaling to 8 Boilers): must add enough drills to exceed 3.72 coal/s!
+    const underSupplied8 = computeCoalPowerFuelBudget(8, 2, 0, true);
+    assert.ok(
+      underSupplied8.projectedTotalCoalSupplyPerSec >= underSupplied8.boilerCoalDemandPerSec,
+      `Under-supplied station scaling to 8 Boilers must fully meet demand (${underSupplied8.projectedTotalCoalSupplyPerSec.toFixed(2)} >= ${underSupplied8.boilerCoalDemandPerSec.toFixed(2)})`
+    );
+
+    // 2. Multi-seed midpoint balance + Run #2 in-place doubling (4B / 8SE / 12D, zero new trunk belt!)
+    for (const seed of [2026, 7005]) {
+      const engine = createEngineForSeed(seed, 'default');
+      const r1 = runCoalPowerToCompletion(engine, 4800);
+      assert.equal(r1.runner.getStatus(), 'completed', `Seed ${seed} Run #1 must complete`);
+      const plan1 = r1.runner.getPlan();
+      assert.ok(plan1 && plan1.boilerTiles.length === 2 && plan1.coalDrillTiles.length >= 6);
+      const b0 = plan1.boilerTiles[0];
+      const dWater =
+        Math.abs(plan1.waterTapTile.gx - b0.gx) + Math.abs(plan1.waterTapTile.gz - b0.gz);
+      const dCoal =
+        Math.abs(plan1.coalDrillTiles[0].gx - b0.gx) + Math.abs(plan1.coalDrillTiles[0].gz - b0.gz);
+      assert.ok(
+        Math.abs(dWater - dCoal) <= 18,
+        `Seed ${seed}: Power plant must be placed neatly halfway between Water (dW=${dWater}) and Coal (dC=${dCoal})`
+      );
+
+      const beltsBeforeR2 = Array.from(engine.machines.values()).filter(
+        (m) => m.type === 'belt' || m.type === 'tunnel'
+      ).length;
+      const r2 = runCoalPowerToCompletion(engine, 4800);
+      const snap2 = r2.runner.getSnapshot();
+      assert.equal(snap2.status, 'completed', `Seed ${seed} Run #2 must complete: ${snap2.actionDetail}`);
+      assert.equal(countVariant(engine, 'boiler'), 4, `Seed ${seed}: Run #2 must reach 4 Boilers`);
+      assert.equal(countVariant(engine, 'steam_engine'), 8, `Seed ${seed}: Run #2 must reach 8 Steam engines`);
+      assert.equal(countVariant(engine, 'offshore_pump'), 1, `Seed ${seed}: Must keep 1 Offshore pump`);
+      const drillsR2 = countVariant(engine, 'burner_mining_drill');
+      assert.ok(drillsR2 >= 12, `Seed ${seed}: Run #2 must double Coal mining to >= 12 drills (got ${drillsR2})`);
+      assert.ok(
+        drillsR2 * COAL_POWER_BURNER_DRILL_NET_COAL_PER_SEC >= computeCoalPowerFuelBudget(4, 0, 0, false).boilerCoalDemandPerSec,
+        `Seed ${seed}: Run #2 net Coal output must fully supply 4 Boilers`
+      );
+      const beltsAfterR2 = Array.from(engine.machines.values()).filter(
+        (m) => m.type === 'belt' || m.type === 'tunnel'
+      ).length;
+      assert.ok(
+        beltsAfterR2 - beltsBeforeR2 <= 24,
+        `Seed ${seed}: Run #2 must expand existing belt locally without running a new Coal-to-Boiler belt (added ${beltsAfterR2 - beltsBeforeR2})`
+      );
+      assert.equal(snap2.coalPower?.gridLinked, true);
+    }
+
+    // 3. Free Build multi-run scaling: 2 -> 4 -> 8 -> 16 -> 20 Boilers (36 MW), then already_healthy!
+    const fbEngine = createEngineForSeed(1042, 'default');
+    fbEngine.freeBuildMode = true;
+    const expectedBoilers = [2, 4, 8, 16, 20];
+    for (const targetB of expectedBoilers) {
+      const { runner } = runCoalPowerToCompletion(fbEngine, 4800);
+      assert.equal(runner.getStatus(), 'completed', `Free Build scaling to ${targetB} Boilers must complete`);
+      assert.equal(countVariant(fbEngine, 'boiler'), targetB, `Expected ${targetB} Boilers after expansion`);
+      assert.equal(countVariant(fbEngine, 'steam_engine'), targetB * 2, `Expected ${targetB * 2} Steam engines`);
+      assert.equal(countVariant(fbEngine, 'offshore_pump'), 1, 'Must keep single Offshore pump through 1:20:40');
+    }
+    // Once full 1:20:40 (36 MW) capacity is reached, re-running returns already_healthy with zero duplicates!
+    const atCapPlan = planCoalPowerTutorialForEngine(fbEngine);
+    assert.equal(atCapPlan.ok, true);
+    if (atCapPlan.ok) {
+      assert.equal(
+        atCapPlan.plan.mode,
+        'already_healthy',
+        `At full 20-boiler capacity, re-run must return already_healthy, got ${atCapPlan.plan.mode}`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('stepTutorialTravelZoomAndWalkSpeed: zooms out to rapidly speed up long tutorial walks and zooms back in smoothly at destination', () => {
+  const scratch = { nextZoomDist: 1.15, walkSpeedMetersPerSec: 11.5, travelZoomActive: false };
+  const buildZoom = 1.1;
+
+  // 1. Short local building step (8m = 4 tiles): camera stays zoomed in with zero wobble & steady speed
+  stepTutorialTravelZoomAndWalkSpeed(buildZoom, buildZoom, 8.0, false, 0.05, 1, true, scratch);
+  assert.equal(scratch.travelZoomActive, false, 'Short local building step must not trigger travel zoom-out');
+  assert.equal(scratch.nextZoomDist, buildZoom, 'Short local step must leave camera zoom undisturbed');
+  assert.ok(
+    scratch.walkSpeedMetersPerSec >= 10 && scratch.walkSpeedMetersPerSec <= 13,
+    `Short step walk speed should stay calm & legible, got ${scratch.walkSpeedMetersPerSec}`
+  );
+
+  // 2. Starting already zoomed out manually (zoom=3.0) begins walking at speed proportional to live camera zoom
+  const startZoomedOut = stepTutorialTravelZoomAndWalkSpeed(3.0, buildZoom, 8.0, false, 0.05, 1, true, {
+    nextZoomDist: 3.0,
+    walkSpeedMetersPerSec: 0,
+    travelZoomActive: false,
+  });
+  assert.ok(
+    startZoomedOut.walkSpeedMetersPerSec > scratch.walkSpeedMetersPerSec * 2.0,
+    `Starting zoomed out (3.0) must begin walking faster relative to camera altitude (got ${startZoomedOut.walkSpeedMetersPerSec.toFixed(1)} vs ${scratch.walkSpeedMetersPerSec.toFixed(1)})`
+  );
+
+  // 3. Long 160m (80-tile) walk: smoothly zooms out while accelerating, then smoothly zooms back in & slows down on approach
+  let zoom = buildZoom;
+  let active = false;
+  let rem = 160.0;
+  let peakZoom = zoom;
+  let peakSpeed = 0;
+  let totalSec = 0;
+
+  for (let i = 0; i < 240 && rem > 0.25; i++) {
+    stepTutorialTravelZoomAndWalkSpeed(zoom, buildZoom, rem, active, 0.05, 1, true, scratch);
+    zoom = scratch.nextZoomDist;
+    active = scratch.travelZoomActive;
+    if (zoom > peakZoom) peakZoom = zoom;
+    if (scratch.walkSpeedMetersPerSec > peakSpeed) peakSpeed = scratch.walkSpeedMetersPerSec;
+    rem = Math.max(0, rem - scratch.walkSpeedMetersPerSec * 0.05);
+    totalSec += 0.05;
+  }
+
+  assert.equal(rem, 0, 'Long walk simulation must reach destination');
+  assert.ok(
+    peakZoom > 3.5 && peakZoom <= TUTORIAL_TRAVEL_ZOOM_MAX_DIST + 1e-6,
+    `Long walk must zoom camera out cleanly (peakZoom=${peakZoom.toFixed(2)})`
+  );
+  assert.ok(
+    peakSpeed > 45,
+    `Long walk must accelerate rapidly when zoomed out (peakSpeed=${peakSpeed.toFixed(1)} m/s)`
+  );
+  assert.ok(
+    totalSec < 6.0,
+    `160m (80-tile) tutorial walk at 1x must finish briskly in < 6s (took ${totalSec.toFixed(2)}s)`
+  );
+
+  // Settle at destination (rem = 0): camera smoothly zooms back in to buildZoom and slows back down for placement!
+  for (let i = 0; i < 60; i++) {
+    stepTutorialTravelZoomAndWalkSpeed(zoom, buildZoom, 0, active, 0.05, 1, true, scratch);
+    zoom = scratch.nextZoomDist;
+    active = scratch.travelZoomActive;
+  }
+  assert.ok(
+    Math.abs(zoom - buildZoom) < 0.05,
+    `Camera must zoom smoothly back in to buildZoom (${buildZoom}) at destination, got ${zoom.toFixed(2)}`
+  );
+  assert.equal(active, false, 'Travel zoom must release cleanly once settled back at buildZoom');
+  assert.ok(
+    scratch.walkSpeedMetersPerSec < 12,
+    `Walk speed must slow back down for careful building placement, got ${scratch.walkSpeedMetersPerSec.toFixed(1)} m/s`
+  );
+});
+
+test('CapytorioCoalPowerTutorialRunner: self-powering Coal mining site uses flipped Burner drills + spur belts + Burner inserters and runs perpetually (> 150s)', () => {
+  try {
+    const engine = createEngineForSeed(7005, 'default');
+    const { runner } = runCoalPowerToCompletion(engine, 4800);
+    assert.equal(runner.getStatus(), 'completed');
+
+    const coalDrills = Array.from(engine.machines.values()).filter(
+      (m) => m.variantItemId === 'burner_mining_drill'
+    );
+    assert.ok(coalDrills.length >= 6, `Expected >= 6 Coal Burner mining drills, got ${coalDrills.length}`);
+
+    let flippedCount = 0;
+    let unflippedCount = 0;
+    let pairedSpurCount = 0;
+    let pairedInserterCount = 0;
+    const coalMineInserters: Array<{ gx: number; gz: number }> = [];
+
+    for (const d of coalDrills) {
+      if (d.flipped) flippedCount++;
+      else unflippedCount++;
+
+      // 1. Drill eject tile must be a 1-tile spur belt facing the same direction into the central spine
+      const ej = engine.getMachineFrontEjectTile(d);
+      const spur = engine.getMachineAt(ej.targetGx, ej.targetGz);
+      assert.ok(spur && spur.type === 'belt', `Drill at (${d.gx},${d.gz}) must eject onto a spur belt`);
+      if (spur && spur.type === 'belt' && spur.dir === d.dir) {
+        const spine = engine.getMachineAt(
+          spur.gx + CAPYTORIO_DIR_DX[spur.dir],
+          spur.gz + CAPYTORIO_DIR_DZ[spur.dir]
+        );
+        assert.ok(spine && spine.type === 'belt', 'Spur belt must feed into central collector spine belt');
+        pairedSpurCount++;
+
+        // 2. Downstream spine belt tile must have a paired self-fueling Burner inserter feeding this drill
+        if (spine) {
+          const downstreamX = spine.gx + CAPYTORIO_DIR_DX[spine.dir];
+          const downstreamZ = spine.gz + CAPYTORIO_DIR_DZ[spine.dir];
+          const downstreamBelt = engine.getMachineAt(downstreamX, downstreamZ);
+          assert.ok(
+            downstreamBelt && downstreamBelt.type === 'belt',
+            'Central spine must include downstream belt tile for self-fueling Burner inserter'
+          );
+          const insX = spur.gx + CAPYTORIO_DIR_DX[spine.dir];
+          const insZ = spur.gz + CAPYTORIO_DIR_DZ[spine.dir];
+          const ins = engine.getMachineAt(insX, insZ);
+          assert.ok(
+            ins && ins.variantItemId === 'burner_inserter',
+            `Expected self-fueling Burner inserter at (${insX},${insZ}) beside drill (${d.gx},${d.gz})`
+          );
+          if (ins) {
+            const pickX = ins.gx - CAPYTORIO_DIR_DX[ins.dir];
+            const pickZ = ins.gz - CAPYTORIO_DIR_DZ[ins.dir];
+            const dropX = ins.gx + CAPYTORIO_DIR_DX[ins.dir];
+            const dropZ = ins.gz + CAPYTORIO_DIR_DZ[ins.dir];
+            assert.equal(pickX, downstreamX, 'Burner inserter must pick from downstream central belt X');
+            assert.equal(pickZ, downstreamZ, 'Burner inserter must pick from downstream central belt Z');
+            assert.equal(
+              engine.getMachineAt(dropX, dropZ)?.id,
+              d.id,
+              'Burner inserter must drop Coal straight into its paired Burner mining drill'
+            );
+            pairedInserterCount++;
+            coalMineInserters.push({ gx: ins.gx, gz: ins.gz });
+          }
+        }
+      }
+    }
+
+    assert.ok(
+      flippedCount >= 1 && unflippedCount >= 1,
+      `Opposing self-powering rows must use both flipped (${flippedCount}) and unflipped (${unflippedCount}) Burner mining drills`
+    );
+    assert.equal(pairedSpurCount, coalDrills.length, 'Every Run #1 Coal drill must have a 1-tile output spur belt');
+    assert.equal(pairedInserterCount, coalDrills.length, 'Every Run #1 Coal drill must have a paired self-fueling Burner inserter');
+
+    // 3. Step live simulation for 150 seconds (> initial 4-coal burn duration of ~106s) and verify perpetual self-fueling!
+    for (let i = 0; i < 600; i++) {
+      engine.step(0.25);
+    }
+    for (const d of coalDrills) {
+      const coalInDrill = (d.inputBuffer.coal ?? 0) + (d.fuelTimer > 0 ? 1 : 0);
+      assert.ok(
+        coalInDrill > 0,
+        `Drill at (${d.gx},${d.gz}) must stay perpetually self-fueled after 150s (fuelTimer=${d.fuelTimer}, inputCoal=${d.inputBuffer.coal ?? 0})`
+      );
+    }
+    for (const pos of coalMineInserters) {
+      const ins = engine.getMachineAt(pos.gx, pos.gz);
+      assert.ok(ins && ins.fuelTimer > 0, `Coal-mine Burner inserter at (${pos.gx},${pos.gz}) must stay self-fueled after 150s`);
+    }
+    assert.ok(
+      engine.powerSupplyMw >= 3.55,
+      `Power plant must still output >= 3.55 MW after 150s, got ${engine.powerSupplyMw.toFixed(2)} MW`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Burner mining drill one-sided output, flipMachineAt, Undo/Redo, Pipette, Blueprint flip, Serializer & Factorio 2.1 mirror codec', async () => {
+  try {
+    const engine = createEngineForSeed(7005, 'default');
+    engine.freeBuildMode = true;
+
+    let spot: { gx: number; gz: number } | null = null;
+    for (let r = 4; r <= 120 && !spot; r++) {
+      for (let dx = -r; dx <= r && !spot; dx++) {
+        for (let dz = -r; dz <= r && !spot; dz++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const gx = dx;
+          const gz = dz;
+          const ore = engine.getResourceAt(gx, gz);
+          if (!ore || ore.resource !== 'coal') continue;
+          if (
+            engine.canFootprintFit(gx, gz, 2, 2) &&
+            engine.canFootprintFit(gx, gz - 1, 2, 1)
+          ) {
+            spot = { gx, gz };
+            break;
+          }
+        }
+      }
+    }
+    assert.ok(spot, 'Must find a clear Coal spot for Burner mining drill flip test');
+
+    const { gx, gz } = spot!;
+    const leftBeltRes = engine.placeMachine('transport_belt', gx, gz - 1, 0);
+    const rightBeltRes = engine.placeMachine('transport_belt', gx + 1, gz - 1, 0);
+    assert.equal(leftBeltRes.ok, true);
+    assert.equal(rightBeltRes.ok, true);
+
+    // 1. Default unflipped drill facing North outputs strictly onto Left belt (gx, gz - 1)
+    engine.selectedFlipped = false;
+    const drillRes = engine.placeMachine('burner_mining_drill', gx, gz, 0);
+    assert.equal(drillRes.ok, true);
+    const drill = drillRes.machine!;
+    assert.equal(Boolean(drill.flipped), false);
+    assert.deepEqual(engine.getMachineFrontEjectTile(drill), {
+      targetGx: gx,
+      targetGz: gz - 1,
+      edgeGx: gx,
+      edgeGz: gz,
+    });
+    engine.addPocketItem('coal', 10);
+    engine.insertPocketFuelToBurner(gx, gz, 4);
+    for (let i = 0; i < 40; i++) engine.step(0.25);
+    assert.ok(leftBeltRes.machine!.beltItems.length > 0, 'Unflipped drill must deliver Coal onto Left belt');
+    assert.equal(rightBeltRes.machine!.beltItems.length, 0, 'Unflipped drill must NOT deliver Coal onto Right belt');
+
+    // 2. Flip in-place: now outputs strictly onto Right belt (gx + 1, gz - 1)
+    const flippedState = engine.flipMachineAt(gx, gz);
+    assert.equal(flippedState, true);
+    assert.equal(drill.flipped, true);
+    assert.deepEqual(engine.getMachineFrontEjectTile(drill), {
+      targetGx: gx + 1,
+      targetGz: gz - 1,
+      edgeGx: gx + 1,
+      edgeGz: gz,
+    });
+    const inspectAfterFlip = engine.inspectTileAt(gx, gz);
+    assert.equal(inspectAfterFlip.machine?.canFlip, true);
+    assert.equal(inspectAfterFlip.machine?.flipped, true);
+    for (let i = 0; i < 40; i++) engine.step(0.25);
+    assert.ok(rightBeltRes.machine!.beltItems.length > 0, 'Flipped drill must deliver Coal onto Right belt');
+
+    // 3. Undo & Redo preserve flipped state cleanly
+    assert.equal(engine.undoLastAction().ok, true);
+    assert.equal(Boolean(engine.getMachineAt(gx, gz)?.flipped), false, 'Undo must revert flipped state');
+    assert.equal(engine.redoLastAction().ok, true);
+    assert.equal(Boolean(engine.getMachineAt(gx, gz)?.flipped), true, 'Redo must restore flipped state');
+
+    // 4. Pipette copies flipped state into selectedFlipped
+    engine.selectedFlipped = false;
+    const pip = engine.pipetteAt(gx, gz);
+    assert.equal(pip.picked, true);
+    assert.equal(engine.selectedFlipped, true, 'Pipette must copy flipped state from Burner mining drill');
+
+    // 5. Blueprint copy + horizontal/vertical flip toggles flipped flag accurately
+    const liveDrill = engine.getMachineAt(gx, gz)!;
+    engine.captureBlueprint([liveDrill], 'copy');
+    assert.equal(engine.clipboard?.entries[0]?.flipped, true);
+    assert.equal(engine.flipBlueprintHorizontal(), true);
+    assert.equal(Boolean(engine.clipboard?.entries[0]?.flipped), false, 'Horizontal blueprint flip must toggle drill flipped');
+    assert.equal(engine.flipBlueprintVertical(), true);
+    assert.equal(Boolean(engine.clipboard?.entries[0]?.flipped), true, 'Vertical blueprint flip must toggle drill flipped');
+
+    // 6. Save serializer roundtrip preserves flipped
+    const serialized = engine.serialize();
+    const freshEngine = createEngineForSeed(7005, 'default');
+    freshEngine.hydrate(serialized);
+    assert.equal(
+      Boolean(freshEngine.getMachineAt(gx, gz)?.flipped),
+      true,
+      'Serializer hydrate must restore Burner mining drill flipped state'
+    );
+
+    // 7. Factorio 2.1 blueprint string codec roundtrips mirror <-> flipped
+    const encoded = await encodeFactorioBlueprintString({
+      label: 'Flipped Drill Test',
+      entries: engine.clipboard!.entries,
+    });
+    const decoded = await decodeFactorioBlueprintString(encoded);
+    assert.equal(decoded.ok, true);
+    const bpDrill = decoded.blueprints[0]?.entries.find((e) => e.toolId === 'burner_mining_drill');
+    assert.ok(bpDrill, 'Decoded Factorio blueprint must contain burner_mining_drill');
+    assert.equal(bpDrill?.flipped, true, 'Factorio blueprint mirror flag must roundtrip as flipped=true');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

@@ -119,6 +119,7 @@ export function serializeCapytorioEngineState(
       gx: m.gx,
       gz: m.gz,
       dir: m.dir,
+      flipped: m.flipped ? true : undefined,
       recipeId: m.recipeId,
       recipeQuality: m.recipeQuality && m.recipeQuality !== 'normal' ? m.recipeQuality : undefined,
       quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
@@ -219,6 +220,7 @@ export function serializeCapytorioEngineState(
             toolId: e.toolId,
             baseType: e.baseType,
             dir: e.dir,
+            flipped: e.flipped ? true : undefined,
             recipeId: e.recipeId,
             splitterInputPriority: e.splitterInputPriority,
             splitterOutputPriority: e.splitterOutputPriority,
@@ -523,6 +525,7 @@ export function hydrateCapytorioEngineState(
         gx: cleanGx,
         gz: cleanGz,
         dir: cleanDir,
+        flipped: sm.flipped ? true : undefined,
         recipeId: cleanRecipeId,
         quality: cleanQuality,
         recipeQuality: cleanRecipeQuality,
@@ -833,6 +836,7 @@ export function hydrateCapytorioEngineState(
           toolId: e.toolId,
           baseType: resolvedBpType,
           dir: ((e.dir ?? 1) & 3) as CapytorioDirection,
+          flipped: e.flipped ? true : undefined,
           recipeId:
             typeof e.recipeId === 'string' && RECIPE_BY_ID.has(e.recipeId)
               ? e.recipeId
