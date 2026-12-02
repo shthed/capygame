@@ -605,6 +605,89 @@ export function computeCapytorioWalkSpeedForAltitude(
   return Math.min(safeBase * 11.0, safeBase * zoomMultiplier);
 }
 
+export const TUTORIAL_TRAVEL_ZOOM_TRIGGER_M = 14.0;
+export const TUTORIAL_TRAVEL_ZOOM_MAX_DIST = 6.8;
+export const TUTORIAL_BUILD_ZOOM_MIN_DIST = 0.9;
+export const TUTORIAL_BUILD_ZOOM_MAX_DIST = 1.35;
+
+export interface TutorialTravelZoomResult {
+  nextZoomDist: number;
+  walkSpeedMetersPerSec: number;
+  travelZoomActive: boolean;
+}
+
+/**
+ * Pure, zero-allocation tutorial travel-zoom & speed controller:
+ * - Begins walking at normal speed proportional to the live camera zoom-out altitude.
+ * - On long walks (`remainingMeters > TUTORIAL_TRAVEL_ZOOM_TRIGGER_M`), smoothly zooms the
+ *   oblique camera out (`up to TUTORIAL_TRAVEL_ZOOM_MAX_DIST`) while rapidly accelerating walk
+ *   speed in lockstep with altitude so long cross-map trips finish briskly without boredom.
+ * - On approach and during building placement, smoothly zooms back in to `buildZoomDist` and
+ *   slows back down so players can easily follow each building placement.
+ */
+export function stepTutorialTravelZoomAndWalkSpeed(
+  currentZoomDist: number,
+  buildZoomDist: number,
+  remainingMeters: number,
+  travelZoomWasActive: boolean,
+  dtSec: number,
+  tutorialSimSpeed: number,
+  isObliqueCamera: boolean,
+  out: TutorialTravelZoomResult
+): TutorialTravelZoomResult {
+  const safeDt = Math.max(0.001, Math.min(0.1, dtSec));
+  const safeSpeedMult = Math.max(0.1, Math.min(4, tutorialSimSpeed));
+  const safeBuildZoom = Math.max(
+    TUTORIAL_BUILD_ZOOM_MIN_DIST,
+    Math.min(TUTORIAL_BUILD_ZOOM_MAX_DIST, Number.isFinite(buildZoomDist) ? buildZoomDist : 1.15)
+  );
+  const safeCurZoom =
+    Number.isFinite(currentZoomDist) && currentZoomDist > 0 ? currentZoomDist : safeBuildZoom;
+  const rem = Number.isFinite(remainingMeters) ? Math.max(0, remainingMeters) : 0;
+
+  const engageLongWalk = rem > TUTORIAL_TRAVEL_ZOOM_TRIGGER_M;
+  let active = travelZoomWasActive || engageLongWalk;
+
+  const excessM = Math.max(0, rem - 10.0);
+  const targetZoom =
+    excessM > 0
+      ? Math.min(
+          TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
+          safeBuildZoom + Math.pow(excessM / 13.0, 0.82) * 1.18
+        )
+      : safeBuildZoom;
+
+  let nextZoom = safeCurZoom;
+  if (isObliqueCamera && active) {
+    const zoomingOut = targetZoom > safeCurZoom;
+    const rate = zoomingOut ? 3.2 : rem > 0 ? 4.4 : 3.8;
+    const blend = 1 - Math.exp(-rate * safeDt * Math.max(0.65, Math.min(2.2, safeSpeedMult)));
+    nextZoom = safeCurZoom + (targetZoom - safeCurZoom) * blend;
+    if (!engageLongWalk && Math.abs(nextZoom - safeBuildZoom) < 0.025) {
+      nextZoom = safeBuildZoom;
+      active = false;
+    }
+  } else if (!isObliqueCamera) {
+    active = false;
+  }
+
+  const effectiveZoomForSpeed = isObliqueCamera
+    ? Math.min(nextZoom, 52)
+    : Math.min(TUTORIAL_TRAVEL_ZOOM_MAX_DIST, targetZoom);
+  const altRadius = Math.max(12, 26.0 * effectiveZoomForSpeed);
+  const altitudeWalkSpeed = computeCapytorioWalkSpeedForAltitude(altRadius, 11.5);
+
+  const zoomRatio01 = Math.max(0, Math.min(1, (effectiveZoomForSpeed - safeBuildZoom) / 4.2));
+  const distRatio01 = Math.max(0, Math.min(1, (rem - 6.0) / 28.0));
+  const cruiseBoost = 1.0 + 0.65 * zoomRatio01 * distRatio01;
+  const arrivalEase = rem < 5.0 ? 0.72 + 0.28 * (rem / 5.0) : 1.0;
+
+  out.nextZoomDist = nextZoom;
+  out.walkSpeedMetersPerSec = altitudeWalkSpeed * cruiseBoost * arrivalEase;
+  out.travelZoomActive = active;
+  return out;
+}
+
 /**
  * Computes Capytorio tutorial autopilot walking speed so walking always matches normal on-foot
  * `moveSpeed` at `<= 1x` (including `0.1x` / `0.5x` slow-study placement speeds, zoomed-out

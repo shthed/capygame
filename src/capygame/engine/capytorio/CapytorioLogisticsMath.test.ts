@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canCapytorioToolFlip,
   computeMachineFrontEjectTile,
   computeOrthogonalDir,
   computePowerGridSatisfaction,
@@ -13,32 +14,67 @@ import {
 } from './CapytorioLogisticsMath';
 
 describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
-  it('computes front eject coordinates accurately for all four cardinal directions', () => {
-    // 2x2 drill at (10, 20)
-    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 0), {
+  it('computes 90-degree symmetric one-sided front eject coordinates for unflipped and flipped 2x2 drills', () => {
+    assert.equal(canCapytorioToolFlip('burner_mining_drill'), true);
+    assert.equal(canCapytorioToolFlip('electric_mining_drill'), false);
+
+    // 2x2 Burner mining drill at (10, 20), unflipped -> Left side of front edge (Factorio vector {-0.5, -1.3})
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 0, false), {
       targetGx: 10,
       targetGz: 19,
       edgeGx: 10,
       edgeGz: 20,
     });
-    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 1), {
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 1, false), {
       targetGx: 12,
       targetGz: 20,
       edgeGx: 11,
       edgeGz: 20,
     });
-    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 2), {
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 2, false), {
+      targetGx: 11,
+      targetGz: 22,
+      edgeGx: 11,
+      edgeGz: 21,
+    });
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 3, false), {
+      targetGx: 9,
+      targetGz: 21,
+      edgeGx: 10,
+      edgeGz: 21,
+    });
+
+    // 2x2 Burner mining drill at (10, 20), flipped -> Right side of front edge
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 0, true), {
+      targetGx: 11,
+      targetGz: 19,
+      edgeGx: 11,
+      edgeGz: 20,
+    });
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 1, true), {
+      targetGx: 12,
+      targetGz: 21,
+      edgeGx: 11,
+      edgeGz: 21,
+    });
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 2, true), {
       targetGx: 10,
       targetGz: 22,
       edgeGx: 10,
       edgeGz: 21,
     });
-    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 3), {
+    assert.deepEqual(computeMachineFrontEjectTile(10, 20, 2, 2, 3, true), {
       targetGx: 9,
       targetGz: 20,
       edgeGx: 10,
       edgeGz: 20,
     });
+
+    // 3x3 Electric mining drill remains centered regardless of flipped flag
+    assert.deepEqual(
+      computeMachineFrontEjectTile(10, 20, 3, 3, 2, false),
+      computeMachineFrontEjectTile(10, 20, 3, 3, 2, true)
+    );
   });
 
   it('resolves canonical left/right splitter ports and forward outputs across rotations', () => {

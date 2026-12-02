@@ -1,5 +1,6 @@
 export interface CapytorioRuntimeBundle {
   CapytorioFactoryEngine: typeof import('../CapytorioFactoryEngine').CapytorioFactoryEngine;
+  canCapytorioToolFlip: typeof import('../CapytorioFactoryEngine').canCapytorioToolFlip;
   resolveCapytorioPlaceableSpec: typeof import('../CapytorioFactoryEngine').resolveCapytorioPlaceableSpec;
   capytorioGridToWorldX: typeof import('../CapytorioFactoryEngine').capytorioGridToWorldX;
   capytorioGridToWorldZ: typeof import('../CapytorioFactoryEngine').capytorioGridToWorldZ;
@@ -50,6 +51,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
         await dataMod.ensureCapytorioCatalogLoaded();
         loadedBundle = {
           CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
+          canCapytorioToolFlip: engineMod.canCapytorioToolFlip,
           resolveCapytorioPlaceableSpec: engineMod.resolveCapytorioPlaceableSpec,
           capytorioGridToWorldX: engineMod.capytorioGridToWorldX,
           capytorioGridToWorldZ: engineMod.capytorioGridToWorldZ,

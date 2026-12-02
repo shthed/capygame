@@ -93,23 +93,23 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     title: 'Coal Power Plant (Autopilot)',
     badge: 'Autopilot',
     summary:
-      'Watch your Capybara tap shoreline Water with smart Pipes & Pipe to ground, direct-couple 2 Boilers to 4 Steam engines (3.6 MW), automate blackout-proof Coal feeding, and link the pole grid to your base — or repair an existing coal station.',
-    durationLabel: '7 phases · Interactive',
+      'Watch your Capybara build a self-powering 6-drill dual-lane Coal mining site with Burner inserters, place an infinitely expandable 1:2:4 (3.6 MW) Steam power row neatly halfway between Water and Coal with an open runway toward 1:20:40 (36 MW), and double your existing Coal mine and power row in-place (4 Boilers, 8 Steam engines, 12 drills) when run again without laying a second trunk belt.',
+    durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_coal_power_autopilot',
     steps: [
       {
         id: 'coal_power_fluids',
-        title: 'Water Pipeline & 1:2:4 Steam Block',
+        title: 'Self-Powering 6-Drill Coal Mine & Expandable Row',
         instruction:
-          'Adopts any existing starter water line (or places 1 Offshore pump), routes smart Pipes with Pipe to ground tunnels, and couples 2 Boilers to 4 Steam engines (3.6 MW).',
-        controlHint: 'Pause / 1x·2x·4x / Take Over Anytime',
+          'Builds a dual-lane 6-drill self-powering Coal array with flipped Burner drills and Burner inserters, places a 2-Boiler / 4-Steam-Engine head unit neatly halfway between shoreline Water and Coal with an inline central pole corridor and open expansion runway, and connects Head Water & Coal in one smooth sweep.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
       },
       {
         id: 'coal_power_cold_start',
-        title: 'Cold-Start & Main Grid Pole Relay',
+        title: '165°C Ignition, Grid Link & Re-Run Doubling',
         instruction:
-          'Kick-starts Boiler #1 so 165°C Steam comes online while blackout-proof Coal Burner mining drills and Burner inserters keep coal flowing, then relays Small electric poles back to your main factory grid.',
-        controlHint: 'Repairs Existing Stations · Never Duplicates',
+          'Ignites 165°C Steam, links your Main Grid without crossing the runway, and on subsequent runs calculates Boiler Coal demand to double your existing Coal mine and Boiler/Steam-engine row in-place on the same belt (up to 1:20:40 / 36 MW).',
+        controlHint: 'Expands Existing Plants In-Place · Repairs Broken Ones',
       },
     ],
   },

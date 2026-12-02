@@ -3075,14 +3075,19 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 43 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 43);
+    // 1. All 44 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 44);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
       assert.ok(mapping, `Variant ${variantId} exists in CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE`);
       const grp = internal.createCompositeMachineMesh(mapping.baseType, variantId);
       assert.equal(grp.userData.meshKey, variantId);
+      if (variantId === 'burner_mining_drill') {
+        assert.ok(grp.userData.asymmetricChute, 'burner_mining_drill must expose asymmetricChute for left/right flipping');
+        assert.ok(grp.userData.asymmetricMirrorPart, 'burner_mining_drill must expose opposing firebox/smokestack mirror part');
+        assert.ok(grp.userData.hearthMesh, 'burner_mining_drill must expose firebox hearthMesh');
+      }
       let meshCount = 0;
       const geoUuids: string[] = [];
       grp.traverse((n) => {

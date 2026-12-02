@@ -1,3 +1,4 @@
+import { canCapytorioToolFlip } from './CapytorioLogisticsMath';
 import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
@@ -66,13 +67,15 @@ export interface CapytorioBlueprintHost {
     gx: number,
     gz: number,
     dir?: CapytorioDirection,
-    recipeId?: CapytorioRecipeId
+    recipeId?: CapytorioRecipeId,
+    flipped?: boolean
   ): { ok: boolean; reason?: string; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
     m: CapytorioMachine,
     src: Pick<
       CapytorioBlueprintEntry,
+      | 'flipped'
       | 'recipeId'
       | 'recipeQuality'
       | 'splitterInputPriority'
@@ -293,6 +296,9 @@ export function flipBlueprintEntriesHorizontal(entries: CapytorioBlueprintEntry[
       if (e.splitterOutputPriority === 'left') e.splitterOutputPriority = 'right';
       else if (e.splitterOutputPriority === 'right') e.splitterOutputPriority = 'left';
     }
+    if (canCapytorioToolFlip(e.toolId)) {
+      e.flipped = e.flipped ? undefined : true;
+    }
   }
   return true;
 }
@@ -311,6 +317,9 @@ export function flipBlueprintEntriesVertical(entries: CapytorioBlueprintEntry[])
       else if (e.splitterInputPriority === 'right') e.splitterInputPriority = 'left';
       if (e.splitterOutputPriority === 'left') e.splitterOutputPriority = 'right';
       else if (e.splitterOutputPriority === 'right') e.splitterOutputPriority = 'left';
+    }
+    if (canCapytorioToolFlip(e.toolId)) {
+      e.flipped = e.flipped ? undefined : true;
     }
   }
   return true;
@@ -553,7 +562,14 @@ export function pasteBlueprintAt(
       continue;
     }
 
-    const placed = host.placeMachine(entry.toolId, gx, gz, entry.dir, entry.recipeId);
+    const placed = host.placeMachine(
+      entry.toolId,
+      gx,
+      gz,
+      entry.dir,
+      entry.recipeId,
+      entry.flipped
+    );
     if (placed.ok && placed.machine) {
       placedCount++;
       if (entry.baseType === 'assembler' && entry.recipeId) {
@@ -714,6 +730,7 @@ export async function exportFactoryToFactorioStringFromHost(
     toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
     baseType: m.type,
     dir: m.dir,
+    flipped: m.flipped ? true : undefined,
     recipeId: m.recipeId,
     splitterInputPriority: m.splitterInputPriority,
     splitterOutputPriority: m.splitterOutputPriority,

@@ -205,6 +205,8 @@ export interface CapytorioHudProps {
   onTakeLandingPadItems?: (itemId?: CapytorioItemId) => void;
   onDepositLandingPadItems?: (itemId?: CapytorioItemId) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
+  onFlipDir?: () => void;
+  onFlipMachineAt?: (gx: number, gz: number) => void;
   onSelectAssemblerRecipe: (recipeId: CapytorioRecipeId) => void;
   onToggleAltMode: () => void;
   onCopyEntitySettings: (gx: number, gz: number) => void;
@@ -455,6 +457,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onTakeLandingPadItems,
   onDepositLandingPadItems,
   onRotateMachineAt,
+  onFlipDir,
+  onFlipMachineAt,
   onSelectAssemblerRecipe,
   onCopyEntitySettings,
   onPasteEntitySettings,
@@ -2715,6 +2719,21 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         Rotate
                       </button>
 
+                      {inspected.canFlip && onFlipMachineAt && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-inspect-flip-btn"
+                          onClick={() => onFlipMachineAt(inspected.gx, inspected.gz)}
+                          title="Flip output side [H]"
+                          className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${
+                            inspected.flipped ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                          }`}
+                        >
+                          <FlipHorizontal2 className="w-3 h-3 shrink-0" />
+                          <span>Flip ({inspected.flipped ? 'Right' : 'Left'})</span>
+                        </button>
+                      )}
+
                       {inspectedBuildState && inspectedBuildState.stockCount > 0 && (
                         <button
                           type="button"
@@ -3193,6 +3212,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             }}
             onMoveMachineAt={onMoveMachineAt}
             onRotateMachineAt={onRotateMachineAt}
+            onFlipMachineAt={onFlipMachineAt}
             onDemolishMachineAt={onDemolishMachineAt}
             onMineTileAt={onMineTileAt}
             onTakeOutputs={onTakeOutputs}
@@ -3677,6 +3697,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         dirLabel={dirLabel}
         onSelectTool={onSelectTool}
         onRotateDir={onRotateDir}
+        onFlipDir={onFlipDir}
         onSetClipboardMode={onSetClipboardMode}
         onClearClipboard={onClearClipboard}
         onLaunchRocket={onLaunchRocket}

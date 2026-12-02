@@ -86,6 +86,7 @@ export interface PlannedMachineBuild {
   gx: number;
   gz: number;
   dir: CapytorioDirection;
+  flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   /** Optional Factorio-style chest slot cap (1 slot = 10 items) applied when placing an Iron chest */
   chestSlotLimit?: number;

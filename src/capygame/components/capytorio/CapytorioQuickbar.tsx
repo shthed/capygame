@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ClipboardPaste,
   Copy,
+  FlipHorizontal2,
   Package,
   Rocket,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   type CapytorioItemId,
 } from '../../engine/CapytorioData';
 import {
+  canCapytorioToolFlip,
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
   type CapytorioSelectionShape,
@@ -49,6 +51,7 @@ export interface CapytorioQuickbarProps {
   dirLabel: string;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onRotateDir: () => void;
+  onFlipDir?: () => void;
   onSetClipboardMode: (mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape) => void;
   onClearClipboard: () => void;
   onLaunchRocket: () => void;
@@ -66,6 +69,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
   dirLabel,
   onSelectTool,
   onRotateDir,
+  onFlipDir,
   onSetClipboardMode,
   onClearClipboard,
   onLaunchRocket,
@@ -393,6 +397,27 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             >
               <RotateCcw className="w-4 h-4" />
             </button>
+
+            {onFlipDir && (canCapytorioToolFlip(snap.selectedTool) || Boolean(inspected?.canFlip)) && (
+              <button
+                type="button"
+                data-testid="capytorio-flip-btn"
+                title={
+                  inspected?.canFlip
+                    ? `Flip ${inspectedSpec?.shortName ?? 'Building'} Output Side (${inspected.flipped ? 'Right' : 'Left'}) [H]`
+                    : `Flip Placement Output Side (${snap.selectedFlipped ? 'Right' : 'Left'}) [H]`
+                }
+                aria-label="Flip output side"
+                onClick={onFlipDir}
+                className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
+                  (inspected?.canFlip ? inspected.flipped : snap.selectedFlipped)
+                    ? FACTORIO_BTN_ACTIVE
+                    : FACTORIO_BTN_IDLE
+                }`}
+              >
+                <FlipHorizontal2 className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"

@@ -8078,6 +8078,18 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.rotateCapytorioMachineAt(gx, gz) : null;
   }
 
+  public flipCapytorioBuilding(): {
+    flipped: boolean;
+    target: 'blueprint' | 'machine' | 'cursor';
+    label?: string;
+  } | null {
+    return this.capytorioController ? this.capytorioController.flipCapytorioBuilding() : null;
+  }
+
+  public flipCapytorioMachineAt(gx: number, gz: number): boolean | null {
+    return this.capytorioController ? this.capytorioController.flipCapytorioMachineAt(gx, gz) : null;
+  }
+
   public openCapytorioPediaAtNdc(ndcX: number, ndcY: number): { pediaId: string; info: CapytorioTileInspection } | null {
     return this.capytorioController ? this.capytorioController.openCapytorioPediaAtNdc(ndcX, ndcY) : null;
   }

@@ -146,7 +146,7 @@ export interface StarterTutorialProductionCounts {
 export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power';
 
 export interface StarterTutorialCoalPowerTelemetry {
-  mode: 'build_new' | 'repair_existing' | 'already_healthy';
+  mode: 'build_new' | 'expand_existing' | 'repair_existing' | 'already_healthy';
   waterFlowPerSec: number;
   steamTempC: number;
   steamPowerKw: number;
@@ -182,10 +182,21 @@ export interface StarterTutorialSnapshot {
   nextUndoStepLabel?: string | null;
 }
 
+export {
+  TUTORIAL_BUILD_ZOOM_MAX_DIST,
+  TUTORIAL_BUILD_ZOOM_MIN_DIST,
+  TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
+  TUTORIAL_TRAVEL_ZOOM_TRIGGER_M,
+  stepTutorialTravelZoomAndWalkSpeed,
+  type TutorialTravelZoomResult,
+} from '../UfoFlightSequence';
+
 export interface StarterTutorialWalkTarget {
   localX: number;
   localZ: number;
   arriveRadius: number;
+  /** Total remaining walk distance (meters) along all active waypoints to the final destination. */
+  remainingMeters?: number;
 }
 
 export interface StarterTutorialHost {
@@ -1089,6 +1100,10 @@ export class CapytorioStarterTutorialRunner {
         this.walkTargetScratch.localX = this.stuckDetourX;
         this.walkTargetScratch.localZ = this.stuckDetourZ;
         this.walkTargetScratch.arriveRadius = 0.75;
+        this.walkTargetScratch.remainingMeters = Math.hypot(
+          this.stuckDetourX - this.heroPosScratch.x,
+          this.stuckDetourZ - this.heroPosScratch.z
+        );
         this.hasWalkTarget = true;
         return false;
       } else {
@@ -1098,9 +1113,25 @@ export class CapytorioStarterTutorialRunner {
 
     const activeWp = this.walkWaypoints[this.walkWaypointIndex];
     const isFinalWp = this.walkWaypointIndex >= this.walkWaypoints.length - 1;
-    this.walkTargetScratch.localX = activeWp ? gridToLocalX(activeWp.gx) : goalLx;
-    this.walkTargetScratch.localZ = activeWp ? gridToLocalZ(activeWp.gz) : goalLz;
+    const nextX = activeWp ? gridToLocalX(activeWp.gx) : goalLx;
+    const nextZ = activeWp ? gridToLocalZ(activeWp.gz) : goalLz;
+    let rem = Math.hypot(nextX - this.heroPosScratch.x, nextZ - this.heroPosScratch.z);
+    if (activeWp) {
+      let prevX = nextX;
+      let prevZ = nextZ;
+      for (let i = this.walkWaypointIndex + 1; i < this.walkWaypoints.length; i++) {
+        const w = this.walkWaypoints[i];
+        const wx = gridToLocalX(w.gx);
+        const wz = gridToLocalZ(w.gz);
+        rem += Math.hypot(wx - prevX, wz - prevZ);
+        prevX = wx;
+        prevZ = wz;
+      }
+    }
+    this.walkTargetScratch.localX = nextX;
+    this.walkTargetScratch.localZ = nextZ;
     this.walkTargetScratch.arriveRadius = isFinalWp ? arriveRadius : 1.1;
+    this.walkTargetScratch.remainingMeters = rem;
     this.hasWalkTarget = true;
     return false;
   }

@@ -53,6 +53,7 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'boiler',
   'steam_turbine',
   // Special buildings
+  'burner_mining_drill',
   'offshore_pump',
   'beacon',
   'radar',
@@ -120,6 +121,7 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'train_stop' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
+    variantItemId === 'burner_mining_drill' ||
     variantItemId === 'offshore_pump'
   );
 }
@@ -2837,6 +2839,266 @@ export function buildDedicatedVariantModel(
     );
     g.add(lid);
     accentMeshes.push(lid);
+    return true;
+  }
+
+  if (variantItemId === 'burner_mining_drill') {
+    // Native 2x2 tile proportions (4.8m x 4.8m; tile centers at x = ±1.2, z = ±1.2; front edge z = -2.4)
+    const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+    const span = CAPYTORIO_TILE_SIZE * 2;
+
+    // 1. Stepped cast-iron 2x2 base plinth + central drill bore collar
+    const plinth = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_plinth', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const lower = chamferedBox(span - 0.36, 0.22, span - 0.36, 0.16);
+          lower.translate(0, 0.11, 0);
+          parts.push(lower);
+          const upper = chamferedBox(span - 0.68, 0.14, span - 0.68, 0.14);
+          upper.translate(0, 0.28, 0);
+          parts.push(upper);
+          const boltOff = span * 0.41;
+          for (const bx of [-boltOff, boltOff]) {
+            for (const bz of [-boltOff, boltOff]) {
+              const bolt = new THREE.CylinderGeometry(0.14, 0.18, 0.22, 6);
+              bolt.translate(bx, 0.16, bz);
+              parts.push(bolt);
+            }
+          }
+          const boreRing = new THREE.TorusGeometry(0.86, 0.13, 8, 16);
+          boreRing.rotateX(Math.PI * 0.5);
+          boreRing.translate(0, 0.4, 0.22);
+          parts.push(boreRing);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(plinth);
+
+    // 2. Heavy riveted A-frame mining gantry & rear gear housing
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_frame', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-1.42, 1.42]) {
+            const legF = new THREE.BoxGeometry(0.28, 1.96, 0.34);
+            legF.rotateX(0.14);
+            legF.translate(sx, 1.24, -0.44);
+            parts.push(legF);
+
+            const legB = new THREE.BoxGeometry(0.28, 1.96, 0.34);
+            legB.rotateX(-0.14);
+            legB.translate(sx, 1.24, 0.88);
+            parts.push(legB);
+
+            const rail = new THREE.BoxGeometry(0.24, 0.22, 1.56);
+            rail.translate(sx, 1.06, 0.22);
+            parts.push(rail);
+          }
+          const frontTie = chamferedBox(3.2, 0.34, 0.42, 0.08);
+          frontTie.translate(0, 2.16, -0.58);
+          parts.push(frontTie);
+          const rearBridge = chamferedBox(3.24, 0.48, 0.68, 0.1);
+          rearBridge.translate(0, 2.2, 1.06);
+          parts.push(rearBridge);
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(frame);
+
+    // 3. Accent coal-iron top drive pods flanking the open central auger rotary pit
+    const housing = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_housing', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-1.24, 1.24]) {
+            const pod = chamferedBox(0.84, 0.56, 1.66, 0.12);
+            pod.translate(sx, 2.22, 0.24);
+            parts.push(pod);
+          }
+          const wellCollar = new THREE.TorusGeometry(0.76, 0.13, 8, 16);
+          wellCollar.rotateX(Math.PI * 0.5);
+          wellCollar.translate(0, 2.38, 0.22);
+          parts.push(wellCollar);
+          return mergeGeos(parts);
+        }),
+        accentMat
+      )
+    );
+    g.add(housing);
+    accentMeshes.push(housing);
+
+    // 4. Spinning central helical auger + overhead rotary gear flywheel
+    const augerGroup = new THREE.Group();
+    augerGroup.position.set(0, 1.38, 0.22);
+    const augerMesh = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_auger', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const shaft = new THREE.CylinderGeometry(0.22, 0.12, 1.92, 10);
+          parts.push(shaft);
+          const flightHeights = [-0.48, -0.08, 0.34];
+          const flightRadii = [0.42, 0.56, 0.68];
+          for (let i = 0; i < flightHeights.length; i++) {
+            const ring = new THREE.TorusGeometry(flightRadii[i], 0.095, 6, 14);
+            ring.rotateX(Math.PI * 0.5 + 0.18);
+            ring.rotateY(i * 1.15);
+            ring.translate(0, flightHeights[i], 0);
+            parts.push(ring);
+          }
+          const flywheel = new THREE.TorusGeometry(0.62, 0.11, 8, 14);
+          flywheel.rotateX(Math.PI * 0.5);
+          flywheel.translate(0, 1.06, 0);
+          parts.push(flywheel);
+          for (let ti = 0; ti < 4; ti++) {
+            const spoke = new THREE.BoxGeometry(1.18, 0.12, 0.16);
+            spoke.rotateY((ti * Math.PI) / 4);
+            spoke.translate(0, 1.06, 0);
+            parts.push(spoke);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.brass
+      )
+    );
+    augerGroup.add(augerMesh);
+    g.add(augerGroup);
+    g.userData.spinPart = augerGroup;
+    g.userData.spinBaseY = 1.38;
+
+    // 5. Asymmetric ONE-SIDED ore output chute (centered squarely over Left tile x = -1.2; flips to +1.2)
+    const chuteGroup = new THREE.Group();
+    chuteGroup.position.set(-halfTile, 0, 0);
+
+    const chuteHood = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_chute_hood', () => {
+          const hood = chamferedBox(1.42, 0.64, 1.36, 0.1);
+          hood.translate(0, 0.68, -1.68);
+          return hood;
+        }),
+        mats.hazardYellow
+      )
+    );
+    chuteGroup.add(chuteHood);
+
+    const chuteFrame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_chute_frame', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const deck = chamferedBox(1.56, 0.2, 1.48, 0.06);
+          deck.translate(0, 0.34, -1.72);
+          parts.push(deck);
+          for (const sx of [-0.74, 0.74]) {
+            const sideRail = new THREE.BoxGeometry(0.14, 0.44, 1.42);
+            sideRail.translate(sx, 0.54, -1.72);
+            parts.push(sideRail);
+          }
+          const lip = new THREE.BoxGeometry(1.24, 0.12, 0.24);
+          lip.translate(0, 0.36, -2.42);
+          parts.push(lip);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    chuteGroup.add(chuteFrame);
+
+    const chuteMouth = new THREE.Mesh(
+      getCachedGeo('var_burner_drill_chute_mouth', () => new THREE.BoxGeometry(1.02, 0.42, 0.16)),
+      mats.darkVoid
+    );
+    chuteMouth.position.set(0, 0.62, -2.36);
+    chuteGroup.add(chuteMouth);
+
+    g.add(chuteGroup);
+    g.userData.asymmetricChute = chuteGroup;
+
+    // Diagonal transfer ducts connecting center bore to whichever side chute is active
+    const ductLeft = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_duct_left', () => {
+          const duct = chamferedBox(0.92, 0.48, 1.42, 0.08);
+          duct.rotateY(0.54);
+          duct.translate(-0.62, 0.78, -0.74);
+          return duct;
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(ductLeft);
+    g.userData.asymmetricLeftPart = ductLeft;
+
+    const ductRight = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_duct_right', () => {
+          const duct = chamferedBox(0.92, 0.48, 1.42, 0.08);
+          duct.rotateY(-0.54);
+          duct.translate(0.62, 0.78, -0.74);
+          return duct;
+        }),
+        mats.steelDark
+      )
+    );
+    ductRight.visible = false;
+    g.add(ductRight);
+    g.userData.asymmetricRightPart = ductRight;
+
+    // 6. Opposite-side coal burner firebox, ember grate & cast-iron exhaust smokestack (x = +1.15; flips to -1.15)
+    const burnerSideGroup = new THREE.Group();
+    burnerSideGroup.position.set(halfTile * 0.96, 0, 0);
+
+    const firebox = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_firebox', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const box = chamferedBox(1.38, 1.18, 1.24, 0.1);
+          box.translate(0, 0.92, -1.24);
+          parts.push(box);
+          const stack = new THREE.CylinderGeometry(0.24, 0.3, 1.56, 8);
+          stack.translate(0.14, 2.28, -1.04);
+          parts.push(stack);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    burnerSideGroup.add(firebox);
+
+    const stackCap = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_burner_drill_stack_cap', () => {
+          const collar = new THREE.CylinderGeometry(0.32, 0.28, 0.2, 8);
+          collar.translate(0.14, 3.06, -1.04);
+          return collar;
+        }),
+        mats.brass
+      )
+    );
+    burnerSideGroup.add(stackCap);
+
+    const hearth = new THREE.Mesh(
+      getCachedGeo('var_burner_drill_hearth', () => new THREE.BoxGeometry(0.84, 0.48, 0.14)),
+      mats.furnaceHearthIdle
+    );
+    hearth.position.set(0, 0.76, -1.86);
+    burnerSideGroup.add(hearth);
+    g.userData.hearthMesh = hearth;
+
+    g.add(burnerSideGroup);
+    g.userData.asymmetricMirrorPart = burnerSideGroup;
+
+    const lamp = new THREE.Mesh(
+      getCachedGeo('var_burner_drill_lamp', () => new THREE.SphereGeometry(0.15, 8, 6)),
+      mats.statusLampIdle
+    );
+    lamp.position.set(0, 2.52, -0.58);
+    g.add(lamp);
+    g.userData.statusLamp = lamp;
     return true;
   }
 

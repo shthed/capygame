@@ -25,7 +25,20 @@ export interface SplitterPortCoords {
 }
 
 /**
+ * Returns true if the given building tool/variant supports horizontal flipping to switch
+ * its asymmetric side output (Factorio 2.1 Burner mining drill left/right output chute).
+ */
+export function canCapytorioToolFlip(toolOrVariantId?: string): boolean {
+  return toolOrVariantId === 'burner_mining_drill';
+}
+
+/**
  * Zero-allocation version of `computeMachineFrontEjectTile` that writes directly into `out`.
+ *
+ * For odd front-edge spans (`1×1`, `3×3`, etc.) the output sits on the exact center tile.
+ * For even front-edge spans (`2×2` Burner mining drill) it follows Factorio's 90°-symmetric
+ * side chute: Left side of the front edge when `flipped === false` (`vector_to_place_result`
+ * `{-0.5, -1.3}` facing North), and Right side of the front edge when `flipped === true`.
  */
 export function computeMachineFrontEjectTileInto(
   gx: number,
@@ -33,35 +46,46 @@ export function computeMachineFrontEjectTileInto(
   width: number,
   height: number,
   dir: CapytorioGridDir,
-  out: MachineFrontEjectCoords
+  out: MachineFrontEjectCoords,
+  flipped: boolean = false
 ): MachineFrontEjectCoords {
-  const midX = gx + Math.floor((width - 1) * 0.5);
-  const midZ = gz + Math.floor((height - 1) * 0.5);
+  const lowX = gx + Math.floor((width - 1) * 0.5);
+  const highX = gx + Math.ceil((width - 1) * 0.5);
+  const lowZ = gz + Math.floor((height - 1) * 0.5);
+  const highZ = gz + Math.ceil((height - 1) * 0.5);
   if (dir === 0) {
-    out.targetGx = midX;
+    // North (-Z): Left = West (lowX), Right = East (highX)
+    const x = flipped ? highX : lowX;
+    out.targetGx = x;
     out.targetGz = gz - 1;
-    out.edgeGx = midX;
+    out.edgeGx = x;
     out.edgeGz = gz;
     return out;
   }
   if (dir === 1) {
+    // East (+X): Left = North (lowZ), Right = South (highZ)
+    const z = flipped ? highZ : lowZ;
     out.targetGx = gx + width;
-    out.targetGz = midZ;
+    out.targetGz = z;
     out.edgeGx = gx + width - 1;
-    out.edgeGz = midZ;
+    out.edgeGz = z;
     return out;
   }
   if (dir === 2) {
-    out.targetGx = midX;
+    // South (+Z): Left = East (highX), Right = West (lowX)
+    const x = flipped ? lowX : highX;
+    out.targetGx = x;
     out.targetGz = gz + height;
-    out.edgeGx = midX;
+    out.edgeGx = x;
     out.edgeGz = gz + height - 1;
     return out;
   }
+  // West (-X): Left = South (highZ), Right = North (lowZ)
+  const z = flipped ? lowZ : highZ;
   out.targetGx = gx - 1;
-  out.targetGz = midZ;
+  out.targetGz = z;
   out.edgeGx = gx;
-  out.edgeGz = midZ;
+  out.edgeGz = z;
   return out;
 }
 
@@ -73,14 +97,23 @@ export function computeMachineFrontEjectTile(
   gz: number,
   width: number,
   height: number,
-  dir: CapytorioGridDir
+  dir: CapytorioGridDir,
+  flipped: boolean = false
 ): MachineFrontEjectCoords {
-  return computeMachineFrontEjectTileInto(gx, gz, width, height, dir, {
-    targetGx: 0,
-    targetGz: 0,
-    edgeGx: 0,
-    edgeGz: 0,
-  });
+  return computeMachineFrontEjectTileInto(
+    gx,
+    gz,
+    width,
+    height,
+    dir,
+    {
+      targetGx: 0,
+      targetGz: 0,
+      edgeGx: 0,
+      edgeGz: 0,
+    },
+    flipped
+  );
 }
 
 /**
