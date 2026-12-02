@@ -135,6 +135,7 @@ import {
   type CapySkeletalSimState,
 } from './physics/CapySkeletalLocomotionSolver';
 import {
+  ANATOMY_AUTO_ENGAGE_RADIUS_M,
   ANATOMY_CAMERA_MAX_RADIUS_M,
   ANATOMY_CAMERA_MIN_RADIUS_M,
   applyAnatomySubsystemHighlight,
@@ -3211,7 +3212,7 @@ export class PlayStyleManager {
       if (dir === 1 && !allowAirUfoOrbit && this.heroCapyBuilt) {
         const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
         const nextScaledDist = (clampedCapDist * CAPYTORIO_OBLIQUE_BASE_RADIUS_M) / heroScale;
-        if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+        if (nextScaledDist < ANATOMY_AUTO_ENGAGE_RADIUS_M) {
           this.engageAnatomyExplorerFromZoomIn(nextScaledDist);
           return;
         }
@@ -3258,7 +3259,7 @@ export class PlayStyleManager {
         (curCamDistToHero / heroScale) * ratio,
         (clampedSurf * this.getForestAutoEngageBaseRadius(heroScale)) / heroScale
       );
-      if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+      if (nextScaledDist < ANATOMY_AUTO_ENGAGE_RADIUS_M) {
         this.engageAnatomyExplorerFromZoomIn(nextScaledDist);
         return;
       }
@@ -11844,7 +11845,8 @@ export class PlayStyleManager {
       this.heroAnatomyCameraState,
       subsystemId,
       wasActive ? undefined : this.heroAnatomySeedScratch,
-      preserveSeededPose
+      preserveSeededPose,
+      this.camera.aspect
     );
     this.callbacks.onAnatomyExplorerStateChange?.(
       true,
@@ -11856,7 +11858,7 @@ export class PlayStyleManager {
 
   /**
    * Auto-engages 3D Anatomy Explorer cleanly when surface zoom-in crosses below
-   * `ANATOMY_CAMERA_MAX_RADIUS_M` (4.5 m), preserving the player's current viewing angle
+   * `ANATOMY_AUTO_ENGAGE_RADIUS_M` (4.5 m), preserving the player's current viewing angle
    * so the entire Capybara remains comfortably framed while organs become transparent.
    */
   private engageAnatomyExplorerFromZoomIn(nextScaledRadiusM: number): boolean {
@@ -11871,7 +11873,7 @@ export class PlayStyleManager {
     const clampedTarget = THREE.MathUtils.clamp(
       nextScaledRadiusM,
       ANATOMY_CAMERA_MIN_RADIUS_M,
-      ANATOMY_CAMERA_MAX_RADIUS_M - 0.05
+      ANATOMY_AUTO_ENGAGE_RADIUS_M - 0.05
     );
     this.heroAnatomyCameraState.targetRadiusM = clampedTarget;
     return true;
@@ -11967,6 +11969,8 @@ export class PlayStyleManager {
     const isCapytorioOblique =
       this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
     const minSafeCapytorioZoom =
+      ((ANATOMY_AUTO_ENGAGE_RADIUS_M + 0.75) * heroScale) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+    const zoomOutCapytorioFloor =
       ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.75) * heroScale) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
 
     // Sync Forest/Chase camera angles to exiting anatomy angle so handoff never whips
@@ -11985,8 +11989,8 @@ export class PlayStyleManager {
         );
       } else {
         this.capytorioObliqueZoomDist = Math.max(
-          minSafeCapytorioZoom,
-          Math.min(this.capytorioObliqueZoomDist, minSafeCapytorioZoom + 0.02)
+          zoomOutCapytorioFloor,
+          Math.min(this.capytorioObliqueZoomDist, zoomOutCapytorioFloor + 0.02)
         );
       }
       // Preserve pre-explorer Forest/Chase cameraDistance (>= 0.45) so Forest Games never inherits a 0.15 Capytorio oblique value
@@ -11998,6 +12002,10 @@ export class PlayStyleManager {
       const baseRadius = Math.max(8.0, this.getForestAutoEngageBaseRadius(heroScale));
       const safeForestFloor = Math.max(
         0.45,
+        Math.min(0.95, ((ANATOMY_AUTO_ENGAGE_RADIUS_M + 0.85) * heroScale) / baseRadius)
+      );
+      const zoomOutForestFloor = Math.max(
+        0.58,
         Math.min(0.95, ((ANATOMY_CAMERA_MAX_RADIUS_M + 0.85) * heroScale) / baseRadius)
       );
       if (restorePreZoom) {
@@ -12006,7 +12014,7 @@ export class PlayStyleManager {
           this.anatomyPreExplorerCameraDist ?? 1.0
         );
       } else {
-        this.settings.cameraDistance = safeForestFloor;
+        this.settings.cameraDistance = zoomOutForestFloor;
       }
     }
 
@@ -12064,8 +12072,9 @@ export class PlayStyleManager {
     if (!this.seamlessZoomActive && (scaledCamDist < 9.5 || explorerActive)) {
       this.ensureHeroAnatomyRigLoaded();
     }
+    // Keep the full transparent Capybara cutaway crisp even when framed out at 3.5-5.6 m on portrait phones
     const effectiveRevealDist = explorerActive
-      ? Math.min(scaledCamDist, this.heroAnatomyCameraState.radiusM)
+      ? Math.min(scaledCamDist, this.heroAnatomyCameraState.radiusM, 3.5)
       : scaledCamDist;
     evaluateAnatomyZoomReveal(
       this.seamlessZoomActive ? 100 : effectiveRevealDist,
@@ -16174,7 +16183,7 @@ export class PlayStyleManager {
       ) {
         const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
         const nextScaledDist = (step.nextDistance * CAPYTORIO_OBLIQUE_BASE_RADIUS_M) / heroScale;
-        if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+        if (nextScaledDist < ANATOMY_AUTO_ENGAGE_RADIUS_M) {
           if (this.engageAnatomyExplorerFromZoomIn(nextScaledDist)) {
             return this.heroAnatomyCameraState.targetRadiusM;
           }
@@ -16206,7 +16215,7 @@ export class PlayStyleManager {
         (curCamDistToHero / heroScale) * ratio,
         (step.nextDistance * this.getForestAutoEngageBaseRadius(heroScale)) / heroScale
       );
-      if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+      if (nextScaledDist < ANATOMY_AUTO_ENGAGE_RADIUS_M) {
         if (this.engageAnatomyExplorerFromZoomIn(nextScaledDist)) {
           return this.heroAnatomyCameraState.targetRadiusM;
         }

@@ -132,6 +132,7 @@ export interface CapytorioHudProps {
   isPaused?: boolean;
   onTogglePause?: () => void;
   isAnatomyExplorerActive?: boolean;
+  isAnatomyCutawayActive?: boolean;
   pointerHoverActive: boolean;
   drawerTab: CapytorioDrawerTab;
   setDrawerTab: React.Dispatch<React.SetStateAction<CapytorioDrawerTab>>;
@@ -402,6 +403,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   isTopBarVisible,
   telemetryStore,
   isAnatomyExplorerActive = false,
+  isAnatomyCutawayActive = false,
   pointerHoverActive,
   drawerTab,
   setDrawerTab,
@@ -3172,7 +3174,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       )}
 
       {/* FACTORIO TOP-RIGHT LIVE ENTITY / TILE INFO WINDOW */}
-      {drawerTab === 'none' && activeInfoTarget && !isAnatomyExplorerActive && (
+      {drawerTab === 'none' &&
+        activeInfoTarget &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
         <Suspense fallback={null}>
           <LazyCapytorioEntityInfoPanel
             info={activeInfoTarget}

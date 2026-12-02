@@ -49,7 +49,7 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     focusY: 0.76,
     focusZ: 0.08,
     idealYawRad: 1.08,
-    idealPitchRad: 0.24,
+    idealPitchRad: 0.28,
     idealRadiusM: 3.5,
   },
   {
@@ -59,11 +59,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#f472b6',
     description: 'Folded cerebrum, balance-coordinating cerebellum, prominent olfactory bulbs, and brainstem.',
     focusX: 0.0,
-    focusY: 1.18,
-    focusZ: 0.86,
-    idealYawRad: 0.92,
-    idealPitchRad: 0.22,
-    idealRadiusM: 0.56,
+    focusY: 0.86,
+    focusZ: 0.24,
+    idealYawRad: 0.88,
+    idealPitchRad: 0.26,
+    idealRadiusM: 3.2,
   },
   {
     id: 'nervous',
@@ -72,11 +72,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#22d3ee',
     description: 'Spinal cord, brachial & sciatic nerve plexuses carrying motor commands and hot-paw pain reflexes.',
     focusX: 0.0,
-    focusY: 0.92,
-    focusZ: 0.14,
-    idealYawRad: 1.24,
+    focusY: 0.80,
+    focusZ: 0.12,
+    idealYawRad: 1.18,
     idealPitchRad: 0.34,
-    idealRadiusM: 1.22,
+    idealRadiusM: 3.5,
   },
   {
     id: 'heart',
@@ -84,12 +84,12 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     shortLabel: 'Heart',
     accentHex: '#ef4444',
     description: 'Four-chambered myocardium and aortic arch beating in real lub-dub rhythm synced to exertion.',
-    focusX: -0.04,
-    focusY: 0.69,
-    focusZ: 0.34,
-    idealYawRad: -1.12,
-    idealPitchRad: 0.14,
-    idealRadiusM: 0.56,
+    focusX: -0.02,
+    focusY: 0.74,
+    focusZ: 0.14,
+    idealYawRad: -1.08,
+    idealPitchRad: 0.22,
+    idealRadiusM: 3.2,
   },
   {
     id: 'lungs',
@@ -98,11 +98,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#fb7185',
     description: 'Ringed trachea, twin inflating spongy lungs, and pumping muscular diaphragm dome.',
     focusX: 0.0,
-    focusY: 0.75,
-    focusZ: 0.24,
-    idealYawRad: 1.18,
-    idealPitchRad: 0.18,
-    idealRadiusM: 0.82,
+    focusY: 0.76,
+    focusZ: 0.14,
+    idealYawRad: 1.12,
+    idealPitchRad: 0.24,
+    idealRadiusM: 3.3,
   },
   {
     id: 'vascular',
@@ -111,11 +111,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#f87171',
     description: 'Crimson arterial tree, sapphire venous return, and live flowing blood-cell pulses.',
     focusX: 0.0,
-    focusY: 0.78,
+    focusY: 0.76,
     focusZ: 0.10,
-    idealYawRad: 1.28,
-    idealPitchRad: 0.18,
-    idealRadiusM: 1.18,
+    idealYawRad: 1.22,
+    idealPitchRad: 0.24,
+    idealRadiusM: 3.5,
   },
   {
     id: 'digestive',
@@ -124,11 +124,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#f59e0b',
     description: 'Liver, stomach, giant herbivorous hindgut-fermenting capybara cecum, intestines, and kidneys.',
     focusX: 0.0,
-    focusY: 0.64,
-    focusZ: -0.22,
-    idealYawRad: -1.28,
-    idealPitchRad: 0.16,
-    idealRadiusM: 0.86,
+    focusY: 0.72,
+    focusZ: -0.02,
+    idealYawRad: -1.22,
+    idealPitchRad: 0.24,
+    idealRadiusM: 3.4,
   },
   {
     id: 'skeleton',
@@ -137,11 +137,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#fef3c7',
     description: 'Skull, 14 flexing vertebrae, breathing ribcage, sliding scapulae, pelvis, and 2-bone IK limbs.',
     focusX: 0.0,
-    focusY: 0.72,
-    focusZ: 0.04,
-    idealYawRad: 1.35,
-    idealPitchRad: 0.20,
-    idealRadiusM: 1.46,
+    focusY: 0.75,
+    focusZ: 0.06,
+    idealYawRad: 1.28,
+    idealPitchRad: 0.26,
+    idealRadiusM: 3.6,
   },
   {
     id: 'muscles',
@@ -150,11 +150,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#dc2626',
     description: 'Striated back, jaw, haunch, and limb extensors/flexors bulging under real stance and hop loads.',
     focusX: 0.0,
-    focusY: 0.72,
+    focusY: 0.75,
     focusZ: 0.06,
-    idealYawRad: 1.30,
-    idealPitchRad: 0.18,
-    idealRadiusM: 1.56,
+    idealYawRad: 1.24,
+    idealPitchRad: 0.24,
+    idealRadiusM: 3.6,
   },
   {
     id: 'tendons',
@@ -163,11 +163,11 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#e7e5e4',
     description: 'Nuchal/supraspinous fascia, patellar, Achilles, and digital flexor tendons pulling taut with every stride.',
     focusX: 0.0,
-    focusY: 0.56,
-    focusZ: -0.18,
-    idealYawRad: 1.42,
-    idealPitchRad: 0.12,
-    idealRadiusM: 1.24,
+    focusY: 0.70,
+    focusZ: -0.02,
+    idealYawRad: 1.32,
+    idealPitchRad: 0.22,
+    idealRadiusM: 3.5,
   },
   {
     id: 'skin',
@@ -176,16 +176,17 @@ export const ANATOMY_SUBSYSTEM_SPECS: readonly AnatomySubsystemSpec[] = [
     accentHex: '#fdba74',
     description: 'Translucent sub-dermal membrane bridging the outer plush fur coat and superficial musculature.',
     focusX: 0.0,
-    focusY: 0.78,
-    focusZ: 0.10,
+    focusY: 0.76,
+    focusZ: 0.08,
     idealYawRad: 1.05,
-    idealPitchRad: 0.22,
-    idealRadiusM: 1.92,
+    idealPitchRad: 0.26,
+    idealRadiusM: 3.8,
   },
 ];
 
 export const ANATOMY_CAMERA_MIN_RADIUS_M = 0.18;
-export const ANATOMY_CAMERA_MAX_RADIUS_M = 4.5;
+export const ANATOMY_AUTO_ENGAGE_RADIUS_M = 4.5;
+export const ANATOMY_CAMERA_MAX_RADIUS_M = 6.2;
 export const ANATOMY_CAMERA_MIN_PITCH_RAD = -0.78;
 export const ANATOMY_CAMERA_MAX_PITCH_RAD = 1.28;
 
@@ -326,6 +327,34 @@ export function createAnatomyCameraWorldPoseScratch(): AnatomyCameraWorldPose {
 }
 
 /**
+ * Computes a comfortable viewing radius that keeps the full transparent Capybara body
+ * (~2.35 m snout-to-tail) framed nicely on both landscape desktops and narrow portrait phones.
+ */
+export function computeAnatomyFramingRadiusM(
+  baseRadiusM: number,
+  viewportAspect?: number,
+  maxRadiusM: number = ANATOMY_CAMERA_MAX_RADIUS_M
+): number {
+  const safeBase = Number.isFinite(baseRadiusM) ? baseRadiusM : 3.5;
+  const safeMax = Number.isFinite(maxRadiusM)
+    ? Math.max(ANATOMY_CAMERA_MIN_RADIUS_M, maxRadiusM)
+    : ANATOMY_CAMERA_MAX_RADIUS_M;
+  if (
+    viewportAspect === undefined ||
+    !Number.isFinite(viewportAspect) ||
+    viewportAspect <= 0 ||
+    viewportAspect >= 1.0
+  ) {
+    return clamp(safeBase, ANATOMY_CAMERA_MIN_RADIUS_M, safeMax);
+  }
+  // At 58 deg vertical FOV, tan(29 deg) ~= 0.5543; preserve >= 1.42 m horizontal half-width
+  // so the full transparent Capybara body + head orange fit comfortably inside portrait viewports.
+  const safeAspect = clamp(viewportAspect, 0.38, 1.0);
+  const portraitFullBodyRadiusM = 1.42 / (0.5543 * safeAspect);
+  return clamp(Math.max(safeBase, portraitFullBodyRadiusM), ANATOMY_CAMERA_MIN_RADIUS_M, safeMax);
+}
+
+/**
  * Intelligently flies the 3D biology camera to frame and highlight any Capybara subsystem,
  * computing smooth target yaw, pitch, zoom distance, and hero-local 3D focus coordinates.
  */
@@ -342,7 +371,8 @@ export function focusAnatomySubsystem(
     heroYaw: number;
     heroScale: number;
   },
-  preserveSeededPose: boolean = false
+  preserveSeededPose: boolean = false,
+  viewportAspect?: number
 ): void {
   const spec = getAnatomySubsystemSpec(subsystemId);
   let seededLive = false;
@@ -415,7 +445,7 @@ export function focusAnatomySubsystem(
   } else {
     state.targetYawRad = spec.idealYawRad;
     state.targetPitchRad = spec.idealPitchRad;
-    state.targetRadiusM = spec.idealRadiusM;
+    state.targetRadiusM = computeAnatomyFramingRadiusM(spec.idealRadiusM, viewportAspect);
     state.targetPanX = spec.focusX;
     state.targetPanY = spec.focusY;
     state.targetPanZ = spec.focusZ;
