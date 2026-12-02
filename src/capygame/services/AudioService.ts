@@ -840,6 +840,51 @@ class CapyAudioService {
     }
   }
 
+  // Crisp thermal steam sizzle + tiny playful hop squeak when paws touch hot heat pipes
+  public playHotPipeSizzle(intensity01: number = 0.7): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry || !this.noiseBuffer) return;
+
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0.2, Math.min(1.0, intensity01));
+    const step = this.nextStep();
+
+    // High-passed crisp steam hiss ("tsss!")
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(humanizePitch(4200 + clamped * 1600, step, 0.08), now);
+    hp.Q.value = 1.4;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075 * clamped, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13 + clamped * 0.06);
+
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(dry);
+    src.start(now, (step * 0.13) % 0.35, 0.22);
+
+    // Subtle tiny pitched capybara recoil chirp ("yip!")
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    const baseHz = humanizePitch(560 + clamped * 220, step + 1, 0.07);
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.42, now + 0.065);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.032 * clamped, now + 0.014);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(og);
+    og.connect(dry);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
   // Warm Acoustic Chord Fanfare (Level Up / Prestige / Bounty Complete)
   public playPrestigeFanfare(): void {
     if (this.isMuted || this.mixer.sfxVolume <= 0.005) return;

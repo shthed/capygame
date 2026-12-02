@@ -79,10 +79,42 @@ export type TelemetryReadoutProps =
       framed?: boolean;
       onEnterOrbitFromUfo?: () => void;
       onFlyUfoHome?: () => void;
+    }
+  | {
+      variant: 'anatomy';
+      store: LiveTelemetryStore;
     };
 
 export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((props) => {
   const telemetry = useLiveTelemetry(props.store);
+
+  if (props.variant === 'anatomy') {
+    const layer = telemetry.anatomyLayerLabel;
+    const pawTemp = telemetry.pawMaxTempC ?? 0;
+    const isHotPaws = pawTemp >= 110;
+    if (!layer && !isHotPaws) return null;
+    const bpm = telemetry.anatomyHeartBpm ?? 96;
+    return (
+      <div
+        data-testid="capy-anatomy-hud"
+        className="fixed top-[calc(3.25rem+var(--sat))] left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/88 border border-white/15 shadow-lg backdrop-blur-sm font-mono text-[10px] tabular-nums"
+      >
+        {layer && (
+          <span className="flex items-center gap-1.5 text-cyan-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+            <span className="font-sans font-semibold text-zinc-100">{layer}</span>
+            <span className="text-rose-300">{Math.round(bpm)} BPM</span>
+          </span>
+        )}
+        {layer && isHotPaws && <span className="text-zinc-600">·</span>}
+        {isHotPaws && (
+          <span className="font-semibold text-amber-300">
+            Hot Pipes {Math.round(pawTemp)}°C
+          </span>
+        )}
+      </div>
+    );
+  }
 
   if (props.variant === 'bar') {
     return (

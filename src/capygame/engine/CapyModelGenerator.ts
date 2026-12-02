@@ -691,8 +691,10 @@ export class CapyModelGenerator {
     pawGroup.add(toeGroup);
     tier2Bucket.push(toeGroup);
 
+    limbRoot.rotation.order = 'ZXY';
     limbRoot.userData.lowerJoint = lowerJoint;
     limbRoot.userData.pawGroup = pawGroup;
+    limbRoot.userData.toeGroup = toeGroup;
 
     return limbRoot;
   }

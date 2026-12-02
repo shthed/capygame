@@ -121,6 +121,20 @@ import {
   solveSpineVerticalCoupling,
 } from './physics/QuadrupedGaitSolver';
 import {
+  FOOT_BL,
+  FOOT_BR,
+  FOOT_FL,
+  FOOT_FR,
+  createAnatomyCutawayScratch,
+  createCapySkeletalSimState,
+  evaluateAnatomyZoomReveal,
+  snapCapySkeletalFeetToHero,
+  stepCapySkeletalLocomotion,
+  type AnatomyCutawayWeights,
+  type CapySkeletalSimState,
+} from './physics/CapySkeletalLocomotionSolver';
+import type { HeatPipeTileInfo, HeatPipeTileLookup } from './physics/HeatPipeFootAvoidance';
+import {
   GhostPoseScratch,
   QuantizedGhostRun,
   YuzuGhostRecorder,
@@ -255,6 +269,7 @@ import {
 import { computeCosmicAgeGyr } from './SeamlessUniverseSimulator';
 import {
   CAPYBARA_FOREST_LAUNCH_BASE_LOG,
+  CAPYTORIO_ANATOMY_ZOOM_MIN_DIST,
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
   CAPYTORIO_ORBIT_HANDOFF_DIST,
   CAPYTORIO_ORBIT_HANDOFF_LOG_METERS,
@@ -264,6 +279,7 @@ import {
   MEDIA_SPEED_GEARS,
   MediaSpeedAction,
   STEADY_TARGET_GLIDE_MAX_LOG_PER_SEC,
+  SURFACE_ANATOMY_ZOOM_MIN_DIST,
   SURFACE_ZOOM_MIN_DIST,
   SURFACE_ZOOM_ORBIT_THRESHOLD,
   clampForwardFlightSpeed,
@@ -400,19 +416,23 @@ const _capytorioAltPose = {
   dz: Math.cos(CAPYTORIO_OBLIQUE_PITCH_RAD) * CAPYTORIO_OBLIQUE_BASE_RADIUS_M,
 };
 
+const CAPYTORIO_ANATOMY_PITCH_RAD = (22 * Math.PI) / 180;
+
 function evaluateCapytorioAltitudePose(distScale: number) {
   const safeDist =
     Number.isFinite(distScale) && distScale > 0
-      ? Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, distScale))
+      ? Math.max(CAPYTORIO_ANATOMY_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, distScale))
       : 1.0;
   const altitudeRadius = CAPYTORIO_OBLIQUE_BASE_RADIUS_M * safeDist;
-  const logAlt = Math.log10(Math.max(1.0, altitudeRadius));
+  const logAlt = Math.log10(Math.max(0.1, altitudeRadius));
   const overheadBlend = THREE.MathUtils.smoothstep(logAlt, 2.0, 4.2);
-  const pitchRad = THREE.MathUtils.lerp(
+  const anatomyBlend = 1.0 - THREE.MathUtils.smoothstep(altitudeRadius, 1.35, 6.5);
+  const basePitchRad = THREE.MathUtils.lerp(
     CAPYTORIO_OBLIQUE_PITCH_RAD,
     CAPYTORIO_HIGH_ORBIT_PITCH_RAD,
     overheadBlend
   );
+  const pitchRad = THREE.MathUtils.lerp(basePitchRad, CAPYTORIO_ANATOMY_PITCH_RAD, anatomyBlend);
   _capytorioAltPose.distScale = safeDist;
   _capytorioAltPose.altitudeRadius = altitudeRadius;
   _capytorioAltPose.logAlt = logAlt;
@@ -744,6 +764,52 @@ export class PlayStyleManager {
   private readonly ufoCinematicCamLookAt = new THREE.Vector3();
   private capytorioObliqueZoomDist: number = 1.0;
   private capytorioPlanetFadeActive: boolean = false;
+  private readonly heroSkeletalState: CapySkeletalSimState = createCapySkeletalSimState();
+  private readonly heroAnatomyCutaway: AnatomyCutawayWeights = createAnatomyCutawayScratch();
+  private heroAnatomyRig: import('./CapyAnatomyRig').CapyAnatomyRig | null = null;
+  private heroAnatomyLoading: boolean = false;
+  private heroHotSizzleAudioCooldown: number = 0;
+  private heroAnatomyTelemetryAccum: number = 0;
+  private lastPublishedAnatomyActive: boolean = false;
+  private lastPublishedHotPaws: boolean = false;
+  private readonly heroHeatPipeLookup: HeatPipeTileLookup = (
+    gx: number,
+    gz: number,
+    out: HeatPipeTileInfo
+  ): boolean => {
+    const engine = this.capytorioEngine;
+    if (!engine) return false;
+    const m = engine.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'heat_pipe') return false;
+    engine.ensureHeatNetworkSynced();
+    out.isHeatPipe = true;
+    out.temperatureC = engine.heatNetwork.getMachineTemperatureC(m.id);
+    out.neighborMask = engine.heatNetwork.getHeatPipeNeighborMask(m.id);
+    return true;
+  };
+  private readonly heroWorldGroundSampler = (wx: number, wz: number): number => {
+    const zone = ZONE_LOCATIONS[this.currentMode];
+    if (this.currentMode === 'capytorio') {
+      return 0;
+    }
+    return this.getSupportSurfaceY(wx - zone.x, wz - zone.z);
+  };
+  private readonly heroSkeletalParamsScratch = {
+    dt: 0.016,
+    heroWx: 0,
+    heroWy: 0,
+    heroWz: 0,
+    heroYaw: 0,
+    heroVelX: 0,
+    heroVelZ: 0,
+    heroScale: 1,
+    isAirborne: false,
+    isSwimming: false,
+    hasWalkIntent: false,
+    walkDir: 1 as 1 | -1,
+    sampleGroundY: undefined as ((wx: number, wz: number) => number) | undefined,
+    heatPipeLookup: null as HeatPipeTileLookup | null,
+  };
   private continuousZoomHoldDir: -1 | 0 | 1 = 0;
   private continuousZoomHoldElapsedSec: number = 0;
   private rapidReturnToGroundActive: boolean = false;
@@ -3071,21 +3137,27 @@ export class PlayStyleManager {
         return;
       }
 
+      const minCapytorioDist = allowAirUfoOrbit
+        ? CAPYTORIO_ZOOM_MIN_DIST
+        : CAPYTORIO_ANATOMY_ZOOM_MIN_DIST;
       this.capytorioObliqueZoomDist = THREE.MathUtils.clamp(
         nextDist,
-        CAPYTORIO_ZOOM_MIN_DIST,
+        minCapytorioDist,
         CAPYTORIO_ORBIT_HANDOFF_DIST
       );
       if (this.capytorioObliqueZoomDist <= 2.2) {
-        this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * 100) / 100;
+        const prec = this.capytorioObliqueZoomDist < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
+        this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * prec) / prec;
       }
       return;
     }
 
-    // Forest Games / Chase surface camera
+    // Forest Games / Chase surface camera (exponential below 0.48 so zooming inside Capybara anatomy is silky smooth)
     const curDist = this.settings.cameraDistance ?? 1.0;
-    const linearSpeed = dir === -1 ? 2.4 : -2.6;
-    const nextDist = curDist + linearSpeed * dt;
+    const useExpMicro = curDist <= 0.48 && (dir === 1 || curDist < SURFACE_ZOOM_MIN_DIST);
+    const nextDist = useExpMicro
+      ? curDist * Math.exp((dir === 1 ? -1.45 : 1.45) * dt)
+      : curDist + (dir === -1 ? 2.4 : -2.6) * dt;
     if (dir === -1 && nextDist >= SURFACE_ZOOM_ORBIT_THRESHOLD) {
       this.settings.cameraDistance = SURFACE_ZOOM_ORBIT_THRESHOLD;
       if (this.currentMode === 'capytorio' && allowAirUfoOrbit) {
@@ -3097,8 +3169,13 @@ export class PlayStyleManager {
       }
       return;
     }
-    this.settings.cameraDistance =
-      Math.round(THREE.MathUtils.clamp(nextDist, SURFACE_ZOOM_MIN_DIST, SURFACE_ZOOM_ORBIT_THRESHOLD) * 100) / 100;
+    const clampedSurf = THREE.MathUtils.clamp(
+      nextDist,
+      SURFACE_ANATOMY_ZOOM_MIN_DIST,
+      SURFACE_ZOOM_ORBIT_THRESHOLD
+    );
+    const surfPrec = clampedSurf < SURFACE_ZOOM_MIN_DIST ? 1000 : 100;
+    this.settings.cameraDistance = Math.round(clampedSurf * surfPrec) / surfPrec;
   }
 
   /**
@@ -5124,10 +5201,10 @@ export class PlayStyleManager {
       typeof newSettings.timeOfDayHours === 'number' &&
       Math.abs(newSettings.timeOfDayHours - prevManualTime) > 0.01;
     this.settings = newSettings;
-    if (Math.abs((newSettings.cameraDistance ?? 1.0) - prevCamDist) > 0.005) {
+    if (Math.abs((newSettings.cameraDistance ?? 1.0) - prevCamDist) > 0.001) {
       this.capytorioObliqueZoomDist = THREE.MathUtils.clamp(
         newSettings.cameraDistance ?? 1.0,
-        CAPYTORIO_ZOOM_MIN_DIST,
+        CAPYTORIO_ANATOMY_ZOOM_MIN_DIST,
         CAPYTORIO_ORBIT_HANDOFF_DIST
       );
     }
@@ -5336,9 +5413,23 @@ export class PlayStyleManager {
         this.seamlessUniverse?.hide();
       }
 
-      if (Math.abs(this.camera.far - farInfo.cameraFar) > 0.5 || (!this.seamlessZoomActive && this.camera.near !== 0.1)) {
+      const heroNearDist = this.heroCapy
+        ? Math.hypot(
+            this.camera.position.x - this.heroCapy.position.x,
+            this.camera.position.y - (this.heroCapy.position.y + 0.78),
+            this.camera.position.z - this.heroCapy.position.z
+          )
+        : 10;
+      const desiredSurfaceNear =
+        !this.seamlessZoomActive && heroNearDist < 4.2
+          ? Math.max(0.012, Math.min(0.1, heroNearDist * 0.022))
+          : 0.1;
+      if (
+        Math.abs(this.camera.far - farInfo.cameraFar) > 0.5 ||
+        (!this.seamlessZoomActive && Math.abs(this.camera.near - desiredSurfaceNear) > 0.002)
+      ) {
         if (!this.seamlessZoomActive) {
-          this.camera.near = 0.1;
+          this.camera.near = desiredSurfaceNear;
         }
         this.camera.far = farInfo.cameraFar;
         this.camera.updateProjectionMatrix();
@@ -11080,6 +11171,16 @@ export class PlayStyleManager {
     const ufoCanEnterOrbit = this.ufoCanEnterOrbitCached;
     const ufoFlyingHome = this.ufoFlyingHomeActive || this.capytorioWalkHomeActive;
     const ufoAltitudeMeters = this.ufoAltitudeMetersCached;
+    const anatomyLayerLabel =
+      !this.seamlessZoomActive && this.heroAnatomyCutaway.active
+        ? this.heroAnatomyCutaway.layerLabel
+        : undefined;
+    const anatomyHeartBpm =
+      anatomyLayerLabel ? Math.round(this.heroSkeletalState.pose.heartBpm) : undefined;
+    const pawMaxTempC =
+      this.currentMode === 'capytorio' && this.heroSkeletalState.events.maxPawTempC >= 110
+        ? Math.round(this.heroSkeletalState.events.maxPawTempC)
+        : undefined;
 
     if (this.currentMode === 'sanctuary') {
       const snake = this.getCapySnakeTelemetry();
@@ -11099,6 +11200,8 @@ export class PlayStyleManager {
         ufoCanEnterOrbit,
         ufoFlyingHome,
         ufoAltitudeMeters,
+        anatomyLayerLabel,
+        anatomyHeartBpm,
       });
     } else if (this.currentMode === 'spore') {
       this.callbacks.onTelemetryUpdate({
@@ -11117,6 +11220,8 @@ export class PlayStyleManager {
         ufoCanEnterOrbit,
         ufoFlyingHome,
         ufoAltitudeMeters,
+        anatomyLayerLabel,
+        anatomyHeartBpm,
       });
     } else if (this.currentMode === 'capytorio') {
       const snap = this.capytorioEngine?.getUiSnapshot();
@@ -11138,6 +11243,9 @@ export class PlayStyleManager {
         ufoCanEnterOrbit,
         ufoFlyingHome,
         ufoAltitudeMeters,
+        anatomyLayerLabel,
+        anatomyHeartBpm,
+        pawMaxTempC,
       });
     } else if (this.currentMode === 'runner') {
       this.callbacks.onTelemetryUpdate({
@@ -11409,9 +11517,11 @@ export class PlayStyleManager {
       this.surfaceCamPitch = pose.pitchRad;
       const camWx = this.smartDragFollowActive ? zone.x + this.smartDragCamAnchorX : wx;
       const camWz = this.smartDragFollowActive ? zone.z + this.smartDragCamAnchorZ : wz;
-      _camTarget.set(camWx, wy + pose.dy, camWz + pose.dz);
+      const anatomyFocusBlend = 1.0 - THREE.MathUtils.smoothstep(pose.altitudeRadius, 1.4, 6.0);
+      const focusY = wy + THREE.MathUtils.lerp(0.15, 0.78, anatomyFocusBlend);
+      _camTarget.set(camWx, focusY + pose.dy, camWz + pose.dz);
       this.camera.position.lerp(_camTarget, 1 - Math.exp(-10.0 * dt));
-      _lookTarget.set(camWx, wy + 0.15, camWz);
+      _lookTarget.set(camWx, focusY, camWz);
       this.camera.lookAt(_lookTarget);
       this.syncCapytorioHighAltitudePlanetSurface(dt, camWx, wy, camWz, pose);
       return;
@@ -11419,10 +11529,16 @@ export class PlayStyleManager {
 
     const camDist = baseCamDist * distScale;
     const camHeight = baseCamHeight * distScale;
-    const lookBaseY = wy + 1.25;
-    const defaultHeightOffset = Math.max(0.5, camHeight - 1.25);
-    const defaultPitch = Math.atan2(defaultHeightOffset, Math.max(1.0, camDist));
-    const orbitRadius = Math.hypot(camDist, defaultHeightOffset);
+    const rawOrbitRadius = Math.hypot(camDist, Math.max(0.12, camHeight - 0.78));
+    const closeAnatomyBlend = 1.0 - THREE.MathUtils.smoothstep(rawOrbitRadius, 1.0, 4.2);
+    const lookBaseY = wy + THREE.MathUtils.lerp(1.25, 0.78, closeAnatomyBlend);
+    const defaultHeightOffset = THREE.MathUtils.lerp(
+      Math.max(0.5, camHeight - 1.25),
+      Math.max(0.08, rawOrbitRadius * 0.36),
+      closeAnatomyBlend
+    );
+    const defaultPitch = Math.atan2(defaultHeightOffset, Math.max(0.22, camDist));
+    const orbitRadius = Math.max(0.26, Math.hypot(camDist, defaultHeightOffset));
 
     const nowMs = performance.now();
     const mouselookActive =
@@ -11441,10 +11557,12 @@ export class PlayStyleManager {
 
     const cosPitch = Math.cos(this.surfaceCamPitch);
     const sinPitch = Math.sin(this.surfaceCamPitch);
-    const horizDist = Math.max(2.2, cosPitch * orbitRadius);
+    const minHoriz = THREE.MathUtils.lerp(2.2, 0.20, closeAnatomyBlend);
+    const horizDist = Math.max(minHoriz, cosPitch * orbitRadius);
     const rawCamY = lookBaseY + sinPitch * orbitRadius;
-    const clampedCamY = Math.max(wy + 0.55, rawCamY);
-    const lookUpLift = Math.max(0, -sinPitch) * 5.2;
+    const minCamY = wy + THREE.MathUtils.lerp(0.55, 0.24, closeAnatomyBlend);
+    const clampedCamY = Math.max(minCamY, rawCamY);
+    const lookUpLift = Math.max(0, -sinPitch) * 5.2 * (1.0 - closeAnatomyBlend);
 
     _camTarget.set(
       wx - Math.sin(this.surfaceCamYaw) * horizDist,
@@ -11454,13 +11572,200 @@ export class PlayStyleManager {
     const camSmooth = mouselookActive ? 18.0 : 8.0;
     this.camera.position.lerp(_camTarget, 1 - Math.exp(-camSmooth * dt));
 
-    const lookAhead = this.settings.cameraFollowBehind && !mouselookActive ? 3.5 : 1.8;
+    const baseLookAhead = this.settings.cameraFollowBehind && !mouselookActive ? 3.5 : 1.8;
+    const lookAhead = baseLookAhead * (1.0 - closeAnatomyBlend);
     _lookTarget.set(
       wx + Math.sin(this.surfaceCamYaw) * lookAhead,
       lookBaseY + lookUpLift,
       wz + Math.cos(this.surfaceCamYaw) * lookAhead
     );
     this.camera.lookAt(_lookTarget);
+  }
+
+  private ensureHeroAnatomyRigLoaded(): void {
+    if (this.heroAnatomyRig || this.heroAnatomyLoading || this.disposed || !this.heroCapyBuilt) {
+      return;
+    }
+    this.heroAnatomyLoading = true;
+    import('./CapyAnatomyRig')
+      .then(({ CapyAnatomyRig }) => {
+        this.heroAnatomyLoading = false;
+        if (this.disposed || !this.heroCapyBuilt) return;
+        this.heroAnatomyRig = new CapyAnatomyRig(this.heroCapy);
+      })
+      .catch(() => {
+        this.heroAnatomyLoading = false;
+      });
+  }
+
+  /**
+   * Steps real biomechanical Capybara skeletal movement, analytical 2-bone IK foot placement,
+   * hot heat-pipe avoidance/hopping, thermal steam VFX, and progressive deep-zoom internal anatomy.
+   */
+  public applyHeroSkeletalAndAnatomyTick(
+    dt: number,
+    heroVelX: number,
+    heroVelZ: number,
+    isAirborne: boolean,
+    isSwimming: boolean,
+    hasWalkIntent: boolean,
+    walkDir: 1 | -1 = 1,
+    useHeatPipeAvoidance: boolean = false,
+    allowHeadOverride: boolean = true
+  ): void {
+    if (!this.heroCapyBuilt || !this.heroCapy?.userData?.legFL) return;
+
+    if (this.heroHotSizzleAudioCooldown > 0) {
+      this.heroHotSizzleAudioCooldown = Math.max(0, this.heroHotSizzleAudioCooldown - dt);
+    }
+
+    const scale = this.heroCapy.scale.y || 1.0;
+    const sp = this.heroSkeletalParamsScratch;
+    sp.dt = dt;
+    sp.heroWx = this.heroCapy.position.x;
+    sp.heroWy = this.heroLocalPos.y;
+    sp.heroWz = this.heroCapy.position.z;
+    sp.heroYaw = this.heroYaw;
+    sp.heroVelX = heroVelX;
+    sp.heroVelZ = heroVelZ;
+    sp.heroScale = scale;
+    sp.isAirborne = isAirborne;
+    sp.isSwimming = isSwimming;
+    sp.hasWalkIntent = hasWalkIntent;
+    sp.walkDir = walkDir;
+    sp.sampleGroundY = this.heroWorldGroundSampler;
+    sp.heatPipeLookup = useHeatPipeAvoidance && this.capytorioEngine ? this.heroHeatPipeLookup : null;
+    const pose = stepCapySkeletalLocomotion(this.heroSkeletalState, sp);
+
+    const ud = this.heroCapy.userData;
+    for (let i = 0; i < 4; i++) {
+      const leg = i === 0 ? ud.legFL : i === 1 ? ud.legFR : i === 2 ? ud.legBL : ud.legBR;
+      if (!leg) continue;
+      leg.rotation.order = 'ZXY';
+      leg.rotation.x = pose.hipPitch[i];
+      leg.rotation.z = pose.hipRoll[i];
+      const lowerJoint = leg.userData?.lowerJoint as THREE.Group | undefined;
+      const pawGroup = leg.userData?.pawGroup as THREE.Group | undefined;
+      const toeGroup = leg.userData?.toeGroup as THREE.Group | undefined;
+      if (lowerJoint) lowerJoint.rotation.x = pose.kneePitch[i];
+      if (pawGroup) pawGroup.rotation.x = pose.anklePitch[i];
+      if (toeGroup) toeGroup.rotation.x = -pose.toeFlex[i];
+    }
+
+    // Apply skeletal torso bounce, uneven-ground posture, and reactive hot-pipe hops
+    this.heroCapy.position.y += pose.bodyOffsetY * 0.65 + pose.hotHopHeightY;
+    this.heroCapy.rotation.order = 'YXZ';
+    this.heroCapy.rotation.x += pose.thoraxPitch * 0.55 + pose.hotHopPitchRad;
+    this.heroCapy.rotation.z += pose.thoraxRoll * 0.65 + pose.hotHopRollRad;
+
+    if (allowHeadOverride && this.heroCapy.userData.head) {
+      this.heroCapy.userData.head.rotation.set(pose.headPitch, pose.headYaw, pose.headRoll);
+    }
+
+    if (this.heroCapy.userData.lodTier >= 2) {
+      const earBaseFlutter =
+        pose.hotUrgency01 > 0.12
+          ? Math.sin(pose.breathPhase * 4.5) * (0.14 + pose.hotUrgency01 * 0.14)
+          : Math.sin(this.heroSkeletalState.gaitCycle * 0.5) * 0.05;
+      this.heroCapy.userData.earL.rotation.z = -0.32 + earBaseFlutter;
+      this.heroCapy.userData.earR.rotation.z = 0.32 - earBaseFlutter;
+
+      this.heroCapy.userData.blinkTimer -= dt;
+      if (this.heroCapy.userData.blinkTimer <= 0) {
+        const blinkScale = this.heroCapy.userData.blinkTimer > -0.11 ? 1.0 : 0.15;
+        this.heroCapy.userData.eyelidL.scale.y = blinkScale;
+        this.heroCapy.userData.eyelidR.scale.y = blinkScale;
+        if (this.heroCapy.userData.blinkTimer <= -0.12) {
+          this.heroCapy.userData.blinkTimer = 2.4 + Math.random() * 3.0;
+          this.heroCapy.userData.eyelidL.scale.y = 0.15;
+          this.heroCapy.userData.eyelidR.scale.y = 0.15;
+        }
+      }
+    }
+
+    // Emit sizzling steam puffs, sparks, and audio when paws contact hot heat pipes
+    const ev = this.heroSkeletalState.events;
+    if (useHeatPipeAvoidance && ev.sizzleFootMask !== 0) {
+      for (let i = 0; i < 4; i++) {
+        if ((ev.sizzleFootMask & (1 << i)) === 0) continue;
+        const fx = pose.footWorldX[i];
+        const fy = pose.footWorldY[i];
+        const fz = pose.footWorldZ[i];
+        this.vfxEngine?.emitBurst(fx, fy + 0.05, fz, 'turf_dust', 5, 0xf8fafc);
+        if (pose.hotUrgency01 > 0.45) {
+          this.vfxEngine?.emitBurst(fx, fy + 0.04, fz, 'citrus_burst', 2, 0xfb923c);
+        }
+      }
+      if (this.heroHotSizzleAudioCooldown <= 0) {
+        AudioService.playHotPipeSizzle(Math.max(0.35, pose.hotUrgency01));
+        this.heroHotSizzleAudioCooldown = 0.24;
+      }
+    }
+    if (useHeatPipeAvoidance && ev.hotHopTriggered && this.heroHotSizzleAudioCooldown <= 0.18) {
+      AudioService.playJump();
+    }
+
+    // Gentle idle escape sidestep when player stops directly over a hot copper bar
+    if (
+      useHeatPipeAvoidance &&
+      !hasWalkIntent &&
+      !isAirborne &&
+      !isSwimming &&
+      (ev.idleEscapeNudgeX !== 0 || ev.idleEscapeNudgeZ !== 0)
+    ) {
+      const nudgeSpeed = 1.95 * dt;
+      const prevLx = this.heroLocalPos.x;
+      const prevLz = this.heroLocalPos.z;
+      this.heroLocalPos.x += ev.idleEscapeNudgeX * nudgeSpeed;
+      this.heroLocalPos.z += ev.idleEscapeNudgeZ * nudgeSpeed;
+      this.capytorioController?.resolveCapytorioHeroCollisions(
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        prevLx,
+        prevLz
+      );
+      const zone = ZONE_LOCATIONS[this.currentMode];
+      this.heroCapy.position.x = zone.x + this.heroLocalPos.x;
+      this.heroCapy.position.z = zone.z + this.heroLocalPos.z;
+    }
+
+    // Progressive deep-zoom internal Capybara anatomy reveal (lazy-loaded on close approach)
+    const camDistToHero = Math.hypot(
+      this.camera.position.x - this.heroCapy.position.x,
+      this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
+      this.camera.position.z - this.heroCapy.position.z
+    );
+    if (!this.seamlessZoomActive && camDistToHero < 4.5) {
+      this.ensureHeroAnatomyRigLoaded();
+    }
+    evaluateAnatomyZoomReveal(
+      this.seamlessZoomActive ? 100 : camDistToHero / Math.max(0.5, scale),
+      this.heroAnatomyCutaway
+    );
+    if (this.heroAnatomyRig) {
+      this.heroAnatomyRig.update(dt, pose, this.heroAnatomyCutaway);
+    }
+
+    const anatomyActiveNow = !this.seamlessZoomActive && this.heroAnatomyCutaway.active;
+    const hotPawsNow = useHeatPipeAvoidance && ev.maxPawTempC >= 110;
+    this.heroAnatomyTelemetryAccum += dt;
+    if (
+      anatomyActiveNow !== this.lastPublishedAnatomyActive ||
+      hotPawsNow !== this.lastPublishedHotPaws ||
+      ((anatomyActiveNow || hotPawsNow) && this.heroAnatomyTelemetryAccum >= 0.2)
+    ) {
+      this.heroAnatomyTelemetryAccum = 0;
+      this.lastPublishedAnatomyActive = anatomyActiveNow;
+      this.lastPublishedHotPaws = hotPawsNow;
+      this.emitTelemetry();
+    }
+
+    // Suppress unused helper lint while keeping reset ready for teleports
+    void FOOT_FL;
+    void FOOT_FR;
+    void FOOT_BL;
+    void FOOT_BR;
+    void snapCapySkeletalFeetToHero;
   }
 
   // --- 1. SANCTUARY: SOLID SLIGHTLY-SQUASHABLE SPINE, REVERSE WALKING & ZERO-CLIPPING PBD ---
@@ -13013,6 +13318,17 @@ export class PlayStyleManager {
           ? this.heroLocalPos.y + 0.34
           : this.heroLocalPos.y;
     const sanctuaryZone = ZONE_LOCATIONS[this.currentMode];
+    this.applyHeroSkeletalAndAnatomyTick(
+      dt,
+      this.heroVelocity.x,
+      this.heroVelocity.z,
+      isAirborneSearch,
+      this.isSwimmingInPool,
+      hasWalkIntent,
+      walkDir,
+      false,
+      !this.isSwimmingInPool
+    );
     this.applyHeroWaterSwimEffects(
       this.isSwimmingInPool,
       movedLeaderDist > 0.002,
@@ -15287,13 +15603,17 @@ export class PlayStyleManager {
     const curDist = isCapytorioOblique
       ? this.capytorioObliqueZoomDist
       : (this.settings.cameraDistance ?? 1.0);
+    const capytorioMinZoom = allowAirUfoOrbit
+      ? CAPYTORIO_ZOOM_MIN_DIST
+      : CAPYTORIO_ANATOMY_ZOOM_MIN_DIST;
     const step = isCapytorioOblique
-      ? computeCapytorioZoomStep(curDist, delta, true)
+      ? computeCapytorioZoomStep(curDist, delta, true, capytorioMinZoom)
       : computeSurfaceZoomStep(
           curDist,
           delta,
           this.cosmicStage === 'playing',
-          true
+          true,
+          SURFACE_ANATOMY_ZOOM_MIN_DIST
         );
     // Auto-land when zooming in to ground level while hovering over the Capytorio Landing Pad
     if (isCapytorioOblique && allowAirUfoOrbit && delta > 0) {
@@ -15332,7 +15652,8 @@ export class PlayStyleManager {
       }
       this.capytorioObliqueZoomDist = step.nextDistance;
       if (step.nextDistance <= 2.2) {
-        this.settings.cameraDistance = Math.round(step.nextDistance * 100) / 100;
+        const prec = step.nextDistance < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
+        this.settings.cameraDistance = Math.round(step.nextDistance * prec) / prec;
         ProgressionService.saveSettings(this.settings);
       }
       return this.capytorioObliqueZoomDist;
@@ -15494,6 +15815,8 @@ export class PlayStyleManager {
     this.sporeRippleTexture = null;
     this.sporeWaterMat?.dispose();
     this.capytorioRenderer?.dispose();
+    this.heroAnatomyRig?.dispose();
+    this.heroAnatomyRig = null;
     this.fallGuysGhostMat?.dispose();
     this.ufoLandingReticleGeo?.dispose();
     this.ufoLandingReticleMat?.dispose();

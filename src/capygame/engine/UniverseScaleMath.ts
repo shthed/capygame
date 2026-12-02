@@ -169,11 +169,15 @@ export function stepMediaSpeedControl(
 }
 
 export const SURFACE_ZOOM_MIN_DIST = 0.45;
+/** Deep continuous anatomy inspection zoom floor for Forest Games / chase camera (~0.28 m from torso). */
+export const SURFACE_ANATOMY_ZOOM_MIN_DIST = 0.024;
 export const SURFACE_ZOOM_ORBIT_THRESHOLD = 2.2;
 export const FOREST_GAMES_ZOOM_MAX_DIST = 2.35;
 export const CAPYBARA_FOREST_LAUNCH_BASE_LOG = 0.8;
 export const CAPYTORIO_OBLIQUE_BASE_RADIUS_M = 26.0;
 export const CAPYTORIO_ZOOM_MIN_DIST = 0.45;
+/** Deep continuous anatomy inspection zoom floor while walking in Capytorio (26 * 0.011 = 0.286 m). */
+export const CAPYTORIO_ANATOMY_ZOOM_MIN_DIST = 0.011;
 export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 52; // ~1,352 m regional ceiling while walking (terrain clearly visible, no orbit jump)
 export const CAPYTORIO_ORBIT_HANDOFF_DIST = 9000;
 export const CAPYTORIO_ORBIT_HANDOFF_LOG_METERS = Math.log10(
@@ -266,14 +270,18 @@ export function computeSurfaceZoomStep(
   currentDist: number,
   delta: number,
   inPlayingStage: boolean,
-  allowOrbitLaunch: boolean = true
+  allowOrbitLaunch: boolean = true,
+  minDist: number = SURFACE_ZOOM_MIN_DIST
 ): SurfaceZoomStepResult {
-  const safeCur = Number.isFinite(currentDist) ? currentDist : 1.0;
-  const rawDist = safeCur - delta * 1.15;
+  const safeMin = Math.max(SURFACE_ANATOMY_ZOOM_MIN_DIST, Math.min(SURFACE_ZOOM_MIN_DIST, minDist));
+  const safeCur = Number.isFinite(currentDist) && currentDist > 0 ? currentDist : 1.0;
+  // Below 0.48 use proportional exponential steps so zooming into Capybara anatomy stays silky smooth
+  const useExpMicro = safeCur <= 0.48 && (delta > 0 || safeCur < SURFACE_ZOOM_MIN_DIST);
+  const rawDist = useExpMicro ? safeCur * Math.exp(-delta * 1.15) : safeCur - delta * 1.15;
   if (
     allowOrbitLaunch &&
     delta < 0 &&
-    (rawDist >= SURFACE_ZOOM_ORBIT_THRESHOLD || (delta <= -0.3 && inPlayingStage))
+    (rawDist >= SURFACE_ZOOM_ORBIT_THRESHOLD || (delta <= -0.3 && inPlayingStage && safeCur >= SURFACE_ZOOM_MIN_DIST))
   ) {
     return {
       nextDistance: SURFACE_ZOOM_ORBIT_THRESHOLD,
@@ -283,9 +291,10 @@ export function computeSurfaceZoomStep(
     };
   }
   const maxDist = allowOrbitLaunch ? SURFACE_ZOOM_ORBIT_THRESHOLD : FOREST_GAMES_ZOOM_MAX_DIST;
-  const clamped = Math.max(SURFACE_ZOOM_MIN_DIST, Math.min(maxDist, rawDist));
+  const clamped = Math.max(safeMin, Math.min(maxDist, rawDist));
+  const precision = clamped < SURFACE_ZOOM_MIN_DIST ? 1000 : 100;
   return {
-    nextDistance: Math.round(clamped * 100) / 100,
+    nextDistance: Math.round(clamped * precision) / precision,
     launchToOrbit: false,
     launchTargetLogMeters: CAPYBARA_FOREST_LAUNCH_BASE_LOG,
   };
@@ -301,12 +310,14 @@ export function computeSurfaceZoomStep(
 export function computeCapytorioZoomStep(
   currentDist: number,
   delta: number,
-  allowOrbitLaunch: boolean = true
+  allowOrbitLaunch: boolean = true,
+  minDist: number = CAPYTORIO_ZOOM_MIN_DIST
 ): SurfaceZoomStepResult {
+  const safeMin = Math.max(CAPYTORIO_ANATOMY_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ZOOM_MIN_DIST, minDist));
   const maxDist = allowOrbitLaunch ? CAPYTORIO_ORBIT_HANDOFF_DIST : CAPYTORIO_WALK_MAX_ZOOM_DIST;
   const safeCur =
     Number.isFinite(currentDist) && currentDist > 0
-      ? Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(maxDist, currentDist))
+      ? Math.max(safeMin, Math.min(maxDist, currentDist))
       : 1.0;
   const factor = Math.exp(-delta * 1.15);
   const rawDist = safeCur * factor;
@@ -319,7 +330,7 @@ export function computeCapytorioZoomStep(
     };
   }
 
-  const clamped = Math.max(CAPYTORIO_ZOOM_MIN_DIST, Math.min(maxDist, rawDist));
+  const clamped = Math.max(safeMin, Math.min(maxDist, rawDist));
   return {
     nextDistance: Math.round(clamped * 1000) / 1000,
     launchToOrbit: false,
