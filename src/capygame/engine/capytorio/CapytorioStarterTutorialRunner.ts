@@ -54,10 +54,12 @@ export function isValidStarterTutorialSpeed(speed: number): speed is StarterTuto
   return speed === 0.1 || speed === 0.5 || speed === 1 || speed === 2 || speed === 4;
 }
 
+export { computeTutorialAutopilotWalkSpeed } from '../UfoFlightSequence';
+
 /**
- * Computes effective cooldown delta-time so 1x runs at a calm, easy-to-follow human pace
- * (~3.2x gentler than rapid build bursts), 0.5x and 0.1x provide slow-motion study speeds,
- * and 4x stays fast for quick runs & automated soak tests.
+ * Computes effective cooldown delta-time so `1x` places buildings slowly and carefully at a
+ * child-friendly learning pace (~5x gentler than rapid bursts), `0.5x` and `0.1x` provide
+ * extra-slow study speeds, and `4x` stays full speed for quick runs & automated soak tests.
  */
 export function computeTutorialActionCooldownDt(
   dtSec: number,
@@ -65,13 +67,13 @@ export function computeTutorialActionCooldownDt(
 ): number {
   const safeDt = Math.max(0.001, Math.min(0.25, dtSec));
   if (speed >= 4) return safeDt * speed;
-  if (speed >= 2) return (safeDt * speed) / 1.8;
-  return (safeDt * speed) / 3.2;
+  if (speed >= 2) return (safeDt * speed) / 2.2;
+  return (safeDt * speed) / 5.0;
 }
 
 /**
  * Computes an automatic reading-pause duration (seconds) before starting a new tutorial phase
- * or a complex building/routing step so players can read descriptions and see the target beacon.
+ * or a major building/routing step so players can read the goal, design thought, and spot the target beacon.
  * Compresses to 0 at 4x fast-forward so rapid runs and soak tests stay brisk.
  */
 export function computeTutorialReadingHoldSec(
@@ -79,13 +81,21 @@ export function computeTutorialReadingHoldSec(
   speed: StarterTutorialSpeed
 ): number {
   if (speed >= 4) return 0;
-  const baseHold = kind === 'new_phase' ? 2.4 : 1.15;
-  return speed >= 2 ? baseHold * 0.65 : baseHold;
+  const baseHold = kind === 'new_phase' ? 3.2 : 1.5;
+  return speed >= 2 ? baseHold * 0.56 : baseHold;
 }
 
 const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
-  'offshore_pump',
+  // Machine archetypes (used by PlannedMachineBuild.machineType)
+  'drill',
+  'furnace',
+  'assembler',
+  'generator',
   'boiler',
+  'splitter',
+  'tunnel',
+  // Canonical placeable tool IDs (used by PlannedMachineBuild.toolId)
+  'offshore_pump',
   'steam_engine',
   'steam_turbine',
   'assembling_machine_1',
@@ -157,6 +167,8 @@ export interface StarterTutorialSnapshot {
   phaseSummary: string;
   phaseTitles: string[];
   actionDetail: string;
+  /** Friendly, educational design rationale explaining WHY the current action/goal is designed this way */
+  actionThought: string;
   progress01: number;
   targetBeacon: StarterTutorialTargetBeacon | null;
   machinesCrafted: number;
@@ -359,6 +371,8 @@ export class CapytorioStarterTutorialRunner {
   private completedActionCount = 0;
 
   private actionDetail = 'Surveying starter ore patches';
+  private actionThought =
+    'Let us inspect nearby Stone, Iron, and Copper patches so we can plan a tidy, easy-to-expand Starter Factory.';
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
 
   // Strictly tracks buildings newly pocket-crafted or salvaged from the UFO Landing Pad during this tutorial
@@ -446,6 +460,8 @@ export class CapytorioStarterTutorialRunner {
       this.blockedReason =
         res.reason ?? 'Unable to plan a starter factory on the current map.';
       this.actionDetail = this.blockedReason;
+      this.actionThought =
+        'Starter factories need Iron, Copper, and Stone nearby. Try adjusting World Gen ore sliders or starting a fresh map.';
       this.targetBeacon = null;
       this.emitSnapshotNow();
       return this.getSnapshot();
@@ -462,7 +478,12 @@ export class CapytorioStarterTutorialRunner {
     this.completedActionCount = 0;
     this.currentActionHistoryStart = this.engine.getUndoCount();
     this.readHoldSec = computeTutorialReadingHoldSec('new_phase', this.speed);
-    this.actionDetail = res.plan.phases[0]?.actions[0]?.label ?? 'Starting tutorial';
+    const firstAction = res.plan.phases[0]?.actions[0];
+    this.actionDetail = firstAction?.label ?? 'Starting tutorial';
+    this.actionThought =
+      firstAction?.thought ??
+      res.plan.phases[0]?.summary ??
+      'We will build each station step by step so you can follow along and learn every layout pattern.';
     this.host.onPhaseAdvanced?.(0, res.plan.phases[0]?.title ?? 'Starter Factory');
     this.emitSnapshotNow();
     return this.getSnapshot();
@@ -556,6 +577,9 @@ export class CapytorioStarterTutorialRunner {
       this.status = 'paused';
       const label = curAction?.label ?? 'Current Tutorial Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
+      this.actionThought =
+        curAction?.thought ??
+        'Stepping back lets you watch that placement again at your own pace—or try placing it yourself!';
       this.emitSnapshotNow();
       return { ok: true, label, changedCount };
     }
@@ -592,6 +616,10 @@ export class CapytorioStarterTutorialRunner {
     this.hasWalkTarget = false;
     this.status = 'paused';
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
+    const rewoundAction = this.getCurrentAction();
+    this.actionThought =
+      rewoundAction?.thought ??
+      'We rewound the previous build step. Press Resume whenever you want to watch it again slowly!';
     this.emitSnapshotNow();
     return { ok: true, label: rec.actionLabel, changedCount };
   }
@@ -666,12 +694,17 @@ export class CapytorioStarterTutorialRunner {
             : (phase?.title ?? 'Smart Starter Factory'),
       phaseSummary:
         this.status === 'completed'
-          ? 'Iron gear wheels, Transport belts, Inserters, and Stone bricks are running live on UFO starter power.'
+          ? 'Goal Complete: Iron gear wheels, Transport belts, Inserters, and Stone bricks are all running live on UFO starter power.'
           : this.status === 'blocked'
             ? (this.blockedReason ?? 'Check World Gen ore settings.')
             : (phase?.summary ?? ''),
       phaseTitles: phases.map((p) => p.title),
       actionDetail: this.actionDetail,
+      actionThought:
+        this.actionThought ||
+        this.getCurrentAction()?.thought ||
+        phase?.summary ||
+        '',
       progress01,
       targetBeacon: this.getTargetBeacon(),
       machinesCrafted: this.machinesCrafted,
@@ -771,6 +804,7 @@ export class CapytorioStarterTutorialRunner {
     this.totalActionCount = 1;
     this.completedActionCount = 0;
     this.actionDetail = '';
+    this.actionThought = '';
     this.targetBeacon = null;
     this.subGoal = null;
     this.reactiveQueue = [];
@@ -874,11 +908,16 @@ export class CapytorioStarterTutorialRunner {
     const nextAction = this.getCurrentAction();
     if (nextAction) {
       this.actionDetail = nextAction.label;
+      this.actionThought =
+        nextAction.thought ??
+        this.plan.phases[this.phaseIndex]?.summary ??
+        this.actionThought;
       const isComplex =
         nextAction.kind === 'drag_belt_line' ||
         nextAction.kind === 'fuel_generator' ||
         (nextAction.kind === 'place_machine' &&
-          isComplexTutorialMachineType(nextAction.machineType));
+          (isComplexTutorialMachineType(nextAction.machineType) ||
+            (nextAction.toolId !== undefined && isComplexTutorialMachineType(nextAction.toolId))));
       if (enteredNewPhase) {
         this.readHoldSec = computeTutorialReadingHoldSec('new_phase', this.speed);
       } else if (isComplex) {
@@ -896,6 +935,8 @@ export class CapytorioStarterTutorialRunner {
     this.actionDetail =
       customDetail ??
       'Starter factory active — collect Iron gear wheels, Transport belts, Inserters & Stone bricks from Iron chests anytime.';
+    this.actionThought =
+      'Your Starter Factory is self-running! Walk over to any Iron chest to grab Gears, Belts, Inserters, or Bricks, or try extending the Gear row and building a Coal Power Plant next.';
     this.host.setSelectedTool?.('inspect');
     this.emitSnapshotNow();
     this.host.onCompleted?.(this.getSnapshot());
@@ -922,8 +963,13 @@ export class CapytorioStarterTutorialRunner {
     this.targetBeacon = { gx, gz, kind: beaconKind };
     const directDist = Math.hypot(goalLx - this.heroPosScratch.x, goalLz - this.heroPosScratch.z);
     if (directDist <= arriveRadius) {
+      const wasWalking = this.hasWalkTarget;
       this.hasWalkTarget = false;
       this.clearWalkPath();
+      if (wasWalking && beaconKind === 'build' && this.speed < 4) {
+        // Brief aim-and-settle beat upon arriving at a new build spot so placements feel deliberate
+        this.actionCooldownSec = Math.max(this.actionCooldownSec, 0.16);
+      }
       return true;
     }
 
@@ -1059,9 +1105,13 @@ export class CapytorioStarterTutorialRunner {
     return false;
   }
 
-  private setDetail(detail: string): void {
+  private setDetail(detail: string, thought?: string): void {
     if (this.actionDetail !== detail) {
       this.actionDetail = detail;
+      this.snapshotDirty = true;
+    }
+    if (thought !== undefined && this.actionThought !== thought) {
+      this.actionThought = thought;
       this.snapshotDirty = true;
     }
   }
@@ -1332,52 +1382,90 @@ export class CapytorioStarterTutorialRunner {
       }
     }
 
-    // 3. Verify every surface belt / underground belt tile on the upstream plate belt line
-    const beltPath = item === 'iron_plate' ? this.plan.ironBeltPath : this.plan.copperBeltPath;
-    const tunnels =
-      item === 'iron_plate' ? this.plan.ironBeltTunnels : this.plan.copperBeltTunnels;
-    const tunnelMap = new Map<string, CapytorioDirection>();
-    for (let i = 0; i < tunnels.length; i++) {
-      tunnelMap.set(tileKey(tunnels[i].entry.gx, tunnels[i].entry.gz), tunnels[i].dir);
-      tunnelMap.set(tileKey(tunnels[i].exit.gx, tunnels[i].exit.gz), tunnels[i].dir);
+    // 3. Verify every surface belt / underground belt tile on upstream ore & plate belt lines
+    const beltLinesToVerify: Array<{
+      path: readonly GridCoord[];
+      tunnels: readonly PlannedTunnelPair[];
+      finalDirOverride?: CapytorioDirection;
+    }> = [];
+    if (item === 'iron_plate') {
+      if (this.plan.ironOreBeltPath.length > 0) {
+        beltLinesToVerify.push({
+          path: this.plan.ironOreBeltPath,
+          tunnels: this.plan.ironOreBeltTunnels,
+          finalDirOverride: this.plan.ironSmelterArray?.intakeDir,
+        });
+      }
+      if (this.plan.ironSmelterArray) {
+        for (let bi = 0; bi < this.plan.ironSmelterArray.oreBelts.length; bi++) {
+          const ob = this.plan.ironSmelterArray.oreBelts[bi];
+          beltLinesToVerify.push({
+            path: ob.path,
+            tunnels: [],
+            finalDirOverride: ob.finalDir,
+          });
+        }
+      }
+      beltLinesToVerify.push({
+        path: this.plan.ironBeltPath,
+        tunnels: this.plan.ironBeltTunnels,
+      });
+    } else {
+      beltLinesToVerify.push({
+        path: this.plan.copperBeltPath,
+        tunnels: this.plan.copperBeltTunnels,
+      });
     }
 
-    for (let i = 0; i < beltPath.length; i++) {
-      const pt = beltPath[i];
-      const existing = this.engine.getMachineAt(pt.gx, pt.gz);
-      const tDir = tunnelMap.get(tileKey(pt.gx, pt.gz));
-      const expectedType: CapytorioMachineType = tDir !== undefined ? 'tunnel' : 'belt';
-      if (!existing || existing.type !== expectedType) {
-        if (existing) continue;
-        const k = `b:${expectedType}:${pt.gx},${pt.gz}`;
-        const attempts = this.repairAttemptsByTile.get(k) ?? 0;
-        if (attempts >= 3) continue;
-        this.repairAttemptsByTile.set(k, attempts + 1);
-        let dir: CapytorioDirection = tDir ?? 1;
-        if (tDir === undefined) {
-          const next = beltPath[i + 1];
-          const prev = beltPath[i - 1];
-          if (next && Math.abs(next.gx - pt.gx) + Math.abs(next.gz - pt.gz) === 1) {
-            dir = dirBetweenAdjacent(pt, next);
-          } else if (prev && Math.abs(pt.gx - prev.gx) + Math.abs(pt.gz - prev.gz) === 1) {
-            dir = dirBetweenAdjacent(prev, pt);
+    for (let li = 0; li < beltLinesToVerify.length; li++) {
+      const line = beltLinesToVerify[li];
+      const beltPath = line.path;
+      const tunnels = line.tunnels;
+      const tunnelMap = new Map<string, CapytorioDirection>();
+      for (let i = 0; i < tunnels.length; i++) {
+        tunnelMap.set(tileKey(tunnels[i].entry.gx, tunnels[i].entry.gz), tunnels[i].dir);
+        tunnelMap.set(tileKey(tunnels[i].exit.gx, tunnels[i].exit.gz), tunnels[i].dir);
+      }
+
+      for (let i = 0; i < beltPath.length; i++) {
+        const pt = beltPath[i];
+        const existing = this.engine.getMachineAt(pt.gx, pt.gz);
+        const tDir = tunnelMap.get(tileKey(pt.gx, pt.gz));
+        const expectedType: CapytorioMachineType = tDir !== undefined ? 'tunnel' : 'belt';
+        if (!existing || existing.type !== expectedType) {
+          if (existing) continue;
+          const k = `b:${expectedType}:${pt.gx},${pt.gz}`;
+          const attempts = this.repairAttemptsByTile.get(k) ?? 0;
+          if (attempts >= 3) continue;
+          this.repairAttemptsByTile.set(k, attempts + 1);
+          let dir: CapytorioDirection = tDir ?? 1;
+          if (tDir === undefined) {
+            const next = beltPath[i + 1];
+            const prev = beltPath[i - 1];
+            if (next && Math.abs(next.gx - pt.gx) + Math.abs(next.gz - pt.gz) === 1) {
+              dir = dirBetweenAdjacent(pt, next);
+            } else if (line.finalDirOverride !== undefined && i === beltPath.length - 1) {
+              dir = line.finalDirOverride;
+            } else if (prev && Math.abs(pt.gx - prev.gx) + Math.abs(pt.gz - prev.gz) === 1) {
+              dir = dirBetweenAdjacent(prev, pt);
+            }
           }
+          this.reactiveQueue.unshift({
+            kind: 'repair_machine',
+            build: {
+              kind: 'place_machine',
+              label: expectedType === 'tunnel' ? 'Underground belt' : 'Transport belt',
+              machineType: expectedType,
+              toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[expectedType],
+              gx: pt.gx,
+              gz: pt.gz,
+              dir,
+            },
+            reason: `Upstream self-repair · patching broken ${expectedType === 'tunnel' ? 'underground belt' : 'transport belt'} at (${pt.gx}, ${pt.gz})`,
+            skipChestItem: item,
+          });
+          return true;
         }
-        this.reactiveQueue.unshift({
-          kind: 'repair_machine',
-          build: {
-            kind: 'place_machine',
-            label: expectedType === 'tunnel' ? 'Underground belt' : 'Transport belt',
-            machineType: expectedType,
-            toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[expectedType],
-            gx: pt.gx,
-            gz: pt.gz,
-            dir,
-          },
-          reason: `Upstream self-repair · patching broken ${expectedType === 'tunnel' ? 'underground belt' : 'transport belt'} at (${pt.gx}, ${pt.gz})`,
-          skipChestItem: item,
-        });
-        return true;
       }
     }
 
@@ -2085,6 +2173,24 @@ export class CapytorioStarterTutorialRunner {
 
   private isOrePipelineConnected(ore: 'iron_ore' | 'copper_ore'): boolean {
     if (!this.plan) return false;
+    if (ore === 'iron_ore' && this.plan.ironMiningDrills.length > 0 && this.plan.ironFurnaceTiles.length > 0) {
+      let hasDrill = false;
+      for (let i = 0; i < this.plan.ironMiningDrills.length; i++) {
+        const d = this.plan.ironMiningDrills[i];
+        if (this.engine.getMachineAt(d.gx, d.gz)?.type === 'drill') {
+          hasDrill = true;
+          break;
+        }
+      }
+      if (hasDrill) {
+        for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
+          const f = this.plan.ironFurnaceTiles[i];
+          if (this.engine.getMachineAt(f.gx, f.gz)?.type === 'furnace') {
+            return true;
+          }
+        }
+      }
+    }
     const pairs =
       ore === 'iron_ore' ? this.plan.ironSmelterPairs : this.plan.copperSmelterPairs;
     for (let i = 0; i < pairs.length; i++) {
@@ -2098,15 +2204,53 @@ export class CapytorioStarterTutorialRunner {
     return false;
   }
 
-  private isFurnaceDrainedToBelt(gx: number, gz: number): boolean {
+  private findFurnaceOutputBeltTile(gx: number, gz: number): GridCoord | null {
     const m = this.engine.getMachineAt(gx, gz);
-    if (!m || m.type !== 'furnace') return false;
+    if (!m || m.type !== 'furnace') return null;
     const eject = this.engine.getMachineFrontEjectTile(m);
     const target = this.engine.getMachineAt(eject.targetGx, eject.targetGz);
-    return Boolean(
+    if (
       target &&
-        (target.type === 'belt' || target.type === 'splitter' || target.type === 'tunnel')
-    );
+      (target.type === 'belt' || target.type === 'splitter' || target.type === 'tunnel')
+    ) {
+      return { gx: target.gx, gz: target.gz };
+    }
+    // Check perimeter for an output Inserter unloading this furnace onto a belt/splitter/tunnel
+    const fp = this.engine.getMachineFootprint(m);
+    for (let dx = -1; dx <= fp.width; dx++) {
+      for (let dz = -1; dz <= fp.height; dz++) {
+        const onEdge =
+          (dx === -1 || dx === fp.width) !== (dz === -1 || dz === fp.height);
+        if (!onEdge) continue;
+        const ix = m.gx + dx;
+        const iz = m.gz + dz;
+        const ins = this.engine.getMachineAt(ix, iz);
+        if (!ins || ins.type !== 'inserter') continue;
+        const srcGx = ins.gx - CAPYTORIO_DIR_DX[ins.dir];
+        const srcGz = ins.gz - CAPYTORIO_DIR_DZ[ins.dir];
+        if (
+          srcGx >= m.gx &&
+          srcGx < m.gx + fp.width &&
+          srcGz >= m.gz &&
+          srcGz < m.gz + fp.height
+        ) {
+          const dstGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir];
+          const dstGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir];
+          const dst = this.engine.getMachineAt(dstGx, dstGz);
+          if (
+            dst &&
+            (dst.type === 'belt' || dst.type === 'splitter' || dst.type === 'tunnel')
+          ) {
+            return { gx: dst.gx, gz: dst.gz };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private isFurnaceDrainedToBelt(gx: number, gz: number): boolean {
+    return this.findFurnaceOutputBeltTile(gx, gz) !== null;
   }
 
   private findActiveFurnaceTileFor(plate: 'iron_plate' | 'copper_plate'): GridCoord | null {
@@ -2187,7 +2331,10 @@ export class CapytorioStarterTutorialRunner {
       } else {
         const cur = this.engine.craftingQueue[0];
         const pct = Math.round(Math.max(0, Math.min(1, cur.progress)) * 100);
-        this.setDetail(`Pocket-crafting ${itemShortName} while walking (${pct}%)`);
+        this.setDetail(
+          `Pocket-crafting ${itemShortName} while walking (${pct}%)`,
+          `Hand-crafting ${itemShortName} in your pocket while walking saves travel time—you do not have to stand still while crafting!`
+        );
       }
       return;
     }
@@ -2200,7 +2347,10 @@ export class CapytorioStarterTutorialRunner {
         'pad'
       );
       if (!arrived) {
-        this.setDetail('Walking to Landing Pad for starter salvage items');
+        this.setDetail(
+          'Walking to Landing Pad for starter salvage items',
+          'The UFO Landing Pad holds starter supplies—reusing salvaged parts is much faster than crafting them from raw ore.'
+        );
         return;
       }
       if (this.actionCooldownSec > 0) return;
@@ -2241,7 +2391,10 @@ export class CapytorioStarterTutorialRunner {
             : 'Copper plate';
       const arrived = this.setWalkGoalToGrid(goal.chestTile.gx, goal.chestTile.gz, 4.5, 'smelt');
       if (!arrived) {
-        this.setDetail(`Walking to ${labelName} Iron chest (need ${goal.targetPocketCount})`);
+        this.setDetail(
+          `Walking to ${labelName} Iron chest (need ${goal.targetPocketCount})`,
+          `Walking to our automated ${labelName} pickup chest so we can grab ready-made materials for the next machines instead of mining by hand.`
+        );
         return;
       }
 
@@ -2271,13 +2424,19 @@ export class CapytorioStarterTutorialRunner {
             tile: this.plan.patches.stone.mineTile,
             targetPocketCount: goal.targetPocketCount,
           };
-          this.setDetail('Empty Stone chest fallback — hand-mining Stone directly');
+          this.setDetail(
+            'Empty Stone chest fallback — hand-mining Stone directly',
+            'The Stone chest is empty right now, so I will hand-mine a few rocks directly to keep the build going.'
+          );
           this.snapshotDirty = true;
           return;
         }
         const repaired = this.diagnoseAndRepairUpstream(goal.item);
         if (repaired) {
-          this.setDetail(`Empty ${labelName} chest stall — repairing upstream chain`);
+          this.setDetail(
+            `Empty ${labelName} chest stall — repairing upstream chain`,
+            `Our ${labelName} chest ran dry, so I traced the belt upstream and spotted a missing machine or link to fix!`
+          );
           this.snapshotDirty = true;
           return;
         }
@@ -2297,7 +2456,10 @@ export class CapytorioStarterTutorialRunner {
             plateStallSec: 0,
             lastPocketPlate: pocketHave,
           };
-          this.setDetail(`Empty ${labelName} chest fallback — smelting plates directly`);
+          this.setDetail(
+            `Empty ${labelName} chest fallback — smelting plates directly`,
+            `Smelting a quick batch of ${labelName}s right at the furnace gets us the materials we need for the next step.`
+          );
           this.snapshotDirty = true;
           return;
         }
@@ -2306,7 +2468,8 @@ export class CapytorioStarterTutorialRunner {
 
       const combined = pocketHave + chestCount;
       this.setDetail(
-        `Stocking up at ${labelName} Iron chest (${Math.min(combined, goal.targetPocketCount)}/${goal.targetPocketCount})`
+        `Stocking up at ${labelName} Iron chest (${Math.min(combined, goal.targetPocketCount)}/${goal.targetPocketCount})`,
+        `Collecting ${labelName}s from our buffer chest—this is why placing early supply chests saves so much time later!`
       );
 
       const readyForBatchScoop =
@@ -2342,19 +2505,23 @@ export class CapytorioStarterTutorialRunner {
       this.host.setSelectedTool?.('mine');
       const arrived = this.setWalkGoalToGrid(goal.tile.gx, goal.tile.gz, 4.2, 'mine');
       if (!arrived) {
-        this.setDetail(`Walking to ${goal.resource.replace('_', ' ')} patch`);
+        this.setDetail(
+          `Walking to ${goal.resource.replace('_', ' ')} patch`,
+          `We need a little extra ${goal.resource.replace('_', ' ')} to craft our next machines, so let us walk over to the ore patch.`
+        );
         return;
       }
       const have = this.engine.getPocketItemCount(goal.resource);
       this.setDetail(
-        `Hand-mining ${goal.resource.replace('_', ' ')} (${have}/${goal.targetPocketCount})`
+        `Hand-mining ${goal.resource.replace('_', ' ')} (${have}/${goal.targetPocketCount})`,
+        `Mining just enough ${goal.resource.replace('_', ' ')} by hand to finish crafting the next building—once drills are placed, automation takes over!`
       );
       if (this.actionCooldownSec > 0) return;
       const mined = this.engine.handMineAt(goal.tile.gx, goal.tile.gz, 2);
       if (mined) {
         this.oreHandMined += 2;
         this.host.onHandMineStrike?.(goal.tile.gx, goal.tile.gz, mined);
-        this.actionCooldownSec = 0.36;
+        this.actionCooldownSec = 0.24;
         this.snapshotDirty = true;
       } else {
         const nextTile = this.findNearbyOreTile(goal.resource, goal.tile);
@@ -2384,16 +2551,22 @@ export class CapytorioStarterTutorialRunner {
       this.host.setSelectedTool?.('mine');
       const arrived = this.setWalkGoalToGrid(goal.tile.gx, goal.tile.gz, 4.2, 'mine');
       if (!arrived) {
-        this.setDetail(`Walking to grove tree for Wood (${haveWood}/${goal.targetPocketCount})`);
+        this.setDetail(
+          `Walking to grove tree for Wood (${haveWood}/${goal.targetPocketCount})`,
+          'Small electric poles are crafted from Wood and Copper cables, so chopping a nearby tree gives us timber for wiring.'
+        );
         return;
       }
-      this.setDetail(`Harvesting Wood (${haveWood}/${goal.targetPocketCount})`);
+      this.setDetail(
+        `Harvesting Wood (${haveWood}/${goal.targetPocketCount})`,
+        'Collecting timber to craft more Small electric poles so every new machine stays powered.'
+      );
       if (this.actionCooldownSec > 0) return;
       const mined = this.engine.handMineAt(goal.tile.gx, goal.tile.gz, 2);
       if (mined) {
         this.oreHandMined += 2;
         this.host.onHandMineStrike?.(goal.tile.gx, goal.tile.gz, mined);
-        this.actionCooldownSec = 0.36;
+        this.actionCooldownSec = 0.24;
         this.snapshotDirty = true;
       } else {
         const nextTree = this.findNearestTreeTile(goal.tile.gx, goal.tile.gz, 96);
@@ -2622,17 +2795,16 @@ export class CapytorioStarterTutorialRunner {
         goal.plateStallSec += scaledDt;
       }
 
-      // Anti-stall recovery for pre-existing player belt-draining furnaces: if a player's furnace
-      // immediately ejects every smelted plate straight onto a belt (leaving furnace outputBuffer at 0),
-      // collect the freshly ejected plates along its immediate output belt instead of freezing at 0/N!
-      if (
-        goal.plateStallSec >= 2.5 &&
-        (furnace.outputBuffer[goal.plate] ?? 0) === 0 &&
-        ejectTarget &&
-        (ejectTarget.type === 'belt' || ejectTarget.type === 'splitter' || ejectTarget.type === 'tunnel')
-      ) {
-        let curGx = ejectTarget.gx;
-        let curGz = ejectTarget.gz;
+      // Anti-stall recovery for belt-draining furnaces (direct-eject or output-inserter): if a furnace
+      // immediately empties every smelted plate onto a belt (leaving furnace outputBuffer at 0),
+      // collect the freshly smelted plates along its immediate output belt instead of freezing at 0/N!
+      const drainBeltStart =
+        goal.plateStallSec >= 2.5 && (furnace.outputBuffer[goal.plate] ?? 0) === 0
+          ? this.findFurnaceOutputBeltTile(furnace.gx, furnace.gz)
+          : null;
+      if (drainBeltStart) {
+        let curGx = drainBeltStart.gx;
+        let curGz = drainBeltStart.gz;
         const visited = new Set<string>();
         for (let step = 0; step < 10 && nowHave < goal.targetPocketCount; step++) {
           const k = tileKey(curGx, curGz);
@@ -2707,11 +2879,11 @@ export class CapytorioStarterTutorialRunner {
     this.host.setSelectedTool?.(toolId);
     const arrived = this.setWalkGoalToGrid(targetX, targetZ, 6.2, 'build');
     if (!arrived) {
-      this.setDetail(`Walking to build site · ${action.label}`);
+      this.setDetail(`Walking to build site · ${action.label}`, action.thought);
       return;
     }
 
-    this.setDetail(action.label);
+    this.setDetail(action.label, action.thought);
     if (this.actionCooldownSec > 0) return;
 
     this.engine.selectedDir = action.dir;
@@ -2732,12 +2904,14 @@ export class CapytorioStarterTutorialRunner {
       );
       this.machinesPlaced++;
       this.host.onMachinePlaced?.(action.gx, action.gz, action.machineType);
-      this.actionCooldownSec = 0.34;
+      this.actionCooldownSec = 0.4;
       this.advanceToNextAction();
     } else {
       this.status = 'paused';
       this.hasWalkTarget = false;
       this.actionDetail = `Build tile blocked (${res.reason ?? 'obstructed'}) — clear tile and Resume, or Take Over.`;
+      this.actionThought =
+        'Something is sitting on our planned build tile. Clear that obstacle and hit Resume, or click Take Over to build your own layout!';
       this.emitSnapshotNow();
     }
   }
@@ -2825,7 +2999,10 @@ export class CapytorioStarterTutorialRunner {
     // Resume from the first tile after startTile (startTile is already placed)
     this.beltDragStepIndex = startIdx + 1;
     this.dynamicBeltReroutes++;
-    this.setDetail(`Re-routing belt around obstacle · ${action.label}`);
+    this.setDetail(
+      `Re-routing belt around obstacle · ${action.label}`,
+      'Something is in the way of this belt line, so I am weaving cleanly around it or jumping underneath with an Underground belt without demolishing anything.'
+    );
     this.snapshotDirty = true;
     return true;
   }
@@ -2868,6 +3045,8 @@ export class CapytorioStarterTutorialRunner {
         this.status = 'paused';
         this.hasWalkTarget = false;
         this.actionDetail = `Underground belt tile blocked at (${tile.gx}, ${tile.gz}) — clear obstacle and Resume, or Take Over.`;
+        this.actionThought =
+          'This Underground belt spot is blocked. Clear the tile and Resume, or click Take Over to route it your way.';
         this.emitSnapshotNow();
         return;
       }
@@ -2887,12 +3066,20 @@ export class CapytorioStarterTutorialRunner {
 
       this.host.setSelectedTool?.('underground_belt');
       const arrived = this.setWalkGoalToGrid(tile.gx, tile.gz, 7.0, 'build');
+      const tunnelThought =
+        'Underground belts let items dive beneath crossing belts, pipes, or buildings and pop back up on the other side without mixing lanes!';
       if (!arrived) {
-        this.setDetail(`${action.label} · Underground belt (${this.beltDragStepIndex}/${path.length})`);
+        this.setDetail(
+          `${action.label} · Underground belt (${this.beltDragStepIndex}/${path.length})`,
+          tunnelThought
+        );
         return;
       }
 
-      this.setDetail(`${action.label} · placing Underground belt (${this.beltDragStepIndex + 1}/${path.length})`);
+      this.setDetail(
+        `${action.label} · placing Underground belt (${this.beltDragStepIndex + 1}/${path.length})`,
+        tunnelThought
+      );
       if (this.actionCooldownSec > 0) return;
 
       // Ensure the surface belt immediately feeding a tunnel entry faces straight into the entry hood!
@@ -2919,7 +3106,7 @@ export class CapytorioStarterTutorialRunner {
         this.host.onMachinePlaced?.(tile.gx, tile.gz, 'tunnel');
         this.beltDragSession = null; // Fresh surface drag resumes cleanly after underground belt exit
         this.beltDragStepIndex++;
-        this.actionCooldownSec = 0.2;
+        this.actionCooldownSec = 0.28;
         this.snapshotDirty = true;
       } else if (!this.tryDynamicBeltReroute(action)) {
         this.status = 'paused';
@@ -2996,7 +3183,9 @@ export class CapytorioStarterTutorialRunner {
         this.setDetail(
           stillQueued > 0
             ? `Pocket-crafting belts (${stillQueued} queued) · ${action.label} (${this.beltDragStepIndex}/${path.length})`
-            : `${action.label} (${this.beltDragStepIndex}/${path.length})`
+            : `${action.label} (${this.beltDragStepIndex}/${path.length})`,
+          action.thought ??
+            'Pocket-crafting Transport belts as we walk keeps the belt line moving smoothly without extra waiting.'
         );
         return;
       }
@@ -3005,11 +3194,11 @@ export class CapytorioStarterTutorialRunner {
     this.host.setSelectedTool?.('transport_belt');
     const arrived = this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build');
     if (!arrived) {
-      this.setDetail(`${action.label} (${this.beltDragStepIndex}/${path.length})`);
+      this.setDetail(`${action.label} (${this.beltDragStepIndex}/${path.length})`, action.thought);
       return;
     }
 
-    this.setDetail(`${action.label} (${this.beltDragStepIndex + 1}/${path.length})`);
+    this.setDetail(`${action.label} (${this.beltDragStepIndex + 1}/${path.length})`, action.thought);
     if (this.actionCooldownSec > 0) return;
 
     // Check if the previous tile is adjacent & was a surface belt; if not (e.g. just exited a tunnel or rerouted), start a fresh drag segment!
@@ -3058,7 +3247,7 @@ export class CapytorioStarterTutorialRunner {
         false
       );
       this.beltDragStepIndex++;
-      this.actionCooldownSec = 0.14;
+      this.actionCooldownSec = 0.13;
       this.snapshotDirty = true;
       return;
     }
@@ -3074,7 +3263,7 @@ export class CapytorioStarterTutorialRunner {
       this.host.onMachinePlaced?.(tile.gx, tile.gz, 'belt');
     }
     this.beltDragStepIndex++;
-    this.actionCooldownSec = 0.14;
+    this.actionCooldownSec = 0.13;
     this.snapshotDirty = true;
   }
 
@@ -3142,28 +3331,37 @@ export class CapytorioStarterTutorialRunner {
     }
     const arrived = this.setWalkGoalToGrid(gx + 1, gz + 1, 5.5, 'build');
     if (!arrived) {
-      this.setDetail('Walking to Steam engine');
+      this.setDetail(
+        'Walking to Steam engine',
+        'Heading over to drop starter Coal into the generator so power stays strong.'
+      );
       return;
     }
-    this.setDetail(label);
+    this.setDetail(
+      label,
+      'Loading Coal gets the generator spinning right away so every machine stays at 100% power.'
+    );
     if (this.actionCooldownSec > 0) return;
 
     this.engine.insertPocketFuelToGenerator(gx, gz, amount);
-    this.actionCooldownSec = 0.25;
+    this.actionCooldownSec = 0.28;
     this.advanceToNextAction();
   }
 
   private stepVerifyOutputAction(standTile: GridCoord, scaledDt: number): void {
+    const verifyThought =
+      'Every station is wired and running! Watch ore travel from drills to furnaces and through the Hub until Gears, Transport belts, Inserters, and Stone bricks fill their Iron chests.';
     const arrived = this.setWalkGoalToGrid(standTile.gx, standTile.gz, 2.5, 'view');
     if (!arrived) {
-      this.setDetail('Stepping back to inspect the running starter factory');
+      this.setDetail('Stepping back to inspect the running starter factory', verifyThought);
       return;
     }
 
     this.verifyElapsedSec += scaledDt;
     const prod = this.readProductionCounts();
     this.setDetail(
-      `Producing live · Gears ${prod.ironGear} · Belts ${prod.transportBelt} · Inserters ${prod.inserter}`
+      `Producing live · Gears ${prod.ironGear} · Belts ${prod.transportBelt} · Inserters ${prod.inserter}`,
+      verifyThought
     );
 
     const chests = this.plan?.outputChests;

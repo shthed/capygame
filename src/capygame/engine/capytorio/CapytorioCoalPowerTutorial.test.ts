@@ -30,11 +30,13 @@ import {
 } from './CapytorioCoalPowerTutorialPlanner';
 import fs from 'node:fs';
 import path from 'node:path';
+import { planStarterFactoryForEngine } from './CapytorioStarterTutorialPlanner';
 import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRunner';
 import {
   CapytorioStarterTutorialRunner,
   STARTER_TUTORIAL_SPEEDS,
   computeTutorialActionCooldownDt,
+  computeTutorialAutopilotWalkSpeed,
   computeTutorialReadingHoldSec,
   isComplexTutorialMachineType,
   isValidStarterTutorialSpeed,
@@ -558,13 +560,23 @@ test(
   }
 );
 
-test('Tutorial speed presets, calm 1x cooldown pacing, and complex-step reading pauses', () => {
+test('Tutorial speed presets, normal walking speed, child-friendly 1x placement pacing, and complex-step reading pauses', () => {
   assert.deepEqual([...STARTER_TUTORIAL_SPEEDS], [0.1, 0.5, 1, 2, 4]);
   for (const spd of [0.1, 0.5, 1, 2, 4]) {
     assert.equal(isValidStarterTutorialSpeed(spd), true);
   }
   assert.equal(isValidStarterTutorialSpeed(3), false);
   assert.equal(isValidStarterTutorialSpeed(0), false);
+
+  // Walking speed ALWAYS matches normal moveSpeed at <= 1x (never capped at 10.5 or slowed to a crawl),
+  // while scaling up cleanly for 2x / 4x fast-forward.
+  assert.equal(computeTutorialAutopilotWalkSpeed(10.5, 1), 10.5);
+  assert.equal(computeTutorialAutopilotWalkSpeed(24.8, 1), 24.8);
+  assert.equal(computeTutorialAutopilotWalkSpeed(24.8, 0.5), 24.8);
+  assert.equal(computeTutorialAutopilotWalkSpeed(24.8, 0.1), 24.8);
+  assert.equal(computeTutorialAutopilotWalkSpeed(18.0, 2), 36.0);
+  assert.equal(computeTutorialAutopilotWalkSpeed(18.0, 4), 72.0);
+  assert.equal(computeTutorialAutopilotWalkSpeed(Number.NaN, 1), 10.5);
 
   const dt = 0.1;
   const cd01 = computeTutorialActionCooldownDt(dt, 0.1);
@@ -573,34 +585,86 @@ test('Tutorial speed presets, calm 1x cooldown pacing, and complex-step reading 
   const cd2 = computeTutorialActionCooldownDt(dt, 2);
   const cd4 = computeTutorialActionCooldownDt(dt, 4);
 
-  // 1x is noticeably calmer (~3.2x slower cooldown drain) than 1:1 rapid stepping,
+  // 1x places buildings slowly and carefully (~5x slower cooldown drain than rapid bursts),
   // while 0.5x and 0.1x scale proportionally and 4x remains full speed for soak tests.
-  assert.ok(cd1 < dt * 0.4, `1x cooldown drain should be calm, got ${cd1}`);
+  assert.ok(cd1 <= dt * 0.25, `1x cooldown drain should be slow & child-friendly, got ${cd1}`);
   assert.ok(Math.abs(cd05 / cd1 - 0.5) < 1e-6);
   assert.ok(Math.abs(cd01 / cd1 - 0.1) < 1e-6);
   assert.ok(cd2 > cd1 && cd4 > cd2);
   assert.ok(Math.abs(cd4 - dt * 4) < 1e-6);
 
-  // Reading holds give players time on new phases & complex steps at <= 2x, and zero at 4x.
+  // Reading holds give players generous time on new phases & major building steps at <= 2x, and zero at 4x.
   const phaseHold1x = computeTutorialReadingHoldSec('new_phase', 1);
   const complexHold1x = computeTutorialReadingHoldSec('complex_step', 1);
-  assert.ok(phaseHold1x >= 2.0, `Expected >=2.0s reading hold on new phase at 1x, got ${phaseHold1x}`);
+  assert.ok(phaseHold1x >= 3.0, `Expected >=3.0s reading hold on new phase at 1x, got ${phaseHold1x}`);
   assert.ok(
-    complexHold1x >= 1.0 && complexHold1x < phaseHold1x,
-    `Expected moderate reading hold on complex step at 1x, got ${complexHold1x}`
+    complexHold1x >= 1.4 && complexHold1x < phaseHold1x,
+    `Expected deliberate reading hold on complex step at 1x, got ${complexHold1x}`
   );
   assert.equal(computeTutorialReadingHoldSec('new_phase', 4), 0);
   assert.equal(computeTutorialReadingHoldSec('complex_step', 4), 0);
 
-  // Complex machines trigger reading pauses while simple single belts do not.
-  assert.equal(isComplexTutorialMachineType('boiler'), true);
-  assert.equal(isComplexTutorialMachineType('steam_engine'), true);
-  assert.equal(isComplexTutorialMachineType('offshore_pump'), true);
-  assert.equal(isComplexTutorialMachineType('stone_furnace'), true);
+  // Complex machines trigger reading pauses for BOTH machine archetypes and canonical tool IDs,
+  // while simple single belts do not.
+  for (const kind of [
+    'drill',
+    'furnace',
+    'assembler',
+    'generator',
+    'boiler',
+    'splitter',
+    'tunnel',
+    'steam_engine',
+    'offshore_pump',
+    'stone_furnace',
+  ]) {
+    assert.equal(isComplexTutorialMachineType(kind), true, `Expected ${kind} to be a complex tutorial step`);
+  }
   assert.equal(isComplexTutorialMachineType('belt'), false);
 });
 
-test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, and Undo + Resume replay', () => {
+test('Both tutorials provide rich goal summaries and action design thoughts for every planned step', () => {
+  try {
+    const engine = createEngineForSeed(7005, 'default');
+    const starterRes = planStarterFactoryForEngine(engine);
+    assert.equal(starterRes.ok, true, `Starter plan failed: ${starterRes.reason}`);
+    assert.ok(starterRes.plan && starterRes.plan.phases.length >= 7);
+    for (const phase of starterRes.plan!.phases) {
+      assert.ok(
+        phase.summary.trim().length >= 35,
+        `Starter phase "${phase.title}" summary too short: "${phase.summary}"`
+      );
+      for (const act of phase.actions) {
+        assert.ok(
+          typeof act.thought === 'string' && act.thought.trim().length >= 30,
+          `Starter action "${act.label}" must include a detailed design thought`
+        );
+      }
+    }
+
+    const coalRes = planCoalPowerTutorialForEngine(engine);
+    assert.equal(coalRes.ok, true);
+    if (coalRes.ok) {
+      assert.ok(coalRes.plan.phases.length >= 6);
+      for (const phase of coalRes.plan.phases) {
+        assert.ok(
+          phase.summary.trim().length >= 35,
+          `Coal Power phase "${phase.title}" summary too short: "${phase.summary}"`
+        );
+        for (const act of phase.actions) {
+          assert.ok(
+            typeof act.thought === 'string' && act.thought.trim().length >= 30,
+            `Coal Power action "${act.label}" must include a detailed design thought`
+          );
+        }
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, actionThought, and Undo + Resume replay', () => {
   try {
     const engine = createEngineForSeed(7005, 'default');
     const hero = {
@@ -624,11 +688,15 @@ test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at
     const startSnap = runner.start();
     assert.equal(startSnap.status, 'running');
     assert.equal(runner.canUndoStep(), false);
+    assert.ok(
+      startSnap.actionThought.trim().length >= 30,
+      `Expected rich initial actionThought, got "${startSnap.actionThought}"`
+    );
 
-    // During the initial 1x reading hold (~2.4s), the runner pauses so the user can read the first step.
+    // During the initial 1x reading hold (~3.2s), the runner pauses so the user can read the first step.
     const initialMachines = engine.machines.size;
     for (let i = 0; i < 12; i++) {
-      stepAutopilot(engine, runner, hero, 0.05); // 0.6s elapsed < 2.4s reading hold
+      stepAutopilot(engine, runner, hero, 0.05); // 0.6s elapsed < 3.2s reading hold
     }
     assert.equal(
       engine.machines.size,
@@ -649,6 +717,10 @@ test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at
     assert.ok(
       typeof snapBeforeUndo.nextUndoStepLabel === 'string' && snapBeforeUndo.nextUndoStepLabel.length > 0,
       'Snapshot should expose a human-readable nextUndoStepLabel'
+    );
+    assert.ok(
+      snapBeforeUndo.actionThought.trim().length >= 25,
+      'Snapshot should maintain an explanatory actionThought during active building'
     );
 
     // Undo the last tutorial step: factory placement must revert and tutorial must pause cleanly.
@@ -676,7 +748,7 @@ test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at
   }
 });
 
-test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, and Undo + Resume replay', () => {
+test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold at 1x, actionThought, and Undo + Resume replay', () => {
   try {
     const engine = createEngineForSeed(7005, 'default');
     const hero = {
@@ -699,6 +771,10 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
     const startSnap = runner.start();
     assert.equal(startSnap.status, 'running');
     assert.equal(runner.canUndoStep(), false);
+    assert.ok(
+      startSnap.actionThought.trim().length >= 30,
+      `Expected rich Coal Power initial actionThought, got "${startSnap.actionThought}"`
+    );
 
     // Initial 1x reading hold before first placement.
     const initialMachines = engine.machines.size;
@@ -719,6 +795,10 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
     const countBeforeUndo = engine.machines.size;
     assert.ok(countBeforeUndo >= initialMachines + 2, `Expected >=2 coal power machines placed, got ${countBeforeUndo}`);
     assert.equal(runner.canUndoStep(), true);
+    assert.ok(
+      runner.getSnapshot().actionThought.trim().length >= 25,
+      'Coal Power snapshot should maintain explanatory actionThought while building'
+    );
 
     const undoRes = runner.undoLastStep();
     assert.equal(undoRes.ok, true, `Expected Coal Power tutorial undo to succeed: ${undoRes.label}`);
@@ -740,7 +820,7 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
   }
 });
 
-test('CapytorioTutorialDirectorBar & PlayStyleManager wire 0.1x/0.5x speeds and Undo step controls', () => {
+test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk speed, design thoughts, speeds & Undo controls', () => {
   const barPath = path.resolve(
     process.cwd(),
     'src/capygame/components/CapytorioTutorialDirectorBar.tsx'
@@ -749,13 +829,22 @@ test('CapytorioTutorialDirectorBar & PlayStyleManager wire 0.1x/0.5x speeds and 
   assert.ok(barSrc.includes('STARTER_TUTORIAL_SPEEDS'), 'Director bar must render STARTER_TUTORIAL_SPEEDS');
   assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector pill group');
   assert.ok(barSrc.includes('autopilot-undo-btn'), 'Director bar must expose Undo step button');
+  assert.ok(barSrc.includes('autopilot-action-thought'), 'Director bar must display Capybara design thought');
+  assert.ok(barSrc.includes('autopilot-phase-summary'), 'Director bar must display phase goal summary');
+  assert.ok(barSrc.includes('autopilot-notes-toggle'), 'Director bar must expose Why/Notes toggle');
 
   const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
   const ctrlPath = path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts');
-  const psmSrc = fs.readFileSync(psmPath, 'utf8') + '\n' + fs.readFileSync(ctrlPath, 'utf8');
+  const ctrlSrc = fs.readFileSync(ctrlPath, 'utf8');
+  const psmSrc = fs.readFileSync(psmPath, 'utf8') + '\n' + ctrlSrc;
   assert.ok(
     psmSrc.includes('tutorial.undoLastStep()'),
     'PlayStyleManager/CapytorioPlayController.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'
+  );
+  assert.ok(
+    ctrlSrc.includes('computeTutorialAutopilotWalkSpeed(moveSpeed, tutorialSimSpeed)') ||
+      ctrlSrc.includes('computeTutorialAutopilotWalkSpeed(\n              moveSpeed,\n              tutorialSimSpeed'),
+    'CapytorioPlayController must drive tutorial walking with computeTutorialAutopilotWalkSpeed(moveSpeed, tutorialSimSpeed)'
   );
 });
 

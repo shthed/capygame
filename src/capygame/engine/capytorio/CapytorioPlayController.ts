@@ -6,6 +6,7 @@ import { ProgressionService } from '../../services/ProgressionService';
 import {
   CAPYTORIO_WALK_HOME_STOP_RADIUS,
   computeCapytorioWalkSpeedForAltitude,
+  computeTutorialAutopilotWalkSpeed,
   resolveCapytorioWalkHomeTarget,
   setParkedOnGroundImmediate,
 } from '../UfoFlightSequence';
@@ -2691,8 +2692,10 @@ export class CapytorioPlayController {
           const dz = walkTarget.localZ - this.host.heroLocalPos.z;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.25) {
-            const baseWalkSpeed = Math.max(7.2, Math.min(moveSpeed, 10.5));
-            const autopilotWalkSpeed = baseWalkSpeed * Math.max(0.1, Math.min(4, tutorialSimSpeed));
+            const autopilotWalkSpeed = computeTutorialAutopilotWalkSpeed(
+              moveSpeed,
+              tutorialSimSpeed
+            );
             const stepDist = Math.min(dist, autopilotWalkSpeed * dt);
             this.host.heroLocalPos.x += (dx / dist) * stepDist;
             this.host.heroLocalPos.z += (dz / dist) * stepDist;
@@ -2701,7 +2704,7 @@ export class CapytorioPlayController {
             this.host.animateCapyLegs(
               this.host.heroCapy,
               dt,
-              14 * Math.max(0.25, Math.min(2.0, tutorialSimSpeed)),
+              14 * Math.max(1, Math.min(2.0, tutorialSimSpeed)),
               1
             );
           } else {

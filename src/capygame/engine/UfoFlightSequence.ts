@@ -606,6 +606,22 @@ export function computeCapytorioWalkSpeedForAltitude(
 }
 
 /**
+ * Computes Capytorio tutorial autopilot walking speed so walking always matches normal on-foot
+ * `moveSpeed` at `<= 1x` (including `0.1x` / `0.5x` slow-study placement speeds, zoomed-out
+ * altitude boosts, upgrades, and exoskeleton equipment) while scaling up on `2x` / `4x` fast-forward.
+ */
+export function computeTutorialAutopilotWalkSpeed(
+  normalMoveSpeed: number,
+  tutorialSpeed: number
+): number {
+  const safeNormal =
+    Number.isFinite(normalMoveSpeed) && normalMoveSpeed > 0 ? normalMoveSpeed : 10.5;
+  const speedMult =
+    Number.isFinite(tutorialSpeed) && tutorialSpeed > 1 ? Math.min(4, tutorialSpeed) : 1;
+  return safeNormal * speedMult;
+}
+
+/**
  * Returns true when zooming in to ground level while flying the UFO directly over the
  * Capytorio Home Landing Pad should automatically initiate touchdown.
  */
