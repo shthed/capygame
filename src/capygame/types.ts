@@ -269,6 +269,8 @@ export interface LiveModeTelemetry {
   anatomyLayerLabel?: string;
   anatomyHeartBpm?: number;
   pawMaxTempC?: number;
+  anatomyExplorerActive?: boolean;
+  anatomySelectedSubsystem?: import('./engine/physics/CapyAnatomyExplorerMath').AnatomySubsystemId;
 }
 
 export type AstrophysicsPaletteMode = 'natural' | 'hubble';

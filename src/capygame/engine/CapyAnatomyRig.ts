@@ -8,6 +8,7 @@ import {
   type AnatomyCutawayWeights,
   type CapySkeletalPose,
 } from './physics/CapySkeletalLocomotionSolver';
+import type { AnatomySubsystemHighlightWeights } from './physics/CapyAnatomyExplorerMath';
 
 interface LimbAnatomyNodes {
   skinUpper: THREE.Mesh;
@@ -1248,7 +1249,8 @@ export class CapyAnatomyRig {
   public update(
     dt: number,
     pose: CapySkeletalPose,
-    cutaway: AnatomyCutawayWeights
+    cutaway: AnatomyCutawayWeights,
+    highlight?: AnatomySubsystemHighlightWeights
   ): void {
     if (!this.attached) return;
 
@@ -1277,39 +1279,74 @@ export class CapyAnatomyRig {
     }
     if (!this.torsoAnatomyRoot.visible) this.setVisible(true);
 
-    // 2. Apply progressive anatomical layer opacities
+    const hHeart = highlight?.heartAlphaMult ?? 1;
+    const hLungs = highlight?.lungsAlphaMult ?? 1;
+    const hDig = highlight?.digestiveAlphaMult ?? 1;
+    const hBrain = highlight?.brainAlphaMult ?? 1;
+    const hNerves = highlight?.nervesAlphaMult ?? 1;
+
+    // 2. Apply progressive anatomical layer opacities & selective subsystem spotlight boosts
     this.skinMat.opacity = cutaway.skinOpacity;
+    this.skinMat.emissiveIntensity = 0.14 + (highlight?.skinBoost ?? 0) * 0.62;
     this.skinShellGroup.visible = cutaway.skinOpacity > 0.015;
 
     this.muscleMat.opacity = cutaway.muscleOpacity;
+    this.muscleMat.emissiveIntensity = 0.16 + (highlight?.muscleBoost ?? 0) * 0.65;
     this.torsoMusclesGroup.visible = cutaway.muscleOpacity > 0.015;
 
     this.tendonMat.opacity = cutaway.tendonOpacity;
+    this.tendonMat.emissiveIntensity = 0.14 + (highlight?.tendonBoost ?? 0) * 0.85;
     this.torsoTendonsGroup.visible = cutaway.tendonOpacity > 0.015;
 
     this.boneMat.opacity = cutaway.skeletonOpacity;
     this.boneMat.depthWrite = cutaway.skeletonOpacity > 0.65;
-    // Skull fades extra translucent at deep zoom so the living brain shines unmistakably
-    this.skullBoneMat.opacity = cutaway.skeletonOpacity * (cutaway.nervousOpacity > 0.6 ? 0.36 : 0.88);
+    this.boneMat.emissiveIntensity = 0.10 + (highlight?.skeletonBoost ?? 0) * 0.58;
+    // Skull fades extra translucent at deep zoom or when inspecting the brain
+    this.skullBoneMat.opacity =
+      cutaway.skeletonOpacity *
+      (highlight?.selectedSubsystem === 'brain'
+        ? 0.24
+        : cutaway.nervousOpacity > 0.6
+          ? 0.36
+          : 0.88);
+    this.skullBoneMat.emissiveIntensity = 0.10 + (highlight?.skeletonBoost ?? 0) * 0.45;
 
-    this.heartMat.opacity = cutaway.organsOpacity;
-    this.lungMat.opacity = cutaway.organsOpacity * 0.82;
-    this.diaphragmMat.opacity = cutaway.organsOpacity * 0.84;
-    this.liverMat.opacity = cutaway.organsOpacity * 0.92;
-    this.stomachMat.opacity = cutaway.organsOpacity * 0.90;
-    this.cecumMat.opacity = cutaway.organsOpacity * 0.88;
-    this.kidneyMat.opacity = cutaway.organsOpacity * 0.92;
+    this.heartMat.opacity = cutaway.organsOpacity * hHeart;
+    this.heartMat.depthWrite = this.heartMat.opacity > 0.65;
+    this.lungMat.opacity = cutaway.organsOpacity * 0.82 * hLungs;
+    this.lungMat.emissiveIntensity = 0.18 + (highlight?.lungsBoost ?? 0) * 0.72;
+    this.diaphragmMat.opacity = cutaway.organsOpacity * 0.84 * hLungs;
+    this.diaphragmMat.emissiveIntensity = 0.14 + (highlight?.lungsBoost ?? 0) * 0.58;
+    this.liverMat.opacity = cutaway.organsOpacity * 0.92 * hDig;
+    this.liverMat.depthWrite = this.liverMat.opacity > 0.65;
+    this.liverMat.emissiveIntensity = 0.16 + (highlight?.digestiveBoost ?? 0) * 0.62;
+    this.stomachMat.opacity = cutaway.organsOpacity * 0.90 * hDig;
+    this.stomachMat.depthWrite = this.stomachMat.opacity > 0.65;
+    this.stomachMat.emissiveIntensity = 0.12 + (highlight?.digestiveBoost ?? 0) * 0.68;
+    this.cecumMat.opacity = cutaway.organsOpacity * 0.88 * hDig;
+    this.cecumMat.depthWrite = this.cecumMat.opacity > 0.65;
+    this.cecumMat.emissiveIntensity = 0.12 + (highlight?.digestiveBoost ?? 0) * 0.65;
+    this.kidneyMat.opacity = cutaway.organsOpacity * 0.92 * hDig;
+    this.kidneyMat.depthWrite = this.kidneyMat.opacity > 0.65;
+    this.kidneyMat.emissiveIntensity = 0.14 + (highlight?.digestiveBoost ?? 0) * 0.62;
 
     this.arteryMat.opacity = cutaway.vascularOpacity;
+    this.arteryMat.depthWrite = this.arteryMat.opacity > 0.65;
+    this.arteryMat.emissiveIntensity = 0.42 + (highlight?.vascularBoost ?? 0) * 0.85;
     this.veinMat.opacity = cutaway.vascularOpacity;
+    this.veinMat.depthWrite = this.veinMat.opacity > 0.65;
+    this.veinMat.emissiveIntensity = 0.34 + (highlight?.vascularBoost ?? 0) * 0.82;
     this.bloodPulseMat.opacity = cutaway.vascularOpacity;
     this.vascularGroup.visible = cutaway.vascularOpacity > 0.015;
 
-    this.brainMat.opacity = cutaway.nervousOpacity;
-    this.nerveMat.opacity = cutaway.nervousOpacity;
-    this.nervePulseMat.opacity = cutaway.nervousOpacity;
-    this.brainGroup.visible = cutaway.nervousOpacity > 0.015;
-    this.nervousGroup.visible = cutaway.nervousOpacity > 0.015;
+    this.brainMat.opacity = cutaway.nervousOpacity * hBrain;
+    this.brainMat.depthWrite = this.brainMat.opacity > 0.65;
+    this.nerveMat.opacity = cutaway.nervousOpacity * hNerves;
+    this.nerveMat.depthWrite = this.nerveMat.opacity > 0.65;
+    this.nerveMat.emissiveIntensity = 0.55 + (highlight?.nervesBoost ?? 0) * 0.92;
+    this.nervePulseMat.opacity = cutaway.nervousOpacity * hNerves;
+    this.brainGroup.visible = cutaway.nervousOpacity * hBrain > 0.015;
+    this.nervousGroup.visible = cutaway.nervousOpacity * hNerves > 0.015;
 
     // 3. Animate Articulated Vertebral Column, Ribcage Breathing, Scapulae & Pelvis
     for (let v = 0; v < this.vertebrae.length; v++) {
@@ -1348,7 +1385,8 @@ export class CapyAnatomyRig {
     const heartScaleXZ = 1.0 + heartBeat * 0.14;
     const heartScaleY = 1.0 - heartBeat * 0.06;
     this.heartGroup.scale.set(heartScaleXZ, heartScaleY, heartScaleXZ);
-    this.heartMat.emissiveIntensity = 0.28 + heartBeat * 0.65;
+    this.heartMat.emissiveIntensity =
+      0.28 + heartBeat * 0.65 + (highlight?.heartBoost ?? 0) * 0.85;
 
     const lungInflate = 0.91 + pose.ribExpansion01 * 0.20;
     this.lungL.scale.set(lungInflate, 0.95 + pose.ribExpansion01 * 0.10, lungInflate);
@@ -1376,16 +1414,21 @@ export class CapyAnatomyRig {
       node.tendonUpper.scale.set(1.0 - t * 0.12, taut, 1.0 - t * 0.12);
       node.tendonLower.scale.set(1.0 - t * 0.12, taut, 1.0 - t * 0.12);
 
+      const showLimbBones = cutaway.skeletonOpacity > 0.015;
+      const showLimbNerves = cutaway.nervousOpacity * hNerves > 0.015;
       node.skinUpper.visible = cutaway.skinOpacity > 0.015;
       node.skinLower.visible = cutaway.skinOpacity > 0.015;
+      node.boneUpper.visible = showLimbBones;
+      node.boneLower.visible = showLimbBones;
+      node.bonePaw.visible = showLimbBones;
       node.muscleUpper.visible = cutaway.muscleOpacity > 0.015;
       node.muscleLower.visible = cutaway.muscleOpacity > 0.015;
       node.tendonUpper.visible = cutaway.tendonOpacity > 0.015;
       node.tendonLower.visible = cutaway.tendonOpacity > 0.015;
       node.vesselArtery.visible = cutaway.vascularOpacity > 0.015;
       node.vesselVein.visible = cutaway.vascularOpacity > 0.015;
-      node.nerveTrunk.visible = cutaway.nervousOpacity > 0.015;
-      node.nerveLower.visible = cutaway.nervousOpacity > 0.015;
+      node.nerveTrunk.visible = showLimbNerves;
+      node.nerveLower.visible = showLimbNerves;
     }
 
     // 6. Animate Flowing Arterial & Venous Blood Pulses (scaled by live heart BPM!)
@@ -1411,10 +1454,11 @@ export class CapyAnatomyRig {
     }
 
     // 7. Animate Brain Activity & Firing Action Potentials (motor commands + hot-paw pain reflexes!)
-    if (this.nervousGroup.visible) {
+    if (this.nervousGroup.visible || this.brainGroup.visible) {
       const urgency = pose.hotUrgency01;
       this.brainMat.emissive.copy(BRAIN_BASE_EMISSIVE).lerp(BRAIN_ALERT_EMISSIVE, urgency * 0.78);
-      this.brainMat.emissiveIntensity = 0.30 + pose.nerveActivity01 * 0.42 + heartBeat * 0.14;
+      this.brainMat.emissiveIntensity =
+        0.30 + pose.nerveActivity01 * 0.42 + heartBeat * 0.14 + (highlight?.brainBoost ?? 0) * 0.85;
       const brainBreath = 1.0 + heartBeat * 0.022;
       this.brainGroup.scale.setScalar(brainBreath);
 

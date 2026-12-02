@@ -98,7 +98,7 @@ Open `http://localhost:3000` in your browser.
 
 ```bash
 npm run lint                 # Strict TypeScript type-check
-npm run test:unit            # Deterministic unit tests (23 suites)
+npm run test:unit            # Deterministic unit tests (25 suites)
 npm run build                # Production bundle build into dist/
 npm run verify:playstore     # Manifest, asset, chunk budget, and cold-boot checks
 npm run test:game            # Headless Playwright 3D E2E suite
