@@ -133,6 +133,25 @@ import {
   type AnatomyCutawayWeights,
   type CapySkeletalSimState,
 } from './physics/CapySkeletalLocomotionSolver';
+import {
+  ANATOMY_CAMERA_MAX_RADIUS_M,
+  ANATOMY_CAMERA_MIN_RADIUS_M,
+  applyAnatomySubsystemHighlight,
+  createAnatomyCameraWorldPoseScratch,
+  createAnatomyHighlightScratch,
+  createCapyAnatomyCameraState,
+  exitAnatomyExplorer,
+  focusAnatomySubsystem,
+  orbitAnatomyCameraDelta,
+  panAnatomyCameraByMoveInput,
+  panAnatomyCameraScreenDelta,
+  stepAnatomyExplorerCamera,
+  zoomAnatomyCameraStep,
+  type AnatomyCameraWorldPose,
+  type AnatomySubsystemHighlightWeights,
+  type AnatomySubsystemId,
+  type CapyAnatomyCameraState,
+} from './physics/CapyAnatomyExplorerMath';
 import type { HeatPipeTileInfo, HeatPipeTileLookup } from './physics/HeatPipeFootAvoidance';
 import {
   GhostPoseScratch,
@@ -600,6 +619,7 @@ export interface GameEventCallbacks {
   onCapytorioChange?: (snap: CapytorioUiSnapshot) => void;
   onCapytorioFactorySaved?: (serialized: CapytorioSerializedState, immediate?: boolean) => void;
   onCapytorioStarterTutorialUpdate?: (snapshot: StarterTutorialSnapshot) => void;
+  onAnatomyExplorerStateChange?: (active: boolean, selectedSubsystem: AnatomySubsystemId) => void;
 }
 
 export class PlayStyleManager {
@@ -766,6 +786,23 @@ export class PlayStyleManager {
   private capytorioPlanetFadeActive: boolean = false;
   private readonly heroSkeletalState: CapySkeletalSimState = createCapySkeletalSimState();
   private readonly heroAnatomyCutaway: AnatomyCutawayWeights = createAnatomyCutawayScratch();
+  private readonly heroAnatomyCameraState: CapyAnatomyCameraState = createCapyAnatomyCameraState();
+  private readonly heroAnatomyHighlightScratch: AnatomySubsystemHighlightWeights =
+    createAnatomyHighlightScratch();
+  private readonly heroAnatomyCamPoseScratch: AnatomyCameraWorldPose =
+    createAnatomyCameraWorldPoseScratch();
+  private readonly heroAnatomySeedScratch = {
+    camX: 0,
+    camY: 0,
+    camZ: 0,
+    heroWx: 0,
+    heroWy: 0,
+    heroWz: 0,
+    heroYaw: 0,
+    heroScale: 1,
+  };
+  private anatomyPreExplorerCameraDist: number | null = null;
+  private anatomyPreExplorerCapytorioDist: number | null = null;
   private heroAnatomyRig: import('./CapyAnatomyRig').CapyAnatomyRig | null = null;
   private heroAnatomyLoading: boolean = false;
   private heroHotSizzleAudioCooldown: number = 0;
@@ -2676,6 +2713,7 @@ export class PlayStyleManager {
    */
   public enterOrbitFromAirFlight(manualZoomHandoff: boolean = false): boolean {
     if (this.ufoFlightState.phase !== 'air_flight') return false;
+    this.exitAnatomyExplorer(true);
     const siteId = this.ufoFlightState.site.id;
     const isCapytorio = siteId === 'capytorio';
     const liveEval = this.evaluateUfoLandingAt(
@@ -2868,6 +2906,7 @@ export class PlayStyleManager {
    * allowing infinite zoom-out all the way to the Multiverse and fast zoom-in right back to ground level.
    */
   private enterOrbitFromCapytorioWalk(manualZoomHandoff: boolean = true): boolean {
+    this.exitAnatomyExplorer(true);
     const zone = ZONE_LOCATIONS.capytorio;
     const pose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
     const chaseBaseDist = 11.4 * (this.settings.cameraDistance || 1.0);
@@ -2991,6 +3030,7 @@ export class PlayStyleManager {
    * remembering the exact Forest sub-mode so holding Zoom In returns seamlessly to ground level.
    */
   private enterOrbitFromForestWalk(targetLogMeters: number): void {
+    this.exitAnatomyExplorer(true);
     this.surfaceCameraOrbitReturnMode = 'forest_walk';
     this.surfaceCameraReturnSubMode =
       this.currentMode === 'capytorio' ? 'sanctuary' : this.currentMode;
@@ -3083,6 +3123,12 @@ export class PlayStyleManager {
     }
     if (this.isUfoSequenceActive()) return;
 
+    if (this.isAnatomyExplorerActive()) {
+      this.continuousZoomHoldElapsedSec += dt;
+      this.zoomAnatomyCamera(this.continuousZoomHoldDir * 1.45 * dt);
+      return;
+    }
+
     this.continuousZoomHoldElapsedSec += dt;
     const dir = this.continuousZoomHoldDir;
     const isCapytorioOblique =
@@ -3140,11 +3186,20 @@ export class PlayStyleManager {
       const minCapytorioDist = allowAirUfoOrbit
         ? CAPYTORIO_ZOOM_MIN_DIST
         : CAPYTORIO_ANATOMY_ZOOM_MIN_DIST;
-      this.capytorioObliqueZoomDist = THREE.MathUtils.clamp(
+      const clampedCapDist = THREE.MathUtils.clamp(
         nextDist,
         minCapytorioDist,
         CAPYTORIO_ORBIT_HANDOFF_DIST
       );
+      if (dir === 1 && !allowAirUfoOrbit && this.heroCapyBuilt) {
+        const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
+        const nextScaledDist = (clampedCapDist * CAPYTORIO_OBLIQUE_BASE_RADIUS_M) / heroScale;
+        if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+          this.engageAnatomyExplorerFromZoomIn(nextScaledDist);
+          return;
+        }
+      }
+      this.capytorioObliqueZoomDist = clampedCapDist;
       if (this.capytorioObliqueZoomDist <= 2.2) {
         const prec = this.capytorioObliqueZoomDist < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
         this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * prec) / prec;
@@ -3174,6 +3229,23 @@ export class PlayStyleManager {
       SURFACE_ANATOMY_ZOOM_MIN_DIST,
       SURFACE_ZOOM_ORBIT_THRESHOLD
     );
+    if (dir === 1 && !allowAirUfoOrbit && this.heroCapyBuilt) {
+      const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
+      const curCamDistToHero = Math.hypot(
+        this.camera.position.x - this.heroCapy.position.x,
+        this.camera.position.y - (this.heroCapy.position.y + 0.78 * heroScale),
+        this.camera.position.z - this.heroCapy.position.z
+      );
+      const ratio = curDist > 1e-4 ? clampedSurf / curDist : 1;
+      const nextScaledDist = Math.min(
+        (curCamDistToHero / heroScale) * ratio,
+        (clampedSurf * 13.2) / heroScale
+      );
+      if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+        this.engageAnatomyExplorerFromZoomIn(nextScaledDist);
+        return;
+      }
+    }
     const surfPrec = clampedSurf < SURFACE_ZOOM_MIN_DIST ? 1000 : 100;
     this.settings.cameraDistance = Math.round(clampedSurf * surfPrec) / surfPrec;
   }
@@ -3200,6 +3272,7 @@ export class PlayStyleManager {
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
     }
+    this.exitAnatomyExplorer(true);
     if (this.yuzuGhostRunActive) {
       this.yuzuGhostRunActive = false;
       this.yuzuGhostRunElapsedSec = 0;
@@ -3833,6 +3906,7 @@ export class PlayStyleManager {
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
     }
+    this.exitAnatomyExplorer(true);
     if (this.yuzuGhostRunActive) {
       this.yuzuGhostRunActive = false;
       this.yuzuGhostRunElapsedSec = 0;
@@ -4137,6 +4211,7 @@ export class PlayStyleManager {
    */
   public enterInfiniteZoom(targetLogMeters?: number, immediate: boolean = true): void {
     if (this.disposed) return;
+    this.exitAnatomyExplorer(true);
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
     }
@@ -4203,6 +4278,7 @@ export class PlayStyleManager {
     targetCoords?: { x: number; z: number; hasCoords?: boolean }
   ): void {
     if (this.disposed) return;
+    this.exitAnatomyExplorer(true);
     this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
@@ -4256,6 +4332,7 @@ export class PlayStyleManager {
     targetCoords?: { gx: number; gz: number; hasCoords?: boolean }
   ): void {
     if (this.disposed) return;
+    this.exitAnatomyExplorer(true);
     AudioService.updateCosmicAmbient(0, false);
     AudioService.updateReentryAudio(0, 0, false);
     AudioService.setAmbientMode('capytorio');
@@ -5345,6 +5422,7 @@ export class PlayStyleManager {
       isSurfaceVisible &&
       this.cosmicStage === 'playing' &&
       !this.seamlessZoomActive &&
+      !this.heroAnatomyCameraState.active &&
       this.currentMode === 'capytorio' &&
       this.getCapytorioCameraMode() === 'oblique' &&
       activeCapytorioAltRadius > 55;
@@ -5420,9 +5498,16 @@ export class PlayStyleManager {
             this.camera.position.z - this.heroCapy.position.z
           )
         : 10;
+      const nearRefDist =
+        this.heroAnatomyCameraState.active && !this.seamlessZoomActive
+          ? Math.min(
+              heroNearDist,
+              this.heroAnatomyCameraState.radiusM * Math.max(0.5, this.heroCapy?.scale.y || 1)
+            )
+          : heroNearDist;
       const desiredSurfaceNear =
-        !this.seamlessZoomActive && heroNearDist < 4.2
-          ? Math.max(0.012, Math.min(0.1, heroNearDist * 0.022))
+        !this.seamlessZoomActive && nearRefDist < 4.2
+          ? Math.max(0.012, Math.min(0.1, nearRefDist * 0.022))
           : 0.1;
       if (
         Math.abs(this.camera.far - farInfo.cameraFar) > 0.5 ||
@@ -6088,6 +6173,7 @@ export class PlayStyleManager {
   ) {
     if (this.disposed) return;
     if (stage !== 'playing') {
+      this.exitAnatomyExplorer(true);
       if (this.placementGhost.active) {
         this.cancelBuildingPlacementGhost(true);
       }
@@ -7763,6 +7849,7 @@ export class PlayStyleManager {
   }
 
   public updateCapytorioHoverFromNdc(ndcX: number, ndcY: number): void {
+    if (this.isAnatomyExplorerActive()) return;
     this.capytorioController?.updateCapytorioHoverFromNdc(ndcX, ndcY);
   }
 
@@ -7783,6 +7870,7 @@ export class PlayStyleManager {
   }
 
   public inspectCapytorioTile(gx: number, gz: number): void {
+    if (this.isAnatomyExplorerActive()) return;
     this.capytorioController?.inspectCapytorioTile(gx, gz);
   }
 
@@ -7791,6 +7879,7 @@ export class PlayStyleManager {
   }
 
   public mineCapytorioTileAt(gx: number, gz: number): CapytorioItemId | null {
+    if (this.isAnatomyExplorerActive()) return null;
     return this.capytorioController ? this.capytorioController.mineCapytorioTileAt(gx, gz) : null;
   }
 
@@ -7922,10 +8011,12 @@ export class PlayStyleManager {
   }
 
   public handleCapytorioPrimaryClick(ndcX: number, ndcY: number): { ok: boolean; message?: string; inspected?: boolean; openInspectorModal?: boolean } {
+    if (this.isAnatomyExplorerActive()) return { ok: false };
     return this.capytorioController ? this.capytorioController.handleCapytorioPrimaryClick(ndcX, ndcY) : { ok: false };
   }
 
   public handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean {
+    if (this.isAnatomyExplorerActive()) return false;
     return this.capytorioController ? this.capytorioController.handleCapytorioSecondaryClick(ndcX, ndcY) : false;
   }
 
@@ -10576,6 +10667,14 @@ export class PlayStyleManager {
       return;
     }
 
+    // Pause the outside world & freeze player locomotion while zoomed into 3D internal anatomy,
+    // keeping internal living physiology (heart, lungs, blood flow, nerve impulses) alive!
+    if (this.isAnatomyExplorerActive() && this.heroCapyBuilt) {
+      this.tickFrozenAnatomyExplorer(dt);
+      this.renderSceneFrame(rawFrameDt, tickStartMs);
+      return;
+    }
+
     // Tick ALL 5 minigame ecosystems simultaneously in the unified contiguous world,
     // plus active player physics & seamless overland district handover!
     this.profiler.startPhase('district_gameplay');
@@ -11171,12 +11270,18 @@ export class PlayStyleManager {
     const ufoCanEnterOrbit = this.ufoCanEnterOrbitCached;
     const ufoFlyingHome = this.ufoFlyingHomeActive || this.capytorioWalkHomeActive;
     const ufoAltitudeMeters = this.ufoAltitudeMetersCached;
+    const anatomyExplorerActive = this.isAnatomyExplorerActive();
+    const anatomySelectedSubsystem = anatomyExplorerActive
+      ? this.heroAnatomyCameraState.selectedSubsystem
+      : undefined;
     const anatomyLayerLabel =
       !this.seamlessZoomActive && this.heroAnatomyCutaway.active
         ? this.heroAnatomyCutaway.layerLabel
         : undefined;
     const anatomyHeartBpm =
-      anatomyLayerLabel ? Math.round(this.heroSkeletalState.pose.heartBpm) : undefined;
+      anatomyLayerLabel || anatomyExplorerActive
+        ? Math.round(this.heroSkeletalState.pose.heartBpm)
+        : undefined;
     const pawMaxTempC =
       this.currentMode === 'capytorio' && this.heroSkeletalState.events.maxPawTempC >= 110
         ? Math.round(this.heroSkeletalState.events.maxPawTempC)
@@ -11202,6 +11307,8 @@ export class PlayStyleManager {
         ufoAltitudeMeters,
         anatomyLayerLabel,
         anatomyHeartBpm,
+        anatomyExplorerActive,
+        anatomySelectedSubsystem,
       });
     } else if (this.currentMode === 'spore') {
       this.callbacks.onTelemetryUpdate({
@@ -11222,6 +11329,8 @@ export class PlayStyleManager {
         ufoAltitudeMeters,
         anatomyLayerLabel,
         anatomyHeartBpm,
+        anatomyExplorerActive,
+        anatomySelectedSubsystem,
       });
     } else if (this.currentMode === 'capytorio') {
       const snap = this.capytorioEngine?.getUiSnapshot();
@@ -11246,6 +11355,8 @@ export class PlayStyleManager {
         anatomyLayerLabel,
         anatomyHeartBpm,
         pawMaxTempC,
+        anatomyExplorerActive,
+        anatomySelectedSubsystem,
       });
     } else if (this.currentMode === 'runner') {
       this.callbacks.onTelemetryUpdate({
@@ -11264,6 +11375,10 @@ export class PlayStyleManager {
         ufoCanEnterOrbit,
         ufoFlyingHome,
         ufoAltitudeMeters,
+        anatomyLayerLabel,
+        anatomyHeartBpm,
+        anatomyExplorerActive,
+        anatomySelectedSubsystem,
       });
     } else if (this.currentMode === 'fallguys') {
       const pbLabel = this.yuzuBestGhostRun
@@ -11288,6 +11403,10 @@ export class PlayStyleManager {
         ufoCanEnterOrbit,
         ufoFlyingHome,
         ufoAltitudeMeters,
+        anatomyLayerLabel,
+        anatomyHeartBpm,
+        anatomyExplorerActive,
+        anatomySelectedSubsystem,
       });
     }
   }
@@ -11509,6 +11628,23 @@ export class PlayStyleManager {
 
     this.heroCapy.position.set(wx, wy, wz);
 
+    if (this.heroAnatomyCameraState.active && !this.seamlessZoomActive) {
+      const pose = stepAnatomyExplorerCamera(
+        this.heroAnatomyCameraState,
+        dt,
+        wx,
+        wy,
+        wz,
+        this.heroYaw,
+        this.heroCapy.scale.y || 1.0,
+        this.heroAnatomyCamPoseScratch
+      );
+      this.camera.position.set(pose.camX, pose.camY, pose.camZ);
+      _lookTarget.set(pose.lookX, pose.lookY, pose.lookZ);
+      this.camera.lookAt(_lookTarget);
+      return;
+    }
+
     const distScale = this.settings.cameraDistance || 1.0;
 
     if (this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique') {
@@ -11596,6 +11732,316 @@ export class PlayStyleManager {
       .catch(() => {
         this.heroAnatomyLoading = false;
       });
+  }
+
+  public isAnatomyExplorerActive(): boolean {
+    return (
+      !this.disposed &&
+      !this.seamlessZoomActive &&
+      this.cosmicStage === 'playing' &&
+      this.heroAnatomyCameraState.active
+    );
+  }
+
+  public getAnatomySelectedSubsystem(): AnatomySubsystemId {
+    return this.heroAnatomyCameraState.selectedSubsystem;
+  }
+
+  public focusAnatomySubsystem(
+    subsystemId: AnatomySubsystemId,
+    preserveSeededPose: boolean = false
+  ): boolean {
+    if (
+      this.disposed ||
+      this.seamlessZoomActive ||
+      this.cosmicStage !== 'playing' ||
+      !this.heroCapyBuilt ||
+      this.isUfoSequenceActive() ||
+      this.isUfoAirFlightActive()
+    ) {
+      return false;
+    }
+    const wasActive = this.heroAnatomyCameraState.active;
+    if (!wasActive) {
+      this.anatomyPreExplorerCameraDist = this.settings.cameraDistance ?? 1.0;
+      this.anatomyPreExplorerCapytorioDist = this.capytorioObliqueZoomDist;
+      const seed = this.heroAnatomySeedScratch;
+      seed.camX = this.camera.position.x;
+      seed.camY = this.camera.position.y;
+      seed.camZ = this.camera.position.z;
+      seed.heroWx = this.heroCapy.position.x;
+      seed.heroWy = this.heroLocalPos.y;
+      seed.heroWz = this.heroCapy.position.z;
+      seed.heroYaw = this.heroYaw;
+      seed.heroScale = this.heroCapy.scale.y || 1.0;
+      this.isJumping = false;
+      this.capytorioController?.clearCapytorioPointerHover();
+    }
+    this.ensureHeroAnatomyRigLoaded();
+    focusAnatomySubsystem(
+      this.heroAnatomyCameraState,
+      subsystemId,
+      wasActive ? undefined : this.heroAnatomySeedScratch,
+      preserveSeededPose
+    );
+    this.callbacks.onAnatomyExplorerStateChange?.(
+      true,
+      this.heroAnatomyCameraState.selectedSubsystem
+    );
+    this.emitTelemetry();
+    return true;
+  }
+
+  /**
+   * Auto-engages 3D Anatomy Explorer cleanly when surface zoom-in crosses below
+   * `ANATOMY_CAMERA_MAX_RADIUS_M` (2.75 m), preserving the player's current viewing angle
+   * without forcing the Organs menu drawer open.
+   */
+  private engageAnatomyExplorerFromZoomIn(nextScaledRadiusM: number): boolean {
+    if (this.isAnatomyExplorerActive()) return true;
+    const preCapDist = this.capytorioObliqueZoomDist;
+    const preCamDist = this.settings.cameraDistance ?? 1.0;
+    const entered = this.focusAnatomySubsystem('overview', true);
+    if (!entered) return false;
+    // Keep pre-crossing gameplay zoom so explicit Exit restores cleanly outside < 2.75 m
+    this.anatomyPreExplorerCapytorioDist = preCapDist;
+    this.anatomyPreExplorerCameraDist = preCamDist;
+    const clampedTarget = THREE.MathUtils.clamp(
+      nextScaledRadiusM,
+      ANATOMY_CAMERA_MIN_RADIUS_M,
+      ANATOMY_CAMERA_MAX_RADIUS_M - 0.05
+    );
+    this.heroAnatomyCameraState.targetRadiusM = clampedTarget;
+    return true;
+  }
+
+  /**
+   * Zero-GC frozen-world anatomy tick: keeps player locomotion and the outside world completely
+   * paused while stepping 3D orbit/pan/zoom (+ WASD camera pan) and animating living internal
+   * physiology (heart lub-dub, lungs/diaphragm breathing, blood flow, peristalsis, nerve pulses).
+   */
+  private tickFrozenAnatomyExplorer(dt: number): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.08);
+    // Optional WASD / Arrow camera pan in hero-local camera plane — NEVER moves the player!
+    if (Math.abs(this.moveInput.x) > 1e-4 || Math.abs(this.moveInput.z) > 1e-4) {
+      panAnatomyCameraByMoveInput(
+        this.heroAnatomyCameraState,
+        this.moveInput.x,
+        this.moveInput.z,
+        safeDt
+      );
+    }
+
+    const heroScale = this.heroCapy.scale.y || 1.0;
+    const camPose = stepAnatomyExplorerCamera(
+      this.heroAnatomyCameraState,
+      safeDt,
+      this.heroCapy.position.x,
+      this.heroLocalPos.y,
+      this.heroCapy.position.z,
+      this.heroYaw,
+      heroScale,
+      this.heroAnatomyCamPoseScratch
+    );
+    this.camera.position.set(camPose.camX, camPose.camY, camPose.camZ);
+    this.camera.lookAt(camPose.lookX, camPose.lookY, camPose.lookZ);
+
+    // Suppress trauma and ease FOV cleanly back to base while inspecting internal biology
+    if (this.cameraTrauma > 0) {
+      this.cameraTrauma = 0;
+    }
+    const baseFov = this.settings.fov || 58;
+    if (Math.abs(this.camera.fov - baseFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, baseFov, 8, safeDt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Keep living internal physiology animated (zero locomotion speed / zero hot-hop displacement)
+    const skel = this.heroSkeletalState;
+    const pose = skel.pose;
+    const bpm = Math.max(82, pose.heartBpm || 96);
+    skel.breathPhase = (skel.breathPhase + safeDt * 0.42 * Math.PI * 2) % (Math.PI * 2);
+    skel.peristalsisPhase = (skel.peristalsisPhase + safeDt * 1.45) % (Math.PI * 2);
+    skel.heartPhase = (skel.heartPhase + safeDt * (bpm / 60)) % 1.0;
+    const s1 = Math.exp(-Math.pow((skel.heartPhase - 0.14) / 0.055, 2));
+    const s2 = 0.58 * Math.exp(-Math.pow((skel.heartPhase - 0.34) / 0.048, 2));
+    pose.breathPhase = skel.breathPhase;
+    pose.ribExpansion01 = 0.5 + 0.5 * Math.sin(skel.breathPhase);
+    pose.heartBpm = bpm;
+    pose.heartPulse01 = Math.min(1, s1 + s2);
+    pose.peristalsisPhase = skel.peristalsisPhase;
+    this.updateHeroAnatomyCutawayAndRig(safeDt, pose, false);
+  }
+
+  public exitAnatomyExplorer(restorePreZoom: boolean = true): void {
+    if (!this.heroAnatomyCameraState.active) return;
+
+    const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
+    const isCapytorioOblique =
+      this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
+    const minSafeCapytorioZoom =
+      (ANATOMY_CAMERA_MAX_RADIUS_M * heroScale + 0.72) / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+
+    // Sync Forest/Chase camera angles to exiting anatomy angle so handoff never whips
+    this.surfaceCamYaw = this.heroYaw + this.heroAnatomyCameraState.yawRad + Math.PI;
+    this.surfaceCamPitch = THREE.MathUtils.clamp(
+      this.heroAnatomyCameraState.pitchRad,
+      -0.38,
+      1.18
+    );
+
+    if (isCapytorioOblique) {
+      if (restorePreZoom) {
+        this.capytorioObliqueZoomDist = Math.max(
+          minSafeCapytorioZoom,
+          this.anatomyPreExplorerCapytorioDist ?? 0.55
+        );
+      } else {
+        this.capytorioObliqueZoomDist = Math.max(
+          minSafeCapytorioZoom,
+          Math.min(this.capytorioObliqueZoomDist, minSafeCapytorioZoom + 0.02)
+        );
+      }
+      // Preserve pre-explorer Forest/Chase cameraDistance (>= 0.45) so Forest Games never inherits a 0.15 Capytorio oblique value
+      this.settings.cameraDistance = Math.max(
+        0.45,
+        this.anatomyPreExplorerCameraDist ?? this.settings.cameraDistance ?? 1.0
+      );
+    } else {
+      const scaleFactor = Math.max(1, (this.heroCapy?.scale.y || 1) * 0.7);
+      const safeForestFloor = Math.max(0.36, Math.min(0.85, 0.36 * scaleFactor));
+      if (restorePreZoom) {
+        this.settings.cameraDistance = Math.max(
+          safeForestFloor,
+          this.anatomyPreExplorerCameraDist ?? 1.0
+        );
+      } else {
+        this.settings.cameraDistance = safeForestFloor;
+      }
+    }
+
+    this.isJumping = false;
+    this.anatomyPreExplorerCameraDist = null;
+    this.anatomyPreExplorerCapytorioDist = null;
+    exitAnatomyExplorer(this.heroAnatomyCameraState);
+    this.callbacks.onAnatomyExplorerStateChange?.(false, 'overview');
+    this.emitTelemetry();
+  }
+
+  public orbitAnatomyCamera(deltaPxX: number, deltaPxY: number): void {
+    if (!this.isAnatomyExplorerActive()) return;
+    orbitAnatomyCameraDelta(this.heroAnatomyCameraState, deltaPxX, deltaPxY);
+  }
+
+  public panAnatomyCamera(deltaPxX: number, deltaPxY: number): void {
+    if (!this.isAnatomyExplorerActive()) return;
+    panAnatomyCameraScreenDelta(this.heroAnatomyCameraState, deltaPxX, deltaPxY);
+  }
+
+  public zoomAnatomyCamera(delta: number): number {
+    if (!this.isAnatomyExplorerActive()) {
+      const isCapytorioOblique =
+        this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
+      return isCapytorioOblique
+        ? this.capytorioObliqueZoomDist
+        : (this.settings.cameraDistance ?? 1.0);
+    }
+    const shouldExit = zoomAnatomyCameraStep(this.heroAnatomyCameraState, delta);
+    if (shouldExit) {
+      this.exitAnatomyExplorer(false);
+      const isCapytorioOblique =
+        this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
+      return isCapytorioOblique
+        ? this.capytorioObliqueZoomDist
+        : (this.settings.cameraDistance ?? 1.0);
+    }
+    return this.heroAnatomyCameraState.targetRadiusM;
+  }
+
+  private updateHeroAnatomyCutawayAndRig(
+    dt: number,
+    pose: CapySkeletalSimState['pose'],
+    useHeatPipeAvoidance: boolean
+  ): void {
+    const scale = this.heroCapy.scale.y || 1.0;
+    const camDistToHero = Math.hypot(
+      this.camera.position.x - this.heroCapy.position.x,
+      this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
+      this.camera.position.z - this.heroCapy.position.z
+    );
+    const explorerActive = !this.seamlessZoomActive && this.heroAnatomyCameraState.active;
+    if (!this.seamlessZoomActive && (camDistToHero < 4.5 || explorerActive)) {
+      this.ensureHeroAnatomyRigLoaded();
+    }
+    const scaledCamDist = camDistToHero / Math.max(0.5, scale);
+    const effectiveRevealDist = explorerActive
+      ? Math.min(scaledCamDist, this.heroAnatomyCameraState.radiusM)
+      : scaledCamDist;
+    evaluateAnatomyZoomReveal(
+      this.seamlessZoomActive ? 100 : effectiveRevealDist,
+      this.heroAnatomyCutaway
+    );
+    applyAnatomySubsystemHighlight(
+      this.heroAnatomyCutaway,
+      explorerActive ? this.heroAnatomyCameraState.selectedSubsystem : 'overview',
+      this.heroAnatomyCameraState.highlightPulseRad,
+      this.heroAnatomyHighlightScratch
+    );
+    if (this.heroAnatomyRig) {
+      this.heroAnatomyRig.update(
+        dt,
+        pose,
+        this.heroAnatomyCutaway,
+        this.heroAnatomyHighlightScratch
+      );
+    }
+
+    const anatomyActiveNow =
+      !this.seamlessZoomActive && (this.heroAnatomyCutaway.active || explorerActive);
+    const hotPawsNow =
+      useHeatPipeAvoidance && this.heroSkeletalState.events.maxPawTempC >= 110;
+    this.heroAnatomyTelemetryAccum += dt;
+    if (
+      anatomyActiveNow !== this.lastPublishedAnatomyActive ||
+      hotPawsNow !== this.lastPublishedHotPaws ||
+      ((anatomyActiveNow || hotPawsNow) && this.heroAnatomyTelemetryAccum >= 0.2)
+    ) {
+      this.heroAnatomyTelemetryAccum = 0;
+      this.lastPublishedAnatomyActive = anatomyActiveNow;
+      this.lastPublishedHotPaws = hotPawsNow;
+      this.emitTelemetry();
+    }
+  }
+
+  private tickHeroAnatomyOverlayForSubMode(dt: number): void {
+    if (!this.heroCapyBuilt) return;
+    const scale = this.heroCapy.scale.y || 1.0;
+    const camDistToHero = Math.hypot(
+      this.camera.position.x - this.heroCapy.position.x,
+      this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
+      this.camera.position.z - this.heroCapy.position.z
+    );
+    if (
+      !this.heroAnatomyCameraState.active &&
+      !this.heroAnatomyCutaway.active &&
+      (this.seamlessZoomActive || camDistToHero >= 4.5)
+    ) {
+      return;
+    }
+    const state = this.heroSkeletalState;
+    const pose = state.pose;
+    const bpm = Math.max(82, pose.heartBpm || 96);
+    state.breathPhase = (state.breathPhase + dt * 0.42 * Math.PI * 2) % (Math.PI * 2);
+    state.peristalsisPhase = (state.peristalsisPhase + dt * 1.45) % (Math.PI * 2);
+    state.heartPhase = (state.heartPhase + dt * (bpm / 60)) % 1.0;
+    const s1 = Math.exp(-Math.pow((state.heartPhase - 0.14) / 0.055, 2));
+    const s2 = 0.58 * Math.exp(-Math.pow((state.heartPhase - 0.34) / 0.048, 2));
+    pose.breathPhase = state.breathPhase;
+    pose.ribExpansion01 = 0.5 + 0.5 * Math.sin(state.breathPhase);
+    pose.heartBpm = bpm;
+    pose.heartPulse01 = Math.min(1, s1 + s2);
+    pose.peristalsisPhase = state.peristalsisPhase;
+    this.updateHeroAnatomyCutawayAndRig(dt, pose, false);
   }
 
   /**
@@ -11729,36 +12175,8 @@ export class PlayStyleManager {
       this.heroCapy.position.z = zone.z + this.heroLocalPos.z;
     }
 
-    // Progressive deep-zoom internal Capybara anatomy reveal (lazy-loaded on close approach)
-    const camDistToHero = Math.hypot(
-      this.camera.position.x - this.heroCapy.position.x,
-      this.camera.position.y - (this.heroCapy.position.y + 0.78 * scale),
-      this.camera.position.z - this.heroCapy.position.z
-    );
-    if (!this.seamlessZoomActive && camDistToHero < 4.5) {
-      this.ensureHeroAnatomyRigLoaded();
-    }
-    evaluateAnatomyZoomReveal(
-      this.seamlessZoomActive ? 100 : camDistToHero / Math.max(0.5, scale),
-      this.heroAnatomyCutaway
-    );
-    if (this.heroAnatomyRig) {
-      this.heroAnatomyRig.update(dt, pose, this.heroAnatomyCutaway);
-    }
-
-    const anatomyActiveNow = !this.seamlessZoomActive && this.heroAnatomyCutaway.active;
-    const hotPawsNow = useHeatPipeAvoidance && ev.maxPawTempC >= 110;
-    this.heroAnatomyTelemetryAccum += dt;
-    if (
-      anatomyActiveNow !== this.lastPublishedAnatomyActive ||
-      hotPawsNow !== this.lastPublishedHotPaws ||
-      ((anatomyActiveNow || hotPawsNow) && this.heroAnatomyTelemetryAccum >= 0.2)
-    ) {
-      this.heroAnatomyTelemetryAccum = 0;
-      this.lastPublishedAnatomyActive = anatomyActiveNow;
-      this.lastPublishedHotPaws = hotPawsNow;
-      this.emitTelemetry();
-    }
+    // Progressive deep-zoom internal Capybara anatomy reveal & 3D subsystem spotlighting
+    this.updateHeroAnatomyCutawayAndRig(dt, pose, useHeatPipeAvoidance);
 
     // Suppress unused helper lint while keeping reset ready for teleports
     void FOOT_FL;
@@ -13487,6 +13905,7 @@ export class PlayStyleManager {
     }
 
     this.updateWorldHeroAndCamera(dt, 7.5 + heroScale * 2.2, 11.0 + heroScale * 1.8);
+    this.tickHeroAnatomyOverlayForSubMode(dt);
   }
 
   /**
@@ -13730,7 +14149,7 @@ export class PlayStyleManager {
     const wz = zone.z + this.heroLocalPos.z;
     this.heroCapy.position.set(wx, this.heroLocalPos.y, wz);
 
-    if (onBoostTrack) {
+    if (onBoostTrack && !this.heroAnatomyCameraState.active) {
       const distScale = this.settings.cameraDistance || 1.0;
       const camX = this.settings.cameraFollowBehind ? wx : zone.x + this.heroLocalPos.x * 0.45;
       this.camera.position.set(camX, 5.4 * distScale, wz + 9.8 * distScale);
@@ -13738,6 +14157,7 @@ export class PlayStyleManager {
     } else {
       this.updateWorldHeroAndCamera(dt, 6.2, 10.2);
     }
+    this.tickHeroAnatomyOverlayForSubMode(dt);
 
     // Gate collisions
     const rCfg = this.proceduralConfig.districts.runner;
@@ -14026,6 +14446,7 @@ export class PlayStyleManager {
     }
 
     this.updateWorldHeroAndCamera(dt, 6.2, 10.2);
+    this.tickHeroAnatomyOverlayForSubMode(dt);
   }
 
   // ============================================================================
@@ -15595,6 +16016,9 @@ export class PlayStyleManager {
     if (this.isVesselFlying()) {
       return this.adjustVesselThrottle(delta, false);
     }
+    if (this.isAnatomyExplorerActive()) {
+      return this.zoomAnatomyCamera(delta);
+    }
     const isCapytorioOblique =
       this.cosmicStage === 'playing' &&
       this.currentMode === 'capytorio' &&
@@ -15650,6 +16074,21 @@ export class PlayStyleManager {
       if (this.capytorioAirDescentCoastLogVel !== 0) {
         this.capytorioAirDescentCoastLogVel = 0;
       }
+      if (
+        delta > 0 &&
+        this.cosmicStage === 'playing' &&
+        !this.seamlessZoomActive &&
+        !allowAirUfoOrbit &&
+        this.heroCapyBuilt
+      ) {
+        const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
+        const nextScaledDist = (step.nextDistance * CAPYTORIO_OBLIQUE_BASE_RADIUS_M) / heroScale;
+        if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+          if (this.engageAnatomyExplorerFromZoomIn(nextScaledDist)) {
+            return this.heroAnatomyCameraState.targetRadiusM;
+          }
+        }
+      }
       this.capytorioObliqueZoomDist = step.nextDistance;
       if (step.nextDistance <= 2.2) {
         const prec = step.nextDistance < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
@@ -15657,6 +16096,30 @@ export class PlayStyleManager {
         ProgressionService.saveSettings(this.settings);
       }
       return this.capytorioObliqueZoomDist;
+    }
+    if (
+      delta > 0 &&
+      this.cosmicStage === 'playing' &&
+      !this.seamlessZoomActive &&
+      !allowAirUfoOrbit &&
+      this.heroCapyBuilt
+    ) {
+      const heroScale = Math.max(0.5, this.heroCapy?.scale.y || 1.0);
+      const curCamDistToHero = Math.hypot(
+        this.camera.position.x - this.heroCapy.position.x,
+        this.camera.position.y - (this.heroCapy.position.y + 0.78 * heroScale),
+        this.camera.position.z - this.heroCapy.position.z
+      );
+      const ratio = curDist > 1e-4 ? step.nextDistance / curDist : 1;
+      const nextScaledDist = Math.min(
+        (curCamDistToHero / heroScale) * ratio,
+        (step.nextDistance * 13.2) / heroScale
+      );
+      if (nextScaledDist < ANATOMY_CAMERA_MAX_RADIUS_M) {
+        if (this.engageAnatomyExplorerFromZoomIn(nextScaledDist)) {
+          return this.heroAnatomyCameraState.targetRadiusM;
+        }
+      }
     }
     this.settings.cameraDistance = step.nextDistance;
     this.updateSettings(this.settings);
@@ -15689,10 +16152,12 @@ export class PlayStyleManager {
     this.prevHeroWorldX = wx;
     this.prevHeroWorldZ = wz;
 
-    // 1. Velocity-Reactive Dynamic Camera FOV (+0° to +5.4° smoothly damped)
+    // 1. Velocity-Reactive Dynamic Camera FOV (+0° to +5.4° smoothly damped; steady in Anatomy Explorer)
     const baseFov = this.settings.fov || 58;
     const totalSpeed = Math.hypot(planarSpeed, this.heroVelocity.y * 0.55);
-    const targetFovBoost = THREE.MathUtils.clamp((totalSpeed - 3.5) * 0.42, 0, 5.4);
+    const targetFovBoost = this.heroAnatomyCameraState.active
+      ? 0
+      : THREE.MathUtils.clamp((totalSpeed - 3.5) * 0.42, 0, 5.4);
     this.dynamicFovOffset = THREE.MathUtils.lerp(
       this.dynamicFovOffset,
       targetFovBoost,
@@ -15704,12 +16169,14 @@ export class PlayStyleManager {
       this.camera.updateProjectionMatrix();
     }
 
-    // 2. Quadratic Trauma Screen-Shake (Squirrel Eiserloh GDC trauma^2 decay)
+    // 2. Quadratic Trauma Screen-Shake (Squirrel Eiserloh GDC trauma^2 decay; steady in Anatomy Explorer)
     if (this.cameraTrauma > 0.001) {
-      this.cameraShakePhase += dt * 38.0;
-      const shakeMag = this.cameraTrauma * this.cameraTrauma * 0.24;
-      this.camera.position.x += Math.sin(this.cameraShakePhase * 1.13) * shakeMag;
-      this.camera.position.y += Math.cos(this.cameraShakePhase * 1.71) * shakeMag * 0.85;
+      if (!this.heroAnatomyCameraState.active) {
+        this.cameraShakePhase += dt * 38.0;
+        const shakeMag = this.cameraTrauma * this.cameraTrauma * 0.24;
+        this.camera.position.x += Math.sin(this.cameraShakePhase * 1.13) * shakeMag;
+        this.camera.position.y += Math.cos(this.cameraShakePhase * 1.71) * shakeMag * 0.85;
+      }
       this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 1.85);
     }
 

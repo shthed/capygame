@@ -18,6 +18,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
   ],
   universe: [
+    'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts',
     'src/capygame/engine/UniverseAndGpuMath.test.ts',
     'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
     'src/capygame/engine/forestMicroSpecimens.test.ts',
@@ -88,6 +89,7 @@ export function selectTestSuitesForFiles(changedFiles) {
         add('src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts');
         add('src/capygame/engine/UniverseAndGpuMath.test.ts');
         add('src/capygame/services/SaveAndCloudSync.test.ts');
+        add('src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts');
       }
       if (file === 'package.json' || file === 'twa-manifest.json') {
         add('src/capygame/engine/TutorialCatalog.test.ts');
@@ -204,7 +206,8 @@ export function selectTestSuitesForFiles(changedFiles) {
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/services/SaveAndCloudSync.test.ts',
         'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
-        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts'
+        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
+        'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );
       continue;
     }
@@ -235,7 +238,8 @@ export function selectTestSuitesForFiles(changedFiles) {
       add(
         'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
-        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts'
+        'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
+        'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );
       continue;
     }
@@ -262,7 +266,15 @@ export function selectTestSuitesForFiles(changedFiles) {
       add(
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
-        'src/capygame/engine/UniverseAndGpuMath.test.ts'
+        'src/capygame/engine/UniverseAndGpuMath.test.ts',
+        'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
+      );
+      continue;
+    }
+    if (file.includes('CapyOrgansMenu') || file.includes('TelemetryReadout')) {
+      add(
+        'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts',
+        'src/capygame/services/ProgressionAndPhysics.test.ts'
       );
       continue;
     }

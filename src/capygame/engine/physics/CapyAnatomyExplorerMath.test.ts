@@ -1,0 +1,772 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ANATOMY_CAMERA_MAX_PITCH_RAD,
+  ANATOMY_CAMERA_MAX_RADIUS_M,
+  ANATOMY_CAMERA_MIN_PITCH_RAD,
+  ANATOMY_CAMERA_MIN_RADIUS_M,
+  ANATOMY_PAN_MAX_X,
+  ANATOMY_PAN_MAX_Y,
+  ANATOMY_PAN_MAX_Z,
+  ANATOMY_PAN_MIN_X,
+  ANATOMY_PAN_MIN_Y,
+  ANATOMY_PAN_MIN_Z,
+  ANATOMY_SUBSYSTEM_SPECS,
+  applyAnatomySubsystemHighlight,
+  createAnatomyCameraWorldPoseScratch,
+  createAnatomyHighlightScratch,
+  createCapyAnatomyCameraState,
+  exitAnatomyExplorer,
+  focusAnatomySubsystem,
+  getAnatomySubsystemSpec,
+  orbitAnatomyCameraDelta,
+  panAnatomyCameraByMoveInput,
+  panAnatomyCameraScreenDelta,
+  stepAnatomyExplorerCamera,
+  zoomAnatomyCameraStep,
+  type AnatomySubsystemId,
+} from './CapyAnatomyExplorerMath';
+import {
+  createAnatomyCutawayScratch,
+  evaluateAnatomyZoomReveal,
+} from './CapySkeletalLocomotionSolver';
+
+test('Test 1: ANATOMY_SUBSYSTEM_SPECS catalog covers all 11 subsystems within valid bounds', () => {
+  const expectedIds: AnatomySubsystemId[] = [
+    'overview',
+    'brain',
+    'nervous',
+    'heart',
+    'lungs',
+    'vascular',
+    'digestive',
+    'skeleton',
+    'muscles',
+    'tendons',
+    'skin',
+  ];
+  assert.equal(ANATOMY_SUBSYSTEM_SPECS.length, 11);
+  const seen = new Set<string>();
+  for (const spec of ANATOMY_SUBSYSTEM_SPECS) {
+    assert.ok(!seen.has(spec.id), `duplicate subsystem id ${spec.id}`);
+    seen.add(spec.id);
+    assert.ok(spec.focusX >= ANATOMY_PAN_MIN_X && spec.focusX <= ANATOMY_PAN_MAX_X);
+    assert.ok(spec.focusY >= ANATOMY_PAN_MIN_Y && spec.focusY <= ANATOMY_PAN_MAX_Y);
+    assert.ok(spec.focusZ >= ANATOMY_PAN_MIN_Z && spec.focusZ <= ANATOMY_PAN_MAX_Z);
+    assert.ok(
+      spec.idealPitchRad >= ANATOMY_CAMERA_MIN_PITCH_RAD &&
+        spec.idealPitchRad <= ANATOMY_CAMERA_MAX_PITCH_RAD
+    );
+    assert.ok(
+      spec.idealRadiusM >= ANATOMY_CAMERA_MIN_RADIUS_M &&
+        spec.idealRadiusM <= ANATOMY_CAMERA_MAX_RADIUS_M
+    );
+    assert.match(spec.accentHex, /^#[0-9a-fA-F]{6}$/);
+    assert.ok(spec.label.length > 0 && spec.shortLabel.length > 0 && spec.description.length > 0);
+  }
+  for (const id of expectedIds) {
+    assert.equal(getAnatomySubsystemSpec(id).id, id);
+  }
+  assert.equal(
+    getAnatomySubsystemSpec('unknown_subsystem' as AnatomySubsystemId).id,
+    'overview'
+  );
+});
+
+test('Test 2: focusAnatomySubsystem seeds cleanly from live world camera and preserves coords across organ transitions', () => {
+  const state = createCapyAnatomyCameraState();
+  const pose = createAnatomyCameraWorldPoseScratch();
+
+  // Place live gameplay camera 14m away from a rotated, scaled Capybara
+  const heroWx = 12.5;
+  const heroWy = 1.4;
+  const heroWz = -8.2;
+  const heroYaw = 0.85;
+  const heroScale = 1.35;
+  const camX = heroWx + 10.2;
+  const camY = heroWy + 6.4;
+  const camZ = heroWz - 7.8;
+
+  focusAnatomySubsystem(state, 'heart', {
+    camX,
+    camY,
+    camZ,
+    heroWx,
+    heroWy,
+    heroWz,
+    heroYaw,
+    heroScale,
+  });
+
+  assert.equal(state.active, true);
+  assert.equal(state.selectedSubsystem, 'heart');
+  assert.ok(
+    state.radiusM > 5.5 && state.radiusM <= 120.0,
+    `expected seeded radius > 5.5m for seamless gameplay fly-in, got ${state.radiusM}`
+  );
+
+  // Verify direct dt = 0 evaluation reproduces the exact live world camera (< 1e-6m) WITHOUT freezing targets or mutating spherical state
+  const seededYawBefore = state.yawRad;
+  const seededPitchBefore = state.pitchRad;
+  const seededRadiusBefore = state.radiusM;
+  const seededPanXBefore = state.panX;
+  const seededPanYBefore = state.panY;
+  const seededPanZBefore = state.panZ;
+  const seededPulseBefore = state.highlightPulseRad;
+  stepAnatomyExplorerCamera(state, 0, heroWx, heroWy, heroWz, heroYaw, heroScale, pose);
+  assert.ok(Math.abs(pose.camX - camX) < 1e-6, `dt=0 camX jump: ${pose.camX} vs ${camX}`);
+  assert.ok(Math.abs(pose.camY - camY) < 1e-6, `dt=0 camY jump: ${pose.camY} vs ${camY}`);
+  assert.ok(Math.abs(pose.camZ - camZ) < 1e-6, `dt=0 camZ jump: ${pose.camZ} vs ${camZ}`);
+  assert.equal(state.yawRad, seededYawBefore);
+  assert.equal(state.pitchRad, seededPitchBefore);
+  assert.equal(state.radiusM, seededRadiusBefore);
+  assert.equal(state.panX, seededPanXBefore);
+  assert.equal(state.panY, seededPanYBefore);
+  assert.equal(state.panZ, seededPanZBefore);
+  assert.equal(state.highlightPulseRad, seededPulseBefore);
+
+  // Capytorio default 26.0m and 2x zoomed-out 52.0m oblique views also seed with < 1e-6m dt=0 error
+  for (const obliqueDist of [26.0, 52.0]) {
+    const capyState = createCapyAnatomyCameraState();
+    const obliqueCamX = heroWx + obliqueDist * 0.55;
+    const obliqueCamY = heroWy + obliqueDist * 0.62;
+    const obliqueCamZ = heroWz + obliqueDist * 0.56;
+    focusAnatomySubsystem(capyState, 'lungs', {
+      camX: obliqueCamX,
+      camY: obliqueCamY,
+      camZ: obliqueCamZ,
+      heroWx,
+      heroWy,
+      heroWz,
+      heroYaw,
+      heroScale: 1.0,
+    });
+    stepAnatomyExplorerCamera(capyState, 0, heroWx, heroWy, heroWz, heroYaw, 1.0, pose);
+    assert.ok(
+      Math.abs(pose.camX - obliqueCamX) < 1e-6 &&
+        Math.abs(pose.camY - obliqueCamY) < 1e-6 &&
+        Math.abs(pose.camZ - obliqueCamZ) < 1e-6,
+      `Capytorio ${obliqueDist}m seed jumped at dt=0: got (${pose.camX}, ${pose.camY}, ${pose.camZ})`
+    );
+  }
+
+  // First real damped frame (16ms) flies smoothly inward without snapping directly to target
+  const seededRadius = state.radiusM;
+  stepAnatomyExplorerCamera(state, 1 / 60, heroWx, heroWy, heroWz, heroYaw, heroScale, pose);
+  assert.ok(
+    pose.effectiveRadiusM < seededRadius &&
+      pose.effectiveRadiusM > state.targetRadiusM,
+    `expected smooth inward fly-in between ${state.targetRadiusM} and ${seededRadius}, got ${pose.effectiveRadiusM}`
+  );
+
+  // Switching to brain while active preserves current smoothed coordinates and updates only targets
+  const prevYaw = state.yawRad;
+  const prevRadius = state.radiusM;
+  focusAnatomySubsystem(state, 'brain', {
+    camX: 999,
+    camY: 999,
+    camZ: 999,
+    heroWx: 0,
+    heroWy: 0,
+    heroWz: 0,
+    heroYaw: 0,
+    heroScale: 1,
+  });
+  assert.equal(state.selectedSubsystem, 'brain');
+  assert.equal(state.yawRad, prevYaw);
+  assert.equal(state.radiusM, prevRadius);
+  assert.equal(state.targetRadiusM, getAnatomySubsystemSpec('brain').idealRadiusM);
+
+  // Extreme seed values clamp safely (including tiny heroScale < 0.5)
+  const extreme = createCapyAnatomyCameraState();
+  focusAnatomySubsystem(extreme, 'overview', {
+    camX: 0,
+    camY: 500,
+    camZ: 0,
+    heroWx: 0,
+    heroWy: 0,
+    heroWz: 0,
+    heroYaw: 0,
+    heroScale: 0.1,
+  });
+  assert.equal(extreme.radiusM, 120.0);
+  assert.equal(extreme.pitchRad, ANATOMY_CAMERA_MAX_PITCH_RAD);
+
+  // Exiting resets active & selectedSubsystem cleanly
+  exitAnatomyExplorer(state);
+  assert.equal(state.active, false);
+  assert.equal(state.selectedSubsystem, 'overview');
+});
+
+test('Test 3: orbitAnatomyCameraDelta enforces pitch bounds and ignores NaN/Infinity inputs', () => {
+  const state = createCapyAnatomyCameraState();
+  const initialYaw = state.targetYawRad;
+  const initialPitch = state.targetPitchRad;
+
+  orbitAnatomyCameraDelta(state, 100, 40, 0.01);
+  assert.ok(Math.abs(state.targetYawRad - (initialYaw - 1.0)) < 1e-9);
+  assert.ok(Math.abs(state.targetPitchRad - (initialPitch + 0.4)) < 1e-9);
+
+  orbitAnatomyCameraDelta(state, 0, 10000, 0.01);
+  assert.equal(state.targetPitchRad, ANATOMY_CAMERA_MAX_PITCH_RAD);
+
+  orbitAnatomyCameraDelta(state, 0, -10000, 0.01);
+  assert.equal(state.targetPitchRad, ANATOMY_CAMERA_MIN_PITCH_RAD);
+
+  const snapYaw = state.targetYawRad;
+  const snapPitch = state.targetPitchRad;
+  orbitAnatomyCameraDelta(state, Number.NaN, 10);
+  orbitAnatomyCameraDelta(state, 10, Number.POSITIVE_INFINITY);
+  orbitAnatomyCameraDelta(state, Number.NEGATIVE_INFINITY, 0);
+  assert.equal(state.targetYawRad, snapYaw);
+  assert.equal(state.targetPitchRad, snapPitch);
+});
+
+test('Test 4: panAnatomyCameraScreenDelta uses orthogonal camera basis, radius scaling, envelope clamping & NaN safety', () => {
+  const state = createCapyAnatomyCameraState();
+  state.yawRad = 0;
+  state.pitchRad = 0;
+  state.radiusM = 1.0;
+  state.targetPanX = 0;
+  state.targetPanY = 0.78;
+  state.targetPanZ = 0;
+
+  // At yaw=0, pitch=0: dragging right (+dx) moves focus left (-X), dragging down (+dy) moves focus up (+Y)
+  panAnatomyCameraScreenDelta(state, 50, 25, 0.002);
+  assert.ok(state.targetPanX < 0, 'dragging right should pan focus in -X (grab-the-model)');
+  assert.ok(state.targetPanY > 0.78, 'dragging down should pan focus in +Y');
+
+  // At yaw=PI/2: camera sits at +X looking toward origin, so screen-right maps to -Z, dragging right moves focus +Z
+  state.yawRad = Math.PI / 2;
+  state.targetPanX = 0;
+  state.targetPanZ = 0;
+  panAnatomyCameraScreenDelta(state, 50, 0, 0.002);
+  assert.ok(Math.abs(state.targetPanX) < 1e-9);
+  assert.ok(state.targetPanZ > 0, 'at yaw=PI/2 dragging right should shift focus along +Z');
+
+  // Radius proportionality with 0.28 floor
+  const smallState = createCapyAnatomyCameraState();
+  smallState.yawRad = 0;
+  smallState.pitchRad = 0;
+  smallState.radiusM = 0.26;
+  smallState.targetPanX = 0;
+  panAnatomyCameraScreenDelta(smallState, 10, 0, 0.002);
+  const largeState = createCapyAnatomyCameraState();
+  largeState.yawRad = 0;
+  largeState.pitchRad = 0;
+  largeState.radiusM = 2.0;
+  largeState.targetPanX = 0;
+  panAnatomyCameraScreenDelta(largeState, 10, 0, 0.002);
+  assert.ok(Math.abs(largeState.targetPanX) > Math.abs(smallState.targetPanX) * 5);
+
+  // Strict clamping inside body envelope
+  panAnatomyCameraScreenDelta(state, 100000, 100000, 0.01);
+  assert.ok(state.targetPanX >= ANATOMY_PAN_MIN_X && state.targetPanX <= ANATOMY_PAN_MAX_X);
+  assert.ok(state.targetPanY >= ANATOMY_PAN_MIN_Y && state.targetPanY <= ANATOMY_PAN_MAX_Y);
+  assert.ok(state.targetPanZ >= ANATOMY_PAN_MIN_Z && state.targetPanZ <= ANATOMY_PAN_MAX_Z);
+
+  // NaN / Infinity safety
+  const px = state.targetPanX;
+  const py = state.targetPanY;
+  const pz = state.targetPanZ;
+  panAnatomyCameraScreenDelta(state, Number.NaN, 10);
+  panAnatomyCameraScreenDelta(state, 10, Number.POSITIVE_INFINITY);
+  assert.equal(state.targetPanX, px);
+  assert.equal(state.targetPanY, py);
+  assert.equal(state.targetPanZ, pz);
+});
+
+test('Test 5: zoomAnatomyCameraStep clamps min radius and signals gameplay handoff past max radius', () => {
+  const state = createCapyAnatomyCameraState();
+  state.targetRadiusM = 1.0;
+
+  assert.equal(zoomAnatomyCameraStep(state, 0), false);
+  assert.equal(zoomAnatomyCameraStep(state, Number.NaN), false);
+  assert.equal(zoomAnatomyCameraStep(state, Number.POSITIVE_INFINITY), false);
+  assert.equal(state.targetRadiusM, 1.0);
+
+  // Zoom all the way in -> clamps to MIN_RADIUS and returns false
+  assert.equal(zoomAnatomyCameraStep(state, 20), false);
+  assert.equal(state.targetRadiusM, ANATOMY_CAMERA_MIN_RADIUS_M);
+
+  // Zoom all the way out -> clamps to MAX_RADIUS and returns true to hand off back to gameplay
+  assert.equal(zoomAnatomyCameraStep(state, -20), true);
+  assert.equal(state.targetRadiusM, ANATOMY_CAMERA_MAX_RADIUS_M);
+});
+
+test('Test 6: stepAnatomyExplorerCamera converges smoothly, wraps shortest angle, transforms world pose, and avoids allocations', () => {
+  const pose = createAnatomyCameraWorldPoseScratch();
+
+  // Converge to every single organ preset within 120 frames
+  for (const spec of ANATOMY_SUBSYSTEM_SPECS) {
+    const state = createCapyAnatomyCameraState();
+    focusAnatomySubsystem(state, spec.id);
+    for (let f = 0; f < 120; f++) {
+      const ret = stepAnatomyExplorerCamera(state, 1 / 60, 4.0, 2.0, -3.0, 0.5, 1.2, pose);
+      assert.strictEqual(ret, pose, 'must mutate and return caller scratch without allocating');
+    }
+    assert.ok(Math.abs(state.radiusM - spec.idealRadiusM) < 1e-4);
+    assert.ok(Math.abs(state.panX - spec.focusX) < 1e-4);
+    assert.ok(Math.abs(state.panY - spec.focusY) < 1e-4);
+    assert.ok(Math.abs(state.panZ - spec.focusZ) < 1e-4);
+  }
+
+  // Shortest-angle wrapping across +/- PI boundary (3.0 -> -3.0 takes ~0.283 rad arc, never ~6 rad)
+  const wrapState = createCapyAnatomyCameraState();
+  wrapState.yawRad = 3.0;
+  wrapState.targetYawRad = -3.0;
+  stepAnatomyExplorerCamera(wrapState, 1 / 60, 0, 0, 0, 0, 1, pose);
+  const deltaFrom3 = Math.abs(wrapState.yawRad - 3.0);
+  assert.ok(deltaFrom3 < 0.2, `expected shortest arc across +/-PI, got jump ${deltaFrom3}`);
+
+  // Exact world transform at heroYaw = PI/2, heroScale = 1.5
+  const rotState = createCapyAnatomyCameraState();
+  rotState.yawRad = 0;
+  rotState.targetYawRad = 0;
+  rotState.pitchRad = 0;
+  rotState.targetPitchRad = 0;
+  rotState.radiusM = 1.0;
+  rotState.targetRadiusM = 1.0;
+  rotState.panX = 0;
+  rotState.targetPanX = 0;
+  rotState.panY = 1.0;
+  rotState.targetPanY = 1.0;
+  rotState.panZ = 0;
+  rotState.targetPanZ = 0;
+  stepAnatomyExplorerCamera(rotState, 0, 10, 2, 5, Math.PI / 2, 1.5, pose);
+  // Local cam is (0, 1.0, 1.0); rotated by +PI/2 around Y gives (+1.0, 1.0, 0) * 1.5 + (10, 2, 5)
+  assert.ok(Math.abs(pose.camX - 11.5) < 1e-6);
+  assert.ok(Math.abs(pose.camY - 3.5) < 1e-6);
+  assert.ok(Math.abs(pose.camZ - 5.0) < 1e-6);
+
+  // Ground-clearance floor & dt safety (0.04m floor lets paws/toes at y=0 be inspected cleanly)
+  rotState.panY = 0.0;
+  rotState.targetPanY = 0.0;
+  rotState.pitchRad = ANATOMY_CAMERA_MIN_PITCH_RAD;
+  rotState.targetPitchRad = ANATOMY_CAMERA_MIN_PITCH_RAD;
+  rotState.radiusM = 2.0;
+  rotState.targetRadiusM = 2.0;
+  stepAnatomyExplorerCamera(rotState, Number.NaN, 0, 3.0, 0, 0, 1.0, pose);
+  assert.ok(pose.camY >= 3.0 + 0.04 - 1e-9);
+  stepAnatomyExplorerCamera(rotState, 5.0, 0, 3.0, 0, 0, 1.0, pose);
+  assert.ok(Number.isFinite(pose.camX) && Number.isFinite(pose.camY) && Number.isFinite(pose.camZ));
+});
+
+test('Test 7: applyAnatomySubsystemHighlight spotlights target subsystem, dims siblings, and resets cleanly on overview', () => {
+  const cutaway = createAnatomyCutawayScratch();
+  const highlight = createAnatomyHighlightScratch();
+
+  // Overview leaves cutaway untouched and resets boosts=0, alphaMult=1
+  evaluateAnatomyZoomReveal(1.2, cutaway);
+  const preFur = cutaway.furOpacity;
+  const ret = applyAnatomySubsystemHighlight(cutaway, 'overview', 1.2, highlight);
+  assert.strictEqual(ret, highlight);
+  assert.equal(cutaway.furOpacity, preFur);
+  assert.equal(highlight.heartBoost, 0);
+  assert.equal(highlight.brainBoost, 0);
+  assert.equal(highlight.heartAlphaMult, 1);
+  assert.equal(highlight.brainAlphaMult, 1);
+
+  // Every specific subsystem forces active cutaway, matching label, low furOpacity, and high target boost
+  const boostFieldBySubsystem: Record<Exclude<AnatomySubsystemId, 'overview'>, keyof typeof highlight> = {
+    brain: 'brainBoost',
+    nervous: 'nervesBoost',
+    heart: 'heartBoost',
+    lungs: 'lungsBoost',
+    vascular: 'vascularBoost',
+    digestive: 'digestiveBoost',
+    skeleton: 'skeletonBoost',
+    muscles: 'muscleBoost',
+    tendons: 'tendonBoost',
+    skin: 'skinBoost',
+  };
+
+  for (const spec of ANATOMY_SUBSYSTEM_SPECS) {
+    if (spec.id === 'overview') continue;
+    evaluateAnatomyZoomReveal(10.0, cutaway); // starts inactive
+    applyAnatomySubsystemHighlight(cutaway, spec.id, 0.7, highlight);
+    assert.equal(cutaway.active, true, `${spec.id} must force cutaway active`);
+    assert.equal(cutaway.layerLabel, spec.label);
+    assert.ok(cutaway.furOpacity <= 0.1, `${spec.id} furOpacity=${cutaway.furOpacity}`);
+    assert.ok(highlight.highlightPulse01 >= 0 && highlight.highlightPulse01 <= 1);
+    const boostKey = boostFieldBySubsystem[spec.id];
+    assert.ok(
+      (highlight[boostKey] as number) > 0.5,
+      `${spec.id} expected ${String(boostKey)} > 0.5, got ${String(highlight[boostKey])}`
+    );
+  }
+
+  // Verify selective dimming on siblings for heart, lungs, digestive, brain
+  applyAnatomySubsystemHighlight(cutaway, 'heart', 0.4, highlight);
+  assert.equal(highlight.heartAlphaMult, 1);
+  assert.ok(highlight.lungsAlphaMult < 0.4 && highlight.digestiveAlphaMult < 0.4);
+
+  applyAnatomySubsystemHighlight(cutaway, 'lungs', 0.4, highlight);
+  assert.equal(highlight.lungsAlphaMult, 1);
+  assert.ok(highlight.heartAlphaMult < 0.4 && highlight.digestiveAlphaMult < 0.4);
+
+  applyAnatomySubsystemHighlight(cutaway, 'digestive', 0.4, highlight);
+  assert.equal(highlight.digestiveAlphaMult, 1);
+  assert.ok(highlight.heartAlphaMult < 0.4 && highlight.lungsAlphaMult < 0.4);
+
+  applyAnatomySubsystemHighlight(cutaway, 'brain', 0.4, highlight);
+  assert.equal(highlight.brainAlphaMult, 1);
+  assert.ok(cutaway.organsOpacity <= 0.2 && cutaway.skeletonOpacity <= 0.3);
+  assert.ok(highlight.nervesAlphaMult < 1 && highlight.brainBoost > highlight.nervesBoost);
+
+  // Switching back to overview clears stale boosts and alpha multipliers
+  applyAnatomySubsystemHighlight(cutaway, 'overview', 0.4, highlight);
+  assert.equal(highlight.brainBoost, 0);
+  assert.equal(highlight.heartBoost, 0);
+  assert.equal(highlight.lungsAlphaMult, 1);
+  assert.equal(highlight.digestiveAlphaMult, 1);
+  assert.equal(highlight.brainAlphaMult, 1);
+});
+
+test('Test 8: Architecture, lazy-loading, chunk isolation & accessibility contracts hold', () => {
+  const root = process.cwd();
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const viteConfigSrc = fs.readFileSync(path.join(root, 'vite.config.ts'), 'utf8');
+  const rigSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/CapyAnatomyRig.ts'),
+    'utf8'
+  );
+  const organsMenuSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyOrgansMenu.tsx'),
+    'utf8'
+  );
+
+  // CapyGameView lazy-loads CapyOrgansMenu and never statically imports CapyOrgansMenu or CapyAnatomyRig
+  assert.match(capyGameViewSrc, /React\.lazy\(\(\) =>[\s\S]*import\('\.\/CapyOrgansMenu'\)/);
+  assert.doesNotMatch(capyGameViewSrc, /^import\s+\{[^}]*CapyOrgansMenu[^}]*\}\s+from\s+'\.\/CapyOrgansMenu'/m);
+  assert.doesNotMatch(capyGameViewSrc, /^import\s+.*from\s+['"].*CapyAnatomyRig['"]/m);
+
+  // vite.config.ts routes CapyAnatomyExplorerMath into capy-shared-core and CapyAnatomyRig into feature-capy-anatomy
+  assert.ok(viteConfigSrc.includes("/src/capygame/engine/physics/CapyAnatomyExplorerMath.ts"));
+  assert.ok(viteConfigSrc.includes("feature-capy-anatomy"));
+
+  // CapyAnatomyRig consumes all 5 *AlphaMult and all 10 *Boost weights + dynamic depthWrite
+  for (const token of [
+    'heartAlphaMult',
+    'lungsAlphaMult',
+    'digestiveAlphaMult',
+    'brainAlphaMult',
+    'nervesAlphaMult',
+    'skinBoost',
+    'muscleBoost',
+    'tendonBoost',
+    'skeletonBoost',
+    'lungsBoost',
+    'digestiveBoost',
+    'vascularBoost',
+    'nervesBoost',
+    'heartBoost',
+    'brainBoost',
+    'this.heartMat.depthWrite =',
+    'this.brainMat.depthWrite =',
+  ]) {
+    assert.ok(rigSrc.includes(token), `CapyAnatomyRig.ts missing ${token}`);
+  }
+
+  // CapyOrgansMenu exposes accessibility and event-isolation contracts
+  for (const token of ['aria-pressed', 'aria-label', 'role="group"', 'organ-subsystem-', 'stopPropagation']) {
+    assert.ok(organsMenuSrc.includes(token), `CapyOrgansMenu.tsx missing ${token}`);
+  }
+});
+
+test('Test 9: Non-finite auxiliary parameters (sensitivity, seed, heroScale, highlightPulseRad) never leak NaN or Infinity', () => {
+  const state = createCapyAnatomyCameraState();
+  const pose = createAnatomyCameraWorldPoseScratch();
+  const cutaway = createAnatomyCutawayScratch();
+  const highlight = createAnatomyHighlightScratch();
+
+  // focusAnatomySubsystem ignores seed if any numeric field is non-finite
+  const defaultYaw = state.yawRad;
+  const defaultRadius = state.radiusM;
+  focusAnatomySubsystem(state, 'brain', {
+    camX: Number.NaN,
+    camY: 2,
+    camZ: 4,
+    heroWx: 0,
+    heroWy: 0,
+    heroWz: 0,
+    heroYaw: 0,
+    heroScale: 1,
+  });
+  assert.equal(state.yawRad, defaultYaw);
+  assert.equal(state.radiusM, defaultRadius);
+  assert.ok(Number.isFinite(state.yawRad) && Number.isFinite(state.pitchRad) && Number.isFinite(state.radiusM));
+
+  // orbitAnatomyCameraDelta & panAnatomyCameraScreenDelta ignore non-finite, non-positive, or overflowing sensitivity/deltas
+  const snapYaw = state.targetYawRad;
+  const snapPitch = state.targetPitchRad;
+  const snapPanX = state.targetPanX;
+  const snapPanY = state.targetPanY;
+  const snapPanZ = state.targetPanZ;
+  orbitAnatomyCameraDelta(state, 10, 10, Number.NaN);
+  orbitAnatomyCameraDelta(state, 10, 10, Number.POSITIVE_INFINITY);
+  orbitAnatomyCameraDelta(state, 10, 10, -0.01);
+  orbitAnatomyCameraDelta(state, 1e308, 1e308, 10);
+  panAnatomyCameraScreenDelta(state, 10, 10, Number.NaN);
+  panAnatomyCameraScreenDelta(state, 10, 10, Number.POSITIVE_INFINITY);
+  panAnatomyCameraScreenDelta(state, 10, 10, 0);
+  panAnatomyCameraScreenDelta(state, 1e308, 1e308, 10);
+  assert.equal(state.targetYawRad, snapYaw);
+  assert.equal(state.targetPitchRad, snapPitch);
+  assert.equal(state.targetPanX, snapPanX);
+  assert.equal(state.targetPanY, snapPanY);
+  assert.equal(state.targetPanZ, snapPanZ);
+
+  // stepAnatomyExplorerCamera guards non-finite heroWx/Wy/Wz/heroYaw/heroScale
+  stepAnatomyExplorerCamera(
+    state,
+    0.016,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NaN,
+    Number.NaN,
+    pose
+  );
+  assert.ok(
+    Number.isFinite(pose.camX) &&
+      Number.isFinite(pose.camY) &&
+      Number.isFinite(pose.camZ) &&
+      Number.isFinite(pose.lookX) &&
+      Number.isFinite(pose.lookY) &&
+      Number.isFinite(pose.lookZ) &&
+      Number.isFinite(pose.effectiveRadiusM)
+  );
+
+  // applyAnatomySubsystemHighlight guards non-finite highlightPulseRad
+  applyAnatomySubsystemHighlight(cutaway, 'heart', Number.NaN, highlight);
+  assert.ok(Number.isFinite(highlight.highlightPulse01) && highlight.highlightPulse01 >= 0 && highlight.highlightPulse01 <= 1);
+  assert.ok(Number.isFinite(highlight.heartBoost) && highlight.heartBoost > 0.5);
+});
+
+test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchcancel, pointer-cleanup & Back regressions', () => {
+  const root = process.cwd();
+  const playStyleSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+
+  // 1. High-altitude Capytorio oblique branch must yield while 3D Anatomy Explorer is active
+  const highAltBlock = playStyleSrc.match(/const isCapytorioObliqueHighAlt =[\s\S]*?activeCapytorioAltRadius > 55;/);
+  assert.ok(highAltBlock, 'isCapytorioObliqueHighAlt block must exist in PlayStyleManager.ts');
+  assert.ok(
+    highAltBlock[0].includes('!this.heroAnatomyCameraState.active'),
+    'isCapytorioObliqueHighAlt must include !this.heroAnatomyCameraState.active'
+  );
+
+  // 2. exitAnatomyExplorer(false) must appear ONLY once (inside zoomAnatomyCamera) across PlayStyleManager & CapyGameView
+  const falseCallsInManager = playStyleSrc.match(/exitAnatomyExplorer\(false\)/g) ?? [];
+  const falseCallsInView = capyGameViewSrc.match(/exitAnatomyExplorer\(false\)/g) ?? [];
+  assert.equal(
+    falseCallsInManager.length,
+    1,
+    `expected exactly 1 exitAnatomyExplorer(false) in PlayStyleManager.ts (zoomAnatomyCamera), found ${falseCallsInManager.length}`
+  );
+  assert.equal(
+    falseCallsInView.length,
+    0,
+    `expected 0 exitAnatomyExplorer(false) in CapyGameView.tsx, found ${falseCallsInView.length}`
+  );
+  assert.match(
+    playStyleSrc,
+    /zoomAnatomyCamera\([\s\S]{0,600}if \(shouldExit\) \{\s*this\.exitAnatomyExplorer\(false\);/
+  );
+  assert.match(
+    playStyleSrc,
+    /this\.settings\.cameraDistance = Math\.max\(\s*0\.45,\s*this\.anatomyPreExplorerCameraDist/
+  );
+
+  // 3. Escape anatomy branches must yield to foreground modals, menu, and Capytorio drawers
+  assert.match(
+    capyGameViewSrc,
+    /if \(key === 'escape'\) \{\s*if \(\s*!modalOpenRef\.current &&\s*!menuOpenRef\.current &&\s*capytorioDrawerTabRef\.current === 'none'\s*\)/
+  );
+
+  // 4. touchcancel listener registered & removed cleanly, and fresh primary pointerdown clears stale pinchDist
+  assert.ok(
+    capyGameViewSrc.includes("containerEl.addEventListener('touchcancel', handleTouchEnd"),
+    'CapyGameView.tsx must listen for touchcancel'
+  );
+  assert.ok(
+    capyGameViewSrc.includes("containerEl.removeEventListener('touchcancel', handleTouchEnd)"),
+    'CapyGameView.tsx must remove touchcancel listener on cleanup'
+  );
+  assert.match(
+    capyGameViewSrc,
+    /if \(e\.isPrimary\) \{\s*pointerGestureRef\.current\.pinchDist = null;/
+  );
+
+  // 5. Explorer exit clears pointerGestureRef.current.pointerId = null & pinchDist = null & releases capture
+  assert.match(
+    capyGameViewSrc,
+    /onAnatomyExplorerStateChange:[\s\S]{0,400}pointerGestureRef\.current\.pointerId = null;[\s\S]{0,200}releaseCanvasPointerCapture\(\);/
+  );
+
+  // 6. Android hardware Back Step 2 tracks isAnatomyExplorerActive without pausing overlay
+  assert.match(
+    capyGameViewSrc,
+    /NativeBridge\.setBackModalOpen\(anyOpen,[\s\S]{0,600}else if \(isOrgansMenuOpen\) setIsOrgansMenuOpen\(false\);\s*else if \(isAnatomyExplorerActive\) handleExitAnatomyExplorer\(\);/
+  );
+
+  // 7. Reopening Organs menu preserves custom 3D orbit/pan pose while explorer is already active
+  assert.match(
+    capyGameViewSrc,
+    /if \(!mgr\.isAnatomyExplorerActive\(\)\) \{\s*const focused = mgr\.focusAnatomySubsystem\(selectedAnatomySubsystemRef\.current\);/
+  );
+
+  // 8. Capytorio hover ghost suppressed while Anatomy Explorer is active, and dropdown trigger has aria-expanded
+  assert.match(
+    capyGameViewSrc,
+    /!managerRef\.current\.getUniverseScaleTelemetry\(\)\.active &&\s*!managerRef\.current\.isAnatomyExplorerActive\(\)/
+  );
+  assert.match(
+    capyGameViewSrc,
+    /data-testid="menu-organs-explorer-btn"\s*aria-expanded=\{isOrgansMenuOpen\}/
+  );
+});
+
+test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen outside world, auto-engage <2.75m & mobile HUD suppression', () => {
+  // 1. Full-extent pan & zoom bounds cover snout/head-orange, paws/toes, tail/rump, and both flanks
+  assert.equal(ANATOMY_PAN_MIN_X, -0.85);
+  assert.equal(ANATOMY_PAN_MAX_X, 0.85);
+  assert.equal(ANATOMY_PAN_MIN_Y, 0.0);
+  assert.equal(ANATOMY_PAN_MAX_Y, 1.65);
+  assert.equal(ANATOMY_PAN_MIN_Z, -1.1);
+  assert.equal(ANATOMY_PAN_MAX_Z, 1.6);
+  assert.equal(ANATOMY_CAMERA_MIN_RADIUS_M, 0.18);
+  assert.equal(ANATOMY_CAMERA_MAX_RADIUS_M, 2.75);
+
+  // Verify extreme full-body targets (snout/orange, paws, tail, flanks) are reachable via pan
+  const panState = createCapyAnatomyCameraState();
+  panState.yawRad = 0;
+  panState.pitchRad = 0;
+  panState.radiusM = 1.5;
+  panAnatomyCameraByMoveInput(panState, 1, -1, 0.08, 100);
+  assert.equal(panState.targetPanX, ANATOMY_PAN_MAX_X);
+  assert.equal(panState.targetPanY, ANATOMY_PAN_MAX_Y);
+  panAnatomyCameraByMoveInput(panState, -1, 1, 0.08, 100);
+  assert.equal(panState.targetPanX, ANATOMY_PAN_MIN_X);
+  assert.equal(panState.targetPanY, ANATOMY_PAN_MIN_Y);
+
+  // Side view (yaw = PI/2): A/D pans lengthwise along Z from snout (+1.6) to tail (-1.1)
+  panState.yawRad = Math.PI / 2;
+  panState.pitchRad = 0;
+  panState.targetPanZ = 0;
+  panAnatomyCameraByMoveInput(panState, -1, 0, 0.08, 100);
+  assert.equal(panState.targetPanZ, ANATOMY_PAN_MAX_Z);
+  panAnatomyCameraByMoveInput(panState, 1, 0, 0.08, 100);
+  assert.equal(panState.targetPanZ, ANATOMY_PAN_MIN_Z);
+
+  // Non-finite / zero-dt WASD pan inputs are safe no-ops
+  const keepX = panState.targetPanX;
+  const keepY = panState.targetPanY;
+  const keepZ = panState.targetPanZ;
+  panAnatomyCameraByMoveInput(panState, Number.NaN, 1, 0.016);
+  panAnatomyCameraByMoveInput(panState, 1, 0, 0);
+  panAnatomyCameraByMoveInput(panState, 0, 0, 0.016);
+  panAnatomyCameraByMoveInput(panState, 1, 0, 0.016, Number.NaN);
+  assert.equal(panState.targetPanX, keepX);
+  assert.equal(panState.targetPanY, keepY);
+  assert.equal(panState.targetPanZ, keepZ);
+
+  // 2. preserveSeededPose keeps live camera angle & radius on auto-zoom entry (< 2.75m) with zero jump
+  const autoState = createCapyAnatomyCameraState();
+  const pose = createAnatomyCameraWorldPoseScratch();
+  focusAnatomySubsystem(
+    autoState,
+    'overview',
+    {
+      camX: 1.4,
+      camY: 1.65,
+      camZ: 1.85,
+      heroWx: 0,
+      heroWy: 0,
+      heroWz: 0,
+      heroYaw: 0.3,
+      heroScale: 1.0,
+    },
+    true
+  );
+  assert.equal(autoState.active, true);
+  assert.equal(autoState.targetYawRad, autoState.yawRad);
+  assert.equal(autoState.targetPitchRad, autoState.pitchRad);
+  assert.ok(autoState.targetRadiusM >= ANATOMY_CAMERA_MIN_RADIUS_M && autoState.targetRadiusM <= ANATOMY_CAMERA_MAX_RADIUS_M);
+  stepAnatomyExplorerCamera(autoState, 0.016, 0, 0, 0, 0.3, 1.0, pose);
+  assert.ok(Math.abs(pose.camX - 1.4) < 1e-5 && Math.abs(pose.camY - 1.65) < 1e-5 && Math.abs(pose.camZ - 1.85) < 1e-5);
+
+  // 3. Engine & HUD contracts: world-pause/player-freeze/living physiology, auto-engage <2.75m, and CapytorioEntityInfoPanel suppression
+  const root = process.cwd();
+  const playStyleSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const capytorioHudSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const capyGameViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const telemetrySrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+
+  // Main tick pauses outside world & runs tickFrozenAnatomyExplorer BEFORE tickContiguousUnifiedWorld
+  const frozenIdx = playStyleSrc.indexOf('this.tickFrozenAnatomyExplorer(dt);');
+  const worldTickIdx = playStyleSrc.indexOf('this.tickContiguousUnifiedWorld(dt);');
+  assert.ok(frozenIdx > 0 && worldTickIdx > 0 && frozenIdx < worldTickIdx);
+
+  // Frozen anatomy tick pans camera via WASD (panAnatomyCameraByMoveInput) and advances living physiology
+  const frozenMethodStart = playStyleSrc.indexOf('private tickFrozenAnatomyExplorer(dt: number): void {');
+  const frozenMethodEnd = playStyleSrc.indexOf('public exitAnatomyExplorer(', frozenMethodStart);
+  assert.ok(frozenMethodStart > 0 && frozenMethodEnd > frozenMethodStart);
+  const frozenMethodBody = playStyleSrc.slice(frozenMethodStart, frozenMethodEnd);
+  assert.ok(frozenMethodBody.includes('panAnatomyCameraByMoveInput('));
+  assert.ok(frozenMethodBody.includes('stepAnatomyExplorerCamera('));
+  assert.ok(frozenMethodBody.includes('this.updateHeroAnatomyCutawayAndRig(safeDt, pose, false);'));
+
+  // Auto-engage on zoom-in crossing < ANATOMY_CAMERA_MAX_RADIUS_M in both adjustZoom and tickContinuousSurfaceZoomHold
+  const autoEngageMatches = playStyleSrc.match(/this\.engageAnatomyExplorerFromZoomIn\(/g) ?? [];
+  assert.ok(
+    autoEngageMatches.length >= 4,
+    `expected auto-engage calls for Capytorio & Forest in both adjustZoom and tickContinuousSurfaceZoomHold, found ${autoEngageMatches.length}`
+  );
+
+  // Capytorio tile clicks, inspect, mine, and hover are blocked during Anatomy Explorer
+  assert.match(playStyleSrc, /public updateCapytorioHoverFromNdc[\s\S]{0,120}if \(this\.isAnatomyExplorerActive\(\)\) return;/);
+  assert.match(playStyleSrc, /public handleCapytorioPrimaryClick[\s\S]{0,160}if \(this\.isAnatomyExplorerActive\(\)\) return \{ ok: false \};/);
+  assert.match(playStyleSrc, /public handleCapytorioSecondaryClick[\s\S]{0,120}if \(this\.isAnatomyExplorerActive\(\)\) return false;/);
+  assert.match(playStyleSrc, /public mineCapytorioTileAt[\s\S]{0,120}if \(this\.isAnatomyExplorerActive\(\)\) return null;/);
+
+  // CapytorioEntityInfoPanel is suppressed when isAnatomyExplorerActive is true, and CapyGameView passes the prop
+  assert.match(
+    capytorioHudSrc,
+    /drawerTab === 'none' && activeInfoTarget && !isAnatomyExplorerActive && \(/
+  );
+  assert.ok(
+    capyGameViewSrc.includes('isAnatomyExplorerActive={isAnatomyExplorerActive}'),
+    'CapyGameView.tsx must pass isAnatomyExplorerActive to LazyCapytorioHud'
+  );
+
+  // capy-anatomy-hud prevents horizontal overflow on narrow mobile portrait viewports
+  assert.ok(
+    telemetrySrc.includes('max-w-[calc(100vw-1rem)]'),
+    'TelemetryReadout.tsx capy-anatomy-hud must enforce mobile viewport max-width'
+  );
+});

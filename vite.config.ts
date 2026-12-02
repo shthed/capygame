@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.42.0';
+      : '1.43.0';
   } catch {
-    return '1.42.0';
+    return '1.43.0';
   }
 })();
 
@@ -79,6 +79,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/services/ProgressionService.ts') ||
             norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
             norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||
+            norm.includes('/src/capygame/engine/physics/CapyAnatomyExplorerMath.ts') ||
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
@@ -112,7 +113,8 @@ export default defineConfig(({ command }) => {
             (norm.includes('/src/capygame/engine/gpu/') &&
               !norm.includes('/GpuEngineTypes.ts')) ||
             (norm.includes('/src/capygame/engine/physics/') &&
-              !norm.includes('/YuzuGhostRecorder.ts'))
+              !norm.includes('/YuzuGhostRecorder.ts') &&
+              !norm.includes('/CapyAnatomyExplorerMath.ts'))
           ) {
             return 'capy-world-renderer';
           }
