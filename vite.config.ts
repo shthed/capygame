@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.43.0';
+      : '1.44.0';
   } catch {
-    return '1.43.0';
+    return '1.44.0';
   }
 })();
 
@@ -168,7 +168,8 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialPowerRouter')
             ) {
               return 'feature-capytorio-tutorial';
             }

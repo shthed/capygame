@@ -1807,7 +1807,7 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_ug_pipe_collar', () => {
           const pad = new THREE.CylinderGeometry(0.68, 0.78, 0.22, 12);
-          pad.translate(0, 0.11, 0.24);
+          pad.translate(0, 0.11, -0.24);
           return pad;
         }),
         mats.steelDark
@@ -1819,15 +1819,16 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_ug_pipe_elbow', () => {
           const curve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(0, 0.08, 0.24),
-            new THREE.Vector3(0, 0.52, 0.22),
-            new THREE.Vector3(0, 0.54, -0.32),
-            new THREE.Vector3(0, 0.54, -1.24),
+            new THREE.Vector3(0, 0.08, -0.24),
+            new THREE.Vector3(0, 0.52, -0.22),
+            new THREE.Vector3(0, 0.54, 0.32),
+            new THREE.Vector3(0, 0.54, 0.85),
+            new THREE.Vector3(0, 0.54, 1.27),
           ]);
-          const tube = new THREE.TubeGeometry(curve, 12, 0.32, 10, false);
+          const tube = new THREE.TubeGeometry(curve, 16, 0.32, 10, false);
           const endFlange = new THREE.CylinderGeometry(0.45, 0.45, 0.14, 12);
           endFlange.rotateX(Math.PI * 0.5);
-          endFlange.translate(0, 0.54, -1.16);
+          endFlange.translate(0, 0.54, 1.18);
           return mergeGeos([tube, endFlange]);
         }),
         mats.steelLight
@@ -1840,7 +1841,7 @@ export function buildDedicatedVariantModel(
         getCachedGeo('var_ug_pipe_hazard', () => {
           const ring = new THREE.TorusGeometry(0.54, 0.06, 6, 14);
           ring.rotateX(Math.PI * 0.5);
-          ring.translate(0, 0.24, 0.24);
+          ring.translate(0, 0.24, -0.24);
           return ring;
         }),
         mats.hazardYellow

@@ -405,7 +405,7 @@ interface CompiledWorldKernel {
   overviewRenderers: Map<number, FactorioPreviewRenderer>;
   tileNames: string[];
   tileMetaById: FactorioTileMeta[];
-  fullChunks: Map<string, CachedNauvisChunk>;
+  fullChunks: Map<number, CachedNauvisChunk>;
   overviewChunks: Map<string, Int16Array>;
   clipmapRgbaChunks: Map<string, Uint8Array>;
   lastFullCx: number;
@@ -617,12 +617,14 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   if (k.lastFullChunk && k.lastFullCx === cx && k.lastFullCy === cy) {
     return k.lastFullChunk;
   }
-  const key = `${cx},${cy}`;
+  const key = (cx + 32768) * 65536 + (cy + 32768);
   const existing = k.fullChunks.get(key);
   if (existing) {
-    // Refresh LRU order
-    k.fullChunks.delete(key);
-    k.fullChunks.set(key, existing);
+    if (k.fullChunks.size >= MAX_CACHED_FULL_CHUNKS - 8) {
+      // Refresh LRU order only when approaching eviction threshold
+      k.fullChunks.delete(key);
+      k.fullChunks.set(key, existing);
+    }
     k.lastFullCx = cx;
     k.lastFullCy = cy;
     k.lastFullChunk = existing;

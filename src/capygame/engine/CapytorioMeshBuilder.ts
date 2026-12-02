@@ -62,6 +62,7 @@ import {
 } from './capytorio/CapytorioVariantModels';
 import { CapytorioPowerWireRenderer } from './capytorio/CapytorioPowerWireRenderer';
 import { CapytorioFluidPipeRenderer } from './capytorio/CapytorioFluidPipeRenderer';
+import { getMachineFluidBoxTemplates, portEdgeKey } from './capytorio/CapytorioFluidNetwork';
 import {
   createCapytorioAltitudeLodState,
   evaluateCapytorioAltitudeLod,
@@ -118,6 +119,7 @@ const _activeKeysScratch = new Set<string>();
 const _blueprintStockScratch = new Map<string, number>();
 const _blueprintPlannedTilesScratch = new Set<string>();
 const _ghostBeltLookup = new Map<string, CapytorioBlueprintEntry>();
+const _ghostFluidPortLookup = new Set<string>();
 const _ghostUsedCountsByKey = new Map<string, number>();
 const _beltTierCounts: [number, number, number] = [0, 0, 0];
 const _curvedLeftTierCounts: [number, number, number] = [0, 0, 0];
@@ -4454,6 +4456,66 @@ export class Capytorio3DRenderer {
       return g;
     }
 
+    if (variantItemId === 'pipe') {
+      const g = new THREE.Group();
+      g.userData.machineType = type;
+      g.userData.meshKey = 'pipe';
+
+      const hubGeo = this.getCachedMachineGeo('ghost_pipe_hub', () => {
+        const geo = new THREE.CylinderGeometry(0.44, 0.48, 0.72, 10);
+        geo.translate(0, 0.36, 0);
+        return geo;
+      });
+      const armGeo = this.getCachedMachineGeo('ghost_pipe_arm', () => {
+        const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+        const armLen = halfTile + 0.04; // 1.29 m -> spans [-1.27, +0.02] matching CapytorioFluidPipeRenderer
+        const geo = new THREE.CylinderGeometry(0.32, 0.32, armLen, 10);
+        geo.rotateX(Math.PI * 0.5);
+        geo.translate(0, 0.54, -halfTile * 0.5);
+        return geo;
+      });
+      const windowGeo = this.getCachedMachineGeo('ghost_pipe_window', () => {
+        const geo = new THREE.CylinderGeometry(0.28, 0.3, 0.16, 10);
+        geo.translate(0, 0.74, 0);
+        return geo;
+      });
+
+      const hubMesh = new THREE.Mesh(hubGeo, this.ghostValidPrimaryMat);
+      const windowMesh = new THREE.Mesh(windowGeo, this.ghostValidAccentMat);
+      g.add(hubMesh, windowMesh);
+      primaryMeshes.push(hubMesh);
+      accentMeshes.push(windowMesh);
+
+      const pipeGhostArms: THREE.Mesh[] = [];
+      for (let d = 0; d < 4; d++) {
+        const armMesh = new THREE.Mesh(armGeo, this.ghostValidPrimaryMat);
+        armMesh.rotation.y = dirToRotY(d as CapytorioDirection);
+        armMesh.visible = false;
+        g.add(armMesh);
+        primaryMeshes.push(armMesh);
+        pipeGhostArms.push(armMesh);
+      }
+
+      g.traverse((node) => {
+        node.userData.ignoreCameraFade = true;
+        if ((node as THREE.Mesh).isMesh) {
+          const mesh = node as THREE.Mesh;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.renderOrder = 6;
+        }
+      });
+
+      g.userData.ghostPrimaryMeshes = primaryMeshes;
+      g.userData.ghostAccentMeshes = accentMeshes;
+      g.userData.ghostDeckMeshes = deckMeshes;
+      g.userData.pipeGhostArms = pipeGhostArms;
+      g.userData.ghostValid = true;
+      g.visible = false;
+      this.ghostRoot.add(g);
+      return g;
+    }
+
     const g = this.createCompositeMachineMesh(type, variantItemId);
     const rawAccentMeshes = (g.userData.accentMeshes as THREE.Mesh[] | undefined) ?? [];
     const accentSet = new Set<THREE.Mesh>(rawAccentMeshes);
@@ -5921,13 +5983,20 @@ export class Capytorio3DRenderer {
       _blueprintStockScratch.clear();
       _blueprintPlannedTilesScratch.clear();
       _ghostBeltLookup.clear();
+      _ghostFluidPortLookup.clear();
       const entries = engine.clipboard.entries;
       const anchorGx = engine.pasteAnchor ? engine.pasteAnchor.gx : engine.hoveredGx;
       const anchorGz = engine.pasteAnchor ? engine.pasteAnchor.gz : engine.hoveredGz;
 
       // First pass: index belt-compatible blueprint entries (including all tiles of 2x1 splitters)
+      // and detect whether any blueprint entry is a regular `pipe` needing neighbor-mask arms
+      let hasPipeGhost = false;
       for (let i = 0; i < entries.length && i < MAX_BLUEPRINT_GHOST_TILES; i++) {
         const entry = entries[i];
+        const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
+        if (eVariant === 'pipe') {
+          hasPipeGhost = true;
+        }
         if (
           entry.baseType === 'belt' ||
           entry.baseType === 'splitter' ||
@@ -5937,6 +6006,28 @@ export class Capytorio3DRenderer {
           for (let ox = 0; ox < efp.width; ox++) {
             for (let oz = 0; oz < efp.height; oz++) {
               _ghostBeltLookup.set(tileKey(anchorGx + entry.dx + ox, anchorGz + entry.dz + oz), entry);
+            }
+          }
+        }
+      }
+      if (hasPipeGhost) {
+        engine.ensureFluidNetworkSynced();
+        for (let i = 0; i < entries.length && i < MAX_BLUEPRINT_GHOST_TILES; i++) {
+          const entry = entries[i];
+          const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
+          const fluidTpls = getMachineFluidBoxTemplates(
+            entry.baseType,
+            eVariant,
+            anchorGx + entry.dx,
+            anchorGz + entry.dz,
+            entry.dir,
+            entry.recipeId
+          );
+          for (let ti = 0; ti < fluidTpls.length; ti++) {
+            const ports = fluidTpls[ti].ports;
+            for (let pi = 0; pi < ports.length; pi++) {
+              const p = ports[pi];
+              _ghostFluidPortLookup.add(portEdgeKey(p.gx, p.gz, p.outDir));
             }
           }
         }
@@ -5959,16 +6050,18 @@ export class Capytorio3DRenderer {
         }
         const entryVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
         const canOverlayExisting =
-          Boolean(existingAt) &&
-          existingAt!.type === entry.baseType &&
-          (entry.baseType === 'assembler' ||
-            entry.baseType === 'splitter' ||
-            (entry.baseType === 'inserter' &&
-              isCapytorioFunctionalInserter(existingAt!) &&
-              isCapytorioFunctionalInserter({ type: entry.baseType, variantItemId: entryVariant })) ||
-            (entry.baseType === 'chest' &&
-              isCapytorioStorageChest(existingAt!) &&
-              isCapytorioStorageChest({ type: entry.baseType, variantItemId: entryVariant })));
+          (Boolean(existingAt) && engine.canFastReplaceChestAt(gx, gz, entry.toolId)) ||
+          (engine.clipboard.mode !== 'cut' &&
+            Boolean(existingAt) &&
+            existingAt!.type === entry.baseType &&
+            (entry.baseType === 'assembler' ||
+              entry.baseType === 'splitter' ||
+              (entry.baseType === 'inserter' &&
+                isCapytorioFunctionalInserter(existingAt!) &&
+                isCapytorioFunctionalInserter({ type: entry.baseType, variantItemId: entryVariant })) ||
+              (entry.baseType === 'chest' &&
+                isCapytorioStorageChest(existingAt!) &&
+                isCapytorioStorageChest({ type: entry.baseType, variantItemId: entryVariant }))));
         let valid = !selfOverlaps;
         if (valid && canOverlayExisting) {
           valid = true;
@@ -5996,7 +6089,7 @@ export class Capytorio3DRenderer {
             const spec = resolveCapytorioPlaceableSpec(entry.toolId);
             if (!spec) {
               valid = false;
-            } else {
+            } else if (!engine.freeBuildMode) {
               const stockKey = spec.id;
               const used = _blueprintStockScratch.get(stockKey) ?? 0;
               const avail = engine.getPocketItemCount(spec.id);
@@ -6035,7 +6128,21 @@ export class Capytorio3DRenderer {
           _scaleScratch
         );
         ghostGroup.position.set(wx, 0, wz);
-        ghostGroup.rotation.set(0, dirToRotY(entry.dir), 0);
+        const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+        if (pipeGhostArms) {
+          // Regular pipe arms are indexed in world cardinal directions (N=0, E=1, S=2, W=3)
+          ghostGroup.rotation.set(0, 0, 0);
+          const mask = engine.fluidNetwork.computePipePreviewNeighborMask(
+            gx,
+            gz,
+            _ghostFluidPortLookup
+          );
+          for (let d = 0; d < 4; d++) {
+            pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
+          }
+        } else {
+          ghostGroup.rotation.set(0, dirToRotY(entry.dir), 0);
+        }
         ghostGroup.scale.set(
           _scaleScratch[0] * subPixelShrink,
           _scaleScratch[1] * subPixelShrink,

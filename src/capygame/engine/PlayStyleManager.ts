@@ -7960,6 +7960,15 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.demolishCapytorioTileAt(gx, gz) : null;
   }
 
+  public moveCapytorioMachineAt(
+    gx: number,
+    gz: number
+  ): { ok: boolean; label?: string; anchorGx?: number; anchorGz?: number; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.moveCapytorioMachineAt(gx, gz)
+      : { ok: false, reason: 'Factory engine is unavailable' };
+  }
+
   public previewCapytorioSelectionBox(gxA: number, gzA: number, gxB: number, gzB: number): number {
     return this.capytorioController ? this.capytorioController.previewCapytorioSelectionBox(gxA, gzA, gxB, gzB) : 0;
   }

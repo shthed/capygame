@@ -55,6 +55,7 @@ import {
   WUBE_FACTORIO_DATA_REPO_URL,
   WUBE_FACTORIO_DATA_TAG,
   buildCapytorioPediaCatalog,
+  filterCapytorioPediaCatalog,
   getCapytorioPediaEntry,
   type CapytorioPediaCategory,
   type CapytorioPediaEntry,
@@ -99,8 +100,8 @@ const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: strin
   { id: 'guide', label: 'Guide' },
   { id: 'buildings', label: 'Buildings' },
   { id: 'logistics', label: 'Logistics' },
-  { id: 'fluids', label: 'Fluids' },
   { id: 'resources', label: 'Ores' },
+  { id: 'fluids', label: 'Fluids' },
   { id: 'intermediates', label: 'Parts' },
   { id: 'science', label: 'Science' },
   { id: 'tech', label: 'Tech' },
@@ -362,15 +363,17 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
     [effectiveEntryId, catalog]
   );
 
-  const filteredCatalog = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return catalog.filter((item) => {
-      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-      if (statusFilter !== 'all' && (item.status ?? 'live') !== statusFilter) return false;
-      if (q.length > 0 && !item.searchText.includes(q)) return false;
-      return true;
-    });
-  }, [catalog, categoryFilter, statusFilter, searchQuery]);
+  const pediaSearchActive = searchQuery.trim().length > 0;
+
+  const filteredCatalog = useMemo(
+    () =>
+      filterCapytorioPediaCatalog(catalog, {
+        categoryFilter,
+        statusFilter,
+        searchQuery,
+      }),
+    [catalog, categoryFilter, statusFilter, searchQuery]
+  );
 
   const jumpTo = (targetId: string) => {
     onNavigateEntry(targetId);
@@ -765,41 +768,53 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
           </div>
 
           <div className="flex flex-wrap gap-1">
-            {CATEGORY_FILTERS.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => handleCategoryFilterSelect(cat.id)}
-                className={`px-1.5 py-0.5 rounded-[2px] text-[9.5px] font-semibold cursor-pointer ${
-                  categoryFilter === cat.id ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
+            {CATEGORY_FILTERS.map((cat) => {
+              const catActive = pediaSearchActive ? cat.id === 'all' : categoryFilter === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    if (pediaSearchActive) setSearchQuery('');
+                    handleCategoryFilterSelect(cat.id);
+                  }}
+                  className={`px-1.5 py-0.5 rounded-[2px] text-[9.5px] font-semibold cursor-pointer ${
+                    catActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
             <div className="flex items-center gap-1">
-              {(['all', 'live', 'upcoming'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  data-testid={`capypedia-status-filter-${st}`}
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-1.5 py-0.5 rounded-[2px] uppercase cursor-pointer border ${
-                    statusFilter === st
-                      ? st === 'live'
-                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
-                        : st === 'upcoming'
-                          ? 'bg-violet-500/20 border-violet-400/60 text-violet-200 font-bold'
-                          : 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5] font-bold'
-                      : 'bg-[#121418] border-[#2d313b] text-[#9aa0ac] hover:text-[#dce0e8]'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+              {(['all', 'live', 'upcoming'] as const).map((st) => {
+                const stActive = pediaSearchActive ? st === 'all' : statusFilter === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    data-testid={`capypedia-status-filter-${st}`}
+                    onClick={() => {
+                      if (pediaSearchActive) setSearchQuery('');
+                      setStatusFilter(st);
+                    }}
+                    className={`px-1.5 py-0.5 rounded-[2px] uppercase cursor-pointer border ${
+                      stActive
+                        ? st === 'live'
+                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
+                          : st === 'upcoming'
+                            ? 'bg-violet-500/20 border-violet-400/60 text-violet-200 font-bold'
+                            : 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5] font-bold'
+                        : 'bg-[#121418] border-[#2d313b] text-[#9aa0ac] hover:text-[#dce0e8]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                );
+              })}
             </div>
             <span className="text-[#7c8391]">{filteredCatalog.length}</span>
           </div>

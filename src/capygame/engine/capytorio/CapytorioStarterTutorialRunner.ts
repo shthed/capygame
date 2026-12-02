@@ -12,7 +12,9 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
+  getCapytorioFootprint,
   getCapytorioItemMeta,
+  isCapytorioElectricPoleVariant,
   isCapytorioStorageChest,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -27,7 +29,6 @@ import {
   type SmartBeltDragSession,
 } from '../CapytorioFactoryEngine';
 import {
-  computeMachineSizeForDir,
   findNearestWalkableHeroTile,
   hasClearHeroLineOfSight,
   planStarterFactoryForEngine,
@@ -1147,6 +1148,11 @@ export class CapytorioStarterTutorialRunner {
    * Collects ALL starter salvage items from the UFO Landing Pad first (Phase 1, Action #1).
    */
   private stepCollectUfoAction(label: string): void {
+    if (this.engine.freeBuildMode) {
+      this.setDetail('Free Build Mode — skipping UFO salvage');
+      this.advanceToNextAction();
+      return;
+    }
     if (this.engine.getLandingPadStoredCount() <= 0) {
       this.advanceToNextAction();
       return;
@@ -1176,6 +1182,10 @@ export class CapytorioStarterTutorialRunner {
     amount: number,
     label: string
   ): void {
+    if (this.engine.freeBuildMode) {
+      this.advanceToNextAction();
+      return;
+    }
     if (this.handMineRemaining <= 0) {
       this.handMineRemaining = amount;
     }
@@ -1390,7 +1400,7 @@ export class CapytorioStarterTutorialRunner {
         this.reactiveQueue.shift();
         return;
       }
-      if (this.engine.getPocketItemCount('coal') < 2) {
+      if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
         const coalTile =
           this.findNearbyOreTile('coal', this.plan.patches.coal.mineTile) ??
           this.plan.patches.coal.mineTile;
@@ -1419,8 +1429,18 @@ export class CapytorioStarterTutorialRunner {
 
     // `repair_machine` task
     const b = task.build;
+    const toolId = resolveTutorialToolId(b.machineType, b.toolId);
     const existing = this.engine.getMachineAt(b.gx, b.gz);
-    if (existing && existing.type === b.machineType && existing.gx === b.gx && existing.gz === b.gz) {
+    const existingToolId = existing
+      ? (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type])
+      : null;
+    if (
+      existing &&
+      existing.type === b.machineType &&
+      existingToolId === toolId &&
+      existing.gx === b.gx &&
+      existing.gz === b.gz
+    ) {
       this.reactiveQueue.shift();
       return;
     }
@@ -1430,19 +1450,14 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
-    const toolId = resolveTutorialToolId(b.machineType, b.toolId);
     if (!this.ensureAcquiredBuildingBudget(toolId, 1, task.skipChestItem)) {
       return;
     }
 
-    const isLarge =
-      b.machineType === 'drill' ||
-      b.machineType === 'furnace' ||
-      b.machineType === 'assembler' ||
-      b.machineType === 'generator';
+    const { width: bw, height: bh } = getCapytorioFootprint(b.machineType, toolId, b.dir);
     const arrived = this.setWalkGoalToGrid(
-      isLarge ? b.gx + 1 : b.gx,
-      isLarge ? b.gz + 1 : b.gz,
+      b.gx + Math.floor((bw - 1) * 0.5),
+      b.gz + Math.floor((bh - 1) * 0.5),
       6.2,
       'build'
     );
@@ -1471,10 +1486,14 @@ export class CapytorioStarterTutorialRunner {
   }
 
   /**
-   * Counts all remaining unbuilt machines of `machineType` in the active phase so the runner
-   * can pocket-craft them in one clean batch instead of one machine at a time.
+   * Counts all remaining unbuilt machines of `machineType` (filtered by exact `toolId` variant
+   * so iron chests and each electric pole tier are counted independently) in the active phase
+   * so the runner can pocket-craft them in one clean batch instead of one machine at a time.
    */
-  private countRemainingMachineInPhase(machineType: CapytorioMachineType): number {
+  private countRemainingMachineInPhase(
+    machineType: CapytorioMachineType,
+    toolId?: CapytorioItemId
+  ): number {
     if (!this.plan) return 1;
     const phase = this.plan.phases[this.phaseIndex];
     if (!phase) return 1;
@@ -1482,15 +1501,24 @@ export class CapytorioStarterTutorialRunner {
     if (!this.getActiveSupplyChestFor('iron_plate') && !this.isOrePipelineConnected('iron_ore')) {
       return 1;
     }
+    const targetToolId = resolveTutorialToolId(machineType, toolId);
     const stopAfterIronChest = !this.getActiveSupplyChestFor('iron_plate');
     let total = 0;
     for (let ai = this.actionIndex; ai < phase.actions.length; ai++) {
       const act = phase.actions[ai];
-      if (act.kind === 'place_machine' && act.machineType === machineType) {
+      if (
+        act.kind === 'place_machine' &&
+        act.machineType === machineType &&
+        resolveTutorialToolId(act.machineType, act.toolId) === targetToolId
+      ) {
         const existing = this.engine.getMachineAt(act.gx, act.gz);
+        const existingToolId = existing
+          ? (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type])
+          : null;
         if (
           !existing ||
           existing.type !== act.machineType ||
+          existingToolId !== targetToolId ||
           existing.gx !== act.gx ||
           existing.gz !== act.gz
         ) {
@@ -1556,14 +1584,18 @@ export class CapytorioStarterTutorialRunner {
     for (let ai = this.actionIndex; ai < phase.actions.length; ai++) {
       const act = phase.actions[ai];
       if (act.kind === 'place_machine') {
+        const tId = resolveTutorialToolId(act.machineType, act.toolId);
         const existing = this.engine.getMachineAt(act.gx, act.gz);
+        const existingToolId = existing
+          ? (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type])
+          : null;
         if (
           !existing ||
           existing.type !== act.machineType ||
+          existingToolId !== tId ||
           existing.gx !== act.gx ||
           existing.gz !== act.gz
         ) {
-          const tId = resolveTutorialToolId(act.machineType, act.toolId);
           neededByTool[tId] = (neededByTool[tId] ?? 0) + 1;
         }
       } else if (act.kind === 'drag_belt_line') {
@@ -1697,15 +1729,16 @@ export class CapytorioStarterTutorialRunner {
     skipSupplyChestItem?: 'iron_plate' | 'copper_plate'
   ): boolean {
     if (!this.plan) return false;
+    if (this.engine.freeBuildMode) return true;
     let haveBudget = this.acquiredBudget[toolId] ?? 0;
     if (haveBudget >= neededQty) {
       return true;
     }
 
-    // Pre-looted UFO fallback for tech-locked or UFO-stocked buildings (Electric furnace, Small electric pole):
+    // Pre-looted UFO fallback for tech-locked or UFO-stocked buildings (Electric furnace, electric poles & substations):
     // Collect UFO stock or adopt pocket stock first; if Small electric poles still run out on a sprawling seed,
     // fall through seamlessly to harvest Wood from nearby grove trees and pocket-craft extra poles.
-    if (!this.engine.isRecipeUnlocked(toolId) || toolId === 'small_electric_pole') {
+    if (!this.engine.isRecipeUnlocked(toolId) || isCapytorioElectricPoleVariant(toolId)) {
       if (this.engine.getLandingPadItemCount(toolId) > 0) {
         this.subGoal = { kind: 'collect_pad' };
         this.setDetail(`Collecting ${getCapytorioItemMeta(toolId).name} from UFO Landing Pad`);
@@ -2636,10 +2669,15 @@ export class CapytorioStarterTutorialRunner {
   }
 
   private stepPlaceMachineAction(action: PlannedMachineBuild): void {
+    const toolId = resolveTutorialToolId(action.machineType, action.toolId);
     const existing = this.engine.getMachineAt(action.gx, action.gz);
+    const existingToolId = existing
+      ? (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type])
+      : null;
     if (
       existing &&
       existing.type === action.machineType &&
+      existingToolId === toolId &&
       existing.gx === action.gx &&
       existing.gz === action.gz
     ) {
@@ -2657,13 +2695,12 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
-    const toolId = resolveTutorialToolId(action.machineType, action.toolId);
-    const batchNeeded = this.countRemainingMachineInPhase(action.machineType);
+    const batchNeeded = this.countRemainingMachineInPhase(action.machineType, toolId);
     if (!this.ensureAcquiredBuildingBudget(toolId, batchNeeded)) {
       return;
     }
 
-    const { w, h } = computeMachineSizeForDir(action.machineType, action.dir);
+    const { width: w, height: h } = getCapytorioFootprint(action.machineType, toolId, action.dir);
     const targetX = action.gx + Math.floor((w - 1) * 0.5);
     const targetZ = action.gz + Math.floor((h - 1) * 0.5);
 
@@ -2908,7 +2945,7 @@ export class CapytorioStarterTutorialRunner {
     }
 
     const alreadyBelt = existingTile?.type === 'belt';
-    if (!alreadyBelt) {
+    if (!alreadyBelt && !this.engine.freeBuildMode) {
       let remainingNeeded = 0;
       for (let i = this.beltDragStepIndex; i < path.length; i++) {
         const pt = path[i];
@@ -3091,7 +3128,7 @@ export class CapytorioStarterTutorialRunner {
       this.advanceToNextAction();
       return;
     }
-    if (this.plan && this.engine.getPocketItemCount('coal') < 2) {
+    if (this.plan && !this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
       const coalTile =
         this.findNearbyOreTile('coal', this.plan.patches.coal.mineTile) ??
         this.plan.patches.coal.mineTile;

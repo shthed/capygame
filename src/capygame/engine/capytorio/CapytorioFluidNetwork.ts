@@ -197,7 +197,7 @@ function rotateLocalPort(
   return { rx: lz, rz: baseW - 1 - lx, outDir: ((localDir + 3) & 3) as CapytorioDirection };
 }
 
-function portEdgeKey(gx: number, gz: number, outDir: CapytorioDirection): string {
+export function portEdgeKey(gx: number, gz: number, outDir: CapytorioDirection): string {
   return `${gx},${gz},${outDir}`;
 }
 
@@ -968,6 +968,28 @@ export class CapytorioFluidNetwork {
 
   public getPipeNeighborMask(machineId: number): number {
     return this.pipeNeighborMaskByMachineId.get(machineId) ?? 0;
+  }
+
+  /**
+   * Computes the 4-bit cardinal neighbor mask (N=1, E=2, S=4, W=8) for a hypothetical
+   * regular `pipe` previewed at `(gx, gz)`, querying both placed fluidboxes (`portLookup`)
+   * and optional blueprint/ghost fluid port keys (`extraPorts`, keyed via `portEdgeKey`).
+   */
+  public computePipePreviewNeighborMask(
+    gx: number,
+    gz: number,
+    extraPorts?: ReadonlySet<string>
+  ): number {
+    let mask = 0;
+    for (let d = 0; d < 4; d++) {
+      const nx = gx + DIR_DX[d];
+      const nz = gz + DIR_DZ[d];
+      const key = portEdgeKey(nx, nz, oppositeFluidDir(d as CapytorioDirection));
+      if (this.portLookup.has(key) || (extraPorts !== undefined && extraPorts.has(key))) {
+        mask |= 1 << d;
+      }
+    }
+    return mask;
   }
 
   public getSegmentById(segmentId: number): FluidSegmentRuntime | null {

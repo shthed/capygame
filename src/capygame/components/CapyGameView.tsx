@@ -337,6 +337,15 @@ export const CapyGameView: React.FC = () => {
     gameSettings.musicVolume,
     gameSettings.uiSoundsEnabled,
   ]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const rootStyle = document.documentElement.style;
+    const uiScale = Number.isFinite(gameSettings.uiScale) ? gameSettings.uiScale : 1.0;
+    const textScale = Number.isFinite(gameSettings.textScale) ? gameSettings.textScale : 1.0;
+    rootStyle.setProperty('--capy-ui-scale', String(uiScale));
+    rootStyle.setProperty('--capy-text-scale', String(textScale));
+  }, [gameSettings.uiScale, gameSettings.textScale]);
   const [isFreeMouselook, setIsFreeMouselook] = useState<boolean>(false);
   const isFreeMouselookRef = useRef<boolean>(false);
   isFreeMouselookRef.current = isFreeMouselook;
@@ -1303,6 +1312,7 @@ export const CapyGameView: React.FC = () => {
     | 'onInspectTileAt'
     | 'onClearInspection'
     | 'onDemolishMachineAt'
+    | 'onMoveMachineAt'
     | 'onRotateDir'
     | 'onFlipBlueprintH'
     | 'onFlipBlueprintV'
@@ -1391,6 +1401,15 @@ export const CapyGameView: React.FC = () => {
           const rt = getLoadedCapytorioRuntime();
           const name = rt ? rt.CAPYTORIO_MACHINE_SPECS[removed].name : removed;
           showToast(`Deleted & refunded ${name}`);
+        }
+      },
+      onMoveMachineAt: (gx, gz) => {
+        const res = managerRef.current?.moveCapytorioMachineAt(gx, gz);
+        if (res?.ok) {
+          setCapytorioClipboardMoveMode(false);
+          showToast(
+            `Moving ${res.label ?? 'building'} — drag/tap destination, [R] Rotate, then Place (or Restore)`
+          );
         }
       },
       onRotateDir: () => {
@@ -5314,14 +5333,14 @@ export const CapyGameView: React.FC = () => {
               left: `${touchVisual.originX - 36}px`,
               top: `${touchVisual.originY - 36}px`,
             }}
-            className="fixed w-18 h-18 rounded-full border border-white/30 bg-zinc-950/40"
+            className="fixed w-[72px] h-[72px] rounded-full border border-white/30 bg-zinc-950/40"
           />
           <div
             style={{
               left: `${touchVisual.currentX - 12}px`,
               top: `${touchVisual.currentY - 12}px`,
             }}
-            className="fixed w-6 h-6 rounded-full bg-sky-400/80 border border-white"
+            className="fixed w-[24px] h-[24px] rounded-full bg-sky-400/80 border border-white"
           />
         </div>
       )}
@@ -5359,7 +5378,7 @@ export const CapyGameView: React.FC = () => {
                 <div
                   aria-hidden="true"
                   style={{ borderColor: m.colorCss }}
-                  className="w-3.5 h-3.5 -ml-[7px] -mt-[7px] rotate-45 border bg-zinc-950/30"
+                  className="w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border bg-zinc-950/30"
                 />
                 <button
                   type="button"

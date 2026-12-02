@@ -23,6 +23,56 @@
   --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-bottom, 0px));
   --sal: max(env(safe-area-inset-left, 0px), var(--safe-area-left, 0px));
   --sar: max(env(safe-area-inset-right, 0px), var(--safe-area-right, 0px));
+  --capy-ui-scale: 1;
+  --capy-text-scale: 1;
+  --spacing: calc(0.25rem * var(--capy-ui-scale, 1));
+  --text-xs: calc(0.75rem * var(--capy-text-scale, 1));
+  --text-sm: calc(0.875rem * var(--capy-text-scale, 1));
+  --text-base: calc(1rem * var(--capy-text-scale, 1));
+  --text-lg: calc(1.125rem * var(--capy-text-scale, 1));
+  --text-xl: calc(1.25rem * var(--capy-text-scale, 1));
+  --text-2xl: calc(1.5rem * var(--capy-text-scale, 1));
+  --text-3xl: calc(1.875rem * var(--capy-text-scale, 1));
+}
+
+/* Scale arbitrary pixel text utilities cleanly with --capy-text-scale */
+.text-\[7px\] {
+  font-size: calc(7px * var(--capy-text-scale, 1));
+}
+.text-\[7\.5px\] {
+  font-size: calc(7.5px * var(--capy-text-scale, 1));
+}
+.text-\[8px\] {
+  font-size: calc(8px * var(--capy-text-scale, 1));
+}
+.text-\[8\.5px\] {
+  font-size: calc(8.5px * var(--capy-text-scale, 1));
+}
+.text-\[9px\] {
+  font-size: calc(9px * var(--capy-text-scale, 1));
+}
+.text-\[9\.5px\] {
+  font-size: calc(9.5px * var(--capy-text-scale, 1));
+}
+.text-\[10px\] {
+  font-size: calc(10px * var(--capy-text-scale, 1));
+}
+.text-\[10\.5px\] {
+  font-size: calc(10.5px * var(--capy-text-scale, 1));
+}
+.text-\[11px\] {
+  font-size: calc(11px * var(--capy-text-scale, 1));
+}
+.text-\[11\.5px\] {
+  font-size: calc(11.5px * var(--capy-text-scale, 1));
+}
+.text-\[13px\] {
+  font-size: calc(13px * var(--capy-text-scale, 1));
+}
+@media (min-width: 40rem) {
+  .sm\:text-\[13px\] {
+    font-size: calc(13px * var(--capy-text-scale, 1));
+  }
 }
 
 .safe-top {

@@ -149,6 +149,7 @@ export interface CapytorioHudProps {
   onInspectTileAt: (gx: number, gz: number) => void;
   onClearInspection: () => void;
   onDemolishMachineAt: (gx: number, gz: number) => void;
+  onMoveMachineAt: (gx: number, gz: number) => void;
   onRotateDir: () => void;
   onFlipBlueprintH: () => void;
   onFlipBlueprintV: () => void;
@@ -418,6 +419,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onInspectTileAt,
   onClearInspection,
   onDemolishMachineAt,
+  onMoveMachineAt,
   onRotateDir,
   onFlipBlueprintH,
   onFlipBlueprintV,
@@ -1818,7 +1820,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               );
                               const needle = chestPocketSearch.trim().toLowerCase();
                               const pocketSource =
-                                snap.freeBuildMode && chestPocketShowAll
+                                snap.freeBuildMode && (chestPocketShowAll || Boolean(needle))
                                   ? filterableItems.filter((item) => !isCapytorioFluidId(item.id))
                                   : filterableItems.filter(
                                       (item) =>
@@ -1826,12 +1828,18 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         (snap.pocketItems[item.id] ?? 0) > 0
                                     );
                               const filteredPocket = needle
-                                ? pocketSource.filter(
-                                    (item) =>
-                                      item.name.toLowerCase().includes(needle) ||
-                                      item.shortName.toLowerCase().includes(needle) ||
-                                      item.id.toLowerCase().includes(needle)
-                                  )
+                                ? pocketSource
+                                    .filter(
+                                      (item) =>
+                                        item.name.toLowerCase().includes(needle) ||
+                                        item.shortName.toLowerCase().includes(needle) ||
+                                        item.id.toLowerCase().includes(needle)
+                                    )
+                                    .sort((a, b) => {
+                                      const aOwned = (snap.pocketItems[a.id] ?? 0) > 0 ? 1 : 0;
+                                      const bOwned = (snap.pocketItems[b.id] ?? 0) > 0 ? 1 : 0;
+                                      return bOwned - aOwned;
+                                    })
                                 : pocketSource;
                               const ownedCount = filterableItems.filter(
                                 (item) =>
@@ -2074,9 +2082,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                               <div className="flex items-center gap-1">
                                                 <button
                                                   type="button"
-                                                  onClick={() => setChestPocketShowAll(false)}
+                                                  aria-pressed={!needle && !chestPocketShowAll}
+                                                  onClick={() => {
+                                                    if (needle) setChestPocketSearch('');
+                                                    setChestPocketShowAll(false);
+                                                  }}
                                                   className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
-                                                    !chestPocketShowAll
+                                                    !needle && !chestPocketShowAll
                                                       ? FACTORIO_BTN_ACTIVE
                                                       : FACTORIO_BTN_IDLE
                                                   }`}
@@ -2085,9 +2097,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                 </button>
                                                 <button
                                                   type="button"
+                                                  aria-pressed={chestPocketShowAll || Boolean(needle)}
                                                   onClick={() => setChestPocketShowAll(true)}
                                                   className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
-                                                    chestPocketShowAll
+                                                    chestPocketShowAll || Boolean(needle)
                                                       ? FACTORIO_BTN_ACTIVE
                                                       : FACTORIO_BTN_IDLE
                                                   }`}
@@ -2660,6 +2673,20 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
                       <button
                         type="button"
+                        data-testid="capytorio-inspect-move-btn"
+                        onClick={() => {
+                          setDrawerTab('none');
+                          onMoveMachineAt(inspected.gx, inspected.gz);
+                        }}
+                        title="Move building as ghost"
+                        className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_IDLE}`}
+                      >
+                        <Move className="w-3 h-3 shrink-0" />
+                        <span>Move</span>
+                      </button>
+
+                      <button
+                        type="button"
                         data-testid="capytorio-inspect-rotate-btn"
                         onClick={() => onRotateMachineAt(inspected.gx, inspected.gz)}
                         className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
@@ -3140,6 +3167,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onInspectTileAt(gx, gz);
               setDrawerTab('inspect');
             }}
+            onMoveMachineAt={onMoveMachineAt}
             onRotateMachineAt={onRotateMachineAt}
             onDemolishMachineAt={onDemolishMachineAt}
             onMineTileAt={onMineTileAt}

@@ -1515,7 +1515,428 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
     }
   }
 
-  return entries;
+  return sortCapytorioPediaCatalog(entries, techLookup);
+}
+
+const CAPYPEDIA_CATEGORY_ORDER: Readonly<Record<CapytorioPediaCategory, number>> = {
+  guide: 0,
+  buildings: 1,
+  logistics: 2,
+  resources: 3,
+  fluids: 4,
+  intermediates: 5,
+  science: 6,
+  tech: 7,
+  planets: 8,
+  quality: 9,
+  factions: 10,
+  world: 11,
+};
+
+function buildOrderIndexMap(ids: readonly string[]): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < ids.length; i++) {
+    map.set(ids[i], i);
+  }
+  return map;
+}
+
+const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap([
+  // Guide (pinned indices 0, 1, 2)
+  CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  // Buildings (Extraction -> Smelting -> Crafting -> Power & Nuclear -> Science/Utility -> Defense/Vehicles)
+  'burner_mining_drill',
+  'electric_mining_drill',
+  'big_mining_drill',
+  'pumpjack',
+  'offshore_pump',
+  'stone_furnace',
+  'steel_furnace',
+  'electric_furnace',
+  'foundry',
+  'assembling_machine_1',
+  'assembling_machine_2',
+  'assembling_machine_3',
+  'oil_refinery',
+  'chemical_plant',
+  'centrifuge',
+  'recycler',
+  'electromagnetic_plant',
+  'biochamber',
+  'cryogenic_plant',
+  'crusher',
+  'agricultural_tower',
+  'boiler',
+  'steam_engine',
+  'solar_panel',
+  'accumulator',
+  'nuclear_reactor',
+  'heat_exchanger',
+  'steam_turbine',
+  'heating_tower',
+  'lightning_rod',
+  'lightning_collector',
+  'fusion_reactor',
+  'fusion_generator',
+  'lab',
+  'biolab',
+  'beacon',
+  'radar',
+  'rocket_silo',
+  'cargo_landing_pad',
+  'stone_wall',
+  'gate',
+  'gun_turret',
+  'laser_turret',
+  'flamethrower_turret',
+  'tesla_turret',
+  'rocket_turret',
+  'railgun_turret',
+  'artillery_turret',
+  'car',
+  'tank',
+  'spidertron',
+  // Logistics (Belts -> Inserters -> Chests -> Power Poles & Heat -> Pipes -> Circuits -> Bots -> Rails -> Tiles)
+  'transport_belt',
+  'fast_transport_belt',
+  'express_transport_belt',
+  'turbo_transport_belt',
+  'underground_belt',
+  'fast_underground_belt',
+  'express_underground_belt',
+  'turbo_underground_belt',
+  'splitter',
+  'fast_splitter',
+  'express_splitter',
+  'turbo_splitter',
+  'burner_inserter',
+  'inserter',
+  'long_handed_inserter',
+  'fast_inserter',
+  'bulk_inserter',
+  'stack_inserter',
+  'wooden_chest',
+  'iron_chest',
+  'steel_chest',
+  'passive_provider_chest',
+  'storage_chest',
+  'requester_chest',
+  'buffer_chest',
+  'active_provider_chest',
+  'small_electric_pole',
+  'medium_electric_pole',
+  'big_electric_pole',
+  'substation',
+  'heat_pipe',
+  'pipe',
+  'pipe_to_ground',
+  'pump',
+  'storage_tank',
+  'red_wire',
+  'green_wire',
+  'constant_combinator',
+  'arithmetic_combinator',
+  'decider_combinator',
+  'selector_combinator',
+  'power_switch',
+  'programmable_speaker',
+  'display_panel',
+  'small_lamp',
+  'roboport',
+  'construction_robot',
+  'logistic_robot',
+  'repair_pack',
+  'rail',
+  'rail_ramp',
+  'rail_support',
+  'train_stop',
+  'rail_signal',
+  'rail_chain_signal',
+  'locomotive',
+  'cargo_wagon',
+  'fluid_wagon',
+  'artillery_wagon',
+  'landfill',
+  'concrete',
+  'hazard_concrete',
+  'refined_concrete',
+  'refined_hazard_concrete',
+  'space_platform_foundation',
+  'ice_platform',
+  'foundation',
+  // Ores & Flora
+  'iron_ore',
+  'copper_ore',
+  'coal',
+  'stone',
+  'wood',
+  'orange',
+  'uranium_ore',
+  'raw_fish',
+  'calcite',
+  'tungsten_ore',
+  'scrap',
+  'holmium_ore',
+  'yumako',
+  'jellynut',
+  'ice',
+  'metallic_asteroid_chunk',
+  'carbonic_asteroid_chunk',
+  'oxide_asteroid_chunk',
+  'promethium_asteroid_chunk',
+  // Fluids
+  'water',
+  'steam',
+  'crude_oil',
+  'heavy_oil',
+  'light_oil',
+  'petroleum_gas',
+  'lubricant',
+  'sulfuric_acid',
+  'thruster_fuel',
+  'thruster_oxidizer',
+  'lava',
+  'molten_iron',
+  'molten_copper',
+  'holmium_solution',
+  'electrolyte',
+  'ammoniacal_solution',
+  'ammonia',
+  'fluorine',
+  'fluoroketone_cold',
+  'fluoroketone_hot',
+  'lithium_brine',
+  'fusion_plasma',
+  // Intermediates / Parts (Plates -> Basic -> Circuits -> Oil/Chem -> Engines -> Nuclear -> Modules)
+  'iron_plate',
+  'copper_plate',
+  'steel_plate',
+  'stone_brick',
+  'iron_gear_wheel',
+  'iron_stick',
+  'copper_cable',
+  'electronic_circuit',
+  'advanced_circuit',
+  'processing_unit',
+  'plastic_bar',
+  'sulfur',
+  'solid_fuel',
+  'battery',
+  'explosives',
+  'engine_unit',
+  'electric_engine_unit',
+  'flying_robot_frame',
+  'low_density_structure',
+  'rocket_control_unit',
+  'uranium_238',
+  'uranium_235',
+  'uranium_fuel_cell',
+  'depleted_uranium_fuel_cell',
+  'nuclear_fuel',
+  'yuzu_sap',
+  'speed_module',
+  'speed_module_2',
+  'speed_module_3',
+  'efficiency_module',
+  'efficiency_module_2',
+  'efficiency_module_3',
+  'productivity_module',
+  'productivity_module_2',
+  'productivity_module_3',
+  'quality_module',
+  'quality_module_2',
+  'quality_module_3',
+  // Science & Rocket
+  'automation_science_pack',
+  'logistic_science_pack',
+  'military_science_pack',
+  'chemical_science_pack',
+  'production_science_pack',
+  'utility_science_pack',
+  'space_science_pack',
+  'metallurgic_science_pack',
+  'electromagnetic_science_pack',
+  'agricultural_science_pack',
+  'cryogenic_science_pack',
+  'promethium_science_pack',
+  'rocket_fuel',
+  'rocket_part',
+  'satellite',
+  'space_platform_starter_pack',
+  // Planets
+  'planet:nauvis',
+  'planet:space_platform',
+  'planet:vulcanus',
+  'planet:fulgora',
+  'planet:gleba',
+  'planet:aquilo',
+  'planet:solar_system_edge',
+  'planet:shattered_planet',
+  // World
+  'world:beacon',
+  'world:tree',
+  'world:terrain',
+]);
+
+const SCIENCE_PACK_TIER_ORDER: Readonly<Record<string, number>> = {
+  automation_science_pack: 1,
+  logistic_science_pack: 2,
+  military_science_pack: 3,
+  chemical_science_pack: 4,
+  production_science_pack: 5,
+  utility_science_pack: 6,
+  space_science_pack: 7,
+  metallurgic_science_pack: 8,
+  electromagnetic_science_pack: 9,
+  agricultural_science_pack: 10,
+  cryogenic_science_pack: 11,
+  promethium_science_pack: 12,
+};
+
+const PLANET_NAME_TIER_ORDER: Readonly<Record<string, number>> = {
+  nauvis: 0,
+  vulcanus: 1,
+  fulgora: 2,
+  gleba: 3,
+  aquilo: 4,
+};
+
+function compareNaturalTitle(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function computeTechDepth(
+  techId: string,
+  techLookup: ReadonlyMap<string, CapytorioTechSpec>,
+  memo: Map<string, number>,
+  visiting: Set<string>
+): number {
+  const cached = memo.get(techId);
+  if (cached !== undefined) return cached;
+  if (visiting.has(techId)) return 0;
+  const spec = techLookup.get(techId);
+  if (!spec || !spec.prerequisites || spec.prerequisites.length === 0) {
+    memo.set(techId, 0);
+    return 0;
+  }
+  visiting.add(techId);
+  let maxParent = 0;
+  for (let i = 0; i < spec.prerequisites.length; i++) {
+    const d = computeTechDepth(spec.prerequisites[i], techLookup, memo, visiting) + 1;
+    if (d > maxParent) maxParent = d;
+  }
+  visiting.delete(techId);
+  memo.set(techId, maxParent);
+  return maxParent;
+}
+
+/**
+ * Sorts Capypedia entries intelligently for intuitive browsing:
+ * 1. Guide entries pinned at indices 0..2 (`About`, `CapyGame Tutorials`, `Capytorio Tutorials`).
+ * 2. Live playable entries before Upcoming Space Age entries.
+ * 3. Logical category progression (`Guide -> Buildings -> Logistics -> Ores -> Fluids -> Parts -> Science -> Tech -> Planets -> Quality -> Sausage Dogs -> World`).
+ * 4. Curated family/tier progression within each category (tech DAG & science-pack tier for Tech, level for Quality, planet order for Factions, unlock progression + natural numeric A-Z fallback).
+ */
+export function sortCapytorioPediaCatalog(
+  entries: CapytorioPediaEntry[],
+  techLookup: ReadonlyMap<string, CapytorioTechSpec> = ALL_TECH_BY_ID.size > 0 ? ALL_TECH_BY_ID : TECH_BY_ID
+): CapytorioPediaEntry[] {
+  const techDepthMemo = new Map<string, number>();
+  const visiting = new Set<string>();
+
+  const getTechProgressionKey = (tech: CapytorioTechSpec): [number, number, number, number] => {
+    const depth = computeTechDepth(tech.id, techLookup, techDepthMemo, visiting);
+    let maxPackTier = 0;
+    let packCount = 0;
+    let totalCost = 0;
+    for (const [packId, amt] of Object.entries(tech.cost ?? {})) {
+      if ((amt ?? 0) <= 0) continue;
+      packCount++;
+      totalCost += amt ?? 0;
+      const tier = SCIENCE_PACK_TIER_ORDER[packId] ?? 20;
+      if (tier > maxPackTier) maxPackTier = tier;
+    }
+    // Trigger techs without science packs sort with their prerequisite depth
+    return [maxPackTier, depth, packCount, totalCost];
+  };
+
+  const getUnlockProgressionRank = (entry: CapytorioPediaEntry): number => {
+    if (entry.unlockedByTechs.length === 0) return 0;
+    let best = Infinity;
+    for (let i = 0; i < entry.unlockedByTechs.length; i++) {
+      const [packTier, depth] = getTechProgressionKey(entry.unlockedByTechs[i]);
+      const score = 1 + packTier * 10 + depth;
+      if (score < best) best = score;
+    }
+    return Number.isFinite(best) ? best : 999;
+  };
+
+  const getFactionRank = (entry: CapytorioPediaEntry): number => {
+    const lower = `${entry.id} ${entry.subtitle}`.toLowerCase();
+    let planetRank = 99;
+    for (const [planet, rank] of Object.entries(PLANET_NAME_TIER_ORDER)) {
+      if (lower.includes(planet)) {
+        planetRank = rank;
+        break;
+      }
+    }
+    const isKennel = entry.id.includes('kennel') ? 1 : 0;
+    return planetRank * 10 + isKennel;
+  };
+
+  return entries.sort((a, b) => {
+    // 1. Live playable entries always come before Upcoming Space Age entries
+    const statusA = (a.status ?? 'live') === 'upcoming' ? 1 : 0;
+    const statusB = (b.status ?? 'live') === 'upcoming' ? 1 : 0;
+    if (statusA !== statusB) return statusA - statusB;
+
+    // 2. Logical category order matching Capypedia filter tabs
+    const catA = CAPYPEDIA_CATEGORY_ORDER[a.category] ?? 99;
+    const catB = CAPYPEDIA_CATEGORY_ORDER[b.category] ?? 99;
+    if (catA !== catB) return catA - catB;
+
+    // 3. Curated within-category family & tier priority
+    const prioA = CAPYPEDIA_ENTRY_PRIORITY.get(a.id);
+    const prioB = CAPYPEDIA_ENTRY_PRIORITY.get(b.id);
+    if (prioA !== undefined && prioB !== undefined) return prioA - prioB;
+    if (prioA !== undefined) return -1;
+    if (prioB !== undefined) return 1;
+
+    // 4. Category-specific intelligent progression
+    if (a.category === 'quality' && b.category === 'quality') {
+      const lvlA = a.icon.kind === 'quality' ? a.icon.level : 99;
+      const lvlB = b.icon.kind === 'quality' ? b.icon.level : 99;
+      if (lvlA !== lvlB) return lvlA - lvlB;
+    }
+
+    if (a.category === 'tech' && b.category === 'tech') {
+      const tA = a.techId ? techLookup.get(a.techId) : undefined;
+      const tB = b.techId ? techLookup.get(b.techId) : undefined;
+      if (tA && tB) {
+        const kA = getTechProgressionKey(tA);
+        const kB = getTechProgressionKey(tB);
+        for (let i = 0; i < kA.length; i++) {
+          if (kA[i] !== kB[i]) return kA[i] - kB[i];
+        }
+      }
+    }
+
+    if (a.category === 'factions' && b.category === 'factions') {
+      const fA = getFactionRank(a);
+      const fB = getFactionRank(b);
+      if (fA !== fB) return fA - fB;
+    }
+
+    // 5. Unlock tier progression (starter/default items before late-game tech unlocks)
+    const unlockA = getUnlockProgressionRank(a);
+    const unlockB = getUnlockProgressionRank(b);
+    if (unlockA !== unlockB) return unlockA - unlockB;
+
+    // 6. Natural numeric alphabetical tie-breaker (e.g. "2" before "10")
+    return compareNaturalTitle(a.title, b.title);
+  });
 }
 
 export function getCapytorioPediaEntry(
@@ -1586,4 +2007,64 @@ export function getCapytorioPediaEntry(
   }
 
   return fallbackAbout;
+}
+
+function computePediaSearchRelevance(entry: CapytorioPediaEntry, q: string): number {
+  const title = entry.title.toLowerCase();
+  const shortName = entry.shortName.toLowerCase();
+  const bareId = entry.id.replace(/^[a-z]+:/, '').toLowerCase();
+  const bareIdSpaced = bareId.replace(/_/g, ' ');
+
+  if (title === q || shortName === q || bareId === q || bareIdSpaced === q) return 0;
+  if (title.startsWith(q) || shortName.startsWith(q) || bareIdSpaced.startsWith(q)) return 1;
+
+  // Word-boundary prefix match in title (e.g. "belt" -> "Transport belt", "Fast transport belt")
+  const words = title.split(/[\s\-_/:]+/);
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].startsWith(q)) return 2;
+  }
+
+  if (title.includes(q) || shortName.includes(q) || bareId.includes(q)) return 3;
+  if (
+    entry.subtitle.toLowerCase().includes(q) ||
+    entry.categoryLabel.toLowerCase().includes(q)
+  ) {
+    return 4;
+  }
+  return 5;
+}
+
+/**
+ * Filters Capypedia catalog entries for the index sidebar.
+ * When `searchQuery` is non-empty, category and status filters are bypassed so search always
+ * returns all matching entries across the entire catalog, ranked intelligently by match relevance
+ * (exact -> prefix -> word-start -> title substring -> subtitle -> body) with stable catalog ties.
+ */
+export function filterCapytorioPediaCatalog(
+  catalog: readonly CapytorioPediaEntry[],
+  options: {
+    categoryFilter: 'all' | CapytorioPediaCategory;
+    statusFilter: 'all' | CapytorioCatalogStatus;
+    searchQuery: string;
+  }
+): CapytorioPediaEntry[] {
+  const q = options.searchQuery.trim().toLowerCase();
+  if (q.length > 0) {
+    const scored: Array<{ entry: CapytorioPediaEntry; relevance: number; idx: number }> = [];
+    for (let i = 0; i < catalog.length; i++) {
+      const item = catalog[i];
+      if (!item.searchText.includes(q)) continue;
+      scored.push({ entry: item, relevance: computePediaSearchRelevance(item, q), idx: i });
+    }
+    scored.sort((a, b) => {
+      if (a.relevance !== b.relevance) return a.relevance - b.relevance;
+      return a.idx - b.idx;
+    });
+    return scored.map((s) => s.entry);
+  }
+  return catalog.filter((item) => {
+    if (options.categoryFilter !== 'all' && item.category !== options.categoryFilter) return false;
+    if (options.statusFilter !== 'all' && (item.status ?? 'live') !== options.statusFilter) return false;
+    return true;
+  });
 }

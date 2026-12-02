@@ -947,6 +947,14 @@ export class ProgressionService {
       sfxVolume: cleanNum(parsed.sfxVolume, DEFAULT_CAPY_SETTINGS.sfxVolume, 0.0, 1.0),
       musicVolume: cleanNum(parsed.musicVolume, DEFAULT_CAPY_SETTINGS.musicVolume, 0.0, 1.0),
       uiSoundsEnabled: cleanBool(parsed.uiSoundsEnabled, DEFAULT_CAPY_SETTINGS.uiSoundsEnabled),
+      uiScale:
+        typeof parsed.uiScale === 'number' && Number.isFinite(parsed.uiScale)
+          ? Math.max(0.75, Math.min(1.35, Math.round(parsed.uiScale * 20) / 20))
+          : DEFAULT_CAPY_SETTINGS.uiScale,
+      textScale:
+        typeof parsed.textScale === 'number' && Number.isFinite(parsed.textScale)
+          ? Math.max(0.8, Math.min(1.4, Math.round(parsed.textScale * 20) / 20))
+          : DEFAULT_CAPY_SETTINGS.textScale,
     };
   }
 

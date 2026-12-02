@@ -805,6 +805,25 @@ export class CapytorioPlayController {
     return removed;
   }
 
+  public moveCapytorioMachineAt(
+    gx: number,
+    gz: number
+  ): { ok: boolean; label?: string; anchorGx?: number; anchorGz?: number; reason?: string } {
+    if (!this.host.capytorioEngine) {
+      return { ok: false, reason: 'Factory engine is unavailable' };
+    }
+    const res = this.host.capytorioEngine.moveMachineAt(gx, gz);
+    if (res.ok) {
+      this.host.pauseCapytorioStarterTutorialByInput();
+      AudioService.playCapytorioBlueprint('cut', 1);
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    } else {
+      this.host.emitCapytorioSnapshot();
+    }
+    return res;
+  }
+
   public previewCapytorioSelectionBox(
     gxA: number,
     gzA: number,

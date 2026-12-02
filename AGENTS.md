@@ -59,6 +59,9 @@ npm run test:unit:universe              # Universe, forest, GPU math, routing & 
 npm run test:unit:capytorio             # Capytorio factory, schema, phase0b, heat/quality, circuits/bots, logistics, electric/fluid, mapgen, inventory & single random-seed tutorials (12 suites; override via CAPY_TUTORIAL_SEED=<N>)
 npm run test:unit                       # Full deterministic unit suite (all 23 suites; single random-seed tutorials by default)
 npm run test:unit:tutorial:soak         # Opt-in 25-seed + 5-preset starter & coal power tutorial soak (CAPY_TUTORIAL_FULL_SEEDS=1)
+npm run test:unit:tutorial:soak:fast    # Fast parallel 100-seed tutorial soak (default preset; 95% one-sided CI >= 97.0%)
+npm run test:unit:tutorial:soak300      # Parallel 300-seed tutorial soak (95% one-sided CI >= 99.0%)
+npm run test:unit:tutorial:soak1000     # Opt-in full parallel 1,000-seed tutorial soak (95% one-sided CI >= 99.7%)
 npm run build:vite                      # Compile production bundle into dist/ without duplicate tsc (after npm run lint)
 npm run build                           # Full tsc + vite production build into dist/
 npm run verify:playstore                # Validate TWA/PWA manifests, assets, <=500 KB chunk budgets & cold-boot preload diet

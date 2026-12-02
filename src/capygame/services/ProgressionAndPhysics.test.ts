@@ -3893,4 +3893,96 @@ test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypa
   );
 });
 
+test('Settings uiScale & textScale: defaults, clamping, 0.05 rounding, NaN fallback, persistence, and save-bundle v2 round-trip', () => {
+  assert.equal(DEFAULT_CAPY_SETTINGS.uiScale, 1.0);
+  assert.equal(DEFAULT_CAPY_SETTINGS.textScale, 1.0);
+
+  // Clamping out-of-range values
+  const tooLow = ProgressionService.sanitizeGameSettings({ uiScale: 0.1, textScale: 0.2 });
+  assert.equal(tooLow.uiScale, 0.75);
+  assert.equal(tooLow.textScale, 0.8);
+
+  const tooHigh = ProgressionService.sanitizeGameSettings({ uiScale: 5.0, textScale: 3.5 });
+  assert.equal(tooHigh.uiScale, 1.35);
+  assert.equal(tooHigh.textScale, 1.4);
+
+  // 0.05 step rounding
+  const rounded = ProgressionService.sanitizeGameSettings({ uiScale: 1.12, textScale: 1.13 });
+  assert.equal(rounded.uiScale, 1.1);
+  assert.equal(rounded.textScale, 1.15);
+
+  // NaN / Infinity / invalid type fallback to 1.0
+  const invalidCases = [
+    { uiScale: Number.NaN, textScale: Number.POSITIVE_INFINITY },
+    { uiScale: Number.NEGATIVE_INFINITY, textScale: '1.25' },
+    { uiScale: null, textScale: undefined },
+  ];
+  for (const raw of invalidCases) {
+    const clean = ProgressionService.sanitizeGameSettings(raw);
+    assert.equal(clean.uiScale, 1.0);
+    assert.equal(clean.textScale, 1.0);
+  }
+
+  // Persistence round-trip via saveSettings / loadSettings and capygame-save-bundle-v2
+  const storageMap = new Map<string, string>();
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+  const mockLocalStorage = {
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storageMap.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      storageMap.delete(k);
+    },
+    clear: () => {
+      storageMap.clear();
+    },
+    key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
+    get length() {
+      return storageMap.size;
+    },
+  };
+  try {
+    (globalThis as Record<string, unknown>).window = { localStorage: mockLocalStorage };
+    (globalThis as Record<string, unknown>).localStorage = mockLocalStorage;
+    ProgressionService.resetMultiTabSyncStateForTest();
+
+    const customSettings = {
+      ...DEFAULT_CAPY_SETTINGS,
+      uiScale: 1.25,
+      textScale: 1.15,
+    };
+    assert.equal(ProgressionService.saveSettings(customSettings), true);
+    const loaded = ProgressionService.loadSettings(true);
+    assert.equal(loaded.uiScale, 1.25);
+    assert.equal(loaded.textScale, 1.15);
+
+    const bundleJson = ProgressionService.exportSaveBundleJson(
+      { ...INITIAL_PLAYER_STATS },
+      customSettings
+    );
+    const parsed = ProgressionService.parseAndValidateSaveBundle(bundleJson);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.schema, 'capygame-save-bundle-v2');
+      assert.equal(parsed.settings.uiScale, 1.25);
+      assert.equal(parsed.settings.textScale, 1.15);
+    }
+  } finally {
+    ProgressionService.resetMultiTabSyncStateForTest();
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevLocalStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    } else {
+      (globalThis as Record<string, unknown>).localStorage = prevLocalStorage;
+    }
+  }
+});
+
+
 

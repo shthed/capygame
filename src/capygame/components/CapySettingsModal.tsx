@@ -250,6 +250,78 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
         </div>
       </div>
 
+      <div className="p-3.5 rounded-lg bg-zinc-950/80 border border-white/10 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-zinc-100">Interface &amp; Readability</div>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Scale HUD buttons, panels, and text independently without stretching the 3D world
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="settings-reset-ui-text-scale"
+            disabled={(gameSettings.uiScale ?? 1.0) === 1.0 && (gameSettings.textScale ?? 1.0) === 1.0}
+            onClick={() => onUpdateGameSettings({ uiScale: 1.0, textScale: 1.0 })}
+            className={`min-h-8 px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${
+              (gameSettings.uiScale ?? 1.0) !== 1.0 || (gameSettings.textScale ?? 1.0) !== 1.0
+                ? 'bg-zinc-900 hover:bg-zinc-800 text-sky-300 border-sky-400/35 cursor-pointer'
+                : 'bg-zinc-900/60 text-zinc-500 border-white/8 cursor-not-allowed'
+            }`}
+          >
+            Reset to 100%
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-white/8">
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-zinc-300">UI Size</span>
+              <span className="font-mono text-sky-400 tabular-nums">
+                {Math.round((gameSettings.uiScale ?? 1.0) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              data-testid="settings-ui-scale"
+              min={0.75}
+              max={1.35}
+              step={0.05}
+              value={gameSettings.uiScale ?? 1.0}
+              onChange={(e) =>
+                onUpdateGameSettings({
+                  uiScale: parseFloat(e.target.value),
+                })
+              }
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-zinc-300">Text Size</span>
+              <span className="font-mono text-sky-400 tabular-nums">
+                {Math.round((gameSettings.textScale ?? 1.0) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              data-testid="settings-text-scale"
+              min={0.8}
+              max={1.4}
+              step={0.05}
+              value={gameSettings.textScale ?? 1.0}
+              onChange={(e) =>
+                onUpdateGameSettings({
+                  textScale: parseFloat(e.target.value),
+                })
+              }
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+
       {isAdvancedMode && (
         <>
           <div className="p-3.5 rounded-lg bg-zinc-950/80 border border-white/10 space-y-3">

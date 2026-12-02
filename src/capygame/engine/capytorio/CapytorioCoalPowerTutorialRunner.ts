@@ -14,6 +14,7 @@ import {
   RECIPE_BY_ID,
   doesCapytorioMachineRequireElectricPower,
   getCapytorioFootprint,
+  isCapytorioElectricPoleVariant,
   isCapytorioStorageChest,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -53,6 +54,7 @@ import {
   type PlannedPipeDrag,
   type PlannedPoleRelay,
 } from './CapytorioCoalPowerTutorialPlanner';
+import type { TutorialElectricPoleId } from './CapytorioTutorialPowerRouter';
 import {
   computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
@@ -81,6 +83,9 @@ const SALVAGE_PRIORITY_ITEMS: readonly CapytorioItemId[] = [
   'transport_belt',
   'underground_belt',
   'small_electric_pole',
+  'medium_electric_pole',
+  'big_electric_pole',
+  'substation',
   'iron_plate',
   'iron_gear_wheel',
   'electronic_circuit',
@@ -907,7 +912,14 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
    * Returns `true` when ready to place.
    */
   private ensureItemInPocket(toolId: CapytorioItemId, needCount: number = 1): boolean {
+    if (this.engine.freeBuildMode) return true;
     if (this.engine.getPocketItemCount(toolId) >= needCount) return true;
+
+    // Salvage directly from UFO Landing Pad first (essential for tech-locked higher-tier poles/substations)
+    if (this.engine.getLandingPadItemCount(toolId) > 0) {
+      this.salvageFromUfoAndChests([toolId]);
+      if (this.engine.getPocketItemCount(toolId) >= needCount) return true;
+    }
 
     const step = this.stepRecursiveCraft(toolId, needCount);
     if (step.state === 'ready') return true;
@@ -962,6 +974,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
 
       case 'collect_ufo': {
+        if (this.engine.freeBuildMode) {
+          this.actionDetail = 'Free Build Mode — skipping UFO salvage';
+          this.advanceAction();
+          break;
+        }
         const landedDist = this.distHeroToTile(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ);
         if (landedDist > 6.5 && this.engine.getLandingPadStoredCount() > 0) {
           this.ensureWalkNear(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 5.5);
@@ -994,6 +1011,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
 
       case 'hand_mine': {
+        if (this.engine.freeBuildMode) {
+          this.actionDetail = 'Free Build Mode — skipping Coal hand-mining';
+          this.advanceAction();
+          break;
+        }
         const targetHave = Math.max(act.amount, 6);
         if (this.engine.getPocketItemCount(act.resource) >= targetHave || this.handMineDone >= act.amount) {
           this.advanceAction();
@@ -1016,7 +1038,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       case 'fuel_generator': {
         this.setBeacon(act.gx, act.gz, 'smelt');
         if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) break;
-        if (this.engine.getPocketItemCount('coal') < 2) {
+        if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
           this.salvageFromUfoAndChests(['coal']);
         }
         const inserted = this.engine.insertPocketFuelToGenerator(act.gx, act.gz, act.amount);
@@ -1275,18 +1297,28 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     const pt = act.poles[this.dragCursorIdx];
+    const toolId: TutorialElectricPoleId = pt.toolId ?? 'small_electric_pole';
     const existing = this.engine.getMachineAt(pt.gx, pt.gz);
-    if (existing && existing.variantItemId === 'small_electric_pole') {
+    if (existing && isCapytorioElectricPoleVariant(existing.variantItemId)) {
       this.dragCursorIdx++;
       return;
     }
 
-    if (!this.ensureItemInPocket('small_electric_pole', 1)) return;
+    if (!this.ensureItemInPocket(toolId, 1)) return;
     this.setBeacon(pt.gx, pt.gz, 'build');
     if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES)) return;
 
-    this.host.setSelectedTool?.('small_electric_pole');
-    const res = this.engine.placeMachine('small_electric_pole', pt.gx, pt.gz, 0);
+    this.host.setSelectedTool?.(toolId);
+    let res = this.engine.placeMachine(toolId, pt.gx, pt.gz, 0);
+    if (!res.ok) {
+      const fp = getCapytorioFootprint('chest', toolId, 0);
+      for (let dx = 0; dx < fp.width; dx++) {
+        for (let dz = 0; dz < fp.height; dz++) {
+          this.engine.harvestTreeAt(pt.gx + dx, pt.gz + dz);
+        }
+      }
+      res = this.engine.placeMachine(toolId, pt.gx, pt.gz, 0);
+    }
     if (res.ok) {
       this.machinesPlaced++;
       this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
@@ -1309,7 +1341,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     // Keep Boiler #1 fueled during cold-start if Coal belt is still in transit
     if (this.verifyElapsed > 2.5 && act.boilerTiles.length > 0) {
       const b0 = this.engine.getMachineAt(act.boilerTiles[0].gx, act.boilerTiles[0].gz);
-      if (b0 && b0.fuelTimer <= 0.2 && (b0.inputBuffer.coal ?? 0) === 0 && this.engine.getPocketItemCount('coal') > 0) {
+      if (
+        b0 &&
+        b0.fuelTimer <= 0.2 &&
+        (b0.inputBuffer.coal ?? 0) === 0 &&
+        (this.engine.freeBuildMode || this.engine.getPocketItemCount('coal') > 0)
+      ) {
         this.engine.insertPocketFuelToGenerator(b0.gx, b0.gz, 4);
       }
     }
@@ -1354,17 +1391,41 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         );
         const mainNodes = this.engine.electricNetwork.nodes
           .filter((n) => n.networkId === 1)
-          .map((n) => ({ cx: n.cx, cz: n.cz, maxWireDistance: n.maxWireDistance }));
+          .map((n) => ({
+            cx: n.cx,
+            cz: n.cz,
+            maxWireDistance: n.maxWireDistance,
+            isHub: n.nodeId < 0,
+            toolId: isCapytorioElectricPoleVariant(n.variantId)
+              ? (n.variantId as TutorialElectricPoleId)
+              : undefined,
+          }));
         if (stationNode && mainNodes.length > 0) {
           const extraPoles = planPoleRelayChain(
             this.engine,
-            { gx: Math.round(stationNode.cx), gz: Math.round(stationNode.cz) },
+            {
+              gx: stationNode.gx,
+              gz: stationNode.gz,
+              toolId: isCapytorioElectricPoleVariant(stationNode.variantId)
+                ? (stationNode.variantId as TutorialElectricPoleId)
+                : 'small_electric_pole',
+            },
             mainNodes,
             new Set<string>()
           );
           for (const ep of extraPoles) {
-            if (this.ensureItemInPocket('small_electric_pole', 1)) {
-              const r = this.engine.placeMachine('small_electric_pole', ep.gx, ep.gz, 0);
+            const epTool: TutorialElectricPoleId = ep.toolId ?? 'small_electric_pole';
+            if (this.ensureItemInPocket(epTool, 1)) {
+              let r = this.engine.placeMachine(epTool, ep.gx, ep.gz, 0);
+              if (!r.ok) {
+                const fp = getCapytorioFootprint('chest', epTool, 0);
+                for (let dx = 0; dx < fp.width; dx++) {
+                  for (let dz = 0; dz < fp.height; dz++) {
+                    this.engine.harvestTreeAt(ep.gx + dx, ep.gz + dz);
+                  }
+                }
+                r = this.engine.placeMachine(epTool, ep.gx, ep.gz, 0);
+              }
               if (r.ok) {
                 this.machinesPlaced++;
                 this.host.onMachinePlaced?.(ep.gx, ep.gz, 'chest');

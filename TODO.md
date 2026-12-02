@@ -1,6 +1,6 @@
 # CapyGame -- Active Roadmap & Production TODO
 
-This document tracks all remaining Capytorio expansion milestones (`v1.41.0` through `v1.44.0`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
+This document tracks all remaining Capytorio expansion milestones (`v1.42.0` through `v1.45.0`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
 
 > [!NOTE]
 > **Task Hygiene Rule**: Do not leave completed items in `TODO.md`. When a task or milestone is finished, remove it immediately rather than checking it off. Never use emojis or ASCII art in documentation files.
@@ -17,7 +17,7 @@ For subsystem references, see:
 
 ---
 
-## Capytorio Expansion Roadmap (Milestones 2--5: `v1.41.0`--`v1.44.0`)
+## Capytorio Expansion Roadmap (Milestones 2--5: `v1.42.0`--`v1.45.0`)
 
 All canonical Factorio 2.1.25 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v6` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, and Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) is complete in `v1.40.0`.
 
@@ -29,7 +29,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Non-Lethal Sausage Dogs & Peaceful Toggle**: Kennels spawn outside a safe starter radius (protecting starter tutorials and early builds) and launch belt raids as factory activity/pollution grows; includes a live **Peaceful Sausage Dogs** toggle in Settings and World Gen that pauses raids immediately without deleting Kennels.
 - **Space Age Progression with UFO Personal Synergy**: Space Platforms handle automated orbital science and bulk interplanetary freight; planets unlock for instant **Remote View (`M`)** once their planet-discovery technology is researched and first reached; the Capybara UFO can fly freely to any unlocked CapySol planet carrying personal pocket items while automated freight stays on Space Platforms.
 
-### Milestone 2 (`v1.41.0` | `P1`) -- 16-Direction & Elevated Railways, Vehicles & Non-Lethal Sausage Dogs
+### Milestone 2 (`v1.42.0` | `P1`) -- 16-Direction & Elevated Railways, Vehicles & Non-Lethal Sausage Dogs
 
 **Target Lazy Chunks**: `feature-capytorio-rails` and `feature-capytorio-dogs` in [`vite.config.ts`](./vite.config.ts) (each `<= 500 KB`); pin `QuadrupedGaitSolver.ts` in `capy-shared-core` so Forest Games and Sausage Dogs share zero-allocation spine math without cross-chunk leaks.
 
@@ -46,7 +46,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
   - Build `src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts`: pooled articulated dachshund meshes, Kennel structures, and muzzle/laser/flame VFX.
 - **Verification**: Add `CapytorioRailwaysAndVehicles.test.ts` and `CapytorioSausageDogs.test.ts`, plus `npm run test:unit:tutorial:soak` and `npm run test:game`.
 
-### Milestone 3 (`v1.42.0` | `P1`) -- `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Remote View
+### Milestone 3 (`v1.43.0` | `P1`) -- `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Remote View
 
 **Target Lazy Chunk**: `feature-capytorio-space` (`<= 500 KB`) and parameterized `capytorioTerrain.worker.ts` (`<= 500 KB`).
 
@@ -63,7 +63,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
   - Parameterize `capytorioTerrain.worker.ts` with a `surfaceId` selector for off-thread planetary generators.
 - **Verification**: Add `CapytorioSpaceAndRemoteView.test.ts`, plus `npm run test:game` and `npm run test:pwa`.
 
-### Milestone 4 (`v1.43.0` | `P1`) -- Space Age Planets (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
+### Milestone 4 (`v1.44.0` | `P1`) -- Space Age Planets (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
 
 **Target Lazy Chunks**: Dynamically import per-planet terrain & biome kernels (`feature-capytorio-planet-vulcanus`, `feature-capytorio-planet-fulgora`, `feature-capytorio-planet-gleba`, `feature-capytorio-planet-aquilo`), each strictly `<= 500 KB`.
 
@@ -75,7 +75,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
   - **Aquilo & Shattered Planet Endgame**: Ammonia oceans requiring `Ice platform` + `Concrete` (or `Foundation`), `< 30 C` entity freezing & `Heat pipe` / `Heating tower` thermal thaw grid (using pinned `entities.lua` heating kW), `Cryogenic plant` (`5x5`, 8 module slots), `Fluoroketone` hot/cold closed cooling loops, `Fusion reactor` (`10 MW` draw + proportional plasma burn + direct-coupled `Fusion generator`), `Railgun turret`, and `Solar System Edge` -> `Shattered Planet` route harvesting `Promethium asteroid chunk`s for `Promethium science pack` & infinite Research Productivity.
 - **Verification**: Add `CapytorioPlanetsWave1.test.ts` and `CapytorioPlanetsWave2.test.ts` covering all 4 planets and `v6` multi-surface save round-trips.
 
-### Milestone 5 (`v1.44.0` | `P1`) -- Visual DAG Tech Tree, 7-Slot Queue, Power/Production Graphs, Lazy Stage Tutorials & Full E2E
+### Milestone 5 (`v1.45.0` | `P1`) -- Visual DAG Tech Tree, 7-Slot Queue, Power/Production Graphs, Lazy Stage Tutorials & Full E2E
 
 **Target Lazy Chunks**: `feature-capytorio-dag-graphs`, `feature-capytorio-tutorial-nuclear`, and `feature-capytorio-tutorial-space` (each `<= 500 KB`).
 

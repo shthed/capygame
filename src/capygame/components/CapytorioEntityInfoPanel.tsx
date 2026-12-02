@@ -7,6 +7,7 @@ import {
   Copy,
   Flame,
   Hammer,
+  Move,
   Package,
   Pickaxe,
   RotateCcw,
@@ -118,6 +119,7 @@ export interface CapytorioEntityInfoPanelProps {
   } | null;
   onClearPin: () => void;
   onOpenMachineModal: (gx: number, gz: number) => void;
+  onMoveMachineAt?: (gx: number, gz: number) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
   onDemolishMachineAt: (gx: number, gz: number) => void;
   onMineTileAt: (gx: number, gz: number) => void;
@@ -169,6 +171,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   entitySettingsClipboard,
   onClearPin,
   onOpenMachineModal,
+  onMoveMachineAt,
   onRotateMachineAt,
   onDemolishMachineAt,
   onMineTileAt,
@@ -274,33 +277,35 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
     return <CapytorioWorldIcon kind="terrain" size={size} className="shrink-0" />;
   };
 
-  // Concise single-line readout for collapsed minimal mode
+  // Concise readout + standard-size tactile quick-action row for collapsed mode
   const renderCompactSummary = () => {
     if (m && isBeltLike) {
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
-          <div className="flex items-center gap-1 min-w-0">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotClass(m.status)}`}
-              aria-hidden="true"
-            />
-            <span
-              data-testid="capytorio-info-belt-count"
-              className={`font-bold ${
-                m.beltCapacity > 0 && m.beltItemCount >= m.beltCapacity
-                  ? 'text-[#f4b054]'
-                  : m.beltItemCount > 0
-                    ? 'text-[#7ce680]'
-                    : 'text-[#a3aab7]'
-              }`}
-            >
-              {m.beltItemCount}/{m.beltCapacity}
-            </span>
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotClass(m.status)}`}
+                aria-hidden="true"
+              />
+              <span
+                data-testid="capytorio-info-belt-count"
+                className={`font-bold ${
+                  m.beltCapacity > 0 && m.beltItemCount >= m.beltCapacity
+                    ? 'text-[#f4b054]'
+                    : m.beltItemCount > 0
+                      ? 'text-[#7ce680]'
+                      : 'text-[#a3aab7]'
+                }`}
+              >
+                {m.beltItemCount}/{m.beltCapacity}
+              </span>
+            </div>
             <span className="text-[#8e95a2] truncate">
               L{m.beltLeftLaneCount}·R{m.beltRightLaneCount}
             </span>
           </div>
-          <div className="flex items-center gap-[2px] shrink-0">
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
             <button
               type="button"
               data-testid={
@@ -313,9 +318,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   : 'Open full inspector'
               }
               aria-label={m.type === 'splitter' ? 'Configure Splitter' : 'Open full inspector'}
-              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
             >
-              <SlidersHorizontal className="w-2.5 h-2.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
             {m.beltItemCount > 0 && (
               <button
@@ -324,9 +329,21 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 onClick={() => onTakeOutputs(m.gx, m.gz)}
                 title={`Pick up ${m.beltItemCount} belt item${m.beltItemCount === 1 ? '' : 's'} [E / F]`}
                 aria-label="Pick up items from belt"
-                className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+                className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
               >
-                <Package className="w-2.5 h-2.5" />
+                <Package className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onMoveMachineAt && (
+              <button
+                type="button"
+                data-testid="capytorio-info-move-btn"
+                onClick={() => onMoveMachineAt(m.gx, m.gz)}
+                title="Move building as ghost"
+                aria-label="Move building"
+                className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
+              >
+                <Move className="w-3.5 h-3.5" />
               </button>
             )}
             <button
@@ -335,9 +352,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               onClick={() => onRotateMachineAt(m.gx, m.gz)}
               title="Rotate [R]"
               aria-label="Rotate building"
-              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
             >
-              <RotateCcw className="w-2.5 h-2.5" />
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -345,9 +362,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               onClick={() => onDemolishMachineAt(m.gx, m.gz)}
               title="Delete & refund [X]"
               aria-label="Delete building"
-              className="w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
+              className="w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
             >
-              <Trash2 className="w-2.5 h-2.5" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -386,8 +403,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       }
 
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
-          <div className="flex items-center gap-1 min-w-0">
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center gap-1.5 px-2 py-1 min-w-0">
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotClass(m.status)}`}
               aria-hidden="true"
@@ -396,26 +413,38 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               {compactStat}
             </span>
           </div>
-          <div className="flex items-center gap-[2px] shrink-0">
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
             <button
               type="button"
               data-testid="capytorio-info-open-btn"
               onClick={() => onOpenMachineModal(m.gx, m.gz)}
               title="Open machine controls"
               aria-label="Open machine controls"
-              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
             >
-              <SlidersHorizontal className="w-2.5 h-2.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
+            {onMoveMachineAt && (
+              <button
+                type="button"
+                data-testid="capytorio-info-move-btn"
+                onClick={() => onMoveMachineAt(m.gx, m.gz)}
+                title="Move building as ghost"
+                aria-label="Move building"
+                className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
+              >
+                <Move className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               data-testid="capytorio-info-rotate-btn"
               onClick={() => onRotateMachineAt(m.gx, m.gz)}
               title="Rotate [R]"
               aria-label="Rotate building"
-              className={`w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
             >
-              <RotateCcw className="w-2.5 h-2.5" />
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -423,9 +452,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               onClick={() => onDemolishMachineAt(m.gx, m.gz)}
               title="Delete & refund [X]"
               aria-label="Delete building"
-              className="w-[18px] h-[18px] rounded-[1px] flex items-center justify-center cursor-pointer bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
+              className="w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
             >
-              <Trash2 className="w-2.5 h-2.5" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -434,7 +463,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (info.resource) {
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
+        <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
           <span
             data-testid="capytorio-info-resource-amount"
             className="font-bold text-[#f4b054] truncate"
@@ -446,9 +475,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             data-testid="capytorio-info-mine-btn"
             onClick={() => onMineTileAt(info.gx, info.gz)}
             title={`Mine +${info.resource.harvestAmount} [E]`}
-            className={`h-[18px] px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
           >
-            <Pickaxe className="w-2.5 h-2.5 shrink-0" />
+            <Pickaxe className="w-3.5 h-3.5 shrink-0" />
             <span>+{info.resource.harvestAmount}</span>
           </button>
         </div>
@@ -457,16 +486,16 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (info.tree) {
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
+        <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
           <span className="text-[#ffe4b5] truncate">+{info.tree.yieldCount} Wood</span>
           <button
             type="button"
             data-testid="capytorio-info-chop-btn"
             onClick={() => onMineTileAt(info.gx, info.gz)}
             title={`Chop tree (+${info.tree.yieldCount}) [E]`}
-            className={`h-[18px] px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
           >
-            <Hammer className="w-2.5 h-2.5 shrink-0" />
+            <Hammer className="w-3.5 h-3.5 shrink-0" />
             <span>Chop</span>
           </button>
         </div>
@@ -475,7 +504,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (info.spilledTotalCount > 0) {
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
+        <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
           <span className="text-[#f4b054] font-bold truncate">
             {info.spilledTotalCount} on floor
           </span>
@@ -484,9 +513,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             data-testid="capytorio-info-collect-btn"
             onClick={onCollectAllOutputs}
             title="Collect spilled items"
-            className={`h-[18px] px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
           >
-            <Package className="w-2.5 h-2.5 shrink-0" />
+            <Package className="w-3.5 h-3.5 shrink-0" />
             <span>Get</span>
           </button>
         </div>
@@ -495,20 +524,22 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (!m && info.landingPad) {
       return (
-        <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] leading-tight">
-          <span className="text-[#38bdf8] font-bold truncate">
-            {info.landingPad.powerSupplyMw.toFixed(0)}MW · Box {info.landingPad.storedTotal}
-          </span>
-          <div className="flex items-center gap-[2px] shrink-0">
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1">
+            <span className="text-[#38bdf8] font-bold truncate">
+              {info.landingPad.powerSupplyMw.toFixed(0)}MW · Box {info.landingPad.storedTotal}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
             {info.landingPad.storedTotal > 0 && (
               <button
                 type="button"
                 data-testid="capytorio-info-take-pad-btn"
                 onClick={() => onTakeOutputs(info.gx, info.gz)}
                 title="Take all starter items from Landing Pad chest [E]"
-                className={`h-[18px] px-1.5 rounded-[1px] text-[8.5px] cursor-pointer flex items-center gap-0.5 ${FACTORIO_INFO_BTN_AMBER}`}
+                className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
               >
-                <Package className="w-2.5 h-2.5 shrink-0" />
+                <Package className="w-3.5 h-3.5 shrink-0" />
                 <span>Take</span>
               </button>
             )}
@@ -517,7 +548,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               data-testid="capytorio-info-open-pad-btn"
               onClick={() => onOpenMachineModal(info.gx, info.gz)}
               title="Open Landing Pad Storage Chest"
-              className={`h-[18px] px-1.5 rounded-[1px] text-[8.5px] cursor-pointer flex items-center ${FACTORIO_INFO_BTN}`}
+              className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center ${FACTORIO_INFO_BTN}`}
             >
               <span>Open</span>
             </button>
@@ -529,7 +560,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
     const isWaterTile =
       info.subtitle.includes('Water') || info.subtitle.includes('Unbuildable');
     return (
-      <div className="flex items-center justify-between gap-1 px-1.5 py-[2px] border-t border-[#2c303a] font-mono tabular-nums text-[9px] text-[#9aa0ac] leading-tight">
+      <div className="flex items-center justify-between gap-1 px-2 py-1 border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] text-[#9aa0ac] leading-tight">
         <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
           <span data-testid="capytorio-info-coords">
             ({info.gx},{info.gz})
@@ -552,38 +583,38 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       data-testid="capytorio-entity-info-panel"
       data-expanded={isExpanded ? 'true' : 'false'}
       aria-label="Factorio Entity Info Window"
-      className={`fixed right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 ${
+      className={`fixed right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
         isTopBarVisible ? 'top-[calc(88px+var(--sat))]' : 'top-[calc(44px+var(--sat))]'
-      } ${isExpanded ? 'w-[208px] sm:w-[232px]' : 'w-[172px] sm:w-[178px]'}`}
+      } ${isExpanded ? 'w-64 sm:w-72' : 'w-54 sm:w-60'}`}
     >
       <div className={`${FACTORIO_INFO_FRAME} overflow-hidden`}>
-        {/* Ultra-Compact Header Bar (Click anywhere on title to expand/collapse) */}
-        <div className="px-1.5 py-[3px] bg-[#292c34] flex items-center justify-between gap-1">
+        {/* Header Bar (Click anywhere on title to expand/collapse) */}
+        <div className="px-1.5 py-1 bg-[#292c34] flex items-center justify-between gap-1">
           <button
             type="button"
             onClick={() => setIsExpanded((prev) => !prev)}
             title={isExpanded ? 'Collapse info window' : 'Expand for full details'}
-            className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer"
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
           >
-            {renderIcon(13)}
+            {renderIcon(15)}
             <span
               data-testid="capytorio-info-title"
-              className="text-[10px] font-bold tracking-tight text-[#f4b054] truncate leading-none"
+              className="text-[10.5px] font-bold tracking-tight text-[#f4b054] truncate leading-none"
             >
               {info.title}
             </span>
           </button>
 
-          <div className="flex items-center gap-[2px] shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               data-testid="capytorio-info-pedia-btn"
               onClick={() => onOpenPedia(resolvePediaIdFromTileInspection(info), info)}
               title="Open in Capypedia [Alt + Left-Click]"
               aria-label="Open in Capypedia"
-              className={`w-4 h-4 rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
             >
-              <BookOpen className="w-2.5 h-2.5 text-[#f4b054]" />
+              <BookOpen className="w-3.5 h-3.5 text-[#f4b054]" />
             </button>
 
             <button
@@ -593,12 +624,12 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               aria-expanded={isExpanded}
               aria-label={isExpanded ? 'Collapse info' : 'Expand info'}
               title={isExpanded ? 'Show less' : 'Show more details'}
-              className={`w-4 h-4 rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
             >
               {isExpanded ? (
-                <ChevronUp className="w-2.5 h-2.5" />
+                <ChevronUp className="w-3.5 h-3.5" />
               ) : (
-                <ChevronDown className="w-2.5 h-2.5" />
+                <ChevronDown className="w-3.5 h-3.5" />
               )}
             </button>
 
@@ -609,17 +640,17 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 onClick={onClearPin}
                 title="Clear selection"
                 aria-label="Clear selection"
-                className={`w-4 h-4 rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+                className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
               >
-                <X className="w-2.5 h-2.5" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
         </div>
 
-        {/* COLLAPSED: Live tile coordinates + compact single-line summary */}
+        {/* COLLAPSED: Live tile coordinates + compact summary */}
         {!isExpanded && hasNonTerrainCompactDetails && (
-          <div className="px-1.5 py-[1.5px] bg-[#15171b] border-t border-[#282b33] flex items-center justify-between gap-1 font-mono tabular-nums text-[8.5px] text-[#9aa0ac] leading-tight">
+          <div className="px-2 py-0.5 bg-[#15171b] border-t border-[#282b33] flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#9aa0ac] leading-tight">
             <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               <span data-testid="capytorio-info-coords" className="shrink-0 whitespace-nowrap">
                 ({info.gx},{info.gz})
@@ -637,9 +668,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
         )}
         {!isExpanded && renderCompactSummary()}
 
-        {/* EXPANDED: Tight high-density Factorio details with zero wasted padding */}
+        {/* EXPANDED: Scrollable high-density Factorio details with standard tactile controls */}
         {isExpanded && (
-          <div className="border-t border-[#121317] divide-y divide-[#282b33] text-[9.5px] leading-tight">
+          <div className="border-t border-[#121317] divide-y divide-[#282b33] text-[9.5px] leading-tight max-h-[calc(100vh-140px-var(--sat)-var(--sab))] overflow-y-auto">
             {/* Coords & Category */}
             <div className="px-1.5 py-0.5 bg-[#15171b] flex items-center justify-between gap-1.5 font-mono tabular-nums text-[8.5px] text-[#9aa0ac]">
               <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -798,10 +829,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
                 {/* Splitter Priority & Output Filter Controls */}
                 {m.type === 'splitter' && onSetSplitterConfig && (
-                  <div className="pt-1 border-t border-[#242730] space-y-1">
+                  <div className="pt-1 border-t border-[#242730] space-y-1.5">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[8.5px] font-mono text-[#9aa0ac]">In Prio</span>
-                      <div className="flex items-center gap-0.5">
+                      <span className="text-[9px] font-mono text-[#9aa0ac]">In Prio</span>
+                      <div className="flex items-center gap-1">
                         {(['left', 'none', 'right'] as const).map((prio) => (
                           <button
                             key={prio}
@@ -810,7 +841,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             onClick={() =>
                               onSetSplitterConfig(m.gx, m.gz, { inputPriority: prio })
                             }
-                            className={`h-4 px-1.5 rounded-[1px] text-[8.5px] font-mono cursor-pointer ${
+                            className={`h-7 min-w-7 px-2 rounded-[2px] text-[9.5px] font-mono cursor-pointer flex items-center justify-center ${
                               (m.splitterInputPriority ?? 'none') === prio
                                 ? FACTORIO_INFO_BTN_AMBER
                                 : FACTORIO_INFO_BTN
@@ -822,8 +853,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[8.5px] font-mono text-[#9aa0ac]">Out Prio</span>
-                      <div className="flex items-center gap-0.5">
+                      <span className="text-[9px] font-mono text-[#9aa0ac]">Out Prio</span>
+                      <div className="flex items-center gap-1">
                         {(['left', 'none', 'right'] as const).map((prio) => (
                           <button
                             key={prio}
@@ -832,7 +863,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             onClick={() =>
                               onSetSplitterConfig(m.gx, m.gz, { outputPriority: prio })
                             }
-                            className={`h-4 px-1.5 rounded-[1px] text-[8.5px] font-mono cursor-pointer ${
+                            className={`h-7 min-w-7 px-2 rounded-[2px] text-[9.5px] font-mono cursor-pointer flex items-center justify-center ${
                               (m.splitterOutputPriority ?? 'none') === prio
                                 ? FACTORIO_INFO_BTN_AMBER
                                 : FACTORIO_INFO_BTN
@@ -853,7 +884,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           })
                         }
                         aria-label="Splitter output filter"
-                        className="flex-1 min-w-0 h-5 px-1 rounded-[1px] bg-[#0f1115] border border-[#4a4f5b] text-[8.5px] text-[#e6e8ec] font-mono"
+                        className="flex-1 min-w-0 h-7 px-1.5 rounded-[2px] bg-[#0f1115] border border-[#4a4f5b] text-[9.5px] text-[#e6e8ec] font-mono"
                       >
                         <option value="">Filter: None</option>
                         {filterableItems.map((it) => (
@@ -869,9 +900,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             onSetSplitterConfig(m.gx, m.gz, { filterItem: null })
                           }
                           title="Clear filter"
-                          className={`w-5 h-5 rounded-[1px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+                          aria-label="Clear filter"
+                          className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
                         >
-                          <X className="w-2.5 h-2.5" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
@@ -1064,7 +1096,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                 data-testid={`capytorio-flush-fluid-btn-${fb.boxIndex}`}
                                 onClick={() => onFlushFluidAt(m.gx, m.gz, fb.boxIndex)}
                                 title="Flush connected fluid segment"
-                                className={`h-4 px-1.5 rounded-[1px] text-[8px] font-mono cursor-pointer ${FACTORIO_INFO_BTN}`}
+                                className={`h-7 px-2 rounded-[2px] text-[9px] font-mono cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
                               >
                                 Flush
                               </button>
@@ -1088,10 +1120,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     </div>
 
                     {onSetInserterConfig && (
-                      <div className="pt-1 border-t border-[#242730] space-y-1">
+                      <div className="pt-1 border-t border-[#242730] space-y-1.5">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-[8.5px] font-mono text-[#9aa0ac]">Filter</span>
-                          <div className="flex items-center gap-0.5">
+                          <span className="text-[9px] font-mono text-[#9aa0ac]">Filter</span>
+                          <div className="flex items-center gap-1">
                             {(['whitelist', 'blacklist'] as const).map((mode) => (
                               <button
                                 key={mode}
@@ -1100,7 +1132,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                 onClick={() =>
                                   onSetInserterConfig(m.gx, m.gz, { filterMode: mode })
                                 }
-                                className={`h-4 px-1.5 rounded-[1px] text-[8px] font-mono cursor-pointer ${
+                                className={`h-7 px-2 rounded-[2px] text-[9px] font-mono cursor-pointer ${
                                   (m.inserterFilterMode ?? 'whitelist') === mode
                                     ? FACTORIO_INFO_BTN_AMBER
                                     : FACTORIO_INFO_BTN
@@ -1113,7 +1145,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         </div>
 
                         {(m.inserterFilters ?? []).length > 0 && (
-                          <div className="flex flex-wrap gap-0.5">
+                          <div className="flex flex-wrap gap-1">
                             {(m.inserterFilters ?? []).map((fid) => {
                               const meta = getCapytorioItemMeta(fid);
                               return (
@@ -1126,10 +1158,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                     })
                                   }
                                   title={`Remove ${meta.name}`}
-                                  className="h-4 px-1 rounded-[1px] bg-[#242832] hover:bg-[#3a1a1a] border border-[#4a4f5b] text-[8px] font-mono text-[#e6e8ec] flex items-center gap-0.5 cursor-pointer"
+                                  className="h-7 px-2 rounded-[2px] bg-[#242832] hover:bg-[#3a1a1a] border border-[#4a4f5b] text-[9px] font-mono text-[#e6e8ec] flex items-center gap-1 cursor-pointer"
                                 >
                                   <span>{meta.shortName}</span>
-                                  <X className="w-2 h-2 text-[#f2857c]" />
+                                  <X className="w-3.5 h-3.5 text-[#f2857c]" />
                                 </button>
                               );
                             })}
@@ -1151,7 +1183,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                               }
                             }}
                             aria-label="Add inserter filter item"
-                            className="w-full h-5 px-1 rounded-[1px] bg-[#0f1115] border border-[#4a4f5b] text-[8.5px] text-[#e6e8ec] font-mono"
+                            className="w-full h-7 px-1.5 rounded-[2px] bg-[#0f1115] border border-[#4a4f5b] text-[9.5px] text-[#e6e8ec] font-mono"
                           >
                             <option value="">+ Add filter item...</option>
                             {filterableItems.map((it) => (
@@ -1163,8 +1195,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         )}
 
                         <div className="flex items-center justify-between gap-1 font-mono tabular-nums">
-                          <span className="text-[8.5px] text-[#9aa0ac]">Stack</span>
-                          <div className="flex items-center gap-0.5">
+                          <span className="text-[9px] text-[#9aa0ac]">Stack</span>
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => {
@@ -1174,13 +1206,14 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                   stackLimit: Math.max(1, cur - 1),
                                 });
                               }}
-                              className={`w-4 h-4 rounded-[1px] text-[9px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+                              aria-label="Decrease inserter stack limit"
+                              className={`w-7 h-7 rounded-[2px] text-[11px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
                             >
                               -
                             </button>
                             <span
                               data-testid="capytorio-inserter-stack-val"
-                              className="px-1 text-[8.5px] text-[#f4b054] font-bold"
+                              className="px-1 text-[9px] text-[#f4b054] font-bold"
                             >
                               {m.inserterStackLimit === null || m.inserterStackLimit === undefined
                                 ? `Auto (${m.inserterMaxStack ?? 1})`
@@ -1196,7 +1229,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                   stackLimit: next >= maxS ? null : next,
                                 });
                               }}
-                              className={`w-4 h-4 rounded-[1px] text-[9px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
+                              aria-label="Increase inserter stack limit"
+                              className={`w-7 h-7 rounded-[2px] text-[11px] flex items-center justify-center cursor-pointer ${FACTORIO_INFO_BTN}`}
                             >
                               +
                             </button>
@@ -1360,7 +1394,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                       key={mode}
                                       type="button"
                                       onClick={() => setChestMoveMode(mode)}
-                                      className={`px-1.5 py-0.5 rounded-[1px] cursor-pointer ${
+                                      className={`h-7 px-1.5 inline-flex items-center justify-center rounded-[1px] cursor-pointer ${
                                         chestMoveMode === mode
                                           ? 'bg-[#e58926] text-[#111317] font-bold'
                                           : 'bg-[#1a1d24] text-[#9aa0ac] border border-[#343946] hover:text-white'
@@ -1393,7 +1427,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                       resolveQty(selectedQuickId)
                                     );
                                   }}
-                                  className={`w-full px-1.5 py-1 rounded-[2px] font-mono text-[8.5px] font-semibold border ${
+                                  className={`w-full min-h-7 px-1.5 py-1 rounded-[2px] font-mono text-[8.5px] font-semibold border ${
                                     canPutSelected
                                       ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
                                       : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
@@ -1455,7 +1489,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                     type="button"
                                     data-testid="capytorio-info-chest-pocket-toggle"
                                     onClick={() => setChestPocketOpen((v) => !v)}
-                                    className="w-full px-1.5 py-1 rounded-[2px] bg-[#1a1d24] hover:bg-[#242834] border border-[#343946] text-[8.5px] font-mono text-[#dce0e8] flex items-center justify-between cursor-pointer"
+                                    className="w-full min-h-7 px-1.5 py-1 rounded-[2px] bg-[#1a1d24] hover:bg-[#242834] border border-[#343946] text-[8.5px] font-mono text-[#dce0e8] flex items-center justify-between cursor-pointer"
                                   >
                                     <span>
                                       {chestPocketOpen ? '▾' : '▸'} Pocket Inventory ({ownedPocketEntries.length})
@@ -1688,9 +1722,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     data-testid="capytorio-info-copy-settings-btn"
                     onClick={() => onCopyEntitySettings(m.gx, m.gz)}
                     title="Copy entity settings [Shift + Right-Click]"
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[8.5px] font-mono cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${FACTORIO_INFO_BTN}`}
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] font-mono cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${FACTORIO_INFO_BTN}`}
                   >
-                    <Copy className="w-2.5 h-2.5 shrink-0" />
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
                     <span>Copy S</span>
                   </button>
                   <button
@@ -1703,13 +1737,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         ? `Paste ${entitySettingsClipboard.sourceLabel} [Shift + Left-Click]`
                         : 'Copy settings from a matching building first [Shift + RMB]'
                     }
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[8.5px] font-mono flex items-center justify-center gap-1 whitespace-nowrap ${
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] font-mono flex items-center justify-center gap-1 whitespace-nowrap ${
                       entitySettingsClipboard?.sourceType === m.type
                         ? `cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`
                         : 'opacity-45 cursor-not-allowed bg-[#1f2228] border border-[#343842] text-[#7a818f]'
                     }`}
                   >
-                    <ClipboardPaste className="w-2.5 h-2.5 shrink-0" />
+                    <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
                     <span>Paste S</span>
                   </button>
                 </div>
@@ -1724,9 +1758,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     data-testid="capytorio-info-place-more-btn"
                     onClick={onSelectBuildingToPlace}
                     title={`Select ${info.title} from inventory to place more (×${buildingStockCount})`}
-                    className="flex-1 h-5 px-1.5 rounded-[1px] text-[9px] font-semibold cursor-pointer flex items-center justify-center gap-1 bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92]"
+                    className="flex-1 h-7 px-2 rounded-[2px] text-[9.5px] font-semibold cursor-pointer flex items-center justify-center gap-1 bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92]"
                   >
-                    <Package className="w-2.5 h-2.5 shrink-0" />
+                    <Package className="w-3.5 h-3.5 shrink-0" />
                     <span>Place More (×{buildingStockCount})</span>
                   </button>
                 ) : onCraftBuilding ? (
@@ -1740,13 +1774,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         ? `Craft 1× ${info.title}${buildingCostSummary ? ` (${buildingCostSummary})` : ''}`
                         : buildingUnavailableReason ?? 'Missing ingredients'
                     }
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] font-semibold flex items-center justify-center gap-1 border ${
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] font-semibold flex items-center justify-center gap-1 border ${
                       buildingCanCraft
                         ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
                         : 'bg-[#1a1d22] border-[#2f333d] text-[#7c8391] cursor-not-allowed'
                     }`}
                   >
-                    <Hammer className="w-2.5 h-2.5 shrink-0" />
+                    <Hammer className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
                       {buildingCanCraft
                         ? buildingQueuedCount > 0
@@ -1761,7 +1795,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               </div>
             )}
 
-            {/* Compact Action Strip */}
+            {/* Action Strip */}
             {(m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad) && (
               <div className="px-1.5 py-1 flex items-center gap-1">
                 {m && (
@@ -1772,9 +1806,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         data-testid="capytorio-info-pickup-btn"
                         onClick={() => onTakeOutputs(m.gx, m.gz)}
                         title="Pick up all items on belt [E / F]"
-                        className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                        className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                       >
-                        <Package className="w-2.5 h-2.5 shrink-0" />
+                        <Package className="w-3.5 h-3.5 shrink-0" />
                         <span>Pick up ({m.beltItemCount})</span>
                       </button>
                     ) : (
@@ -1782,10 +1816,22 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         type="button"
                         data-testid="capytorio-info-open-btn"
                         onClick={() => onOpenMachineModal(m.gx, m.gz)}
-                        className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                        className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                       >
-                        <SlidersHorizontal className="w-2.5 h-2.5 shrink-0" />
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                         <span>Open</span>
+                      </button>
+                    )}
+                    {onMoveMachineAt && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-info-move-btn"
+                        onClick={() => onMoveMachineAt(m.gx, m.gz)}
+                        title="Move building as ghost"
+                        aria-label="Move building"
+                        className={`w-7 h-7 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_INFO_BTN}`}
+                      >
+                        <Move className="w-3.5 h-3.5 shrink-0" />
                       </button>
                     )}
                     <button
@@ -1793,9 +1839,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       data-testid="capytorio-info-rotate-btn"
                       onClick={() => onRotateMachineAt(m.gx, m.gz)}
                       title="Rotate [R]"
-                      className={`h-5 px-1.5 rounded-[1px] text-[9px] font-mono cursor-pointer flex items-center justify-center gap-0.5 ${FACTORIO_INFO_BTN}`}
+                      aria-label="Rotate building"
+                      className={`h-7 px-2 rounded-[2px] text-[9.5px] font-mono cursor-pointer flex items-center justify-center gap-1 shrink-0 ${FACTORIO_INFO_BTN}`}
                     >
-                      <RotateCcw className="w-2.5 h-2.5 shrink-0" />
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                       <span>R</span>
                     </button>
                     <button
@@ -1804,9 +1851,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       onClick={() => onDemolishMachineAt(m.gx, m.gz)}
                       title="Delete & refund [X]"
                       aria-label="Delete building"
-                      className="h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
+                      className="w-7 h-7 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
                     >
-                      <Trash2 className="w-2.5 h-2.5 shrink-0" />
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     </button>
                   </>
                 )}
@@ -1817,9 +1864,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       type="button"
                       data-testid="capytorio-info-open-pad-btn"
                       onClick={() => onOpenMachineModal(info.gx, info.gz)}
-                      className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN}`}
+                      className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN}`}
                     >
-                      <SlidersHorizontal className="w-2.5 h-2.5 shrink-0" />
+                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                       <span>Open Chest</span>
                     </button>
                     {info.landingPad.storedTotal > 0 && (
@@ -1827,9 +1874,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         type="button"
                         data-testid="capytorio-info-take-pad-btn"
                         onClick={() => onTakeOutputs(info.gx, info.gz)}
-                        className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                        className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                       >
-                        <Package className="w-2.5 h-2.5 shrink-0" />
+                        <Package className="w-3.5 h-3.5 shrink-0" />
                         <span>Take All</span>
                       </button>
                     )}
@@ -1841,9 +1888,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     type="button"
                     data-testid="capytorio-info-mine-btn"
                     onClick={() => onMineTileAt(info.gx, info.gz)}
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                   >
-                    <Pickaxe className="w-2.5 h-2.5 shrink-0" />
+                    <Pickaxe className="w-3.5 h-3.5 shrink-0" />
                     <span>Mine (+{info.resource.harvestAmount})</span>
                   </button>
                 )}
@@ -1853,9 +1900,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     type="button"
                     data-testid="capytorio-info-chop-btn"
                     onClick={() => onMineTileAt(info.gx, info.gz)}
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                   >
-                    <Hammer className="w-2.5 h-2.5 shrink-0" />
+                    <Hammer className="w-3.5 h-3.5 shrink-0" />
                     <span>Chop (+{info.tree.yieldCount})</span>
                   </button>
                 )}
@@ -1865,9 +1912,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     type="button"
                     data-testid="capytorio-info-collect-btn"
                     onClick={onCollectAllOutputs}
-                    className={`flex-1 h-5 px-1.5 rounded-[1px] text-[9px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
                   >
-                    <Package className="w-2.5 h-2.5 shrink-0" />
+                    <Package className="w-3.5 h-3.5 shrink-0" />
                     <span>Collect</span>
                   </button>
                 )}

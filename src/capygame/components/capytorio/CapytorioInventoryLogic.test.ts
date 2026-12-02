@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CAPYTORIO_RECIPES, buildChestStorageSlots } from '../../engine/CapytorioData';
 import {
+  buildCapytorioPediaCatalog,
+  filterCapytorioPediaCatalog,
+} from '../../engine/CapytorioPedia';
+import {
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
   filterCraftCatalog,
@@ -32,7 +36,7 @@ test('Unified Inventory lists buildings and regular items in one pocketItems poo
     },
   };
 
-  // Owned only (default): only count > 0 entries appear
+  // Owned only (default): only count > 0 entries appear when search is empty (or whitespace)
   const ownedRes = buildUnifiedInventory(snap, { searchQuery: '', showAllItems: false });
   assert.ok(ownedRes.entries.length > 0);
   assert.equal(
@@ -41,6 +45,10 @@ test('Unified Inventory lists buildings and regular items in one pocketItems poo
     'Owned filter must show only entries with count > 0'
   );
   assert.equal(ownedRes.ownedCount, ownedRes.entries.length);
+
+  const ownedWhitespaceRes = buildUnifiedInventory(snap, { searchQuery: '   ', showAllItems: false });
+  assert.equal(ownedWhitespaceRes.entries.length, ownedRes.entries.length);
+  assert.equal(ownedWhitespaceRes.entries.every((e) => e.count > 0), true);
 
   // Deduplication: 'inserter' appears once with unified pocketItems count 8
   const inserterEntries = ownedRes.entries.filter((e) => e.id === 'inserter');
@@ -73,10 +81,20 @@ test('Unified Inventory lists buildings and regular items in one pocketItems poo
     true
   );
 
-  // Search works across both placeable buildings and items seamlessly
+  // Non-empty search ALWAYS returns all matching items (owned + unowned) even when showAllItems is false
+  const searchOffs = buildUnifiedInventory(snap, { searchQuery: 'Offs', showAllItems: false });
+  assert.ok(
+    searchOffs.entries.some((e) => e.id === 'offshore_pump' && e.count === 0),
+    'Searching "Offs" while Owned filter is active must return unowned offshore_pump'
+  );
+
   const searchIron = buildUnifiedInventory(snap, { searchQuery: 'iron', showAllItems: false });
-  assert.ok(searchIron.entries.some((e) => e.id === 'iron_plate'));
-  assert.ok(searchIron.entries.every((e) => e.count > 0));
+  assert.ok(searchIron.entries.some((e) => e.id === 'iron_plate' && e.count === 40));
+  assert.ok(
+    searchIron.entries.some((e) => e.id === 'iron_ore' && e.count === 0),
+    'Searching "iron" while Owned filter is active must include unowned iron items too'
+  );
+  assert.equal(searchIron.entries[0].count > 0, true, 'Owned matches stay sorted ahead of unowned matches');
 });
 
 test('Crafting filter toggles between All unlocked items and currently Craftable items across Logistics, Production, and Intermediate tabs', () => {
@@ -117,6 +135,27 @@ test('Crafting filter toggles between All unlocked items and currently Craftable
   assert.ok(!onlyCraftableLogistics.recipes.some((r) => r.id === 'splitter'));
   assert.ok(onlyCraftableLogistics.recipes.length < allLogistics.recipes.length);
 
+  // Non-empty crafting search ALWAYS returns all matching recipes across all tabs & craftable/uncraftable states
+  const searchOffsCraft = filterCraftCatalog(pocketItems, pocketCraftable, {
+    craftGroup: 'logistics',
+    searchQuery: 'Offs',
+    showOnlyCraftable: true,
+  });
+  assert.ok(
+    searchOffsCraft.recipes.some((r) => r.id === 'offshore_pump'),
+    'Searching "Offs" on Logistics tab with Craftable filter active must still return offshore_pump'
+  );
+
+  const searchFromLuaTab = filterCraftCatalog(pocketItems, pocketCraftable, {
+    craftGroup: 'lua',
+    searchQuery: 'splitter',
+    showOnlyCraftable: true,
+  });
+  assert.ok(
+    searchFromLuaTab.recipes.some((r) => r.id === 'splitter'),
+    'Searching "splitter" on Lua tab with Craftable filter active must still return uncraftable splitter'
+  );
+
   const allProduction = filterCraftCatalog(pocketItems, pocketCraftable, {
     craftGroup: 'production',
     searchQuery: '',
@@ -142,6 +181,120 @@ test('Crafting filter toggles between All unlocked items and currently Craftable
       (r) => computeMaxCraftableForRecipe(pocketItems, r) > 0
     ),
     true
+  );
+});
+
+test('Capypedia search always returns all matching entries across categories and statuses while empty search respects active filters', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  assert.ok(catalog.length > 20, 'Capypedia catalog must be populated');
+
+  // Empty search respects narrow category & status filters
+  const techOnly = filterCapytorioPediaCatalog(catalog, {
+    categoryFilter: 'tech',
+    statusFilter: 'live',
+    searchQuery: '',
+  });
+  assert.ok(techOnly.length > 0);
+  assert.equal(
+    techOnly.every((e) => e.category === 'tech' && (e.status ?? 'live') === 'live'),
+    true,
+    'Empty search must respect categoryFilter and statusFilter'
+  );
+
+  // Non-empty search bypasses narrow category & status filters to return all matching entries
+  const searchOffs = filterCapytorioPediaCatalog(catalog, {
+    categoryFilter: 'tech',
+    statusFilter: 'upcoming',
+    searchQuery: 'Offs',
+  });
+  assert.ok(
+    searchOffs.some((e) => e.id === 'offshore_pump'),
+    'Searching "Offs" in Capypedia while filtered to Tech + Upcoming must still return live offshore_pump'
+  );
+  assert.equal(
+    searchOffs[0]?.id,
+    'offshore_pump',
+    'Searching "Offs" must rank prefix-matching Offshore pump at index 0'
+  );
+});
+
+test('Capypedia catalog sorts intelligently by Live-first, category progression, family tiers, and search relevance', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  assert.ok(catalog.length > 30, 'Expected populated Capypedia catalog');
+
+  // 1. Guide entries remain pinned at indices 0..2
+  assert.equal(catalog[0]?.category, 'guide');
+  assert.equal(catalog[1]?.category, 'guide');
+  assert.equal(catalog[2]?.category, 'guide');
+
+  // 2. All Live entries come before Upcoming Space Age entries in All view
+  const firstUpcomingIdx = catalog.findIndex((e) => (e.status ?? 'live') === 'upcoming');
+  if (firstUpcomingIdx >= 0) {
+    for (let i = 0; i < firstUpcomingIdx; i++) {
+      assert.equal(
+        catalog[i].status ?? 'live',
+        'live',
+        `Expected live entry before index ${firstUpcomingIdx}, got ${catalog[i].id} (${catalog[i].status})`
+      );
+    }
+    for (let i = firstUpcomingIdx; i < catalog.length; i++) {
+      assert.equal(
+        catalog[i].status,
+        'upcoming',
+        `Expected upcoming entry at/after index ${firstUpcomingIdx}, got ${catalog[i].id} (${catalog[i].status})`
+      );
+    }
+  }
+
+  // 3. Within Live entries, categories progress logically (Guide -> Buildings -> Logistics -> Ores -> Fluids -> Parts -> Science -> Tech -> Planets -> Quality -> World)
+  const idxOf = (id: string) => catalog.findIndex((e) => e.id === id);
+  assert.ok(idxOf('electric_mining_drill') > 2, 'Buildings must come immediately after Guide entries');
+  assert.ok(
+    idxOf('electric_mining_drill') < idxOf('transport_belt'),
+    'Buildings must precede Logistics'
+  );
+  assert.ok(idxOf('transport_belt') < idxOf('iron_ore'), 'Logistics must precede Ores');
+  assert.ok(idxOf('iron_ore') < idxOf('water'), 'Ores must precede Fluids');
+  assert.ok(idxOf('water') < idxOf('iron_plate'), 'Fluids must precede Parts');
+  assert.ok(
+    idxOf('iron_plate') < idxOf('automation_science_pack'),
+    'Parts must precede Science'
+  );
+
+  // 4. Within-category family & tier progression
+  assert.ok(
+    idxOf('iron_plate') < idxOf('uranium_235'),
+    'Basic Iron plate must sort before late-game Uranium-235 inside Parts'
+  );
+  assert.ok(
+    idxOf('automation_science_pack') < idxOf('rocket_part'),
+    'Automation science pack must sort before Rocket part inside Science'
+  );
+  assert.ok(
+    idxOf('small_electric_pole') < idxOf('medium_electric_pole') &&
+      idxOf('medium_electric_pole') < idxOf('big_electric_pole') &&
+      idxOf('big_electric_pole') < idxOf('substation'),
+    'Electric poles must sort Small -> Medium -> Big -> Substation'
+  );
+  assert.ok(
+    idxOf('quality:normal') < idxOf('quality:uncommon') &&
+      idxOf('quality:uncommon') < idxOf('quality:rare') &&
+      idxOf('quality:rare') < idxOf('quality:epic') &&
+      idxOf('quality:epic') < idxOf('quality:legendary'),
+    'Quality tiers must sort ascending from Normal to Legendary'
+  );
+
+  // 5. Search relevance ranks exact title matches ahead of prefix and body-only matches
+  const pipeResults = filterCapytorioPediaCatalog(catalog, {
+    categoryFilter: 'all',
+    statusFilter: 'all',
+    searchQuery: 'pipe',
+  });
+  assert.equal(pipeResults[0]?.id, 'pipe', 'Exact search "pipe" must rank Pipe first');
+  assert.equal(
+    pipeResults[1]?.id,
+    'pipe_to_ground',
+    'Prefix search "pipe" must rank Pipe to ground second'
   );
 });
 
@@ -197,6 +350,30 @@ test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machi
   assert.ok(
     src.includes('onLongPress={') && src.includes('onSelectedPediaEntryChange'),
     'Inventory & crafting drawer must wire long-press Capypedia opening and selected-item Help sync'
+  );
+  assert.ok(
+    src.includes("(craftGroup !== 'lua' || Boolean(craftNeedle))"),
+    'Crafting detail/action bar must stay visible when searching Crafting from the .lua tab'
+  );
+  assert.ok(
+    src.includes('showOnlyCraftable && !craftNeedle &&'),
+    'Empty-state Show All Recipes button must stay hidden during zero-match Crafting searches'
+  );
+
+  const hudPath = path.resolve(
+    process.cwd(),
+    'src/capygame/components/CapytorioHud.tsx'
+  );
+  const hudSrc = fs.readFileSync(hudPath, 'utf8');
+  assert.ok(
+    hudSrc.includes('snap.freeBuildMode && (chestPocketShowAll || Boolean(needle))'),
+    'Chest pocket search in Free Build Mode must expand across All Free items whenever a search query is non-empty'
+  );
+  assert.ok(
+    hudSrc.includes('if (needle) setChestPocketSearch(\'\');') &&
+      hudSrc.includes('!needle && !chestPocketShowAll') &&
+      hudSrc.includes('chestPocketShowAll || Boolean(needle)'),
+    'Chest pocket Owned/All Free pills must reflect global search and clear search when clicking Owned'
   );
 });
 
@@ -928,6 +1105,102 @@ test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalo
   assert.ok(!infoPanelSrc.includes('capytorio-info-chest-deposit-bar'));
   assert.ok(infoPanelSrc.includes('capytorio-info-chest-pocket-toggle'));
 });
+
+test('Task 4 & Task 5: Move-to-ghost wiring, standard-size EntityInfoPanel icon buttons, UI/Text scale sliders, and distortion-free CSS variables', () => {
+  const root = process.cwd();
+  const infoPanelSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  const hudSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const gameViewSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  const playStyleSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const controllerSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    'utf8'
+  );
+  const settingsSrc = fs.readFileSync(
+    path.resolve(root, 'src/capygame/components/CapySettingsModal.tsx'),
+    'utf8'
+  );
+  const cssSrc = fs.readFileSync(path.resolve(root, 'src/index.css'), 'utf8');
+
+  // Task 4: Move button wiring across all layers
+  assert.ok(infoPanelSrc.includes('data-testid="capytorio-info-move-btn"'));
+  assert.ok(infoPanelSrc.includes('onMoveMachineAt?.') || infoPanelSrc.includes('onMoveMachineAt('));
+  assert.ok(hudSrc.includes('onMoveMachineAt={onMoveMachineAt}'));
+  assert.ok(hudSrc.includes('data-testid="capytorio-inspect-move-btn"'));
+  assert.ok(gameViewSrc.includes('onMoveMachineAt:'));
+  assert.ok(gameViewSrc.includes('moveCapytorioMachineAt'));
+  assert.ok(playStyleSrc.includes('public moveCapytorioMachineAt('));
+  assert.ok(controllerSrc.includes('public moveCapytorioMachineAt('));
+
+  // Task 5a: Standard tactile icon button sizes & 390px-safe layout in CapytorioEntityInfoPanel
+  assert.ok(!infoPanelSrc.includes('w-[18px]'), 'No legacy 18px icon buttons may remain');
+  assert.ok(!infoPanelSrc.includes('h-[18px]'), 'No legacy 18px compact buttons may remain');
+  assert.ok(!infoPanelSrc.includes('w-4 h-4'), 'No legacy 16px header/stack buttons may remain');
+  assert.ok(infoPanelSrc.includes('w-7 h-7'), 'Header and action icon buttons must use standard w-7 h-7');
+  assert.ok(infoPanelSrc.includes('w-3.5 h-3.5'), 'Standard icon buttons must use w-3.5 h-3.5 icons');
+  assert.ok(
+    infoPanelSrc.includes('max-w-[calc(100vw-1rem-var(--sal)-var(--sar))]'),
+    'Entity info panel must clamp width cleanly for 390px mobile screens'
+  );
+  assert.ok(
+    infoPanelSrc.includes('max-h-[calc(100vh-140px-var(--sat)-var(--sab))] overflow-y-auto'),
+    'Expanded entity info panel body must scroll instead of overlapping the Quickbar'
+  );
+
+  // Task 5b: Settings UI Size & Text Size sliders visible in both Basic and Advanced modes
+  const uiScaleIdx = settingsSrc.indexOf('data-testid="settings-ui-scale"');
+  const textScaleIdx = settingsSrc.indexOf('data-testid="settings-text-scale"');
+  const resetScaleIdx = settingsSrc.indexOf('data-testid="settings-reset-ui-text-scale"');
+  const advBlockIdx = settingsSrc.indexOf('{isAdvancedMode && (');
+  assert.ok(uiScaleIdx > 0, 'settings-ui-scale slider must exist');
+  assert.ok(textScaleIdx > 0, 'settings-text-scale slider must exist');
+  assert.ok(resetScaleIdx > 0, 'settings-reset-ui-text-scale button must exist');
+  assert.ok(
+    advBlockIdx > uiScaleIdx && advBlockIdx > textScaleIdx && advBlockIdx > resetScaleIdx,
+    'Interface & Readability UI/Text scale controls must be visible in both Basic and Advanced modes'
+  );
+
+  // Task 5c: CSS variables synced on documentElement with zero WebGL canvas distortion
+  assert.ok(gameViewSrc.includes("'--capy-ui-scale'"));
+  assert.ok(gameViewSrc.includes("'--capy-text-scale'"));
+  assert.ok(gameViewSrc.includes('w-[72px] h-[72px]'), 'Touch joystick outer ring must stay raw px');
+  assert.ok(gameViewSrc.includes('w-[24px] h-[24px]'), 'Touch joystick inner thumb must stay raw px');
+  assert.ok(
+    gameViewSrc.includes('w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45'),
+    'Object finder reticle diamond must center via -translate-x-1/2 -translate-y-1/2'
+  );
+  const canvasHostMatch = gameViewSrc.match(/data-testid="capygame-canvas-container"[\s\S]{0,700}\/>/);
+  assert.ok(canvasHostMatch, 'Canvas host container must exist');
+  assert.ok(
+    !/transform|zoom|--capy-ui-scale|--capy-text-scale/.test(canvasHostMatch[0]),
+    'WebGL canvas host must never apply CSS transform/zoom scaling'
+  );
+
+  assert.ok(cssSrc.includes('--capy-ui-scale: 1;'));
+  assert.ok(cssSrc.includes('--capy-text-scale: 1;'));
+  assert.ok(cssSrc.includes('--spacing: calc(0.25rem * var(--capy-ui-scale, 1));'));
+  assert.ok(cssSrc.includes('--text-xs: calc(0.75rem * var(--capy-text-scale, 1));'));
+  assert.ok(cssSrc.includes('--text-3xl: calc(1.875rem * var(--capy-text-scale, 1));'));
+  assert.ok(cssSrc.includes('.text-\\[10px\\]'), 'Arbitrary text-[10px] must scale with --capy-text-scale');
+  assert.ok(cssSrc.includes('.sm\\:text-\\[13px\\]'), 'Responsive sm:text-[13px] must scale with --capy-text-scale');
+  assert.ok(
+    !/html[^{]*\{[^}]*font-size\s*:/.test(cssSrc),
+    'src/index.css must never mutate html { font-size }'
+  );
+});
+
 
 
 
