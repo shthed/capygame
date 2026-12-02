@@ -90,6 +90,7 @@ import {
   type PersistedPediaCategory,
 } from '../engine/WindowUiState';
 import type {
+  CapytorioItemId,
   CapytorioLuaCatalogInfo,
   CapytorioRecipeId,
 } from '../engine/CapytorioData';
@@ -1245,6 +1246,8 @@ export const CapyGameView: React.FC = () => {
     | 'onSetSplitterConfig'
     | 'onSetInserterConfig'
     | 'onSetChestSlotLimit'
+    | 'onDepositChestItem'
+    | 'onWithdrawChestItem'
     | 'onFlushFluidAt'
     | 'onInstallModule'
     | 'onRemoveModule'
@@ -1520,8 +1523,8 @@ export const CapyGameView: React.FC = () => {
         const loaded = managerRef.current?.fuelCapytorioGenerator(gx, gz, 5) ?? 0;
         showToast(
           loaded > 0
-            ? `Loaded +${loaded} fuel into Steam engine (6.0 MW active)`
-            : 'Need Wood, Coal, or fuel in pocket to fuel Steam engine'
+            ? `Loaded +${loaded} fuel into machine`
+            : 'Need matching fuel (Uranium fuel cell, Coal, or Wood) in pocket'
         );
       },
       onInsertInputs: (gx, gz) => {
@@ -1530,6 +1533,26 @@ export const CapyGameView: React.FC = () => {
           moved > 0
             ? `Loaded +${moved} inputs into machine`
             : 'No matching ingredients/science in pocket'
+        );
+      },
+      onDepositChestItem: (gx, gz, itemId, count) => {
+        const moved = managerRef.current?.depositCapytorioChestItem(gx, gz, itemId, count) ?? 0;
+        const label =
+          getLoadedCapytorioRuntime()?.getCapytorioItemMeta(itemId)?.name ??
+          itemId.replace(/_/g, ' ');
+        showToast(
+          moved > 0
+            ? `Moved +${moved} ${label} into chest`
+            : `Could not deposit ${label} (chest full or none in pocket)`
+        );
+      },
+      onWithdrawChestItem: (gx, gz, itemId, count) => {
+        const taken = managerRef.current?.withdrawCapytorioChestItem(gx, gz, itemId, count) ?? 0;
+        const label =
+          getLoadedCapytorioRuntime()?.getCapytorioItemMeta(itemId)?.name ??
+          itemId.replace(/_/g, ' ');
+        showToast(
+          taken > 0 ? `Took +${taken} ${label} to pocket` : `No ${label} in chest`
         );
       },
       onTakeOutputs: (gx, gz) => {
@@ -1616,6 +1639,35 @@ export const CapyGameView: React.FC = () => {
           const rt = getLoadedCapytorioRuntime();
           const modName = rt?.getCapytorioItemMeta(removed).name ?? removed;
           showToast(`Removed ${modName} to pocket`);
+        }
+      },
+      onSetRecipeQuality: (quality: string, gx?: number, gz?: number) => {
+        const ok = managerRef.current?.setCapytorioRecipeQuality(quality, gx, gz);
+        if (ok) {
+          showToast(`Recipe quality set to ${quality}`);
+        }
+      },
+      onSetMachineCircuitConfig: (gx: number, gz: number, patch: Record<string, unknown>) => {
+        managerRef.current?.setCapytorioMachineCircuitConfig(gx, gz, patch);
+      },
+      onSetLogisticChestConfig: (gx: number, gz: number, config: Record<string, unknown>) => {
+        managerRef.current?.setCapytorioLogisticChestConfig(gx, gz, config);
+      },
+      onEquipArmor: (armorId: string | null) => {
+        managerRef.current?.equipCapytorioArmor(armorId);
+      },
+      onInstallEquipmentModule: (moduleId: string, x: number, y: number) => {
+        managerRef.current?.installCapytorioEquipmentModule(moduleId, x, y);
+      },
+      onRemoveEquipmentModule: (index: number) => {
+        managerRef.current?.removeCapytorioEquipmentModule(index);
+      },
+      onGrantFreeItem: (itemId: CapytorioItemId, count: number = 10) => {
+        const ok = managerRef.current?.grantCapytorioFreeItem(itemId, count);
+        if (ok) {
+          const rt = getLoadedCapytorioRuntime();
+          const name = rt?.getCapytorioItemMeta(itemId).name ?? itemId;
+          showToast(`Free Build: +${count} ${name}`);
         }
       },
       onRepairMachine: (gx, gz) => {
@@ -3600,9 +3652,13 @@ export const CapyGameView: React.FC = () => {
         batchLabel = `Demolish ${finalDragCount} building${finalDragCount === 1 ? '' : 's'}`;
       } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
         const dragNoun = managerRef.current.isCapytorioPipeToolSelected()
-          ? 'pipe'
+          ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'heat_pipe'
+            ? 'heat pipe'
+            : 'pipe'
           : managerRef.current.isCapytorioElectricPoleToolSelected()
-            ? 'pole'
+            ? managerRef.current.getCapytorioSnapshot()?.selectedTool === 'substation'
+              ? 'substation'
+              : 'pole'
             : 'belt';
         if (finalDragCount > 0 && finalReorientedCount > 0) {
           batchLabel = `Place ${finalDragCount} & reorient ${finalReorientedCount} ${dragNoun}s`;
@@ -6699,6 +6755,15 @@ export const CapyGameView: React.FC = () => {
             onSetCapytorioBeltEndSpill={(nextSpill) => {
               updateGameSettings({ capytorioBeltEndSpill: nextSpill });
               managerRef.current?.setCapytorioBeltEndSpill(nextSpill);
+            }}
+            onSetCapytorioFreeBuildMode={(nextFreeBuild) => {
+              updateGameSettings({ capytorioFreeBuildMode: nextFreeBuild });
+              managerRef.current?.setCapytorioFreeBuildMode(nextFreeBuild);
+              showToast(
+                nextFreeBuild
+                  ? 'Free Build Mode ON — craft & place any item freely'
+                  : 'Free Build Mode OFF — normal crafting & tech rules restored'
+              );
             }}
             onSetCapytorioAutoCollectChests={(nextAutoCollect) => {
               updateGameSettings({ capytorioAutoCollectChests: nextAutoCollect });

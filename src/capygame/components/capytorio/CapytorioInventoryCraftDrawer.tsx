@@ -60,6 +60,7 @@ export interface CapytorioInventoryCraftDrawerProps {
   onFeedScience: () => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
+  onGrantFreeItem?: (itemId: CapytorioItemId, count?: number) => void;
   onOpenPedia: (entryId: string) => void;
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
   showSlotTooltip: (el: HTMLElement, data: CapytorioSlotTooltipData) => void;
@@ -86,6 +87,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
   onFeedScience,
   onSelectTool,
   onCraftRecipe,
+  onGrantFreeItem,
   onOpenPedia,
   onSelectedPediaEntryChange,
   showSlotTooltip,
@@ -130,8 +132,16 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
         craftGroup,
         searchQuery: craftSearchQuery,
         showOnlyCraftable,
+        freeBuildMode: snap.freeBuildMode,
       }),
-    [snap.pocketItems, pocketCraftableRecipes, craftGroup, craftSearchQuery, showOnlyCraftable]
+    [
+      snap.pocketItems,
+      pocketCraftableRecipes,
+      craftGroup,
+      craftSearchQuery,
+      showOnlyCraftable,
+      snap.freeBuildMode,
+    ]
   );
 
   const detailRecipe: CapytorioRecipeSpec | undefined =
@@ -191,6 +201,14 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054] whitespace-nowrap">
             Character
           </span>
+          {snap.freeBuildMode && (
+            <span
+              data-testid="capytorio-free-build-badge"
+              className="px-1.5 py-0.5 rounded-[2px] bg-amber-500/20 border border-amber-400/60 text-amber-300 font-mono text-[9px] font-bold uppercase tracking-wider whitespace-nowrap"
+            >
+              Free Build
+            </span>
+          )}
           <div className="hidden sm:flex flex-col gap-[2px] w-16 opacity-35" aria-hidden="true">
             <span className="h-[1px] bg-[#9aa0ac]" />
             <span className="h-[1px] bg-[#9aa0ac]" />
@@ -415,7 +433,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       title={`${meta.name} (×${qty})`}
                       count={qty}
                       selected={isSelectedInv}
-                      dimmed={qty === 0 && !isSelectedInv}
+                      dimmed={!snap.freeBuildMode && qty === 0 && !isSelectedInv}
                       machineType={placeable?.baseType}
                       variantItemId={placeable ? meta.id : undefined}
                       itemShape={shape}
@@ -445,10 +463,12 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         setLastInteractedPane('inventory');
                         onSelectedPediaEntryChange?.(meta.id);
                         setFocusedInvText(`${meta.name} ×${qty}`);
-                        if (placeable) {
-                          onSelectTool(meta.id, true);
-                          showToast(`Equipped ${meta.name} into Quickbar Slot 1`);
-                        }
+                        onSelectTool(meta.id, true);
+                        showToast(
+                          placeable
+                            ? `Equipped ${meta.name} into Quickbar Slot 1`
+                            : `Pinned ${meta.name} to Quickbar Slot 1`
+                        );
                       }}
                     />
                   );
@@ -471,9 +491,11 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             if (!activeInvId) return null;
             const activeMeta = getCapytorioItemMeta(activeInvId as CapytorioItemId);
             const activeQty = snap.pocketItems[activeInvId as CapytorioItemId] ?? 0;
+            const activePlaceable =
+              CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[activeInvId as CapytorioItemId];
             const invRecipe = pocketCraftableRecipes.find((r) => r.result === activeInvId);
             const maxInvCraft = invRecipe
-              ? computeMaxCraftableForRecipe(snap.pocketItems, invRecipe)
+              ? computeMaxCraftableForRecipe(snap.pocketItems, invRecipe, snap.freeBuildMode)
               : 0;
             const canInvCraft = maxInvCraft > 0;
             return (
@@ -488,30 +510,78 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   >
                     {activeMeta.name}
                   </span>
-                  <span className="text-[10px] font-mono tabular-nums text-[#9aa0ac] shrink-0">
-                    In pocket: {activeQty}
-                    {invRecipe ? ` · ×${invRecipe.resultCount} · ${invRecipe.craftTimeSec}s` : ''}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono tabular-nums text-[#9aa0ac]">
+                      In pocket: {activeQty}
+                      {invRecipe ? ` · ×${invRecipe.resultCount} · ${invRecipe.craftTimeSec}s` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="capytorio-inv-pin-quickbar"
+                      onClick={() => {
+                        onSelectTool(activeInvId, true);
+                        showToast(
+                          activePlaceable
+                            ? `Equipped ${activeMeta.name} into Quickbar Slot 1`
+                            : `Pinned ${activeMeta.name} to Quickbar Slot 1`
+                        );
+                      }}
+                      className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                    >
+                      {activePlaceable ? 'Equip' : '+ Quick Slot'}
+                    </button>
+                  </div>
                 </div>
+                {snap.freeBuildMode && onGrantFreeItem && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded-[2px] bg-amber-500/15 border border-amber-400/50 text-amber-300 font-mono text-[9.5px]">
+                      Free Build · Spawn any item
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="capytorio-inv-free-grant-10"
+                        onClick={() => onGrantFreeItem(activeInvId as CapytorioItemId, 10)}
+                        className="px-2 py-0.5 rounded-[2px] font-mono font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/65 text-amber-200 cursor-pointer"
+                      >
+                        +10 Free
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="capytorio-inv-free-grant-50"
+                        onClick={() => onGrantFreeItem(activeInvId as CapytorioItemId, 50)}
+                        className="px-2 py-0.5 rounded-[2px] font-mono bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-200 cursor-pointer"
+                      >
+                        +50 Free
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {invRecipe && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {invRecipe.ingredients.map((ing) => {
-                        const have = snap.pocketItems[ing.item] ?? 0;
-                        const ok = have >= ing.count;
-                        return (
-                          <span
-                            key={ing.item}
-                            className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
-                              ok
-                                ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
-                                : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
-                            }`}
-                          >
-                            {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
-                          </span>
-                        );
-                      })}
+                      {snap.freeBuildMode ? (
+                        <span className="px-1.5 py-0.5 rounded-[2px] font-mono bg-amber-500/15 border border-amber-400/50 text-amber-300">
+                          Free Build · No ingredients needed
+                        </span>
+                      ) : (
+                        invRecipe.ingredients.map((ing) => {
+                          const have = snap.pocketItems[ing.item] ?? 0;
+                          const ok = have >= ing.count;
+                          return (
+                            <span
+                              key={ing.item}
+                              className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
+                                ok
+                                  ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
+                                  : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                              }`}
+                            >
+                              {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                            </span>
+                          );
+                        })
+                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -525,7 +595,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                             : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
-                        Craft
+                        {snap.freeBuildMode ? 'Free' : 'Craft'}
                       </button>
                       <button
                         type="button"
@@ -544,14 +614,18 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         type="button"
                         data-testid="capytorio-inv-craft-btn-all"
                         disabled={!canInvCraft}
-                        onClick={() => onCraftRecipe(invRecipe.id, 9999, false)}
+                        onClick={() =>
+                          onCraftRecipe(invRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
+                        }
                         className={`px-2 py-1 rounded-[2px] font-mono ${
                           canInvCraft
                             ? `${FACTORIO_BTN_IDLE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
-                        All{maxInvCraft > 0 ? ` (${maxInvCraft})` : ''}
+                        {snap.freeBuildMode
+                          ? '×50'
+                          : `All${maxInvCraft > 0 ? ` (${maxInvCraft})` : ''}`}
                       </button>
                     </div>
                   </div>
@@ -760,7 +834,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     have: snap.pocketItems[i.item] ?? 0,
                     need: i.count,
                   }));
-                  const canAfford = computeMaxCraftableForRecipe(snap.pocketItems, rec) > 0;
+                  const canAfford =
+                    computeMaxCraftableForRecipe(snap.pocketItems, rec, snap.freeBuildMode) > 0;
                   const isSelected = detailRecipe?.id === rec.id;
                   const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result];
                   const shape =
@@ -788,7 +863,9 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       outputCount: rec.resultCount,
                       craftTimeSec: rec.craftTimeSec,
                       ingredients: ingEntries,
-                      hint: 'Tap Select · Press Craft below · Hold / Alt+Click Capypedia',
+                      hint: snap.freeBuildMode
+                        ? 'Free Build · Instant zero-cost craft · Hold / Alt+Click Capypedia'
+                        : 'Tap Select · Press Craft below · Hold / Alt+Click Capypedia',
                     });
                   return (
                     <CapytorioSlotTile
@@ -871,7 +948,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
               const shownRecipe = highlightedRecipe;
               const maxCraftable = computeMaxCraftableForRecipe(
                 snap.pocketItems,
-                detailRecipe
+                detailRecipe,
+                snap.freeBuildMode
               );
               const canCraft = maxCraftable > 0;
               const shownStock = snap.pocketItems[shownRecipe.result] ?? 0;
@@ -902,22 +980,28 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   {/* Ingredients & Craft buttons */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {shownRecipe.ingredients.map((ing) => {
-                        const have = snap.pocketItems[ing.item] ?? 0;
-                        const ok = have >= ing.count;
-                        return (
-                          <span
-                            key={ing.item}
-                            className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
-                              ok
-                                ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
-                                : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
-                            }`}
-                          >
-                            {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
-                          </span>
-                        );
-                      })}
+                      {snap.freeBuildMode ? (
+                        <span className="px-1.5 py-0.5 rounded-[2px] font-mono bg-amber-500/15 border border-amber-400/50 text-amber-300">
+                          Free Build · No ingredients needed
+                        </span>
+                      ) : (
+                        shownRecipe.ingredients.map((ing) => {
+                          const have = snap.pocketItems[ing.item] ?? 0;
+                          const ok = have >= ing.count;
+                          return (
+                            <span
+                              key={ing.item}
+                              className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
+                                ok
+                                  ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
+                                  : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                              }`}
+                            >
+                              {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                            </span>
+                          );
+                        })
+                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -931,7 +1015,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                             : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
-                        Craft
+                        {snap.freeBuildMode ? 'Free' : 'Craft'}
                       </button>
                       <button
                         type="button"
@@ -950,14 +1034,18 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         type="button"
                         data-testid="capytorio-craft-btn-all"
                         disabled={!canCraft}
-                        onClick={() => onCraftRecipe(detailRecipe.id, 9999, false)}
+                        onClick={() =>
+                          onCraftRecipe(detailRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
+                        }
                         className={`px-2 py-1 rounded-[2px] font-mono ${
                           canCraft
                             ? `${FACTORIO_BTN_IDLE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
-                        All{maxCraftable > 0 ? ` (${maxCraftable})` : ''}
+                        {snap.freeBuildMode
+                          ? '×50'
+                          : `All${maxCraftable > 0 ? ` (${maxCraftable})` : ''}`}
                       </button>
                     </div>
                   </div>

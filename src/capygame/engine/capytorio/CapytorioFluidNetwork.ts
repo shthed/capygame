@@ -152,6 +152,7 @@ interface BoilerLinkRuntime {
   machine: FluidMachineRef;
   waterBoxIdx: number;
   steamBoxIdx: number;
+  isHeatExchanger: boolean;
 }
 
 interface SteamGenRuntime {
@@ -303,7 +304,7 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
-  if (v === 'boiler') {
+  if (v === 'boiler' || v === 'heat_exchanger') {
     const base = getCapytorioBaseFootprint(type, v); // 3x2
     // Water pass-through on West/East ends (row 1), Steam output on North center (row 0, col 1)
     const wLeft = rotateLocalPort(0, 1, 3, base.width, base.height, dir);
@@ -358,6 +359,24 @@ export function getMachineFluidBoxTemplates(
         role: 'output',
         filterFluidId: 'crude_oil',
         ports: [{ gx: gx + outP.rx, gz: gz + outP.rz, outDir: outP.outDir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'electric_mining_drill') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x3
+    const leftP = rotateLocalPort(0, 1, 3, base.width, base.height, dir);
+    const rightP = rotateLocalPort(2, 1, 1, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 200,
+        role: 'passthrough',
+        filterFluidId: 'sulfuric_acid',
+        ports: [
+          { gx: gx + leftP.rx, gz: gz + leftP.rz, outDir: leftP.outDir, role: 'passthrough' },
+          { gx: gx + rightP.rx, gz: gz + rightP.rz, outDir: rightP.outDir, role: 'passthrough' },
+        ],
       },
     ];
   }
@@ -708,8 +727,13 @@ export class CapytorioFluidNetwork {
         pipeToGroundList.push({ machine: m, boxIdx: indices[0] });
       } else if (v === 'pump' && indices.length >= 2) {
         this.pumps.push({ machine: m, inBoxIdx: indices[0], outBoxIdx: indices[1] });
-      } else if (v === 'boiler' && indices.length >= 2) {
-        this.boilers.push({ machine: m, waterBoxIdx: indices[0], steamBoxIdx: indices[1] });
+      } else if ((v === 'boiler' || v === 'heat_exchanger') && indices.length >= 2) {
+        this.boilers.push({
+          machine: m,
+          waterBoxIdx: indices[0],
+          steamBoxIdx: indices[1],
+          isHeatExchanger: v === 'heat_exchanger',
+        });
       } else if (v === 'steam_engine' || v === 'steam_turbine') {
         const isTurbine = v === 'steam_turbine';
         this.steamGens.push({
@@ -1315,7 +1339,8 @@ export class CapytorioFluidNetwork {
     dt: number,
     machines: readonly FluidMachineRef[],
     isWaterTile?: (gx: number, gz: number) => boolean,
-    sampleAndDepleteOil?: (gx: number, gz: number, baseExtractedOil: number) => number
+    sampleAndDepleteOil?: (gx: number, gz: number, baseExtractedOil: number) => number,
+    drawHeatForExchanger?: (machineId: number, requestedMj: number) => number
   ): void {
     if (this.dirty) {
       this.rebuild(machines);
@@ -1374,17 +1399,35 @@ export class CapytorioFluidNetwork {
       }
     }
 
-    // 4. Boilers burn solid fuel to heat up to 60/s Water -> 60/s Steam (165 C)
+    // 4. Boilers (60/s 165 C Steam) & Heat Exchangers (103/s 500 C Steam from >= 500 C Heat pipes)
     for (let i = 0; i < this.boilers.length; i++) {
       const b = this.boilers[i];
       b.machine.lastBoilerLoad01 = 0;
-      if (b.machine.fuelTimer <= 0) continue;
       const wSeg = this.segmentById.get(this.boxes[b.waterBoxIdx].segmentId);
       const sSeg = this.segmentById.get(this.boxes[b.steamBoxIdx].segmentId);
       if (!wSeg || !sSeg || wSeg.fluidId !== 'water' || wSeg.amount <= 1e-5) continue;
       if (sSeg.overExtent) continue;
       if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
 
+      if (b.isHeatExchanger) {
+        const maxBoil = 103.0 * safeDt; // Factorio 2.1.25 Heat Exchanger: 10 MW -> 103/s 500 C Steam
+        const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
+        const targetBoil = Math.min(maxBoil, wSeg.amount, freeSteam);
+        if (targetBoil > 1e-6) {
+          const fracOfMax = maxBoil > 0 ? targetBoil / maxBoil : 0;
+          const reqMj = 10.0 * safeDt * fracOfMax;
+          const thermalRatio = drawHeatForExchanger ? drawHeatForExchanger(b.machine.id, reqMj) : 0;
+          const boiled = targetBoil * thermalRatio;
+          if (boiled > 1e-6) {
+            this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled);
+            this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 500);
+            b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
+          }
+        }
+        continue;
+      }
+
+      if (b.machine.fuelTimer <= 0) continue;
       const maxBoil = CAPYTORIO_BOILER_STEAM_RATE_PER_SEC * safeDt;
       const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
       const boiled = Math.min(maxBoil, wSeg.amount, freeSteam);

@@ -392,7 +392,7 @@ function resolveMachineMeshKey(type: CapytorioMachineType, variantItemId?: strin
   return type;
 }
 
-function resolveMachineVisualScale(
+export function resolveMachineVisualScale(
   type: CapytorioMachineType,
   variantItemId: string | undefined,
   width: number,
@@ -404,9 +404,16 @@ function resolveMachineVisualScale(
     variantItemId === 'boiler' ||
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
-    variantItemId === 'cargo_wagon'
+    variantItemId === 'cargo_wagon' ||
+    variantItemId === 'heat_exchanger' ||
+    variantItemId === 'heating_tower' ||
+    variantItemId === 'recycler' ||
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'selector_combinator'
   ) {
-    // Constructed natively at exact local tile proportions (2x1, 3x2, 1x2)
+    // Constructed natively at exact local tile proportions
     out[0] = 1.0;
     out[1] = 1.0;
     out[2] = 1.0;
@@ -415,21 +422,27 @@ function resolveMachineVisualScale(
   const baseFp = getCapytorioBaseFootprint(type, variantItemId);
   const bw = baseFp.width;
   const bh = baseFp.height;
+  const axisScale = (tiles: number): number =>
+    tiles >= 5 ? 4.72 : tiles === 4 ? 3.8 : tiles === 3 ? 2.86 : tiles === 2 ? 1.92 : 1.0;
   if (bw >= 5 || bh >= 5) {
-    out[0] = bw >= 5 ? 4.72 : bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
+    out[0] = axisScale(bw);
     out[1] = bw >= 5 && bh >= 5 ? 2.35 : 1.78;
-    out[2] = bh >= 5 ? 4.72 : bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
     return;
   }
   const span = Math.max(width, height, bw, bh);
-  if (span >= 3) {
-    out[0] = bw >= 3 ? 2.86 : bw === 2 ? 1.92 : 1.0;
+  if (span >= 4) {
+    out[0] = axisScale(bw);
+    out[1] = 2.02;
+    out[2] = axisScale(bh);
+  } else if (span >= 3) {
+    out[0] = axisScale(bw);
     out[1] = 1.72;
-    out[2] = bh >= 3 ? 2.86 : bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
   } else if (span === 2) {
-    out[0] = bw === 2 ? 1.92 : 1.0;
+    out[0] = axisScale(bw);
     out[1] = 1.44;
-    out[2] = bh === 2 ? 1.92 : 1.0;
+    out[2] = axisScale(bh);
   } else {
     out[0] = 1.0;
     out[1] = 1.0;
@@ -1903,6 +1916,20 @@ export class Capytorio3DRenderer {
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
+  private readonly flyingBotInstanced: THREE.InstancedMesh;
+  private readonly circuitRedPositions = new Float32Array(2048 * 6);
+  private readonly circuitGreenPositions = new Float32Array(2048 * 6);
+  private readonly circuitRedLines: THREE.LineSegments;
+  private readonly circuitGreenLines: THREE.LineSegments;
+  private lastCircuitWireCount = -1;
+  private lastCircuitTopoRev = -1;
+  private readonly botMatrixScratch = new THREE.Matrix4();
+  private readonly botPosScratch = new THREE.Vector3();
+  private readonly botQuatScratch = new THREE.Quaternion();
+  private readonly botScaleScratch = new THREE.Vector3(1, 1, 1);
+  private readonly botEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly botColorScratch = new THREE.Color();
+  private readonly circuitMachinePosScratch = new Map<number, { x: number; z: number }>();
   private lastProxyTopoRev = -1;
   private lastProxyMachinesOn = false;
   private lastProxyBeltsOn = false;
@@ -2542,6 +2569,47 @@ export class Capytorio3DRenderer {
     this.root.add(this.powerWireRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
     this.root.add(this.fluidPipeRenderer.root);
+
+    // 3b2. Zero-allocation Instanced Flying Logistic & Construction Robots (up to 512 simultaneous)
+    const flyingBotGeo = new THREE.OctahedronGeometry(0.32, 0);
+    flyingBotGeo.scale(1.25, 0.72, 1.25);
+    const flyingBotMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.32,
+      metalness: 0.45,
+      emissive: 0x111827,
+      emissiveIntensity: 0.35,
+    });
+    this.flyingBotInstanced = new THREE.InstancedMesh(flyingBotGeo, flyingBotMat, 512);
+    this.flyingBotInstanced.frustumCulled = false;
+    this.flyingBotInstanced.count = 0;
+    this.flyingBotInstanced.visible = false;
+    this.root.add(this.flyingBotInstanced);
+    this.sharedGeometries.push(flyingBotGeo);
+    this.sharedMaterials.push(flyingBotMat);
+
+    // 3b3. Pooled Red & Green Circuit Wire LineSegments (zero per-frame allocations)
+    const redWireGeo = new THREE.BufferGeometry();
+    redWireGeo.setAttribute('position', new THREE.BufferAttribute(this.circuitRedPositions, 3));
+    redWireGeo.setDrawRange(0, 0);
+    const redWireMat = new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.9 });
+    this.circuitRedLines = new THREE.LineSegments(redWireGeo, redWireMat);
+    this.circuitRedLines.frustumCulled = false;
+    this.circuitRedLines.visible = false;
+    this.root.add(this.circuitRedLines);
+    this.sharedGeometries.push(redWireGeo);
+    this.sharedMaterials.push(redWireMat);
+
+    const greenWireGeo = new THREE.BufferGeometry();
+    greenWireGeo.setAttribute('position', new THREE.BufferAttribute(this.circuitGreenPositions, 3));
+    greenWireGeo.setDrawRange(0, 0);
+    const greenWireMat = new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9 });
+    this.circuitGreenLines = new THREE.LineSegments(greenWireGeo, greenWireMat);
+    this.circuitGreenLines.frustumCulled = false;
+    this.circuitGreenLines.visible = false;
+    this.root.add(this.circuitGreenLines);
+    this.sharedGeometries.push(greenWireGeo);
+    this.sharedMaterials.push(greenWireMat);
 
     // 3c. Simplified Single-Draw-Call 3D Proxies for Regional/High-Altitude Factory View (280 m - 6.5 km)
     const proxyMachineGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -4618,6 +4686,92 @@ export class Capytorio3DRenderer {
       this.fluidPipeRenderer.sync(engine, camX, camZ, 340);
     }
 
+    // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots
+    const botNet = engine.botNetwork;
+    const showBots = altitudeRadius <= 420 && botNet.activeBotCount > 0;
+    this.flyingBotInstanced.visible = showBots;
+    if (showBots) {
+      let visibleBotIdx = 0;
+      for (let bi = 0; bi < botNet.maxBots; bi++) {
+        if (botNet.botState[bi] === 0) continue;
+        const bx = botNet.posX[bi] * CAPYTORIO_TILE_SIZE;
+        const bz = botNet.posZ[bi] * CAPYTORIO_TILE_SIZE;
+        const hoverY = 2.65 + Math.sin(timeSec * 5.2 + bi * 1.13) * 0.16;
+        const yaw = Math.atan2(
+          botNet.targetX[bi] - botNet.posX[bi],
+          botNet.targetZ[bi] - botNet.posZ[bi]
+        );
+        this.botPosScratch.set(bx, hoverY, bz);
+        this.botEulerScratch.set(0, yaw, 0);
+        this.botQuatScratch.setFromEuler(this.botEulerScratch);
+        this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
+        this.flyingBotInstanced.setMatrixAt(visibleBotIdx, this.botMatrixScratch);
+        // 0 = Logistic (warm amber), 1 = Construction (bright cyan)
+        this.botColorScratch.setHex(botNet.botType[bi] === 1 ? 0x38bdf8 : 0xfbbf24);
+        this.flyingBotInstanced.setColorAt(visibleBotIdx, this.botColorScratch);
+        visibleBotIdx++;
+      }
+      this.flyingBotInstanced.count = visibleBotIdx;
+      this.flyingBotInstanced.instanceMatrix.needsUpdate = true;
+      if (this.flyingBotInstanced.instanceColor) {
+        this.flyingBotInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 1f. Pooled Red & Green Circuit Wire LineSegments (rebuilt only on wire/topology change)
+    const wires = engine.circuitNetwork.wires;
+    const showWires = altitudeRadius <= 340 && wires.length > 0;
+    this.circuitRedLines.visible = showWires;
+    this.circuitGreenLines.visible = showWires;
+    if (
+      showWires &&
+      (wires.length !== this.lastCircuitWireCount || engine.topologyRevision !== this.lastCircuitTopoRev)
+    ) {
+      this.lastCircuitWireCount = wires.length;
+      this.lastCircuitTopoRev = engine.topologyRevision;
+      this.circuitMachinePosScratch.clear();
+      for (const m of engine.machines.values()) {
+        const fp = engine.getMachineFootprint(m);
+        this.circuitMachinePosScratch.set(m.id, {
+          x: (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
+          z: (m.gz + (fp.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
+        });
+      }
+      let redVerts = 0;
+      let greenVerts = 0;
+      for (let wi = 0; wi < wires.length; wi++) {
+        const w = wires[wi];
+        const a = this.circuitMachinePosScratch.get(w.machineIdA);
+        const b = this.circuitMachinePosScratch.get(w.machineIdB);
+        if (!a || !b) continue;
+        if (w.color === 'red' && redVerts + 2 <= 4096) {
+          const base = redVerts * 3;
+          this.circuitRedPositions[base] = a.x - 0.14;
+          this.circuitRedPositions[base + 1] = 1.28;
+          this.circuitRedPositions[base + 2] = a.z;
+          this.circuitRedPositions[base + 3] = b.x - 0.14;
+          this.circuitRedPositions[base + 4] = 1.28;
+          this.circuitRedPositions[base + 5] = b.z;
+          redVerts += 2;
+        } else if (w.color === 'green' && greenVerts + 2 <= 4096) {
+          const base = greenVerts * 3;
+          this.circuitGreenPositions[base] = a.x + 0.14;
+          this.circuitGreenPositions[base + 1] = 1.22;
+          this.circuitGreenPositions[base + 2] = a.z;
+          this.circuitGreenPositions[base + 3] = b.x + 0.14;
+          this.circuitGreenPositions[base + 4] = 1.22;
+          this.circuitGreenPositions[base + 5] = b.z;
+          greenVerts += 2;
+        }
+      }
+      const rGeo = this.circuitRedLines.geometry;
+      rGeo.setDrawRange(0, redVerts);
+      (rGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      const gGeo = this.circuitGreenLines.geometry;
+      gGeo.setDrawRange(0, greenVerts);
+      (gGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
     // Close-range tile-exact 128x128 3D groundDeck & animated waterDeck (10 m - 340 m),
     // seamlessly handing off to Ring 0's 1-tile-per-pixel GPU clipmap right underneath.
     // waterDeck relies on groundDeck's depth buffer to mask tucked dry-land vertices (-8 m),
@@ -5161,7 +5315,7 @@ export class Capytorio3DRenderer {
           }
         }
         }
-      } else if (useDetailedMachines && m.variantItemId !== 'pipe') {
+      } else if (useDetailedMachines && m.variantItemId !== 'pipe' && m.variantItemId !== 'heat_pipe') {
         _activeKeysScratch.add(k);
         const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
         let group = this.activeMachineGroups.get(k);
@@ -5199,6 +5353,22 @@ export class Capytorio3DRenderer {
             }
             group.userData.appliedTintHex = tint;
           }
+        }
+
+        const heatGlowMat = group.userData.heatGlowMat as THREE.MeshStandardMaterial | undefined;
+        if (heatGlowMat) {
+          const tempC = engine.heatNetwork.getMachineTemperatureC(m.id);
+          const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+          heatGlowMat.emissive.setRGB(heat01 * 1.0, heat01 * heat01 * 0.55, heat01 * heat01 * heat01 * 0.18);
+          heatGlowMat.emissiveIntensity = heat01 > 0.02 ? 0.35 + heat01 * 2.1 : 0.0;
+        }
+        const lampBulbMat = group.userData.lampBulbMat as THREE.MeshStandardMaterial | undefined;
+        if (lampBulbMat) {
+          const lampOn = (m.powerSatisfaction01 ?? 0) > 0.05 && m.circuitEnabled !== false;
+          const hex = m.lampColorHex ?? 0xfef08a;
+          lampBulbMat.color.setHex(lampOn ? hex : 0x475569);
+          lampBulbMat.emissive.setHex(lampOn ? hex : 0x000000);
+          lampBulbMat.emissiveIntensity = lampOn ? 1.85 : 0.0;
         }
 
         // Zero-allocation mechanical animations & 2-bone analytical inserter IK
@@ -5714,15 +5884,22 @@ export class Capytorio3DRenderer {
       const allowWater = engine.selectedTool === 'offshore_pump';
       const allowReplaceBelts =
         resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
-      const fits = engine.canFootprintFit(
+      const canReplaceChest = engine.canFastReplaceChestAt(
         anchor.gx,
         anchor.gz,
-        fp.width,
-        fp.height,
-        undefined,
-        allowWater,
-        allowReplaceBelts
+        engine.selectedTool
       );
+      const fits =
+        canReplaceChest ||
+        engine.canFootprintFit(
+          anchor.gx,
+          anchor.gz,
+          fp.width,
+          fp.height,
+          undefined,
+          allowWater,
+          allowReplaceBelts
+        );
       const validDrill =
         allowWater ||
         resolvedGhost?.baseType !== 'drill' ||

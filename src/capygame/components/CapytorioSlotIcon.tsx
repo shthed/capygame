@@ -130,6 +130,77 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
             <path d="M5 6H7.5M16.5 6H19M5 18H7.5M16.5 18H19" stroke="#facc15" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
         );
+      case 'heat_pipe':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <path d="M3 10H21V14H3V10Z" fill="#b45309" stroke="#111317" strokeWidth="1.2" />
+            <path d="M10 3H14V21H10V3Z" fill="#b45309" stroke="#111317" strokeWidth="1.2" />
+            <rect x="8.5" y="8.5" width="7" height="7" rx="1.2" fill="#f97316" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'heat_exchanger':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="3" y="6.5" width="18" height="11" rx="2" fill="#475569" stroke="#111317" strokeWidth="1.3" />
+            <path d="M6.5 6.5V17.5M10 6.5V17.5M13.5 6.5V17.5M17 6.5V17.5" stroke="#ea580c" strokeWidth="1.6" />
+            <rect x="7" y="10" width="10" height="4" rx="1" fill="#fb923c" />
+          </svg>
+        );
+      case 'heating_tower':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <polygon points="6,19.5 8,5 16,5 18,19.5" fill="#374151" stroke="#111317" strokeWidth="1.4" strokeLinejoin="round" />
+            <circle cx="12" cy="7.5" r="3" fill="#f97316" stroke="#111317" strokeWidth="1.1" />
+            <path d="M7.5 12H16.5M7 15.5H17" stroke="#ea580c" strokeWidth="1.5" />
+          </svg>
+        );
+      case 'recycler':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="5.5" width="17" height="13" rx="1.8" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <path d="M7 9.5L10 7.5L13 9.5M17 14.5L14 16.5L11 14.5" stroke="#facc15" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="12" cy="12" r="2.2" fill="#94a3b8" stroke="#111317" strokeWidth="1" />
+          </svg>
+        );
+      case 'arithmetic_combinator':
+      case 'decider_combinator':
+      case 'constant_combinator':
+      case 'selector_combinator': {
+        const badgeColor =
+          variantItemId === 'arithmetic_combinator'
+            ? '#38bdf8'
+            : variantItemId === 'decider_combinator'
+              ? '#4ade80'
+              : variantItemId === 'selector_combinator'
+                ? '#c084fc'
+                : '#facc15';
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="4.5" width="16" height="15" rx="1.6" fill="#27313d" stroke="#111317" strokeWidth="1.4" />
+            <rect x="6.5" y="8" width="11" height="8" rx="1" fill={badgeColor} stroke="#111317" strokeWidth="1.1" />
+            <circle cx="7" cy="6.2" r="1.1" fill="#ef4444" />
+            <circle cx="17" cy="6.2" r="1.1" fill="#22c55e" />
+          </svg>
+        );
+      }
+      case 'small_lamp':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="10.5" y="12.5" width="3" height="7" rx="0.8" fill="#475569" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="12" cy="9.5" r="4.5" fill="#fef08a" stroke="#111317" strokeWidth="1.3" />
+            <circle cx="12" cy="9.5" r="2" fill="#ffffff" />
+          </svg>
+        );
+      case 'active_provider_chest':
+      case 'storage_chest':
+      case 'buffer_chest':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="7" width="16" height="12.5" rx="1.6" fill="#2c323d" stroke="#111317" strokeWidth="1.4" />
+            <rect x="3.5" y="5" width="17" height="4" rx="1" fill={color} stroke="#111317" strokeWidth="1.2" />
+            <circle cx="16.5" cy="4.2" r="1.4" fill="#38bdf8" stroke="#111317" strokeWidth="0.9" />
+          </svg>
+        );
       case 'steam_turbine':
         return (
           <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
@@ -619,6 +690,31 @@ export interface CapytorioSlotTileProps {
   recentSlot?: boolean;
   compact?: boolean;
   mini?: boolean;
+  quality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+}
+
+const QUALITY_BADGE_SPECS: Readonly<
+  Record<string, { dots: number; color: string; title: string }>
+> = {
+  uncommon: { dots: 2, color: '#22c55e', title: 'Uncommon' },
+  rare: { dots: 3, color: '#38bdf8', title: 'Rare' },
+  epic: { dots: 4, color: '#c084fc', title: 'Epic' },
+  legendary: { dots: 5, color: '#f59e0b', title: 'Legendary' },
+};
+
+function inferQualityFromLabel(label: string, variantItemId?: string): string | null {
+  if (variantItemId) {
+    const idx = variantItemId.indexOf('@');
+    if (idx > 0) {
+      const q = variantItemId.slice(idx + 1);
+      if (q in QUALITY_BADGE_SPECS) return q;
+    }
+  }
+  if (label.endsWith('(U)') || label.includes('(Uncommon)')) return 'uncommon';
+  if (label.endsWith('(R)') || label.includes('(Rare)')) return 'rare';
+  if (label.endsWith('(E)') || label.includes('(Epic)')) return 'epic';
+  if (label.endsWith('(L)') || label.includes('(Legendary)')) return 'legendary';
+  return null;
 }
 
 export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
@@ -645,6 +741,7 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
   recentSlot = false,
   compact = false,
   mini = false,
+  quality,
 }) => {
   const [isLongPressing, setIsLongPressing] = useState(false);
   const onLongPressRef = useRef(onLongPress);
@@ -821,6 +918,26 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
           {count}
         </span>
       )}
+
+      {(() => {
+        const qId = quality && quality !== 'normal' ? quality : inferQualityFromLabel(label, variantItemId);
+        const qSpec = qId ? QUALITY_BADGE_SPECS[qId] : undefined;
+        if (!qSpec) return null;
+        return (
+          <span
+            aria-label={`${qSpec.title} quality`}
+            className="z-10 absolute bottom-[2px] left-[2px] flex items-center gap-[1.5px] px-[2px] py-[1px] rounded-[2px] bg-[#0b0d10]/85 pointer-events-none"
+          >
+            {Array.from({ length: qSpec.dots }).map((_, idx) => (
+              <span
+                key={idx}
+                className="w-[3.5px] h-[3.5px] rounded-full"
+                style={{ backgroundColor: qSpec.color }}
+              />
+            ))}
+          </span>
+        );
+      })()}
 
       {isLongPressing && (
         <span

@@ -846,4 +846,88 @@ test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe pic
   );
 });
 
+test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalog, and inspected building Free Build state', () => {
+  const reactorRecipe = CAPYTORIO_RECIPES.find((r) => r.id === 'nuclear_reactor');
+  assert.ok(reactorRecipe, 'nuclear_reactor recipe must exist in CAPYTORIO_RECIPES');
+
+  // Normal mode: empty pocket cannot craft nuclear_reactor
+  assert.equal(computeMaxCraftableForRecipe({}, reactorRecipe, false), 0);
+  // Free Build Mode: empty pocket can craft up to 50 batches immediately
+  assert.equal(computeMaxCraftableForRecipe({}, reactorRecipe, true), 50);
+
+  const normalCraftable = filterCraftCatalog({}, CAPYTORIO_RECIPES, {
+    craftGroup: 'production',
+    searchQuery: '',
+    showOnlyCraftable: true,
+    freeBuildMode: false,
+  });
+  assert.equal(normalCraftable.recipes.length, 0);
+
+  const freeCraftable = filterCraftCatalog({}, CAPYTORIO_RECIPES, {
+    craftGroup: 'production',
+    searchQuery: '',
+    showOnlyCraftable: true,
+    freeBuildMode: true,
+  });
+  assert.ok(
+    freeCraftable.recipes.some((r) => r.id === 'nuclear_reactor'),
+    'Free Build Mode must mark all production recipes as craftable even with empty pockets'
+  );
+
+  // Inspected building build state reflects free placement & free crafting when freeBuildMode is true
+  const freeState = resolveInspectedBuildingBuildState(
+    {
+      pocketItems: {},
+      unlockedRecipes: [],
+      craftingQueue: [],
+      freeBuildMode: true,
+    },
+    { type: 'assembler', variantItemId: 'assembling_machine_3' }
+  );
+  assert.ok(freeState);
+  assert.equal(freeState.craftKind, 'recipe');
+  assert.equal(freeState.canCraft, true);
+  assert.equal(freeState.maxCraftable, 50);
+  assert.equal(freeState.costSummary, 'Free Build');
+
+  const settingsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapySettingsModal.tsx'),
+    'utf8'
+  );
+  const drawerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioInventoryCraftDrawer.tsx'),
+    'utf8'
+  );
+  const quickbarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioQuickbar.tsx'),
+    'utf8'
+  );
+  assert.ok(settingsSrc.includes('settings-capytorio-free-build'));
+  assert.ok(drawerSrc.includes('capytorio-free-build-badge'));
+  assert.ok(drawerSrc.includes('capytorio-inv-free-grant-10'));
+  assert.ok(drawerSrc.includes('capytorio-inv-pin-quickbar'));
+  assert.ok(quickbarSrc.includes('capytorio-quickbar-free-badge'));
+
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioHud.tsx'),
+    'utf8'
+  );
+  const infoPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(hudSrc.includes('capytorio-chest-put-selected'));
+  assert.ok(!hudSrc.includes('capytorio-chest-deposit-quickbar'));
+  assert.ok(hudSrc.includes('capytorio-chest-pocket-toggle'));
+  assert.ok(hudSrc.includes('capytorio-chest-take-items-bar'));
+  assert.ok(hudSrc.includes('capytorio-chest-limit-toggle'));
+  assert.ok(hudSrc.includes('capytorio-chest-pin-selected'));
+  assert.ok(hudSrc.includes('Fuel Input'));
+  assert.ok(hudSrc.includes('Spent Fuel'));
+  assert.ok(infoPanelSrc.includes('capytorio-info-chest-put-selected'));
+  assert.ok(!infoPanelSrc.includes('capytorio-info-chest-deposit-bar'));
+  assert.ok(infoPanelSrc.includes('capytorio-info-chest-pocket-toggle'));
+});
+
+
 

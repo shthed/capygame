@@ -29,6 +29,7 @@ export interface CapytorioCraftingQueueHost {
   score: number;
   allocateCraftQueueUid(): number;
   isRecipeUnlocked(recipeId: CapytorioRecipeId): boolean;
+  isFreeBuildMode?: () => boolean;
   addPocketItem(item: CapytorioItemId, count: number): void;
   consumePocketItem(item: CapytorioItemId, count: number): boolean;
   recordRecentTool(toolId: string): void;
@@ -155,7 +156,11 @@ export function getMaxAffordableCraftBatches(
   cap: number = 25
 ): number {
   const rec = RECIPE_BY_ID.get(recipeId);
-  if (!rec || !rec.pocketCraftable || !host.isRecipeUnlocked(rec.id)) return 0;
+  if (!rec) return 0;
+  if (host.isFreeBuildMode?.()) {
+    return Math.max(1, Math.min(50, Math.floor(cap)));
+  }
+  if (!rec.pocketCraftable || !host.isRecipeUnlocked(rec.id)) return 0;
   const ingredients = rec.ingredients;
 
   const simStock = new Map<CapytorioItemId, number>();
@@ -243,7 +248,20 @@ export function enqueuePocketCraft(
   batches: number = 1
 ): { ok: boolean; queuedBatches: number; queuedIntermediates: number } {
   const rec = RECIPE_BY_ID.get(recipeId);
-  if (!rec || !rec.pocketCraftable || !host.isRecipeUnlocked(recipeId) || batches < 1) {
+  if (!rec || batches < 1) {
+    return { ok: false, queuedBatches: 0, queuedIntermediates: 0 };
+  }
+  if (host.isFreeBuildMode?.()) {
+    const grantBatches = Math.max(1, Math.min(50, Math.floor(batches)));
+    const totalOut = Math.max(1, rec.resultCount) * grantBatches;
+    host.addPocketItem(rec.result, totalOut);
+    host.totalProduced += totalOut;
+    if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
+      host.recordRecentTool(rec.result);
+    }
+    return { ok: true, queuedBatches: grantBatches, queuedIntermediates: 0 };
+  }
+  if (!rec.pocketCraftable || !host.isRecipeUnlocked(recipeId)) {
     return { ok: false, queuedBatches: 0, queuedIntermediates: 0 };
   }
   let queuedBatches = 0;

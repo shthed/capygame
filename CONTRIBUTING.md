@@ -34,7 +34,7 @@ npm run lint && npm run test:unit && npm run build && npm run verify:playstore
 ```
 
 - `npm run lint`: Runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`).
-- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all 16 unit test suites covering progression, multi-tab save conflict guards, physics, cloud sync, audio DSP, anonymous feedback relay, universe/GPU math, Capytorio factory/logistics/mapgen/starter-tutorial/inventory/long-press/contextual-help, Forest placement/micro-specimens, UFO flight, tutorial catalog & unified Capypedia, focus guards, and URL hash routing.
+- `npm run test:unit`: Runs the fast deterministic `node:test` unit suite across all `23` unit test suites covering progression, multi-tab save conflict guards, IndexedDB overflow, physics, cloud sync, audio DSP, anonymous feedback relay, universe/GPU math, Capytorio 10-pack Lua schema, electric/fluid/heat/nuclear/quality/circuit/bot networks, logistics/mapgen/tutorials/inventory/long-press/contextual-help, Forest placement/micro-specimens, UFO orbital flight, tutorial catalog & Capypedia 2.0, focus guards, and URL hash routing.
 - `npm run build`: Builds the production Vite bundle into `dist/` with relative (`./`) asset paths.
 - `npm run verify:playstore`: Validates PWA/TWA manifests, store assets, `<= 500 KB` per-chunk budgets, and cold-boot lazy-preload hygiene.
 - `npm run test:game` / `npm run test:pwa`: Optional Playwright E2E and offline Service Worker checks when changing rendering, controls, factory gameplay, or PWA caching.
@@ -47,7 +47,7 @@ npm run lint && npm run test:unit && npm run build && npm run verify:playstore
 - Preserve zero per-frame allocations inside `requestAnimationFrame` loops, physics steps, and GPU/VFX updates.
 - Keep relative asset paths (`./assets/...` and `base: './'`) so builds work at both root domains and subpaths.
 - Add or update unit tests when changing engine, physics, Capytorio factory, or progression logic.
-- Keep relevant documentation in sync (`README.md`, `GAME.md`, `TESTING.md`) without emojis or ASCII box-drawing art.
+- Keep relevant documentation in sync (`README.md`, `GAME.md`, `CAPYTORIO.md`, `TESTING.md`) without emojis or ASCII box-drawing art.
 - Never commit secrets, API tokens, or personal data.
 
 ---

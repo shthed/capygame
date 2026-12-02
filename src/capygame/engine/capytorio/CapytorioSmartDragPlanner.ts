@@ -56,7 +56,7 @@ export interface SmartDragObstacleJumpCandidate {
 
 export interface SmartPipeDragSession {
   toolId: CapytorioItemId;
-  undergroundToolId: CapytorioItemId;
+  undergroundToolId: CapytorioItemId | null;
   lastGx: number;
   lastGz: number;
   lastPlacedGx: number | null;

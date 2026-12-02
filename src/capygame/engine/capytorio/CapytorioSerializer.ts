@@ -1,5 +1,6 @@
 import {
   CAPYTORIO_HOTBAR_ORDER,
+  CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
@@ -41,6 +42,20 @@ import {
   sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
 } from './FactorioMapExchangeCodec';
+import {
+  isCapytorioQualityId,
+  type CapytorioQualityId,
+} from './CapytorioQualitySystem';
+import type {
+  CapytorioCircuitNetwork,
+} from './CapytorioCircuitNetwork';
+import {
+  ARMOR_GRID_DIMENSIONS,
+  EQUIPMENT_ITEM_SPECS,
+  type ArmorVariantId,
+  type EquipmentItemId,
+  type PersonalEquipmentGridState,
+} from './CapytorioBotNetwork';
 
 export interface CapytorioSerializerHost {
   machines: Map<string, CapytorioMachine>;
@@ -69,6 +84,8 @@ export interface CapytorioSerializerHost {
   craftingQueue: CapytorioCraftQueueItem[];
   entitySettingsClipboard: CapytorioEntitySettingsClipboard | null;
   topologyRevision: number;
+  circuitNetwork?: CapytorioCircuitNetwork;
+  equipmentGrid?: PersonalEquipmentGridState;
   allocateMachineId(): number;
   allocateBeltItemUid(): number;
   allocateSpilledItemUid(): number;
@@ -95,6 +112,7 @@ export function serializeCapytorioEngineState(
   const machinesOut: CapytorioSerializedState['machines'] = [];
   for (const m of host.machines.values()) {
     machinesOut.push({
+      id: m.id,
       type: m.type,
       variantItemId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
       tierMult: m.tierMult,
@@ -102,6 +120,8 @@ export function serializeCapytorioEngineState(
       gz: m.gz,
       dir: m.dir,
       recipeId: m.recipeId,
+      recipeQuality: m.recipeQuality && m.recipeQuality !== 'normal' ? m.recipeQuality : undefined,
+      quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
       splitterInputPriority: m.splitterInputPriority,
       splitterOutputPriority: m.splitterOutputPriority,
       splitterFilterItem: m.splitterFilterItem,
@@ -109,6 +129,7 @@ export function serializeCapytorioEngineState(
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
       inserterStackLimit: m.inserterStackLimit,
       chestSlotLimit: m.chestSlotLimit,
+      manualDepositHold: m.manualDepositHold ? true : undefined,
       modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
       integrity: typeof m.integrity === 'number' && m.integrity < 100 ? m.integrity : undefined,
       accumulatorEnergyMj:
@@ -119,6 +140,40 @@ export function serializeCapytorioEngineState(
         typeof m.fuelTimer === 'number' && Number.isFinite(m.fuelTimer) && m.fuelTimer > 0.01
           ? +m.fuelTimer.toFixed(2)
           : undefined,
+      temperatureC:
+        typeof m.temperatureC === 'number' && Number.isFinite(m.temperatureC) && m.temperatureC > 15.1
+          ? +Math.min(1000, m.temperatureC).toFixed(1)
+          : undefined,
+      constantConfig: m.constantConfig
+        ? {
+            enabled: m.constantConfig.enabled,
+            signals: m.constantConfig.signals.map((s) => ({ ...s })),
+          }
+        : undefined,
+      arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
+      deciderConfig: m.deciderConfig
+        ? {
+            conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
+            outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+          }
+        : undefined,
+      selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
+      circuitBehavior: m.circuitBehavior
+        ? {
+            ...m.circuitBehavior,
+            condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+          }
+        : undefined,
+      logisticConfig: m.logisticConfig
+        ? {
+            requests: m.logisticConfig.requests
+              ? m.logisticConfig.requests.map((r) => ({ ...r }))
+              : undefined,
+            requestFromBuffers: m.logisticConfig.requestFromBuffers,
+            trashUnrequested: m.logisticConfig.trashUnrequested,
+            storageFilter: m.logisticConfig.storageFilter,
+          }
+        : undefined,
       fluidBoxes:
         m.fluidBoxes && m.fluidBoxes.some((fb) => fb.fluidId && fb.amount > 1e-4)
           ? m.fluidBoxes.map((fb) => ({
@@ -131,6 +186,7 @@ export function serializeCapytorioEngineState(
       outputBuffer: { ...m.outputBuffer },
       beltItems: m.beltItems.map((bi) => ({
         item: bi.item,
+        quality: bi.quality && bi.quality !== 'normal' ? bi.quality : undefined,
         progress: +bi.progress.toFixed(2),
         lane: bi.lane === 1 ? 1 : 0,
         squish: bi.squish ? +bi.squish.toFixed(2) : undefined,
@@ -174,11 +230,25 @@ export function serializeCapytorioEngineState(
           })),
         }))
       : undefined;
+  const circuitWiresOut =
+    host.circuitNetwork && host.circuitNetwork.wires.length > 0
+      ? host.circuitNetwork.wires.map((w) => ({ ...w }))
+      : undefined;
+  const equipmentGridOut =
+    host.equipmentGrid && host.equipmentGrid.armorId
+      ? {
+          armorId: host.equipmentGrid.armorId,
+          modules: host.equipmentGrid.modules.map((mod) => ({ ...mod })),
+          storedEnergyMj: +Math.max(0, host.equipmentGrid.storedEnergyMj).toFixed(2),
+        }
+      : undefined;
   return {
     version: 6,
     activeSurfaceId: 'nauvis',
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
+    circuitWires: circuitWiresOut,
+    equipmentGrid: equipmentGridOut,
     spilledItems: spilledOut,
     depletions: Array.from(host.oreRemainingOverrides.entries()),
     harvestedTrees: Array.from(host.harvestedTrees.values()),
@@ -256,9 +326,15 @@ export function hydrateCapytorioEngineState(
     const cleaned: string[] = [];
     for (let i = 0; i < raw.recentTools.length && cleaned.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
       const tid = raw.recentTools[i];
-      const resolved = typeof tid === 'string' ? resolveCapytorioPlaceableSpec(tid) : null;
-      if (resolved && !cleaned.includes(resolved.id)) {
-        cleaned.push(resolved.id);
+      if (typeof tid !== 'string') continue;
+      const resolved = resolveCapytorioPlaceableSpec(tid);
+      const canonical = resolved
+        ? resolved.id
+        : !isCapytorioFluidId(tid) && Boolean(CAPYTORIO_ITEM_CATALOG[tid])
+          ? tid
+          : null;
+      if (canonical && !cleaned.includes(canonical)) {
+        cleaned.push(canonical);
       }
     }
     for (
@@ -342,6 +418,7 @@ export function hydrateCapytorioEngineState(
     return out;
   };
 
+  const serializedMachineIdMap = new Map<number, number>();
   if (Array.isArray(raw.machines)) {
     for (let i = 0; i < raw.machines.length; i++) {
       const sm = raw.machines[i];
@@ -420,6 +497,7 @@ export function hydrateCapytorioEngineState(
           cleanBeltItems.push({
             uid: host.allocateBeltItemUid(),
             item: b.item,
+            quality: isCapytorioQualityId(b.quality) ? b.quality : undefined,
             progress: prog,
             lane: b.lane === 1 ? 1 : 0,
             squish: 0,
@@ -430,6 +508,13 @@ export function hydrateCapytorioEngineState(
           });
         }
       }
+      const cleanQuality: CapytorioQualityId | undefined = isCapytorioQualityId(sm.quality)
+        ? sm.quality
+        : undefined;
+      const cleanRecipeQuality: CapytorioQualityId | undefined =
+        resolvedType === 'assembler' && isCapytorioQualityId(sm.recipeQuality)
+          ? sm.recipeQuality
+          : undefined;
       const machine: CapytorioMachine = {
         id: host.allocateMachineId(),
         type: resolvedType,
@@ -439,12 +524,78 @@ export function hydrateCapytorioEngineState(
         gz: cleanGz,
         dir: cleanDir,
         recipeId: cleanRecipeId,
+        quality: cleanQuality,
+        recipeQuality: cleanRecipeQuality,
         craftProgress: 0,
         productivityProgress: 0,
         fuelTimer:
           typeof sm.fuelTimer === 'number' && Number.isFinite(sm.fuelTimer) && sm.fuelTimer > 0
             ? Math.min(3600, sm.fuelTimer)
             : 0,
+        temperatureC:
+          typeof sm.temperatureC === 'number' && Number.isFinite(sm.temperatureC)
+            ? Math.max(15, Math.min(1000, sm.temperatureC))
+            : undefined,
+        constantConfig:
+          sm.constantConfig && Array.isArray(sm.constantConfig.signals)
+            ? {
+                enabled: sm.constantConfig.enabled !== false,
+                signals: sm.constantConfig.signals
+                  .filter((s) => s && typeof s.signal === 'string' && typeof s.count === 'number')
+                  .slice(0, 32)
+                  .map((s) => ({ signal: s.signal, count: Math.trunc(s.count) | 0 })),
+              }
+            : undefined,
+        arithmeticConfig:
+          sm.arithmeticConfig && typeof sm.arithmeticConfig.operation === 'string'
+            ? { ...sm.arithmeticConfig }
+            : undefined,
+        deciderConfig:
+          sm.deciderConfig && Array.isArray(sm.deciderConfig.conditions)
+            ? {
+                conditions: sm.deciderConfig.conditions.slice(0, 8).map((c) => ({ ...c })),
+                outputs: Array.isArray(sm.deciderConfig.outputs)
+                  ? sm.deciderConfig.outputs.slice(0, 8).map((o) => ({
+                      signal: o.signal,
+                      copyCountFromInput: Boolean(o.copyCountFromInput),
+                    }))
+                  : [],
+              }
+            : undefined,
+        selectorConfig:
+          sm.selectorConfig && typeof sm.selectorConfig.mode === 'string'
+            ? { ...sm.selectorConfig }
+            : undefined,
+        circuitBehavior:
+          sm.circuitBehavior && typeof sm.circuitBehavior === 'object'
+            ? {
+                ...sm.circuitBehavior,
+                condition: sm.circuitBehavior.condition
+                  ? { ...sm.circuitBehavior.condition }
+                  : undefined,
+              }
+            : undefined,
+        logisticConfig:
+          sm.logisticConfig && typeof sm.logisticConfig === 'object'
+            ? {
+                requests: Array.isArray(sm.logisticConfig.requests)
+                  ? sm.logisticConfig.requests
+                      .filter((r) => r && typeof r.item === 'string' && typeof r.count === 'number')
+                      .slice(0, 24)
+                      .map((r) => ({
+                        item: r.item,
+                        count: Math.max(0, Math.round(r.count)),
+                        quality: isCapytorioQualityId(r.quality) ? r.quality : undefined,
+                      }))
+                  : undefined,
+                requestFromBuffers: Boolean(sm.logisticConfig.requestFromBuffers),
+                trashUnrequested: Boolean(sm.logisticConfig.trashUnrequested),
+                storageFilter:
+                  typeof sm.logisticConfig.storageFilter === 'string'
+                    ? sm.logisticConfig.storageFilter
+                    : null,
+              }
+            : undefined,
         armSwing: 0,
         armExtend: 0,
         inserterPhase: functionalInserter ? 'idle_pickup' : undefined,
@@ -492,6 +643,7 @@ export function hydrateCapytorioEngineState(
             : storageChest
               ? null
               : undefined,
+        manualDepositHold: storageChest && sm.manualDepositHold === true ? true : undefined,
         modules: undefined,
         integrity:
           typeof sm.integrity === 'number' && Number.isFinite(sm.integrity)
@@ -539,8 +691,66 @@ export function hydrateCapytorioEngineState(
           machine.modules = cleanMods;
         }
       }
+      if (typeof sm.id === 'number' && Number.isFinite(sm.id)) {
+        serializedMachineIdMap.set(sm.id, machine.id);
+      }
       host.machines.set(tileKey(machine.gx, machine.gz), machine);
       host.registerMachineOccupancy(machine);
+    }
+  }
+
+  if (host.circuitNetwork) {
+    host.circuitNetwork.clearAllWires();
+    if (Array.isArray(raw.circuitWires)) {
+      for (let i = 0; i < raw.circuitWires.length && i < 2048; i++) {
+        const w = raw.circuitWires[i];
+        if (!w || (w.color !== 'red' && w.color !== 'green')) continue;
+        const mappedA = serializedMachineIdMap.get(w.machineIdA) ?? w.machineIdA;
+        const mappedB = serializedMachineIdMap.get(w.machineIdB) ?? w.machineIdB;
+        if (mappedA !== mappedB) {
+          host.circuitNetwork.connectWire(mappedA, mappedB, w.color);
+        }
+      }
+    }
+  }
+
+  if (host.equipmentGrid) {
+    host.equipmentGrid.armorId = null;
+    host.equipmentGrid.modules.length = 0;
+    host.equipmentGrid.storedEnergyMj = 0;
+    const rawGrid = raw.equipmentGrid;
+    if (
+      rawGrid &&
+      typeof rawGrid.armorId === 'string' &&
+      rawGrid.armorId in ARMOR_GRID_DIMENSIONS
+    ) {
+      const armorId = rawGrid.armorId as ArmorVariantId;
+      const armorSpec = ARMOR_GRID_DIMENSIONS[armorId];
+      host.equipmentGrid.armorId = armorId;
+      host.equipmentGrid.storedEnergyMj =
+        typeof rawGrid.storedEnergyMj === 'number' && Number.isFinite(rawGrid.storedEnergyMj)
+          ? Math.max(0, Math.min(5000, rawGrid.storedEnergyMj))
+          : 0;
+      if (Array.isArray(rawGrid.modules)) {
+        for (let i = 0; i < rawGrid.modules.length && i < 64; i++) {
+          const mod = rawGrid.modules[i];
+          const spec =
+            mod && typeof mod.id === 'string' && mod.id in EQUIPMENT_ITEM_SPECS
+              ? EQUIPMENT_ITEM_SPECS[mod.id as EquipmentItemId]
+              : undefined;
+          if (!spec) continue;
+          const x = Math.round(mod.x);
+          const y = Math.round(mod.y);
+          if (x >= 0 && y >= 0 && x + spec.width <= armorSpec.width && y + spec.height <= armorSpec.height) {
+            host.equipmentGrid.modules.push({
+              id: spec.id,
+              x,
+              y,
+              quality: isCapytorioQualityId(mod.quality) ? mod.quality : undefined,
+            });
+          }
+        }
+      }
     }
   }
 

@@ -1669,6 +1669,7 @@ export class PlayStyleManager {
             )
           : MAX_UNIVERSE_LOG_METERS;
       this.currentMode = this.stats.selectedPlayStyle;
+      this.physicsBridge?.setActiveDistrict(this.currentMode);
       this.cosmicStage = 'playing';
       this.seamlessZoomActive = true;
       this.vesselMode = 'chase_pod';
@@ -2714,6 +2715,7 @@ export class PlayStyleManager {
       this.currentMode = 'capytorio';
       this.callbacks.onPortalEntered?.('capytorio');
     }
+    this.physicsBridge?.setActiveDistrict('capytorio');
     this.settings.capytorioCameraMode = 'oblique';
     this.capytorioObliqueZoomDist = handoffDist;
     this.capytorioAirDescentCoastLogVel =
@@ -2861,6 +2863,7 @@ export class PlayStyleManager {
       this.currentMode = 'capytorio';
       this.callbacks.onPortalEntered?.('capytorio');
     }
+    this.physicsBridge?.setActiveDistrict('capytorio');
     this.settings.capytorioCameraMode = 'oblique';
     this.capytorioObliqueZoomDist = handoffDist;
     this.ufoFlightState.phase = 'parked_on_ground';
@@ -2949,6 +2952,7 @@ export class PlayStyleManager {
     this.settings.cameraDistance = 1.0;
     ProgressionService.saveSettings(this.settings);
     this.currentMode = returnMode;
+    this.physicsBridge?.setActiveDistrict(returnMode);
     this.ufoFlightState.phase = 'parked_on_ground';
     this.ufoFlightState.phaseElapsedSec = 0;
     this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
@@ -4408,6 +4412,7 @@ export class PlayStyleManager {
       this.currentMode = targetMode;
       this.callbacks.onPortalEntered?.(targetMode);
     }
+    this.physicsBridge?.setActiveDistrict(targetMode);
     if (targetMode === 'capytorio') {
       this.settings.capytorioCameraMode = 'oblique';
       this.resetCapytorioZoomToGroundLevel();
@@ -4640,6 +4645,7 @@ export class PlayStyleManager {
       this.vesselMode = 'landed';
       this.chronoVessel?.setMode('landed');
       this.isGrounded = true;
+      this.physicsBridge?.setActiveDistrict(isCapytorio ? 'capytorio' : this.currentMode);
       this.heroVelocity.set(0, 0, 0);
       this.heroLocalPos.set(
         site.disembarkX - originX,
@@ -5130,9 +5136,20 @@ export class PlayStyleManager {
       this.setCapytorioCameraMode(nextCapytorioCam);
     }
     const nextBeltSpill = Boolean(newSettings.capytorioBeltEndSpill);
-    if (this.capytorioEngine && this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
-      this.capytorioEngine.beltEndSpillEnabled = nextBeltSpill;
-      this.emitCapytorioSnapshot();
+    const nextFreeBuild = Boolean(newSettings.capytorioFreeBuildMode);
+    if (this.capytorioEngine) {
+      let capytorioSettingChanged = false;
+      if (this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
+        this.capytorioEngine.beltEndSpillEnabled = nextBeltSpill;
+        capytorioSettingChanged = true;
+      }
+      if (this.capytorioEngine.freeBuildMode !== nextFreeBuild) {
+        this.capytorioEngine.freeBuildMode = nextFreeBuild;
+        capytorioSettingChanged = true;
+      }
+      if (capytorioSettingChanged) {
+        this.emitCapytorioSnapshot();
+      }
     }
     this.performanceLog.lock60FpsEnabled = newSettings.lock60FpsGovernor !== false;
     this.performanceLog.fpsTarget = newSettings.fpsTarget ?? 60;
@@ -5501,6 +5518,7 @@ export class PlayStyleManager {
     this.pointerTargetX = null;
     this.heroCapy.scale.setScalar(1.0);
     this.heroCapy.visible = true;
+    this.heroCapy.matrixWorldAutoUpdate = true;
     resetWaterSwimState(this.heroWaterSwimState);
     resetUndergroundBeltTransitState(this.heroTunnelTransit);
     resetInserterHeroPickupState(this.heroInserterPickup);
@@ -7517,6 +7535,9 @@ export class PlayStyleManager {
             this.capytorioEngine.beltEndSpillEnabled = Boolean(
               this.settings.capytorioBeltEndSpill
             );
+            this.capytorioEngine.freeBuildMode = Boolean(
+              this.settings.capytorioFreeBuildMode
+            );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
               initialFactory?.activeSurfaceId ?? 'nauvis'
@@ -7879,6 +7900,26 @@ export class PlayStyleManager {
     this.emitCapytorioSnapshot();
   }
 
+  public getCapytorioFreeBuildMode(): boolean {
+    return Boolean(this.settings.capytorioFreeBuildMode);
+  }
+
+  public setCapytorioFreeBuildMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.settings.capytorioFreeBuildMode = next;
+    if (this.capytorioEngine) {
+      this.capytorioEngine.freeBuildMode = next;
+    }
+    AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
+    this.emitCapytorioSnapshot();
+  }
+
+  public grantCapytorioFreeItem(itemId: CapytorioItemId, count: number = 10): boolean {
+    return this.capytorioController
+      ? this.capytorioController.grantCapytorioFreeItem(itemId, count)
+      : false;
+  }
+
   public setCapytorioAutoCollectChests(enabled: boolean): void {
     const next = Boolean(enabled);
     this.settings.capytorioAutoCollectChests = next;
@@ -7935,6 +7976,84 @@ export class PlayStyleManager {
 
   public removeCapytorioModule(gx: number, gz: number, slotIndex: number): CapytorioItemId | null {
     return this.capytorioController ? this.capytorioController.removeCapytorioModule(gx, gz, slotIndex) : null;
+  }
+
+  public setCapytorioRecipeQuality(quality: string, gx?: number, gz?: number): boolean {
+    return this.capytorioController ? this.capytorioController.setCapytorioRecipeQuality(quality, gx, gz) : false;
+  }
+
+  public connectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color: 'red' | 'green'
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.connectCapytorioCircuitWire(gxA, gzA, gxB, gzB, color)
+      : false;
+  }
+
+  public disconnectCapytorioCircuitWire(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color?: 'red' | 'green'
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.disconnectCapytorioCircuitWire(gxA, gzA, gxB, gzB, color)
+      : false;
+  }
+
+  public setCapytorioMachineCircuitConfig(gx: number, gz: number, patch: Record<string, unknown>): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setCapytorioMachineCircuitConfig(gx, gz, patch)
+      : false;
+  }
+
+  public setCapytorioLogisticChestConfig(gx: number, gz: number, config: Record<string, unknown>): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setCapytorioLogisticChestConfig(gx, gz, config)
+      : false;
+  }
+
+  public applyCapytorioDeconstructionPlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    filter?: { depletedMinersOnly?: boolean; entityVariants?: string[] }
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.applyCapytorioDeconstructionPlanner(minGx, minGz, maxGx, maxGz, filter)
+      : 0;
+  }
+
+  public applyCapytorioUpgradePlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    mappings: Array<{ fromVariant: string; toVariant: string }>
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.applyCapytorioUpgradePlanner(minGx, minGz, maxGx, maxGz, mappings)
+      : 0;
+  }
+
+  public equipCapytorioArmor(armorId: string | null): boolean {
+    return this.capytorioController ? this.capytorioController.equipCapytorioArmor(armorId) : false;
+  }
+
+  public installCapytorioEquipmentModule(moduleId: string, x: number, y: number): boolean {
+    return this.capytorioController
+      ? this.capytorioController.installCapytorioEquipmentModule(moduleId, x, y)
+      : false;
+  }
+
+  public removeCapytorioEquipmentModule(index: number): string | null {
+    return this.capytorioController ? this.capytorioController.removeCapytorioEquipmentModule(index) : null;
   }
 
   public repairCapytorioMachine(gx: number, gz: number): { ok: boolean; reason?: string; restored: number; overclockSec: number } {
@@ -8020,6 +8139,28 @@ export class PlayStyleManager {
 
   public depositCapytorioLandingPadItems(itemId?: CapytorioItemId): number {
     return this.capytorioController ? this.capytorioController.depositCapytorioLandingPadItems(itemId) : 0;
+  }
+
+  public depositCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.depositCapytorioChestItem(gx, gz, itemId, count)
+      : 0;
+  }
+
+  public withdrawCapytorioChestItem(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count?: number
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.withdrawCapytorioChestItem(gx, gz, itemId, count)
+      : 0;
   }
 
   public takeOutputsCapytorioMachine(gx: number, gz: number): number {
@@ -12243,6 +12384,7 @@ export class PlayStyleManager {
    * 3. Detects overland walking across any of the 4 Grand Promenade Causeways for zero-cut handover
    */
   private tickContiguousUnifiedWorld(dt: number) {
+    this.physicsBridge?.setActiveDistrict(this.currentMode);
     // Standalone Capytorio mode: run ONLY the Capytorio factory & character loop; Forest Games remain paused
     if (this.currentMode === 'capytorio') {
       this.tickCapytorio(dt);
@@ -13855,6 +13997,7 @@ export class PlayStyleManager {
     // Keep Capytorio active before touchdown so the factory pad aligns under the approaching UFO
     if (this.autoLandAtForestPending && this.autoLandTargetMode === 'capytorio' && logVal <= 2.8) {
       this.currentMode = 'capytorio';
+      this.physicsBridge?.setActiveDistrict('capytorio');
     }
 
     // Build Capytorio surface only for Capytorio orbital flight — never builds Forest districts or downloads physics worker

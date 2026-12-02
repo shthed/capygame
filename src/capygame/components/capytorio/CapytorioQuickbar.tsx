@@ -10,8 +10,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   getCapytorioFootprint,
+  getCapytorioItemMeta,
+  isCapytorioFluidId,
+  resolveCapytorioItemShape,
+  type CapytorioItemId,
 } from '../../engine/CapytorioData';
 import {
   resolveCapytorioPlaceableSpec,
@@ -19,7 +24,11 @@ import {
   type CapytorioSelectionShape,
   type CapytorioUiSnapshot,
 } from '../../engine/CapytorioFactoryEngine';
-import { CapytorioMachineIcon, CapytorioSlotTile } from '../CapytorioSlotIcon';
+import {
+  CapytorioItemIcon,
+  CapytorioMachineIcon,
+  CapytorioSlotTile,
+} from '../CapytorioSlotIcon';
 import type { CapytorioDrawerTab } from '../CapytorioHud';
 import { hasInspectModalDetails } from './CapytorioInventoryLogic';
 import {
@@ -80,9 +89,20 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
     snap.selectedTool !== 'demolish'
       ? resolveCapytorioPlaceableSpec(snap.selectedTool)
       : null;
+  const selectedPocketItem =
+    !isClipboardActive &&
+    !selectedPlaceable &&
+    snap.selectedTool !== 'mine' &&
+    snap.selectedTool !== 'demolish' &&
+    !isCapytorioFluidId(snap.selectedTool) &&
+    Boolean(CAPYTORIO_ITEM_CATALOG[snap.selectedTool as CapytorioItemId])
+      ? getCapytorioItemMeta(snap.selectedTool as CapytorioItemId)
+      : null;
   const selectedStock = selectedPlaceable
     ? snap.pocketItems[selectedPlaceable.id] ?? 0
-    : null;
+    : selectedPocketItem
+      ? snap.pocketItems[selectedPocketItem.id] ?? 0
+      : null;
   const selectedFp = selectedPlaceable
     ? getCapytorioFootprint(
         selectedPlaceable.baseType,
@@ -109,7 +129,17 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
     statusMeta = 'Click or drag to remove (100% refund)';
   } else if (selectedPlaceable) {
     statusName = selectedPlaceable.name;
-    statusMeta = `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Facing ${DIR_LABELS[snap.selectedDir]}`;
+    statusMeta =
+      selectedPlaceable.id === 'substation'
+        ? '2×2 · Drag to auto-space (18×18 grid)'
+        : selectedPlaceable.id === 'small_electric_pole' ||
+            selectedPlaceable.id === 'medium_electric_pole' ||
+            selectedPlaceable.id === 'big_electric_pole'
+          ? `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Drag to auto-space poles`
+          : `${selectedFp ? `${selectedFp.width}×${selectedFp.height}` : '1×1'} · Facing ${DIR_LABELS[snap.selectedDir]}`;
+  } else if (selectedPocketItem) {
+    statusName = selectedPocketItem.name;
+    statusMeta = 'Quick Slot Item · Tap chest or reactor to insert';
   }
 
   return (
@@ -143,6 +173,16 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 size={14}
                 className="shrink-0"
               />
+            ) : selectedPocketItem ? (
+              <CapytorioItemIcon
+                shape={
+                  selectedPocketItem.shape ??
+                  resolveCapytorioItemShape(selectedPocketItem.id, selectedPocketItem.category)
+                }
+                color={selectedPocketItem.cssColor}
+                size={14}
+                className="shrink-0"
+              />
             ) : (
               <Search className="w-3 h-3 shrink-0 text-[#f4b054]" />
             )}
@@ -152,6 +192,14 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             >
               {statusName}
             </span>
+            {snap.freeBuildMode && (
+              <span
+                data-testid="capytorio-quickbar-free-badge"
+                className="px-1 py-[1px] rounded-[2px] bg-amber-500/20 border border-amber-400/60 text-amber-300 font-mono text-[8.5px] font-bold uppercase tracking-wider shrink-0"
+              >
+                FREE
+              </span>
+            )}
             <span className="text-[#4a505d] shrink-0" aria-hidden="true">
               ·
             </span>
@@ -160,11 +208,13 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 <span
                   className={
                     selectedStock === 0
-                      ? 'text-[#f2857c] font-semibold'
+                      ? snap.freeBuildMode
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-[#f2857c] font-semibold'
                       : 'text-[#86ef92] font-semibold'
                   }
                 >
-                  ×{selectedStock}
+                  {selectedStock === 0 && snap.freeBuildMode ? '∞' : `×${selectedStock}`}
                 </span>
                 {' · '}
                 {statusMeta}
@@ -186,22 +236,79 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
           <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
             {recentSlots.map((toolId, slotIdx) => {
               const resolved = resolveCapytorioPlaceableSpec(toolId);
-              if (!resolved) return null;
               const hotkey = slotIdx === 9 ? '0' : String(slotIdx + 1);
-              const count = snap.pocketItems[resolved.id] ?? 0;
+              if (resolved) {
+                const count = snap.pocketItems[resolved.id] ?? 0;
+                const selected = !isClipboardActive && snap.selectedTool === toolId;
+                const fp = getCapytorioFootprint(resolved.baseType, resolved.id);
+                const openBarTip = (el: HTMLElement) =>
+                  showSlotTooltip(el, {
+                    title: resolved.name,
+                    subtitle: `Quickbar [${hotkey}]`,
+                    description: resolved.description,
+                    machineType: resolved.baseType,
+                    variantItemId: resolved.id,
+                    color: hexToCss(resolved.tintHex),
+                    footprint: `${fp.width}×${fp.height}`,
+                    stockCount: count,
+                    hint: snap.freeBuildMode
+                      ? 'Free Build · Tap Equip · Hold / Alt+Click Pedia'
+                      : 'Tap Equip · Hold / Alt+Click Pedia',
+                  });
+                return (
+                  <CapytorioSlotTile
+                    key={toolId}
+                    mini
+                    suppressNativeTitle
+                    recentSlot
+                    testId={`capytorio-tool-${toolId}`}
+                    label={resolved.shortName}
+                    title={`${resolved.name} [${hotkey}]`}
+                    hotkey={hotkey}
+                    count={snap.freeBuildMode && count === 0 ? '∞' : count}
+                    selected={selected}
+                    dimmed={!snap.freeBuildMode && count === 0 && !selected}
+                    machineType={resolved.baseType}
+                    variantItemId={resolved.id}
+                    color={hexToCss(resolved.tintHex)}
+                    onMouseEnter={(e) => openBarTip(e.currentTarget)}
+                    onFocus={(e) => openBarTip(e.currentTarget)}
+                    onMouseLeave={hideSlotTooltip}
+                    onBlur={hideSlotTooltip}
+                    onLongPress={() => {
+                      hideSlotTooltip();
+                      onOpenPedia(toolId);
+                    }}
+                    onClick={(e) => {
+                      if (e.altKey) {
+                        e.preventDefault();
+                        hideSlotTooltip();
+                        onOpenPedia(toolId);
+                        return;
+                      }
+                      onSelectTool(toolId, false);
+                    }}
+                  />
+                );
+              }
+              if (
+                isCapytorioFluidId(toolId) ||
+                !CAPYTORIO_ITEM_CATALOG[toolId as CapytorioItemId]
+              ) {
+                return null;
+              }
+              const meta = getCapytorioItemMeta(toolId as CapytorioItemId);
+              const count = snap.pocketItems[meta.id] ?? 0;
               const selected = !isClipboardActive && snap.selectedTool === toolId;
-              const fp = getCapytorioFootprint(resolved.baseType, resolved.id);
-              const openBarTip = (el: HTMLElement) =>
+              const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
+              const openItemTip = (el: HTMLElement) =>
                 showSlotTooltip(el, {
-                  title: resolved.name,
-                  subtitle: `Quickbar [${hotkey}]`,
-                  description: resolved.description,
-                  machineType: resolved.baseType,
-                  variantItemId: resolved.id,
-                  color: hexToCss(resolved.tintHex),
-                  footprint: `${fp.width}×${fp.height}`,
+                  title: meta.name,
+                  subtitle: `Quickbar Item [${hotkey}]`,
+                  itemShape: shape,
+                  color: meta.cssColor,
                   stockCount: count,
-                  hint: 'Tap Equip · Hold / Alt+Click Pedia',
+                  hint: 'Tap Select · Click chest/reactor to insert · Hold Pedia',
                 });
               return (
                 <CapytorioSlotTile
@@ -210,17 +317,16 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   suppressNativeTitle
                   recentSlot
                   testId={`capytorio-tool-${toolId}`}
-                  label={resolved.shortName}
-                  title={`${resolved.name} [${hotkey}]`}
+                  label={meta.shortName}
+                  title={`${meta.name} [${hotkey}]`}
                   hotkey={hotkey}
-                  count={count}
+                  count={snap.freeBuildMode && count === 0 ? '∞' : count}
                   selected={selected}
-                  dimmed={count === 0 && !selected}
-                  machineType={resolved.baseType}
-                  variantItemId={resolved.id}
-                  color={hexToCss(resolved.tintHex)}
-                  onMouseEnter={(e) => openBarTip(e.currentTarget)}
-                  onFocus={(e) => openBarTip(e.currentTarget)}
+                  dimmed={!snap.freeBuildMode && count === 0 && !selected}
+                  itemShape={shape}
+                  color={meta.cssColor}
+                  onMouseEnter={(e) => openItemTip(e.currentTarget)}
+                  onFocus={(e) => openItemTip(e.currentTarget)}
                   onMouseLeave={hideSlotTooltip}
                   onBlur={hideSlotTooltip}
                   onLongPress={() => {

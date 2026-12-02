@@ -162,9 +162,12 @@ export function buildUnifiedInventory(
 
 export function computeMaxCraftableForRecipe(
   pocketItems: Partial<Record<string, number>>,
-  recipe: CapytorioRecipeSpec
+  recipe: CapytorioRecipeSpec,
+  freeBuildMode: boolean = false
 ): number {
-  if (!recipe || recipe.ingredients.length === 0) return 0;
+  if (!recipe) return 0;
+  if (freeBuildMode) return 50;
+  if (recipe.ingredients.length === 0) return 0;
   let maxBatches = Number.POSITIVE_INFINITY;
   for (let i = 0; i < recipe.ingredients.length; i++) {
     const ing = recipe.ingredients[i];
@@ -189,6 +192,7 @@ export function filterCraftCatalog(
     craftGroup: CapytorioCraftGroupTab;
     searchQuery: string;
     showOnlyCraftable: boolean;
+    freeBuildMode?: boolean;
   }
 ): FilteredCraftCatalog {
   const needle = options.searchQuery.trim().toLowerCase();
@@ -209,7 +213,7 @@ export function filterCraftCatalog(
       : pocketCraftableRecipes.filter((r) => r.group === options.craftGroup);
 
   const craftableRecipes = rawRecipes.filter(
-    (rec) => computeMaxCraftableForRecipe(pocketItems, rec) > 0
+    (rec) => computeMaxCraftableForRecipe(pocketItems, rec, Boolean(options.freeBuildMode)) > 0
   );
 
   return {
@@ -266,7 +270,7 @@ export function resolveInspectedBuildingBuildState(
   snap: Pick<
     CapytorioUiSnapshot,
     'pocketItems' | 'unlockedRecipes' | 'craftingQueue'
-  >,
+  > & { freeBuildMode?: boolean },
   machine: { type: CapytorioMachineType; variantItemId?: string }
 ): InspectedBuildingBuildState {
   const canonicalStarterId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machine.type];
@@ -287,20 +291,26 @@ export function resolveInspectedBuildingBuildState(
   }
 
   const matchingRecipes = CAPYTORIO_RECIPES.filter((r) => r.result === toolId);
-  const unlockedPocket = matchingRecipes.find(
-    (r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
-  );
+  const unlockedPocket = snap.freeBuildMode
+    ? matchingRecipes[0]
+    : matchingRecipes.find((r) => r.pocketCraftable && snap.unlockedRecipes.includes(r.id));
   const anyPocket = matchingRecipes.find((r) => r.pocketCraftable);
   const anyRecipe = unlockedPocket ?? anyPocket ?? matchingRecipes[0];
 
-  const costSummary = anyRecipe
-    ? anyRecipe.ingredients
-        .map((ing) => `${ing.count} ${getCapytorioItemMeta(ing.item).shortName}`)
-        .join(' · ')
-    : '';
+  const costSummary = snap.freeBuildMode
+    ? 'Free Build'
+    : anyRecipe
+      ? anyRecipe.ingredients
+          .map((ing) => `${ing.count} ${getCapytorioItemMeta(ing.item).shortName}`)
+          .join(' · ')
+      : '';
 
   if (unlockedPocket) {
-    const maxCraftable = computeMaxCraftableForRecipe(snap.pocketItems, unlockedPocket);
+    const maxCraftable = computeMaxCraftableForRecipe(
+      snap.pocketItems,
+      unlockedPocket,
+      Boolean(snap.freeBuildMode)
+    );
     return {
       toolId,
       machineType: machine.type,

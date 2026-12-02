@@ -75,6 +75,20 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'cargo_wagon',
   // Robotics
   'roboport',
+  // Heat & Quality (Milestone 1)
+  'heat_pipe',
+  'heat_exchanger',
+  'heating_tower',
+  'recycler',
+  // Circuits & Logistic Chests (Milestone 1)
+  'arithmetic_combinator',
+  'decider_combinator',
+  'constant_combinator',
+  'selector_combinator',
+  'small_lamp',
+  'active_provider_chest',
+  'storage_chest',
+  'buffer_chest',
 ]);
 
 /**
@@ -93,6 +107,15 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'pipe_to_ground' ||
     variantItemId === 'pump' ||
     variantItemId === 'boiler' ||
+    variantItemId === 'heat_pipe' ||
+    variantItemId === 'heat_exchanger' ||
+    variantItemId === 'heating_tower' ||
+    variantItemId === 'recycler' ||
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'selector_combinator' ||
+    variantItemId === 'small_lamp' ||
     variantItemId === 'rail' ||
     variantItemId === 'train_stop' ||
     variantItemId === 'locomotive' ||
@@ -934,18 +957,63 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_nuclear_pipes', () => {
           const parts: THREE.BufferGeometry[] = [];
+          // Local scale for 5x5 nuclear_reactor is [4.72, 2.35, 4.72]:
+          // World ground heat pipe height 0.16m centered at y=0.08m -> local h=0.068, y=0.034
+          // World pipe width 0.82m -> local w=0.174; corner tile center ±5.0m -> local ±1.059; edge ±6.25m -> local ±1.324
+          const portY = 0.036;
+          const portH = 0.072;
+          const portW = 0.175;
+          const cornerPos = 1.059;
+          const edgePos = 1.305;
+
+          // 4 mid-edge ground-level copper heat channels + coupling flanges (N/E/S/W)
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2;
-            const pipe = new THREE.CylinderGeometry(0.13, 0.13, 0.72, 8);
-            pipe.rotateZ(Math.PI * 0.5);
-            pipe.rotateY(ang);
-            pipe.translate(Math.cos(ang) * 0.76, 0.76, Math.sin(ang) * 0.76);
-            parts.push(pipe);
-            const flange = new THREE.CylinderGeometry(0.19, 0.19, 0.1, 8);
-            flange.rotateZ(Math.PI * 0.5);
-            flange.rotateY(ang);
-            flange.translate(Math.cos(ang) * 1.04, 0.76, Math.sin(ang) * 1.04);
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            // Flat ground-level feeder running from reactor pad out to edge port
+            const channel = new THREE.BoxGeometry(0.46, portH, portW);
+            channel.rotateY(-ang);
+            channel.translate(c * 1.08, portY, s * 1.08);
+            parts.push(channel);
+            // Bolted ground-level copper coupling flange right at the 5x5 tile boundary
+            const flange = new THREE.BoxGeometry(0.06, portH * 1.18, portW * 1.2);
+            flange.rotateY(-ang);
+            flange.translate(c * edgePos, portY + 0.004, s * edgePos);
             parts.push(flange);
+          }
+
+          // 4 corner ground-level heat-pipe manifolds (each corner exposes 2 orthogonal edge ports = 8 corner ports)
+          for (let sx = -1; sx <= 1; sx += 2) {
+            for (let sz = -1; sz <= 1; sz += 2) {
+              // Square copper corner manifold plate centered on the corner tile (±2 tiles = ±1.059 local)
+              const pad = new THREE.BoxGeometry(0.24, portH * 1.08, 0.24);
+              pad.translate(sx * cornerPos, portY + 0.002, sz * cornerPos);
+              parts.push(pad);
+
+              // Diagonal ground-level feeder conduit linking octagonal reactor core to corner manifold
+              const diag = new THREE.BoxGeometry(0.54, portH * 0.92, portW * 0.85);
+              const diagAng = Math.atan2(sz, sx);
+              diag.rotateY(-diagAng);
+              diag.translate(sx * 0.87, portY - 0.002, sz * 0.87);
+              parts.push(diag);
+
+              // X-facing corner stub + flange flush to East/West edge
+              const stubX = new THREE.BoxGeometry(0.24, portH, portW);
+              stubX.translate(sx * 1.19, portY, sz * cornerPos);
+              parts.push(stubX);
+              const flangeX = new THREE.BoxGeometry(0.055, portH * 1.18, portW * 1.2);
+              flangeX.translate(sx * edgePos, portY + 0.004, sz * cornerPos);
+              parts.push(flangeX);
+
+              // Z-facing corner stub + flange flush to North/South edge
+              const stubZ = new THREE.BoxGeometry(portW, portH, 0.24);
+              stubZ.translate(sx * cornerPos, portY, sz * 1.19);
+              parts.push(stubZ);
+              const flangeZ = new THREE.BoxGeometry(portW * 1.2, portH * 1.18, 0.055);
+              flangeZ.translate(sx * cornerPos, portY + 0.004, sz * edgePos);
+              parts.push(flangeZ);
+            }
           }
           return mergeGeos(parts);
         }),
@@ -2469,6 +2537,310 @@ export function buildDedicatedVariantModel(
       roboDrones.push(drone);
     }
     g.userData.roboDrones = roboDrones;
+    return true;
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. THERMAL HEAT NETWORK & QUALITY RECYCLER (Milestone 1)
+  // --------------------------------------------------------------------------
+  if (variantItemId === 'heat_pipe') {
+    const base = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_heat_pipe_base', () => {
+          const hub = chamferedBox(1.16, 0.16, 1.16, 0.03);
+          hub.translate(0, 0.08, 0);
+          const armX = chamferedBox(CAPYTORIO_TILE_SIZE + 0.04, 0.16, 0.82, 0.025);
+          armX.translate(0, 0.08, 0);
+          return mergeGeos([hub, armX]);
+        }),
+        mats.copper
+      )
+    );
+    g.add(base);
+    const heatGlowMat = mats.furnaceHearthIdle.clone();
+    const core = new THREE.Mesh(
+      getCachedGeo('var_heat_pipe_core', () => {
+        const c = new THREE.BoxGeometry(0.64, 0.05, 0.64);
+        c.translate(0, 0.175, 0);
+        return c;
+      }),
+      heatGlowMat
+    );
+    g.add(core);
+    g.userData.heatGlowMat = heatGlowMat;
+    return true;
+  }
+
+  if (variantItemId === 'heat_exchanger') {
+    const body = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_heat_exchanger_body', () => {
+          const hull = chamferedBox(CAPYTORIO_TILE_SIZE * 2.75, 1.32, CAPYTORIO_TILE_SIZE * 1.7, 0.1);
+          hull.translate(0, 0.72, 0);
+          const drum = new THREE.CylinderGeometry(0.68, 0.68, CAPYTORIO_TILE_SIZE * 2.55, 16);
+          drum.rotateZ(Math.PI * 0.5);
+          drum.translate(0, 1.52, 0);
+          return mergeGeos([hull, drum]);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(body);
+    const coils = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_heat_exchanger_coils', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (let i = -2; i <= 2; i++) {
+            const ring = new THREE.TorusGeometry(0.74, 0.075, 8, 16);
+            ring.rotateY(Math.PI * 0.5);
+            ring.translate(i * 0.95, 1.52, 0);
+            parts.push(ring);
+          }
+          // Ground-level flat copper heat-pipe coupling port on South (+Z) center face (y = 0.08m)
+          const heatNozzle = new THREE.BoxGeometry(0.84, 0.18, 0.62);
+          heatNozzle.translate(0, 0.09, CAPYTORIO_TILE_SIZE * 0.87);
+          parts.push(heatNozzle);
+          const heatFlange = new THREE.BoxGeometry(1.0, 0.22, 0.14);
+          heatFlange.translate(0, 0.11, CAPYTORIO_TILE_SIZE * 0.97);
+          parts.push(heatFlange);
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(coils);
+    const heatGlowMat = mats.furnaceHearthIdle.clone();
+    const core = new THREE.Mesh(
+      getCachedGeo('var_heat_exchanger_core', () => {
+        const c = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2.2, 0.28, 0.52);
+        c.translate(0, 0.76, CAPYTORIO_TILE_SIZE * 0.78);
+        return c;
+      }),
+      heatGlowMat
+    );
+    g.add(core);
+    g.userData.heatGlowMat = heatGlowMat;
+    return true;
+  }
+
+  if (variantItemId === 'heating_tower') {
+    const tower = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_heating_tower_body', () => {
+          const base = chamferedBox(CAPYTORIO_TILE_SIZE * 2.65, 1.15, CAPYTORIO_TILE_SIZE * 2.65, 0.12);
+          base.translate(0, 0.58, 0);
+          const stack = new THREE.CylinderGeometry(1.15, 1.52, 2.35, 8);
+          stack.translate(0, 2.2, 0);
+          const cap = new THREE.CylinderGeometry(1.38, 1.2, 0.36, 8);
+          cap.translate(0, 3.45, 0);
+          return mergeGeos([base, stack, cap]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(tower);
+    const copperTrim = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_heating_tower_copper', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const r1 = new THREE.TorusGeometry(1.42, 0.11, 8, 16);
+          r1.rotateX(Math.PI * 0.5);
+          r1.translate(0, 1.45, 0);
+          const r2 = new THREE.TorusGeometry(1.24, 0.1, 8, 16);
+          r2.rotateX(Math.PI * 0.5);
+          r2.translate(0, 2.65, 0);
+          parts.push(r1, r2);
+          // 4 ground-level flat copper heat ports on N/E/S/W center edges (y = 0.08m)
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2;
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            const stub = new THREE.BoxGeometry(0.55, 0.18, 0.84);
+            stub.rotateY(-ang);
+            stub.translate(c * (CAPYTORIO_TILE_SIZE * 1.36), 0.09, s * (CAPYTORIO_TILE_SIZE * 1.36));
+            parts.push(stub);
+            const flange = new THREE.BoxGeometry(0.14, 0.22, 1.0);
+            flange.rotateY(-ang);
+            flange.translate(c * (CAPYTORIO_TILE_SIZE * 1.47), 0.11, s * (CAPYTORIO_TILE_SIZE * 1.47));
+            parts.push(flange);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(copperTrim);
+    const heatGlowMat = mats.furnaceHearthIdle.clone();
+    const ember = new THREE.Mesh(
+      getCachedGeo('var_heating_tower_ember', () => {
+        const c = new THREE.CylinderGeometry(0.92, 0.92, 0.4, 8);
+        c.translate(0, 3.62, 0);
+        return c;
+      }),
+      heatGlowMat
+    );
+    g.add(ember);
+    g.userData.heatGlowMat = heatGlowMat;
+    return true;
+  }
+
+  if (variantItemId === 'recycler') {
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_recycler_frame', () => {
+          const base = chamferedBox(CAPYTORIO_TILE_SIZE * 1.78, 1.12, CAPYTORIO_TILE_SIZE * 3.6, 0.1);
+          base.translate(0, 0.62, 0);
+          const hopper = chamferedBox(CAPYTORIO_TILE_SIZE * 1.4, 0.72, CAPYTORIO_TILE_SIZE * 1.5, 0.08);
+          hopper.translate(0, 1.48, 0.85);
+          const chute = chamferedBox(CAPYTORIO_TILE_SIZE * 1.15, 0.55, CAPYTORIO_TILE_SIZE * 1.1, 0.06);
+          chute.translate(0, 1.25, -1.65);
+          return mergeGeos([base, hopper, chute]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(frame);
+    const roller = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_recycler_roller', () => {
+          const cyl = new THREE.CylinderGeometry(0.42, 0.42, CAPYTORIO_TILE_SIZE * 1.35, 10);
+          cyl.rotateZ(Math.PI * 0.5);
+          return cyl;
+        }),
+        mats.hazardYellow
+      )
+    );
+    roller.position.set(0, 1.42, -0.15);
+    g.add(roller);
+    g.userData.spinPart = roller;
+    return true;
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. CIRCUIT COMBINATORS, SMALL LAMP & LOGISTIC CHESTS (Milestone 1)
+  // --------------------------------------------------------------------------
+  if (
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'selector_combinator'
+  ) {
+    const is1x1 = variantItemId === 'constant_combinator';
+    const is2x2 = variantItemId === 'selector_combinator';
+    const w = is2x2 ? CAPYTORIO_TILE_SIZE * 1.68 : CAPYTORIO_TILE_SIZE * 0.82;
+    const d = is1x1
+      ? CAPYTORIO_TILE_SIZE * 0.82
+      : is2x2
+        ? CAPYTORIO_TILE_SIZE * 1.68
+        : CAPYTORIO_TILE_SIZE * 1.68;
+    const board = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_body`, () => {
+          const chassis = chamferedBox(w, 0.56, d, 0.06);
+          chassis.translate(0, 0.34, 0);
+          const terminalA = new THREE.BoxGeometry(w * 0.72, 0.18, 0.22);
+          terminalA.translate(0, 0.68, -d * 0.32);
+          const terminalB = new THREE.BoxGeometry(w * 0.72, 0.18, 0.22);
+          terminalB.translate(0, 0.68, d * 0.32);
+          return mergeGeos([chassis, terminalA, terminalB]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(board);
+    const ledMat =
+      variantItemId === 'arithmetic_combinator'
+        ? mats.cyanGlow
+        : variantItemId === 'decider_combinator'
+          ? mats.emeraldGlow
+          : variantItemId === 'selector_combinator'
+            ? mats.rubyGlow
+            : mats.hazardYellow;
+    const display = new THREE.Mesh(
+      getCachedGeo(`var_${variantItemId}_led`, () => {
+        const screen = new THREE.BoxGeometry(w * 0.62, 0.1, d * 0.42);
+        screen.translate(0, 0.66, 0);
+        return screen;
+      }),
+      ledMat
+    );
+    g.add(display);
+    return true;
+  }
+
+  if (variantItemId === 'small_lamp') {
+    const post = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_small_lamp_post', () => {
+          const foot = new THREE.CylinderGeometry(0.46, 0.56, 0.28, 8);
+          foot.translate(0, 0.14, 0);
+          const stem = new THREE.CylinderGeometry(0.14, 0.18, 1.38, 8);
+          stem.translate(0, 0.92, 0);
+          const cap = new THREE.ConeGeometry(0.48, 0.28, 8);
+          cap.translate(0, 1.88, 0);
+          return mergeGeos([foot, stem, cap]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(post);
+    const lampBulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfef08a,
+      emissiveIntensity: 1.4,
+      roughness: 0.22,
+      metalness: 0.05,
+    });
+    const bulb = new THREE.Mesh(
+      getCachedGeo('var_small_lamp_bulb', () => {
+        const sph = new THREE.SphereGeometry(0.32, 12, 10);
+        sph.translate(0, 1.56, 0);
+        return sph;
+      }),
+      lampBulbMat
+    );
+    g.add(bulb);
+    g.userData.lampBulbMat = lampBulbMat;
+    return true;
+  }
+
+  if (
+    variantItemId === 'active_provider_chest' ||
+    variantItemId === 'storage_chest' ||
+    variantItemId === 'buffer_chest'
+  ) {
+    const crate = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_crate`, () => {
+          const box = chamferedBox(1.48, 1.05, 1.48, 0.08);
+          box.translate(0, 0.58, 0);
+          const antennaH =
+            variantItemId === 'active_provider_chest'
+              ? 0.56
+              : variantItemId === 'buffer_chest'
+                ? 0.44
+                : 0.36;
+          const antenna = new THREE.CylinderGeometry(0.06, 0.08, antennaH, 8);
+          antenna.translate(0.46, 1.05 + antennaH * 0.5, -0.46);
+          return mergeGeos([box, antenna]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(crate);
+    const lidMat = accentMat;
+    const lid = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_lid`, () => {
+          const top = chamferedBox(1.52, 0.24, 1.52, 0.05);
+          top.translate(0, 1.18, 0);
+          return top;
+        }),
+        lidMat
+      )
+    );
+    g.add(lid);
+    accentMeshes.push(lid);
     return true;
   }
 

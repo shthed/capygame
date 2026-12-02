@@ -1532,6 +1532,18 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
       .capytorioAutoCollectChests,
     true
   );
+  assert.equal(DEFAULT_CAPY_SETTINGS.capytorioFreeBuildMode, false);
+  assert.equal(ProgressionService.sanitizeGameSettings({}).capytorioFreeBuildMode, false);
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioFreeBuildMode: true })
+      .capytorioFreeBuildMode,
+    true
+  );
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioFreeBuildMode: false })
+      .capytorioFreeBuildMode,
+    false
+  );
 });
 
 test('Phase 1 P0 Physics & Math Guards: O(1) normalizeAngleRad, spine floor clamp, and fluid/XPBD NaN dt rejection', () => {

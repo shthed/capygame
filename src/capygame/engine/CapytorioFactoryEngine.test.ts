@@ -90,9 +90,9 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 114, `expected 114 Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_RECIPES.length, 147, `expected 147 live Factorio 2.1.25 recipes, got ${CAPYTORIO_RECIPES.length}`);
   assert.equal(CAPYTORIO_TECHS.length, 41, `expected 41 Factorio 2.1.25 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 59);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 71);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
@@ -2906,7 +2906,7 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
     { id: 'train_stop', expectedW: 1, expectedH: 1, factorioName: 'train-stop' },
     { id: 'locomotive', expectedW: 1, expectedH: 2, factorioName: 'locomotive' },
     { id: 'cargo_wagon', expectedW: 1, expectedH: 2, factorioName: 'cargo-wagon' },
-    { id: 'roboport', expectedW: 3, expectedH: 3, factorioName: 'roboport' },
+    { id: 'roboport', expectedW: 4, expectedH: 4, factorioName: 'roboport' },
   ];
 
   const placedCoords: Array<{ id: string; gx: number; gz: number }> = [];
@@ -3018,8 +3018,8 @@ test('Modules socket into machines & beacons with real speed/efficiency/producti
     `Speed boosted by speed_module (+0.20 - 0.10 = 1.10), got ${modDirect.speedMult}`
   );
   assert.ok(
-    modDirect.prodBonus >= 0.1,
-    `Productivity boosted by productivity_module, got ${modDirect.prodBonus}`
+    modDirect.prodBonus >= 0.04,
+    `Productivity boosted by productivity_module (+4% Factorio 2.1.25), got ${modDirect.prodBonus}`
   );
 
   // Place nearby Beacon within 6 tiles and socket speed_module -> aura adds half-strength speed
@@ -3064,8 +3064,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 31 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 31);
+    // 1. All 43 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 43);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];

@@ -39,6 +39,7 @@ export interface CapytorioBlueprintHost {
   previewSelectedKeys: Set<string>;
   undoCutSnapshot: CapytorioMachineUndoSnapshot[];
   allocateBlueprintUid(): number;
+  isFreeBuildMode?: () => boolean;
   getMachineFootprint(m: CapytorioMachine): { width: number; height: number };
   getMachineAt(gx: number, gz: number): CapytorioMachine | undefined;
   canFootprintFit(
@@ -50,6 +51,7 @@ export interface CapytorioBlueprintHost {
     allowWater?: boolean,
     allowReplaceBelts?: boolean
   ): boolean;
+  canFastReplaceChestAt?(gx: number, gz: number, toolOrType: string): boolean;
   findFirstOreInFootprint(
     gx: number,
     gz: number,
@@ -383,7 +385,10 @@ export function evaluateBlueprintPlacementAt(
     const key = tileKey(gx, gz);
     const existingAnchor = host.machines.get(key);
     if (existingAnchor) {
-      if (existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) {
+      if (
+        (existingAnchor.type === 'assembler' && entry.baseType === 'assembler' && entry.recipeId) ||
+        Boolean(host.canFastReplaceChestAt?.(gx, gz, entry.toolId))
+      ) {
         results.push({ entry, gx, gz, valid: true });
       } else {
         results.push({ entry, gx, gz, valid: false, reason: 'occupied' });
@@ -426,16 +431,18 @@ export function evaluateBlueprintPlacementAt(
       results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
       continue;
     }
-    const stockKey = resolved.id;
-    let avail = remainingStock.get(stockKey);
-    if (avail === undefined) {
-      avail = host.pocketItems[resolved.id] ?? 0;
+    if (!host.isFreeBuildMode?.()) {
+      const stockKey = resolved.id;
+      let avail = remainingStock.get(stockKey);
+      if (avail === undefined) {
+        avail = host.pocketItems[resolved.id] ?? 0;
+      }
+      if (avail <= 0) {
+        results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
+        continue;
+      }
+      remainingStock.set(stockKey, avail - 1);
     }
-    if (avail <= 0) {
-      results.push({ entry, gx, gz, valid: false, reason: 'no_stock' });
-      continue;
-    }
-    remainingStock.set(stockKey, avail - 1);
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         plannedTiles.add(tileKey(gx + dx, gz + dz));
@@ -471,7 +478,10 @@ export function pasteBlueprintAt(
     const existing = host.machines.get(key);
     const canFastReplaceBelt =
       entry.baseType === 'splitter' && existing !== undefined && existing.type === 'belt';
-    if (existing && !canFastReplaceBelt) {
+    const canFastReplaceChest = Boolean(
+      existing && host.canFastReplaceChestAt?.(gx, gz, entry.toolId)
+    );
+    if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
       if (
         existing.type === 'assembler' &&
         entry.baseType === 'assembler' &&

@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import {
+  ARMOR_GRID_DIMENSIONS,
+  EQUIPMENT_ITEM_SPECS,
+  stepPersonalEquipmentGrid,
+  type PersonalEquipmentGridEffects,
+  type PersonalEquipmentGridState,
+} from './CapytorioBotNetwork';
+
+test('Circuit Network: Free Red/Green wires, 1-tick Int32 Combinators, Radar bus, Lamp RGB & Enable gating', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('constant_combinator', 3);
+  engine.addPocketItem('arithmetic_combinator', 2);
+  engine.addPocketItem('decider_combinator', 2);
+  engine.addPocketItem('selector_combinator', 2);
+  engine.addPocketItem('small_lamp', 2);
+  engine.addPocketItem('radar', 2);
+  engine.addPocketItem('inserter', 2);
+
+  // Place Constant Combinator (1x1) -> Arithmetic Combinator (2x1 East) -> Decider Combinator (2x1 East) -> Small Lamp (1x1)
+  const cRes = engine.placeMachine('constant_combinator', 3, 0, 1);
+  const aRes = engine.placeMachine('arithmetic_combinator', 5, 0, 1);
+  const dRes = engine.placeMachine('decider_combinator', 8, 0, 1);
+  const lRes = engine.placeMachine('small_lamp', 11, 0, 1);
+  assert.ok(cRes.ok && aRes.ok && dRes.ok && lRes.ok);
+
+  engine.setMachineCircuitConfigAt(3, 0, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'iron_plate', count: 10 },
+        { signal: 'signal_red', count: 1 },
+      ],
+    },
+  });
+  engine.setMachineCircuitConfigAt(5, 0, {
+    arithmeticConfig: {
+      leftSignal: 'iron_plate',
+      operation: '*',
+      rightConstant: 3,
+      outputSignal: 'copper_plate',
+    },
+  });
+  engine.setMachineCircuitConfigAt(8, 0, {
+    deciderConfig: {
+      conditions: [{ leftSignal: 'copper_plate', comparator: '>=', rightConstant: 30 }],
+      outputs: [{ signal: 'signal_green', copyCountFromInput: false }],
+    },
+  });
+  engine.setMachineCircuitConfigAt(11, 0, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_green', comparator: '>', rightConstant: 0 },
+      lampUseColors: true,
+    },
+  });
+
+  // Connect free Red/Green wires
+  assert.ok(engine.connectCircuitWireAt(3, 0, 5, 0, 'red'));
+  assert.ok(engine.connectCircuitWireAt(5, 0, 8, 0, 'green'));
+  assert.ok(engine.connectCircuitWireAt(8, 0, 11, 0, 'green'));
+
+  // Step 4 ticks to propagate 1-tick double-buffered latency through the chain
+  for (let i = 0; i < 4; i++) engine.step(0.05);
+
+  const lampSignals = engine.circuitNetwork.getSignalsForMachine(lRes.machine!.id);
+  assert.equal(lampSignals.get('signal_green'), 1);
+  assert.equal(lRes.machine!.circuitEnabled, true);
+  assert.equal(lRes.machine!.lampColorHex, 0x22c55e);
+
+  // Selector combinator: stack_size mode for iron_plate -> 100
+  const selRes = engine.placeMachine('selector_combinator', 3, 3, 1);
+  assert.ok(selRes.ok && selRes.machine);
+  engine.setMachineCircuitConfigAt(3, 3, {
+    selectorConfig: { mode: 'stack_size' },
+  });
+  assert.ok(engine.connectCircuitWireAt(3, 0, 3, 3, 'red'));
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  const selOut = engine.circuitNetwork.getSignalsForMachine(selRes.machine.id);
+  assert.ok((selOut.get('iron_plate') ?? 0) >= 100);
+
+  // Wireless Radar per-surface circuit bus (both powered inside Landing Pad 18x18 zone, > 15 tiles apart so no wire link)
+  const r1 = engine.placeMachine('radar', -6, -6, 0);
+  const r2 = engine.placeMachine('radar', 6, 5, 0);
+  assert.ok(r1.ok && r2.ok);
+  assert.ok(engine.connectCircuitWireAt(3, 0, -6, -6, 'red'));
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.ok(
+    (engine.circuitNetwork.getSignalsForMachine(r2.machine!.id).get('iron_plate') ?? 0) >= 10,
+    'Distant powered Radar should receive surface-wide wireless circuit signals'
+  );
+
+  // Save/hydrate roundtrip preserves circuitWires with remapped machine IDs
+  const saved = engine.serialize();
+  assert.ok((saved.circuitWires?.length ?? 0) >= 4);
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(restored.circuitNetwork.wires.length, saved.circuitWires!.length);
+  for (let i = 0; i < 4; i++) restored.step(0.05);
+  const restoredLamp = restored.getMachineAt(11, 0);
+  assert.ok(restoredLamp);
+  assert.equal(restoredLamp.circuitEnabled, true);
+});
+
+test('Bot Network: Roboport logistics priority, Construction repair, Upgrade & Deconstruction planners', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('roboport', 2);
+  engine.addPocketItem('logistic_robot', 10);
+  engine.addPocketItem('construction_robot', 10);
+  engine.addPocketItem('active_provider_chest', 2);
+  engine.addPocketItem('requester_chest', 2);
+  engine.addPocketItem('transport_belt', 4);
+  engine.addPocketItem('fast_transport_belt', 4);
+  engine.addPocketItem('burner_mining_drill', 2);
+
+  // Place 4x4 Roboport at (2, -8) (occupies x=2..5, z=-8..-5) near powered Landing Pad hub
+  const roboRes = engine.placeMachine('roboport', 2, -8, 0);
+  assert.ok(roboRes.ok && roboRes.machine);
+  roboRes.machine.inputBuffer.logistic_robot = 4;
+  roboRes.machine.inputBuffer.construction_robot = 4;
+
+  // Place Active Provider Chest (with iron_plate) and Requester Chest (requesting 10 iron_plate)
+  const provRes = engine.placeMachine('active_provider_chest', 2, -2, 0);
+  const reqRes = engine.placeMachine('requester_chest', 6, -2, 0);
+  assert.ok(provRes.ok && reqRes.ok && provRes.machine && reqRes.machine);
+  provRes.machine.outputBuffer.iron_plate = 20;
+  engine.setLogisticChestConfigAt(6, -2, {
+    requests: [{ item: 'iron_plate', count: 10 }],
+  });
+
+  // Place a yellow transport belt at (4, -3) and mark it for upgrade to fast_transport_belt
+  const beltRes = engine.placeMachine('transport_belt', 4, -3, 1);
+  assert.ok(beltRes.ok && beltRes.machine);
+  const markedUpgrades = engine.applyUpgradePlanner(3, -4, 5, -2, [
+    { fromVariant: 'transport_belt', toVariant: 'fast_transport_belt' },
+  ]);
+  assert.equal(markedUpgrades, 1);
+
+  // Find a solid ore tile within the roboport's 110x110 construction zone, place a drill, mark depleted,
+  // and verify Factorio 2.1.25 depletedMinersOnly deconstruction filter removes it via construction bots.
+  let oreGx = 0;
+  let oreGz = 0;
+  let foundOre = false;
+  for (let r = 4; r <= 48 && !foundOre; r++) {
+    for (let gx = -r; gx <= r && !foundOre; gx++) {
+      for (let gz = -r; gz <= r && !foundOre; gz++) {
+        const res = engine.getResourceAt(gx, gz);
+        if (res && res.resource !== 'crude_oil' && res.resource !== 'uranium_ore') {
+          const placed = engine.placeMachine('burner_mining_drill', gx, gz, 1);
+          if (placed.ok && placed.machine) {
+            oreGx = gx;
+            oreGz = gz;
+            placed.machine.depleted = true;
+            foundOre = true;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(foundOre, 'Should find a nearby solid ore tile to place test drill');
+  const markedDeconstruct = engine.applyDeconstructionPlanner(
+    oreGx - 2,
+    oreGz - 2,
+    oreGx + 2,
+    oreGz + 2,
+    { depletedMinersOnly: true }
+  );
+  assert.equal(markedDeconstruct, 1);
+
+  // Step simulation so flying bots dispatch, carry plates, upgrade belt, and deconstruct depleted drill
+  for (let i = 0; i < 240; i++) engine.step(0.1);
+
+  assert.ok(
+    (reqRes.machine.outputBuffer.iron_plate ?? 0) > 0,
+    'Logistic robots should deliver requested iron_plate to Requester Chest'
+  );
+  const upgradedBelt = engine.getMachineAt(4, -3);
+  assert.ok(upgradedBelt);
+  assert.equal(upgradedBelt.variantItemId, 'fast_transport_belt');
+  assert.equal(engine.getMachineAt(oreGx, oreGz), undefined, 'Construction bot should remove depleted drill');
+});
+
+test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunity & v6 persistence', () => {
+  assert.deepEqual(ARMOR_GRID_DIMENSIONS.modular_armor, { width: 5, height: 5 });
+  assert.deepEqual(ARMOR_GRID_DIMENSIONS.power_armor, { width: 7, height: 7 });
+  assert.deepEqual(ARMOR_GRID_DIMENSIONS.power_armor_mk2, { width: 10, height: 10 });
+  assert.deepEqual(ARMOR_GRID_DIMENSIONS.mech_armor, { width: 10, height: 12 });
+  assert.ok(EQUIPMENT_ITEM_SPECS.fission_reactor_equipment.powerGenKw >= 750);
+
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('power_armor_mk2', 1);
+  engine.addPocketItem('fission_reactor_equipment', 1);
+  engine.addPocketItem('battery_mk2_equipment', 1);
+  engine.addPocketItem('exoskeleton_equipment', 2);
+  engine.addPocketItem('belt_immunity_equipment', 1);
+  engine.addPocketItem('personal_roboport_mk2_equipment', 1);
+
+  assert.ok(engine.equipArmor('power_armor_mk2'));
+  assert.ok(engine.installEquipmentModule('fission_reactor_equipment', 0, 0));
+  assert.ok(engine.installEquipmentModule('battery_mk2_equipment', 4, 0));
+  assert.ok(engine.installEquipmentModule('exoskeleton_equipment', 5, 0));
+  assert.ok(engine.installEquipmentModule('exoskeleton_equipment', 7, 0));
+  assert.ok(engine.installEquipmentModule('belt_immunity_equipment', 9, 0));
+  assert.ok(engine.installEquipmentModule('personal_roboport_mk2_equipment', 0, 4));
+  // Overlapping placement should be rejected
+  assert.equal(engine.installEquipmentModule('belt_immunity_equipment', 0, 0), false);
+
+  for (let i = 0; i < 20; i++) engine.step(0.1);
+  assert.ok(
+    engine.getHeroWalkSpeedMultiplierFromEquipment() >= 1.59,
+    `Two Exoskeletons should grant +60% walk speed, got ${engine.getHeroWalkSpeedMultiplierFromEquipment()}`
+  );
+  assert.equal(engine.isHeroBeltImmune(), true);
+  assert.ok(engine.equipmentEffects.personalRoboportBots >= 25);
+
+  // Verify v6 save/hydrate roundtrip preserves equipmentGrid & effects
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(restored.equipmentGrid.armorId, 'power_armor_mk2');
+  assert.equal(restored.equipmentGrid.modules.length, 6);
+  restored.step(0.1);
+  assert.equal(restored.isHeroBeltImmune(), true);
+  assert.ok(restored.getHeroWalkSpeedMultiplierFromEquipment() >= 1.59);
+
+  // Direct pure helper check: unpowered exoskeleton falls back to 1.0x walk speed
+  const unpowered: PersonalEquipmentGridState = {
+    armorId: 'modular_armor',
+    modules: [{ id: 'exoskeleton_equipment', x: 0, y: 0 }],
+    storedEnergyMj: 0,
+  };
+  const outEff: PersonalEquipmentGridEffects = {
+    gridWidth: 0,
+    gridHeight: 0,
+    powerGenKw: 0,
+    powerDrawKw: 0,
+    batteryCapacityMj: 0,
+    storedEnergyMj: 0,
+    walkSpeedMultiplier: 1,
+    beltImmunityActive: false,
+    personalRoboportBots: 0,
+    personalRoboportRadius: 0,
+  };
+  stepPersonalEquipmentGrid(unpowered, 0.1, 0, outEff);
+  assert.equal(outEff.walkSpeedMultiplier, 1.0);
+});
+
+test('In-place chest replacement swaps any 1x1 chest type cleanly while preserving ID, circuit wires, contents, slot limits, and overflow safety', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('wooden_chest', 2);
+  engine.addPocketItem('steel_chest', 2);
+  engine.addPocketItem('requester_chest', 2);
+  engine.addPocketItem('buffer_chest', 2);
+  engine.addPocketItem('roboport', 1);
+  engine.addPocketItem('constant_combinator', 1);
+  engine.addPocketItem('iron_plate', 2000);
+
+  // Place Wooden Chest + Constant Combinator wired together with Red wire
+  const woodRes = engine.placeMachine('wooden_chest', 6, 4, 0);
+  assert.equal(woodRes.ok, true);
+  const origId = woodRes.machine!.id;
+  assert.equal(engine.placeMachine('constant_combinator', 7, 4, 0).ok, true);
+  assert.equal(engine.connectCircuitWireAt(6, 4, 7, 4, 'red'), true);
+  assert.equal(engine.setChestSlotLimitAt(6, 4, 10), true);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'iron_plate', 400), 400);
+  assert.equal(woodRes.machine!.manualDepositHold, true);
+
+  // 1. Upgrade Wooden Chest -> Steel Chest in-place (refunds Wooden Chest, keeps ID/wires/contents/limit)
+  const woodBefore = engine.getPocketItemCount('wooden_chest');
+  const steelBefore = engine.getPocketItemCount('steel_chest');
+  assert.equal(engine.canFastReplaceChestAt(6, 4, 'steel_chest'), true);
+  const steelRes = engine.placeMachine('steel_chest', 6, 4, 0);
+  assert.equal(steelRes.ok, true);
+  assert.equal(steelRes.machine!.id, origId, 'In-place chest upgrade must preserve machine ID');
+  assert.equal(steelRes.machine!.variantItemId, 'steel_chest');
+  assert.equal(steelRes.machine!.outputBuffer.iron_plate, 400);
+  assert.equal(steelRes.machine!.chestSlotLimit, 10);
+  assert.equal(steelRes.machine!.manualDepositHold, true);
+  assert.equal(engine.getPocketItemCount('wooden_chest'), woodBefore + 1, 'Replaced chest refunded to pocket');
+  assert.equal(engine.getPocketItemCount('steel_chest'), steelBefore - 1, 'New chest consumed from pocket');
+  assert.equal(engine.circuitNetwork.wires.length, 1, 'Red circuit wire preserved across chest replacement');
+
+  // 2. Replace Steel Chest -> Requester Chest -> Buffer Chest preserving logistic requests
+  assert.equal(engine.placeMachine('requester_chest', 6, 4, 0).ok, true);
+  assert.equal(
+    engine.setLogisticChestConfigAt(6, 4, {
+      requests: [{ item: 'iron_plate', count: 500 }],
+      requestFromBuffers: true,
+    }),
+    true
+  );
+  assert.equal(engine.placeMachine('buffer_chest', 6, 4, 0).ok, true);
+  const bufChest = engine.getMachineAt(6, 4)!;
+  assert.equal(bufChest.id, origId);
+  assert.equal(bufChest.variantItemId, 'buffer_chest');
+  assert.equal(bufChest.logisticConfig?.requests?.[0]?.item, 'iron_plate');
+  assert.equal(bufChest.logisticConfig?.requests?.[0]?.count, 500);
+
+  // 3. Downgrade full 48-slot Buffer Chest (20 stacks = 2000 iron plates) -> 16-slot Wooden Chest
+  //    Must keep 1600 in chest and safely refund 400 overflow to player pocket (zero items lost!)
+  assert.equal(engine.setChestSlotLimitAt(6, 4, null), true);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'iron_plate', 1600), 1600);
+  assert.equal(bufChest.outputBuffer.iron_plate, 2000);
+  const pocketIronBeforeDowngrade = engine.getPocketItemCount('iron_plate');
+
+  assert.equal(engine.placeMachine('wooden_chest', 6, 4, 0).ok, true);
+  const downChest = engine.getMachineAt(6, 4)!;
+  assert.equal(downChest.id, origId);
+  assert.equal(downChest.variantItemId, 'wooden_chest');
+  assert.equal(downChest.logisticConfig, undefined, 'Non-logistic chest clears logisticConfig');
+  assert.equal(downChest.outputBuffer.iron_plate, 1600, 'Wooden chest retains full 16-slot capacity (1600 plates)');
+  assert.equal(
+    engine.getPocketItemCount('iron_plate'),
+    pocketIronBeforeDowngrade + 400,
+    'Overflow 400 plates safely refunded to player pocket on chest downgrade'
+  );
+
+  // 4. Guard: never fast-replace a 4x4 Roboport with a 1x1 chest
+  assert.equal(engine.placeMachine('roboport', 12, 4, 0).ok, true);
+  assert.equal(engine.canFastReplaceChestAt(12, 4, 'steel_chest'), false);
+  assert.equal(engine.placeMachine('steel_chest', 12, 4, 0).ok, false);
+});
+

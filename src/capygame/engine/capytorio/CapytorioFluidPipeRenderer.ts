@@ -147,6 +147,22 @@ export class CapytorioFluidPipeRenderer {
   private readonly arrowMat: THREE.MeshBasicMaterial;
   private readonly arrowMesh: THREE.InstancedMesh;
 
+  // Auto-connecting 4-way copper heat pipes (matching regular pipe architecture)
+  private readonly heatHubGeo: THREE.BufferGeometry;
+  private readonly heatHubMat: THREE.MeshStandardMaterial;
+  private readonly heatHubMesh: THREE.InstancedMesh;
+
+  private readonly heatArmGeo: THREE.BufferGeometry;
+  private readonly heatArmMat: THREE.MeshStandardMaterial;
+  private readonly heatArmMesh: THREE.InstancedMesh;
+
+  private readonly heatCoreGeo: THREE.BufferGeometry;
+  private readonly heatCoreMat: THREE.MeshBasicMaterial;
+  private readonly heatCoreMesh: THREE.InstancedMesh;
+
+  private readonly heatArmGlowGeo: THREE.BufferGeometry;
+  private readonly heatArmGlowMesh: THREE.InstancedMesh;
+
   constructor() {
     this.root.name = 'CapytorioFluidPipeRoot';
 
@@ -234,6 +250,59 @@ export class CapytorioFluidPipeRenderer {
     this.arrowMesh.count = 0;
     this.arrowMesh.frustumCulled = false;
     this.root.add(this.arrowMesh);
+
+    // 7. Ground-level flat copper Heat Pipe hub plate (Factorio-style low-profile floor heat conduit)
+    this.heatHubGeo = new THREE.BoxGeometry(1.16, 0.16, 1.16);
+    this.heatHubGeo.translate(0, 0.08, 0);
+    this.heatHubMat = new THREE.MeshStandardMaterial({
+      color: 0xc8743a,
+      roughness: 0.36,
+      metalness: 0.82,
+    });
+    this.heatHubMesh = new THREE.InstancedMesh(this.heatHubGeo, this.heatHubMat, MAX_PIPES);
+    this.heatHubMesh.count = 0;
+    this.heatHubMesh.castShadow = true;
+    this.heatHubMesh.receiveShadow = true;
+    this.heatHubMesh.frustumCulled = false;
+    this.root.add(this.heatHubMesh);
+
+    // 8. Directional ground-level flat copper Heat Pipe arm along -Z (lays flat on terrain, connects flush)
+    const heatArmLen = HALF_TILE + 0.06;
+    this.heatArmGeo = new THREE.BoxGeometry(0.82, 0.16, heatArmLen);
+    this.heatArmGeo.translate(0, 0.08, -HALF_TILE * 0.5);
+    this.heatArmMat = new THREE.MeshStandardMaterial({
+      color: 0xd98546,
+      roughness: 0.34,
+      metalness: 0.84,
+    });
+    this.heatArmMesh = new THREE.InstancedMesh(this.heatArmGeo, this.heatArmMat, MAX_PIPE_ARMS);
+    this.heatArmMesh.count = 0;
+    this.heatArmMesh.castShadow = true;
+    this.heatArmMesh.receiveShadow = true;
+    this.heatArmMesh.frustumCulled = false;
+    this.root.add(this.heatArmMesh);
+
+    // 9. Per-instance glowing ground-level thermal core plate & arm rib (cool bronze -> cherry red -> bright gold)
+    this.heatCoreGeo = new THREE.BoxGeometry(0.64, 0.05, 0.64);
+    this.heatCoreGeo.translate(0, 0.175, 0);
+    this.heatCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+    });
+    this.heatCoreMesh = new THREE.InstancedMesh(this.heatCoreGeo, this.heatCoreMat, MAX_PIPES);
+    this.heatCoreMesh.count = 0;
+    this.heatCoreMesh.frustumCulled = false;
+    this.root.add(this.heatCoreMesh);
+
+    this.heatArmGlowGeo = new THREE.BoxGeometry(0.36, 0.05, HALF_TILE + 0.04);
+    this.heatArmGlowGeo.translate(0, 0.175, -HALF_TILE * 0.5);
+    this.heatArmGlowMesh = new THREE.InstancedMesh(
+      this.heatArmGlowGeo,
+      this.heatCoreMat,
+      MAX_PIPE_ARMS
+    );
+    this.heatArmGlowMesh.count = 0;
+    this.heatArmGlowMesh.frustumCulled = false;
+    this.root.add(this.heatArmGlowMesh);
   }
 
   public sync(
@@ -243,20 +312,69 @@ export class CapytorioFluidPipeRenderer {
     maxVisibleDist: number
   ): void {
     engine.ensureFluidNetworkSynced();
+    engine.ensureHeatNetworkSynced();
     const fluidNet = engine.fluidNetwork;
+    const heatNet = engine.heatNetwork;
     const maxDistSq = maxVisibleDist * maxVisibleDist;
 
     let hubCount = 0;
     let armCount = 0;
     let winCount = 0;
     let arrowCount = 0;
+    let heatHubCount = 0;
+    let heatArmCount = 0;
 
     const holdingFluidTool = isCapytorioFluidEntityVariant(engine.selectedTool);
     const showPortOverlays = engine.altModeEnabled || holdingFluidTool;
 
     for (const m of engine.machines.values()) {
       const v = m.variantItemId;
-      if (!v || !isCapytorioFluidEntityVariant(v)) continue;
+      if (!v) continue;
+
+      if (v === 'heat_pipe') {
+        const wx = capytorioGridToWorldX(m.gx);
+        const wz = capytorioGridToWorldZ(m.gz);
+        const dx = wx - camX;
+        const dz = wz - camZ;
+        if (dx * dx + dz * dz > maxDistSq) continue;
+
+        const tempC = heatNet.getMachineTemperatureC(m.id);
+        const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+        _color.setRGB(
+          0.34 + heat01 * 0.66,
+          0.21 + heat01 * heat01 * 0.65,
+          0.14 + heat01 * heat01 * heat01 * 0.42
+        );
+
+        if (heatHubCount < MAX_PIPES) {
+          _pos.set(wx, 0, wz);
+          _quat.identity();
+          _scale.set(1, 1, 1);
+          _mat4.compose(_pos, _quat, _scale);
+          this.heatHubMesh.setMatrixAt(heatHubCount, _mat4);
+          this.heatCoreMesh.setMatrixAt(heatHubCount, _mat4);
+          this.heatCoreMesh.setColorAt(heatHubCount, _color);
+          heatHubCount++;
+        }
+
+        const heatMask = heatNet.getHeatPipeNeighborMask(m.id);
+        const buildingMask = heatNet.getHeatPipeBuildingNeighborMask(m.id);
+        for (let dir = 0; dir < 4; dir++) {
+          if ((heatMask & (1 << dir)) === 0) continue;
+          if (heatArmCount >= MAX_PIPE_ARMS) break;
+          _pos.set(wx, 0, wz);
+          const armScaleZ = (buildingMask & (1 << dir)) !== 0 ? 1.18 : 1.0;
+          _scale.set(1, 1, armScaleZ);
+          _mat4.compose(_pos, ARM_QUATS[dir], _scale);
+          this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+          heatArmCount++;
+        }
+        continue;
+      }
+
+      if (!isCapytorioFluidEntityVariant(v)) continue;
 
       const wx = capytorioGridToWorldX(m.gx);
       const wz = capytorioGridToWorldZ(m.gz);
@@ -415,6 +533,53 @@ export class CapytorioFluidPipeRenderer {
       }
     }
 
+    // 3b. Render 3 glowing ground-level copper heat-pipe bridges across every seam between adjacent aligned Nuclear Reactors
+    const linkedSeams = heatNet.getLinkedReactorSeams();
+    for (let si = 0; si < linkedSeams.length; si++) {
+      const seam = linkedSeams[si];
+      const avgTemp =
+        0.5 *
+        (heatNet.getNodeTemperatureByIndex(seam.nodeIdxA) +
+          heatNet.getNodeTemperatureByIndex(seam.nodeIdxB));
+      const heat01 = Math.max(0, Math.min(1, (avgTemp - 15) / 985));
+      _color.setRGB(
+        0.38 + heat01 * 0.62,
+        0.23 + heat01 * heat01 * 0.63,
+        0.15 + heat01 * heat01 * heat01 * 0.42
+      );
+      for (let oi = 0; oi < 3; oi++) {
+        const off = oi * 2; // Factorio 5x5 heat port offsets: 0 (corner), 2 (center), 4 (corner)
+        if (heatArmCount + 2 > MAX_PIPE_ARMS) break;
+        const ax = seam.axis === 'x' ? seam.gxA + 4 : seam.gxA + off;
+        const az = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 4;
+        const bx = seam.axis === 'x' ? seam.gxA + 5 : seam.gxA + off;
+        const bz = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 5;
+        const wxA = capytorioGridToWorldX(ax);
+        const wzA = capytorioGridToWorldZ(az);
+        const dxC = wxA - camX;
+        const dzC = wzA - camZ;
+        if (dxC * dxC + dzC * dzC > maxDistSq) continue;
+
+        const dirA = seam.axis === 'x' ? 1 : 2; // East or South into seam
+        const dirB = seam.axis === 'x' ? 3 : 0; // West or North into seam
+        _scale.set(1, 1, 1.06);
+
+        _pos.set(wxA, 0, wzA);
+        _mat4.compose(_pos, ARM_QUATS[dirA], _scale);
+        this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+        this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+        this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+        heatArmCount++;
+
+        _pos.set(capytorioGridToWorldX(bx), 0, capytorioGridToWorldZ(bz));
+        _mat4.compose(_pos, ARM_QUATS[dirB], _scale);
+        this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+        this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+        this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+        heatArmCount++;
+      }
+    }
+
     this.hubMesh.count = hubCount;
     this.hubMesh.instanceMatrix.needsUpdate = true;
 
@@ -431,6 +596,24 @@ export class CapytorioFluidPipeRenderer {
     this.arrowMesh.instanceMatrix.needsUpdate = true;
     if (this.arrowMesh.instanceColor) {
       this.arrowMesh.instanceColor.needsUpdate = true;
+    }
+
+    this.heatHubMesh.count = heatHubCount;
+    this.heatHubMesh.instanceMatrix.needsUpdate = true;
+
+    this.heatArmMesh.count = heatArmCount;
+    this.heatArmMesh.instanceMatrix.needsUpdate = true;
+
+    this.heatCoreMesh.count = heatHubCount;
+    this.heatCoreMesh.instanceMatrix.needsUpdate = true;
+    if (this.heatCoreMesh.instanceColor) {
+      this.heatCoreMesh.instanceColor.needsUpdate = true;
+    }
+
+    this.heatArmGlowMesh.count = heatArmCount;
+    this.heatArmGlowMesh.instanceMatrix.needsUpdate = true;
+    if (this.heatArmGlowMesh.instanceColor) {
+      this.heatArmGlowMesh.instanceColor.needsUpdate = true;
     }
 
     // 4. Existing underground pipe connector dashed lines
@@ -521,5 +704,12 @@ export class CapytorioFluidPipeRenderer {
     this.arrowGeo.dispose();
     this.arrowMat.dispose();
     this.arrowTex?.dispose();
+    this.heatHubGeo.dispose();
+    this.heatHubMat.dispose();
+    this.heatArmGeo.dispose();
+    this.heatArmMat.dispose();
+    this.heatCoreGeo.dispose();
+    this.heatCoreMat.dispose();
+    this.heatArmGlowGeo.dispose();
   }
 }

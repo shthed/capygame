@@ -3,11 +3,11 @@ declare const __CAPYGAME_VERSION__: string | undefined;
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.39.0';
+    : '1.40.0';
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.39.0'}`;
+  return `v${clean || '1.40.0'}`;
 }
 
 export type CapyGameReleaseChannel = 'stable' | 'beta' | 'preview' | 'dev';

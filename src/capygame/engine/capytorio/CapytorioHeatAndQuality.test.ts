@@ -1,0 +1,591 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  CAPYTORIO_BEACON_SPEC,
+  CAPYTORIO_MODULE_EFFECTS,
+  CAPYTORIO_MODULE_IDS,
+  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_TILE_SIZE,
+  RECIPE_BY_ID,
+  getCapytorioBaseFootprint,
+  getCapytorioItemMeta,
+  getCapytorioItemStackSize,
+  isCapytorioBurnerMachine,
+} from '../CapytorioData';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import { resolveMachineVisualScale } from '../CapytorioMeshBuilder';
+import {
+  DEDICATED_CAPYTORIO_VARIANT_MODELS,
+  buildDedicatedVariantModel,
+  variantSkipsDefaultPlinth,
+} from './CapytorioVariantModels';
+import { CapytorioHeatNetwork } from './CapytorioHeatNetwork';
+import {
+  computeFactorio20BeaconTransmissionScale,
+  computeRecyclerSalvageOutputs,
+  decodeQualityItemKey,
+  encodeQualityItemKey,
+  getCapytorioQualityInfo,
+  getMaxUnlockedQuality,
+  rollCapytorioQualityUpgrade,
+  scaleModuleDeltaForQuality,
+} from './CapytorioQualitySystem';
+
+test('Quality System: 5-tier Factorio 2.0 encoding, metadata, caps, beacons & recycler salvage', () => {
+  // Bare key for normal, @quality suffix for higher tiers
+  assert.equal(encodeQualityItemKey('iron_plate', 'normal'), 'iron_plate');
+  assert.equal(encodeQualityItemKey('iron_plate', 'uncommon'), 'iron_plate@uncommon');
+  assert.equal(encodeQualityItemKey('iron_plate', 'legendary'), 'iron_plate@legendary');
+
+  const decNormal = decodeQualityItemKey('iron_plate');
+  assert.equal(decNormal.itemId, 'iron_plate');
+  assert.equal(decNormal.quality, 'normal');
+
+  const decEpic = decodeQualityItemKey('iron_plate@epic');
+  assert.equal(decEpic.itemId, 'iron_plate');
+  assert.equal(decEpic.quality, 'epic');
+
+  // Metadata and stack size resolve seamlessly from base item
+  assert.equal(getCapytorioItemStackSize('iron_plate@rare'), getCapytorioItemStackSize('iron_plate'));
+  const rareMeta = getCapytorioItemMeta('iron_plate@rare');
+  assert.ok(rareMeta.name.includes('Rare'));
+
+  // Unlocked quality caps from researched tech set
+  assert.equal(getMaxUnlockedQuality(new Set()), 'normal');
+  assert.equal(getMaxUnlockedQuality(new Set(['quality_module'])), 'rare');
+  assert.equal(getMaxUnlockedQuality(new Set(['quality_module', 'epic_quality'])), 'epic');
+  assert.equal(
+    getMaxUnlockedQuality(new Set(['quality_module', 'epic_quality', 'legendary_quality'])),
+    'legendary'
+  );
+
+  // Quality stat multipliers (1.0, 1.3, 1.6, 1.9, 2.5) and drill resource drain
+  assert.equal(getCapytorioQualityInfo('normal').statMultiplier, 1.0);
+  assert.equal(getCapytorioQualityInfo('uncommon').statMultiplier, 1.3);
+  assert.equal(getCapytorioQualityInfo('legendary').statMultiplier, 2.5);
+  assert.ok(getCapytorioQualityInfo('legendary').miningDrillDrainMultiplier < 0.25);
+
+  // Quality upgrade chain roll respects cap and deterministic RNG
+  assert.equal(rollCapytorioQualityUpgrade('normal', 0.2, 'normal', () => 0.0), 'normal');
+  assert.equal(rollCapytorioQualityUpgrade('normal', 0.2, 'rare', () => 0.0), 'rare');
+  assert.equal(rollCapytorioQualityUpgrade('normal', 0.2, 'legendary', () => 0.0), 'legendary');
+  assert.equal(rollCapytorioQualityUpgrade('normal', 0.2, 'legendary', () => 0.99), 'normal');
+
+  // Factorio 2.0 diminishing-return Beacon transmission: 1.5 / sqrt(n)
+  assert.equal(CAPYTORIO_BEACON_SPEC.moduleSlots, 2);
+  assert.ok(Math.abs(computeFactorio20BeaconTransmissionScale(1) - 1.5) < 1e-6);
+  assert.ok(Math.abs(computeFactorio20BeaconTransmissionScale(4) - 0.75) < 1e-6);
+  assert.ok(Math.abs(scaleModuleDeltaForQuality(0.1, 'legendary') - 0.25) < 1e-6);
+
+  // All 12 T1-T3 + Quality modules registered with exact Factorio 2.1.25 effects
+  assert.equal(CAPYTORIO_MODULE_IDS.length, 12);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.speed_module.speedDelta, 0.2);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.speed_module_3.speedDelta, 0.5);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.efficiency_module_3.powerDelta, -0.5);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.productivity_module.prodDelta, 0.04);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.productivity_module_3.prodDelta, 0.1);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.quality_module.qualityDelta, 0.01);
+  assert.equal(CAPYTORIO_MODULE_EFFECTS.quality_module_3.qualityDelta, 0.025);
+
+  // Recycler 25% salvage with guaranteed roll RNG -> recovers ingredients & rolls quality upgrade
+  const salvage = computeRecyclerSalvageOutputs(
+    'iron_gear_wheel',
+    'normal',
+    0.5,
+    'rare',
+    () => 0.0
+  );
+  assert.ok(salvage.length >= 1);
+  assert.equal(salvage[0].item, 'iron_plate');
+  assert.equal(salvage[0].quality, 'rare');
+});
+
+test('Heat Network: Nuclear Reactor neighbor bonus, Heat Pipe conduction & Heat Exchanger draw', () => {
+  const heat = new CapytorioHeatNetwork();
+  // Two orthogonally aligned 5x5 nuclear reactors side-by-side at (0,0) and (5,0) -> +100% neighbor bonus each!
+  // Plus a 1x1 heat pipe at (10,2) and a 3x2 heat exchanger at (11,1)
+  const nodes = [
+    { id: 1, type: 'generator' as const, variantItemId: 'nuclear_reactor', gx: 0, gz: 0, dir: 0 as const, fuelTimer: 180, inputBuffer: {}, outputBuffer: {} },
+    { id: 2, type: 'generator' as const, variantItemId: 'nuclear_reactor', gx: 5, gz: 0, dir: 0 as const, fuelTimer: 180, inputBuffer: {}, outputBuffer: {} },
+    { id: 3, type: 'chest' as const, variantItemId: 'heat_pipe', gx: 10, gz: 2, dir: 0 as const, fuelTimer: 0, inputBuffer: {}, outputBuffer: {} },
+    { id: 4, type: 'boiler' as const, variantItemId: 'heat_exchanger', gx: 11, gz: 1, dir: 0 as const, fuelTimer: 0, inputBuffer: {}, outputBuffer: {} },
+  ];
+  heat.syncFromMachines(nodes);
+  assert.equal(heat.getMachineNeighborBonus(1), 1);
+  assert.equal(heat.getMachineNeighborBonus(2), 1);
+
+  // 2 x 80 MW = 160 MW across 22 MJ/C heat capacity = 7.27 C/s -> 90s reaches ~669 C
+  for (let i = 0; i < 900; i++) {
+    heat.step(0.1);
+  }
+  const reactorTemp = heat.getMachineTemperatureC(1);
+  const pipeTemp = heat.getMachineTemperatureC(3);
+  const exchangerTemp = heat.getMachineTemperatureC(4);
+  assert.ok(reactorTemp > 600, `Expected reactor > 600 C, got ${reactorTemp}`);
+  assert.ok(pipeTemp > 500, `Expected heat pipe > 500 C, got ${pipeTemp}`);
+  assert.ok(exchangerTemp >= 500, `Expected heat exchanger >= 500 C, got ${exchangerTemp}`);
+
+  const drawnMj = heat.drawHeatForExchanger(4, 1.0);
+  assert.ok(drawnMj > 0.5, `Expected heat exchanger to draw thermal energy, got ${drawnMj}`);
+});
+
+test('Factory Engine: Nuclear fuel burn, Recycler salvage, Uranium processing & v6 quality roundtrip', () => {
+  const engine = new CapytorioFactoryEngine();
+  // Hydrate unlocked techs cleanly via v6 state
+  const baseState = engine.serialize();
+  baseState.unlockedTechs = ['nuclear_power', 'quality_module', 'recycling', 'uranium_processing'];
+  engine.hydrate(baseState);
+  engine.addPocketItem('nuclear_reactor', 2);
+  engine.addPocketItem('uranium_fuel_cell', 4);
+  engine.addPocketItem('recycler', 2);
+  engine.addPocketItem('quality_module_3', 8);
+  engine.addPocketItem('assembling_machine_2', 2);
+  engine.addPocketItem('centrifuge', 2);
+  engine.addPocketItem('substation', 2);
+
+  // Place Nuclear Reactor at (10, 10) and feed uranium_fuel_cell
+  const rRes = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.ok(rRes.ok && rRes.machine);
+  rRes.machine.inputBuffer.uranium_fuel_cell = 2;
+  // 40 MW / 10 MJ/C = 4 C/s -> 30s raises temperature by +120 C (15 -> 135 C)
+  for (let i = 0; i < 300; i++) engine.step(0.1);
+  assert.ok(rRes.machine.fuelTimer > 150 && rRes.machine.fuelTimer < 185, `Expected fuelTimer ~170s, got ${rRes.machine.fuelTimer}`);
+  assert.ok(
+    engine.heatNetwork.getMachineTemperatureC(rRes.machine.id) > 100,
+    `Nuclear reactor should heat up above 100 C, got ${engine.heatNetwork.getMachineTemperatureC(rRes.machine.id)}`
+  );
+
+  // Place Recycler powered by Landing Pad hub near (2, 2)
+  const recRes = engine.placeMachine('recycler', 2, 2, 1);
+  assert.ok(recRes.ok && recRes.machine);
+  assert.ok(engine.installModuleOnMachine(2, 2, 'quality_module_3').ok);
+  recRes.machine.inputBuffer.iron_gear_wheel = 4;
+  for (let i = 0; i < 80; i++) engine.step(0.1);
+  assert.ok((recRes.machine.inputBuffer.iron_gear_wheel ?? 0) < 4, 'Recycler should consume input items');
+
+  // Verify Uranium Processing recipe has 0.7% / 99.3% probability solidResults
+  const uProc = RECIPE_BY_ID.get('uranium_processing');
+  assert.ok(uProc && uProc.solidResults && uProc.solidResults.length === 2);
+  assert.ok(Math.abs((uProc.solidResults[0].probability ?? 0) - 0.007) < 1e-6);
+
+  // Verify Recipe Quality selection and v6 save/hydrate roundtrip
+  const asmRes = engine.placeMachine('assembling_machine_2', -6, 2, 1, 'iron_gear_wheel');
+  assert.ok(asmRes.ok && asmRes.machine);
+  assert.ok(engine.setMachineRecipeQualityAt(-6, 2, 'uncommon'));
+  assert.equal(asmRes.machine.recipeQuality, 'uncommon');
+  // Uncommon iron_plate crafts uncommon iron_gear_wheel when recipeQuality is uncommon
+  asmRes.machine.inputBuffer['iron_plate@uncommon'] = 4;
+  for (let i = 0; i < 40; i++) engine.step(0.1);
+  assert.ok(
+    (asmRes.machine.outputBuffer['iron_gear_wheel@uncommon'] ?? 0) >= 1,
+    'Assembler set to uncommon quality should craft uncommon iron_gear_wheel from uncommon plates'
+  );
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  const restoredAsm = restored.getMachineAt(-6, 2);
+  assert.ok(restoredAsm);
+  assert.equal(restoredAsm.recipeQuality, 'uncommon');
+  assert.ok((restoredAsm.outputBuffer['iron_gear_wheel@uncommon'] ?? 0) >= 1);
+});
+
+test('Factory Engine: Free Build Mode bypasses tech, ingredient, and stock gates and restores cleanly when disabled', () => {
+  const engine = new CapytorioFactoryEngine();
+  assert.equal(engine.freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().maxUnlockedQuality, 'normal');
+
+  // Normal mode blocks unresearched recipes, 0-stock placement, and free item grants
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), false);
+  assert.equal(engine.isRecipeUnlocked('uranium_fuel_cell'), false);
+  assert.equal(engine.grantFreePocketItem('uranium_ore', 25), false);
+  const blockedPlace = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.equal(blockedPlace.ok, false);
+
+  // Enable Free Build Mode
+  engine.freeBuildMode = true;
+  const freeSnap = engine.getUiSnapshot();
+  assert.equal(freeSnap.freeBuildMode, true);
+  assert.equal(freeSnap.maxUnlockedQuality, 'legendary');
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), true);
+  assert.equal(engine.isRecipeUnlocked('uranium_fuel_cell'), true);
+  assert.ok(freeSnap.unlockedRecipes.includes('nuclear_reactor'));
+
+  // 1. Place locked buildings with 0 pocket stock without deducting stock
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_reactor ?? 0, 0);
+  const reactorRes = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine, `Expected free nuclear_reactor placement: ${reactorRes.reason}`);
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_reactor ?? 0, 0);
+
+  const recyclerRes = engine.placeMachine('recycler', 2, 2, 1);
+  assert.ok(recyclerRes.ok && recyclerRes.machine, `Expected free recycler placement: ${recyclerRes.reason}`);
+
+  const combRes = engine.placeMachine('arithmetic_combinator', -4, 4, 0);
+  assert.ok(combRes.ok && combRes.machine, `Expected free combinator placement: ${combRes.reason}`);
+
+  // 2. Instant zero-ingredient crafting (including non-pocketCraftable recipes) capped at 50 batches
+  const beforeCells = engine.getUiSnapshot().pocketItems.uranium_fuel_cell ?? 0;
+  const craftRes = engine.enqueuePocketCraft('uranium_fuel_cell', 9999);
+  assert.equal(craftRes.ok, true);
+  assert.equal(craftRes.queuedBatches, 50);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, beforeCells + 50 * 10);
+
+  // 3. Free item grant spawns solids and rejects fluids
+  assert.equal(engine.grantFreePocketItem('uranium_ore', 25), true);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_ore, 25);
+  assert.equal(engine.grantFreePocketItem('water', 10), false);
+
+  // 4. Free module socketing, armor/equipment installation, repair, and blueprint placement
+  assert.equal(engine.getUiSnapshot().pocketItems.quality_module_3 ?? 0, 0);
+  assert.equal(engine.installModuleOnMachine(2, 2, 'quality_module_3').ok, true);
+  assert.equal(engine.getUiSnapshot().pocketItems.quality_module_3 ?? 0, 0);
+
+  assert.equal(engine.equipArmor('power_armor_mk2'), true);
+  assert.equal(engine.installEquipmentModule('exoskeleton_equipment', 0, 0), true);
+  assert.equal(engine.useRepairPackAt(2, 2).ok, true);
+
+  // 5. Disabling Free Build Mode cleanly restores normal tech & stock enforcement
+  engine.freeBuildMode = false;
+  assert.equal(engine.getUiSnapshot().freeBuildMode, false);
+  assert.equal(engine.getUiSnapshot().maxUnlockedQuality, 'normal');
+  assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), false);
+  assert.equal(engine.grantFreePocketItem('iron_ore', 10), false);
+  const blockedAgain = engine.placeMachine('roboport', 16, 10, 0);
+  assert.equal(blockedAgain.ok, false);
+});
+
+test('Heat Pipes: 4-way neighbor masks connect to nuclear reactors & adjacent pipes, and smart drag lays continuous lines', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.selectedTool = 'heat_pipe';
+  assert.equal(engine.isPipeToolSelected(), true, 'heat_pipe must enable smart pipe drag');
+
+  // Place a 5x5 Nuclear Reactor covering gx=10..14, gz=10..14
+  const reactorRes = engine.placeMachine('nuclear_reactor', 10, 10, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine);
+
+  // Start smart drag directly on the reactor edge (14, 12) and drag East to (18, 12) then South to (18, 14)
+  const session = engine.createSmartPipeDragSession('heat_pipe', 14, 12);
+  assert.ok(session, 'Smart drag starting on a nuclear reactor must open a heat_pipe session');
+  assert.equal(session.undergroundToolId, null);
+
+  const dragEast = engine.stepSmartPipeDrag(session, 18, 12);
+  assert.equal(dragEast.changed, true);
+  assert.equal(dragEast.placedDelta, 4, 'Should place 4 heat pipes along gx=15..18, gz=12');
+
+  const dragSouth = engine.stepSmartPipeDrag(session, 18, 14);
+  assert.equal(dragSouth.changed, true);
+  assert.equal(dragSouth.placedDelta, 2, 'Should turn corner and place 2 heat pipes along gz=13..14');
+
+  engine.ensureHeatNetworkSynced();
+
+  // Pipe at (15, 12) touches Nuclear Reactor to the West (bit 3 = 8) and Heat Pipe to the East (bit 1 = 2)
+  const firstPipe = engine.getMachineAt(15, 12);
+  assert.ok(firstPipe && firstPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(firstPipe.id), 2 | 8);
+  assert.equal(
+    engine.heatNetwork.getHeatPipeBuildingNeighborMask(firstPipe.id),
+    8,
+    'West neighbor must be flagged as a multi-tile thermal building for flush reactor coupling'
+  );
+
+  // Corner pipe at (18, 12) connects West (8) and South (4)
+  const cornerPipe = engine.getMachineAt(18, 12);
+  assert.ok(cornerPipe && cornerPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(cornerPipe.id), 4 | 8);
+  assert.equal(engine.heatNetwork.getHeatPipeBuildingNeighborMask(cornerPipe.id), 0);
+
+  // Tail pipe at (18, 14) connects North (1) only
+  const tailPipe = engine.getMachineAt(18, 14);
+  assert.ok(tailPipe && tailPipe.variantItemId === 'heat_pipe');
+  assert.equal(engine.heatNetwork.getHeatPipeNeighborMask(tailPipe.id), 1);
+});
+
+test('3D Model Footprint Guard: all 43 dedicated buildings fit their exact tile footprints and heat_exchanger is not a coal burner', () => {
+  // Heat exchanger is heated via heat pipes (>= 500 C), never coal/wood fuel
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'heat_exchanger' }), false);
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'boiler' }), true);
+  assert.equal(isCapytorioBurnerMachine({ type: 'boiler', variantItemId: 'heating_tower' }), true);
+
+  const dummyMat = new THREE.MeshStandardMaterial();
+  const mats = new Proxy({} as Record<string, THREE.Material>, {
+    get: () => dummyMat,
+  });
+  const ctx = {
+    getCachedGeo: (_k: string, fn: () => THREE.BufferGeometry) => fn(),
+    chamferedBox: (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d),
+    mergeGeos: (geos: THREE.BufferGeometry[]) =>
+      mergeGeometries(
+        geos.map((g) => (g.index ? g.toNonIndexed() : g)),
+        false
+      )!,
+    mats: mats as unknown as Parameters<typeof buildDedicatedVariantModel>[2]['mats'],
+    accentMat: dummyMat,
+    accentMeshes: [] as THREE.Mesh[],
+  };
+  const scaleOut: [number, number, number] = [1, 1, 1];
+  const sz = new THREE.Vector3();
+
+  for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
+    const spec = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
+    assert.ok(spec, `Dedicated variant ${variantId} must have a placeable spec`);
+    const fp = getCapytorioBaseFootprint(spec.baseType, variantId);
+    const g = new THREE.Group();
+    const built = buildDedicatedVariantModel(variantId, g, ctx);
+    assert.equal(built, true, `Dedicated model builder must return true for ${variantId}`);
+
+    resolveMachineVisualScale(spec.baseType, variantId, fp.width, fp.height, scaleOut);
+    g.scale.set(scaleOut[0], scaleOut[1], scaleOut[2]);
+    g.updateMatrixWorld(true);
+    new THREE.Box3().setFromObject(g).getSize(sz);
+
+    const targetW = fp.width * CAPYTORIO_TILE_SIZE;
+    const targetH = fp.height * CAPYTORIO_TILE_SIZE;
+    const ratioX = sz.x / targetW;
+    const ratioZ = sz.z / targetH;
+    assert.ok(
+      ratioX <= 1.06 && ratioZ <= 1.06,
+      `${variantId} (${fp.width}x${fp.height}) exceeds tile footprint: actual ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m vs target ${targetW}x${targetH}m (ratio ${ratioX.toFixed(2)}x${ratioZ.toFixed(2)})`
+    );
+    assert.ok(
+      ratioX >= 0.25 && ratioZ >= 0.25,
+      `${variantId} (${fp.width}x${fp.height}) is unexpectedly tiny: ratio ${ratioX.toFixed(2)}x${ratioZ.toFixed(2)}`
+    );
+  }
+
+  // Spot-check Milestone 1 multi-tile buildings specifically for tight footprint fit & native plinth skipping
+  for (const id of [
+    'heat_exchanger',
+    'heating_tower',
+    'recycler',
+    'arithmetic_combinator',
+    'decider_combinator',
+    'constant_combinator',
+    'selector_combinator',
+  ] as const) {
+    assert.equal(variantSkipsDefaultPlinth(id), true, `${id} should skip generic 1x1 plinth`);
+  }
+
+  // Verify 4x4 roboport scales cleanly into its 10x10m footprint (0.70..0.95)
+  const roboGroup = new THREE.Group();
+  buildDedicatedVariantModel('roboport', roboGroup, ctx);
+  resolveMachineVisualScale('chest', 'roboport', 4, 4, scaleOut);
+  roboGroup.scale.set(scaleOut[0], scaleOut[1], scaleOut[2]);
+  roboGroup.updateMatrixWorld(true);
+  new THREE.Box3().setFromObject(roboGroup).getSize(sz);
+  assert.ok(
+    sz.x >= 7.0 && sz.x <= 9.8 && sz.z >= 7.0 && sz.z <= 9.8,
+    `4x4 roboport should fill ~7.6-7.8m of its 10x10m footprint, got ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m`
+  );
+  dummyMat.dispose();
+});
+
+test('Quickbar Items & Chest Transfer: pin fuel to quick slots, move items between pocket & chest, and fuel nuclear reactors', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('iron_chest', 2);
+  engine.addPocketItem('uranium_fuel_cell', 25);
+  engine.addPocketItem('nuclear_reactor', 1);
+
+  // 1. Pin non-placeable uranium_fuel_cell to Quickbar Slot 1 & verify persistence across save/hydrate
+  assert.equal(engine.equipPlaceableTool('uranium_fuel_cell', true), true);
+  assert.equal(engine.selectedTool, 'uranium_fuel_cell');
+  assert.equal(engine.getRecentTools()[0], 'uranium_fuel_cell');
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(
+    restored.getRecentTools()[0],
+    'uranium_fuel_cell',
+    'Pinned non-placeable quickbar item must persist across save/hydrate'
+  );
+
+  // 2. Deposit items from pocket into an Iron Chest respecting red-bar slot limit
+  const chestRes = engine.placeMachine('iron_chest', 6, 6, 0);
+  assert.ok(chestRes.ok && chestRes.machine);
+  // Limit chest to 1 slot (uranium_fuel_cell stack size = 50)
+  engine.setChestSlotLimitAt(6, 6, 1);
+
+  const dep1 = engine.depositPocketItemToChest(6, 6, 'uranium_fuel_cell', 10);
+  assert.equal(dep1, 10);
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 10);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 15);
+
+  // 3. Withdraw specific item count from chest back to pocket
+  const taken = engine.withdrawChestItemToPocket(6, 6, 'uranium_fuel_cell', 4);
+  assert.equal(taken, 4);
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 6);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 19);
+
+  // 4. Direct nuclear reactor fuel loading via insertPocketFuelToGenerator
+  const reactorRes = engine.placeMachine('nuclear_reactor', 12, 6, 0);
+  assert.ok(reactorRes.ok && reactorRes.machine);
+  const loaded = engine.insertPocketFuelToGenerator(12, 6, 5);
+  assert.equal(loaded, 5);
+  assert.equal(reactorRes.machine.inputBuffer.uranium_fuel_cell, 5);
+  assert.equal(engine.getUiSnapshot().pocketItems.uranium_fuel_cell, 14);
+
+  // 5. Free Build Mode lets players deposit into chest even with 0 pocket stock (clamped to chest capacity)
+  engine.freeBuildMode = true;
+  assert.equal(engine.getUiSnapshot().pocketItems.nuclear_fuel ?? 0, 0);
+  const freeDep = engine.depositPocketItemToChest(6, 6, 'uranium_fuel_cell', 100);
+  assert.equal(freeDep, 44, '1-slot chest with 6/50 fuel cells should accept exactly 44 more');
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+
+  // 6. Auto-collect (standing right next to chest) must NOT vacuum manually stocked chests,
+  //    must persist manualDepositHold across serialize/hydrate, and must skip inspected & logistic chests.
+  const chestLocalX = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  const chestLocalZ = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  assert.equal(
+    engine.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    0,
+    'Walk-by auto-collect must not steal items manually deposited into a supply chest'
+  );
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+  assert.equal(
+    engine.collectAllChestsAndOutputs(),
+    0,
+    'Collect Outputs must not drain a manually stocked supply chest'
+  );
+  assert.equal(chestRes.machine.outputBuffer.uranium_fuel_cell, 50);
+
+  // Save/hydrate roundtrip must preserve manualDepositHold
+  const savedWithHold = engine.serialize();
+  const restoredHold = new CapytorioFactoryEngine(savedWithHold);
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    0,
+    'Saved manually stocked chest must remain protected from walk-by auto-collect after reload'
+  );
+  assert.equal(restoredHold.getMachineAt(6, 6)?.outputBuffer.uranium_fuel_cell, 50);
+
+  // Explicit Take All clears the chest AND resets manualDepositHold so inserter outputs can auto-collect later
+  const takenAll = restoredHold.takeMachineOutputsToPocket(6, 6);
+  assert.equal(takenAll, 50);
+  const restoredChest = restoredHold.getMachineAt(6, 6)!;
+  assert.equal(restoredChest.manualDepositHold, false);
+  restoredChest.outputBuffer.iron_plate = 12;
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(chestLocalX, chestLocalZ, 4.0, true),
+    12,
+    'Regular output chest resumes normal walk-by auto-collect after Take All'
+  );
+
+  // Logistic chests (e.g. requester_chest) are never auto-vacuumed by walk-by pickup or Collect Outputs
+  restoredHold.freeBuildMode = true;
+  const reqRes = restoredHold.placeMachine('requester_chest', 8, 6, 0);
+  assert.ok(reqRes.ok && reqRes.machine);
+  reqRes.machine.outputBuffer.uranium_fuel_cell = 10;
+  const reqLocalX = (8 + 0.5) * CAPYTORIO_TILE_SIZE;
+  const reqLocalZ = (6 + 0.5) * CAPYTORIO_TILE_SIZE;
+  assert.equal(
+    restoredHold.collectFromNearbyChestsAndOutputs(reqLocalX, reqLocalZ, 4.0, true),
+    0,
+    'Logistic chests must not be vacuumed by walk-by auto-collect'
+  );
+  assert.equal(
+    restoredHold.collectAllChestsAndOutputs(),
+    0,
+    'Logistic chests must not be drained by Collect Outputs'
+  );
+  assert.equal(reqRes.machine.outputBuffer.uranium_fuel_cell, 10);
+});
+
+test('Nuclear Reactor: inserters load fuel & extract spent fuel, corner heat pipes connect, and adjacent reactors link for bonus', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Power the inserters with a Substation (6..7, 4..5) + 3x3 Solar Panel (2..4, 4..6)
+  assert.equal(engine.placeMachine('substation', 6, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 2, 4, 0).ok, true);
+
+  // Input Iron Chest (8, 10) -> East Inserter (9, 10) -> 5x5 Nuclear Reactor A (10..14, 8..12)
+  // -> East Inserter (15, 10) -> Output Iron Chest (16, 10)
+  const inChestRes = engine.placeMachine('iron_chest', 8, 10, 0);
+  const inInsRes = engine.placeMachine('inserter', 9, 10, 1); // facing East (+X)
+  const reactorARes = engine.placeMachine('nuclear_reactor', 10, 8, 0);
+  const outInsRes = engine.placeMachine('inserter', 15, 10, 1); // facing East (+X)
+  const outChestRes = engine.placeMachine('iron_chest', 16, 10, 0);
+  assert.ok(inChestRes.ok && inInsRes.ok && reactorARes.ok && outInsRes.ok && outChestRes.ok);
+
+  // Before fueling: Reactor reports No Fuel, 50-cell Fuel Input & Spent Fuel capacities
+  const idleSnap = engine.inspectTileSnapshot(10, 8).machine!;
+  assert.equal(idleSnap.status, 'No Fuel');
+  assert.equal(idleSnap.inputCapacity, 50);
+  assert.equal(idleSnap.outputCapacity, 50);
+
+  // Stock input chest with uranium_fuel_cell and step simulation -> inserter must feed reactor & ignite it
+  assert.equal(engine.depositPocketItemToChest(8, 10, 'uranium_fuel_cell', 5), 5);
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.1);
+  }
+  const reactorA = reactorARes.machine!;
+  assert.ok(
+    reactorA.fuelTimer > 0,
+    `Inserter must insert uranium_fuel_cell into Nuclear Reactor and ignite it (fuelTimer=${reactorA.fuelTimer}, inBuf=${JSON.stringify(reactorA.inputBuffer)})`
+  );
+  assert.ok(
+    (inChestRes.machine!.outputBuffer.uranium_fuel_cell ?? 0) < 5,
+    'Input chest fuel cell count must decrease as inserter loads reactor'
+  );
+  const activeSnap = engine.inspectTileSnapshot(10, 8).machine!;
+  assert.equal(activeSnap.status, 'Working');
+  assert.ok((activeSnap.heatOutputMw ?? 0) >= 40, `Expected >= 40 MW thermal output, got ${activeSnap.heatOutputMw}`);
+
+  // Fast-forward current fuel cell to completion so reactor ejects depleted_uranium_fuel_cell into outputBuffer,
+  // then verify output inserter extracts spent fuel from reactor into output chest!
+  reactorA.fuelTimer = 0.05;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.1);
+  }
+  assert.ok(
+    (outChestRes.machine!.outputBuffer.depleted_uranium_fuel_cell ?? 0) >= 1,
+    `Output inserter must pull depleted_uranium_fuel_cell out of Nuclear Reactor into output chest (reactorOut=${JSON.stringify(reactorA.outputBuffer)}, chestOut=${JSON.stringify(outChestRes.machine!.outputBuffer)})`
+  );
+
+  // Corner heat pipe connections on Reactor A (10..14, 8..12):
+  // Corner port at North-West corner (10, 7) -> South bit (4) must connect to Reactor A!
+  // Blank-wall tile at (11, 7) (offset 1) -> must NOT connect to Reactor A!
+  const cornerPipeRes = engine.placeMachine('heat_pipe', 10, 7, 0);
+  const wallPipeRes = engine.placeMachine('heat_pipe', 11, 7, 0);
+  assert.ok(cornerPipeRes.ok && cornerPipeRes.machine && wallPipeRes.ok && wallPipeRes.machine);
+  engine.ensureHeatNetworkSynced();
+  const cornerMask = engine.heatNetwork.getHeatPipeBuildingNeighborMask(cornerPipeRes.machine.id);
+  assert.equal(
+    (cornerMask & 4) !== 0,
+    true,
+    `Heat pipe at NW corner (10, 7) must connect South into Reactor A corner port (mask=${cornerMask})`
+  );
+  const wallMask = engine.heatNetwork.getHeatPipeBuildingNeighborMask(wallPipeRes.machine.id);
+  assert.equal(
+    (wallMask & 4) === 0,
+    true,
+    `Heat pipe at non-port offset 1 (11, 7) must not connect into Reactor A blank wall (mask=${wallMask})`
+  );
+
+  // Place Reactor B flush South of Reactor A at (10, 13) -> links seam + gives +100% bonus when both active
+  const reactorBRes = engine.placeMachine('nuclear_reactor', 10, 13, 0);
+  assert.ok(reactorBRes.ok && reactorBRes.machine);
+  engine.ensureHeatNetworkSynced();
+  assert.equal(engine.heatNetwork.getLinkedReactorSeams().length, 1, 'Adjacent aligned reactors must form 1 linked seam');
+  assert.equal(engine.inspectTileSnapshot(10, 8).machine?.heatLinkedReactors, 1);
+  assert.equal(engine.inspectTileSnapshot(10, 13).machine?.heatLinkedReactors, 1);
+
+  // Fuel Reactor B and step -> both reactors get +100% neighbor bonus (80 MW each) and conduct heat to NW corner pipe
+  assert.equal(engine.insertPocketFuelToGenerator(10, 13, 2), 2);
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(engine.heatNetwork.getMachineNeighborBonus(reactorA.id), 1);
+  assert.equal(engine.heatNetwork.getMachineNeighborBonus(reactorBRes.machine.id), 1);
+  assert.ok(
+    engine.heatNetwork.getMachineTemperatureC(cornerPipeRes.machine.id) > 25,
+    'Corner heat pipe must receive thermal conduction from Nuclear Reactor corner port'
+  );
+});
+
+
+
+
+

@@ -7,6 +7,7 @@ import {
   CAPYTORIO_FUEL_BURN_SECONDS,
   CAPYTORIO_FUEL_PRIORITY_ORDER,
   CAPYTORIO_HOTBAR_ORDER,
+  CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
@@ -32,11 +33,13 @@ import {
   doesCapytorioMachineRequireElectricPower,
   formatCapytorioPowerMw,
   getCapytorioBurnerFuelDurationSec,
+  getCapytorioChestRemainingCapacityForItem,
   getCapytorioChestSlotCount,
   getCapytorioElectricPoleSpec,
   getCapytorioFootprint,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
+  getCapytorioItemStackSize,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachinePowerSupplyMw,
   getCapytorioSmeltSpec,
@@ -46,7 +49,9 @@ import {
   isCapytorioFluidId,
   isCapytorioFuelGenerator,
   isCapytorioFunctionalInserter,
+  isCapytorioHeatPipeToolId,
   isCapytorioPipeToolId,
+  isCapytorioReplaceableChestVariant,
   isCapytorioResearchLab,
   isCapytorioStorageChest,
   type CapytorioDirection,
@@ -66,6 +71,47 @@ import {
   type ElectricPoleNode,
   type SmartPoleDragSession,
 } from './capytorio/CapytorioElectricNetwork';
+import {
+  CapytorioHeatNetwork,
+  isCapytorioHeatMachineVariant,
+} from './capytorio/CapytorioHeatNetwork';
+import {
+  computeFactorio20BeaconTransmissionScale,
+  computeRecyclerSalvageOutputs,
+  decodeQualityItemKey,
+  encodeQualityItemKey,
+  getCapytorioQualityInfo,
+  getMaxUnlockedQuality,
+  normalizeCapytorioQuality,
+  rollCapytorioQualityUpgrade,
+  scaleModuleDeltaForQuality,
+  type CapytorioQualityId,
+} from './capytorio/CapytorioQualitySystem';
+import {
+  CapytorioCircuitNetwork,
+  type ArithmeticCombinatorConfig,
+  type CircuitWireColor,
+  type CircuitWireLink,
+  type ConstantCombinatorConfig,
+  type DeciderCombinatorConfig,
+  type EntityCircuitBehavior,
+  type SelectorCombinatorConfig,
+} from './capytorio/CapytorioCircuitNetwork';
+import {
+  CapytorioBotNetwork,
+  canPlaceEquipmentInGrid,
+  isLogisticChestVariant,
+  stepPersonalEquipmentGrid,
+  type ArmorVariantId,
+  type BotNetworkCallbacks,
+  type BotNetworkSnapshot,
+  type DeconstructionPlannerFilter,
+  type EquipmentItemId,
+  type LogisticChestConfig,
+  type PersonalEquipmentGridEffects,
+  type PersonalEquipmentGridState,
+  type UpgradePlannerMapping,
+} from './capytorio/CapytorioBotNetwork';
 import {
   CapytorioFluidNetwork,
   isValidOffshorePumpShoreline,
@@ -273,6 +319,7 @@ export const CAPYTORIO_BELT_SURFACE_Y = 0.28;
 export interface CapytorioBeltItem {
   uid?: number;
   item: CapytorioItemId;
+  quality?: CapytorioQualityId;
   progress: number; // 0..1 along tile direction (straight or curve arc)
   lane?: 0 | 1; // 0 = left track (-X local), 1 = right track (+X local)
   squish?: number; // Legacy field retained as 0 for save compatibility (items stay rigid on belts)
@@ -366,6 +413,7 @@ export interface CapytorioMachine {
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
   chestSlotLimit?: number | null;
+  manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
   integrity?: number; // 0..100 structural condition (restored by repair_pack)
   overclockTimer?: number; // Seconds of +20% maintenance tune-up boost from repair_pack
@@ -377,6 +425,22 @@ export interface CapytorioMachine {
   steamSupplyMw?: number;
   hasSteamConnection?: boolean;
   lastBoilerLoad01?: number;
+  quality?: CapytorioQualityId;
+  qualityLevel?: number;
+  recipeQuality?: CapytorioQualityId;
+  temperatureC?: number;
+  heatNeighborBonus?: number;
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
+  circuitBehavior?: EntityCircuitBehavior;
+  circuitEnabled?: boolean;
+  lampColorHex?: number;
+  logisticConfig?: LogisticChestConfig;
+  depleted?: boolean;
+  markedForDeconstruction?: boolean;
+  markedUpgradeVariant?: CapytorioItemId | null;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
   beltItems: CapytorioBeltItem[];
@@ -401,6 +465,7 @@ export interface CapytorioSerializedState {
   activeSurfaceId?: string;
   mapGen: CapytorioMapGenConfig;
   machines: Array<{
+    id?: number;
     type: CapytorioMachineType;
     variantItemId?: CapytorioItemId;
     tierMult?: number;
@@ -408,6 +473,8 @@ export interface CapytorioSerializedState {
     gz: number;
     dir: CapytorioDirection;
     recipeId?: CapytorioRecipeId;
+    recipeQuality?: CapytorioQualityId;
+    quality?: CapytorioQualityId;
     splitterInputPriority?: CapytorioSplitterPriority;
     splitterOutputPriority?: CapytorioSplitterPriority;
     splitterFilterItem?: CapytorioItemId | null;
@@ -415,21 +482,32 @@ export interface CapytorioSerializedState {
     inserterFilters?: CapytorioItemId[];
     inserterStackLimit?: number | null;
     chestSlotLimit?: number | null;
+    manualDepositHold?: boolean;
     modules?: CapytorioItemId[];
     integrity?: number;
     accumulatorEnergyMj?: number;
     fuelTimer?: number;
+    temperatureC?: number;
+    constantConfig?: ConstantCombinatorConfig;
+    arithmeticConfig?: ArithmeticCombinatorConfig;
+    deciderConfig?: DeciderCombinatorConfig;
+    selectorConfig?: SelectorCombinatorConfig;
+    circuitBehavior?: EntityCircuitBehavior;
+    logisticConfig?: LogisticChestConfig;
     fluidBoxes?: CapytorioFluidBoxState[];
     inputBuffer?: Partial<Record<CapytorioItemId, number>>;
     outputBuffer?: Partial<Record<CapytorioItemId, number>>;
     beltItems?: Array<{
       item: CapytorioItemId;
+      quality?: CapytorioQualityId;
       progress: number;
       lane?: 0 | 1;
       squish?: number;
       edgeProgress?: number;
     }>;
   }>;
+  circuitWires?: CircuitWireLink[];
+  equipmentGrid?: PersonalEquipmentGridState;
   spilledItems?: Array<{
     item: CapytorioItemId;
     lx: number;
@@ -520,6 +598,21 @@ export interface CapytorioInspectedMachineDetail {
   isResearchLab?: boolean;
   isFuelGenerator?: boolean;
   isElectricPole?: boolean;
+  quality?: CapytorioQualityId;
+  recipeQuality?: CapytorioQualityId;
+  temperatureC?: number;
+  heatNeighborBonus?: number;
+  heatLinkedReactors?: number;
+  heatOutputMw?: number;
+  circuitEnabled?: boolean;
+  lampColorHex?: number;
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
+  circuitBehavior?: EntityCircuitBehavior;
+  logisticConfig?: LogisticChestConfig;
+  circuitSignals?: Record<string, number>;
 }
 
 export type CapytorioTileInspectionKind =
@@ -654,6 +747,8 @@ export interface CapytorioUiSnapshot {
   selectedTool: string;
   selectedDir: CapytorioDirection;
   selectedRecipeId: CapytorioRecipeId;
+  selectedRecipeQuality?: CapytorioQualityId;
+  maxUnlockedQuality?: CapytorioQualityId;
   recentTools: string[];
   harvestedTreeCount: number;
   inspectedMachine: {
@@ -703,6 +798,7 @@ export interface CapytorioUiSnapshot {
   milestonesCompletedCount: number;
   spilledItemCount: number;
   beltEndSpillEnabled: boolean;
+  freeBuildMode: boolean;
   clipboard: {
     toolState: CapytorioClipboardToolState;
     selectionShape: CapytorioSelectionShape;
@@ -732,6 +828,10 @@ export interface CapytorioUiSnapshot {
     sourceLabel: string;
   } | null;
   mapGen: CapytorioMapGenConfig;
+  botNetwork?: BotNetworkSnapshot;
+  equipmentGrid?: PersonalEquipmentGridState;
+  equipmentEffects?: PersonalEquipmentGridEffects;
+  circuitWireCount?: number;
   craftingQueue: Array<{
     uid: number;
     kind: 'recipe';
@@ -968,35 +1068,41 @@ export interface CapytorioModuleModifiers {
   speedMult: number;
   powerMult: number;
   prodBonus: number;
+  qualityBonus: number;
 }
 
 const _moduleModScratch: CapytorioModuleModifiers = {
   speedMult: 1,
   powerMult: 1,
   prodBonus: 0,
+  qualityBonus: 0,
 };
 
+const _uraniumAcidReq: ReadonlyArray<{ fluid: CapytorioFluidId; amount: number }> = Object.freeze([
+  Object.freeze({ fluid: 'sulfuric_acid' as CapytorioFluidId, amount: 1 }),
+]);
+
+const _qualityDecodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
+
 export function isCapytorioModuleItem(itemId: string): boolean {
-  return (
-    itemId === 'speed_module' ||
-    itemId === 'speed_module_2' ||
-    itemId === 'efficiency_module' ||
-    itemId === 'efficiency_module_2' ||
-    itemId === 'productivity_module' ||
-    itemId === 'productivity_module_2'
-  );
+  return Object.prototype.hasOwnProperty.call(CAPYTORIO_MODULE_EFFECTS, itemId);
 }
 
 function accumulateSingleModuleEffect(
   modId: string,
   scale: number,
-  acc: CapytorioModuleModifiers
+  acc: CapytorioModuleModifiers,
+  quality: CapytorioQualityId = 'normal'
 ): void {
   const spec = CAPYTORIO_MODULE_EFFECTS[modId as CapytorioModuleId];
   if (!spec) return;
-  acc.speedMult += spec.speedDelta * scale;
-  acc.powerMult += spec.powerDelta * scale;
-  acc.prodBonus += spec.prodDelta * scale;
+  acc.speedMult += scaleModuleDeltaForQuality(spec.speedDelta, quality, false) * scale;
+  acc.powerMult += scaleModuleDeltaForQuality(spec.powerDelta, quality, true) * scale;
+  acc.prodBonus += scaleModuleDeltaForQuality(spec.prodDelta, quality, false) * scale;
+  const qDelta = spec.qualityDelta ?? 0;
+  if (qDelta !== 0) {
+    acc.qualityBonus += scaleModuleDeltaForQuality(qDelta, quality, false) * scale;
+  }
 }
 
 export class CapytorioFactoryEngine {
@@ -1029,6 +1135,7 @@ export class CapytorioFactoryEngine {
   public selectedTool: string = 'mine';
   public selectedDir: CapytorioDirection = 1; // East (+X) by default
   public selectedRecipeId: CapytorioRecipeId = getDefaultAssemblerRecipeId();
+  public selectedRecipeQuality: CapytorioQualityId = 'normal';
   public hoveredGx = 0;
   public hoveredGz = 0;
   public inspectedKey: string | null = null;
@@ -1063,9 +1170,73 @@ export class CapytorioFactoryEngine {
   private isReplayingHistory = false;
   public lastRotatedBeltKey: string | null = null;
 
-  // Power & Fluid networks (zero-allocation cached scalars updated every step)
+  // Power, Fluid, Heat, Circuit, Bot & Personal Equipment networks (zero-allocation cached scalars)
   public readonly electricNetwork = new CapytorioElectricNetwork();
   public readonly fluidNetwork = new CapytorioFluidNetwork();
+  public readonly heatNetwork = new CapytorioHeatNetwork();
+  public readonly circuitNetwork = new CapytorioCircuitNetwork();
+  public readonly botNetwork = new CapytorioBotNetwork();
+  public readonly equipmentGrid: PersonalEquipmentGridState = {
+    armorId: null,
+    modules: [],
+    storedEnergyMj: 0,
+  };
+  public readonly equipmentEffects: PersonalEquipmentGridEffects = {
+    gridWidth: 0,
+    gridHeight: 0,
+    powerGenKw: 0,
+    powerDrawKw: 0,
+    batteryCapacityMj: 0,
+    storedEnergyMj: 0,
+    walkSpeedMultiplier: 1.0,
+    beltImmunityActive: false,
+    personalRoboportBots: 0,
+    personalRoboportRadius: 0,
+  };
+  private readonly drawHeatForExchangerFn = (machineId: number, requestedMj: number): number =>
+    this.heatNetwork.drawHeatForExchanger(machineId, requestedMj);
+  private readonly botStepCallbacks: BotNetworkCallbacks = {
+    onBuildGhost: (ghost) => {
+      const res = this.placeMachine(ghost.toolId, ghost.gx, ghost.gz, ghost.dir, ghost.recipeId);
+      return res.ok;
+    },
+    onDeconstructMachine: (machineId) => {
+      for (const m of this.machines.values()) {
+        if (m.id === machineId) {
+          return this.demolishAt(m.gx, m.gz) !== null;
+        }
+      }
+      return false;
+    },
+    onUpgradeMachine: (machineId, toVariant) => {
+      for (const m of this.machines.values()) {
+        if (m.id === machineId) {
+          if (!this.freeBuildMode && this.getPocketItemCount(toVariant) < 1) return false;
+          const gx = m.gx;
+          const gz = m.gz;
+          const dir = m.dir;
+          const rec = m.recipeId;
+          if (this.canFastReplaceChestAt(gx, gz, toVariant)) {
+            return this.placeMachine(toVariant, gx, gz, dir, rec).ok;
+          }
+          if (this.demolishAt(gx, gz) !== null) {
+            return this.placeMachine(toVariant, gx, gz, dir, rec).ok;
+          }
+          return false;
+        }
+      }
+      return false;
+    },
+    onRepairMachine: (machineId) => {
+      for (const m of this.machines.values()) {
+        if (m.id === machineId) {
+          m.integrity = 100;
+          return true;
+        }
+      }
+      return false;
+    },
+  };
   public powerSupplyMw = 0;
   public powerDemandMw = 0;
   public powerEfficiency = 1.0;
@@ -1097,6 +1268,7 @@ export class CapytorioFactoryEngine {
   public configBeltSpeedMult = 1.0;
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
+  public freeBuildMode = false;
   public readonly spilledItems: CapytorioSpilledItem[] = [];
   private nextSpilledItemUid = 1;
 
@@ -1152,6 +1324,7 @@ export class CapytorioFactoryEngine {
       },
       allocateCraftQueueUid: () => this.nextCraftQueueUid++,
       isRecipeUnlocked: (recipeId) => this.isRecipeUnlocked(recipeId),
+      isFreeBuildMode: () => this.freeBuildMode,
       addPocketItem: (item, count) => this.addPocketItem(item, count),
       consumePocketItem: (item, count) => this.consumePocketItem(item, count),
       recordRecentTool: (toolId) => this.recordRecentTool(toolId),
@@ -1200,10 +1373,13 @@ export class CapytorioFactoryEngine {
         self.undoCutSnapshot = v;
       },
       allocateBlueprintUid: () => this.nextBlueprintUid++,
+      isFreeBuildMode: () => this.freeBuildMode,
       getMachineFootprint: (m) => this.getMachineFootprint(m),
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts) =>
         this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts),
+      canFastReplaceChestAt: (gx, gz, toolOrType) =>
+        this.canFastReplaceChestAt(gx, gz, toolOrType),
       findFirstOreInFootprint: (gx, gz, width, height) =>
         this.findFirstOreInFootprint(gx, gz, width, height),
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
@@ -1226,6 +1402,8 @@ export class CapytorioFactoryEngine {
       unlockedTechs: this.unlockedTechs,
       completedMilestones: this.completedMilestones,
       craftingQueue: this.craftingQueue,
+      circuitNetwork: this.circuitNetwork,
+      equipmentGrid: this.equipmentGrid,
       get recentTools() {
         return self.recentTools;
       },
@@ -1339,8 +1517,11 @@ export class CapytorioFactoryEngine {
         this.machineListDirty = true;
         this.powerDirty = true;
         this.fluidNetwork.markDirty();
+        this.heatNetwork.markDirty();
+        this.circuitNetwork.markDirty();
         this.ensureFluidNetworkSynced();
         this.recomputePowerMetrics();
+        stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
       },
     };
 
@@ -1427,6 +1608,19 @@ export class CapytorioFactoryEngine {
       }
     }
     return true;
+  }
+
+  public canFastReplaceChestAt(gx: number, gz: number, toolOrType: string): boolean {
+    const resolved = resolveCapytorioPlaceableSpec(toolOrType);
+    if (!resolved || !isCapytorioReplaceableChestVariant(resolved.id)) return false;
+    const existing = this.getMachineAt(gx, gz);
+    if (!existing) return false;
+    const existingVariant =
+      existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
+    return (
+      isCapytorioReplaceableChestVariant(existingVariant) &&
+      existingVariant !== resolved.id
+    );
   }
 
   private readonly ejectCoordsScratch: MachineFrontEjectCoords = {
@@ -1574,8 +1768,16 @@ export class CapytorioFactoryEngine {
     this.selectedTool = 'mine';
     this.selectedDir = 1;
     this.selectedRecipeId = getDefaultAssemblerRecipeId();
+    this.selectedRecipeQuality = 'normal';
     this.heroSplitterRideId = -1;
     this.heroSplitterRideSide = 0;
+    this.heatNetwork.markDirty();
+    this.circuitNetwork.clearAllWires();
+    this.botNetwork.clearGhosts();
+    this.equipmentGrid.armorId = null;
+    this.equipmentGrid.modules.length = 0;
+    this.equipmentGrid.storedEnergyMj = 0;
+    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     this.machineListDirty = true;
     this.recomputePowerMetrics();
   }
@@ -1584,16 +1786,25 @@ export class CapytorioFactoryEngine {
     return this.recentTools.slice(0, MAX_RECENT_CAPYTORIO_TOOLS);
   }
 
-  public recordRecentTool(toolId: string): void {
+  public recordRecentTool(toolId: string, allowNonPlaceable: boolean = false): void {
     const resolved = resolveCapytorioPlaceableSpec(toolId);
-    if (!resolved) return;
-    const canonical = resolved.id;
+    const canonical = resolved
+      ? resolved.id
+      : allowNonPlaceable &&
+          !isCapytorioFluidId(toolId) &&
+          Boolean(CAPYTORIO_ITEM_CATALOG[toolId as CapytorioItemId])
+        ? toolId
+        : null;
+    if (!canonical) return;
     if (this.recentTools[0] === canonical && this.recentTools.length === MAX_RECENT_CAPYTORIO_TOOLS) {
       return;
     }
     const next: string[] = [canonical];
     for (let i = 0; i < this.recentTools.length && next.length < MAX_RECENT_CAPYTORIO_TOOLS; i++) {
-      const existing = resolveCapytorioPlaceableSpec(this.recentTools[i])?.id;
+      const raw = this.recentTools[i];
+      const existing =
+        resolveCapytorioPlaceableSpec(raw)?.id ??
+        (!isCapytorioFluidId(raw) && CAPYTORIO_ITEM_CATALOG[raw as CapytorioItemId] ? raw : null);
       if (existing && existing !== canonical && !next.includes(existing)) {
         next.push(existing);
       }
@@ -1613,10 +1824,15 @@ export class CapytorioFactoryEngine {
       return true;
     }
     const resolved = resolveCapytorioPlaceableSpec(toolId);
-    if (!resolved) return false;
-    this.selectedTool = resolved.id;
+    const canonical = resolved
+      ? resolved.id
+      : !isCapytorioFluidId(toolId) && Boolean(CAPYTORIO_ITEM_CATALOG[toolId as CapytorioItemId])
+        ? toolId
+        : null;
+    if (!canonical) return false;
+    this.selectedTool = canonical;
     if (promoteToRecent) {
-      this.recordRecentTool(resolved.id);
+      this.recordRecentTool(canonical, true);
     }
     return true;
   }
@@ -1734,8 +1950,19 @@ export class CapytorioFactoryEngine {
   public isRecipeUnlocked(recipeId: CapytorioRecipeId): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
     if (!rec) return false;
+    if (this.freeBuildMode) return true;
     if (rec.unlockedByDefault) return true;
     return rec.requiredTechId ? this.unlockedTechs.has(rec.requiredTechId) : true;
+  }
+
+  public grantFreePocketItem(itemId: CapytorioItemId, count: number = 10): boolean {
+    if (!this.freeBuildMode || !itemId || isCapytorioFluidId(itemId)) return false;
+    const safeCount = Math.max(1, Math.min(500, Math.round(count)));
+    this.addPocketItem(itemId, safeCount);
+    if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[itemId]) {
+      this.recordRecentTool(itemId);
+    }
+    return true;
   }
 
   public isTechAvailable(techId: CapytorioTechId): boolean {
@@ -1826,7 +2053,9 @@ export class CapytorioFactoryEngine {
 
   public canAffordPocketRecipe(recipeId: CapytorioRecipeId): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
-    if (!rec || !rec.pocketCraftable || !this.isRecipeUnlocked(recipeId)) return false;
+    if (!rec) return false;
+    if (this.freeBuildMode) return true;
+    if (!rec.pocketCraftable || !this.isRecipeUnlocked(recipeId)) return false;
     for (let i = 0; i < rec.ingredients.length; i++) {
       const ing = rec.ingredients[i];
       if (this.getPocketItemCount(ing.item) < ing.count) return false;
@@ -1837,6 +2066,16 @@ export class CapytorioFactoryEngine {
   public pocketCraftRecipe(recipeId: CapytorioRecipeId, batches: number = 1): boolean {
     const rec = RECIPE_BY_ID.get(recipeId);
     if (!rec || batches < 1) return false;
+    if (this.freeBuildMode) {
+      const safeBatches = Math.max(1, Math.min(50, Math.floor(batches)));
+      const totalOut = Math.max(1, rec.resultCount) * safeBatches;
+      this.addPocketItem(rec.result, totalOut);
+      this.totalProduced += totalOut;
+      if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
+        this.recordRecentTool(rec.result);
+      }
+      return true;
+    }
     let craftedAny = false;
     for (let b = 0; b < batches; b++) {
       if (!this.canAffordPocketRecipe(recipeId)) break;
@@ -1947,6 +2186,115 @@ export class CapytorioFactoryEngine {
         }
         return { ok: false, reason: 'Not enough room to rotate this building here' };
       }
+      const isReplacingChest =
+        isCapytorioReplaceableChestVariant(variantItemId) &&
+        isCapytorioReplaceableChestVariant(existingVariant);
+      if (isReplacingChest) {
+        if (!this.freeBuildMode) {
+          const itemQty = this.getPocketItemCount(resolved.id);
+          if (itemQty > 0) {
+            this.consumePocketItem(resolved.id, 1);
+          } else {
+            let autoCrafted = false;
+            for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+              const rec = CAPYTORIO_RECIPES[i];
+              if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+                autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+                if (autoCrafted) {
+                  this.consumePocketItem(resolved.id, 1);
+                }
+                break;
+              }
+            }
+            if (!autoCrafted) {
+              return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+            }
+          }
+          // Friendly 100% refund of the replaced chest into the player's pocket
+          this.addPocketItem(existingVariant, 1);
+        }
+
+        const beforeSnap = this.snapshotMachineForUndo(existingAnchor);
+        const oldSpec = resolveCapytorioPlaceableSpec(existingVariant);
+        existingAnchor.variantItemId = variantItemId;
+        existingAnchor.tierMult = resolved.tierMult;
+
+        const newMaxSlots = getCapytorioChestSlotCount(variantItemId);
+        if (typeof existingAnchor.chestSlotLimit === 'number') {
+          if (existingAnchor.chestSlotLimit >= newMaxSlots) {
+            existingAnchor.chestSlotLimit = null;
+          } else {
+            existingAnchor.chestSlotLimit = Math.max(1, Math.round(existingAnchor.chestSlotLimit));
+          }
+        }
+
+        // Preserve stored items in-place; if downsizing (e.g., Steel 48 -> Wooden 16),
+        // safely refund any excess stacks to the player's pocket so zero items are lost.
+        let remainingSlots = newMaxSlots;
+        for (const [rawId, rawQty] of Object.entries(existingAnchor.outputBuffer) as Array<
+          [CapytorioItemId, number]
+        >) {
+          const qty = Math.max(0, Math.floor(rawQty ?? 0));
+          if (qty <= 0) {
+            delete existingAnchor.outputBuffer[rawId];
+            continue;
+          }
+          const stackSize = getCapytorioItemStackSize(rawId);
+          const maxFit = remainingSlots * stackSize;
+          if (qty <= maxFit) {
+            remainingSlots -= Math.ceil(qty / stackSize);
+          } else {
+            const overflow = qty - maxFit;
+            if (maxFit > 0) {
+              existingAnchor.outputBuffer[rawId] = maxFit;
+              remainingSlots = 0;
+            } else {
+              delete existingAnchor.outputBuffer[rawId];
+            }
+            if (overflow > 0) {
+              this.addPocketItem(rawId, overflow);
+            }
+          }
+        }
+
+        // Preserve compatible logistic settings when swapping between logistic chests,
+        // and clear logisticConfig when swapping to a standard wooden/iron/steel chest.
+        if (!isLogisticChestVariant(variantItemId)) {
+          existingAnchor.logisticConfig = undefined;
+        } else if (existingAnchor.logisticConfig) {
+          const keepsRequests =
+            variantItemId === 'requester_chest' || variantItemId === 'buffer_chest';
+          const keepsStorageFilter = variantItemId === 'storage_chest';
+          existingAnchor.logisticConfig = {
+            requests: keepsRequests ? existingAnchor.logisticConfig.requests : undefined,
+            requestFromBuffers:
+              variantItemId === 'requester_chest'
+                ? existingAnchor.logisticConfig.requestFromBuffers
+                : undefined,
+            trashUnrequested: keepsRequests
+              ? existingAnchor.logisticConfig.trashUnrequested
+              : undefined,
+            storageFilter: keepsStorageFilter
+              ? existingAnchor.logisticConfig.storageFilter
+              : undefined,
+          };
+        }
+
+        this.machineListDirty = true;
+        this.topologyRevision++;
+        this.circuitNetwork.markDirty();
+        this.inspectedKey = key;
+        this.inspectedTile = { gx, gz };
+        this.recordRecentTool(resolved.id);
+        this.recordHistoryDelta(
+          `Replace ${oldSpec?.shortName ?? existingVariant} -> ${resolved.shortName}`,
+          gx,
+          gz,
+          beforeSnap,
+          this.snapshotMachineForUndo(existingAnchor)
+        );
+        return { ok: true, machine: existingAnchor };
+      }
       if (!(allowReplaceBelts && existingAnchor.type === 'belt')) {
         return { ok: false, reason: 'Tile already occupied — Right-click or press X to demolish first' };
       }
@@ -2038,23 +2386,25 @@ export class CapytorioFactoryEngine {
       return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
     }
 
-    const itemQty = this.getPocketItemCount(resolved.id);
-    if (itemQty > 0) {
-      this.consumePocketItem(resolved.id, 1);
-    } else {
-      let autoCrafted = false;
-      for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
-        const rec = CAPYTORIO_RECIPES[i];
-        if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
-          autoCrafted = this.pocketCraftRecipe(rec.id, 1);
-          if (autoCrafted) {
-            this.consumePocketItem(resolved.id, 1);
+    if (!this.freeBuildMode) {
+      const itemQty = this.getPocketItemCount(resolved.id);
+      if (itemQty > 0) {
+        this.consumePocketItem(resolved.id, 1);
+      } else {
+        let autoCrafted = false;
+        for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+          const rec = CAPYTORIO_RECIPES[i];
+          if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+            autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+            if (autoCrafted) {
+              this.consumePocketItem(resolved.id, 1);
+            }
+            break;
           }
-          break;
         }
-      }
-      if (!autoCrafted) {
-        return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+        if (!autoCrafted) {
+          return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+        }
       }
     }
 
@@ -2172,6 +2522,7 @@ export class CapytorioFactoryEngine {
       inserterFilters: baseType === 'inserter' ? [] : undefined,
       inserterStackLimit: null,
       chestSlotLimit: baseType === 'chest' ? null : undefined,
+      recipeQuality: baseType === 'assembler' ? this.selectedRecipeQuality : undefined,
       inputBuffer: {},
       outputBuffer: {},
       beltItems: [],
@@ -2180,6 +2531,8 @@ export class CapytorioFactoryEngine {
     this.registerMachineOccupancy(machine);
     this.machineListDirty = true;
     this.topologyRevision++;
+    this.heatNetwork.markDirty();
+    this.circuitNetwork.markDirty();
     this.inspectedKey = key;
     this.inspectedTile = { gx, gz };
     this.score += 10;
@@ -2229,6 +2582,7 @@ export class CapytorioFactoryEngine {
       }
     }
     this.topologyRevision++;
+    this.heatNetwork.markDirty();
     if (m.type === 'belt') {
       const beltAnchorKey = tileKey(m.gx, m.gz);
       this.lastRotatedBeltKey = beltAnchorKey;
@@ -2411,6 +2765,9 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineInputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.variantItemId === 'nuclear_reactor') {
+      return 50;
+    }
     if (m.type === 'assembler') {
       const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
       return Math.max(1, rec?.ingredients.length ?? 1) * CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
@@ -2430,6 +2787,7 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineOutputCapacity(m: CapytorioMachine): number | undefined {
+    if (m.variantItemId === 'nuclear_reactor') return 50;
     if (m.type === 'assembler') return CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
     if (m.type === 'furnace') return CAPYTORIO_FURNACE_OUTPUT_CAP;
     if (m.type === 'drill' && m.variantItemId !== 'offshore_pump') return CAPYTORIO_DRILL_OUTPUT_CAP;
@@ -2445,12 +2803,16 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineModuleSlotLimit(m: CapytorioMachine): number {
-    if (m.variantItemId === 'beacon' || m.variantItemId === 'rocket_silo') return 4;
+    const v = m.variantItemId;
+    if (v === 'beacon') return 2;
+    if (v === 'rocket_silo' || v === 'recycler' || v === 'assembling_machine_3') return 4;
+    if (v === 'electric_mining_drill' || v === 'oil_refinery' || v === 'chemical_plant') return 3;
+    if (v === 'stone_furnace' || v === 'steel_furnace' || v === 'burner_mining_drill') return 0;
     if (
       m.type === 'assembler' ||
       m.type === 'furnace' ||
-      (m.type === 'drill' && m.variantItemId !== 'offshore_pump') ||
-      (m.type === 'lab' && m.variantItemId !== 'radar')
+      (m.type === 'drill' && v !== 'offshore_pump') ||
+      (m.type === 'lab' && v !== 'radar')
     ) {
       return 2;
     }
@@ -2469,6 +2831,12 @@ export class CapytorioFactoryEngine {
     if (!m) {
       return { ok: false, reason: 'No building at target tile' };
     }
+    if (
+      m.variantItemId === 'beacon' &&
+      (moduleItemId.startsWith('productivity_') || moduleItemId.startsWith('quality_'))
+    ) {
+      return { ok: false, reason: 'Beacons only accept Speed and Efficiency modules' };
+    }
     const limit = this.getMachineModuleSlotLimit(m);
     if (limit <= 0) {
       return { ok: false, reason: 'This building does not accept upgrade modules' };
@@ -2477,10 +2845,12 @@ export class CapytorioFactoryEngine {
     if (m.modules.length >= limit) {
       return { ok: false, reason: `All ${limit} module slots are full` };
     }
-    if (this.getPocketItemCount(moduleItemId) < 1) {
-      return { ok: false, reason: `No ${getCapytorioItemMeta(moduleItemId).name} in pocket` };
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount(moduleItemId) < 1) {
+        return { ok: false, reason: `No ${getCapytorioItemMeta(moduleItemId).name} in pocket` };
+      }
+      this.consumePocketItem(moduleItemId, 1);
     }
-    this.consumePocketItem(moduleItemId, 1);
     m.modules.push(moduleItemId);
     this.powerDirty = true;
     this.topologyRevision++;
@@ -2502,40 +2872,57 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Computes combined speed, power, and productivity modifiers for a machine from its
-   * socketed modules, nearby placed Beacons (within 6 tiles), and maintenance overclock.
+   * Computes combined speed, power, productivity, and quality modifiers for a machine from its
+   * Quality tier, socketed modules, nearby placed Beacons (Factorio 2.0 diminishing returns
+   * `1.5 / sqrt(n)`), and maintenance overclock.
    * Writes into `out` with zero heap allocations when supplied.
    */
   public computeMachineModuleModifiers(
     m: CapytorioMachine,
-    out: CapytorioModuleModifiers = { speedMult: 1, powerMult: 1, prodBonus: 0 }
+    out: CapytorioModuleModifiers = { speedMult: 1, powerMult: 1, prodBonus: 0, qualityBonus: 0 }
   ): CapytorioModuleModifiers {
     out.speedMult = 1.0;
     out.powerMult = 1.0;
     out.prodBonus = 0.0;
+    out.qualityBonus = 0.0;
 
+    const machineQuality = normalizeCapytorioQuality(m.quality);
     if (m.modules && m.modules.length > 0) {
       for (let i = 0; i < m.modules.length; i++) {
-        accumulateSingleModuleEffect(m.modules[i], 1.0, out);
+        accumulateSingleModuleEffect(m.modules[i], 1.0, out, machineQuality);
       }
     }
 
-    // Apply aura from nearby placed Beacons using O(beacons) pre-indexed list
+    // Apply aura from nearby placed Beacons using Factorio 2.0 1.5/sqrt(n) profile (zero alloc)
     if (m.variantItemId !== 'beacon' && this.getMachineModuleSlotLimit(m) > 0) {
       this.ensureMachineList();
       const rangeSq = CAPYTORIO_BEACON_SPEC.rangeTiles * CAPYTORIO_BEACON_SPEC.rangeTiles;
+      let affectingBeacons = 0;
       for (let i = 0; i < this.beaconStepList.length; i++) {
         const other = this.beaconStepList[i];
+        if (!other.modules || other.modules.length === 0) continue;
         const dx = other.gx - m.gx;
         const dz = other.gz - m.gz;
         if (dx * dx + dz * dz <= rangeSq) {
-          out.speedMult += CAPYTORIO_BEACON_SPEC.baseSpeedBonus;
-          if (other.modules && other.modules.length > 0) {
+          affectingBeacons++;
+        }
+      }
+      if (affectingBeacons > 0) {
+        for (let i = 0; i < this.beaconStepList.length; i++) {
+          const other = this.beaconStepList[i];
+          if (!other.modules || other.modules.length === 0) continue;
+          const dx = other.gx - m.gx;
+          const dz = other.gz - m.gz;
+          if (dx * dx + dz * dz <= rangeSq) {
+            const beaconScale = computeFactorio20BeaconTransmissionScale(
+              affectingBeacons,
+              normalizeCapytorioQuality(other.quality)
+            );
             for (let j = 0; j < other.modules.length; j++) {
               const bMod = other.modules[j];
-              // Beacons transmit speed & efficiency (canonical Factorio rule)
+              // Beacons transmit speed & efficiency only (canonical Factorio 2.0/2.1 rule)
               if (bMod.startsWith('speed_') || bMod.startsWith('efficiency_')) {
-                accumulateSingleModuleEffect(bMod, CAPYTORIO_BEACON_SPEC.transmissionEfficiency, out);
+                accumulateSingleModuleEffect(bMod, beaconScale, out, normalizeCapytorioQuality(other.quality));
               }
             }
           }
@@ -2547,10 +2934,200 @@ export class CapytorioFactoryEngine {
       out.speedMult += 0.2;
     }
 
-    if (out.speedMult < 0.25) out.speedMult = 0.25;
-    if (out.powerMult < 0.2) out.powerMult = 0.2;
+    // Machine quality multiplies effective crafting/mining speed by +30%/level (level 0,1,2,3,5)
+    const qualitySpeedMult = getCapytorioQualityInfo(machineQuality).statMultiplier;
+    out.speedMult *= qualitySpeedMult;
+
+    if (out.speedMult < 0.2) out.speedMult = 0.2;
+    if (out.powerMult < 0.2) out.powerMult = 0.2; // Factorio -80% power floor
     if (out.prodBonus < 0) out.prodBonus = 0;
+    if (out.prodBonus > 3.0) out.prodBonus = 3.0; // Factorio 2.0 +300% productivity cap
+    if (out.qualityBonus < 0) out.qualityBonus = 0;
+    if (out.qualityBonus > 1.0) out.qualityBonus = 1.0;
     return out;
+  }
+
+  public setSelectedRecipeQuality(quality: CapytorioQualityId): void {
+    this.selectedRecipeQuality = normalizeCapytorioQuality(quality);
+  }
+
+  public setMachineRecipeQualityAt(gx: number, gz: number, quality: CapytorioQualityId): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.type !== 'assembler') return false;
+    m.recipeQuality = normalizeCapytorioQuality(quality);
+    return true;
+  }
+
+  public connectCircuitWireAt(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color: CircuitWireColor
+  ): boolean {
+    const a = this.getMachineAt(gxA, gzA);
+    const b = this.getMachineAt(gxB, gzB);
+    if (!a || !b || a.id === b.id) return false;
+    const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
+    if (dist > 32) return false;
+    const ok = this.circuitNetwork.connectWire(a.id, b.id, color);
+    if (ok) this.topologyRevision++;
+    return ok;
+  }
+
+  public disconnectCircuitWireAt(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    color: CircuitWireColor
+  ): boolean {
+    const a = this.getMachineAt(gxA, gzA);
+    const b = this.getMachineAt(gxB, gzB);
+    if (!a || !b) return false;
+    const ok = this.circuitNetwork.disconnectWire(a.id, b.id, color);
+    if (ok) this.topologyRevision++;
+    return ok;
+  }
+
+  public setMachineCircuitConfigAt(
+    gx: number,
+    gz: number,
+    patch: {
+      constantConfig?: ConstantCombinatorConfig;
+      arithmeticConfig?: ArithmeticCombinatorConfig;
+      deciderConfig?: DeciderCombinatorConfig;
+      selectorConfig?: SelectorCombinatorConfig;
+      circuitBehavior?: EntityCircuitBehavior;
+    }
+  ): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return false;
+    if (patch.constantConfig !== undefined) m.constantConfig = patch.constantConfig;
+    if (patch.arithmeticConfig !== undefined) m.arithmeticConfig = patch.arithmeticConfig;
+    if (patch.deciderConfig !== undefined) m.deciderConfig = patch.deciderConfig;
+    if (patch.selectorConfig !== undefined) m.selectorConfig = patch.selectorConfig;
+    if (patch.circuitBehavior !== undefined) m.circuitBehavior = patch.circuitBehavior;
+    this.circuitNetwork.markDirty();
+    this.topologyRevision++;
+    return true;
+  }
+
+  public setLogisticChestConfigAt(gx: number, gz: number, config: LogisticChestConfig): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return false;
+    m.logisticConfig = config;
+    this.topologyRevision++;
+    return true;
+  }
+
+  public applyDeconstructionPlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    filter?: DeconstructionPlannerFilter
+  ): number {
+    this.ensureMachineList();
+    return this.botNetwork.applyDeconstructionPlanner(
+      this.machineStepList,
+      Math.min(minGx, maxGx),
+      Math.min(minGz, maxGz),
+      Math.max(minGx, maxGx),
+      Math.max(minGz, maxGz),
+      filter
+    );
+  }
+
+  public applyUpgradePlanner(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    mappings: ReadonlyArray<UpgradePlannerMapping>
+  ): number {
+    this.ensureMachineList();
+    return this.botNetwork.applyUpgradePlanner(
+      this.machineStepList,
+      Math.min(minGx, maxGx),
+      Math.min(minGz, maxGz),
+      Math.max(minGx, maxGx),
+      Math.max(minGz, maxGz),
+      mappings
+    );
+  }
+
+  public equipArmor(armorId: ArmorVariantId | null): boolean {
+    if (armorId === null) {
+      if (this.equipmentGrid.armorId) {
+        this.addPocketItem(this.equipmentGrid.armorId, 1);
+      }
+      for (let i = 0; i < this.equipmentGrid.modules.length; i++) {
+        this.addPocketItem(this.equipmentGrid.modules[i].id, 1);
+      }
+      this.equipmentGrid.armorId = null;
+      this.equipmentGrid.modules.length = 0;
+      this.equipmentGrid.storedEnergyMj = 0;
+      stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+      return true;
+    }
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount(armorId) < 1) return false;
+      this.consumePocketItem(armorId, 1);
+    }
+    if (this.equipmentGrid.armorId) {
+      this.addPocketItem(this.equipmentGrid.armorId, 1);
+    }
+    // Refund any modules that no longer fit if swapping to a smaller grid
+    const prevModules = this.equipmentGrid.modules.splice(0);
+    this.equipmentGrid.armorId = armorId;
+    for (let i = 0; i < prevModules.length; i++) {
+      const mod = prevModules[i];
+      if (canPlaceEquipmentInGrid(this.equipmentGrid, mod.id, mod.x, mod.y)) {
+        this.equipmentGrid.modules.push(mod);
+      } else {
+        this.addPocketItem(mod.id, 1);
+      }
+    }
+    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    return true;
+  }
+
+  public installEquipmentModule(
+    moduleId: EquipmentItemId,
+    x: number,
+    y: number,
+    quality?: CapytorioQualityId
+  ): boolean {
+    if (!canPlaceEquipmentInGrid(this.equipmentGrid, moduleId, x, y)) return false;
+    if (!this.freeBuildMode) {
+      const key = encodeQualityItemKey(moduleId, quality);
+      if (this.getPocketItemCount(key) < 1) return false;
+      this.consumePocketItem(key, 1);
+    }
+    this.equipmentGrid.modules.push({ id: moduleId, x, y, quality: normalizeCapytorioQuality(quality) });
+    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    return true;
+  }
+
+  public removeEquipmentModule(x: number, y: number): EquipmentItemId | null {
+    const idx = this.equipmentGrid.modules.findIndex((m) => m.x === x && m.y === y);
+    if (idx < 0) return null;
+    const [removed] = this.equipmentGrid.modules.splice(idx, 1);
+    if (removed) {
+      this.addPocketItem(encodeQualityItemKey(removed.id, removed.quality), 1);
+      stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+      return removed.id;
+    }
+    return null;
+  }
+
+  public getHeroWalkSpeedMultiplierFromEquipment(): number {
+    return this.equipmentEffects.walkSpeedMultiplier || 1.0;
+  }
+
+  public isHeroBeltImmune(): boolean {
+    return this.equipmentEffects.beltImmunityActive;
   }
 
   public damageMachineAt(gx: number, gz: number, amount: number): number {
@@ -2570,12 +3147,14 @@ export class CapytorioFactoryEngine {
     if (!m) {
       return { ok: false, reason: 'No building at target tile to repair', restored: 0, overclockSec: 0 };
     }
-    if (this.getPocketItemCount('repair_pack') < 1) {
-      return { ok: false, reason: 'Craft a Repair Pack first', restored: 0, overclockSec: 0 };
+    if (!this.freeBuildMode) {
+      if (this.getPocketItemCount('repair_pack') < 1) {
+        return { ok: false, reason: 'Craft a Repair Pack first', restored: 0, overclockSec: 0 };
+      }
+      this.consumePocketItem('repair_pack', 1);
     }
     const prev = m.integrity ?? 100;
     const restored = Math.max(0, 100 - prev);
-    this.consumePocketItem('repair_pack', 1);
     m.integrity = 100;
     m.overclockTimer = 30.0;
     this.score += 10;
@@ -2735,6 +3314,8 @@ export class CapytorioFactoryEngine {
     }
     this.unregisterMachineOccupancy(m);
     this.machines.delete(anchorKey);
+    this.circuitNetwork.removeMachineWires(m.id);
+    this.heatNetwork.markDirty();
     if (this.inspectedKey === anchorKey) this.inspectedKey = null;
     if (this.lastRotatedBeltKey === anchorKey) this.lastRotatedBeltKey = null;
     if (this.inspectedTile && this.inspectedTile.gx === gx && this.inspectedTile.gz === gz) {
@@ -2797,7 +3378,9 @@ export class CapytorioFactoryEngine {
     const resolvedDrag = resolveCapytorioPlaceableSpec(toolOrType);
     const allowReplaceBelts =
       resolvedDrag?.baseType === 'splitter' || resolvedDrag?.baseType === 'tunnel';
+    const canReplaceChest = this.canFastReplaceChestAt(gx, gz, toolOrType);
     if (
+      !canReplaceChest &&
       !this.canFootprintFit(
         gx,
         gz,
@@ -3057,7 +3640,9 @@ export class CapytorioFactoryEngine {
               const candEz = step.gz + backDz * span;
               const candM = this.getMachineAt(candEx, candEz);
               if (candM && candM.type === 'belt' && candM.dir === targetDir) {
-                const ugStock = this.getPocketItemCount(beltJumpMap.undergroundToolId);
+                const ugStock = this.freeBuildMode
+                  ? 999
+                  : this.getPocketItemCount(beltJumpMap.undergroundToolId);
                 const ugAvailable =
                   ugStock >= 2
                     ? ugStock
@@ -3235,6 +3820,7 @@ export class CapytorioFactoryEngine {
     let flowDir = resolveFlowDir(travelDir);
 
     const ensureStock = (): boolean => {
+      if (this.freeBuildMode) return true;
       if (this.getPocketItemCount(session.toolId) > 0) return true;
       if (!session.autoCraft) return false;
       return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
@@ -3512,7 +4098,7 @@ export class CapytorioFactoryEngine {
   }
 
   public isPipeToolSelected(): boolean {
-    return isCapytorioPipeToolId(this.selectedTool);
+    return isCapytorioPipeToolId(this.selectedTool) || isCapytorioHeatPipeToolId(this.selectedTool);
   }
 
   /**
@@ -3538,21 +4124,22 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Starts a Factorio-style smart pipeline drag session for `Pipe`, automatically
-   * interpolating orthogonal L-paths and jumping obstacles with `Pipe to ground`
-   * (up to 10 tiles center-to-center) when `>= 2` underground pipes are in stock.
+   * Starts a Factorio-style smart pipeline drag session for `Pipe` (auto-jumping obstacles with
+   * `Pipe to ground`) or `Heat pipe` (laying continuous 4-connected orthogonal thermal lines).
    */
   public createSmartPipeDragSession(
     toolId: string,
     startGx: number,
     startGz: number
   ): SmartPipeDragSession | null {
-    const mapping = resolveSmartDragUndergroundMapping(toolId);
-    if (!mapping || mapping.kind !== 'pipe') return null;
+    const isHeatPipe = toolId === 'heat_pipe';
+    const mapping = isHeatPipe ? null : resolveSmartDragUndergroundMapping(toolId);
+    if (!isHeatPipe && (!mapping || mapping.kind !== 'pipe')) return null;
 
+    const straightToolId: CapytorioItemId = isHeatPipe ? 'heat_pipe' : mapping!.straightToolId;
     const session: SmartPipeDragSession = {
-      toolId: mapping.straightToolId,
-      undergroundToolId: mapping.undergroundToolId,
+      toolId: straightToolId,
+      undergroundToolId: isHeatPipe ? null : mapping!.undergroundToolId,
       lastGx: startGx,
       lastGz: startGz,
       lastPlacedGx: null,
@@ -3569,6 +4156,36 @@ export class CapytorioFactoryEngine {
     };
 
     const existing = this.getMachineAt(startGx, startGz);
+    if (isHeatPipe) {
+      if (existing && existing.variantItemId === 'heat_pipe') {
+        session.lastPlacedGx = startGx;
+        session.lastPlacedGz = startGz;
+        session.lastPlacedWasThisDrag = false;
+        return session;
+      }
+      if (
+        existing &&
+        (existing.variantItemId === 'nuclear_reactor' ||
+          existing.variantItemId === 'heating_tower' ||
+          existing.variantItemId === 'heat_exchanger')
+      ) {
+        // Allow starting a drag directly on a reactor/tower/exchanger and pulling a heat pipe line outward
+        return session;
+      }
+      if (this.canFootprintFit(startGx, startGz, 1, 1)) {
+        this.ensureAutoCraftSmartDragStock('heat_pipe', 1);
+      }
+      const res = this.placeMachine('heat_pipe', startGx, startGz, this.selectedDir);
+      if (res.ok) {
+        session.lastPlacedGx = startGx;
+        session.lastPlacedGz = startGz;
+        session.lastPlacedWasThisDrag = true;
+        session.placedCount = 1;
+        session.placedTileKeys.add(tileKey(startGx, startGz));
+      }
+      return session;
+    }
+
     if (existing && (existing.variantItemId === 'pipe' || existing.variantItemId === 'pipe_to_ground')) {
       session.lastPlacedGx = startGx;
       session.lastPlacedGz = startGz;
@@ -3587,10 +4204,10 @@ export class CapytorioFactoryEngine {
           0
         ).ok
       ) {
-        this.ensureAutoCraftSmartDragStock(mapping.straightToolId, 1);
+        this.ensureAutoCraftSmartDragStock(straightToolId, 1);
       }
     }
-    const res = this.placeMachine(mapping.straightToolId, startGx, startGz, this.selectedDir);
+    const res = this.placeMachine(straightToolId, startGx, startGz, this.selectedDir);
     if (res.ok) {
       session.lastPlacedGx = startGx;
       session.lastPlacedGz = startGz;
@@ -3615,8 +4232,9 @@ export class CapytorioFactoryEngine {
     if (targetGx === session.lastGx && targetGz === session.lastGz) {
       return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
     }
-    const mapping = resolveSmartDragUndergroundMapping(session.toolId);
-    if (!mapping) {
+    const isHeatPipe = session.toolId === 'heat_pipe';
+    const mapping = isHeatPipe ? null : resolveSmartDragUndergroundMapping(session.toolId);
+    if (!isHeatPipe && !mapping) {
       return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
     }
 
@@ -3636,9 +4254,9 @@ export class CapytorioFactoryEngine {
       const existing = this.getMachineAt(step.gx, step.gz);
       const tileWater = isCapytorioWaterTerrain(sampleCapytorioTerrain(step.gx, step.gz));
 
-      // Check whether this tile is blocked (non-empty, water, or would cause a fluid-mix conflict)
+      // Check whether this tile is blocked (non-empty, water, or fluid-mix conflict for fluid pipes)
       let isBlocked = Boolean(existing) || tileWater;
-      if (!isBlocked) {
+      if (!isBlocked && !isHeatPipe) {
         this.ensureFluidNetworkSynced();
         const mix = this.fluidNetwork.checkFluidMixingForPlacement(
           'chest',
@@ -3651,24 +4269,26 @@ export class CapytorioFactoryEngine {
       }
 
       if (isBlocked) {
-        // Track straight obstacle run from last placed pipe
-        if (
-          session.pendingObstacleStartGx === null &&
-          session.lastPlacedGx !== null &&
-          session.lastPlacedGz !== null
-        ) {
-          session.pendingObstacleStartGx = session.lastPlacedGx;
-          session.pendingObstacleStartGz = session.lastPlacedGz;
-          session.pendingObstacleDir = step.travelDir;
-          session.pendingObstacleLength = 1;
-        } else if (session.pendingObstacleDir === step.travelDir) {
-          session.pendingObstacleLength++;
-        } else {
-          // Turned while inside an obstacle — cancel pending straight jump
-          session.pendingObstacleStartGx = null;
-          session.pendingObstacleStartGz = null;
-          session.pendingObstacleDir = null;
-          session.pendingObstacleLength = 0;
+        if (!isHeatPipe) {
+          // Track straight obstacle run from last placed fluid pipe
+          if (
+            session.pendingObstacleStartGx === null &&
+            session.lastPlacedGx !== null &&
+            session.lastPlacedGz !== null
+          ) {
+            session.pendingObstacleStartGx = session.lastPlacedGx;
+            session.pendingObstacleStartGz = session.lastPlacedGz;
+            session.pendingObstacleDir = step.travelDir;
+            session.pendingObstacleLength = 1;
+          } else if (session.pendingObstacleDir === step.travelDir) {
+            session.pendingObstacleLength++;
+          } else {
+            // Turned while inside an obstacle — cancel pending straight jump
+            session.pendingObstacleStartGx = null;
+            session.pendingObstacleStartGz = null;
+            session.pendingObstacleDir = null;
+            session.pendingObstacleLength = 0;
+          }
         }
         session.lastGx = step.gx;
         session.lastGz = step.gz;
@@ -3678,6 +4298,8 @@ export class CapytorioFactoryEngine {
       // Tile is clear! Check if we just exited an obstacle and can jump with Pipe to ground
       let didJump = false;
       if (
+        !isHeatPipe &&
+        mapping &&
         session.pendingObstacleStartGx !== null &&
         session.pendingObstacleStartGz !== null &&
         session.pendingObstacleDir === step.travelDir
@@ -3687,7 +4309,9 @@ export class CapytorioFactoryEngine {
         const entryExisting = this.getMachineAt(entryGx, entryGz);
         if (entryExisting && entryExisting.variantItemId === 'pipe') {
           this.ensureFluidNetworkSynced();
-          const ugStock = this.getPocketItemCount(mapping.undergroundToolId);
+          const ugStock = this.freeBuildMode
+            ? 999
+            : this.getPocketItemCount(mapping.undergroundToolId);
           const ugAvailable =
             ugStock >= 2
               ? ugStock
@@ -3811,6 +4435,7 @@ export class CapytorioFactoryEngine {
       width: fp.width,
       height: fp.height,
       maxWireDistance: poleSpec.maxWireDistance,
+      anchorMaxWireDistance: poleSpec.maxWireDistance,
       supplyAreaDistance: poleSpec.supplyAreaDistance,
       anchorCx: startGx + (fp.width - 1) * 0.5,
       anchorCz: startGz + (fp.height - 1) * 0.5,
@@ -3829,6 +4454,7 @@ export class CapytorioFactoryEngine {
       if (node) {
         session.anchorCx = node.cx;
         session.anchorCz = node.cz;
+        session.anchorMaxWireDistance = node.maxWireDistance;
         session.hasAnchor = true;
       }
       return session;
@@ -3839,6 +4465,7 @@ export class CapytorioFactoryEngine {
       if (hub) {
         session.anchorCx = hub.cx;
         session.anchorCz = hub.cz;
+        session.anchorMaxWireDistance = hub.maxWireDistance;
         session.hasAnchor = true;
       }
       return session;
@@ -3851,6 +4478,7 @@ export class CapytorioFactoryEngine {
     if (res.ok && res.machine) {
       session.anchorCx = res.machine.gx + (fp.width - 1) * 0.5;
       session.anchorCz = res.machine.gz + (fp.height - 1) * 0.5;
+      session.anchorMaxWireDistance = poleSpec.maxWireDistance;
       session.hasAnchor = true;
       session.placedCount = 1;
       return session;
@@ -3875,6 +4503,7 @@ export class CapytorioFactoryEngine {
     if (bestNode) {
       session.anchorCx = bestNode.cx;
       session.anchorCz = bestNode.cz;
+      session.anchorMaxWireDistance = bestNode.maxWireDistance;
       session.hasAnchor = true;
     }
     return session;
@@ -3903,14 +4532,19 @@ export class CapytorioFactoryEngine {
       return { changed: false, placedDelta: 0, placedTiles };
     }
 
+    const getEffectiveReach = () =>
+      Math.min(session.maxWireDistance, session.anchorMaxWireDistance ?? session.maxWireDistance);
+
     const tryPlaceAnchorAt = (gx: number, gz: number): boolean => {
       if (this.canFootprintFit(gx, gz, session.width, session.height)) {
         this.ensureAutoCraftSmartDragStock(session.toolId, 1);
       }
       const res = this.placeMachine(session.toolId, gx, gz, this.selectedDir);
       if (res.ok && res.machine) {
+        this.ensureMachineList();
         session.anchorCx = res.machine.gx + (session.width - 1) * 0.5;
         session.anchorCz = res.machine.gz + (session.height - 1) * 0.5;
+        session.anchorMaxWireDistance = session.maxWireDistance;
         session.hasAnchor = true;
         session.hasLastValid = false;
         session.placedCount++;
@@ -3936,20 +4570,22 @@ export class CapytorioFactoryEngine {
         continue;
       }
 
+      const effectiveReach = getEffectiveReach();
       const distFromAnchor = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
 
-      // 1. If cursor just stepped beyond max wire reach from anchor, drop a pole on the last valid in-reach tile
-      if (distFromAnchor > session.maxWireDistance - 0.05) {
+      // 1. If cursor just stepped beyond max wire reach from anchor, drop a pole/substation on the last valid in-reach tile
+      if (distFromAnchor > effectiveReach + 1e-4) {
         if (session.hasLastValid) {
           tryPlaceAnchorAt(session.lastValidGx, session.lastValidGz);
         }
         // Re-check distance against updated anchor; if still beyond reach and current tile fits, place here
+        const updatedReach = getEffectiveReach();
         const newDist = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
-        if (fits && newDist <= session.maxWireDistance - 0.05) {
+        if (fits && newDist <= updatedReach + 1e-4) {
           session.lastValidGx = st.gx;
           session.lastValidGz = st.gz;
           session.hasLastValid = true;
-        } else if (fits && newDist > session.maxWireDistance - 0.05) {
+        } else if (fits && newDist > updatedReach + 1e-4) {
           tryPlaceAnchorAt(st.gx, st.gz);
         }
         session.lastCursorGx = st.gx;
@@ -3957,7 +4593,7 @@ export class CapytorioFactoryEngine {
         continue;
       }
 
-      // 2. If last valid tile covered an unpowered machine that the new tile no longer covers, drop pole right before leaving coverage
+      // 2. If last valid tile covered an uncovered electric machine that the new tile no longer covers, drop right before leaving coverage
       if (session.hasLastValid) {
         const coveredPrev = doesPolePlacementCoverUnpoweredMachine(
           session.lastValidGx,
@@ -3985,8 +4621,9 @@ export class CapytorioFactoryEngine {
       }
 
       if (fits) {
+        const curReach = getEffectiveReach();
         const curDist = Math.hypot(cx - session.anchorCx, cz - session.anchorCz);
-        if (curDist <= session.maxWireDistance - 0.05) {
+        if (curDist <= curReach + 1e-4) {
           session.lastValidGx = st.gx;
           session.lastValidGz = st.gz;
           session.hasLastValid = true;
@@ -4854,8 +5491,33 @@ export class CapytorioFactoryEngine {
    */
   public insertPocketFuelToGenerator(gx: number, gz: number, maxAmount: number = 5): number {
     const m = this.getMachineAt(gx, gz);
-    const isBurner = Boolean(m && isCapytorioBurnerMachine(m));
-    if (!m || (!isBurner && !isCapytorioFuelGenerator(m))) return 0;
+    if (!m) return 0;
+
+    if (m.variantItemId === 'nuclear_reactor') {
+      const curBuf = m.inputBuffer.uranium_fuel_cell ?? 0;
+      const room = Math.max(0, 50 - curBuf);
+      if (room <= 0) return 0;
+      const avail = this.getPocketItemCount('uranium_fuel_cell');
+      const take = this.freeBuildMode
+        ? Math.min(maxAmount, room)
+        : Math.min(maxAmount, room, avail);
+      if (take <= 0) return 0;
+      if (avail >= take) {
+        this.consumePocketItem('uranium_fuel_cell', take);
+      } else if (avail > 0) {
+        this.consumePocketItem('uranium_fuel_cell', avail);
+      }
+      m.inputBuffer.uranium_fuel_cell = curBuf + take;
+      this.heatNetwork.markDirty();
+      this.recomputePowerMetrics();
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return take;
+    }
+
+    const isBurner = Boolean(isCapytorioBurnerMachine(m));
+    if (!isBurner && !isCapytorioFuelGenerator(m)) return 0;
 
     let loaded = 0;
     for (let f = 0; f < CAPYTORIO_FUEL_PRIORITY_ORDER.length && loaded < maxAmount; f++) {
@@ -4890,6 +5552,96 @@ export class CapytorioFactoryEngine {
       this.score += loaded * 2;
     }
     return loaded;
+  }
+
+  /**
+   * Moves `itemId` from player pocket inventory into a storage chest (`outputBuffer`),
+   * respecting per-item stack sizes and any red-bar `chestSlotLimit`.
+   * When Free Build Mode is enabled, grants missing stock automatically so chests can be stocked freely.
+   */
+  public depositPocketItemToChest(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    const m = this.getMachineAt(gx, gz);
+    if (!m || !isCapytorioStorageChest(m)) return 0;
+
+    const totalSlots = getCapytorioChestSlotCount(m.variantItemId);
+    const room = getCapytorioChestRemainingCapacityForItem(
+      m.outputBuffer,
+      itemId,
+      m.chestSlotLimit,
+      totalSlots
+    );
+    if (room <= 0) return 0;
+
+    const stackSize = getCapytorioItemStackSize(itemId);
+    const requested =
+      typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+        ? Math.max(1, Math.floor(maxAmount))
+        : stackSize;
+    const pocketHave = this.getPocketItemCount(itemId);
+    const move = this.freeBuildMode
+      ? Math.min(requested, room)
+      : Math.min(requested, pocketHave, room);
+    if (move <= 0) return 0;
+
+    if (pocketHave >= move) {
+      if (!this.consumePocketItem(itemId, move)) return 0;
+    } else if (this.freeBuildMode) {
+      if (pocketHave > 0) {
+        this.consumePocketItem(itemId, pocketHave);
+      }
+    } else {
+      return 0;
+    }
+
+    m.outputBuffer[itemId] = (m.outputBuffer[itemId] ?? 0) + move;
+    m.manualDepositHold = true;
+    if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+      this.inspectTileAt(m.gx, m.gz);
+    }
+    return move;
+  }
+
+  /**
+   * Withdraws `itemId` from a storage chest (`outputBuffer`) back into player pocket inventory.
+   */
+  public withdrawChestItemToPocket(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    const m = this.getMachineAt(gx, gz);
+    if (!m || !isCapytorioStorageChest(m)) return 0;
+
+    const stored = Math.max(0, Math.floor(m.outputBuffer[itemId] ?? 0));
+    if (stored <= 0) return 0;
+
+    const stackSize = getCapytorioItemStackSize(itemId);
+    const requested =
+      typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+        ? Math.max(1, Math.floor(maxAmount))
+        : stackSize;
+    const take = Math.min(stored, requested);
+    if (take <= 0) return 0;
+
+    const remaining = stored - take;
+    if (remaining <= 0) {
+      delete m.outputBuffer[itemId];
+    } else {
+      m.outputBuffer[itemId] = remaining;
+    }
+    this.addPocketItem(itemId, take);
+    if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+      this.inspectTileAt(m.gx, m.gz);
+    }
+    return take;
   }
 
   public insertPocketFuelToBurner(gx: number, gz: number, maxAmount: number = 5): number {
@@ -5109,6 +5861,9 @@ export class CapytorioFactoryEngine {
         taken += 1;
       }
       m.beltItems.length = 0;
+    }
+    if (isCapytorioStorageChest(m) && taken > 0) {
+      m.manualDepositHold = false;
     }
     if (
       taken > 0 &&
@@ -5415,6 +6170,10 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < this.machineStepList.length; i++) {
         const m = this.machineStepList[i];
         if (!isCapytorioStorageChest(m)) continue;
+        // Never auto-vacuum supply chests stocked manually by the player or bot-managed
+        // logistic chests (requester/provider/buffer/storage).
+        if (m.manualDepositHold) continue;
+        if (isLogisticChestVariant(m.variantItemId)) continue;
         const fp = this.getMachineFootprint(m);
         const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
         const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
@@ -5449,6 +6208,9 @@ export class CapytorioFactoryEngine {
     this.ensureMachineList();
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
+      if (isCapytorioStorageChest(m) && (m.manualDepositHold || isLogisticChestVariant(m.variantItemId))) {
+        continue;
+      }
       for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
         if (v > 0) {
           this.addPocketItem(k, v);
@@ -5875,6 +6637,13 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  public ensureHeatNetworkSynced(): void {
+    this.ensureMachineList();
+    if (this.heatNetwork.isDirty()) {
+      this.heatNetwork.syncFromMachines(this.machineStepList);
+    }
+  }
+
   private recomputePowerMetrics(dt: number = 0): void {
     this.ensureMachineList();
     const genBonus = this.getGeneratorPowerBonusMultiplier();
@@ -6122,6 +6891,13 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.type === 'furnace') {
+      if (target.variantItemId === 'recycler') {
+        if (isCapytorioFluidId(item)) return false;
+        const cur = target.inputBuffer[item] ?? 0;
+        if (cur >= 16) return false;
+        target.inputBuffer[item] = cur + 1;
+        return true;
+      }
       if (isCapytorioBurnerMachine(target) && isCapytorioChemicalFuelItem(item)) {
         const curFuel = target.inputBuffer[item] ?? 0;
         if (curFuel < 8) {
@@ -6129,7 +6905,8 @@ export class CapytorioFactoryEngine {
           return true;
         }
       }
-      const spec = getCapytorioSmeltSpec(item);
+      const decoded = decodeQualityItemKey(item);
+      const spec = getCapytorioSmeltSpec(decoded.itemId);
       if (!spec || !this.isRecipeUnlocked(spec.recipeId)) return false;
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= 16) return false;
@@ -6141,14 +6918,24 @@ export class CapytorioFactoryEngine {
       const recId = target.recipeId ?? getDefaultAssemblerRecipeId();
       const rec = RECIPE_BY_ID.get(recId);
       if (!rec) return false;
+      const reqQuality = target.recipeQuality ?? 'normal';
       let needed = false;
       for (let i = 0; i < rec.ingredients.length; i++) {
-        if (rec.ingredients[i].item === item) {
+        const expectedKey = encodeQualityItemKey(rec.ingredients[i].item, reqQuality);
+        if (expectedKey === item) {
           needed = true;
           break;
         }
       }
       if (!needed) return false;
+      const cur = target.inputBuffer[item] ?? 0;
+      if (cur >= 16) return false;
+      target.inputBuffer[item] = cur + 1;
+      return true;
+    }
+
+    if (target.variantItemId === 'nuclear_reactor') {
+      if (item !== 'uranium_fuel_cell') return false;
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= 16) return false;
       target.inputBuffer[item] = cur + 1;
@@ -6348,6 +7135,9 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  private static readonly URANIUM_ACID_REQ: readonly { fluid: CapytorioFluidId; amount: number }[] =
+    Object.freeze([Object.freeze({ fluid: 'sulfuric_acid' as CapytorioFluidId, amount: 1 })]);
+
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
     if (dt <= 0) return;
     const clampedDt = Math.min(0.1, dt);
@@ -6357,10 +7147,13 @@ export class CapytorioFactoryEngine {
       this.checkAndCompleteActiveTech(callbacks);
     }
 
-    // Ignite Boilers before fluid step and update legacy non-steam generator fuel timers
+    // Ignite Boilers and legacy non-steam fuel generators before heat & fluid steps
+    // (Nuclear Reactor and Heating Tower fuel burning is handled directly inside heatNetwork.step()).
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
-      if (m.type === 'boiler') {
+      if (m.variantItemId === 'nuclear_reactor' || m.variantItemId === 'heating_tower') {
+        continue;
+      } else if (m.type === 'boiler') {
         this.ensureBurnerIgnited(m);
       } else if (m.type === 'generator' && isCapytorioFuelGenerator(m)) {
         if (m.fuelTimer > 0) {
@@ -6371,19 +7164,25 @@ export class CapytorioFactoryEngine {
         }
       }
     }
-    // Step fluid segments (Offshore pump, Pumpjack with yield/20% floor, Boiler -> Steam, Pumps),
+
+    // Step finite-difference Heat Network (Nuclear Reactor -> Heat Pipe -> Heat Exchanger) before fluid step
+    this.ensureHeatNetworkSynced();
+    this.heatNetwork.step(clampedDt);
+
+    // Step fluid segments (Offshore pump, Pumpjack with yield/20% floor, Boiler & Heat Exchanger -> Steam, Pumps),
     // solve electric networks, and throttle Steam engine/turbine consumption proportionally to electric load.
     this.ensureFluidNetworkSynced();
     this.fluidNetwork.step(
       clampedDt,
       this.machineStepList,
       this.isTileWaterFn,
-      this.sampleAndDepleteOilFn
+      this.sampleAndDepleteOilFn,
+      this.drawHeatForExchangerFn
     );
     // Decrement Boiler fuel strictly proportional to actual steam boiled (idle boilers conserve fuel)
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
-      if (m.type === 'boiler' && m.fuelTimer > 0) {
+      if (m.type === 'boiler' && m.variantItemId !== 'heating_tower' && m.fuelTimer > 0) {
         const load01 = m.lastBoilerLoad01 ?? 0;
         if (load01 > 0) {
           m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt * load01);
@@ -6393,11 +7192,21 @@ export class CapytorioFactoryEngine {
     this.recomputePowerMetrics(clampedDt);
     this.fluidNetwork.consumeSteamForElectricLoad(this.getGeneratorLoad01Fn);
 
+    // Step Circuit Network (1-tick double-buffered Int32 signals, combinators, radar bus, lamp RGB)
+    this.circuitNetwork.stepTick(this.machineStepList);
+    // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
+    this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
+    // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
+    stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+
     const baseCraftRate = this.getCraftSpeedMultiplier();
     const beltRate = this.getBeltSpeedTilesPerSec();
     const prodBonus = this.getProductivityBonusFraction();
     const miningProdBonus = this.getMiningProductivityBonusFraction();
     const labSpeedMult = this.getLabSpeedMultiplier();
+    const maxUnlockedQuality = this.freeBuildMode
+      ? 'legendary'
+      : getMaxUnlockedQuality(this.unlockedTechs);
 
     // Advance belt surface phase strictly 1:1 with simulation item advancement
     this.beltScrollPhase = (this.beltScrollPhase + clampedDt * beltRate) % 1000.0;
@@ -6426,8 +7235,15 @@ export class CapytorioFactoryEngine {
         } else {
           const fp = this.getMachineFootprint(m);
           const oreTile = this.findFirstOreInFootprint(m.gx, m.gz, fp.width, fp.height, 'solid');
+          m.depleted = !oreTile;
           const bufferedOut = this.countMapValues(m.outputBuffer);
-          if (oreTile && bufferedOut < CAPYTORIO_DRILL_OUTPUT_CAP) {
+          const circuitOk = m.circuitEnabled !== false;
+          const needsAcid =
+            oreTile?.resource === 'uranium_ore' && m.variantItemId === 'electric_mining_drill';
+          const hasAcid =
+            !needsAcid ||
+            this.fluidNetwork.hasMachineFluidIngredients(m.id, CapytorioFactoryEngine.URANIUM_ACID_REQ);
+          if (oreTile && circuitOk && hasAcid && bufferedOut < CAPYTORIO_DRILL_OUTPUT_CAP) {
             const isBurnerDrill = isCapytorioBurnerMachine(m);
             const hasEnergy = isBurnerDrill
               ? this.consumeBurnerFuelForActiveStep(m, clampedDt)
@@ -6437,16 +7253,36 @@ export class CapytorioFactoryEngine {
               m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / 2.2;
               if (m.craftProgress >= 1.0) {
                 m.craftProgress -= 1.0;
-                const mined = this.depleteOreAt(oreTile.gx, oreTile.gz, 1);
+                if (needsAcid) {
+                  this.fluidNetwork.consumeMachineFluidIngredients(
+                    m.id,
+                    CapytorioFactoryEngine.URANIUM_ACID_REQ
+                  );
+                }
+                const drainMult = getCapytorioQualityInfo(m.quality).miningDrillDrainMultiplier;
+                const shouldDeplete = drainMult >= 0.999 || Math.random() < drainMult;
+                const mined = shouldDeplete
+                  ? this.depleteOreAt(oreTile.gx, oreTile.gz, 1)
+                  : oreTile.resource;
                 if (mined) {
-                  m.outputBuffer[mined] = (m.outputBuffer[mined] ?? 0) + 1;
+                  const outQuality =
+                    mods.qualityBonus > 0
+                      ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                      : 'normal';
+                  const outKey = encodeQualityItemKey(mined, outQuality);
+                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
                   this.totalProduced += 1;
                   this.score += 1;
                   m.productivityProgress += miningProdBonus + mods.prodBonus;
                   if (m.productivityProgress >= 1.0) {
                     if (this.countMapValues(m.outputBuffer) + 1 <= CAPYTORIO_DRILL_OUTPUT_CAP) {
                       m.productivityProgress -= 1.0;
-                      m.outputBuffer[mined] = (m.outputBuffer[mined] ?? 0) + 1;
+                      const prodQuality =
+                        mods.qualityBonus > 0
+                          ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                          : 'normal';
+                      const prodKey = encodeQualityItemKey(mined, prodQuality);
+                      m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + 1;
                       this.totalProduced += 1;
                     } else {
                       m.productivityProgress = Math.min(m.productivityProgress, 1.0);
@@ -6478,56 +7314,113 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'furnace') {
-        let activeInput: CapytorioItemId | null = null;
-        let smeltSpec: { recipeId: CapytorioRecipeId; result: CapytorioItemId; inputCount: number } | undefined;
-        for (const k in m.inputBuffer) {
-          const id = k as CapytorioItemId;
-          const spec = getCapytorioSmeltSpec(id);
-          if (spec && this.isRecipeUnlocked(spec.recipeId) && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
-            activeInput = id;
-            smeltSpec = spec;
-            break;
+        const circuitOk = m.circuitEnabled !== false;
+        if (m.variantItemId === 'recycler') {
+          let recycleKey: CapytorioItemId | null = null;
+          for (const k in m.inputBuffer) {
+            const id = k as CapytorioItemId;
+            if ((m.inputBuffer[id] ?? 0) >= 1 && !isCapytorioFluidId(id)) {
+              recycleKey = id;
+              break;
+            }
           }
-        }
-        const rec = activeInput && smeltSpec ? RECIPE_BY_ID.get(smeltSpec.recipeId) : undefined;
-        const resultCount = rec?.resultCount ?? 1;
-        const outCount = this.countMapValues(m.outputBuffer);
-        if (activeInput && smeltSpec && outCount + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
-          const isBurnerFurnace = isCapytorioBurnerMachine(m);
-          const hasEnergy = isBurnerFurnace
-            ? this.consumeBurnerFuelForActiveStep(m, clampedDt)
-            : mPower > 0;
-          if (hasEnergy) {
-            const craftSec = rec?.craftTimeSec ?? 1.6;
+          const outCount = this.countMapValues(m.outputBuffer);
+          if (recycleKey && circuitOk && outCount < CAPYTORIO_FURNACE_OUTPUT_CAP && mPower > 0) {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
-            m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / craftSec;
+            const decodedIn = decodeQualityItemKey(recycleKey);
+            const baseRec = RECIPE_BY_ID.get(decodedIn.itemId);
+            const recycleSec = Math.max(0.25, (baseRec?.craftTimeSec ?? 1.0) / 8);
+            m.craftProgress += (clampedDt * craftRate * 0.5 * mods.speedMult) / recycleSec;
             if (m.craftProgress >= 1.0) {
               m.craftProgress -= 1.0;
-              m.inputBuffer[activeInput] = (m.inputBuffer[activeInput] ?? smeltSpec.inputCount) - smeltSpec.inputCount;
-              if (m.inputBuffer[activeInput]! <= 0) delete m.inputBuffer[activeInput];
-              m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + resultCount;
-              this.totalProduced += resultCount;
-              this.score += 3 * resultCount;
-              m.productivityProgress += prodBonus + mods.prodBonus;
-              if (m.productivityProgress >= 1.0) {
-                if (this.countMapValues(m.outputBuffer) + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
-                  m.productivityProgress -= 1.0;
-                  m.outputBuffer[smeltSpec.result] = (m.outputBuffer[smeltSpec.result] ?? 0) + resultCount;
-                  this.totalProduced += resultCount;
-                } else {
-                  m.productivityProgress = Math.min(m.productivityProgress, 1.0);
+              m.inputBuffer[recycleKey] = (m.inputBuffer[recycleKey] ?? 1) - 1;
+              if (m.inputBuffer[recycleKey]! <= 0) delete m.inputBuffer[recycleKey];
+              const salvage = computeRecyclerSalvageOutputs(
+                decodedIn.itemId,
+                decodedIn.quality,
+                mods.qualityBonus,
+                maxUnlockedQuality
+              );
+              for (let si = 0; si < salvage.length; si++) {
+                const sOut = salvage[si];
+                const outKey = encodeQualityItemKey(sOut.item, sOut.quality);
+                if (this.countMapValues(m.outputBuffer) + sOut.count <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
+                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + sOut.count;
+                  this.totalProduced += sOut.count;
                 }
               }
-              if (
-                this.countMapValues(m.outputBuffer) + resultCount > CAPYTORIO_FURNACE_OUTPUT_CAP ||
-                (m.inputBuffer[activeInput] ?? 0) < smeltSpec.inputCount
-              ) {
+              if ((m.inputBuffer[recycleKey] ?? 0) < 1) {
                 m.craftProgress = 0;
               }
             }
+          } else {
+            m.craftProgress = 0;
           }
         } else {
-          m.craftProgress = 0;
+          let activeInput: CapytorioItemId | null = null;
+          let activeInputQuality: CapytorioQualityId = 'normal';
+          let smeltSpec: { recipeId: CapytorioRecipeId; result: CapytorioItemId; inputCount: number } | undefined;
+          for (const k in m.inputBuffer) {
+            const id = k as CapytorioItemId;
+            const decoded = decodeQualityItemKey(id);
+            const spec = getCapytorioSmeltSpec(decoded.itemId);
+            if (spec && this.isRecipeUnlocked(spec.recipeId) && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
+              activeInput = id;
+              activeInputQuality = decoded.quality;
+              smeltSpec = spec;
+              break;
+            }
+          }
+          const rec = activeInput && smeltSpec ? RECIPE_BY_ID.get(smeltSpec.recipeId) : undefined;
+          const resultCount = rec?.resultCount ?? 1;
+          const outCount = this.countMapValues(m.outputBuffer);
+          if (activeInput && smeltSpec && circuitOk && outCount + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
+            const isBurnerFurnace = isCapytorioBurnerMachine(m);
+            const hasEnergy = isBurnerFurnace
+              ? this.consumeBurnerFuelForActiveStep(m, clampedDt)
+              : mPower > 0;
+            if (hasEnergy) {
+              const craftSec = rec?.craftTimeSec ?? 1.6;
+              const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
+              m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / craftSec;
+              if (m.craftProgress >= 1.0) {
+                m.craftProgress -= 1.0;
+                m.inputBuffer[activeInput] = (m.inputBuffer[activeInput] ?? smeltSpec.inputCount) - smeltSpec.inputCount;
+                if (m.inputBuffer[activeInput]! <= 0) delete m.inputBuffer[activeInput];
+                const outQuality =
+                  mods.qualityBonus > 0
+                    ? rollCapytorioQualityUpgrade(activeInputQuality, mods.qualityBonus, maxUnlockedQuality)
+                    : activeInputQuality;
+                const outKey = encodeQualityItemKey(smeltSpec.result, outQuality);
+                m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + resultCount;
+                this.totalProduced += resultCount;
+                this.score += 3 * resultCount;
+                m.productivityProgress += prodBonus + mods.prodBonus;
+                if (m.productivityProgress >= 1.0) {
+                  if (this.countMapValues(m.outputBuffer) + resultCount <= CAPYTORIO_FURNACE_OUTPUT_CAP) {
+                    m.productivityProgress -= 1.0;
+                    const prodQuality =
+                      mods.qualityBonus > 0
+                        ? rollCapytorioQualityUpgrade(activeInputQuality, mods.qualityBonus, maxUnlockedQuality)
+                        : activeInputQuality;
+                    const prodKey = encodeQualityItemKey(smeltSpec.result, prodQuality);
+                    m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + resultCount;
+                    this.totalProduced += resultCount;
+                  } else {
+                    m.productivityProgress = Math.min(m.productivityProgress, 1.0);
+                  }
+                }
+                if (
+                  this.countMapValues(m.outputBuffer) + resultCount > CAPYTORIO_FURNACE_OUTPUT_CAP ||
+                  (m.inputBuffer[activeInput] ?? 0) < smeltSpec.inputCount
+                ) {
+                  m.craftProgress = 0;
+                }
+              }
+            }
+          } else {
+            m.craftProgress = 0;
+          }
         }
         // Friendly auto-eject onto front-center belt or chest
         const eject = this.getMachineFrontEjectTileScratch(m);
@@ -6553,11 +7446,14 @@ export class CapytorioFactoryEngine {
         }
       } else if (m.type === 'assembler') {
         const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
-        if (rec) {
+        const circuitOk = m.circuitEnabled !== false;
+        if (rec && circuitOk) {
+          const reqQuality = m.recipeQuality ?? 'normal';
           let hasAll = true;
           for (let j = 0; j < rec.ingredients.length; j++) {
             const ing = rec.ingredients[j];
-            if ((m.inputBuffer[ing.item] ?? 0) < ing.count) {
+            const ingKey = encodeQualityItemKey(ing.item, reqQuality);
+            if ((m.inputBuffer[ingKey] ?? 0) < ing.count) {
               hasAll = false;
               break;
             }
@@ -6566,9 +7462,10 @@ export class CapytorioFactoryEngine {
             hasAll = this.fluidNetwork.hasMachineFluidIngredients(m.id, rec.fluidIngredients);
           }
 
-          const hasSolidResult = !isCapytorioFluidId(rec.result);
+          const hasSolidResult =
+            (rec.solidResults && rec.solidResults.length > 0) || !isCapytorioFluidId(rec.result);
           const outCount = hasSolidResult ? this.countMapValues(m.outputBuffer) : 0;
-          const solidRoomOk = !hasSolidResult || outCount + rec.resultCount <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
+          const solidRoomOk = !hasSolidResult || outCount + Math.max(1, rec.resultCount) <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
           const fluidRoomOk =
             !rec.fluidResults ||
             rec.fluidResults.length === 0 ||
@@ -6583,9 +7480,10 @@ export class CapytorioFactoryEngine {
                 let stillHasAll = true;
                 for (let j = 0; j < rec.ingredients.length; j++) {
                   const ing = rec.ingredients[j];
-                  m.inputBuffer[ing.item] = (m.inputBuffer[ing.item] ?? ing.count) - ing.count;
-                  if (m.inputBuffer[ing.item]! <= 0) delete m.inputBuffer[ing.item];
-                  if ((m.inputBuffer[ing.item] ?? 0) < ing.count) {
+                  const ingKey = encodeQualityItemKey(ing.item, reqQuality);
+                  m.inputBuffer[ingKey] = (m.inputBuffer[ingKey] ?? ing.count) - ing.count;
+                  if (m.inputBuffer[ingKey]! <= 0) delete m.inputBuffer[ingKey];
+                  if ((m.inputBuffer[ingKey] ?? 0) < ing.count) {
                     stillHasAll = false;
                   }
                 }
@@ -6596,34 +7494,73 @@ export class CapytorioFactoryEngine {
                   }
                 }
 
-                if (hasSolidResult) {
-                  m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
-                }
+                const emitSolidOutputs = (isBonus: boolean): number => {
+                  let emitted = 0;
+                  if (rec.solidResults && rec.solidResults.length > 0) {
+                    const sharedRoll = Math.random();
+                    for (let sr = 0; sr < rec.solidResults.length; sr++) {
+                      const res = rec.solidResults[sr];
+                      if (res.count <= 0) continue;
+                      let hit = true;
+                      if (
+                        typeof res.sharedProbabilityMin === 'number' &&
+                        typeof res.sharedProbabilityMax === 'number'
+                      ) {
+                        hit = sharedRoll >= res.sharedProbabilityMin && sharedRoll < res.sharedProbabilityMax;
+                      } else if (typeof res.probability === 'number' && res.probability < 1) {
+                        hit = Math.random() < res.probability;
+                      }
+                      if (!hit) continue;
+                      const outQ =
+                        mods.qualityBonus > 0
+                          ? rollCapytorioQualityUpgrade(reqQuality, mods.qualityBonus, maxUnlockedQuality)
+                          : reqQuality;
+                      const outKey = encodeQualityItemKey(res.item, outQ);
+                      m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + res.count;
+                      emitted += res.count;
+                      if (!isBonus) {
+                        callbacks?.onMilestoneItem?.(res.item, res.count);
+                      }
+                    }
+                  } else if (!isCapytorioFluidId(rec.result)) {
+                    const outQ =
+                      mods.qualityBonus > 0
+                        ? rollCapytorioQualityUpgrade(reqQuality, mods.qualityBonus, maxUnlockedQuality)
+                        : reqQuality;
+                    const outKey = encodeQualityItemKey(rec.result, outQ);
+                    m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + rec.resultCount;
+                    emitted += rec.resultCount;
+                    if (!isBonus) {
+                      callbacks?.onMilestoneItem?.(rec.result, rec.resultCount);
+                    }
+                  }
+                  return emitted;
+                };
+
+                const emittedCount = emitSolidOutputs(false);
                 if (rec.fluidResults && rec.fluidResults.length > 0) {
                   this.fluidNetwork.emitMachineFluidResults(m.id, rec.fluidResults);
                 }
-                this.totalProduced += rec.resultCount;
-                this.score += 6 * rec.resultCount;
-                callbacks?.onMilestoneItem?.(rec.result, rec.resultCount);
+                const counted = emittedCount > 0 ? emittedCount : rec.resultCount;
+                this.totalProduced += counted;
+                this.score += 6 * counted;
 
                 m.productivityProgress += prodBonus + mods.prodBonus;
                 if (m.productivityProgress >= 1.0) {
                   const bonusSolidOk =
                     !hasSolidResult ||
-                    this.countMapValues(m.outputBuffer) + rec.resultCount <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
+                    this.countMapValues(m.outputBuffer) + Math.max(1, rec.resultCount) <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
                   const bonusFluidOk =
                     !rec.fluidResults ||
                     rec.fluidResults.length === 0 ||
                     this.fluidNetwork.hasMachineFluidOutputRoom(m.id, rec.fluidResults);
                   if (bonusSolidOk && bonusFluidOk) {
                     m.productivityProgress -= 1.0;
-                    if (hasSolidResult) {
-                      m.outputBuffer[rec.result] = (m.outputBuffer[rec.result] ?? 0) + rec.resultCount;
-                    }
+                    const bonusEmitted = emitSolidOutputs(true);
                     if (rec.fluidResults && rec.fluidResults.length > 0) {
                       this.fluidNetwork.emitMachineFluidResults(m.id, rec.fluidResults);
                     }
-                    this.totalProduced += rec.resultCount;
+                    this.totalProduced += bonusEmitted > 0 ? bonusEmitted : rec.resultCount;
                   } else {
                     m.productivityProgress = Math.min(m.productivityProgress, 1.0);
                   }
@@ -6631,7 +7568,7 @@ export class CapytorioFactoryEngine {
 
                 const nextSolidRoomOk =
                   !hasSolidResult ||
-                  this.countMapValues(m.outputBuffer) + rec.resultCount <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
+                  this.countMapValues(m.outputBuffer) + Math.max(1, rec.resultCount) <= CAPYTORIO_ASSEMBLER_OUTPUT_CAP;
                 const nextFluidRoomOk =
                   !rec.fluidResults ||
                   rec.fluidResults.length === 0 ||
@@ -6946,7 +7883,7 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (isCapytorioFunctionalInserter(m)) {
-        if (mPower <= 0) continue;
+        if (mPower <= 0 || m.circuitEnabled === false) continue;
         if (
           this.heroPlayfulInserterPose.active &&
           this.heroPlayfulInserterPose.inserterId === m.id
@@ -7038,6 +7975,7 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'drill' ||
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
+                srcM.variantItemId === 'nuclear_reactor' ||
                 isCapytorioStorageChest(srcM)
               ) {
                 for (const k in srcM.outputBuffer) {
@@ -7173,6 +8111,7 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'drill' ||
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
+                srcM.variantItemId === 'nuclear_reactor' ||
                 isCapytorioStorageChest(srcM)
               ) {
                 m.pickupLocalX = 0;
@@ -7304,7 +8243,11 @@ export class CapytorioFactoryEngine {
                 if (effectiveStack > 1) {
                   if (
                     srcM &&
-                    (isCapytorioStorageChest(srcM) || srcM.type === 'furnace' || srcM.type === 'assembler' || srcM.type === 'drill')
+                    (isCapytorioStorageChest(srcM) ||
+                      srcM.type === 'furnace' ||
+                      srcM.type === 'assembler' ||
+                      srcM.type === 'drill' ||
+                      srcM.variantItemId === 'nuclear_reactor')
                   ) {
                     for (let extra = 1; extra < effectiveStack; extra++) {
                       const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
@@ -7614,6 +8557,10 @@ export class CapytorioFactoryEngine {
       }
       return false;
     }
+    if (target.variantItemId === 'nuclear_reactor') {
+      if (item !== 'uranium_fuel_cell') return false;
+      return (target.inputBuffer[item] ?? 0) < CAPYTORIO_MACHINE_INPUT_SLOT_CAP;
+    }
     if (isCapytorioBurnerMachine(target) || isCapytorioFuelGenerator(target)) {
       const validFuel = isCapytorioBurnerMachine(target)
         ? isCapytorioChemicalFuelItem(item)
@@ -7773,6 +8720,14 @@ export class CapytorioFactoryEngine {
           status = this.solarOutput01 > 0.01 ? 'Working' : 'Idle';
         } else if (machine.variantItemId === 'accumulator') {
           status = (machine.powerNetworkId ?? 0) > 0 ? 'Working' : 'Idle';
+        } else if (machine.variantItemId === 'nuclear_reactor') {
+          const spent = machine.outputBuffer.depleted_uranium_fuel_cell ?? 0;
+          status =
+            machine.fuelTimer > 0
+              ? 'Working'
+              : spent >= 50
+                ? 'Full'
+                : 'No Fuel';
         } else if (
           (machine.variantItemId === 'steam_engine' ||
             machine.variantItemId === 'steam_turbine') &&
@@ -7964,6 +8919,36 @@ export class CapytorioFactoryEngine {
         isResearchLab: researchLab,
         isFuelGenerator: fuelGenerator,
         isElectricPole: electricPole,
+        quality: machine.quality ?? 'normal',
+        recipeQuality: machine.type === 'assembler' ? (machine.recipeQuality ?? 'normal') : undefined,
+        temperatureC:
+          isCapytorioHeatMachineVariant(machine.variantItemId)
+            ? +this.heatNetwork.getMachineTemperatureC(machine.id).toFixed(1)
+            : undefined,
+        heatNeighborBonus:
+          machine.variantItemId === 'nuclear_reactor'
+            ? this.heatNetwork.getMachineNeighborBonus(machine.id)
+            : undefined,
+        heatLinkedReactors:
+          machine.variantItemId === 'nuclear_reactor'
+            ? this.heatNetwork.getAdjacentReactorCount(machine.id)
+            : undefined,
+        heatOutputMw:
+          machine.variantItemId === 'nuclear_reactor' || machine.variantItemId === 'heating_tower'
+            ? +this.heatNetwork.getMachineThermalOutputMw(machine.id).toFixed(1)
+            : undefined,
+        circuitEnabled: machine.circuitEnabled,
+        lampColorHex: machine.lampColorHex,
+        constantConfig: machine.constantConfig,
+        arithmeticConfig: machine.arithmeticConfig,
+        deciderConfig: machine.deciderConfig,
+        selectorConfig: machine.selectorConfig,
+        circuitBehavior: machine.circuitBehavior,
+        logisticConfig: machine.logisticConfig,
+        circuitSignals: (() => {
+          const sigs = this.circuitNetwork.getSignalsForMachine(machine.id);
+          return sigs.size > 0 ? Object.fromEntries(sigs.entries()) : undefined;
+        })(),
       };
     }
 
@@ -8273,6 +9258,10 @@ export class CapytorioFactoryEngine {
       selectedTool: this.selectedTool,
       selectedDir: this.selectedDir,
       selectedRecipeId: this.selectedRecipeId,
+      selectedRecipeQuality: this.selectedRecipeQuality,
+      maxUnlockedQuality: this.freeBuildMode
+        ? 'legendary'
+        : getMaxUnlockedQuality(this.unlockedTechs),
       recentTools: this.getRecentTools(),
       harvestedTreeCount: this.harvestedTrees.size,
       inspectedMachine: inspected
@@ -8324,6 +9313,7 @@ export class CapytorioFactoryEngine {
       milestonesCompletedCount,
       spilledItemCount: this.spilledItems.length,
       beltEndSpillEnabled: this.beltEndSpillEnabled,
+      freeBuildMode: this.freeBuildMode,
       clipboard: {
         toolState: this.clipboardToolState,
         selectionShape: this.selectionShape,
@@ -8381,6 +9371,14 @@ export class CapytorioFactoryEngine {
           }
         : null,
       mapGen: this.getMapGenConfig(),
+      botNetwork: this.botNetwork.getSnapshot(this.machineStepList),
+      equipmentGrid: {
+        armorId: this.equipmentGrid.armorId,
+        modules: this.equipmentGrid.modules.map((m) => ({ ...m })),
+        storedEnergyMj: +this.equipmentGrid.storedEnergyMj.toFixed(2),
+      },
+      equipmentEffects: { ...this.equipmentEffects },
+      circuitWireCount: this.circuitNetwork.wires.length,
       craftingQueue: this.craftingQueue.map((q) => ({
         uid: q.uid,
         kind: q.kind,

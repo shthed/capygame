@@ -89,6 +89,7 @@ export interface CapySettingsModalProps {
   onToggleMute: () => void;
   onSetCapytorioCameraMode: (mode: 'oblique' | 'chase') => void;
   onSetCapytorioBeltEndSpill: (enabled: boolean) => void;
+  onSetCapytorioFreeBuildMode?: (enabled: boolean) => void;
   onSetCapytorioAutoCollectChests?: (enabled: boolean) => void;
   onToggleCapytorioAltMode?: () => void;
   onOpenCapytorioWorldGen?: () => void;
@@ -133,6 +134,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onToggleMute,
   onSetCapytorioCameraMode,
   onSetCapytorioBeltEndSpill,
+  onSetCapytorioFreeBuildMode,
   onSetCapytorioAutoCollectChests,
   onToggleCapytorioAltMode,
   onOpenCapytorioWorldGen,
@@ -1841,6 +1843,36 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                     {gameSettings.capytorioBeltEndSpill ? 'ON' : 'OFF'}
                   </button>
                 </div>
+
+                {onSetCapytorioFreeBuildMode && (
+                  <div className="flex items-center justify-between gap-4 p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                        <span>Free Build Mode</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                          Cheat
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Freely craft and place any building or item without ingredients or tech unlocks for testing factory builds
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="settings-capytorio-free-build"
+                      onClick={() =>
+                        onSetCapytorioFreeBuildMode(!gameSettings.capytorioFreeBuildMode)
+                      }
+                      className={`min-h-9 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 border whitespace-nowrap transition-colors ${
+                        gameSettings.capytorioFreeBuildMode
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-400/45'
+                          : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                      }`}
+                    >
+                      {gameSettings.capytorioFreeBuildMode ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
 
                 {onOpenCapytorioWorldGen && (
                   <div className="flex items-center justify-between gap-4 p-3.5">

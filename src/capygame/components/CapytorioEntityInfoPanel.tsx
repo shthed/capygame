@@ -36,6 +36,7 @@ import { formatUfoAltitudeMeters } from '../engine/UfoFlightSequence';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
+  CapytorioSlotTile,
   CapytorioWorldIcon,
 } from './CapytorioSlotIcon';
 import { useLiveTelemetry, type LiveTelemetryStore } from './TelemetryReadout';
@@ -144,6 +145,11 @@ export interface CapytorioEntityInfoPanelProps {
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
+  onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  selectedTool?: string;
+  pocketItems?: Partial<Record<CapytorioItemId, number>>;
+  freeBuildMode?: boolean;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
@@ -174,6 +180,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onDepositChestItem,
+  onWithdrawChestItem,
+  selectedTool,
+  pocketItems = {},
+  freeBuildMode = false,
   onFlushFluidAt,
   buildingStockCount,
   buildingQueuedCount = 0,
@@ -184,6 +195,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onCraftBuilding,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [chestPocketOpen, setChestPocketOpen] = useState<boolean>(false);
+  const [chestMoveMode, setChestMoveMode] = useState<'1' | '10' | 'stack' | 'all'>('stack');
 
   const filterableItems = useMemo(() => {
     const order: Record<string, number> = {
@@ -926,14 +939,70 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                         100
                                     )
                                   )
-                                : m.isFuelGenerator === false
-                                  ? 100
-                                  : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
+                                : m.variantItemId === 'nuclear_reactor'
+                                  ? Math.min(100, Math.round((m.fuelTimer / 200) * 100))
+                                  : m.isFuelGenerator === false
+                                    ? 100
+                                    : Math.min(100, Math.round((m.fuelTimer / 14) * 100))
                               : Math.round(m.craftProgress * 100)
                           }%`,
                         }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {/* Thermal Heat Network Readout (Nuclear Reactor / Heat Pipe / Heat Exchanger / Heating Tower) */}
+                {typeof m.temperatureC === 'number' && (
+                  <div
+                    data-testid="capytorio-info-heat"
+                    className="pt-1 border-t border-[#242730] space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums">
+                      <span className="text-[#fb923c] font-semibold">
+                        Heat
+                        {typeof m.heatOutputMw === 'number' && m.heatOutputMw > 0
+                          ? ` · ${Math.round(m.heatOutputMw)}MW`
+                          : ''}
+                      </span>
+                      <span className="text-[#fde68a]">
+                        {Math.round(m.temperatureC)}°C / 1000°C
+                        {typeof m.heatNeighborBonus === 'number' && m.heatNeighborBonus > 0
+                          ? ` · +${Math.round(m.heatNeighborBonus * 100)}%`
+                          : typeof m.heatLinkedReactors === 'number' && m.heatLinkedReactors > 0
+                            ? ` · ${m.heatLinkedReactors} linked`
+                            : ''}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">
+                      <div
+                        className="h-full transition-[width] duration-150"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, Math.round(((m.temperatureC - 15) / 985) * 100)))}%`,
+                          backgroundColor: m.temperatureC >= 500 ? '#f97316' : '#b45309',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Circuit Network Signal Readout */}
+                {m.circuitSignals && Object.keys(m.circuitSignals).length > 0 && (
+                  <div
+                    data-testid="capytorio-info-circuit-signals"
+                    className="pt-1 border-t border-[#242730] flex flex-wrap items-center gap-1 text-[8px] font-mono"
+                  >
+                    <span className="text-[#4ade80] font-semibold">Circuit:</span>
+                    {Object.entries(m.circuitSignals)
+                      .slice(0, 6)
+                      .map(([sig, val]) => (
+                        <span
+                          key={sig}
+                          className="px-1 py-0.5 rounded bg-[#14171d] border border-[#2c303a] text-[#e2e8f0]"
+                        >
+                          {sig.replace(/^signal_/, '')}: {val}
+                        </span>
+                      ))}
                   </div>
                 )}
 
@@ -1244,6 +1313,202 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             );
                           })}
                         </div>
+                        {(onDepositChestItem || onWithdrawChestItem) && (() => {
+                          const resolveQty = (id: CapytorioItemId): number | undefined =>
+                            chestMoveMode === '1'
+                              ? 1
+                              : chestMoveMode === '10'
+                                ? 10
+                                : chestMoveMode === 'all'
+                                  ? 99999
+                                  : undefined;
+                          const chestStoredEntries = Object.entries(m.outputBuffer).filter(
+                            ([, q]) => (q ?? 0) > 0
+                          ) as Array<[CapytorioItemId, number]>;
+                          const selectedQuickId =
+                            selectedTool &&
+                            selectedTool !== 'mine' &&
+                            selectedTool !== 'demolish' &&
+                            Boolean(CAPYTORIO_ITEM_CATALOG[selectedTool as CapytorioItemId])
+                              ? (selectedTool as CapytorioItemId)
+                              : null;
+                          const selectedQuickMeta = selectedQuickId
+                            ? getCapytorioItemMeta(selectedQuickId)
+                            : null;
+                          const selectedQuickHave = selectedQuickId
+                            ? pocketItems[selectedQuickId] ?? 0
+                            : 0;
+                          const canPutSelected = Boolean(
+                            selectedQuickId && (freeBuildMode || selectedQuickHave > 0)
+                          );
+                          const ownedPocketEntries = Object.entries(pocketItems)
+                            .filter(
+                              ([id, q]) =>
+                                (q ?? 0) > 0 && Boolean(CAPYTORIO_ITEM_CATALOG[id as CapytorioItemId])
+                            )
+                            .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)) as Array<[CapytorioItemId, number]>;
+                          return (
+                            <div className="pt-1 border-t border-[#282b33] space-y-1.5">
+                              {/* Transfer Quantity Bar */}
+                              <div className="flex items-center justify-between gap-1 font-mono text-[8px]">
+                                <span className="text-[#9aa0ac] uppercase tracking-wide">
+                                  Move Qty
+                                </span>
+                                <div className="flex items-center gap-0.5">
+                                  {(['1', '10', 'stack', 'all'] as const).map((mode) => (
+                                    <button
+                                      key={mode}
+                                      type="button"
+                                      onClick={() => setChestMoveMode(mode)}
+                                      className={`px-1.5 py-0.5 rounded-[1px] cursor-pointer ${
+                                        chestMoveMode === mode
+                                          ? 'bg-[#e58926] text-[#111317] font-bold'
+                                          : 'bg-[#1a1d24] text-[#9aa0ac] border border-[#343946] hover:text-white'
+                                      }`}
+                                    >
+                                      {mode === '1'
+                                        ? '×1'
+                                        : mode === '10'
+                                          ? '×10'
+                                          : mode === 'stack'
+                                            ? 'Stack'
+                                            : 'All'}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Put currently selected bottom Quick Slot item into Chest */}
+                              {onDepositChestItem && selectedQuickMeta && (
+                                <button
+                                  type="button"
+                                  data-testid="capytorio-info-chest-put-selected"
+                                  disabled={!canPutSelected}
+                                  onClick={() => {
+                                    if (!selectedQuickId || !canPutSelected) return;
+                                    onDepositChestItem(
+                                      m.gx,
+                                      m.gz,
+                                      selectedQuickId,
+                                      resolveQty(selectedQuickId)
+                                    );
+                                  }}
+                                  className={`w-full px-1.5 py-1 rounded-[2px] font-mono text-[8.5px] font-semibold border ${
+                                    canPutSelected
+                                      ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                      : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                  }`}
+                                >
+                                  → Put {selectedQuickMeta.shortName} (
+                                  {selectedQuickHave > 0
+                                    ? selectedQuickHave
+                                    : freeBuildMode
+                                      ? '∞'
+                                      : 0}
+                                  ) into Chest
+                                </button>
+                              )}
+
+                              {/* Take specific item from Chest -> Pocket */}
+                              {onWithdrawChestItem && chestStoredEntries.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="text-[8px] font-mono text-[#86ef92] uppercase tracking-wide">
+                                    Take to Pocket
+                                  </div>
+                                  <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1">
+                                    {chestStoredEntries.map(([id, qty]) => {
+                                      const meta = getCapytorioItemMeta(id);
+                                      const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
+                                      const shape =
+                                        meta.shape ??
+                                        resolveCapytorioItemShape(meta.id, meta.category);
+                                      const resolvedColor = placeable?.tintHex
+                                        ? hexToCss(placeable.tintHex)
+                                        : meta.cssColor;
+                                      return (
+                                        <CapytorioSlotTile
+                                          key={`take-${id}`}
+                                          mini
+                                          testId={`capytorio-info-chest-take-${id}`}
+                                          label={meta.shortName}
+                                          title={`Take ${meta.name} (×${qty}) to pocket`}
+                                          count={qty}
+                                          accent="craftable"
+                                          machineType={placeable?.baseType}
+                                          variantItemId={placeable ? meta.id : undefined}
+                                          itemShape={shape}
+                                          color={resolvedColor}
+                                          onClick={() =>
+                                            onWithdrawChestItem(m.gx, m.gz, id, resolveQty(id))
+                                          }
+                                        />
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Expandable Pocket Inventory -> Chest */}
+                              {onDepositChestItem && (
+                                <div className="space-y-1">
+                                  <button
+                                    type="button"
+                                    data-testid="capytorio-info-chest-pocket-toggle"
+                                    onClick={() => setChestPocketOpen((v) => !v)}
+                                    className="w-full px-1.5 py-1 rounded-[2px] bg-[#1a1d24] hover:bg-[#242834] border border-[#343946] text-[8.5px] font-mono text-[#dce0e8] flex items-center justify-between cursor-pointer"
+                                  >
+                                    <span>
+                                      {chestPocketOpen ? '▾' : '▸'} Pocket Inventory ({ownedPocketEntries.length})
+                                    </span>
+                                    <span className="text-[#9aa0ac]">
+                                      {chestPocketOpen ? 'Hide' : 'Tap to move'}
+                                    </span>
+                                  </button>
+                                  {chestPocketOpen && (
+                                    <div
+                                      data-testid="capytorio-info-chest-pocket-panel"
+                                      className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-32 overflow-y-auto p-1 rounded-[2px] bg-[#101216] border border-[#282b33]"
+                                    >
+                                      {ownedPocketEntries.length > 0 ? (
+                                        ownedPocketEntries.map(([id, qty]) => {
+                                          const meta = getCapytorioItemMeta(id);
+                                          const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[id];
+                                          const shape =
+                                            meta.shape ??
+                                            resolveCapytorioItemShape(meta.id, meta.category);
+                                          const resolvedColor = placeable?.tintHex
+                                            ? hexToCss(placeable.tintHex)
+                                            : meta.cssColor;
+                                          return (
+                                            <CapytorioSlotTile
+                                              key={`pdep-${id}`}
+                                              mini
+                                              testId={`capytorio-info-chest-pocket-item-${id}`}
+                                              label={meta.shortName}
+                                              title={`Move ${meta.name} (×${qty}) from pocket into chest`}
+                                              count={qty}
+                                              machineType={placeable?.baseType}
+                                              variantItemId={placeable ? meta.id : undefined}
+                                              itemShape={shape}
+                                              color={resolvedColor}
+                                              onClick={() =>
+                                                onDepositChestItem(m.gx, m.gz, id, resolveQty(id))
+                                              }
+                                            />
+                                          );
+                                        })
+                                      ) : (
+                                        <span className="col-span-full text-[8.5px] font-mono text-[#6d7380] px-1">
+                                          Pocket is empty
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })()

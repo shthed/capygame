@@ -197,14 +197,21 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   iron_chest: { baseType: 'chest', tierMult: 1.5, tintHex: 0x94a3b8 },
   steel_chest: { baseType: 'chest', tierMult: 2.0, tintHex: 0x475569 },
   passive_provider_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0xef4444 },
+  active_provider_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0xa855f7 },
+  storage_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0xeab308 },
+  buffer_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0x22c55e },
   requester_chest: { baseType: 'chest', tierMult: 2.5, tintHex: 0x3b82f6 },
   stone_furnace: { baseType: 'furnace', tierMult: 1.0, tintHex: 0x78716c },
   steel_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0x64748b },
   electric_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0xf97316 },
+  recycler: { baseType: 'furnace', tierMult: 0.5, tintHex: 0x64748b },
   assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x60a5fa },
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
   boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
+  heat_exchanger: { baseType: 'boiler', tierMult: 5.55, tintHex: 0xea580c },
+  heating_tower: { baseType: 'boiler', tierMult: 22.2, tintHex: 0xdc2626 },
+  heat_pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0xd97706 },
   steam_engine: { baseType: 'generator', tierMult: 1.0, tintHex: 0xef4444 },
   steam_turbine: { baseType: 'generator', tierMult: 2.0, tintHex: 0xf59e0b },
   solar_panel: { baseType: 'generator', tierMult: 1.25, tintHex: 0x1d4ed8 },
@@ -213,6 +220,12 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   lab: { baseType: 'lab', tierMult: 1.0, tintHex: 0xa855f7 },
   beacon: { baseType: 'lab', tierMult: 1.5, tintHex: 0x38bdf8 },
   radar: { baseType: 'lab', tierMult: 1.0, tintHex: 0x64748b },
+  // Circuits & Combinators
+  arithmetic_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x0284c7 },
+  decider_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x0891b2 },
+  constant_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x0d9488 },
+  selector_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x7c3aed },
+  small_lamp: { baseType: 'chest', tierMult: 1.0, tintHex: 0xfef08a },
   small_electric_pole: { baseType: 'chest', tierMult: 1.0, tintHex: 0x92400e },
   medium_electric_pole: { baseType: 'chest', tierMult: 1.2, tintHex: 0x64748b },
   big_electric_pole: { baseType: 'chest', tierMult: 1.4, tintHex: 0x475569 },
@@ -418,11 +431,13 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
  * Used only for chest storage slots; player pocket inventory stays unlimited.
  */
 export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
-  const fromCatalog = CAPYTORIO_ITEM_CATALOG[itemId]?.stackSize;
+  const atIdx = itemId.indexOf('@');
+  const baseId = atIdx > 0 ? itemId.slice(0, atIdx) : itemId;
+  const fromCatalog = CAPYTORIO_ITEM_CATALOG[baseId]?.stackSize;
   if (typeof fromCatalog === 'number' && fromCatalog >= 1) {
     return fromCatalog;
   }
-  const configured = CAPYTORIO_ITEM_STACK_SIZES[itemId];
+  const configured = CAPYTORIO_ITEM_STACK_SIZES[baseId];
   return typeof configured === 'number' && configured >= 1
     ? configured
     : CAPYTORIO_CHEST_ITEMS_PER_SLOT;
@@ -461,6 +476,40 @@ export function canChestAcceptItem(
     slotsNeeded += Math.ceil(qtyToAdd / getCapytorioItemStackSize(itemId));
   }
   return slotsNeeded <= activeLimit;
+}
+
+/**
+ * Computes the exact maximum additional count of `itemId` that can fit into a storage chest
+ * respecting authentic per-item stack sizes and any red-bar `slotLimit`.
+ */
+export function getCapytorioChestRemainingCapacityForItem(
+  buffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId,
+  slotLimit?: number | null,
+  totalSlots: number = CAPYTORIO_CHEST_SLOTS
+): number {
+  if (!itemId || isCapytorioFluidId(itemId)) return 0;
+  const safeSlots = Math.max(1, Math.floor(totalSlots));
+  const activeLimit =
+    typeof slotLimit === 'number' && Number.isFinite(slotLimit)
+      ? Math.max(1, Math.min(safeSlots, Math.round(slotLimit)))
+      : safeSlots;
+
+  let otherSlotsUsed = 0;
+  let currentItemQty = 0;
+  for (const rawId in buffer) {
+    if (!Object.prototype.hasOwnProperty.call(buffer, rawId)) continue;
+    const qty = Math.max(0, Math.floor(buffer[rawId] ?? 0));
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
+  const availableSlots = Math.max(0, activeLimit - otherSlotsUsed);
+  const stackSize = getCapytorioItemStackSize(itemId);
+  return Math.max(0, availableSlots * stackSize - currentItemQty);
 }
 
 /**
@@ -568,36 +617,51 @@ export interface CapytorioModuleEffectSpec {
   speedDelta: number;
   powerDelta: number;
   prodDelta: number;
+  qualityDelta?: number;
 }
 
 export const CAPYTORIO_MODULE_IDS = [
   'speed_module',
   'speed_module_2',
+  'speed_module_3',
   'efficiency_module',
   'efficiency_module_2',
+  'efficiency_module_3',
   'productivity_module',
   'productivity_module_2',
+  'productivity_module_3',
+  'quality_module',
+  'quality_module_2',
+  'quality_module_3',
 ] as const;
 
 export type CapytorioModuleId = (typeof CAPYTORIO_MODULE_IDS)[number];
 
 /**
- * Single source of truth for module bonuses used by both CapytorioFactoryEngine and CapytorioPedia.
+ * Single source of truth for Factorio 2.1.25 T1-T3 module bonuses used by CapytorioFactoryEngine and CapytorioPedia.
  */
 export const CAPYTORIO_MODULE_EFFECTS: Readonly<Record<CapytorioModuleId, CapytorioModuleEffectSpec>> = {
-  speed_module: { speedDelta: 0.3, powerDelta: 0.2, prodDelta: 0 },
-  speed_module_2: { speedDelta: 0.5, powerDelta: 0.3, prodDelta: 0 },
-  efficiency_module: { speedDelta: 0, powerDelta: -0.3, prodDelta: 0 },
-  efficiency_module_2: { speedDelta: 0, powerDelta: -0.5, prodDelta: 0 },
-  productivity_module: { speedDelta: -0.05, powerDelta: 0.25, prodDelta: 0.15 },
-  productivity_module_2: { speedDelta: -0.1, powerDelta: 0.35, prodDelta: 0.25 },
+  speed_module: { speedDelta: 0.2, powerDelta: 0.5, prodDelta: 0, qualityDelta: -0.01 },
+  speed_module_2: { speedDelta: 0.3, powerDelta: 0.6, prodDelta: 0, qualityDelta: -0.015 },
+  speed_module_3: { speedDelta: 0.5, powerDelta: 0.7, prodDelta: 0, qualityDelta: -0.025 },
+  efficiency_module: { speedDelta: 0, powerDelta: -0.3, prodDelta: 0, qualityDelta: 0 },
+  efficiency_module_2: { speedDelta: 0, powerDelta: -0.4, prodDelta: 0, qualityDelta: 0 },
+  efficiency_module_3: { speedDelta: 0, powerDelta: -0.5, prodDelta: 0, qualityDelta: 0 },
+  productivity_module: { speedDelta: -0.05, powerDelta: 0.4, prodDelta: 0.04, qualityDelta: 0 },
+  productivity_module_2: { speedDelta: -0.1, powerDelta: 0.6, prodDelta: 0.06, qualityDelta: 0 },
+  productivity_module_3: { speedDelta: -0.15, powerDelta: 0.8, prodDelta: 0.1, qualityDelta: 0 },
+  quality_module: { speedDelta: -0.05, powerDelta: 0, prodDelta: 0, qualityDelta: 0.01 },
+  quality_module_2: { speedDelta: -0.05, powerDelta: 0, prodDelta: 0, qualityDelta: 0.02 },
+  quality_module_3: { speedDelta: -0.05, powerDelta: 0, prodDelta: 0, qualityDelta: 0.025 },
 };
 
 export const CAPYTORIO_BEACON_SPEC = {
   rangeTiles: 6,
-  baseSpeedBonus: 0.15,
-  transmissionEfficiency: 0.5,
+  moduleSlots: 2,
+  baseSpeedBonus: 0,
+  transmissionEfficiency: 1.5, // Factorio 2.0 diminishing-returns profile: 1.5 / sqrt(n)
   broadcastsProductivity: false,
+  broadcastsQuality: false,
 } as const;
 
 export const CAPYTORIO_FUEL_BURN_SECONDS = {
@@ -606,7 +670,7 @@ export const CAPYTORIO_FUEL_BURN_SECONDS = {
   solid_fuel: 22.0,
   rocket_fuel: 100.0,
   nuclear_fuel: 240.0,
-  uranium_fuel_cell: 60.0,
+  uranium_fuel_cell: 200.0,
   yuzu_sap: 6.5,
   orange: 5.0,
 } as const;
@@ -625,6 +689,7 @@ export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
 /** Authentic Factorio 2.1.25 burner machine thermal power draw in Megawatts (MW) while active. */
 export const CAPYTORIO_BURNER_POWER_MW: Readonly<Record<string, number>> = {
   boiler: 1.8,
+  heating_tower: 40.0,
   burner_mining_drill: 0.15,
   stone_furnace: 0.09,
   steel_furnace: 0.09,
@@ -680,11 +745,25 @@ export function getCapytorioBurnerFuelDurationSec(
   return (CAPYTORIO_FUEL_BURN_SECONDS as Record<string, number>)[itemId] ?? 0;
 }
 
+const REPLACEABLE_CHEST_VARIANTS = new Set<string>([
+  'wooden_chest',
+  'iron_chest',
+  'steel_chest',
+  'active_provider_chest',
+  'passive_provider_chest',
+  'storage_chest',
+  'buffer_chest',
+  'requester_chest',
+]);
+
 const STORAGE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',
   'iron_chest',
   'steel_chest',
+  'active_provider_chest',
   'passive_provider_chest',
+  'storage_chest',
+  'buffer_chest',
   'requester_chest',
   'locomotive',
   'cargo_wagon',
@@ -700,6 +779,16 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'substation',
   'pipe',
   'pipe_to_ground',
+  'heat_pipe',
+  'heat_exchanger',
+  'heating_tower',
+  'nuclear_reactor',
+  'constant_combinator',
+  'active_provider_chest',
+  'passive_provider_chest',
+  'storage_chest',
+  'buffer_chest',
+  'requester_chest',
   'storage_tank',
   'rail',
   'train_stop',
@@ -714,9 +803,11 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'storage_tank',
   'offshore_pump',
   'boiler',
+  'heat_exchanger',
   'steam_engine',
   'steam_turbine',
   'pumpjack',
+  'electric_mining_drill',
   'oil_refinery',
   'chemical_plant',
   'assembling_machine_2',
@@ -725,6 +816,10 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
 
 export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined): boolean {
   return toolOrVariant === 'pipe';
+}
+
+export function isCapytorioHeatPipeToolId(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'heat_pipe';
 }
 
 export function isCapytorioFluidEntityVariant(variantItemId: string | null | undefined): boolean {
@@ -750,6 +845,7 @@ const BURNER_NO_ELECTRIC_VARIANTS = new Set<string>([
   'burner_mining_drill',
   'burner_inserter',
   'boiler',
+  'heating_tower',
 ]);
 
 export interface CapytorioElectricPoleSpec {
@@ -816,7 +912,7 @@ export function isCapytorioBurnerMachine(m: {
   variantItemId?: string;
 }): boolean {
   return (
-    m.type === 'boiler' ||
+    (m.type === 'boiler' && m.variantItemId !== 'heat_exchanger') ||
     Boolean(m.variantItemId && BURNER_NO_ELECTRIC_VARIANTS.has(m.variantItemId))
   );
 }
@@ -827,6 +923,10 @@ export function isCapytorioStorageChest(m: {
 }): boolean {
   if (m.type !== 'chest') return false;
   return !m.variantItemId || STORAGE_CHEST_VARIANTS.has(m.variantItemId);
+}
+
+export function isCapytorioReplaceableChestVariant(variantItemId?: string | null): boolean {
+  return Boolean(variantItemId && REPLACEABLE_CHEST_VARIANTS.has(variantItemId));
 }
 
 export function isCapytorioFunctionalInserter(m: {
@@ -874,6 +974,9 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'roboport') return 0.5;
   if (v === 'beacon') return 0.48;
   if (v === 'radar') return 0.3;
+  if (v === 'recycler') return 0.18;
+  if (v === 'arithmetic_combinator' || v === 'decider_combinator') return 0.001;
+  if (v === 'selector_combinator' || v === 'small_lamp') return 0.005;
   if (v === 'pump') return 0.029;
   if (v === 'laser_turret') return 0.024;
   if (v === 'assembling_machine_2') return 0.15;
@@ -917,8 +1020,8 @@ export function getCapytorioMachinePowerSupplyMw(
 ): number {
   if (m.type !== 'generator') return 0;
   const v = m.variantItemId;
-  if (v === 'boiler') {
-    // Boilers convert water + solid fuel into 165°C steam; Steam engines generate electricity
+  if (v === 'boiler' || v === 'heat_exchanger' || v === 'heating_tower') {
+    // Boilers, Heat exchangers, and Heating towers produce thermal energy / steam, not direct electricity
     return 0;
   }
   if (v === 'solar_panel') {
@@ -929,7 +1032,8 @@ export function getCapytorioMachinePowerSupplyMw(
     return 0;
   }
   if (v === 'nuclear_reactor') {
-    return 40.0 * genBonus;
+    // Nuclear reactors output 40+ MW thermal heat to Heat pipes -> Heat exchangers -> Steam turbines
+    return 0;
   }
   if (v === 'steam_turbine') {
     if (m.hasSteamConnection) {
@@ -959,6 +1063,8 @@ const FP_2X1: CapytorioFootprint = Object.freeze({ width: 2, height: 1 });
 const FP_2X2: CapytorioFootprint = Object.freeze({ width: 2, height: 2 });
 const FP_2X3: CapytorioFootprint = Object.freeze({ width: 2, height: 3 });
 const FP_3X2: CapytorioFootprint = Object.freeze({ width: 3, height: 2 });
+const FP_2X4: CapytorioFootprint = Object.freeze({ width: 2, height: 4 });
+const FP_4X2: CapytorioFootprint = Object.freeze({ width: 4, height: 2 });
 const FP_3X3: CapytorioFootprint = Object.freeze({ width: 3, height: 3 });
 const FP_3X5: CapytorioFootprint = Object.freeze({ width: 3, height: 5 });
 const FP_5X3: CapytorioFootprint = Object.freeze({ width: 5, height: 3 });
@@ -980,12 +1086,21 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'offshore_pump' ||
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
+    variantItemId === 'heat_pipe' ||
+    variantItemId === 'constant_combinator' ||
+    variantItemId === 'small_lamp' ||
     variantItemId === 'rail' ||
     variantItemId === 'train_stop'
   ) {
     return FP_1X1;
   }
-  if (variantItemId === 'pump' || variantItemId === 'locomotive' || variantItemId === 'cargo_wagon') {
+  if (
+    variantItemId === 'pump' ||
+    variantItemId === 'arithmetic_combinator' ||
+    variantItemId === 'decider_combinator' ||
+    variantItemId === 'locomotive' ||
+    variantItemId === 'cargo_wagon'
+  ) {
     return FP_1X2;
   }
   if (
@@ -994,17 +1109,24 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||
-    variantItemId === 'steel_furnace'
+    variantItemId === 'steel_furnace' ||
+    variantItemId === 'selector_combinator'
   ) {
     return FP_2X2;
   }
-  if (variantItemId === 'boiler') {
+  if (variantItemId === 'recycler') {
+    return FP_2X4;
+  }
+  if (variantItemId === 'boiler' || variantItemId === 'heat_exchanger') {
     return FP_3X2;
   }
   if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
     return FP_3X5;
   }
-  if (variantItemId === 'oil_refinery') {
+  if (variantItemId === 'roboport') {
+    return FP_4X4;
+  }
+  if (variantItemId === 'oil_refinery' || variantItemId === 'nuclear_reactor') {
     return FP_5X5;
   }
   if (
@@ -1012,8 +1134,8 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'storage_tank' ||
     variantItemId === 'chemical_plant' ||
     variantItemId === 'centrifuge' ||
-    variantItemId === 'pumpjack' ||
-    variantItemId === 'roboport'
+    variantItemId === 'heating_tower' ||
+    variantItemId === 'pumpjack'
   ) {
     return FP_3X3;
   }
@@ -1052,6 +1174,8 @@ export function getCapytorioFootprint(
     if (base === FP_1X2) return FP_2X1;
     if (base === FP_3X2) return FP_2X3;
     if (base === FP_2X3) return FP_3X2;
+    if (base === FP_2X4) return FP_4X2;
+    if (base === FP_4X2) return FP_2X4;
     if (base === FP_3X5) return FP_5X3;
     if (base === FP_5X3) return FP_3X5;
     if (base === FP_4X5) return FP_5X4;
@@ -1591,9 +1715,36 @@ export function readAllCanonicalLuaPacksFromNodeDisk(): CapytorioRawLuaPacks | n
   }
 }
 
+const _qualityMetaCache = new Map<string, CapytorioItemMeta>();
+const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
+  uncommon: 'Uncommon',
+  rare: 'Rare',
+  epic: 'Epic',
+  legendary: 'Legendary',
+};
+
 export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
   const existing = CAPYTORIO_ITEM_CATALOG[id];
   if (existing) return existing;
+  const atIdx = id.indexOf('@');
+  if (atIdx > 0) {
+    const cached = _qualityMetaCache.get(id);
+    if (cached) return cached;
+    const baseId = id.slice(0, atIdx);
+    const qualityId = id.slice(atIdx + 1);
+    const baseMeta = getCapytorioItemMeta(baseId);
+    const qLabel = QUALITY_LABEL_BY_ID[qualityId];
+    const derived: CapytorioItemMeta = qLabel
+      ? {
+          ...baseMeta,
+          id,
+          name: `${baseMeta.name} (${qLabel})`,
+          shortName: `${baseMeta.shortName} (${qLabel[0]})`,
+        }
+      : baseMeta;
+    _qualityMetaCache.set(id, derived);
+    return derived;
+  }
   const generated = createProceduralItemMeta(id);
   CAPYTORIO_ITEM_CATALOG[id] = generated;
   return generated;
