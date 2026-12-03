@@ -1536,19 +1536,19 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    // Capytorio3DRenderer.dispose() already traverses its root and disposes every
-    // child Mesh/InstancedMesh geometry & material before invoking sausageDogRenderer.dispose().
+    // Capytorio3DRenderer.dispose() traverses its root to dispose child InstancedMesh
+    // instances (but not external geometries/materials) before invoking sausageDogRenderer.dispose().
     const attachedTo3DRoot = this.root.parent?.name === 'Capytorio3DRendererRoot';
     if (!attachedTo3DRoot) {
       for (let i = 0; i < this.allInstancedMeshes.length; i++) {
         this.allInstancedMeshes[i].dispose();
       }
-      for (let i = 0; i < this.allGeometries.length; i++) {
-        this.allGeometries[i].dispose();
-      }
-      for (let i = 0; i < this.allMaterials.length; i++) {
-        this.allMaterials[i].dispose();
-      }
+    }
+    for (let i = 0; i < this.allGeometries.length; i++) {
+      this.allGeometries[i].dispose();
+    }
+    for (let i = 0; i < this.allMaterials.length; i++) {
+      this.allMaterials[i].dispose();
     }
     this.root.clear();
   }
