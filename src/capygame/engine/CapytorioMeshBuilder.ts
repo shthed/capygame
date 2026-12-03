@@ -6178,7 +6178,8 @@ export class Capytorio3DRenderer {
     const isSelectMode =
       engine.clipboardToolState === 'select_copy' || engine.clipboardToolState === 'select_cut';
 
-    this.cursorGroup.visible = showCursorAndRing && !isPasteMode;
+    const isRailHoverGhost = !isSelectMode && !isPasteMode && engine.selectedTool === 'rail';
+    this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !isRailHoverGhost;
     if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine') {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);

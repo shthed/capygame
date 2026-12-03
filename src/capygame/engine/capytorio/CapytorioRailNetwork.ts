@@ -176,6 +176,8 @@ export interface SmartRailPlan {
   startGz: number;
   endGx: number;
   endGz: number;
+  startDir16?: RailDir16;
+  endDir16?: RailDir16;
   startLayer: RailLayer;
   endLayer: RailLayer;
   segments: SmartRailPlannedSegment[];
@@ -184,12 +186,36 @@ export interface SmartRailPlan {
   requiredRails: number;
   requiredRamps: number;
   requiredSupports: number;
+  /** True when this plan will commit as construction ghosts instead of immediate rails. */
+  isGhostPlan?: boolean;
+  /** True when the player can currently afford all required rails/ramps/supports (or Free Build). */
+  affordable?: boolean;
+  /** Human-readable shortage hint when `affordable === false`. */
+  missingSummary?: string;
+}
+
+export interface RailGhostPlannerState {
+  active: boolean;
+  anchorGx: number;
+  anchorGz: number;
+  anchorDir16: RailDir16;
+  anchorLayer: RailLayer;
+  /** Optional explicit arrival heading rotated with [R] / Shift+R. */
+  targetDir16: RailDir16 | null;
+  /** When true, committing a rail plan stamps persistent rail construction ghosts. */
+  ghostModeEnabled: boolean;
+  /** True when anchorDir16 came from an existing track or chained commit rather than free ground. */
+  headingLocked: boolean;
 }
 
 export interface SmartRailPlannerOptions {
   elevatedRailsUnlocked: boolean;
   isTileBlockedGround?: (gx: number, gz: number) => boolean;
   isTileWater?: (gx: number, gz: number) => boolean;
+  /** Optional explicit arrival heading at (endGx, endGz) (e.g., rotated via [R]). */
+  endDir16?: RailDir16 | null;
+  /** If true and start heading is unlocked, infer initial drag heading from start->end or existing rail. */
+  autoInferStartHeading?: boolean;
   maxNodes?: number;
 }
 
@@ -419,6 +445,9 @@ export interface SerializedCapytorioRailNetwork {
     remoteTarget?: { wx: number; wz: number } | null;
     machineId?: number;
   }>;
+  ghostRails?: SmartRailPlannedSegment[];
+  ghostSupports?: Array<{ gx: number; gz: number }>;
+  ghostRamps?: Array<{ gx: number; gz: number; dir: CapytorioDirection }>;
 }
 
 const CHEMICAL_FUEL_SPECS: Readonly<Record<string, { mj: number; accelMult: number; topSpeedMult: number }>> = {
@@ -465,10 +494,25 @@ export class CapytorioRailNetwork {
   public readonly trainGroups = new Map<string, TrainGroup>();
   public readonly trains: CapytorioTrain[] = [];
   public readonly vehicles: CapytorioVehicle[] = [];
+  /** Persistent rail construction ghosts placed via Ghost Planner / Shift-Drag. */
+  public readonly ghostRails = new Map<string, SmartRailPlannedSegment>();
+  public readonly ghostSupports = new Map<string, { gx: number; gz: number }>();
+  public readonly ghostRamps = new Map<string, { gx: number; gz: number; dir: CapytorioDirection }>();
 
   public railPlannerLayer: RailLayer = 'ground';
   public activeSmartRailPreview: SmartRailPlan | null = null;
+  public readonly ghostPlanner: RailGhostPlannerState = {
+    active: false,
+    anchorGx: 0,
+    anchorGz: 0,
+    anchorDir16: 0,
+    anchorLayer: 'ground',
+    targetDir16: null,
+    ghostModeEnabled: false,
+    headingLocked: false,
+  };
   public topologyRevision = 1;
+  public ghostRevision = 1;
 
   private nextNodeId = 1;
   private nextSupportId = 1;
@@ -518,12 +562,20 @@ export class CapytorioRailNetwork {
     this.trainGroups.clear();
     this.trains.length = 0;
     this.vehicles.length = 0;
+    this.ghostRails.clear();
+    this.ghostSupports.clear();
+    this.ghostRamps.clear();
     this.activeSmartRailPreview = null;
+    this.ghostPlanner.active = false;
+    this.ghostPlanner.targetDir16 = null;
+    this.ghostPlanner.ghostModeEnabled = false;
+    this.ghostPlanner.headingLocked = false;
     this.railPlannerLayer = 'ground';
     this.signalLookupByGuardedKey.clear();
     this.signalLookupByApproachKey.clear();
     this.blocksDirty = true;
     this.topologyRevision++;
+    this.ghostRevision++;
   }
 
   public setRailPlannerLayer(layer: RailLayer): RailLayer {
@@ -578,6 +630,9 @@ export class CapytorioRailNetwork {
     this.rails.set(key, node);
     this.railsByPacked.set(packed, node);
     this.railKeyByPacked.set(packed, key);
+    if (this.ghostRails.delete(key)) {
+      this.ghostRevision++;
+    }
     this.blocksDirty = true;
     this.topologyRevision++;
     return node;
@@ -625,6 +680,9 @@ export class CapytorioRailNetwork {
       machineId,
     };
     this.supports.set(key, sup);
+    if (this.ghostSupports.delete(key)) {
+      this.ghostRevision++;
+    }
     this.topologyRevision++;
     return sup;
   }
@@ -651,6 +709,9 @@ export class CapytorioRailNetwork {
       machineId,
     };
     this.ramps.set(key, ramp);
+    if (this.ghostRamps.delete(key)) {
+      this.ghostRevision++;
+    }
     const dir16 = capytorioDirToRailDir16(dir);
     const dx = dir === 1 ? 1 : dir === 3 ? -1 : 0;
     const dz = dir === 2 ? 1 : dir === 0 ? -1 : 0;
@@ -1304,8 +1365,32 @@ export class CapytorioRailNetwork {
       parentIdx: number;
     }
 
-    const startDir8 = Math.round(normalizeRailDir16(startDir16) / 2) % 8;
-    const maxNodes = options.maxNodes ?? 2400;
+    // Resolve effective start heading:
+    // - If starting on an existing rail node, snap to its tangent (choosing forward or reverse matching start->end)
+    // - Else if `autoInferStartHeading` is enabled and moving off the anchor tile, point toward (endGx, endGz)
+    let resolvedStartDir16: RailDir16 = normalizeRailDir16(startDir16);
+    const dxTotal = endGx - startGx;
+    const dzTotal = endGz - startGz;
+    const existingStartNode = this.railsByPacked.get(
+      packRailCoord(startGx, startGz, clampedStartLayer === 'elevated' ? 1 : 0)
+    );
+    if (existingStartNode && (dxTotal !== 0 || dzTotal !== 0)) {
+      const fwdDir = existingStartNode.dir16;
+      const revDir = normalizeRailDir16(fwdDir + 8);
+      const fwdDot = dxTotal * RAIL_DIR16_DX[fwdDir] + dzTotal * RAIL_DIR16_DZ[fwdDir];
+      const revDot = dxTotal * RAIL_DIR16_DX[revDir] + dzTotal * RAIL_DIR16_DZ[revDir];
+      resolvedStartDir16 = revDot > fwdDot ? revDir : fwdDir;
+    } else if (options.autoInferStartHeading && (dxTotal !== 0 || dzTotal !== 0)) {
+      const ang = Math.atan2(dxTotal, -dzTotal);
+      resolvedStartDir16 = normalizeRailDir16(Math.round((ang * 8) / Math.PI));
+    }
+
+    const startDir8 = Math.round(resolvedStartDir16 / 2) % 8;
+    const targetDir8 =
+      options.endDir16 !== undefined && options.endDir16 !== null
+        ? Math.round(normalizeRailDir16(options.endDir16) / 2) % 8
+        : null;
+    const maxNodes = options.maxNodes ?? 2800;
     const pool: SearchNode[] = [
       {
         gx: startGx,
@@ -1340,7 +1425,12 @@ export class CapytorioRailNetwork {
       openIndices.pop();
       const cur = pool[curIdx];
 
-      if (cur.gx === endGx && cur.gz === endGz && cur.layer === clampedEndLayer) {
+      if (
+        cur.gx === endGx &&
+        cur.gz === endGz &&
+        cur.layer === clampedEndLayer &&
+        (targetDir8 === null || cur.dir8 === targetDir8)
+      ) {
         goalIdx = curIdx;
         break;
       }
@@ -1479,12 +1569,15 @@ export class CapytorioRailNetwork {
       }
     }
 
+    const lastSeg = segments[segments.length - 1];
     return {
       valid: true,
       startGx,
       startGz,
       endGx,
       endGz,
+      startDir16: resolvedStartDir16,
+      endDir16: lastSeg ? lastSeg.dir16 : resolvedStartDir16,
       startLayer: clampedStartLayer,
       endLayer: clampedEndLayer,
       segments,
@@ -1520,12 +1613,14 @@ export class CapytorioRailNetwork {
     }
     for (let i = 0; i < plan.ramps.length; i++) {
       const r = plan.ramps[i];
-      this.ramps.set(`${r.gx},${r.gz}`, {
+      const rk = `${r.gx},${r.gz}`;
+      this.ramps.set(rk, {
         id: this.nextRampId++,
         gx: r.gx,
         gz: r.gz,
         dir: r.dir,
       });
+      if (this.ghostRamps.delete(rk)) this.ghostRevision++;
     }
     for (let i = 0; i < plan.supports.length; i++) {
       this.addRailSupport(plan.supports[i].gx, plan.supports[i].gz);
@@ -1533,6 +1628,182 @@ export class CapytorioRailNetwork {
     this.blocksDirty = true;
     this.topologyRevision++;
     return added;
+  }
+
+  /**
+   * Commits a validated SmartRailPlan as persistent translucent Rail Construction Ghosts
+   * (Factorio 2.0 Rail Ghost Planner / Shift-drag mode).
+   */
+  public commitSmartRailPlanAsGhosts(plan: SmartRailPlan): number {
+    if (!plan.valid || plan.segments.length === 0) return 0;
+    let added = 0;
+    for (let i = 0; i < plan.segments.length; i++) {
+      const seg = plan.segments[i];
+      const key = railNodeKey(seg.gx, seg.gz, seg.layer);
+      if (this.rails.has(key)) continue;
+      if (!this.ghostRails.has(key)) added++;
+      this.ghostRails.set(key, { ...seg });
+    }
+    for (let i = 0; i < plan.ramps.length; i++) {
+      const r = plan.ramps[i];
+      const rk = `${r.gx},${r.gz}`;
+      if (this.ramps.has(rk)) continue;
+      this.ghostRamps.set(rk, { ...r });
+    }
+    for (let i = 0; i < plan.supports.length; i++) {
+      const s = plan.supports[i];
+      const sk = `${s.gx},${s.gz}`;
+      if (this.supports.has(sk)) continue;
+      this.ghostSupports.set(sk, { gx: s.gx, gz: s.gz });
+    }
+    if (added > 0 || plan.ramps.length > 0 || plan.supports.length > 0) {
+      this.ghostRevision++;
+    }
+    return added;
+  }
+
+  public removeGhostRailAt(gx: number, gz: number): boolean {
+    let removed = false;
+    if (this.ghostRails.delete(railNodeKey(gx, gz, 'ground'))) removed = true;
+    if (this.ghostRails.delete(railNodeKey(gx, gz, 'elevated'))) removed = true;
+    if (this.ghostRamps.delete(`${gx},${gz}`)) removed = true;
+    if (this.ghostSupports.delete(`${gx},${gz}`)) removed = true;
+    if (removed) this.ghostRevision++;
+    return removed;
+  }
+
+  public clearAllRailGhosts(): number {
+    const count = this.ghostRails.size + this.ghostRamps.size + this.ghostSupports.size;
+    if (count === 0) return 0;
+    this.ghostRails.clear();
+    this.ghostRamps.clear();
+    this.ghostSupports.clear();
+    this.ghostRevision++;
+    return count;
+  }
+
+  public getTotalGhostCount(): number {
+    return this.ghostRails.size + this.ghostRamps.size + this.ghostSupports.size;
+  }
+
+  /**
+   * Materializes committed rail ghosts into live rails, ramps & supports up to available stock.
+   */
+  public materializeRailGhosts(budget: {
+    freeBuild: boolean;
+    rails: number;
+    ramps: number;
+    supports: number;
+  }): { builtRails: number; builtRamps: number; builtSupports: number } {
+    let builtRails = 0;
+    let builtRamps = 0;
+    let builtSupports = 0;
+    let availRails = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.rails));
+    let availRamps = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.ramps));
+    let availSupports = budget.freeBuild
+      ? Number.MAX_SAFE_INTEGER
+      : Math.max(0, Math.floor(budget.supports));
+
+    if (availRails > 0 && this.ghostRails.size > 0) {
+      for (const [key, seg] of Array.from(this.ghostRails.entries())) {
+        if (availRails <= 0) break;
+        if (!this.rails.has(key)) {
+          this.addRailNode(
+            seg.gx,
+            seg.gz,
+            seg.dir16,
+            seg.layer,
+            seg.isRamp,
+            seg.rampElevation01,
+            undefined,
+            seg.rampSlopeSign
+          );
+          builtRails++;
+          availRails--;
+        } else {
+          this.ghostRails.delete(key);
+        }
+      }
+    }
+
+    if (availRamps > 0 && this.ghostRamps.size > 0) {
+      for (const [key, r] of Array.from(this.ghostRamps.entries())) {
+        if (availRamps <= 0) break;
+        if (!this.ramps.has(key)) {
+          this.ramps.set(key, {
+            id: this.nextRampId++,
+            gx: r.gx,
+            gz: r.gz,
+            dir: r.dir,
+          });
+          builtRamps++;
+          availRamps--;
+        }
+        this.ghostRamps.delete(key);
+      }
+    }
+
+    if (availSupports > 0 && this.ghostSupports.size > 0) {
+      for (const [key, s] of Array.from(this.ghostSupports.entries())) {
+        if (availSupports <= 0) break;
+        if (!this.supports.has(key)) {
+          this.addRailSupport(s.gx, s.gz);
+          builtSupports++;
+          availSupports--;
+        } else {
+          this.ghostSupports.delete(key);
+        }
+      }
+    }
+
+    if (builtRails > 0 || builtRamps > 0 || builtSupports > 0) {
+      this.blocksDirty = true;
+      this.topologyRevision++;
+      this.ghostRevision++;
+    }
+    return { builtRails, builtRamps, builtSupports };
+  }
+
+  public anchorRailGhostPlanner(
+    gx: number,
+    gz: number,
+    dir16: RailDir16,
+    layer: RailLayer,
+    headingLocked = false
+  ): void {
+    const existing = this.railsByPacked.get(packRailCoord(gx, gz, layer === 'elevated' ? 1 : 0));
+    this.ghostPlanner.active = true;
+    this.ghostPlanner.anchorGx = gx;
+    this.ghostPlanner.anchorGz = gz;
+    this.ghostPlanner.anchorDir16 = existing ? existing.dir16 : normalizeRailDir16(dir16);
+    this.ghostPlanner.anchorLayer = existing ? existing.layer : layer;
+    this.ghostPlanner.targetDir16 = null;
+    this.ghostPlanner.headingLocked = headingLocked || Boolean(existing);
+  }
+
+  public cancelRailGhostPlanner(): void {
+    this.ghostPlanner.active = false;
+    this.ghostPlanner.targetDir16 = null;
+    this.ghostPlanner.headingLocked = false;
+    this.activeSmartRailPreview = null;
+  }
+
+  public rotateRailGhostPlannerTarget(ccw = false): RailDir16 {
+    const step = ccw ? -2 : 2;
+    const base = this.ghostPlanner.targetDir16 ?? this.ghostPlanner.anchorDir16;
+    const next = normalizeRailDir16(base + step);
+    this.ghostPlanner.targetDir16 = next;
+    return next;
+  }
+
+  public setRailGhostMode(enabled: boolean): boolean {
+    this.ghostPlanner.ghostModeEnabled = Boolean(enabled);
+    return this.ghostPlanner.ghostModeEnabled;
+  }
+
+  public toggleRailGhostMode(): boolean {
+    this.ghostPlanner.ghostModeEnabled = !this.ghostPlanner.ghostModeEnabled;
+    return this.ghostPlanner.ghostModeEnabled;
   }
 
   // =========================================================================
@@ -2906,7 +3177,10 @@ export class CapytorioRailNetwork {
       this.stops.size === 0 &&
       this.trains.length === 0 &&
       this.vehicles.length === 0 &&
-      this.trainGroups.size === 0
+      this.trainGroups.size === 0 &&
+      this.ghostRails.size === 0 &&
+      this.ghostSupports.size === 0 &&
+      this.ghostRamps.size === 0
     ) {
       return undefined;
     }
@@ -3018,6 +3292,26 @@ export class CapytorioRailNetwork {
               remoteTarget: v.remoteTarget ? { ...v.remoteTarget } : null,
               machineId: v.machineId,
             }))
+          : undefined,
+      ghostRails:
+        this.ghostRails.size > 0
+          ? Array.from(this.ghostRails.values()).map((g) => ({
+              gx: g.gx,
+              gz: g.gz,
+              dir16: g.dir16,
+              layer: g.layer,
+              isRamp: g.isRamp,
+              rampElevation01: +g.rampElevation01.toFixed(3),
+              rampSlopeSign: g.rampSlopeSign,
+            }))
+          : undefined,
+      ghostSupports:
+        this.ghostSupports.size > 0
+          ? Array.from(this.ghostSupports.values()).map((s) => ({ gx: s.gx, gz: s.gz }))
+          : undefined,
+      ghostRamps:
+        this.ghostRamps.size > 0
+          ? Array.from(this.ghostRamps.values()).map((r) => ({ gx: r.gx, gz: r.gz, dir: r.dir }))
           : undefined,
     };
   }
@@ -3201,8 +3495,56 @@ export class CapytorioRailNetwork {
         v.remoteTarget = rv.remoteTarget ? { ...rv.remoteTarget } : null;
       }
     }
+    if (Array.isArray(raw.ghostRails)) {
+      for (let i = 0; i < raw.ghostRails.length; i++) {
+        const g = raw.ghostRails[i];
+        if (!g || !Number.isFinite(g.gx) || !Number.isFinite(g.gz)) continue;
+        const layer: RailLayer = g.layer === 'elevated' ? 'elevated' : 'ground';
+        const gx = Math.round(g.gx);
+        const gz = Math.round(g.gz);
+        const key = railNodeKey(gx, gz, layer);
+        if (this.rails.has(key)) continue;
+        this.ghostRails.set(key, {
+          gx,
+          gz,
+          dir16: normalizeRailDir16(g.dir16 ?? 0),
+          layer,
+          isRamp: Boolean(g.isRamp),
+          rampElevation01:
+            typeof g.rampElevation01 === 'number' ? g.rampElevation01 : layer === 'elevated' ? 1 : 0,
+          rampSlopeSign: g.rampSlopeSign === -1 || g.rampSlopeSign === 1 ? g.rampSlopeSign : 0,
+        });
+      }
+    }
+    if (Array.isArray(raw.ghostSupports)) {
+      for (let i = 0; i < raw.ghostSupports.length; i++) {
+        const s = raw.ghostSupports[i];
+        if (!s || !Number.isFinite(s.gx) || !Number.isFinite(s.gz)) continue;
+        const gx = Math.round(s.gx);
+        const gz = Math.round(s.gz);
+        const key = `${gx},${gz}`;
+        if (!this.supports.has(key)) this.ghostSupports.set(key, { gx, gz });
+      }
+    }
+    if (Array.isArray(raw.ghostRamps)) {
+      for (let i = 0; i < raw.ghostRamps.length; i++) {
+        const r = raw.ghostRamps[i];
+        if (!r || !Number.isFinite(r.gx) || !Number.isFinite(r.gz)) continue;
+        const gx = Math.round(r.gx);
+        const gz = Math.round(r.gz);
+        const key = `${gx},${gz}`;
+        if (!this.ramps.has(key)) {
+          this.ghostRamps.set(key, {
+            gx,
+            gz,
+            dir: (((Math.round(r.dir ?? 0) % 4) + 4) % 4) as CapytorioDirection,
+          });
+        }
+      }
+    }
     this.rebuildBlocks();
     this.evaluateSignals();
     this.topologyRevision++;
+    this.ghostRevision++;
   }
 }

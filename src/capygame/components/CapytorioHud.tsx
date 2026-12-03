@@ -3380,7 +3380,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         </div>
       )}
 
-      {/* CONTEXTUAL RAIL LAYER & VEHICLE DRIVE BAR (Desktop + 390px Mobile Safe) */}
+      {/* CONTEXTUAL RAIL LAYER & VEHICLE DRIVE BAR (Minimal, Desktop + 390px Mobile Safe) */}
       {drawerTab === 'none' &&
         !isClipboardActive &&
         snap.railSummary &&
@@ -3426,8 +3426,19 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {snap.railSummary.railLayer === 'elevated' ? 'Elevated [G]' : 'Ground [G]'}
                   </button>
                 )}
-              {snap.railSummary.previewSegments > 0 && (
-                <span className="text-[10px] font-mono tabular-nums text-[#38bdf8] px-1">
+              {snap.railSummary.previewSegments > 1 && (
+                <span
+                  data-testid="capytorio-rail-preview-readout"
+                  className={`text-[10px] font-mono tabular-nums px-1 ${
+                    !snap.railSummary.previewValid
+                      ? 'text-[#f87171]'
+                      : snap.railSummary.previewIsGhost
+                        ? snap.railSummary.previewAffordable
+                          ? 'text-[#60a5fa]'
+                          : 'text-[#fbbf24]'
+                        : 'text-[#38bdf8]'
+                  }`}
+                >
                   {snap.railSummary.previewSegments} rails
                   {snap.railSummary.previewRamps > 0 ? ` · ${snap.railSummary.previewRamps} ramp` : ''}
                   {snap.railSummary.previewSupports > 0 ? ` · ${snap.railSummary.previewSupports} pier` : ''}

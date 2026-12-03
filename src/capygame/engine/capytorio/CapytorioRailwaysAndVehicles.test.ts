@@ -5,6 +5,8 @@ import {
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
   getCapytorioFootprint,
 } from '../CapytorioData.ts';
 import {
@@ -437,4 +439,140 @@ test('Milestone 2A regressions: placeMachine Car/Locomotive without self-trap, o
   sigNet.embarkNearest(0, 0);
   sigNet.applyPlayerDriveInput(0.08, 0, 1.0);
   assert.equal(spider.worldY, 0, 'Spidertron worldY stays grounded at 0 so renderer does not double-apply height');
+});
+
+test('Capytorio Smart Rail Dragging, Click-to-Click Ghost Planner, Ghost Persistence & Build Ghosts', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = false;
+  engine.addPocketItem('rail', 20);
+  engine.equipPlaceableTool('rail');
+
+  // 1. Smart Rail Dragging auto-infers heading from bare ground in any direction
+  const dragSouth = engine.previewSmartRailPlan(0, 0, 0, 6, undefined, 'ground', 'ground', {
+    autoInferStartHeading: true,
+  });
+  assert.equal(dragSouth.valid, true);
+  assert.equal(dragSouth.startDir16, 8, 'Dragging south should auto-infer heading South (dir16=8)');
+  assert.equal(dragSouth.affordable, true);
+  assert.equal(dragSouth.isGhostPlan, false);
+  const commitSouth = engine.commitSmartRailPlan();
+  assert.equal(commitSouth.ok, true);
+  assert.equal(commitSouth.placed, 7);
+  assert.equal(commitSouth.isGhost, false);
+  assert.equal(engine.getPocketItemCount('rail'), 13);
+
+  // 2. Starting on an existing rail snaps to its tangent and does not double-charge the overlap tile
+  const chained = engine.previewSmartRailPlan(0, 6, 6, 12, undefined, 'ground', 'ground', {
+    autoInferStartHeading: true,
+  });
+  assert.equal(chained.valid, true);
+  assert.equal(chained.startDir16, 8, 'Snaps to existing rail forward tangent');
+  assert.equal(
+    chained.requiredRails,
+    chained.segments.length - 1,
+    'Existing overlap anchor rail should not be double-charged'
+  );
+
+  // 3. Click-to-click Rail Ghost Planner: anchor -> hover -> [R] rotate target heading -> commit -> cancel
+  engine.anchorRailGhostPlanner(10, 0);
+  assert.equal(engine.getRailNetworkSummary().ghostPlannerActive, true);
+  const rotatedDir = engine.rotateRailGhostPlannerTarget(false);
+  const hoveredPlan = engine.updateRailGhostPlannerPreview(18, 6);
+  assert.equal(hoveredPlan.valid, true);
+  assert.equal(hoveredPlan.endDir16, rotatedDir, 'Click-to-click planner honors rotated target arrival heading');
+
+  // Toggle Ghost Mode -> commits persistent translucent rail ghosts without spending pocket stock
+  const railsBeforeGhost = engine.getPocketItemCount('rail');
+  assert.equal(engine.toggleRailGhostMode(), true);
+  engine.updateRailGhostPlannerPreview(18, 6);
+  assert.equal(engine.getRailNetworkSummary().previewIsGhost, true);
+  const ghostCommit = engine.commitSmartRailPlan();
+  assert.equal(ghostCommit.ok, true);
+  assert.equal(ghostCommit.isGhost, true);
+  assert.ok((ghostCommit.placedGhosts ?? 0) >= 8);
+  assert.equal(engine.getPocketItemCount('rail'), railsBeforeGhost, 'Ghost commit consumes 0 pocket rails');
+  assert.ok(engine.getRailNetworkSummary().ghostCount >= 8);
+
+  // 4. Insufficient pocket stock automatically marks preview as ghost and falls back cleanly on commit
+  assert.equal(engine.toggleRailGhostMode(), false);
+  const lowStockPlan = engine.previewSmartRailPlan(0, 20, 20, 20, 4, 'ground', 'ground');
+  assert.equal(lowStockPlan.valid, true);
+  assert.equal(lowStockPlan.affordable, false);
+  assert.equal(lowStockPlan.isGhostPlan, true);
+  assert.ok(lowStockPlan.missingSummary?.includes('Rail'));
+  const fallbackCommit = engine.commitSmartRailPlan(undefined, { fallbackToGhost: true });
+  assert.equal(fallbackCommit.ok, true);
+  assert.equal(fallbackCommit.isGhost, true);
+  assert.equal(engine.getPocketItemCount('rail'), 13, 'Fallback ghost commit preserves remaining pocket rails');
+
+  // 5. Pipette picks rail over ghost rails; demolishAt removes ghost without refunding items
+  assert.equal(engine.equipPlaceableTool('mine'), true);
+  assert.equal(
+    engine.getRailNetworkSummary().ghostPlannerActive,
+    false,
+    'Switching away from rail tool cancels active Rail Ghost Planner'
+  );
+  const pipRes = engine.pipetteAt(0, 20);
+  assert.equal(pipRes.picked, true);
+  assert.equal(pipRes.tool, 'rail');
+
+  const ghostsBeforeDemolish = engine.getRailNetworkSummary().ghostCount;
+  assert.ok(engine.demolishAt(0, 20));
+  assert.equal(engine.getRailNetworkSummary().ghostCount, ghostsBeforeDemolish - 1);
+  assert.equal(engine.getPocketItemCount('rail'), 13, 'Demolishing a rail ghost does not refund items');
+
+  // 6. Save/Hydrate v6 round-trip preserves committed rail ghosts
+  const saved = engine.serialize();
+  assert.ok((saved.railNetwork?.ghostRails?.length ?? 0) > 0);
+  const hydrated = new CapytorioFactoryEngine(saved);
+  assert.equal(
+    hydrated.getRailNetworkSummary().ghostCount,
+    engine.getRailNetworkSummary().ghostCount,
+    'v6 serialize/hydrate round-trip preserves committed rail ghosts'
+  );
+
+  // 7. Build Ghosts materializes up to pocket budget and Clear removes remaining ghosts
+  const builtRes = hydrated.buildRailGhosts();
+  assert.equal(builtRes.builtRails, 13, 'buildRailGhosts materializes ghosts up to available pocket stock');
+  assert.equal(hydrated.getPocketItemCount('rail'), 0);
+  assert.ok(builtRes.remaining > 0);
+  const cleared = hydrated.clearAllRailGhosts();
+  assert.equal(cleared, builtRes.remaining);
+  assert.equal(hydrated.getRailNetworkSummary().ghostCount, 0);
+
+  // 8. CapytorioRailRenderer aligns to CAPYTORIO_WORLD_ORIGIN_X/Z and renders rails, ghosts & hover preview visibly
+  hydrated.equipPlaceableTool('rail');
+  hydrated.hoveredGx = 2;
+  hydrated.hoveredGz = 2;
+  hydrated.previewSmartRailPlan(0, 0, 6, 0, undefined, 'ground', 'ground', {
+    autoInferStartHeading: true,
+  });
+  hydrated.railNetwork.commitSmartRailPlanAsGhosts(hydrated.railNetwork.activeSmartRailPreview!);
+  const renderer = new CapytorioRailRenderer();
+  assert.equal(
+    renderer.root.position.x,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    'CapytorioRailRenderer.root must be anchored at CAPYTORIO_WORLD_ORIGIN_X'
+  );
+  assert.equal(
+    renderer.root.position.z,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    'CapytorioRailRenderer.root must be anchored at CAPYTORIO_WORLD_ORIGIN_Z'
+  );
+  hydrated.railNetwork.spawnVehicle('car', 0, 0, 0);
+  assert.doesNotThrow(() =>
+    renderer.sync(hydrated, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 420)
+  );
+  // Verify instanced meshes actually populated non-zero visible counts (not distance-culled at world origin)
+  const instancedCounts = renderer.root.children.map((c) => ('count' in c ? (c as { count: number }).count : 0));
+  assert.ok(
+    instancedCounts.some((cnt) => cnt >= 7),
+    `Expected visible rail/ghost/preview instances when synced at Capytorio world origin, got [${instancedCounts.join(', ')}]`
+  );
+  // Verify hover ghost renders even when activeSmartRailPreview is cleared while Rail tool is equipped
+  hydrated.clearSmartRailPreview();
+  assert.doesNotThrow(() =>
+    renderer.sync(hydrated, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 420)
+  );
+  renderer.dispose();
 });
