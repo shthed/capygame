@@ -227,6 +227,7 @@ export interface SmartBeltDragSession {
   toolId: string;
   allowPlace: boolean;
   autoCraft?: boolean;
+  autoUnderground?: boolean;
   startGx: number;
   startGz: number;
   cursorGx: number;
@@ -3851,7 +3852,8 @@ export class CapytorioFactoryEngine {
     startGx: number,
     startGz: number,
     allowPlace: boolean = true,
-    autoCraft: boolean = true
+    autoCraft: boolean = true,
+    autoUnderground: boolean = true
   ): SmartBeltDragSession {
     const startMachine = this.getMachineAt(startGx, startGz);
     const startBeltDir =
@@ -3862,6 +3864,7 @@ export class CapytorioFactoryEngine {
         : 'transport_belt',
       allowPlace,
       autoCraft,
+      autoUnderground,
       startGx,
       startGz,
       cursorGx: startGx,
@@ -3985,6 +3988,7 @@ export class CapytorioFactoryEngine {
         // Check if we crossed one or more obstacle tiles along this axis and can auto-jump with Underground belts!
         let jumpedUnderground = false;
         if (
+          session.autoUnderground !== false &&
           activeFlowMode === 'forward' &&
           beltJumpMap &&
           this.canFootprintFit(step.gx, step.gz, 1, 1)

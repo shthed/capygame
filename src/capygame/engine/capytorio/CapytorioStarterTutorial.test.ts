@@ -35,6 +35,10 @@ import {
 import {
   CapytorioStarterTutorialRunner,
   computeRawMaterialsForItem,
+  computeTutorialActionCooldownDt,
+  computeTutorialBeltStepCooldownSec,
+  findStraightBeltRunEndIndex,
+  isStraightBeltDragStep,
 } from './CapytorioStarterTutorialRunner';
 import {
   createPlannedPowerNode,
@@ -317,15 +321,45 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         );
       }
 
-      // Verify direct-insertion Copper Drill -> 3x3 Electric furnace pair(s)
-      assert.ok(
-        plan.copperSmelterPairs.length >= 1,
-        `Seed ${seed}: expected >= 1 direct-insertion Copper pair`
+      // Verify scalable Copper Mining -> Off-Patch Counter-Flow Electric Smelting Array (zero direct insertion!)
+      assert.equal(
+        plan.copperSmelterPairs.length,
+        0,
+        `Seed ${seed}: fresh plan should use scalable Copper mining + off-patch smelting (0 direct-insertion pairs)`
       );
-      for (const pair of plan.copperSmelterPairs) {
-        const expected = computeDirectInsertionFoundryForDrill(pair.drillGx, pair.drillGz, pair.dir);
-        assert.equal(pair.furnaceGx, expected.furnaceGx);
-        assert.equal(pair.furnaceGz, expected.furnaceGz);
+      assert.ok(
+        plan.copperMiningDrills.length >= 1,
+        `Seed ${seed}: expected >= 1 scalable Copper Electric mining drill`
+      );
+      assert.ok(
+        plan.copperSmelterArray,
+        `Seed ${seed}: expected separate off-patch Copper Electric smelting array`
+      );
+      assert.ok(
+        plan.copperOreBeltPath.length >= 2,
+        `Seed ${seed}: expected Copper ore belt connecting drills to off-patch smelter`
+      );
+      const copperFurnaceTilesSet = new Set<string>();
+      for (const f of plan.copperSmelterArray!.furnaces) {
+        for (let dx = 0; dx < 3; dx++) {
+          for (let dz = 0; dz < 3; dz++) {
+            const tx = f.gx + dx;
+            const tz = f.gz + dz;
+            copperFurnaceTilesSet.add(tileKey(tx, tz));
+            assert.notEqual(
+              engine.getResourceAt(tx, tz)?.resource,
+              'copper_ore',
+              `Seed ${seed}: Copper Electric furnace tile (${tx},${tz}) must sit OFF the Copper ore patch`
+            );
+          }
+        }
+      }
+      for (const d of plan.copperMiningDrills) {
+        assert.equal(
+          copperFurnaceTilesSet.has(tileKey(d.ejectTile.gx, d.ejectTile.gz)),
+          false,
+          `Seed ${seed}: Copper drill at (${d.gx},${d.gz}) must eject onto belt, not directly into a furnace`
+        );
       }
 
       // Verify extendable 3-Assembler Iron gear wheel production line + Bus Splitter
@@ -768,8 +802,20 @@ test('CapytorioStarterTutorialRunner: dynamically re-routes belts around mid-run
     runner.setSpeed(4);
 
     const plan = runner.getPlan()!;
-    // Find a mid-path surface tile on the Iron plate belt AFTER the direct smelter spine
-    const obstacleIdx = Math.min(plan.ironBeltPath.length - 3, 7);
+    // Find a mid-path surface tile on the Iron plate belt AFTER the off-patch counter-flow smelter spine
+    const tunnelKeys = new Set<string>();
+    for (const t of plan.ironBeltTunnels) {
+      tunnelKeys.add(tileKey(t.entry.gx, t.entry.gz));
+      tunnelKeys.add(tileKey(t.exit.gx, t.exit.gz));
+    }
+    const minIdx = Math.min(plan.ironBeltPath.length - 3, (plan.ironSmelterArray?.plateBelt.length ?? 6) + 1);
+    let obstacleIdx = minIdx;
+    for (let i = minIdx; i <= plan.ironBeltPath.length - 3; i++) {
+      if (!tunnelKeys.has(tileKey(plan.ironBeltPath[i].gx, plan.ironBeltPath[i].gz))) {
+        obstacleIdx = i;
+        break;
+      }
+    }
     const obstacleTile = plan.ironBeltPath[obstacleIdx];
     let obstaclePlaced = false;
 
@@ -1377,7 +1423,7 @@ test('routeBeltWithTunnels never makes 180-degree U-turns or duplicates tiles ac
   }
 });
 
-test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron mining columns on-patch and a separate off-patch double-row Iron smelting array with zero direct insertion', () => {
+test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron and Copper mining columns on-patch and separate off-patch counter-flow double-row smelting arrays with inline buffer chests and zero direct insertion', () => {
   try {
     const engine = createEngineForSeed(421337, 'default');
     const res = planStarterFactoryForEngine(engine);
@@ -1385,23 +1431,54 @@ test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron mining colu
     const plan = res.plan!;
 
     assert.equal(plan.ironSmelterPairs.length, 0, 'Fresh plan must never use direct-insertion Iron pairs');
+    assert.equal(plan.copperSmelterPairs.length, 0, 'Fresh plan must never use direct-insertion Copper pairs');
     assert.equal(plan.ironMiningDrills.length, 4, 'Default seed should plan 4 opposing scalable Iron drills');
     const leftDrills = plan.ironMiningDrills.filter((d) => d.side === 'left');
     const rightDrills = plan.ironMiningDrills.filter((d) => d.side === 'right');
     assert.equal(leftDrills.length, 2, 'Expected 2 drills on left side of Iron ore belt');
     assert.equal(rightDrills.length, 2, 'Expected 2 drills on right side of Iron ore belt');
 
+    assert.equal(plan.copperMiningDrills.length, 2, 'Default seed should plan 2 opposing scalable Copper drills');
+    assert.equal(plan.copperMiningDrills.filter((d) => d.side === 'left').length, 1);
+    assert.equal(plan.copperMiningDrills.filter((d) => d.side === 'right').length, 1);
+
     assert.ok(plan.ironSmelterArray, 'Expected separate off-patch Iron smelting array');
     const smelt = plan.ironSmelterArray!;
-    assert.equal(smelt.layout, 'double_row', 'Default seed should build classic 2-sided double-row Iron smelting column');
-    assert.ok(smelt.splitter, 'Double-row smelting array must split incoming Iron ore onto outer belts via a Splitter');
-    assert.equal(smelt.oreBelts.length, 2, 'Double-row smelting array must run 2 parallel outer Iron ore belts');
-    assert.equal(smelt.furnaces.length, 4, 'Double-row smelting array must place 4 off-patch Electric furnaces');
+    assert.equal(smelt.layout, 'double_row', 'Default seed should build 2-sided counter-flow double-row Iron smelting column');
+    assert.ok(smelt.splitter, 'Double-row Iron smelting array must split incoming Iron ore onto outer belts via a Splitter');
+    assert.equal(smelt.oreBelts.length, 2, 'Double-row Iron smelting array must run 2 parallel outer Iron ore belts');
+    assert.equal(smelt.furnaces.length, 4, 'Double-row Iron smelting array must place 4 off-patch Electric furnaces');
     assert.equal(smelt.inputInserters.length, 4, 'Must place 4 explicit Iron ore input Inserters');
     assert.equal(smelt.outputInserters.length, 4, 'Must place 4 explicit Iron plate output Inserters');
     assert.equal(smelt.oreOverlap, 0, 'Default seed off-patch Iron smelting array should sit completely off all ore');
+    assert.ok(smelt.bufferInserter && smelt.bufferChest, 'Counter-flow Iron smelting array must include inline buffer chest & inserter');
+    assert.equal(
+      smelt.plateBeltTunnels.length,
+      1,
+      'Counter-flow double-row Iron smelting array must exit under the outer ore belt via 1 underground_belt pair'
+    );
+    // Verify counter-flow: center plate belt moves opposite the ore intake direction (`intakeDir ^ 2`)
+    const ironPlateStepDx = Math.sign(smelt.plateBelt[1].gx - smelt.plateBelt[0].gx);
+    const ironPlateStepDz = Math.sign(smelt.plateBelt[1].gz - smelt.plateBelt[0].gz);
+    const expectedIronCounterDir = ((smelt.intakeDir + 2) % 4) as 0 | 1 | 2 | 3;
+    const dirDx = [0, 1, 0, -1][expectedIronCounterDir];
+    const dirDz = [-1, 0, 1, 0][expectedIronCounterDir];
+    assert.equal(ironPlateStepDx, dirDx, 'Iron center plate belt must flow counter-flow (opposite ore intake)');
+    assert.equal(ironPlateStepDz, dirDz, 'Iron center plate belt must flow counter-flow (opposite ore intake)');
 
-    // Verify full runner simulation completes and delivers Iron plates from the off-patch array to the buffer chest
+    assert.ok(plan.copperSmelterArray, 'Expected separate off-patch Copper smelting array');
+    const cuSmelt = plan.copperSmelterArray!;
+    assert.equal(cuSmelt.layout, 'double_row', 'Default seed should build 2-sided counter-flow double-row Copper smelting column');
+    assert.ok(cuSmelt.splitter, 'Double-row Copper smelting array must split incoming Copper ore onto outer belts via a Splitter');
+    assert.equal(cuSmelt.furnaces.length, 2, 'Double-row Copper smelting array must place 2 opposing off-patch Electric furnaces');
+    assert.ok(cuSmelt.bufferInserter && cuSmelt.bufferChest, 'Counter-flow Copper smelting array must include inline buffer chest & inserter');
+    assert.equal(
+      cuSmelt.plateBeltTunnels.length,
+      1,
+      'Counter-flow double-row Copper smelting array must exit under the outer ore belt via 1 underground_belt pair'
+    );
+
+    // Verify full runner simulation completes and delivers Iron and Copper plates into both inline buffer chests
     const hero = { x: 0, z: 4.35 };
     const runner = new CapytorioStarterTutorialRunner(engine, {
       getHeroLocalPos(out) {
@@ -1420,12 +1497,17 @@ test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron mining colu
     assert.equal(
       runner.getStatus(),
       'completed',
-      `Scalable Iron mining + off-patch smelting tutorial must complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+      `Scalable Iron + Copper counter-flow tutorial must complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
     );
     const ironChest = engine.getMachineAt(plan.supplyChests.ironPlate.gx, plan.supplyChests.ironPlate.gz);
+    const copperChest = engine.getMachineAt(plan.supplyChests.copperPlate.gx, plan.supplyChests.copperPlate.gz);
     assert.ok(
       (ironChest?.outputBuffer.iron_plate ?? 0) >= 1,
-      'Off-patch Iron smelting array must deliver live Iron plates into the buffer chest'
+      'Off-patch Iron smelting array must deliver live Iron plates into the inline buffer chest'
+    );
+    assert.ok(
+      (copperChest?.outputBuffer.copper_plate ?? 0) >= 1,
+      'Off-patch Copper smelting array must deliver live Copper plates into the inline buffer chest'
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
@@ -1692,4 +1774,197 @@ test('Starter Tutorial deterministic Seed 135095573 regression: zero duplicate b
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialPlanner: never recreates an existing belt-fed Stone mining & Stone brick outpost on re-run', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    assert.equal(runner.start().status, 'running');
+    runner.setSpeed(4);
+
+    // Run until Phase 1 (Stone mining + Stone brick outpost) completes and Phase 2 begins
+    for (let step = 0; step < 3000; step++) {
+      if (runner.getSnapshot().phaseIndex >= 1 || runner.getStatus() !== 'running') break;
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+    assert.ok(runner.getSnapshot().phaseIndex >= 1, 'Tutorial should have finished Phase 1 Stone outpost');
+    runner.stop();
+
+    // Now re-plan on the live engine: Stone outpost MUST be adopted and NEVER rebuilt!
+    const replan = planStarterFactoryForEngine(engine);
+    assert.equal(replan.ok, true, `Re-plan after Phase 1 should succeed: ${replan.reason ?? ''}`);
+    const plan2 = replan.plan!;
+    assert.equal(plan2.adoptedStoneOutpost, true, 'Existing belt-fed Stone setup must be adopted');
+    const stonePhase = plan2.phases[0];
+    const newStoneDrillsOrFurnaces = stonePhase.actions.filter(
+      (a) => a.kind === 'place_machine' && (a.machineType === 'drill' || a.machineType === 'furnace')
+    );
+    assert.equal(
+      newStoneDrillsOrFurnaces.length,
+      0,
+      'Phase 1 must place 0 new Stone drills or Stone brick furnaces when Stone setup already exists'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: re-running tutorial expands existing Iron & Copper mining and smelting lines without recreating Stone or Hub', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+
+    // 1. Run Smart Starter Factory Tutorial to completion first
+    const firstRunner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    assert.equal(firstRunner.start().status, 'running');
+    firstRunner.setSpeed(4);
+    for (let step = 0; step < 16000; step++) {
+      if (firstRunner.getStatus() === 'completed' || firstRunner.getStatus() === 'blocked') break;
+      stepRunnerSim(engine, firstRunner, hero, 0.05);
+    }
+    assert.equal(
+      firstRunner.getStatus(),
+      'completed',
+      `First tutorial run must complete cleanly, got ${firstRunner.getStatus()} (${firstRunner.getSnapshot().actionDetail})`
+    );
+
+    const countBy = (pred: (m: { type: string; gx: number; gz: number; recipeId?: string }) => boolean): number => {
+      let c = 0;
+      for (const m of engine.machines.values()) {
+        if (pred(m)) c++;
+      }
+      return c;
+    };
+    const isStoneDrill = (m: { type: string; gx: number; gz: number }): boolean => {
+      if (m.type !== 'drill') return false;
+      for (let dx = 0; dx < 3; dx++) {
+        for (let dz = 0; dz < 3; dz++) {
+          if (engine.getResourceAt(m.gx + dx, m.gz + dz)?.resource === 'stone') return true;
+        }
+      }
+      return false;
+    };
+
+    const drillsBefore = countBy((m) => m.type === 'drill');
+    const stoneDrillsBefore = countBy(isStoneDrill);
+    const furnacesBefore = countBy((m) => m.type === 'furnace');
+    const assemblersBefore = countBy((m) => m.type === 'assembler');
+    assert.ok(drillsBefore >= 6, `Expected >= 6 drills after first run, got ${drillsBefore}`);
+    assert.ok(furnacesBefore >= 7, `Expected >= 7 furnaces after first run, got ${furnacesBefore}`);
+    assert.ok(assemblersBefore >= 6, `Expected >= 6 assemblers after first run, got ${assemblersBefore}`);
+
+    // 2. Re-run the Smart Starter Factory Tutorial on the exact same live factory!
+    const secondRunner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    const secondStart = secondRunner.start();
+    assert.equal(secondStart.status, 'running', `Second run should start cleanly: ${secondStart.blockedReason ?? ''}`);
+    const secondPlan = secondRunner.getPlan()!;
+    assert.equal(secondPlan.adoptedStoneOutpost, true, 'Second run must adopt existing Stone outpost');
+    secondRunner.setSpeed(4);
+
+    for (let step = 0; step < 16000; step++) {
+      if (secondRunner.getStatus() === 'completed' || secondRunner.getStatus() === 'blocked') break;
+      stepRunnerSim(engine, secondRunner, hero, 0.05);
+    }
+    assert.equal(
+      secondRunner.getStatus(),
+      'completed',
+      `Second (expansion) tutorial run must complete cleanly, got ${secondRunner.getStatus()} (${secondRunner.getSnapshot().actionDetail})`
+    );
+
+    const drillsAfter = countBy((m) => m.type === 'drill');
+    const stoneDrillsAfter = countBy(isStoneDrill);
+    const furnacesAfter = countBy((m) => m.type === 'furnace');
+    const assemblersAfter = countBy((m) => m.type === 'assembler');
+
+    assert.equal(
+      stoneDrillsAfter,
+      stoneDrillsBefore,
+      'Re-running tutorial must NOT add duplicate Stone drills'
+    );
+    assert.equal(
+      assemblersAfter,
+      assemblersBefore,
+      'Re-running tutorial must NOT duplicate Starter Hub assemblers'
+    );
+    assert.ok(
+      drillsAfter > drillsBefore,
+      `Re-running tutorial must expand existing mining lines (drills ${drillsBefore} -> ${drillsAfter})`
+    );
+    assert.ok(
+      furnacesAfter > furnacesBefore,
+      `Re-running tutorial must expand existing smelting lines (furnaces ${furnacesBefore} -> ${furnacesAfter})`
+    );
+
+    // Verify all machines stay powered and all 4 output chests remain live
+    for (let i = 0; i < 120; i++) engine.step(0.1);
+    assert.ok(engine.powerEfficiency >= 0.99, `Expected >=99% power efficiency after expansion, got ${engine.powerEfficiency}`);
+    let unpowered = 0;
+    for (const m of engine.machines.values()) {
+      if (
+        doesCapytorioMachineRequireElectricPower(m) &&
+        (m.powerSatisfaction01 ?? 0) < 0.9
+      ) {
+        unpowered++;
+      }
+    }
+    assert.equal(unpowered, 0, `Expected 0 unpowered machines after expansion, got ${unpowered}`);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialRunner: straight belt runs detect full straight segments and place belts at running speed', () => {
+  const path = [
+    { gx: 0, gz: 0 },
+    { gx: 1, gz: 0 },
+    { gx: 2, gz: 0 },
+    { gx: 3, gz: 0 },
+    { gx: 4, gz: 0 },
+    { gx: 4, gz: 1 },
+    { gx: 4, gz: 2 },
+    { gx: 4, gz: 3 },
+  ];
+  const tunnels = new Set<string>([tileKey(4, 2)]);
+
+  assert.equal(findStraightBeltRunEndIndex(path, 0, tunnels), 4, 'Straight East segment should run from index 0 to 4');
+  assert.equal(findStraightBeltRunEndIndex(path, 4, tunnels), 5, 'South turn should stop before tunnel tile at (4, 2)');
+  assert.equal(findStraightBeltRunEndIndex(path, 6, tunnels), 6, 'Tunnel tile itself should return its own index');
+
+  assert.equal(isStraightBeltDragStep(path, 0, 4, tunnels), true, 'Start of straight segment counts as straight run');
+  assert.equal(isStraightBeltDragStep(path, 4, 4, tunnels), true, 'End of straight East run still finishes straight');
+
+  // Verify real-time seconds per belt tile at 1x on straight runs is fast enough to match full running speed (<= 0.05s/tile = >= 20 belts/s)
+  const straightCd1x = computeTutorialBeltStepCooldownSec(true, 1);
+  const cornerCd1x = computeTutorialBeltStepCooldownSec(false, 1);
+  const drainRate1x = computeTutorialActionCooldownDt(0.1, 1) / 0.1; // cooldown units drained per real second at 1x
+  const straightRealSec = straightCd1x / drainRate1x;
+  const cornerRealSec = cornerCd1x / drainRate1x;
+
+  assert.ok(
+    straightRealSec <= 0.05,
+    `Straight belt real-time spacing at 1x must keep up with full running speed (<= 0.05s/tile), got ${straightRealSec.toFixed(3)}s`
+  );
+  assert.ok(
+    cornerRealSec > straightRealSec && cornerRealSec <= 0.22,
+    `Corner belt spacing at 1x should stay snappy (<= 0.22s/tile) while slower than straight sprints, got ${cornerRealSec.toFixed(3)}s`
+  );
+});
+
+
 

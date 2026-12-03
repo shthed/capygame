@@ -85,6 +85,84 @@ export function computeTutorialReadingHoldSec(
   return speed >= 2 ? baseHold * 0.56 : baseHold;
 }
 
+/**
+ * Returns the ending index of the consecutive straight orthogonal surface-belt run starting at
+ * `startIdx` along `path` (stopping before any 90-degree turn, gap, or tunnel tile). Zero allocations.
+ */
+export function findStraightBeltRunEndIndex(
+  path: readonly GridCoord[],
+  startIdx: number,
+  tunnelTileLookup?: { has(key: string): boolean } | null
+): number {
+  const len = path.length;
+  if (startIdx < 0 || startIdx >= len) return startIdx;
+  const cur = path[startIdx];
+  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(cur.gx, cur.gz))) {
+    return startIdx;
+  }
+  if (startIdx + 1 >= len) return startIdx;
+  const next = path[startIdx + 1];
+  const dx = next.gx - cur.gx;
+  const dz = next.gz - cur.gz;
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return startIdx;
+  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(next.gx, next.gz))) {
+    return startIdx;
+  }
+  let endIdx = startIdx + 1;
+  while (endIdx + 1 < len) {
+    const a = path[endIdx];
+    const b = path[endIdx + 1];
+    if (b.gx - a.gx !== dx || b.gz - a.gz !== dz) break;
+    if (tunnelTileLookup && tunnelTileLookup.has(tileKey(b.gx, b.gz))) break;
+    endIdx++;
+  }
+  return endIdx;
+}
+
+/**
+ * Returns true when `cursorIdx` is part of a straight orthogonal surface-belt run (either continuing
+ * forward straight ahead or finishing a straight segment in the same direction as the previous step).
+ */
+export function isStraightBeltDragStep(
+  path: readonly GridCoord[],
+  cursorIdx: number,
+  straightEndIdx: number,
+  tunnelTileLookup?: { has(key: string): boolean } | null
+): boolean {
+  if (straightEndIdx > cursorIdx) return true;
+  if (cursorIdx < 2 || cursorIdx >= path.length) return false;
+  const p0 = path[cursorIdx - 2];
+  const p1 = path[cursorIdx - 1];
+  const p2 = path[cursorIdx];
+  if (
+    tunnelTileLookup &&
+    (tunnelTileLookup.has(tileKey(p1.gx, p1.gz)) || tunnelTileLookup.has(tileKey(p2.gx, p2.gz)))
+  ) {
+    return false;
+  }
+  const dx1 = p1.gx - p0.gx;
+  const dz1 = p1.gz - p0.gz;
+  const dx2 = p2.gx - p1.gx;
+  const dz2 = p2.gz - p1.gz;
+  return Math.abs(dx1) + Math.abs(dz1) === 1 && dx1 === dx2 && dz1 === dz2;
+}
+
+/**
+ * Computes per-tile cooldown for tutorial surface belt placement.
+ * Along straight belt lines, uses a minimal cooldown (~0.04s real time at 1x = 25 belts/s) so
+ * belts place continuously as fast as the Capybara runs; corners and isolated tiles use a snappy
+ * ~0.18s beat at 1x while still honoring 0.1x/0.5x study speeds and 2x/4x fast-forward.
+ */
+export function computeTutorialBeltStepCooldownSec(
+  isStraightRun: boolean,
+  speed: StarterTutorialSpeed
+): number {
+  if (isStraightRun) {
+    return speed >= 4 ? 0.004 : 0.008;
+  }
+  return speed >= 4 ? 0.02 : 0.036;
+}
+
 const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
   // Machine archetypes (used by PlannedMachineBuild.machineType)
   'drill',
@@ -967,7 +1045,8 @@ export class CapytorioStarterTutorialRunner {
     gx: number,
     gz: number,
     arriveRadius: number,
-    beaconKind: StarterTutorialBeaconKind
+    beaconKind: StarterTutorialBeaconKind,
+    skipSettleBeat: boolean = false
   ): boolean {
     const goalLx = gridToLocalX(gx);
     const goalLz = gridToLocalZ(gz);
@@ -977,7 +1056,7 @@ export class CapytorioStarterTutorialRunner {
       const wasWalking = this.hasWalkTarget;
       this.hasWalkTarget = false;
       this.clearWalkPath();
-      if (wasWalking && beaconKind === 'build' && this.speed < 4) {
+      if (wasWalking && !skipSettleBeat && beaconKind === 'build' && this.speed < 4) {
         // Brief aim-and-settle beat upon arriving at a new build spot so placements feel deliberate
         this.actionCooldownSec = Math.max(this.actionCooldownSec, 0.16);
       }
@@ -1436,12 +1515,37 @@ export class CapytorioStarterTutorialRunner {
             finalDirOverride: ob.finalDir,
           });
         }
+        beltLinesToVerify.push({
+          path: this.plan.ironSmelterArray.plateBelt,
+          tunnels: this.plan.ironSmelterArray.plateBeltTunnels,
+        });
       }
       beltLinesToVerify.push({
         path: this.plan.ironBeltPath,
         tunnels: this.plan.ironBeltTunnels,
       });
     } else {
+      if (this.plan.copperOreBeltPath.length > 0) {
+        beltLinesToVerify.push({
+          path: this.plan.copperOreBeltPath,
+          tunnels: this.plan.copperOreBeltTunnels,
+          finalDirOverride: this.plan.copperSmelterArray?.intakeDir,
+        });
+      }
+      if (this.plan.copperSmelterArray) {
+        for (let bi = 0; bi < this.plan.copperSmelterArray.oreBelts.length; bi++) {
+          const ob = this.plan.copperSmelterArray.oreBelts[bi];
+          beltLinesToVerify.push({
+            path: ob.path,
+            tunnels: [],
+            finalDirOverride: ob.finalDir,
+          });
+        }
+        beltLinesToVerify.push({
+          path: this.plan.copperSmelterArray.plateBelt,
+          tunnels: this.plan.copperSmelterArray.plateBeltTunnels,
+        });
+      }
       beltLinesToVerify.push({
         path: this.plan.copperBeltPath,
         tunnels: this.plan.copperBeltTunnels,
@@ -2204,18 +2308,20 @@ export class CapytorioStarterTutorialRunner {
 
   private isOrePipelineConnected(ore: 'iron_ore' | 'copper_ore'): boolean {
     if (!this.plan) return false;
-    if (ore === 'iron_ore' && this.plan.ironMiningDrills.length > 0 && this.plan.ironFurnaceTiles.length > 0) {
+    const drills = ore === 'iron_ore' ? this.plan.ironMiningDrills : this.plan.copperMiningDrills;
+    const furnaces = ore === 'iron_ore' ? this.plan.ironFurnaceTiles : this.plan.copperFurnaceTiles;
+    if (drills.length > 0 && furnaces.length > 0) {
       let hasDrill = false;
-      for (let i = 0; i < this.plan.ironMiningDrills.length; i++) {
-        const d = this.plan.ironMiningDrills[i];
+      for (let i = 0; i < drills.length; i++) {
+        const d = drills[i];
         if (this.engine.getMachineAt(d.gx, d.gz)?.type === 'drill') {
           hasDrill = true;
           break;
         }
       }
       if (hasDrill) {
-        for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
-          const f = this.plan.ironFurnaceTiles[i];
+        for (let i = 0; i < furnaces.length; i++) {
+          const f = furnaces[i];
           if (this.engine.getMachineAt(f.gx, f.gz)?.type === 'furnace') {
             return true;
           }
@@ -2288,10 +2394,10 @@ export class CapytorioStarterTutorialRunner {
     if (!this.plan) return null;
     const candidates: GridCoord[] = [];
     if (plate === 'copper_plate') {
-      for (let i = 0; i < this.plan.copperSmelterPairs.length; i++) {
-        const p = this.plan.copperSmelterPairs[i];
-        const m = this.engine.getMachineAt(p.furnaceGx, p.furnaceGz);
-        if (m && m.type === 'furnace') candidates.push({ gx: p.furnaceGx, gz: p.furnaceGz });
+      for (let i = 0; i < this.plan.copperFurnaceTiles.length; i++) {
+        const t = this.plan.copperFurnaceTiles[i];
+        const m = this.engine.getMachineAt(t.gx, t.gz);
+        if (m && m.type === 'furnace') candidates.push(t);
       }
     } else {
       for (let i = 0; i < this.plan.ironFurnaceTiles.length; i++) {
@@ -2659,14 +2765,13 @@ export class CapytorioStarterTutorialRunner {
         const fCx = furnace.gx + 1;
         const fCz = furnace.gz + 1;
         let bestNode = net.nodes[0];
-        let bestMargin = Infinity;
+        let bestDist = Infinity;
         for (let ni = 0; ni < net.nodes.length; ni++) {
           const nd = net.nodes[ni];
           if (nd.networkId !== 1) continue;
-          const reach = nd.nodeId < 0 ? nd.maxWireDistance : Math.min(nd.maxWireDistance, 7.5);
-          const margin = Math.hypot(fCx - nd.cx, fCz - nd.cz) - reach;
-          if (margin < bestMargin) {
-            bestMargin = margin;
+          const d = Math.hypot(fCx - nd.cx, fCz - nd.cz);
+          if (d < bestDist) {
+            bestDist = d;
             bestNode = nd;
           }
         }
@@ -2676,13 +2781,34 @@ export class CapytorioStarterTutorialRunner {
           const stepDist = Math.min(Math.max(1, dist - 2.0), reach - 0.35);
           const targetGx = Math.round(bestNode.cx + ((fCx - bestNode.cx) / Math.max(0.01, dist)) * stepDist);
           const targetGz = Math.round(bestNode.cz + ((fCz - bestNode.cz) / Math.max(0.01, dist)) * stepDist);
+          const plannedOccupied = new Set<string>();
+          for (let pi = 0; pi < this.plan.phases.length; pi++) {
+            const acts = this.plan.phases[pi].actions;
+            for (let ai = 0; ai < acts.length; ai++) {
+              const a = acts[ai];
+              if (a.kind === 'place_machine') {
+                const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
+                for (let fdx = 0; fdx < fp.width; fdx++) {
+                  for (let fdz = 0; fdz < fp.height; fdz++) {
+                    plannedOccupied.add(tileKey(a.gx + fdx, a.gz + fdz));
+                  }
+                }
+              } else if (a.kind === 'drag_belt_line') {
+                for (let bi = 0; bi < a.path.length; bi++) {
+                  plannedOccupied.add(tileKey(a.path[bi].gx, a.path[bi].gz));
+                }
+              }
+            }
+          }
           let placed = false;
-          for (let rad = 0; rad <= 3 && !placed; rad++) {
+          for (let rad = 0; rad <= 4 && !placed; rad++) {
             for (let dx = -rad; dx <= rad && !placed; dx++) {
               for (let dz = -rad; dz <= rad && !placed; dz++) {
                 const px = targetGx + dx;
                 const pz = targetGz + dz;
+                if (this.engine.getMachineAt(px, pz) || plannedOccupied.has(tileKey(px, pz))) continue;
                 if (Math.hypot(px - bestNode.cx, pz - bestNode.cz) > reach - 0.1) continue;
+                if (Math.hypot(px - fCx, pz - fCz) >= dist - 0.5 && dist > 3.5) continue;
                 const res = this.engine.placeMachine('small_electric_pole', px, pz, 0);
                 if (res.ok) {
                   placed = true;
@@ -2812,9 +2938,9 @@ export class CapytorioStarterTutorialRunner {
           this.engine.takeMachineOutputsToPocket(ft.gx, ft.gz);
         }
       } else {
-        for (let i = 0; i < this.plan.copperSmelterPairs.length; i++) {
-          const cp = this.plan.copperSmelterPairs[i];
-          this.engine.takeMachineOutputsToPocket(cp.furnaceGx, cp.furnaceGz);
+        for (let i = 0; i < this.plan.copperFurnaceTiles.length; i++) {
+          const ft = this.plan.copperFurnaceTiles[i];
+          this.engine.takeMachineOutputsToPocket(ft.gx, ft.gz);
         }
       }
 
@@ -3017,12 +3143,30 @@ export class CapytorioStarterTutorialRunner {
       const lastOrig = action.path[action.path.length - 1];
       const lastIron = this.plan.ironBeltPath[this.plan.ironBeltPath.length - 1];
       const lastCu = this.plan.copperBeltPath[this.plan.copperBeltPath.length - 1];
+      const lastIronOre = this.plan.ironOreBeltPath[this.plan.ironOreBeltPath.length - 1];
+      const lastCuOre = this.plan.copperOreBeltPath[this.plan.copperOreBeltPath.length - 1];
       if (lastOrig && lastIron && lastOrig.gx === lastIron.gx && lastOrig.gz === lastIron.gz) {
         this.plan.ironBeltPath = [...this.activeBeltPath];
         this.plan.ironBeltTunnels = [...this.activeBeltTunnels];
       } else if (lastOrig && lastCu && lastOrig.gx === lastCu.gx && lastOrig.gz === lastCu.gz) {
         this.plan.copperBeltPath = [...this.activeBeltPath];
         this.plan.copperBeltTunnels = [...this.activeBeltTunnels];
+      } else if (
+        lastOrig &&
+        lastIronOre &&
+        lastOrig.gx === lastIronOre.gx &&
+        lastOrig.gz === lastIronOre.gz
+      ) {
+        this.plan.ironOreBeltPath = [...this.activeBeltPath];
+        this.plan.ironOreBeltTunnels = [...this.activeBeltTunnels];
+      } else if (
+        lastOrig &&
+        lastCuOre &&
+        lastOrig.gx === lastCuOre.gx &&
+        lastOrig.gz === lastCuOre.gz
+      ) {
+        this.plan.copperOreBeltPath = [...this.activeBeltPath];
+        this.plan.copperOreBeltTunnels = [...this.activeBeltTunnels];
       }
     }
 
@@ -3222,15 +3366,43 @@ export class CapytorioStarterTutorialRunner {
       }
     }
 
+    const straightEndIdx = findStraightBeltRunEndIndex(
+      path,
+      this.beltDragStepIndex,
+      this.activeTunnelByTile
+    );
+    const isStraightRun = isStraightBeltDragStep(
+      path,
+      this.beltDragStepIndex,
+      straightEndIdx,
+      this.activeTunnelByTile
+    );
+
     this.host.setSelectedTool?.('transport_belt');
-    const arrived = this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build');
-    if (!arrived) {
+    const tileDist = Math.hypot(
+      gridToLocalX(tile.gx) - this.heroPosScratch.x,
+      gridToLocalZ(tile.gz) - this.heroPosScratch.z
+    );
+    if (tileDist > 7.5) {
+      this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build', true);
       this.setDetail(`${action.label} (${this.beltDragStepIndex}/${path.length})`, action.thought);
       return;
     }
 
+    // On straight belt runs, keep running smoothly ahead toward the end of the straight segment
+    // so belts snap down continuously as fast as the Capybara runs instead of stopping every tile.
+    if (straightEndIdx > this.beltDragStepIndex) {
+      const endTile = path[straightEndIdx];
+      this.setWalkGoalToGrid(endTile.gx, endTile.gz, 3.5, 'build', true);
+      this.targetBeacon = { gx: tile.gx, gz: tile.gz, kind: 'build' };
+    } else {
+      this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build', true);
+    }
+
     this.setDetail(`${action.label} (${this.beltDragStepIndex + 1}/${path.length})`, action.thought);
     if (this.actionCooldownSec > 0) return;
+
+    const beltStepCooldown = computeTutorialBeltStepCooldownSec(isStraightRun, this.speed);
 
     // Check if the previous tile is adjacent & was a surface belt; if not (e.g. just exited a tunnel or rerouted), start a fresh drag segment!
     const prevTile = this.beltDragStepIndex > 0 ? path[this.beltDragStepIndex - 1] : null;
@@ -3275,10 +3447,11 @@ export class CapytorioStarterTutorialRunner {
         tile.gx,
         tile.gz,
         true,
+        false,
         false
       );
       this.beltDragStepIndex++;
-      this.actionCooldownSec = 0.13;
+      this.actionCooldownSec = beltStepCooldown;
       this.snapshotDirty = true;
       return;
     }
@@ -3294,7 +3467,7 @@ export class CapytorioStarterTutorialRunner {
       this.host.onMachinePlaced?.(tile.gx, tile.gz, 'belt');
     }
     this.beltDragStepIndex++;
-    this.actionCooldownSec = 0.13;
+    this.actionCooldownSec = beltStepCooldown;
     this.snapshotDirty = true;
   }
 
