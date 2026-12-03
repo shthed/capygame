@@ -1559,6 +1559,12 @@ export class CapytorioFactoryEngine {
   private readonly nearbyColMachinesScratch: CapytorioMachine[] = [];
   private readonly turretRefsScratch: CapytorioDefenseTurretRef[] = [];
   private readonly turretRefPool: CapytorioDefenseTurretRef[] = [];
+  private readonly consumeFlamethrowerOilBound = (machineId: number, amount: number): boolean => {
+    const seg = this.fluidNetwork.getMachineBoxSegment(machineId, 0);
+    if (!seg || !seg.fluidId || seg.amount < amount) return false;
+    const pulled = this.fluidNetwork.pullFluidFromSegment(seg.segmentId, seg.fluidId, amount);
+    return pulled >= amount * 0.5;
+  };
   private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
     Object.freeze({ booped: false, poppedItem: null });
   private readonly isTileSolidMachineFn = (gx: number, gz: number): boolean => {
@@ -10247,18 +10253,41 @@ export class CapytorioFactoryEngine {
       return;
     }
 
-    // Gather live Gun / Laser turrets into pooled scratch list (zero per-frame heap allocations)
+    // Gather live Gun / Laser / Flamethrower turrets into pooled scratch list (zero per-frame heap allocations)
     this.turretRefsScratch.length = 0;
     this.ensureMachineList();
     let turretIdx = 0;
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
-      if (m.variantItemId !== 'gun_turret' && m.variantItemId !== 'laser_turret') continue;
+      if (
+        m.variantItemId !== 'gun_turret' &&
+        m.variantItemId !== 'laser_turret' &&
+        m.variantItemId !== 'flamethrower_turret'
+      ) {
+        continue;
+      }
       const fp = this.getMachineFootprint(m);
-      const isPowered =
-        m.variantItemId === 'laser_turret'
-          ? (m.powerSatisfaction01 ?? this.powerEfficiency) >= 0.35
-          : true;
+      let isPowered = true;
+      let flameFluidId: CapytorioFluidId | null = null;
+      let flameFluidAmount = 0;
+      if (m.variantItemId === 'laser_turret') {
+        isPowered = (m.powerSatisfaction01 ?? this.powerEfficiency) >= 0.35;
+      } else if (m.variantItemId === 'flamethrower_turret') {
+        const seg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+        if (
+          seg &&
+          seg.amount >= 0.5 &&
+          (seg.fluidId === 'crude_oil' ||
+            seg.fluidId === 'heavy_oil' ||
+            seg.fluidId === 'light_oil')
+        ) {
+          flameFluidId = seg.fluidId;
+          flameFluidAmount = seg.amount;
+          isPowered = true;
+        } else {
+          isPowered = false;
+        }
+      }
       let ref = this.turretRefPool[turretIdx];
       if (!ref) {
         ref = {
@@ -10266,8 +10295,12 @@ export class CapytorioFactoryEngine {
           variantItemId: m.variantItemId,
           lx: 0,
           lz: 0,
+          dir: m.dir,
           isPowered: true,
           fireCooldownSec: 0,
+          flameFluidId: null,
+          flameFluidAmount: 0,
+          consumeFlameFluid: this.consumeFlamethrowerOilBound,
         };
         this.turretRefPool.push(ref);
       }
@@ -10275,16 +10308,22 @@ export class CapytorioFactoryEngine {
       ref.variantItemId = m.variantItemId;
       ref.lx = capytorioMachineCenterLocalX(m.gx, fp.width);
       ref.lz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+      ref.dir = m.dir;
       ref.isPowered = isPowered;
       ref.fireCooldownSec = 0;
+      ref.flameFluidId = flameFluidId;
+      ref.flameFluidAmount = flameFluidAmount;
+      ref.consumeFlameFluid = this.consumeFlamethrowerOilBound;
       this.turretRefsScratch.push(ref);
       turretIdx++;
     }
 
     const dogCtx = this.sausageDogStepCtx;
     dogCtx.dt = dt;
-    dogCtx.peaceful = this.peacefulSausageDogs;
+    dogCtx.peaceful =
+      this.peacefulSausageDogs || this.mapGenConfig.peacefulSausageDogs === true;
     dogCtx.tutorialPaused = this.tutorialSausageDogPause;
+    dogCtx.kennelFrequency = this.mapGenConfig.sausageDogKennelFrequency ?? 1.0;
     dogCtx.heroLocalX = this.heroLocalX;
     dogCtx.heroLocalY = this.heroLocalY;
     dogCtx.heroLocalZ = this.heroLocalZ;

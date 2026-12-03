@@ -278,7 +278,13 @@ export function getCapytorioMachineProxyColorHex(
   if (variantItemId === 'radar') return 0x475569;
   if (variantItemId === 'rocket_silo') return 0xe2e8f0;
   if (variantItemId === 'stone_wall' || variantItemId === 'gate') return 0x9ca3af;
-  if (variantItemId === 'gun_turret' || variantItemId === 'laser_turret') return 0xe11d48;
+  if (
+    variantItemId === 'gun_turret' ||
+    variantItemId === 'laser_turret' ||
+    variantItemId === 'flamethrower_turret'
+  ) {
+    return 0xe11d48;
+  }
   if (variantItemId === 'substation' || variantItemId === 'big_electric_pole') return 0x475569;
   if (variantItemId === 'small_electric_pole' || variantItemId === 'medium_electric_pole') return 0x92400e;
   if (variantItemId === 'pipe' || variantItemId === 'pipe_to_ground') return 0x64748b;

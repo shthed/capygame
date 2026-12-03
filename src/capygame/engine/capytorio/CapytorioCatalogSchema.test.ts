@@ -149,7 +149,7 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
     CAPYTORIO_RECIPES.length >= 140,
     `Expected >= 140 live active recipes after Milestone 1 promotions, got ${CAPYTORIO_RECIPES.length}`
   );
-  assert.equal(CAPYTORIO_TECHS.length, 46, 'Live active tech count includes Milestone 2A railway, elevated rail, armor & vehicle techs');
+  assert.equal(CAPYTORIO_TECHS.length, 47, 'Live active tech count updated to 47 after Milestone 2 promotions');
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
 
@@ -554,5 +554,90 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
       );
     }
   }
+});
+
+test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3 rail-support, Space Age upcoming guard, and Capypedia badges', () => {
+  // Promoted Milestone 2 entities are live
+  for (const id of [
+    'rail_ramp',
+    'rail_support',
+    'rail_signal',
+    'rail_chain_signal',
+    'fluid_wagon',
+    'car',
+    'tank',
+    'spidertron',
+    'flamethrower_turret',
+  ]) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Entity ${id} must be live in Milestone 2`);
+  }
+  assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
+
+  // Space Age combat entities & alien sausage dogs stay strictly upcoming
+  for (const id of ['artillery_wagon', 'rocket_turret', 'tesla_turret', 'artillery_turret', 'railgun_turret']) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'upcoming', `Space Age entity ${id} must stay upcoming`);
+  }
+  assert.equal(
+    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog')?.status,
+    'live'
+  );
+  assert.equal(
+    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'sausage_dog_kennel')?.status,
+    'live'
+  );
+  for (const id of ['vulcanus_lava_sausage_dog', 'gleba_marsh_hound', 'captive_sausage_dog_kennel']) {
+    assert.equal(
+      CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === id)?.status,
+      'upcoming',
+      `Space Age sausage dog prototype ${id} must stay upcoming`
+    );
+  }
+
+  // Promoted & newly added Milestone 2 items & live recipes
+  for (const id of [
+    'uranium_rounds_magazine',
+    'rocket',
+    'rocket_launcher',
+    'spidertron_remote',
+    'cannon_shell',
+    'flamethrower_ammo',
+  ]) {
+    assert.equal(CAPYTORIO_ITEM_CATALOG[id]?.status, 'live', `Item ${id} must be live`);
+    assert.equal(ALL_RECIPE_BY_ID.get(id)?.status, 'live', `Recipe ${id} must be live`);
+  }
+
+  // Spidertron recipe is 100% craftable on Nauvis without Space Age Gleba ingredients
+  const spiderRecipe = ALL_RECIPE_BY_ID.get('spidertron');
+  assert.ok(spiderRecipe && spiderRecipe.status === 'live');
+  for (const ing of spiderRecipe.ingredients) {
+    const ingStatus = CAPYTORIO_ENTITY_CATALOG[ing.item]?.status ?? CAPYTORIO_ITEM_CATALOG[ing.item]?.status;
+    assert.equal(ingStatus, 'live', `Spidertron ingredient ${ing.item} must be live on Nauvis`);
+  }
+  assert.equal(spiderRecipe.ingredients.some((i) => i.item === 'rocket_turret'), false);
+  assert.equal(spiderRecipe.ingredients.some((i) => i.item === 'raw_fish'), false);
+
+  // Promoted Milestone 2 technologies & elevated-rail 3x3 copy
+  for (const id of [
+    'automated_rail_transportation',
+    'automobilism',
+    'power_armor_equipment',
+    'flamethrower',
+    'spidertron',
+    'elevated_rail',
+  ]) {
+    assert.equal(ALL_TECH_BY_ID.get(id)?.status, 'live', `Tech ${id} must be live`);
+  }
+  const elevatedTech = ALL_TECH_BY_ID.get('elevated_rail');
+  assert.ok(elevatedTech?.subtitle.includes('3x3') && !elevatedTech.subtitle.includes('4x4'));
+  assert.equal(ALL_TECH_BY_ID.get('artillery')?.status, 'upcoming');
+
+  // Capypedia exposes Live badges and pinned 2.1.26 links for new/promoted items
+  const catalog = buildCapytorioPediaCatalog();
+  for (const id of ['spidertron_remote', 'cannon_shell', 'flamethrower_ammo', 'rail_ramp', 'rail_support', 'flamethrower_turret']) {
+    const entry = getCapytorioPediaEntry(id, catalog);
+    assert.equal(entry?.status, 'live', `Capypedia entry ${id} must have Live status`);
+    assert.match(entry?.externalLinks?.factorioDataUrl ?? '', /^https:\/\/github\.com\/wube\/factorio-data\/blob\/2\.1\.26\//);
+  }
+  assert.equal(getCapytorioPediaEntry('faction:nauvis_meadow_sausage_dog', catalog)?.status, 'live');
 });
 

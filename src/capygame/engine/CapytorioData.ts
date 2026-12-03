@@ -236,6 +236,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   gate: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
   gun_turret: { baseType: 'inserter', tierMult: 1.5, tintHex: 0xf97316 },
   laser_turret: { baseType: 'inserter', tierMult: 2.0, tintHex: 0xef4444 },
+  flamethrower_turret: { baseType: 'chest', tierMult: 2.2, tintHex: 0xf97316 },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
   // Fluids & Chemical Processing
   pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
@@ -1133,6 +1134,7 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'spidertron',
   'offshore_pump',
   'gun_turret',
+  'flamethrower_turret',
 ]);
 
 const FLUID_ENTITY_VARIANTS = new Set<string>([
@@ -1152,7 +1154,24 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'chemical_plant',
   'assembling_machine_2',
   'assembling_machine_3',
+  'flamethrower_turret',
 ]);
+
+export function isCapytorioWallVariant(variantItemId?: string | null): boolean {
+  return variantItemId === 'stone_wall';
+}
+
+export function isCapytorioGateVariant(variantItemId?: string | null): boolean {
+  return variantItemId === 'gate';
+}
+
+export function isCapytorioTurretVariant(variantItemId?: string | null): boolean {
+  return (
+    variantItemId === 'gun_turret' ||
+    variantItemId === 'laser_turret' ||
+    variantItemId === 'flamethrower_turret'
+  );
+}
 
 export function isCapytorioRailToolId(toolOrVariant: string | null | undefined): boolean {
   return toolOrVariant === 'rail';
@@ -1487,7 +1506,7 @@ export function getCapytorioBaseFootprint(
   ) {
     return FP_2X2;
   }
-  if (variantItemId === 'tank') {
+  if (variantItemId === 'tank' || variantItemId === 'flamethrower_turret') {
     return FP_2X3;
   }
   if (variantItemId === 'recycler') {

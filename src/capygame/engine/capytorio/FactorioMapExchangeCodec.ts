@@ -81,6 +81,10 @@ export interface CapytorioMapGenConfig {
   treesFrequency: number;
   /** Tree coverage (0..6, 0 = treeless, default 1.0) */
   treesSize: number;
+  /** Non-lethal Sausage Dogs peaceful mode for this frontier (default false) */
+  peacefulSausageDogs?: boolean;
+  /** Wild Sausage Dog Kennel frequency multiplier (0..6, 0 = none, default 1.0) */
+  sausageDogKennelFrequency?: number;
   /** Full 6-resource Factorio autoplace controls */
   resources: Record<FactorioResourceId, FactorioAutoplaceControl>;
 }
@@ -179,6 +183,8 @@ export function createCapytorioMapPreset(
     auxBias: 0.0,
     treesFrequency: 1.0,
     treesSize: 1.0,
+    peacefulSausageDogs: false,
+    sausageDogKennelFrequency: 1.0,
     resources: {
       iron_ore: defaultResourceControl(),
       copper_ore: defaultResourceControl(),
@@ -274,6 +280,8 @@ export function sanitizeCapytorioMapGenConfig(raw: unknown): CapytorioMapGenConf
     auxBias: clampFinite(r.auxBias, -0.5, 0.5, 0),
     treesFrequency: clampFinite(r.treesFrequency, 0.1667, 6, 1),
     treesSize: clampFinite(r.treesSize, 0, 6, 1),
+    peacefulSausageDogs: r.peacefulSausageDogs === true,
+    sausageDogKennelFrequency: clampFinite(r.sausageDogKennelFrequency, 0, 6, 1),
     resources,
   };
 }
@@ -301,7 +309,9 @@ export function areCapytorioMapGenConfigsEqual(
     floatDiffers(a.auxScale, b.auxScale, epsilon) ||
     floatDiffers(a.auxBias, b.auxBias, epsilon) ||
     floatDiffers(a.treesFrequency, b.treesFrequency, epsilon) ||
-    floatDiffers(a.treesSize, b.treesSize, epsilon)
+    floatDiffers(a.treesSize, b.treesSize, epsilon) ||
+    (a.peacefulSausageDogs === true) !== (b.peacefulSausageDogs === true) ||
+    floatDiffers(a.sausageDogKennelFrequency ?? 1, b.sausageDogKennelFrequency ?? 1, epsilon)
   ) {
     return false;
   }
@@ -1098,6 +1108,8 @@ interface ParsedRawFactorioSettings {
   version: [number, number, number, number];
   seed: number;
   startingArea: number;
+  peacefulMode: boolean;
+  noEnemiesMode: boolean;
   autoplaceControls: Record<string, FactorioAutoplaceControl>;
   propertyExpressions: Record<string, string>;
 }
@@ -1111,6 +1123,8 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
   const propertyExpressions: Record<string, string> = {};
   let seed = DEFAULT_CAPYTORIO_MAP_SEED;
   let startingArea = 1.0;
+  let peacefulMode = false;
+  let noEnemiesMode = false;
 
   if (version[0] < 2) {
     if (version[0] !== 1 || version[1] !== 1) {
@@ -1143,7 +1157,7 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     r.pos(); // area right_bottom
     r.skipBytes(4); // area_extra
     startingArea = r.f32();
-    r.bool(); // peaceful_mode
+    peacefulMode = r.bool(); // peaceful_mode
     for (let n = r.count(); n > 0; n--) r.pos(); // starting_points
     for (let n = r.count(); n > 0; n--) {
       const rawKey = r.str();
@@ -1190,8 +1204,8 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     r.pos(); // area right_bottom
     r.skipBytes(4); // area_extra
     startingArea = r.f32();
-    r.bool(); // peaceful_mode
-    r.bool(); // no_enemies_mode
+    peacefulMode = r.bool(); // peaceful_mode
+    noEnemiesMode = r.bool(); // no_enemies_mode
     for (let n = r.count(); n > 0; n--) r.pos(); // starting_points
     for (let n = r.count(); n > 0; n--) {
       const k = r.str();
@@ -1221,6 +1235,8 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     version,
     seed,
     startingArea,
+    peacefulMode,
+    noEnemiesMode,
     autoplaceControls,
     propertyExpressions,
   };
@@ -1315,6 +1331,15 @@ export async function decodeFactorioMapExchangeString(
     cfg.treesSize = clampFinite(treesCtrl.size, 0, 6, 1.0);
   }
 
+  cfg.peacefulSausageDogs = Boolean(parsed.peacefulMode);
+  const enemyCtrl = parsed.autoplaceControls['enemy-base'];
+  if (parsed.noEnemiesMode) {
+    cfg.sausageDogKennelFrequency = 0;
+  } else if (enemyCtrl) {
+    cfg.sausageDogKennelFrequency =
+      enemyCtrl.size <= 0 ? 0 : clampFinite(enemyCtrl.frequency, 0, 6, 1.0);
+  }
+
   for (const [factorioKey, capyResId] of Object.entries(FACTORIO_CONTROL_TO_RESOURCE)) {
     const ctrl = parsed.autoplaceControls[factorioKey];
     if (ctrl) {
@@ -1377,9 +1402,11 @@ export async function encodeFactorioMapExchangeString(
   w.u16(0);
   w.u8(0);
 
+  const kennelFreq = clampFinite(cfg.sausageDogKennelFrequency, 0, 6, 1.0);
   const controls: Record<string, FactorioAutoplaceControl> = {
     water: { frequency: cfg.waterScale, size: cfg.waterCoverage, richness: 1 },
     trees: { frequency: cfg.treesFrequency, size: cfg.treesSize, richness: 1 },
+    'enemy-base': { frequency: kennelFreq, size: kennelFreq > 0 ? 1 : 0, richness: 1 },
   };
   for (const resId of FACTORIO_RESOURCE_IDS) {
     controls[RESOURCE_TO_FACTORIO_CONTROL[resId]] = cfg.resources[resId];
@@ -1407,8 +1434,8 @@ export async function encodeFactorioMapExchangeString(
   w.bytes([0x00, 0x00, 0x01, 0x80]);
 
   w.f32(cfg.startingArea);
-  w.bool(false); // peaceful_mode
-  w.bool(false); // no_enemies_mode
+  w.bool(Boolean(cfg.peacefulSausageDogs)); // peaceful_mode
+  w.bool(kennelFreq <= 0); // no_enemies_mode
 
   // starting_points
   w.count(1);

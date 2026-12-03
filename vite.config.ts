@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.58.1';
+      : '1.59.0';
   } catch {
-    return '1.58.1';
+    return '1.59.0';
   }
 })();
 
@@ -164,7 +164,8 @@ export default defineConfig(({ command }) => {
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioFallenTreeSystem.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts')
             ) {
               return 'feature-capytorio-dogs';
             }

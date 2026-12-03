@@ -455,6 +455,7 @@ export function resolveMachineVisualScale(
     variantItemId === 'car' ||
     variantItemId === 'tank' ||
     variantItemId === 'spidertron' ||
+    variantItemId === 'flamethrower_turret' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
     variantItemId === 'recycler' ||

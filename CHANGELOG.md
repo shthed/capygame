@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.59.0] - 2026-12-03 ([#63](https://github.com/shthed/capygame/pull/63))
+
+- Added live 2x3 Flamethrower turrets with oil-only rear passthrough pipe connections (accepting Crude, Heavy, and Light oil while blocking water or steam in any placement order), swiveling projector nozzles, and directional fire-cone counterplay that pops stolen oranges off Meadow Sausage Dogs without hurting factory buildings. *(Est. ~3d by hand / ~20m AI)*
+- Added Factorio Map Exchange String round-trip support and World Gen controls for Peaceful Sausage Dogs (`peaceful_mode`) and Sausage Dog Kennel Frequency (`enemy-base` / `no_enemies_mode`), letting players tune wild Kennel density or import peaceful worlds seamlessly. *(Est. ~1.5d by hand / ~12m AI)*
+- Promoted remaining Milestone 2 combat and defense recipes (`Flamethrower`, `Flamethrower ammo`, `Cannon shell`, `Rocket launcher`, `Spidertron remote`, `Uranium rounds magazine`, `Nightvision`, `Energy shield`, and `Coal liquefaction`) to live status and made `Spidertron` 100% craftable on Nauvis. *(Est. ~1d by hand / ~10m AI)*
+
 ## [1.58.1] - 2026-12-03 ([#70](https://github.com/shthed/capygame/pull/70))
 
 - Replaced segmented Sausage Dog torso capsules with a smooth, continuous curved dachshund body that flows seamlessly from chest to rump around tight turns with zero seams, gaps, or zig-zag offsets while keeping carried oranges aligned cleanly along the spine. *(Est. ~1d by hand / ~12m AI)*

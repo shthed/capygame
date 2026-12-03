@@ -13,7 +13,12 @@
  *
  * Zero per-frame heap allocations in hot paths.
  */
-import { CAPYTORIO_TILE_SIZE, type CapytorioItemId } from '../CapytorioData';
+import {
+  CAPYTORIO_TILE_SIZE,
+  type CapytorioDirection,
+  type CapytorioFluidId,
+  type CapytorioItemId,
+} from '../CapytorioData';
 import {
   HERO_COLLISION_RADIUS,
   createCirclePushScratch,
@@ -34,6 +39,20 @@ import {
   resolveCircleAgainstFallenTree,
   type CapytorioFallenTree,
 } from './CapytorioFallenTreeSystem';
+import {
+  CAPYTORIO_TURRET_PROFILES,
+  computeFactorioAppliedDamage,
+  evaluateFlamethrowerConeHit,
+  type FlamethrowerConeEvaluation,
+} from './CapytorioTurretCombatMath';
+
+const _flameConeScratch: FlamethrowerConeEvaluation = {
+  hit: false,
+  fluidMultiplier: 0,
+  rawDamage: 0,
+  appliedDamage: 0,
+  buildingDamage: 0,
+};
 
 export const MAX_SAUSAGE_DOG_SPINE_NODES = 26; // head + up to 24 torso segments + caboose
 export const MAX_ACTIVE_SAUSAGE_DOGS = 12;
@@ -116,7 +135,7 @@ export interface CapytorioTurretShotFx {
   fromLz: number;
   toLx: number;
   toLz: number;
-  kind: 'gun' | 'laser';
+  kind: 'gun' | 'laser' | 'flame';
   ageSec: number;
   durationSec: number;
 }
@@ -131,17 +150,22 @@ export interface CapytorioSpilledItemRef {
 
 export interface CapytorioDefenseTurretRef {
   id: number;
-  variantItemId: 'gun_turret' | 'laser_turret';
+  variantItemId: 'gun_turret' | 'laser_turret' | 'flamethrower_turret';
   lx: number;
   lz: number;
+  dir?: CapytorioDirection;
   isPowered: boolean;
   fireCooldownSec: number;
+  flameFluidId?: CapytorioFluidId | null;
+  flameFluidAmount?: number;
+  consumeFlameFluid?: (machineId: number, amount: number) => boolean;
 }
 
 export interface CapytorioSausageDogStepContext {
   dt: number;
   peaceful: boolean;
   tutorialPaused: boolean;
+  kennelFrequency?: number;
   heroLocalX: number;
   heroLocalY?: number;
   heroLocalZ: number;
@@ -248,9 +272,15 @@ export class CapytorioSausageDogSystem {
     centerGz: number,
     isTileWater: (gx: number, gz: number) => boolean,
     isTileSolidMachine: (gx: number, gz: number) => boolean,
-    hasResourceAt: (gx: number, gz: number) => boolean
+    hasResourceAt: (gx: number, gz: number) => boolean,
+    kennelFrequency: number = 1.0
   ): void {
-    // 1. Starter outer meadow ring: 4 wild Kennels ~15..20 tiles from drop-pod in 4 quadrants
+    const safeFreq = Number.isFinite(kennelFrequency) ? Math.max(0, kennelFrequency) : 1.0;
+    if (safeFreq <= 0) {
+      return;
+    }
+
+    // 1. Starter outer meadow ring: up to 4 wild Kennels ~15..20 tiles from drop-pod in 4 quadrants
     if (!this.initialRingGenerated) {
       this.initialRingGenerated = true;
       const ringAnchors: ReadonlyArray<[number, number]> = [
@@ -259,7 +289,11 @@ export class CapytorioSausageDogSystem {
         [13, -16],
         [-15, -14],
       ];
-      for (let i = 0; i < ringAnchors.length; i++) {
+      const desiredInitial = Math.min(
+        ringAnchors.length,
+        Math.max(1, Math.round(ringAnchors.length * Math.min(1, safeFreq)))
+      );
+      for (let i = 0; i < desiredInitial; i++) {
         const [baseGx, baseGz] = ringAnchors[i];
         const spot = this.findDryKennelTile(
           baseGx,
@@ -270,15 +304,18 @@ export class CapytorioSausageDogSystem {
         );
         if (spot) {
           const kennel = this.registerKennel(`ring:${i}`, spot.gx, spot.gz);
-          if (kennel && this.dogs.length < 4) {
+          if (kennel && this.dogs.length < desiredInitial) {
             this.spawnDogFromKennel(kennel, i * 1.57 + 0.4);
           }
         }
       }
     }
 
-    // 2. Deterministic outer macro-sector Kennels (36-tile sectors) as the player explores
-    const sectorSize = 36;
+    // 2. Deterministic outer macro-sector Kennels (scaled by kennelFrequency) as the player explores
+    const sectorSize = Math.max(
+      18,
+      Math.min(60, Math.round(36 / Math.sqrt(Math.max(0.16, safeFreq))))
+    );
     const scx = Math.floor(centerGx / sectorSize);
     const scz = Math.floor(centerGz / sectorSize);
     if (scx === this.lastKennelSectorCx && scz === this.lastKennelSectorCz) {
@@ -622,6 +659,17 @@ export class CapytorioSausageDogSystem {
    */
   public step(ctx: CapytorioSausageDogStepContext): void {
     const dt = Math.min(0.05, Math.max(0.001, ctx.dt));
+    const kennelFreq =
+      ctx.kennelFrequency === undefined || !Number.isFinite(ctx.kennelFrequency)
+        ? 1.0
+        : Math.max(0, ctx.kennelFrequency);
+
+    if (kennelFreq <= 0) {
+      if (this.kennels.length > 0 || this.dogs.length > 0) {
+        this.reset();
+      }
+      return;
+    }
 
     // Ensure nearby wild Kennels exist around the player
     const heroGx = Math.round(ctx.heroLocalX / CAPYTORIO_TILE_SIZE);
@@ -631,7 +679,8 @@ export class CapytorioSausageDogSystem {
       heroGz,
       ctx.isTileWater,
       ctx.isTileSolidMachine,
-      ctx.hasResourceAt
+      ctx.hasResourceAt,
+      kennelFreq
     );
 
     // Decay active turret tracer FX
@@ -1361,12 +1410,22 @@ export class CapytorioSausageDogSystem {
       const prevCd = this.turretCooldownByMachineId.get(turret.id) ?? 0;
       const cd = Math.max(0, prevCd - dt);
       this.turretCooldownByMachineId.set(turret.id, cd);
-      if (!turret.isPowered) continue;
+      if (!turret.isPowered) {
+        this.turretAimYawByMachineId.delete(turret.id);
+        continue;
+      }
 
-      const rangeM = turret.variantItemId === 'laser_turret' ? 48.0 : 36.0;
+      const isFlame = turret.variantItemId === 'flamethrower_turret';
+      const isLaser = turret.variantItemId === 'laser_turret';
+      const rangeM = isFlame
+        ? CAPYTORIO_TURRET_PROFILES.flamethrower_turret.rangeTiles * CAPYTORIO_TILE_SIZE
+        : isLaser
+          ? CAPYTORIO_TURRET_PROFILES.laser_turret.rangeTiles * CAPYTORIO_TILE_SIZE
+          : CAPYTORIO_TURRET_PROFILES.gun_turret.rangeTiles * CAPYTORIO_TILE_SIZE;
       const rangeSq = rangeM * rangeM;
       let target: CapytorioSausageDog | null = null;
       let bestDistSq = rangeSq;
+      let targetFlameDmg = 0;
 
       for (let di = 0; di < this.dogs.length; di++) {
         const d = this.dogs[di];
@@ -1376,10 +1435,24 @@ export class CapytorioSausageDogSystem {
         const dx = d.lx - turret.lx;
         const dz = d.lz - turret.lz;
         const distSq = dx * dx + dz * dz;
-        if (distSq < bestDistSq) {
-          bestDistSq = distSq;
-          target = d;
+        if (distSq >= bestDistSq) continue;
+        if (isFlame) {
+          const cone = evaluateFlamethrowerConeHit(
+            turret.lx,
+            turret.lz,
+            turret.dir ?? 0,
+            d.lx,
+            d.lz,
+            turret.flameFluidId,
+            'small',
+            CAPYTORIO_TILE_SIZE,
+            _flameConeScratch
+          );
+          if (!cone.hit) continue;
+          targetFlameDmg = cone.appliedDamage;
         }
+        bestDistSq = distSq;
+        target = d;
       }
 
       if (!target) {
@@ -1393,22 +1466,45 @@ export class CapytorioSausageDogSystem {
       );
 
       if (cd <= 0) {
-        const isLaser = turret.variantItemId === 'laser_turret';
-        this.turretCooldownByMachineId.set(turret.id, isLaser ? 0.55 : 0.42);
-        const dmg = isLaser ? 20 : 18;
-        target.segmentHp -= dmg;
-        target.hopVel = Math.max(target.hopVel, 2.2);
+        if (isFlame) {
+          if (turret.consumeFlameFluid && !turret.consumeFlameFluid(turret.id, 0.8)) {
+            continue;
+          }
+          this.turretCooldownByMachineId.set(turret.id, 0.35);
+          target.segmentHp -= Math.max(12, targetFlameDmg);
+          target.hopVel = Math.max(target.hopVel, 2.4);
+          if (this.turretShots.length < 24) {
+            this.turretShots.push({
+              fromLx: turret.lx,
+              fromLz: turret.lz,
+              toLx: target.lx,
+              toLz: target.lz,
+              kind: 'flame',
+              ageSec: 0,
+              durationSec: 0.22,
+            });
+          }
+        } else {
+          this.turretCooldownByMachineId.set(turret.id, isLaser ? 0.55 : 0.42);
+          const dmg = computeFactorioAppliedDamage(
+            isLaser ? 20 : 18,
+            isLaser ? 'laser' : 'physical',
+            'small'
+          );
+          target.segmentHp -= dmg;
+          target.hopVel = Math.max(target.hopVel, 2.2);
 
-        if (this.turretShots.length < 24) {
-          this.turretShots.push({
-            fromLx: turret.lx,
-            fromLz: turret.lz,
-            toLx: target.lx,
-            toLz: target.lz,
-            kind: isLaser ? 'laser' : 'gun',
-            ageSec: 0,
-            durationSec: isLaser ? 0.16 : 0.12,
-          });
+          if (this.turretShots.length < 24) {
+            this.turretShots.push({
+              fromLx: turret.lx,
+              fromLz: turret.lz,
+              toLx: target.lx,
+              toLz: target.lz,
+              kind: isLaser ? 'laser' : 'gun',
+              ageSec: 0,
+              durationSec: isLaser ? 0.16 : 0.12,
+            });
+          }
         }
 
         if (target.segmentHp <= 0) {
