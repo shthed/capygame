@@ -89,7 +89,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           ? 'Coal Power Plant Tutorial Autopilot'
           : 'Smart Starter Factory Tutorial Autopilot'
       }
-      className="fixed top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[600px] z-30 pointer-events-auto rounded-lg bg-zinc-950/92 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:right-auto sm:w-[356px] sm:max-w-[calc(100vw-1rem)] z-30 pointer-events-auto rounded-lg bg-zinc-950/88 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
@@ -101,7 +101,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
         />
       </div>
 
-      <div className="px-3 py-2 space-y-1.5">
+      <div className="px-2.5 py-2 space-y-1.5">
         {/* Row 1: Top header — status, step index, phase title, notes & steps toggles, close */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
@@ -310,10 +310,10 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           </div>
         </div>
 
-        {/* Row 3: Speed controls (0.1x, 0.5x, 1x, 2x, 4x), Step Undo, Pause/Resume & Take Over */}
+        {/* Row 3: Compact playback speed dropdown (0.1x–4x), Step Undo, Pause/Resume & Take Over */}
         <div
           data-testid="autopilot-controls-row"
-          className="pt-1.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-1.5"
+          className="pt-1.5 border-t border-white/8 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5"
         >
           {isBlocked ? (
             <div className="flex items-center justify-end gap-1.5 w-full">
@@ -362,44 +362,45 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
               {!isCompleted ? (
                 <div
                   data-testid="autopilot-speed-group"
-                  role="group"
-                  aria-label="Tutorial playback speed"
-                  className="inline-flex items-center rounded-md bg-zinc-900/90 border border-white/10 p-0.5 gap-0.5 shrink-0"
+                  className="relative inline-flex items-center shrink-0"
                 >
-                  {STARTER_TUTORIAL_SPEEDS.map((spd) => {
-                    const active = snapshot.speed === spd;
-                    return (
-                      <button
-                        key={spd}
-                        type="button"
-                        data-testid={active ? 'autopilot-speed-btn' : `autopilot-speed-${spd}`}
-                        aria-pressed={active}
-                        onClick={() => {
-                          AudioService.playUiClick('tap');
-                          onSetSpeed(spd);
-                        }}
-                        title={`Set tutorial speed to ${spd}x`}
-                        aria-label={`Set tutorial speed to ${spd}x`}
-                        className={`px-1.5 py-1 rounded text-[11px] font-mono tabular-nums font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                          active
-                            ? spd < 1
-                              ? 'bg-sky-400/25 text-sky-200 border border-sky-400/50'
-                              : spd > 1
-                                ? 'bg-amber-400/25 text-amber-200 border border-amber-400/50'
-                                : 'bg-zinc-700 text-zinc-50 border border-white/25'
-                            : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/8 border border-transparent'
-                        }`}
-                      >
+                  <select
+                    data-testid="autopilot-speed-select"
+                    aria-label="Tutorial playback speed"
+                    title="Tutorial playback speed"
+                    value={String(snapshot.speed)}
+                    onChange={(e) => {
+                      const parsed = Number(e.target.value);
+                      const nextSpeed = STARTER_TUTORIAL_SPEEDS.find((spd) => spd === parsed);
+                      if (nextSpeed !== undefined) {
+                        AudioService.playUiClick('tap');
+                        onSetSpeed(nextSpeed);
+                      }
+                    }}
+                    className={`appearance-none pl-2 pr-5 py-1 rounded-md text-[11px] font-mono tabular-nums font-semibold border transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 ${
+                      snapshot.speed < 1
+                        ? 'bg-sky-400/20 hover:bg-sky-400/30 text-sky-200 border-sky-400/45'
+                        : snapshot.speed > 1
+                          ? 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border-amber-400/45'
+                          : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border-white/15'
+                    }`}
+                  >
+                    {STARTER_TUTORIAL_SPEEDS.map((spd) => (
+                      <option key={spd} value={String(spd)} className="bg-zinc-900 text-zinc-100">
                         {spd}x
-                      </button>
-                    );
-                  })}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3 h-3 text-current opacity-80 pointer-events-none absolute right-1.5"
+                  />
                 </div>
               ) : (
                 <div />
               )}
 
-              <div className="flex items-center gap-1.5 ml-auto">
+              <div className="flex items-center gap-1 ml-auto">
                 {onUndoStep && (
                   <button
                     type="button"
@@ -415,13 +416,13 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                         : 'No completed tutorial step to undo yet'
                     }
                     aria-label="Undo last tutorial step"
-                    className={`px-2 py-1.5 rounded-md text-xs font-medium border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-1.5 py-1 rounded-md text-[11px] font-medium border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
                       canUndoTutorialStep
                         ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border-white/10 cursor-pointer'
                         : 'bg-zinc-900/60 text-zinc-600 border-white/5 cursor-not-allowed'
                     }`}
                   >
-                    <Undo2 className="w-3.5 h-3.5" />
+                    <Undo2 className="w-3 h-3" />
                     <span>Undo</span>
                   </button>
                 )}
@@ -435,16 +436,16 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                       if (isRunning) onPause();
                       else onResume();
                     }}
-                    className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="px-2 py-1 rounded-md text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {isRunning ? (
                       <>
-                        <Pause className="w-3.5 h-3.5" />
+                        <Pause className="w-3 h-3" />
                         <span>Pause</span>
                       </>
                     ) : (
                       <>
-                        <Play className="w-3.5 h-3.5" />
+                        <Play className="w-3 h-3" />
                         <span>Resume</span>
                       </>
                     )}
@@ -458,7 +459,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     AudioService.playUiClick('select');
                     onTakeOver();
                   }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isCompleted
                       ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'
                       : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
@@ -466,12 +467,12 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 >
                   {isCompleted ? (
                     <>
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-3 h-3" />
                       <span>Keep Playing</span>
                     </>
                   ) : (
                     <>
-                      <Hand className="w-3.5 h-3.5" />
+                      <Hand className="w-3 h-3" />
                       <span>Take Over</span>
                     </>
                   )}
@@ -481,11 +482,11 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
           )}
         </div>
 
-        {/* Optional collapsible 9-phase checklist */}
+        {/* Optional collapsible phase checklist */}
         {showPhases && canTogglePhases && (
           <ol
             data-testid="autopilot-phases-list"
-            className="pt-1.5 border-t border-white/8 grid grid-cols-1 sm:grid-cols-3 gap-x-3 gap-y-1 text-[11px]"
+            className="pt-1.5 border-t border-white/8 grid grid-cols-1 sm:grid-cols-2 gap-x-2.5 gap-y-1 text-[11px] max-h-40 overflow-y-auto"
           >
             {snapshot.phaseTitles.map((title, idx) => {
               const done = isCompleted || idx < snapshot.phaseIndex;

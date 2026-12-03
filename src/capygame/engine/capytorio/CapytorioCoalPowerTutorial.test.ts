@@ -912,11 +912,19 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
   );
   const barSrc = fs.readFileSync(barPath, 'utf8');
   assert.ok(barSrc.includes('STARTER_TUTORIAL_SPEEDS'), 'Director bar must render STARTER_TUTORIAL_SPEEDS');
-  assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector pill group');
+  assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector container');
+  assert.ok(barSrc.includes('autopilot-speed-select'), 'Director bar must collapse playback speeds into a single dropdown control');
   assert.ok(barSrc.includes('autopilot-undo-btn'), 'Director bar must expose Undo step button');
   assert.ok(barSrc.includes('autopilot-action-thought'), 'Director bar must display Capybara design thought');
   assert.ok(barSrc.includes('autopilot-phase-summary'), 'Director bar must display phase goal summary');
   assert.ok(barSrc.includes('autopilot-notes-toggle'), 'Director bar must expose Why/Notes toggle');
+  assert.ok(
+    barSrc.includes('left-[calc(0.5rem+var(--sal))]') &&
+      barSrc.includes('sm:right-auto') &&
+      !barSrc.includes('sm:left-1/2') &&
+      !barSrc.includes('sm:-translate-x-1/2'),
+    'Director bar must stay docked at the top-left on desktop instead of centering over the viewport'
+  );
 
   const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
   const ctrlPath = path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts');
@@ -932,6 +940,71 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
       ctrlSrc.includes('zoomStep.walkSpeedMetersPerSec'),
     'CapytorioPlayController must drive tutorial walking with stepTutorialTravelZoomAndWalkSpeed + computeTutorialAutopilotWalkSpeed'
   );
+  assert.ok(
+    ctrlSrc.includes('if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune())'),
+    'CapytorioPlayController must suppress passive conveyor belt push while tutorial autopilot is actively running'
+  );
+});
+
+test('CapytorioCoalPowerTutorialRunner: never stalls in a settle-beat treadmill on a moving belt at 1x speed', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.5 };
+    const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool() {},
+      onMachinePlaced() {},
+    });
+
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    runner.setSpeed(1);
+
+    const dt = 0.05;
+    const beltVel: [number, number] = [0, 0];
+    let completed = false;
+    for (let step = 0; step < 9000; step++) {
+      const prevX = hero.x;
+      const prevZ = hero.z;
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        const dx = wt.localX - hero.x;
+        const dz = wt.localZ - hero.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.25) {
+          const walkStep = Math.min(dist, 12.0 * dt);
+          hero.x += (dx / dist) * walkStep;
+          hero.z += (dz / dist) * walkStep;
+        }
+      }
+      runner.tick(dt);
+      const walkVx = (hero.x - prevX) / dt;
+      const walkVz = (hero.z - prevZ) / dt;
+      engine.getBeltMomentumAtLocalPos(prevX, prevZ, beltVel, walkVx, walkVz);
+      hero.x = prevX + (walkVx + beltVel[0]) * dt;
+      hero.z = prevZ + (walkVz + beltVel[1]) * dt;
+      engine.step(dt);
+
+      const st = runner.getStatus();
+      if (st === 'completed') {
+        completed = true;
+        break;
+      }
+      if (st === 'blocked' || st === 'paused') break;
+    }
+
+    const snap = runner.getSnapshot();
+    assert.equal(
+      completed,
+      true,
+      `Coal Power tutorial at 1x speed must never stall on a belt, got status=${snap.status} phase=${snap.phaseIndex + 1} progress=${Math.round(snap.progress01 * 100)}% detail="${snap.actionDetail}"`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
 });
 
 test('CapytorioCoalPowerTutorialRunner: Seed 1593868273 regression builds 3.6 MW plant, reaches 165C steam, and links Main Grid', () => {

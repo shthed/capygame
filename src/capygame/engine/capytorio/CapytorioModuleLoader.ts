@@ -22,6 +22,9 @@ export interface CapytorioRuntimeBundle {
   subscribeCapytorioLuaChanges: typeof import('../CapytorioData').subscribeCapytorioLuaChanges;
   bakeCapytorioOrbitalPlanetMaps: typeof import('./CapytorioTerrainGen').bakeCapytorioOrbitalPlanetMaps;
   getCapytorioMapGenRevision: typeof import('./CapytorioTerrainGen').getCapytorioMapGenRevision;
+  setActiveCapytorioPlanet: typeof import('./CapytorioTerrainGen').setActiveCapytorioPlanet;
+  getActiveCapytorioPlanet: typeof import('./CapytorioTerrainGen').getActiveCapytorioPlanet;
+  renderCapytorioPlanetPreviewRgba: typeof import('./CapytorioTerrainGen').renderCapytorioPlanetPreviewRgba;
   CapytorioUniverseManager: typeof import('./CapytorioUniverseManager').CapytorioUniverseManager;
   CapytorioPlayController: typeof import('./CapytorioPlayController').CapytorioPlayController;
 }
@@ -73,6 +76,9 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           subscribeCapytorioLuaChanges: dataMod.subscribeCapytorioLuaChanges,
           bakeCapytorioOrbitalPlanetMaps: terrainMod.bakeCapytorioOrbitalPlanetMaps,
           getCapytorioMapGenRevision: terrainMod.getCapytorioMapGenRevision,
+          setActiveCapytorioPlanet: terrainMod.setActiveCapytorioPlanet,
+          getActiveCapytorioPlanet: terrainMod.getActiveCapytorioPlanet,
+          renderCapytorioPlanetPreviewRgba: terrainMod.renderCapytorioPlanetPreviewRgba,
           CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
           CapytorioPlayController: controllerMod.CapytorioPlayController,
         };

@@ -6,6 +6,7 @@ import {
   Download,
   Globe,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Upload,
   X,
@@ -29,6 +30,15 @@ import {
   type FactorioResourceId,
 } from '../../engine/capytorio/FactorioMapExchangeCodec';
 import {
+  CAPYTORIO_PLANET_IDS,
+  CAPYTORIO_SPACE_PLANET_SPECS,
+  type CapytorioPlanetId,
+} from '../../engine/OrbitalFlightPhysics';
+import {
+  getLoadedCapytorioRuntime,
+  loadCapytorioRuntime,
+} from '../../engine/capytorio/CapytorioModuleLoader';
+import {
   FACTORIO_BTN_ACTIVE,
   FACTORIO_BTN_IDLE,
   FACTORIO_HEADER_BAR,
@@ -43,7 +53,7 @@ import {
   type WorldGenSliderDebouncer,
 } from './CapytorioWorldGenSync';
 
-type WorldGenSubTab = 'seed' | 'terrain' | 'resources';
+type WorldGenSubTab = 'planets' | 'seed' | 'terrain' | 'resources';
 
 interface ResourceDisplayMeta {
   label: string;
@@ -75,6 +85,7 @@ const configsEqual = areCapytorioMapGenConfigsEqual;
 
 export interface CapytorioWorldGenDrawerProps {
   activeConfig: CapytorioMapGenConfig;
+  activePlanetId?: CapytorioPlanetId;
   machineCount: number;
   isTopBarVisible: boolean;
   onApplyMapGen: (
@@ -82,6 +93,7 @@ export interface CapytorioWorldGenDrawerProps {
     resetFactory: boolean,
     options?: ApplyCapytorioMapGenOptions
   ) => void;
+  onFlyToPlanet?: (planetId: CapytorioPlanetId, autoLand?: boolean) => void;
   onDownloadSaveBackup: () => void;
   onClose: () => void;
   showToast: (msg: string) => void;
@@ -100,14 +112,18 @@ type TerrainSliderField =
 
 export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = ({
   activeConfig,
+  activePlanetId = 'nauvis',
   machineCount,
   isTopBarVisible,
   onApplyMapGen,
+  onFlyToPlanet,
   onDownloadSaveBackup,
   onClose,
   showToast,
 }) => {
-  const [subTab, setSubTab] = useState<WorldGenSubTab>('seed');
+  const [subTab, setSubTab] = useState<WorldGenSubTab>('planets');
+  const [previewPlanetId, setPreviewPlanetId] = useState<CapytorioPlanetId>(activePlanetId);
+  const planetPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [draft, setDraft] = useState<CapytorioMapGenConfig>(() =>
     cloneCapytorioMapGenConfig(activeConfig)
   );
@@ -378,7 +394,33 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     onClose();
   };
 
+  useEffect(() => {
+    if (subTab !== 'planets') return;
+    let cancelled = false;
+    const renderPreview = async () => {
+      const rt = getLoadedCapytorioRuntime() ?? (await loadCapytorioRuntime());
+      if (cancelled || !planetPreviewCanvasRef.current) return;
+      const preview = rt.renderCapytorioPlanetPreviewRgba(previewPlanetId, draft, 4, 4);
+      const canvas = planetPreviewCanvasRef.current;
+      if (!canvas) return;
+      if (canvas.width !== preview.size || canvas.height !== preview.size) {
+        canvas.width = preview.size;
+        canvas.height = preview.size;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const imgData = ctx.createImageData(preview.size, preview.size);
+      imgData.data.set(preview.rgba);
+      ctx.putImageData(imgData, 0, 0);
+    };
+    void renderPreview();
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, previewPlanetId, draft]);
+
   const activePresetMeta = CAPYTORIO_MAP_PRESETS.find((p) => p.id === draft.preset);
+  const previewPlanetSpec = CAPYTORIO_SPACE_PLANET_SPECS[previewPlanetId];
 
   return (
     <aside
@@ -433,12 +475,13 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {(
             [
-              { id: 'seed', label: 'Seed & String' },
+              { id: 'planets', label: 'Planets (5)' },
+              { id: 'seed', label: 'Seed' },
               { id: 'terrain', label: 'Terrain' },
-              { id: 'resources', label: 'Resources (6)' },
+              { id: 'resources', label: 'Ores (6)' },
             ] as const
           ).map((tab) => (
             <button
@@ -446,7 +489,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               type="button"
               data-testid={`capytorio-worldgen-tab-${tab.id}`}
               onClick={() => setSubTab(tab.id)}
-              className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer ${
+              className={`h-6 px-1 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer truncate ${
                 subTab === tab.id ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
               }`}
             >
@@ -458,6 +501,107 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
 
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+        {subTab === 'planets' && (
+          <>
+            <div className={`${FACTORIO_WELL} p-2 space-y-2`}>
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
+                <span>Space Age Planet MapGen</span>
+                <span style={{ color: previewPlanetSpec.colorCss }} className="font-semibold">
+                  {previewPlanetSpec.name}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1">
+                {CAPYTORIO_PLANET_IDS.map((pid) => {
+                  const spec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      data-testid={`worldgen-planet-btn-${pid}`}
+                      onClick={() => setPreviewPlanetId(pid)}
+                      className={`h-7 px-1 rounded-[2px] text-[9.5px] font-mono font-semibold flex items-center justify-center gap-1 cursor-pointer truncate ${
+                        previewPlanetId === pid ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: spec.colorCss }}
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                      />
+                      <span className="truncate">{spec.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative rounded-[2px] overflow-hidden border border-[#3e4350] bg-[#0d0f13] aspect-square w-full max-w-[210px] mx-auto">
+                <canvas
+                  ref={planetPreviewCanvasRef}
+                  data-testid="worldgen-planet-preview-canvas"
+                  width={128}
+                  height={128}
+                  className="w-full h-full block [image-rendering:pixelated]"
+                />
+                <div className="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9.5px] font-mono text-zinc-200 flex items-center justify-between">
+                  <span>{previewPlanetSpec.name}</span>
+                  <span className="text-zinc-400">
+                    {previewPlanetSpec.semiMajorAu.toFixed(2)} AU · Seed #{draft.seed}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[10px] leading-snug text-[#b7bcc8]">
+                {previewPlanetSpec.subtitle}
+              </p>
+
+              <div className="grid grid-cols-3 gap-1 text-[9.5px] font-mono text-center">
+                <div className="bg-[#111318] border border-[#2c303a] rounded-[2px] py-1">
+                  <div className="text-[#8e95a3]">Gravity</div>
+                  <div className="text-[#e6e8ec] font-semibold">
+                    {previewPlanetSpec.gravityMps2} m/s²
+                  </div>
+                </div>
+                <div className="bg-[#111318] border border-[#2c303a] rounded-[2px] py-1">
+                  <div className="text-[#8e95a3]">Pressure</div>
+                  <div className="text-[#e6e8ec] font-semibold">
+                    {previewPlanetSpec.pressureHpa} hPa
+                  </div>
+                </div>
+                <div className="bg-[#111318] border border-[#2c303a] rounded-[2px] py-1">
+                  <div className="text-[#8e95a3]">Solar</div>
+                  <div className="text-[#f4b054] font-semibold">
+                    {previewPlanetSpec.solarPowerPct}%
+                  </div>
+                </div>
+              </div>
+
+              {onFlyToPlanet && (
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    data-testid={`worldgen-orbit-planet-btn-${previewPlanetId}`}
+                    onClick={() => onFlyToPlanet(previewPlanetId, false)}
+                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                  >
+                    <Rocket className="w-3.5 h-3.5 shrink-0" />
+                    <span>Fly &amp; Orbit</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`worldgen-land-planet-btn-${previewPlanetId}`}
+                    onClick={() => onFlyToPlanet(previewPlanetId, true)}
+                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  >
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>Land on {previewPlanetSpec.shortLabel}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
         {subTab === 'seed' && (
           <>
             {/* Presets */}

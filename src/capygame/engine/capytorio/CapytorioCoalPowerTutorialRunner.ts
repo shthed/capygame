@@ -59,8 +59,11 @@ import type { TutorialElectricPoleId } from './CapytorioTutorialPowerRouter';
 import {
   computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
+  computeTutorialBeltStepCooldownSec,
   computeTutorialReadingHoldSec,
+  findStraightBeltRunEndIndex,
   isComplexTutorialMachineType,
+  isStraightBeltDragStep,
   isValidStarterTutorialSpeed,
   type CapytorioAutopilotRunner,
   type StarterTutorialBeaconKind,
@@ -155,6 +158,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
   private walkGoalTile: GridCoord | null = null;
+  private settledBuildGoalGx: number = Number.NaN;
+  private settledBuildGoalGz: number = Number.NaN;
   private actionCooldown: number = 0;
   private readHoldSec: number = 0;
   private verifyElapsed: number = 0;
@@ -423,6 +428,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.tunnelEntryMap.clear();
     this.tunnelExitSet.clear();
     this.extraGridRelayAttempted = false;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.clearWalk();
   }
 
@@ -485,8 +492,15 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (this.distHeroToTile(targetGx, targetGz) <= reachTiles) {
       const wasWalking = this.walkGoalTile !== null || this.walkWaypointIdx < this.walkWaypoints.length;
       this.clearWalk();
-      if (wasWalking && settleBuildAim && this.speed < 4) {
-        // Gentle aim-and-settle beat when arriving at a build site so placements feel deliberate
+      if (
+        wasWalking &&
+        settleBuildAim &&
+        this.speed < 4 &&
+        (this.settledBuildGoalGx !== targetGx || this.settledBuildGoalGz !== targetGz)
+      ) {
+        // Gentle one-shot aim-and-settle beat when arriving at a build site so placements feel deliberate
+        this.settledBuildGoalGx = targetGx;
+        this.settledBuildGoalGz = targetGz;
         this.actionCooldown = Math.max(this.actionCooldown, 0.16);
       }
       return true;
@@ -539,6 +553,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.tunnelExitSet.clear();
     this.verifyElapsed = 0;
     this.handMineDone = 0;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.clearWalk();
     this.currentActionHistoryStart = this.engine.getUndoCount();
 
@@ -1472,10 +1488,31 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     // Surface transport belt
     if (!this.ensureItemInPocket('transport_belt', 1)) return;
+    const straightEndIdx = findStraightBeltRunEndIndex(
+      act.path,
+      this.dragCursorIdx,
+      this.tunnelEntryMap
+    );
+    const isStraightRun = isStraightBeltDragStep(
+      act.path,
+      this.dragCursorIdx,
+      straightEndIdx,
+      this.tunnelEntryMap
+    );
+
     this.setBeacon(pt.gx, pt.gz, 'build');
     this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.path.length})`;
     if (act.thought) this.actionThought = act.thought;
-    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, true)) return;
+    if (this.distHeroToTile(pt.gx, pt.gz) > PLACE_REACH_TILES) {
+      this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, false);
+      return;
+    }
+    if (straightEndIdx > this.dragCursorIdx) {
+      const endPt = act.path[straightEndIdx];
+      this.ensureWalkNear(endPt.gx, endPt.gz, 2.0, false);
+    } else {
+      this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, false);
+    }
     if (this.actionCooldown > 0) return;
 
     // Infer clean forward belt direction from adjacent path tiles
@@ -1506,7 +1543,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
       }
     } else if (!this.activeBeltSession) {
-      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz);
+      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz, true, true, false);
       if (sess) {
         this.activeBeltSession = sess;
         if (sess.placedCount > 0) {
@@ -1535,7 +1572,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.dragCursorIdx++;
-    this.actionCooldown = 0.13;
+    this.actionCooldown = computeTutorialBeltStepCooldownSec(isStraightRun, this.speed);
   }
 
   private tickPlacePoleRelay(act: PlannedPoleRelay): void {

@@ -22,7 +22,7 @@ import {
 import {
   FactorioNoise,
   FactorioPreview,
-  NAUVIS_NOISE_DATA,
+  SPACE_AGE_NOISE_DATA,
   type FactorioMapGenSettings,
   type FactorioPreviewRenderer,
 } from './factorioMapgen';
@@ -34,6 +34,11 @@ import {
   bakeCapytorioMacroClipmapChunkRGBA,
   resetMacroTerrainKernelCache,
 } from './CapytorioMacroTerrainKernel';
+import {
+  isCapytorioPlanetId,
+  type CapytorioLiquidKind,
+  type CapytorioPlanetId,
+} from '../OrbitalFlightPhysics';
 
 export type CapytorioTerrainType =
   | 'lush_grass'
@@ -49,6 +54,8 @@ export type CapytorioTerrainType =
 export interface CapytorioTerrainSample {
   type: CapytorioTerrainType;
   isWater: boolean;
+  /** Liquid medium when isWater is true (water, lava, marsh, heavy_oil, ammonia) */
+  liquidKind?: CapytorioLiquidKind;
   /** World Y elevation in meters (-0.02 flat buildable land .. -0.86 deep ocean bed) */
   elevationY: number;
   /** Normalized water depth 0 (dry land) .. 1 (deep pelagic ocean) */
@@ -63,12 +70,12 @@ export interface CapytorioTerrainSample {
   colorR?: number;
   colorG?: number;
   colorB?: number;
-  /** Underlying Factorio Nauvis tile prototype name (e.g. 'grass-1', 'water', 'red-desert-2') */
+  /** Underlying Factorio tile prototype name (e.g. 'grass-1', 'lava-hot', 'oil-ocean-deep') */
   factorioTileName?: string;
 }
 
 /**
- * Compact tree species style codes derived directly from Factorio's 18 Nauvis tree prototypes.
+ * Compact tree/flora species style codes derived directly from Factorio's tree & alien flora prototypes.
  * 0 = none, 1 = lush green (tree-01..05), 2 = olive/pine (tree-06..09),
  * 3 = autumn red (*-red), 4 = warm brown (*-brown), 5 = desert dry/dead (dead-*, dry-*)
  */
@@ -94,6 +101,7 @@ export function isCapytorioWaterTerrain(type: CapytorioTerrainType): boolean {
 interface FactorioTileMeta {
   terrainType: CapytorioTerrainType;
   isWater: boolean;
+  liquidKind?: CapytorioLiquidKind;
   waterDepth: number;
   elevationY: number;
   sandBlend: number;
@@ -361,20 +369,172 @@ const FACTORIO_TILE_META_BY_NAME: Readonly<Record<string, FactorioTileMeta>> = {
 
 const FALLBACK_GRASS_META: FactorioTileMeta = FACTORIO_TILE_META_BY_NAME['grass-2'];
 
-const RESOURCE_ID_TO_INDEX: Readonly<Record<FactorioResourceId, number>> = {
+export const ALL_SPACE_AGE_RESOURCE_IDS: readonly CapytorioItemId[] = [
+  ...FACTORIO_RESOURCE_IDS, // 0..5: iron_ore, copper_ore, coal, stone, crude_oil, uranium_ore
+  'calcite',                // 6
+  'tungsten_ore',           // 7
+  'sulfuric_acid',          // 8
+  'scrap',                  // 9
+  'lithium_brine',          // 10
+  'fluorine',               // 11
+];
+
+const RESOURCE_ID_TO_INDEX: Readonly<Record<string, number>> = {
   iron_ore: 0,
   copper_ore: 1,
   coal: 2,
   stone: 3,
   crude_oil: 4,
   uranium_ore: 5,
+  calcite: 6,
+  tungsten_ore: 7,
+  sulfuric_acid: 8,
+  scrap: 9,
+  lithium_brine: 10,
+  fluorine: 11,
 };
 
+const SPACE_AGE_ENTITY_TO_RESOURCE: Readonly<Record<string, CapytorioItemId>> = {
+  ...FACTORIO_CONTROL_TO_RESOURCE,
+  calcite: 'calcite',
+  'tungsten-ore': 'tungsten_ore',
+  'sulfuric-acid-geyser': 'sulfuric_acid',
+  scrap: 'scrap',
+  'lithium-brine': 'lithium_brine',
+  'fluorine-vent': 'fluorine',
+};
+
+function srgbByteToLinear(c: number): number {
+  const n = Math.max(0, Math.min(1, c / 255));
+  return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * Resolves calibrated daylight 3D PBR tile metadata for all 102 Factorio Base & Space Age tiles
+ * (Nauvis, Vulcanus, Gleba, Fulgora, Aquilo). Uses hand-calibrated Nauvis presets first and
+ * synthesizes faithful linear RGB + liquid classification from Factorio's extracted tile palette.
+ */
+function buildTileMetaForFactorioTile(
+  name: string,
+  srgbColor?: [number, number, number]
+): FactorioTileMeta {
+  const preset = FACTORIO_TILE_META_BY_NAME[name];
+  if (preset) return preset;
+
+  const rByte = srgbColor ? srgbColor[0] : 112;
+  const gByte = srgbColor ? srgbColor[1] : 112;
+  const bByte = srgbColor ? srgbColor[2] : 108;
+  // Brighten Factorio's dark map-chart sRGB gently so 3D daylight PBR ground matches Nauvis brightness
+  const lr = Math.min(0.95, srgbByteToLinear(rByte) * 1.48 + 0.035);
+  const lg = Math.min(0.95, srgbByteToLinear(gByte) * 1.48 + 0.035);
+  const lb = Math.min(0.95, srgbByteToLinear(bByte) * 1.48 + 0.035);
+
+  if (name === 'lava-hot' || name === 'lava') {
+    const isHot = name === 'lava-hot';
+    return {
+      terrainType: isHot ? 'ocean' : 'lake',
+      isWater: true,
+      liquidKind: 'lava',
+      waterDepth: isHot ? 0.9 : 0.45,
+      elevationY: isHot ? -0.68 : -0.44,
+      sandBlend: 0,
+      moisture: 0,
+      aux: 1.0,
+      r: isHot ? 0.96 : 0.64,
+      g: isHot ? 0.50 : 0.18,
+      b: isHot ? 0.14 : 0.05,
+    };
+  }
+  if (name === 'oil-ocean-deep' || name === 'oil-ocean-shallow') {
+    const isDeep = name === 'oil-ocean-deep';
+    return {
+      terrainType: isDeep ? 'ocean' : 'lake',
+      isWater: true,
+      liquidKind: 'heavy_oil',
+      waterDepth: isDeep ? 0.88 : 0.42,
+      elevationY: isDeep ? -0.76 : -0.42,
+      sandBlend: 0,
+      moisture: 0.4,
+      aux: 0.4,
+      r: isDeep ? 0.11 : 0.19,
+      g: isDeep ? 0.05 : 0.09,
+      b: isDeep ? 0.09 : 0.13,
+    };
+  }
+  if (name === 'ammoniacal-ocean' || name === 'ammoniacal-ocean-2' || name === 'brash-ice') {
+    const isBrash = name === 'brash-ice';
+    return {
+      terrainType: isBrash ? 'shallow_water' : 'ocean',
+      isWater: true,
+      liquidKind: 'ammonia',
+      waterDepth: isBrash ? 0.28 : 0.88,
+      elevationY: isBrash ? -0.32 : -0.78,
+      sandBlend: 0,
+      moisture: 0.9,
+      aux: 0.5,
+      r: isBrash ? 0.12 : 0.03,
+      g: isBrash ? 0.24 : 0.04,
+      b: isBrash ? 0.34 : 0.11,
+    };
+  }
+  if (
+    name === 'gleba-deep-lake' ||
+    name === 'wetland-blue-slime' ||
+    name === 'wetland-green-slime' ||
+    name === 'wetland-light-green-slime' ||
+    name === 'wetland-dead-skin' ||
+    name === 'wetland-light-dead-skin' ||
+    name === 'wetland-red-tentacle' ||
+    name === 'wetland-pink-tentacle'
+  ) {
+    const isDeep = name === 'gleba-deep-lake';
+    return {
+      terrainType: isDeep ? 'ocean' : 'shallow_water',
+      isWater: true,
+      liquidKind: 'marsh',
+      waterDepth: isDeep ? 0.9 : 0.36,
+      elevationY: isDeep ? -0.78 : -0.36,
+      sandBlend: 0,
+      moisture: 0.95,
+      aux: 0.6,
+      r: isDeep ? 0.04 : Math.min(0.6, lr),
+      g: isDeep ? 0.14 : Math.min(0.65, lg),
+      b: isDeep ? 0.22 : Math.min(0.65, lb),
+    };
+  }
+
+  // Dry Space Age land tiles (volcanic, fulgoran, gleba lowlands/highlands, aquilo ice & snow)
+  const isSnowOrIce = name.startsWith('snow-') || name.startsWith('ice-');
+  const isFulgora = name.startsWith('fulgoran-');
+  const isVolcanic = name.startsWith('volcanic-');
+  return {
+    terrainType: isSnowOrIce ? 'sand' : isFulgora ? 'red_desert' : isVolcanic ? 'dirt' : 'grass',
+    isWater: false,
+    waterDepth: 0,
+    elevationY: -0.02,
+    sandBlend: isSnowOrIce || isFulgora ? 0.18 : 0.04,
+    moisture: isSnowOrIce ? 0.45 : isVolcanic ? 0.2 : 0.55,
+    aux: isFulgora ? 0.72 : 0.45,
+    r: isSnowOrIce ? Math.min(0.92, srgbByteToLinear(rByte) * 1.15 + 0.08) : lr,
+    g: isSnowOrIce ? Math.min(0.95, srgbByteToLinear(gByte) * 1.15 + 0.09) : lg,
+    b: isSnowOrIce ? Math.min(0.98, srgbByteToLinear(bByte) * 1.12 + 0.10) : lb,
+  };
+}
+
 function classifyFactorioTreeStyle(name: string): CapytorioTreeStyleCode {
-  if (name.startsWith('dead-') || name.startsWith('dry-')) return 5;
-  if (name.endsWith('-red')) return 3;
-  if (name.endsWith('-brown')) return 4;
-  if (name === 'tree-06' || name === 'tree-07' || name === 'tree-08' || name === 'tree-09') return 2;
+  if (name.startsWith('dead-') || name.startsWith('dry-') || name.includes('ashland')) return 5;
+  if (name.endsWith('-red') || name.includes('boompuff') || name.includes('jellystem')) return 3;
+  if (name.endsWith('-brown') || name.includes('yumako') || name.includes('funneltrunk')) return 4;
+  if (
+    name === 'tree-06' ||
+    name === 'tree-07' ||
+    name === 'tree-08' ||
+    name === 'tree-09' ||
+    name.includes('stingfrond') ||
+    name.includes('sunnycomb')
+  ) {
+    return 2;
+  }
   return 1;
 }
 
@@ -399,12 +559,14 @@ interface CachedNauvisChunk {
 }
 
 interface CompiledWorldKernel {
+  planetId: CapytorioPlanetId;
   config: CapytorioMapGenConfig;
   mgs: FactorioMapGenSettings;
   fullRenderer: FactorioPreviewRenderer;
   overviewRenderers: Map<number, FactorioPreviewRenderer>;
   tileNames: string[];
   tileMetaById: FactorioTileMeta[];
+  safeSolidTileId: number;
   fullChunks: Map<number, CachedNauvisChunk>;
   overviewChunks: Map<string, Int16Array>;
   clipmapRgbaChunks: Map<string, Uint8Array>;
@@ -413,7 +575,16 @@ interface CompiledWorldKernel {
   lastFullChunk: CachedNauvisChunk | null;
 }
 
-function buildFactorioMgsFromConfig(cfg: CapytorioMapGenConfig): FactorioMapGenSettings {
+function buildFactorioMgsFromConfig(
+  cfg: CapytorioMapGenConfig,
+  planetId: CapytorioPlanetId = 'nauvis'
+): FactorioMapGenSettings {
+  if (planetId !== 'nauvis') {
+    return {
+      seed: cfg.seed >>> 0,
+      starting_area: cfg.startingArea,
+    };
+  }
   const pen: Record<string, string | number> = {
     'control:moisture:frequency': String(cfg.moistureScale),
     'control:moisture:bias': String(cfg.moistureBias),
@@ -469,14 +640,21 @@ function buildFactorioMgsFromConfig(cfg: CapytorioMapGenConfig): FactorioMapGenS
   };
 }
 
-const MAX_CACHED_KERNELS = 3;
+const MAX_CACHED_KERNELS = 6;
 
 function quantizeMapGenFloat(v: number): number {
   return Math.round(v * 10000) || 0;
 }
 
-function serializeCapytorioMapGenKey(cfg: CapytorioMapGenConfig): string {
+function serializeCapytorioMapGenKey(
+  cfg: CapytorioMapGenConfig,
+  planetId: CapytorioPlanetId = 'nauvis'
+): string {
+  if (planetId !== 'nauvis') {
+    return `${planetId}|${cfg.seed}|${quantizeMapGenFloat(cfg.startingArea)}`;
+  }
   const parts: Array<string | number> = [
+    planetId,
     cfg.seed,
     cfg.preset,
     cfg.mapType,
@@ -507,22 +685,31 @@ let kernelCacheMisses = 0;
 let kernelSameConfigSkips = 0;
 let heapResets = 0;
 
-function compileWorldKernel(sanitizedConfig: CapytorioMapGenConfig): CompiledWorldKernel {
+function compileWorldKernel(
+  sanitizedConfig: CapytorioMapGenConfig,
+  planetId: CapytorioPlanetId = 'nauvis'
+): CompiledWorldKernel {
   FactorioNoise.resetHeap();
   resetMacroTerrainKernelCache(false);
   heapResets++;
-  const mgs = buildFactorioMgsFromConfig(sanitizedConfig);
-  const fullRenderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', mgs, 1);
+  const mgs = buildFactorioMgsFromConfig(sanitizedConfig, planetId);
+  const fullRenderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, planetId, mgs, 1);
   const tileNames = fullRenderer.tileNames.slice();
-  const tileMetaById = tileNames.map((name) => FACTORIO_TILE_META_BY_NAME[name] ?? FALLBACK_GRASS_META);
+  const tileMetaById = tileNames.map((name, idx) =>
+    buildTileMetaForFactorioTile(name, fullRenderer.tileColors[idx])
+  );
+  let safeSolidTileId = tileMetaById.findIndex((m) => !m.isWater);
+  if (safeSolidTileId < 0) safeSolidTileId = 0;
 
   return {
+    planetId,
     config: sanitizedConfig,
     mgs,
     fullRenderer,
     overviewRenderers: new Map(),
     tileNames,
     tileMetaById,
+    safeSolidTileId,
     fullChunks: new Map(),
     overviewChunks: new Map(),
     clipmapRgbaChunks: new Map(),
@@ -533,8 +720,9 @@ function compileWorldKernel(sanitizedConfig: CapytorioMapGenConfig): CompiledWor
 }
 
 const initialDefaultConfig = sanitizeCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
-let activeKernelKey: string = serializeCapytorioMapGenKey(initialDefaultConfig);
-let activeKernel: CompiledWorldKernel = compileWorldKernel(initialDefaultConfig);
+let activePlanetId: CapytorioPlanetId = 'nauvis';
+let activeKernelKey: string = serializeCapytorioMapGenKey(initialDefaultConfig, activePlanetId);
+let activeKernel: CompiledWorldKernel = compileWorldKernel(initialDefaultConfig, activePlanetId);
 kernelCache.set(activeKernelKey, activeKernel);
 let mapGenRevision = 1;
 
@@ -542,18 +730,27 @@ export function getCapytorioMapGenRevision(): number {
   return mapGenRevision;
 }
 
+export function getActiveCapytorioPlanet(): CapytorioPlanetId {
+  return activePlanetId;
+}
+
 export function getActiveCapytorioMapGen(): CapytorioMapGenConfig {
   return cloneCapytorioMapGenConfig(activeKernel.config);
 }
 
-export function setActiveCapytorioMapGen(config: CapytorioMapGenConfig): CapytorioMapGenConfig {
+function activateKernelForConfigAndPlanet(
+  config: CapytorioMapGenConfig,
+  planetId: CapytorioPlanetId
+): CapytorioMapGenConfig {
   const sanitized = sanitizeCapytorioMapGenConfig(config);
-  const key = serializeCapytorioMapGenKey(sanitized);
-  if (key === activeKernelKey) {
+  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+  const key = serializeCapytorioMapGenKey(sanitized, safePlanet);
+  if (key === activeKernelKey && safePlanet === activePlanetId) {
     kernelSameConfigSkips++;
     return cloneCapytorioMapGenConfig(activeKernel.config);
   }
 
+  activePlanetId = safePlanet;
   const cached = kernelCache.get(key);
   if (cached) {
     kernelCache.delete(key);
@@ -565,7 +762,7 @@ export function setActiveCapytorioMapGen(config: CapytorioMapGenConfig): Capytor
     return cloneCapytorioMapGenConfig(activeKernel.config);
   }
 
-  const compiled = compileWorldKernel(sanitized);
+  const compiled = compileWorldKernel(sanitized, safePlanet);
   kernelCache.set(key, compiled);
   while (kernelCache.size > MAX_CACHED_KERNELS) {
     const oldestKey = kernelCache.keys().next().value;
@@ -579,11 +776,24 @@ export function setActiveCapytorioMapGen(config: CapytorioMapGenConfig): Capytor
   return cloneCapytorioMapGenConfig(activeKernel.config);
 }
 
+export function setActiveCapytorioPlanet(planetId: CapytorioPlanetId): CapytorioPlanetId {
+  activateKernelForConfigAndPlanet(activeKernel.config, planetId);
+  return activePlanetId;
+}
+
+export function setActiveCapytorioMapGen(
+  config: CapytorioMapGenConfig,
+  planetId: CapytorioPlanetId = activePlanetId
+): CapytorioMapGenConfig {
+  return activateKernelForConfigAndPlanet(config, planetId);
+}
+
 export function resetActiveCapytorioMapGenToDefault(): CapytorioMapGenConfig {
-  return setActiveCapytorioMapGen(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
+  return activateKernelForConfigAndPlanet(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, activePlanetId);
 }
 
 export function getFactorioMapGenDiagnostics(): {
+  planetId: CapytorioPlanetId;
   wasmEnabled: boolean;
   cachedFullChunks: number;
   cachedOverviewChunks: number;
@@ -596,6 +806,7 @@ export function getFactorioMapGenDiagnostics(): {
   heapResets: number;
 } {
   return {
+    planetId: activePlanetId,
     wasmEnabled: FactorioNoise.wasm(),
     cachedFullChunks: activeKernel.fullChunks.size,
     cachedOverviewChunks: activeKernel.overviewChunks.size,
@@ -632,6 +843,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   }
 
   const sampled = k.fullRenderer._sampleChunk!(cx, cy);
+  const tiles = sampled.tiles;
   const resKind = new Int8Array(CHUNK_TILES).fill(-1);
   const resAmount = new Int32Array(CHUNK_TILES);
   const treeStyle = new Uint8Array(CHUNK_TILES);
@@ -640,6 +852,25 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
 
   const x0 = cx * CHUNK_SIZE;
   const y0 = cy * CHUNK_SIZE;
+
+  // On Space Age alien worlds (lava/oil/ammonia oceans), ensure the (0, 0) UFO landing pad
+  // always touches down on a compact 7x7 solid planetary foundation plateau if raw noise placed liquid there.
+  if (k.planetId !== 'nauvis' && cx >= -1 && cx <= 0 && cy >= -1 && cy <= 0) {
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      const gz = y0 + ly;
+      if (gz < -4 || gz > 4) continue;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const gx = x0 + lx;
+        if (gx < -4 || gx > 4) continue;
+        const idx = ly * CHUNK_SIZE + lx;
+        const meta = k.tileMetaById[tiles[idx] ?? 0];
+        if (meta?.isWater) {
+          tiles[idx] = k.safeSolidTileId;
+        }
+      }
+    }
+  }
+
   const placed = sampled.placed;
 
   for (let i = 0; i < placed.length; i++) {
@@ -657,14 +888,18 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     const idx = ly * CHUNK_SIZE + lx;
 
     if (ent.kind === 'resource') {
-      const mappedId = FACTORIO_CONTROL_TO_RESOURCE[ent.name];
+      const mappedId = SPACE_AGE_ENTITY_TO_RESOURCE[ent.name];
       if (!mappedId) continue;
       const rIdx = RESOURCE_ID_TO_INDEX[mappedId];
-      // Factorio solid ore richness is direct per-tile amount; crude-oil raw fluid units (~220k..1.2M) scale to Pumpjack reserves
-      const amount =
-        mappedId === 'crude_oil'
-          ? Math.max(800, Math.round(Math.max(10000, rv) / 60))
-          : Math.max(1, Math.round(rv));
+      if (rIdx === undefined) continue;
+      const isFluidWell =
+        mappedId === 'crude_oil' ||
+        mappedId === 'sulfuric_acid' ||
+        mappedId === 'lithium_brine' ||
+        mappedId === 'fluorine';
+      const amount = isFluidWell
+        ? Math.max(800, Math.round(Math.max(10000, rv) / 60))
+        : Math.max(1, Math.round(rv));
       if (resKind[idx] < 0 || amount > resAmount[idx]) {
         resKind[idx] = rIdx;
         resAmount[idx] = amount;
@@ -683,7 +918,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
-    tileIds: sampled.tiles,
+    tileIds: tiles,
     resKind,
     resAmount,
     treeStyle,
@@ -711,7 +946,7 @@ function getOrGenerateOverviewTileId(
 ): number {
   let renderer = k.overviewRenderers.get(scale);
   if (!renderer) {
-    renderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', k.mgs, scale);
+    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, scale);
     k.overviewRenderers.set(scale, renderer);
   }
   const sx = Math.floor(gx / scale);
@@ -741,6 +976,7 @@ function populateTerrainSampleFromTileId(
   const meta = k.tileMetaById[tileId] ?? FALLBACK_GRASS_META;
   out.type = meta.terrainType;
   out.isWater = meta.isWater;
+  out.liquidKind = meta.isWater ? (meta.liquidKind ?? 'water') : undefined;
   out.elevationY = meta.elevationY;
   out.waterDepth = meta.waterDepth;
   out.sandBlend = meta.sandBlend;
@@ -756,6 +992,7 @@ function populateTerrainSampleFromTileId(
 const _terrainScratch: CapytorioTerrainSample = {
   type: 'grass',
   isWater: false,
+  liquidKind: undefined,
   elevationY: -0.02,
   waterDepth: 0,
   sandBlend: 0,
@@ -823,7 +1060,7 @@ export function sampleCapytorioBaseResource(
   const idx = ly * CHUNK_SIZE + lx;
   const rKind = chunk.resKind[idx];
   if (rKind < 0) return null;
-  const resId = FACTORIO_RESOURCE_IDS[rKind];
+  const resId = ALL_SPACE_AGE_RESOURCE_IDS[rKind];
   if (!resId) return null;
   return {
     resource: resId,
@@ -901,10 +1138,39 @@ function fastTileHash01(x: number, z: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+function shadeClipmapLiquidTile(
+  meta: FactorioTileMeta,
+  tileName: string,
+  outRgb: [number, number, number]
+): void {
+  const kind = meta.liquidKind ?? 'water';
+  if (kind === 'lava') {
+    outRgb[0] = linearToSrgbByte(meta.r);
+    outRgb[1] = linearToSrgbByte(meta.g);
+    outRgb[2] = linearToSrgbByte(meta.b);
+    return;
+  }
+  if (kind === 'heavy_oil' || kind === 'ammonia' || kind === 'marsh') {
+    outRgb[0] = linearToSrgbByte(meta.r * 1.08);
+    outRgb[1] = linearToSrgbByte(meta.g * 1.08);
+    outRgb[2] = linearToSrgbByte(meta.b * 1.08);
+    return;
+  }
+  const t = Math.min(1, meta.waterDepth);
+  const isGreen = tileName.includes('green');
+  const lr = 0.14 * (1 - t) + 0.08 * t;
+  const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
+  const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
+  outRgb[0] = linearToSrgbByte(lr);
+  outRgb[1] = linearToSrgbByte(lg);
+  outRgb[2] = linearToSrgbByte(lb);
+}
+
+const _liquidRgbScratch: [number, number, number] = [0, 0, 0];
+
 /**
- * Bakes (or returns from LRU cache) a 32x32 sRGB RGBA Uint8Array representing exact Nauvis
- * terrain, crisp coastlines, ore patches, and forests at the given `scale` (tiles per texel).
- * Calibrated directly to CapytorioMeshBuilder's 3D groundDeck, waterDeck, ores, and trees.
+ * Bakes (or returns from LRU cache) a 32x32 sRGB RGBA Uint8Array representing exact planet
+ * terrain, crisp coastlines, ore patches, and flora at the given `scale` (tiles per texel).
  */
 export function getOrBakeCapytorioClipmapChunkRGBA(
   scale: number,
@@ -922,7 +1188,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   }
 
   if (safeScale >= 64) {
-    const macroRgba = bakeCapytorioMacroClipmapChunkRGBA(k.config, safeScale, cx, cy);
+    const macroRgba = bakeCapytorioMacroClipmapChunkRGBA(k.config, safeScale, cx, cy, k.planetId);
     k.clipmapRgbaChunks.set(key, macroRgba);
     if (k.clipmapRgbaChunks.size > MAX_CACHED_CLIPMAP_CHUNKS) {
       const oldestKey = k.clipmapRgbaChunks.keys().next().value;
@@ -954,23 +1220,17 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
         let sb: number;
 
         if (meta.isWater) {
-          const t = Math.min(1, meta.waterDepth);
           const tileName = k.tileNames[tileIds[idx] ?? 0] ?? '';
-          const isGreen = tileName.includes('green');
-          // Match waterDeck composited over recessed groundDeck basin
-          const lr = isGreen ? 0.14 * (1 - t) + 0.08 * t : 0.14 * (1 - t) + 0.08 * t;
-          const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
-          const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
-          sr = linearToSrgbByte(lr);
-          sg = linearToSrgbByte(lg);
-          sb = linearToSrgbByte(lb);
+          shadeClipmapLiquidTile(meta, tileName, _liquidRgbScratch);
+          sr = _liquidRgbScratch[0];
+          sg = _liquidRgbScratch[1];
+          sb = _liquidRgbScratch[2];
         } else {
           const mottling =
             Math.sin(gx * 0.17 + 0.4) * Math.cos(gz * 0.15 - 0.7) * 0.45 +
             Math.sin((gx + gz) * 0.07) * 0.35 +
             Math.cos(gx * 0.29 - gz * 0.23 + 1.1) * 0.2;
           const mDelta = mottling * 0.026;
-          // 0.92 factor matches deckTex's lush meadow grain luminance multiplier
           sr = linearToSrgbByte(meta.r * 0.92 + mDelta);
           sg = linearToSrgbByte(meta.g * 0.92 + mDelta);
           sb = linearToSrgbByte(meta.b * 0.92 + mDelta * 0.65);
@@ -1007,7 +1267,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   } else {
     let renderer = k.overviewRenderers.get(safeScale);
     if (!renderer) {
-      renderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', k.mgs, safeScale);
+      renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, safeScale);
       k.overviewRenderers.set(safeScale, renderer);
     }
     const surf = renderer._sampleOverviewSurface!(cx, cy);
@@ -1017,20 +1277,26 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const treeProbArr = surf.treeProb;
     const entNames = surf.entityNames;
 
-    // Pre-map entity index -> resource index / tree style once per chunk
     const entResIndex = new Int8Array(entNames.length).fill(-1);
     const entTreeStyle = new Uint8Array(entNames.length);
     for (let i = 0; i < entNames.length; i++) {
       const name = entNames[i];
-      const mappedRes = FACTORIO_CONTROL_TO_RESOURCE[name];
+      const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
       if (mappedRes) {
-        entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes];
-      } else if (name.includes('tree') || name.includes('dry')) {
+        entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
+      } else if (
+        name.includes('tree') ||
+        name.includes('dry') ||
+        name.includes('yumako') ||
+        name.includes('jelly') ||
+        name.includes('boompuff') ||
+        name.includes('sunnycomb')
+      ) {
         entTreeStyle[i] = classifyFactorioTreeStyle(name);
       }
     }
 
-    const treeCoverageScale = Math.max(0, Math.min(2, k.config.treesSize));
+    const treeCoverageScale = k.planetId === 'nauvis' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = baseTileZ + ly * safeScale;
@@ -1045,15 +1311,11 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
         let sb: number;
 
         if (meta.isWater) {
-          const t = Math.min(1, meta.waterDepth);
           const tileName = k.tileNames[tileIds[idx] ?? 0] ?? '';
-          const isGreen = tileName.includes('green');
-          const lr = isGreen ? 0.14 * (1 - t) + 0.08 * t : 0.14 * (1 - t) + 0.08 * t;
-          const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
-          const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
-          sr = linearToSrgbByte(lr);
-          sg = linearToSrgbByte(lg);
-          sb = linearToSrgbByte(lb);
+          shadeClipmapLiquidTile(meta, tileName, _liquidRgbScratch);
+          sr = _liquidRgbScratch[0];
+          sg = _liquidRgbScratch[1];
+          sb = _liquidRgbScratch[2];
         } else {
           const mottling =
             Math.sin(gx * 0.031 + 0.4) * Math.cos(gz * 0.029 - 0.7) * 0.5 +
@@ -1086,8 +1348,6 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
               sg = Math.round(sg * (1 - cover) + tc[1] * cover);
               sb = Math.round(sb * (1 - cover) + tc[2] * cover);
             } else if (safeScale > 16 && treeCoverageScale > 0.05 && meta.moisture > 0.34) {
-              // Macro planetary scale (> 16 tiles/px): subtle moisture-driven forest canopy shading
-              // matching Nauvis woodland bands seamlessly with Ring 2
               const forestWave =
                 0.5 +
                 0.35 * Math.sin(gx * 0.0024 + gz * 0.0019) +
@@ -1125,6 +1385,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
 
 export interface CapytorioOrbitalPlanetMaps {
   readonly revision: number;
+  readonly planetId: CapytorioPlanetId;
   readonly size: number;
   readonly regionalSpanMeters: number;
   readonly globalRgba: Uint8Array;
@@ -1143,10 +1404,10 @@ function bakeCenteredOrbitalNauvisTexture(
   const halfChunks = chunksPerAxis >> 1;
   let renderer = k.overviewRenderers.get(scale);
   if (!renderer) {
-    renderer = FactorioPreview.renderer(NAUVIS_NOISE_DATA, 'nauvis', k.mgs, scale);
+    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, scale);
     k.overviewRenderers.set(scale, renderer);
   }
-  const treeCoverageScale = Math.max(0, Math.min(2, k.config.treesSize));
+  const treeCoverageScale = k.planetId === 'nauvis' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
 
   for (let cy = -halfChunks; cy < halfChunks; cy++) {
     const destChunkY = cy + halfChunks;
@@ -1163,9 +1424,9 @@ function bakeCenteredOrbitalNauvisTexture(
       const entTreeStyle = new Uint8Array(entNames.length);
       for (let i = 0; i < entNames.length; i++) {
         const name = entNames[i];
-        const mappedRes = FACTORIO_CONTROL_TO_RESOURCE[name];
+        const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
         if (mappedRes) {
-          entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes];
+          entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
         } else if (name.includes('tree') || name.includes('dry')) {
           entTreeStyle[i] = classifyFactorioTreeStyle(name);
         }
@@ -1189,17 +1450,12 @@ function bakeCenteredOrbitalNauvisTexture(
           let sa: number;
 
           if (meta.isWater) {
-            const t = Math.min(1, meta.waterDepth);
             const tileName = k.tileNames[tileIds[idx] ?? 0] ?? '';
-            const isGreen = tileName.includes('green');
-            const lr = isGreen ? 0.14 * (1 - t) + 0.08 * t : 0.14 * (1 - t) + 0.08 * t;
-            const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
-            const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
-            sr = linearToSrgbByte(lr);
-            sg = linearToSrgbByte(lg);
-            sb = linearToSrgbByte(lb);
-            // Alpha < 100 encodes water (0 = deep abyssal water, ~88 = coastal shallows)
-            sa = Math.max(0, Math.min(90, Math.round((1 - t) * 88)));
+            shadeClipmapLiquidTile(meta, tileName, _liquidRgbScratch);
+            sr = _liquidRgbScratch[0];
+            sg = _liquidRgbScratch[1];
+            sb = _liquidRgbScratch[2];
+            sa = Math.max(0, Math.min(90, Math.round((1 - Math.min(1, meta.waterDepth)) * 88)));
           } else {
             const mottling =
               Math.sin(gx * 0.031 + 0.4) * Math.cos(gz * 0.029 - 0.7) * 0.5 +
@@ -1268,15 +1524,16 @@ function bakeCenteredOrbitalNauvisTexture(
 
 /**
  * Bakes (and caches per mapgen revision) two 256x256 RGBA textures from the active
- * Factorio Nauvis seed & mapgen preset for seamless planetary orbit viewing:
- * - `globalRgba` (scale = 24): crisp, zero-alias Nauvis continents, lakes, red deserts, forests, and oceans
- * - `regionalRgba` (scale = 256): exact 163.84 km Ring-4 terrain match centered on Capytorio (0, 0)
- * Alpha channel encodes water depth (`0..90`) vs land (`255`) for orbital ocean glint & night lights.
+ * Factorio planet seed & mapgen preset for planetary orbit viewing.
  */
 export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
   const k = activeKernel;
   const rev = getCapytorioMapGenRevision();
-  if (cachedOrbitalPlanetMaps && cachedOrbitalPlanetMaps.revision === rev) {
+  if (
+    cachedOrbitalPlanetMaps &&
+    cachedOrbitalPlanetMaps.revision === rev &&
+    cachedOrbitalPlanetMaps.planetId === k.planetId
+  ) {
     return cachedOrbitalPlanetMaps;
   }
   const chunksPerAxis = 8; // 8 * 32 = 256x256
@@ -1284,12 +1541,53 @@ export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
   const regionalRgba = bakeCenteredOrbitalNauvisTexture(k, 256, chunksPerAxis);
   cachedOrbitalPlanetMaps = {
     revision: rev,
+    planetId: k.planetId,
     size: chunksPerAxis * CHUNK_SIZE,
     regionalSpanMeters: chunksPerAxis * CHUNK_SIZE * 256 * 2.5, // 163,840 m
     globalRgba,
     regionalRgba,
   };
   return cachedOrbitalPlanetMaps;
+}
+
+/**
+ * Renders a crisp 2D top-down preview map (`chunksPerAxis * 32` square) for ANY of the 5 Space Age
+ * planets (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) without mutating the active world kernel.
+ */
+export function renderCapytorioPlanetPreviewRgba(
+  planetId: CapytorioPlanetId,
+  config: CapytorioMapGenConfig,
+  scale: number = 4,
+  chunksPerAxis: number = 6
+): { size: number; rgba: Uint8Array } {
+  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+  const sanitized = sanitizeCapytorioMapGenConfig(config);
+  const mgs = buildFactorioMgsFromConfig(sanitized, safePlanet);
+  const renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, safePlanet, mgs, Math.max(1, scale));
+  const tileNames = renderer.tileNames.slice();
+  const tileMetaById = tileNames.map((name, idx) =>
+    buildTileMetaForFactorioTile(name, renderer.tileColors[idx])
+  );
+  const tempKernel: CompiledWorldKernel = {
+    planetId: safePlanet,
+    config: sanitized,
+    mgs,
+    fullRenderer: renderer,
+    overviewRenderers: new Map([[Math.max(1, scale), renderer]]),
+    tileNames,
+    tileMetaById,
+    safeSolidTileId: Math.max(0, tileMetaById.findIndex((m) => !m.isWater)),
+    fullChunks: new Map(),
+    overviewChunks: new Map(),
+    clipmapRgbaChunks: new Map(),
+    lastFullCx: Number.NaN,
+    lastFullCy: Number.NaN,
+    lastFullChunk: null,
+  };
+  const safeChunks = Math.max(2, Math.min(8, Math.round(chunksPerAxis) & ~1));
+  const rgba = bakeCenteredOrbitalNauvisTexture(tempKernel, Math.max(1, scale), safeChunks);
+  for (let p = 3; p < rgba.length; p += 4) rgba[p] = 255;
+  return { size: safeChunks * CHUNK_SIZE, rgba };
 }
 
 export { FACTORIO_RESOURCE_IDS };

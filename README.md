@@ -20,7 +20,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
   - **Spore Lagoon**: Swim straight into the glowing northwest lagoon, gather plankton, and unlock visible 3D mutations like flippers, glide wings, and a bioluminescent tail.
   - **Number Stampede**: Steer your capybara herd down the southwest track through math gates to beat your herd record.
   - **Yuzu Mountain**: Climb the southeast obstacle course past rotating hammers, tilting see-saws, and bouncy launch pads to grab the Golden Crown and race your ghost replay.
-- **Capytorio**: A cozy 3D factory-automation sandbox aligned with Factorio 2.1.26 where you mine ore, harvest wood and bonus fresh oranges, lay transport belts, fluid pipelines, ground-level heat pipes, and electric grids, wire up inserters, drills, `3x3` electric furnaces, assemblers, nuclear reactors, combinators, roboport bots, recyclers, and labs, copy and paste blueprints, research `41+` technologies, and launch a Yuzu Rocket / UFO into orbit.
+- **Capytorio**: A cozy 3D factory-automation sandbox aligned with Factorio 2.1.26 where you mine ore, harvest wood and bonus fresh oranges, lay transport belts, fluid pipelines, ground-level heat pipes, and electric grids, wire up inserters, drills, `3x3` electric furnaces, assemblers, nuclear reactors, combinators, roboport bots, recyclers, and labs, copy and paste blueprints, research `41+` technologies, and launch a Yuzu Rocket / UFO into orbit to fly between, orbit, and land on all five Space Age planets (`Nauvis`, `Vulcanus`, `Gleba`, `Fulgora`, and `Aquilo`).
 
 ## Privacy-First Saves & Optional Cloud Sync
 
@@ -66,7 +66,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 - **Factorio & Wube Software**: **Capytorio** is lovingly inspired by **Factorio**, the landmark factory-automation game developed by **Wube Software**. Huge thanks to Wube Software for creating Factorio and sharing its open prototype reference data with the community at [wube/factorio-data](https://github.com/wube/factorio-data).
 - **Non-Affiliation Notice**: Capytorio is an unofficial fan tribute and CapyGame is not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.
-- **`factorio-mapgen` & Frank Hamand**: Capytorio's WebAssembly Nauvis terrain and ore autoplace generator is powered by [frankh/factorio-mapgen](https://github.com/frankh/factorio-mapgen) (`MIT License`, Copyright (c) 2026 Frank Hamand). Huge thanks to Frank Hamand for building and open-sourcing this fast WASM Factorio noise-expression engine.
+- **`factorio-mapgen` & Frank Hamand**: Capytorio's WebAssembly 5-planet Space Age (`Nauvis`, `Vulcanus`, `Gleba`, `Fulgora`, `Aquilo`) terrain and ore autoplace generator is powered by [frankh/factorio-mapgen](https://github.com/frankh/factorio-mapgen) (`MIT License`, Copyright (c) 2026 Frank Hamand). Huge thanks to Frank Hamand for building and open-sourcing this fast WASM Factorio noise-expression engine.
 - **Open-Source Community**: Built with React, TypeScript, Three.js, Rapier3D, Vite, Tailwind CSS, and Lucide Icons. Full third-party notices are listed in [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
 
 ---

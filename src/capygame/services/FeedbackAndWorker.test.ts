@@ -845,3 +845,103 @@ test('Feedback Relay Architecture: wrangler isolation, lazy modal chunking, lega
     'handleEscape must intercept Escape propagation before returning on submitting'
   );
 });
+
+test('SEO metadata: robots.txt, sitemap.xml, _headers MIME rules, canonical/OG/Twitter tags, JSON-LD, and noscript fallback', () => {
+  const root = process.cwd();
+
+  const robotsTxt = fs.readFileSync(path.resolve(root, 'public/robots.txt'), 'utf8');
+  assert.match(robotsTxt, /^User-agent:\s*\*/m, 'robots.txt must declare User-agent: *');
+  assert.match(robotsTxt, /^Allow:\s*\/$/m, 'robots.txt must allow root crawling');
+  assert.match(robotsTxt, /^Disallow:\s*\/api\/$/m, 'robots.txt must disallow /api/');
+  assert.match(
+    robotsTxt,
+    /^Sitemap:\s*https:\/\/capyboop\.com\/sitemap\.xml$/m,
+    'robots.txt must point to https://capyboop.com/sitemap.xml'
+  );
+
+  const sitemapXml = fs.readFileSync(path.resolve(root, 'public/sitemap.xml'), 'utf8');
+  assert.ok(sitemapXml.includes('<loc>https://capyboop.com/</loc>'), 'sitemap must list home URL');
+  assert.ok(
+    sitemapXml.includes('<loc>https://capyboop.com/privacy</loc>'),
+    'sitemap must list extensionless /privacy URL'
+  );
+  assert.ok(
+    sitemapXml.includes('<loc>https://capyboop.com/terms</loc>'),
+    'sitemap must list extensionless /terms URL'
+  );
+  assert.equal(
+    /github\.io|\/pull\/|\/beta\/|\.html<\/loc>/i.test(sitemapXml),
+    false,
+    'sitemap must not list preview, GitHub Pages, or redirecting .html URLs'
+  );
+
+  const headersTxt = fs.readFileSync(path.resolve(root, 'public/_headers'), 'utf8');
+  assert.match(
+    headersTxt,
+    /(?:^|\n)\/robots\.txt\r?\n\s+Content-Type:\s*text\/plain;\s*charset=utf-8/m,
+    '_headers must serve /robots.txt as text/plain; charset=utf-8'
+  );
+  assert.match(
+    headersTxt,
+    /(?:^|\n)\/sitemap\.xml\r?\n\s+Content-Type:\s*application\/xml;\s*charset=utf-8/m,
+    '_headers must serve /sitemap.xml as application/xml; charset=utf-8'
+  );
+
+  const indexHtml = fs.readFileSync(path.resolve(root, 'index.html'), 'utf8');
+  assert.match(
+    indexHtml,
+    /<link\s+rel="canonical"\s+href="https:\/\/capyboop\.com\/"\s*\/>/i,
+    'index.html must declare canonical https://capyboop.com/'
+  );
+  assert.match(
+    indexHtml,
+    /<meta\s+name="robots"\s+content="index,\s*follow,\s*max-image-preview:large"\s*\/>/i,
+    'index.html must enable max-image-preview:large indexing'
+  );
+  assert.match(
+    indexHtml,
+    /<meta\s+property="og:image"\s+content="https:\/\/capyboop\.com\/assets\/feature-graphic-1024x500\.png"\s*\/>/i,
+    'index.html must declare og:image pointing to feature-graphic-1024x500.png'
+  );
+  assert.match(
+    indexHtml,
+    /<meta\s+name="twitter:card"\s+content="summary_large_image"\s*\/>/i,
+    'index.html must declare twitter:card summary_large_image'
+  );
+  assert.match(indexHtml, /<noscript>[\s\S]*<h1\b/i, 'index.html must include semantic <noscript> heading');
+
+  const ldMatch = /<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/i.exec(indexHtml);
+  assert.ok(ldMatch, 'index.html must embed JSON-LD structured data');
+  const ldJson = JSON.parse(ldMatch[1]) as {
+    '@context'?: string;
+    '@graph'?: Array<{ '@type'?: string | string[] }>;
+  };
+  assert.equal(ldJson['@context'], 'https://schema.org');
+  assert.ok(Array.isArray(ldJson['@graph']));
+  const types = (ldJson['@graph'] || []).flatMap((node) =>
+    Array.isArray(node['@type']) ? node['@type'] : node['@type'] ? [node['@type']] : []
+  );
+  for (const requiredType of ['Organization', 'WebSite', 'VideoGame', 'WebApplication']) {
+    assert.ok(types.includes(requiredType), `JSON-LD @graph must include ${requiredType}`);
+  }
+
+  const privacyHtml = fs.readFileSync(path.resolve(root, 'public/privacy.html'), 'utf8');
+  assert.match(
+    privacyHtml,
+    /<link\s+rel="canonical"\s+href="https:\/\/capyboop\.com\/privacy"\s*\/>/i,
+    'privacy.html must declare extensionless canonical https://capyboop.com/privacy'
+  );
+  const termsHtml = fs.readFileSync(path.resolve(root, 'public/terms.html'), 'utf8');
+  assert.match(
+    termsHtml,
+    /<link\s+rel="canonical"\s+href="https:\/\/capyboop\.com\/terms"\s*\/>/i,
+    'terms.html must declare extensionless canonical https://capyboop.com/terms'
+  );
+  const notFoundHtml = fs.readFileSync(path.resolve(root, 'public/404.html'), 'utf8');
+  assert.match(
+    notFoundHtml,
+    /<meta\s+name="robots"\s+content="noindex,\s*follow"\s*\/>/i,
+    '404.html must keep noindex, follow robots directive'
+  );
+});
+

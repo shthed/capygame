@@ -28,9 +28,14 @@ import {
 } from './CapytorioOrbitalLodMath';
 import {
   getActiveCapytorioMapGen,
+  getActiveCapytorioPlanet,
   getCapytorioMapGenRevision,
   getOrBakeCapytorioClipmapChunkRGBA,
 } from './CapytorioTerrainGen';
+import {
+  getCapytorioPlanetOrbitSpec,
+  type CapytorioPlanetId,
+} from '../OrbitalFlightPhysics';
 import {
   CapytorioTerrainWorkerBridge,
   DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
@@ -404,11 +409,37 @@ uniform vec3 uHazeColor;`
     const camTileX = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
     const camTileZ = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
     const curMapGenRev = getCapytorioMapGenRevision();
+    const curPlanetId = getActiveCapytorioPlanet();
     const curTopoRev = engine.topologyRevision;
 
-    this.terrainWorker.syncConfig(curMapGenRev, getActiveCapytorioMapGen(), true);
+    this.terrainWorker.syncConfig(curMapGenRev, getActiveCapytorioMapGen(), true, curPlanetId);
 
-    // Smooth atmospheric haze tint shift from sunlit cyan-blue to stratospheric azure above 20 km
+    // Sync planet-specific atmospheric haze & cloud deck tints with zero allocations
+    const pSpec = getCapytorioPlanetOrbitSpec(curPlanetId);
+    this.hazeColorDay.setHex(pSpec.hazeDayHex);
+    this.hazeColorHigh.setHex(pSpec.hazeHighHex);
+    (this.cloudLowerMat.uniforms.uSunColor.value as THREE.Color).setRGB(
+      pSpec.cloudSunRgb[0],
+      pSpec.cloudSunRgb[1],
+      pSpec.cloudSunRgb[2]
+    );
+    (this.cloudLowerMat.uniforms.uShadowColor.value as THREE.Color).setRGB(
+      pSpec.cloudShadowRgb[0],
+      pSpec.cloudShadowRgb[1],
+      pSpec.cloudShadowRgb[2]
+    );
+    (this.cloudUpperMat.uniforms.uSunColor.value as THREE.Color).setRGB(
+      pSpec.cloudSunRgb[0],
+      pSpec.cloudSunRgb[1],
+      pSpec.cloudSunRgb[2]
+    );
+    (this.cloudUpperMat.uniforms.uShadowColor.value as THREE.Color).setRGB(
+      pSpec.cloudShadowRgb[0],
+      pSpec.cloudShadowRgb[1],
+      pSpec.cloudShadowRgb[2]
+    );
+
+    // Smooth atmospheric haze tint shift from lower atmosphere to stratospheric altitude
     const highAtmoMix = Math.max(0, Math.min(1, (lod.logAlt - 3.9) / 1.1));
     this.hazeColorScratch.copy(this.hazeColorDay).lerp(this.hazeColorHigh, highAtmoMix);
 
@@ -731,22 +762,40 @@ uniform vec3 uHazeColor;`
     }
   }
 
-  /** Returns the latest off-thread baked equirectangular Nauvis planet map if ready for the active mapgen revision. */
-  public getBakedPlanetMap(): BakedNauvisPlanetSurfaceMap | null {
-    return this.terrainWorker.getBakedPlanetMap();
+  /** Returns the latest off-thread baked equirectangular planet map if ready. */
+  public getBakedPlanetMap(planetId: CapytorioPlanetId = getActiveCapytorioPlanet()): BakedNauvisPlanetSurfaceMap | null {
+    return this.terrainWorker.getBakedPlanetMap(planetId);
+  }
+
+  /** Requests an off-thread bake (full 4-tier pyramid or overview) for any Space Age planet. */
+  public requestPlanetMapForPlanet(
+    planetId: CapytorioPlanetId,
+    includePyramid: boolean = true,
+    allowSyncFallback: boolean = false
+  ): BakedNauvisPlanetSurfaceMap | null {
+    const rev = getCapytorioMapGenRevision();
+    this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false, getActiveCapytorioPlanet());
+    return this.terrainWorker.requestPlanetMapForPlanet(
+      planetId,
+      DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
+      DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+      includePyramid,
+      allowSyncFallback
+    );
   }
 
   /**
-   * Returns the baked Nauvis planet map for the active revision, synchronously baking a fallback
+   * Returns the baked planet map for the active revision, synchronously baking a fallback
    * if Web Workers are unavailable (e.g. Node.js tests or immediate orbital jump before worker finishes).
    */
   public ensurePlanetMapBakedSync(
     width: number = DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT
+    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+    planetId: CapytorioPlanetId = getActiveCapytorioPlanet()
   ): BakedNauvisPlanetSurfaceMap | null {
     const rev = getCapytorioMapGenRevision();
-    this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false);
-    return this.terrainWorker.requestPlanetMap(width, height, true);
+    this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false, planetId);
+    return this.terrainWorker.requestPlanetMapForPlanet(planetId, width, height, width >= 256, true);
   }
 
   public onPlanetMapReady(
