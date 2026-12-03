@@ -212,7 +212,9 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevEngine.freeBuildMode;
           targetEngine.beltEndSpill = prevEngine.beltEndSpill;
           targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+          targetEngine.peacefulSausageDogs = prevEngine.peacefulSausageDogs;
         }
+        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         universe.registerSurface(planetId, targetEngine, true);
       } else {
         if (prevEngine && prevEngine !== targetEngine) {
@@ -221,7 +223,9 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevEngine.freeBuildMode;
           targetEngine.beltEndSpill = prevEngine.beltEndSpill;
           targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+          targetEngine.peacefulSausageDogs = prevEngine.peacefulSausageDogs;
         }
+        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         universe.switchActiveSurface(planetId);
       }
       this.host.capytorioEngine = universe.getActiveEngine();
@@ -630,7 +634,13 @@ export class CapytorioPlayController {
 
   public mineCapytorioTileAt(gx: number, gz: number): CapytorioItemId | null {
     if (!this.host.capytorioEngine) return null;
-    const mined = this.host.capytorioEngine.handMineAt(gx, gz, 2);
+    const mined = this.host.capytorioEngine.handMineAt(
+      gx,
+      gz,
+      2,
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z
+    );
     if (mined) {
       this.host.pauseCapytorioStarterTutorialByInput();
       const meta = this.host.capytorioRuntime?.getCapytorioItemMeta(mined);
@@ -1277,7 +1287,13 @@ export class CapytorioPlayController {
         };
       }
 
-      const mined = this.host.capytorioEngine.handMineAt(gx, gz, 2);
+      const mined = this.host.capytorioEngine.handMineAt(
+        gx,
+        gz,
+        2,
+        this.host.heroLocalPos.x,
+        this.host.heroLocalPos.z
+      );
       if (mined) {
         this.host.pauseCapytorioStarterTutorialByInput();
         const meta = this.host.capytorioRuntime.getCapytorioItemMeta(mined);
@@ -1298,7 +1314,7 @@ export class CapytorioPlayController {
           inspected: true,
           message:
             mined === 'wood'
-              ? `Harvested +${amt} ${meta.name} (+1 Fresh orange) from tree`
+              ? `Chopped tree (+${amt} ${meta.name}) — rolling log dropping Fresh oranges!`
               : `Mined +${amt} ${meta.name}`,
         };
       }
@@ -1745,7 +1761,13 @@ export class CapytorioPlayController {
     }
 
     // 2. Hand-mine ore or chop tree at hovered cursor
-    const cursorOre = this.host.capytorioEngine.handMineAt(curGx, curGz, 2);
+    const cursorOre = this.host.capytorioEngine.handMineAt(
+      curGx,
+      curGz,
+      2,
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z
+    );
     if (cursorOre) {
       this.host.pauseCapytorioStarterTutorialByInput();
       AudioService.playCapytorioMine(cursorOre === 'wood' ? 'tree' : 'ore');
@@ -1770,7 +1792,7 @@ export class CapytorioPlayController {
       }
     }
 
-    // 4. Hero 3x3 neighborhood: check nearby belts/floor items, then ore/trees
+    // 4. Hero 3x3 neighborhood: check nearby belts/floor items, playful Sausage Dog boop, then ore/trees
     const nearPickup = this.host.pickupCapytorioBeltOrFloorAtCursorOrHero();
     if (nearPickup.total > 0) {
       return {
@@ -1780,11 +1802,32 @@ export class CapytorioPlayController {
       };
     }
 
+    const boopRes = this.host.capytorioEngine.boopSausageDogNear(
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z,
+      3.2
+    );
+    if (boopRes.booped && boopRes.poppedItem) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      return {
+        kind: 'floor_pickup',
+        total: 1,
+        itemId: boopRes.poppedItem,
+      };
+    }
+
     const hGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.host.heroLocalPos.x);
     const hGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.host.heroLocalPos.z);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
-        const ore = this.host.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
+        const ore = this.host.capytorioEngine.handMineAt(
+          hGx + dx,
+          hGz + dz,
+          2,
+          this.host.heroLocalPos.x,
+          this.host.heroLocalPos.z
+        );
         if (ore) {
           this.host.pauseCapytorioStarterTutorialByInput();
           AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
@@ -1805,7 +1848,9 @@ export class CapytorioPlayController {
     const cursorOre = this.host.capytorioEngine.handMineAt(
       this.host.capytorioEngine.hoveredGx,
       this.host.capytorioEngine.hoveredGz,
-      2
+      2,
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z
     );
     if (cursorOre) {
       this.host.pauseCapytorioStarterTutorialByInput();
@@ -1817,7 +1862,13 @@ export class CapytorioPlayController {
     const hGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.host.heroLocalPos.z);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
-        const ore = this.host.capytorioEngine.handMineAt(hGx + dx, hGz + dz, 2);
+        const ore = this.host.capytorioEngine.handMineAt(
+          hGx + dx,
+          hGz + dz,
+          2,
+          this.host.heroLocalPos.x,
+          this.host.heroLocalPos.z
+        );
         if (ore) {
           this.host.pauseCapytorioStarterTutorialByInput();
           AudioService.playCapytorioMine(ore === 'wood' ? 'tree' : 'ore');
@@ -3722,7 +3773,37 @@ export class CapytorioPlayController {
 
     // Friendly auto-pickup from adjacent chests & ground loot
     // (paused while autopilot is running; chest auto-collection can be turned OFF in Capytorio Settings for Factorio manual pickup)
-    if (!this.host.capytorioStarterTutorial?.isRunning()) {
+    const tutorialRunning = Boolean(this.host.capytorioStarterTutorial?.isRunning());
+    const safeDt = Math.max(dt, 0.016);
+    this.host.capytorioEngine.peacefulSausageDogs = Boolean(
+      this.host.settings.capytorioPeacefulSausageDogs
+    );
+    this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;
+    this.host.capytorioEngine.nudgeFallenTreesFromHero(
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z,
+      heroMoveDx / safeDt,
+      heroMoveDz / safeDt
+    );
+
+    if (!tutorialRunning) {
+      const walkBoop = this.host.capytorioEngine.boopSausageDogNear(
+        this.host.heroLocalPos.x,
+        this.host.heroLocalPos.z,
+        1.55
+      );
+      if (walkBoop.booped && walkBoop.poppedItem) {
+        AudioService.playCapytorioPickup();
+        this.host.vfxEngine?.emitBurst(
+          zone.x + this.host.heroLocalPos.x,
+          0.6,
+          zone.z + this.host.heroLocalPos.z,
+          'citrus_burst',
+          6,
+          0xf97316
+        );
+      }
+
       const pickedUp = this.host.capytorioEngine.collectFromNearbyChestsAndOutputs(
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z,

@@ -8313,6 +8313,15 @@ export class PlayStyleManager {
     AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
   }
 
+  public setCapytorioPeacefulSausageDogs(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.settings.capytorioPeacefulSausageDogs = next;
+    if (this.capytorioEngine) {
+      this.capytorioEngine.peacefulSausageDogs = next;
+    }
+    AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
+  }
+
   public setCapytorioAssemblerRecipe(recipeId: CapytorioRecipeId): boolean {
     return this.capytorioController ? this.capytorioController.setCapytorioAssemblerRecipe(recipeId) : false;
   }

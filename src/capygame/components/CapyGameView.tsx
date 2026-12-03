@@ -1448,7 +1448,7 @@ export const CapyGameView: React.FC = () => {
           const itemName = rt ? rt.getCapytorioItemMeta(mined).name : mined;
           showToast(
             mined === 'wood'
-              ? `Harvested +${amt} ${itemName} (+1 Fresh orange)`
+              ? `Chopped tree (+${amt} ${itemName}) — rolling log dropping Fresh oranges!`
               : `Mined +${amt} ${itemName}`
           );
         }
@@ -2953,7 +2953,7 @@ export const CapyGameView: React.FC = () => {
                 const itemName = capyRt?.getCapytorioItemMeta(act.itemId).name ?? act.itemId;
                 showToast(
                   act.kind === 'chop' || act.itemId === 'wood'
-                    ? `Harvested +${act.total} ${itemName} (+1 Fresh orange)`
+                    ? `Chopped tree (+${act.total} ${itemName}) — rolling log dropping Fresh oranges!`
                     : `Mined +${act.total} ${itemName}`
                 );
               } else {
@@ -7318,6 +7318,15 @@ export const CapyGameView: React.FC = () => {
             onSetCapytorioAutoCollectChests={(nextAutoCollect) => {
               updateGameSettings({ capytorioAutoCollectChests: nextAutoCollect });
               managerRef.current?.setCapytorioAutoCollectChests(nextAutoCollect);
+            }}
+            onSetCapytorioPeacefulSausageDogs={(nextPeaceful) => {
+              updateGameSettings({ capytorioPeacefulSausageDogs: nextPeaceful });
+              managerRef.current?.setCapytorioPeacefulSausageDogs(nextPeaceful);
+              showToast(
+                nextPeaceful
+                  ? 'Peaceful Sausage Dogs ON — pups snooze near Kennels'
+                  : 'Peaceful Sausage Dogs OFF — Meadow Sausage Dogs chase fallen oranges!'
+              );
             }}
             onToggleCapytorioAltMode={capytorioHudActions.onToggleAltMode}
             onOpenCapytorioWorldGen={() => {

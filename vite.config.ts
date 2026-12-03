@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.51.0';
+      : '1.52.0';
   } catch {
-    return '1.51.0';
+    return '1.52.0';
   }
 })();
 
@@ -80,6 +80,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
             norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||
             norm.includes('/src/capygame/engine/physics/CapyAnatomyExplorerMath.ts') ||
+            norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver.ts') ||
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
@@ -114,7 +115,8 @@ export default defineConfig(({ command }) => {
               !norm.includes('/GpuEngineTypes.ts')) ||
             (norm.includes('/src/capygame/engine/physics/') &&
               !norm.includes('/YuzuGhostRecorder.ts') &&
-              !norm.includes('/CapyAnatomyExplorerMath.ts'))
+              !norm.includes('/CapyAnatomyExplorerMath.ts') &&
+              !norm.includes('/QuadrupedGaitSolver.ts'))
           ) {
             return 'capy-world-renderer';
           }
@@ -155,6 +157,13 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/components/capytorio/CapytorioLongPress.ts')
             ) {
               return 'feature-capytorio-icons';
+            }
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioFallenTreeSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
+            ) {
+              return 'feature-capytorio-dogs';
             }
             if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||

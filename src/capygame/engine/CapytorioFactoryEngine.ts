@@ -146,10 +146,28 @@ import {
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
+  sampleCapytorioTreeDetail,
   setActiveCapytorioMapGen,
   type CapytorioTerrainSample,
   type CapytorioTerrainType,
+  type CapytorioTreeSample,
 } from './capytorio/CapytorioTerrainGen';
+import { isCapytorioMachineSolid } from './SurfaceCollisionMath';
+import {
+  nudgeFallenTreesFromCircle,
+  pushFallenTreesOutOfFootprint,
+  spawnFallenTreeFromHarvest,
+  stepFallenTrees,
+  type CapytorioFallenTree,
+  type CapytorioFallenTreeSerialized,
+  type CapytorioFallenTreeStepCallbacks,
+} from './capytorio/CapytorioFallenTreeSystem';
+import {
+  CapytorioSausageDogSystem,
+  type CapytorioDefenseTurretRef,
+  type CapytorioSausageDog,
+  type CapytorioSausageDogStepContext,
+} from './capytorio/CapytorioSausageDogSystem';
 import {
   cloneCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
@@ -370,6 +388,7 @@ export interface CapytorioSpilledItem {
   squish: number; // 0..1 elastic landing bounce squish
   settled: boolean;
   ageSec: number;
+  pickupGraceSec?: number; // Brief grace period so freshly dropped oranges visibly bounce before walk-over pickup
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -544,6 +563,7 @@ export interface CapytorioSerializedState {
     lz: number;
     ry?: number;
   }>;
+  fallenTrees?: CapytorioFallenTreeSerialized[];
   depletions: Array<[string, number]>;
   harvestedTrees?: string[];
   recentTools?: string[];
@@ -892,6 +912,9 @@ export interface CapytorioUiSnapshot {
   equipmentGrid?: PersonalEquipmentGridState;
   equipmentEffects?: PersonalEquipmentGridEffects;
   circuitWireCount?: number;
+  fallenTreeCount?: number;
+  fallenOrangeCount?: number;
+  sausageDogCount?: number;
   craftingQueue: Array<{
     uid: number;
     kind: 'recipe';
@@ -916,6 +939,9 @@ export interface CapytorioStepCallbacks {
   onMilestoneCompleted?: (id: string, label: string, rewardCoins: number) => void;
   onCraftQueueCompleted?: (itemId: CapytorioItemId, count: number) => void;
   onScoreChanged?: (score: number) => void;
+  onTreeGroundImpact?: (tree: CapytorioFallenTree) => void;
+  onOrangeStolen?: (dog: CapytorioSausageDog) => void;
+  onDogBooped?: (dog: CapytorioSausageDog, poppedItem: CapytorioItemId | null) => void;
 }
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
@@ -1334,8 +1360,83 @@ export class CapytorioFactoryEngine {
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
   public freeBuildMode = false;
+  public peacefulSausageDogs = false;
+  public tutorialSausageDogPause = false;
+  public sausageDogsEnabled = true;
+  public heroLocalX = 0;
+  public heroLocalZ = 0;
   public readonly spilledItems: CapytorioSpilledItem[] = [];
   private nextSpilledItemUid = 1;
+  public readonly fallenTrees: CapytorioFallenTree[] = [];
+  private nextFallenTreeUid = 1;
+  public readonly sausageDogSystem = new CapytorioSausageDogSystem();
+  private readonly treeSampleScratch: CapytorioTreeSample = {
+    hasTree: false,
+    style: 0,
+    offsetX: 0,
+    offsetZ: 0,
+  };
+  private readonly turretRefsScratch: CapytorioDefenseTurretRef[] = [];
+  private readonly turretRefPool: CapytorioDefenseTurretRef[] = [];
+  private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
+    Object.freeze({ booped: false, poppedItem: null });
+  private readonly isTileSolidMachineFn = (gx: number, gz: number): boolean => {
+    const m = this.occupancyGrid.get(tileKey(gx, gz));
+    return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
+  };
+  private readonly hasResourceAtFn = (gx: number, gz: number): boolean =>
+    this.getResourceAt(gx, gz) !== null;
+  private readonly sampleBeltPushFn = (lx: number, lz: number, out: [number, number]): void => {
+    const gx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    const m = this.getMachineAt(gx, gz);
+    if (!m || (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel')) {
+      out[0] = 0;
+      out[1] = 0;
+      return;
+    }
+    const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
+    const speed = this.getBeltSpeedTilesPerSec() * CAPYTORIO_TILE_SIZE * 0.55 * tierMult;
+    out[0] = DIR_DX[m.dir] * speed;
+    out[1] = DIR_DZ[m.dir] * speed;
+  };
+  private readonly removeSpilledItemByIndexFn = (idx: number): void => {
+    if (idx >= 0 && idx < this.spilledItems.length) {
+      this.spilledItems.splice(idx, 1);
+    }
+  };
+  private readonly spawnFallenOrangeFn = (
+    lx: number,
+    y: number,
+    lz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    pickupGraceSec: number = 0.78
+  ): void => {
+    this.spawnFallenOrange(lx, y, lz, vx, vy, vz, pickupGraceSec);
+  };
+  private readonly fallenTreeStepCallbacks: CapytorioFallenTreeStepCallbacks = {
+    isTileWater: this.isTileWaterFn,
+    isTileSolidMachine: this.isTileSolidMachineFn,
+    sampleBeltPushAt: this.sampleBeltPushFn,
+    spawnFallenOrange: this.spawnFallenOrangeFn,
+  };
+  private readonly sausageDogStepCtx: CapytorioSausageDogStepContext = {
+    dt: 0,
+    peaceful: false,
+    tutorialPaused: false,
+    heroLocalX: 0,
+    heroLocalZ: 0,
+    spilledItems: this.spilledItems,
+    fallenTrees: this.fallenTrees,
+    turrets: this.turretRefsScratch,
+    isTileWater: this.isTileWaterFn,
+    isTileSolidMachine: this.isTileSolidMachineFn,
+    hasResourceAt: this.hasResourceAtFn,
+    removeSpilledItemByIndex: this.removeSpilledItemByIndexFn,
+    spawnFallenOrange: this.spawnFallenOrangeFn,
+  };
 
   // Reusable ordered snapshot list for zero-allocation iteration inside step()
   private machineStepList: CapytorioMachine[] = [];
@@ -1461,6 +1562,7 @@ export class CapytorioFactoryEngine {
       machines: this.machines,
       occupancyGrid: this.occupancyGrid,
       spilledItems: this.spilledItems,
+      fallenTrees: this.fallenTrees,
       oreRemainingOverrides: this.oreRemainingOverrides,
       harvestedTrees: this.harvestedTrees,
       pocketItems: this.pocketItems,
@@ -1569,6 +1671,7 @@ export class CapytorioFactoryEngine {
       allocateMachineId: () => this.nextMachineId++,
       allocateBeltItemUid: () => this.nextBeltItemUid++,
       allocateSpilledItemUid: () => this.nextSpilledItemUid++,
+      allocateFallenTreeUid: () => this.nextFallenTreeUid++,
       allocateBlueprintUid: () => this.nextBlueprintUid++,
       getRecentTools: () => this.getRecentTools(),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater) =>
@@ -1783,6 +1886,8 @@ export class CapytorioFactoryEngine {
     this.machines.clear();
     this.occupancyGrid.clear();
     this.spilledItems.length = 0;
+    this.fallenTrees.length = 0;
+    this.sausageDogSystem.reset();
     this.oreRemainingOverrides.clear();
     this.demoOreOverrides.clear();
     this.harvestedTrees.clear();
@@ -1917,14 +2022,125 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
-  public harvestTreeAt(gx: number, gz: number): boolean {
+  public harvestTreeAt(
+    gx: number,
+    gz: number,
+    pushFromLocalX?: number,
+    pushFromLocalZ?: number
+  ): boolean {
     if (!this.hasTreeAt(gx, gz)) return false;
+    const sample = sampleCapytorioTreeDetail(gx, gz, this.treeSampleScratch);
     this.harvestedTrees.add(tileKey(gx, gz));
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
-    this.addPocketItem('orange', 1);
     this.score += 6;
+    spawnFallenTreeFromHarvest(
+      this.fallenTrees,
+      this.nextFallenTreeUid++,
+      gx,
+      gz,
+      sample,
+      this.spawnFallenOrangeFn,
+      pushFromLocalX,
+      pushFromLocalZ
+    );
     return true;
+  }
+
+  /**
+   * Spawns a collectible Fresh orange (`spilledItems`) popping out of a felled/rolling tree
+   * or popped playfully off a Sausage Dog's back onto dry land.
+   */
+  public spawnFallenOrange(
+    lx: number,
+    y: number,
+    lz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    pickupGraceSec: number = 0.78
+  ): CapytorioSpilledItem {
+    if (this.spilledItems.length >= MAX_CAPYTORIO_SPILLED_ITEMS) {
+      // Evict oldest settled non-orange first so fallen oranges stay around for players & dogs
+      let evictIdx = 0;
+      for (let i = 0; i < this.spilledItems.length; i++) {
+        if (this.spilledItems[i].settled && this.spilledItems[i].item !== 'orange') {
+          evictIdx = i;
+          break;
+        }
+      }
+      this.spilledItems.splice(evictIdx, 1);
+    }
+    const uid = this.nextSpilledItemUid++;
+    const item: CapytorioSpilledItem = {
+      uid,
+      item: 'orange',
+      lx,
+      y: Math.max(0.05, y),
+      lz,
+      vx,
+      vy,
+      vz,
+      rx: 0,
+      ry: (uid * 1.618) % (Math.PI * 2),
+      rz: 0,
+      vrx: vz * 2.8,
+      vrz: -vx * 2.8,
+      squish: 0.25,
+      settled: false,
+      ageSec: 0,
+      pickupGraceSec: Math.max(0, pickupGraceSec),
+    };
+    this.spilledItems.push(item);
+    this.spilledSeparationDirty = true;
+    return item;
+  }
+
+  public nudgeFallenTreesFromHero(
+    heroLocalX: number,
+    heroLocalZ: number,
+    heroVx: number,
+    heroVz: number
+  ): number {
+    this.heroLocalX = heroLocalX;
+    this.heroLocalZ = heroLocalZ;
+    if (this.fallenTrees.length === 0) return 0;
+    return nudgeFallenTreesFromCircle(
+      this.fallenTrees,
+      heroLocalX,
+      heroLocalZ,
+      0.78,
+      heroVx,
+      heroVz,
+      3.8,
+      this.spawnFallenOrangeFn
+    );
+  }
+
+  public boopSausageDogNear(
+    localX: number,
+    localZ: number,
+    radius: number = 2.8
+  ): { booped: boolean; poppedItem: CapytorioItemId | null } {
+    if (!this.sausageDogsEnabled || this.sausageDogSystem.dogs.length === 0) {
+      return this.noBoopSummary;
+    }
+    const res = this.sausageDogSystem.boopDogNear(
+      localX,
+      localZ,
+      radius,
+      this.spawnFallenOrangeFn
+    );
+    if (!res.booped) return this.noBoopSummary;
+    return { booped: res.booped, poppedItem: res.poppedItem };
+  }
+
+  public getFallenOrangeCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.spilledItems.length; i++) {
+      if (this.spilledItems[i].item === 'orange') count++;
+    }
+    return count;
   }
 
   public getResourceAt(gx: number, gz: number): CapytorioResourceTile | null {
@@ -2195,14 +2411,20 @@ export class CapytorioFactoryEngine {
     stepCraftingQueueInHost(this.craftingQueueHost, dt, callbacks);
   }
 
-  public handMineAt(gx: number, gz: number, yieldCount: number = 2): CapytorioItemId | null {
+  public handMineAt(
+    gx: number,
+    gz: number,
+    yieldCount: number = 2,
+    pushFromLocalX?: number,
+    pushFromLocalZ?: number
+  ): CapytorioItemId | null {
     const res = this.depleteOreAt(gx, gz, yieldCount);
     if (res) {
       this.addPocketItem(res, yieldCount);
       this.score += 2 * yieldCount;
       return res;
     }
-    if (this.harvestTreeAt(gx, gz)) {
+    if (this.harvestTreeAt(gx, gz, pushFromLocalX, pushFromLocalZ)) {
       return 'wood';
     }
     return null;
@@ -2589,12 +2811,13 @@ export class CapytorioFactoryEngine {
       this.demolishAt(beltsToReplace[i].gx, beltsToReplace[i].gz);
     }
 
-    // Clear any citrus trees across the full footprint cleanly and award oranges!
+    // Clear any citrus trees across the full footprint into rolling felled logs and shove logs aside!
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         this.harvestTreeAt(gx + dx, gz + dz);
       }
     }
+    pushFallenTreesOutOfFootprint(this.fallenTrees, gx, gz, fp.width, fp.height);
 
     const machine: CapytorioMachine = {
       id: this.nextMachineId++,
@@ -7231,11 +7454,15 @@ export class CapytorioFactoryEngine {
       }
     }
     const radiusSq = pickupRadiusMeters * pickupRadiusMeters;
+    const orangeWalkPickupRadius = Math.min(pickupRadiusMeters, 1.95);
+    const orangeRadiusSq = orangeWalkPickupRadius * orangeWalkPickupRadius;
     for (let i = this.spilledItems.length - 1; i >= 0; i--) {
       const sp = this.spilledItems[i];
+      if (sp.pickupGraceSec && sp.pickupGraceSec > 0) continue;
       const dx = sp.lx - heroLocalX;
       const dz = sp.lz - heroLocalZ;
-      if (dx * dx + dz * dz <= radiusSq) {
+      const limitSq = sp.item === 'orange' ? orangeRadiusSq : radiusSq;
+      if (dx * dx + dz * dz <= limitSq) {
         this.addPocketItem(sp.item, 1);
         collected += 1;
         this.spilledItems.splice(i, 1);
@@ -9353,6 +9580,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    this.stepFallenTreesAndDogs(clampedDt, callbacks);
     this.stepSpilledItems(clampedDt);
     this.evaluateMilestonesIfDirty(this.lastActiveGeneratorCount, callbacks);
 
@@ -9360,6 +9588,64 @@ export class CapytorioFactoryEngine {
       this.lastReportedScore = this.score;
       callbacks?.onScoreChanged?.(this.score);
     }
+  }
+
+  private stepFallenTreesAndDogs(dt: number, callbacks?: CapytorioStepCallbacks): void {
+    if (this.fallenTrees.length > 0) {
+      this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
+      stepFallenTrees(this.fallenTrees, dt, this.fallenTreeStepCallbacks);
+    }
+
+    if (!this.sausageDogsEnabled) {
+      if (this.sausageDogSystem.dogs.length > 0 || this.sausageDogSystem.kennels.length > 0) {
+        this.sausageDogSystem.reset();
+      }
+      return;
+    }
+
+    // Gather live Gun / Laser turrets into pooled scratch list (zero per-frame heap allocations)
+    this.turretRefsScratch.length = 0;
+    this.ensureMachineList();
+    let turretIdx = 0;
+    for (let i = 0; i < this.machineStepList.length; i++) {
+      const m = this.machineStepList[i];
+      if (m.variantItemId !== 'gun_turret' && m.variantItemId !== 'laser_turret') continue;
+      const fp = this.getMachineFootprint(m);
+      const isPowered =
+        m.variantItemId === 'laser_turret'
+          ? (m.powerSatisfaction01 ?? this.powerEfficiency) >= 0.35
+          : true;
+      let ref = this.turretRefPool[turretIdx];
+      if (!ref) {
+        ref = {
+          id: m.id,
+          variantItemId: m.variantItemId,
+          lx: 0,
+          lz: 0,
+          isPowered: true,
+          fireCooldownSec: 0,
+        };
+        this.turretRefPool.push(ref);
+      }
+      ref.id = m.id;
+      ref.variantItemId = m.variantItemId;
+      ref.lx = capytorioMachineCenterLocalX(m.gx, fp.width);
+      ref.lz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+      ref.isPowered = isPowered;
+      ref.fireCooldownSec = 0;
+      this.turretRefsScratch.push(ref);
+      turretIdx++;
+    }
+
+    const dogCtx = this.sausageDogStepCtx;
+    dogCtx.dt = dt;
+    dogCtx.peaceful = this.peacefulSausageDogs;
+    dogCtx.tutorialPaused = this.tutorialSausageDogPause;
+    dogCtx.heroLocalX = this.heroLocalX;
+    dogCtx.heroLocalZ = this.heroLocalZ;
+    dogCtx.onOrangeStolen = callbacks?.onOrangeStolen;
+    dogCtx.onDogBooped = callbacks?.onDogBooped;
+    this.sausageDogSystem.step(dogCtx);
   }
 
   private spawnSpilledItemFromBelt(
@@ -9432,8 +9718,10 @@ export class CapytorioFactoryEngine {
     }
 
     const gravity = 14.5;
-    const restitution = 0.28;
-    const groundDrag = Math.exp(-7.5 * dt);
+    const baseRestitution = 0.28;
+    const orangeRestitution = 0.46;
+    const baseGroundDrag = Math.exp(-7.5 * dt);
+    const orangeGroundDrag = Math.exp(-2.65 * dt);
     const airDrag = Math.exp(-0.9 * dt);
     const minSep = 0.34;
     const minSepSq = minSep * minSep;
@@ -9442,41 +9730,75 @@ export class CapytorioFactoryEngine {
     for (let i = 0; i < count; i++) {
       const sp = this.spilledItems[i];
       sp.ageSec += dt;
+      if (sp.pickupGraceSec && sp.pickupGraceSec > 0) {
+        sp.pickupGraceSec = Math.max(0, sp.pickupGraceSec - dt);
+      }
       if (sp.squish > 0) {
         sp.squish = Math.max(0, sp.squish - dt * 4.8);
       }
 
       if (!sp.settled) {
+        const isOrange = sp.item === 'orange';
         sp.vy -= gravity * dt;
+        const prevLx = sp.lx;
+        const prevLz = sp.lz;
         sp.lx += sp.vx * dt;
         sp.y += sp.vy * dt;
         sp.lz += sp.vz * dt;
-        sp.rx += sp.vrx * dt;
-        sp.rz += sp.vrz * dt;
+
+        // Keep fallen oranges on dry meadow instead of rolling into water
+        if (isOrange) {
+          const ngx = Math.round(sp.lx / CAPYTORIO_TILE_SIZE);
+          const ngz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
+          if (this.isTileWaterFn(ngx, ngz)) {
+            sp.lx = prevLx;
+            sp.lz = prevLz;
+            sp.vx = -sp.vx * 0.55;
+            sp.vz = -sp.vz * 0.55;
+          }
+        }
+
+        if (isOrange && sp.y <= 0.04) {
+          // True spherical rolling spin on ground for oranges
+          sp.rx += (sp.vz / 0.28) * dt;
+          sp.rz -= (sp.vx / 0.28) * dt;
+        } else {
+          sp.rx += sp.vrx * dt;
+          sp.rz += sp.vrz * dt;
+        }
 
         if (sp.y <= 0) {
           sp.y = 0;
           if (sp.vy < -0.55) {
-            sp.vy = -sp.vy * restitution;
+            sp.vy = -sp.vy * (isOrange ? orangeRestitution : baseRestitution);
             sp.squish = Math.min(1.0, Math.max(sp.squish, 0.72));
-            sp.vx *= 0.72;
-            sp.vz *= 0.72;
+            const bounceHoriz = isOrange ? 0.84 : 0.72;
+            sp.vx *= bounceHoriz;
+            sp.vz *= bounceHoriz;
             sp.vrx *= 0.5;
             sp.vrz *= 0.5;
           } else {
             sp.vy = 0;
-            sp.vx *= groundDrag;
-            sp.vz *= groundDrag;
-            // Ease tumble angles flat on the meadow
-            sp.rx *= Math.exp(-8.0 * dt);
-            sp.rz *= Math.exp(-8.0 * dt);
+            const gDrag = isOrange ? orangeGroundDrag : baseGroundDrag;
+            sp.vx *= gDrag;
+            sp.vz *= gDrag;
+            if (!isOrange) {
+              // Ease flat items flat on the meadow
+              sp.rx *= Math.exp(-8.0 * dt);
+              sp.rz *= Math.exp(-8.0 * dt);
+            }
             sp.vrx = 0;
             sp.vrz = 0;
-            if (Math.hypot(sp.vx, sp.vz) < 0.06 && Math.abs(sp.rx) < 0.05 && Math.abs(sp.rz) < 0.05) {
+            if (
+              Math.hypot(sp.vx, sp.vz) < 0.06 &&
+              (isOrange || (Math.abs(sp.rx) < 0.05 && Math.abs(sp.rz) < 0.05))
+            ) {
               sp.vx = 0;
               sp.vz = 0;
-              sp.rx = 0;
-              sp.rz = 0;
+              if (!isOrange) {
+                sp.rx = 0;
+                sp.rz = 0;
+              }
               sp.settled = true;
             }
           }
@@ -10474,6 +10796,9 @@ export class CapytorioFactoryEngine {
       },
       equipmentEffects: { ...this.equipmentEffects },
       circuitWireCount: this.circuitNetwork.wires.length,
+      fallenTreeCount: this.fallenTrees.length,
+      fallenOrangeCount: this.getFallenOrangeCount(),
+      sausageDogCount: this.sausageDogSystem.dogs.length,
       craftingQueue: this.craftingQueue.map((q) => ({
         uid: q.uid,
         kind: q.kind,
@@ -10494,6 +10819,7 @@ export class CapytorioFactoryEngine {
   }
 
   public hydrate(raw: CapytorioSerializedState): void {
+    this.sausageDogSystem.reset();
     hydrateCapytorioEngineState(this.serializerHost, raw);
   }
 }

@@ -313,6 +313,8 @@ export interface CapyGameSettings {
   /** Cheat/Creative sandbox mode: freely craft & place any building or item without ingredients or tech unlocks (default false). */
   capytorioFreeBuildMode?: boolean;
   capytorioAutoCollectChests: boolean;
+  /** Pause Sausage Dog raids & orange-chasing in Capytorio (default false). */
+  capytorioPeacefulSausageDogs?: boolean;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
   invertMouseY: boolean;
@@ -367,6 +369,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   capytorioBeltEndSpill: false,
   capytorioFreeBuildMode: false,
   capytorioAutoCollectChests: true,
+  capytorioPeacefulSausageDogs: false,
   mouselookEnabled: true,
   mouselookSensitivity: 1.0,
   invertMouseY: false,

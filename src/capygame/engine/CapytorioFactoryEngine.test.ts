@@ -504,12 +504,17 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
   assert.equal(engine.getPocketItemCount('wood'), 0);
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
-  // Hand-mining tree awards +3 Wood + 1 bonus Fresh orange and removes tree
+  // Hand-mining tree awards +3 Wood, keeps the tree object as a rolling fallen tree, and drops collectible Fresh oranges
   const mined = engine.handMineAt(treeGx, treeGz, 2);
   assert.equal(mined, 'wood');
   assert.equal(engine.getPocketItemCount('wood'), 3);
-  assert.equal(engine.getPocketItemCount('orange'), 1);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), false);
+  assert.equal(engine.fallenTrees.length, 1, 'Chopped tree must persist as a rolling fallen tree object');
+  assert.ok(engine.getFallenOrangeCount() >= 1, 'Chopping a tree must drop collectible Fresh oranges onto the ground');
+  // Collect the fallen orange into pocket so steam engine fuel test below runs with wood + orange
+  engine.collectAllChestsAndOutputs();
+  assert.ok(engine.getPocketItemCount('orange') >= 1, 'Collected fallen orange enters pocket');
+  const collectedOranges = engine.getPocketItemCount('orange');
 
   // Fuel Steam engine cleanly: 20 coal occupies the single shared fuel slot without mixing wood/orange,
   // and clearing the slot lets wood load cleanly.
@@ -518,13 +523,13 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
   const loadedFuel = engine.insertPocketFuelToGenerator(4, 0, 30);
   assert.equal(loadedFuel, 20, `expected 20 coal to fill the 1-slot Steam engine without mixing wood/orange, got ${loadedFuel}`);
   assert.equal(engine.getPocketItemCount('wood'), 3, 'wood remains in pocket while coal occupies slot 1');
-  assert.equal(engine.getPocketItemCount('orange'), 1, 'orange remains in pocket while coal occupies slot 1');
+  assert.equal(engine.getPocketItemCount('orange'), collectedOranges, 'orange remains in pocket while coal occupies slot 1');
   const steamGen = engine.getMachineAt(4, 0)!;
   delete steamGen.inputBuffer.coal;
   assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 3, 'wood loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('wood'), 0);
   delete steamGen.inputBuffer.wood;
-  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 1, 'orange loads cleanly once the single fuel slot is empty');
+  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), collectedOranges, 'orange loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
   // Place a drill on a real starter iron tile & test tree auto-harvest on building placement
@@ -550,10 +555,12 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
     }
   }
   assert.equal(found2, true);
+  const fallenBeforeBelt = engine.fallenTrees.length;
   assert.equal(engine.placeMachine('transport_belt', treeGx2, treeGz2, 1).ok, true);
   assert.equal(engine.hasTreeAt(treeGx2, treeGz2), false);
   assert.equal(engine.getPocketItemCount('wood'), 3);
-  assert.equal(engine.getPocketItemCount('orange'), 1);
+  assert.equal(engine.fallenTrees.length, fallenBeforeBelt + 1, 'Tree cleared by building becomes rolling fallen tree');
+  assert.ok(engine.getFallenOrangeCount() >= 1, 'Cleared tree drops collectible orange onto ground');
 
   const milestoneCoins: number[] = [];
   engine.evaluateMilestones({
@@ -4646,7 +4653,8 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.ok(sampleTree, 'Found tree for wood harvest & steam engine burn verification');
   assert.equal(freshEngine.handMineAt(sampleTree![0], sampleTree![1], 2), 'wood');
   assert.equal(freshEngine.getPocketItemCount('wood'), 3);
-  assert.equal(freshEngine.getPocketItemCount('orange'), 1);
+  assert.equal(freshEngine.fallenTrees.length, 1);
+  assert.ok(freshEngine.getFallenOrangeCount() >= 1);
   assert.equal(freshEngine.placeMachine('steam_engine', 4, 0, 1).ok, true);
   assert.equal(freshEngine.insertPocketFuelToGenerator(4, 0, 3), 3);
   assert.equal(freshEngine.getPocketItemCount('wood'), 0);
