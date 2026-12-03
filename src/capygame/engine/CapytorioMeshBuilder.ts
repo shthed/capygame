@@ -6382,7 +6382,44 @@ export class Capytorio3DRenderer {
 
         if (sample.isWater) {
           const d = sample.waterDepth;
-          if (sample.type === 'ocean') {
+          const lKind = sample.liquidKind ?? 'water';
+          if (lKind === 'lava') {
+            // Glowing molten lava river/lake on Vulcanus
+            const t = Math.min(1, d);
+            r = 0.72 * (1 - t) + 0.98 * t;
+            g = 0.20 * (1 - t) + 0.56 * t;
+            b = 0.04 * (1 - t) + 0.16 * t;
+            wr = 0.86 * (1 - t) + 1.0 * t;
+            wg = 0.28 * (1 - t) + 0.64 * t;
+            wb = 0.05 * (1 - t) + 0.18 * t;
+          } else if (lKind === 'heavy_oil') {
+            // Iridescent dark burgundy-violet heavy oil sea on Fulgora
+            const t = Math.min(1, d);
+            r = 0.22 * (1 - t) + 0.11 * t;
+            g = 0.10 * (1 - t) + 0.05 * t;
+            b = 0.16 * (1 - t) + 0.10 * t;
+            wr = 0.30 * (1 - t) + 0.16 * t;
+            wg = 0.14 * (1 - t) + 0.08 * t;
+            wb = 0.24 * (1 - t) + 0.15 * t;
+          } else if (lKind === 'ammonia') {
+            // Sub-zero midnight indigo ammoniacal ocean & cyan brash ice on Aquilo
+            const t = Math.min(1, d);
+            r = 0.14 * (1 - t) + 0.03 * t;
+            g = 0.28 * (1 - t) + 0.05 * t;
+            b = 0.40 * (1 - t) + 0.13 * t;
+            wr = 0.20 * (1 - t) + 0.05 * t;
+            wg = 0.38 * (1 - t) + 0.10 * t;
+            wb = 0.54 * (1 - t) + 0.24 * t;
+          } else if (lKind === 'marsh') {
+            // Bioluminescent emerald-teal wetland & deep marsh lake on Gleba
+            const t = Math.min(1, d);
+            r = (sample.colorR ?? 0.16) * (1 - t * 0.55);
+            g = (sample.colorG ?? 0.36) * (1 - t * 0.45);
+            b = (sample.colorB ?? 0.30) * (1 - t * 0.35);
+            wr = Math.min(0.85, r * 1.15 + 0.05);
+            wg = Math.min(0.9, g * 1.2 + 0.08);
+            wb = Math.min(0.9, b * 1.15 + 0.08);
+          } else if (sample.type === 'ocean') {
             const t = Math.min(1, Math.max(0, (d - 0.35) / 0.65));
             r = 0.06 * (1 - t) + 0.02 * t;
             g = 0.32 * (1 - t) + 0.12 * t;
@@ -6400,7 +6437,7 @@ export class Capytorio3DRenderer {
             wb = 0.84 * (1 - t) + 0.74 * t;
           }
         } else {
-          // Exact factorio-mapgen Nauvis tile albedo with subtle natural surface mottling
+          // Exact factorio-mapgen tile albedo with subtle natural surface mottling
           const mottling =
             Math.sin(gx * 0.17 + 0.4) * Math.cos(gz * 0.15 - 0.7) * 0.45 +
             Math.sin((gx + gz) * 0.07) * 0.35 +
@@ -6409,7 +6446,7 @@ export class Capytorio3DRenderer {
           r = Math.max(0.05, Math.min(0.95, (sample.colorR ?? 0.27) + mDelta));
           g = Math.max(0.05, Math.min(0.95, (sample.colorG ?? 0.44) + mDelta));
           b = Math.max(0.05, Math.min(0.95, (sample.colorB ?? 0.16) + mDelta * 0.65));
-          // Subtle seafoam highlight on the tucked 1-ring shoreline vertices
+          // Subtle shoreline highlight on the tucked 1-ring shoreline vertices
           wr = 0.46;
           wg = 0.84;
           wb = 0.88;

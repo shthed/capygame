@@ -8,7 +8,7 @@ CapyGame's own source code is licensed under **PolyForm Noncommercial License 1.
 
 ### `factorio-mapgen` (`src/capygame/engine/capytorio/factorioMapgen/`)
 
-- **Component**: Nauvis noise-expression compiler, WebAssembly SIMD noise kernel, and chunk tile/entity autoplace engine (`noise.js`, `preview.js`, `index.ts`, and TypeScript declarations).
+- **Component**: Multi-planet Space Age (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) noise-expression compiler, WebAssembly SIMD noise kernel, and chunk tile/entity autoplace engine (`noise.js`, `preview.js`, `index.ts`, and TypeScript declarations).
 - **Upstream Repository**: [frankh/factorio-mapgen](https://github.com/frankh/factorio-mapgen)
 - **License**: `MIT`
 - **Copyright**: Copyright (c) 2026 Frank Hamand
@@ -46,8 +46,8 @@ SOFTWARE.
 
 ## 2. Factorio & Wube Software Data Notice
 
-- **Files**: `src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js` (and Lua prototype reference data used to inspire Capytorio recipes and technologies).
-- **Notice**: `nauvisNoiseData.js` contains extracted vanilla Nauvis noise-expression and autoplace prototype reference definitions from **Factorio** (**Copyright Wube Software**; public reference repository: [wube/factorio-data](https://github.com/wube/factorio-data)).
+- **Files**: `src/capygame/engine/capytorio/factorioMapgen/spaceAgeNoiseData.js`, `src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js` (and Lua prototype reference data used to inspire Capytorio recipes and technologies).
+- **Notice**: `spaceAgeNoiseData.js` contains extracted Base + Space Age (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) noise-expression and autoplace prototype reference definitions from **Factorio** (**Copyright Wube Software**; public reference repository: [wube/factorio-data](https://github.com/wube/factorio-data)).
 - **Non-Affiliation**: CapyGame and Capytorio are unofficial fan tributes and are not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.
 
 ---

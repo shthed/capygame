@@ -931,6 +931,9 @@ export function createHabitablePlanetMaterial(
       uNauvisDetailMap: { value: dummyTex },
       uNauvisDetailCenter: { value: new THREE.Vector2(0, 0) },
       uNauvisDetailSpan: { value: 0.0 },
+      uForestKeepStrength: { value: 1.0 },
+      uPolarIceStrength: { value: 1.0 },
+      uLavaEmissiveStrength: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       ${opts?.useSphereDirAttr ? 'attribute vec3 aSphereDir;' : ''}
@@ -970,6 +973,9 @@ export function createHabitablePlanetMaterial(
       uniform sampler2D uNauvisDetailMap;
       uniform vec2 uNauvisDetailCenter;
       uniform float uNauvisDetailSpan;
+      uniform float uForestKeepStrength;
+      uniform float uPolarIceStrength;
+      uniform float uLavaEmissiveStrength;
 
       void main() {
         vec3 p = normalize(vObjPos);
@@ -1082,9 +1088,9 @@ export function createHabitablePlanetMaterial(
           nauvisAlbedo = pyramidCol * farOrbitGrain;
           nauvisLand = pyramidLand;
 
-          // Preserve Forest World Sanctuary continent on the far hemisphere (22.5N, 138W)
+          // Preserve Forest World Sanctuary continent on Nauvis's far hemisphere (22.5N, 138W) only
           float dForest = length(p - normalize(uForestDir));
-          float forestKeep = 1.0 - smoothstep(0.18, 0.42, dForest);
+          float forestKeep = (1.0 - smoothstep(0.18, 0.42, dForest)) * clamp(uForestKeepStrength, 0.0, 1.0);
           nauvisWeight = clamp(uNauvisBlend, 0.0, 1.0) * (1.0 - forestKeep);
           isLand = mix(isLand, nauvisLand, nauvisWeight);
         }
@@ -1103,7 +1109,7 @@ export function createHabitablePlanetMaterial(
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float lat = abs(p.y);
-        float polarIce = smoothstep(mix(0.76, 0.90, nauvisWeight) - detail * 0.06, mix(0.86, 0.96, nauvisWeight), lat + mountain * 0.14 * (1.0 - nauvisWeight * 0.6));
+        float polarIce = smoothstep(mix(0.76, 0.90, nauvisWeight) - detail * 0.06, mix(0.86, 0.96, nauvisWeight), lat + mountain * 0.14 * (1.0 - nauvisWeight * 0.6)) * clamp(uPolarIceStrength, 0.0, 1.0);
 
         // Bathymetric ocean colors (deep sapphire ocean -> turquoise coral reefs)
         float shelf = smoothstep(seaLevel - 0.085, seaLevel, cont);
@@ -1158,11 +1164,15 @@ export function createHabitablePlanetMaterial(
         float nightMask = smoothstep(0.02, -0.18, ndl) * isLand * (1.0 - polarIce);
         float coastal = (1.0 - smoothstep(0.0, 0.16, elev));
         float cityClusters = pow(smoothstep(0.60, 0.82, detail), 2.5) * mix(coastal, 0.65, nauvisWeight);
-        vec3 nightLights = vec3(1.0, 0.72, 0.32) * cityClusters * nightMask * 0.55;
+        vec3 nightLights = vec3(1.0, 0.72, 0.32) * cityClusters * nightMask * 0.55 * clamp(uForestKeepStrength, 0.0, 1.0);
+
+        // Volcanic molten lava emissive radiance (Vulcanus glowing calderas visible even on night side)
+        float lavaMask = clamp(uLavaEmissiveStrength, 0.0, 1.0) * (1.0 - isLand) * smoothstep(0.22, 0.65, albedo.r);
+        vec3 lavaEmissive = albedo * lavaMask * (1.65 + 0.35 * (1.0 - dayFactor));
 
         vec3 ambientNight = albedo * mix(0.025, 0.10, detailWeight);
         vec3 sunsetTint = vec3(0.92, 0.36, 0.14) * twilight * albedo * 1.4;
-        vec3 lit = albedo * (diffuse * 1.35) + sunsetTint + glint + nightLights + ambientNight;
+        vec3 lit = albedo * (diffuse * 1.35) + sunsetTint + glint + nightLights + lavaEmissive + ambientNight;
 
         gl_FragColor = vec4(acesToneMap(lit), uOpacity);
       }
@@ -1195,6 +1205,7 @@ export function createPlanetCloudMaterial(
       uDetailScale: { value: 0.0 },
       uCloudClear: { value: 0.0 },
       uSanctuaryDir: { value: defaultSancDir },
+      uCloudTint: { value: new THREE.Color(1.0, 0.99, 0.97) },
     },
     vertexShader: /* glsl */ `
       ${opts?.useSphereDirAttr ? 'attribute vec3 aSphereDir;' : ''}
@@ -1217,6 +1228,7 @@ export function createPlanetCloudMaterial(
       uniform float uDetailScale;
       uniform float uCloudClear;
       uniform vec3 uSanctuaryDir;
+      uniform vec3 uCloudTint;
 
       void main() {
         vec3 dir = normalize(vObjPos);
@@ -1236,7 +1248,7 @@ export function createPlanetCloudMaterial(
           );
         }
 
-        // Smoothly open a sunlit atmospheric descent window over the emerald valley framed by a rich cumulus cloud ring
+        // Smoothly open a sunlit atmospheric descent window over the landing hemisphere
         float dSanc = length(dir - normalize(uSanctuaryDir));
         float approachRing = smoothstep(0.012, 0.048, dSanc) * (1.0 - smoothstep(0.11, 0.24, dSanc));
         n = clamp(n + approachRing * clamp(uDetailScale, 0.0, 1.0) * 0.24, 0.0, 1.0);
@@ -1249,9 +1261,9 @@ export function createPlanetCloudMaterial(
         float day = smoothstep(-0.14, 0.22, ndl);
         float sunset = exp(-pow((ndl + 0.02) * 7.5, 2.0));
 
-        vec3 dayWhite = vec3(0.98, 0.99, 1.0);
-        vec3 duskCoral = vec3(0.98, 0.56, 0.32);
-        vec3 nightCloud = vec3(0.02, 0.035, 0.06);
+        vec3 dayWhite = uCloudTint;
+        vec3 duskCoral = mix(vec3(0.98, 0.56, 0.32), uCloudTint, 0.35);
+        vec3 nightCloud = uCloudTint * vec3(0.025, 0.04, 0.065);
 
         vec3 col = mix(nightCloud, dayWhite * (0.48 + 0.62 * max(0.0, ndl)), day);
         col += duskCoral * sunset * 0.35;

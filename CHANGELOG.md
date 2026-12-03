@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.50.0] - 2026-12-02 ([#53](https://github.com/shthed/capygame/pull/53))
+
+- Expanded Capytorio's WebAssembly map generator from Nauvis alone to all five Space Age planets: Nauvis, Vulcanus, Gleba, Fulgora, and Aquilo. Each world renders its authentic biomes, planetary liquids (water, volcanic lava, wetlands, heavy oil oceans, and ammoniacal seas), native resource patches, and a clear landing pad around spawn. *(Est. ~4d by hand / ~25m AI)*
+- Added all five planets as live orbiting 3D worlds in the CapySol solar system with real WASM-generated surface globes, custom atmospheric lighting, cloud layers, and volcanic lava glow. *(Est. ~3d by hand / ~20m AI)*
+- Enabled full interplanetary UFO flight, orbiting, and landing across every planet. Launch into orbit from the surface, pick any world from the orbital Planet Flight Bar, tap a planet in the 3D solar system, or preview and fly directly from the new Planets tab in the World Generator drawer. *(Est. ~3.5d by hand / ~25m AI)*
+
 ## [1.49.2] - 2026-12-02 ([#54](https://github.com/shthed/capygame/pull/54))
 
 - Fixed a bug where Capytorio tutorial autopilot could get stuck walking in place on a moving transport belt while pausing to place nearby buildings or poles at 1x speed. Autopilot now ignores passive conveyor push until you pause or take over, and arrival aim pauses only trigger once per build site so tutorials complete smoothly across every speed and belt layout. *(Est. ~4h by hand / ~10m AI)*

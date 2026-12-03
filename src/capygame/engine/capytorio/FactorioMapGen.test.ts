@@ -19,15 +19,18 @@ import {
 } from './FactorioMapExchangeCodec';
 import {
   getActiveCapytorioMapGen,
+  getActiveCapytorioPlanet,
   getCapytorioMapGenRevision,
   getFactorioMapGenDiagnostics,
   getOrBakeCapytorioClipmapChunkRGBA,
+  renderCapytorioPlanetPreviewRgba,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioBaseResource,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
   sampleCapytorioTreeDetail,
   setActiveCapytorioMapGen,
+  setActiveCapytorioPlanet,
 } from './CapytorioTerrainGen';
 import {
   WORLDGEN_SLIDER_DEBOUNCE_MS,
@@ -58,7 +61,12 @@ import {
   bakeCapytorioMacroClipmapChunkRGBA,
   bakeNauvisOrbitalPyramidLevel,
   bakeNauvisPlanetEquirectangularMap,
+  bakePlanetEquirectangularMap,
 } from './CapytorioMacroTerrainKernel';
+import {
+  CAPYTORIO_PLANET_IDS,
+  type CapytorioPlanetId,
+} from '../OrbitalFlightPhysics';
 import { CapytorioTerrainWorkerBridge } from './CapytorioTerrainWorkerBridge';
 import { SeamlessUniverseSimulator } from '../SeamlessUniverseSimulator';
 import * as THREE from 'three';
@@ -1171,19 +1179,22 @@ test('CapytorioWorldGenDrawer, PlayStyleManager, and CapyGameView wire value-syn
   );
 });
 
-test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap-reset gating, and deterministic re-sampling', () => {
+test('CapytorioTerrainGen: same-config fast-path, 6-entry LRU kernel cache, heap-reset gating, and deterministic re-sampling', () => {
   try {
     const cfgA = createCapytorioMapPreset('default', 701111);
     const cfgB = createCapytorioMapPreset('rail_world', 702222);
     const cfgC = createCapytorioMapPreset('island', 703333);
     const cfgD = createCapytorioMapPreset('desert_frontier', 704444);
+    const cfgE = createCapytorioMapPreset('rich_resources', 705555);
+    const cfgF = createCapytorioMapPreset('default', 706666);
+    const cfgG = createCapytorioMapPreset('rail_world', 707777);
 
     // Compile A (miss)
     setActiveCapytorioMapGen(cfgA);
     const revAfterA = getCapytorioMapGenRevision();
     const diagAfterA = getFactorioMapGenDiagnostics();
-    assert.equal(diagAfterA.maxCachedKernels, 3);
-    assert.ok(diagAfterA.cachedKernels <= 3);
+    assert.equal(diagAfterA.maxCachedKernels, 6);
+    assert.ok(diagAfterA.cachedKernels <= 6);
 
     // 1. Same-config fast-path: cloned AND unsanitized-equivalent (-0, clamped, extra key) must no-op
     setActiveCapytorioMapGen(cloneCapytorioMapGenConfig(cfgA));
@@ -1228,19 +1239,19 @@ test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap
     assert.equal(getActiveCapytorioMapGen().preset, 'custom');
     assert.equal(getCapytorioMapGenRevision(), revAfterA + 1);
 
-    // Switch back to cfgA (now cache HIT since cfgA is still in the 3-entry cache)
+    // Switch back to cfgA (now cache HIT since cfgA is still in the 6-entry cache)
     const diagBeforeHitA0 = getFactorioMapGenDiagnostics();
     setActiveCapytorioMapGen(cfgA);
     assert.equal(getActiveCapytorioMapGen().preset, 'default');
     assert.equal(getCapytorioMapGenRevision(), revAfterA + 2);
     assert.equal(getFactorioMapGenDiagnostics().heapResets, diagBeforeHitA0.heapResets);
 
-    // Sample baseline cached tiles & clipmap on cfgA before compiling B and C
+    // Sample baseline cached tiles & clipmap on cfgA before compiling B..F
     const baseA00 = sampleCapytorioTerrainDetail(0, 0).factorioTileName;
     const baseA3m2 = sampleCapytorioTerrainDetail(96, -64).factorioTileName;
     const baseAClip00 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(1, 0, 0));
 
-    // Compile B (miss -> resetHeap) and C (miss -> resetHeap)
+    // Compile B, C, D, E, F to fill all 6 slots: [A, B, C, D, E, F]
     const diagBeforeB = getFactorioMapGenDiagnostics();
     const revBeforeB = getCapytorioMapGenRevision();
     setActiveCapytorioMapGen(cfgB);
@@ -1254,8 +1265,13 @@ test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap
     const diagAfterC = getFactorioMapGenDiagnostics();
     assert.equal(diagAfterC.heapResets, diagAfterB.heapResets + 1);
     assert.equal(diagAfterC.kernelCacheMisses, diagAfterB.kernelCacheMisses + 1);
-    assert.equal(diagAfterC.cachedKernels, 3, 'LRU cache must hold [A, B, C]');
     assert.equal(getCapytorioMapGenRevision(), revBeforeC + 1);
+
+    setActiveCapytorioMapGen(cfgD);
+    setActiveCapytorioMapGen(cfgE);
+    setActiveCapytorioMapGen(cfgF);
+    const diagAfterF = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterF.cachedKernels, 6, 'LRU cache must hold [A, B, C, D, E, F]');
 
     // 3. Switch back to A -> LRU cache HIT: NO resetHeap(), YES mapGenRevision++!
     const revBeforeHitA = getCapytorioMapGenRevision();
@@ -1263,17 +1279,17 @@ test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap
     const diagAfterHitA = getFactorioMapGenDiagnostics();
     assert.equal(
       diagAfterHitA.kernelCacheHits,
-      diagAfterC.kernelCacheHits + 1,
+      diagAfterF.kernelCacheHits + 1,
       'Switching back to A must hit the LRU kernel cache'
     );
     assert.equal(
       diagAfterHitA.heapResets,
-      diagAfterC.heapResets,
+      diagAfterF.heapResets,
       'LRU cache hit must NOT call FactorioNoise.resetHeap()'
     );
     assert.equal(
       diagAfterHitA.kernelCacheMisses,
-      diagAfterC.kernelCacheMisses,
+      diagAfterF.kernelCacheMisses,
       'LRU cache hit must NOT increment kernelCacheMisses'
     );
     assert.equal(
@@ -1302,18 +1318,18 @@ test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap
     const hitUncachedClip16 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(16, 1, -1));
     const hitUncachedClip64 = Uint8Array.from(getOrBakeCapytorioClipmapChunkRGBA(64, 0, 0));
 
-    // 4. LRU eviction order: cache order is currently [B, C, A]; compiling D evicts oldest (B)
-    const diagBeforeD = getFactorioMapGenDiagnostics();
-    setActiveCapytorioMapGen(cfgD);
-    const diagAfterD = getFactorioMapGenDiagnostics();
-    assert.equal(diagAfterD.heapResets, diagBeforeD.heapResets + 1);
-    assert.equal(diagAfterD.cachedKernels, 3, 'LRU cache must never exceed 3 entries');
+    // 4. LRU eviction order: cache order is currently [B, C, D, E, F, A]; compiling G evicts oldest (B)
+    const diagBeforeG = getFactorioMapGenDiagnostics();
+    setActiveCapytorioMapGen(cfgG);
+    const diagAfterG = getFactorioMapGenDiagnostics();
+    assert.equal(diagAfterG.heapResets, diagBeforeG.heapResets + 1);
+    assert.equal(diagAfterG.cachedKernels, 6, 'LRU cache must never exceed 6 entries');
 
     // C and A must still be warm HITs (zero heapResets)
     setActiveCapytorioMapGen(cfgC);
-    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterD.heapResets);
+    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterG.heapResets);
     setActiveCapytorioMapGen(cfgA);
-    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterD.heapResets);
+    assert.equal(getFactorioMapGenDiagnostics().heapResets, diagAfterG.heapResets);
 
     // B was evicted -> switching to B must be a MISS (heapResets + 1)
     const diagBeforeMissB = getFactorioMapGenDiagnostics();
@@ -1326,10 +1342,13 @@ test('CapytorioTerrainGen: same-config fast-path, 3-entry LRU kernel cache, heap
     );
     assert.equal(diagAfterMissB.kernelCacheMisses, diagBeforeMissB.kernelCacheMisses + 1);
 
-    // Force fresh compile of A (evict A by pushing 3 other configs) and verify bit-identical match
+    // Force fresh compile of A (evict A by pushing 6 other configs) and verify bit-identical match
     setActiveCapytorioMapGen(cfgC);
     setActiveCapytorioMapGen(cfgD);
-    setActiveCapytorioMapGen(createCapytorioMapPreset('rich_resources', 705555));
+    setActiveCapytorioMapGen(cfgE);
+    setActiveCapytorioMapGen(cfgF);
+    setActiveCapytorioMapGen(cfgG);
+    setActiveCapytorioMapGen(createCapytorioMapPreset('island', 708888));
     setActiveCapytorioMapGen(cfgA);
     const freshUncachedTiles: Array<string | undefined> = [];
     for (let dy = 0; dy < 8; dy++) {
@@ -1596,3 +1615,119 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcanus, Gleba, Fulgora, Aquilo) and binds 3D orbital globes', () => {
+  const prevDocument = (globalThis as unknown as { document?: unknown }).document;
+  try {
+    const cfg = cloneCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
+    cfg.seed = 424242;
+    setActiveCapytorioMapGen(cfg, 'nauvis');
+
+    const avgColors = new Map<CapytorioPlanetId, number>();
+    const expectedTilePrefixes: Record<CapytorioPlanetId, string[]> = {
+      nauvis: ['grass-', 'dirt-', 'sand-', 'red-desert-', 'water', 'deepwater', 'dry-dirt'],
+      vulcanus: ['volcanic-', 'lava'],
+      gleba: ['gleba-', 'wetland-', 'lowland-', 'midland-', 'highland-', 'natural-'],
+      fulgora: ['fulgoran-', 'oil-ocean-'],
+      aquilo: ['snow-', 'ice-', 'brash-ice', 'ammoniacal-ocean'],
+    };
+
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 64,
+        height: 64,
+        getContext: () => ({
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          fillStyle: '',
+          fillRect: () => {},
+        }),
+      }),
+    };
+    const sim = new SeamlessUniverseSimulator(true);
+    try {
+      for (const pid of CAPYTORIO_PLANET_IDS) {
+        setActiveCapytorioPlanet(pid);
+        assert.equal(getActiveCapytorioPlanet(), pid);
+
+        // 1. Spawn pad at (0, 0) is always solid dry land so UFO lands safely on every planet
+        const spawnTile = sampleCapytorioTerrainDetail(0, 0);
+        assert.equal(spawnTile.isWater, false, `${pid} spawn tile (0,0) must be solid for UFO touchdown`);
+
+        // 2. Sample a grid to confirm genuine Factorio planet tile names & distinct terrain
+        const seenTiles = new Set<string>();
+        for (let gz = -48; gz <= 48; gz += 8) {
+          for (let gx = -48; gx <= 48; gx += 8) {
+            const s = sampleCapytorioTerrainDetail(gx, gz);
+            if (s.factorioTileName) seenTiles.add(s.factorioTileName);
+          }
+        }
+        assert.ok(seenTiles.size >= 2, `${pid} must generate varied Factorio tiles, got ${[...seenTiles].join(', ')}`);
+        const matchesExpected = [...seenTiles].some((tn) =>
+          expectedTilePrefixes[pid].some((pre) => tn.startsWith(pre))
+        );
+        assert.ok(
+          matchesExpected,
+          `${pid} sampled tiles must match authentic Factorio ${pid} prototypes, got ${[...seenTiles].join(', ')}`
+        );
+
+        // 3. Macro clipmap chunk & equirectangular globe bake cleanly via WASM SIMD
+        const macroChunk = bakeCapytorioMacroClipmapChunkRGBA(cfg, 64, 0, 0, pid);
+        assert.equal(macroChunk.length, 32 * 32 * 4);
+
+        const planetMap = bakePlanetEquirectangularMap(pid, cfg, 64, 32, false);
+        assert.equal(planetMap.planetId, pid);
+        assert.equal(planetMap.rgba.length, 64 * 32 * 4);
+        avgColors.set(pid, planetMap.avgColorHex);
+
+        // 4. 2D World Gen preview helper renders opaque pixels for every planet
+        const preview = renderCapytorioPlanetPreviewRgba(pid, cfg, 4, 2);
+        assert.equal(preview.size, 64);
+        assert.equal(preview.rgba.length, 64 * 64 * 4);
+        assert.equal(preview.rgba[3], 255);
+
+        // 5. Bind onto SeamlessUniverseSimulator's 3D Solar System & close-up orbital globe
+        sim.setCapytorioPlanetSurfaceMap(
+          planetMap.rgba,
+          planetMap.width,
+          planetMap.height,
+          planetMap.avgColorHex,
+          planetMap,
+          pid
+        );
+      }
+
+      // All 5 planets must produce distinct planetary albedo signatures
+      assert.equal(new Set(avgColors.values()).size, 5, 'All 5 Space Age planets should have distinct average colors');
+
+      // Focusing each planet switches SeamlessUniverseSimulator cleanly and updates debug state
+      const focal = new THREE.Vector3(0, 0, 0);
+      const skyOut = new THREE.Color();
+      for (const pid of CAPYTORIO_PLANET_IDS) {
+        sim.setFocusedCapytorioPlanet(pid);
+        sim.updateForLogScale(7.1, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
+        const dbg = sim.getNauvisPlanetSurfaceDebugState();
+        assert.equal(dbg.focusedPlanetId, pid);
+        assert.equal(dbg.bakedPlanetCount, 5);
+        assert.equal(dbg.hasMap, true);
+        assert.equal(dbg.globeBlend, 1.0);
+        assert.equal(dbg.avgColorHex, avgColors.get(pid));
+      }
+
+      // Smooth interplanetary solar-system focus interpolation works without throwing
+      sim.setInterplanetarySolarFocus('nauvis', 'vulcanus', 0.5, true);
+      sim.updateForLogScale(11.45, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
+      sim.setInterplanetarySolarFocus('vulcanus', 'vulcanus', 1.0, false);
+    } finally {
+      sim.dispose();
+      if (prevDocument === undefined) {
+        delete (globalThis as unknown as { document?: unknown }).document;
+      } else {
+        (globalThis as unknown as { document: unknown }).document = prevDocument;
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
