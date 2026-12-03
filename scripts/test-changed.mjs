@@ -40,6 +40,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
     'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts',
     'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
+    'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
     'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
     'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
   ],
@@ -121,8 +122,12 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
-    if (file.includes('CapytorioTutorialPowerRouter')) {
+    if (
+      file.includes('CapytorioTutorial') ||
+      file.includes('CapytorioRecipeDagSolver')
+    ) {
       add(
+        'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
         'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
         'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
       );
