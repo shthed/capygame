@@ -384,14 +384,69 @@ export function planMultiTierPoleBridge(
 
   // Prefer Big electric poles for long-distance outpost/station runs (> 22 tiles)
   const preferBigHighway = nearest.dist > 22 && budget.big_electric_pole > 0;
-  // Heuristic step scale: dividing remaining distance by max achievable reach across available tiers keeps A* admissible & fast
-  const maxStepReach = Math.max(
-    budget.big_electric_pole > 0 ? bigReach : 0,
-    budget.substation > 0 ? substationReach : 0,
-    budget.medium_electric_pole > 0 ? mediumReach : 0,
-    budget.small_electric_pole > 0 ? smallReach : 0
-  );
-  if (maxStepReach <= 0) return null;
+  // Exact admissible remaining-budget A* heuristic: computes the minimum possible cost
+  // to cover `Math.max(0, remDist - destWireReach)` using the node's ACTUAL remaining pole
+  // budgets `(remBig, remSub, remMed, remSmall)`. For a Hub seed (`curIsHub`), the first hop
+  // reaches `getEffectivePoleWireReach(true, curWireReach, false, poleReach)` regardless of
+  // the placed pole's own reach, so finite small/medium budgets are never falsely pruned.
+  const estimateRemainingCost = (
+    remDist: number,
+    remBig: number,
+    remSub: number,
+    remMed: number,
+    remSmall: number,
+    curIsHub: boolean = false,
+    curWireReach: number = 0
+  ): number => {
+    if (curIsHub) {
+      let best = Infinity;
+      if (remBig > 0) {
+        const hop = getEffectivePoleWireReach(true, curWireReach, false, bigReach);
+        const h = 1.55 + estimateRemainingCost(Math.max(0, remDist - hop), remBig - 1, remSub, remMed, remSmall);
+        if (h < best) best = h;
+      }
+      if (remSub > 0) {
+        const hop = getEffectivePoleWireReach(true, curWireReach, false, substationReach);
+        const h = 1.7 + estimateRemainingCost(Math.max(0, remDist - hop), remBig, remSub - 1, remMed, remSmall);
+        if (h < best) best = h;
+      }
+      if (remMed > 0) {
+        const hop = getEffectivePoleWireReach(true, curWireReach, false, mediumReach);
+        const h = 1.15 + estimateRemainingCost(Math.max(0, remDist - hop), remBig, remSub, remMed - 1, remSmall);
+        if (h < best) best = h;
+      }
+      if (remSmall > 0) {
+        const hop = getEffectivePoleWireReach(true, curWireReach, false, smallReach);
+        const h = 1.0 + estimateRemainingCost(Math.max(0, remDist - hop), remBig, remSub, remMed, remSmall - 1);
+        if (h < best) best = h;
+      }
+      return best;
+    }
+    let d = remDist - destWireReach;
+    if (d <= 0) return 0;
+    let cost = 0;
+    if (remBig > 0 && d > 0) {
+      const use = Math.min(remBig, d / bigReach);
+      cost += use * 1.55;
+      d -= use * bigReach;
+    }
+    if (remSub > 0 && d > 0) {
+      const use = Math.min(remSub, d / substationReach);
+      cost += use * 1.7;
+      d -= use * substationReach;
+    }
+    if (remMed > 0 && d > 0) {
+      const use = Math.min(remMed, d / mediumReach);
+      cost += use * 1.15;
+      d -= use * mediumReach;
+    }
+    if (remSmall > 0 && d > 0) {
+      const use = Math.min(remSmall, d / smallReach);
+      cost += use * 1.0;
+      d -= use * smallReach;
+    }
+    return d > 1e-4 ? Infinity : cost;
+  };
 
   const open: PoleSearchNode[] = [];
   // Seed search from the top 6 closest powered nodes (always including Hub if present)
@@ -413,6 +468,16 @@ export function planMultiTierPoleBridge(
 
   for (let i = 0; i < seedList.length; i++) {
     const { pn, dist } = seedList[i];
+    const seedH = estimateRemainingCost(
+      dist,
+      budget.big_electric_pole,
+      budget.substation,
+      budget.medium_electric_pole,
+      budget.small_electric_pole,
+      pn.isHub,
+      pn.wireReach
+    );
+    if (!Number.isFinite(seedH)) continue;
     poleHeapPush(open, {
       gx: Math.floor(pn.cx),
       gz: Math.floor(pn.cz),
@@ -422,7 +487,7 @@ export function planMultiTierPoleBridge(
       wireReach: pn.wireReach,
       isHub: pn.isHub,
       g: 0,
-      f: dist / maxStepReach,
+      f: seedH * 1.15,
       usedSmall: 0,
       usedMedium: 0,
       usedBig: 0,
@@ -436,7 +501,7 @@ export function planMultiTierPoleBridge(
   const ANGLES_PRIMARY = [0, 0.35, -0.35, 0.78, -0.78, 1.3, -1.3, 1.95, -1.95, Math.PI];
 
   let expansions = 0;
-  const maxExpansions = 420;
+  const maxExpansions = 900;
 
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = poleHeapPop(open);
@@ -517,7 +582,9 @@ export function planMultiTierPoleBridge(
       // Use fewer angles for non-primary tiers to keep expansions lean
       const angleCount =
         (preferBigHighway && nextTier === 'big_electric_pole') ||
-        (!preferBigHighway && nextTier === 'small_electric_pole')
+        (!preferBigHighway && nextTier === 'small_electric_pole') ||
+        (remBig <= 0 && nextTier === 'substation') ||
+        (remBig <= 0 && remSub <= 0 && (nextTier === 'medium_electric_pole' || nextTier === 'small_electric_pole'))
           ? ANGLES_PRIMARY.length
           : 5;
 
@@ -590,20 +657,39 @@ export function planMultiTierPoleBridge(
                 : 1.0;
         const ng = cur.g + tierStepCost;
 
+        const nextUsedSmall = cur.usedSmall + (nextTier === 'small_electric_pole' ? 1 : 0);
+        const nextUsedMedium = cur.usedMedium + (nextTier === 'medium_electric_pole' ? 1 : 0);
+        const nextUsedBig = cur.usedBig + (nextTier === 'big_electric_pole' ? 1 : 0);
+        const nextUsedSub = cur.usedSubstation + (nextTier === 'substation' ? 1 : 0);
+
+        const rawRemBig = budget.big_electric_pole - nextUsedBig;
+        const rawRemSub = budget.substation - nextUsedSub;
+        const remBigBucket = rawRemBig > 0 ? Math.min(2, Math.floor(rawRemBig)) : 0;
+        const remSubBucket = rawRemSub > 0 ? Math.min(2, Math.floor(rawRemSub)) : 0;
+
         const cellSize =
           nextTier === 'big_electric_pole' ? 6 : nextTier === 'substation' ? 5 : 3;
-        const cellKey = `${nextTier}:${Math.floor(placed.gx / cellSize)},${Math.floor(placed.gz / cellSize)}`;
+        const cellKey = `${nextTier}:${Math.floor(placed.gx / cellSize)},${Math.floor(placed.gz / cellSize)}:${remBigBucket},${remSubBucket}`;
         const prevCellG = bestCellG.get(cellKey);
         const remDist = Math.hypot(destCx - placed.cx, destCz - placed.cz);
         const reachesNow = remDist <= nextToDestReach - 0.12;
         if (!reachesNow && prevCellG !== undefined && ng >= prevCellG - 0.05) {
           continue;
         }
+
+        const h = reachesNow
+          ? 0
+          : estimateRemainingCost(
+              remDist,
+              rawRemBig,
+              rawRemSub,
+              budget.medium_electric_pole - nextUsedMedium,
+              budget.small_electric_pole - nextUsedSmall
+            );
+        if (!Number.isFinite(h)) continue;
         if (prevCellG === undefined || ng < prevCellG) {
           bestCellG.set(cellKey, ng);
         }
-
-        const h = reachesNow ? 0 : remDist / maxStepReach;
         poleHeapPush(open, {
           gx: placed.gx,
           gz: placed.gz,
@@ -614,10 +700,10 @@ export function planMultiTierPoleBridge(
           isHub: false,
           g: ng,
           f: ng + h * 1.15,
-          usedSmall: cur.usedSmall + (nextTier === 'small_electric_pole' ? 1 : 0),
-          usedMedium: cur.usedMedium + (nextTier === 'medium_electric_pole' ? 1 : 0),
-          usedBig: cur.usedBig + (nextTier === 'big_electric_pole' ? 1 : 0),
-          usedSubstation: cur.usedSubstation + (nextTier === 'substation' ? 1 : 0),
+          usedSmall: nextUsedSmall,
+          usedMedium: nextUsedMedium,
+          usedBig: nextUsedBig,
+          usedSubstation: nextUsedSub,
           parent: cur,
         });
       }

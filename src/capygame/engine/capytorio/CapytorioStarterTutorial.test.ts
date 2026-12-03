@@ -43,6 +43,7 @@ import {
 } from './CapytorioStarterTutorialRunner';
 import {
   createPlannedPowerNode,
+  isPoleFootprintPlaceable,
   pickBestCoveragePole,
   planMultiTierPoleBridge,
   type PlannedPowerNode,
@@ -1571,6 +1572,163 @@ test('CapytorioTutorialPowerRouter: planMultiTierPoleBridge enforces small_elect
       overBudget,
       null,
       'Finite small_electric_pole=1 budget over 30 tiles must return null instead of exceeding budget'
+    );
+
+    // Hub seed admissibility: Hub (wireReach 18) -> 20 tiles with finite small_electric_pole=1
+    // must NOT be falsely pruned as Infinity because the Hub's first hop reaches 18 tiles (18 + 7.5 = 25.5 >= 20).
+    const hubStart: PlannedPowerNode = {
+      cx: -155,
+      cz: -160,
+      minGx: -164,
+      maxGx: -146,
+      minGz: -169,
+      maxGz: -151,
+      wireReach: 18,
+      isHub: true,
+    };
+    const hubSingleSmallBridge = planMultiTierPoleBridge(
+      engine,
+      [hubStart],
+      -135,
+      -160,
+      7.5,
+      new Set(),
+      finiteInsufficient
+    );
+    assert.ok(
+      hubSingleSmallBridge !== null && hubSingleSmallBridge.length === 1,
+      `Hub -> 20 tiles with finite small_electric_pole=1 must return a valid 1-pole bridge, got ${JSON.stringify(hubSingleSmallBridge)}`
+    );
+    assert.equal(hubSingleSmallBridge![0].toolId, 'small_electric_pole');
+    const hubToPoleDist = Math.hypot(
+      hubSingleSmallBridge![0].gx - hubStart.cx,
+      hubSingleSmallBridge![0].gz - hubStart.cz
+    );
+    const poleToTargetDist = Math.hypot(
+      -135 - hubSingleSmallBridge![0].gx,
+      -160 - hubSingleSmallBridge![0].gz
+    );
+    assert.ok(
+      hubToPoleDist <= 18 && poleToTargetDist <= 7.5,
+      `1-pole Hub bridge must stay within Hub reach (18) and Small pole reach (7.5); got hubToPole=${hubToPoleDist.toFixed(2)}, poleToTarget=${poleToTargetDist.toFixed(2)}`
+    );
+    const hubUnreachable = planMultiTierPoleBridge(
+      engine,
+      [hubStart],
+      -128,
+      -160,
+      7.5,
+      new Set(),
+      finiteInsufficient
+    );
+    assert.equal(
+      hubUnreachable,
+      null,
+      'Hub -> 27 tiles (> 18 + 7.5) with finite small_electric_pole=1 must still return null'
+    );
+
+    // Seed 1658390492 regression: long 92-tile Copper outpost bridge must transition cleanly
+    // when Big poles exhaust mid-bridge instead of stalling A* expansions with a static maxStepReach.
+    const engine1658 = createEngineForSeed(1658390492, 'default');
+    const hubNodes1658: PlannedPowerNode[] = [
+      { cx: 0, cz: 0, minGx: -9, maxGx: 9, minGz: -9, maxGz: 9, wireReach: 18, isHub: true },
+    ];
+    for (const partialBudget of [
+      { small_electric_pole: Infinity, medium_electric_pole: 8, big_electric_pole: 2, substation: 2 },
+      { small_electric_pole: Infinity, medium_electric_pole: 8, big_electric_pole: 0, substation: 2 },
+    ] as TutorialPoleBudget[]) {
+      const bridge = planMultiTierPoleBridge(
+        engine1658,
+        hubNodes1658,
+        -65,
+        66,
+        7.5,
+        new Set(),
+        partialBudget
+      );
+      assert.ok(
+        bridge !== null && bridge.length >= 2,
+        `92-tile bridge must succeed when Big/Substation budget exhausts mid-run (budget=${JSON.stringify(partialBudget)})`
+      );
+    }
+    const plan1658 = planStarterFactoryForEngine(engine1658);
+    assert.equal(plan1658.ok, true);
+    const copperPhase1658 = plan1658.plan!.phases.find((p) => p.id === 'copper_mining_and_smelting');
+    const copperPoles1658 = (copperPhase1658?.actions ?? []).filter(
+      (a) =>
+        a.kind === 'place_machine' &&
+        (a.toolId === 'small_electric_pole' ||
+          a.toolId === 'medium_electric_pole' ||
+          a.toolId === 'big_electric_pole' ||
+          a.toolId === 'substation')
+    );
+    assert.ok(
+      copperPoles1658.length >= 2,
+      `Seed 1658390492 Copper phase must wire power poles to its distant Copper outpost, got ${copperPoles1658.length}`
+    );
+
+    // Normal-Mode lake-shoreline regression (S1): when small_electric_pole is Infinity,
+    // an early-Big shoreline arrival has finite h and must NOT poison bestCellG for paths
+    // that preserve Big poles to cross a 29-tile wide barrier.
+    const lakeEngine = createEngineForSeed(42, 'desert_frontier');
+    const ox = -190;
+    const oz = -155;
+    const lakeBarrier = new Set<string>();
+    for (let x = ox + 36; x <= ox + 64; x++) {
+      for (let z = oz - 60; z <= oz + 60; z++) {
+        lakeBarrier.add(`${x},${z}`);
+      }
+    }
+    const lakeSeed = createPlannedPowerNode(ox, oz, 'big_electric_pole');
+    const lakeBudget: TutorialPoleBudget = {
+      small_electric_pole: Infinity,
+      medium_electric_pole: 0,
+      big_electric_pole: 2,
+      substation: 0,
+    };
+    const lakeBridge = planMultiTierPoleBridge(
+      lakeEngine,
+      [lakeSeed],
+      ox + 72,
+      oz,
+      7.5,
+      lakeBarrier,
+      lakeBudget
+    );
+    assert.ok(
+      lakeBridge !== null && lakeBridge.length >= 2,
+      `Normal-Mode lake crossing (S1) must preserve Big poles to cross the 29-tile barrier instead of returning null, got ${JSON.stringify(lakeBridge)}`
+    );
+    let usedMed = 0;
+    let usedBig = 0;
+    let usedSub = 0;
+    let prevNode = lakeSeed;
+    for (const p of lakeBridge!) {
+      if (p.toolId === 'medium_electric_pole') usedMed++;
+      else if (p.toolId === 'big_electric_pole') usedBig++;
+      else if (p.toolId === 'substation') usedSub++;
+      const curNode = createPlannedPowerNode(p.gx, p.gz, p.toolId);
+      const hopDist = Math.hypot(curNode.cx - prevNode.cx, curNode.cz - prevNode.cz);
+      const maxHopReach = Math.min(prevNode.wireReach, curNode.wireReach);
+      assert.ok(
+        hopDist <= maxHopReach + 1e-6,
+        `Lake bridge hop (${prevNode.cx},${prevNode.cz}) -> (${curNode.cx},${curNode.cz}) exceeded wire reach (${hopDist.toFixed(2)} > ${maxHopReach})`
+      );
+      assert.equal(
+        isPoleFootprintPlaceable(lakeEngine, lakeBarrier, p.gx, p.gz, p.toolId),
+        true,
+        `Lake bridge pole ${p.toolId}@(${p.gx},${p.gz}) must be dry and outside the 29-tile barrier`
+      );
+      prevNode = curNode;
+    }
+    assert.equal(usedMed, 0, `Lake bridge must not exceed medium_electric_pole budget (0), used ${usedMed}`);
+    assert.ok(usedBig <= 2, `Lake bridge must not exceed big_electric_pole budget (2), used ${usedBig}`);
+    assert.equal(usedSub, 0, `Lake bridge must not exceed substation budget (0), used ${usedSub}`);
+    const finalDist = Math.hypot(ox + 72 - prevNode.cx, oz - prevNode.cz);
+    const finalMaxReach = Math.min(prevNode.wireReach, 7.5);
+    assert.ok(
+      finalDist <= finalMaxReach + 1e-6,
+      `Lake bridge final pole must reach destination within ${finalMaxReach} tiles, got ${finalDist.toFixed(2)}`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
