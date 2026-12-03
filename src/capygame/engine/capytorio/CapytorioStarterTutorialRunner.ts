@@ -3340,6 +3340,7 @@ export class CapytorioStarterTutorialRunner {
         tile.gx,
         tile.gz,
         true,
+        false,
         false
       );
       this.beltDragStepIndex++;

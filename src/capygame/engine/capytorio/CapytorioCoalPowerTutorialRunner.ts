@@ -1506,7 +1506,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
       }
     } else if (!this.activeBeltSession) {
-      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz);
+      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz, true, true, false);
       if (sess) {
         this.activeBeltSession = sess;
         if (sess.placedCount > 0) {
