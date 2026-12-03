@@ -74,6 +74,7 @@ export interface CapytorioSausageDogState {
   splitterExitTimerSec?: number;
   nipCooldownSec?: number;
   retreatTimerSec?: number;
+  walkDir?: 1 | -1;
 }
 
 export interface CapytorioSausageDogsSerializedData {

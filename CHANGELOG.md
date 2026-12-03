@@ -8,6 +8,11 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 - Completed non-lethal Meadow Sausage Dog factory raids with sculpted rounded dachshund heads, floppy ears, noses, collars, wagging tails, and articulated walking millipede legs alongside activity- and pollution-scaled evolution waves (`Small` through `Behemoth`), belt snacking and physical belt jamming, playful underground belt tunnel suction and `2x1` splitter squeeze-through, Wall channeling and automatic Gate logic, Gun, Laser, and Flamethrower turret counterplay, on-foot Capybara Boop/Shoo, a Free Build Mode `Spawn Raid` test button, and 100% protected dry-land recovery for popped stolen items. *(Est. ~1.5w by hand / ~30m AI)*
 - Upgraded Capytorio factory saves to schema `v7` (persisting railways, blueprint rail ghosts, articulated trains, vehicles, felled rolling trees, wild Kennels, and Sausage Dogs while keeping outer profile, Forest Games, and Infinite Zoom saves intact) and expanded automated verification to 30 deterministic unit suites plus full `390px` mobile Playwright 3D E2E coverage. *(Est. ~2d by hand / ~15m AI)*
 
+## [1.59.6] - 2026-12-03 ([#78](https://github.com/shthed/capygame/pull/78))
+
+- Improved long Capytorio Meadow Sausage Dog body physics with softer elastic angular compliance and sharper cornering (~62 degrees per segment) so elongated bodies curve smoothly around tight corners and U-turns without whip-snapping when bumping obstacles. *(Est. ~1d by hand / ~12m AI)*
+- Added bidirectional reverse-and-forward unstuck maneuvers plus realistic 3D jumping and climbing so stuck Sausage Dogs smoothly back up with reversing millipede legs or leap up and arch cleanly over other dogs, fallen logs, and solid factory obstacles while staying out of water. *(Est. ~1.5d by hand / ~18m AI)*
+
 ## [1.59.5] - 2026-12-03 ([#74](https://github.com/shthed/capygame/pull/74))
 
 - Streamlined pull request automation so verified changes with passing builds and full readiness checks merge and deploy automatically without waiting on manual sign-off, while keeping explicit human-review holds available for changes that need owner intervention. *(Est. ~4h by hand / ~12m AI)*

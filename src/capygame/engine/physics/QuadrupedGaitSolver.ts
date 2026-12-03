@@ -185,7 +185,11 @@ export function solveBidirectionalSpinePass(
   heroLinkDist: number = SANE_HERO_LINK_DIST,
   cabooseLinkDist: number = SANE_CABOOSE_LINK_DIST,
   maxBendRad: number = SANE_MAX_SPINE_BEND_RAD,
-  anchorLeader: boolean = true
+  anchorLeader: boolean = true,
+  bendCompliance: number = 0.9,
+  minCompressionRatio: number = 0.96,
+  maxStretchRatio: number = 1.0,
+  maxAnglePullDist: number = Infinity
 ): void {
   if (totalNodes < 2) return;
 
@@ -208,7 +212,10 @@ export function solveBidirectionalSpinePass(
         dist = 1;
       }
 
-      const targetLen = Math.max(restLen * 0.96, Math.min(restLen, dist));
+      const targetLen = Math.max(
+        restLen * minCompressionRatio,
+        Math.min(restLen * maxStretchRatio, dist)
+      );
       const nx = dx / dist;
       const nz = dz / dist;
       const err = dist - targetLen;
@@ -235,9 +242,22 @@ export function solveBidirectionalSpinePass(
         const clampedYaw = refYaw + Math.sign(bendDiff) * maxBendRad;
         const desiredBackX = spineX[n - 1] - Math.sin(clampedYaw) * restLen;
         const desiredBackZ = spineZ[n - 1] - Math.cos(clampedYaw) * restLen;
-        spineX[n] += (desiredBackX - spineX[n]) * 0.9;
-        spineZ[n] += (desiredBackZ - spineZ[n]) * 0.9;
-        spineYaw[n] = clampedYaw;
+        let pullX = (desiredBackX - spineX[n]) * bendCompliance;
+        let pullZ = (desiredBackZ - spineZ[n]) * bendCompliance;
+        if (maxAnglePullDist < Infinity) {
+          const pullMag = Math.hypot(pullX, pullZ);
+          if (pullMag > maxAnglePullDist) {
+            const s = maxAnglePullDist / pullMag;
+            pullX *= s;
+            pullZ *= s;
+          }
+        }
+        spineX[n] += pullX;
+        spineZ[n] += pullZ;
+        const postDx = spineX[n - 1] - spineX[n];
+        const postDz = spineZ[n - 1] - spineZ[n];
+        spineYaw[n] =
+          postDx * postDx + postDz * postDz > 1e-6 ? Math.atan2(postDx, postDz) : clampedYaw;
       } else {
         spineYaw[n] = linkYaw;
       }
@@ -259,7 +279,10 @@ export function solveBidirectionalSpinePass(
         dist = 1;
       }
 
-      const targetLen = Math.max(restLen * 0.96, Math.min(restLen, dist));
+      const targetLen = Math.max(
+        restLen * minCompressionRatio,
+        Math.min(restLen * maxStretchRatio, dist)
+      );
       const nx = dx / dist;
       const nz = dz / dist;
       const err = dist - targetLen;
@@ -287,9 +310,22 @@ export function solveBidirectionalSpinePass(
         const clampedYaw = refYaw + Math.sign(bendDiff) * maxBendRad;
         const desiredFrontX = spineX[b] + Math.sin(clampedYaw) * restLen;
         const desiredFrontZ = spineZ[b] + Math.cos(clampedYaw) * restLen;
-        spineX[f] += (desiredFrontX - spineX[f]) * 0.9;
-        spineZ[f] += (desiredFrontZ - spineZ[f]) * 0.9;
-        spineYaw[f] = clampedYaw;
+        let pullX = (desiredFrontX - spineX[f]) * bendCompliance;
+        let pullZ = (desiredFrontZ - spineZ[f]) * bendCompliance;
+        if (maxAnglePullDist < Infinity) {
+          const pullMag = Math.hypot(pullX, pullZ);
+          if (pullMag > maxAnglePullDist) {
+            const s = maxAnglePullDist / pullMag;
+            pullX *= s;
+            pullZ *= s;
+          }
+        }
+        spineX[f] += pullX;
+        spineZ[f] += pullZ;
+        const postDx = spineX[f] - spineX[b];
+        const postDz = spineZ[f] - spineZ[b];
+        spineYaw[f] =
+          postDx * postDx + postDz * postDz > 1e-6 ? Math.atan2(postDx, postDz) : clampedYaw;
       } else {
         spineYaw[f] = linkYaw;
       }

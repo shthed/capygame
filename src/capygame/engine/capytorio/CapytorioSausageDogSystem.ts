@@ -61,6 +61,7 @@ import {
 const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
 const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
 const _solidColScratch: CirclePushScratch = createCirclePushScratch();
+const _NO_SOLID_FOR_CLIMB = (_gx: number, _gz: number): boolean => false;
 export const SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES = 32;
 export const SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M =
   SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES * DOG_TILE_SIZE;
@@ -77,6 +78,21 @@ export const SAUSAGE_DOG_HEIGHT_M = 1.5;
 export const SAUSAGE_DOG_KENNEL_HALF_W = 3.4;
 export const SAUSAGE_DOG_KENNEL_HALF_D = 3.4;
 export const SAUSAGE_DOG_KENNEL_CORNER_R = 0.35;
+
+// Elastic sharp-cornering, reverse unstuck walking & 3D dog/obstacle climbing (PR #78)
+export const SAUSAGE_DOG_MAX_BEND_RAD = 1.08;
+export const SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE = 0.22;
+export const SAUSAGE_DOG_MIN_COMPRESSION_RATIO = 0.88;
+export const SAUSAGE_DOG_MAX_STRETCH_RATIO = 1.06;
+export const SAUSAGE_DOG_MAX_ANGLE_PULL_M = 0.24;
+export const SAUSAGE_DOG_GRAVITY_MPS2 = 16.5;
+export const SAUSAGE_DOG_CLIMB_OVER_DOG_Y = 0.92;
+export const SAUSAGE_DOG_CLIMB_OVER_LOG_Y = 0.72;
+export const SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y = 1.25;
+export const SAUSAGE_DOG_CLIMB_OVER_KENNEL_Y = 1.55;
+export const SAUSAGE_DOG_CLIMB_CLEARANCE_H = 0.78;
+export const SAUSAGE_DOG_MAX_STACK_Y = 2.45;
+export const SAUSAGE_DOG_STUCK_TRIGGER_SEC = 0.45;
 
 export function computeSausageDogSpineNodeCount(carriedOrStolenCount: number): number {
   const extra = Number.isFinite(carriedOrStolenCount)
@@ -344,6 +360,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private readonly slotSplitterOutLz = new Float32Array(MAX_SAUSAGE_DOGS);
   private readonly slotSplitterOutYaw = new Float32Array(MAX_SAUSAGE_DOGS);
   private readonly slotWanderAngle = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotHopVel = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotStuckTimer = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotReverseTimer = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotClimbCooldown = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotLastProgressX = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotLastProgressZ = new Float32Array(MAX_SAUSAGE_DOGS);
 
   // Preallocated VFX ring buffer
   private readonly vfxPool: CapytorioDogVfxEvent[] = [];
@@ -898,6 +920,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       if (this.slotSplitterCooldown[slot] > 0) {
         this.slotSplitterCooldown[slot] = Math.max(0, this.slotSplitterCooldown[slot] - safeDt);
       }
+      if (this.slotClimbCooldown[slot] > 0) {
+        this.slotClimbCooldown[slot] = Math.max(0, this.slotClimbCooldown[slot] - safeDt);
+      }
 
       if (paused) {
         if (dog.state === 'underground') {
@@ -1148,7 +1173,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
           for (let na = 0; na < countA; na++) {
             const rA = na === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+            const aMinY = Math.max(0, viewA.y[na]);
+            const aMaxY = aMinY + SAUSAGE_DOG_CLIMB_CLEARANCE_H;
             for (let nb = 0; nb < countB; nb++) {
+              const bMinY = Math.max(0, viewB.y[nb]);
+              const bMaxY = bMinY + SAUSAGE_DOG_CLIMB_CLEARANCE_H;
+              if (aMinY >= bMaxY || bMinY >= aMaxY) continue;
               const rB = nb === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
               const minD = rA + rB;
               const dx = viewA.x[na] - viewB.x[nb];
@@ -1798,8 +1828,100 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const toTargetDist = Math.hypot(toTargetX, toTargetZ);
     const prevLx = dog.lx;
     const prevLz = dog.lz;
+    const nodeCount = this.getDogNodeCount(dog);
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
 
-    if (Number.isFinite(toTargetDist) && toTargetDist > 0.05 && dt > 0) {
+    if (dog.walkDir !== -1) dog.walkDir = 1;
+
+    // 1) Compute current 3D vertical climb height & deck support for head node
+    const prevHeadY = Math.max(0, Number.isFinite(view.y[0]) ? view.y[0] : dog.ly);
+    const headSupportY = this.computeNodeClimbSupportY(dog.id, dog.lx, dog.lz, prevHeadY, ctx);
+    let headY = prevHeadY;
+    if (this.slotHopVel[slot] > 0 || headY > headSupportY + 0.001) {
+      this.slotHopVel[slot] -= SAUSAGE_DOG_GRAVITY_MPS2 * dt;
+      headY += this.slotHopVel[slot] * dt;
+      if (headY <= headSupportY) {
+        headY = headSupportY;
+        this.slotHopVel[slot] = 0;
+      } else if (headY > SAUSAGE_DOG_MAX_STACK_Y) {
+        headY = SAUSAGE_DOG_MAX_STACK_Y;
+        if (this.slotHopVel[slot] > 0) this.slotHopVel[slot] = 0;
+      }
+    } else {
+      headY = headSupportY;
+    }
+
+    // While airborne / climbing over solid non-water obstacles, dry solid tiles are passable (water is ALWAYS blocked)
+    const clearsDryObstacles = headY >= SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y - 0.30;
+    const solidCheckForHead = clearsDryObstacles ? _NO_SOLID_FOR_CLIMB : ctx.isTileSolidForDogs;
+
+    let planarDisp = 0;
+    let isReversing = dog.walkDir === -1;
+
+    if (isReversing && nodeCount >= 2 && dt > 0) {
+      // Caboose-led reverse backing out of tight dead-ends (never jumps into water)
+      this.slotReverseTimer[slot] = Math.max(0, this.slotReverseTimer[slot] - dt);
+      const lastIdx = nodeCount - 1;
+      const cabPrevX = view.x[lastIdx];
+      const cabPrevZ = view.z[lastIdx];
+      // Reverse along caboose rear tangent (-sin(tailYaw), -cos(tailYaw))
+      const tailYaw = Number.isFinite(view.yaw[lastIdx]) ? view.yaw[lastIdx] : dog.yaw;
+      const backDirX = -Math.sin(tailYaw);
+      const backDirZ = -Math.cos(tailYaw);
+      const revStep = Math.max(2.6, moveSpeed * 0.92) * dt;
+      const candCabX = cabPrevX + backDirX * revStep;
+      const candCabZ = cabPrevZ + backDirZ * revStep;
+
+      let movedRev = false;
+      if (
+        !this.isSegmentBlockedForDog(
+          cabPrevX,
+          cabPrevZ,
+          candCabX,
+          candCabZ,
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        )
+      ) {
+        view.x[lastIdx] = candCabX;
+        view.z[lastIdx] = candCabZ;
+        movedRev = true;
+      } else {
+        // Fan slightly left/right behind caboose to back smoothly around corners
+        for (const angleOffset of [0.55, -0.55, 1.05, -1.05]) {
+          const altYaw = tailYaw + angleOffset;
+          const ax = cabPrevX - Math.sin(altYaw) * revStep;
+          const az = cabPrevZ - Math.cos(altYaw) * revStep;
+          if (
+            !this.isSegmentBlockedForDog(
+              cabPrevX,
+              cabPrevZ,
+              ax,
+              az,
+              ctx.isTileWater,
+              ctx.isTileSolidForDogs
+            )
+          ) {
+            view.x[lastIdx] = ax;
+            view.z[lastIdx] = az;
+            view.yaw[lastIdx] = normalizeSignedAngle(altYaw);
+            movedRev = true;
+            break;
+          }
+        }
+      }
+
+      planarDisp = Math.hypot(view.x[lastIdx] - cabPrevX, view.z[lastIdx] - cabPrevZ);
+      if (this.slotReverseTimer[slot] <= 0 || !movedRev) {
+        dog.walkDir = 1;
+        isReversing = false;
+        this.slotReverseTimer[slot] = 0;
+        this.slotStuckTimer[slot] = 0;
+        this.slotLastProgressX[slot] = view.x[0];
+        this.slotLastProgressZ[slot] = view.z[0];
+      }
+    } else if (Number.isFinite(toTargetDist) && toTargetDist > 0.05 && dt > 0) {
       const stepDist = Math.min(toTargetDist, moveSpeed * dt);
       const dirX = toTargetX / toTargetDist;
       const dirZ = toTargetZ / toTargetDist;
@@ -1813,7 +1935,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           candX,
           candZ,
           ctx.isTileWater,
-          ctx.isTileSolidForDogs
+          solidCheckForHead
         )
       ) {
         dog.lx = candX;
@@ -1825,7 +1947,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           candX,
           prevLz,
           ctx.isTileWater,
-          ctx.isTileSolidForDogs
+          solidCheckForHead
         )
       ) {
         // Slide smoothly along X wall face
@@ -1837,7 +1959,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           prevLx,
           candZ,
           ctx.isTileWater,
-          ctx.isTileSolidForDogs
+          solidCheckForHead
         )
       ) {
         // Slide smoothly along Z wall face
@@ -1855,7 +1977,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             orthoX1,
             orthoZ1,
             ctx.isTileWater,
-            ctx.isTileSolidForDogs
+            solidCheckForHead
           )
         ) {
           dog.lx = orthoX1;
@@ -1867,30 +1989,71 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             orthoX2,
             orthoZ2,
             ctx.isTileWater,
-            ctx.isTileSolidForDogs
+            solidCheckForHead
           )
         ) {
           dog.lx = orthoX2;
           dog.lz = orthoZ2;
         }
       }
+
+      const movedDx = dog.lx - prevLx;
+      const movedDz = dog.lz - prevLz;
+      planarDisp = Math.hypot(movedDx, movedDz);
+
+      if (planarDisp > 1e-4) {
+        const desiredYaw = Math.atan2(movedDx, movedDz);
+        const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
+        dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 10));
+      } else if (Number.isFinite(toTargetDist) && toTargetDist > 0.1) {
+        const desiredYaw = Math.atan2(toTargetX, toTargetZ);
+        const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
+        dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 6));
+      }
+
+      // Detect stuckness for automatic reverse backing-out (water dead-end) or 3D dog-climb jump
+      if (toTargetDist > 0.85 && headY <= 0.08) {
+        const progressDist = Math.hypot(
+          dog.lx - this.slotLastProgressX[slot],
+          dog.lz - this.slotLastProgressZ[slot]
+        );
+        if (progressDist >= 0.35) {
+          this.slotLastProgressX[slot] = dog.lx;
+          this.slotLastProgressZ[slot] = dog.lz;
+          this.slotStuckTimer[slot] = 0;
+        } else {
+          this.slotStuckTimer[slot] += dt;
+          if (this.slotStuckTimer[slot] >= SAUSAGE_DOG_STUCK_TRIGGER_SEC) {
+            const probeX = dog.lx + dirX * 1.45;
+            const probeZ = dog.lz + dirZ * 1.45;
+            const waterAhead = ctx.isTileWater(
+              Math.round(probeX / DOG_TILE_SIZE),
+              Math.round(probeZ / DOG_TILE_SIZE)
+            );
+            const blockingDogDeckY = waterAhead
+              ? 0
+              : this.findBlockingDogClimbY(dog.id, probeX, probeZ);
+            if (!waterAhead && blockingDogDeckY > 0 && this.slotClimbCooldown[slot] <= 0) {
+              this.triggerDogClimbJump(dog, blockingDogDeckY);
+              headY = Math.max(headY, view.y[0]);
+              this.slotStuckTimer[slot] = 0;
+            } else if (waterAhead || this.slotStuckTimer[slot] >= SAUSAGE_DOG_STUCK_TRIGGER_SEC * 1.5) {
+              // Shift smoothly into caboose-led reverse to back out of water/tight pockets
+              dog.walkDir = -1;
+              isReversing = true;
+              this.slotReverseTimer[slot] = 1.15;
+              this.slotStuckTimer[slot] = 0;
+            }
+          }
+        }
+      } else {
+        this.slotLastProgressX[slot] = dog.lx;
+        this.slotLastProgressZ[slot] = dog.lz;
+        this.slotStuckTimer[slot] = 0;
+      }
     }
 
-    const movedDx = dog.lx - prevLx;
-    const movedDz = dog.lz - prevLz;
-    const planarDisp = Math.hypot(movedDx, movedDz);
-
-    if (planarDisp > 1e-4) {
-      const desiredYaw = Math.atan2(movedDx, movedDz);
-      const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
-      dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 10));
-    } else if (Number.isFinite(toTargetDist) && toTargetDist > 0.1) {
-      const desiredYaw = Math.atan2(toTargetX, toTargetZ);
-      const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
-      dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 6));
-    }
-
-    dog.ly = 0;
+    dog.ly = headY;
     dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
       dog.gaitPhase,
       planarDisp,
@@ -1898,16 +2061,18 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       Number.isFinite(toTargetDist) && toTargetDist > 0.05 ? _GAIT_OPTS_WALK : _GAIT_OPTS_IDLE
     );
 
-    // Solve QuadrupedGaitSolver PBD spine in-place (zero allocations)
-    const nodeCount = this.getDogNodeCount(dog);
-    const view = this.slotSpineViews[slot];
-    view.nodeCount = nodeCount;
-    view.x[0] = dog.lx;
-    view.y[0] = 0;
-    view.z[0] = dog.lz;
-    view.yaw[0] = dog.yaw;
+    // Solve QuadrupedGaitSolver elastic PBD spine in-place (zero allocations)
+    if (!isReversing) {
+      view.x[0] = dog.lx;
+      view.y[0] = headY;
+      view.z[0] = dog.lz;
+      view.yaw[0] = dog.yaw;
+    }
     for (let i = 0; i < nodeCount; i++) {
-      view.supportY[i] = 0;
+      view.supportY[i] =
+        i === 0
+          ? headSupportY
+          : this.computeNodeClimbSupportY(dog.id, view.x[i], view.z[i], Math.max(0, view.y[i]), ctx);
     }
 
     solveBidirectionalSpinePass(
@@ -1915,20 +2080,29 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       view.z,
       view.yaw,
       nodeCount,
-      false,
+      isReversing,
       SANE_SEGMENT_SPACING,
       SANE_HERO_LINK_DIST,
       SANE_CABOOSE_LINK_DIST,
-      SANE_MAX_SPINE_BEND_RAD,
-      true
+      SAUSAGE_DOG_MAX_BEND_RAD,
+      !isReversing,
+      SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE,
+      SAUSAGE_DOG_MIN_COMPRESSION_RATIO,
+      SAUSAGE_DOG_MAX_STRETCH_RATIO,
+      SAUSAGE_DOG_MAX_ANGLE_PULL_M
     );
+    if (isReversing) {
+      dog.lx = view.x[0];
+      dog.lz = view.z[0];
+      dog.yaw = view.yaw[0];
+    }
     solveSpineVerticalCoupling(
       view.x,
       view.y,
       view.z,
       view.supportY,
       nodeCount,
-      false,
+      isReversing,
       dt,
       SANE_SEGMENT_SPACING,
       SANE_HERO_LINK_DIST,
@@ -2588,6 +2762,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         this.slotSplitterOutLz[slot] = dog.lz;
         this.slotSplitterOutYaw[slot] = dog.yaw;
         this.slotWanderAngle[slot] = (id * 1.618) % (Math.PI * 2);
+        this.slotHopVel[slot] = 0;
+        this.slotStuckTimer[slot] = 0;
+        this.slotReverseTimer[slot] = 0;
+        this.slotClimbCooldown[slot] = 0;
+        this.slotLastProgressX[slot] = dog.lx;
+        this.slotLastProgressZ[slot] = dog.lz;
 
         const homeKennel = this.findKennelById(dog.kennelId);
         if (homeKennel) {
@@ -2850,6 +3030,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.slotSplitterOutLz[slot] = safeLz;
     this.slotSplitterOutYaw[slot] = safeYaw;
     this.slotWanderAngle[slot] = (id * 2.39996) % (Math.PI * 2);
+    this.slotHopVel[slot] = 0;
+    this.slotStuckTimer[slot] = 0;
+    this.slotReverseTimer[slot] = 0;
+    this.slotClimbCooldown[slot] = 0;
+    this.slotLastProgressX[slot] = safeLx;
+    this.slotLastProgressZ[slot] = safeLz;
 
     const k = this.findKennelById(kennelId);
     if (k) {
@@ -3082,6 +3268,108 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     dog.lz = sZ[0];
   }
 
+  /**
+   * Launches a realistic 3D climb-jump so a Sausage Dog arches onto and over
+   * another Sausage Dog, fallen log, or solid dry factory obstacle.
+   */
+  public triggerDogClimbJump(dog: CapytorioSausageDogState, targetDeckY: number): void {
+    const slot = this.dogSlotById.get(dog.id);
+    if (slot === undefined) return;
+    const clampedTarget = Math.max(
+      0.4,
+      Math.min(SAUSAGE_DOG_MAX_STACK_Y, Number.isFinite(targetDeckY) ? targetDeckY : SAUSAGE_DOG_CLIMB_OVER_DOG_Y)
+    );
+    const view = this.slotSpineViews[slot];
+    const startY = Math.max(0, Number.isFinite(view.y[0]) ? view.y[0] : dog.ly);
+    const neededRise = Math.max(0.45, clampedTarget + 0.35 - startY);
+    this.slotHopVel[slot] = Math.sqrt(2 * SAUSAGE_DOG_GRAVITY_MPS2 * neededRise);
+    this.slotClimbCooldown[slot] = 1.25;
+    this.slotReverseTimer[slot] = 0;
+    dog.walkDir = 1;
+    view.y[0] = Math.max(startY, Math.min(clampedTarget, startY + 0.28));
+    dog.ly = view.y[0];
+  }
+
+  private findBlockingDogClimbY(selfDogId: number, probeX: number, probeZ: number): number {
+    let bestY = 0;
+    const minDistSq = (SAUSAGE_DOG_HEAD_RADIUS_M + SAUSAGE_DOG_BODY_RADIUS_M + 0.55) ** 2;
+    for (let i = 0; i < this.dogs.length; i++) {
+      const other = this.dogs[i];
+      if (
+        other.id === selfDogId ||
+        other.state === 'sleeping' ||
+        other.state === 'underground' ||
+        other.state === 'splitter'
+      ) {
+        continue;
+      }
+      const otherSlot = this.dogSlotById.get(other.id);
+      if (otherSlot === undefined) continue;
+      const otherView = this.slotSpineViews[otherSlot];
+      const count = Math.min(MAX_SPINE_NODES, Math.max(2, otherView.nodeCount));
+      for (let n = 0; n < count; n++) {
+        const dx = probeX - otherView.x[n];
+        const dz = probeZ - otherView.z[n];
+        if (dx * dx + dz * dz <= minDistSq) {
+          const deckY = Math.min(
+            SAUSAGE_DOG_MAX_STACK_Y,
+            Math.max(0, otherView.y[n]) + SAUSAGE_DOG_CLIMB_OVER_DOG_Y
+          );
+          if (deckY > bestY) bestY = deckY;
+        }
+      }
+    }
+    return bestY;
+  }
+
+  private computeNodeClimbSupportY(
+    selfDogId: number,
+    nx: number,
+    nz: number,
+    currentY: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): number {
+    const gx = Math.round(nx / DOG_TILE_SIZE);
+    const gz = Math.round(nz / DOG_TILE_SIZE);
+    if (ctx.isTileWater(gx, gz)) return 0;
+
+    let sup = 0;
+    if (currentY >= SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y - 0.35 && ctx.isTileSolidForDogs(gx, gz)) {
+      sup = SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y;
+    }
+
+    if (currentY >= 0.25) {
+      const checkRadSq = (SAUSAGE_DOG_BODY_RADIUS_M * 2 + 0.35) ** 2;
+      for (let i = 0; i < this.dogs.length; i++) {
+        const other = this.dogs[i];
+        if (
+          other.id === selfDogId ||
+          other.state === 'sleeping' ||
+          other.state === 'underground' ||
+          other.state === 'splitter'
+        ) {
+          continue;
+        }
+        const otherSlot = this.dogSlotById.get(other.id);
+        if (otherSlot === undefined) continue;
+        const otherView = this.slotSpineViews[otherSlot];
+        const count = Math.min(MAX_SPINE_NODES, Math.max(2, otherView.nodeCount));
+        for (let nb = 0; nb < count; nb++) {
+          const otherY = Math.max(0, otherView.y[nb]);
+          if (currentY + 0.15 < otherY + SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.45) continue;
+          const dx = nx - otherView.x[nb];
+          const dz = nz - otherView.z[nb];
+          if (dx * dx + dz * dz <= checkRadSq) {
+            const deckY = Math.min(SAUSAGE_DOG_MAX_STACK_Y, otherY + SAUSAGE_DOG_CLIMB_OVER_DOG_Y);
+            if (deckY > sup) sup = deckY;
+          }
+        }
+      }
+    }
+
+    return sup;
+  }
+
   private enforcePostPbdSolidAndWaterPushOut(
     dog: CapytorioSausageDogState,
     slot: number,
@@ -3103,10 +3391,15 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         sX[i] = clampWorldCoord(sX[i], fallbackLx);
         sZ[i] = clampWorldCoord(sZ[i], fallbackLz);
       }
+      if (!Number.isFinite(sY[i])) {
+        sY[i] = 0;
+      }
       const hasPrev = i > 0;
       const gx = Math.round(sX[i] / DOG_TILE_SIZE);
       const gz = Math.round(sZ[i] / DOG_TILE_SIZE);
-      const nodeBlocked = ctx.isTileSolidForDogs(gx, gz) || ctx.isTileWater(gx, gz);
+      const nodeClearsDrySolid = sY[i] >= SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y - 0.30;
+      const solidPred = nodeClearsDrySolid ? _NO_SOLID_FOR_CLIMB : ctx.isTileSolidForDogs;
+      const nodeBlocked = solidPred(gx, gz) || ctx.isTileWater(gx, gz);
       const segBlocked =
         hasPrev &&
         !nodeBlocked &&
@@ -3116,7 +3409,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           sX[i],
           sZ[i],
           ctx.isTileWater,
-          ctx.isTileSolidForDogs
+          solidPred
         );
       if (nodeBlocked || segBlocked) {
         if (
@@ -3129,15 +3422,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             hasPrev ? sZ[i - 1] : sZ[i],
             hasPrev,
             ctx.isTileWater,
-            ctx.isTileSolidForDogs
+            solidPred
           )
         ) {
           sX[i] = _pushOutScratch.x;
           sZ[i] = _pushOutScratch.z;
         }
-      }
-      if (!Number.isFinite(sY[i])) {
-        sY[i] = 0;
       }
     }
 

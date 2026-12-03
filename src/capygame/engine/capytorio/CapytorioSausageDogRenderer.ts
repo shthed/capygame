@@ -1052,13 +1052,29 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           collarCount++;
         }
 
+        // 3D climb pitch derived from head-to-neck slope when arching over another dog or obstacle
+        const headPitch =
+          nodeCount >= 2
+            ? Math.max(
+                -0.65,
+                Math.min(
+                  0.65,
+                  -Math.atan2(
+                    Math.max(0, sY[0]) - Math.max(0, sY[1]),
+                    Math.hypot(sX[0] - sX[1], sZ[0] - sZ[1]) || 1
+                  )
+                )
+              )
+            : 0;
+        const walkDirSign = dog.walkDir === -1 ? -1 : 1;
+
         // Rounded organic dachshund head perched forward of the collar
         _dummy.position.set(
           hx + sinY * 0.28 * dogScale,
           hy + 0.56 * dogScale + headBob,
           hz + cosY * 0.28 * dogScale
         );
-        _dummy.rotation.set(0, hyaw, _limbPose.pelvicRoll * 0.5);
+        _dummy.rotation.set(headPitch, hyaw, _limbPose.pelvicRoll * 0.5);
         _dummy.scale.set(dogScale, dogScale, dogScale);
         _dummy.updateMatrix();
         this.headMesh.setMatrixAt(headCount, _dummy.matrix);
@@ -1072,7 +1088,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             hy + 0.50 * dogScale + headBob,
             hz + cosY * 0.52 * dogScale
           );
-          _dummy.rotation.set(0, hyaw, 0);
+          _dummy.rotation.set(headPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.snoutMesh.setMatrixAt(snoutCount, _dummy.matrix);
@@ -1087,7 +1103,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             hy + 0.52 * dogScale + headBob,
             hz + cosY * 0.70 * dogScale
           );
-          _dummy.rotation.set(0, hyaw, 0);
+          _dummy.rotation.set(headPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.noseMesh.setMatrixAt(noseCount, _dummy.matrix);
@@ -1102,7 +1118,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             hy + 0.62 * dogScale + headBob,
             hz + rightZ * side * 0.14 * dogScale + cosY * 0.45 * dogScale
           );
-          _dummy.rotation.set(0, hyaw, 0);
+          _dummy.rotation.set(headPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.eyeMesh.setMatrixAt(eyeCount, _dummy.matrix);
@@ -1118,7 +1134,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             hy + 0.50 * dogScale + headBob,
             hz + rightZ * side * 0.26 * dogScale + cosY * 0.22 * dogScale
           );
-          _dummy.rotation.set(0, hyaw, side * (0.28 + earBounce));
+          _dummy.rotation.set(headPitch, hyaw, side * (0.28 + earBounce));
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.earMesh.setMatrixAt(earCount, _dummy.matrix);
@@ -1135,7 +1151,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             hy + 0.20 * dogScale * _limbPose.hipDropFactor,
             hz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale + cosY * 0.06 * dogScale
           );
-          _dummy.rotation.set(_limbPose.hipPitch, hyaw, 0);
+          _dummy.rotation.set(walkDirSign * _limbPose.hipPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
@@ -1144,6 +1160,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       }
 
       // Articulated 2-joint millipede legs for EVERY visible intermediate body segment (nodes 1..nodeCount-2, PR #76)
+      const segWalkDirSign = dog.walkDir === -1 ? -1 : 1;
       _scratchScale.setScalar(dogScale);
       for (let n = 1; n < nodeCount - 1; n++) {
         if (sY[n] <= SUBMERGED_Y_THRESHOLD) continue;
@@ -1174,7 +1191,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
               strideScale,
               _limbPose
             );
-            hipPitch = pose.hipPitch;
+            hipPitch = segWalkDirSign * pose.hipPitch;
             kneePitch = pose.kneePitch;
             anklePitch = pose.anklePitch;
           }
@@ -1238,7 +1255,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             ty + 0.20 * dogScale * _limbPose.hipDropFactor,
             tz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale
           );
-          _dummy.rotation.set(_limbPose.hipPitch, tyaw, 0);
+          _dummy.rotation.set(segWalkDirSign * _limbPose.hipPitch, tyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
