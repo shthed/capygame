@@ -166,6 +166,7 @@ import {
   CapytorioSausageDogSystem,
   type CapytorioDefenseTurretRef,
   type CapytorioSausageDog,
+  type CapytorioSausageDogStepContext,
 } from './capytorio/CapytorioSausageDogSystem';
 import {
   cloneCapytorioMapGenConfig,
@@ -1361,6 +1362,7 @@ export class CapytorioFactoryEngine {
   public freeBuildMode = false;
   public peacefulSausageDogs = false;
   public tutorialSausageDogPause = false;
+  public sausageDogsEnabled = true;
   public heroLocalX = 0;
   public heroLocalZ = 0;
   public readonly spilledItems: CapytorioSpilledItem[] = [];
@@ -1375,6 +1377,9 @@ export class CapytorioFactoryEngine {
     offsetZ: 0,
   };
   private readonly turretRefsScratch: CapytorioDefenseTurretRef[] = [];
+  private readonly turretRefPool: CapytorioDefenseTurretRef[] = [];
+  private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
+    Object.freeze({ booped: false, poppedItem: null });
   private readonly isTileSolidMachineFn = (gx: number, gz: number): boolean => {
     const m = this.occupancyGrid.get(tileKey(gx, gz));
     return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
@@ -1415,6 +1420,21 @@ export class CapytorioFactoryEngine {
     isTileWater: this.isTileWaterFn,
     isTileSolidMachine: this.isTileSolidMachineFn,
     sampleBeltPushAt: this.sampleBeltPushFn,
+    spawnFallenOrange: this.spawnFallenOrangeFn,
+  };
+  private readonly sausageDogStepCtx: CapytorioSausageDogStepContext = {
+    dt: 0,
+    peaceful: false,
+    tutorialPaused: false,
+    heroLocalX: 0,
+    heroLocalZ: 0,
+    spilledItems: this.spilledItems,
+    fallenTrees: this.fallenTrees,
+    turrets: this.turretRefsScratch,
+    isTileWater: this.isTileWaterFn,
+    isTileSolidMachine: this.isTileSolidMachineFn,
+    hasResourceAt: this.hasResourceAtFn,
+    removeSpilledItemByIndex: this.removeSpilledItemByIndexFn,
     spawnFallenOrange: this.spawnFallenOrangeFn,
   };
 
@@ -2102,12 +2122,16 @@ export class CapytorioFactoryEngine {
     localZ: number,
     radius: number = 2.8
   ): { booped: boolean; poppedItem: CapytorioItemId | null } {
+    if (!this.sausageDogsEnabled || this.sausageDogSystem.dogs.length === 0) {
+      return this.noBoopSummary;
+    }
     const res = this.sausageDogSystem.boopDogNear(
       localX,
       localZ,
       radius,
       this.spawnFallenOrangeFn
     );
+    if (!res.booped) return this.noBoopSummary;
     return { booped: res.booped, poppedItem: res.poppedItem };
   }
 
@@ -9572,9 +9596,17 @@ export class CapytorioFactoryEngine {
       stepFallenTrees(this.fallenTrees, dt, this.fallenTreeStepCallbacks);
     }
 
-    // Gather live Gun / Laser turrets into reusable scratch list (zero per-frame heap allocations)
+    if (!this.sausageDogsEnabled) {
+      if (this.sausageDogSystem.dogs.length > 0 || this.sausageDogSystem.kennels.length > 0) {
+        this.sausageDogSystem.reset();
+      }
+      return;
+    }
+
+    // Gather live Gun / Laser turrets into pooled scratch list (zero per-frame heap allocations)
     this.turretRefsScratch.length = 0;
     this.ensureMachineList();
+    let turretIdx = 0;
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
       if (m.variantItemId !== 'gun_turret' && m.variantItemId !== 'laser_turret') continue;
@@ -9583,33 +9615,37 @@ export class CapytorioFactoryEngine {
         m.variantItemId === 'laser_turret'
           ? (m.powerSatisfaction01 ?? this.powerEfficiency) >= 0.35
           : true;
-      this.turretRefsScratch.push({
-        id: m.id,
-        variantItemId: m.variantItemId,
-        lx: capytorioMachineCenterLocalX(m.gx, fp.width),
-        lz: capytorioMachineCenterLocalZ(m.gz, fp.height),
-        isPowered,
-        fireCooldownSec: 0,
-      });
+      let ref = this.turretRefPool[turretIdx];
+      if (!ref) {
+        ref = {
+          id: m.id,
+          variantItemId: m.variantItemId,
+          lx: 0,
+          lz: 0,
+          isPowered: true,
+          fireCooldownSec: 0,
+        };
+        this.turretRefPool.push(ref);
+      }
+      ref.id = m.id;
+      ref.variantItemId = m.variantItemId;
+      ref.lx = capytorioMachineCenterLocalX(m.gx, fp.width);
+      ref.lz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+      ref.isPowered = isPowered;
+      ref.fireCooldownSec = 0;
+      this.turretRefsScratch.push(ref);
+      turretIdx++;
     }
 
-    this.sausageDogSystem.step({
-      dt,
-      peaceful: this.peacefulSausageDogs,
-      tutorialPaused: this.tutorialSausageDogPause,
-      heroLocalX: this.heroLocalX,
-      heroLocalZ: this.heroLocalZ,
-      spilledItems: this.spilledItems,
-      fallenTrees: this.fallenTrees,
-      turrets: this.turretRefsScratch,
-      isTileWater: this.isTileWaterFn,
-      isTileSolidMachine: this.isTileSolidMachineFn,
-      hasResourceAt: this.hasResourceAtFn,
-      removeSpilledItemByIndex: this.removeSpilledItemByIndexFn,
-      spawnFallenOrange: this.spawnFallenOrangeFn,
-      onOrangeStolen: callbacks?.onOrangeStolen,
-      onDogBooped: callbacks?.onDogBooped,
-    });
+    const dogCtx = this.sausageDogStepCtx;
+    dogCtx.dt = dt;
+    dogCtx.peaceful = this.peacefulSausageDogs;
+    dogCtx.tutorialPaused = this.tutorialSausageDogPause;
+    dogCtx.heroLocalX = this.heroLocalX;
+    dogCtx.heroLocalZ = this.heroLocalZ;
+    dogCtx.onOrangeStolen = callbacks?.onOrangeStolen;
+    dogCtx.onDogBooped = callbacks?.onDogBooped;
+    this.sausageDogSystem.step(dogCtx);
   }
 
   private spawnSpilledItemFromBelt(
@@ -10783,6 +10819,7 @@ export class CapytorioFactoryEngine {
   }
 
   public hydrate(raw: CapytorioSerializedState): void {
+    this.sausageDogSystem.reset();
     hydrateCapytorioEngineState(this.serializerHost, raw);
   }
 }

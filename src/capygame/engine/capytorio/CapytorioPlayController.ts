@@ -212,7 +212,9 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevEngine.freeBuildMode;
           targetEngine.beltEndSpill = prevEngine.beltEndSpill;
           targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+          targetEngine.peacefulSausageDogs = prevEngine.peacefulSausageDogs;
         }
+        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         universe.registerSurface(planetId, targetEngine, true);
       } else {
         if (prevEngine && prevEngine !== targetEngine) {
@@ -221,7 +223,9 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevEngine.freeBuildMode;
           targetEngine.beltEndSpill = prevEngine.beltEndSpill;
           targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+          targetEngine.peacefulSausageDogs = prevEngine.peacefulSausageDogs;
         }
+        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         universe.switchActiveSurface(planetId);
       }
       this.host.capytorioEngine = universe.getActiveEngine();

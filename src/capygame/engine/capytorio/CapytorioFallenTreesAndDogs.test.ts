@@ -272,3 +272,24 @@ test('Peaceful Sausage Dogs setting and tutorial pause prevent Sausage Dogs from
   assert.notEqual(dog.state, 'chasing_orange', 'Peaceful mode stops Sausage Dogs from chasing oranges');
   assert.equal(dog.carriedItems.length, 0, 'Peaceful Sausage Dogs never steal fallen oranges');
 });
+
+test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and hydrate resets stale dogs cleanly', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.sausageDogsEnabled = false;
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(engine.sausageDogSystem.kennels.length, 0, 'Non-Nauvis surfaces do not spawn Nauvis Kennels');
+  assert.equal(engine.sausageDogSystem.dogs.length, 0, 'Non-Nauvis surfaces do not spawn Meadow Sausage Dogs');
+  assert.equal(engine.boopSausageDogNear(0, 0, 3).booped, false);
+
+  // Re-enable on Nauvis, spawn dogs, then hydrate a saved state and confirm dogs reset cleanly
+  engine.sausageDogsEnabled = true;
+  engine.step(0.05);
+  assert.ok(engine.sausageDogSystem.dogs.length >= 1);
+  const saved = engine.serialize();
+  engine.hydrate(saved);
+  assert.equal(engine.sausageDogSystem.dogs.length, 0, 'Hydrating a save resets transient Sausage Dogs');
+  assert.equal(engine.sausageDogSystem.kennels.length, 0, 'Hydrating a save resets transient Kennels');
+});

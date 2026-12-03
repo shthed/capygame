@@ -142,7 +142,21 @@ export interface CapytorioSausageDogStepContext {
 
 const _claimedOrangeUidsScratch = new Set<number>();
 const _treeMidScratch = { x: 0, z: 0 };
-const _kennelCellKeysScratch = new Set<string>();
+const _gaitOptionsScratch = {
+  hasWalkIntent: false,
+  isAirborne: false,
+  isSwimming: false,
+  strideRadius: 0.19,
+};
+const NO_BOOP_RESULT: {
+  booped: boolean;
+  poppedItem: CapytorioItemId | null;
+  dog: CapytorioSausageDog | null;
+} = Object.freeze({
+  booped: false,
+  poppedItem: null,
+  dog: null,
+});
 
 function hash2D(a: number, b: number): number {
   const n = Math.sin(a * 127.1 + b * 311.7 + 19.19) * 43758.5453123;
@@ -171,6 +185,8 @@ export class CapytorioSausageDogSystem {
   private nextKennelUid = 1;
   private nextDogUid = 1;
   private initialRingGenerated = false;
+  private lastKennelSectorCx = Number.NaN;
+  private lastKennelSectorCz = Number.NaN;
 
   public reset(): void {
     this.kennels.length = 0;
@@ -182,6 +198,8 @@ export class CapytorioSausageDogSystem {
     this.nextKennelUid = 1;
     this.nextDogUid = 1;
     this.initialRingGenerated = false;
+    this.lastKennelSectorCx = Number.NaN;
+    this.lastKennelSectorCz = Number.NaN;
   }
 
   /**
@@ -226,6 +244,11 @@ export class CapytorioSausageDogSystem {
     const sectorSize = 36;
     const scx = Math.floor(centerGx / sectorSize);
     const scz = Math.floor(centerGz / sectorSize);
+    if (scx === this.lastKennelSectorCx && scz === this.lastKennelSectorCz) {
+      return;
+    }
+    this.lastKennelSectorCx = scx;
+    this.lastKennelSectorCz = scz;
     for (let sx = scx - 1; sx <= scx + 1; sx++) {
       for (let sz = scz - 1; sz <= scz + 1; sz++) {
         if (this.kennels.length >= MAX_SAUSAGE_DOG_KENNELS) return;
@@ -398,7 +421,7 @@ export class CapytorioSausageDogSystem {
         best = d;
       }
     }
-    if (!best) return { booped: false, poppedItem: null, dog: null };
+    if (!best) return NO_BOOP_RESULT;
 
     const popped = this.popCarriedItemFromDog(best, localX, localZ, spawnFallenOrange);
     best.boopCooldownSec = 0.65;
@@ -829,12 +852,16 @@ export class CapytorioSausageDogSystem {
     dog.spineYaw[0] = dog.yaw;
 
     const disp = Math.hypot(dog.lx - prevHeadX, dog.lz - prevHeadZ);
-    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(dog.gaitPhase, disp, dt, {
-      hasWalkIntent: disp > 0.002,
-      isAirborne: dog.hopHeight > 0.08,
-      isSwimming: false,
-      strideRadius: 0.19,
-    });
+    _gaitOptionsScratch.hasWalkIntent = disp > 0.002;
+    _gaitOptionsScratch.isAirborne = dog.hopHeight > 0.08;
+    _gaitOptionsScratch.isSwimming = false;
+    _gaitOptionsScratch.strideRadius = 0.19;
+    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
+      dog.gaitPhase,
+      disp,
+      dt,
+      _gaitOptionsScratch
+    );
 
     solveBidirectionalSpinePass(
       dog.spineX,
@@ -851,7 +878,6 @@ export class CapytorioSausageDogSystem {
   }
 
   private stepTurretCounterplay(dt: number, ctx: CapytorioSausageDogStepContext): void {
-    _kennelCellKeysScratch.clear();
     for (let ti = 0; ti < ctx.turrets.length; ti++) {
       const turret = ctx.turrets[ti];
       const prevCd = this.turretCooldownByMachineId.get(turret.id) ?? 0;
