@@ -262,11 +262,11 @@ export interface StarterTutorialPlanResult {
   missingResources?: StarterResourceType[];
 }
 
-const UNIFIED_HUB_W = 16;
+const UNIFIED_HUB_W = 17;
 const UNIFIED_HUB_H = 15;
-const SPLIT_BLOCK_A_W = 16;
+const SPLIT_BLOCK_A_W = 17;
 const SPLIT_BLOCK_A_H = 9;
-const SPLIT_BLOCK_B_W = 16;
+const SPLIT_BLOCK_B_W = 17;
 const SPLIT_BLOCK_B_H = 7;
 const DEFAULT_SCAN_RADIUS = 148;
 
@@ -1537,10 +1537,8 @@ function detectExistingStarterHub(engine: CapytorioFactoryEngine): ExistingStart
     asm: CapytorioMachine,
     itemId: CapytorioItemId
   ): GridCoord | null => {
-    // 1. Direct eject or perimeter inserter -> chest / belt -> chest
+    // 1. Perimeter output inserter -> chest / belt -> chest (assemblers never auto-eject directly)
     const starts: GridCoord[] = [];
-    const eject = computeMachineFrontEjectTile(asm.gx, asm.gz, 3, 3, asm.dir);
-    starts.push({ gx: eject.targetGx, gz: eject.targetGz });
     for (let dx = -1; dx <= 3; dx++) {
       for (let dz = -1; dz <= 3; dz++) {
         const onEdge = (dx === -1 || dx === 3) !== (dz === -1 || dz === 3);
@@ -4959,13 +4957,13 @@ export function planStarterFactoryForEngine(
     gz: Math.round((ironAnchor.gz + copperAnchor.gz) * 0.5),
   };
 
-  // 4. Evaluate 8-symmetry (4 rotations x 2 mirrors) Unified 16x15 Hub sites
+  // 4. Evaluate 8-symmetry (4 rotations x 2 mirrors) Unified 17x15 Hub sites
   const unifiedSites = searchBoxSymmetrySites(
     engine,
     baseReserved,
     UNIFIED_HUB_W,
     UNIFIED_HUB_H,
-    [15, 0],
+    [16, 0],
     [0, 14],
     ironAnchor,
     copperAnchor,
@@ -5177,7 +5175,7 @@ export function planStarterFactoryForEngine(
     const hubReserved = new Set(baseReserved);
     reserveRect(hubReserved, sym.originGx, sym.originGz, sym.boxW, sym.boxH);
 
-    const ironGoal = transformHubPoint(sym, 15, 0);
+    const ironGoal = transformHubPoint(sym, 16, 0);
     const copperGoal = transformHubPoint(sym, 0, 14);
 
     // Gather up to 2 Iron pipeline candidates (adopted or scalable mining+smelting)
@@ -5308,15 +5306,15 @@ export function planStarterFactoryForEngine(
   }
 
   // 5. Automatic 2-Block Split Hub Fallback on cramped/watery seeds:
-  //    Block A (16x9): Iron Intake + Splitter + 3-Assembler Extendable Gear Line + Gear Splitter & Chest
-  //    Block B (16x7): Mall (Cable, Circuit, Inserter, Belt Assemblers) + Copper Intake
+  //    Block A (17x9): Iron Intake + Splitter + 3-Assembler Extendable Gear Line + Gear Splitter & Chest
+  //    Block B (17x7): Mall (Cable, Circuit, Inserter, Belt Assemblers + output Inserters) + Copper Intake
   if (!chosenUnifiedSym) {
     const sitesA = searchBoxSymmetrySites(
       engine,
       baseReserved,
       SPLIT_BLOCK_A_W,
       SPLIT_BLOCK_A_H,
-      [15, 0],
+      [16, 0],
       [12, 8],
       ironAnchor,
       copperAnchor,
@@ -5328,7 +5326,7 @@ export function planStarterFactoryForEngine(
       const resA = new Set(baseReserved);
       reserveRect(resA, symA.originGx, symA.originGz, symA.boxW, symA.boxH);
 
-      const ironGoalA = transformHubPoint(symA, 15, 0);
+      const ironGoalA = transformHubPoint(symA, 16, 0);
       let fePipe: SelectedPipeline | null = null;
       if (adoptedIronDirectArr) {
         if (!isDirectSmelterArrayAvailable(engine, resA, adoptedIronDirectArr)) continue;
@@ -5351,9 +5349,9 @@ export function planStarterFactoryForEngine(
         resA,
         SPLIT_BLOCK_B_W,
         SPLIT_BLOCK_B_H,
-        [15, 6],
+        [16, 6],
         [0, 6],
-        transformHubPoint(symA, 15, 8),
+        transformHubPoint(symA, 16, 8),
         copperAnchor,
         [midpoint, copperAnchor, { gx: 0, gz: 0 }]
       ).slice(0, 12);
@@ -5382,9 +5380,9 @@ export function planStarterFactoryForEngine(
         }
         reserveSelectedPipeline(resAB, cuPipe);
 
-        const ironOutA = transformHubPoint(symA, 15, 8);
+        const ironOutA = transformHubPoint(symA, 16, 8);
         const gearOutA = transformHubPoint(symA, 12, 8);
-        const ironInB = transformHubPoint(symB, 15, 6);
+        const ironInB = transformHubPoint(symB, 16, 6);
         const gearInB = transformHubPoint(symB, 8, 0);
 
         const blockForRoutes = new Set(resAB);
@@ -5511,7 +5509,7 @@ export function planStarterFactoryForEngine(
   const ironSplitterBuild = transformHubMachine(
     symA,
     'splitter',
-    14,
+    15,
     1,
     2,
     'Placing Iron plate bus Splitter',
@@ -5659,6 +5657,17 @@ export function planStarterFactoryForEngine(
     undefined,
     undefined,
     'This lower Splitter lane delivers Iron gear wheels directly beside the Transport belt and Inserter assemblers.'
+  );
+  const gearBeltBranchExtBuild = transformHubMachine(
+    symA,
+    'belt',
+    13,
+    8,
+    2,
+    'Extending Gear -> Belt feed belt',
+    undefined,
+    undefined,
+    'Carries Iron gear wheels one tile farther East so the Transport belt input inserter grabs cleanly while leaving room for the Inserter output chest.'
   );
   const gearChestInsBuild = transformHubMachine(
     symA,
@@ -5813,22 +5822,32 @@ export function planStarterFactoryForEngine(
     undefined,
     'Feeds Iron plates from the bottom Main Iron bus straight into the Inserter assembling machine.'
   );
+  const inserterOutInsBuild = mallMachine(
+    'inserter',
+    11,
+    11,
+    1,
+    'Placing Inserter output arm',
+    undefined,
+    undefined,
+    'Assembling machines hold finished items inside their output buffer until an Inserter extracts them into a storage or provider chest.'
+  );
   const inserterChestBuild = mallMachine(
     'chest',
-    9,
-    9,
-    0,
+    12,
+    11,
+    1,
     'Placing Inserter Iron chest',
     undefined,
     undefined,
-    'Collects automated Inserters right beside the assembler so expanding your factory later is effortless.'
+    'Collects automated Inserters extracted by our output Inserter so expanding your factory later is effortless.'
   );
 
   const beltAsmBuild = mallMachine(
     'assembler',
-    12,
+    13,
     10,
-    3,
+    0,
     'Placing Transport belt Assembling machine',
     'transport_belt',
     undefined,
@@ -5836,7 +5855,7 @@ export function planStarterFactoryForEngine(
   );
   const gearToBeltArm = mallMachine(
     'inserter',
-    12,
+    13,
     9,
     2,
     'Placing Iron gear wheel -> Belt Inserter',
@@ -5846,7 +5865,7 @@ export function planStarterFactoryForEngine(
   );
   const ironToBeltArm = mallMachine(
     'inserter',
-    13,
+    14,
     13,
     0,
     'Placing Iron plate -> Belt Inserter',
@@ -5854,11 +5873,21 @@ export function planStarterFactoryForEngine(
     undefined,
     'Pulls Iron plates from the bottom Main Iron bus to pair with Gears inside the Transport belt assembler.'
   );
+  const beltOutInsBuild = mallMachine(
+    'inserter',
+    15,
+    9,
+    0,
+    'Placing Transport belt output Inserter',
+    undefined,
+    undefined,
+    'Extracts finished Transport belts from the assembling machine output buffer and drops them cleanly into our pickup chest.'
+  );
   const beltChestBuild = mallMachine(
     'chest',
-    11,
-    11,
-    3,
+    15,
+    8,
+    0,
     'Placing Transport belt Iron chest',
     undefined,
     1,
@@ -5969,14 +5998,14 @@ export function planStarterFactoryForEngine(
     }
   }
 
-  // 2. Extendable Gear Line Input Belt directly off Splitter right-out (14, 2) -> (1, 2) (open at lx=0 for infinite extension!)
+  // 2. Extendable Gear Line Input Belt directly off Splitter right-out (15, 2) -> (1, 2) (open at lx=0 for infinite extension!)
   const gearInputBeltPoints: Array<[number, number]> = [];
-  for (let x = 14; x >= 1; x--) gearInputBeltPoints.push([x, 2]);
+  for (let x = 15; x >= 1; x--) gearInputBeltPoints.push([x, 2]);
   const gearInputBelt = buildStraightTransformedBelt(symA, gearInputBeltPoints);
   const gearInputFinalDir = transformHubDir(3, symA.rot, symA.mirrorX);
 
   // 3. Extendable Gear Line Output Belt (1, 8) -> (10, 8) into 50/50 Gear Bus Splitter at (11, 7..8).
-  //    Splitter South output (12, 8) feeds Transport belt assembler (Unified) or Block B gear bus (Split);
+  //    Splitter South output (12, 8) -> (13, 8) feeds Transport belt assembler (Unified) or Block B gear bus (Split);
   //    Splitter North output (12, 7) feeds Iron gear wheel Iron chest (14, 7).
   const gearOutputPts: Array<[number, number]> = [];
   for (let x = 1; x <= 10; x++) gearOutputPts.push([x, 8]);
@@ -5984,7 +6013,7 @@ export function planStarterFactoryForEngine(
   const gearOutputFinalDir = transformHubDir(1, symA.rot, symA.mirrorX);
   let gearSplitBranchBelt: GridCoord[] | null = null;
   let gearSplitBranchTunnels: PlannedTunnelPair[] = [];
-  let gearSplitBranchFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
+  let gearSplitBranchFinalDir = transformHubDir(2, symB.rot, symB.mirrorX);
   if (isSplitHub && chosenSplitGearLink) {
     const blockBGearBus = buildStraightTransformedBelt(symB, [
       [8, 0],
@@ -5992,26 +6021,27 @@ export function planStarterFactoryForEngine(
       [10, 0],
       [11, 0],
       [12, 0],
+      [13, 0],
     ]);
     gearSplitBranchBelt = concatBeltPaths(chosenSplitGearLink.path, blockBGearBus);
     gearSplitBranchTunnels = chosenSplitGearLink.tunnels;
-    gearSplitBranchFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
+    gearSplitBranchFinalDir = transformHubDir(2, symB.rot, symB.mirrorX);
   }
 
-  // 4. Main Iron Plate Bus: (15, 2) -> (15, 14) -> (5, 14) (or Block A -> link -> Block B)
+  // 4. Main Iron Plate Bus: (16, 2) -> (16, 14) -> (5, 14) (or Block A -> link -> Block B)
   let mainIronBusPath: GridCoord[];
   let mainIronBusTunnels: PlannedTunnelPair[] = [];
   const mainIronBusFinalDir = transformHubDir(0, symB.rot, symB.mirrorX);
   if (!isSplitHub) {
     const pts: Array<[number, number]> = [];
-    for (let z = 2; z <= 14; z++) pts.push([15, z]);
-    for (let x = 14; x >= 5; x--) pts.push([x, 14]);
+    for (let z = 2; z <= 14; z++) pts.push([16, z]);
+    for (let x = 15; x >= 5; x--) pts.push([x, 14]);
     mainIronBusPath = buildStraightTransformedBelt(symA, pts);
   } else {
     const legA: Array<[number, number]> = [];
-    for (let z = 2; z <= 8; z++) legA.push([15, z]);
+    for (let z = 2; z <= 8; z++) legA.push([16, z]);
     const legB: Array<[number, number]> = [];
-    for (let x = 15; x >= 5; x--) legB.push([x, 6]);
+    for (let x = 16; x >= 5; x--) legB.push([x, 6]);
     mainIronBusPath = concatBeltPaths(
       concatBeltPaths(buildStraightTransformedBelt(symA, legA), chosenSplitIronLink!.path),
       buildStraightTransformedBelt(symB, legB)
@@ -6057,7 +6087,7 @@ export function planStarterFactoryForEngine(
   const fallbackHubIronInsBuild = transformHubMachine(
     symA,
     'inserter',
-    13,
+    14,
     1,
     0,
     'Placing Iron plate chest Inserter',
@@ -6068,7 +6098,7 @@ export function planStarterFactoryForEngine(
   const fallbackHubIronChestBuild = transformHubMachine(
     symA,
     'chest',
-    13,
+    14,
     0,
     0,
     'Placing Iron plate Iron chest',
@@ -6786,7 +6816,7 @@ export function planStarterFactoryForEngine(
             finalDirOverride: gearSplitBranchFinalDir,
           },
         ]
-      : [gearBeltBranchBuild]),
+      : [gearBeltBranchBuild, gearBeltBranchExtBuild]),
   ];
 
   // --- Phase 5: Main Iron Plate Bus & Automate Transport belts ---
@@ -6803,6 +6833,7 @@ export function planStarterFactoryForEngine(
     beltAsmBuild,
     gearToBeltArm,
     ironToBeltArm,
+    beltOutInsBuild,
     beltChestBuild,
   ];
 
@@ -6816,10 +6847,11 @@ export function planStarterFactoryForEngine(
     ironToCircuitIns,
     circuitAsmBuild,
     circuitToInsArm,
-    // Station 3: Inserters + Iron chest
+    // Station 3: Inserters + output Inserter + Iron chest
     gearToInsArm,
     ironToInsArm,
     inserterAsmBuild,
+    inserterOutInsBuild,
     inserterChestBuild,
   ];
 

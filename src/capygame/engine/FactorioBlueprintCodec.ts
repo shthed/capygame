@@ -947,8 +947,8 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: 6, gz: -2, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 1, recipeId: 'electronic_circuit' },
   { gx: 7, gz: 1, toolId: 'inserter', baseType: 'inserter', dir: 0 },
 
-  // Electronic Circuit output line heading East & South -> 2x1 Splitter at (10,5) splits 50/50 to Inserter Assembler & Circuit Chest
-  { gx: 9, gz: -1, toolId: 'transport_belt', baseType: 'belt', dir: 1 },
+  // Electronic Circuit output Inserter (9,-1) -> belt heading South -> 2x1 Splitter at (10,5) splits 50/50 to Inserter Assembler & Circuit Chest
+  { gx: 9, gz: -1, toolId: 'inserter', baseType: 'inserter', dir: 1 },
   { gx: 10, gz: -1, toolId: 'transport_belt', baseType: 'belt', dir: 2 },
   { gx: 10, gz: 0, toolId: 'transport_belt', baseType: 'belt', dir: 2 },
   { gx: 10, gz: 1, toolId: 'transport_belt', baseType: 'belt', dir: 2 },
@@ -965,8 +965,9 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: 3, gz: 4, toolId: 'inserter', baseType: 'inserter', dir: 2 },
   { gx: 7, gz: 4, toolId: 'inserter', baseType: 'inserter', dir: 2 },
 
-  // Transport Belt Assembler -> Iron Chest (left)
-  { gx: -3, gz: 6, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
+  // Transport Belt Assembler -> Output Inserter (-3,6) -> Iron Chest (-4,6)
+  { gx: -4, gz: 6, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
+  { gx: -3, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 3 },
   { gx: -2, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 3, recipeId: 'transport_belt' },
 
   // Direct-insertion Iron gear wheel Assembler feeding both Belt & Inserter assemblers
@@ -974,10 +975,11 @@ const SAMPLE_STARTER_MALL_ABSOLUTE: readonly AbsoluteSampleEntry[] = [
   { gx: 2, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 1, recipeId: 'iron_gear_wheel' },
   { gx: 5, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 1 },
 
-  // Inserter Assembler -> Iron Chest (south), fed Electronic Circuits from (10,6)
+  // Inserter Assembler -> Output Inserter (7,8) -> Iron Chest (7,9), fed Electronic Circuits from (10,6)
   { gx: 6, gz: 5, toolId: 'assembling_machine_1', baseType: 'assembler', dir: 2, recipeId: 'inserter' },
   { gx: 9, gz: 6, toolId: 'inserter', baseType: 'inserter', dir: 3 },
-  { gx: 7, gz: 8, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
+  { gx: 7, gz: 8, toolId: 'inserter', baseType: 'inserter', dir: 2 },
+  { gx: 7, gz: 9, toolId: 'iron_chest', baseType: 'chest', dir: 0, chestSlotLimit: 4 },
 
   // 5. SW Coal Power Plant (covers coal around -5.5, 5.5 -> feeds 4 Steam Engines = 3.6 MW wired into the UFO Hub)
   { gx: -8, gz: 4, toolId: 'electric_mining_drill', baseType: 'drill', dir: 2 },
