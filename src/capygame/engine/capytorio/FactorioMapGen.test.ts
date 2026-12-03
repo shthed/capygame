@@ -412,7 +412,7 @@ test('CapytorioAdaptiveLod: full unrestricted view distance at healthy FPS, thro
   assert.equal(lod.enableTreeShadows, true);
 });
 
-test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fuels, v3 mapGen persistence, and legacy v1 save removal', () => {
+test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fuels, v3 mapGen persistence, and legacy v1 save removal', async () => {
   try {
     // Use high oil/uranium frequency seed so test locates both wells quickly without scanning 1M tiles
     const testCfg = createCapytorioMapPreset('rich_resources', 421337);
@@ -586,6 +586,89 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(savedV6.mapGen.seed, 654321);
     assert.equal(savedV6.mapGen.preset, 'rail_world');
     assert.ok(sanitizeCapytorioStateShallow(savedV6), 'Shallow guard accepts v6 saves');
+
+    // Sausage Dogs MapGen sanitization, equality & Factorio Map Exchange String round-trip
+    const dogCfgA = sanitizeCapytorioMapGenConfig({
+      ...customMap,
+      peacefulSausageDogs: true,
+      sausageDogKennelFrequency: 2.5,
+    });
+    assert.equal(dogCfgA.peacefulSausageDogs, true);
+    assert.equal(dogCfgA.sausageDogKennelFrequency, 2.5);
+    const dogCfgB = sanitizeCapytorioMapGenConfig({
+      ...customMap,
+      peacefulSausageDogs: false,
+      sausageDogKennelFrequency: 2.5,
+    });
+    assert.equal(areCapytorioMapGenConfigsEqual(dogCfgA, dogCfgB), false);
+    const dogCfgClamped = sanitizeCapytorioMapGenConfig({
+      ...customMap,
+      sausageDogKennelFrequency: 99,
+    });
+    assert.equal(dogCfgClamped.sausageDogKennelFrequency, 6);
+    const encodedDogs = await encodeFactorioMapExchangeString(dogCfgA);
+    const decodedDogs = await decodeFactorioMapExchangeString(encodedDogs);
+    assert.equal(decodedDogs.ok, true);
+    assert.equal(decodedDogs.config?.peacefulSausageDogs, true);
+    assert.ok(Math.abs((decodedDogs.config?.sausageDogKennelFrequency ?? 0) - 2.5) < 0.01);
+
+    // Lossless round-trip for { peacefulSausageDogs: false, sausageDogKennelFrequency: 0 }
+    const noKennelsNonPeaceful = createCapytorioMapPreset('default', 998877);
+    noKennelsNonPeaceful.preset = 'custom';
+    noKennelsNonPeaceful.peacefulSausageDogs = false;
+    noKennelsNonPeaceful.sausageDogKennelFrequency = 0;
+    const encodedNoKennels = await encodeFactorioMapExchangeString(noKennelsNonPeaceful);
+    const decodedNoKennels = await decodeFactorioMapExchangeString(encodedNoKennels);
+    assert.equal(decodedNoKennels.ok, true);
+    assert.equal(decodedNoKennels.config?.peacefulSausageDogs, false);
+    assert.equal(decodedNoKennels.config?.sausageDogKennelFrequency, 0);
+    assert.equal(
+      areCapytorioMapGenConfigsEqual(noKennelsNonPeaceful, decodedNoKennels.config!),
+      true,
+      '{ peacefulSausageDogs: false, sausageDogKennelFrequency: 0 } must round-trip losslessly'
+    );
+
+    // Factorio 2.0 exchange string with peaceful_mode=false, no_enemies_mode=true, and enemy-base={1,1,1}
+    const baseV2Cfg = createCapytorioMapPreset('default', 424242);
+    baseV2Cfg.preset = 'custom';
+    const baseV2Str = await encodeFactorioMapExchangeString(baseV2Cfg);
+    const baseV2Raw = zlib.inflateSync(Buffer.from(baseV2Str.slice(3, -3), 'base64'));
+    const baseV2Body = Buffer.from(baseV2Raw.subarray(0, baseV2Raw.length - 4));
+    const seedMarker = Buffer.alloc(4);
+    seedMarker.writeUInt32LE(424242, 0);
+    const seedOffset = baseV2Body.indexOf(seedMarker);
+    assert.ok(seedOffset >= 0, 'Located seed bytes in encoded Factorio 2.0 exchange string');
+    // Offset +40 = peaceful_mode (0=false), +41 = no_enemies_mode (1=true) while enemy-base control remains {1,1,1}
+    baseV2Body[seedOffset + 40] = 0;
+    baseV2Body[seedOffset + 41] = 1;
+    const patchedCrc = Buffer.alloc(4);
+    patchedCrc.writeUInt32LE(computeCrc32(baseV2Body), 0);
+    const patchedExchange = `>>>${zlib.deflateSync(Buffer.concat([baseV2Body, patchedCrc])).toString('base64')}<<<`;
+    const decodedPatched = await decodeFactorioMapExchangeString(patchedExchange);
+    assert.equal(decodedPatched.ok, true);
+    assert.equal(
+      decodedPatched.config?.peacefulSausageDogs,
+      false,
+      'no_enemies_mode=true must not flip peacefulSausageDogs to true when peaceful_mode=false'
+    );
+    assert.equal(
+      decodedPatched.config?.sausageDogKennelFrequency,
+      0,
+      'no_enemies_mode=true must override enemy-base frequency to 0'
+    );
+
+    // Strict === true sanitization rejects malformed truthy non-boolean values
+    for (const malformed of ['false', 'abc', 42, {}, []]) {
+      const sanitized = sanitizeCapytorioMapGenConfig({
+        ...customMap,
+        peacefulSausageDogs: malformed as unknown as boolean,
+      });
+      assert.equal(
+        sanitized.peacefulSausageDogs,
+        false,
+        `Malformed peacefulSausageDogs value ${JSON.stringify(malformed)} must sanitize to false`
+      );
+    }
 
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();

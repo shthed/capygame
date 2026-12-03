@@ -883,9 +883,9 @@ export class CapytorioSausageDogRenderer {
       this.tracerPositions[base + 4] = 0.55 * SAUSAGE_DOG_VISUAL_SCALE;
       this.tracerPositions[base + 5] = CAPYTORIO_WORLD_ORIGIN_Z + s.toLz;
 
-      const r = s.kind === 'laser' ? 1.0 : 1.0;
-      const g = s.kind === 'laser' ? 0.25 : 0.78;
-      const b = s.kind === 'laser' ? 0.3 : 0.24;
+      const r = 1.0;
+      const g = s.kind === 'laser' ? 0.25 : s.kind === 'flame' ? 0.45 : 0.78;
+      const b = s.kind === 'laser' ? 0.3 : s.kind === 'flame' ? 0.08 : 0.24;
       this.tracerColors[base + 0] = r;
       this.tracerColors[base + 1] = g;
       this.tracerColors[base + 2] = b;

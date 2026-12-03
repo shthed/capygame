@@ -46,6 +46,7 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'gate',
   'gun_turret',
   'laser_turret',
+  'flamethrower_turret',
   // Power generation
   'solar_panel',
   'accumulator',
@@ -113,6 +114,7 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'stone_wall' ||
     variantItemId === 'gate' ||
+    variantItemId === 'flamethrower_turret' ||
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
     variantItemId === 'pump' ||
@@ -766,6 +768,93 @@ export function buildDedicatedVariantModel(
       false
     );
     turret.add(crystal);
+
+    g.userData.turret = turret;
+    g.userData.isSentryTurret = true;
+    return true;
+  }
+
+  if (variantItemId === 'flamethrower_turret') {
+    // Native 2x3 (5.0m x 7.5m) pressurized oil perimeter turret facing North (-Z)
+    const baseFrame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_flamethrower_turret_base_2x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const deck = chamferedBox(4.2, 0.42, 6.2, 0.14);
+          deck.translate(0, 0.21, 0);
+          parts.push(deck);
+          // Rear lateral pipe manifolds at rear row (+Z) matching 2x3 fluidbox ports
+          const manifold = new THREE.CylinderGeometry(0.32, 0.32, 4.46, 10);
+          manifold.rotateZ(Math.PI * 0.5);
+          manifold.translate(0, 0.56, 2.35);
+          parts.push(manifold);
+          // Turret swivel ring at front-center
+          const ring = new THREE.CylinderGeometry(1.22, 1.44, 0.58, 12);
+          ring.translate(0, 0.7, -0.65);
+          parts.push(ring);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(baseFrame);
+
+    const oilTanks = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_flamethrower_turret_tanks_2x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const tx of [-1.05, 1.05]) {
+            const tank = new THREE.CylinderGeometry(0.68, 0.68, 1.95, 12);
+            tank.rotateX(Math.PI * 0.5);
+            tank.translate(tx, 1.12, 1.55);
+            parts.push(tank);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(oilTanks);
+
+    const turret = new THREE.Group();
+    turret.position.set(0, 1.0, -0.65);
+    g.add(turret);
+
+    const nozzleHousing = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_flamethrower_turret_head_2x3', () => {
+          const hood = chamferedBox(1.64, 0.96, 1.88, 0.16);
+          hood.translate(0, 0.48, 0.12);
+          return hood;
+        }),
+        accentMat
+      )
+    );
+    turret.add(nozzleHousing);
+    accentMeshes.push(nozzleHousing);
+
+    const projector = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_flamethrower_turret_nozzle_2x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const tube = new THREE.CylinderGeometry(0.22, 0.28, 2.15, 10);
+          tube.rotateX(Math.PI * 0.5);
+          tube.translate(0, 0.56, -1.35);
+          parts.push(tube);
+          const pilot = new THREE.CylinderGeometry(0.11, 0.11, 1.68, 8);
+          pilot.rotateX(Math.PI * 0.5);
+          pilot.translate(0, 0.26, -1.18);
+          parts.push(pilot);
+          const bell = new THREE.CylinderGeometry(0.36, 0.24, 0.34, 10);
+          bell.rotateX(Math.PI * 0.5);
+          bell.translate(0, 0.56, -2.42);
+          parts.push(bell);
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    turret.add(projector);
 
     g.userData.turret = turret;
     g.userData.isSentryTurret = true;

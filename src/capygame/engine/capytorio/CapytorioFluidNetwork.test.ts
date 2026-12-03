@@ -28,12 +28,14 @@ import {
 } from '../CapytorioFactoryEngine.ts';
 import { Capytorio3DRenderer } from '../CapytorioMeshBuilder.ts';
 import {
+  CapytorioFluidNetwork,
   getMachineFluidBoxTemplates,
   isValidOffshorePumpShoreline,
   oppositeFluidDir,
   portEdgeKey,
   resolveFluidHighlightColorHex,
   resolveOffshorePumpAutoDir,
+  type FluidMachineRef,
 } from './CapytorioFluidNetwork.ts';
 import { buildDedicatedVariantModel } from './CapytorioVariantModels.ts';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
@@ -534,6 +536,237 @@ test('Clean v6 save schema persists fluid levels/temperatures and cleanly discar
   const legacyV4 = { ...saved, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
   assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v6 save passes state guard');
+
+  // Flamethrower turret (2x3) accepts crude/heavy/light oil on its rear lateral passthrough ports and rejects water
+  const oilEngine = new CapytorioFactoryEngine();
+  oilEngine.resetToBlankStarterField();
+  oilEngine.addPocketItem('flamethrower_turret', 1);
+  oilEngine.addPocketItem('pipe', 2);
+  const pipeRes = oilEngine.placeMachine('pipe', 12, 12, 0);
+  assert.equal(pipeRes.ok, true);
+  oilEngine.ensureFluidNetworkSynced();
+  const oilPipeSeg = oilEngine.fluidNetwork.getPrimarySegmentIdForMachine(pipeRes.machine!.id);
+  oilEngine.fluidNetwork.pushFluidToSegment(oilPipeSeg, 'light_oil', 50, 25);
+  const turretRes = oilEngine.placeMachine('flamethrower_turret', 13, 10, 0); // rear-left port at (13, 12) faces West -> connects to pipe at (12, 12)
+  assert.equal(turretRes.ok, true, 'Flamethrower turret connects cleanly to light_oil pipe');
+  oilEngine.ensureFluidNetworkSynced();
+  assert.equal(
+    oilEngine.fluidNetwork.getPrimaryFluidIdForMachine(turretRes.machine!.id),
+    'light_oil',
+    'Flamethrower turret receives light_oil from connected pipe segment'
+  );
+  // Water pipe must fail fluid-mixing check for flamethrower_turret
+  const waterPipeRes = oilEngine.placeMachine('pipe', 18, 12, 0);
+  assert.equal(waterPipeRes.ok, true);
+  oilEngine.ensureFluidNetworkSynced();
+  const waterSeg = oilEngine.fluidNetwork.getPrimarySegmentIdForMachine(waterPipeRes.machine!.id);
+  oilEngine.fluidNetwork.pushFluidToSegment(waterSeg, 'water', 50, 15);
+  const waterMixCheck = oilEngine.fluidNetwork.checkFluidMixingForPlacement(
+    'chest',
+    'flamethrower_turret',
+    19,
+    10,
+    0
+  );
+  assert.equal(waterMixCheck.ok, false, 'Flamethrower turret must reject non-oil fluids like water');
+});
+
+test('Flamethrower turret allowedFluidIds enforced in reverse placement, bridge pipes, empty-pipe chains, underground bridges, and saved-fluid restore', () => {
+  // Scenario A: Empty flamethrower_turret placed first, then offshore_pump (water) or boiler (water port) adjacent
+  {
+    const net = new CapytorioFluidNetwork();
+    const turret: FluidMachineRef = {
+      id: 1,
+      type: 'chest',
+      variantItemId: 'flamethrower_turret',
+      gx: 10,
+      gz: 10,
+      dir: 0, // rear-left West port at (10,12) outDir=3, rear-right East port at (11,12) outDir=1
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: null, amount: 0, temperature: 15 }],
+    };
+    net.rebuild([turret]);
+    // offshore_pump at (9,12) facing East (dir=1) outputs East into turret West port (10,12)
+    const pumpCheck = net.checkFluidMixingForPlacement('chest', 'offshore_pump', 9, 12, 1);
+    assert.equal(
+      pumpCheck.ok,
+      false,
+      'offshore_pump (water) placed adjacent to empty flamethrower_turret must be rejected'
+    );
+    // boiler (3x2) at (7,11) dir=0 has water passthrough port on East edge (9,12) outDir=1 -> faces turret West port (10,12)
+    const boilerCheck = net.checkFluidMixingForPlacement('generator', 'boiler', 7, 11, 0);
+    assert.equal(
+      boilerCheck.ok,
+      false,
+      'boiler water port placed adjacent to empty flamethrower_turret must be rejected'
+    );
+    // Defense-in-depth: pushFluidToSegment rejects water on oil-only turret segment
+    const turretSegId = net.getPrimarySegmentIdForMachine(1);
+    assert.equal(net.pushFluidToSegment(turretSegId, 'water', 50, 15), 0);
+    assert.equal(net.getPrimaryFluidIdForMachine(1), null);
+    assert.ok(net.pushFluidToSegment(turretSegId, 'crude_oil', 50, 25) > 0);
+  }
+
+  // Scenario B: Empty flamethrower_turret + water-filled pipe, then bridging pipe placed between them (both sides!)
+  {
+    const net = new CapytorioFluidNetwork();
+    const turret: FluidMachineRef = {
+      id: 1,
+      type: 'chest',
+      variantItemId: 'flamethrower_turret',
+      gx: 10,
+      gz: 10,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: null, amount: 0, temperature: 15 }],
+    };
+    const waterPipeWest: FluidMachineRef = {
+      id: 2,
+      type: 'chest',
+      variantItemId: 'pipe',
+      gx: 8,
+      gz: 12,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: 'water', amount: 80, temperature: 15 }],
+    };
+    const waterPipeEast: FluidMachineRef = {
+      id: 3,
+      type: 'chest',
+      variantItemId: 'pipe',
+      gx: 13,
+      gz: 12,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: 'water', amount: 80, temperature: 15 }],
+    };
+    net.rebuild([turret, waterPipeWest, waterPipeEast]);
+
+    // Bridging on West side (port East scans turret before port West scans waterPipeWest)
+    const bridgeWest = net.checkFluidMixingForPlacement('chest', 'pipe', 9, 12, 0);
+    assert.equal(
+      bridgeWest.ok,
+      false,
+      'Bridging pipe between water pipe (West) and empty flamethrower_turret (East) must be rejected'
+    );
+    // Bridging on East side (port West scans turret AFTER port East scans waterPipeEast)
+    const bridgeEast = net.checkFluidMixingForPlacement('chest', 'pipe', 12, 12, 0);
+    assert.equal(
+      bridgeEast.ok,
+      false,
+      'Bridging pipe between empty flamethrower_turret (West) and water pipe (East) must be rejected'
+    );
+  }
+
+  // Scenario C: Empty flamethrower_turret + empty pipe, then offshore_pump (water) at far end of empty pipe
+  // Also verifies underground pipe_to_ground bridging an empty turret segment to a water pipe is rejected
+  {
+    const net = new CapytorioFluidNetwork();
+    const turret: FluidMachineRef = {
+      id: 1,
+      type: 'chest',
+      variantItemId: 'flamethrower_turret',
+      gx: 10,
+      gz: 10,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: null, amount: 0, temperature: 15 }],
+    };
+    const emptyPipe: FluidMachineRef = {
+      id: 2,
+      type: 'chest',
+      variantItemId: 'pipe',
+      gx: 9,
+      gz: 12,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: null, amount: 0, temperature: 15 }],
+    };
+    const ugAtTurret: FluidMachineRef = {
+      id: 3,
+      type: 'chest',
+      variantItemId: 'pipe_to_ground',
+      gx: 12,
+      gz: 12,
+      dir: 1, // surface West connects to turret East port (11,12), tunnel East
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: null, amount: 0, temperature: 15 }],
+    };
+    const farWaterPipe: FluidMachineRef = {
+      id: 4,
+      type: 'chest',
+      variantItemId: 'pipe',
+      gx: 17,
+      gz: 12,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: 'water', amount: 80, temperature: 15 }],
+    };
+    net.rebuild([turret, emptyPipe, ugAtTurret, farWaterPipe]);
+
+    const pumpFarCheck = net.checkFluidMixingForPlacement('chest', 'offshore_pump', 8, 12, 1);
+    assert.equal(
+      pumpFarCheck.ok,
+      false,
+      'offshore_pump (water) at far end of empty pipe attached to flamethrower_turret must be rejected'
+    );
+
+    // Underground exit pipe_to_ground at (16,12) dir=3 connects surface East to water pipe (17,12) & tunnel West to ugAtTurret (12,12)
+    const ugBridgeCheck = net.checkFluidMixingForPlacement('chest', 'pipe_to_ground', 16, 12, 3);
+    assert.equal(
+      ugBridgeCheck.ok,
+      false,
+      'pipe_to_ground bridging water pipe to empty flamethrower_turret segment must be rejected'
+    );
+
+    // Even if rebuild() + step() is forced with an offshore_pump attached, turret must NEVER receive water
+    const forcedPump: FluidMachineRef = {
+      id: 5,
+      type: 'chest',
+      variantItemId: 'offshore_pump',
+      gx: 8,
+      gz: 12,
+      dir: 1,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: 'water', amount: 0, temperature: 15 }],
+    };
+    net.rebuild([turret, emptyPipe, forcedPump]);
+    net.step(0.5, [turret, emptyPipe, forcedPump]);
+    net.syncFluidBoxesToMachines();
+    assert.notEqual(
+      net.getMachineBoxSegment(1, 0)?.fluidId,
+      'water',
+      'Forced rebuild/step with water pump must never contaminate flamethrower_turret segment'
+    );
+    assert.notEqual(
+      turret.fluidBoxes?.[0]?.fluidId,
+      'water',
+      'Forced rebuild/step must never write water into flamethrower_turret fluidBoxes'
+    );
+  }
+
+  // Scenario D: Hydrating a flamethrower_turret with bogus 'water' in fluidBoxes[0] ignores 'water' on rebuild()
+  {
+    const net = new CapytorioFluidNetwork();
+    const bogusTurret: FluidMachineRef = {
+      id: 1,
+      type: 'chest',
+      variantItemId: 'flamethrower_turret',
+      gx: 10,
+      gz: 10,
+      dir: 0,
+      fuelTimer: 0,
+      fluidBoxes: [{ fluidId: 'water', amount: 75, temperature: 15 }],
+    };
+    net.rebuild([bogusTurret]);
+    const seg = net.getMachineBoxSegment(1, 0);
+    assert.ok(seg);
+    assert.equal(seg!.fluidId, null, 'Bogus saved water must not be restored into flamethrower_turret segment');
+    assert.equal(seg!.amount, 0, 'Bogus saved water amount must be discarded on rebuild');
+    net.syncFluidBoxesToMachines();
+    assert.equal(bogusTurret.fluidBoxes?.[0]?.fluidId, null);
+    assert.equal(bogusTurret.fluidBoxes?.[0]?.amount, 0);
+  }
 });
 
 test('Smart drag hero follow preserves starting relative offset for straight-line drags and auto-paths around obstacles', () => {

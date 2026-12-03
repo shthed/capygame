@@ -95,6 +95,7 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   gate: 'gate',
   'gun-turret': 'gun_turret',
   'laser-turret': 'laser_turret',
+  'flamethrower-turret': 'flamethrower_turret',
   'rocket-silo': 'rocket_silo',
   pipe: 'pipe',
   'pipe-to-ground': 'pipe_to_ground',

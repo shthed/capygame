@@ -108,7 +108,8 @@ type TerrainSliderField =
   | 'auxScale'
   | 'auxBias'
   | 'treesFrequency'
-  | 'treesSize';
+  | 'treesSize'
+  | 'sausageDogKennelFrequency';
 
 export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = ({
   activeConfig,
@@ -825,6 +826,42 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               onChange={(v) => updateTerrainSliderField('treesSize', v)}
               onCommit={flushPendingSliderApply}
             />
+            <SliderRow
+              label="Sausage Dog Kennels"
+              valueText={formatPct(draft.sausageDogKennelFrequency ?? 1.0, true)}
+              hint="0% disables wild Kennels (Factorio no-enemies)"
+              min={0}
+              max={3.0}
+              step={0.1}
+              value={draft.sausageDogKennelFrequency ?? 1.0}
+              onChange={(v) => updateTerrainSliderField('sausageDogKennelFrequency', v)}
+              onCommit={flushPendingSliderApply}
+            />
+            <div className={`${FACTORIO_WELL} p-2 flex items-center justify-between gap-2`}>
+              <div>
+                <div className="text-[10px] font-mono text-[#e6e8ec]">Peaceful Sausage Dogs</div>
+                <div className="text-[9px] text-[#8e95a2]">
+                  Saved in Factorio Map Exchange String (peaceful_mode)
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="capytorio-worldgen-peaceful-dogs"
+                onClick={() => {
+                  const next = cloneCapytorioMapGenConfig(draftRef.current);
+                  next.peacefulSausageDogs = !(next.peacefulSausageDogs === true);
+                  next.preset = 'custom';
+                  commitOrStage(next, true);
+                }}
+                className={`px-2.5 py-1 text-[10px] font-mono uppercase rounded-[2px] border transition-colors ${
+                  draft.peacefulSausageDogs
+                    ? 'bg-[#e69138] border-[#f4b165] text-[#111317] font-bold'
+                    : 'bg-[#2a2c31] border-[#4b4f58] text-[#c5cad3] hover:bg-[#34373e]'
+                }`}
+              >
+                {draft.peacefulSausageDogs ? 'Peaceful' : 'Playful'}
+              </button>
+            </div>
           </div>
         )}
 
