@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.59.3] - 2026-12-03
+## [1.59.3] - 2026-12-03 ([#76](https://github.com/shthed/capygame/pull/76))
 
 - Gave every Capytorio Meadow Sausage Dog body segment its own pair of articulated walking legs and paws that ripple in a traveling millipede-style gait wave from chest to tail, matching the elongated Forest Sanctuary Capybara dachshund body as dogs grow longer carrying oranges. *(Est. ~4h by hand / ~10m AI)*
 
