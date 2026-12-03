@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import {
   CapytorioFactoryEngine,
+  MAX_CAPYTORIO_SPILLED_ITEMS,
 } from '../CapytorioFactoryEngine';
 import {
   CAPYTORIO_TILE_SIZE,
@@ -938,3 +939,45 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   assert.equal(dogSystem.getKennels().length, 0, 'sausageDogKennelFrequency=0 must spawn zero wild Kennels');
   assert.equal(dogSystem.getActiveDogs().length, 0, 'sausageDogKennelFrequency=0 must spawn zero Sausage Dogs');
 });
+
+test('spawnFallenOrange never evicts isProtectedRecovery items under MAX_CAPYTORIO_SPILLED_ITEMS flooding', () => {
+  // Case 1: Mixed settled protected item + unprotected spills at cap -> protected item survives
+  {
+    const engine = new CapytorioFactoryEngine();
+    assert.equal(engine.spawnProtectedRecoveryItem('iron_plate', 5, 5), true);
+    const protectedItem = engine.spilledItems.find((sp) => sp.isProtectedRecovery);
+    assert.ok(protectedItem);
+    protectedItem!.settled = true;
+    const protectedUid = protectedItem!.uid;
+
+    while (engine.spilledItems.length < MAX_CAPYTORIO_SPILLED_ITEMS) {
+      const sp = engine.spawnFallenOrange(10, 0.2, 10, 0, 0, 0, 0);
+      sp.settled = true;
+    }
+    assert.equal(engine.spilledItems.length, MAX_CAPYTORIO_SPILLED_ITEMS);
+
+    engine.spawnFallenOrange(12, 0.2, 12, 0, 0, 0, 0);
+    assert.equal(
+      engine.spilledItems.some((sp) => sp.uid === protectedUid && sp.isProtectedRecovery),
+      true,
+      'spawnFallenOrange must never evict a settled protected recovery item'
+    );
+  }
+
+  // Case 2: All MAX_CAPYTORIO_SPILLED_ITEMS slots are protected recovery items -> 0 protected items evicted
+  {
+    const engine = new CapytorioFactoryEngine();
+    for (let i = 0; i < MAX_CAPYTORIO_SPILLED_ITEMS; i++) {
+      assert.equal(engine.spawnProtectedRecoveryItem('copper_plate', 5 + (i % 5) * 0.2, 5), true);
+      engine.spilledItems[engine.spilledItems.length - 1].settled = true;
+    }
+    engine.spawnFallenOrange(15, 0.2, 15, 0, 0, 0, 0);
+    const protectedCount = engine.spilledItems.filter((sp) => sp.isProtectedRecovery).length;
+    assert.equal(
+      protectedCount,
+      MAX_CAPYTORIO_SPILLED_ITEMS,
+      'spawnFallenOrange must preserve 100% of protected recovery items even when at cap'
+    );
+  }
+});
+

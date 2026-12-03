@@ -4674,29 +4674,13 @@ export class CapytorioPlayController {
     const forceGhost = Boolean(origin.forceGhost || this.railGhostModeEnabled);
 
     if (!origin.moved || (startGx === endGx && startGz === endGz)) {
-      const snapped = engine.railPlanner.snapSinglePiece(
+      const preview = engine.railPlanner.planSinglePiece(
         startGx,
         startGz,
         origin.targetDir16 ?? engine.railDir16,
         elevated,
-        engine.railNetwork
+        ctx
       );
-      const blockedGround = !elevated && ctx.isTileBlockedGround(snapped.gx, snapped.gz);
-      const preview: CapytorioRailPlannerPreview = {
-        pieces: blockedGround ? [] : [snapped],
-        ramps: [],
-        supports: [],
-        missingItems: {},
-        valid: !blockedGround,
-        ...(blockedGround ? { reason: 'Blocked rail tile' } : {}),
-        startGx: snapped.gx,
-        startGz: snapped.gz,
-        endGx: snapped.gx,
-        endGz: snapped.gz,
-        startDir16: snapped.dir16,
-        endDir16: snapped.curveEndDir16 ?? snapped.dir16,
-        endElevated: snapped.elevated,
-      };
       engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(
         preview,
         forceGhost

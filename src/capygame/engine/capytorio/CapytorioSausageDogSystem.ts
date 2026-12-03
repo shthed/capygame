@@ -36,6 +36,8 @@ import {
 } from '../physics/QuadrupedGaitSolver';
 import {
   createCirclePushScratch,
+  HERO_COLLISION_RADIUS,
+  rangesOverlap3D,
   resolveCircleCirclePush,
   resolveCircleObbPush,
   type CirclePushScratch,
@@ -1054,7 +1056,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>,
     arrX: Float32Array,
     arrZ: Float32Array,
-    idx: number
+    idx: number,
+    enforceSolidTilePad: boolean = true
   ): void {
     const nx = curX + dx;
     const nz = curZ + dz;
@@ -1069,14 +1072,15 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const gzMin = Math.round((nz - pad) / DOG_TILE_SIZE);
     const gzMax = Math.round((nz + pad) / DOG_TILE_SIZE);
     if (
-      ctx.isTileSolidForDogs(gxMin, gzMin) ||
       ctx.isTileWater(gxMin, gzMin) ||
-      ctx.isTileSolidForDogs(gxMax, gzMin) ||
       ctx.isTileWater(gxMax, gzMin) ||
-      ctx.isTileSolidForDogs(gxMin, gzMax) ||
       ctx.isTileWater(gxMin, gzMax) ||
-      ctx.isTileSolidForDogs(gxMax, gzMax) ||
-      ctx.isTileWater(gxMax, gzMax)
+      ctx.isTileWater(gxMax, gzMax) ||
+      (enforceSolidTilePad &&
+        (ctx.isTileSolidForDogs(gxMin, gzMin) ||
+          ctx.isTileSolidForDogs(gxMax, gzMin) ||
+          ctx.isTileSolidForDogs(gxMin, gzMax) ||
+          ctx.isTileSolidForDogs(gxMax, gzMax)))
     ) {
       return;
     }
@@ -1271,9 +1275,46 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           }
         }
 
-        // 2b. Kennel OBB + Standing Trees + Felled Logs + UFO per spine node
+        // 2b. Hero 3D cylinder + Kennel OBB + Standing Trees + Felled Logs + UFO + Solid Machines per spine node
+        const checkHero = !ctx.heroInVehicle && Number.isFinite(ctx.heroLx) && Number.isFinite(ctx.heroLz);
+        const safeHeroLx = checkHero ? ctx.heroLx : 0;
+        const safeHeroLz = checkHero ? ctx.heroLz : 0;
+        const heroMinY = Number.isFinite(ctx.heroLy) ? (ctx.heroLy as number) : 0;
+        const heroMaxY = heroMinY + 1.55;
+        const heroRad =
+          Number.isFinite(ctx.heroRadius) && (ctx.heroRadius as number) > 0
+            ? (ctx.heroRadius as number)
+            : HERO_COLLISION_RADIUS;
+
         for (let n = 0; n < nodeCount; n++) {
           const rN = n === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+          if (checkHero) {
+            const dogMinY = Math.max(0, view.y[n]);
+            const dogMaxY = dogMinY + SAUSAGE_DOG_HEIGHT_M;
+            if (
+              rangesOverlap3D(dogMinY, dogMaxY, heroMinY, heroMaxY) &&
+              resolveCircleCirclePush(
+                view.x[n],
+                view.z[n],
+                rN,
+                safeHeroLx,
+                safeHeroLz,
+                heroRad,
+                _solidColScratch
+              )
+            ) {
+              this.tryApplySolidPush(
+                view.x[n],
+                view.z[n],
+                _solidColScratch.x - view.x[n],
+                _solidColScratch.z - view.z[n],
+                ctx,
+                view.x,
+                view.z,
+                n
+              );
+            }
+          }
           if (this.kennels.length > 0) {
             if (this.resolveCircleAgainstKennels(view.x[n], view.z[n], rN, _solidColScratch)) {
               view.x[n] = _solidColScratch.x;
@@ -1330,6 +1371,22 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
               view.x,
               view.z,
               n
+            );
+          }
+          if (
+            ctx.resolveSolidMachinePush &&
+            ctx.resolveSolidMachinePush(view.x[n], view.z[n], rN, _solidColScratch)
+          ) {
+            this.tryApplySolidPush(
+              view.x[n],
+              view.z[n],
+              _solidColScratch.x - view.x[n],
+              _solidColScratch.z - view.z[n],
+              ctx,
+              view.x,
+              view.z,
+              n,
+              false
             );
           }
         }

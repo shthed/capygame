@@ -531,6 +531,22 @@ function cloneSchedule(schedule: CapytorioTrainSchedule): CapytorioTrainSchedule
   };
 }
 
+function stripTemporaryStops(schedule: CapytorioTrainSchedule): CapytorioTrainSchedule {
+  const stops: CapytorioTrainScheduleStop[] = [];
+  for (let i = 0; i < schedule.stops.length; i++) {
+    const s = schedule.stops[i];
+    if (s.temporary === true) continue;
+    stops.push({
+      stationName: s.stationName,
+      waitConditions: s.waitConditions.map(cloneWaitCondition),
+    });
+  }
+  return {
+    stops,
+    interrupts: schedule.interrupts.map(cloneInterrupt),
+  };
+}
+
 function cloneCar(car: CapytorioRollingStockCarState): CapytorioRollingStockCarState {
   const out: CapytorioRollingStockCarState = {
     id: car.id,
@@ -1185,6 +1201,27 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     return { trainId: found.train.id, carId: found.car.id };
   }
 
+  public canLocomotiveAcceptFuel(
+    trainId: number,
+    carId: number,
+    itemId: CapytorioItemId
+  ): boolean {
+    if (!isCapytorioChemicalFuelItem(itemId)) return false;
+    const train = this.trainById.get(trainId);
+    if (!train) return false;
+    const car = findCarByIdAndKind(train, carId, 'locomotive');
+    if (!car) return false;
+    const stackSize = Math.max(1, getCapytorioItemStackSize(itemId));
+    const maxCap = stackSize * 3; // 3 fuel slots
+    const inv = car.fuelInventory;
+    if (!inv) return maxCap > 0;
+    let used = 0;
+    for (const k in inv) {
+      used += inv[k as CapytorioItemId] ?? 0;
+    }
+    return used < maxCap;
+  }
+
   public insertFuelIntoLocomotive(
     trainId: number,
     carId: number,
@@ -1308,6 +1345,26 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!train || !Number.isFinite(throttle)) return false;
     train.manualThrottle = Math.max(-1, Math.min(1, throttle));
     return true;
+  }
+
+  /**
+   * Zero-allocation pre-check mirroring `insertIntoCargoWagon` so inserters never deadlock
+   * grabbing items rejected by red-bar `cargoSlotLimit`, `cargoSlotFilters`, or full stacks.
+   */
+  public canCargoWagonAcceptItem(
+    trainId: number,
+    carId: number,
+    itemId: CapytorioItemId
+  ): boolean {
+    const train = this.trainById.get(trainId);
+    if (!train) return false;
+    const car = findCarByIdAndKind(train, carId, 'cargo_wagon');
+    if (!car) return false;
+    const usableSlots = this.getUsableCargoSlots(car);
+    if (usableSlots <= 0) return false;
+    const stackSize = getCapytorioItemStackSize(itemId);
+    const filters = car.cargoSlotFilters ?? EMPTY_SLOT_FILTERS;
+    return this.computeMaxInsertableForItem(car, itemId, usableSlots, stackSize, filters) > 0;
   }
 
   /**
@@ -1565,22 +1622,60 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         this.trainRoutes.delete(train.id);
         this.reconcileParkedStateAfterScheduleChange(train);
       } else {
-        this.trainGroups.set(clean, cloneSchedule(train.schedule));
+        this.trainGroups.set(clean, stripTemporaryStops(train.schedule));
       }
     }
     return true;
   }
 
   public updateGroupSchedule(groupName: string, schedule: CapytorioTrainSchedule): boolean {
+    return this.syncGroupSchedule(groupName, schedule, undefined);
+  }
+
+  private syncGroupSchedule(
+    groupName: string,
+    schedule: CapytorioTrainSchedule,
+    sourceTrainId: number | undefined
+  ): boolean {
     const clean = groupName.trim();
     if (!clean || isReservedObjectKey(clean)) return false;
-    const cloned = cloneSchedule(schedule);
-    this.trainGroups.set(clean, cloned);
+    const canonical = stripTemporaryStops(schedule);
+    const inputHasTemporary = schedule.stops.some((s) => s.temporary === true);
+    this.trainGroups.set(clean, canonical);
     for (let i = 0; i < this.trains.length; i++) {
       const t = this.trains[i];
       if (t.groupName === clean) {
-        t.schedule = cloneSchedule(cloned);
-        if (t.currentStopIndex >= t.schedule.stops.length) {
+        const nextSchedule = cloneSchedule(canonical);
+        const preserveOwnTempStops =
+          sourceTrainId !== undefined
+            ? t.id !== sourceTrainId || inputHasTemporary
+            : inputHasTemporary;
+        const wasOnTempStop =
+          preserveOwnTempStops &&
+          t.currentStopIndex >= 0 &&
+          t.currentStopIndex < t.schedule.stops.length &&
+          t.schedule.stops[t.currentStopIndex]?.temporary === true;
+        let firstPreservedTempIdx = -1;
+        if (preserveOwnTempStops) {
+          for (let s = 0; s < t.schedule.stops.length; s++) {
+            const existingStop = t.schedule.stops[s];
+            if (existingStop.temporary === true) {
+              const insertAt = Math.max(0, Math.min(s, nextSchedule.stops.length));
+              nextSchedule.stops.splice(insertAt, 0, {
+                stationName: existingStop.stationName,
+                waitConditions: existingStop.waitConditions.map(cloneWaitCondition),
+                temporary: true,
+              });
+              if (firstPreservedTempIdx === -1) {
+                firstPreservedTempIdx = insertAt;
+              }
+            }
+          }
+        }
+        t.schedule = nextSchedule;
+        if (wasOnTempStop && firstPreservedTempIdx >= 0) {
+          t.currentStopIndex = firstPreservedTempIdx;
+        } else if (t.currentStopIndex >= t.schedule.stops.length) {
           t.currentStopIndex = 0;
         }
         this.trainRoutes.delete(t.id);
@@ -1594,7 +1689,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const train = this.trainById.get(trainId);
     if (!train) return false;
     if (train.groupName) {
-      return this.updateGroupSchedule(train.groupName, schedule);
+      return this.syncGroupSchedule(train.groupName, schedule, trainId);
     }
     train.schedule = cloneSchedule(schedule);
     if (train.currentStopIndex >= train.schedule.stops.length) {
@@ -1995,7 +2090,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         if (!cleanName || isReservedObjectKey(gName) || isReservedObjectKey(cleanName)) continue;
         const sched = rawGroups[gName];
         if (sched && typeof sched === 'object') {
-          this.trainGroups.set(cleanName, sanitizeSchedule(sched));
+          this.trainGroups.set(cleanName, stripTemporaryStops(sanitizeSchedule(sched)));
         }
       }
     }

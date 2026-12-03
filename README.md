@@ -20,7 +20,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
   - **Spore Lagoon**: Swim straight into the glowing northwest lagoon, gather plankton, and unlock visible 3D mutations like flippers, glide wings, and a bioluminescent tail.
   - **Number Stampede**: Steer your capybara herd down the southwest track through math gates to beat your herd record.
   - **Yuzu Mountain**: Climb the southeast obstacle course past rotating hammers, tilting see-saws, and bouncy launch pads to grab the Golden Crown and race your ghost replay.
-- **Capytorio**: A cozy 3D factory-automation sandbox aligned with Factorio 2.1.26 where you mine ore, harvest wood and bonus fresh oranges, lay transport belts, fluid pipelines, ground-level heat pipes, and electric grids, wire up inserters, drills, `3x3` electric furnaces, assemblers, nuclear reactors, combinators, roboport bots, recyclers, and labs, copy and paste blueprints, research `41+` technologies, and launch a Yuzu Rocket / UFO into orbit to fly between, orbit, and land on all five Space Age planets (`Nauvis`, `Vulcanus`, `Gleba`, `Fulgora`, and `Aquilo`).
+- **Capytorio**: A cozy 3D factory-automation sandbox aligned with Factorio 2.1.26 where you mine ore, harvest wood and bonus fresh oranges, lay transport belts, fluid pipelines, ground-level heat pipes, electric grids, and 16-direction ground or elevated railways, wire up inserters, drills, `3x3` electric furnaces, assemblers, nuclear reactors, combinators, roboport bots, recyclers, automated trains, drivable Cars/Tanks/Spidertrons, and labs, shoo playful non-lethal Meadow Sausage Dogs with boops or Gun/Laser/Flamethrower turrets, copy and paste blueprints, research `41+` technologies, and launch a Yuzu Rocket / UFO into orbit to fly between, orbit, and land on all five Space Age planets (`Nauvis`, `Vulcanus`, `Gleba`, `Fulgora`, and `Aquilo`).
 
 ## Privacy-First Saves & Optional Cloud Sync
 
@@ -98,7 +98,7 @@ Open `http://localhost:3000` in your browser.
 
 ```bash
 npm run lint                 # Strict TypeScript type-check
-npm run test:unit            # Deterministic unit tests (25 suites)
+npm run test:unit            # Deterministic unit tests (30 suites)
 npm run build                # Production bundle build into dist/
 npm run verify:playstore     # Manifest, asset, chunk budget, and cold-boot checks
 npm run test:game            # Headless Playwright 3D E2E suite

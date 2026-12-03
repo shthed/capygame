@@ -1427,10 +1427,14 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       return true;
     }
 
-    // Pass 1: Verify entire footprint is clear of water and solid buildings
+    // Pass 1: Verify entire footprint is clear of water, solid buildings, and (for Cars) standing wild trees
     for (let gx = minGx; gx <= maxGx; gx++) {
       for (let gz = minGz; gz <= maxGz; gz++) {
-        if (ctx.isTileWater(gx, gz) || ctx.isTileSolidBuilding(gx, gz)) {
+        if (
+          ctx.isTileWater(gx, gz) ||
+          ctx.isTileSolidBuilding(gx, gz) ||
+          (!clearsTrees && ctx.hasTreeAt(gx, gz))
+        ) {
           return true;
         }
       }

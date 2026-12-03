@@ -1986,6 +1986,13 @@ export const CapyGameView: React.FC = () => {
       onEmbarkVehicle: (vehicleId) => {
         const ok = managerRef.current?.getCapytorioController()?.embarkVehicle(vehicleId);
         if (ok) {
+          if (
+            typeof document !== 'undefined' &&
+            typeof HTMLButtonElement !== 'undefined' &&
+            document.activeElement instanceof HTMLButtonElement
+          ) {
+            document.activeElement.blur();
+          }
           showToast('Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit');
         } else {
           showToast('Move closer to board vehicle');
@@ -3558,6 +3565,10 @@ export const CapyGameView: React.FC = () => {
       const handleHashChange = () => {
         const mgr = managerRef.current;
         if (!mgr || typeof window === 'undefined') return;
+        if (NativeBridge.consumeSilentSentinelHashchange()) {
+          syncUrlHash(true);
+          return;
+        }
         const rawHash = window.location.hash;
         if (rawHash === lastSyncedUrlHashRef.current) return;
         const parsed = parseUrlHashRoute(rawHash);

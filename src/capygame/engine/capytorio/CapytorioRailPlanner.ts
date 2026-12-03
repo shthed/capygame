@@ -237,6 +237,111 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
     };
   }
 
+  public planSinglePiece(
+    gx: number,
+    gz: number,
+    preferredDir16: number,
+    elevated: boolean,
+    ctx: CapytorioRailPlannerContext
+  ): CapytorioRailPlannerPreview {
+    const snapped = this.snapSinglePiece(gx, gz, preferredDir16, elevated, ctx.railNetwork);
+    const outDir = snapped.curveEndDir16 ?? snapped.dir16;
+    const step = getDir16GridStep(outDir);
+    const endGx = snapped.gx + step.dgx;
+    const endGz = snapped.gz + step.dgz;
+
+    if (!elevated) {
+      const clearGround = isSegmentGroundClear(snapped.gx, snapped.gz, endGx, endGz, ctx);
+      if (!clearGround) {
+        return {
+          pieces: [],
+          ramps: [],
+          supports: [],
+          missingItems: {},
+          valid: false,
+          reason: 'Blocked rail tile',
+          startGx: snapped.gx,
+          startGz: snapped.gz,
+          endGx: snapped.gx,
+          endGz: snapped.gz,
+          startDir16: snapped.dir16,
+          endDir16: outDir,
+          endElevated: false,
+        };
+      }
+      return {
+        pieces: [snapped],
+        ramps: [],
+        supports: [],
+        missingItems: {},
+        valid: true,
+        startGx: snapped.gx,
+        startGz: snapped.gz,
+        endGx: snapped.gx,
+        endGz: snapped.gz,
+        startDir16: snapped.dir16,
+        endDir16: outDir,
+        endElevated: false,
+      };
+    }
+
+    if (!ctx.elevatedRailUnlocked) {
+      return {
+        pieces: [],
+        ramps: [],
+        supports: [],
+        missingItems: {},
+        valid: false,
+        reason: 'Research Elevated Rails first',
+        startGx: snapped.gx,
+        startGz: snapped.gz,
+        endGx: snapped.gx,
+        endGz: snapped.gz,
+        startDir16: snapped.dir16,
+        endDir16: outDir,
+        endElevated: true,
+      };
+    }
+
+    const supports: Array<{ gx: number; gz: number }> = [];
+    if (!ctx.railNetwork.isElevatedSpanSupported(snapped.gx, snapped.gz)) {
+      if (isSupportFootprintClear(snapped.gx, snapped.gz, ctx)) {
+        supports.push({ gx: snapped.gx, gz: snapped.gz });
+      } else {
+        return {
+          pieces: [],
+          ramps: [],
+          supports: [],
+          missingItems: {},
+          valid: false,
+          reason: 'Elevated rail needs a Rail support or Ramp within 14 tiles',
+          startGx: snapped.gx,
+          startGz: snapped.gz,
+          endGx: snapped.gx,
+          endGz: snapped.gz,
+          startDir16: snapped.dir16,
+          endDir16: outDir,
+          endElevated: true,
+        };
+      }
+    }
+
+    return {
+      pieces: [snapped],
+      ramps: [],
+      supports,
+      missingItems: {},
+      valid: true,
+      startGx: snapped.gx,
+      startGz: snapped.gz,
+      endGx: snapped.gx,
+      endGz: snapped.gz,
+      startDir16: snapped.dir16,
+      endDir16: outDir,
+      endElevated: true,
+    };
+  }
+
   public planPath(
     start: { gx: number; gz: number; dir16: number; elevated: boolean },
     target: { gx: number; gz: number; dir16?: number; elevated?: boolean },

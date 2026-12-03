@@ -3001,15 +3001,36 @@ export class CapytorioFactoryEngine {
     pickupGraceSec: number = 0.78
   ): CapytorioSpilledItem {
     if (this.spilledItems.length >= MAX_CAPYTORIO_SPILLED_ITEMS) {
-      // Evict oldest settled non-orange first so fallen oranges stay around for players & dogs
-      let evictIdx = 0;
+      // Never evict protected recovery items popped off Sausage Dogs; prefer oldest settled non-orange,
+      // then oldest settled unprotected spill, then oldest unprotected spill.
+      let evictIdx = -1;
       for (let i = 0; i < this.spilledItems.length; i++) {
-        if (this.spilledItems[i].settled && this.spilledItems[i].item !== 'orange') {
+        const sp = this.spilledItems[i];
+        if (!sp.isProtectedRecovery && sp.settled && sp.item !== 'orange') {
           evictIdx = i;
           break;
         }
       }
-      this.spilledItems.splice(evictIdx, 1);
+      if (evictIdx === -1) {
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          const sp = this.spilledItems[i];
+          if (!sp.isProtectedRecovery && sp.settled) {
+            evictIdx = i;
+            break;
+          }
+        }
+      }
+      if (evictIdx === -1) {
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          if (!this.spilledItems[i].isProtectedRecovery) {
+            evictIdx = i;
+            break;
+          }
+        }
+      }
+      if (evictIdx >= 0) {
+        this.spilledItems.splice(evictIdx, 1);
+      }
     }
     const uid = this.nextSpilledItemUid++;
     const item: CapytorioSpilledItem = {
@@ -3142,6 +3163,7 @@ export class CapytorioFactoryEngine {
         if (seen) continue;
         this.nearbyColMachinesScratch.push(m);
         const fp = this.getMachineFootprint(m);
+        const wallFullTile = m.variantItemId === 'stone_wall' || m.variantItemId === 'gate';
         computeCapytorioMachineWorldAabb(
           0,
           0,
@@ -3149,7 +3171,8 @@ export class CapytorioFactoryEngine {
           m.gz,
           fp.width,
           fp.height,
-          this.machineColAabbScratch
+          this.machineColAabbScratch,
+          wallFullTile ? 0 : undefined
         );
         if (
           resolveCircleRoundedAabbPush(
@@ -10933,15 +10956,15 @@ export class CapytorioFactoryEngine {
                   const candItem = srcM.beltItems[bi];
                   if (
                     this.doesInserterAllowItem(m, candItem.item) &&
-                    (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, candItem.item, dropFromGx, dropFromGz, true)
-                      : dstIsLandingPad
-                        ? this.canLandingPadAcceptItem()
-                        : dstCargoWagon
-                          ? true
-                          : dstLoco
-                            ? isCapytorioChemicalFuelItem(candItem.item)
-                            : false)
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      candItem.item,
+                      dropFromGx,
+                      dropFromGz
+                    )
                   ) {
                     if (candItem.uid === undefined) candItem.uid = this.nextBeltItemUid++;
                     m.targetBeltUid = candItem.uid;
@@ -10963,15 +10986,15 @@ export class CapytorioFactoryEngine {
                   if (
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
-                    (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                      : dstIsLandingPad
-                        ? this.canLandingPadAcceptItem()
-                        : dstCargoWagon
-                          ? true
-                          : dstLoco
-                            ? isCapytorioChemicalFuelItem(cand)
-                            : false)
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      cand,
+                      dropFromGx,
+                      dropFromGz
+                    )
                   ) {
                     m.targetBeltUid = undefined;
                     m.pickupLane = 0;
@@ -10989,16 +11012,16 @@ export class CapytorioFactoryEngine {
                 if (
                   (srcCargoWagon.car.cargoInventory[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? dstCargoWagon.train.id !== srcCargoWagon.train.id ||
-                          dstCargoWagon.car.id !== srcCargoWagon.car.id
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(cand)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz,
+                    srcCargoWagon
+                  )
                 ) {
                   m.targetBeltUid = undefined;
                   m.pickupLane = 0;
@@ -11015,15 +11038,15 @@ export class CapytorioFactoryEngine {
                 if (
                   (this.landingPadStorage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? true
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(cand)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz
+                  )
                 ) {
                   m.targetBeltUid = undefined;
                   m.pickupLane = 0;
@@ -11045,15 +11068,15 @@ export class CapytorioFactoryEngine {
                   Math.abs(sp.lx - srcCenterX) <= halfTile &&
                   Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                   this.doesInserterAllowItem(m, sp.item) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? true
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(sp.item)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    sp.item,
+                    dropFromGx,
+                    dropFromGz
+                  )
                 ) {
                   m.targetBeltUid = -sp.uid;
                   m.pickupLane = 0;
@@ -11094,15 +11117,15 @@ export class CapytorioFactoryEngine {
                     const candItem = srcM.beltItems[bi].item;
                     if (
                       this.doesInserterAllowItem(m, candItem) &&
-                      (dstTarget
-                        ? this.wouldMachineAccept(dstTarget, candItem, dropFromGx, dropFromGz, true)
-                        : dstIsLandingPad
-                          ? this.canLandingPadAcceptItem()
-                          : dstCargoWagon
-                            ? true
-                            : dstLoco
-                              ? isCapytorioChemicalFuelItem(candItem)
-                              : false)
+                      this.canInserterAcceptTargetItem(
+                        dstTarget,
+                        dstIsLandingPad,
+                        dstCargoWagon,
+                        dstLoco,
+                        candItem,
+                        dropFromGx,
+                        dropFromGz
+                      )
                     ) {
                       foundIdx = bi;
                       m.targetBeltUid = srcM.beltItems[bi].uid;
@@ -11114,15 +11137,15 @@ export class CapytorioFactoryEngine {
                   const bItem = srcM.beltItems[foundIdx];
                   if (
                     this.doesInserterAllowItem(m, bItem.item) &&
-                    (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, bItem.item, dropFromGx, dropFromGz, true)
-                      : dstIsLandingPad
-                        ? this.canLandingPadAcceptItem()
-                        : dstCargoWagon
-                          ? true
-                          : dstLoco
-                            ? isCapytorioChemicalFuelItem(bItem.item)
-                            : false)
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      bItem.item,
+                      dropFromGx,
+                      dropFromGz
+                    )
                   ) {
                     targetReady = true;
                     m.pickupLane = bItem.lane === 1 ? 1 : 0;
@@ -11157,15 +11180,15 @@ export class CapytorioFactoryEngine {
                   if (
                     (srcM.outputBuffer[cand] ?? 0) > 0 &&
                     this.doesInserterAllowItem(m, cand) &&
-                    (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                      : dstIsLandingPad
-                        ? this.canLandingPadAcceptItem()
-                        : dstCargoWagon
-                          ? true
-                          : dstLoco
-                            ? isCapytorioChemicalFuelItem(cand)
-                            : false)
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      cand,
+                      dropFromGx,
+                      dropFromGz
+                    )
                   ) {
                     targetReady = true;
                     if (shouldGrabNow) {
@@ -11185,16 +11208,16 @@ export class CapytorioFactoryEngine {
                 if (
                   (srcCargoWagon.car.cargoInventory[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? dstCargoWagon.train.id !== srcCargoWagon.train.id ||
-                          dstCargoWagon.car.id !== srcCargoWagon.car.id
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(cand)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz,
+                    srcCargoWagon
+                  )
                 ) {
                   targetReady = true;
                   if (shouldGrabNow) {
@@ -11220,15 +11243,15 @@ export class CapytorioFactoryEngine {
                 if (
                   (this.landingPadStorage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? true
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(cand)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz
+                  )
                 ) {
                   targetReady = true;
                   if (shouldGrabNow) {
@@ -11261,15 +11284,15 @@ export class CapytorioFactoryEngine {
                     Math.abs(sp.lx - srcCenterX) <= halfTile &&
                     Math.abs(sp.lz - srcCenterZ) <= halfTile &&
                     this.doesInserterAllowItem(m, sp.item) &&
-                    (dstTarget
-                      ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                      : dstIsLandingPad
-                        ? this.canLandingPadAcceptItem()
-                        : dstCargoWagon
-                          ? true
-                          : dstLoco
-                            ? isCapytorioChemicalFuelItem(sp.item)
-                            : false)
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      sp.item,
+                      dropFromGx,
+                      dropFromGz
+                    )
                   ) {
                     foundIdx = si;
                     m.targetBeltUid = -sp.uid;
@@ -11281,15 +11304,15 @@ export class CapytorioFactoryEngine {
                 const sp = this.spilledItems[foundIdx];
                 if (
                   this.doesInserterAllowItem(m, sp.item) &&
-                  (dstTarget
-                    ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                    : dstIsLandingPad
-                      ? this.canLandingPadAcceptItem()
-                      : dstCargoWagon
-                        ? true
-                        : dstLoco
-                          ? isCapytorioChemicalFuelItem(sp.item)
-                          : false)
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    sp.item,
+                    dropFromGx,
+                    dropFromGz
+                  )
                 ) {
                   targetReady = true;
                   const deltaX = sp.lx - m.gx * CAPYTORIO_TILE_SIZE;
@@ -11623,6 +11646,14 @@ export class CapytorioFactoryEngine {
           this.fluidNetwork.getMachineBoxSegment(m.id, 1) ??
           this.fluidNetwork.getMachineBoxSegment(m.id, 0);
         if (outSeg) {
+          const wagonFluidId = unloadWagon.car.fluidId ?? null;
+          if (
+            outSeg.allowedFluidIds &&
+            wagonFluidId &&
+            !outSeg.allowedFluidIds.includes(wagonFluidId)
+          ) {
+            continue;
+          }
           const free = Math.max(0, outSeg.capacity - outSeg.amount);
           if (free > 1e-4) {
             const res = rn.transferFluidWithWagon(
@@ -11636,17 +11667,66 @@ export class CapytorioFactoryEngine {
               this.fluidTransferScratch
             );
             if (res.transferred > 0 && res.fluidId) {
-              this.fluidNetwork.pushFluidToSegment(
+              const accepted = this.fluidNetwork.pushFluidToSegment(
                 outSeg.segmentId,
                 res.fluidId,
                 res.transferred,
                 res.temperatureC
               );
+              const unaccepted = res.transferred - accepted;
+              if (unaccepted > 1e-6) {
+                rn.transferFluidWithWagon(
+                  unloadWagon.train.id,
+                  unloadWagon.car.id,
+                  'load',
+                  res.fluidId,
+                  unaccepted,
+                  res.temperatureC,
+                  undefined,
+                  this.fluidTransferScratch
+                );
+              }
             }
           }
         }
       }
     }
+  }
+
+  private canInserterAcceptTargetItem(
+    dstTarget: CapytorioMachine | null | undefined,
+    dstIsLandingPad: boolean,
+    dstCargoWagon: CapytorioParkedWagonMatch | null,
+    dstLoco: CapytorioParkedLocomotiveMatch | null,
+    item: CapytorioItemId,
+    dropFromGx: number,
+    dropFromGz: number,
+    srcCargoWagon?: CapytorioParkedWagonMatch | null
+  ): boolean {
+    if (dstTarget) {
+      return this.wouldMachineAccept(dstTarget, item, dropFromGx, dropFromGz, true);
+    }
+    if (dstIsLandingPad) {
+      return this.canLandingPadAcceptItem();
+    }
+    if (dstCargoWagon) {
+      if (
+        srcCargoWagon &&
+        dstCargoWagon.train.id === srcCargoWagon.train.id &&
+        dstCargoWagon.car.id === srcCargoWagon.car.id
+      ) {
+        return false;
+      }
+      return this.railNetwork
+        ? this.railNetwork.canCargoWagonAcceptItem(dstCargoWagon.train.id, dstCargoWagon.car.id, item)
+        : false;
+    }
+    if (dstLoco) {
+      return this.railNetwork
+        ? this.railNetwork.canLocomotiveAcceptFuel(dstLoco.trainId, dstLoco.carId, item)
+        : false;
+    }
+    return false;
   }
 
   private stepTurretMachine(

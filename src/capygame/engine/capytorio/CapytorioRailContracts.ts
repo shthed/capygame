@@ -432,6 +432,7 @@ export interface CapytorioRailNetworkHandle {
     gz: number,
     out?: CapytorioParkedLocomotiveMatch
   ): CapytorioParkedLocomotiveMatch | null;
+  canCargoWagonAcceptItem(trainId: number, carId: number, itemId: CapytorioItemId): boolean;
   insertIntoCargoWagon(trainId: number, carId: number, itemId: CapytorioItemId, count: number): number;
   extractFromCargoWagon(
     trainId: number,
@@ -450,6 +451,7 @@ export interface CapytorioRailNetworkHandle {
     dtSec?: number,
     out?: CapytorioFluidTransferResult
   ): CapytorioFluidTransferResult;
+  canLocomotiveAcceptFuel(trainId: number, carId: number, itemId: CapytorioItemId): boolean;
   insertFuelIntoLocomotive(
     trainId: number,
     carId: number,
@@ -520,6 +522,13 @@ export interface CapytorioRailPlannerHandle {
     elevated: boolean,
     network: CapytorioRailNetworkHandle
   ): CapytorioRailPlannerPiece;
+  planSinglePiece(
+    gx: number,
+    gz: number,
+    preferredDir16: number,
+    elevated: boolean,
+    ctx: CapytorioRailPlannerContext
+  ): CapytorioRailPlannerPreview;
 }
 
 export interface CapytorioVehicleSystemHandle {

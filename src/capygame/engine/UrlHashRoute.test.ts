@@ -21,6 +21,7 @@ import {
   type LocationStorageBackend,
   type LocationStorageLike,
 } from './UrlHashRoute';
+import { NativeBridge } from '../../services/NativeBridge';
 
 function createMemoryStorage(): LocationStorageLike {
   const map = new Map<string, string>();
@@ -473,5 +474,109 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
       'public/privacy.html Section 2 must document capy_game_window_state_v1'
     );
   });
+
+  it('NativeBridge clears silent sentinel hashchange window when hash is unchanged and preserves it when hash changed', () => {
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const historyStack: Array<{ state: unknown; hash: string }> = [
+      { state: null, hash: '#forest' },
+      { state: null, hash: '#capytorio' },
+    ];
+    let stackIdx = 1;
+
+    const mockLocation = {
+      get hash(): string {
+        return historyStack[stackIdx].hash;
+      },
+      set hash(val: string) {
+        historyStack[stackIdx].hash = val;
+      },
+      get href(): string {
+        return `https://capyboop.com/${historyStack[stackIdx].hash}`;
+      },
+    };
+
+    const mockWindow = {
+      top: null as unknown,
+      self: null as unknown,
+      location: mockLocation,
+      history: {
+        get state(): unknown {
+          return historyStack[stackIdx].state;
+        },
+        pushState(state: unknown, _title: string, url?: string | URL | null) {
+          const hashMatch = typeof url === 'string' && url.includes('#') ? url.slice(url.indexOf('#')) : mockLocation.hash;
+          historyStack.splice(stackIdx + 1, historyStack.length - stackIdx - 1, {
+            state,
+            hash: hashMatch,
+          });
+          stackIdx = historyStack.length - 1;
+        },
+        replaceState(state: unknown, _title: string, url?: string | URL | null) {
+          const hashMatch = typeof url === 'string' && url.includes('#') ? url.slice(url.indexOf('#')) : mockLocation.hash;
+          historyStack[stackIdx] = { state, hash: hashMatch };
+        },
+        back() {
+          if (stackIdx > 0) {
+            stackIdx--;
+            NativeBridge.dispatchPopStateForTest();
+          }
+        },
+      },
+    };
+    mockWindow.top = mockWindow;
+    mockWindow.self = mockWindow;
+
+    (globalThis as Record<string, unknown>).window = mockWindow;
+    NativeBridge.resetForTest();
+    try {
+      // Case A: Modal opens & closes on #capytorio without changing hash -> popstate sees unchanged hash
+      // and clears silent window immediately so an immediate real browser Back (#capytorio -> #forest) is NOT swallowed.
+      NativeBridge.setBackModalOpen(true, () => {});
+      assert.equal(NativeBridge.hasActiveBackSentinel(), true);
+      NativeBridge.setBackModalOpen(false);
+      assert.equal(NativeBridge.hasActiveBackSentinel(), false);
+      assert.equal(mockLocation.hash, '#capytorio');
+
+      // Immediate real browser Back within 300ms (#capytorio -> #forest)
+      mockWindow.history.back();
+      assert.equal(mockLocation.hash, '#forest');
+      assert.equal(
+        NativeBridge.consumeSilentSentinelHashchange(),
+        false,
+        'Real browser Back after hash-unchanged modal close must NOT be swallowed by stale 300ms sentinel window'
+      );
+
+      // Case B: Modal opens on #zoom,30.0, user switches mode to #forest (replaceState), then modal closes ->
+      // history.back() pops sentinel to #zoom,30.0 (!== #forest), so consumeSilentSentinelHashchange() returns true once.
+      historyStack.length = 0;
+      historyStack.push({ state: null, hash: '#zoom,30.0' });
+      stackIdx = 0;
+      NativeBridge.setBackModalOpen(true, () => {});
+      assert.equal(NativeBridge.hasActiveBackSentinel(), true);
+      mockWindow.history.replaceState(mockWindow.history.state, '', 'https://capyboop.com/#forest');
+      assert.equal(mockLocation.hash, '#forest');
+
+      NativeBridge.setBackModalOpen(false);
+      assert.equal(mockLocation.hash, '#zoom,30.0');
+      assert.equal(
+        NativeBridge.consumeSilentSentinelHashchange(),
+        true,
+        'Synthetic hashchange caused by popping sentinel after an in-modal mode switch MUST be absorbed once'
+      );
+      assert.equal(
+        NativeBridge.consumeSilentSentinelHashchange(),
+        false,
+        'Silent sentinel flag must clear after being consumed once'
+      );
+    } finally {
+      NativeBridge.resetForTest();
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  });
 });
+
 

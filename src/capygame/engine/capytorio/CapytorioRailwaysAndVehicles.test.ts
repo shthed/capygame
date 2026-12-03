@@ -3151,6 +3151,298 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
   renderer.dispose();
 });
 
+test('11. Inserters respect filtered/red-bar Cargo Wagons and full 3-slot Locomotives without deadlocking', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const railPlanner = new CapytorioRailPlanner();
+  const vehicleSystem = new CapytorioVehicleSystem();
+  const engine = new CapytorioFactoryEngine(null, { railNetwork, railPlanner, vehicleSystem });
+  engine.freeBuildMode = true;
+
+  // Lay ground East-West track at gz=10 and park a Cargo Wagon at (10, 10)
+  for (let gx = 4; gx <= 18; gx += 2) {
+    assert.ok(railNetwork.placeRail(gx, 10, 4, false));
+  }
+  const wagonTrain = railNetwork.placeRollingStock('cargo_wagon', 10, 10, false);
+  assert.ok(wagonTrain);
+  const wagonCar = wagonTrain!.cars[0];
+  assert.equal(railNetwork.setCargoWagonSlotLimit(wagonTrain!.id, wagonCar.id, 1), true);
+  assert.equal(railNetwork.setCargoWagonSlotFilter(wagonTrain!.id, wagonCar.id, 0, 'iron_ore'), true);
+
+  assert.equal(railNetwork.canCargoWagonAcceptItem(wagonTrain!.id, wagonCar.id, 'copper_ore'), false);
+  assert.equal(railNetwork.canCargoWagonAcceptItem(wagonTrain!.id, wagonCar.id, 'iron_ore'), true);
+
+  // Place powered fast inserter at (10, 12) facing North (dir=0) pulling from chest at (10, 13)
+  assert.equal(engine.placeMachine('substation', 10, 15, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 13, 15, 0).ok, true);
+  const chestRes = engine.placeMachine('wooden_chest', 10, 13, 0);
+  const insRes = engine.placeMachine('fast_inserter', 10, 12, 0);
+  assert.equal(chestRes.ok, true);
+  assert.equal(insRes.ok, true);
+  chestRes.machine!.outputBuffer.copper_ore = 5;
+  chestRes.machine!.outputBuffer.iron_ore = 5;
+
+  for (let i = 0; i < 120; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(
+    wagonCar.cargoInventory?.iron_ore ?? 0,
+    5,
+    'Inserter must skip disallowed copper_ore and load all 5 filtered iron_ore without deadlocking'
+  );
+  assert.equal(
+    chestRes.machine!.outputBuffer.copper_ore ?? 0,
+    5,
+    'Disallowed copper_ore must remain untouched in source chest'
+  );
+  assert.equal(insRes.machine!.holdingItem, null, 'Inserter must not deadlock holding rejected item');
+
+  // Fill the single red-bar slot to 50/50 iron_ore and add more iron_ore to chest -> must not grab 51st
+  assert.equal(railNetwork.insertIntoCargoWagon(wagonTrain!.id, wagonCar.id, 'iron_ore', 45), 45);
+  assert.equal(railNetwork.canCargoWagonAcceptItem(wagonTrain!.id, wagonCar.id, 'iron_ore'), false);
+  chestRes.machine!.outputBuffer.iron_ore = 5;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(wagonCar.cargoInventory?.iron_ore ?? 0, 50);
+  assert.equal(chestRes.machine!.outputBuffer.iron_ore ?? 0, 5);
+  assert.equal(insRes.machine!.holdingItem, null, 'Inserter must not grab when red-bar slot limit is full');
+
+  // Locomotive 3-slot fuel limit (150 coal): full locomotive must not cause inserter deadlock
+  for (let gx = 4; gx <= 18; gx += 2) {
+    assert.ok(railNetwork.placeRail(gx, 20, 4, false));
+  }
+  const locoTrain = railNetwork.placeRollingStock('locomotive', 10, 20, false);
+  assert.ok(locoTrain);
+  const locoCar = locoTrain!.cars[0];
+  assert.equal(railNetwork.canLocomotiveAcceptFuel(locoTrain!.id, locoCar.id, 'iron_ore'), false);
+  assert.equal(railNetwork.canLocomotiveAcceptFuel(locoTrain!.id, locoCar.id, 'coal'), true);
+  assert.equal(railNetwork.insertFuelIntoLocomotive(locoTrain!.id, locoCar.id, 'coal', 150), 150);
+  // Prime burner chamber so the idle locomotive does not consume 1 coal during the step window
+  locoCar.fuelEnergyRemainingMj = 4;
+  assert.equal(railNetwork.canLocomotiveAcceptFuel(locoTrain!.id, locoCar.id, 'coal'), false);
+
+  const fuelChestRes = engine.placeMachine('wooden_chest', 10, 23, 0);
+  const fuelInsRes = engine.placeMachine('fast_inserter', 10, 22, 0);
+  assert.equal(fuelChestRes.ok, true);
+  assert.equal(fuelInsRes.ok, true);
+  fuelChestRes.machine!.outputBuffer.coal = 5;
+
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(fuelChestRes.machine!.outputBuffer.coal ?? 0, 5, 'Inserter must not grab fuel when locomotive is full');
+  assert.equal(fuelInsRes.machine!.holdingItem, null, 'Inserter must not deadlock holding extra fuel');
+});
+
+test('12. Cars stop softly on standing wild trees while Tanks clear them into trunk wood', () => {
+  // Car stops on standing wild trees at gz <= -1
+  {
+    const vs = new CapytorioVehicleSystem();
+    const car = vs.placeVehicle('car', 0, 0, 0);
+    assert.ok(car);
+    vs.insertFuel(car!.id, 'coal', 10);
+    assert.equal(vs.embark(car!.id, 0, 0), true);
+
+    let harvestCalled = 0;
+    const ctx = defaultVehicleStepCtx({
+      moveZ: -1,
+      hasTreeAt: (_gx, gz) => gz <= -1,
+      harvestTreeAt: () => {
+        harvestCalled++;
+        return true;
+      },
+    });
+    for (let i = 0; i < 40; i++) {
+      vs.step(0.05, ctx);
+    }
+    assert.equal(harvestCalled, 0, 'Car must never clear standing wild trees');
+    assert.ok(
+      car!.lz > -2.5,
+      `Car must stop before solid standing wild tree wall at gz=-1 (got lz=${car!.lz.toFixed(2)}m)`
+    );
+  }
+
+  // Tank continues clearing standing wild trees cleanly
+  {
+    const vs = new CapytorioVehicleSystem();
+    const tank = vs.placeVehicle('tank', 0, 0, 0);
+    assert.ok(tank);
+    vs.insertFuel(tank!.id, 'coal', 10);
+    assert.equal(vs.embark(tank!.id, 0, 0), true);
+
+    const cleared = new Set<string>();
+    const ctx = defaultVehicleStepCtx({
+      moveZ: -1,
+      hasTreeAt: (gx, gz) => gz <= -1 && !cleared.has(`${gx},${gz}`),
+      harvestTreeAt: (gx, gz) => {
+        const k = `${gx},${gz}`;
+        if (cleared.has(k)) return false;
+        cleared.add(k);
+        return true;
+      },
+    });
+    for (let i = 0; i < 40; i++) {
+      vs.step(0.05, ctx);
+    }
+    assert.ok(cleared.size > 0, 'Tank must clear standing wild trees along its path');
+    assert.ok((tank!.trunkInventory.wood ?? 0) >= cleared.size * 4);
+    assert.ok(tank!.lz < -5.0, `Tank must drive through cleared trees (got lz=${tank!.lz.toFixed(2)}m)`);
+  }
+});
+
+test('13. Single-click rail planner validates elevated span support/auto-pier and ground midpoint/endpoint tiles', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const railPlanner = new CapytorioRailPlanner();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork,
+    railPlanner,
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+
+  const dryCtx = {
+    railNetwork,
+    elevatedRailUnlocked: true,
+    freeBuildMode: false,
+    isTileBlockedGround: () => false,
+    isTileWater: () => false,
+  };
+
+  // A. Single-click elevated rail on dry tile with no nearby support auto-inserts a 3x3 support so ghosts build cleanly
+  const dryElev = railPlanner.planSinglePiece(20, 20, 4, true, dryCtx);
+  assert.equal(dryElev.valid, true);
+  assert.equal(dryElev.pieces.length, 1);
+  assert.equal(dryElev.supports.length, 1, 'Unsupported dry elevated click must auto-insert a 3x3 Rail support');
+  assert.deepEqual(dryElev.supports[0], { gx: 20, gz: 20 });
+
+  engine.addPocketItem('rail', 1);
+  engine.addPocketItem('rail_support', 1);
+  railNetwork.commitPlannerPreviewAsGhosts(dryElev);
+  const built = engine.buildRailGhosts();
+  assert.equal(built.builtSupports, 1);
+  assert.equal(built.builtRails, 1);
+  assert.equal(built.remaining, 0, 'Committed single-click elevated rail ghost must be 100% buildable');
+
+  // B. Single-click elevated rail over water with no support/ramp within 14 tiles must fail validation
+  const waterElev = railPlanner.planSinglePiece(80, 80, 4, true, {
+    ...dryCtx,
+    isTileWater: () => true,
+  });
+  assert.equal(waterElev.valid, false, 'Unsupported elevated rail over water must report valid: false');
+  assert.equal(waterElev.pieces.length, 0);
+  assert.match(waterElev.reason ?? '', /Rail support or Ramp within 14 tiles/);
+
+  // C. Single-click ground rail checks midpoint and forward endpoint in addition to start tile
+  const blockedMid = railPlanner.planSinglePiece(10, 10, 4, false, {
+    ...dryCtx,
+    isTileBlockedGround: (gx, gz) => gx === 11 && gz === 10,
+  });
+  assert.equal(blockedMid.valid, false, 'Ground single-click must reject blocked midpoint tile');
+  assert.equal(blockedMid.pieces.length, 0);
+
+  const blockedEnd = railPlanner.planSinglePiece(10, 10, 4, false, {
+    ...dryCtx,
+    isTileBlockedGround: (gx, gz) => gx === 12 && gz === 10,
+  });
+  assert.equal(blockedEnd.valid, false, 'Ground single-click must reject blocked forward endpoint tile');
+  assert.equal(blockedEnd.pieces.length, 0);
+});
+
+test('14. Train group schedule sync strips temporary interrupt stops and never leaks them to sibling trains', () => {
+  const rn = new CapytorioRailNetwork();
+  for (let gx = 0; gx <= 56; gx += 2) {
+    assert.ok(rn.placeRail(gx, 0, 4, false));
+  }
+  assert.ok(rn.placeTrainStop(6, 0, 4, 'A'));
+  assert.ok(rn.placeTrainStop(24, 0, 4, 'B'));
+  assert.ok(rn.placeTrainStop(44, 0, 4, 'Refuel'));
+
+  const t1 = rn.placeRollingStock('locomotive', 2, 0, false)!;
+  const t2 = rn.placeRollingStock('locomotive', 52, 0, false)!;
+  assert.ok(t1 && t2);
+
+  // Give t2 plenty of fuel (30 coal); give t1 low fuel (3 coal < 10) so only t1 triggers fuel_low interrupt
+  rn.insertFuelIntoLocomotive(t1.id, t1.cars[0].id, 'coal', 3);
+  rn.insertFuelIntoLocomotive(t2.id, t2.cars[0].id, 'coal', 30);
+  rn.setTrainGroup(t1.id, 'Haulers');
+  rn.setTrainGroup(t2.id, 'Haulers');
+  rn.updateGroupSchedule('Haulers', {
+    stops: [
+      { stationName: 'A', waitConditions: [{ type: 'time_passed', seconds: 0.1 }] },
+      { stationName: 'B', waitConditions: [{ type: 'time_passed', seconds: 5 }] },
+    ],
+    interrupts: [
+      {
+        id: 'intr_fuel',
+        name: 'Refuel Low',
+        triggerType: 'fuel_low',
+        threshold: 10,
+        targetStationPattern: 'Refuel',
+        waitConditions: [{ type: 'inactivity', seconds: 5 }],
+        enabled: true,
+      },
+    ],
+  });
+  rn.setTrainMode(t1.id, 'automatic');
+  rn.setTrainMode(t2.id, 'automatic');
+
+  for (let i = 0; i < 60; i++) {
+    rn.step(0.1, defaultRailStepCtx());
+    if (t1.schedule.stops.some((s) => s.temporary === true && s.stationName === 'Refuel')) {
+      break;
+    }
+  }
+  assert.equal(
+    t1.schedule.stops.some((s) => s.temporary === true && s.stationName === 'Refuel'),
+    true,
+    'Low-fuel t1 must trigger temporary Refuel interrupt stop'
+  );
+  assert.equal(
+    t2.schedule.stops.some((s) => s.temporary === true),
+    false,
+    'Fueled sibling t2 must not trigger fuel_low interrupt'
+  );
+
+  // Adding an interrupt on t1 syncs the group schedule without leaking t1's temporary Refuel stop to t2 or trainGroups
+  assert.equal(
+    rn.addTrainInterrupt(t1.id, {
+      id: 'intr_extra',
+      name: 'Extra Interrupt',
+      triggerType: 'destination_full_or_no_path',
+      targetStationPattern: 'A',
+      waitConditions: [{ type: 'time_passed', seconds: 2 }],
+      enabled: true,
+    }),
+    true
+  );
+
+  const canonicalGroup = rn.getTrainGroups().get('Haulers');
+  assert.ok(canonicalGroup);
+  assert.equal(
+    canonicalGroup!.stops.some((s) => s.temporary === true),
+    false,
+    'Canonical group schedule must never store temporary interrupt stops'
+  );
+  assert.equal(
+    t2.schedule.stops.some((s) => s.temporary === true),
+    false,
+    'Sibling train t2 must never receive t1 temporary interrupt stops during group sync'
+  );
+  assert.deepEqual(
+    t2.schedule.stops.map((s) => s.stationName),
+    ['A', 'B']
+  );
+  assert.equal(
+    t1.schedule.stops.some((s) => s.temporary === true && s.stationName === 'Refuel'),
+    true,
+    't1 must retain its own active temporary interrupt stop across group sync'
+  );
+  assert.equal(
+    t2.schedule.interrupts.some((intr) => intr.id === 'intr_extra'),
+    true,
+    'Sibling train t2 must still receive canonical interrupt rule updates'
+  );
+});
+
 
 
 

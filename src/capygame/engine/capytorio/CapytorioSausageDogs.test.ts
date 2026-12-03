@@ -31,14 +31,22 @@ import {
 } from './CapytorioTurretCombatMath';
 import {
   CapytorioSausageDogSystem,
+  computeSausageDogSpineNodeCount,
   kennelCenterLocal,
   kennelCenterTile,
   MAX_SAUSAGE_DOGS,
   MAX_SPINE_NODES,
+  SAUSAGE_DOG_BODY_RADIUS_M,
   SAUSAGE_DOG_BOOP_RANGE_TILES,
+  SAUSAGE_DOG_HEAD_RADIUS_M,
   SAUSAGE_DOG_KENNEL_FOOTPRINT,
   SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES,
+  SAUSAGE_DOG_SEG_SPACING_M,
 } from './CapytorioSausageDogSystem';
+import {
+  HERO_COLLISION_RADIUS,
+  createCirclePushScratch,
+} from '../SurfaceCollisionMath';
 import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
 import {
   CapytorioFactoryEngine,
@@ -3563,6 +3571,224 @@ test('25. Fallen-orange scent attraction prioritizes findNearestOrangeSource (32
     const dog = sys.getActiveDogs()[0];
     assert.ok(dog.lx < -2.0, `Expected dog without orange callback to move West toward belt snack, got lx=${dog.lx.toFixed(3)}`);
   }
+});
+
+test('26. PR #67 regression guard: Sausage Dog spine resolves solid walls/buildings and Capybara Hero 3D cylinder', () => {
+  const dogSystem = new CapytorioSausageDogSystem();
+  const engine = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystem });
+  engine.freeBuildMode = true;
+
+  // Subtest A: Solid stone_wall at gx=4, gz=0 (west face at x = 8.75m); dog head placed clipping at x = 8.65m
+  assert.equal(engine.placeMachine('stone_wall', 4, 0, 0).ok, true);
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 951,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 8.65,
+        ly: 0,
+        lz: 0,
+        yaw: Math.PI * 0.5,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 2,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate'],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  // Hero stands on far east side of the wall so dog tries to approach wall
+  engine.setHeroRuntimeState(20, 0, 0);
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05);
+  }
+  const wallDog = dogSystem.getActiveDogs()[0];
+  assert.ok(wallDog);
+  const wallWestFaceX = 4 * DOG_TILE_SIZE - DOG_TILE_SIZE * 0.5; // 8.75m
+  const wallClearance = wallWestFaceX - wallDog.lx;
+  assert.ok(
+    wallClearance >= SAUSAGE_DOG_HEAD_RADIUS_M - 0.05,
+    `Dog head must keep >= ${(SAUSAGE_DOG_HEAD_RADIUS_M - 0.05).toFixed(2)}m clearance from solid wall (got ${wallClearance.toFixed(3)}m at lx=${wallDog.lx.toFixed(3)})`
+  );
+  const scratch = createCirclePushScratch();
+  assert.equal(
+    engine.resolveSolidMachinePush(wallDog.lx, wallDog.lz, SAUSAGE_DOG_HEAD_RADIUS_M - 0.02, scratch),
+    false,
+    'Resolved dog head must not penetrate solid stone_wall collider'
+  );
+
+  // Subtest B: Grounded stationary Capybara Hero at (25, 0, 25) vs overlapping Sausage Dog spine
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 952,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 25.3,
+        ly: 0,
+        lz: 25.0,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 3,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'copper_plate'],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+  const heroDog = dogSystem.getActiveDogs()[0];
+  const heroDogView = dogSystem.getDogSpineViews(heroDog.id)!;
+  (heroDogView as { nodeCount: number }).nodeCount = computeSausageDogSpineNodeCount(2);
+  for (let n = 0; n < heroDogView.nodeCount; n++) {
+    heroDogView.x[n] = 25.2 + n * 0.1;
+    heroDogView.z[n] = 25.0;
+    heroDogView.y[n] = 0;
+  }
+  engine.setHeroRuntimeState(25.0, 25.0, 0);
+  for (let i = 0; i < 5; i++) {
+    engine.step(0.05);
+  }
+  const headHeroDist = Math.hypot(heroDogView.x[0] - 25.0, heroDogView.z[0] - 25.0);
+  const bodyHeroDist = Math.hypot(heroDogView.x[1] - 25.0, heroDogView.z[1] - 25.0);
+  assert.ok(
+    headHeroDist >= HERO_COLLISION_RADIUS + SAUSAGE_DOG_HEAD_RADIUS_M - 0.05,
+    `Dog head must stay outside grounded Hero 3D cylinder (got ${headHeroDist.toFixed(3)}m)`
+  );
+  assert.ok(
+    bodyHeroDist >= HERO_COLLISION_RADIUS + SAUSAGE_DOG_BODY_RADIUS_M - 0.05,
+    `Dog torso node must stay outside grounded Hero 3D cylinder (got ${bodyHeroDist.toFixed(3)}m)`
+  );
+
+  // Subtest C: Hero jumping high overhead (heroLy = 2.0m) does NOT push grounded dog
+  for (let n = 0; n < heroDogView.nodeCount; n++) {
+    heroDogView.x[n] = 25.0;
+    heroDogView.z[n] = 25.0 + n * SAUSAGE_DOG_SEG_SPACING_M;
+    heroDogView.y[n] = 0;
+  }
+  heroDog.lx = 25.0;
+  heroDog.lz = 25.0;
+  engine.setHeroRuntimeState(25.0, 25.0, 2.0);
+  engine.step(0.05);
+  assert.ok(
+    Math.hypot(heroDogView.x[0] - 25.0, heroDogView.z[0] - 25.0) < 0.8,
+    'Jumping hero overhead (heroLy=2.0m) must not collide horizontally with grounded dog'
+  );
+});
+
+test('27. PR #70 renderer splits above-ground runs during underground belt submersion without bridging the tunnel gap', () => {
+  const dogSystem = new CapytorioSausageDogSystem();
+  const stolen: CapytorioItemId[] = Array.from({ length: 10 }, () => 'iron_plate');
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 970,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'medium',
+        state: 'underground',
+        lx: 8.5,
+        ly: 0,
+        lz: 0,
+        yaw: Math.PI * 0.5,
+        gaitPhase: 0.4,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 11,
+        segmentHp: 60,
+        damageAccum: 0,
+        stolenItems: stolen,
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.25,
+    peacefulMode: false,
+  });
+
+  const dog = dogSystem.getActiveDogs()[0];
+  const view = dogSystem.getDogSpineViews(dog.id)!;
+  (view as { nodeCount: number }).nodeCount = 12;
+  // Emerged head run: nodes 0..3 at x = 8.5, 7.4, 6.3, 5.2 (y = 0)
+  // Submerged tunnel span: nodes 4..7 at x = 4.0, 3.0, 2.0, 1.0 (y = -0.9)
+  // Entering tail run: nodes 8..11 at x = 0.0, -1.1, -2.2, -3.3 (y = 0)
+  const xs = [8.5, 7.4, 6.3, 5.2, 4.0, 3.0, 2.0, 1.0, 0.0, -1.1, -2.2, -3.3];
+  const ys = [0, 0, 0, 0, -0.9, -0.9, -0.9, -0.9, 0, 0, 0, 0];
+  for (let i = 0; i < 12; i++) {
+    view.x[i] = xs[i];
+    view.y[i] = ys[i];
+    view.z[i] = 0;
+    view.yaw[i] = Math.PI * 0.5;
+  }
+
+  const renderer = new CapytorioSausageDogRenderer();
+  const writer: CapytorioSharedItemPoolWriter = {
+    pushItemInstance: () => {},
+  };
+
+  renderer.sync(dogSystem, writer, DOG_WORLD_ORIGIN_X, DOG_WORLD_ORIGIN_Z, 0.016, 1.0, true, 60);
+
+  const pool = (
+    renderer as unknown as {
+      bodyPool: Array<{
+        bodyMesh: THREE.Mesh;
+        bodyPositions: Float32Array;
+        bodyNormals: Float32Array;
+      }>;
+    }
+  ).bodyPool;
+  const visibleSlots = pool.filter((s) => s.bodyMesh.visible && s.bodyMesh.geometry.drawRange.count > 0);
+  assert.equal(
+    visibleSlots.length,
+    2,
+    `Split-submersion dog must render exactly 2 separate tube runs (emerged head + entering tail), got ${visibleSlots.length}`
+  );
+
+  // Verify ZERO drawn vertices span across the submerged tunnel gap (1.0m < localX < 4.0m)
+  let gapVerts = 0;
+  for (const slot of visibleSlots) {
+    const idxAttr = slot.bodyMesh.geometry.getIndex()!;
+    const drawCount = slot.bodyMesh.geometry.drawRange.count;
+    const pos = slot.bodyPositions;
+    for (let k = 0; k < drawCount; k++) {
+      const vi = idxAttr.getX(k);
+      const localX = pos[vi * 3] - DOG_WORLD_ORIGIN_X;
+      if (localX > 1.0 && localX < 4.0) {
+        gapVerts++;
+      }
+    }
+  }
+  assert.equal(
+    gapVerts,
+    0,
+    `Renderer must emit 0 above-ground tube vertices inside the submerged tunnel gap (got ${gapVerts})`
+  );
+
+  // Verify zero buffer reallocation across repeated syncs
+  const posRef0 = pool[0].bodyPositions;
+  const normRef0 = pool[0].bodyNormals;
+  renderer.sync(dogSystem, writer, DOG_WORLD_ORIGIN_X, DOG_WORLD_ORIGIN_Z, 0.016, 1.05, true, 60);
+  assert.equal(pool[0].bodyPositions, posRef0);
+  assert.equal(pool[0].bodyNormals, normRef0);
+
+  renderer.dispose();
 });
 
 

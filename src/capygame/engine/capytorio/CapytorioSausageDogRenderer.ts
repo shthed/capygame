@@ -41,6 +41,7 @@ import {
   SAUSAGE_DOG_VISUAL_SCALE,
 } from './CapytorioSausageDogSystem';
 
+const MAX_BODY_TUBE_SLOTS = MAX_SAUSAGE_DOGS * 2;
 const MAX_END_HUB_INSTANCES = MAX_SAUSAGE_DOGS * 2;
 const MAX_EAR_INSTANCES = MAX_SAUSAGE_DOGS * 2;
 const MAX_LEG_INSTANCES = MAX_SAUSAGE_DOGS * 4;
@@ -531,11 +532,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.legMesh = this.makeInstanced(legGeo, darkFurMat, MAX_LEG_INSTANCES, 'SausageDogLegs');
     this.tailMesh = this.makeInstanced(tailGeo, coatMat, MAX_SAUSAGE_DOGS, 'SausageDogTails', true);
 
-    // Pre-allocated smooth C1 cubic Hermite tubular body mesh pool (zero per-frame heap allocations)
+    // Pre-allocated smooth C1 cubic Hermite tubular body mesh pool (zero per-frame heap allocations;
+    // 2x slots allow split head + tail visible runs during underground-belt submersion without bridging gaps)
     const sharedTubeIndexAttr = new THREE.BufferAttribute(buildSausageDogTubeIndices(), 1);
     this.bodyPool = [];
     const bodyGeos: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < MAX_SAUSAGE_DOGS; i++) {
+    for (let i = 0; i < MAX_BODY_TUBE_SLOTS; i++) {
       const bodyPositions = new Float32Array(SAUSAGE_DOG_TUBE_MAX_VERTS * 3);
       const bodyNormals = new Float32Array(SAUSAGE_DOG_TUBE_MAX_VERTS * 3);
       const bodyPosAttr = new THREE.BufferAttribute(bodyPositions, 3);
@@ -778,7 +780,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       const coatHex = getTierCoatColorHex(dog.tier);
       _color.setHex(coatHex);
 
-      // Update continuous C1 cubic Hermite tubular body (filtering submerged nodes if in underground belt)
+      // Update continuous C1 cubic Hermite tubular body (splitting contiguous above-ground runs
+      // during underground-belt transit so tubes never bridge across submerged tunnel gaps)
       let anySubmerged = false;
       for (let i = 0; i < nodeCount; i++) {
         if (sY[i] <= SUBMERGED_Y_THRESHOLD) {
@@ -787,74 +790,105 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         }
       }
 
-      let tubeSpineX = sX;
-      let tubeSpineZ = sZ;
-      let tubeSpineYaw = sYaw;
-      let tubeNodeCount = nodeCount;
-      let baseSurfaceY = Math.max(0, sY[0]);
-
-      if (anySubmerged) {
-        let visCount = 0;
-        let firstSurfaceY = 0;
-        for (let i = 0; i < nodeCount; i++) {
-          if (sY[i] > SUBMERGED_Y_THRESHOLD) {
-            if (visCount === 0) firstSurfaceY = Math.max(0, sY[i]);
-            _visX[visCount] = sX[i];
-            _visZ[visCount] = sZ[i];
-            _visYaw[visCount] = sYaw[i];
-            visCount++;
-          }
-        }
-        tubeSpineX = _visX;
-        tubeSpineZ = _visZ;
-        tubeSpineYaw = _visYaw;
-        tubeNodeCount = visCount;
-        baseSurfaceY = firstSurfaceY;
-      }
-
-      const baseCenterY = baseSurfaceY + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
       let resolvedTailYaw = sYaw[nodeCount - 1];
       let hasTubeTangents = false;
+      const tierMat = this.tierCoatMaterials[dog.tier] ?? this.tierCoatMaterials.small;
 
-      if (bodyVisIdx < this.bodyPool.length) {
-        const bodySlot = this.bodyPool[bodyVisIdx];
-        bodySlot.bodyMesh.material = this.tierCoatMaterials[dog.tier] ?? this.tierCoatMaterials.small;
-
-        if (tubeNodeCount >= 2) {
-          const tubeRes = updateSmoothSausageBodyTube(
-            tubeSpineX,
-            tubeSpineZ,
-            tubeSpineYaw,
-            tubeNodeCount,
-            DOG_WORLD_ORIGIN_X,
-            DOG_WORLD_ORIGIN_Z,
-            baseCenterY,
-            bodyTubeRadius,
-            dog.gaitPhase,
-            dogScale,
-            bodySlot.bodyPositions,
-            bodySlot.bodyNormals,
-            anySubmerged ? undefined : _nodeTanXScratch,
-            anySubmerged ? undefined : _nodeTanZScratch,
-            _tubeResultScratch
-          );
-          if (tubeRes.indexCount > 0) {
-            bodySlot.bodyMesh.visible = true;
-            bodySlot.bodyPosAttr.needsUpdate = true;
-            bodySlot.bodyNormAttr.needsUpdate = true;
-            bodySlot.bodyMesh.geometry.setDrawRange(0, tubeRes.indexCount);
-            resolvedTailYaw = tubeRes.tailForwardYaw;
-            bodySlot.lastTailYaw = tubeRes.tailForwardYaw;
-            hasTubeTangents = !anySubmerged;
+      if (!anySubmerged) {
+        if (bodyVisIdx < this.bodyPool.length) {
+          const bodySlot = this.bodyPool[bodyVisIdx];
+          bodySlot.bodyMesh.material = tierMat;
+          const baseCenterY = Math.max(0, sY[0]) + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+          if (nodeCount >= 2) {
+            const tubeRes = updateSmoothSausageBodyTube(
+              sX,
+              sZ,
+              sYaw,
+              nodeCount,
+              DOG_WORLD_ORIGIN_X,
+              DOG_WORLD_ORIGIN_Z,
+              baseCenterY,
+              bodyTubeRadius,
+              dog.gaitPhase,
+              dogScale,
+              bodySlot.bodyPositions,
+              bodySlot.bodyNormals,
+              _nodeTanXScratch,
+              _nodeTanZScratch,
+              _tubeResultScratch
+            );
+            if (tubeRes.indexCount > 0) {
+              bodySlot.bodyMesh.visible = true;
+              bodySlot.bodyPosAttr.needsUpdate = true;
+              bodySlot.bodyNormAttr.needsUpdate = true;
+              bodySlot.bodyMesh.geometry.setDrawRange(0, tubeRes.indexCount);
+              resolvedTailYaw = tubeRes.tailForwardYaw;
+              bodySlot.lastTailYaw = tubeRes.tailForwardYaw;
+              hasTubeTangents = true;
+            } else {
+              bodySlot.bodyMesh.visible = false;
+              bodySlot.bodyMesh.geometry.setDrawRange(0, 0);
+            }
           } else {
             bodySlot.bodyMesh.visible = false;
             bodySlot.bodyMesh.geometry.setDrawRange(0, 0);
           }
-        } else {
-          bodySlot.bodyMesh.visible = false;
-          bodySlot.bodyMesh.geometry.setDrawRange(0, 0);
+          bodyVisIdx++;
         }
-        bodyVisIdx++;
+      } else {
+        let runIdx = 0;
+        while (runIdx < nodeCount) {
+          while (runIdx < nodeCount && sY[runIdx] <= SUBMERGED_Y_THRESHOLD) {
+            runIdx++;
+          }
+          if (runIdx >= nodeCount) break;
+          let runLen = 0;
+          const firstSurfaceY = Math.max(0, sY[runIdx]);
+          while (runIdx < nodeCount && sY[runIdx] > SUBMERGED_Y_THRESHOLD) {
+            _visX[runLen] = sX[runIdx];
+            _visZ[runLen] = sZ[runIdx];
+            _visYaw[runLen] = sYaw[runIdx];
+            runLen++;
+            runIdx++;
+          }
+          const runEnd = runIdx - 1;
+          if (runLen >= 2 && bodyVisIdx < this.bodyPool.length) {
+            const bodySlot = this.bodyPool[bodyVisIdx];
+            bodySlot.bodyMesh.material = tierMat;
+            const runCenterY = firstSurfaceY + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+            const tubeRes = updateSmoothSausageBodyTube(
+              _visX,
+              _visZ,
+              _visYaw,
+              runLen,
+              DOG_WORLD_ORIGIN_X,
+              DOG_WORLD_ORIGIN_Z,
+              runCenterY,
+              bodyTubeRadius,
+              dog.gaitPhase,
+              dogScale,
+              bodySlot.bodyPositions,
+              bodySlot.bodyNormals,
+              undefined,
+              undefined,
+              _tubeResultScratch
+            );
+            if (tubeRes.indexCount > 0) {
+              bodySlot.bodyMesh.visible = true;
+              bodySlot.bodyPosAttr.needsUpdate = true;
+              bodySlot.bodyNormAttr.needsUpdate = true;
+              bodySlot.bodyMesh.geometry.setDrawRange(0, tubeRes.indexCount);
+              if (runEnd === nodeCount - 1) {
+                resolvedTailYaw = tubeRes.tailForwardYaw;
+                bodySlot.lastTailYaw = tubeRes.tailForwardYaw;
+              }
+              bodyVisIdx++;
+            } else {
+              bodySlot.bodyMesh.visible = false;
+              bodySlot.bodyMesh.geometry.setDrawRange(0, 0);
+            }
+          }
+        }
       }
 
       // Head, snout, floppy ears, concentric chest hub & front legs (hidden while submerged)
