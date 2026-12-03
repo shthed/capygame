@@ -8,6 +8,14 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 - Completed non-lethal Meadow Sausage Dog factory raids with activity- and pollution-scaled evolution waves (`Small` through `Behemoth`), belt snacking and physical belt jamming, playful underground belt tunnel suction and `2x1` splitter squeeze-through, Wall channeling and automatic Gate logic, Gun, Laser, and Flamethrower turret counterplay, on-foot Capybara Boop/Shoo, a Free Build Mode `Spawn Raid` test button, and 100% protected dry-land recovery for popped stolen items. *(Est. ~1.5w by hand / ~30m AI)*
 - Upgraded Capytorio factory saves to schema `v7` (persisting railways, blueprint rail ghosts, articulated trains, vehicles, felled rolling trees, wild Kennels, and Sausage Dogs while keeping outer profile, Forest Games, and Infinite Zoom saves intact) and expanded automated verification to 30 deterministic unit suites plus full `390px` mobile Playwright 3D E2E coverage. *(Est. ~2d by hand / ~15m AI)*
 
+## [1.59.2] - 2026-12-03 ([#73](https://github.com/shthed/capygame/pull/73))
+
+- Fixed a Three.js environment lighting blur clipping warning during startup by keeping the prefiltered studio-and-sky reflection blur radius within the GPU's 20-sample Gaussian limit, preventing reflection banding artifacts and console noise. *(Est. ~1h by hand / ~5m AI)*
+
+## [1.59.1] - 2026-12-03 ([#71](https://github.com/shthed/capygame/pull/71))
+
+- Fixed Google Analytics 4 reporting by switching Consent Mode v2 to region-aware defaults that stay cookieless in the EEA, UK, and Switzerland while enabling first-party analytics elsewhere so live and standard dashboards populate without ad tracking or cookie banners. Added app-level event tagging, `?ga_debug=1` DebugView support, and updated the Privacy Policy and Settings disclosures. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.59.0] - 2026-12-03 ([#63](https://github.com/shthed/capygame/pull/63))
 
 - Added live 2x3 Flamethrower turrets with oil-only rear passthrough pipe connections (accepting Crude, Heavy, and Light oil while blocking water or steam in any placement order), swiveling projector nozzles, and directional fire-cone counterplay that pops stolen oranges off Meadow Sausage Dogs without hurting factory buildings. *(Est. ~3d by hand / ~20m AI)*

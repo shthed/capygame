@@ -23,6 +23,14 @@ export interface SynthesizedPbrMaterialMaps {
   ao: THREE.DataTexture;
 }
 
+/**
+ * Maximum unclipped Gaussian pre-blur sigma (in radians) for Three.js `PMREMGenerator.fromScene`
+ * at its default 256px base cube face size (`MAX_SAMPLES = 20`, `STANDARD_DEVIATIONS = 3`):
+ * `1 + Math.floor(3 * (0.04 / (Math.PI / (2 * 255)))) === 20 <= 20`.
+ * Values above ~0.041 (such as `0.06`, which requests 30 samples) clip and emit a console warning.
+ */
+export const STUDIO_IBL_PMREM_SIGMA_RADIANS = 0.04;
+
 // Periodic integer wrap so every synthesized DataTexture tiles seamlessly with zero UV seams
 function wrapCoord(v: number, period: number): number {
   const m = v % period;
@@ -737,7 +745,7 @@ export class PbrTextureSynthesizer {
       disposableMats.push(skyDomeMat);
       envScene.add(new THREE.Mesh(skyDomeGeo, skyDomeMat));
 
-      const rt = pmremGenerator.fromScene(envScene, 0.06);
+      const rt = pmremGenerator.fromScene(envScene, STUDIO_IBL_PMREM_SIGMA_RADIANS);
       return rt.texture;
     } catch {
       return null;

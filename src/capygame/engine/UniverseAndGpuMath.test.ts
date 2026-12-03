@@ -84,7 +84,10 @@ import {
 } from './gpu/FramePerformanceGovernor';
 import { PerformanceProfiler } from './gpu/PerformanceProfiler';
 import { AaaWorldVfxEngine } from './gpu/AaaWorldVfxEngine';
-import { PbrTextureSynthesizer } from './gpu/PbrTextureSynthesizer';
+import {
+  PbrTextureSynthesizer,
+  STUDIO_IBL_PMREM_SIGMA_RADIANS,
+} from './gpu/PbrTextureSynthesizer';
 import { disposeObject3DTree } from './gpu/ThreeDisposal';
 import { createSpacetimeManifoldMaterial } from './UniverseShaders';
 import {
@@ -778,6 +781,51 @@ test('PbrTextureSynthesizer packs roughness (G) and AO (R/B) into one shared ORM
   } finally {
     PbrTextureSynthesizer.setLeanTextureMode(false);
     PbrTextureSynthesizer.clearSurfaceCache();
+  }
+});
+
+test('PbrTextureSynthesizer Studio+Sky PMREM sigma stays within Three.js 20-sample Gaussian blur limit', () => {
+  // Matches Three.js PMREMGenerator._blur() at default 256px face size (MAX_SAMPLES=20, STANDARD_DEVIATIONS=3)
+  const defaultFaceSize = 256;
+  const maxSamples = 20;
+  const standardDeviations = 3;
+  const radiansPerPixel = Math.PI / (2 * (defaultFaceSize - 1));
+  const requestedSamples =
+    1 + Math.floor(standardDeviations * (STUDIO_IBL_PMREM_SIGMA_RADIANS / radiansPerPixel));
+
+  assert.ok(STUDIO_IBL_PMREM_SIGMA_RADIANS > 0, 'PMREM sigma should remain positive for soft studio fill');
+  assert.ok(
+    requestedSamples <= maxSamples,
+    `Expected STUDIO_IBL_PMREM_SIGMA_RADIANS (${STUDIO_IBL_PMREM_SIGMA_RADIANS}) to require <= ${maxSamples} samples, got ${requestedSamples}`
+  );
+
+  // Verify createStudioAndSkyEnvironmentMap passes STUDIO_IBL_PMREM_SIGMA_RADIANS to PMREMGenerator.fromScene
+  const origFromScene = THREE.PMREMGenerator.prototype.fromScene;
+  const origDispose = THREE.PMREMGenerator.prototype.dispose;
+  let capturedSigma: number | undefined;
+  let disposed = false;
+  const fakeTexture = new THREE.Texture();
+
+  THREE.PMREMGenerator.prototype.fromScene = function (_scene, sigma = 0) {
+    capturedSigma = sigma;
+    return { texture: fakeTexture } as unknown as THREE.WebGLRenderTarget;
+  };
+  THREE.PMREMGenerator.prototype.dispose = function () {
+    disposed = true;
+  };
+
+  try {
+    const tex = PbrTextureSynthesizer.createStudioAndSkyEnvironmentMap(
+      {} as THREE.WebGLRenderer,
+      false
+    );
+    assert.equal(tex, fakeTexture);
+    assert.equal(capturedSigma, STUDIO_IBL_PMREM_SIGMA_RADIANS);
+    assert.equal(disposed, true, 'PMREMGenerator must be disposed after environment synthesis');
+  } finally {
+    THREE.PMREMGenerator.prototype.fromScene = origFromScene;
+    THREE.PMREMGenerator.prototype.dispose = origDispose;
+    fakeTexture.dispose();
   }
 });
 
