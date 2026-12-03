@@ -212,6 +212,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailVehicleModels.ts') ||
               norm.includes('/src/capygame/components/capytorio/CapytorioTrainInspectorModal.tsx') ||
               norm.includes('/src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx')
             ) {

@@ -136,6 +136,7 @@ export function selectTestSuitesForFiles(changedFiles) {
       file.includes('CapytorioRailNetwork') ||
       file.includes('CapytorioRailPlanner') ||
       file.includes('CapytorioRailRenderer') ||
+      file.includes('CapytorioRailVehicleModels') ||
       file.includes('CapytorioVehicleSystem') ||
       file.includes('CapytorioTrainInspectorModal') ||
       file.includes('CapytorioVehicleHudBar')

@@ -45,6 +45,7 @@ const MAX_BODY_TUBE_SLOTS = MAX_SAUSAGE_DOGS * 2;
 const MAX_END_HUB_INSTANCES = MAX_SAUSAGE_DOGS * 2;
 const MAX_EAR_INSTANCES = MAX_SAUSAGE_DOGS * 2;
 const MAX_LEG_INSTANCES = MAX_SAUSAGE_DOGS * 4;
+const MAX_SEGMENT_LEGS = MAX_SAUSAGE_DOGS * MAX_SPINE_NODES * 2;
 const MAX_ZZZ_INSTANCES = MAX_SAUSAGE_DOG_KENNELS * 3;
 const MAX_CULL_DIST_METERS = 340;
 const MAX_CULL_DIST_SQ = MAX_CULL_DIST_METERS * MAX_CULL_DIST_METERS;
@@ -54,6 +55,20 @@ const SUBMERGED_Y_THRESHOLD = -0.35;
 export const SAUSAGE_DOG_BODY_TUBE_RADIUS = 0.245;
 /** Local unscaled torso centerline height above ground matching chest and rump sphere centers. */
 export const SAUSAGE_DOG_BODY_CENTER_Y = 0.36;
+/** Local unscaled hip socket lateral offset tucked smoothly inside the sausage torso flank. */
+export const SAUSAGE_DOG_LEG_HIP_X = 0.215;
+/** Local unscaled hip socket height above ground (scaled 1.85x = ~0.49m, matching Forest Sanctuary Capybara mid-legs). */
+export const SAUSAGE_DOG_LEG_HIP_Y = 0.265;
+/** Local unscaled upper thigh length from hip socket to knee joint. */
+export const SAUSAGE_DOG_UPPER_LEG_LEN = 0.130;
+/** Local unscaled lower shin length from knee joint to ankle/paw center. */
+export const SAUSAGE_DOG_LOWER_LEG_LEN = 0.112;
+/** Gentle outward hip splay (radians) so every body segment's paws remain clearly visible from overhead Capytorio cameras. */
+export const SAUSAGE_DOG_LEG_SPLAY_RAD = 0.30;
+/** Hip stride swing amplitude (radians) for 2-joint metachronal millipede walking animation. */
+export const SAUSAGE_DOG_LEG_HIP_AMP = 0.44;
+/** Traveling gait phase lag per spine node (radians), matching Forest Sanctuary Capybara Dachshund segments. */
+export const SAUSAGE_DOG_MILLIPEDE_PHASE_STEP = 0.92;
 /** Cubic Hermite subdivisions per spine span for silky-smooth curvature around tight turns. */
 export const SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN = 4;
 /** Circular cross-section radial segments around the sausage body tube. */
@@ -69,6 +84,19 @@ export const SAUSAGE_DOG_TUBE_MAX_INDICES =
   SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN *
   SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS *
   6;
+
+/**
+ * Computes the traveling metachronal (millipede-style) gait phase for any spine node
+ * (`0` = head front legs, `1..lastNode-1` = body segment legs, `lastNode` = caboose rear legs)
+ * and lateral side (`-1` = left, `+1` = right).
+ */
+export function computeSausageDogSegmentLegPhase(
+  gaitPhase: number,
+  nodeIndex: number,
+  side: -1 | 1
+): number {
+  return gaitPhase - nodeIndex * SAUSAGE_DOG_MILLIPEDE_PHASE_STEP + (side > 0 ? Math.PI : 0);
+}
 
 // Precomputed ring trig table and module-scoped scratch arrays (zero per-frame heap allocations)
 const _ringCos = new Float32Array(SAUSAGE_DOG_TUBE_RING_VERTS);
@@ -383,6 +411,19 @@ const _limbPose: RealisticLimbPose = {
   pelvicRoll: 0,
 };
 
+const _segMat = new THREE.Matrix4();
+const _hipLocalMat = new THREE.Matrix4();
+const _kneeLocalMat = new THREE.Matrix4();
+const _pawLocalMat = new THREE.Matrix4();
+const _upperWorldMat = new THREE.Matrix4();
+const _lowerWorldMat = new THREE.Matrix4();
+const _pawWorldMat = new THREE.Matrix4();
+const _scratchPos = new THREE.Vector3();
+const _scratchQuat = new THREE.Quaternion();
+const _scratchScale = new THREE.Vector3();
+const _unitScale = new THREE.Vector3(1, 1, 1);
+const _scratchEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+
 // Scratch fallback spine arrays if a custom mock handle without `getDogSpineViews` is passed
 const _fallbackX = new Float32Array(MAX_SPINE_NODES);
 const _fallbackY = new Float32Array(MAX_SPINE_NODES);
@@ -453,9 +494,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
   private readonly headMesh: THREE.InstancedMesh;
   private readonly snoutMesh: THREE.InstancedMesh;
+  private readonly noseMesh: THREE.InstancedMesh;
+  private readonly eyeMesh: THREE.InstancedMesh;
+  private readonly collarMesh: THREE.InstancedMesh;
   private readonly earMesh: THREE.InstancedMesh;
   private readonly endHubMesh: THREE.InstancedMesh;
   private readonly legMesh: THREE.InstancedMesh;
+  private readonly segmentUpperLegInstanced: THREE.InstancedMesh;
+  private readonly segmentLowerLegInstanced: THREE.InstancedMesh;
+  private readonly segmentPawInstanced: THREE.InstancedMesh;
   private readonly tailMesh: THREE.InstancedMesh;
 
   private readonly bodyPool: PooledDogBodyTube[];
@@ -482,13 +529,29 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.root.name = 'CapytorioSausageDogRendererRoot';
     this.root.position.set(0, 0, 0);
 
-    // --- Sausage Dog Geometries & Materials ---
-    const headGeo = new THREE.BoxGeometry(0.56, 0.44, 0.62);
-    const snoutGeo = new THREE.BoxGeometry(0.32, 0.24, 0.46);
-    const earGeo = new THREE.BoxGeometry(0.14, 0.36, 0.24);
+    // --- Sculpted Organic Dachshund Geometries & Materials (PR #70 + PR #76) ---
+    const headGeo = new THREE.SphereGeometry(0.275, 12, 10);
+    headGeo.scale(0.90, 0.88, 1.10);
+    const snoutGeo = new THREE.CylinderGeometry(0.095, 0.148, 0.34, 10);
+    snoutGeo.rotateX(Math.PI * 0.5);
+    const noseGeo = new THREE.SphereGeometry(0.062, 8, 6);
+    const eyeGeo = new THREE.SphereGeometry(0.044, 8, 6);
+    const collarGeo = new THREE.TorusGeometry(0.235, 0.046, 8, 14);
+    const earGeo = new THREE.CapsuleGeometry(0.065, 0.16, 4, 8);
+    earGeo.scale(0.55, 1.15, 1.15);
     const endHubGeo = new THREE.SphereGeometry(SAUSAGE_DOG_BODY_TUBE_RADIUS, 12, 10);
-    const legGeo = new THREE.BoxGeometry(0.15, 0.34, 0.17);
-    const tailGeo = new THREE.BoxGeometry(0.12, 0.12, 0.46);
+    const legGeo = new THREE.CapsuleGeometry(0.062, 0.20, 4, 8);
+    const tailGeo = new THREE.CapsuleGeometry(0.044, 0.24, 4, 8);
+    tailGeo.rotateX(Math.PI * 0.5);
+
+    // Hip-pivoted upper thigh, knee-pivoted lower shin, and flat-soled forward-pointing paw (PR #76)
+    const upperLegGeo = new THREE.CapsuleGeometry(0.058, 0.072, 4, 6);
+    upperLegGeo.translate(0, -0.065, 0);
+    const lowerLegGeo = new THREE.CapsuleGeometry(0.050, 0.062, 4, 6);
+    lowerLegGeo.translate(0, -0.056, 0);
+    const pawGeo = new THREE.SphereGeometry(0.068, 7, 6);
+    pawGeo.scale(1.05, 0.52, 1.38);
+    pawGeo.translate(0, 0, 0.028);
 
     const coatMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -498,7 +561,22 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     const darkFurMat = new THREE.MeshStandardMaterial({
       color: 0x451a03,
       roughness: 0.78,
-      metalness: 0.02,
+      metalness: 0.04,
+    });
+    const pawMat = new THREE.MeshStandardMaterial({
+      color: 0x3b1a07,
+      roughness: 0.84,
+      metalness: 0.03,
+    });
+    const noseEyeMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.22,
+      metalness: 0.15,
+    });
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.45,
+      metalness: 0.1,
     });
 
     // 4 shared tier coat materials for continuous tubular bodies (zero per-frame material allocation)
@@ -526,10 +604,31 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     };
 
     this.headMesh = this.makeInstanced(headGeo, coatMat, MAX_SAUSAGE_DOGS, 'SausageDogHeads', true);
-    this.snoutMesh = this.makeInstanced(snoutGeo, darkFurMat, MAX_SAUSAGE_DOGS, 'SausageDogSnouts');
+    this.snoutMesh = this.makeInstanced(snoutGeo, coatMat, MAX_SAUSAGE_DOGS, 'SausageDogSnouts', true);
+    this.noseMesh = this.makeInstanced(noseGeo, noseEyeMat, MAX_SAUSAGE_DOGS, 'SausageDogNoses');
+    this.eyeMesh = this.makeInstanced(eyeGeo, noseEyeMat, MAX_EAR_INSTANCES, 'SausageDogEyes');
+    this.collarMesh = this.makeInstanced(collarGeo, collarMat, MAX_SAUSAGE_DOGS, 'SausageDogCollars');
     this.earMesh = this.makeInstanced(earGeo, darkFurMat, MAX_EAR_INSTANCES, 'SausageDogEars');
     this.endHubMesh = this.makeInstanced(endHubGeo, coatMat, MAX_END_HUB_INSTANCES, 'SausageDogEndHubs', true);
     this.legMesh = this.makeInstanced(legGeo, darkFurMat, MAX_LEG_INSTANCES, 'SausageDogLegs');
+    this.segmentUpperLegInstanced = this.makeInstanced(
+      upperLegGeo,
+      darkFurMat,
+      MAX_SEGMENT_LEGS,
+      'SausageDogSegmentUpperLegs'
+    );
+    this.segmentLowerLegInstanced = this.makeInstanced(
+      lowerLegGeo,
+      darkFurMat,
+      MAX_SEGMENT_LEGS,
+      'SausageDogSegmentLowerLegs'
+    );
+    this.segmentPawInstanced = this.makeInstanced(
+      pawGeo,
+      pawMat,
+      MAX_SEGMENT_LEGS,
+      'SausageDogSegmentPaws'
+    );
     this.tailMesh = this.makeInstanced(tailGeo, coatMat, MAX_SAUSAGE_DOGS, 'SausageDogTails', true);
 
     // Pre-allocated smooth C1 cubic Hermite tubular body mesh pool (zero per-frame heap allocations;
@@ -642,9 +741,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.allInstancedMeshes = [
       this.headMesh,
       this.snoutMesh,
+      this.noseMesh,
+      this.eyeMesh,
+      this.collarMesh,
       this.earMesh,
       this.endHubMesh,
       this.legMesh,
+      this.segmentUpperLegInstanced,
+      this.segmentLowerLegInstanced,
+      this.segmentPawInstanced,
       this.tailMesh,
       this.kennelBaseMesh,
       this.kennelRoofMesh,
@@ -658,9 +763,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.allGeometries = [
       headGeo,
       snoutGeo,
+      noseGeo,
+      eyeGeo,
+      collarGeo,
       earGeo,
       endHubGeo,
       legGeo,
+      upperLegGeo,
+      lowerLegGeo,
+      pawGeo,
       tailGeo,
       kennelBaseGeo,
       kennelRoofGeo,
@@ -676,6 +787,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.allMaterials = [
       coatMat,
       darkFurMat,
+      pawMat,
+      noseEyeMat,
+      collarMat,
       this.tierCoatMaterials.small,
       this.tierCoatMaterials.medium,
       this.tierCoatMaterials.big,
@@ -738,9 +852,13 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
     let headCount = 0;
     let snoutCount = 0;
+    let noseCount = 0;
+    let eyeCount = 0;
+    let collarCount = 0;
     let earCount = 0;
     let endHubCount = 0;
     let legCount = 0;
+    let segLegCount = 0;
     let tailCount = 0;
     let bodyVisIdx = 0;
 
@@ -891,7 +1009,11 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         }
       }
 
-      // Head, snout, floppy ears, concentric chest hub & front legs (hidden while submerged)
+      // Head, snout, nose, eyes, collar, floppy ears, concentric chest hub & front legs (hidden while submerged)
+      const totalSpans = Math.max(1, nodeCount - 1);
+      const isAtRest = Math.abs(dog.gaitPhase) < 1e-4 && Math.max(0, sY[0]) < 0.04;
+      const strideScale = isAtRest ? 0 : 0.95;
+
       if (sY[0] > SUBMERGED_Y_THRESHOLD && headCount < MAX_SAUSAGE_DOGS) {
         const hx = DOG_WORLD_ORIGIN_X + sX[0];
         const hy = sY[0];
@@ -916,8 +1038,26 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           endHubCount++;
         }
 
-        // Head (~1.48 m top height matching Capybara player scale)
-        _dummy.position.set(hx, hy + 0.58 * dogScale + headBob, hz);
+        // Red dog collar snugly joining chest and neck
+        if (collarCount < MAX_SAUSAGE_DOGS) {
+          _dummy.position.set(
+            hx + sinY * 0.14 * dogScale,
+            hy + 0.43 * dogScale + headBob * 0.5,
+            hz + cosY * 0.14 * dogScale
+          );
+          _dummy.rotation.set(0.35, hyaw, 0);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
+          _dummy.updateMatrix();
+          this.collarMesh.setMatrixAt(collarCount, _dummy.matrix);
+          collarCount++;
+        }
+
+        // Rounded organic dachshund head perched forward of the collar
+        _dummy.position.set(
+          hx + sinY * 0.28 * dogScale,
+          hy + 0.56 * dogScale + headBob,
+          hz + cosY * 0.28 * dogScale
+        );
         _dummy.rotation.set(0, hyaw, _limbPose.pelvicRoll * 0.5);
         _dummy.scale.set(dogScale, dogScale, dogScale);
         _dummy.updateMatrix();
@@ -925,28 +1065,58 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         this.headMesh.setColorAt(headCount, _color);
         headCount++;
 
-        // Snout
+        // Tapered warm cylindrical snout
         if (snoutCount < MAX_SAUSAGE_DOGS) {
           _dummy.position.set(
-            hx + sinY * 0.42 * dogScale,
-            hy + 0.52 * dogScale + headBob,
-            hz + cosY * 0.42 * dogScale
+            hx + sinY * 0.52 * dogScale,
+            hy + 0.50 * dogScale + headBob,
+            hz + cosY * 0.52 * dogScale
           );
           _dummy.rotation.set(0, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.snoutMesh.setMatrixAt(snoutCount, _dummy.matrix);
+          this.snoutMesh.setColorAt(snoutCount, _color);
           snoutCount++;
         }
 
-        // Floppy ears (left & right)
+        // Shiny dark button nose at tip of snout
+        if (noseCount < MAX_SAUSAGE_DOGS) {
+          _dummy.position.set(
+            hx + sinY * 0.70 * dogScale,
+            hy + 0.52 * dogScale + headBob,
+            hz + cosY * 0.70 * dogScale
+          );
+          _dummy.rotation.set(0, hyaw, 0);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
+          _dummy.updateMatrix();
+          this.noseMesh.setMatrixAt(noseCount, _dummy.matrix);
+          noseCount++;
+        }
+
+        // Expressive glossy dark eyes (left & right)
+        for (let side = -1; side <= 1; side += 2) {
+          if (eyeCount >= MAX_EAR_INSTANCES) break;
+          _dummy.position.set(
+            hx + rightX * side * 0.14 * dogScale + sinY * 0.45 * dogScale,
+            hy + 0.62 * dogScale + headBob,
+            hz + rightZ * side * 0.14 * dogScale + cosY * 0.45 * dogScale
+          );
+          _dummy.rotation.set(0, hyaw, 0);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
+          _dummy.updateMatrix();
+          this.eyeMesh.setMatrixAt(eyeCount, _dummy.matrix);
+          eyeCount++;
+        }
+
+        // Soft rounded floppy dachshund ears (left & right)
         const earBounce = Math.sin(dog.gaitPhase * 2.0) * 0.18;
         for (let side = -1; side <= 1; side += 2) {
           if (earCount >= MAX_EAR_INSTANCES) break;
           _dummy.position.set(
-            hx + rightX * side * 0.24 * dogScale - sinY * 0.08 * dogScale,
-            hy + 0.54 * dogScale + headBob,
-            hz + rightZ * side * 0.24 * dogScale - cosY * 0.08 * dogScale
+            hx + rightX * side * 0.26 * dogScale + sinY * 0.22 * dogScale,
+            hy + 0.50 * dogScale + headBob,
+            hz + rightZ * side * 0.26 * dogScale + cosY * 0.22 * dogScale
           );
           _dummy.rotation.set(0, hyaw, side * (0.28 + earBounce));
           _dummy.scale.set(dogScale, dogScale, dogScale);
@@ -955,15 +1125,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           earCount++;
         }
 
-        // Front 2 legs (feet sit flush at y = 0 on meadow ground)
+        // Front 2 rounded legs (feet sit flush at y = 0 on meadow ground)
         for (let li = 0; li < 2; li++) {
           if (legCount >= MAX_LEG_INSTANCES) break;
           evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
-            hx + rightX * side * 0.24 * dogScale - sinY * 0.16 * dogScale,
-            hy + 0.21 * dogScale * _limbPose.hipDropFactor,
-            hz + rightZ * side * 0.24 * dogScale - cosY * 0.16 * dogScale
+            hx + rightX * side * SAUSAGE_DOG_LEG_HIP_X * dogScale + sinY * 0.06 * dogScale,
+            hy + 0.20 * dogScale * _limbPose.hipDropFactor,
+            hz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale + cosY * 0.06 * dogScale
           );
           _dummy.rotation.set(_limbPose.hipPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
@@ -973,7 +1143,71 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         }
       }
 
-      // Concentric rump hub, rear 2 legs & wagging tail aligned to the tail tangent of the tube
+      // Articulated 2-joint millipede legs for EVERY visible intermediate body segment (nodes 1..nodeCount-2, PR #76)
+      _scratchScale.setScalar(dogScale);
+      for (let n = 1; n < nodeCount - 1; n++) {
+        if (sY[n] <= SUBMERGED_Y_THRESHOLD) continue;
+        const sx = DOG_WORLD_ORIGIN_X + sX[n];
+        const sz = DOG_WORLD_ORIGIN_Z + sZ[n];
+        const segBobY = evaluateSausageBodyBobY(dog.gaitPhase, n, totalSpans, dogScale);
+        const syaw = hasTubeTangents
+          ? Math.atan2(-_nodeTanXScratch[n], -_nodeTanZScratch[n])
+          : sYaw[n];
+
+        _scratchPos.set(sx, Math.max(0, sY[n]) + segBobY, sz);
+        _scratchEuler.set(0, syaw, 0, 'XYZ');
+        _scratchQuat.setFromEuler(_scratchEuler);
+        _segMat.compose(_scratchPos, _scratchQuat, _scratchScale);
+
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          if (segLegCount >= MAX_SEGMENT_LEGS) break;
+          const side: -1 | 1 = sIdx === 0 ? -1 : 1;
+          let hipPitch = 0;
+          let kneePitch = 0;
+          let anklePitch = 0;
+          if (!isAtRest) {
+            const segPhase = computeSausageDogSegmentLegPhase(dog.gaitPhase, n, side);
+            const pose = evaluateRealisticLimbPose(
+              segPhase,
+              1,
+              SAUSAGE_DOG_LEG_HIP_AMP,
+              strideScale,
+              _limbPose
+            );
+            hipPitch = pose.hipPitch;
+            kneePitch = pose.kneePitch;
+            anklePitch = pose.anklePitch;
+          }
+
+          // Upper thigh matrix (hip-pivoted in segment frame)
+          _scratchPos.set(side * SAUSAGE_DOG_LEG_HIP_X, SAUSAGE_DOG_LEG_HIP_Y, 0);
+          _scratchEuler.set(hipPitch, 0, side * SAUSAGE_DOG_LEG_SPLAY_RAD, 'XYZ');
+          _scratchQuat.setFromEuler(_scratchEuler);
+          _hipLocalMat.compose(_scratchPos, _scratchQuat, _unitScale);
+          _upperWorldMat.multiplyMatrices(_segMat, _hipLocalMat);
+          this.segmentUpperLegInstanced.setMatrixAt(segLegCount, _upperWorldMat);
+
+          // Lower shin matrix (knee-pivoted beneath upper thigh)
+          _scratchPos.set(0, -SAUSAGE_DOG_UPPER_LEG_LEN, 0);
+          _scratchEuler.set(kneePitch, 0, -side * SAUSAGE_DOG_LEG_SPLAY_RAD * 0.35, 'XYZ');
+          _scratchQuat.setFromEuler(_scratchEuler);
+          _kneeLocalMat.compose(_scratchPos, _scratchQuat, _unitScale);
+          _lowerWorldMat.multiplyMatrices(_upperWorldMat, _kneeLocalMat);
+          this.segmentLowerLegInstanced.setMatrixAt(segLegCount, _lowerWorldMat);
+
+          // Ground-leveled paw pad matrix (ankle-pivoted beneath lower shin)
+          _scratchPos.set(0, -SAUSAGE_DOG_LOWER_LEG_LEN, 0);
+          _scratchEuler.set(anklePitch, 0, -side * SAUSAGE_DOG_LEG_SPLAY_RAD * 0.65, 'XYZ');
+          _scratchQuat.setFromEuler(_scratchEuler);
+          _pawLocalMat.compose(_scratchPos, _scratchQuat, _unitScale);
+          _pawWorldMat.multiplyMatrices(_lowerWorldMat, _pawLocalMat);
+          this.segmentPawInstanced.setMatrixAt(segLegCount, _pawWorldMat);
+
+          segLegCount++;
+        }
+      }
+
+      // Concentric rump hub, rear 2 rounded legs & tapered wagging tail aligned to the tail tangent of the tube
       const tailIdx = nodeCount - 1;
       if (sY[tailIdx] > SUBMERGED_Y_THRESHOLD) {
         const tx = DOG_WORLD_ORIGIN_X + sX[tailIdx];
@@ -1000,9 +1234,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
-            tx + rightX * side * 0.24 * dogScale,
-            ty + 0.21 * dogScale * _limbPose.hipDropFactor,
-            tz + rightZ * side * 0.24 * dogScale
+            tx + rightX * side * SAUSAGE_DOG_LEG_HIP_X * dogScale,
+            ty + 0.20 * dogScale * _limbPose.hipDropFactor,
+            tz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale
           );
           _dummy.rotation.set(_limbPose.hipPitch, tyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
@@ -1014,11 +1248,11 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         if (tailCount < MAX_SAUSAGE_DOGS) {
           const wag = Math.sin(timeSec * 12 + dog.id * 1.7) * 0.45;
           _dummy.position.set(
-            tx - sinT * 0.42 * dogScale,
-            ty + 0.54 * dogScale,
-            tz - cosT * 0.42 * dogScale
+            tx - sinT * 0.28 * dogScale,
+            ty + 0.50 * dogScale,
+            tz - cosT * 0.28 * dogScale
           );
-          _dummy.rotation.set(0.55, tyaw + wag, 0);
+          _dummy.rotation.set(0.65, tyaw + wag, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.tailMesh.setMatrixAt(tailCount, _dummy.matrix);
@@ -1029,7 +1263,6 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
       // Shared Item Pool Reuse: place every stolen item centered atop the smooth sausage back spine
       if (renderItemsAtScale && dog.stolenItems.length > 0) {
-        const totalSpans = Math.max(1, nodeCount - 1);
         for (let j = 0; j < dog.stolenItems.length; j++) {
           const segIdx = Math.min(nodeCount - 1, j + 1);
           if (sY[segIdx] <= SUBMERGED_Y_THRESHOLD) continue;
@@ -1183,10 +1416,16 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
     // Flush counts and GPU buffers
     this.flushMesh(this.headMesh, headCount, true);
-    this.flushMesh(this.snoutMesh, snoutCount, false);
+    this.flushMesh(this.snoutMesh, snoutCount, true);
+    this.flushMesh(this.noseMesh, noseCount, false);
+    this.flushMesh(this.eyeMesh, eyeCount, false);
+    this.flushMesh(this.collarMesh, collarCount, false);
     this.flushMesh(this.earMesh, earCount, false);
     this.flushMesh(this.endHubMesh, endHubCount, true);
     this.flushMesh(this.legMesh, legCount, false);
+    this.flushMesh(this.segmentUpperLegInstanced, segLegCount, false);
+    this.flushMesh(this.segmentLowerLegInstanced, segLegCount, false);
+    this.flushMesh(this.segmentPawInstanced, segLegCount, false);
     this.flushMesh(this.tailMesh, tailCount, true);
 
     this.flushMesh(this.kennelBaseMesh, kennelCount, false);

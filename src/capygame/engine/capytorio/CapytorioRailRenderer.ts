@@ -32,6 +32,15 @@ import {
   getDir16GridStep,
   normalizeDir16,
 } from './CapytorioRailNetwork';
+import {
+  buildCarGeometries,
+  buildCargoWagonGeometries,
+  buildFluidWagonGeometries,
+  buildLocomotiveGeometries,
+  buildSpidertronGeometries,
+  buildTankGeometries,
+  buildTrainStopGeometries,
+} from './CapytorioRailVehicleModels';
 
 // ---------------------------------------------------------------------------
 // Module-Scoped Scratch Math Objects (ZERO allocations in sync())
@@ -50,7 +59,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const SPIDER_HIP_ANGLES: readonly number[] = [
   0.42, -0.42, 1.02, -1.02, 1.68, -1.68, 2.28, -2.28,
 ];
-const SPIDER_HIP_RADIUS = 1.35;
+const SPIDER_HIP_RADIUS = 1.65;
 
 // Distinct high-contrast palette for Signal Block debug lines
 const BLOCK_DEBUG_COLORS: readonly number[] = [
@@ -80,6 +89,7 @@ const CAP_LOCOS = 64;
 const CAP_WAGONS = 128;
 const CAP_VEHICLES = 32;
 const CAP_SPIDER_LEGS = 512; // 32 Spidertrons * 8 legs * 2 segments
+const CAP_SPIDER_JOINTS = 256; // 32 Spidertrons * 8 knees / 8 feet
 
 const CAP_PREVIEW_TIES = 512;
 const CAP_PREVIEW_STEELS = 1024;
@@ -167,21 +177,38 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly rampInstanced: THREE.InstancedMesh;
   private readonly supportInstanced: THREE.InstancedMesh;
   private readonly stopInstanced: THREE.InstancedMesh;
+  private readonly stopFrameInstanced: THREE.InstancedMesh;
   private readonly signalPostInstanced: THREE.InstancedMesh;
   private readonly signalLampInstanced: THREE.InstancedMesh;
 
-  // Rolling stock pools
+  // Rolling stock multi-layer pools
   private readonly locoInstanced: THREE.InstancedMesh;
+  private readonly locoDarkInstanced: THREE.InstancedMesh;
+  private readonly locoTrimInstanced: THREE.InstancedMesh;
+  private readonly locoGlassInstanced: THREE.InstancedMesh;
+  private readonly locoGlowInstanced: THREE.InstancedMesh;
   private readonly cargoWagonInstanced: THREE.InstancedMesh;
+  private readonly cargoDarkInstanced: THREE.InstancedMesh;
+  private readonly cargoTrimInstanced: THREE.InstancedMesh;
   private readonly fluidWagonInstanced: THREE.InstancedMesh;
   private readonly fluidTankInstanced: THREE.InstancedMesh;
+  private readonly fluidTrimInstanced: THREE.InstancedMesh;
 
-  // Drivable vehicle pools
+  // Drivable vehicle multi-layer pools
   private readonly carInstanced: THREE.InstancedMesh;
+  private readonly carDarkInstanced: THREE.InstancedMesh;
+  private readonly carGlassInstanced: THREE.InstancedMesh;
+  private readonly carTrimInstanced: THREE.InstancedMesh;
   private readonly tankHullInstanced: THREE.InstancedMesh;
+  private readonly tankHullDarkInstanced: THREE.InstancedMesh;
   private readonly tankTurretInstanced: THREE.InstancedMesh;
+  private readonly tankTurretSteelInstanced: THREE.InstancedMesh;
   private readonly spiderBodyInstanced: THREE.InstancedMesh;
+  private readonly spiderDarkInstanced: THREE.InstancedMesh;
+  private readonly spiderDomeInstanced: THREE.InstancedMesh;
   private readonly spiderLegInstanced: THREE.InstancedMesh;
+  private readonly spiderKneeInstanced: THREE.InstancedMesh;
+  private readonly spiderFootInstanced: THREE.InstancedMesh;
 
   // Live hover & curved drag preview ghost pools (3-sleeper + twin rails + deck + ramps + piers)
   private readonly previewTieInstanced: THREE.InstancedMesh;
@@ -238,7 +265,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const stopMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd97706,
-        roughness: 0.55,
+        emissive: 0x78350f,
+        emissiveIntensity: 0.25,
+        roughness: 0.45,
         metalness: 0.3,
         envMapIntensity: 0.4,
       })
@@ -260,67 +289,112 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         metalness: 0.1,
       })
     );
+    const darkSteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x26303d,
+        roughness: 0.62,
+        metalness: 0.52,
+        envMapIntensity: 0.38,
+      })
+    );
+    const chromeTrimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.32,
+        metalness: 0.78,
+        envMapIntensity: 0.55,
+      })
+    );
+    const glassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e3a5f,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.18,
+        roughness: 0.16,
+        metalness: 0.65,
+        envMapIntensity: 0.7,
+      })
+    );
+    const headlightMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef9c3,
+        emissive: 0xfde047,
+        emissiveIntensity: 0.95,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    );
     const locoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xb91c1c,
-        roughness: 0.48,
+        roughness: 0.44,
         metalness: 0.42,
         envMapIntensity: 0.45,
       })
     );
     const cargoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x9a6b3e,
-        roughness: 0.68,
+        color: 0xa16c3a,
+        roughness: 0.66,
         metalness: 0.25,
-        envMapIntensity: 0.4,
-      })
-    );
-    const fluidFrameMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x475569,
-        roughness: 0.55,
-        metalness: 0.5,
         envMapIntensity: 0.4,
       })
     );
     const fluidTankMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.35,
-        metalness: 0.25,
+        roughness: 0.34,
+        metalness: 0.28,
         envMapIntensity: 0.5,
       })
     );
     const carMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xea580c,
-        roughness: 0.46,
-        metalness: 0.4,
-        envMapIntensity: 0.45,
+        roughness: 0.42,
+        metalness: 0.42,
+        envMapIntensity: 0.48,
       })
     );
     const tankMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x4d5d42,
-        roughness: 0.68,
-        metalness: 0.35,
+        roughness: 0.66,
+        metalness: 0.34,
         envMapIntensity: 0.35,
+      })
+    );
+    const tankTurretMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x596b4d,
+        roughness: 0.62,
+        metalness: 0.36,
+        envMapIntensity: 0.38,
       })
     );
     const spiderBodyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd97706,
-        roughness: 0.45,
+        roughness: 0.44,
         metalness: 0.52,
-        envMapIntensity: 0.45,
+        envMapIntensity: 0.48,
+      })
+    );
+    const spiderDomeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.42,
+        roughness: 0.18,
+        metalness: 0.45,
+        envMapIntensity: 0.65,
       })
     );
     const spiderLegMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x334155,
-        roughness: 0.52,
-        metalness: 0.6,
+        roughness: 0.5,
+        metalness: 0.62,
         envMapIntensity: 0.45,
       })
     );
@@ -394,13 +468,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.viaductInstanced = this.createPoolSharedGeo(viaductGeo, concreteMat, CAP_VIADUCTS, true, true);
     this.rampInstanced = this.createPoolSharedGeo(rampGeo, concreteMat, CAP_RAMPS, true, true);
     this.supportInstanced = this.createPoolSharedGeo(supportGeo, concreteMat, CAP_SUPPORTS, true, true);
-    this.stopInstanced = this.createPool(
-      new THREE.BoxGeometry(1.8, 3.6, 1.8),
-      stopMat,
-      CAP_STOPS,
-      true,
-      true
-    );
+    const stopGeos = buildTrainStopGeometries();
+    this.stopInstanced = this.createPool(stopGeos.beacon, stopMat, CAP_STOPS, true, true);
+    this.stopFrameInstanced = this.createPool(stopGeos.frame, darkSteelMat, CAP_STOPS, true, true);
     this.signalPostInstanced = this.createPool(
       new THREE.CylinderGeometry(0.18, 0.22, 1.5, 6),
       signalPostMat,
@@ -416,71 +486,59 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       false
     );
 
-    // --- Rolling Stock InstancedMeshes (6-tile = 15m long, 2-tile = 4.2m wide) ---
-    this.locoInstanced = this.createPool(
-      new THREE.BoxGeometry(3.8, 2.7, 14.2),
-      locoMat,
-      CAP_LOCOS,
-      true,
-      true
-    );
-    this.cargoWagonInstanced = this.createPool(
-      new THREE.BoxGeometry(3.6, 2.2, 14.0),
-      cargoMat,
-      CAP_WAGONS,
-      true,
-      true
-    );
-    this.fluidWagonInstanced = this.createPool(
-      new THREE.BoxGeometry(3.5, 0.9, 14.0),
-      fluidFrameMat,
-      CAP_WAGONS,
-      true,
-      true
-    );
-    const fluidTankGeo = new THREE.CylinderGeometry(1.35, 1.35, 12.6, 12);
-    fluidTankGeo.rotateX(Math.PI * 0.5);
-    this.fluidTankInstanced = this.createPool(
-      fluidTankGeo,
-      fluidTankMat,
-      CAP_WAGONS,
-      true,
-      true
-    );
+    // --- Rolling Stock Multi-Part Factorio-Style InstancedMeshes ---
+    const locoGeos = buildLocomotiveGeometries();
+    this.locoInstanced = this.createPool(locoGeos.body, locoMat, CAP_LOCOS, true, true);
+    this.locoDarkInstanced = this.createPool(locoGeos.dark, darkSteelMat, CAP_LOCOS, true, true);
+    this.locoTrimInstanced = this.createPool(locoGeos.trim, chromeTrimMat, CAP_LOCOS, false, true);
+    this.locoGlassInstanced = this.createPool(locoGeos.glass, glassMat, CAP_LOCOS, false, false);
+    this.locoGlowInstanced = this.createPool(locoGeos.glow, headlightMat, CAP_LOCOS, false, false);
 
-    // --- Drivable Vehicle InstancedMeshes ---
-    this.carInstanced = this.createPool(
-      new THREE.BoxGeometry(2.6, 1.35, 4.4),
-      carMat,
-      CAP_VEHICLES,
-      true,
-      true
-    );
-    this.tankHullInstanced = this.createPool(
-      new THREE.BoxGeometry(3.6, 1.5, 5.6),
-      tankMat,
-      CAP_VEHICLES,
-      true,
-      true
-    );
-    this.tankTurretInstanced = this.createPool(
-      new THREE.BoxGeometry(2.0, 0.9, 4.6),
-      tankMat,
-      CAP_VEHICLES,
-      true,
-      true
-    );
-    this.spiderBodyInstanced = this.createPool(
-      new THREE.DodecahedronGeometry(1.9, 1),
-      spiderBodyMat,
-      CAP_VEHICLES,
-      true,
-      true
-    );
+    const cargoGeos = buildCargoWagonGeometries();
+    this.cargoWagonInstanced = this.createPool(cargoGeos.body, cargoMat, CAP_WAGONS, true, true);
+    this.cargoDarkInstanced = this.createPool(cargoGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
+    this.cargoTrimInstanced = this.createPool(cargoGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+
+    const fluidGeos = buildFluidWagonGeometries();
+    this.fluidWagonInstanced = this.createPool(fluidGeos.frame, darkSteelMat, CAP_WAGONS, true, true);
+    this.fluidTankInstanced = this.createPool(fluidGeos.tanks, fluidTankMat, CAP_WAGONS, true, true);
+    this.fluidTrimInstanced = this.createPool(fluidGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+
+    // --- Drivable Vehicle Multi-Part Factorio-Style InstancedMeshes ---
+    const carGeos = buildCarGeometries();
+    this.carInstanced = this.createPool(carGeos.body, carMat, CAP_VEHICLES, true, true);
+    this.carDarkInstanced = this.createPool(carGeos.dark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.carGlassInstanced = this.createPool(carGeos.glass, glassMat, CAP_VEHICLES, false, false);
+    this.carTrimInstanced = this.createPool(carGeos.trim, chromeTrimMat, CAP_VEHICLES, false, true);
+
+    const tankGeos = buildTankGeometries();
+    this.tankHullInstanced = this.createPool(tankGeos.hullArmor, tankMat, CAP_VEHICLES, true, true);
+    this.tankHullDarkInstanced = this.createPool(tankGeos.hullDark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.tankTurretInstanced = this.createPool(tankGeos.turretArmor, tankTurretMat, CAP_VEHICLES, true, true);
+    this.tankTurretSteelInstanced = this.createPool(tankGeos.turretSteel, darkSteelMat, CAP_VEHICLES, true, true);
+
+    const spiderGeos = buildSpidertronGeometries();
+    this.spiderBodyInstanced = this.createPool(spiderGeos.bodyArmor, spiderBodyMat, CAP_VEHICLES, true, true);
+    this.spiderDarkInstanced = this.createPool(spiderGeos.bodyDark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.spiderDomeInstanced = this.createPool(spiderGeos.cockpitDome, spiderDomeMat, CAP_VEHICLES, false, false);
     this.spiderLegInstanced = this.createPool(
-      new THREE.CylinderGeometry(0.16, 0.12, 1.0, 6),
+      new THREE.CylinderGeometry(0.17, 0.13, 1.0, 8),
       spiderLegMat,
       CAP_SPIDER_LEGS,
+      true,
+      false
+    );
+    this.spiderKneeInstanced = this.createPool(
+      new THREE.SphereGeometry(0.24, 8, 6),
+      spiderBodyMat,
+      CAP_SPIDER_JOINTS,
+      true,
+      false
+    );
+    this.spiderFootInstanced = this.createPool(
+      new THREE.CylinderGeometry(0.22, 0.30, 0.16, 8),
+      darkSteelMat,
+      CAP_SPIDER_JOINTS,
       true,
       false
     );
@@ -832,11 +890,13 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         const lx = st.gx * CAPYTORIO_TILE_SIZE;
         const lz = st.gz * CAPYTORIO_TILE_SIZE;
         const yaw = -st.dir16 * (Math.PI / 8);
-        _dummy.position.set(lx, 1.8, lz);
+        _dummy.position.set(lx, 0, lz);
         _dummy.rotation.set(0, yaw, 0);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
-        this.stopInstanced.setMatrixAt(stopCount++, _dummy.matrix);
+        this.stopInstanced.setMatrixAt(stopCount, _dummy.matrix);
+        this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
+        stopCount++;
       }
 
       // 5. Rail Signals & Chain Signals (camera-local culled, emissive lamp color)
@@ -867,7 +927,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         signalCount++;
       }
 
-      // 6. Articulated Rolling Stock (camera-local culled)
+      // 6. Articulated Rolling Stock (camera-local culled, detailed multi-layer models)
       const trains = railNetwork.getAllTrains();
       for (let t = 0; t < trains.length; t++) {
         const cars = trains[t].cars;
@@ -881,27 +941,33 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           const pitch = car.pitch ?? 0;
 
           if (car.kind === 'locomotive' && locoCount < CAP_LOCOS) {
-            _dummy.position.set(lx, car.ly + 1.45, lz);
+            _dummy.position.set(lx, car.ly, lz);
             _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
-            this.locoInstanced.setMatrixAt(locoCount++, _dummy.matrix);
+            this.locoInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoDarkInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoTrimInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoGlassInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoGlowInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            locoCount++;
           } else if (car.kind === 'cargo_wagon' && cargoCount < CAP_WAGONS) {
-            _dummy.position.set(lx, car.ly + 1.2, lz);
+            _dummy.position.set(lx, car.ly, lz);
             _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
-            this.cargoWagonInstanced.setMatrixAt(cargoCount++, _dummy.matrix);
+            this.cargoWagonInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            this.cargoDarkInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            this.cargoTrimInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            cargoCount++;
           } else if (car.kind === 'fluid_wagon' && fluidCount < CAP_WAGONS) {
-            _dummy.position.set(lx, car.ly + 0.55, lz);
+            _dummy.position.set(lx, car.ly, lz);
             _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
             this.fluidWagonInstanced.setMatrixAt(fluidCount, _dummy.matrix);
-
-            _dummy.position.set(lx, car.ly + 1.9, lz);
-            _dummy.updateMatrix();
             this.fluidTankInstanced.setMatrixAt(fluidCount, _dummy.matrix);
+            this.fluidTrimInstanced.setMatrixAt(fluidCount, _dummy.matrix);
             const fluidHex =
               car.fluidId && CAPYTORIO_FLUID_SPECS[car.fluidId]
                 ? CAPYTORIO_FLUID_SPECS[car.fluidId].colorHex
@@ -920,12 +986,20 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.rampInstanced, rampCount);
     this.commitInstancedCount(this.supportInstanced, supportCount);
     this.commitInstancedCount(this.stopInstanced, stopCount);
+    this.commitInstancedCount(this.stopFrameInstanced, stopCount);
     this.commitInstancedCount(this.signalPostInstanced, signalCount);
     this.commitInstancedCount(this.signalLampInstanced, signalCount, true);
     this.commitInstancedCount(this.locoInstanced, locoCount);
+    this.commitInstancedCount(this.locoDarkInstanced, locoCount);
+    this.commitInstancedCount(this.locoTrimInstanced, locoCount);
+    this.commitInstancedCount(this.locoGlassInstanced, locoCount);
+    this.commitInstancedCount(this.locoGlowInstanced, locoCount);
     this.commitInstancedCount(this.cargoWagonInstanced, cargoCount);
+    this.commitInstancedCount(this.cargoDarkInstanced, cargoCount);
+    this.commitInstancedCount(this.cargoTrimInstanced, cargoCount);
     this.commitInstancedCount(this.fluidWagonInstanced, fluidCount);
     this.commitInstancedCount(this.fluidTankInstanced, fluidCount, true);
+    this.commitInstancedCount(this.fluidTrimInstanced, fluidCount);
 
     // Update Signal Block debug overlay
     if (showSignalBlocks && blockLineCount > 0) {
@@ -1058,6 +1132,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     let tankCount = 0;
     let spiderCount = 0;
     let spiderLegCount = 0;
+    let spiderJointCount = 0;
 
     if (vehicleSystem) {
       const vehicles = vehicleSystem.getAllVehicles();
@@ -1070,40 +1145,49 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
 
         if (v.kind === 'car' && carCount < CAP_VEHICLES) {
-          _dummy.position.set(lx, v.ly + 0.72, lz);
+          _dummy.position.set(lx, v.ly, lz);
           _dummy.rotation.set(0, v.yaw, 0);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
-          this.carInstanced.setMatrixAt(carCount++, _dummy.matrix);
+          this.carInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carDarkInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carGlassInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carTrimInstanced.setMatrixAt(carCount, _dummy.matrix);
+          carCount++;
         } else if (v.kind === 'tank' && tankCount < CAP_VEHICLES) {
-          _dummy.position.set(lx, v.ly + 0.8, lz);
+          _dummy.position.set(lx, v.ly, lz);
           _dummy.rotation.set(0, v.yaw, 0);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
           this.tankHullInstanced.setMatrixAt(tankCount, _dummy.matrix);
+          this.tankHullDarkInstanced.setMatrixAt(tankCount, _dummy.matrix);
 
-          _dummy.position.set(lx, v.ly + 1.85, lz);
+          _dummy.position.set(lx, v.ly + 1.50, lz);
           _dummy.rotation.set(0, v.turretYaw, 0);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
           this.tankTurretInstanced.setMatrixAt(tankCount, _dummy.matrix);
+          this.tankTurretSteelInstanced.setMatrixAt(tankCount, _dummy.matrix);
           tankCount++;
         } else if (v.kind === 'spidertron' && spiderCount < CAP_VEHICLES) {
           const bodyY = Math.max(1.5, v.ly) + 0.45;
           _dummy.position.set(lx, bodyY, lz);
           _dummy.rotation.set(0, v.yaw, 0);
-          _dummy.scale.set(1.15, 0.72, 1.15);
+          _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
-          this.spiderBodyInstanced.setMatrixAt(spiderCount++, _dummy.matrix);
+          this.spiderBodyInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          this.spiderDarkInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          this.spiderDomeInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          spiderCount++;
 
-          // Render 8 articulated 2-segment IK legs directly from preallocated Float32Array(24)
+          // Render 8 articulated 2-segment IK legs + knee hubs + foot pads from preallocated Float32Array(24)
           const ik = v.ikFootWorldCoords;
           if (ik && ik.length >= 24) {
             for (let leg = 0; leg < 8 && spiderLegCount + 2 <= CAP_SPIDER_LEGS; leg++) {
               const hipAngle = v.yaw + SPIDER_HIP_ANGLES[leg];
               _vecA.set(
                 lx - Math.sin(hipAngle) * SPIDER_HIP_RADIUS,
-                bodyY - 0.15,
+                bodyY - 0.10,
                 lz - Math.cos(hipAngle) * SPIDER_HIP_RADIUS
               );
               const base = leg * 3;
@@ -1117,6 +1201,19 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
               this.writeBoneSegmentMatrix(this.spiderLegInstanced, spiderLegCount++, _vecA, _vecB);
               this.writeBoneSegmentMatrix(this.spiderLegInstanced, spiderLegCount++, _vecB, _vecC);
+
+              if (spiderJointCount < CAP_SPIDER_JOINTS) {
+                _dummy.position.copy(_vecB);
+                _dummy.rotation.set(0, 0, 0);
+                _dummy.scale.set(1, 1, 1);
+                _dummy.updateMatrix();
+                this.spiderKneeInstanced.setMatrixAt(spiderJointCount, _dummy.matrix);
+
+                _dummy.position.set(_vecC.x, Math.max(0.08, _vecC.y), _vecC.z);
+                _dummy.updateMatrix();
+                this.spiderFootInstanced.setMatrixAt(spiderJointCount, _dummy.matrix);
+                spiderJointCount++;
+              }
             }
           }
         }
@@ -1124,10 +1221,19 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
 
     this.commitInstancedCount(this.carInstanced, carCount);
+    this.commitInstancedCount(this.carDarkInstanced, carCount);
+    this.commitInstancedCount(this.carGlassInstanced, carCount);
+    this.commitInstancedCount(this.carTrimInstanced, carCount);
     this.commitInstancedCount(this.tankHullInstanced, tankCount);
+    this.commitInstancedCount(this.tankHullDarkInstanced, tankCount);
     this.commitInstancedCount(this.tankTurretInstanced, tankCount);
+    this.commitInstancedCount(this.tankTurretSteelInstanced, tankCount);
     this.commitInstancedCount(this.spiderBodyInstanced, spiderCount);
+    this.commitInstancedCount(this.spiderDarkInstanced, spiderCount);
+    this.commitInstancedCount(this.spiderDomeInstanced, spiderCount);
     this.commitInstancedCount(this.spiderLegInstanced, spiderLegCount);
+    this.commitInstancedCount(this.spiderKneeInstanced, spiderJointCount);
+    this.commitInstancedCount(this.spiderFootInstanced, spiderJointCount);
   }
 
   private writeBoneSegmentMatrix(

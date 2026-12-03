@@ -20,6 +20,15 @@ import {
 } from './CapytorioVehicleSystem';
 import { CapytorioRailRenderer } from './CapytorioRailRenderer';
 import {
+  buildCarGeometries,
+  buildCargoWagonGeometries,
+  buildFluidWagonGeometries,
+  buildLocomotiveGeometries,
+  buildSpidertronGeometries,
+  buildTankGeometries,
+  buildTrainStopGeometries,
+} from './CapytorioRailVehicleModels';
+import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
 } from '../CapytorioData';
@@ -3442,6 +3451,123 @@ test('14. Train group schedule sync strips temporary interrupt stops and never l
     'Sibling train t2 must still receive canonical interrupt rule updates'
   );
 });
+
+test('Multi-part 3D Locomotive, Wagon, Car, Tank, Spidertron & Train Stop model builders produce rich finite -Z-aligned geometry', () => {
+  const verifyGeo = (name: string, geo: THREE.BufferGeometry, minVerts: number): THREE.Box3 => {
+    const pos = geo.getAttribute('position');
+    const norm = geo.getAttribute('normal');
+    assert.ok(pos && pos.count >= minVerts, `${name} must have >= ${minVerts} vertices (got ${pos?.count ?? 0})`);
+    assert.ok(norm && norm.count === pos.count, `${name} must have matching normal count`);
+    for (let i = 0; i < pos.count; i++) {
+      assert.ok(
+        Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)),
+        `${name} position[${i}] must be finite`
+      );
+      assert.ok(
+        Number.isFinite(norm.getX(i)) && Number.isFinite(norm.getY(i)) && Number.isFinite(norm.getZ(i)),
+        `${name} normal[${i}] must be finite`
+      );
+    }
+    geo.computeBoundingBox();
+    assert.ok(geo.boundingBox, `${name} must compute boundingBox`);
+    return geo.boundingBox!;
+  };
+
+  const loco = buildLocomotiveGeometries();
+  try {
+    verifyGeo('loco.body', loco.body, 100);
+    const locoDarkBox = verifyGeo('loco.dark', loco.dark, 500);
+    verifyGeo('loco.trim', loco.trim, 100);
+    verifyGeo('loco.glass', loco.glass, 48);
+    const locoGlowBox = verifyGeo('loco.glow', loco.glow, 48);
+    assert.ok(locoDarkBox.min.z < -6.5, `Locomotive cowcatcher must extend past -6.5m on -Z (got ${locoDarkBox.min.z})`);
+    assert.ok(locoGlowBox.min.z < -6.0, `Locomotive headlights must face forward along -Z (got ${locoGlowBox.min.z})`);
+    assert.ok(locoDarkBox.min.y >= -0.05, `Locomotive wheels must sit on rail top y>=0 (got ${locoDarkBox.min.y})`);
+  } finally {
+    loco.body.dispose();
+    loco.dark.dispose();
+    loco.trim.dispose();
+    loco.glass.dispose();
+    loco.glow.dispose();
+  }
+
+  const cargo = buildCargoWagonGeometries();
+  try {
+    verifyGeo('cargo.body', cargo.body, 48);
+    verifyGeo('cargo.dark', cargo.dark, 300);
+    verifyGeo('cargo.trim', cargo.trim, 64);
+  } finally {
+    cargo.body.dispose();
+    cargo.dark.dispose();
+    cargo.trim.dispose();
+  }
+
+  const fluid = buildFluidWagonGeometries();
+  try {
+    verifyGeo('fluid.frame', fluid.frame, 300);
+    verifyGeo('fluid.tanks', fluid.tanks, 400);
+    verifyGeo('fluid.trim', fluid.trim, 200);
+  } finally {
+    fluid.frame.dispose();
+    fluid.tanks.dispose();
+    fluid.trim.dispose();
+  }
+
+  const car = buildCarGeometries();
+  try {
+    const carBodyBox = verifyGeo('car.body', car.body, 100);
+    const carDarkBox = verifyGeo('car.dark', car.dark, 300);
+    verifyGeo('car.glass', car.glass, 48);
+    verifyGeo('car.trim', car.trim, 100);
+    assert.ok(carBodyBox.min.z < -1.8, `Car hood must face forward -Z (got ${carBodyBox.min.z})`);
+    assert.ok(carDarkBox.min.y >= -0.05, `Car tires must rest cleanly on ground y>=0 (got ${carDarkBox.min.y})`);
+  } finally {
+    car.body.dispose();
+    car.dark.dispose();
+    car.glass.dispose();
+    car.trim.dispose();
+  }
+
+  const tank = buildTankGeometries();
+  try {
+    verifyGeo('tank.hullArmor', tank.hullArmor, 100);
+    const hullDarkBox = verifyGeo('tank.hullDark', tank.hullDark, 400);
+    verifyGeo('tank.turretArmor', tank.turretArmor, 100);
+    const turretSteelBox = verifyGeo('tank.turretSteel', tank.turretSteel, 200);
+    assert.ok(hullDarkBox.min.y >= -0.05, `Tank treads must sit on ground y>=0 (got ${hullDarkBox.min.y})`);
+    assert.ok(
+      turretSteelBox.min.z < -4.5,
+      `Tank main cannon muzzle must extend forward past -4.5m along -Z (got ${turretSteelBox.min.z})`
+    );
+  } finally {
+    tank.hullArmor.dispose();
+    tank.hullDark.dispose();
+    tank.turretArmor.dispose();
+    tank.turretSteel.dispose();
+  }
+
+  const spider = buildSpidertronGeometries();
+  try {
+    verifyGeo('spider.bodyArmor', spider.bodyArmor, 100);
+    verifyGeo('spider.bodyDark', spider.bodyDark, 300);
+    const domeBox = verifyGeo('spider.cockpitDome', spider.cockpitDome, 100);
+    assert.ok(domeBox.max.y > 0.3, `Spidertron cockpit dome must crown upper carapace (got ${domeBox.max.y})`);
+  } finally {
+    spider.bodyArmor.dispose();
+    spider.bodyDark.dispose();
+    spider.cockpitDome.dispose();
+  }
+
+  const stop = buildTrainStopGeometries();
+  try {
+    verifyGeo('stop.frame', stop.frame, 96);
+    verifyGeo('stop.beacon', stop.beacon, 48);
+  } finally {
+    stop.frame.dispose();
+    stop.beacon.dispose();
+  }
+});
+
 
 
 
