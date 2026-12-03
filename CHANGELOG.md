@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.54.1] - 2026-12-03
+
+- Configured the default cookieless Google Analytics 4 tag for production builds on `capyboop.com`, keeping zero `_ga` cookies via Consent Mode v2 while honoring the in-game **Anonymous Analytics** opt-out toggle, browser privacy signals, and custom environment overrides. *(Est. ~1h by hand / ~5m AI)*
+
 ## [1.54.0] - 2026-12-03 ([#55](https://github.com/shthed/capygame/pull/55))
 
 - Added privacy-first, cookie-less gameplay and performance analytics powered by Cloudflare Workers Analytics Engine and optional cookieless Google Analytics 4 (Consent Mode v2), measuring mode popularity, Capytorio tutorial completion, batched building placement and demolition counts, menu and drawer navigation, frame-rate health, and startup errors without storing personal data or setting analytics cookies. *(Est. ~2d by hand / ~35m AI)*

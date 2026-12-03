@@ -342,11 +342,18 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
   try {
     resetGameAnalyticsForTest();
     const {
+      DEFAULT_GA_MEASUREMENT_ID,
       accumulateGameCounter,
       ensureGa4Initialized,
       normalizeGaMeasurementId,
+      resolveGaMeasurementId,
     } = await import('./GameAnalyticsService');
 
+    assert.equal(DEFAULT_GA_MEASUREMENT_ID, 'G-PB9QNQCD7Q');
+    assert.equal(resolveGaMeasurementId(), 'G-PB9QNQCD7Q');
+    assert.equal(resolveGaMeasurementId('G-TESTCAPY01'), 'G-TESTCAPY01');
+    assert.equal(resolveGaMeasurementId('off'), null);
+    assert.equal(resolveGaMeasurementId('none'), null);
     assert.equal(normalizeGaMeasurementId('g-abc1234567'), 'G-ABC1234567');
     assert.equal(normalizeGaMeasurementId('UA-12345-1'), null);
     assert.equal(normalizeGaMeasurementId(''), null);
