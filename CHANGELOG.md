@@ -6,6 +6,7 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 
 - Redesigned Iron and Copper mining and smelting in the Smart Starter Factory tutorial into easily expandable, straight-line aligned counter-flow columns. Opposing on-patch drills feed a left-aligned off-patch Splitter and counter-flow center plate belt with an inline buffer chest and underground exit, keeping the far end completely open for adding more drills or furnaces and preventing raw-ore side-loading.
 - Upgraded Smart Starter Factory tutorial re-runs so existing Stone mining and Stone brick setups are always adopted and never recreated, and re-running on an existing factory expands existing Iron and Copper mining and smelting lines in place instead of duplicating Stone or the Starter Hub.
+- Sped up tutorial belt laying across both the Smart Starter Factory and Coal Power tutorials so the Capybara runs continuously along long straight belt lines without stop-and-aim pauses, placing straight belts as fast as you can run while keeping corners crisp and readable.
 - Hardened tutorial autopilot belt dragging and emergency pole wiring so autopilot corners never retroactively weave unplanned underground belts across unrelated nearby belts or drain starter underground belt stock, and borrowing an unpowered furnace never collides with planned tiles.
 
 ## [1.48.2] - 2026-12-02 ([#48](https://github.com/shthed/capygame/pull/48))

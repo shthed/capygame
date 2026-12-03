@@ -35,6 +35,10 @@ import {
 import {
   CapytorioStarterTutorialRunner,
   computeRawMaterialsForItem,
+  computeTutorialActionCooldownDt,
+  computeTutorialBeltStepCooldownSec,
+  findStraightBeltRunEndIndex,
+  isStraightBeltDragStep,
 } from './CapytorioStarterTutorialRunner';
 import {
   createPlannedPowerNode,
@@ -1924,5 +1928,43 @@ test('CapytorioStarterTutorialRunner: re-running tutorial expands existing Iron 
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialRunner: straight belt runs detect full straight segments and place belts at running speed', () => {
+  const path = [
+    { gx: 0, gz: 0 },
+    { gx: 1, gz: 0 },
+    { gx: 2, gz: 0 },
+    { gx: 3, gz: 0 },
+    { gx: 4, gz: 0 },
+    { gx: 4, gz: 1 },
+    { gx: 4, gz: 2 },
+    { gx: 4, gz: 3 },
+  ];
+  const tunnels = new Set<string>([tileKey(4, 2)]);
+
+  assert.equal(findStraightBeltRunEndIndex(path, 0, tunnels), 4, 'Straight East segment should run from index 0 to 4');
+  assert.equal(findStraightBeltRunEndIndex(path, 4, tunnels), 5, 'South turn should stop before tunnel tile at (4, 2)');
+  assert.equal(findStraightBeltRunEndIndex(path, 6, tunnels), 6, 'Tunnel tile itself should return its own index');
+
+  assert.equal(isStraightBeltDragStep(path, 0, 4, tunnels), true, 'Start of straight segment counts as straight run');
+  assert.equal(isStraightBeltDragStep(path, 4, 4, tunnels), true, 'End of straight East run still finishes straight');
+
+  // Verify real-time seconds per belt tile at 1x on straight runs is fast enough to match full running speed (<= 0.05s/tile = >= 20 belts/s)
+  const straightCd1x = computeTutorialBeltStepCooldownSec(true, 1);
+  const cornerCd1x = computeTutorialBeltStepCooldownSec(false, 1);
+  const drainRate1x = computeTutorialActionCooldownDt(0.1, 1) / 0.1; // cooldown units drained per real second at 1x
+  const straightRealSec = straightCd1x / drainRate1x;
+  const cornerRealSec = cornerCd1x / drainRate1x;
+
+  assert.ok(
+    straightRealSec <= 0.05,
+    `Straight belt real-time spacing at 1x must keep up with full running speed (<= 0.05s/tile), got ${straightRealSec.toFixed(3)}s`
+  );
+  assert.ok(
+    cornerRealSec > straightRealSec && cornerRealSec <= 0.22,
+    `Corner belt spacing at 1x should stay snappy (<= 0.22s/tile) while slower than straight sprints, got ${cornerRealSec.toFixed(3)}s`
+  );
+});
+
 
 

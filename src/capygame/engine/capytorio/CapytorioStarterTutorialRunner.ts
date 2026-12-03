@@ -85,6 +85,84 @@ export function computeTutorialReadingHoldSec(
   return speed >= 2 ? baseHold * 0.56 : baseHold;
 }
 
+/**
+ * Returns the ending index of the consecutive straight orthogonal surface-belt run starting at
+ * `startIdx` along `path` (stopping before any 90-degree turn, gap, or tunnel tile). Zero allocations.
+ */
+export function findStraightBeltRunEndIndex(
+  path: readonly GridCoord[],
+  startIdx: number,
+  tunnelTileLookup?: { has(key: string): boolean } | null
+): number {
+  const len = path.length;
+  if (startIdx < 0 || startIdx >= len) return startIdx;
+  const cur = path[startIdx];
+  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(cur.gx, cur.gz))) {
+    return startIdx;
+  }
+  if (startIdx + 1 >= len) return startIdx;
+  const next = path[startIdx + 1];
+  const dx = next.gx - cur.gx;
+  const dz = next.gz - cur.gz;
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return startIdx;
+  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(next.gx, next.gz))) {
+    return startIdx;
+  }
+  let endIdx = startIdx + 1;
+  while (endIdx + 1 < len) {
+    const a = path[endIdx];
+    const b = path[endIdx + 1];
+    if (b.gx - a.gx !== dx || b.gz - a.gz !== dz) break;
+    if (tunnelTileLookup && tunnelTileLookup.has(tileKey(b.gx, b.gz))) break;
+    endIdx++;
+  }
+  return endIdx;
+}
+
+/**
+ * Returns true when `cursorIdx` is part of a straight orthogonal surface-belt run (either continuing
+ * forward straight ahead or finishing a straight segment in the same direction as the previous step).
+ */
+export function isStraightBeltDragStep(
+  path: readonly GridCoord[],
+  cursorIdx: number,
+  straightEndIdx: number,
+  tunnelTileLookup?: { has(key: string): boolean } | null
+): boolean {
+  if (straightEndIdx > cursorIdx) return true;
+  if (cursorIdx < 2 || cursorIdx >= path.length) return false;
+  const p0 = path[cursorIdx - 2];
+  const p1 = path[cursorIdx - 1];
+  const p2 = path[cursorIdx];
+  if (
+    tunnelTileLookup &&
+    (tunnelTileLookup.has(tileKey(p1.gx, p1.gz)) || tunnelTileLookup.has(tileKey(p2.gx, p2.gz)))
+  ) {
+    return false;
+  }
+  const dx1 = p1.gx - p0.gx;
+  const dz1 = p1.gz - p0.gz;
+  const dx2 = p2.gx - p1.gx;
+  const dz2 = p2.gz - p1.gz;
+  return Math.abs(dx1) + Math.abs(dz1) === 1 && dx1 === dx2 && dz1 === dz2;
+}
+
+/**
+ * Computes per-tile cooldown for tutorial surface belt placement.
+ * Along straight belt lines, uses a minimal cooldown (~0.04s real time at 1x = 25 belts/s) so
+ * belts place continuously as fast as the Capybara runs; corners and isolated tiles use a snappy
+ * ~0.18s beat at 1x while still honoring 0.1x/0.5x study speeds and 2x/4x fast-forward.
+ */
+export function computeTutorialBeltStepCooldownSec(
+  isStraightRun: boolean,
+  speed: StarterTutorialSpeed
+): number {
+  if (isStraightRun) {
+    return speed >= 4 ? 0.004 : 0.008;
+  }
+  return speed >= 4 ? 0.02 : 0.036;
+}
+
 const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
   // Machine archetypes (used by PlannedMachineBuild.machineType)
   'drill',
@@ -967,7 +1045,8 @@ export class CapytorioStarterTutorialRunner {
     gx: number,
     gz: number,
     arriveRadius: number,
-    beaconKind: StarterTutorialBeaconKind
+    beaconKind: StarterTutorialBeaconKind,
+    skipSettleBeat: boolean = false
   ): boolean {
     const goalLx = gridToLocalX(gx);
     const goalLz = gridToLocalZ(gz);
@@ -977,7 +1056,7 @@ export class CapytorioStarterTutorialRunner {
       const wasWalking = this.hasWalkTarget;
       this.hasWalkTarget = false;
       this.clearWalkPath();
-      if (wasWalking && beaconKind === 'build' && this.speed < 4) {
+      if (wasWalking && !skipSettleBeat && beaconKind === 'build' && this.speed < 4) {
         // Brief aim-and-settle beat upon arriving at a new build spot so placements feel deliberate
         this.actionCooldownSec = Math.max(this.actionCooldownSec, 0.16);
       }
@@ -3287,15 +3366,43 @@ export class CapytorioStarterTutorialRunner {
       }
     }
 
+    const straightEndIdx = findStraightBeltRunEndIndex(
+      path,
+      this.beltDragStepIndex,
+      this.activeTunnelByTile
+    );
+    const isStraightRun = isStraightBeltDragStep(
+      path,
+      this.beltDragStepIndex,
+      straightEndIdx,
+      this.activeTunnelByTile
+    );
+
     this.host.setSelectedTool?.('transport_belt');
-    const arrived = this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build');
-    if (!arrived) {
+    const tileDist = Math.hypot(
+      gridToLocalX(tile.gx) - this.heroPosScratch.x,
+      gridToLocalZ(tile.gz) - this.heroPosScratch.z
+    );
+    if (tileDist > 7.5) {
+      this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build', true);
       this.setDetail(`${action.label} (${this.beltDragStepIndex}/${path.length})`, action.thought);
       return;
     }
 
+    // On straight belt runs, keep running smoothly ahead toward the end of the straight segment
+    // so belts snap down continuously as fast as the Capybara runs instead of stopping every tile.
+    if (straightEndIdx > this.beltDragStepIndex) {
+      const endTile = path[straightEndIdx];
+      this.setWalkGoalToGrid(endTile.gx, endTile.gz, 3.5, 'build', true);
+      this.targetBeacon = { gx: tile.gx, gz: tile.gz, kind: 'build' };
+    } else {
+      this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build', true);
+    }
+
     this.setDetail(`${action.label} (${this.beltDragStepIndex + 1}/${path.length})`, action.thought);
     if (this.actionCooldownSec > 0) return;
+
+    const beltStepCooldown = computeTutorialBeltStepCooldownSec(isStraightRun, this.speed);
 
     // Check if the previous tile is adjacent & was a surface belt; if not (e.g. just exited a tunnel or rerouted), start a fresh drag segment!
     const prevTile = this.beltDragStepIndex > 0 ? path[this.beltDragStepIndex - 1] : null;
@@ -3344,7 +3451,7 @@ export class CapytorioStarterTutorialRunner {
         false
       );
       this.beltDragStepIndex++;
-      this.actionCooldownSec = 0.13;
+      this.actionCooldownSec = beltStepCooldown;
       this.snapshotDirty = true;
       return;
     }
@@ -3360,7 +3467,7 @@ export class CapytorioStarterTutorialRunner {
       this.host.onMachinePlaced?.(tile.gx, tile.gz, 'belt');
     }
     this.beltDragStepIndex++;
-    this.actionCooldownSec = 0.13;
+    this.actionCooldownSec = beltStepCooldown;
     this.snapshotDirty = true;
   }
 
