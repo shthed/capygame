@@ -334,22 +334,30 @@ test('ProgressionService sanitizes anonymousAnalyticsEnabled and privacy/wrangle
   assert.ok(privacyHtml.includes('Cloudflare Web Analytics'));
   assert.ok(privacyHtml.includes('Google Analytics 4'));
   assert.ok(privacyHtml.includes('Consent Mode v2'));
+  assert.ok(privacyHtml.includes('_ga'));
 });
 
-test('GameAnalyticsService batches building_action/menu_action counters and forwards cookieless GA4 Consent Mode v2', async () => {
+test('GameAnalyticsService batches building_action/menu_action counters and forwards region-aware GA4 Consent Mode v2', async () => {
   const prevWin = (globalThis as Record<string, unknown>).window;
   const prevDoc = (globalThis as Record<string, unknown>).document;
   try {
     resetGameAnalyticsForTest();
     const {
       DEFAULT_GA_MEASUREMENT_ID,
+      GA4_APP_NAME,
+      GA4_COOKIELESS_REGIONS,
       accumulateGameCounter,
       ensureGa4Initialized,
+      isGaDebugModeEnabled,
       normalizeGaMeasurementId,
       resolveGaMeasurementId,
     } = await import('./GameAnalyticsService');
 
     assert.equal(DEFAULT_GA_MEASUREMENT_ID, 'G-PB9QNQCD7Q');
+    assert.equal(GA4_APP_NAME, 'capygame');
+    assert.equal(GA4_COOKIELESS_REGIONS.length, 32);
+    assert.ok(GA4_COOKIELESS_REGIONS.includes('DE') && GA4_COOKIELESS_REGIONS.includes('GB') && GA4_COOKIELESS_REGIONS.includes('CH'));
+    assert.ok(!GA4_COOKIELESS_REGIONS.includes('US'));
     assert.equal(resolveGaMeasurementId(), 'G-PB9QNQCD7Q');
     assert.equal(resolveGaMeasurementId('G-TESTCAPY01'), 'G-TESTCAPY01');
     assert.equal(resolveGaMeasurementId('off'), null);
@@ -357,10 +365,14 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
     assert.equal(normalizeGaMeasurementId('g-abc1234567'), 'G-ABC1234567');
     assert.equal(normalizeGaMeasurementId('UA-12345-1'), null);
     assert.equal(normalizeGaMeasurementId(''), null);
+    assert.equal(isGaDebugModeEnabled({ search: '?ga_debug=1' }), true);
+    assert.equal(isGaDebugModeEnabled({ search: '?foo=bar&ga_debug=true' }), true);
+    assert.equal(isGaDebugModeEnabled({ search: '?ga_debug=0' }), false);
+    assert.equal(isGaDebugModeEnabled({ search: '' }), false);
 
     const appendedScripts: Array<{ src: string; async: boolean; attr: Record<string, string> }> = [];
     const mockWin: Record<string, unknown> = {
-      location: { hostname: 'capyboop.com' },
+      location: { hostname: 'capyboop.com', search: '?ga_debug=1' },
       innerWidth: 1280,
       innerHeight: 720,
       addEventListener() {},
@@ -395,7 +407,7 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
     (globalThis as Record<string, unknown>).document = mockDoc;
 
     const gaRuntime = {
-      location: { hostname: 'capyboop.com' },
+      location: { hostname: 'capyboop.com', search: '?ga_debug=1' },
       navigator: { webdriver: false, doNotTrack: null, globalPrivacyControl: false, onLine: true },
       explicitGaMeasurementId: 'G-TESTCAPY01',
     };
@@ -411,22 +423,43 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
 
     const dataLayer = mockWin.dataLayer as IArguments[];
     assert.ok(Array.isArray(dataLayer));
-    const consentIdx = dataLayer.findIndex((entry) => entry[0] === 'consent' && entry[1] === 'default');
+    const consentDefaultIndices = dataLayer
+      .map((entry, idx) => (entry[0] === 'consent' && entry[1] === 'default' ? idx : -1))
+      .filter((idx) => idx >= 0);
     const configIdx = dataLayer.findIndex((entry) => entry[0] === 'config');
-    assert.ok(consentIdx >= 0 && configIdx > consentIdx, 'Consent Mode v2 default call must run before config');
-    const consentCall = dataLayer[consentIdx];
+    assert.equal(consentDefaultIndices.length, 2, 'Must emit regional + global Consent Mode v2 defaults');
+    assert.ok(
+      consentDefaultIndices[1] < configIdx,
+      'All Consent Mode v2 default calls must run before config'
+    );
+
+    const regionConsentCall = dataLayer[consentDefaultIndices[0]];
+    const globalConsentCall = dataLayer[consentDefaultIndices[1]];
     assert.equal(
-      Object.prototype.toString.call(consentCall),
+      Object.prototype.toString.call(regionConsentCall),
       '[object Arguments]',
       'gtagProxy must push native Arguments objects for gtag.js compatibility'
     );
-    assert.deepEqual(consentCall[2], {
+    assert.deepEqual(regionConsentCall[2], {
       ad_storage: 'denied',
       ad_user_data: 'denied',
       ad_personalization: 'denied',
       analytics_storage: 'denied',
+      region: [...GA4_COOKIELESS_REGIONS],
     });
-    assert.equal((dataLayer[configIdx][2] as { anonymize_ip?: boolean }).anonymize_ip, true);
+    assert.deepEqual(globalConsentCall[2], {
+      ad_storage: 'denied',
+      ad_user_data: 'denied',
+      ad_personalization: 'denied',
+      analytics_storage: 'granted',
+    });
+
+    const configOpts = dataLayer[configIdx][2] as Record<string, unknown>;
+    assert.equal(configOpts.allow_google_signals, false);
+    assert.equal(configOpts.allow_ad_personalization_signals, false);
+    assert.equal(configOpts.send_page_view, true);
+    assert.equal(configOpts.app_name, 'capygame');
+    assert.equal(configOpts.debug_mode, true);
 
     // Accumulate multiple building placements of the same type -> collapsed into 1 batched event on flush
     assert.equal(
@@ -464,7 +497,10 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
     const gaBuildingCall = dataLayer.find(
       (entry) => entry[0] === 'event' && entry[1] === 'building_action'
     );
-    assert.ok(gaBuildingCall, 'Drained building_action counter should forward to cookieless GA4');
+    assert.ok(gaBuildingCall, 'Drained building_action counter should forward to GA4');
+    const gaBuildingParams = gaBuildingCall[2] as Record<string, unknown>;
+    assert.equal(gaBuildingParams.app_name, 'capygame');
+    assert.equal(gaBuildingParams.debug_mode, true);
 
     // Validate building_action and menu_action pass server-side protocol schema
     const protoCheck = validateAnalyticsBatchPayload(
@@ -478,10 +514,20 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
     );
     assert.equal(protoCheck.ok, true);
 
-    // Opt-out disables GA4 via ga-disable-<id> and clears pending counters
+    // Opt-out disables GA4 via ga-disable-<id>, emits consent update (denied), and clears pending counters
     accumulateGameCounter('building_action', 'sanctuary_place', 'onsen_pool', 1, { valuePrimary: 1 }, gaRuntime);
     configureGameAnalytics({ enabled: false });
     assert.equal(mockWin['ga-disable-G-TESTCAPY01'], true);
+    const consentUpdateCall = dataLayer.find(
+      (entry) => entry[0] === 'consent' && entry[1] === 'update'
+    );
+    assert.ok(consentUpdateCall, 'Opt-out must emit gtag consent update to denied');
+    assert.deepEqual(consentUpdateCall[2], {
+      ad_storage: 'denied',
+      ad_user_data: 'denied',
+      ad_personalization: 'denied',
+      analytics_storage: 'denied',
+    });
     assert.equal(getQueuedAnalyticsEventsForTest().length, 0);
   } finally {
     resetGameAnalyticsForTest();

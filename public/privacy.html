@@ -70,7 +70,7 @@
   <body>
     <main>
       <h1>CapyGame — Privacy Policy</h1>
-      <p class="meta">Effective Date: November 29, 2026</p>
+      <p class="meta">Effective Date: December 3, 2026</p>
 
       <p>
         CapyGame is a standalone 3D universe simulator, world builder, and multiphysics game
@@ -82,10 +82,10 @@
       <h2>1. Data We Collect</h2>
       <p>
         CapyGame does <strong>not</strong> operate player account servers and does not collect, sell,
-        or share personal data with advertising brokers. We do not integrate advertising networks,
-        cross-app identifiers, or analytics tracking cookies. To understand page load performance and
-        gameplay health across devices, CapyGame uses cookie-less measurement layers that respect your
-        browser privacy signals and in-app opt-out toggle:
+        or share personal data with advertising brokers. We do not integrate advertising networks or
+        cross-site ad tracking cookies. To understand page load performance and gameplay health across
+        devices, CapyGame uses privacy-first measurement layers that respect your browser privacy
+        signals and in-app opt-out toggle:
       </p>
       <ul>
         <li>
@@ -103,12 +103,16 @@
           included.
         </li>
         <li>
-          <strong>Optional Cookieless Google Analytics 4 (Consent Mode v2):</strong> When a public
+          <strong>Optional Google Analytics 4 (Region-Aware Consent Mode v2):</strong> When a public
           measurement ID is configured for production builds, CapyGame lazily loads Google Analytics 4
-          strictly in cookieless Consent Mode v2 (<code>analytics_storage</code>,
-          <code>ad_storage</code>, <code>ad_user_data</code>, and <code>ad_personalization</code> all
-          denied, with IP anonymization enabled and zero <code>_ga</code> cookies). It receives only
-          the same anonymous gameplay, menu, building-count, and performance event slugs.
+          with advertising signals disabled globally (<code>ad_storage</code>,
+          <code>ad_user_data</code>, and <code>ad_personalization</code> always denied, and Google
+          Signals disabled). For visitors in the EEA, UK, and Switzerland,
+          <code>analytics_storage</code> defaults to <code>denied</code> so no <code>_ga</code>
+          cookies are set. Outside those regions, <code>analytics_storage</code> defaults to
+          <code>granted</code> using first-party analytics cookies (<code>_ga</code>,
+          <code>_ga_*</code>) solely to aggregate anonymous gameplay, menu, building-count, and
+          performance event slugs.
         </li>
       </ul>
       <p>
@@ -148,6 +152,13 @@
           named <code>capy_last_route</code> so reloading the page returns you to your exact mode,
           coordinates, and open menu, drawer, or Capypedia page (never used for advertising or
           cross-site tracking).
+        </li>
+        <li>
+          <strong>Optional First-Party Analytics Cookies (Outside EEA/UK/CH):</strong> When
+          <em>Anonymous Analytics</em> is enabled outside the EEA, UK, and Switzerland (and neither
+          <em>Do Not Track</em> nor <em>Global Privacy Control</em> is set), Google Analytics 4 sets
+          first-party cookies (<code>_ga</code> and <code>_ga_&lt;container-id&gt;</code>) to measure
+          aggregate sessions and gameplay events without advertising or cross-site tracking.
         </li>
         <li>
           <strong>Best Parkour Ghost Recording:</strong> Saved locally under

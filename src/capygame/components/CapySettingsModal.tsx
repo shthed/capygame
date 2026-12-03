@@ -1632,7 +1632,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
               type="button"
               data-testid="toggle-anonymous-analytics-btn"
               aria-pressed={gameSettings.anonymousAnalyticsEnabled !== false}
-              title="Send cookie-less gameplay counts and performance health (never personal data) to help improve CapyGame"
+              title="Send anonymous gameplay counts and performance health (never personal or ad data; cookieless in EEA/UK/CH) to help improve CapyGame"
               onClick={() => {
                 AudioService.playUiClick('tap');
                 onUpdateGameSettings({
