@@ -158,6 +158,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
   private walkGoalTile: GridCoord | null = null;
+  private settledBuildGoalGx: number = Number.NaN;
+  private settledBuildGoalGz: number = Number.NaN;
   private actionCooldown: number = 0;
   private readHoldSec: number = 0;
   private verifyElapsed: number = 0;
@@ -426,6 +428,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.tunnelEntryMap.clear();
     this.tunnelExitSet.clear();
     this.extraGridRelayAttempted = false;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.clearWalk();
   }
 
@@ -488,8 +492,15 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (this.distHeroToTile(targetGx, targetGz) <= reachTiles) {
       const wasWalking = this.walkGoalTile !== null || this.walkWaypointIdx < this.walkWaypoints.length;
       this.clearWalk();
-      if (wasWalking && settleBuildAim && this.speed < 4) {
-        // Gentle aim-and-settle beat when arriving at a build site so placements feel deliberate
+      if (
+        wasWalking &&
+        settleBuildAim &&
+        this.speed < 4 &&
+        (this.settledBuildGoalGx !== targetGx || this.settledBuildGoalGz !== targetGz)
+      ) {
+        // Gentle one-shot aim-and-settle beat when arriving at a build site so placements feel deliberate
+        this.settledBuildGoalGx = targetGx;
+        this.settledBuildGoalGz = targetGz;
         this.actionCooldown = Math.max(this.actionCooldown, 0.16);
       }
       return true;
@@ -542,6 +553,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.tunnelExitSet.clear();
     this.verifyElapsed = 0;
     this.handMineDone = 0;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.clearWalk();
     this.currentActionHistoryStart = this.engine.getUndoCount();
 

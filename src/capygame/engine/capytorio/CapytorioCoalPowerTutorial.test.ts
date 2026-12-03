@@ -932,6 +932,71 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
       ctrlSrc.includes('zoomStep.walkSpeedMetersPerSec'),
     'CapytorioPlayController must drive tutorial walking with stepTutorialTravelZoomAndWalkSpeed + computeTutorialAutopilotWalkSpeed'
   );
+  assert.ok(
+    ctrlSrc.includes('if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune())'),
+    'CapytorioPlayController must suppress passive conveyor belt push while tutorial autopilot is actively running'
+  );
+});
+
+test('CapytorioCoalPowerTutorialRunner: never stalls in a settle-beat treadmill on a moving belt at 1x speed', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.5 };
+    const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool() {},
+      onMachinePlaced() {},
+    });
+
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    runner.setSpeed(1);
+
+    const dt = 0.05;
+    const beltVel: [number, number] = [0, 0];
+    let completed = false;
+    for (let step = 0; step < 9000; step++) {
+      const prevX = hero.x;
+      const prevZ = hero.z;
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        const dx = wt.localX - hero.x;
+        const dz = wt.localZ - hero.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.25) {
+          const walkStep = Math.min(dist, 12.0 * dt);
+          hero.x += (dx / dist) * walkStep;
+          hero.z += (dz / dist) * walkStep;
+        }
+      }
+      runner.tick(dt);
+      const walkVx = (hero.x - prevX) / dt;
+      const walkVz = (hero.z - prevZ) / dt;
+      engine.getBeltMomentumAtLocalPos(prevX, prevZ, beltVel, walkVx, walkVz);
+      hero.x = prevX + (walkVx + beltVel[0]) * dt;
+      hero.z = prevZ + (walkVz + beltVel[1]) * dt;
+      engine.step(dt);
+
+      const st = runner.getStatus();
+      if (st === 'completed') {
+        completed = true;
+        break;
+      }
+      if (st === 'blocked' || st === 'paused') break;
+    }
+
+    const snap = runner.getSnapshot();
+    assert.equal(
+      completed,
+      true,
+      `Coal Power tutorial at 1x speed must never stall on a belt, got status=${snap.status} phase=${snap.phaseIndex + 1} progress=${Math.round(snap.progress01 * 100)}% detail="${snap.actionDetail}"`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
 });
 
 test('CapytorioCoalPowerTutorialRunner: Seed 1593868273 regression builds 3.6 MW plant, reaches 165C steam, and links Main Grid', () => {
