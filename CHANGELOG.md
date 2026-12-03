@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.59.6] - 2026-12-03 ([#78](https://github.com/shthed/capygame/pull/78))
+
+- Improved long Capytorio Meadow Sausage Dog body physics with softer elastic angular compliance and sharper cornering (~62 degrees per segment) so elongated bodies curve smoothly around tight corners and U-turns without whip-snapping when bumping obstacles. *(Est. ~1d by hand / ~12m AI)*
+- Added bidirectional reverse-and-forward unstuck maneuvers plus realistic 3D jumping and climbing so stuck Sausage Dogs smoothly back up with reversing millipede legs or leap up and arch cleanly over other dogs, fallen logs, and solid factory obstacles while staying out of water. *(Est. ~1.5d by hand / ~18m AI)*
+
 ## [1.59.5] - 2026-12-03 ([#74](https://github.com/shthed/capygame/pull/74))
 
 - Streamlined pull request automation so verified changes with passing builds and full readiness checks merge and deploy automatically without waiting on manual sign-off, while keeping explicit human-review holds available for changes that need owner intervention. *(Est. ~4h by hand / ~12m AI)*
