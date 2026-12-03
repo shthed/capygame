@@ -36,10 +36,13 @@ import {
   CapytorioSausageDogRenderer,
   SAUSAGE_DOG_BODY_CENTER_Y,
   SAUSAGE_DOG_BODY_TUBE_RADIUS,
+  SAUSAGE_DOG_LEG_HIP_X,
+  SAUSAGE_DOG_MILLIPEDE_PHASE_STEP,
   SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS,
   SAUSAGE_DOG_TUBE_RING_VERTS,
   SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN,
   buildSausageDogTubeIndices,
+  computeSausageDogSegmentLegPhase,
   evaluateSausageBodyBobY,
 } from './CapytorioSausageDogRenderer';
 import { ProgressionService } from '../../services/ProgressionService';
@@ -852,4 +855,166 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   }
   assert.equal(engine.sausageDogSystem.kennels.length, 0, 'sausageDogKennelFrequency=0 must spawn zero wild Kennels');
   assert.equal(engine.sausageDogSystem.dogs.length, 0, 'sausageDogKennelFrequency=0 must spawn zero Sausage Dogs');
+});
+
+test('Every Sausage Dog body segment renders its own articulated millipede leg pair with metachronal gait wave and dynamic growth/shrink', () => {
+  const system = new CapytorioSausageDogSystem();
+  const kennel = { uid: 1, gx: 0, gz: 0, lx: 0, lz: 0, yaw: 0, spawnCooldownSec: 0 };
+  system.kennels.push(kennel);
+  const dog = system.spawnDogFromKennel(kennel, 0);
+  assert.ok(dog);
+
+  const renderer = new CapytorioSausageDogRenderer();
+  const internal = renderer as unknown as {
+    segmentUpperLegInstanced: THREE.InstancedMesh;
+    segmentLowerLegInstanced: THREE.InstancedMesh;
+    segmentPawInstanced: THREE.InstancedMesh;
+    dogPool: Array<{
+      frontLegLeft: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
+      frontLegRight: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
+      rearLegLeft: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
+      rearLegRight: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
+    }>;
+  };
+
+  // 1. Natural 1-segment dog (3 spine nodes: head + 1 body segment + caboose) renders 2 body-segment legs
+  assert.equal(dog.activeSpineNodes, 3);
+  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0, true, 1.0);
+  assert.equal(internal.segmentUpperLegInstanced.count, 2, '1 body segment renders 2 upper legs (left & right)');
+  assert.equal(internal.segmentLowerLegInstanced.count, 2, '1 body segment renders 2 lower legs');
+  assert.equal(internal.segmentPawInstanced.count, 2, '1 body segment renders 2 paws');
+
+  // 2. Grow dog to 10 carried oranges (13 spine nodes = 11 body segments -> 22 segment legs + 2 front + 2 rear = 26 total legs)
+  for (let i = 0; i < 10; i++) {
+    dog.carriedItems.push('orange');
+  }
+  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
+  assert.equal(dog.activeSpineNodes, 13);
+
+  // Lay the dog straight along +Z so lateral X offsets and stride Z offsets are crystal clear
+  for (let n = 0; n < dog.activeSpineNodes; n++) {
+    dog.spineX[n] = 10.0;
+    dog.spineZ[n] = 20.0 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    dog.spineYaw[n] = 0;
+  }
+  dog.lx = dog.spineX[0];
+  dog.lz = dog.spineZ[0];
+  dog.yaw = 0;
+  dog.vx = 0;
+  dog.vz = 4.0;
+  dog.gaitPhase = 2.1;
+
+  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.4, true, 1.0);
+
+  const expectedBodySegs = dog.activeSpineNodes - 2; // 11 body segments
+  const expectedSegLegs = expectedBodySegs * 2; // 22 segment legs
+  assert.equal(internal.segmentUpperLegInstanced.count, expectedSegLegs);
+  assert.equal(internal.segmentLowerLegInstanced.count, expectedSegLegs);
+  assert.equal(internal.segmentPawInstanced.count, expectedSegLegs);
+
+  // Verify every body segment's left and right hip anchor inside the tube flank and paws extend visibly outside the tube flank
+  const dogScale = SAUSAGE_DOG_VISUAL_SCALE;
+  const expectedHipLat = SAUSAGE_DOG_LEG_HIP_X * dogScale;
+  const bodyTubeRadius = SAUSAGE_DOG_BODY_TUBE_RADIUS * dogScale;
+  const mat = new THREE.Matrix4();
+  const posL = new THREE.Vector3();
+  const posR = new THREE.Vector3();
+  const pawL = new THREE.Vector3();
+  const pawR = new THREE.Vector3();
+  const leftPawZOffsets: number[] = [];
+
+  for (let segIdx = 0; segIdx < expectedBodySegs; segIdx++) {
+    const n = segIdx + 1;
+    const spineWorldX = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[n];
+    const spineWorldZ = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[n];
+    const leftInst = segIdx * 2;
+    const rightInst = segIdx * 2 + 1;
+
+    internal.segmentUpperLegInstanced.getMatrixAt(leftInst, mat);
+    posL.setFromMatrixPosition(mat);
+    internal.segmentUpperLegInstanced.getMatrixAt(rightInst, mat);
+    posR.setFromMatrixPosition(mat);
+
+    // Left and right hips sit symmetrically at +-SAUSAGE_DOG_LEG_HIP_X * dogScale around the spine
+    assert.ok(
+      Math.abs(posL.x - (spineWorldX - expectedHipLat)) < 1e-3,
+      `Segment ${n} left hip X must attach cleanly to left flank`
+    );
+    assert.ok(
+      Math.abs(posR.x - (spineWorldX + expectedHipLat)) < 1e-3,
+      `Segment ${n} right hip X must attach cleanly to right flank`
+    );
+
+    internal.segmentPawInstanced.getMatrixAt(leftInst, mat);
+    pawL.setFromMatrixPosition(mat);
+    internal.segmentPawInstanced.getMatrixAt(rightInst, mat);
+    pawR.setFromMatrixPosition(mat);
+
+    // Paws splay cleanly outside the body tube radius so overhead cameras clearly see the millipede legs
+    const leftPawOut = spineWorldX - pawL.x;
+    const rightPawOut = pawR.x - spineWorldX;
+    assert.ok(
+      leftPawOut > bodyTubeRadius && rightPawOut > bodyTubeRadius,
+      `Segment ${n} paws must peek outside sausage tube radius (${bodyTubeRadius.toFixed(3)}m), got L=${leftPawOut.toFixed(3)}m R=${rightPawOut.toFixed(3)}m`
+    );
+    // Grounded stride heights stay near meadow floor
+    assert.ok(
+      pawL.y >= -0.15 && pawL.y <= 0.45 && pawR.y >= -0.15 && pawR.y <= 0.45,
+      `Segment ${n} paws must stay grounded near meadow floor, got L=${pawL.y.toFixed(3)}m R=${pawR.y.toFixed(3)}m`
+    );
+
+    leftPawZOffsets.push(pawL.z - spineWorldZ);
+  }
+
+  // 3. Metachronal (millipede) gait wave: phase lags by SAUSAGE_DOG_MILLIPEDE_PHASE_STEP per node and alternates L/R by PI
+  assert.ok(
+    Math.abs(
+      computeSausageDogSegmentLegPhase(2.1, 1, -1) -
+        computeSausageDogSegmentLegPhase(2.1, 2, -1) -
+        SAUSAGE_DOG_MILLIPEDE_PHASE_STEP
+    ) < 1e-6
+  );
+  assert.ok(
+    Math.abs(
+      computeSausageDogSegmentLegPhase(2.1, 1, 1) -
+        computeSausageDogSegmentLegPhase(2.1, 1, -1) -
+        Math.PI
+    ) < 1e-6
+  );
+  const minZOff = Math.min(...leftPawZOffsets);
+  const maxZOff = Math.max(...leftPawZOffsets);
+  assert.ok(
+    maxZOff - minZOff > 0.12,
+    `Body-segment legs must ripple out of phase like a millipede (Z stride spread=${(maxZOff - minZOff).toFixed(3)}m)`
+  );
+
+  // Front and rear legs also animate actively with 2-joint hip/knee articulation
+  const vis = internal.dogPool[0];
+  assert.ok(
+    Math.abs(vis.frontLegLeft.hipGroup.rotation.x - vis.frontLegRight.hipGroup.rotation.x) > 0.05,
+    'Front left and right articulated legs must step out of phase'
+  );
+  assert.ok(
+    Math.abs(vis.rearLegLeft.hipGroup.rotation.x - vis.rearLegRight.hipGroup.rotation.x) > 0.05,
+    'Rear left and right articulated legs must step out of phase'
+  );
+
+  // 4. Shrinking dog updates instanced leg counts cleanly without reallocating buffers
+  const upperMatrixRefBefore = internal.segmentUpperLegInstanced.instanceMatrix.array;
+  dog.carriedItems.length = 2;
+  dog.activeSpineNodes = computeSausageDogSpineNodeCount(2); // 5 nodes = 3 body segments -> 6 segment legs
+  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.8, true, 1.0);
+  assert.equal(internal.segmentUpperLegInstanced.count, 6);
+  assert.equal(internal.segmentLowerLegInstanced.count, 6);
+  assert.equal(internal.segmentPawInstanced.count, 6);
+  assert.equal(internal.segmentUpperLegInstanced.instanceMatrix.array, upperMatrixRefBefore);
+
+  // 5. Removing all dogs hides all body-segment legs
+  system.dogs.length = 0;
+  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 1.0, true, 1.0);
+  assert.equal(internal.segmentUpperLegInstanced.count, 0);
+  assert.equal(internal.segmentLowerLegInstanced.count, 0);
+  assert.equal(internal.segmentPawInstanced.count, 0);
+
+  renderer.dispose();
 });
