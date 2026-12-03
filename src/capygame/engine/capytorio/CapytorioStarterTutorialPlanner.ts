@@ -189,6 +189,13 @@ export interface OffPatchIronSmelterArrayPlan {
   expansionDir: CapytorioDirection;
   /** Open tiles beyond the expandable end reserved softly so power poles stay to the sides */
   expansionClearanceTiles: GridCoord[];
+  /** First tile on the open expansion front (`lx = 0, lz = bottomZ + 1`) for zero-allocation corridor checks */
+  expansionFrontStart: GridCoord;
+  /** Perpendicular unit step along the open expansion front (`+lx` in world coordinates) */
+  expansionFrontPerpDx: number;
+  expansionFrontPerpDz: number;
+  /** Width of the smelting column across the open expansion front (`13` for double_row, `7` for single_row) */
+  expansionFrontWidth: number;
   /** Matching mining exit tileKey when aligned straight-ahead of the mining array */
   alignedExitKey?: string;
 }
@@ -3175,11 +3182,13 @@ function buildOffPatchSmelterTemplate(
     );
 
     const expansionClearanceTiles: GridCoord[] = [];
-    for (let z = bottomZ + 1; z <= bottomZ + 3; z++) {
+    for (let z = bottomZ + 1; z <= bottomZ + 9; z++) {
       for (let x = 0; x <= 12; x++) {
         expansionClearanceTiles.push(transformHubPoint(sym, x, z));
       }
     }
+    const front0 = transformHubPoint(sym, 0, bottomZ + 1);
+    const front1 = transformHubPoint(sym, 1, bottomZ + 1);
 
     return {
       resource,
@@ -3206,6 +3215,10 @@ function buildOffPatchSmelterTemplate(
       plateDir: exitSideDir,
       expansionDir: flowDir,
       expansionClearanceTiles,
+      expansionFrontStart: front0,
+      expansionFrontPerpDx: front1.gx - front0.gx,
+      expansionFrontPerpDz: front1.gz - front0.gz,
+      expansionFrontWidth: 13,
       alignedExitKey,
     };
   }
@@ -3308,11 +3321,13 @@ function buildOffPatchSmelterTemplate(
   );
 
   const expansionClearanceTiles: GridCoord[] = [];
-  for (let z = bottomZ + 1; z <= bottomZ + 3; z++) {
+  for (let z = bottomZ + 1; z <= bottomZ + 9; z++) {
     for (let x = 0; x <= 6; x++) {
       expansionClearanceTiles.push(transformHubPoint(sym, x, z));
     }
   }
+  const front0 = transformHubPoint(sym, 0, bottomZ + 1);
+  const front1 = transformHubPoint(sym, 1, bottomZ + 1);
 
   return {
     resource,
@@ -3338,6 +3353,10 @@ function buildOffPatchSmelterTemplate(
     plateDir: counterDir,
     expansionDir: flowDir,
     expansionClearanceTiles,
+    expansionFrontStart: front0,
+    expansionFrontPerpDx: front1.gx - front0.gx,
+    expansionFrontPerpDz: front1.gz - front0.gz,
+    expansionFrontWidth: 7,
     alignedExitKey,
   };
 }
@@ -3426,21 +3445,29 @@ function findOffPatchSmeltingArrayCandidates(
     canonH: number
   ): number => {
     const checkW = canonW >= 13 ? 13 : canonW;
-    let clearTiles = 0;
-    let totalTiles = 0;
-    for (let dz = 0; dz < 3; dz++) {
+    let clear3 = 0;
+    let total3 = 0;
+    let clear12 = 0;
+    let total12 = 0;
+    for (let dz = 0; dz < 12; dz++) {
       for (let lx = 0; lx < checkW; lx += 2) {
-        totalTiles++;
+        total12++;
+        if (dz < 3) total3++;
         const pt = transformHubPoint(sym, lx, canonH + dz);
         if (
           isTileAvailable(engine, reserved, pt.gx, pt.gz) &&
           sampleCapytorioBaseResource(pt.gx, pt.gz) === null
         ) {
-          clearTiles++;
+          clear12++;
+          if (dz < 3) clear3++;
         }
       }
     }
-    return totalTiles > 0 && clearTiles >= totalTiles * 0.75 ? 40 : 0;
+    let bonus = 0;
+    if (total3 > 0 && clear3 >= total3 * 0.75) bonus += 40;
+    if (total12 > 0 && clear12 >= total12 * 0.85) bonus += 80;
+    else if (total12 > 0 && clear12 >= total12 * 0.6) bonus += 40;
+    return bonus;
   };
 
   const evaluateCandidateSym = (
@@ -3847,6 +3874,67 @@ function reserveOffPatchSmelterArray(
       )
     );
   }
+}
+
+/**
+ * Iterates every tile in the open expansion corridor straight ahead of an off-patch smelting array
+ * (`depth` tiles deep along `arr.expansionDir`, spanning the full smelting column width: 13 tiles
+ * for `double_row` and 7 tiles for `single_row`). Zero allocations.
+ */
+export function forEachSmelterExpansionCorridorTile(
+  arr: OffPatchIronSmelterArrayPlan,
+  depth: number,
+  fn: (gx: number, gz: number) => void
+): void {
+  if (depth <= 0) return;
+  const expDx = CAPYTORIO_DIR_DX[arr.expansionDir];
+  const expDz = CAPYTORIO_DIR_DZ[arr.expansionDir];
+  const { gx: baseGx, gz: baseGz } = arr.expansionFrontStart;
+  const pDx = arr.expansionFrontPerpDx;
+  const pDz = arr.expansionFrontPerpDz;
+  const width = arr.expansionFrontWidth;
+  for (let step = 0; step < depth; step++) {
+    const stepGx = baseGx + expDx * step;
+    const stepGz = baseGz + expDz * step;
+    for (let w = 0; w < width; w++) {
+      fn(stepGx + pDx * w, stepGz + pDz * w);
+    }
+  }
+}
+
+function reserveSmelterExpansionCorridor(
+  reserved: Set<string>,
+  arr: OffPatchIronSmelterArrayPlan | null,
+  depth: number
+): void {
+  if (!arr || depth <= 0) return;
+  forEachSmelterExpansionCorridorTile(arr, depth, (gx, gz) => {
+    reserved.add(tileKey(gx, gz));
+  });
+}
+
+function doesSmelterExpansionCorridorOverlapReserved(
+  reserved: ReadonlySet<string>,
+  arr: OffPatchIronSmelterArrayPlan | null,
+  depth: number
+): boolean {
+  if (!arr || depth <= 0) return false;
+  const expDx = CAPYTORIO_DIR_DX[arr.expansionDir];
+  const expDz = CAPYTORIO_DIR_DZ[arr.expansionDir];
+  const { gx: baseGx, gz: baseGz } = arr.expansionFrontStart;
+  const pDx = arr.expansionFrontPerpDx;
+  const pDz = arr.expansionFrontPerpDz;
+  const width = arr.expansionFrontWidth;
+  for (let step = 0; step < depth; step++) {
+    const stepGx = baseGx + expDx * step;
+    const stepGz = baseGz + expDz * step;
+    for (let w = 0; w < width; w++) {
+      if (reserved.has(tileKey(stepGx + pDx * w, stepGz + pDz * w))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isOffPatchSmelterArrayAvailable(
@@ -5014,12 +5102,14 @@ export function planStarterFactoryForEngine(
     fePlate: BeltRouteWithTunnelsResult;
     cuOre: BeltRouteWithTunnelsResult | null;
     cuPlate: BeltRouteWithTunnelsResult;
+    corridorDepth: number;
   } | null => {
     const blockedBase = new Set(hubReserved);
     reserveSelectedPipeline(blockedBase, fePipe);
     reserveSelectedPipeline(blockedBase, cuPipe);
 
     const routeOneOrder = (
+      baseWithCorridor: ReadonlySet<string>,
       ironFirst: boolean
     ): {
       feOre: BeltRouteWithTunnelsResult | null;
@@ -5027,7 +5117,7 @@ export function planStarterFactoryForEngine(
       cuOre: BeltRouteWithTunnelsResult | null;
       cuPlate: BeltRouteWithTunnelsResult;
     } | null => {
-      const blocked = new Set(blockedBase);
+      const blocked = new Set(baseWithCorridor);
       const routePipeline = (
         pipe: SelectedPipeline,
         goal: GridCoord
@@ -5084,7 +5174,24 @@ export function planStarterFactoryForEngine(
       }
     };
 
-    return routeOneOrder(true) ?? routeOneOrder(false);
+    // Protect the full open expansion corridor straight ahead of BOTH off-patch smelting arrays
+    // (15 tiles = 5 full furnace rows) so routed ore/plate belts NEVER cut in front of the
+    // smelting array expansion area. Only relax on extreme island/ribbon maps when no route exists.
+    const depths = fePipe.smelt || cuPipe.smelt ? [15, 9, 6, 0] : [0];
+    for (let di = 0; di < depths.length; di++) {
+      const depth = depths[di];
+      const baseWithCorridor = depth > 0 ? new Set(blockedBase) : blockedBase;
+      if (depth > 0) {
+        reserveSmelterExpansionCorridor(baseWithCorridor, fePipe.smelt, depth);
+        reserveSmelterExpansionCorridor(baseWithCorridor, cuPipe.smelt, depth);
+      }
+      const res =
+        routeOneOrder(baseWithCorridor, true) ?? routeOneOrder(baseWithCorridor, false);
+      if (res) {
+        return { ...res, corridorDepth: depth };
+      }
+    }
+    return null;
   };
 
   const pickBestSmeltersForHub = (
@@ -5112,6 +5219,13 @@ export function planStarterFactoryForEngine(
     const mineExitKey = tileKey(mine.exitTile.gx, mine.exitTile.gz);
     return pool
       .sort((a, b) => {
+        const aCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, a, 12)
+          ? 0
+          : 1;
+        const bCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, b, 12)
+          ? 0
+          : 1;
+        if (bCorridorClear !== aCorridorClear) return bCorridorClear - aCorridorClear;
         const aAlignedClean = a.alignedExitKey === mineExitKey && a.oreOverlap === 0 ? 1 : 0;
         const bAlignedClean = b.alignedExitKey === mineExitKey && b.oreOverlap === 0 ? 1 : 0;
         if (bAlignedClean !== aAlignedClean) return bAlignedClean - aAlignedClean;
@@ -5178,7 +5292,7 @@ export function planStarterFactoryForEngine(
     const ironGoal = transformHubPoint(sym, 16, 0);
     const copperGoal = transformHubPoint(sym, 0, 14);
 
-    // Gather up to 2 Iron pipeline candidates (adopted or scalable mining+smelting)
+    // Gather up to 3 Iron pipeline candidates per mine (adopted or scalable mining+smelting)
     const fePipelines: SelectedPipeline[] = [];
     if (adoptedIronDirectArr) {
       if (isDirectSmelterArrayAvailable(engine, hubReserved, adoptedIronDirectArr)) {
@@ -5196,7 +5310,7 @@ export function planStarterFactoryForEngine(
         const feMine = feMines[fi];
         const withMine = new Set(hubReserved);
         reserveIronMiningArray(withMine, feMine);
-        const feSmelts = pickBestSmeltersForHub('iron_ore', withMine, feMine, ironGoal, 2);
+        const feSmelts = pickBestSmeltersForHub('iron_ore', withMine, feMine, ironGoal, 3);
         for (let smi = 0; smi < feSmelts.length; smi++) {
           fePipelines.push({ adopted: null, mine: feMine, smelt: feSmelts[smi] });
         }
@@ -5227,7 +5341,7 @@ export function planStarterFactoryForEngine(
           const cuMine = cuMines[ci];
           const withCuMine = new Set(withFe);
           reserveIronMiningArray(withCuMine, cuMine);
-          const cuSmelts = pickBestSmeltersForHub('copper_ore', withCuMine, cuMine, copperGoal, 2);
+          const cuSmelts = pickBestSmeltersForHub('copper_ore', withCuMine, cuMine, copperGoal, 3);
           for (let smi = 0; smi < cuSmelts.length; smi++) {
             cuPipelines.push({ adopted: null, mine: cuMine, smelt: cuSmelts[smi] });
           }
@@ -5254,6 +5368,29 @@ export function planStarterFactoryForEngine(
             (routed.cuOre?.tunnels.length ?? 0) +
             routed.cuPlate.tunnels.length) *
           6;
+        const corridorFallbackPenalty =
+          !fePipe.smelt && !cuPipe.smelt
+            ? 0
+            : routed.corridorDepth >= 15
+              ? 0
+              : routed.corridorDepth >= 9
+                ? 120
+                : routed.corridorDepth >= 6
+                  ? 320
+                  : 1200;
+        const withCu = new Set(hubReserved);
+        reserveSelectedPipeline(withCu, cuPipe);
+        const feCorridorBlocked = doesSmelterExpansionCorridorOverlapReserved(
+          withCu,
+          fePipe.smelt,
+          12
+        );
+        const cuCorridorBlocked = doesSmelterExpansionCorridorOverlapReserved(
+          withFe,
+          cuPipe.smelt,
+          12
+        );
+        const hubCorridorPenalty = (feCorridorBlocked ? 450 : 0) + (cuCorridorBlocked ? 450 : 0);
         const feAlignedBonus =
           fePipe.mine &&
           fePipe.smelt &&
@@ -5279,6 +5416,8 @@ export function planStarterFactoryForEngine(
           cuOreLen +
           routed.cuPlate.path.length +
           tunnelPenalty +
+          corridorFallbackPenalty +
+          hubCorridorPenalty +
           site.oreOverlap * 24 +
           (fePipe.smelt?.oreOverlap ?? 0) * 40 +
           (cuPipe.smelt?.oreOverlap ?? 0) * 40 +
@@ -5299,7 +5438,9 @@ export function planStarterFactoryForEngine(
           chosenIronRoute = routed.fePlate;
           chosenCopperRoute = routed.cuPlate;
         }
-        siteMatched = true;
+        if (corridorFallbackPenalty === 0 && hubCorridorPenalty === 0) {
+          siteMatched = true;
+        }
       }
     }
     if (chosenUnifiedSym && bestLayoutCost < 25) break;
@@ -5404,15 +5545,31 @@ export function planStarterFactoryForEngine(
         }
         for (const p of routed.cuPlate.path) blockForRoutes.add(tileKey(p.gx, p.gz));
 
-        const bIronLink = new Set(blockForRoutes);
-        bIronLink.delete(tileKey(ironOutA.gx, ironOutA.gz));
-        const ironLink = routeBeltWithTunnels(engine, ironOutA, ironInB, bIronLink, true);
+        const routeLinkWithCorridorProtection = (
+          startPt: GridCoord,
+          endPt: GridCoord,
+          baseBlocked: ReadonlySet<string>
+        ): BeltRouteWithTunnelsResult | null => {
+          const linkDepths = fePipe.smelt || cuPipe.smelt ? [15, 9, 6, 0] : [0];
+          for (let di = 0; di < linkDepths.length; di++) {
+            const d = linkDepths[di];
+            const b = new Set(baseBlocked);
+            if (d > 0) {
+              reserveSmelterExpansionCorridor(b, fePipe.smelt, d);
+              reserveSmelterExpansionCorridor(b, cuPipe.smelt, d);
+            }
+            b.delete(tileKey(startPt.gx, startPt.gz));
+            const res = routeBeltWithTunnels(engine, startPt, endPt, b, true);
+            if (res) return res;
+          }
+          return null;
+        };
+
+        const ironLink = routeLinkWithCorridorProtection(ironOutA, ironInB, blockForRoutes);
         if (!ironLink) continue;
         for (const p of ironLink.path) blockForRoutes.add(tileKey(p.gx, p.gz));
 
-        const bGearLink = new Set(blockForRoutes);
-        bGearLink.delete(tileKey(gearOutA.gx, gearOutA.gz));
-        const gearLink = routeBeltWithTunnels(engine, gearOutA, gearInB, bGearLink, true);
+        const gearLink = routeLinkWithCorridorProtection(gearOutA, gearInB, blockForRoutes);
         if (!gearLink) continue;
 
         chosenSplitSymA = symA;

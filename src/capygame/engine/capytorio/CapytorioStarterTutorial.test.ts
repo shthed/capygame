@@ -26,6 +26,7 @@ import {
 } from './FactorioMapExchangeCodec';
 import {
   computeDirectInsertionFoundryForDrill,
+  forEachSmelterExpansionCorridorTile,
   planStarterFactoryForEngine,
   routeBeltWithTunnels,
   routeWalkableHeroPath,
@@ -2028,6 +2029,50 @@ test('CapytorioStarterTutorialRunner: never stalls in a settle-beat treadmill on
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialPlanner: routed belts never cut in front of Iron or Copper smelting array expansion areas', () => {
+  const regressionSeeds = [421337, 42, 5999915, 123456, 20261129];
+  try {
+    for (const seed of regressionSeeds) {
+      const engine = createEngineForSeed(seed, 'default');
+      const res = planStarterFactoryForEngine(engine);
+      assert.equal(
+        res.ok,
+        true,
+        `Seed ${seed} must plan cleanly: ${res.reason ?? ''}`
+      );
+      const plan = res.plan!;
+      const routedBeltKeys = new Set<string>();
+      for (const pt of [
+        ...plan.ironOreBeltPath,
+        ...plan.copperOreBeltPath,
+        ...plan.ironBeltPath,
+        ...plan.copperBeltPath,
+      ]) {
+        routedBeltKeys.add(tileKey(pt.gx, pt.gz));
+      }
+
+      for (const [label, smelt] of [
+        ['Iron', plan.ironSmelterArray],
+        ['Copper', plan.copperSmelterArray],
+      ] as const) {
+        assert.ok(smelt, `Seed ${seed}: expected off-patch ${label} smelting array`);
+        let crossings = 0;
+        forEachSmelterExpansionCorridorTile(smelt, 12, (gx, gz) => {
+          if (routedBeltKeys.has(tileKey(gx, gz))) crossings++;
+        });
+        assert.equal(
+          crossings,
+          0,
+          `Seed ${seed}: routed belts must not cut across the 12-tile expansion area in front of the ${label} smelting array (found ${crossings} overlapping belt tiles)`
+        );
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

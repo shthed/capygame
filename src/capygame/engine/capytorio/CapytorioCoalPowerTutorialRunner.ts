@@ -367,9 +367,26 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     return this.targetBeacon;
   }
 
+  private computeActiveStraightRunRemainingMeters(): number {
+    const act = this.currentAction();
+    if (!act || (act.kind !== 'drag_pipe_line' && act.kind !== 'drag_belt_line')) return 0;
+    if (this.dragCursorIdx >= act.path.length) return 0;
+    const straightEndIdx = findStraightBeltRunEndIndex(
+      act.path,
+      this.dragCursorIdx,
+      this.tunnelEntryMap
+    );
+    if (straightEndIdx <= this.dragCursorIdx) return 0;
+    const endPt = act.path[straightEndIdx];
+    const ex = gridToHeroLocalX(endPt.gx);
+    const ez = gridToHeroLocalZ(endPt.gz);
+    return Math.hypot(ex - this.heroPosScratch.x, ez - this.heroPosScratch.z);
+  }
+
   public getWalkTarget(): StarterTutorialWalkTarget | null {
     if (this.status !== 'running' || this.readHoldSec > 0) return null;
     this.host.getHeroLocalPos(this.heroPosScratch);
+    const straightRem = this.computeActiveStraightRunRemainingMeters();
     if (this.walkWaypointIdx < this.walkWaypoints.length) {
       const wp = this.walkWaypoints[this.walkWaypointIdx];
       const nextX = gridToHeroLocalX(wp.gx);
@@ -389,7 +406,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.walkTargetScratch.localZ = nextZ;
       this.walkTargetScratch.arriveRadius =
         this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 0.85 : 1.05;
-      this.walkTargetScratch.remainingMeters = rem;
+      this.walkTargetScratch.remainingMeters = Math.max(rem, straightRem);
       return this.walkTargetScratch;
     }
     if (this.walkGoalTile) {
@@ -398,9 +415,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.walkTargetScratch.localX = gx;
       this.walkTargetScratch.localZ = gz;
       this.walkTargetScratch.arriveRadius = 0.95;
-      this.walkTargetScratch.remainingMeters = Math.hypot(
-        gx - this.heroPosScratch.x,
-        gz - this.heroPosScratch.z
+      this.walkTargetScratch.remainingMeters = Math.max(
+        Math.hypot(gx - this.heroPosScratch.x, gz - this.heroPosScratch.z),
+        straightRem
       );
       return this.walkTargetScratch;
     }
@@ -750,7 +767,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         }
       }
 
-      if (this.engine.pocketCraftRecipe(recId, 1)) {
+      const desiredBatches =
+        id === 'pipe' || id === 'transport_belt'
+          ? Math.max(1, Math.min(20, Math.ceil(qty / Math.max(1, rec.resultCount))))
+          : 1;
+      if (this.engine.pocketCraftRecipe(recId, desiredBatches)) {
         return { ok: true, crafted: id };
       }
 
@@ -1114,7 +1135,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
    * Ensures at least `needCount` of `toolId` is in pocket inventory, salvaging & crafting as needed.
    * Returns `true` when ready to place.
    */
-  private ensureItemInPocket(toolId: CapytorioItemId, needCount: number = 1): boolean {
+  private ensureItemInPocket(
+    toolId: CapytorioItemId,
+    needCount: number = 1,
+    craftBatchTarget: number = needCount
+  ): boolean {
     if (this.engine.freeBuildMode) return true;
     // Finish an active raw-material batch right where we are standing before walking away
     if (this.activeRawBatchTarget) {
@@ -1135,9 +1160,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     if (this.actionCooldown > 0) return false;
-    const step = this.stepRecursiveCraft(toolId, needCount);
+    const step = this.stepRecursiveCraft(toolId, Math.max(needCount, craftBatchTarget));
     if (step.state === 'ready') return true;
     if (step.state === 'crafted') {
+      if (this.engine.getPocketItemCount(toolId) >= needCount) {
+        return true;
+      }
       const niceName = toolId.replace(/_/g, ' ');
       this.actionDetail = `Pocket-crafting ${niceName}...`;
       this.actionThought =
@@ -1397,12 +1425,57 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       return;
     }
 
-    // Surface Pipe tile via real SmartPipeDragSession
-    if (!this.ensureItemInPocket('pipe', 1)) return;
+    // Surface Pipe tile via real SmartPipeDragSession — run straight pipe segments out continuously
+    // at running speed (matching straight belt dragging) instead of stopping one tile at a time.
+    const straightEndIdx = findStraightBeltRunEndIndex(
+      act.path,
+      this.dragCursorIdx,
+      this.tunnelEntryMap
+    );
+    const isStraightRun = isStraightBeltDragStep(
+      act.path,
+      this.dragCursorIdx,
+      straightEndIdx,
+      this.tunnelEntryMap
+    );
+    const remainingStraightCount = Math.max(1, straightEndIdx - this.dragCursorIdx + 1);
+    if (!this.ensureItemInPocket('pipe', 1, Math.min(20, remainingStraightCount))) return;
+
     this.setBeacon(pt.gx, pt.gz, 'build');
     this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.path.length})`;
     if (act.thought) this.actionThought = act.thought;
-    if (!this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, true)) return;
+    if (this.distHeroToTile(pt.gx, pt.gz) > PLACE_REACH_TILES) {
+      this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, false);
+      return;
+    }
+    if (straightEndIdx > this.dragCursorIdx) {
+      const endPt = act.path[straightEndIdx];
+      // Pipes are solid obstacles, so sprint smoothly along the hero's clear 1-tile flank
+      // parallel to the straight pipe run whenever dry ground is available.
+      const segDx = Math.sign(endPt.gx - pt.gx);
+      const segDz = Math.sign(endPt.gz - pt.gz);
+      const heroTile = this.getHeroGridTile();
+      let walkGx = endPt.gx;
+      let walkGz = endPt.gz;
+      if (segDx !== 0 && segDz === 0) {
+        const prefSign = heroTile.gz >= pt.gz ? 1 : -1;
+        if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(endPt.gx, endPt.gz + prefSign))) {
+          walkGz = endPt.gz + prefSign;
+        } else if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(endPt.gx, endPt.gz - prefSign))) {
+          walkGz = endPt.gz - prefSign;
+        }
+      } else if (segDz !== 0 && segDx === 0) {
+        const prefSign = heroTile.gx >= pt.gx ? 1 : -1;
+        if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(endPt.gx + prefSign, endPt.gz))) {
+          walkGx = endPt.gx + prefSign;
+        } else if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(endPt.gx - prefSign, endPt.gz))) {
+          walkGx = endPt.gx - prefSign;
+        }
+      }
+      this.ensureWalkNear(walkGx, walkGz, 2.0, false);
+    } else {
+      this.ensureWalkNear(pt.gx, pt.gz, PLACE_REACH_TILES, false);
+    }
     if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.('pipe');
@@ -1436,7 +1509,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.dragCursorIdx++;
-    this.actionCooldown = 0.14;
+    this.actionCooldown = computeTutorialBeltStepCooldownSec(isStraightRun, this.speed);
   }
 
   private tickDragBeltLine(act: PlannedBeltDrag): void {
@@ -1487,7 +1560,6 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     // Surface transport belt
-    if (!this.ensureItemInPocket('transport_belt', 1)) return;
     const straightEndIdx = findStraightBeltRunEndIndex(
       act.path,
       this.dragCursorIdx,
@@ -1499,6 +1571,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       straightEndIdx,
       this.tunnelEntryMap
     );
+    const remainingStraightCount = Math.max(1, straightEndIdx - this.dragCursorIdx + 1);
+    if (!this.ensureItemInPocket('transport_belt', 1, Math.min(20, remainingStraightCount))) return;
 
     this.setBeacon(pt.gx, pt.gz, 'build');
     this.actionDetail = `${act.label} (${this.dragCursorIdx + 1}/${act.path.length})`;
