@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.59.3] - 2026-12-03
+
+- Gave every Capytorio Meadow Sausage Dog body segment its own pair of articulated walking legs and paws that ripple in a traveling millipede-style gait wave from chest to tail, matching the elongated Forest Sanctuary Capybara dachshund body as dogs grow longer carrying oranges. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.59.2] - 2026-12-03 ([#73](https://github.com/shthed/capygame/pull/73))
 
 - Fixed a Three.js environment lighting blur clipping warning during startup by keeping the prefiltered studio-and-sky reflection blur radius within the GPU's 20-sample Gaussian limit, preventing reflection banding artifacts and console noise. *(Est. ~1h by hand / ~5m AI)*
