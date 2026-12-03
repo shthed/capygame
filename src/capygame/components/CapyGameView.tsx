@@ -3074,6 +3074,14 @@ export const CapyGameView: React.FC = () => {
             }
           } else if (key === 'r' && !e.repeat) {
             const snapBefore = curCapytorioSnap;
+            if (snapBefore && (snapBefore.hasRailPlannerPreview || snapBefore.railPreviewSegments > 0)) {
+              const dir16 = managerRef.current.rotateCapytorioRailPlannerTarget(e.shiftKey);
+              if (typeof dir16 === 'number') {
+                const labels = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+                showToast(`Rail heading: ${labels[((dir16 % 16) + 16) % 16]}`);
+                return;
+              }
+            }
             const curClip = snapBefore?.clipboard;
             const isRailTool =
               snapBefore?.selectedTool === 'rail' ||
@@ -3236,8 +3244,12 @@ export const CapyGameView: React.FC = () => {
             }
           }
           setFreeMouselookActive(false);
+          if (managerRef.current.cancelCapytorioRailGhostPlanner()) {
+            e.preventDefault();
+            showToast('Rail preview cancelled');
+            return;
+          }
           managerRef.current.cancelBuildingPlacementGhost();
-          managerRef.current.getCapytorioController()?.cancelRailPlanner();
           if (
             managerRef.current.getCapytorioSnapshot() &&
             managerRef.current.getCapytorioSnapshot()!.clipboard.toolState !== 'off'
@@ -3771,7 +3783,7 @@ export const CapyGameView: React.FC = () => {
           capytorioDragRef.current.originNdcY = ndcY;
           return;
         }
-        if (e.button === 0) {
+        if (e.button === 0 && !managerRef.current.isCapytorioRailToolSelected()) {
           e.preventDefault();
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'paste_settings';
@@ -3870,8 +3882,18 @@ export const CapyGameView: React.FC = () => {
           managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
           managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
-          managerRef.current.isCapytorioPipeToolSelected();
+          managerRef.current.isCapytorioPipeToolSelected() ||
+          managerRef.current.isCapytorioRailToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
+          if (
+            pointerType === 'mouse' &&
+            e.button === 2 &&
+            (cSnap.hasRailPlannerPreview || cSnap.railPreviewSegments > 0) &&
+            managerRef.current.cancelCapytorioRailGhostPlanner()
+          ) {
+            pointerGestureRef.current.pointerId = null;
+            return;
+          }
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';
           capytorioDragRef.current.originNdcX = ndcX;
@@ -3879,7 +3901,7 @@ export const CapyGameView: React.FC = () => {
           return;
         }
         if (e.button === 0 && isBeltTool) {
-          if (managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, true)) {
+          if (managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, true, e.shiftKey)) {
             capytorioDragRef.current.active = true;
             capytorioDragRef.current.mode = 'smart_belt';
             capytorioDragRef.current.originNdcX = ndcX;
@@ -4080,7 +4102,11 @@ export const CapyGameView: React.FC = () => {
 
           if (cDrag.mode === 'smart_belt' || cDrag.mode === 'reorient_belt') {
             if (dist >= 10) {
-              if (!cDrag.batchStarted && !managerRef.current.isCapytorioElectricPoleToolSelected()) {
+              if (
+                !cDrag.batchStarted &&
+                !managerRef.current.isCapytorioElectricPoleToolSelected() &&
+                !managerRef.current.isCapytorioRailToolSelected()
+              ) {
                 managerRef.current.beginCapytorioHistoryBatch(
                   cDrag.mode === 'reorient_belt' ? 'Reverse belts' : 'Smart belt line'
                 );
@@ -4267,6 +4293,8 @@ export const CapyGameView: React.FC = () => {
 
     let finalDragCount = dragCount;
     let finalReorientedCount = dragReorientedCount;
+    let handledRailAction = false;
+    let railToastMessage: string | undefined;
     if (
       wasCapytorioPress &&
       (dragMode === 'smart_belt' || dragMode === 'reorient_belt') &&
@@ -4275,6 +4303,19 @@ export const CapyGameView: React.FC = () => {
       const endRes = managerRef.current.endCapytorioSmartBeltDrag();
       finalDragCount = Math.max(finalDragCount, endRes.placedCount);
       finalReorientedCount = Math.max(finalReorientedCount, endRes.reorientedCount);
+      if (endRes.handledRail) {
+        handledRailAction = true;
+        railToastMessage = endRes.railMessage;
+      }
+    }
+
+    if (handledRailAction) {
+      g.pointerId = null;
+      if (railToastMessage) {
+        showToast(railToastMessage);
+      }
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+      return;
     }
 
     if (wasBatchStarted && managerRef.current) {

@@ -56,7 +56,10 @@ import {
   stepCapytorioAdaptiveLod,
   type CapytorioAdaptiveLodState,
 } from './capytorio/CapytorioAdaptiveLod';
-import type { CapytorioRailRendererHandle } from './capytorio/CapytorioRailContracts';
+import type {
+  CapytorioRailHoverGhost,
+  CapytorioRailRendererHandle,
+} from './capytorio/CapytorioRailContracts';
 import type {
   CapytorioSausageDogRendererHandle,
   CapytorioSharedItemPoolWriter,
@@ -97,6 +100,12 @@ const _terrainSampleScratch: CapytorioTerrainSample = {
   sandBlend: 0,
   moisture: 0.5,
   aux: 0.5,
+};
+const _railHoverGhostScratch: CapytorioRailHoverGhost = {
+  gx: 0,
+  gz: 0,
+  dir16: 0,
+  elevated: false,
 };
 const _treeSampleScratch: CapytorioTreeSample = {
   hasTree: false,
@@ -6204,6 +6213,15 @@ export class Capytorio3DRenderer {
         st === 'rail_signal' ||
         st === 'rail_chain_signal' ||
         st === 'train_stop';
+      const isRailHoverTool =
+        engine.selectedTool === 'rail' && engine.clipboardToolState === 'off';
+      if (isRailHoverTool) {
+        _railHoverGhostScratch.gx = Math.round(engine.hoveredGx / 2) * 2;
+        _railHoverGhostScratch.gz = Math.round(engine.hoveredGz / 2) * 2;
+        _railHoverGhostScratch.dir16 = engine.railDir16;
+        _railHoverGhostScratch.elevated =
+          engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
+      }
       this.railRenderer.sync(
         engine.railNetwork,
         engine.vehicleSystem,
@@ -6214,7 +6232,8 @@ export class Capytorio3DRenderer {
         timeSec,
         visible,
         altitudeRadius,
-        showSignalBlocks
+        showSignalBlocks,
+        isRailHoverTool ? _railHoverGhostScratch : null
       );
     }
 
@@ -6232,8 +6251,9 @@ export class Capytorio3DRenderer {
     const isSelectMode =
       engine.clipboardToolState === 'select_copy' || engine.clipboardToolState === 'select_cut';
     const hasRailPlannerPreview = engine.activeRailPlannerPreview !== null;
+    const isRailHoverGhost = !isSelectMode && !isPasteMode && engine.selectedTool === 'rail';
 
-    this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !hasRailPlannerPreview;
+    this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !hasRailPlannerPreview && !isRailHoverGhost;
     if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine') {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);

@@ -34,7 +34,16 @@ import {
   createCirclePushScratch,
   resolveCircleObbPush,
 } from '../SurfaceCollisionMath';
-import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
+import {
+  CapytorioSausageDogRenderer,
+  SAUSAGE_DOG_BODY_CENTER_Y,
+  SAUSAGE_DOG_BODY_TUBE_RADIUS,
+  SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS,
+  SAUSAGE_DOG_TUBE_RING_VERTS,
+  SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN,
+  buildSausageDogTubeIndices,
+  evaluateSausageBodyBobY,
+} from './CapytorioSausageDogRenderer';
 import { ProgressionService } from '../../services/ProgressionService';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
 
@@ -357,22 +366,38 @@ test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in wo
     'SausageDogHeads',
     'SausageDogSnouts',
     'SausageDogEars',
-    'SausageDogTorsoSegments',
+    'SausageDogEndHubs',
     'SausageDogLegs',
     'SausageDogTails',
   ]);
   const dogBox = new THREE.Box3();
   const instMat = new THREE.Matrix4();
   renderer.root.traverse((obj) => {
-    if (!(obj as THREE.InstancedMesh).isInstancedMesh) return;
-    if (!dogPartNames.has(obj.name)) return;
-    const im = obj as THREE.InstancedMesh;
-    im.geometry.computeBoundingBox();
-    const baseBox = im.geometry.boundingBox;
-    if (!baseBox) return;
-    for (let i = 0; i < im.count; i++) {
-      im.getMatrixAt(i, instMat);
-      dogBox.union(baseBox.clone().applyMatrix4(instMat));
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+      if (!dogPartNames.has(obj.name)) return;
+      const im = obj as THREE.InstancedMesh;
+      im.geometry.computeBoundingBox();
+      const baseBox = im.geometry.boundingBox;
+      if (!baseBox) return;
+      for (let i = 0; i < im.count; i++) {
+        im.getMatrixAt(i, instMat);
+        dogBox.union(baseBox.clone().applyMatrix4(instMat));
+      }
+      return;
+    }
+    if ((obj as THREE.Mesh).isMesh && obj.visible && obj.name.startsWith('SausageDogBodyTube_')) {
+      const mesh = obj as THREE.Mesh;
+      const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      const drawCount = mesh.geometry.drawRange.count;
+      const idx = mesh.geometry.getIndex();
+      if (posAttr && idx && drawCount > 0) {
+        const pt = new THREE.Vector3();
+        for (let i = 0; i < drawCount; i++) {
+          const vi = idx.getX(i);
+          pt.set(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+          dogBox.expandByPoint(pt);
+        }
+      }
     }
   });
 
@@ -557,4 +582,250 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
   assert.equal(hitLog, true, 'Grounded felled tree capsule blocks hero pass-through');
   const jumpOverLog = engine.resolveFallenTreePush(mid.x, mid.z, HERO_COLLISION_RADIUS, 1.6, 3.15, scratch);
   assert.equal(jumpOverLog, false, 'Jumping Capybara clears lying felled tree cleanly in 3D');
+});
+
+test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body with outward winding, C1 chest/rump joins, and zero buffer reallocation', () => {
+  const system = new CapytorioSausageDogSystem();
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const activeDogs = system.getActiveDogs();
+  assert.ok(activeDogs.length >= 1);
+  const dog = activeDogs[0];
+  // Isolate single dog so bodyPool[0] corresponds deterministically to this dog
+  (activeDogs as unknown as Array<typeof dog>).splice(1);
+
+  // Give the Sausage Dog 10 stolen oranges (12 spine nodes: head + 10 carried + rump) along an S-curve
+  dog.stolenItems.length = 0;
+  for (let i = 0; i < 10; i++) {
+    dog.stolenItems.push('orange');
+  }
+  dog.bodySegments = Math.max(1, dog.naturalSegments) + dog.stolenItems.length;
+  const nodeCount = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  assert.equal(nodeCount, 12);
+
+  const view = system.getDogSpineViews(dog.id);
+  assert.ok(view);
+  (view as { nodeCount: number }).nodeCount = nodeCount;
+
+  let cx = 12.0;
+  let cz = 8.0;
+  let heading = 0.2;
+  view.x[0] = cx;
+  view.y[0] = 0;
+  view.z[0] = cz;
+  view.yaw[0] = heading;
+  for (let n = 1; n < nodeCount; n++) {
+    // Turn steadily right for the first half, then smoothly bend left (S-curve stress test)
+    const bend = n <= 6 ? 0.34 : -0.30;
+    heading += bend;
+    const link =
+      n === 1
+        ? SAUSAGE_DOG_HEAD_LINK_M
+        : n === nodeCount - 1
+          ? SAUSAGE_DOG_TAIL_LINK_M
+          : SAUSAGE_DOG_SEG_SPACING_M;
+    cx -= Math.sin(heading) * link;
+    cz -= Math.cos(heading) * link;
+    view.x[n] = cx;
+    view.y[n] = 0;
+    view.z[n] = cz;
+    view.yaw[n] = heading;
+  }
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
+  dog.yaw = view.yaw[0];
+  dog.gaitPhase = 1.35;
+
+  const pushedItems: Array<{ itemId: string; worldX: number; worldY: number; worldZ: number }> = [];
+  const writer: CapytorioSharedItemPoolWriter = {
+    pushItemInstance(itemId, worldX, worldY, worldZ) {
+      pushedItems.push({ itemId, worldX, worldY, worldZ });
+    },
+  };
+
+  const renderer = new CapytorioSausageDogRenderer();
+  renderer.sync(
+    system,
+    writer,
+    CAPYTORIO_WORLD_ORIGIN_X + dog.lx,
+    CAPYTORIO_WORLD_ORIGIN_Z + dog.lz,
+    0.05,
+    0.5,
+    true,
+    26
+  );
+
+  const bodyPool = (renderer as unknown as {
+    bodyPool: Array<{
+      bodyMesh: THREE.Mesh;
+      bodyPositions: Float32Array;
+      bodyNormals: Float32Array;
+      lastTailYaw: number;
+    }>;
+  }).bodyPool;
+
+  const vis = bodyPool[0];
+  assert.equal(vis.bodyMesh.visible, true, 'Continuous body tube mesh must be visible');
+
+  const spans = nodeCount - 1;
+  const expectedRings = spans * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN + 1;
+  const expectedIndices =
+    spans * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6;
+  assert.equal(vis.bodyMesh.geometry.drawRange.start, 0);
+  assert.equal(vis.bodyMesh.geometry.drawRange.count, expectedIndices);
+
+  const pos = vis.bodyPositions;
+  const norm = vis.bodyNormals;
+  const indices = buildSausageDogTubeIndices();
+  const dogScale = SAUSAGE_DOG_VISUAL_SCALE;
+  const tubeRadius = SAUSAGE_DOG_BODY_TUBE_RADIUS * dogScale;
+  const baseCenterY = SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+
+  // 1. Every active vertex position and normal is finite and normals are unit length
+  const totalVerts = expectedRings * SAUSAGE_DOG_TUBE_RING_VERTS;
+  for (let v = 0; v < totalVerts; v++) {
+    const o = v * 3;
+    assert.ok(Number.isFinite(pos[o]) && Number.isFinite(pos[o + 1]) && Number.isFinite(pos[o + 2]));
+    const nLen = Math.hypot(norm[o], norm[o + 1], norm[o + 2]);
+    assert.ok(Math.abs(nLen - 1.0) < 1e-4, `Vertex ${v} normal must be unit length, got ${nLen}`);
+  }
+
+  // 2. First ring sits flush on chest sphere (spine[0]) and final ring sits flush on rump sphere (spine[last])
+  const chestX = CAPYTORIO_WORLD_ORIGIN_X + view.x[0];
+  const chestZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[0];
+  const lastNode = nodeCount - 1;
+  const rumpX = CAPYTORIO_WORLD_ORIGIN_X + view.x[lastNode];
+  const rumpZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[lastNode];
+  for (let s = 0; s < SAUSAGE_DOG_TUBE_RING_VERTS; s++) {
+    const o0 = s * 3;
+    const dChest = Math.hypot(pos[o0] - chestX, pos[o0 + 1] - baseCenterY, pos[o0 + 2] - chestZ);
+    assert.ok(
+      Math.abs(dChest - tubeRadius) < 1e-3,
+      `Front ring vert ${s} must lie flush on chest sphere (dist=${dChest.toFixed(4)} vs ${tubeRadius.toFixed(4)})`
+    );
+
+    const oEnd = ((expectedRings - 1) * SAUSAGE_DOG_TUBE_RING_VERTS + s) * 3;
+    const dRump = Math.hypot(pos[oEnd] - rumpX, pos[oEnd + 1] - baseCenterY, pos[oEnd + 2] - rumpZ);
+    assert.ok(
+      Math.abs(dRump - tubeRadius) < 1e-3,
+      `Rear ring vert ${s} must lie flush on rump sphere (dist=${dRump.toFixed(4)} vs ${tubeRadius.toFixed(4)})`
+    );
+  }
+
+  // 3. Smooth ring-to-ring centerline continuity (no stepped offsets, gaps, or reversals)
+  let prevCx = chestX;
+  let prevCz = chestZ;
+  let prevDirX = 0;
+  let prevDirZ = 0;
+  for (let r = 1; r < expectedRings; r++) {
+    let sumX = 0;
+    let sumZ = 0;
+    for (let s = 0; s < SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS; s++) {
+      const o = (r * SAUSAGE_DOG_TUBE_RING_VERTS + s) * 3;
+      sumX += pos[o];
+      sumZ += pos[o + 2];
+    }
+    const rCx = sumX / SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+    const rCz = sumZ / SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+    const stepLen = Math.hypot(rCx - prevCx, rCz - prevCz);
+    assert.ok(
+      stepLen > 0.14 && stepLen < 0.42,
+      `Subdivided ring ${r} step length must stay smooth and uniform, got ${stepLen.toFixed(4)}m`
+    );
+    const dirX = (rCx - prevCx) / stepLen;
+    const dirZ = (rCz - prevCz) / stepLen;
+    if (r > 1) {
+      const cosTurn = dirX * prevDirX + dirZ * prevDirZ;
+      assert.ok(
+        cosTurn > 0.94,
+        `Consecutive ring tangent turn must stay smooth (<20deg per sub-ring), cos=${cosTurn.toFixed(4)}`
+      );
+    }
+    prevCx = rCx;
+    prevCz = rCz;
+    prevDirX = dirX;
+    prevDirZ = dirZ;
+  }
+
+  // 4. Every active triangle has strictly outward-facing winding (FrontSide visible, never inverted)
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const faceN = new THREE.Vector3();
+  const avgN = new THREE.Vector3();
+  for (let t = 0; t < expectedIndices; t += 3) {
+    const i0 = indices[t] * 3;
+    const i1 = indices[t + 1] * 3;
+    const i2 = indices[t + 2] * 3;
+    vA.set(pos[i0], pos[i0 + 1], pos[i0 + 2]);
+    vB.set(pos[i1], pos[i1 + 1], pos[i1 + 2]);
+    vC.set(pos[i2], pos[i2 + 1], pos[i2 + 2]);
+    e1.subVectors(vB, vA);
+    e2.subVectors(vC, vA);
+    faceN.crossVectors(e1, e2).normalize();
+    avgN.set(
+      norm[i0] + norm[i1] + norm[i2],
+      norm[i0 + 1] + norm[i1 + 1] + norm[i2 + 1],
+      norm[i0 + 2] + norm[i1 + 2] + norm[i2 + 2]
+    ).normalize();
+    const dot = faceN.dot(avgN);
+    assert.ok(dot > 0.85, `Triangle ${t / 3} must have outward winding, dot=${dot.toFixed(4)}`);
+  }
+
+  // 5. Tail yaw aligns with the tail end of the tube and carried oranges sit centered on top of the spine
+  const tailYawExpected = Math.atan2(-prevDirX, -prevDirZ);
+  let yawDelta = vis.lastTailYaw - tailYawExpected;
+  while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+  while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+  assert.ok(
+    Math.abs(yawDelta) < 0.18,
+    `Tail yaw must align smoothly with tail tube tangent (delta=${yawDelta.toFixed(3)} rad)`
+  );
+
+  assert.equal(pushedItems.length, 10, 'All 10 carried oranges must be pushed to the shared item pool');
+  for (let c = 0; c < 10; c++) {
+    const item = pushedItems[c];
+    const n = c + 1;
+    const expectedX = CAPYTORIO_WORLD_ORIGIN_X + view.x[n];
+    const expectedZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[n];
+    const expectedY =
+      baseCenterY +
+      evaluateSausageBodyBobY(dog.gaitPhase, n, spans, dogScale) +
+      tubeRadius +
+      0.17;
+    assert.ok(Math.abs(item.worldX - expectedX) < 1e-3);
+    assert.ok(Math.abs(item.worldZ - expectedZ) < 1e-3);
+    assert.ok(Math.abs(item.worldY - expectedY) < 1e-3);
+  }
+
+  // 6. Zero per-frame buffer reallocation across repeated syncs with changing segment counts
+  const posRefBefore = vis.bodyMesh.geometry.getAttribute('position').array;
+  const normRefBefore = vis.bodyMesh.geometry.getAttribute('normal').array;
+  dog.stolenItems.length = 2;
+  const nextNodeCount = computeSausageDogSpineNodeCount(2);
+  (view as { nodeCount: number }).nodeCount = nextNodeCount;
+  pushedItems.length = 0;
+  renderer.sync(
+    system,
+    writer,
+    CAPYTORIO_WORLD_ORIGIN_X + dog.lx,
+    CAPYTORIO_WORLD_ORIGIN_Z + dog.lz,
+    0.05,
+    1.0,
+    true,
+    26
+  );
+  assert.equal(vis.bodyMesh.geometry.getAttribute('position').array, posRefBefore);
+  assert.equal(vis.bodyMesh.geometry.getAttribute('normal').array, normRefBefore);
+  assert.equal(
+    vis.bodyMesh.geometry.drawRange.count,
+    (nextNodeCount - 1) * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6
+  );
+
+  renderer.dispose();
 });

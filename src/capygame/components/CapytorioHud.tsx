@@ -722,7 +722,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     snap.selectedTool === 'rail_chain_signal';
   const showVehicleHudBar =
     isRailToolSelected ||
-    snap.hasRailPlannerPreview ||
+    snap.railPreviewSegments > 1 ||
+    snap.hasEnterableVehicle ||
     Boolean(snap.embarkedVehicle) ||
     Boolean(snap.nearestBoopDog);
   const activeInfoTarget =
@@ -3721,14 +3722,18 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             isRailToolActive={isRailToolSelected}
             railElevatedLayer={snap.railElevatedLayer}
             railElevatedUnlocked={snap.railElevatedUnlocked}
-            railDir16={snap.railDir16}
-            hasRailPlannerPreview={snap.hasRailPlannerPreview}
+            railPreviewSegments={snap.railPreviewSegments}
+            railPreviewRamps={snap.railPreviewRamps}
+            railPreviewSupports={snap.railPreviewSupports}
+            railPreviewValid={snap.railPreviewValid}
+            railPreviewIsGhost={snap.railPreviewIsGhost}
+            railPreviewAffordable={snap.railPreviewAffordable}
+            hasEnterableVehicle={snap.hasEnterableVehicle}
             embarkedVehicle={snap.embarkedVehicle}
             embarkedFuelPct={snap.vehicleSystem?.embarkedFuelPct ?? 0}
             nearestBoopDog={snap.nearestBoopDog}
             onToggleRailElevatedLayer={() => onToggleRailElevatedLayer?.()}
-            onRotateRailDirection={onRotateDir}
-            onCancelRailPlanner={() => onCancelRailPlanner?.()}
+            onEmbarkVehicle={() => onEmbarkVehicle?.()}
             onSetVehicleAutoFire={(vehicleId, enabled) =>
               onSetVehicleAutoFire?.(vehicleId, enabled)
             }

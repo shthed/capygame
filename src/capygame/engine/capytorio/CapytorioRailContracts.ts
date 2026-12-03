@@ -219,6 +219,9 @@ export interface CapytorioRailsSerializedData {
   signals: CapytorioRailSignalState[];
   trains: CapytorioTrainState[];
   trainGroups: Record<string, CapytorioTrainSchedule>;
+  ghostRails?: CapytorioRailPlannerPiece[];
+  ghostRamps?: Array<{ gx: number; gz: number; dir16: number }>;
+  ghostSupports?: Array<{ gx: number; gz: number }>;
   nextEntityId?: number;
 }
 
@@ -244,6 +247,26 @@ export interface CapytorioRailPlannerPreview {
   missingItems: Partial<Record<CapytorioItemId, number>>;
   valid: boolean;
   reason?: string;
+  startGx?: number;
+  startGz?: number;
+  endGx?: number;
+  endGz?: number;
+  startDir16?: number;
+  endDir16?: number;
+  endElevated?: boolean;
+  requiredRails?: number;
+  requiredRamps?: number;
+  requiredSupports?: number;
+  isGhostPlan?: boolean;
+  affordable?: boolean;
+  missingSummary?: string;
+}
+
+export interface CapytorioRailHoverGhost {
+  gx: number;
+  gz: number;
+  dir16: number;
+  elevated: boolean;
 }
 
 export interface CapytorioRailPlannerContext {
@@ -254,6 +277,7 @@ export interface CapytorioRailPlannerContext {
   isTileWater: (gx: number, gz: number) => boolean;
   getPocketItemCount?: (itemId: CapytorioItemId) => number;
   maxSteps?: number;
+  autoInferStartHeading?: boolean;
 }
 
 export interface CapytorioRailStepContext {
@@ -303,6 +327,7 @@ export interface CapytorioRailNetworkSnapshot {
   signalCount: number;
   trainCount: number;
   blockCount: number;
+  ghostCount: number;
   topologyRevision: number;
 }
 
@@ -458,6 +483,23 @@ export interface CapytorioRailNetworkHandle {
   getSignalCircuitOutputs(signalId: number): { green: number; yellow: number; red: number };
   setSignalCircuitClosed(signalId: number, closed: boolean): void;
 
+  // Persistent blueprint rail ghosts (PR #69)
+  readonly ghostRevision: number;
+  commitPlannerPreviewAsGhosts(preview: CapytorioRailPlannerPreview): number;
+  removeGhostRailAt(gx: number, gz: number): boolean;
+  hasGhostRailAt(gx: number, gz: number): boolean;
+  clearAllRailGhosts(): number;
+  getTotalGhostCount(): number;
+  getAllGhostRails(): readonly CapytorioRailPlannerPiece[];
+  getAllGhostRamps(): ReadonlyArray<{ gx: number; gz: number; dir16: number }>;
+  getAllGhostSupports(): ReadonlyArray<{ gx: number; gz: number }>;
+  materializeRailGhosts(budget: {
+    freeBuild: boolean;
+    rails: number;
+    ramps: number;
+    supports: number;
+  }): { builtRails: number; builtRamps: number; builtSupports: number };
+
   // Persistence & lifecycle
   serialize(): CapytorioRailsSerializedData;
   hydrate(data: CapytorioRailsSerializedData | null | undefined): void;
@@ -532,7 +574,8 @@ export interface CapytorioRailRendererHandle {
     timeSec: number,
     visible: boolean,
     altitudeRadius: number,
-    showSignalBlocks: boolean
+    showSignalBlocks: boolean,
+    hoverGhost?: CapytorioRailHoverGhost | null
   ): void;
   dispose(): void;
 }

@@ -1033,6 +1033,14 @@ export interface CapytorioUiSnapshot {
   railElevatedLayer: boolean;
   railElevatedUnlocked: boolean;
   hasRailPlannerPreview: boolean;
+  railPreviewSegments: number;
+  railPreviewRamps: number;
+  railPreviewSupports: number;
+  railPreviewValid: boolean;
+  railPreviewIsGhost: boolean;
+  railPreviewAffordable: boolean;
+  railGhostCount: number;
+  hasEnterableVehicle: boolean;
   peacefulSausageDogs: boolean;
   railNetwork: CapytorioRailNetworkSnapshot | null;
   vehicleSystem: CapytorioVehicleSystemSnapshot | null;
@@ -2925,6 +2933,7 @@ export class CapytorioFactoryEngine {
   public equipPlaceableTool(toolId: string, promoteToRecent: boolean = false): boolean {
     if (toolId === 'mine' || toolId === 'demolish') {
       this.selectedTool = toolId;
+      this.activeRailPlannerPreview = null;
       return true;
     }
     const resolved = resolveCapytorioPlaceableSpec(toolId);
@@ -2935,6 +2944,9 @@ export class CapytorioFactoryEngine {
         : null;
     if (!canonical) return false;
     this.selectedTool = canonical;
+    if (canonical !== 'rail') {
+      this.activeRailPlannerPreview = null;
+    }
     if (promoteToRecent) {
       this.recordRecentTool(canonical, true);
     }
@@ -5361,6 +5373,10 @@ export class CapytorioFactoryEngine {
         }
         if (this.railNetwork.removeSupport(gx, gz)) {
           this.addPocketItem('rail_support', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeGhostRailAt(gx, gz)) {
           this.topologyRevision++;
           return 'chest';
         }
@@ -8354,7 +8370,18 @@ export class CapytorioFactoryEngine {
         copiedRecipeId: existing.recipeId,
       };
     }
+    if (
+      this.railNetwork &&
+      (this.railNetwork.getSegmentAt(gx, gz, false) !== null ||
+        this.railNetwork.getSegmentAt(gx, gz, true) !== null ||
+        this.railNetwork.hasGhostRailAt(gx, gz))
+    ) {
+      this.selectedTool = 'rail';
+      this.recordRecentTool('rail');
+      return { tool: 'rail', picked: true };
+    }
     this.selectedTool = 'mine';
+    this.activeRailPlannerPreview = null;
     return { tool: 'mine', picked: false };
   }
 
@@ -13259,6 +13286,23 @@ export class CapytorioFactoryEngine {
       railElevatedLayer: this.railElevatedLayer,
       railElevatedUnlocked: this.freeBuildMode || this.unlockedTechs.has('elevated_rail'),
       hasRailPlannerPreview: this.activeRailPlannerPreview !== null,
+      railPreviewSegments: this.activeRailPlannerPreview?.pieces.length ?? 0,
+      railPreviewRamps: this.activeRailPlannerPreview?.ramps.length ?? 0,
+      railPreviewSupports: this.activeRailPlannerPreview?.supports.length ?? 0,
+      railPreviewValid: this.activeRailPlannerPreview?.valid ?? true,
+      railPreviewIsGhost: Boolean(this.activeRailPlannerPreview?.isGhostPlan),
+      railPreviewAffordable: Boolean(
+        this.activeRailPlannerPreview?.affordable ?? this.activeRailPlannerPreview?.valid ?? true
+      ),
+      railGhostCount: this.railNetwork ? this.railNetwork.getTotalGhostCount() : 0,
+      hasEnterableVehicle: (() => {
+        if (!this.vehicleSystem || this.vehicleSystem.getEmbarkedVehicle() !== null) return false;
+        const vs = this.vehicleSystem.getAllVehicles();
+        for (let i = 0; i < vs.length; i++) {
+          if (this.vehicleSystem.canBoard(vs[i].id, this.heroLx, this.heroLz)) return true;
+        }
+        return false;
+      })(),
       peacefulSausageDogs: this.sausageDogSystem
         ? this.sausageDogSystem.isPeacefulMode()
         : Boolean(this.mapGenConfig.peacefulSausageDogs),
@@ -13286,6 +13330,93 @@ export class CapytorioFactoryEngine {
 
   public isElevatedRailsUnlocked(): boolean {
     return this.freeBuildMode || this.unlockedTechs.has('elevated_rail');
+  }
+
+  public clearSmartRailPreview(): void {
+    this.activeRailPlannerPreview = null;
+  }
+
+  public evaluateRailPreviewAffordability(
+    preview: CapytorioRailPlannerPreview,
+    forceGhost: boolean = false
+  ): CapytorioRailPlannerPreview {
+    let requiredRails = 0;
+    for (let i = 0; i < preview.pieces.length; i++) {
+      const p = preview.pieces[i];
+      if (!this.railNetwork || !this.railNetwork.getSegmentAt(p.gx, p.gz, p.elevated)) {
+        requiredRails++;
+      }
+    }
+    const requiredRamps = preview.ramps.length;
+    const requiredSupports = preview.supports.length;
+
+    const missingItems: Partial<Record<CapytorioItemId, number>> = {};
+    const missingParts: string[] = [];
+    if (!this.freeBuildMode) {
+      const checkItem = (itemId: CapytorioItemId, required: number, label: string) => {
+        if (required <= 0) return;
+        const have = this.getPocketItemCount(itemId);
+        if (required > have) {
+          const diff = required - have;
+          missingItems[itemId] = diff;
+          missingParts.push(`${diff} ${label}`);
+        }
+      };
+      checkItem('rail', requiredRails, 'Rail');
+      checkItem('rail_ramp', requiredRamps, 'Ramp');
+      checkItem('rail_support', requiredSupports, 'Pier');
+    }
+
+    const affordable = missingParts.length === 0;
+    preview.requiredRails = requiredRails;
+    preview.requiredRamps = requiredRamps;
+    preview.requiredSupports = requiredSupports;
+    preview.missingItems = missingItems;
+    preview.affordable = affordable;
+    preview.missingSummary =
+      missingParts.length > 0 ? `Missing ${missingParts.join(', ')}` : undefined;
+    preview.isGhostPlan = Boolean(forceGhost || !affordable);
+    return preview;
+  }
+
+  public buildRailGhosts(): {
+    builtRails: number;
+    builtRamps: number;
+    builtSupports: number;
+    remaining: number;
+  } {
+    if (!this.railNetwork) {
+      return { builtRails: 0, builtRamps: 0, builtSupports: 0, remaining: 0 };
+    }
+    const res = this.railNetwork.materializeRailGhosts({
+      freeBuild: this.freeBuildMode,
+      rails: this.getPocketItemCount('rail'),
+      ramps: this.getPocketItemCount('rail_ramp'),
+      supports: this.getPocketItemCount('rail_support'),
+    });
+    if (!this.freeBuildMode) {
+      if (res.builtRails > 0) this.consumePocketItem('rail', res.builtRails);
+      if (res.builtRamps > 0) this.consumePocketItem('rail_ramp', res.builtRamps);
+      if (res.builtSupports > 0) this.consumePocketItem('rail_support', res.builtSupports);
+    }
+    if (res.builtRails > 0 || res.builtRamps > 0 || res.builtSupports > 0) {
+      this.topologyRevision++;
+    }
+    return {
+      builtRails: res.builtRails,
+      builtRamps: res.builtRamps,
+      builtSupports: res.builtSupports,
+      remaining: this.railNetwork.getTotalGhostCount(),
+    };
+  }
+
+  public clearAllRailGhosts(): number {
+    if (!this.railNetwork) return 0;
+    const cleared = this.railNetwork.clearAllRailGhosts();
+    if (cleared > 0) {
+      this.topologyRevision++;
+    }
+    return cleared;
   }
 
   public serialize(): CapytorioSerializedState {

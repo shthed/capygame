@@ -244,13 +244,28 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
   ): CapytorioRailPlannerPreview {
     const startGx = snapRailGridCoord(start.gx);
     const startGz = snapRailGridCoord(start.gz);
-    const startDir = normalizeDir16(start.dir16);
     const startElevated = Boolean(start.elevated);
 
     const targetGx = snapRailGridCoord(target.gx);
     const targetGz = snapRailGridCoord(target.gz);
     const targetDir = target.dir16 !== undefined ? normalizeDir16(target.dir16) : undefined;
     const targetElevated = target.elevated !== undefined ? Boolean(target.elevated) : startElevated;
+
+    const dxTotal = targetGx - startGx;
+    const dzTotal = targetGz - startGz;
+    let startDir = normalizeDir16(start.dir16);
+    const existingStartSeg = ctx.railNetwork.getSegmentAt(startGx, startGz, startElevated);
+    if (existingStartSeg && (dxTotal !== 0 || dzTotal !== 0)) {
+      const fwdDir = normalizeDir16(existingStartSeg.curveEndDir16 ?? existingStartSeg.dir16);
+      const revDir = oppositeDir16(existingStartSeg.dir16);
+      const fwdVec = getDir16Vector(fwdDir);
+      const revVec = getDir16Vector(revDir);
+      const fwdDot = dxTotal * fwdVec.dx + dzTotal * fwdVec.dz;
+      const revDot = dxTotal * revVec.dx + dzTotal * revVec.dz;
+      startDir = fwdDot >= revDot ? fwdDir : revDir;
+    } else if (ctx.autoInferStartHeading && (dxTotal !== 0 || dzTotal !== 0)) {
+      startDir = normalizeDir16(Math.round((Math.atan2(dxTotal, -dzTotal) * 8) / Math.PI));
+    }
 
     const canElevate = Boolean(ctx.elevatedRailUnlocked || ctx.freeBuildMode);
     if ((startElevated || targetElevated) && !canElevate) {
@@ -261,6 +276,18 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         missingItems: {},
         valid: false,
         reason: 'Elevated rails are not unlocked',
+        startGx,
+        startGz,
+        endGx: targetGx,
+        endGz: targetGz,
+        startDir16: startDir,
+        endDir16: targetDir ?? startDir,
+        endElevated: targetElevated,
+        requiredRails: 0,
+        requiredRamps: 0,
+        requiredSupports: 0,
+        affordable: false,
+        isGhostPlan: false,
       };
     }
 
@@ -277,6 +304,18 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         supports: [],
         missingItems: {},
         valid: true,
+        startGx,
+        startGz,
+        endGx: targetGx,
+        endGz: targetGz,
+        startDir16: startDir,
+        endDir16: startDir,
+        endElevated: startElevated,
+        requiredRails: 0,
+        requiredRamps: 0,
+        requiredSupports: 0,
+        affordable: true,
+        isGhostPlan: false,
       };
     }
 
@@ -370,7 +409,10 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
       // Check goal match
       const distToTarget = Math.hypot(curr.gx - targetGx, curr.gz - targetGz);
       const reachedPos = curr.gx === targetGx && curr.gz === targetGz;
-      const closeEnoughForDiag = distToTarget <= 0.01 || (targetDir === undefined && distToTarget <= 2.1 && expansions > 1);
+      const isCardinalAligned = curr.gx === targetGx || curr.gz === targetGz;
+      const closeEnoughForDiag =
+        distToTarget <= 0.01 ||
+        (targetDir === undefined && !isCardinalAligned && distToTarget <= 2.1 && expansions > 1);
       if (
         curr.elevated === targetElevated &&
         (reachedPos || closeEnoughForDiag) &&
@@ -507,6 +549,18 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         reason: canElevate
           ? 'No valid rail path found within planner step budget'
           : 'Ground path blocked and elevated rails are not unlocked',
+        startGx,
+        startGz,
+        endGx: targetGx,
+        endGz: targetGz,
+        startDir16: startDir,
+        endDir16: targetDir ?? startDir,
+        endElevated: targetElevated,
+        requiredRails: 0,
+        requiredRamps: 0,
+        requiredSupports: 0,
+        affordable: false,
+        isGhostPlan: false,
       };
     }
 
@@ -627,20 +681,37 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
       existingSupportTiles.add(`${chosenSupport.gx},${chosenSupport.gz}`);
     }
 
+    // Compute net new pieces/ramps/supports (never double-charging tiles already built)
+    let requiredRails = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (!ctx.railNetwork.getSegmentAt(p.gx, p.gz, p.elevated)) {
+        requiredRails++;
+      }
+    }
+    const requiredRamps = ramps.length;
+    const requiredSupports = supports.length;
+
     // Compute missing pocket items (zero in Free Build Mode)
     const missingItems: Partial<Record<CapytorioItemId, number>> = {};
+    const missingParts: string[] = [];
     if (!ctx.freeBuildMode && ctx.getPocketItemCount) {
-      const checkItem = (itemId: CapytorioItemId, required: number) => {
+      const checkItem = (itemId: CapytorioItemId, required: number, label: string) => {
         if (required <= 0) return;
         const have = Math.max(0, Math.floor(ctx.getPocketItemCount!(itemId)));
         if (required > have) {
-          missingItems[itemId] = required - have;
+          const diff = required - have;
+          missingItems[itemId] = diff;
+          missingParts.push(`${diff} ${label}`);
         }
       };
-      checkItem('rail', pieces.length);
-      checkItem('rail_ramp', ramps.length);
-      checkItem('rail_support', supports.length);
+      checkItem('rail', requiredRails, 'Rail');
+      checkItem('rail_ramp', requiredRamps, 'Ramp');
+      checkItem('rail_support', requiredSupports, 'Pier');
     }
+
+    const affordable = missingParts.length === 0;
+    const missingSummary = missingParts.length > 0 ? `Missing ${missingParts.join(', ')}` : undefined;
 
     return {
       pieces,
@@ -649,6 +720,19 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
       missingItems,
       valid: supportValid,
       ...(invalidReason ? { reason: invalidReason } : {}),
+      startGx,
+      startGz,
+      endGx: goalNode.gx,
+      endGz: goalNode.gz,
+      startDir16: startDir,
+      endDir16: goalNode.dir16,
+      endElevated: goalNode.elevated,
+      requiredRails,
+      requiredRamps,
+      requiredSupports,
+      affordable,
+      isGhostPlan: !affordable,
+      ...(missingSummary ? { missingSummary } : {}),
     };
   }
 }

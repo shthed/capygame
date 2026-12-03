@@ -25,6 +25,8 @@ import type {
   CapytorioParkedWagonMatch,
   CapytorioRailNetworkHandle,
   CapytorioRailNetworkSnapshot,
+  CapytorioRailPlannerPiece,
+  CapytorioRailPlannerPreview,
   CapytorioRailRampState,
   CapytorioRailSegmentKind,
   CapytorioRailSegmentState,
@@ -608,6 +610,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   private nextEntityId = 1;
   private topologyRevision = 0;
+  public ghostRevision = 1;
   private graphBuiltRevision = -1;
   private blockCount = 0;
 
@@ -620,6 +623,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private signalById: Map<number, CapytorioRailSignalState> = new Map();
   private stopById: Map<number, CapytorioTrainStopState> = new Map();
   private trainById: Map<number, CapytorioTrainState> = new Map();
+
+  // Persistent blueprint rail ghosts (PR #69)
+  private ghostRails: Map<string, CapytorioRailPlannerPiece> = new Map();
+  private ghostRamps: Map<string, { gx: number; gz: number; dir16: number }> = new Map();
+  private ghostSupports: Map<string, { gx: number; gz: number }> = new Map();
+  private ghostRailsList: CapytorioRailPlannerPiece[] = [];
+  private ghostRampsList: Array<{ gx: number; gz: number; dir16: number }> = [];
+  private ghostSupportsList: Array<{ gx: number; gz: number }> = [];
+  private ghostListsBuiltRevision = -1;
 
   // Graph & signal caches (rebuilt only on topologyRevision change)
   private trackNodes: Map<number, TrackNodeRecord> = new Map();
@@ -695,6 +707,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     } else {
       this.segmentsByTile.set(key, [seg]);
     }
+    if (this.ghostRails.delete(key)) {
+      this.ghostRevision++;
+    }
     this.bumpTopology();
     return seg;
   }
@@ -763,6 +778,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     };
     this.ramps.push(ramp);
     this.rampsByTile.set(key, ramp);
+    if (this.ghostRamps.delete(key)) {
+      this.ghostRevision++;
+    }
     this.bumpTopology();
     return ramp;
   }
@@ -796,6 +814,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     };
     this.supports.push(support);
     this.supportsByTile.set(key, support);
+    if (this.ghostSupports.delete(key)) {
+      this.ghostRevision++;
+    }
     this.bumpTopology();
     return support;
   }
@@ -1759,6 +1780,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       if (isReservedObjectKey(name)) return;
       groupsRecord[name] = cloneSchedule(sched);
     });
+    this.ensureGhostListsSynced();
     return {
       segments: this.segments.map((s) => ({ ...s })),
       ramps: this.ramps.map((r) => ({ ...r })),
@@ -1773,6 +1795,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       })),
       trains: this.trains.map(cloneTrain),
       trainGroups: groupsRecord,
+      ...(this.ghostRailsList.length > 0
+        ? { ghostRails: this.ghostRailsList.map((g) => ({ ...g })) }
+        : {}),
+      ...(this.ghostRampsList.length > 0
+        ? { ghostRamps: this.ghostRampsList.map((g) => ({ ...g })) }
+        : {}),
+      ...(this.ghostSupportsList.length > 0
+        ? { ghostSupports: this.ghostSupportsList.map((g) => ({ ...g })) }
+        : {}),
       nextEntityId: this.nextEntityId,
     };
   }
@@ -2169,6 +2200,56 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     }
 
+    if (Array.isArray(data.ghostSupports)) {
+      for (let i = 0; i < data.ghostSupports.length; i++) {
+        const gs = data.ghostSupports[i];
+        if (!gs || typeof gs !== 'object' || !isSafeRailGridCoord(gs.gx, gs.gz)) continue;
+        const gx = Math.round(gs.gx);
+        const gz = Math.round(gs.gz);
+        const k = tileKey2D(gx, gz);
+        if (this.supportsByTile.has(k)) continue;
+        this.ghostSupports.set(k, { gx, gz });
+      }
+    }
+    if (Array.isArray(data.ghostRamps)) {
+      for (let i = 0; i < data.ghostRamps.length; i++) {
+        const gr = data.ghostRamps[i];
+        if (!gr || typeof gr !== 'object' || !isSafeRailGridCoord(gr.gx, gr.gz)) continue;
+        const dir16 = normalizeDir16(gr.dir16);
+        if (!isCardinalDir16(dir16)) continue;
+        const gx = snapRailGridCoord(gr.gx);
+        const gz = snapRailGridCoord(gr.gz);
+        const k = tileKey2D(gx, gz);
+        if (this.rampsByTile.has(k)) continue;
+        this.ghostRamps.set(k, { gx, gz, dir16 });
+      }
+    }
+    if (Array.isArray(data.ghostRails)) {
+      for (let i = 0; i < data.ghostRails.length; i++) {
+        const g = data.ghostRails[i];
+        if (!g || typeof g !== 'object' || !isSafeRailGridCoord(g.gx, g.gz)) continue;
+        const gx = snapRailGridCoord(g.gx);
+        const gz = snapRailGridCoord(g.gz);
+        const elevated = Boolean(g.elevated);
+        const k = tileKey(gx, gz, elevated);
+        if (this.segmentsByTile.has(k)) continue;
+        const dir16 = normalizeDir16(g.dir16);
+        const curveEndDir16 =
+          typeof g.curveEndDir16 === 'number' && normalizeDir16(g.curveEndDir16) !== dir16
+            ? normalizeDir16(g.curveEndDir16)
+            : undefined;
+        this.ghostRails.set(k, {
+          gx,
+          gz,
+          dir16,
+          elevated,
+          kind: classifyRailKind(dir16, curveEndDir16),
+          ...(curveEndDir16 !== undefined ? { curveEndDir16 } : {}),
+        });
+      }
+    }
+    this.ghostRevision++;
+
     const declaredNext =
       typeof data.nextEntityId === 'number' && Number.isFinite(data.nextEntityId)
         ? Math.floor(data.nextEntityId)
@@ -2218,6 +2299,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.carNodeIdsByTrain.clear();
     this.trainTailState.clear();
 
+    this.ghostRails.clear();
+    this.ghostRamps.clear();
+    this.ghostSupports.clear();
+    this.ghostRailsList.length = 0;
+    this.ghostRampsList.length = 0;
+    this.ghostSupportsList.length = 0;
+    this.ghostRevision++;
+    this.ghostListsBuiltRevision = this.ghostRevision;
+
     this.nextEntityId = 1;
     this.blockCount = 0;
     this.topologyRevision++;
@@ -2239,8 +2329,198 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       signalCount: this.signals.length,
       trainCount: this.trains.length,
       blockCount: this.blockCount,
+      ghostCount: this.getTotalGhostCount(),
       topologyRevision: this.topologyRevision,
     };
+  }
+
+  // =========================================================================
+  // Persistent Blueprint Rail Ghosts (PR #69)
+  // =========================================================================
+
+  private ensureGhostListsSynced(): void {
+    if (this.ghostListsBuiltRevision === this.ghostRevision) return;
+    this.ghostRailsList.length = 0;
+    this.ghostRails.forEach((v) => this.ghostRailsList.push(v));
+    this.ghostRampsList.length = 0;
+    this.ghostRamps.forEach((v) => this.ghostRampsList.push(v));
+    this.ghostSupportsList.length = 0;
+    this.ghostSupports.forEach((v) => this.ghostSupportsList.push(v));
+    this.ghostListsBuiltRevision = this.ghostRevision;
+  }
+
+  public getTotalGhostCount(): number {
+    return this.ghostRails.size + this.ghostRamps.size + this.ghostSupports.size;
+  }
+
+  public getAllGhostRails(): readonly CapytorioRailPlannerPiece[] {
+    this.ensureGhostListsSynced();
+    return this.ghostRailsList;
+  }
+
+  public getAllGhostRamps(): ReadonlyArray<{ gx: number; gz: number; dir16: number }> {
+    this.ensureGhostListsSynced();
+    return this.ghostRampsList;
+  }
+
+  public getAllGhostSupports(): ReadonlyArray<{ gx: number; gz: number }> {
+    this.ensureGhostListsSynced();
+    return this.ghostSupportsList;
+  }
+
+  public hasGhostRailAt(gx: number, gz: number): boolean {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    const sgx = snapRailGridCoord(gx);
+    const sgz = snapRailGridCoord(gz);
+    return (
+      this.ghostRails.has(tileKey(sgx, sgz, false)) ||
+      this.ghostRails.has(tileKey(sgx, sgz, true)) ||
+      this.ghostRamps.has(tileKey2D(sgx, sgz)) ||
+      this.ghostSupports.has(tileKey2D(Math.round(gx), Math.round(gz)))
+    );
+  }
+
+  public commitPlannerPreviewAsGhosts(preview: CapytorioRailPlannerPreview): number {
+    if (!preview || !preview.valid) return 0;
+    let added = 0;
+
+    for (let i = 0; i < preview.supports.length; i++) {
+      const sp = preview.supports[i];
+      if (!isSafeRailGridCoord(sp.gx, sp.gz)) continue;
+      const gx = Math.round(sp.gx);
+      const gz = Math.round(sp.gz);
+      const k = tileKey2D(gx, gz);
+      if (this.supportsByTile.has(k) || this.ghostSupports.has(k)) continue;
+      this.ghostSupports.set(k, { gx, gz });
+      added++;
+    }
+
+    for (let i = 0; i < preview.ramps.length; i++) {
+      const rp = preview.ramps[i];
+      if (!isSafeRailGridCoord(rp.gx, rp.gz)) continue;
+      const dir16 = normalizeDir16(rp.dir16);
+      if (!isCardinalDir16(dir16)) continue;
+      const gx = snapRailGridCoord(rp.gx);
+      const gz = snapRailGridCoord(rp.gz);
+      const k = tileKey2D(gx, gz);
+      if (this.rampsByTile.has(k) || this.ghostRamps.has(k)) continue;
+      this.ghostRamps.set(k, { gx, gz, dir16 });
+      added++;
+    }
+
+    for (let i = 0; i < preview.pieces.length; i++) {
+      const p = preview.pieces[i];
+      if (!isSafeRailGridCoord(p.gx, p.gz)) continue;
+      const gx = snapRailGridCoord(p.gx);
+      const gz = snapRailGridCoord(p.gz);
+      const elevated = Boolean(p.elevated);
+      const k = tileKey(gx, gz, elevated);
+      if (this.segmentsByTile.has(k) || this.ghostRails.has(k)) continue;
+      const dir16 = normalizeDir16(p.dir16);
+      const curveEndDir16 =
+        p.curveEndDir16 !== undefined && normalizeDir16(p.curveEndDir16) !== dir16
+          ? normalizeDir16(p.curveEndDir16)
+          : undefined;
+      this.ghostRails.set(k, {
+        gx,
+        gz,
+        dir16,
+        elevated,
+        kind: p.kind ?? classifyRailKind(dir16, curveEndDir16),
+        ...(curveEndDir16 !== undefined ? { curveEndDir16 } : {}),
+      });
+      added++;
+    }
+
+    if (added > 0) {
+      this.ghostRevision++;
+    }
+    return added;
+  }
+
+  public removeGhostRailAt(gx: number, gz: number): boolean {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    const sgx = snapRailGridCoord(gx);
+    const sgz = snapRailGridCoord(gz);
+    let removed = false;
+    if (this.ghostRails.delete(tileKey(sgx, sgz, false))) removed = true;
+    else if (this.ghostRails.delete(tileKey(sgx, sgz, true))) removed = true;
+    else if (this.ghostRamps.delete(tileKey2D(sgx, sgz))) removed = true;
+    else if (this.ghostSupports.delete(tileKey2D(Math.round(gx), Math.round(gz)))) removed = true;
+
+    if (removed) {
+      this.ghostRevision++;
+    }
+    return removed;
+  }
+
+  public clearAllRailGhosts(): number {
+    const total = this.getTotalGhostCount();
+    if (total === 0) return 0;
+    this.ghostRails.clear();
+    this.ghostRamps.clear();
+    this.ghostSupports.clear();
+    this.ghostRevision++;
+    return total;
+  }
+
+  public materializeRailGhosts(budget: {
+    freeBuild: boolean;
+    rails: number;
+    ramps: number;
+    supports: number;
+  }): { builtRails: number; builtRamps: number; builtSupports: number } {
+    let remSupports = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.supports));
+    let remRamps = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.ramps));
+    let remRails = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.rails));
+    let builtSupports = 0;
+    let builtRamps = 0;
+    let builtRails = 0;
+
+    // 1. Supports first (so elevated spans become supported)
+    for (const [k, sp] of Array.from(this.ghostSupports.entries())) {
+      if (remSupports <= 0) break;
+      const placed = this.placeSupport(sp.gx, sp.gz);
+      if (placed) {
+        this.ghostSupports.delete(k);
+        remSupports--;
+        builtSupports++;
+      }
+    }
+
+    // 2. Ramps next (also provide elevated anchor support)
+    for (const [k, rp] of Array.from(this.ghostRamps.entries())) {
+      if (remRamps <= 0) break;
+      const placed = this.placeRamp(rp.gx, rp.gz, rp.dir16);
+      if (placed) {
+        this.ghostRamps.delete(k);
+        remRamps--;
+        builtRamps++;
+      }
+    }
+
+    // 3. Ground and elevated rail pieces
+    for (const [k, seg] of Array.from(this.ghostRails.entries())) {
+      if (remRails <= 0) break;
+      const placed = this.placeRail(
+        seg.gx,
+        seg.gz,
+        seg.dir16,
+        seg.elevated,
+        seg.kind,
+        seg.curveEndDir16
+      );
+      if (placed) {
+        this.ghostRails.delete(k);
+        remRails--;
+        builtRails++;
+      }
+    }
+
+    if (builtSupports > 0 || builtRamps > 0 || builtRails > 0) {
+      this.ghostRevision++;
+    }
+    return { builtRails, builtRamps, builtSupports };
   }
 
   // =========================================================================

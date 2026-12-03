@@ -982,7 +982,7 @@ test('13. CapytorioSausageDogRenderer writes stolen items to shared pool with wo
   // Pre-init instanceColor check BEFORE first sync() (zero frame-1 buffer allocation / shader hitch)
   const coloredMeshNames = [
     'SausageDogHeads',
-    'SausageDogTorsoSegments',
+    'SausageDogEndHubs',
     'SausageDogTails',
     'DogBoopVfx',
   ] as const;
@@ -1011,9 +1011,10 @@ test('13. CapytorioSausageDogRenderer writes stolen items to shared pool with wo
     'pushed item worldX must include CAPYTORIO_WORLD_ORIGIN_X (+1200)'
   );
 
-  // Verify exact InstancedMesh & laser drawRange counts
+  // Verify exact InstancedMesh, continuous body tube & laser drawRange counts
   const headMesh = renderer.root.getObjectByName('SausageDogHeads') as THREE.InstancedMesh;
-  const torsoMesh = renderer.root.getObjectByName('SausageDogTorsoSegments') as THREE.InstancedMesh;
+  const endHubMesh = renderer.root.getObjectByName('SausageDogEndHubs') as THREE.InstancedMesh;
+  const bodyTubeMesh = renderer.root.getObjectByName('SausageDogBodyTube_0') as THREE.Mesh;
   const legMesh = renderer.root.getObjectByName('SausageDogLegs') as THREE.InstancedMesh;
   const tailMesh = renderer.root.getObjectByName('SausageDogTails') as THREE.InstancedMesh;
   const kennelBaseMesh = renderer.root.getObjectByName('SausageDogKennelBases') as THREE.InstancedMesh;
@@ -1023,7 +1024,9 @@ test('13. CapytorioSausageDogRenderer writes stolen items to shared pool with wo
   const laserLines = renderer.root.getObjectByName('TurretLaserBeams') as THREE.LineSegments;
 
   assert.equal(headMesh.count, 1);
-  assert.equal(torsoMesh.count, 3);
+  assert.equal(endHubMesh.count, 2);
+  assert.equal(bodyTubeMesh.visible, true);
+  assert.equal(bodyTubeMesh.geometry.drawRange.count, 3 * 4 * 12 * 6);
   assert.equal(legMesh.count, 4);
   assert.equal(tailMesh.count, 1);
   assert.equal(kennelBaseMesh.count, 1);

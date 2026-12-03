@@ -19,6 +19,11 @@ import {
   removeVehicleEquipmentModule,
 } from './CapytorioVehicleSystem';
 import { CapytorioRailRenderer } from './CapytorioRailRenderer';
+import {
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
+} from '../CapytorioData';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import type {
   CapytorioRailStepContext,
   CapytorioTrainState,
@@ -2934,6 +2939,218 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     }
   }
 });
+
+// ===========================================================================
+// 11. PR #69: Smart Rail Dragging, Persistent Blueprint Ghosts & World-Origin Renderer
+// ===========================================================================
+
+test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persistent blueprint ghosts, v7 round-trip, and 3-sleeper world-origin renderer', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const railPlanner = new CapytorioRailPlanner();
+  const vehicleSystem = new CapytorioVehicleSystem();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork,
+    railPlanner,
+    vehicleSystem,
+  });
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = false;
+  engine.addPocketItem('rail', 20);
+  engine.equipPlaceableTool('rail');
+
+  const clearCtx = {
+    railNetwork,
+    elevatedRailUnlocked: false,
+    freeBuildMode: false,
+    isTileBlockedGround: () => false,
+    isTileWater: () => false,
+    getPocketItemCount: (id: Parameters<typeof engine.getPocketItemCount>[0]) =>
+      engine.getPocketItemCount(id),
+    autoInferStartHeading: true,
+  };
+
+  // 1. Smart Rail Dragging auto-infers start heading from bare ground in any direction
+  const dragSouth = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 0, dir16: 4, elevated: false },
+      { gx: 0, gz: 12, elevated: false },
+      clearCtx
+    )
+  );
+  assert.equal(dragSouth.valid, true);
+  assert.equal(dragSouth.startDir16, 8, 'Dragging south should auto-infer heading South (dir16=8)');
+  assert.equal(dragSouth.affordable, true);
+  assert.equal(dragSouth.isGhostPlan, false);
+  assert.equal(dragSouth.pieces.length, 6);
+  for (const p of dragSouth.pieces) {
+    engine.railDir16 = p.dir16;
+    assert.equal(engine.placeMachine('rail', p.gx, p.gz).ok, true);
+  }
+  assert.equal(engine.getPocketItemCount('rail'), 14);
+
+  // 2. Starting on an existing rail snaps to its tangent and does NOT double-charge the existing overlap tile
+  const chained = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 10, dir16: 0, elevated: false },
+      { gx: 10, gz: 22, elevated: false },
+      clearCtx
+    )
+  );
+  assert.equal(chained.valid, true);
+  assert.equal(chained.startDir16, 8, 'Starting on an existing rail must snap to its forward tangent');
+  assert.equal(
+    chained.requiredRails,
+    chained.pieces.length - 1,
+    'Existing overlap anchor tile must not be double-charged'
+  );
+
+  // 3. [R] target arrival heading rotation updates endDir16, and Shift-drag / Ghost commit places ghosts with 0 stock cost
+  const rotatedArrivalDir16 = 4; // East
+  const ghostPlan = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 12, gz: 0, dir16: 4, elevated: false },
+      { gx: 28, gz: 12, dir16: rotatedArrivalDir16, elevated: false },
+      clearCtx
+    ),
+    true
+  );
+  assert.equal(ghostPlan.valid, true);
+  assert.equal(ghostPlan.endDir16, rotatedArrivalDir16, 'Planner honors rotated target arrival heading');
+  assert.equal(ghostPlan.isGhostPlan, true, 'Forced ghost plan marks preview as ghost');
+  engine.activeRailPlannerPreview = ghostPlan;
+  const railsBeforeGhost = engine.getPocketItemCount('rail');
+  const addedGhosts = railNetwork.commitPlannerPreviewAsGhosts(ghostPlan);
+  assert.ok(addedGhosts >= 6);
+  assert.equal(engine.getPocketItemCount('rail'), railsBeforeGhost, 'Ghost commit consumes 0 pocket rails');
+  assert.equal(railNetwork.getTotalGhostCount(), addedGhosts);
+
+  // 4. Insufficient pocket stock marks preview affordable=false & isGhostPlan=true and falls back to ghosts cleanly
+  const lowStockPlan = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 40, dir16: 4, elevated: false },
+      { gx: 40, gz: 40, dir16: 4, elevated: false },
+      clearCtx
+    )
+  );
+  assert.equal(lowStockPlan.valid, true);
+  assert.equal(lowStockPlan.affordable, false);
+  assert.equal(lowStockPlan.isGhostPlan, true);
+  assert.ok(lowStockPlan.missingSummary?.includes('Rail'));
+  const addedLowStock = railNetwork.commitPlannerPreviewAsGhosts(lowStockPlan);
+  assert.equal(addedLowStock, lowStockPlan.pieces.length);
+  assert.equal(engine.getPocketItemCount('rail'), 14, 'Low-stock ghost fallback preserves remaining pocket rails');
+
+  // 5. Switching away from rail tool clears active preview; pipetteAt picks rail over ghosts; demolishAt removes ghost with 0 refund
+  assert.equal(engine.equipPlaceableTool('mine'), true);
+  assert.equal(engine.activeRailPlannerPreview, null, 'Switching away from rail tool clears active preview');
+  const pipRes = engine.pipetteAt(0, 40);
+  assert.equal(pipRes.picked, true);
+  assert.equal(pipRes.tool, 'rail');
+
+  const ghostsBeforeDemolish = railNetwork.getTotalGhostCount();
+  assert.ok(engine.demolishAt(0, 40));
+  assert.equal(railNetwork.getTotalGhostCount(), ghostsBeforeDemolish - 1);
+  assert.equal(engine.getPocketItemCount('rail'), 14, 'Demolishing a rail ghost must not refund pocket items');
+
+  // 6. v7 serialize/hydrate round-trip preserves committed ghostRails (plus ramps/supports)
+  const saved = engine.serialize();
+  assert.equal(saved.version, 7);
+  assert.ok((saved.rails?.ghostRails?.length ?? 0) > 0);
+  const hydratedNet = new CapytorioRailNetwork();
+  const hydrated = new CapytorioFactoryEngine(saved, {
+    railNetwork: hydratedNet,
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  assert.equal(
+    hydratedNet.getTotalGhostCount(),
+    railNetwork.getTotalGhostCount(),
+    'v7 serialize/hydrate round-trip preserves committed rail ghosts'
+  );
+
+  // 7. buildRailGhosts() materializes ghosts up to pocket budget and clearAllRailGhosts() clears the rest
+  const builtRes = hydrated.buildRailGhosts();
+  assert.equal(builtRes.builtRails, 14, 'buildRailGhosts materializes ghosts up to available pocket stock');
+  assert.equal(hydrated.getPocketItemCount('rail'), 0);
+  assert.ok(builtRes.remaining > 0);
+  const cleared = hydrated.clearAllRailGhosts();
+  assert.equal(cleared, builtRes.remaining);
+  assert.equal(hydratedNet.getTotalGhostCount(), 0);
+
+  // 8. CapytorioRailRenderer aligns root to CAPYTORIO_WORLD_ORIGIN_X/Z, renders rails/ghosts/previews & hover ghost visibly
+  const previewForRender = hydrated.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 0, dir16: 4, elevated: false },
+      { gx: 14, gz: 0, dir16: 4, elevated: false },
+      {
+        railNetwork: hydratedNet,
+        elevatedRailUnlocked: false,
+        freeBuildMode: true,
+        isTileBlockedGround: () => false,
+        isTileWater: () => false,
+        autoInferStartHeading: true,
+      }
+    ),
+    true
+  );
+  hydratedNet.commitPlannerPreviewAsGhosts(previewForRender);
+
+  const renderer = new CapytorioRailRenderer();
+  assert.equal(
+    renderer.root.position.x,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    'CapytorioRailRenderer.root must be anchored at CAPYTORIO_WORLD_ORIGIN_X'
+  );
+  assert.equal(
+    renderer.root.position.z,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    'CapytorioRailRenderer.root must be anchored at CAPYTORIO_WORLD_ORIGIN_Z'
+  );
+
+  hydrated.vehicleSystem?.placeVehicle('car', 0, 0, 0);
+  renderer.sync(
+    hydratedNet,
+    hydrated.vehicleSystem,
+    previewForRender,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    0.016,
+    1.0,
+    true,
+    80,
+    false,
+    null
+  );
+  const countsWithPreview = renderer.root.children.map((c) =>
+    c instanceof THREE.InstancedMesh ? c.count : 0
+  );
+  assert.ok(
+    countsWithPreview.some((cnt) => cnt >= 7),
+    `Expected visible rail/ghost/preview instances at Capytorio world origin, got [${countsWithPreview.join(', ')}]`
+  );
+
+  // Hover ghost renders visible 3-sleeper + twin-rail instances even when plannerPreview is null
+  renderer.sync(
+    hydratedNet,
+    hydrated.vehicleSystem,
+    null,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    0.016,
+    1.05,
+    true,
+    80,
+    false,
+    { gx: 4, gz: 4, dir16: 4, elevated: false }
+  );
+  const hoverPreviewTie = (renderer as unknown as { previewTieInstanced: THREE.InstancedMesh }).previewTieInstanced;
+  const hoverPreviewSteel = (renderer as unknown as { previewSteelInstanced: THREE.InstancedMesh }).previewSteelInstanced;
+  assert.equal(hoverPreviewTie.count, 1, 'Hover ghost must render 3-sleeper tie cluster under cursor');
+  assert.equal(hoverPreviewSteel.count, 2, 'Hover ghost must render twin parallel steel rails under cursor');
+
+  renderer.dispose();
+});
+
 
 
 
