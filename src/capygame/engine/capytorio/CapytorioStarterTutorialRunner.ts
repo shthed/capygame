@@ -543,12 +543,16 @@ export class CapytorioStarterTutorialRunner {
     this.host = host;
   }
 
+  private setStatus(next: StarterTutorialStatus): void {
+    this.status = next;
+    this.engine.tutorialSausageDogPause = next === 'running';
+  }
+
   public start(): StarterTutorialSnapshot {
     this.resetInternalState();
     const res = planStarterFactoryForEngine(this.engine);
     if (!res.ok || !res.plan) {
-      this.status = 'blocked';
-      this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+      this.setStatus('blocked');
       this.blockedReason =
         res.reason ?? 'Unable to plan a starter factory on the current map.';
       this.actionDetail = this.blockedReason;
@@ -564,8 +568,7 @@ export class CapytorioStarterTutorialRunner {
       1,
       res.plan.phases.reduce((sum, p) => sum + p.actions.length, 0)
     );
-    this.status = 'running';
-    this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
+    this.setStatus('running');
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.completedActionCount = 0;
@@ -585,7 +588,7 @@ export class CapytorioStarterTutorialRunner {
   public pause(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
-      this.status = 'paused';
+      this.setStatus('paused');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
     }
@@ -594,7 +597,7 @@ export class CapytorioStarterTutorialRunner {
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
-      this.status = 'paused_by_input';
+      this.setStatus('paused_by_input');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
     }
@@ -602,8 +605,7 @@ export class CapytorioStarterTutorialRunner {
 
   public resume(): void {
     if (this.status === 'paused' || this.status === 'paused_by_input') {
-      this.status = 'running';
-      this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
+      this.setStatus('running');
       this.emitSnapshotNow();
     }
   }
@@ -622,8 +624,7 @@ export class CapytorioStarterTutorialRunner {
   public stop(): void {
     this.engine.commitHistoryBatch();
     this.resetInternalState();
-    this.status = 'idle';
-    this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+    this.setStatus('idle');
     this.emitSnapshotNow();
   }
 
@@ -671,7 +672,7 @@ export class CapytorioStarterTutorialRunner {
       this.hasWalkTarget = false;
       this.settledBuildGoalGx = Number.NaN;
       this.settledBuildGoalGz = Number.NaN;
-      this.status = 'paused';
+      this.setStatus('paused');
       const label = curAction?.label ?? 'Current Tutorial Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
       this.actionThought =
@@ -713,7 +714,7 @@ export class CapytorioStarterTutorialRunner {
     this.hasWalkTarget = false;
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
-    this.status = 'paused';
+    this.setStatus('paused');
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
     const rewoundAction = this.getCurrentAction();
     this.actionThought =
@@ -1032,8 +1033,7 @@ export class CapytorioStarterTutorialRunner {
 
   private finishTutorial(customDetail?: string): void {
     this.engine.commitHistoryBatch();
-    this.status = 'completed';
-    this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+    this.setStatus('completed');
     this.hasWalkTarget = false;
     this.targetBeacon = null;
     this.actionDetail =
@@ -2005,7 +2005,7 @@ export class CapytorioStarterTutorialRunner {
         return true;
       }
       if (!this.engine.isRecipeUnlocked(toolId)) {
-        this.status = 'blocked';
+        this.setStatus('blocked');
         this.blockedReason = `No ${getCapytorioItemMeta(toolId).name} available in pocket or UFO Landing Pad.`;
         this.actionDetail = this.blockedReason;
         this.emitSnapshotNow();
@@ -2185,7 +2185,7 @@ export class CapytorioStarterTutorialRunner {
         this.snapshotDirty = true;
         return false;
       }
-      this.status = 'blocked';
+      this.setStatus('blocked');
       this.blockedReason =
         'No Copper Iron chest or Electric furnace is available and no starter Copper plates remain on the Landing Pad.';
       this.actionDetail = this.blockedReason;
@@ -2271,7 +2271,7 @@ export class CapytorioStarterTutorialRunner {
         this.snapshotDirty = true;
         return false;
       }
-      this.status = 'blocked';
+      this.setStatus('blocked');
       this.blockedReason =
         'No Electric furnace exists yet and no starter Iron plates remain on the Landing Pad.';
       this.actionDetail = this.blockedReason;
@@ -2315,7 +2315,7 @@ export class CapytorioStarterTutorialRunner {
       }
     }
 
-    this.status = 'blocked';
+    this.setStatus('blocked');
     this.blockedReason = `Unable to gather ingredients to pocket-craft ${itemMeta.name}.`;
     this.actionDetail = this.blockedReason;
     this.emitSnapshotNow();
@@ -3087,7 +3087,7 @@ export class CapytorioStarterTutorialRunner {
       this.actionCooldownSec = 0.4;
       this.advanceToNextAction();
     } else {
-      this.status = 'paused';
+      this.setStatus('paused');
       this.hasWalkTarget = false;
       this.actionDetail = `Build tile blocked (${res.reason ?? 'obstructed'}) — clear tile and Resume, or Take Over.`;
       this.actionThought =
@@ -3240,7 +3240,7 @@ export class CapytorioStarterTutorialRunner {
       }
       if (existing && existing.type !== 'tunnel') {
         if (this.tryDynamicBeltReroute(action)) return;
-        this.status = 'paused';
+        this.setStatus('paused');
         this.hasWalkTarget = false;
         this.actionDetail = `Underground belt tile blocked at (${tile.gx}, ${tile.gz}) — clear obstacle and Resume, or Take Over.`;
         this.actionThought =
@@ -3307,7 +3307,7 @@ export class CapytorioStarterTutorialRunner {
         this.actionCooldownSec = 0.28;
         this.snapshotDirty = true;
       } else if (!this.tryDynamicBeltReroute(action)) {
-        this.status = 'paused';
+        this.setStatus('paused');
         this.hasWalkTarget = false;
         this.actionDetail = `Underground belt blocked (${placed.reason ?? 'obstructed'}) — clear tile and Resume.`;
         this.emitSnapshotNow();
@@ -3322,7 +3322,7 @@ export class CapytorioStarterTutorialRunner {
       if (this.tryDynamicBeltReroute(action)) {
         return;
       }
-      this.status = 'paused';
+      this.setStatus('paused');
       this.hasWalkTarget = false;
       this.actionDetail = `Belt tile blocked at (${tile.gx}, ${tile.gz}) — clear obstacle and Resume, or Take Over.`;
       this.emitSnapshotNow();

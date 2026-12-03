@@ -1240,7 +1240,7 @@ export class PlayStyleManager {
     const gz = worldToCapytorioGridZ(wz);
     if (engine.isTileWater(gx, gz)) return true;
     const m = engine.getMachineAt(gx, gz);
-    if (m && isCapytorioMachineSolid(m.type, m.variantItemId)) return true;
+    if (m && isCapytorioMachineSolid(m.type, m.variantItemId) && !engine.isGateOpen(m)) return true;
     const r = 0.45;
     const gxPos = worldToCapytorioGridX(wx + r);
     const gxNeg = worldToCapytorioGridX(wx - r);
@@ -1249,22 +1249,22 @@ export class PlayStyleManager {
     if (gxPos !== gx) {
       if (engine.isTileWater(gxPos, gz)) return true;
       const mp = engine.getMachineAt(gxPos, gz);
-      if (mp && isCapytorioMachineSolid(mp.type, mp.variantItemId)) return true;
+      if (mp && isCapytorioMachineSolid(mp.type, mp.variantItemId) && !engine.isGateOpen(mp)) return true;
     }
     if (gxNeg !== gx) {
       if (engine.isTileWater(gxNeg, gz)) return true;
       const mn = engine.getMachineAt(gxNeg, gz);
-      if (mn && isCapytorioMachineSolid(mn.type, mn.variantItemId)) return true;
+      if (mn && isCapytorioMachineSolid(mn.type, mn.variantItemId) && !engine.isGateOpen(mn)) return true;
     }
     if (gzPos !== gz) {
       if (engine.isTileWater(gx, gzPos)) return true;
       const mp = engine.getMachineAt(gx, gzPos);
-      if (mp && isCapytorioMachineSolid(mp.type, mp.variantItemId)) return true;
+      if (mp && isCapytorioMachineSolid(mp.type, mp.variantItemId) && !engine.isGateOpen(mp)) return true;
     }
     if (gzNeg !== gz) {
       if (engine.isTileWater(gx, gzNeg)) return true;
       const mn = engine.getMachineAt(gx, gzNeg);
-      if (mn && isCapytorioMachineSolid(mn.type, mn.variantItemId)) return true;
+      if (mn && isCapytorioMachineSolid(mn.type, mn.variantItemId) && !engine.isGateOpen(mn)) return true;
     }
     return false;
   };
