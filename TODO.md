@@ -84,9 +84,33 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Zero-Allocation Power & Production Statistics Graphs**:
   - Build `src/capygame/engine/capytorio/CapytorioStatsHistory.ts` (`Float32Array` ring buffers across `5s`, `1m`, `10m`, and `1h` time windows with zero per-tick allocations) and `src/capygame/components/capytorio/CapytorioGraphsModal.tsx` showing live MW Production/Consumption curves and Items/min + Fluids/min graphs per surface.
 - **Generalized Director Bar & Lazy Stage Tutorials**:
-  - Generalize `CapytorioTutorialDirectorBar.tsx` to drive all autopilot tutorials cleanly; add lazy **Nuclear Power Autopilot Tutorial** (`feature-capytorio-tutorial-nuclear`) and **First Rocket & Space Platform Tutorial** (`feature-capytorio-tutorial-space`) in Capypedia.
+  - Migrate Starter, Coal Power, and upcoming stage tutorials (Oil, Nuclear Power, First Rocket & Space Platform, Planets) onto the shared declarative stamp engine (`CapytorioTutorialStampEngine.ts`), unified routers (`CapytorioTutorialRouters.ts`), and `CapytorioRecipeDagSolver.ts` with a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
 - **Full E2E & Living Doc Sync**:
   - Expand `scripts/test-capygame.mjs` (desktop + `390px` mobile E2E covering Quality, Circuits/Bots, Rails, Sausage Dogs, Remote View, DAG Tech Tree, and Graphs), run `npm run test:unit:tutorial:soak` and `npm run test:pwa`, and synchronize all docs.
+
+### Milestone 6 (`P1`) -- On-the-Fly Procedural Generation from Raw `wube/factorio-data`
+
+**Target Lazy Chunk**: `feature-capytorio-lua-vm` (`<= 500 KB` JS wrapper; WASM loaded on demand).
+
+- **Sandboxed Lua 5.2 WASM Prototype Compiler**:
+  - Execute upstream `wube/factorio-data` (`core`, `base`, `elevated-rails`, `quality`, `space-age`) through Factorio's 3-stage prototype lifecycle (`data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`) with shims for `data:extend`, `require`, `defines`, `mods`, `util`, `table.deepcopy`, and `.cfg` locale parsing, keeping offline `public/data/capytorio/*.lua` packs as a zero-network fallback.
+  - Compile `data.raw` noise expressions dynamically for live multi-planet mapgen and derive procedural 3D machine silhouettes, fluid/heat ports, and SVG icons directly from prototype metadata.
+
+### Milestone 7 (`P1`) -- Factorio 2.0 Blueprint Parity & Shattered Planet Intelligent Tutorial / Optimizer Agent
+
+**Target Lazy Chunks**: `FactorioBlueprintCodec.ts` and modular lazy stage chunks `feature-capytorio-tutorial-*` (each `<= 500 KB`).
+
+- **Full Factorio 2.0 Blueprint Import/Export**:
+  - Support Blueprint Books, 16-direction & elevated rails, ramps/supports, Space Platform foundations/hubs, parameterized blueprints, 2.0 multi-condition combinators, train schedules & interrupts, logistic request sections, modules, quality tags, and tile grids with lossless round-trip verification.
+- **Intelligent End-to-End Tutorial & Factory-Optimizer Agent**:
+  - Compose data-driven stage planners on `CapytorioRecipeDagSolver.ts`, `CapytorioTutorialStampEngine.ts`, and `CapytorioTutorialRouters.ts` covering Oil/Blue/Purple/Yellow Science, Bots, Rail Outposts, Nuclear Power, Space Platforms, Vulcanus, Fulgora, Gleba, Aquilo, and the Promethium / Shattered Planet endgame, plus live bottleneck detection and automated factory upgrades.
+
+### Milestone 8 (`P2`) -- Factorio `.zip` Save Bridge & Official-Server Co-op Bridge
+
+- **Version-Proof Factorio `.zip` Save Sync Bridge**:
+  - Pair a thin companion Factorio Lua mod with `CapytorioFactorioSaveBridge.ts` to import and export surfaces, entities, tiles, inventories, train schedules, circuits, research, and map exchange settings cleanly across Factorio patches without fragile binary `level.dat0` memory dumps.
+- **Live Official Factorio Server Co-op & Native Capytorio Multiplayer**:
+  - Add a lightweight WebSocket-to-RCON/Lua relay bridge allowing Capytorio 3D browser clients and desktop Factorio players to play together on the same live official Factorio headless server without C++ lockstep CRC desyncs, alongside native Capytorio-to-Capytorio rooms via Cloudflare Durable Objects.
 
 ---
 

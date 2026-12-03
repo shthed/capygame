@@ -27,11 +27,8 @@ import {
   computeMachineFrontEjectTile,
 } from './CapytorioLogisticsMath';
 import {
-  isCapytorioWaterTerrain,
   sampleCapytorioBaseResource,
-  sampleCapytorioTerrain,
 } from './CapytorioTerrainGen';
-import { isCapytorioMachineSolid } from '../SurfaceCollisionMath';
 import {
   createPlannedPowerNode,
   createTutorialPoleBudget,
@@ -43,98 +40,69 @@ import {
   type PlannedPowerNode,
   type TutorialElectricPoleId,
 } from './CapytorioTutorialPowerRouter';
+import {
+  STARTER_RESOURCE_TYPES,
+  computeMachineSizeForDir,
+  createHubSymmetry,
+  isDryTile,
+  isLandingPadApron,
+  isLandingPadCenter,
+  isRectAvailable,
+  isTileAvailable,
+  reserveRect,
+  tileKey,
+  transformHubDir,
+  transformHubMachine,
+  transformHubPoint,
+  type GridCoord,
+  type HubSymmetryTransform,
+  type PlannedAdoptExisting,
+  type PlannedBeltDrag,
+  type PlannedCollectUfo,
+  type PlannedFuelGenerator,
+  type PlannedHandMine,
+  type PlannedMachineBuild,
+  type PlannedTunnelPair,
+  type PlannedVerifyOutput,
+  type StarterResourceType,
+} from './CapytorioTutorialSpatialCore';
+import {
+  findNearestWalkableHeroTile,
+  hasClearHeroLineOfSight,
+  isHeroWalkTileSolid,
+  routeBeltWithTunnels,
+  routeOrthogonalBeltPath,
+  routeWalkableHeroPath,
+  type BeltRouteWithTunnelsResult,
+} from './CapytorioTutorialRouters';
 
-export type StarterResourceType = 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
-
-export const STARTER_RESOURCE_TYPES: readonly StarterResourceType[] = [
-  'iron_ore',
-  'copper_ore',
-  'coal',
-  'stone',
-];
-
-export interface GridCoord {
-  gx: number;
-  gz: number;
-}
-
-export interface PlannedTunnelPair {
-  entry: GridCoord;
-  exit: GridCoord;
-  dir: CapytorioDirection;
-}
-
-export interface PlannedCollectUfo {
-  kind: 'collect_ufo';
-  label: string;
-  thought?: string;
-}
-
-export interface PlannedAdoptExisting {
-  kind: 'adopt_existing';
-  label: string;
-  thought?: string;
-  targetTile: GridCoord;
-}
-
-export interface PlannedMachineBuild {
-  kind: 'place_machine';
-  label: string;
-  thought?: string;
-  machineType: CapytorioMachineType;
-  /** Canonical Factorio 2.1 placeable item ID (defaults to CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType]) */
-  toolId?: CapytorioItemId;
-  gx: number;
-  gz: number;
-  dir: CapytorioDirection;
-  flipped?: boolean;
-  recipeId?: CapytorioRecipeId;
-  /** Optional Factorio-style chest slot cap (1 slot = 10 items) applied when placing an Iron chest */
-  chestSlotLimit?: number;
-}
-
-export interface PlannedBeltDrag {
-  kind: 'drag_belt_line';
-  label: string;
-  thought?: string;
-  /** Ordered surface tiles to construct (entry & exit tiles of underground belts are included; underground spans are omitted) */
-  path: GridCoord[];
-  /** Optional underground belt pairs embedded along `path` */
-  tunnels?: PlannedTunnelPair[];
-  /** Optional override direction for the final tile (e.g. dead-end turn into an inserter) */
-  finalDirOverride?: CapytorioDirection;
-}
-
-export interface PlannedHandMine {
-  kind: 'hand_mine';
-  label: string;
-  thought?: string;
-  resource: StarterResourceType;
-  tile: GridCoord;
-  amount: number;
-}
-
-export interface PlannedFuelGenerator {
-  kind: 'fuel_generator';
-  label: string;
-  thought?: string;
-  gx: number;
-  gz: number;
-  amount: number;
-}
-
-export interface PlannedVerifyOutput {
-  kind: 'verify_output';
-  label: string;
-  thought?: string;
-  standTile: GridCoord;
-  chestTiles: {
-    ironGear: GridCoord;
-    transportBelt: GridCoord;
-    inserter: GridCoord;
-    stoneBrick: GridCoord;
-  };
-}
+export {
+  STARTER_RESOURCE_TYPES,
+  computeMachineSizeForDir,
+  createHubSymmetry,
+  findNearestWalkableHeroTile,
+  hasClearHeroLineOfSight,
+  isHeroWalkTileSolid,
+  routeBeltWithTunnels,
+  routeOrthogonalBeltPath,
+  routeWalkableHeroPath,
+  tileKey,
+  transformHubDir,
+  transformHubMachine,
+  transformHubPoint,
+  type BeltRouteWithTunnelsResult,
+  type GridCoord,
+  type HubSymmetryTransform,
+  type PlannedAdoptExisting,
+  type PlannedBeltDrag,
+  type PlannedCollectUfo,
+  type PlannedFuelGenerator,
+  type PlannedHandMine,
+  type PlannedMachineBuild,
+  type PlannedTunnelPair,
+  type PlannedVerifyOutput,
+  type StarterResourceType,
+};
 
 export type StarterTutorialAction =
   | PlannedCollectUfo
@@ -171,11 +139,6 @@ export interface DirectSmelterPairPlan {
   dir: CapytorioDirection;
   ejectTile: GridCoord;
   adopted?: boolean;
-}
-
-export interface BeltRouteWithTunnelsResult {
-  path: GridCoord[];
-  tunnels: PlannedTunnelPair[];
 }
 
 export interface StoneBootstrapDrillPlan {
@@ -307,191 +270,6 @@ const SPLIT_BLOCK_B_W = 16;
 const SPLIT_BLOCK_B_H = 7;
 const DEFAULT_SCAN_RADIUS = 148;
 
-export function tileKey(gx: number, gz: number): string {
-  return `${gx},${gz}`;
-}
-
-function isLandingPadCenter(gx: number, gz: number): boolean {
-  return (
-    Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 1 &&
-    Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 1
-  );
-}
-
-function isLandingPadApron(gx: number, gz: number): boolean {
-  return (
-    Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 2 &&
-    Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 2
-  );
-}
-
-function isDryTile(gx: number, gz: number): boolean {
-  return !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
-}
-
-function isTileAvailable(
-  engine: CapytorioFactoryEngine,
-  reserved: ReadonlySet<string>,
-  gx: number,
-  gz: number
-): boolean {
-  if (isLandingPadApron(gx, gz)) return false;
-  if (!isDryTile(gx, gz)) return false;
-  if (reserved.has(tileKey(gx, gz))) return false;
-  if (engine.getMachineAt(gx, gz)) return false;
-  return true;
-}
-
-function isRectAvailable(
-  engine: CapytorioFactoryEngine,
-  reserved: ReadonlySet<string>,
-  gx: number,
-  gz: number,
-  width: number,
-  height: number
-): boolean {
-  for (let dx = 0; dx < width; dx++) {
-    for (let dz = 0; dz < height; dz++) {
-      if (!isTileAvailable(engine, reserved, gx + dx, gz + dz)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function reserveRect(
-  reserved: Set<string>,
-  gx: number,
-  gz: number,
-  width: number,
-  height: number
-): void {
-  for (let dx = 0; dx < width; dx++) {
-    for (let dz = 0; dz < height; dz++) {
-      reserved.add(tileKey(gx + dx, gz + dz));
-    }
-  }
-}
-
-export function computeMachineSizeForDir(
-  machineType: CapytorioMachineType,
-  dir: CapytorioDirection
-): { w: number; h: number } {
-  if (
-    machineType === 'drill' ||
-    machineType === 'furnace' ||
-    machineType === 'assembler' ||
-    machineType === 'generator' ||
-    machineType === 'lab'
-  ) {
-    return { w: 3, h: 3 };
-  }
-  if (machineType === 'splitter') {
-    return dir === 0 || dir === 2 ? { w: 2, h: 1 } : { w: 1, h: 2 };
-  }
-  return { w: 1, h: 1 };
-}
-
-/**
- * Computes exact transformed grid coordinates, dimensions, and facing directions across all
- * 8 planar symmetries (4 clockwise rotations × 2 horizontal mirror states) for a canonical box `[W × H]`.
- */
-export interface HubSymmetryTransform {
-  originGx: number;
-  originGz: number;
-  canonW: number;
-  canonH: number;
-  rot: CapytorioDirection;
-  mirrorX: boolean;
-  boxW: number;
-  boxH: number;
-}
-
-export function createHubSymmetry(
-  originGx: number,
-  originGz: number,
-  canonW: number,
-  canonH: number,
-  rot: CapytorioDirection,
-  mirrorX: boolean
-): HubSymmetryTransform {
-  const oddRot = rot === 1 || rot === 3;
-  return {
-    originGx,
-    originGz,
-    canonW,
-    canonH,
-    rot,
-    mirrorX,
-    boxW: oddRot ? canonH : canonW,
-    boxH: oddRot ? canonW : canonH,
-  };
-}
-
-export function transformHubDir(
-  dir: CapytorioDirection,
-  rot: CapytorioDirection,
-  mirrorX: boolean
-): CapytorioDirection {
-  let d: number = dir;
-  if (mirrorX) {
-    if (d === 1) d = 3;
-    else if (d === 3) d = 1;
-  }
-  return ((d + rot) % 4) as CapytorioDirection;
-}
-
-export function transformHubPoint(
-  t: HubSymmetryTransform,
-  lx: number,
-  lz: number
-): GridCoord {
-  const mx = t.mirrorX ? t.canonW - 1 - lx : lx;
-  const mz = lz;
-  let rx = mx;
-  let rz = mz;
-  if (t.rot === 1) {
-    rx = t.canonH - 1 - mz;
-    rz = mx;
-  } else if (t.rot === 2) {
-    rx = t.canonW - 1 - mx;
-    rz = t.canonH - 1 - mz;
-  } else if (t.rot === 3) {
-    rx = mz;
-    rz = t.canonW - 1 - mx;
-  }
-  return { gx: t.originGx + rx, gz: t.originGz + rz };
-}
-
-export function transformHubMachine(
-  t: HubSymmetryTransform,
-  machineType: CapytorioMachineType,
-  lx: number,
-  lz: number,
-  dir: CapytorioDirection,
-  label: string,
-  recipeId?: CapytorioRecipeId,
-  chestSlotLimit?: number,
-  thought?: string
-): PlannedMachineBuild {
-  const { w, h } = computeMachineSizeForDir(machineType, dir);
-  const a = transformHubPoint(t, lx, lz);
-  const b = transformHubPoint(t, lx + w - 1, lz + h - 1);
-  const build: PlannedMachineBuild = {
-    kind: 'place_machine',
-    label,
-    machineType,
-    toolId: CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType],
-    gx: Math.min(a.gx, b.gx),
-    gz: Math.min(a.gz, b.gz),
-    dir: transformHubDir(dir, t.rot, t.mirrorX),
-  };
-  if (recipeId) build.recipeId = recipeId;
-  if (chestSlotLimit !== undefined) build.chestSlotLimit = chestSlotLimit;
-  if (thought) build.thought = thought;
-  return build;
-}
 
 /**
  * Checks whether a 3x3 drill placed at (gx, gz) will extract `targetResource` first
@@ -3954,592 +3732,6 @@ function findOffPatchSmeltingArrayCandidates(
     diverse.push(candidates[i].plan);
   }
   return diverse;
-}
-
-interface AStarNode {
-  gx: number;
-  gz: number;
-  dir: number; // -1 at start, 0..3 otherwise
-  g: number;
-  f: number;
-  parent: AStarNode | null;
-  tunnelFrom?: PlannedTunnelPair;
-}
-
-function isTileOnAncestorChain(node: AStarNode | null, gx: number, gz: number): boolean {
-  let cur: AStarNode | null = node;
-  while (cur) {
-    if (cur.gx === gx && cur.gz === gz) return true;
-    const tf = cur.tunnelFrom;
-    if (tf && tf.exit.gx === gx && tf.exit.gz === gz) return true;
-    cur = cur.parent;
-  }
-  return false;
-}
-
-function hasSameDirAncestorTunnelHood(
-  node: AStarNode | null,
-  gx: number,
-  gz: number,
-  dir: number
-): boolean {
-  let cur: AStarNode | null = node;
-  while (cur) {
-    const tf = cur.tunnelFrom;
-    if (
-      tf &&
-      tf.dir === dir &&
-      ((tf.entry.gx === gx && tf.entry.gz === gz) ||
-        (tf.exit.gx === gx && tf.exit.gz === gz))
-    ) {
-      return true;
-    }
-    cur = cur.parent;
-  }
-  return false;
-}
-
-function heapPush(heap: AStarNode[], node: AStarNode): void {
-  heap.push(node);
-  let idx = heap.length - 1;
-  while (idx > 0) {
-    const parent = (idx - 1) >> 1;
-    if (heap[parent].f <= heap[idx].f) break;
-    const tmp = heap[parent];
-    heap[parent] = heap[idx];
-    heap[idx] = tmp;
-    idx = parent;
-  }
-}
-
-function heapPop(heap: AStarNode[]): AStarNode {
-  const top = heap[0];
-  const last = heap.pop()!;
-  if (heap.length > 0) {
-    heap[0] = last;
-    let idx = 0;
-    const len = heap.length;
-    while (true) {
-      const left = (idx << 1) + 1;
-      const right = left + 1;
-      let smallest = idx;
-      if (left < len && heap[left].f < heap[smallest].f) smallest = left;
-      if (right < len && heap[right].f < heap[smallest].f) smallest = right;
-      if (smallest === idx) break;
-      const tmp = heap[idx];
-      heap[idx] = heap[smallest];
-      heap[smallest] = tmp;
-      idx = smallest;
-    }
-  }
-  return top;
-}
-
-function isSurfaceTileClearForBelt(
-  engine: CapytorioFactoryEngine,
-  blocked: ReadonlySet<string>,
-  gx: number,
-  gz: number
-): boolean {
-  const k = tileKey(gx, gz);
-  if (blocked.has(k)) return false;
-  if (isLandingPadApron(gx, gz)) return false;
-  if (!isDryTile(gx, gz)) return false;
-  if (engine.getMachineAt(gx, gz)) return false;
-  return true;
-}
-
-/**
- * Deterministic binary-heap A* orthogonal belt router with Underground belt (`underground_belt`) support!
- * Automatically weaves Underground belt pairs (spanning 1..4 skipped tiles) cleanly under
- * narrow 1-4 tile water channels or existing perpendicular belts whenever a clean surface path
- * is blocked or significantly longer.
- */
-export function routeBeltWithTunnels(
-  engine: CapytorioFactoryEngine,
-  start: GridCoord,
-  goal: GridCoord,
-  blocked: ReadonlySet<string>,
-  allowTunnels: boolean = true,
-  maxExpansions: number = 44000
-): BeltRouteWithTunnelsResult | null {
-  if (start.gx === goal.gx && start.gz === goal.gz) {
-    return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
-  }
-
-  const minGx = Math.min(start.gx, goal.gx) - 48;
-  const maxGx = Math.max(start.gx, goal.gx) + 48;
-  const minGz = Math.min(start.gz, goal.gz) - 48;
-  const maxGz = Math.max(start.gz, goal.gz) + 48;
-  const spanX = maxGx - minGx + 1;
-  const spanZ = maxGz - minGz + 1;
-  const totalCells = spanX * spanZ;
-
-  // Flat typed arrays eliminate per-step string tileKey allocations & Map hashing inside A*,
-  // while indexing 5 directional states per cell (dir in -1..3 -> offset dir + 1) so
-  // directional (gx, gz, dir) turn/tunnel entries never prune better-aligned arrivals.
-  const bestG = new Float64Array(totalCells * 5);
-  bestG.fill(Infinity);
-  // 0 = uncomputed, 1 = clear, 2 = blocked
-  const clearCache = new Int8Array(totalCells);
-
-  const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
-  const stateIdx = (idx: number, dir: number): number => idx * 5 + (dir + 1);
-  const isClearCached = (gx: number, gz: number, idx: number): boolean => {
-    const cached = clearCache[idx];
-    if (cached !== 0) return cached === 1;
-    const ok = isSurfaceTileClearForBelt(engine, blocked, gx, gz);
-    clearCache[idx] = ok ? 1 : 2;
-    return ok;
-  };
-
-  const startIdx = cellIdx(start.gx, start.gz);
-  const goalIdx = cellIdx(goal.gx, goal.gz);
-
-  const open: AStarNode[] = [];
-  heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
-    dir: -1,
-    g: 0,
-    f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
-    parent: null,
-  });
-  bestG[stateIdx(startIdx, -1)] = 0;
-
-  let expansions = 0;
-  while (open.length > 0 && expansions < maxExpansions) {
-    const cur = heapPop(open);
-    const curIdx = cellIdx(cur.gx, cur.gz);
-    if (cur.g > bestG[stateIdx(curIdx, cur.dir)] + 1e-6) continue;
-    expansions++;
-
-    if (curIdx === goalIdx) {
-      const reversedNodes: AStarNode[] = [];
-      let n: AStarNode | null = cur;
-      while (n) {
-        reversedNodes.push(n);
-        n = n.parent;
-      }
-      reversedNodes.reverse();
-
-      const path: GridCoord[] = [];
-      const tunnels: PlannedTunnelPair[] = [];
-      for (let i = 0; i < reversedNodes.length; i++) {
-        const node = reversedNodes[i];
-        if (node.tunnelFrom) {
-          // `path` already ends at `node.tunnelFrom.entry`; append `exit`, then `afterExit` (`node`)
-          tunnels.push(node.tunnelFrom);
-          path.push({ gx: node.tunnelFrom.exit.gx, gz: node.tunnelFrom.exit.gz });
-        }
-        path.push({ gx: node.gx, gz: node.gz });
-      }
-      return { path, tunnels };
-    }
-
-    for (let d = 0; d < 4; d++) {
-      // Never allow a 180-degree U-turn back onto the predecessor tile (especially reversing from
-      // a tunnel's `afterExit` straight back into its own `exit` hood, which halts the belt!).
-      if (cur.dir !== -1 && d === ((cur.dir + 2) & 3)) continue;
-
-      const dx = CAPYTORIO_DIR_DX[d];
-      const dz = CAPYTORIO_DIR_DZ[d];
-      const nx = cur.gx + dx;
-      const nz = cur.gz + dz;
-      if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
-      const nIdx = cellIdx(nx, nz);
-
-      // 1. Standard surface step
-      const canSurface = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
-      if (canSurface) {
-        if (!isTileOnAncestorChain(cur, nx, nz)) {
-          const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
-          const ng = cur.g + 1 + turnCost;
-          const nState = stateIdx(nIdx, d);
-          if (ng < bestG[nState] - 1e-6) {
-            bestG[nState] = ng;
-            const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
-            heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
-          }
-        }
-      }
-
-      // 2. Underground belt jump over 1..4 blocked/water tiles (entry at `cur`, exit at `cur + (gap+1)*dir`,
-      //    surface continuation at `afterExit = cur + (gap+2)*dir`).
-      //    Never place a tunnel entry directly on `start` or immediately on `afterExit` of a prior tunnel
-      //    (keeps start belts & tunnel pairing 100% unambiguous).
-      if (
-        allowTunnels &&
-        cur.parent !== null &&
-        !cur.tunnelFrom &&
-        !canSurface
-      ) {
-        for (let gap = 1; gap <= 4; gap++) {
-          let spanValid = true;
-          let hasObstacle = false;
-          for (let step = 1; step <= gap; step++) {
-            const sx = cur.gx + dx * step;
-            const sz = cur.gz + dz * step;
-            if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
-              spanValid = false;
-              break;
-            }
-            const existing = engine.getMachineAt(sx, sz);
-            // Never tunnel across another tunnel facing the same direction (would steal pairing)
-            if (
-              (existing && existing.type === 'tunnel' && existing.dir === d) ||
-              hasSameDirAncestorTunnelHood(cur, sx, sz, d)
-            ) {
-              spanValid = false;
-              break;
-            }
-            const inBounds = sx >= minGx && sx <= maxGx && sz >= minGz && sz <= maxGz;
-            const clear = inBounds
-              ? isClearCached(sx, sz, cellIdx(sx, sz))
-              : isSurfaceTileClearForBelt(engine, blocked, sx, sz);
-            if (!clear) {
-              hasObstacle = true;
-            }
-          }
-          if (!spanValid || !hasObstacle) continue;
-
-          const exitGx = cur.gx + dx * (gap + 1);
-          const exitGz = cur.gz + dz * (gap + 1);
-          const afterGx = cur.gx + dx * (gap + 2);
-          const afterGz = cur.gz + dz * (gap + 2);
-          if (
-            exitGx < minGx ||
-            exitGx > maxGx ||
-            exitGz < minGz ||
-            exitGz > maxGz ||
-            afterGx < minGx ||
-            afterGx > maxGx ||
-            afterGz < minGz ||
-            afterGz > maxGz
-          ) {
-            continue;
-          }
-
-          // Exit hood must sit on a clean dry tile (never on goal itself because tunnel teleports past exit)
-          const exitIdx = cellIdx(exitGx, exitGz);
-          if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
-          const afterIdx = cellIdx(afterGx, afterGz);
-          if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) {
-            continue;
-          }
-          // Never land tunnel exit or post-exit continuation on an ancestor tile or earlier tunnel exit
-          if (
-            isTileOnAncestorChain(cur, exitGx, exitGz) ||
-            isTileOnAncestorChain(cur, afterGx, afterGz)
-          ) {
-            continue;
-          }
-
-          // Mild tunnel preference penalty (cheaper than huge detours, pricier than trivial 1-2 tile detours)
-          const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.5 : 0;
-          const ng = cur.g + gap + 2 + 4.5 + turnCost;
-          const afterState = stateIdx(afterIdx, d);
-          if (ng >= bestG[afterState] - 1e-6) continue;
-          bestG[afterState] = ng;
-
-          const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
-          heapPush(open, {
-            gx: afterGx,
-            gz: afterGz,
-            dir: d,
-            g: ng,
-            f: ng + h,
-            parent: cur,
-            tunnelFrom: {
-              entry: { gx: cur.gx, gz: cur.gz },
-              exit: { gx: exitGx, gz: exitGz },
-              dir: d as CapytorioDirection,
-            },
-          });
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
- * Backwards-compatible surface-only orthogonal belt router.
- */
-export function routeOrthogonalBeltPath(
-  engine: CapytorioFactoryEngine,
-  start: GridCoord,
-  goal: GridCoord,
-  blocked: ReadonlySet<string>,
-  maxExpansions: number = 44000
-): GridCoord[] | null {
-  const res = routeBeltWithTunnels(engine, start, goal, blocked, false, maxExpansions);
-  return res ? res.path : null;
-}
-
-const HERO_DIR_DX = [0, 1, 0, -1, 1, 1, -1, -1] as const;
-const HERO_DIR_DZ = [-1, 0, 1, 0, -1, 1, 1, -1] as const;
-const HERO_DIR_COST = [
-  1,
-  1,
-  1,
-  1,
-  Math.SQRT2,
-  Math.SQRT2,
-  Math.SQRT2,
-  Math.SQRT2,
-] as const;
-
-export function isHeroWalkTileSolid(
-  engine: CapytorioFactoryEngine,
-  gx: number,
-  gz: number
-): boolean {
-  if (!isDryTile(gx, gz)) return true;
-  if (isLandingPadCenter(gx, gz)) {
-    return true;
-  }
-  const m = engine.getMachineAt(gx, gz);
-  if (!m) return false;
-  return isCapytorioMachineSolid(m.type, m.variantItemId);
-}
-
-/**
- * Checks whether a straight line-of-sight corridor between two grid coordinates
- * stays clear of water, solid factory machinery, and the parked UFO hull with
- * lateral body clearance matching the Capybara's physical collision radius.
- */
-export function hasClearHeroLineOfSight(
-  engine: CapytorioFactoryEngine,
-  x0: number,
-  z0: number,
-  x1: number,
-  z1: number,
-  clearanceTiles: number = 0.42
-): boolean {
-  const dx = x1 - x0;
-  const dz = z1 - z0;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 1e-4) return true;
-
-  const nx = -dz / dist;
-  const nz = dx / dist;
-  const steps = Math.max(2, Math.ceil(dist * 4));
-  const checkRails = clearanceTiles > 0.05;
-
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const px = x0 + dx * t;
-    const pz = z0 + dz * t;
-    const cgx = Math.round(px);
-    const cgz = Math.round(pz);
-    if (isHeroWalkTileSolid(engine, cgx, cgz)) {
-      return false;
-    }
-    if (checkRails && i < steps) {
-      const lx = Math.round(px + nx * clearanceTiles);
-      const lz = Math.round(pz + nz * clearanceTiles);
-      if ((lx !== cgx || lz !== cgz) && isHeroWalkTileSolid(engine, lx, lz)) {
-        return false;
-      }
-      const rx = Math.round(px - nx * clearanceTiles);
-      const rz = Math.round(pz - nz * clearanceTiles);
-      if ((rx !== cgx || rz !== cgz) && isHeroWalkTileSolid(engine, rx, rz)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/**
- * Finds the nearest dry, non-solid tile around `(originGx, originGz)`, preferring tiles
- * with open neighboring clearance so a wedged hero can cleanly step out of tight corners.
- */
-export function findNearestWalkableHeroTile(
-  engine: CapytorioFactoryEngine,
-  originGx: number,
-  originGz: number,
-  preferredDx: number = 0,
-  preferredDz: number = 0,
-  maxRadius: number = 4
-): GridCoord | null {
-  let best: GridCoord | null = null;
-  let bestScore = Infinity;
-  const prefLen = Math.hypot(preferredDx, preferredDz);
-  const pnx = prefLen > 1e-4 ? preferredDx / prefLen : 0;
-  const pnz = prefLen > 1e-4 ? preferredDz / prefLen : 0;
-
-  for (let r = 1; r <= maxRadius; r++) {
-    for (let dz = -r; dz <= r; dz++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const gx = originGx + dx;
-        const gz = originGz + dz;
-        if (isHeroWalkTileSolid(engine, gx, gz)) continue;
-        let solidNeighbors = 0;
-        for (let d = 0; d < 4; d++) {
-          if (isHeroWalkTileSolid(engine, gx + CAPYTORIO_DIR_DX[d], gz + CAPYTORIO_DIR_DZ[d])) {
-            solidNeighbors++;
-          }
-        }
-        const dist = Math.hypot(dx, dz);
-        const alignBonus = prefLen > 1e-4 ? -0.45 * ((dx / dist) * pnx + (dz / dist) * pnz) : 0;
-        const score = dist + solidNeighbors * 0.4 + alignBonus;
-        if (score < bestScore) {
-          bestScore = score;
-          best = { gx, gz };
-        }
-      }
-    }
-    if (best) return best;
-  }
-  return null;
-}
-
-/**
- * Computes an any-angle, obstacle-avoiding waypoint path for the autopilot Capybara using
- * 8-directional Octile A* (no corner-cutting, wall-clearance preference) followed by thick-ray
- * line-of-sight string-pulling so it walks directly toward destinations and curves cleanly
- * around water, the parked UFO hull, and placed solid buildings without getting stuck.
- */
-export function routeWalkableHeroPath(
-  engine: CapytorioFactoryEngine,
-  start: GridCoord,
-  goal: GridCoord,
-  arriveTileRadius: number = 1,
-  maxExpansions: number = 6500
-): GridCoord[] {
-  const startEuclid = Math.hypot(goal.gx - start.gx, goal.gz - start.gz);
-  const goalIsSolid = isHeroWalkTileSolid(engine, goal.gx, goal.gz);
-
-  if (startEuclid <= arriveTileRadius && (!goalIsSolid || arriveTileRadius > 0)) {
-    return goalIsSolid ? [{ gx: start.gx, gz: start.gz }] : [{ gx: goal.gx, gz: goal.gz }];
-  }
-
-  // Fast-path: walk in a single direct any-angle straight line whenever line-of-sight is clear
-  if (
-    !goalIsSolid &&
-    hasClearHeroLineOfSight(engine, start.gx, start.gz, goal.gx, goal.gz, 0.42)
-  ) {
-    return [{ gx: goal.gx, gz: goal.gz }];
-  }
-
-  const minGx = Math.min(start.gx, goal.gx) - 36;
-  const maxGx = Math.max(start.gx, goal.gx) + 36;
-  const minGz = Math.min(start.gz, goal.gz) - 36;
-  const maxGz = Math.max(start.gz, goal.gz) + 36;
-
-  const open: AStarNode[] = [];
-  heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
-    dir: -1,
-    g: 0,
-    f: startEuclid,
-    parent: null,
-  });
-  const bestG = new Map<string, number>();
-  bestG.set(tileKey(start.gx, start.gz), 0);
-
-  let bestReached: AStarNode = open[0];
-  let bestReachedDist = startEuclid;
-  let expansions = 0;
-  const stopRadius = Math.max(0.5, arriveTileRadius);
-
-  while (open.length > 0 && expansions < maxExpansions) {
-    const cur = heapPop(open);
-    expansions++;
-
-    const distToGoal = Math.hypot(goal.gx - cur.gx, goal.gz - cur.gz);
-    const curIsStart = cur.gx === start.gx && cur.gz === start.gz;
-    if ((!curIsStart || !isHeroWalkTileSolid(engine, cur.gx, cur.gz)) && distToGoal < bestReachedDist) {
-      bestReachedDist = distToGoal;
-      bestReached = cur;
-    }
-    if (!curIsStart && distToGoal <= stopRadius && (!isHeroWalkTileSolid(engine, cur.gx, cur.gz) || (cur.gx === goal.gx && cur.gz === goal.gz))) {
-      bestReached = cur;
-      break;
-    }
-
-    for (let d = 0; d < 8; d++) {
-      const stepDx = HERO_DIR_DX[d];
-      const stepDz = HERO_DIR_DZ[d];
-      const nx = cur.gx + stepDx;
-      const nz = cur.gz + stepDz;
-      if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
-
-      const isExactGoal = nx === goal.gx && nz === goal.gz;
-      const targetSolid = isHeroWalkTileSolid(engine, nx, nz);
-      if (targetSolid && !(isExactGoal && arriveTileRadius === 0 && !goalIsSolid)) continue;
-
-      // Prevent diagonal corner-cutting across solid buildings, water edges, or the UFO hull
-      if (d >= 4) {
-        if (
-          isHeroWalkTileSolid(engine, cur.gx + stepDx, cur.gz) ||
-          isHeroWalkTileSolid(engine, cur.gx, cur.gz + stepDz)
-        ) {
-          continue;
-        }
-      }
-
-      // Soft wall-clearance preference so the hero naturally gives obstacles comfortable room
-      let clearancePenalty = 0;
-      if (!isExactGoal) {
-        for (let c = 0; c < 4; c++) {
-          if (isHeroWalkTileSolid(engine, nx + CAPYTORIO_DIR_DX[c], nz + CAPYTORIO_DIR_DZ[c])) {
-            clearancePenalty = 0.22;
-            break;
-          }
-        }
-      }
-
-      const ng = cur.g + HERO_DIR_COST[d] + clearancePenalty;
-      const nKey = tileKey(nx, nz);
-      const prevBest = bestG.get(nKey);
-      if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
-      bestG.set(nKey, ng);
-
-      const adx = Math.abs(goal.gx - nx);
-      const adz = Math.abs(goal.gz - nz);
-      const h = Math.max(adx, adz) + (Math.SQRT2 - 1) * Math.min(adx, adz);
-      heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
-    }
-  }
-
-  const raw: GridCoord[] = [];
-  let n: AStarNode | null = bestReached;
-  while (n) {
-    raw.push({ gx: n.gx, gz: n.gz });
-    n = n.parent;
-  }
-  raw.reverse();
-  if (raw.length <= 1) {
-    if (goalIsSolid) {
-      const safe = findNearestWalkableHeroTile(engine, start.gx, start.gz, goal.gx - start.gx, goal.gz - start.gz, 4);
-      return safe ? [safe] : [{ gx: goal.gx, gz: goal.gz }];
-    }
-    return [{ gx: goal.gx, gz: goal.gz }];
-  }
-
-  // Thick-ray line-of-sight string-pulling: replace stair-steps with direct any-angle tangents
-  const smoothed: GridCoord[] = [];
-  let anchorIdx = 0;
-  while (anchorIdx < raw.length - 1) {
-    let nextIdx = anchorIdx + 1;
-    const anchor = raw[anchorIdx];
-    for (let j = raw.length - 1; j > anchorIdx + 1; j--) {
-      if (hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.42)) {
-        nextIdx = j;
-        break;
-      }
-    }
-    smoothed.push(raw[nextIdx]);
-    anchorIdx = nextIdx;
-  }
-
-  return smoothed.length > 0 ? smoothed : [raw[raw.length - 1]];
 }
 
 function findDryStandTileNear(
