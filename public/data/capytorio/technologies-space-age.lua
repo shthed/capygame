@@ -30,9 +30,9 @@ data:extend({
     type = "technology",
     name = "elevated-rail",
     capytorio_label = "Elevated rail",
-    subtitle = "Rail ramps and 4x4 concrete supports for multi-level train overpasses",
-    effect_summary = "Unlocks Rail ramp (4x16) and Rail support (4x4)",
-    capytorio_status = "upcoming",
+    subtitle = "Rail ramps and 3x3 concrete supports for multi-level train overpasses",
+    effect_summary = "Unlocks Rail ramp (4x16) and Rail support (3x3)",
+    capytorio_status = "live",
     reward_dna = 12,
     prerequisites = { "railway", "concrete", "production-science-pack" },
     effects = {

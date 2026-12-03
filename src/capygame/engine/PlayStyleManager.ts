@@ -8490,6 +8490,20 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.isCapytorioPipeToolSelected() : false;
   }
 
+  public isCapytorioRailToolSelected(): boolean {
+    return this.capytorioController ? this.capytorioController.isCapytorioRailToolSelected() : false;
+  }
+
+  public toggleCapytorioRailLayer(): 'ground' | 'elevated' {
+    return this.capytorioController ? this.capytorioController.toggleCapytorioRailLayer() : 'ground';
+  }
+
+  public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
+    return this.capytorioController
+      ? this.capytorioController.toggleCapytorioVehicleEmbark()
+      : { embarked: false, label: 'No vehicle nearby' };
+  }
+
   public flushCapytorioFluidAt(gx: number, gz: number, boxIndex?: number): boolean {
     return this.capytorioController ? this.capytorioController.flushCapytorioFluidAt(gx, gz, boxIndex) : false;
   }

@@ -247,9 +247,18 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   centrifuge: { baseType: 'assembler', tierMult: 2.2, tintHex: 0x22c55e },
   // Rail & Trains
   rail: { baseType: 'chest', tierMult: 1.0, tintHex: 0x78716c },
+  rail_ramp: { baseType: 'chest', tierMult: 1.5, tintHex: 0x64748b },
+  rail_support: { baseType: 'chest', tierMult: 1.2, tintHex: 0x94a3b8 },
   train_stop: { baseType: 'chest', tierMult: 1.2, tintHex: 0xef4444 },
+  rail_signal: { baseType: 'chest', tierMult: 1.0, tintHex: 0x22c55e },
+  rail_chain_signal: { baseType: 'chest', tierMult: 1.0, tintHex: 0x38bdf8 },
   locomotive: { baseType: 'chest', tierMult: 2.5, tintHex: 0xdc2626 },
   cargo_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0xf59e0b },
+  fluid_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0x0ea5e9 },
+  // Drivable Vehicles
+  car: { baseType: 'chest', tierMult: 1.6, tintHex: 0xd97706 },
+  tank: { baseType: 'chest', tierMult: 2.4, tintHex: 0x4d7c0f },
+  spidertron: { baseType: 'chest', tierMult: 3.0, tintHex: 0xea580c },
   // Robotics
   roboport: { baseType: 'chest', tierMult: 2.0, tintHex: 0x3b82f6 },
 };
@@ -272,6 +281,9 @@ export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> 
   buffer_chest: 48,
   requester_chest: 48,
   cargo_wagon: 40,
+  car: 80,
+  tank: 80,
+  spidertron: 80,
 };
 
 /** Default fallback slot count (wooden_chest = 16). Prefer `getCapytorioChestSlotCount(variantItemId)`. */
@@ -364,12 +376,17 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   pump: 50,
   storage_tank: 50,
   rail: 100,
+  rail_ramp: 10,
+  rail_support: 20,
   train_stop: 10,
   rail_signal: 50,
   rail_chain_signal: 50,
   locomotive: 5,
   cargo_wagon: 5,
   fluid_wagon: 5,
+  car: 1,
+  tank: 1,
+  spidertron: 1,
   construction_robot: 50,
   logistic_robot: 50,
   roboport: 10,
@@ -1103,7 +1120,17 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'requester_chest',
   'storage_tank',
   'rail',
+  'rail_ramp',
+  'rail_support',
   'train_stop',
+  'rail_signal',
+  'rail_chain_signal',
+  'locomotive',
+  'cargo_wagon',
+  'fluid_wagon',
+  'car',
+  'tank',
+  'spidertron',
   'offshore_pump',
   'gun_turret',
 ]);
@@ -1113,6 +1140,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'pipe_to_ground',
   'pump',
   'storage_tank',
+  'fluid_wagon',
   'offshore_pump',
   'boiler',
   'heat_exchanger',
@@ -1125,6 +1153,33 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'assembling_machine_2',
   'assembling_machine_3',
 ]);
+
+export function isCapytorioRailToolId(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'rail';
+}
+
+export function isCapytorioRailInfrastructureVariant(toolOrVariant: string | null | undefined): boolean {
+  return (
+    toolOrVariant === 'rail' ||
+    toolOrVariant === 'rail_ramp' ||
+    toolOrVariant === 'rail_support' ||
+    toolOrVariant === 'train_stop' ||
+    toolOrVariant === 'rail_signal' ||
+    toolOrVariant === 'rail_chain_signal'
+  );
+}
+
+export function isCapytorioRollingStockVariant(toolOrVariant: string | null | undefined): boolean {
+  return (
+    toolOrVariant === 'locomotive' ||
+    toolOrVariant === 'cargo_wagon' ||
+    toolOrVariant === 'fluid_wagon'
+  );
+}
+
+export function isCapytorioDrivableVehicleVariant(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'car' || toolOrVariant === 'tank' || toolOrVariant === 'spidertron';
+}
 
 export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined): boolean {
   return toolOrVariant === 'pipe';
@@ -1385,6 +1440,8 @@ const FP_4X5: CapytorioFootprint = Object.freeze({ width: 4, height: 5 });
 const FP_5X4: CapytorioFootprint = Object.freeze({ width: 5, height: 4 });
 const FP_5X5: CapytorioFootprint = Object.freeze({ width: 5, height: 5 });
 const FP_9X9: CapytorioFootprint = Object.freeze({ width: 9, height: 9 });
+const FP_4X16: CapytorioFootprint = Object.freeze({ width: 4, height: 16 });
+const FP_16X4: CapytorioFootprint = Object.freeze({ width: 16, height: 4 });
 
 /**
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
@@ -1402,7 +1459,9 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'constant_combinator' ||
     variantItemId === 'small_lamp' ||
     variantItemId === 'rail' ||
-    variantItemId === 'train_stop'
+    variantItemId === 'train_stop' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal'
   ) {
     return FP_1X1;
   }
@@ -1412,7 +1471,8 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'decider_combinator' ||
     variantItemId === 'selector_combinator' ||
     variantItemId === 'locomotive' ||
-    variantItemId === 'cargo_wagon'
+    variantItemId === 'cargo_wagon' ||
+    variantItemId === 'fluid_wagon'
   ) {
     return FP_1X2;
   }
@@ -1422,9 +1482,13 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||
-    variantItemId === 'steel_furnace'
+    variantItemId === 'steel_furnace' ||
+    variantItemId === 'car'
   ) {
     return FP_2X2;
+  }
+  if (variantItemId === 'tank') {
+    return FP_2X3;
   }
   if (variantItemId === 'recycler') {
     return FP_2X4;
@@ -1444,13 +1508,18 @@ export function getCapytorioBaseFootprint(
   if (variantItemId === 'rocket_silo') {
     return FP_9X9;
   }
+  if (variantItemId === 'rail_ramp') {
+    return FP_4X16;
+  }
   if (
     variantItemId === 'electric_furnace' ||
     variantItemId === 'storage_tank' ||
     variantItemId === 'chemical_plant' ||
     variantItemId === 'centrifuge' ||
     variantItemId === 'heating_tower' ||
-    variantItemId === 'pumpjack'
+    variantItemId === 'pumpjack' ||
+    variantItemId === 'rail_support' ||
+    variantItemId === 'spidertron'
   ) {
     return FP_3X3;
   }
@@ -1495,6 +1564,8 @@ export function getCapytorioFootprint(
     if (base === FP_5X3) return FP_3X5;
     if (base === FP_4X5) return FP_5X4;
     if (base === FP_5X4) return FP_4X5;
+    if (base === FP_4X16) return FP_16X4;
+    if (base === FP_16X4) return FP_4X16;
     return { width: base.height, height: base.width };
   }
   return base;

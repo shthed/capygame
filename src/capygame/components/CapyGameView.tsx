@@ -1425,6 +1425,8 @@ export const CapyGameView: React.FC = () => {
     | 'onDepositChestItem'
     | 'onWithdrawChestItem'
     | 'onFlushFluidAt'
+    | 'onToggleRailLayer'
+    | 'onToggleVehicleEmbark'
     | 'onInstallModule'
     | 'onRemoveModule'
     | 'onRepairMachine'
@@ -1827,6 +1829,20 @@ export const CapyGameView: React.FC = () => {
         if (flushed) {
           showToast('Flushed fluid segment');
         }
+      },
+      onToggleRailLayer: () => {
+        const nextLayer = managerRef.current?.toggleCapytorioRailLayer();
+        if (nextLayer) {
+          showToast(
+            nextLayer === 'elevated'
+              ? 'Rail Layer: Elevated Viaduct'
+              : 'Rail Layer: Ground Track'
+          );
+        }
+      },
+      onToggleVehicleEmbark: () => {
+        const emb = managerRef.current?.toggleCapytorioVehicleEmbark();
+        if (emb?.label) showToast(emb.label);
       },
       onInstallModule: (gx, gz, moduleItemId) => {
         const res = managerRef.current?.installCapytorioModule(gx, gz, moduleItemId);
@@ -2828,15 +2844,53 @@ export const CapyGameView: React.FC = () => {
             }
             return;
           }
-          if (
-            key === 'enter' &&
-            !e.repeat &&
-            curCapytorioSnap?.clipboard.toolState === 'paste'
-          ) {
-            e.preventDefault();
-            const res = managerRef.current.placeCapytorioBlueprintAtPositionedGhost();
-            if (res.message) showToast(res.message);
-            return;
+          if (key === 'enter' && !e.repeat) {
+            if (curCapytorioSnap?.clipboard.toolState === 'paste') {
+              e.preventDefault();
+              const res = managerRef.current.placeCapytorioBlueprintAtPositionedGhost();
+              if (res.message) showToast(res.message);
+              return;
+            }
+            const tag = (target as HTMLElement | null)?.tagName;
+            if (
+              tag === 'BUTTON' ||
+              tag === 'A' ||
+              tag === 'SUMMARY' ||
+              tag === 'SELECT' ||
+              tag === 'INPUT' ||
+              tag === 'TEXTAREA'
+            ) {
+              return;
+            }
+            const railSum = curCapytorioSnap?.railSummary;
+            if (
+              railSum &&
+              (railSum.mountedKind !== null || railSum.vehicleCount > 0 || railSum.trainCount > 0)
+            ) {
+              const emb = managerRef.current.toggleCapytorioVehicleEmbark();
+              if (emb.label) showToast(emb.label);
+              e.preventDefault();
+              return;
+            }
+          }
+          if (key === 'g' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+            const tool = curCapytorioSnap?.selectedTool;
+            if (
+              tool === 'rail' ||
+              tool === 'rail_ramp' ||
+              tool === 'rail_support' ||
+              tool === 'rail_signal' ||
+              tool === 'rail_chain_signal'
+            ) {
+              e.preventDefault();
+              const nextLayer = managerRef.current.toggleCapytorioRailLayer();
+              showToast(
+                nextLayer === 'elevated'
+                  ? 'Rail Layer: Elevated Viaduct'
+                  : 'Rail Layer: Ground Track'
+              );
+              return;
+            }
           }
           if ((e.ctrlKey || e.metaKey) && !e.repeat && (key === 'c' || key === 'x' || key === 'v')) {
             e.preventDefault();
@@ -3655,7 +3709,8 @@ export const CapyGameView: React.FC = () => {
           managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
           managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
-          managerRef.current.isCapytorioPipeToolSelected();
+          managerRef.current.isCapytorioPipeToolSelected() ||
+          managerRef.current.isCapytorioRailToolSelected();
         if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';

@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.55.1';
+      : '1.56.0';
   } catch {
-    return '1.55.1';
+    return '1.56.0';
   }
 })();
 
@@ -206,6 +206,12 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioBotNetwork.ts')
             ) {
               return 'feature-capytorio-circuits-bots';
+            }
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts')
+            ) {
+              return 'feature-capytorio-rails';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||
