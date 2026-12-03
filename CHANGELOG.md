@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.51.0] - 2026-12-03 ([#59](https://github.com/shthed/capygame/pull/59))
+
+- Made the version badge (`vX.Y.Z`) and release-channel badge (`PR #N` / `BETA`) clickable across Capypedia and diagnostic recovery screens. Clicking the version badge jumps straight to the in-game Changelog, while clicking a PR or beta badge opens the matching pull request or branch on GitHub. *(Est. ~3h by hand / ~10m AI)*
+- Added all public project documentation (`README.md`, `CHANGELOG.md`, `GAME.md`, `CAPYTORIO.md`, `TESTING.md`, contributing/support/security guides, and licenses) into Capypedia under a new **Docs** category with lazy on-demand loading, in-document filtering, section jump links, and clickable cross-document navigation. *(Est. ~1.5d by hand / ~20m AI)*
+
 ## [1.50.2] - 2026-12-03 ([#57](https://github.com/shthed/capygame/pull/57))
 
 - Optimized search discovery and social sharing previews for `capyboop.com` by adding real `robots.txt` and `sitemap.xml` crawler files, plain-English page titles and descriptions, Open Graph and Twitter preview cards, structured `schema.org` game metadata, and canonical links on the home, Privacy Policy, and Terms of Service pages. *(Est. ~3h by hand / ~10m AI)*

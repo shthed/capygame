@@ -26,7 +26,11 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { formatAppVersionLabel, resolveCapyGameReleaseChannel } from '../config/appVersion';
+import {
+  formatAppVersionLabel,
+  resolveCapyGameChannelUrl,
+  resolveCapyGameReleaseChannel,
+} from '../config/appVersion';
 import {
   CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_RECIPES,
@@ -49,6 +53,8 @@ import type {
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+  CAPYPEDIA_DOC_README_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   FACTORIO_WIKI_BASE_URL,
   FACTORIOPEDIA_ONLINE_BASE_URL,
@@ -60,6 +66,11 @@ import {
   type CapytorioPediaCategory,
   type CapytorioPediaEntry,
 } from '../engine/CapytorioPedia';
+import {
+  CAPYPEDIA_DOC_CAPYTORIO_ENTRY_ID,
+  CAPYPEDIA_DOC_GAME_ENTRY_ID,
+  CAPYPEDIA_PROJECT_DOCS,
+} from '../engine/ProjectDocsCatalog';
 import {
   CAPYGAME_BUG_REPORT_URL,
   CAPYGAME_OTHER_TUTORIALS,
@@ -74,6 +85,7 @@ import {
   shouldRunDeferredSearchFocus,
 } from '../engine/FocusGuard';
 import { AudioService } from '../services/AudioService';
+import { CapypediaDocView, ProjectDocIcon } from './CapypediaDocView';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -98,6 +110,7 @@ const FACTORIO_BTN_ACTIVE =
 const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'guide', label: 'Guide' },
+  { id: 'docs', label: 'Docs' },
   { id: 'buildings', label: 'Buildings' },
   { id: 'logistics', label: 'Logistics' },
   { id: 'resources', label: 'Ores' },
@@ -190,6 +203,16 @@ const EntryIconView: React.FC<{
     return (
       <GraduationCap
         style={{ width: size, height: size, color: icon.color }}
+        className={className}
+      />
+    );
+  }
+  if (icon.kind === 'doc') {
+    return (
+      <ProjectDocIcon
+        docKind={icon.docKind}
+        color={icon.color}
+        size={size}
         className={className}
       />
     );
@@ -751,7 +774,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               data-testid="capytorio-pedia-search"
-              placeholder="Search about, tutorials, items, tech..."
+              placeholder="Search about, docs, changelog, items, tech..."
               aria-label="Search Capypedia"
               className="w-full h-7 pl-7 pr-6 rounded-[2px] bg-[#111317] border border-[#323640] focus:border-[#e58926] outline-none text-[11px] text-[#eef1f5] placeholder-[#6c7382]"
             />
@@ -889,22 +912,44 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     >
                       {CAPYGAME_OVERVIEW_COPY.heading}
                     </h2>
-                    <span
+                    <button
+                      type="button"
                       data-testid="about-version-label"
-                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35"
+                      title={`View Changelog (${formatAppVersionLabel()}) in Capypedia`}
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        jumpTo(CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 hover:text-sky-200 border border-sky-400/35 hover:border-sky-300/70 transition-colors cursor-pointer"
                     >
-                      {formatAppVersionLabel()}
-                    </span>
+                      <span>{formatAppVersionLabel()}</span>
+                    </button>
                     {(() => {
-                      const badge = resolveCapyGameReleaseChannel().badgeLabel;
-                      return badge ? (
+                      const channelInfo = resolveCapyGameReleaseChannel();
+                      const badge = channelInfo.badgeLabel;
+                      if (!badge) return null;
+                      const channelUrl = resolveCapyGameChannelUrl(channelInfo);
+                      return channelUrl ? (
+                        <a
+                          href={channelUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="about-channel-badge"
+                          title={`Open ${channelInfo.branchLabel} on GitHub`}
+                          onClick={() => AudioService.playUiClick('tap')}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/70 transition-colors cursor-pointer"
+                        >
+                          <span>{badge}</span>
+                          <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                        </a>
+                      ) : (
                         <span
                           data-testid="about-channel-badge"
                           className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40"
                         >
                           {badge}
                         </span>
-                      ) : null;
+                      );
                     })()}
                   </div>
                   <p className="text-xs text-[#9aa0ac] mt-0.5">
@@ -982,6 +1027,80 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     </div>
                     <ChevronRight className="w-4 h-4 text-sky-300 shrink-0" />
                   </button>
+                </div>
+
+                {/* Project Documentation, README & Changelog Quick Links */}
+                <div
+                  data-testid="about-project-docs-section"
+                  className="p-3 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>Project Documentation</span>
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="about-browse-docs-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        setSearchQuery('');
+                        handleCategoryFilterSelect('docs');
+                        jumpTo(CAPYPEDIA_DOC_README_ENTRY_ID);
+                      }}
+                      className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#1b2029] hover:bg-[#252c38] text-[#b8bfcc] border border-[#343a47] transition-colors cursor-pointer"
+                    >
+                      All {CAPYPEDIA_PROJECT_DOCS.length} Docs
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="about-open-readme-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        jumpTo(CAPYPEDIA_DOC_README_ENTRY_ID);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] bg-[#16202e] hover:bg-[#1e2d42] border border-[#2f4d73] text-[11px] font-semibold text-sky-200 transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-3 h-3 text-sky-400 shrink-0" />
+                      <span>README</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="about-open-changelog-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        jumpTo(CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] bg-[#241b11] hover:bg-[#312416] border border-[#b46d22]/65 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-3 h-3 text-amber-400 shrink-0" />
+                      <span>Changelog ({formatAppVersionLabel()})</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="about-open-game-doc-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        jumpTo(CAPYPEDIA_DOC_GAME_ENTRY_ID);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    >
+                      <span>GAME.md</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="about-open-capytorio-doc-btn"
+                      onClick={() => {
+                        AudioService.playUiClick('tap');
+                        jumpTo(CAPYPEDIA_DOC_CAPYTORIO_ENTRY_ID);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    >
+                      <span>CAPYTORIO.md</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Wube Software / Factorio & Frank Hamand / factorio-mapgen Attribution */}
@@ -1149,6 +1268,8 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 </div>
               </div>
             </div>
+          ) : entry?.kind === 'doc' && entry.docId ? (
+            <CapypediaDocView docId={entry.docId} onNavigateEntry={jumpTo} />
           ) : entry?.kind === 'tutorials' ? (
             (() => {
               const isCapytorioTutorialsPage =

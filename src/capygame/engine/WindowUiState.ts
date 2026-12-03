@@ -22,6 +22,7 @@ export type PersistedDockTab = 'modes' | 'build' | 'dna' | 'upgrades' | 'wardrob
 export type PersistedPediaCategory =
   | 'all'
   | 'guide'
+  | 'docs'
   | 'buildings'
   | 'logistics'
   | 'fluids'
@@ -108,6 +109,7 @@ const VALID_DOCK_TABS: ReadonlySet<PersistedDockTab> = new Set([
 const VALID_PEDIA_CATEGORIES: ReadonlySet<PersistedPediaCategory> = new Set([
   'all',
   'guide',
+  'docs',
   'buildings',
   'logistics',
   'fluids',

@@ -604,3 +604,183 @@ test('Capypedia surfaces Official Factorio Wiki and Factoriopedia Online links s
   }
 });
 
+test('Capypedia clickable version/PR badges and bundled project documentation (README, Changelog, GAME, CAPYTORIO, licenses)', async () => {
+  const {
+    CAPYGAME_PUBLIC_REPO_URL,
+    resolveCapyGameChannelUrl,
+    resolveCapyGameDocGitHubUrl,
+    resolveCapyGameReleaseChannel,
+    resolveCapyGameRepoUrl,
+  } = await import('../config/appVersion');
+  const {
+    CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+    CAPYPEDIA_DOC_GAME_ENTRY_ID,
+    CAPYPEDIA_DOC_LICENSE_ENTRY_ID,
+    CAPYPEDIA_DOC_README_ENTRY_ID,
+    CAPYPEDIA_PROJECT_DOCS,
+    parseProjectDocMarkdown,
+    resolveProjectDocEntryIdFromHref,
+    sanitizeProjectDocMarkdown,
+  } = await import('./ProjectDocsCatalog');
+  const { filterCapytorioPediaCatalog } = await import('./CapytorioPedia');
+
+  // 1. Dynamic repo, PR, beta, and doc GitHub URL resolution
+  assert.equal(
+    resolveCapyGameRepoUrl('/capygame/pull/54/', 'https://example-owner.github.io'),
+    'https://github.com/example-owner/capygame'
+  );
+  assert.equal(
+    resolveCapyGameRepoUrl('/', 'https://capyboop.com'),
+    CAPYGAME_PUBLIC_REPO_URL
+  );
+  assert.equal(
+    resolveCapyGameRepoUrl('/', 'http://localhost:3000'),
+    CAPYGAME_PUBLIC_REPO_URL
+  );
+
+  const pr54Info = resolveCapyGameReleaseChannel('/capygame/pull/54/', 'https://example-owner.github.io');
+  assert.equal(
+    resolveCapyGameChannelUrl(pr54Info, '/capygame/pull/54/', 'https://example-owner.github.io'),
+    'https://github.com/example-owner/capygame/pull/54'
+  );
+  const betaInfo = resolveCapyGameReleaseChannel('/capygame/beta/', 'https://example-owner.github.io');
+  assert.equal(
+    resolveCapyGameChannelUrl(betaInfo, '/capygame/beta/', 'https://example-owner.github.io'),
+    'https://github.com/example-owner/capygame/tree/beta'
+  );
+  const stableInfo = resolveCapyGameReleaseChannel('/', 'https://capyboop.com');
+  assert.equal(resolveCapyGameChannelUrl(stableInfo, '/', 'https://capyboop.com'), null);
+  assert.equal(
+    resolveCapyGameDocGitHubUrl('CHANGELOG.md', stableInfo, '/', 'https://capyboop.com'),
+    'https://github.com/capyboop/capygame/blob/main/CHANGELOG.md'
+  );
+  assert.equal(
+    resolveCapyGameDocGitHubUrl('README.md', betaInfo, '/capygame/beta/', 'https://example-owner.github.io'),
+    'https://github.com/example-owner/capygame/blob/beta/README.md'
+  );
+
+  // 2. Capypedia catalog includes all public project docs under 'docs' category right after Guide
+  const root = process.cwd();
+  const catalog = buildCapytorioPediaCatalog();
+  assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID);
+  assert.equal(catalog[2]?.id, CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID);
+  assert.equal(catalog[3]?.id, CAPYPEDIA_DOC_README_ENTRY_ID);
+  assert.equal(catalog[4]?.id, CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+
+  const docsOnly = filterCapytorioPediaCatalog(catalog, {
+    searchQuery: '',
+    categoryFilter: 'docs',
+    statusFilter: 'all',
+  });
+  assert.equal(docsOnly.length, CAPYPEDIA_PROJECT_DOCS.length);
+
+  for (const doc of CAPYPEDIA_PROJECT_DOCS) {
+    const absPath = path.join(root, doc.repoRelPath);
+    assert.equal(fs.existsSync(absPath), true, `Bundled Capypedia doc must exist on disk: ${doc.repoRelPath}`);
+    const entry = getCapytorioPediaEntry(doc.id, catalog);
+    assert.equal(entry?.id, doc.id);
+    assert.equal(entry?.kind, 'doc');
+    assert.equal(entry?.category, 'docs');
+    assert.equal(entry?.externalLinks, undefined, `Doc ${doc.id} should not attach Factorio Wiki links`);
+  }
+
+  // Search matching for README & Changelog
+  const changelogSearch = filterCapytorioPediaCatalog(catalog, {
+    searchQuery: 'changelog',
+    categoryFilter: 'buildings',
+    statusFilter: 'all',
+  });
+  assert.ok(
+    changelogSearch.some((e) => e.id === CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID),
+    'Searching "changelog" across any category must surface the Changelog entry'
+  );
+
+  // 3. Relative doc link resolution
+  assert.equal(resolveProjectDocEntryIdFromHref('./README.md'), CAPYPEDIA_DOC_README_ENTRY_ID);
+  assert.equal(resolveProjectDocEntryIdFromHref('./CHANGELOG.md'), CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+  assert.equal(resolveProjectDocEntryIdFromHref('./GAME.md#saves'), CAPYPEDIA_DOC_GAME_ENTRY_ID);
+  assert.equal(resolveProjectDocEntryIdFromHref('./LICENSE'), CAPYPEDIA_DOC_LICENSE_ENTRY_ID);
+  assert.equal(resolveProjectDocEntryIdFromHref('https://capyboop.com/'), null);
+
+  // 4. Dev-only block stripping & cross-owner PR/commit link sanitization
+  const devTag = 'dev-only';
+  const sampleRaw = [
+    '# Sample',
+    `<!-- ${devTag}:start -->`,
+    '- Secret internal link',
+    `<!-- ${devTag}:end -->`,
+    '## [1.49.2] - 2026-12-02 ([#54](https://github.com/other-owner/capygame/pull/54))',
+    '- Commit ([`abc1234`](https://github.com/other-owner/capygame/commit/abc1234))',
+  ].join('\n');
+
+  const sanitizedForPublic = sanitizeProjectDocMarkdown(sampleRaw, {
+    repoUrl: CAPYGAME_PUBLIC_REPO_URL,
+  });
+  assert.equal(sanitizedForPublic.includes('Secret internal link'), false);
+  assert.equal(sanitizedForPublic.includes('other-owner'), false);
+  assert.ok(sanitizedForPublic.includes('(#54)'));
+  assert.ok(sanitizedForPublic.includes('(`abc1234`)'));
+
+  const sanitizedForOwner = sanitizeProjectDocMarkdown(sampleRaw, {
+    repoUrl: 'https://github.com/other-owner/capygame',
+  });
+  assert.ok(
+    sanitizedForOwner.includes('https://github.com/other-owner/capygame/pull/54'),
+    'Matching owner PR links must stay clickable'
+  );
+
+  // 5. Markdown block/inline parser handles headings, lists, code, tables, and Shields badges
+  const parsed = parseProjectDocMarkdown(
+    [
+      '# CapyGame',
+      '[![Code License](https://img.shields.io/badge/Code-PolyForm-0ea5e9)](./LICENSE)',
+      '## Modes',
+      '- **Capytorio**: See [`CAPYTORIO.md`](./CAPYTORIO.md)',
+      '```bash',
+      'npm run dev',
+      '```',
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| One | Two |',
+    ].join('\n')
+  );
+  assert.ok(parsed.headings.some((h) => h.level === 2 && h.text === 'Modes'));
+  assert.ok(parsed.blocks.some((b) => b.kind === 'list'));
+  assert.ok(parsed.blocks.some((b) => b.kind === 'code' && b.code === 'npm run dev'));
+  assert.ok(parsed.blocks.some((b) => b.kind === 'table' && b.rows.length === 1));
+
+  // 6. UI contract: clickable about-version-label, clickable about-channel-badge, and clickable error-channel-badge
+  const pediaViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    pediaViewSrc.includes('data-testid="about-version-label"') &&
+      pediaViewSrc.includes('jumpTo(CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID)'),
+    'CapytorioPediaView must wire about-version-label button to the Changelog entry'
+  );
+  assert.ok(
+    pediaViewSrc.includes('resolveCapyGameChannelUrl(channelInfo)') &&
+      pediaViewSrc.includes('data-testid="about-channel-badge"'),
+    'CapytorioPediaView must render about-channel-badge as a clickable GitHub link'
+  );
+  assert.ok(
+    pediaViewSrc.includes('data-testid="about-open-readme-btn"') &&
+      pediaViewSrc.includes('data-testid="about-open-changelog-btn"') &&
+      pediaViewSrc.includes('CapypediaDocView'),
+    'CapytorioPediaView must expose README/Changelog shortcuts and render CapypediaDocView'
+  );
+
+  const errorBoundarySrc = fs.readFileSync(
+    path.join(root, 'src/components/AppErrorBoundary.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    errorBoundarySrc.includes('resolveCapyGameChannelUrl(channelInfo)') &&
+      errorBoundarySrc.includes('data-testid="error-channel-badge"'),
+    'AppErrorBoundary must render error-channel-badge as a clickable GitHub link'
+  );
+});
+
+

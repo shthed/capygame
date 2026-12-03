@@ -53,10 +53,20 @@ import {
   WUBE_FACTORIO_DATA_TAG,
   resolveWubeFactorioDataUrl,
 } from './capytorio/FactorioDataSourceIndex';
+import {
+  CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+  CAPYPEDIA_DOC_README_ENTRY_ID,
+  CAPYPEDIA_PROJECT_DOCS,
+  type CapypediaProjectDocIconKind,
+  type CapypediaProjectDocId,
+} from './ProjectDocsCatalog';
 
 export {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+  CAPYPEDIA_DOC_README_ENTRY_ID,
+  CAPYPEDIA_PROJECT_DOCS,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   WUBE_FACTORIO_DATA_REPO_URL,
   WUBE_FACTORIO_DATA_TAG,
@@ -65,6 +75,7 @@ export {
 
 export type CapytorioPediaCategory =
   | 'guide'
+  | 'docs'
   | 'buildings'
   | 'logistics'
   | 'fluids'
@@ -80,6 +91,7 @@ export type CapytorioPediaCategory =
 export type CapytorioPediaIcon =
   | { kind: 'about'; color: string }
   | { kind: 'tutorials'; color: string }
+  | { kind: 'doc'; docKind: CapypediaProjectDocIconKind; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
   | { kind: 'item'; shape: CapytorioItemShape; color: string }
   | { kind: 'fluid'; color: string }
@@ -114,7 +126,7 @@ export const FACTORIOPEDIA_ONLINE_BASE_URL = 'https://factoriopedia.lukasbach.co
 
 export interface CapytorioPediaEntry {
   id: string;
-  kind: 'about' | 'tutorials' | 'machine' | 'item' | 'fluid' | 'tech' | 'planet' | 'quality' | 'faction' | 'world';
+  kind: 'about' | 'tutorials' | 'doc' | 'machine' | 'item' | 'fluid' | 'tech' | 'planet' | 'quality' | 'faction' | 'world';
   title: string;
   shortName: string;
   subtitle: string;
@@ -126,6 +138,7 @@ export interface CapytorioPediaEntry {
   tips: string[];
   stats: CapytorioPediaStat[];
   icon: CapytorioPediaIcon;
+  docId?: CapypediaProjectDocId;
   externalLinks?: CapytorioPediaExternalLinks;
   relatedEntryIds?: CapytorioPediaRelatedEntry[];
   placeableToolId?: string;
@@ -365,7 +378,7 @@ export function resolveCapytorioExternalLinks(
     };
   }
 
-  if (entry.kind === 'faction' || CAPYTORIO_ORIGINAL_ENTRY_IDS.has(entry.id)) {
+  if (entry.kind === 'faction' || entry.kind === 'doc' || CAPYTORIO_ORIGINAL_ENTRY_IDS.has(entry.id)) {
     return undefined;
   }
 
@@ -472,6 +485,8 @@ function getCategoryLabel(cat: CapytorioPediaCategory): string {
   switch (cat) {
     case 'guide':
       return 'Guide';
+    case 'docs':
+      return 'Docs';
     case 'buildings':
       return 'Buildings';
     case 'logistics':
@@ -852,6 +867,62 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
   ];
 }
 
+function buildProjectDocEntries(): CapytorioPediaEntry[] {
+  return CAPYPEDIA_PROJECT_DOCS.map((doc) => ({
+    id: doc.id,
+    kind: 'doc',
+    docId: doc.id,
+    title: doc.title,
+    shortName: doc.shortName,
+    subtitle: doc.subtitle,
+    category: 'docs',
+    categoryLabel: 'Docs',
+    status: 'live',
+    description: doc.summary,
+    sourceSummary: `Bundled project documentation (${doc.repoRelPath})`,
+    tips: [],
+    stats: [
+      { label: 'File', value: doc.repoRelPath },
+      { label: 'Category', value: 'Project Documentation' },
+    ],
+    icon: { kind: 'doc', docKind: doc.docKind, color: doc.accentColor },
+    relatedEntryIds: [
+      {
+        id: CAPYPEDIA_ABOUT_ENTRY_ID,
+        label: CAPYGAME_OVERVIEW_COPY.heading,
+        description: 'Overview, quick controls, credits, feedback & legal links',
+      },
+      ...(doc.id !== CAPYPEDIA_DOC_README_ENTRY_ID
+        ? [
+            {
+              id: CAPYPEDIA_DOC_README_ENTRY_ID,
+              label: 'README (Project Overview)',
+              description: 'Modes, saves, credits, license & quick start',
+            },
+          ]
+        : []),
+      ...(doc.id !== CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID
+        ? [
+            {
+              id: CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+              label: 'Changelog (Release History)',
+              description: 'Version history & release notes',
+            },
+          ]
+        : []),
+    ],
+    buildCost: [],
+    producedByRecipes: [],
+    usedInRecipes: [],
+    stationRecipes: [],
+    unlockedByTechs: [],
+    usedAsTechCostIn: [],
+    unlockedRecipesForTech: [],
+    techPrerequisites: [],
+    searchText: `${doc.id} ${doc.repoRelPath} ${doc.title} ${doc.shortName} ${doc.subtitle} ${doc.summary} ${doc.keywords} docs documentation project`.toLowerCase(),
+  }));
+}
+
 export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const entries: CapytorioPediaEntry[] = [];
   const seenIds = new Set<string>();
@@ -864,6 +935,12 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   for (const guideEntry of buildGuideEntries()) {
     entries.push(guideEntry);
     seenIds.add(guideEntry.id);
+  }
+
+  // 0.5. Project Documentation Entries (README, Changelog, GAME.md, CAPYTORIO.md, TESTING.md, Licenses)
+  for (const docEntry of buildProjectDocEntries()) {
+    entries.push(docEntry);
+    seenIds.add(docEntry.id);
   }
 
   // Pre-index all recipes (Base + Space Age + Barrel + Recycler) by result, ingredient, station, and tech
@@ -1526,17 +1603,18 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
 
 const CAPYPEDIA_CATEGORY_ORDER: Readonly<Record<CapytorioPediaCategory, number>> = {
   guide: 0,
-  buildings: 1,
-  logistics: 2,
-  resources: 3,
-  fluids: 4,
-  intermediates: 5,
-  science: 6,
-  tech: 7,
-  planets: 8,
-  quality: 9,
-  factions: 10,
-  world: 11,
+  docs: 1,
+  buildings: 2,
+  logistics: 3,
+  resources: 4,
+  fluids: 5,
+  intermediates: 6,
+  science: 7,
+  tech: 8,
+  planets: 9,
+  quality: 10,
+  factions: 11,
+  world: 12,
 };
 
 function buildOrderIndexMap(ids: readonly string[]): ReadonlyMap<string, number> {
@@ -1552,6 +1630,8 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  // Project Documentation (pinned right after Guide)
+  ...CAPYPEDIA_PROJECT_DOCS.map((doc) => doc.id),
   // Buildings (Extraction -> Smelting -> Crafting -> Power & Nuclear -> Science/Utility -> Defense/Vehicles)
   'burner_mining_drill',
   'electric_mining_drill',
