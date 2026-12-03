@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.55.1] - 2026-12-03
+## [1.55.1] - 2026-12-03 ([#68](https://github.com/shthed/capygame/pull/68))
 
 - Fixed assembling machines so crafted items stay in their internal output buffer instead of auto-ejecting directly into adjacent storage chests or belts, matching authentic Factorio logistics where inserters must extract finished goods into provider chests, storage chests, belts, or downstream machines. *(Est. ~1d by hand / ~15m AI)*
 - Updated the Smart Starter Factory tutorial Mall with dedicated output inserters feeding the Transport belt and Inserter pickup chests so every assembling machine in the tutorial uses authentic inserter extraction. *(Est. ~1d by hand / ~15m AI)*
