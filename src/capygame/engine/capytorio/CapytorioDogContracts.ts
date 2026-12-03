@@ -111,6 +111,12 @@ export interface CapytorioDogBeltTarget {
   beltSpeedMetersPerSec: number;
 }
 
+export interface CapytorioDogOrangeTargetOut {
+  lx: number;
+  lz: number;
+  itemId?: CapytorioItemId;
+}
+
 export interface CapytorioDogStepContext {
   heroLx: number;
   heroLz: number;
@@ -118,6 +124,12 @@ export interface CapytorioDogStepContext {
   factoryActivityScore: number;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidForDogs: (gx: number, gz: number) => boolean;
+  findNearestOrangeSource?: (
+    lx: number,
+    lz: number,
+    maxDistMeters: number,
+    out: CapytorioDogOrangeTargetOut
+  ) => boolean;
   findNearbyBeltOrItemTarget: (
     lx: number,
     lz: number,
@@ -172,9 +184,29 @@ export interface CapytorioSausageDogSnapshot {
   totalDogsShooed: number;
 }
 
+export type CapytorioDogVfxKind = 'muzzle' | 'laser' | 'flame' | 'boop';
+
 export interface CapytorioSausageDogSystemHandle {
   step(dt: number, ctx: CapytorioDogStepContext): void;
   isBeltTileJammed(tileKey: string): boolean;
+  recordTurretVfx(
+    kind: CapytorioDogVfxKind,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    durationSec: number,
+    colorHex: number,
+    scale?: number
+  ): void;
+  findBestTurretTarget(
+    turretLx: number,
+    turretLz: number,
+    turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
+    facingDir: CapytorioDirection
+  ): { dogId: number; lx: number; lz: number; distMeters: number } | null;
   applyTurretDamage(
     dogId: number,
     rawDamage: number,
@@ -190,7 +222,8 @@ export interface CapytorioSausageDogSystemHandle {
   getNearestDogForBoop(
     heroLx: number,
     heroLz: number,
-    maxRangeTiles?: number
+    maxRangeTiles?: number,
+    out?: { dogId: number; distTiles: number; lx: number; lz: number }
   ): { dogId: number; distTiles: number; lx: number; lz: number } | null;
   spawnTestRaid(
     nearGx: number,

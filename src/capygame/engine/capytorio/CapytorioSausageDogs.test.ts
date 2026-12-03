@@ -3454,5 +3454,113 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
   }
 });
 
+test('25. Fallen-orange scent attraction prioritizes findNearestOrangeSource (32-tile range) with clean undefined fallback', () => {
+  // Subtest A: findNearestOrangeSource present -> attracts raiding dog East toward orange over West belt snack
+  {
+    const sys = new CapytorioSausageDogSystem();
+    sys.hydrate({
+      kennels: [],
+      dogs: [
+        {
+          id: 901,
+          kennelId: 0,
+          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          tier: 'small',
+          state: 'raiding',
+          lx: 0,
+          ly: 0,
+          lz: 0,
+          yaw: 0,
+          gaitPhase: 0,
+          naturalSegments: 1,
+          maxSegments: 24,
+          bodySegments: 1,
+          segmentHp: 35,
+          damageAccum: 0,
+          stolenItems: [],
+        },
+      ],
+      activityScore: 50,
+      evolutionFactor: 0.1,
+      peacefulMode: false,
+    });
+
+    let seenMaxDist = 0;
+    const seenOutRefs = new Set<object>();
+    const ctx = createBaseStepContext({
+      heroLx: -40,
+      heroLz: 0,
+      findNearestOrangeSource: (lx, lz, maxDistMeters, out) => {
+        seenMaxDist = maxDistMeters;
+        seenOutRefs.add(out);
+        const orangeLx = 25; // East (+10 tiles, well inside 32-tile = 80m scent range)
+        const orangeLz = 0;
+        if (Math.hypot(orangeLx - lx, orangeLz - lz) <= maxDistMeters) {
+          out.lx = orangeLx;
+          out.lz = orangeLz;
+          out.itemId = 'orange';
+          return true;
+        }
+        return false;
+      },
+      findNearbyBeltOrItemTarget: () => ({ lx: -20, lz: 0, gx: -8, gz: 0, kind: 'belt' }),
+    });
+
+    for (let tick = 0; tick < 20; tick++) {
+      sys.step(0.05, ctx);
+    }
+
+    const dog = sys.getActiveDogs()[0];
+    assert.equal(seenMaxDist, 32 * DOG_TILE_SIZE, 'Orange scent range must be 32 tiles (80m)');
+    assert.equal(seenOutRefs.size, 1, 'findNearestOrangeSource must reuse a single zero-alloc out scratch');
+    assert.ok(dog.lx > 2.0, `Expected dog to move East toward orange scent, got lx=${dog.lx.toFixed(3)}`);
+  }
+
+  // Subtest B: findNearestOrangeSource undefined -> falls back cleanly to findNearbyBeltOrItemTarget (West)
+  {
+    const sys = new CapytorioSausageDogSystem();
+    sys.hydrate({
+      kennels: [],
+      dogs: [
+        {
+          id: 902,
+          kennelId: 0,
+          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          tier: 'small',
+          state: 'raiding',
+          lx: 0,
+          ly: 0,
+          lz: 0,
+          yaw: 0,
+          gaitPhase: 0,
+          naturalSegments: 1,
+          maxSegments: 24,
+          bodySegments: 1,
+          segmentHp: 35,
+          damageAccum: 0,
+          stolenItems: [],
+        },
+      ],
+      activityScore: 50,
+      evolutionFactor: 0.1,
+      peacefulMode: false,
+    });
+
+    const ctx = createBaseStepContext({
+      heroLx: 40,
+      heroLz: 0,
+      findNearestOrangeSource: undefined,
+      findNearbyBeltOrItemTarget: () => ({ lx: -20, lz: 0, gx: -8, gz: 0, kind: 'belt' }),
+    });
+
+    for (let tick = 0; tick < 20; tick++) {
+      sys.step(0.05, ctx);
+    }
+
+    const dog = sys.getActiveDogs()[0];
+    assert.ok(dog.lx < -2.0, `Expected dog without orange callback to move West toward belt snack, got lx=${dog.lx.toFixed(3)}`);
+  }
+});
+
 
 

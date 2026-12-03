@@ -5456,6 +5456,7 @@ export class PlayStyleManager {
     }
     const nextBeltSpill = Boolean(newSettings.capytorioBeltEndSpill);
     const nextFreeBuild = Boolean(newSettings.capytorioFreeBuildMode);
+    const nextPeacefulDogs = Boolean(newSettings.capytorioPeacefulSausageDogs);
     if (this.capytorioEngine) {
       let capytorioSettingChanged = false;
       if (this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
@@ -5464,6 +5465,10 @@ export class PlayStyleManager {
       }
       if (this.capytorioEngine.freeBuildMode !== nextFreeBuild) {
         this.capytorioEngine.freeBuildMode = nextFreeBuild;
+        capytorioSettingChanged = true;
+      }
+      if (this.capytorioEngine.sausageDogSystem?.isPeacefulMode() !== nextPeacefulDogs) {
+        this.capytorioEngine.setPeacefulSausageDogs(nextPeacefulDogs);
         capytorioSettingChanged = true;
       }
       if (capytorioSettingChanged) {
@@ -7888,16 +7893,23 @@ export class PlayStyleManager {
           this.capytorioRuntime = runtime;
           if (!this.capytorioController) {
             this.capytorioController = new runtime.CapytorioPlayController(this);
+            this.capytorioController.wireM2StepCallbacks(this.capytorioStepCallbacks);
           }
           if (!this.capytorioEngine) {
             const initialFactory =
               hydratedOverflow?.capytorioFactory ?? this.stats.capytorioFactory ?? null;
-            this.capytorioEngine = new runtime.CapytorioFactoryEngine(initialFactory);
+            this.capytorioEngine = new runtime.CapytorioFactoryEngine(
+              initialFactory,
+              runtime.createFactoryExtensions()
+            );
             this.capytorioEngine.beltEndSpillEnabled = Boolean(
               this.settings.capytorioBeltEndSpill
             );
             this.capytorioEngine.freeBuildMode = Boolean(
               this.settings.capytorioFreeBuildMode
+            );
+            this.capytorioEngine.setPeacefulSausageDogs(
+              Boolean(this.settings.capytorioPeacefulSausageDogs)
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
@@ -7948,6 +7960,10 @@ export class PlayStyleManager {
 
   public getCapytorioSnapshot(): CapytorioUiSnapshot | null {
     return this.capytorioEngine ? this.capytorioEngine.getUiSnapshot() : null;
+  }
+
+  public getCapytorioController() {
+    return this.capytorioController;
   }
 
   private emitCapytorioSnapshot(): void {

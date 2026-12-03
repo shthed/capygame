@@ -108,7 +108,8 @@ type TerrainSliderField =
   | 'auxScale'
   | 'auxBias'
   | 'treesFrequency'
-  | 'treesSize';
+  | 'treesSize'
+  | 'sausageDogKennelFrequency';
 
 export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = ({
   activeConfig,
@@ -329,6 +330,13 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   const handleSelectMapType = (mode: CapytorioMapType) => {
     const next = cloneCapytorioMapGenConfig(draftRef.current);
     next.mapType = mode;
+    next.preset = 'custom';
+    commitOrStage(next, true);
+  };
+
+  const handleTogglePeacefulSausageDogs = () => {
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
+    next.peacefulSausageDogs = !next.peacefulSausageDogs;
     next.preset = 'custom';
     commitOrStage(next, true);
   };
@@ -825,6 +833,41 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               onChange={(v) => updateTerrainSliderField('treesSize', v)}
               onCommit={flushPendingSliderApply}
             />
+
+            <div className="pt-2 border-t border-[#2c303a] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono text-[#c4c9d4]">Peaceful Sausage Dogs</div>
+                  <div className="text-[9px] font-mono text-[#7c8494]">
+                    Dogs sleep peacefully in wild Kennels
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="worldgen-peaceful-dogs-toggle"
+                  aria-pressed={Boolean(draft.peacefulSausageDogs)}
+                  onClick={handleTogglePeacefulSausageDogs}
+                  className={`h-7 px-3 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0 ${
+                    draft.peacefulSausageDogs ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                  }`}
+                >
+                  {draft.peacefulSausageDogs ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <SliderRow
+                testId="worldgen-kennel-frequency-slider"
+                label="Sausage Dog Kennels"
+                valueText={formatPct(draft.sausageDogKennelFrequency ?? 1, true)}
+                hint="0% disables wild kennels · Safe 90-tile starter radius"
+                min={0}
+                max={6}
+                step={0.1}
+                value={draft.sausageDogKennelFrequency ?? 1}
+                onChange={(v) => updateTerrainSliderField('sausageDogKennelFrequency', v)}
+                onCommit={flushPendingSliderApply}
+              />
+            </div>
           </div>
         )}
 
@@ -969,6 +1012,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
 };
 
 interface SliderRowProps {
+  testId?: string;
   label: string;
   valueText: string;
   hint?: string;
@@ -981,6 +1025,7 @@ interface SliderRowProps {
 }
 
 const SliderRow: React.FC<SliderRowProps> = ({
+  testId,
   label,
   valueText,
   hint,
@@ -998,6 +1043,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
     </div>
     <input
       type="range"
+      data-testid={testId}
       min={min}
       max={max}
       step={step}

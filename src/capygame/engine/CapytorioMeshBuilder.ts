@@ -5540,7 +5540,16 @@ export class Capytorio3DRenderer {
           impeller.rotation.y = timeSec * 6.0 * speed;
         } else if (group.userData.isSentryTurret && group.userData.turret) {
           const turret = group.userData.turret as THREE.Object3D;
-          turret.rotation.y = Math.sin(timeSec * 0.9 + m.id * 1.73) * 0.85;
+          if (
+            (m.turretTargetDogId != null || (m.turretFiringTimer ?? 0) > 0) &&
+            typeof m.turretAimYaw === 'number'
+          ) {
+            turret.rotation.y = m.turretAimYaw - rotY;
+          } else {
+            turret.rotation.y = Math.sin(timeSec * 0.9 + m.id * 1.73) * 0.85;
+          }
+        } else if (m.variantItemId === 'gate' && group.userData.gateLeaf) {
+          (group.userData.gateLeaf as THREE.Object3D).position.y = -(m.gateOpen01 ?? 0) * 1.28;
         } else if (group.userData.isRadarDish) {
           if (group.userData.spinPart) {
             (group.userData.spinPart as THREE.Object3D).rotation.y =
@@ -6027,17 +6036,26 @@ export class Capytorio3DRenderer {
       );
     }
     if (this.railRenderer) {
+      const st = engine.selectedTool;
+      const showSignalBlocks =
+        engine.showRailSignalBlocks ||
+        st === 'rail' ||
+        st === 'rail_ramp' ||
+        st === 'rail_support' ||
+        st === 'rail_signal' ||
+        st === 'rail_chain_signal' ||
+        st === 'train_stop';
       this.railRenderer.sync(
         engine.railNetwork,
         engine.vehicleSystem,
-        null,
+        engine.activeRailPlannerPreview,
         camX,
         camZ,
         dt,
         timeSec,
         visible,
         altitudeRadius,
-        false
+        showSignalBlocks
       );
     }
 
@@ -6054,8 +6072,9 @@ export class Capytorio3DRenderer {
     const isPasteMode = engine.clipboardToolState === 'paste' && engine.clipboard !== null && engine.clipboard.entries.length > 0;
     const isSelectMode =
       engine.clipboardToolState === 'select_copy' || engine.clipboardToolState === 'select_cut';
+    const hasRailPlannerPreview = engine.activeRailPlannerPreview !== null;
 
-    this.cursorGroup.visible = showCursorAndRing && !isPasteMode;
+    this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !hasRailPlannerPreview;
     if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine') {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);

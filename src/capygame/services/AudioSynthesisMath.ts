@@ -62,10 +62,12 @@ export function humanizePitch(
   stepCounter: number,
   spreadRatio: number = 0.045
 ): number {
-  const safeBase = Math.max(20, Number.isFinite(baseHz) ? baseHz : 220);
-  const safeSpread = Math.max(0, Math.min(0.25, spreadRatio));
+  const safeBase = Number.isFinite(baseHz) ? Math.max(20, Math.min(24000, baseHz)) : 220;
+  const safeSpread = Number.isFinite(spreadRatio) ? Math.max(0, Math.min(0.25, spreadRatio)) : 0.045;
+  const safeStep = Number.isFinite(stepCounter) ? Math.abs(Math.trunc(stepCounter)) : 0;
   // Golden-ratio quasi-random sequence in [-1, 1]
-  const frac = ((Math.abs(Math.trunc(stepCounter)) * 0.61803398875) % 1) * 2 - 1;
+  const rawMod = (safeStep * 0.61803398875) % 1;
+  const frac = (Number.isFinite(rawMod) ? rawMod : 0) * 2 - 1;
   return +(safeBase * (1 + frac * safeSpread)).toFixed(3);
 }
 
@@ -185,7 +187,8 @@ export function selectCapytorioPlacementProfile(
     machineType === 'tunnel' ||
     machineType === 'transport_belt' ||
     machineType === 'fast_transport_belt' ||
-    machineType === 'express_transport_belt'
+    machineType === 'express_transport_belt' ||
+    machineType === 'rail'
   ) {
     return 'belt';
   }
@@ -193,7 +196,9 @@ export function selectCapytorioPlacementProfile(
     machineType === 'inserter' ||
     machineType === 'fast_inserter' ||
     machineType === 'long_handed_inserter' ||
-    machineType === 'bulk_inserter'
+    machineType === 'bulk_inserter' ||
+    machineType === 'rail_signal' ||
+    machineType === 'rail_chain_signal'
   ) {
     return 'servo';
   }
@@ -223,4 +228,220 @@ export function computeCapytorioAmbientMix(
   const filterHz = Math.round(185 + activity * 135 * eff);
   const humHz = +(54 + eff * 8).toFixed(2);
   return { targetGain, filterHz, humHz };
+}
+
+export type VehicleHornKind = 'car' | 'tank' | 'spidertron';
+export type TurretPopKind = 'physical' | 'laser' | 'fire' | 'explosion';
+
+export interface TrainWhistleParams {
+  freqAHz: number;
+  freqBHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface VehicleHornParams {
+  freqAHz: number;
+  freqBHz: number;
+  durationSec: number;
+  filterHz: number;
+  peakGain: number;
+}
+
+export interface TurretPopParams {
+  startHz: number;
+  endHz: number;
+  durationSec: number;
+  filterHz: number;
+  peakGain: number;
+  noiseGain: number;
+}
+
+export interface DogYipParams {
+  startHz: number;
+  peakHz: number;
+  endHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface DogBoopShooParams {
+  popBaseHz: number;
+  chimeStepRatio: number;
+  chimeCount: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface DogTunnelWhooshParams {
+  startFilterHz: number;
+  endFilterHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+const _trainWhistleScratch: TrainWhistleParams = {
+  freqAHz: 392,
+  freqBHz: 493.88,
+  durationSec: 0.42,
+  peakGain: 0.085,
+};
+
+const _vehicleHornScratch: VehicleHornParams = {
+  freqAHz: 440,
+  freqBHz: 554.37,
+  durationSec: 0.24,
+  filterHz: 1850,
+  peakGain: 0.08,
+};
+
+const _turretPopScratch: TurretPopParams = {
+  startHz: 320,
+  endHz: 110,
+  durationSec: 0.085,
+  filterHz: 1650,
+  peakGain: 0.068,
+  noiseGain: 0.045,
+};
+
+const _dogYipScratch: DogYipParams = {
+  startHz: 540,
+  peakHz: 860,
+  endHz: 620,
+  durationSec: 0.14,
+  peakGain: 0.072,
+};
+
+const _dogBoopScratch: DogBoopShooParams = {
+  popBaseHz: 360,
+  chimeStepRatio: 1.22,
+  chimeCount: 1,
+  durationSec: 0.18,
+  peakGain: 0.085,
+};
+
+const _dogTunnelScratch: DogTunnelWhooshParams = {
+  startFilterHz: 1350,
+  endFilterHz: 360,
+  durationSec: 0.24,
+  peakGain: 0.078,
+};
+
+export function computeTrainWhistleParams(
+  stepCounter: number,
+  out: TrainWhistleParams = _trainWhistleScratch
+): TrainWhistleParams {
+  const root = humanizePitch(392.0, stepCounter, 0.03); // Warm G4/B4 steam chime
+  out.freqAHz = root;
+  out.freqBHz = +(root * 1.2599).toFixed(3);
+  out.durationSec = 0.42;
+  out.peakGain = 0.085;
+  return out;
+}
+
+export function computeVehicleHornParams(
+  kind: VehicleHornKind = 'car',
+  stepCounter: number = 0,
+  out: VehicleHornParams = _vehicleHornScratch
+): VehicleHornParams {
+  if (kind === 'tank') {
+    const base = humanizePitch(155.56, stepCounter, 0.03); // Deep brass D#3 + A#3
+    out.freqAHz = base;
+    out.freqBHz = +(base * 1.498).toFixed(3);
+    out.durationSec = 0.34;
+    out.filterHz = 780;
+    out.peakGain = 0.095;
+  } else if (kind === 'spidertron') {
+    const base = humanizePitch(523.25, stepCounter, 0.04); // Playful C5 + G5 mech chirp
+    out.freqAHz = base;
+    out.freqBHz = +(base * 1.498).toFixed(3);
+    out.durationSec = 0.2;
+    out.filterHz = 2200;
+    out.peakGain = 0.074;
+  } else {
+    const base = humanizePitch(440.0, stepCounter, 0.035); // Cheerful A4 + C#5 car horn
+    out.freqAHz = base;
+    out.freqBHz = +(base * 1.2599).toFixed(3);
+    out.durationSec = 0.22;
+    out.filterHz = 1850;
+    out.peakGain = 0.082;
+  }
+  return out;
+}
+
+export function computeTurretPopParams(
+  kind: TurretPopKind = 'physical',
+  stepCounter: number = 0,
+  out: TurretPopParams = _turretPopScratch
+): TurretPopParams {
+  if (kind === 'laser') {
+    out.startHz = humanizePitch(920, stepCounter, 0.05);
+    out.endHz = +(out.startHz * 0.34).toFixed(3);
+    out.durationSec = 0.11;
+    out.filterHz = 2400;
+    out.peakGain = 0.066;
+    out.noiseGain = 0.0;
+  } else if (kind === 'fire') {
+    out.startHz = humanizePitch(210, stepCounter, 0.06);
+    out.endHz = +(out.startHz * 0.65).toFixed(3);
+    out.durationSec = 0.16;
+    out.filterHz = 1150;
+    out.peakGain = 0.035;
+    out.noiseGain = 0.075;
+  } else if (kind === 'explosion') {
+    out.startHz = humanizePitch(145, stepCounter, 0.04);
+    out.endHz = 44;
+    out.durationSec = 0.24;
+    out.filterHz = 680;
+    out.peakGain = 0.11;
+    out.noiseGain = 0.085;
+  } else {
+    out.startHz = humanizePitch(340, stepCounter, 0.06);
+    out.endHz = 115;
+    out.durationSec = 0.075;
+    out.filterHz = 1650;
+    out.peakGain = 0.064;
+    out.noiseGain = 0.042;
+  }
+  return out;
+}
+
+export function computeDogYipParams(
+  stepCounter: number = 0,
+  out: DogYipParams = _dogYipScratch
+): DogYipParams {
+  const start = humanizePitch(560, stepCounter, 0.06);
+  out.startHz = start;
+  out.peakHz = +(start * 1.54).toFixed(3);
+  out.endHz = +(start * 1.12).toFixed(3);
+  out.durationSec = 0.135;
+  out.peakGain = 0.072;
+  return out;
+}
+
+export function computeDogBoopShooParams(
+  poppedCount: number = 1,
+  stepCounter: number = 0,
+  out: DogBoopShooParams = _dogBoopScratch
+): DogBoopShooParams {
+  const safeCount = Number.isFinite(poppedCount)
+    ? Math.max(0, Math.min(4, Math.floor(poppedCount)))
+    : 1;
+  out.popBaseHz = humanizePitch(370, stepCounter, 0.05);
+  out.chimeStepRatio = 1.22;
+  out.chimeCount = Math.max(1, safeCount);
+  out.durationSec = +(0.14 + out.chimeCount * 0.04).toFixed(3);
+  out.peakGain = 0.088;
+  return out;
+}
+
+export function computeDogTunnelWhooshParams(
+  stepCounter: number = 0,
+  out: DogTunnelWhooshParams = _dogTunnelScratch
+): DogTunnelWhooshParams {
+  out.startFilterHz = humanizePitch(1420, stepCounter, 0.05);
+  out.endFilterHz = +(out.startFilterHz * 0.26).toFixed(3);
+  out.durationSec = 0.24;
+  out.peakGain = 0.078;
+  return out;
 }

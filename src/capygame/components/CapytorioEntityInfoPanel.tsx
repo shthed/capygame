@@ -162,6 +162,8 @@ export interface CapytorioEntityInfoPanelProps {
   buildingUnavailableReason?: string;
   onSelectBuildingToPlace?: () => void;
   onCraftBuilding?: () => void;
+  onEmbarkVehicle?: (vehicleId: number) => void;
+  onOpenTrainInspector?: (trainId: number, gx: number, gz: number) => void;
 }
 
 export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> = React.memo(({
@@ -199,6 +201,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   buildingUnavailableReason,
   onSelectBuildingToPlace,
   onCraftBuilding,
+  onEmbarkVehicle,
+  onOpenTrainInspector,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [chestPocketOpen, setChestPocketOpen] = useState<boolean>(false);
@@ -282,6 +286,153 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
   // Concise readout + standard-size tactile quick-action row for collapsed mode
   const renderCompactSummary = () => {
+    if (info.train) {
+      const tr = info.train;
+      const isAuto = tr.mode === 'automatic';
+      return (
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isAuto ? 'bg-[#5cd660]' : 'bg-[#f4b054]'
+                }`}
+                aria-hidden="true"
+              />
+              <span className={`font-semibold truncate ${isAuto ? 'text-[#7ce680]' : 'text-[#f4b054]'}`}>
+                {isAuto ? 'Automatic' : 'Manual'} · {tr.cars.length}c
+              </span>
+            </div>
+            <span className="text-[#9aa0ac] truncate capitalize">
+              {tr.state.replace(/_/g, ' ')}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
+            <button
+              type="button"
+              data-testid="capytorio-info-open-btn"
+              onClick={() =>
+                onOpenTrainInspector
+                  ? onOpenTrainInspector(tr.id, info.gx, info.gz)
+                  : onOpenMachineModal(info.gx, info.gz)
+              }
+              title="Open Train Inspector (Schedule, Groups & Interrupts)"
+              aria-label="Open Train Inspector"
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (info.vehicle) {
+      const veh = info.vehicle;
+      const fuelTotal = Object.values(veh.fuelInventory).reduce<number>(
+        (sum, qty) => sum + (qty ?? 0),
+        0
+      );
+      return (
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <span className="text-[#7ce680] font-semibold truncate capitalize">
+              {veh.kind} · {Math.abs(veh.speedMps).toFixed(1)}m/s
+            </span>
+            <span className="text-[#9aa0ac] shrink-0">
+              {veh.kind === 'spidertron' ? `WP ${veh.waypoints.length}` : `Fuel ${fuelTotal}`}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
+            <button
+              type="button"
+              data-testid="capytorio-vehicle-drive-btn"
+              onClick={() => onEmbarkVehicle?.(veh.id)}
+              title="Board and drive vehicle [Enter]"
+              className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <span>Drive [Enter]</span>
+            </button>
+            <button
+              type="button"
+              data-testid="capytorio-info-open-btn"
+              onClick={() => onOpenMachineModal(info.gx, info.gz)}
+              title="Open Vehicle Inspector (Fuel, Ammo, Trunk & Equipment Grid)"
+              aria-label="Open Vehicle Inspector"
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (info.trainStop) {
+      const ts = info.trainStop;
+      return (
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <span className="text-[#f4b054] font-semibold truncate">{ts.name}</span>
+            <span className="text-[#9aa0ac] shrink-0">
+              Limit {ts.trainLimit > 0 ? ts.trainLimit : '∞'}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
+            <button
+              type="button"
+              data-testid="capytorio-info-open-btn"
+              onClick={() => onOpenMachineModal(info.gx, info.gz)}
+              title="Configure Train Stop Name & Train Limit"
+              aria-label="Configure Train Stop"
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (info.railSignal) {
+      const sig = info.railSignal;
+      const sigDot =
+        sig.color === 'green'
+          ? 'bg-[#5cd660]'
+          : sig.color === 'yellow'
+            ? 'bg-[#facc15]'
+            : sig.color === 'blue'
+              ? 'bg-[#38bdf8]'
+              : 'bg-[#e85d50]';
+      return (
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${sigDot}`} aria-hidden="true" />
+              <span className="text-[#e6e8ec] font-semibold truncate">
+                {sig.isChain ? 'Chain' : 'Block'} · {sig.elevated ? 'Elevated' : 'Ground'}
+              </span>
+            </div>
+            <span className="text-[#9aa0ac] shrink-0">
+              {sig.circuitClosed ? 'Circuit Closed' : sig.color.toUpperCase()}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
+            <button
+              type="button"
+              data-testid="capytorio-info-open-btn"
+              onClick={() => onOpenMachineModal(info.gx, info.gz)}
+              title="Inspect Rail Signal"
+              aria-label="Inspect Rail Signal"
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (m && isBeltLike) {
       return (
         <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
@@ -376,7 +527,18 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (m) {
       let compactStat: string = m.status;
-      if (m.isElectricPole) {
+      if (info.turret) {
+        const t = info.turret;
+        const supply =
+          t.kind === 'laser_turret'
+            ? t.powerOk
+              ? 'Powered'
+              : 'No Power'
+            : t.kind === 'flamethrower_turret'
+              ? `${Math.round(t.fluidAmount)} oil`
+              : `${t.ammoCount} ammo`;
+        compactStat = `${supply} · ${t.rangeTiles}t · Shoo ${t.shooCount}`;
+      } else if (m.isElectricPole) {
         const satPct = info.electricNetwork ? Math.round(info.electricNetwork.satisfaction01 * 100) : 0;
         compactStat = `${m.poleSupplyArea ?? '5×5'} · ${satPct}%`;
       } else if (m.type === 'boiler') {
@@ -482,6 +644,34 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               className="w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 bg-[#3a1a1a] hover:bg-[#562424] border border-[#8e3a36] text-[#f7a8a3]"
             >
               <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (info.kennel) {
+      const k = info.kennel;
+      return (
+        <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <span className={k.sleeping ? 'text-[#7dd3fc] font-semibold' : 'text-[#f4b054] font-semibold'}>
+              {k.sleeping ? 'Cozy Sleeping' : `${k.activeDogIds.length} Active Pup${k.activeDogIds.length === 1 ? '' : 's'}`}
+            </span>
+            <span className="text-[#9aa0ac] shrink-0">
+              {k.cooldownSec > 0.5 ? `Nap ${Math.ceil(k.cooldownSec)}s` : 'Permanent'}
+            </span>
+          </div>
+          <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
+            <button
+              type="button"
+              data-testid="capytorio-info-open-btn"
+              onClick={() => onOpenMachineModal(info.gx, info.gz)}
+              title="Inspect Sausage Dog Kennel"
+              aria-label="Inspect Sausage Dog Kennel"
+              className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -602,7 +792,16 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   };
 
   const hasNonTerrainCompactDetails = Boolean(
-    m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad
+    m ||
+      info.train ||
+      info.vehicle ||
+      info.trainStop ||
+      info.railSignal ||
+      info.kennel ||
+      info.resource ||
+      info.tree ||
+      info.spilledTotalCount > 0 ||
+      info.landingPad
   );
 
   return (
@@ -708,6 +907,109 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               </span>
               <span className="truncate text-right">{info.subtitle}</span>
             </div>
+
+            {/* Milestone 2 Expanded Readouts (Train, Vehicle, Train Stop, Rail Signal, Turret, Kennel) */}
+            {info.train && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#f4b054]">
+                  <span className="font-semibold">{info.train.name}</span>
+                  <span>{info.train.mode === 'automatic' ? 'Automatic' : 'Manual'}</span>
+                </div>
+                <div className="flex items-center justify-between text-[#c4c9d4]">
+                  <span>{info.train.cars.length} rolling stock</span>
+                  <span>{Math.abs(info.train.speedMps).toFixed(1)} m/s</span>
+                </div>
+                <div className="text-[#9aa0ac]">
+                  Stops: {info.train.schedule.stops.length} · Interrupts:{' '}
+                  {info.train.schedule.interrupts.length}
+                </div>
+              </div>
+            )}
+
+            {info.vehicle && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#7ce680]">
+                  <span className="font-semibold capitalize">{info.vehicle.kind}</span>
+                  <span>Auto-Fire: {info.vehicle.autoFireEnabled ? 'ON' : 'OFF'}</span>
+                </div>
+                <div className="flex items-center justify-between text-[#c4c9d4]">
+                  <span>
+                    Trunk:{' '}
+                    {Object.values(info.vehicle.trunkInventory).reduce<number>(
+                      (s, q) => s + (q ?? 0),
+                      0
+                    )}
+                  </span>
+                  {info.vehicle.equipmentGridWidth > 0 && (
+                    <span className="text-[#7dd3fc]">
+                      Grid {info.vehicle.equipmentGridWidth}×{info.vehicle.equipmentGridHeight} (
+                      {info.vehicle.equipmentModules.length})
+                    </span>
+                  )}
+                </div>
+                {info.vehicle.kind === 'spidertron' && (
+                  <div className="text-[#9aa0ac]">
+                    Remote Waypoints: {info.vehicle.waypoints.length}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {info.trainStop && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#f4b054]">
+                  <span className="font-semibold truncate">{info.trainStop.name}</span>
+                  <span>
+                    Limit: {info.trainStop.trainLimit > 0 ? info.trainStop.trainLimit : '∞'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {info.railSignal && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#e6e8ec]">
+                  <span>
+                    {info.railSignal.isChain ? 'Chain Signal' : 'Rail Signal'} (
+                    {info.railSignal.elevated ? 'Elevated' : 'Ground'})
+                  </span>
+                  <span className="uppercase text-[#f4b054]">{info.railSignal.color}</span>
+                </div>
+                {info.railSignal.circuitClosed && (
+                  <div className="text-[#f87171]">Closed by circuit network</div>
+                )}
+              </div>
+            )}
+
+            {info.turret && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#f4b054]">
+                  <span>Range {info.turret.rangeTiles}t</span>
+                  <span>Dogs Shooed: {info.turret.shooCount}</span>
+                </div>
+                <div className="text-[#c4c9d4]">
+                  {info.turret.kind === 'laser_turret'
+                    ? info.turret.powerOk
+                      ? 'Electric power connected'
+                      : 'Needs electric pole power'
+                    : info.turret.kind === 'flamethrower_turret'
+                      ? `Oil: ${Math.round(info.turret.fluidAmount)} (${info.turret.fluidId ?? 'none'})`
+                      : `Ammo: ${info.turret.ammoCount} (${info.turret.ammoItem ?? 'empty'})`}
+                </div>
+              </div>
+            )}
+
+            {info.kennel && (
+              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-[#f4b054]">
+                  <span>{info.kennel.sleeping ? 'Cozy Sleeping' : 'Active Kennel'}</span>
+                  <span>{info.kennel.activeDogIds.length} active</span>
+                </div>
+                <div className="text-[#9aa0ac]">
+                  Permanent meadow den · Cooldown {Math.ceil(info.kennel.cooldownSec)}s
+                </div>
+              </div>
+            )}
 
             {/* Machine Status & Power */}
             {m && (
@@ -1840,8 +2142,67 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             )}
 
             {/* Action Strip */}
-            {(m || info.resource || info.tree || info.spilledTotalCount > 0 || info.landingPad) && (
+            {(m ||
+              info.train ||
+              info.vehicle ||
+              info.trainStop ||
+              info.railSignal ||
+              info.kennel ||
+              info.resource ||
+              info.tree ||
+              info.spilledTotalCount > 0 ||
+              info.landingPad) && (
               <div className="px-1.5 py-1 flex items-center gap-1">
+                {info.train && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-info-open-btn"
+                    onClick={() =>
+                      onOpenTrainInspector
+                        ? onOpenTrainInspector(info.train!.id, info.gx, info.gz)
+                        : onOpenMachineModal(info.gx, info.gz)
+                    }
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Train Schedule</span>
+                  </button>
+                )}
+
+                {info.vehicle && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="capytorio-vehicle-drive-btn"
+                      onClick={() => onEmbarkVehicle?.(info.vehicle!.id)}
+                      className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                    >
+                      <span>Drive [Enter]</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="capytorio-info-open-btn"
+                      onClick={() => onOpenMachineModal(info.gx, info.gz)}
+                      aria-label="Open Vehicle Inspector"
+                      className={`w-7 h-7 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_INFO_BTN}`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  </>
+                )}
+
+                {!m && !info.train && !info.vehicle && (info.trainStop || info.railSignal || info.kennel) && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-info-open-btn"
+                    onClick={() => onOpenMachineModal(info.gx, info.gz)}
+                    className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN_AMBER}`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Inspect</span>
+                  </button>
+                )}
+
                 {m && (
                   <>
                     {isBeltLike && m.beltItemCount > 0 ? (

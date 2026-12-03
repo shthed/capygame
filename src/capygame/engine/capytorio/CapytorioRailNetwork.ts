@@ -19,6 +19,10 @@ import {
 } from '../CapytorioData';
 import type { CircuitComparator, EntityCircuitBehavior } from './CapytorioCircuitNetwork';
 import type {
+  CapytorioCargoExtractResult,
+  CapytorioFluidTransferResult,
+  CapytorioParkedLocomotiveMatch,
+  CapytorioParkedWagonMatch,
   CapytorioRailNetworkHandle,
   CapytorioRailNetworkSnapshot,
   CapytorioRailRampState,
@@ -573,6 +577,22 @@ function cloneTrain(train: CapytorioTrainState): CapytorioTrainState {
   return out;
 }
 
+const EMPTY_SLOT_FILTERS: readonly (CapytorioItemId | null)[] = Object.freeze([]);
+const EMPTY_CARGO_INVENTORY: Readonly<Partial<Record<CapytorioItemId, number>>> = Object.freeze({});
+
+function findCarByIdAndKind(
+  train: CapytorioTrainState,
+  carId: number,
+  kind: CapytorioRollingStockKind
+): CapytorioRollingStockCarState | null {
+  const cars = train.cars;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    if (c.id === carId && c.kind === kind) return c;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // CapytorioRailNetwork Implementation
 // ---------------------------------------------------------------------------
@@ -617,6 +637,10 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private visitedStateSet: Set<number> = new Set();
   private carNodeIdsByTrain: Map<number, number[]> = new Map();
   private trainTailState: Map<number, { nodeId: number; travelDir: 1 | -1 }> = new Map();
+  private readonly locoLookupScratch: CapytorioParkedWagonMatch = {
+    train: null as unknown as CapytorioTrainState,
+    car: null as unknown as CapytorioRollingStockCarState,
+  };
 
   // =========================================================================
   // Graph Placement & Removal
@@ -675,7 +699,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     return seg;
   }
 
-  public removeRail(gx: number, gz: number, elevated = false): boolean {
+  public removeRail(
+    gx: number,
+    gz: number,
+    elevated = false,
+    dir16?: number,
+    curveEndDir16?: number
+  ): boolean {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
     const sgx = snapRailGridCoord(gx);
     const sgz = snapRailGridCoord(gz);
@@ -683,12 +713,33 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const list = this.segmentsByTile.get(key);
     if (!list || list.length === 0) return false;
 
-    const removed = list.pop()!;
+    let removed: CapytorioRailSegmentState | undefined;
+    if (dir16 !== undefined) {
+      const normDir = normalizeDir16(dir16);
+      const normCurveEnd =
+        curveEndDir16 !== undefined && normalizeDir16(curveEndDir16) !== normDir
+          ? normalizeDir16(curveEndDir16)
+          : undefined;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const s = list[i];
+        if (s.dir16 === normDir && s.curveEndDir16 === normCurveEnd) {
+          removed = list.splice(i, 1)[0];
+          break;
+        }
+      }
+      if (!removed) return false;
+    } else {
+      removed = list.pop()!;
+    }
     if (list.length === 0) {
       this.segmentsByTile.delete(key);
     }
-    const idx = this.segments.findIndex((s) => s.id === removed.id);
-    if (idx >= 0) this.segments.splice(idx, 1);
+    for (let i = this.segments.length - 1; i >= 0; i--) {
+      if (this.segments[i].id === removed.id) {
+        this.segments.splice(i, 1);
+        break;
+      }
+    }
     this.bumpTopology();
     return true;
   }
@@ -1084,16 +1135,158 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   public findParkedCargoWagonAt(
     gx: number,
-    gz: number
-  ): { train: CapytorioTrainState; car: CapytorioRollingStockCarState } | null {
-    return this.findParkedWagonByKindAt('cargo_wagon', gx, gz);
+    gz: number,
+    out?: CapytorioParkedWagonMatch
+  ): CapytorioParkedWagonMatch | null {
+    return this.findParkedWagonByKindAt('cargo_wagon', gx, gz, out);
   }
 
   public findParkedFluidWagonAt(
     gx: number,
-    gz: number
-  ): { train: CapytorioTrainState; car: CapytorioRollingStockCarState } | null {
-    return this.findParkedWagonByKindAt('fluid_wagon', gx, gz);
+    gz: number,
+    out?: CapytorioParkedWagonMatch
+  ): CapytorioParkedWagonMatch | null {
+    return this.findParkedWagonByKindAt('fluid_wagon', gx, gz, out);
+  }
+
+  public findParkedLocomotiveAt(
+    gx: number,
+    gz: number,
+    out?: CapytorioParkedLocomotiveMatch
+  ): CapytorioParkedLocomotiveMatch | null {
+    const found = this.findParkedWagonByKindAt('locomotive', gx, gz, this.locoLookupScratch);
+    if (!found) return null;
+    if (out) {
+      out.trainId = found.train.id;
+      out.carId = found.car.id;
+      return out;
+    }
+    return { trainId: found.train.id, carId: found.car.id };
+  }
+
+  public insertFuelIntoLocomotive(
+    trainId: number,
+    carId: number,
+    itemId: CapytorioItemId,
+    count: number
+  ): number {
+    if (!Number.isFinite(count) || count <= 0 || !isCapytorioChemicalFuelItem(itemId)) return 0;
+    const train = this.trainById.get(trainId);
+    if (!train) return 0;
+    const car = findCarByIdAndKind(train, carId, 'locomotive');
+    if (!car) return 0;
+    if (!car.fuelInventory) car.fuelInventory = {};
+    const stackSize = Math.max(1, getCapytorioItemStackSize(itemId));
+    const maxCap = stackSize * 3; // 3 fuel slots
+    let used = 0;
+    for (const k in car.fuelInventory) {
+      used += car.fuelInventory[k as CapytorioItemId] ?? 0;
+    }
+    const free = Math.max(0, maxCap - used);
+    const toInsert = Math.min(Math.floor(count), free);
+    if (toInsert <= 0) return 0;
+    car.fuelInventory[itemId] = (car.fuelInventory[itemId] ?? 0) + toInsert;
+    train.inactivityTimerSec = 0;
+    return toInsert;
+  }
+
+  public findTrainAt(lx: number, lz: number, radiusMeters = 4.0): CapytorioTrainState | null {
+    if (!Number.isFinite(lx) || !Number.isFinite(lz)) return null;
+    const pad = Math.max(1.5, Number.isFinite(radiusMeters) ? radiusMeters : 4.0);
+    let best: CapytorioTrainState | null = null;
+    let bestDistSq = Infinity;
+    const halfLen = CAPYTORIO_CAR_LENGTH_METERS * 0.5;
+    for (let t = 0; t < this.trains.length; t++) {
+      const train = this.trains[t];
+      for (let c = 0; c < train.cars.length; c++) {
+        const car = train.cars[c];
+        const dx = lx - car.lx;
+        const dz = lz - car.lz;
+        const fx = -Math.sin(car.yaw);
+        const fz = -Math.cos(car.yaw);
+        const along = dx * fx + dz * fz;
+        const clampedAlong = Math.max(-halfLen, Math.min(halfLen, along));
+        const nearX = car.lx + fx * clampedAlong;
+        const nearZ = car.lz + fz * clampedAlong;
+        const ex = lx - nearX;
+        const ez = lz - nearZ;
+        const distSq = ex * ex + ez * ez;
+        if (distSq <= pad * pad && distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = train;
+        }
+      }
+    }
+    return best;
+  }
+
+  public getTrainById(trainId: number): CapytorioTrainState | null {
+    return this.trainById.get(trainId) ?? null;
+  }
+
+  public setTrainStopConfig(
+    stopId: number,
+    patch: { name?: string; trainLimit?: number; enabled?: boolean; colorHex?: number }
+  ): boolean {
+    const stop = this.stopById.get(stopId);
+    if (!stop) return false;
+    if (typeof patch.name === 'string') {
+      const trimmed = patch.name.trim();
+      if (trimmed.length > 0) {
+        stop.name = trimmed;
+      }
+    }
+    if (typeof patch.trainLimit === 'number' && Number.isFinite(patch.trainLimit)) {
+      stop.trainLimit = Math.max(0, Math.floor(patch.trainLimit));
+    }
+    if (typeof patch.enabled === 'boolean') {
+      stop.enabled = patch.enabled;
+    }
+    if (typeof patch.colorHex === 'number' && Number.isFinite(patch.colorHex)) {
+      stop.colorHex = Math.floor(patch.colorHex) & 0xffffff;
+    }
+    return true;
+  }
+
+  public setCargoWagonSlotLimit(trainId: number, carId: number, limit: number | null): boolean {
+    const train = this.trainById.get(trainId);
+    if (!train) return false;
+    const car = findCarByIdAndKind(train, carId, 'cargo_wagon');
+    if (!car) return false;
+    if (limit === null || !Number.isFinite(limit) || limit >= CAPYTORIO_CARGO_WAGON_SLOTS) {
+      car.cargoSlotLimit = null;
+    } else {
+      car.cargoSlotLimit = Math.max(0, Math.floor(limit));
+    }
+    return true;
+  }
+
+  public setCargoWagonSlotFilter(
+    trainId: number,
+    carId: number,
+    slotIdx: number,
+    itemId: CapytorioItemId | null
+  ): boolean {
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= CAPYTORIO_CARGO_WAGON_SLOTS) {
+      return false;
+    }
+    const train = this.trainById.get(trainId);
+    if (!train) return false;
+    const car = findCarByIdAndKind(train, carId, 'cargo_wagon');
+    if (!car) return false;
+    if (!car.cargoSlotFilters) car.cargoSlotFilters = [];
+    while (car.cargoSlotFilters.length <= slotIdx) {
+      car.cargoSlotFilters.push(null);
+    }
+    car.cargoSlotFilters[slotIdx] = itemId;
+    return true;
+  }
+
+  public setTrainManualThrottle(trainId: number, throttle: number): boolean {
+    const train = this.trainById.get(trainId);
+    if (!train || !Number.isFinite(throttle)) return false;
+    train.manualThrottle = Math.max(-1, Math.min(1, throttle));
+    return true;
   }
 
   /**
@@ -1109,7 +1302,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!Number.isFinite(count) || count <= 0) return 0;
     const train = this.trainById.get(trainId);
     if (!train) return 0;
-    const car = train.cars.find((c) => c.id === carId && c.kind === 'cargo_wagon');
+    const car = findCarByIdAndKind(train, carId, 'cargo_wagon');
     if (!car) return 0;
 
     if (!car.cargoInventory) car.cargoInventory = {};
@@ -1117,7 +1310,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (usableSlots <= 0) return 0;
 
     const stackSize = getCapytorioItemStackSize(itemId);
-    const filters = car.cargoSlotFilters ?? [];
+    const filters = car.cargoSlotFilters ?? EMPTY_SLOT_FILTERS;
     const maxForItem = this.computeMaxInsertableForItem(car, itemId, usableSlots, stackSize, filters);
     const toInsert = Math.min(Math.floor(count), maxForItem);
     if (toInsert <= 0) return 0;
@@ -1134,12 +1327,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     trainId: number,
     carId: number,
     preferredItemId?: CapytorioItemId | null,
-    maxCount = 1
-  ): { itemId: CapytorioItemId; count: number } | null {
+    maxCount = 1,
+    out?: CapytorioCargoExtractResult
+  ): CapytorioCargoExtractResult | null {
     if (!Number.isFinite(maxCount) || maxCount <= 0) return null;
     const train = this.trainById.get(trainId);
     if (!train) return null;
-    const car = train.cars.find((c) => c.id === carId && c.kind === 'cargo_wagon');
+    const car = findCarByIdAndKind(train, carId, 'cargo_wagon');
     if (!car || !car.cargoInventory) return null;
 
     let targetItem: CapytorioItemId | null = null;
@@ -1168,7 +1362,27 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       car.cargoInventory[targetItem] = remain;
     }
     train.inactivityTimerSec = 0;
+    if (out) {
+      out.itemId = targetItem;
+      out.count = take;
+      return out;
+    }
     return { itemId: targetItem, count: take };
+  }
+
+  private writeFluidTransferResult(
+    out: CapytorioFluidTransferResult | undefined,
+    fluidId: CapytorioFluidId | null,
+    transferred: number,
+    temperatureC: number
+  ): CapytorioFluidTransferResult {
+    if (out) {
+      out.fluidId = fluidId;
+      out.transferred = transferred;
+      out.temperatureC = temperatureC;
+      return out;
+    }
+    return { fluidId, transferred, temperatureC };
   }
 
   /**
@@ -1182,46 +1396,44 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     fluidId: CapytorioFluidId | null,
     maxAmount: number,
     temperatureC?: number,
-    dtSec?: number
-  ): { fluidId: CapytorioFluidId | null; transferred: number; temperatureC: number } {
+    dtSec?: number,
+    out?: CapytorioFluidTransferResult
+  ): CapytorioFluidTransferResult {
     const train = this.trainById.get(trainId);
-    if (!train) return { fluidId: null, transferred: 0, temperatureC: 15 };
-    const car = train.cars.find((c) => c.id === carId && c.kind === 'fluid_wagon');
-    if (!car) return { fluidId: null, transferred: 0, temperatureC: 15 };
+    if (!train) return this.writeFluidTransferResult(out, null, 0, 15);
+    const car = findCarByIdAndKind(train, carId, 'fluid_wagon');
+    if (!car) return this.writeFluidTransferResult(out, null, 0, 15);
 
-    const emptyResult = {
-      fluidId: car.fluidId ?? null,
-      transferred: 0,
-      temperatureC: car.fluidTemperatureC ?? 15,
-    };
+    const carFluidId = car.fluidId ?? null;
+    const carTempC = car.fluidTemperatureC ?? 15;
     if (!Number.isFinite(maxAmount) || maxAmount <= 0) {
-      return emptyResult;
+      return this.writeFluidTransferResult(out, carFluidId, 0, carTempC);
     }
     let rateCap = Number.POSITIVE_INFINITY;
     if (dtSec !== undefined) {
       if (!Number.isFinite(dtSec) || dtSec <= 0) {
-        return emptyResult;
+        return this.writeFluidTransferResult(out, carFluidId, 0, carTempC);
       }
       rateCap = CAPYTORIO_PUMP_WAGON_RATE_PER_SEC * dtSec;
     }
     const cappedMax = Math.min(maxAmount, rateCap);
     if (!Number.isFinite(cappedMax) || cappedMax <= 0) {
-      return emptyResult;
+      return this.writeFluidTransferResult(out, carFluidId, 0, carTempC);
     }
 
     if (direction === 'load') {
       if (!fluidId || !isCapytorioFluidId(fluidId)) {
-        return emptyResult;
+        return this.writeFluidTransferResult(out, carFluidId, 0, carTempC);
       }
       const curAmt = car.fluidAmount ?? 0;
       if (car.fluidId && curAmt > 1e-6 && car.fluidId !== fluidId) {
         // Single-fluid purity check
-        return { fluidId: car.fluidId, transferred: 0, temperatureC: car.fluidTemperatureC ?? 15 };
+        return this.writeFluidTransferResult(out, car.fluidId, 0, carTempC);
       }
       const freeSpace = Math.max(0, CAPYTORIO_FLUID_WAGON_CAPACITY - curAmt);
       const moved = Math.min(cappedMax, freeSpace);
       if (moved <= 0) {
-        return { fluidId: car.fluidId ?? fluidId, transferred: 0, temperatureC: car.fluidTemperatureC ?? 15 };
+        return this.writeFluidTransferResult(out, car.fluidId ?? fluidId, 0, carTempC);
       }
       const defaultTemp = CAPYTORIO_FLUID_SPECS[fluidId]?.defaultTemperature ?? 15;
       const inTemp =
@@ -1234,15 +1446,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       car.fluidAmount = nextAmt;
       car.fluidTemperatureC = nextAmt > 0 ? (curAmt * prevTemp + moved * inTemp) / nextAmt : inTemp;
       train.inactivityTimerSec = 0;
-      return { fluidId, transferred: moved, temperatureC: car.fluidTemperatureC };
+      return this.writeFluidTransferResult(out, fluidId, moved, car.fluidTemperatureC);
     } else {
       const curAmt = car.fluidAmount ?? 0;
       const curId = car.fluidId ?? null;
       if (!curId || curAmt <= 1e-6) {
-        return { fluidId: null, transferred: 0, temperatureC: 15 };
+        return this.writeFluidTransferResult(out, null, 0, 15);
       }
       if (fluidId && curId !== fluidId) {
-        return { fluidId: curId, transferred: 0, temperatureC: car.fluidTemperatureC ?? 15 };
+        return this.writeFluidTransferResult(out, curId, 0, carTempC);
       }
       const moved = Math.min(cappedMax, curAmt);
       const outTemp = car.fluidTemperatureC ?? CAPYTORIO_FLUID_SPECS[curId]?.defaultTemperature ?? 15;
@@ -1254,7 +1466,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       if (moved > 0) {
         train.inactivityTimerSec = 0;
       }
-      return { fluidId: curId, transferred: moved, temperatureC: outTemp };
+      return this.writeFluidTransferResult(out, curId, moved, outTemp);
     }
   }
 
@@ -1406,8 +1618,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const nextSchedule = cloneSchedule(train.schedule);
 
     if (preset === 'load_unload') {
-      const loadStation = stationA && stationA.trim().length > 0 ? stationA.trim() : 'Load';
-      const unloadStation = stationB && stationB.trim().length > 0 ? stationB.trim() : 'Unload';
+      const defaultA = this.trainStops.length >= 1 ? this.trainStops[0].name : 'Load';
+      const defaultB =
+        this.trainStops.length >= 2 && this.trainStops[1].name !== defaultA
+          ? this.trainStops[1].name
+          : 'Unload';
+      const loadStation = stationA && stationA.trim().length > 0 ? stationA.trim() : defaultA;
+      const unloadStation = stationB && stationB.trim().length > 0 ? stationB.trim() : defaultB;
       nextSchedule.stops = [
         {
           stationName: loadStation,
@@ -1487,7 +1704,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
             const right = cond.rightSignal ? (vals[cond.rightSignal] ?? 0) : (cond.rightConstant ?? 0);
             // In Factorio, a rail signal closes when its close condition is TRUE
             sig.circuitClosed = evaluateComparator(left, cond.comparator, right);
+          } else {
+            sig.circuitClosed = false;
           }
+        } else if (sig.circuitBehavior) {
+          sig.circuitClosed = false;
         }
       }
     }
@@ -3713,7 +3934,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     stackSize: number,
     filters: readonly (CapytorioItemId | null)[]
   ): number {
-    const inv = car.cargoInventory ?? {};
+    const inv = car.cargoInventory ?? EMPTY_CARGO_INVENTORY;
     let filteredSlotsForItem = 0;
     let totalFilteredSlots = 0;
     for (let i = 0; i < usableSlots; i++) {
@@ -3865,10 +4086,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   }
 
   private findParkedWagonByKindAt(
-    kind: 'cargo_wagon' | 'fluid_wagon',
+    kind: 'cargo_wagon' | 'fluid_wagon' | 'locomotive',
     gx: number,
-    gz: number
-  ): { train: CapytorioTrainState; car: CapytorioRollingStockCarState } | null {
+    gz: number,
+    out?: CapytorioParkedWagonMatch
+  ): CapytorioParkedWagonMatch | null {
     const targetLx = gx * CAPYTORIO_TILE_SIZE;
     const targetLz = gz * CAPYTORIO_TILE_SIZE;
     // Wagon body is 6 tiles (15m) long, 2 tiles (5m) wide; allow inserter/pump alignment reach
@@ -3890,6 +4112,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const along = Math.abs(dx * fx + dz * fz);
         const across = Math.abs(dx * rx + dz * rz);
         if (along <= maxLongitudinal && across <= maxLateral) {
+          if (out) {
+            out.train = train;
+            out.car = car;
+            return out;
+          }
           return { train, car };
         }
       }

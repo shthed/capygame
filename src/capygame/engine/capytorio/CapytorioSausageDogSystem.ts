@@ -12,6 +12,7 @@ import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
 import type {
   CapytorioDamageType,
   CapytorioDogBoopResult,
+  CapytorioDogOrangeTargetOut,
   CapytorioDogStepContext,
   CapytorioDogTurretDamageResult,
   CapytorioSausageDogBehaviorState,
@@ -34,6 +35,7 @@ import {
   solveSpineVerticalCoupling,
 } from '../physics/QuadrupedGaitSolver';
 import {
+  CAPYTORIO_TURRET_PROFILES,
   computeEvolutionFactor,
   computeEvolutionTier,
   computeFactorioAppliedDamage,
@@ -42,10 +44,15 @@ import {
   DOG_DIR_DZ,
   DOG_TILE_SIZE,
   getEvolutionTierStats,
+  isTargetInTurretRangeAndArc,
   NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
   type NonLethalSegmentOutcome,
   SAUSAGE_DOG_KENNEL_PROTOTYPE,
 } from './CapytorioTurretCombatMath';
+
+const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
+const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
+export const SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES = 32;
 
 export const MAX_SAUSAGE_DOGS = 48;
 export const MAX_SPINE_NODES = 64;
@@ -423,6 +430,56 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     return this.beltJamTiles.has(tileKey);
   }
 
+  public findBestTurretTarget(
+    turretLx: number,
+    turretLz: number,
+    turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
+    facingDir: CapytorioDirection
+  ): { dogId: number; lx: number; lz: number; distMeters: number } | null {
+    if (this.dogs.length === 0 || !Number.isFinite(turretLx) || !Number.isFinite(turretLz)) {
+      return null;
+    }
+    const profile = CAPYTORIO_TURRET_PROFILES[turretKind];
+    if (!profile) return null;
+
+    let bestDog: CapytorioSausageDogState | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.dogs.length; i++) {
+      const dog = this.dogs[i];
+      if (dog.state === 'sleeping' || dog.state === 'underground' || dog.state === 'retreating') {
+        continue;
+      }
+      if (
+        !isTargetInTurretRangeAndArc(
+          turretLx,
+          turretLz,
+          facingDir,
+          dog.lx,
+          dog.lz,
+          profile.rangeTiles,
+          profile.arcDeg,
+          profile.minRangeTiles,
+          DOG_TILE_SIZE
+        )
+      ) {
+        continue;
+      }
+      const dx = dog.lx - turretLx;
+      const dz = dog.lz - turretLz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestDog = dog;
+      }
+    }
+    if (!bestDog) return null;
+    _turretTargetScratch.dogId = bestDog.id;
+    _turretTargetScratch.lx = bestDog.lx;
+    _turretTargetScratch.lz = bestDog.lz;
+    _turretTargetScratch.distMeters = Math.sqrt(bestDistSq);
+    return _turretTargetScratch;
+  }
+
   public setPeacefulMode(peaceful: boolean): void {
     const next = Boolean(peaceful);
     if (this.peacefulMode === next) return;
@@ -667,6 +724,36 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         }
       }
       spawned++;
+    }
+    // Fallback near center if all radius-8 perimeter points were water/blocked
+    if (spawned === 0 && this.dogs.length < MAX_SAUSAGE_DOGS) {
+      const found = this.findNearestValidDryTile(
+        baseGx,
+        baseGz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      );
+      if (found) {
+        const lx = _pushOutScratch.x;
+        const lz = _pushOutScratch.z;
+        const yaw = Math.atan2(baseGx * DOG_TILE_SIZE - lx, baseGz * DOG_TILE_SIZE - lz);
+        const kennelId = nearestKennel ? nearestKennel.id : 0;
+        const dog = this.spawnDogInternal(kennelId, lx, lz, yaw);
+        if (dog) {
+          if (nearestKennel) {
+            nearestKennel.activeDogIds.push(dog.id);
+            nearestKennel.sleeping = false;
+          } else {
+            const slot = this.dogSlotById.get(dog.id);
+            if (slot !== undefined) {
+              const outAngle = Math.atan2(lz, lx);
+              this.slotHomeLx[slot] = Math.cos(outAngle) * (this.getEffectiveSafeRadiusTiles() + 8) * DOG_TILE_SIZE;
+              this.slotHomeLz[slot] = Math.sin(outAngle) * (this.getEffectiveSafeRadiusTiles() + 8) * DOG_TILE_SIZE;
+            }
+          }
+          spawned++;
+        }
+      }
     }
     return spawned;
   }
@@ -1176,15 +1263,31 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         return true;
       }
     } else {
-      const beltOrItem = ctx.findNearbyBeltOrItemTarget(dog.lx, dog.lz, 36);
-      if (beltOrItem && Number.isFinite(beltOrItem.lx) && Number.isFinite(beltOrItem.lz)) {
-        targetLx = clampWorldCoord(beltOrItem.lx, safeHeroLx);
-        targetLz = clampWorldCoord(beltOrItem.lz, safeHeroLz);
+      const hasOrangeTarget =
+        ctx.findNearestOrangeSource?.(
+          dog.lx,
+          dog.lz,
+          SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES * DOG_TILE_SIZE,
+          _orangeTargetScratch
+        ) === true;
+      if (
+        hasOrangeTarget &&
+        Number.isFinite(_orangeTargetScratch.lx) &&
+        Number.isFinite(_orangeTargetScratch.lz)
+      ) {
+        targetLx = clampWorldCoord(_orangeTargetScratch.lx, safeHeroLx);
+        targetLz = clampWorldCoord(_orangeTargetScratch.lz, safeHeroLz);
       } else {
-        // Gentle playful meander toward hero/factory
-        this.slotWanderAngle[slot] += dt * 0.65;
-        targetLx = safeHeroLx + Math.cos(this.slotWanderAngle[slot]) * 4.0;
-        targetLz = safeHeroLz + Math.sin(this.slotWanderAngle[slot]) * 4.0;
+        const beltOrItem = ctx.findNearbyBeltOrItemTarget(dog.lx, dog.lz, 36);
+        if (beltOrItem && Number.isFinite(beltOrItem.lx) && Number.isFinite(beltOrItem.lz)) {
+          targetLx = clampWorldCoord(beltOrItem.lx, safeHeroLx);
+          targetLz = clampWorldCoord(beltOrItem.lz, safeHeroLz);
+        } else {
+          // Gentle playful meander toward hero/factory
+          this.slotWanderAngle[slot] += dt * 0.65;
+          targetLx = safeHeroLx + Math.cos(this.slotWanderAngle[slot]) * 4.0;
+          targetLz = safeHeroLz + Math.sin(this.slotWanderAngle[slot]) * 4.0;
+        }
       }
     }
 

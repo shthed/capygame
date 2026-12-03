@@ -6,6 +6,12 @@ import {
   computeAmbientPhrasePlan,
   computeCapytorioAmbientMix,
   computeCosmicDroneMix,
+  computeDogBoopShooParams,
+  computeDogTunnelWhooshParams,
+  computeDogYipParams,
+  computeTrainWhistleParams,
+  computeTurretPopParams,
+  computeVehicleHornParams,
   humanizePitch,
   normalizeAudioMixerSettings,
   selectCapytorioPlacementProfile,
@@ -86,14 +92,144 @@ describe('AudioSynthesisMath (Studio 3-Bus Mixer & Anti-Fatigue DSP)', () => {
 
   it('preserves Capytorio placement profile selection and factory hum math', () => {
     assert.equal(selectCapytorioPlacementProfile('transport_belt'), 'belt');
+    assert.equal(selectCapytorioPlacementProfile('rail'), 'belt');
     assert.equal(selectCapytorioPlacementProfile('fast_inserter'), 'servo');
+    assert.equal(selectCapytorioPlacementProfile('rail_signal'), 'servo');
+    assert.equal(selectCapytorioPlacementProfile('rail_chain_signal'), 'servo');
     assert.equal(selectCapytorioPlacementProfile('iron_chest'), 'crate');
     assert.equal(selectCapytorioPlacementProfile('assembling_machine_1'), 'heavy');
+    assert.equal(selectCapytorioPlacementProfile('gun_turret'), 'heavy');
+    assert.equal(selectCapytorioPlacementProfile('gate'), 'heavy');
 
     const idle = computeCapytorioAmbientMix(0, 1.0, true, false);
     assert.equal(idle.targetGain, 0);
 
     const active = computeCapytorioAmbientMix(12, 1.0, true, false);
     assert.ok(active.targetGain > 0.01);
+  });
+
+  it('computes deterministic Milestone 2 railway, vehicle, turret, and sausage dog foley parameters', () => {
+    const whistle = computeTrainWhistleParams(3, {
+      freqAHz: 0,
+      freqBHz: 0,
+      durationSec: 0,
+      peakGain: 0,
+    });
+    assert.ok(whistle.freqAHz > 350 && whistle.freqBHz > whistle.freqAHz);
+    assert.ok(whistle.durationSec > 0.2 && whistle.peakGain > 0);
+
+    const carHorn = computeVehicleHornParams('car', 1, {
+      freqAHz: 0,
+      freqBHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+    });
+    const tankHorn = computeVehicleHornParams('tank', 1, {
+      freqAHz: 0,
+      freqBHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+    });
+    const spiderHorn = computeVehicleHornParams('spidertron', 1, {
+      freqAHz: 0,
+      freqBHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+    });
+    assert.ok(tankHorn.freqAHz < carHorn.freqAHz && carHorn.freqAHz < spiderHorn.freqAHz);
+
+    const gunPop = computeTurretPopParams('physical', 2, {
+      startHz: 0,
+      endHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+      noiseGain: 0,
+    });
+    const laserPop = computeTurretPopParams('laser', 2, {
+      startHz: 0,
+      endHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+      noiseGain: 0,
+    });
+    const firePop = computeTurretPopParams('fire', 2, {
+      startHz: 0,
+      endHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+      noiseGain: 0,
+    });
+    const expPop = computeTurretPopParams('explosion', 2, {
+      startHz: 0,
+      endHz: 0,
+      durationSec: 0,
+      filterHz: 0,
+      peakGain: 0,
+      noiseGain: 0,
+    });
+    assert.ok(laserPop.startHz > gunPop.startHz);
+    assert.ok(firePop.noiseGain > gunPop.noiseGain);
+    assert.ok(expPop.durationSec > gunPop.durationSec);
+
+    const yip = computeDogYipParams(4);
+    assert.ok(yip.peakHz > yip.startHz && yip.durationSec > 0.05);
+
+    const boopSingle = computeDogBoopShooParams(1, 5, {
+      popBaseHz: 0,
+      chimeStepRatio: 0,
+      chimeCount: 0,
+      durationSec: 0,
+      peakGain: 0,
+    });
+    const boopTriple = computeDogBoopShooParams(3, 5, {
+      popBaseHz: 0,
+      chimeStepRatio: 0,
+      chimeCount: 0,
+      durationSec: 0,
+      peakGain: 0,
+    });
+    assert.equal(boopSingle.chimeCount, 1);
+    assert.equal(boopTriple.chimeCount, 3);
+    assert.ok(boopTriple.durationSec > boopSingle.durationSec);
+
+    const whoosh = computeDogTunnelWhooshParams(2);
+    assert.ok(whoosh.startFilterHz > whoosh.endFilterHz && whoosh.peakGain > 0);
+  });
+
+  it('returns strictly finite outputs from humanizePitch and all 6 Milestone 2 DSP helpers on non-finite inputs', () => {
+    const nonFiniteInputs = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    for (const bad of nonFiniteInputs) {
+      assert.ok(Number.isFinite(humanizePitch(bad, bad, bad)));
+      assert.ok(Number.isFinite(humanizePitch(440, bad, 0.05)));
+      assert.ok(Number.isFinite(humanizePitch(440, 3, bad)));
+
+      const whistle = computeTrainWhistleParams(bad);
+      for (const v of Object.values(whistle)) assert.ok(Number.isFinite(v));
+
+      for (const kind of ['car', 'tank', 'spidertron'] as const) {
+        const horn = computeVehicleHornParams(kind, bad);
+        for (const v of Object.values(horn)) assert.ok(Number.isFinite(v));
+      }
+
+      for (const kind of ['physical', 'laser', 'fire', 'explosion'] as const) {
+        const pop = computeTurretPopParams(kind, bad);
+        for (const v of Object.values(pop)) assert.ok(Number.isFinite(v));
+      }
+
+      const yip = computeDogYipParams(bad);
+      for (const v of Object.values(yip)) assert.ok(Number.isFinite(v));
+
+      const boop = computeDogBoopShooParams(bad, bad);
+      for (const v of Object.values(boop)) assert.ok(Number.isFinite(v));
+
+      const tunnel = computeDogTunnelWhooshParams(bad);
+      for (const v of Object.values(tunnel)) assert.ok(Number.isFinite(v));
+    }
   });
 });

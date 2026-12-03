@@ -316,6 +316,27 @@ export interface CapytorioVehicleSystemSnapshot {
   embarkedWaypointCount: number;
 }
 
+export interface CapytorioParkedWagonMatch {
+  train: CapytorioTrainState;
+  car: CapytorioRollingStockCarState;
+}
+
+export interface CapytorioParkedLocomotiveMatch {
+  trainId: number;
+  carId: number;
+}
+
+export interface CapytorioCargoExtractResult {
+  itemId: CapytorioItemId;
+  count: number;
+}
+
+export interface CapytorioFluidTransferResult {
+  fluidId: CapytorioFluidId | null;
+  transferred: number;
+  temperatureC: number;
+}
+
 export interface CapytorioRailNetworkHandle {
   // Graph placement & removal
   placeRail(
@@ -326,7 +347,13 @@ export interface CapytorioRailNetworkHandle {
     kind?: CapytorioRailSegmentKind,
     curveEndDir16?: number
   ): CapytorioRailSegmentState | null;
-  removeRail(gx: number, gz: number, elevated?: boolean): boolean;
+  removeRail(
+    gx: number,
+    gz: number,
+    elevated?: boolean,
+    dir16?: number,
+    curveEndDir16?: number
+  ): boolean;
   placeRamp(gx: number, gz: number, dir16: number): CapytorioRailRampState | null;
   removeRamp(gx: number, gz: number): boolean;
   placeSupport(gx: number, gz: number): CapytorioRailSupportState | null;
@@ -367,12 +394,57 @@ export interface CapytorioRailNetworkHandle {
   removeRollingStock(carId: number): boolean;
   findParkedCargoWagonAt(
     gx: number,
-    gz: number
-  ): { train: CapytorioTrainState; car: CapytorioRollingStockCarState } | null;
+    gz: number,
+    out?: CapytorioParkedWagonMatch
+  ): CapytorioParkedWagonMatch | null;
   findParkedFluidWagonAt(
     gx: number,
-    gz: number
-  ): { train: CapytorioTrainState; car: CapytorioRollingStockCarState } | null;
+    gz: number,
+    out?: CapytorioParkedWagonMatch
+  ): CapytorioParkedWagonMatch | null;
+  findParkedLocomotiveAt(
+    gx: number,
+    gz: number,
+    out?: CapytorioParkedLocomotiveMatch
+  ): CapytorioParkedLocomotiveMatch | null;
+  insertIntoCargoWagon(trainId: number, carId: number, itemId: CapytorioItemId, count: number): number;
+  extractFromCargoWagon(
+    trainId: number,
+    carId: number,
+    preferredItemId?: CapytorioItemId | null,
+    maxCount?: number,
+    out?: CapytorioCargoExtractResult
+  ): CapytorioCargoExtractResult | null;
+  transferFluidWithWagon(
+    trainId: number,
+    carId: number,
+    direction: 'load' | 'unload',
+    fluidId: CapytorioFluidId | null,
+    maxAmount: number,
+    temperatureC?: number,
+    dtSec?: number,
+    out?: CapytorioFluidTransferResult
+  ): CapytorioFluidTransferResult;
+  insertFuelIntoLocomotive(
+    trainId: number,
+    carId: number,
+    itemId: CapytorioItemId,
+    count: number
+  ): number;
+  findTrainAt(lx: number, lz: number, radiusMeters?: number): CapytorioTrainState | null;
+  getTrainById(trainId: number): CapytorioTrainState | null;
+  setTrainStopConfig(
+    stopId: number,
+    patch: { name?: string; trainLimit?: number; enabled?: boolean; colorHex?: number }
+  ): boolean;
+  setCargoWagonSlotLimit(trainId: number, carId: number, limit: number | null): boolean;
+  setCargoWagonSlotFilter(
+    trainId: number,
+    carId: number,
+    slotIdx: number,
+    itemId: CapytorioItemId | null
+  ): boolean;
+  setTrainManualThrottle(trainId: number, throttle: number): boolean;
   setTrainMode(trainId: number, mode: CapytorioTrainMode): boolean;
   setTrainGroup(trainId: number, groupName: string | null): boolean;
   applyQuickPreset(trainId: number, preset: CapytorioTrainQuickPreset, stationA?: string, stationB?: string): boolean;
@@ -427,6 +499,17 @@ export interface CapytorioVehicleSystemHandle {
   }): { lx: number; lz: number } | null;
   getEmbarkedVehicle(): CapytorioVehicleState | null;
   setAutoFire(vehicleId: number, enabled: boolean): boolean;
+  insertFuel(vehicleId: number, itemId: CapytorioItemId, count: number): number;
+  insertAmmo(vehicleId: number, itemId: CapytorioItemId, count: number): number;
+  addEquipment(vehicleId: number, itemId: CapytorioItemId, gridX: number, gridY: number): boolean;
+  removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null;
+  getEquipmentStats(vehicleId: number): {
+    speedBonusMult: number;
+    roboportRadiusTiles: number;
+    roboportCount: number;
+    powerGenKw: number;
+    batteryCapKj: number;
+  };
   addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
   clearSpidertronWaypoints(vehicleId: number): boolean;
   step(dt: number, ctx: CapytorioVehicleStepContext): void;

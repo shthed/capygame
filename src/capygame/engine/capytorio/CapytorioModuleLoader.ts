@@ -1,3 +1,7 @@
+import type { CapytorioFactoryExtensions } from '../CapytorioFactoryEngine';
+import type { CapytorioRailRendererHandle } from './CapytorioRailContracts';
+import type { CapytorioSausageDogRendererHandle } from './CapytorioDogContracts';
+
 export interface CapytorioRuntimeBundle {
   CapytorioFactoryEngine: typeof import('../CapytorioFactoryEngine').CapytorioFactoryEngine;
   canCapytorioToolFlip: typeof import('../CapytorioFactoryEngine').canCapytorioToolFlip;
@@ -27,6 +31,9 @@ export interface CapytorioRuntimeBundle {
   renderCapytorioPlanetPreviewRgba: typeof import('./CapytorioTerrainGen').renderCapytorioPlanetPreviewRgba;
   CapytorioUniverseManager: typeof import('./CapytorioUniverseManager').CapytorioUniverseManager;
   CapytorioPlayController: typeof import('./CapytorioPlayController').CapytorioPlayController;
+  createFactoryExtensions: () => CapytorioFactoryExtensions;
+  createRailRenderer: () => CapytorioRailRendererHandle;
+  createSausageDogRenderer: () => CapytorioSausageDogRendererHandle;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
@@ -49,41 +56,71 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./CapytorioTerrainGen'),
       import('./CapytorioUniverseManager'),
       import('./CapytorioPlayController'),
+      import('./CapytorioRailNetwork'),
+      import('./CapytorioRailPlanner'),
+      import('./CapytorioVehicleSystem'),
+      import('./CapytorioRailRenderer'),
+      import('./CapytorioSausageDogSystem'),
+      import('./CapytorioSausageDogRenderer'),
     ])
-      .then(async ([engineMod, meshMod, dataMod, pediaMod, terrainMod, universeMod, controllerMod]) => {
-        await dataMod.ensureCapytorioCatalogLoaded();
-        loadedBundle = {
-          CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
-          canCapytorioToolFlip: engineMod.canCapytorioToolFlip,
-          resolveCapytorioPlaceableSpec: engineMod.resolveCapytorioPlaceableSpec,
-          capytorioGridToWorldX: engineMod.capytorioGridToWorldX,
-          capytorioGridToWorldZ: engineMod.capytorioGridToWorldZ,
-          worldToCapytorioGridX: engineMod.worldToCapytorioGridX,
-          worldToCapytorioGridZ: engineMod.worldToCapytorioGridZ,
-          getCapytorioPlacementAnchor: engineMod.getCapytorioPlacementAnchor,
-          Capytorio3DRenderer: meshMod.Capytorio3DRenderer,
-          resolvePediaIdFromTileInspection: pediaMod.resolvePediaIdFromTileInspection,
-          CAPYTORIO_HOTBAR_ORDER: dataMod.CAPYTORIO_HOTBAR_ORDER,
-          CAPYTORIO_MACHINE_SPECS: dataMod.CAPYTORIO_MACHINE_SPECS,
-          CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: dataMod.CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
-          CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: dataMod.CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
-          CAPYTORIO_RECIPES: dataMod.CAPYTORIO_RECIPES,
-          TECH_BY_ID: dataMod.TECH_BY_ID,
-          ensureCapytorioCatalogLoaded: dataMod.ensureCapytorioCatalogLoaded,
-          ensureLiveCapytorioLuaSync: dataMod.ensureLiveCapytorioLuaSync,
-          getCapytorioItemMeta: dataMod.getCapytorioItemMeta,
-          getCapytorioLuaCatalogInfo: dataMod.getCapytorioLuaCatalogInfo,
-          subscribeCapytorioLuaChanges: dataMod.subscribeCapytorioLuaChanges,
-          bakeCapytorioOrbitalPlanetMaps: terrainMod.bakeCapytorioOrbitalPlanetMaps,
-          getCapytorioMapGenRevision: terrainMod.getCapytorioMapGenRevision,
-          setActiveCapytorioPlanet: terrainMod.setActiveCapytorioPlanet,
-          getActiveCapytorioPlanet: terrainMod.getActiveCapytorioPlanet,
-          renderCapytorioPlanetPreviewRgba: terrainMod.renderCapytorioPlanetPreviewRgba,
-          CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
-          CapytorioPlayController: controllerMod.CapytorioPlayController,
-        };
-        return loadedBundle;
-      })
+      .then(
+        async ([
+          engineMod,
+          meshMod,
+          dataMod,
+          pediaMod,
+          terrainMod,
+          universeMod,
+          controllerMod,
+          railNetMod,
+          railPlannerMod,
+          vehicleMod,
+          railRendererMod,
+          dogSysMod,
+          dogRendererMod,
+        ]) => {
+          await dataMod.ensureCapytorioCatalogLoaded();
+          loadedBundle = {
+            CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
+            canCapytorioToolFlip: engineMod.canCapytorioToolFlip,
+            resolveCapytorioPlaceableSpec: engineMod.resolveCapytorioPlaceableSpec,
+            capytorioGridToWorldX: engineMod.capytorioGridToWorldX,
+            capytorioGridToWorldZ: engineMod.capytorioGridToWorldZ,
+            worldToCapytorioGridX: engineMod.worldToCapytorioGridX,
+            worldToCapytorioGridZ: engineMod.worldToCapytorioGridZ,
+            getCapytorioPlacementAnchor: engineMod.getCapytorioPlacementAnchor,
+            Capytorio3DRenderer: meshMod.Capytorio3DRenderer,
+            resolvePediaIdFromTileInspection: pediaMod.resolvePediaIdFromTileInspection,
+            CAPYTORIO_HOTBAR_ORDER: dataMod.CAPYTORIO_HOTBAR_ORDER,
+            CAPYTORIO_MACHINE_SPECS: dataMod.CAPYTORIO_MACHINE_SPECS,
+            CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: dataMod.CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+            CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE: dataMod.CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+            CAPYTORIO_RECIPES: dataMod.CAPYTORIO_RECIPES,
+            TECH_BY_ID: dataMod.TECH_BY_ID,
+            ensureCapytorioCatalogLoaded: dataMod.ensureCapytorioCatalogLoaded,
+            ensureLiveCapytorioLuaSync: dataMod.ensureLiveCapytorioLuaSync,
+            getCapytorioItemMeta: dataMod.getCapytorioItemMeta,
+            getCapytorioLuaCatalogInfo: dataMod.getCapytorioLuaCatalogInfo,
+            subscribeCapytorioLuaChanges: dataMod.subscribeCapytorioLuaChanges,
+            bakeCapytorioOrbitalPlanetMaps: terrainMod.bakeCapytorioOrbitalPlanetMaps,
+            getCapytorioMapGenRevision: terrainMod.getCapytorioMapGenRevision,
+            setActiveCapytorioPlanet: terrainMod.setActiveCapytorioPlanet,
+            getActiveCapytorioPlanet: terrainMod.getActiveCapytorioPlanet,
+            renderCapytorioPlanetPreviewRgba: terrainMod.renderCapytorioPlanetPreviewRgba,
+            CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
+            CapytorioPlayController: controllerMod.CapytorioPlayController,
+            createFactoryExtensions: () => ({
+              railNetwork: new railNetMod.CapytorioRailNetwork(),
+              railPlanner: new railPlannerMod.CapytorioRailPlanner(),
+              vehicleSystem: new vehicleMod.CapytorioVehicleSystem(),
+              sausageDogSystem: new dogSysMod.CapytorioSausageDogSystem(),
+            }),
+            createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
+            createSausageDogRenderer: () => new dogRendererMod.CapytorioSausageDogRenderer(),
+          };
+          return loadedBundle;
+        }
+      )
       .catch((err) => {
         pendingBundlePromise = null;
         throw err;

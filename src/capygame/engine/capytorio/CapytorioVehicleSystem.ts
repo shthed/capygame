@@ -10,6 +10,7 @@ import {
   CAPYTORIO_FUEL_PRIORITY_ORDER,
   CAPYTORIO_TILE_SIZE,
   getCapytorioFuelEnergyMj,
+  getCapytorioItemStackSize,
   isCapytorioChemicalFuelItem,
   type CapytorioItemId,
 } from '../CapytorioData';
@@ -704,6 +705,108 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     if (!v || v.kind !== 'spidertron') return false;
     v.waypoints.length = 0;
     return true;
+  }
+
+  public insertFuel(vehicleId: number, itemId: CapytorioItemId, count: number): number {
+    if (!Number.isFinite(count) || count <= 0 || !isCapytorioChemicalFuelItem(itemId)) return 0;
+    const v = this.vehicleById.get(vehicleId);
+    if (!v) return 0;
+    const profile = VEHICLE_PROFILES[v.kind];
+    if (!profile.needsFuel || profile.fuelSlots <= 0) return 0;
+    const stackSize = Math.max(1, getCapytorioItemStackSize(itemId));
+    const maxCap = profile.fuelSlots * stackSize;
+    let used = 0;
+    for (const k in v.fuelInventory) {
+      used += v.fuelInventory[k as CapytorioItemId] ?? 0;
+    }
+    const toInsert = Math.min(Math.floor(count), Math.max(0, maxCap - used));
+    if (toInsert <= 0) return 0;
+    v.fuelInventory[itemId] = (v.fuelInventory[itemId] ?? 0) + toInsert;
+    return toInsert;
+  }
+
+  public insertAmmo(vehicleId: number, itemId: CapytorioItemId, count: number): number {
+    if (!Number.isFinite(count) || count <= 0) return 0;
+    const v = this.vehicleById.get(vehicleId);
+    if (!v) return 0;
+    const validForVehicle =
+      v.kind === 'car'
+        ? itemId === 'firearm_magazine' ||
+          itemId === 'piercing_rounds_magazine' ||
+          itemId === 'uranium_rounds_magazine'
+        : v.kind === 'tank'
+          ? itemId === 'cannon_shell' ||
+            itemId === 'flamethrower_ammo' ||
+            itemId === 'firearm_magazine' ||
+            itemId === 'piercing_rounds_magazine' ||
+            itemId === 'uranium_rounds_magazine'
+          : itemId === 'rocket';
+    if (!validForVehicle) return 0;
+    const cur = v.ammoInventory[itemId] ?? 0;
+    const maxCap = Math.max(100, getCapytorioItemStackSize(itemId) * 2);
+    const toInsert = Math.min(Math.floor(count), Math.max(0, maxCap - cur));
+    if (toInsert <= 0) return 0;
+    v.ammoInventory[itemId] = cur + toInsert;
+    return toInsert;
+  }
+
+  public addEquipment(
+    vehicleId: number,
+    itemId: CapytorioItemId,
+    gridX: number,
+    gridY: number
+  ): boolean {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v) return false;
+    return addVehicleEquipmentModule(v, itemId, gridX, gridY) !== null;
+  }
+
+  public removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null {
+    const v = this.vehicleById.get(vehicleId);
+    if (
+      !v ||
+      !Number.isInteger(equipmentIndex) ||
+      equipmentIndex < 0 ||
+      equipmentIndex >= v.equipmentModules.length
+    ) {
+      return null;
+    }
+    const [removed] = v.equipmentModules.splice(equipmentIndex, 1);
+    return removed ? removed.moduleId : null;
+  }
+
+  public getEquipmentStats(vehicleId: number): {
+    speedBonusMult: number;
+    roboportRadiusTiles: number;
+    roboportCount: number;
+    powerGenKw: number;
+    batteryCapKj: number;
+  } {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v) {
+      return {
+        speedBonusMult: 1.0,
+        roboportRadiusTiles: 0,
+        roboportCount: 0,
+        powerGenKw: 0,
+        batteryCapKj: 0,
+      };
+    }
+    computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
+    let roboportCount = 0;
+    for (let i = 0; i < v.equipmentModules.length; i++) {
+      const modId = v.equipmentModules[i].moduleId;
+      if (modId === 'personal_roboport_equipment' || modId === 'personal_roboport_mk2_equipment') {
+        roboportCount++;
+      }
+    }
+    return {
+      speedBonusMult: SCRATCH_STATS.speedMultiplier,
+      roboportRadiusTiles: SCRATCH_STATS.roboportRadiusTiles,
+      roboportCount,
+      powerGenKw: SCRATCH_STATS.powerGenKw,
+      batteryCapKj: Math.round(SCRATCH_STATS.batteryCapacityMj * 1000),
+    };
   }
 
   // =========================================================================

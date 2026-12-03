@@ -1422,6 +1422,25 @@ export const CapyGameView: React.FC = () => {
     | 'onRemoveModule'
     | 'onRepairMachine'
     | 'onApplyMapGen'
+    | 'onToggleRailElevatedLayer'
+    | 'onCancelRailPlanner'
+    | 'onSetTrainMode'
+    | 'onSetTrainGroup'
+    | 'onApplyTrainQuickPreset'
+    | 'onUpdateTrainSchedule'
+    | 'onAddTrainInterrupt'
+    | 'onRemoveTrainInterrupt'
+    | 'onRenameTrainStop'
+    | 'onSetTrainStopLimit'
+    | 'onSetCargoWagonSlotLimit'
+    | 'onEmbarkVehicle'
+    | 'onDisembarkVehicle'
+    | 'onSetVehicleAutoFire'
+    | 'onFireVehicleManual'
+    | 'onClearSpidertronWaypoints'
+    | 'onAddVehicleEquipment'
+    | 'onRemoveVehicleEquipment'
+    | 'onBoopShooNearestDog'
   >;
 
   const capytorioHudActions = useMemo<MemoizedCapytorioHudActions>(
@@ -1480,8 +1499,17 @@ export const CapyGameView: React.FC = () => {
       onRotateDir: () => {
         const snapBefore = managerRef.current?.getCapytorioSnapshot();
         const nextDir = managerRef.current?.rotateCapytorioDirection();
+        const snapAfter = managerRef.current?.getCapytorioSnapshot();
+        const isRailTool =
+          snapBefore?.selectedTool === 'rail' ||
+          snapBefore?.selectedTool === 'rail_ramp' ||
+          snapBefore?.selectedTool === 'rail_support' ||
+          snapBefore?.selectedTool === 'rail_signal' ||
+          snapBefore?.selectedTool === 'rail_chain_signal';
         if (snapBefore?.clipboard.toolState === 'paste') {
           showToast('Rotated blueprint 90°');
+        } else if (isRailTool && snapAfter) {
+          showToast(`Rail Heading ${snapAfter.railDir16}/16`);
         } else if (snapBefore?.inspectedMachine && nextDir !== undefined) {
           const dirNames = ['North', 'East', 'South', 'West'];
           const rt = getLoadedCapytorioRuntime();
@@ -1886,6 +1914,121 @@ export const CapyGameView: React.FC = () => {
               applied.preset !== 'custom' ? ` (${applied.preset.replace(/_/g, ' ')})` : ''
             }`
           );
+        }
+      },
+      onToggleRailElevatedLayer: () => {
+        const elevated =
+          managerRef.current?.getCapytorioController()?.toggleRailElevatedLayer() ?? false;
+        showToast(elevated ? 'Rail Layer: Elevated' : 'Rail Layer: Ground');
+      },
+      onCancelRailPlanner: () => {
+        managerRef.current?.getCapytorioController()?.cancelRailPlanner();
+      },
+      onSetTrainMode: (trainId, mode) => {
+        const ok = managerRef.current?.getCapytorioController()?.setTrainMode(trainId, mode);
+        if (ok) {
+          showToast(mode === 'automatic' ? 'Train set to Automatic' : 'Train set to Manual');
+        }
+      },
+      onSetTrainGroup: (trainId, groupName) => {
+        const ok = managerRef.current?.getCapytorioController()?.setTrainGroup(trainId, groupName);
+        if (ok) {
+          showToast(groupName ? `Train assigned to group "${groupName}"` : 'Train left group');
+        }
+      },
+      onApplyTrainQuickPreset: (trainId, preset, stationA, stationB) => {
+        const ok = managerRef.current
+          ?.getCapytorioController()
+          ?.applyTrainQuickPreset(trainId, preset, stationA, stationB);
+        if (ok) {
+          showToast(
+            preset === 'load_unload'
+              ? 'Applied Load Full -> Unload Empty schedule'
+              : 'Added Fuel < 10 Refuel Interrupt'
+          );
+        }
+      },
+      onUpdateTrainSchedule: (trainId, schedule) => {
+        managerRef.current?.getCapytorioController()?.updateTrainSchedule(trainId, schedule);
+      },
+      onAddTrainInterrupt: (trainId, interrupt) => {
+        const ok = managerRef.current
+          ?.getCapytorioController()
+          ?.addTrainInterrupt(trainId, interrupt);
+        if (ok) {
+          showToast(`Added interrupt: ${interrupt.name}`);
+        }
+      },
+      onRemoveTrainInterrupt: (trainId, interruptId) => {
+        managerRef.current?.getCapytorioController()?.removeTrainInterrupt(trainId, interruptId);
+      },
+      onRenameTrainStop: (stopId, name) => {
+        const ok = managerRef.current?.getCapytorioController()?.renameTrainStop(stopId, name);
+        if (ok) {
+          showToast(`Renamed train stop to "${name}"`);
+        }
+      },
+      onSetTrainStopLimit: (stopId, limit) => {
+        managerRef.current?.getCapytorioController()?.setTrainStopLimit(stopId, limit);
+      },
+      onSetCargoWagonSlotLimit: (trainId, carId, limit) => {
+        managerRef.current
+          ?.getCapytorioController()
+          ?.setCargoWagonSlotLimit(trainId, carId, limit);
+      },
+      onEmbarkVehicle: (vehicleId) => {
+        const ok = managerRef.current?.getCapytorioController()?.embarkVehicle(vehicleId);
+        if (ok) {
+          showToast('Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit');
+        } else {
+          showToast('Move closer to board vehicle');
+        }
+      },
+      onDisembarkVehicle: () => {
+        const ok = managerRef.current?.getCapytorioController()?.disembarkVehicle();
+        if (ok) {
+          showToast('Disembarked onto dry ground');
+        }
+      },
+      onSetVehicleAutoFire: (vehicleId, enabled) => {
+        const ok = managerRef.current
+          ?.getCapytorioController()
+          ?.setVehicleAutoFire(vehicleId, enabled);
+        if (ok) {
+          showToast(enabled ? 'Vehicle Auto-Fire ON' : 'Vehicle Auto-Fire OFF');
+        }
+      },
+      onFireVehicleManual: () => {
+        managerRef.current?.getCapytorioController()?.fireVehicleManual();
+      },
+      onClearSpidertronWaypoints: (vehicleId) => {
+        const ok = managerRef.current
+          ?.getCapytorioController()
+          ?.clearSpidertronWaypoints(vehicleId);
+        if (ok) {
+          showToast('Cleared Spidertron waypoints');
+        }
+      },
+      onAddVehicleEquipment: (vehicleId, itemId, gx, gy) => {
+        const ok = managerRef.current
+          ?.getCapytorioController()
+          ?.addVehicleEquipment(vehicleId, itemId, gx, gy);
+        if (ok) {
+          showToast(`Installed ${itemId.replace(/_/g, ' ')}`);
+        }
+      },
+      onRemoveVehicleEquipment: (vehicleId, idx) => {
+        const removed = managerRef.current
+          ?.getCapytorioController()
+          ?.removeVehicleEquipment(vehicleId, idx);
+        if (removed) {
+          showToast(`Removed ${removed.replace(/_/g, ' ')} to pocket`);
+        }
+      },
+      onBoopShooNearestDog: (targetDogId) => {
+        const ok = managerRef.current?.getCapytorioController()?.boopShooNearestDog(targetDogId);
+        if (ok) {
+          showToast('Boop! Shooed Sausage Dog');
         }
       },
     }),
@@ -2739,13 +2882,34 @@ export const CapyGameView: React.FC = () => {
                   managerRef.current.landAirFlightUfo();
                 }
               } else {
-                const clipActiveNow =
-                  inCapytorioActive &&
-                  managerRef.current.getCapytorioSnapshot()?.clipboard.toolState !== 'off';
-                if (clipActiveNow) {
+                const spaceCapSnap = inCapytorioActive
+                  ? managerRef.current.getCapytorioSnapshot()
+                  : null;
+                if (spaceCapSnap?.embarkedVehicle) {
                   e.preventDefault();
+                  const ctrl = managerRef.current.getCapytorioController();
+                  ctrl?.setVehicleFireHeld(true);
+                  if (!e.repeat) {
+                    ctrl?.fireVehicleManual();
+                  }
+                } else if (spaceCapSnap?.nearestBoopDog) {
+                  e.preventDefault();
+                  if (!e.repeat) {
+                    const booped =
+                      managerRef.current.getCapytorioController()?.boopShooNearestDog() ?? false;
+                    if (booped) {
+                      showToast('Boop! Shooed Sausage Dog');
+                    }
+                  }
                 } else {
-                  managerRef.current.isJumping = true;
+                  const clipActiveNow =
+                    inCapytorioActive &&
+                    spaceCapSnap?.clipboard.toolState !== 'off';
+                  if (clipActiveNow) {
+                    e.preventDefault();
+                  } else {
+                    managerRef.current.isJumping = true;
+                  }
                 }
               }
             }
@@ -2831,6 +2995,24 @@ export const CapyGameView: React.FC = () => {
             if (res.message) showToast(res.message);
             return;
           }
+          if (
+            key === 'enter' &&
+            !e.repeat &&
+            curCapytorioSnap?.clipboard.toolState !== 'paste'
+          ) {
+            const wasEmbarked = Boolean(curCapytorioSnap?.embarkedVehicle);
+            const toggled =
+              managerRef.current.getCapytorioController()?.toggleVehicleEmbark() ?? false;
+            if (toggled) {
+              e.preventDefault();
+              showToast(
+                wasEmbarked
+                  ? 'Disembarked onto dry ground'
+                  : 'Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit'
+              );
+              return;
+            }
+          }
           if ((e.ctrlKey || e.metaKey) && !e.repeat && (key === 'c' || key === 'x' || key === 'v')) {
             e.preventDefault();
             const curClip = curCapytorioSnap?.clipboard;
@@ -2864,9 +3046,18 @@ export const CapyGameView: React.FC = () => {
           } else if (key === 'r' && !e.repeat) {
             const snapBefore = curCapytorioSnap;
             const curClip = snapBefore?.clipboard;
+            const isRailTool =
+              snapBefore?.selectedTool === 'rail' ||
+              snapBefore?.selectedTool === 'rail_ramp' ||
+              snapBefore?.selectedTool === 'rail_support' ||
+              snapBefore?.selectedTool === 'rail_signal' ||
+              snapBefore?.selectedTool === 'rail_chain_signal';
             const nextDir = managerRef.current.rotateCapytorioDirection(e.shiftKey);
+            const snapAfter = managerRef.current.getCapytorioSnapshot();
             if (curClip?.toolState === 'paste') {
               showToast(e.shiftKey ? 'Rotated blueprint 90° CCW' : 'Rotated blueprint 90° CW');
+            } else if (isRailTool && snapAfter) {
+              showToast(`Rail Heading ${snapAfter.railDir16}/16`);
             } else if (snapBefore?.inspectedMachine) {
               const dirNames = ['North', 'East', 'South', 'West'];
               const mSpec = capyRt?.CAPYTORIO_MACHINE_SPECS[snapBefore.inspectedMachine.type];
@@ -3017,6 +3208,7 @@ export const CapyGameView: React.FC = () => {
           }
           setFreeMouselookActive(false);
           managerRef.current.cancelBuildingPlacementGhost();
+          managerRef.current.getCapytorioController()?.cancelRailPlanner();
           if (
             managerRef.current.getCapytorioSnapshot() &&
             managerRef.current.getCapytorioSnapshot()!.clipboard.toolState !== 'off'
@@ -3078,6 +3270,7 @@ export const CapyGameView: React.FC = () => {
         if (key === ' ') {
           isSpaceHeldRef.current = false;
           managerRef.current.isJumping = false;
+          managerRef.current.getCapytorioController()?.setVehicleFireHeld(false);
         }
       };
 
@@ -7313,6 +7506,24 @@ export const CapyGameView: React.FC = () => {
                 nextFreeBuild
                   ? 'Free Build Mode ON — craft & place any item freely'
                   : 'Free Build Mode OFF — normal crafting & tech rules restored'
+              );
+            }}
+            onSetCapytorioPeacefulSausageDogs={(enabled) => {
+              updateGameSettings({ capytorioPeacefulSausageDogs: enabled });
+              managerRef.current?.getCapytorioController()?.setPeacefulSausageDogs(enabled);
+              showToast(
+                enabled
+                  ? 'Peaceful Sausage Dogs ON — active pups scamper home to sleep'
+                  : 'Peaceful Sausage Dogs OFF — wild Kennels active outside safe zone'
+              );
+            }}
+            onSpawnCapytorioTestRaid={() => {
+              const count =
+                managerRef.current?.getCapytorioController()?.spawnTestSausageDogRaid() ?? 0;
+              showToast(
+                count > 0
+                  ? `Spawned ${count} playful Sausage Dog${count === 1 ? '' : 's'} nearby`
+                  : 'Enable Free Build Mode in Capytorio to spawn a test raid'
               );
             }}
             onSetCapytorioAutoCollectChests={(nextAutoCollect) => {

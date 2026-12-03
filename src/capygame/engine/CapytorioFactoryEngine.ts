@@ -56,12 +56,17 @@ import {
   isCapytorioFluidId,
   isCapytorioFuelGenerator,
   isCapytorioFunctionalInserter,
+  isCapytorioGateVariant,
   isCapytorioHeatPipeToolId,
   isCapytorioMachineFuelBufferItem,
   isCapytorioPipeToolId,
+  isCapytorioRailStructureVariant,
   isCapytorioReplaceableChestVariant,
   isCapytorioResearchLab,
+  isCapytorioRollingStockVariant,
   isCapytorioStorageChest,
+  isCapytorioTurretVariant,
+  isCapytorioVehicleVariant,
   type CapytorioDirection,
   type CapytorioFluidId,
   type CapytorioItemId,
@@ -107,13 +112,35 @@ import {
   type SelectorCombinatorConfig,
 } from './capytorio/CapytorioCircuitNetwork';
 import type {
+  CapytorioCargoExtractResult,
+  CapytorioFluidTransferResult,
+  CapytorioParkedLocomotiveMatch,
+  CapytorioParkedWagonMatch,
   CapytorioRailNetworkHandle,
+  CapytorioRailNetworkSnapshot,
   CapytorioRailPlannerHandle,
+  CapytorioRailPlannerPreview,
+  CapytorioRailSegmentKind,
+  CapytorioRailSignalState,
+  CapytorioRailStepContext,
   CapytorioRailsSerializedData,
+  CapytorioRollingStockCarState,
+  CapytorioRollingStockKind,
+  CapytorioTrainState,
+  CapytorioTrainStopState,
+  CapytorioVehicleKind,
+  CapytorioVehicleState,
+  CapytorioVehicleStepContext,
   CapytorioVehicleSystemHandle,
+  CapytorioVehicleSystemSnapshot,
   CapytorioVehiclesSerializedData,
 } from './capytorio/CapytorioRailContracts';
 import type {
+  CapytorioDogBeltTarget,
+  CapytorioDogBoopResult,
+  CapytorioDogStepContext,
+  CapytorioSausageDogKennelState,
+  CapytorioSausageDogSnapshot,
   CapytorioSausageDogSystemHandle,
   CapytorioSausageDogsSerializedData,
 } from './capytorio/CapytorioDogContracts';
@@ -489,6 +516,14 @@ export interface CapytorioMachine {
   depleted?: boolean;
   markedForDeconstruction?: boolean;
   markedUpgradeVariant?: CapytorioItemId | null;
+  gateOpen01?: number;
+  turretAimYaw?: number;
+  turretCooldownSec?: number;
+  turretFiringTimer?: number;
+  turretTargetDogId?: number | null;
+  turretShooCount?: number;
+  turretMagShotsLeft?: number;
+  tileKeyCached?: string;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
   beltItems: CapytorioBeltItem[];
@@ -683,7 +718,23 @@ export type CapytorioTileInspectionKind =
   | 'tree'
   | 'spilled'
   | 'beacon'
-  | 'terrain';
+  | 'terrain'
+  | 'train'
+  | 'vehicle'
+  | 'train_stop'
+  | 'rail_signal'
+  | 'kennel';
+
+export interface CapytorioInspectedTurretSummary {
+  kind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret';
+  ammoItem: CapytorioItemId | null;
+  ammoCount: number;
+  fluidId: CapytorioFluidId | null;
+  fluidAmount: number;
+  powerOk: boolean;
+  shooCount: number;
+  rangeTiles: number;
+}
 
 export interface CapytorioTileInspection {
   gx: number;
@@ -693,6 +744,12 @@ export interface CapytorioTileInspection {
   title: string;
   subtitle: string;
   machine: CapytorioInspectedMachineDetail | null;
+  train?: CapytorioTrainState | null;
+  vehicle?: CapytorioVehicleState | null;
+  trainStop?: CapytorioTrainStopState | null;
+  railSignal?: CapytorioRailSignalState | null;
+  kennel?: CapytorioSausageDogKennelState | null;
+  turret?: CapytorioInspectedTurretSummary | null;
   resource: {
     id: CapytorioItemId;
     name: string;
@@ -813,9 +870,22 @@ export interface CapytorioTileDelta {
   after: CapytorioMachineUndoSnapshot | null;
 }
 
+export interface CapytorioRailUndoDelta {
+  entityKind: 'rail' | 'ramp' | 'support';
+  action: 'place' | 'remove';
+  gx: number;
+  gz: number;
+  dir16: number;
+  elevated: boolean;
+  railKind?: CapytorioRailSegmentKind;
+  curveEndDir16?: number;
+  consumedPocket: boolean;
+}
+
 export interface CapytorioHistoryEntry {
   label: string;
   deltas: CapytorioTileDelta[];
+  railDeltas?: CapytorioRailUndoDelta[];
 }
 
 export interface CapytorioUiSnapshot {
@@ -926,6 +996,17 @@ export interface CapytorioUiSnapshot {
     progress: number;
     isIntermediate: boolean;
   }>;
+  railDir16: number;
+  railElevatedLayer: boolean;
+  railElevatedUnlocked: boolean;
+  hasRailPlannerPreview: boolean;
+  peacefulSausageDogs: boolean;
+  railNetwork: CapytorioRailNetworkSnapshot | null;
+  vehicleSystem: CapytorioVehicleSystemSnapshot | null;
+  sausageDogs: CapytorioSausageDogSnapshot | null;
+  embarkedVehicle: CapytorioVehicleState | null;
+  nearestBoopDog: { dogId: number; distTiles: number; lx: number; lz: number } | null;
+  allTrainStops: ReadonlyArray<{ id: number; name: string; trainLimit: number }>;
 }
 
 export interface CapytorioStepCallbacks {
@@ -940,6 +1021,18 @@ export interface CapytorioStepCallbacks {
   onMilestoneCompleted?: (id: string, label: string, rewardCoins: number) => void;
   onCraftQueueCompleted?: (itemId: CapytorioItemId, count: number) => void;
   onScoreChanged?: (score: number) => void;
+  onTrainBoopHero?: (pushX: number, pushZ: number, trainId: number) => void;
+  onTrainWhistle?: (lx: number, lz: number) => void;
+  onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
+  onTurretFire?: (
+    kind: 'physical' | 'laser' | 'fire' | 'explosion',
+    lx: number,
+    lz: number
+  ) => void;
+  onDogHopNipHero?: (dogId: number, lx: number, lz: number) => void;
+  onDogYip?: (lx: number, lz: number) => void;
+  onDogTunnelWhoosh?: (lx: number, lz: number) => void;
+  onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
 }
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
@@ -1229,6 +1322,8 @@ export class CapytorioFactoryEngine {
   public hoveredGz = 0;
   public inspectedKey: string | null = null;
   public inspectedTile: { gx: number; gz: number } | null = null;
+  public inspectedTrainId: number | null = null;
+  public inspectedVehicleId: number | null = null;
 
   // Alt-Mode 3D overlay toggle (defaults ON so factories are readable immediately)
   public altModeEnabled = true;
@@ -1255,7 +1350,11 @@ export class CapytorioFactoryEngine {
   // Full building action Undo / Redo history stack
   private undoStack: CapytorioHistoryEntry[] = [];
   private redoStack: CapytorioHistoryEntry[] = [];
-  private activeHistoryBatch: { label: string; deltas: CapytorioTileDelta[] } | null = null;
+  private activeHistoryBatch: {
+    label: string;
+    deltas: CapytorioTileDelta[];
+    railDeltas: CapytorioRailUndoDelta[];
+  } | null = null;
   private isReplayingHistory = false;
   public lastRotatedBeltKey: string | null = null;
 
@@ -1270,6 +1369,16 @@ export class CapytorioFactoryEngine {
   public railPlanner: CapytorioRailPlannerHandle | null = null;
   public vehicleSystem: CapytorioVehicleSystemHandle | null = null;
   public sausageDogSystem: CapytorioSausageDogSystemHandle | null = null;
+  public railDir16 = 4;
+  public railElevatedLayer = false;
+  public activeRailPlannerPreview: CapytorioRailPlannerPreview | null = null;
+  public showRailSignalBlocks = false;
+  private heroLx = 0;
+  private heroLz = 0;
+  private vehicleMoveX = 0;
+  private vehicleMoveZ = 0;
+  private vehicleFireHeld = false;
+  private activeStepCallbacks?: CapytorioStepCallbacks;
   private stashedRailsData: CapytorioRailsSerializedData | null = null;
   private stashedVehiclesData: CapytorioVehiclesSerializedData | null = null;
   private stashedSausageDogsData: CapytorioSausageDogsSerializedData | null = null;
@@ -1349,8 +1458,15 @@ export class CapytorioFactoryEngine {
     armLocalZ: 1.45,
     jawClamped: false,
   };
-  private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number =>
-    this.computeMachineModuleModifiers(m as CapytorioMachine, _moduleModScratch).powerMult;
+  private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number => {
+    const cm = m as CapytorioMachine;
+    const baseMult = this.computeMachineModuleModifiers(cm, _moduleModScratch).powerMult;
+    if (cm.variantItemId === 'laser_turret' && (cm.turretFiringTimer ?? 0) > 0) {
+      // 24 kW idle + 800 kW firing burst = 824 kW (824 / 24 = 34.3333x)
+      return baseMult * 34.3333;
+    }
+    return baseMult;
+  };
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
     isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
   private readonly machineByIdMap = new Map<number, CapytorioMachine>();
@@ -1397,10 +1513,69 @@ export class CapytorioFactoryEngine {
   private lastMilestoneActiveGenerators = -1;
   private spilledSeparationDirty = false;
 
-  // Cached zero-allocation subsystem host adapters
+  // Cached zero-allocation subsystem host adapters & Milestone 2/3 step contexts
   private readonly craftingQueueHost: CapytorioCraftingQueueHost;
   private readonly blueprintHost: CapytorioBlueprintHost;
   private readonly serializerHost: CapytorioSerializerHost;
+  private readonly railStepCtx: CapytorioRailStepContext;
+  private readonly vehicleStepCtx: CapytorioVehicleStepContext;
+  private readonly dogStepCtx: CapytorioDogStepContext;
+  private readonly srcCargoWagonScratch: CapytorioParkedWagonMatch = {
+    train: null as unknown as CapytorioTrainState,
+    car: null as unknown as CapytorioRollingStockCarState,
+  };
+  private readonly dstCargoWagonScratch: CapytorioParkedWagonMatch = {
+    train: null as unknown as CapytorioTrainState,
+    car: null as unknown as CapytorioRollingStockCarState,
+  };
+  private readonly dstLocoScratch: CapytorioParkedLocomotiveMatch = { trainId: 0, carId: 0 };
+  private readonly cargoExtractScratch: CapytorioCargoExtractResult = {
+    itemId: 'iron_ore',
+    count: 0,
+  };
+  private readonly fluidWagonScratch: CapytorioParkedWagonMatch = {
+    train: null as unknown as CapytorioTrainState,
+    car: null as unknown as CapytorioRollingStockCarState,
+  };
+  private readonly fluidTransferScratch: CapytorioFluidTransferResult = {
+    fluidId: null,
+    transferred: 0,
+    temperatureC: 15,
+  };
+  private readonly railCircuitRecordScratch: Record<string, number> = Object.create(null);
+  private readonly railCircuitKeysScratch: string[] = [];
+  private readonly railCircuitSeenRedNets: number[] = [];
+  private readonly railCircuitSeenGreenNets: number[] = [];
+  private readonly vehicleDogTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
+  private readonly dogBoopNearestScratch = { dogId: 0, distTiles: 0, lx: 0, lz: 0 };
+  private readonly dogNearbyTargetScratch: {
+    lx: number;
+    lz: number;
+    gx: number;
+    gz: number;
+    kind: 'belt' | 'spilled';
+  } = { lx: 0, lz: 0, gx: 0, gz: 0, kind: 'belt' };
+  private readonly dogBeltInfoScratch: CapytorioDogBeltTarget = {
+    gx: 0,
+    gz: 0,
+    machineId: 0,
+    kind: 'belt',
+    dir: 0,
+    variantItemId: 'transport_belt',
+    hasItem: false,
+    beltSpeedMetersPerSec: 4.125,
+  };
+  private readonly dogTunnelExitScratch = {
+    machineId: 0,
+    gx: 0,
+    gz: 0,
+    speedMetersPerSec: 4.125,
+  };
+  private readonly dogSplitterOutScratch: {
+    gx: number;
+    gz: number;
+    dir: CapytorioDirection;
+  } = { gx: 0, gz: 0, dir: 0 };
 
   constructor(
     initialState?: CapytorioSerializedState | null,
@@ -1619,6 +1794,7 @@ export class CapytorioFactoryEngine {
       getMapGenConfig: () => this.getMapGenConfig(),
       setMapGenConfig: (cfg) => {
         this.mapGenConfig = setActiveCapytorioMapGen(cfg);
+        this.syncSausageDogMapGenConfig();
       },
       serializeRails: () =>
         this.railNetwork ? this.railNetwork.serialize() : (this.stashedRailsData ?? undefined),
@@ -1666,12 +1842,564 @@ export class CapytorioFactoryEngine {
       },
     };
 
+    // Pre-allocate zero-allocation step contexts for Railways, Vehicles, and Sausage Dogs
+    this.railStepCtx = {
+      heroLx: 0,
+      heroLz: 0,
+      heroInVehicle: false,
+      onTrainBoopHero: (pushX, pushZ, trainId) => {
+        this.activeStepCallbacks?.onTrainBoopHero?.(pushX, pushZ, trainId);
+      },
+      onTrainWhistle: (lx, lz) => {
+        this.activeStepCallbacks?.onTrainWhistle?.(lx, lz);
+      },
+      getCircuitSignalsForStop: (stopId) => {
+        const rn = this.railNetwork;
+        if (!rn) return null;
+        const stops = rn.getAllTrainStops();
+        for (let i = 0; i < stops.length; i++) {
+          const st = stops[i];
+          if (st.id === stopId) {
+            return this.readAdjacentCircuitSignalsIntoScratch(st.gx, st.gz);
+          }
+        }
+        return null;
+      },
+      getCircuitSignalsForSignal: (signalId) => {
+        const rn = this.railNetwork;
+        if (!rn) return null;
+        const sigs = rn.getAllSignals();
+        for (let i = 0; i < sigs.length; i++) {
+          const sg = sigs[i];
+          if (sg.id === signalId) {
+            return this.readAdjacentCircuitSignalsIntoScratch(sg.gx, sg.gz);
+          }
+        }
+        return null;
+      },
+    };
+
+    this.vehicleStepCtx = {
+      moveX: 0,
+      moveZ: 0,
+      fireHeld: false,
+      freeBuildMode: false,
+      isTileWater: this.isTileWaterFn,
+      isTileSolidBuilding: (gx, gz) => this.isTileSolidForVehicles(gx, gz),
+      hasTreeAt: (gx, gz) => this.hasTreeAt(gx, gz),
+      harvestTreeAt: (gx, gz) => this.harvestTreeAtForVehicle(gx, gz),
+      findNearestDogTarget: (lx, lz, maxRangeMeters) => {
+        const ds = this.sausageDogSystem;
+        if (!ds) return null;
+        const found = ds.getNearestDogForBoop(
+          lx,
+          lz,
+          maxRangeMeters / CAPYTORIO_TILE_SIZE,
+          this.dogBoopNearestScratch
+        );
+        if (!found) return null;
+        this.vehicleDogTargetScratch.dogId = found.dogId;
+        this.vehicleDogTargetScratch.lx = found.lx;
+        this.vehicleDogTargetScratch.lz = found.lz;
+        this.vehicleDogTargetScratch.distMeters = found.distTiles * CAPYTORIO_TILE_SIZE;
+        return this.vehicleDogTargetScratch;
+      },
+      onWeaponFire: (
+        vehicleId,
+        _vehicleKind,
+        targetDogId,
+        targetLx,
+        targetLz,
+        rawDamage,
+        damageType,
+        splashRadiusMeters
+      ) => {
+        const veh = this.vehicleSystem?.getVehicleById(vehicleId);
+        const startLx = veh ? veh.lx : targetLx;
+        const startLz = veh ? veh.lz : targetLz;
+        const ds = this.sausageDogSystem;
+        if (ds) {
+          if (targetDogId !== null) {
+            ds.applyTurretDamage(targetDogId, rawDamage, damageType, this.dogStepCtx);
+          }
+          if (splashRadiusMeters > 0) {
+            const rSq = splashRadiusMeters * splashRadiusMeters;
+            const dogs = ds.getActiveDogs();
+            for (let di = 0; di < dogs.length; di++) {
+              const d = dogs[di];
+              if (d.id === targetDogId || d.state === 'sleeping' || d.state === 'underground') continue;
+              const dx = d.lx - targetLx;
+              const dz = d.lz - targetLz;
+              if (dx * dx + dz * dz <= rSq) {
+                ds.applyTurretDamage(d.id, rawDamage * 0.5, damageType, this.dogStepCtx);
+              }
+            }
+          }
+          const vfxKind = damageType === 'fire' ? 'flame' : damageType === 'explosion' ? 'boop' : 'muzzle';
+          const vfxColor =
+            damageType === 'fire' ? 0xf97316 : damageType === 'explosion' ? 0xfacc15 : 0xfde047;
+          ds.recordTurretVfx(vfxKind, startLx, 1.3, startLz, targetLx, 0.7, targetLz, 0.18, vfxColor, 1.2);
+        }
+        this.activeStepCallbacks?.onTurretFire?.(damageType, startLx, startLz);
+      },
+      onVehicleHorn: (lx, lz, kind) => {
+        this.activeStepCallbacks?.onVehicleHorn?.(lx, lz, kind);
+      },
+      onVehicleRoboportPulse: (vehicleId, lx, lz, radiusTiles) => {
+        this.handleVehicleRoboportPulse(vehicleId, lx, lz, radiusTiles);
+      },
+    };
+
+    this.dogStepCtx = {
+      heroLx: 0,
+      heroLz: 0,
+      heroInVehicle: false,
+      factoryActivityScore: 0,
+      isTileWater: this.isTileWaterFn,
+      isTileSolidForDogs: (gx, gz) => this.isTileSolidForDogs(gx, gz),
+      findNearestOrangeSource: (lx, lz, maxDistMeters, out) => {
+        if (this.spilledItems.length === 0) return false;
+        const maxDistSq = maxDistMeters * maxDistMeters;
+        let bestDistSq = maxDistSq;
+        let found = false;
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          const sp = this.spilledItems[i];
+          if (sp.isProtectedRecovery) continue;
+          if (sp.item !== 'orange' && (sp.item as string) !== 'fresh_orange') continue;
+          const dx = sp.lx - lx;
+          const dz = sp.lz - lz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            out.lx = sp.lx;
+            out.lz = sp.lz;
+            out.itemId = sp.item;
+            found = true;
+          }
+        }
+        return found;
+      },
+      findNearbyBeltOrItemTarget: (lx, lz, searchRadiusTiles) =>
+        this.findNearbyBeltOrItemTargetForDog(lx, lz, searchRadiusTiles),
+      tryStealBeltOrSpilledItemAt: (gx, gz) => this.tryStealBeltOrSpilledItemForDog(gx, gz),
+      getBeltTileInfo: (gx, gz) => this.getBeltTileInfoForDog(gx, gz),
+      findPairedTunnelExit: (entryGx, entryGz, dir, variantItemId) =>
+        this.findPairedTunnelExitForDog(entryGx, entryGz, dir, variantItemId),
+      isTunnelMachineAlive: (machineId) => {
+        const m = this.machineByIdMap.get(machineId);
+        return Boolean(m && m.type === 'tunnel');
+      },
+      resolveSplitterOutputTile: (splitterMachineId) =>
+        this.resolveSplitterOutputTileForDog(splitterMachineId),
+      spawnProtectedRecoveryItem: (itemId, lx, lz) =>
+        this.spawnProtectedRecoveryItem(itemId, lx, lz),
+      onDogHopNipHero: (dogId, lx, lz) => {
+        this.activeStepCallbacks?.onDogHopNipHero?.(dogId, lx, lz);
+      },
+      onDogYip: (lx, lz) => {
+        this.activeStepCallbacks?.onDogYip?.(lx, lz);
+      },
+      onDogTunnelWhoosh: (lx, lz) => {
+        this.activeStepCallbacks?.onDogTunnelWhoosh?.(lx, lz);
+      },
+      onDogBoopPop: (lx, lz, poppedCount) => {
+        this.activeStepCallbacks?.onDogBoopPop?.(lx, lz, poppedCount);
+      },
+    };
+
     if (initialState && initialState.version === 7) {
       this.hydrate(initialState);
     } else {
       this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
       this.resetToBlankStarterField();
     }
+  }
+
+  private syncSausageDogMapGenConfig(): void {
+    const cfg = this.mapGenConfig;
+    this.sausageDogSystem?.setMapGenConfig(
+      cfg.seed,
+      cfg.startingArea,
+      cfg.sausageDogKennelFrequency ?? 1.0,
+      Boolean(cfg.peacefulSausageDogs)
+    );
+  }
+
+  public setHeroRuntimeState(lx: number, lz: number): void {
+    if (Number.isFinite(lx)) this.heroLx = lx;
+    if (Number.isFinite(lz)) this.heroLz = lz;
+  }
+
+  public setVehicleDriveInput(moveX: number, moveZ: number, fireHeld: boolean): void {
+    this.vehicleMoveX = Number.isFinite(moveX) ? moveX : 0;
+    this.vehicleMoveZ = Number.isFinite(moveZ) ? moveZ : 0;
+    this.vehicleFireHeld = Boolean(fireHeld);
+  }
+
+  public setPeacefulSausageDogs(peaceful: boolean): void {
+    const next = Boolean(peaceful);
+    this.mapGenConfig = setActiveCapytorioMapGen({ ...this.mapGenConfig, peacefulSausageDogs: next });
+    this.sausageDogSystem?.setPeacefulMode(next);
+  }
+
+  private readAdjacentCircuitSignalsIntoScratch(
+    gx: number,
+    gz: number
+  ): Readonly<Record<string, number>> | null {
+    const keys = this.railCircuitKeysScratch;
+    const rec = this.railCircuitRecordScratch;
+    for (let i = 0; i < keys.length; i++) {
+      delete rec[keys[i]];
+    }
+    keys.length = 0;
+    this.railCircuitSeenRedNets.length = 0;
+    this.railCircuitSeenGreenNets.length = 0;
+
+    let hasCircuitNeighbor = false;
+    const machines = this.machineStepList;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (Math.abs(m.gx - gx) > 2 || Math.abs(m.gz - gz) > 2) continue;
+
+      const redNet = this.circuitNetwork.getNetworkIdForMachine(m.id, 'red');
+      if (redNet > 0) {
+        hasCircuitNeighbor = true;
+        let seen = false;
+        for (let r = 0; r < this.railCircuitSeenRedNets.length; r++) {
+          if (this.railCircuitSeenRedNets[r] === redNet) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          this.railCircuitSeenRedNets.push(redNet);
+          this.circuitNetwork.accumulateNetworkSignalsToRecord(redNet, 'red', rec, keys);
+        }
+      }
+
+      const greenNet = this.circuitNetwork.getNetworkIdForMachine(m.id, 'green');
+      if (greenNet > 0) {
+        hasCircuitNeighbor = true;
+        let seen = false;
+        for (let g = 0; g < this.railCircuitSeenGreenNets.length; g++) {
+          if (this.railCircuitSeenGreenNets[g] === greenNet) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          this.railCircuitSeenGreenNets.push(greenNet);
+          this.circuitNetwork.accumulateNetworkSignalsToRecord(greenNet, 'green', rec, keys);
+        }
+      }
+
+      if (
+        redNet === 0 &&
+        greenNet === 0 &&
+        m.variantItemId === 'constant_combinator' &&
+        m.constantConfig?.enabled
+      ) {
+        hasCircuitNeighbor = true;
+        const sigs = m.constantConfig.signals;
+        for (let s = 0; s < sigs.length; s++) {
+          const entry = sigs[s];
+          const val = entry.count | 0;
+          if (!entry.signal || val === 0) continue;
+          const prev = rec[entry.signal];
+          if (prev === undefined) {
+            rec[entry.signal] = val;
+            keys.push(entry.signal);
+          } else {
+            rec[entry.signal] = (prev + val) | 0;
+          }
+        }
+      }
+    }
+
+    return hasCircuitNeighbor ? rec : null;
+  }
+
+  private handleVehicleRoboportPulse(
+    vehicleId: number,
+    lx: number,
+    lz: number,
+    radiusTiles: number
+  ): void {
+    if (!Number.isFinite(radiusTiles) || radiusTiles <= 0) return;
+    const veh = this.vehicleSystem?.getVehicleById(vehicleId);
+    if (!veh) return;
+    const centerGx = lx / CAPYTORIO_TILE_SIZE;
+    const centerGz = lz / CAPYTORIO_TILE_SIZE;
+    const rSq = radiusTiles * radiusTiles;
+    let opsRemaining = 4;
+
+    // 1. Construct pending ghosts within roboport radius (borrowing from Spidertron trunk first)
+    const ghosts = this.botNetwork.pendingGhosts;
+    for (let g = ghosts.length - 1; g >= 0 && opsRemaining > 0; g--) {
+      const ghost = ghosts[g];
+      const dx = ghost.gx - centerGx;
+      const dz = ghost.gz - centerGz;
+      if (dx * dx + dz * dz > rSq) continue;
+
+      const itemId = ghost.toolId as CapytorioItemId;
+      let borrowedFromTrunk = false;
+      if (!this.freeBuildMode && (veh.trunkInventory[itemId] ?? 0) >= 1) {
+        const nextTrunk = (veh.trunkInventory[itemId] ?? 1) - 1;
+        if (nextTrunk <= 0) delete veh.trunkInventory[itemId];
+        else veh.trunkInventory[itemId] = nextTrunk;
+        this.addPocketItem(itemId, 1);
+        borrowedFromTrunk = true;
+      }
+      if (this.freeBuildMode || this.getPocketItemCount(itemId) >= 1) {
+        const res = this.placeMachine(ghost.toolId, ghost.gx, ghost.gz, ghost.dir, ghost.recipeId);
+        if (res.ok) {
+          ghosts.splice(g, 1);
+          opsRemaining--;
+          continue;
+        }
+      }
+      if (borrowedFromTrunk) {
+        this.consumePocketItem(itemId, 1);
+        veh.trunkInventory[itemId] = (veh.trunkInventory[itemId] ?? 0) + 1;
+      }
+    }
+
+    if (opsRemaining <= 0) return;
+
+    // 2. Fulfill marked deconstructions, upgrades, and repairs within radius
+    const machines = this.machineStepList;
+    for (let i = 0; i < machines.length && opsRemaining > 0; i++) {
+      const m = machines[i];
+      const dx = m.gx - centerGx;
+      const dz = m.gz - centerGz;
+      if (dx * dx + dz * dz > rSq) continue;
+
+      if (m.markedForDeconstruction) {
+        m.markedForDeconstruction = false;
+        if (this.demolishAt(m.gx, m.gz) !== null) {
+          opsRemaining--;
+        }
+        continue;
+      }
+
+      if (m.markedUpgradeVariant) {
+        const toVariant = m.markedUpgradeVariant;
+        let borrowedFromTrunk = false;
+        if (!this.freeBuildMode && (veh.trunkInventory[toVariant] ?? 0) >= 1) {
+          const nextTrunk = (veh.trunkInventory[toVariant] ?? 1) - 1;
+          if (nextTrunk <= 0) delete veh.trunkInventory[toVariant];
+          else veh.trunkInventory[toVariant] = nextTrunk;
+          this.addPocketItem(toVariant, 1);
+          borrowedFromTrunk = true;
+        }
+        if (this.freeBuildMode || this.getPocketItemCount(toVariant) >= 1) {
+          const mgx = m.gx;
+          const mgz = m.gz;
+          const mdir = m.dir;
+          const mrec = m.recipeId;
+          m.markedUpgradeVariant = null;
+          let upgraded = false;
+          if (this.canFastReplaceChestAt(mgx, mgz, toVariant)) {
+            upgraded = this.placeMachine(toVariant, mgx, mgz, mdir, mrec).ok;
+          } else if (this.demolishAt(mgx, mgz) !== null) {
+            upgraded = this.placeMachine(toVariant, mgx, mgz, mdir, mrec).ok;
+          }
+          if (upgraded) {
+            opsRemaining--;
+            continue;
+          }
+          m.markedUpgradeVariant = toVariant;
+        }
+        if (borrowedFromTrunk) {
+          this.consumePocketItem(toVariant, 1);
+          veh.trunkInventory[toVariant] = (veh.trunkInventory[toVariant] ?? 0) + 1;
+        }
+        continue;
+      }
+
+      if (typeof m.integrity === 'number' && m.integrity < 100) {
+        m.integrity = 100;
+        opsRemaining--;
+      }
+    }
+  }
+
+  public boopShooSausageDog(targetDogId?: number | null): CapytorioDogBoopResult | null {
+    if (!this.sausageDogSystem) return null;
+    return this.sausageDogSystem.applyOnFootBoopShoo(
+      this.heroLx,
+      this.heroLz,
+      targetDogId ?? null,
+      this.dogStepCtx
+    );
+  }
+
+  public spawnTestSausageDogRaid(): number {
+    if (!this.sausageDogSystem) return 0;
+    const gx = Math.round(this.heroLx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(this.heroLz / CAPYTORIO_TILE_SIZE);
+    return this.sausageDogSystem.spawnTestRaid(gx, gz, this.dogStepCtx);
+  }
+
+  public fireVehicleManual(): boolean {
+    if (!this.vehicleSystem) return false;
+    this.vehicleStepCtx.moveX = this.vehicleMoveX;
+    this.vehicleStepCtx.moveZ = this.vehicleMoveZ;
+    this.vehicleStepCtx.fireHeld = true;
+    this.vehicleStepCtx.freeBuildMode = this.freeBuildMode;
+    return this.vehicleSystem.fireManual(this.vehicleStepCtx);
+  }
+
+  public isTileSolidForDogs(gx: number, gz: number): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return false;
+    if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') return false;
+    if (m.variantItemId === 'stone_wall' || m.variantItemId === 'gate') return true;
+    return true;
+  }
+
+  public isTileSolidForVehicles(gx: number, gz: number): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return false;
+    if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') return false;
+    if (m.variantItemId === 'gate' && (m.gateOpen01 ?? 0) > 0.45) return false;
+    return true;
+  }
+
+  private harvestTreeAtForVehicle(gx: number, gz: number): boolean {
+    if (!this.hasTreeAt(gx, gz)) return false;
+    this.harvestedTrees.add(tileKey(gx, gz));
+    this.topologyRevision++;
+    return true;
+  }
+
+  private findNearbyBeltOrItemTargetForDog(
+    lx: number,
+    lz: number,
+    searchRadiusTiles: number
+  ): { lx: number; lz: number; gx: number; gz: number; kind: 'belt' | 'spilled' } | null {
+    const maxDistM = searchRadiusTiles * CAPYTORIO_TILE_SIZE;
+    const maxDistSq = maxDistM * maxDistM;
+    let bestDistSq = maxDistSq;
+    let found = false;
+
+    for (let i = 0; i < this.machineStepList.length; i++) {
+      const m = this.machineStepList[i];
+      if (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel') continue;
+      if (m.beltItems.length === 0) continue;
+      const mx = m.gx * CAPYTORIO_TILE_SIZE;
+      const mz = m.gz * CAPYTORIO_TILE_SIZE;
+      const dx = mx - lx;
+      const dz = mz - lz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        this.dogNearbyTargetScratch.lx = mx;
+        this.dogNearbyTargetScratch.lz = mz;
+        this.dogNearbyTargetScratch.gx = m.gx;
+        this.dogNearbyTargetScratch.gz = m.gz;
+        this.dogNearbyTargetScratch.kind = 'belt';
+        found = true;
+      }
+    }
+
+    for (let i = 0; i < this.spilledItems.length; i++) {
+      const sp = this.spilledItems[i];
+      if (sp.isProtectedRecovery) continue;
+      const dx = sp.lx - lx;
+      const dz = sp.lz - lz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        this.dogNearbyTargetScratch.lx = sp.lx;
+        this.dogNearbyTargetScratch.lz = sp.lz;
+        this.dogNearbyTargetScratch.gx = Math.round(sp.lx / CAPYTORIO_TILE_SIZE);
+        this.dogNearbyTargetScratch.gz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
+        this.dogNearbyTargetScratch.kind = 'spilled';
+        found = true;
+      }
+    }
+
+    return found ? this.dogNearbyTargetScratch : null;
+  }
+
+  private tryStealBeltOrSpilledItemForDog(gx: number, gz: number): CapytorioItemId | null {
+    const m = this.getMachineAt(gx, gz);
+    if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') && m.beltItems.length > 0) {
+      const stolen = m.beltItems.pop();
+      return stolen ? stolen.item : null;
+    }
+    const cx = gx * CAPYTORIO_TILE_SIZE;
+    const cz = gz * CAPYTORIO_TILE_SIZE;
+    const half = CAPYTORIO_TILE_SIZE * 0.65;
+    for (let i = 0; i < this.spilledItems.length; i++) {
+      const sp = this.spilledItems[i];
+      if (sp.isProtectedRecovery) continue;
+      if (Math.abs(sp.lx - cx) <= half && Math.abs(sp.lz - cz) <= half) {
+        this.spilledItems.splice(i, 1);
+        return sp.item;
+      }
+    }
+    return null;
+  }
+
+  private getBeltTileInfoForDog(gx: number, gz: number): CapytorioDogBeltTarget | null {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel')) {
+      return null;
+    }
+    this.dogBeltInfoScratch.gx = m.gx;
+    this.dogBeltInfoScratch.gz = m.gz;
+    this.dogBeltInfoScratch.machineId = m.id;
+    this.dogBeltInfoScratch.kind = m.type;
+    this.dogBeltInfoScratch.dir = m.dir;
+    this.dogBeltInfoScratch.variantItemId = m.variantItemId;
+    this.dogBeltInfoScratch.hasItem = m.beltItems.length > 0;
+    this.dogBeltInfoScratch.beltSpeedMetersPerSec =
+      this.getBeltSpeedTilesPerSec() * (m.tierMult ?? 1.0) * CAPYTORIO_TILE_SIZE;
+    return this.dogBeltInfoScratch;
+  }
+
+  private findPairedTunnelExitForDog(
+    entryGx: number,
+    entryGz: number,
+    dir: CapytorioDirection,
+    variantItemId: CapytorioItemId
+  ): { machineId: number; gx: number; gz: number; speedMetersPerSec: number } | null {
+    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantItemId] ?? 5;
+    const dx = DIR_DX[dir];
+    const dz = DIR_DZ[dir];
+    for (let dist = 1; dist <= maxSpan; dist++) {
+      const exitM = this.getMachineAt(entryGx + dx * dist, entryGz + dz * dist);
+      if (
+        exitM &&
+        exitM.type === 'tunnel' &&
+        exitM.dir === dir &&
+        (exitM.variantItemId ?? 'underground_belt') === variantItemId
+      ) {
+        this.dogTunnelExitScratch.machineId = exitM.id;
+        this.dogTunnelExitScratch.gx = exitM.gx;
+        this.dogTunnelExitScratch.gz = exitM.gz;
+        this.dogTunnelExitScratch.speedMetersPerSec =
+          this.getBeltSpeedTilesPerSec() * (exitM.tierMult ?? 1.0) * CAPYTORIO_TILE_SIZE;
+        return this.dogTunnelExitScratch;
+      }
+    }
+    return null;
+  }
+
+  private resolveSplitterOutputTileForDog(
+    splitterMachineId: number
+  ): { gx: number; gz: number; dir: CapytorioDirection } | null {
+    const m = this.machineByIdMap.get(splitterMachineId);
+    if (!m || m.type !== 'splitter') return null;
+    const ports = this.getSplitterPortsScratch(m);
+    const useRight = (m.splitterToggle & 1) === 1;
+    m.splitterToggle = useRight ? 0 : 1;
+    this.dogSplitterOutScratch.gx = useRight ? ports.rightOutGx : ports.leftOutGx;
+    this.dogSplitterOutScratch.gz = useRight ? ports.rightOutGz : ports.leftOutGz;
+    this.dogSplitterOutScratch.dir = m.dir;
+    return this.dogSplitterOutScratch;
   }
 
   public attachRailModules(
@@ -1697,6 +2425,12 @@ export class CapytorioFactoryEngine {
     if (this.sausageDogSystem && this.stashedSausageDogsData) {
       this.sausageDogSystem.hydrate(this.stashedSausageDogsData);
       this.stashedSausageDogsData = null;
+    } else if (
+      this.sausageDogSystem &&
+      this.sausageDogSystem.getKennels().length === 0 &&
+      this.sausageDogSystem.getActiveDogs().length === 0
+    ) {
+      this.syncSausageDogMapGenConfig();
     }
   }
 
@@ -1714,6 +2448,7 @@ export class CapytorioFactoryEngine {
     } else {
       this.topologyRevision++;
     }
+    this.syncSausageDogMapGenConfig();
     return this.getMapGenConfig();
   }
 
@@ -1773,6 +2508,9 @@ export class CapytorioFactoryEngine {
           }
         }
         if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
+          return false;
+        }
+        if (this.sausageDogSystem && this.sausageDogSystem.getKennelAt(tx, tz) !== null) {
           return false;
         }
       }
@@ -1926,6 +2664,8 @@ export class CapytorioFactoryEngine {
     this.lastReportedScore = 0;
     this.inspectedKey = null;
     this.inspectedTile = null;
+    this.inspectedTrainId = null;
+    this.inspectedVehicleId = null;
     this.clipboardToolState = 'off';
     this.clipboard = null;
     this.pasteAnchor = null;
@@ -1955,6 +2695,10 @@ export class CapytorioFactoryEngine {
     this.railNetwork?.reset();
     this.vehicleSystem?.reset();
     this.sausageDogSystem?.reset();
+    this.railDir16 = 4;
+    this.railElevatedLayer = false;
+    this.activeRailPlannerPreview = null;
+    this.syncSausageDogMapGenConfig();
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     this.machineListDirty = true;
     this.recomputePowerMetrics();
@@ -2329,6 +3073,17 @@ export class CapytorioFactoryEngine {
     }
     const baseType = resolved.baseType;
     const variantItemId = resolved.id;
+
+    // Intercept Milestone 2 Rail Structures, Rolling Stock, and Drivable Vehicles when subsystems are attached
+    if (
+      (this.railNetwork !== null &&
+        (isCapytorioRailStructureVariant(variantItemId) ||
+          isCapytorioRollingStockVariant(variantItemId))) ||
+      (this.vehicleSystem !== null && isCapytorioVehicleVariant(variantItemId))
+    ) {
+      return this.placeRailOrVehicleVariant(variantItemId, gx, gz, dir);
+    }
+
     const resolvedFlipped =
       canCapytorioToolFlip(variantItemId)
         ? flipped !== undefined
@@ -2471,6 +3226,8 @@ export class CapytorioFactoryEngine {
         this.circuitNetwork.markDirty();
         this.inspectedKey = key;
         this.inspectedTile = { gx, gz };
+        this.inspectedTrainId = null;
+        this.inspectedVehicleId = null;
         this.recordRecentTool(resolved.id);
         this.recordHistoryDelta(
           `Replace ${oldSpec?.shortName ?? existingVariant} -> ${resolved.shortName}`,
@@ -3765,9 +4522,304 @@ export class CapytorioFactoryEngine {
     return { ok: false, reason: 'This building variant does not accept pasted settings' };
   }
 
+  private consumeOrAutoCraftPlacementItem(itemId: CapytorioItemId): boolean {
+    if (this.freeBuildMode) return true;
+    if (this.getPocketItemCount(itemId) > 0) {
+      return this.consumePocketItem(itemId, 1);
+    }
+    for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+      const rec = CAPYTORIO_RECIPES[i];
+      if (rec.result === itemId && this.canAffordPocketRecipe(rec.id)) {
+        if (this.pocketCraftRecipe(rec.id, 1)) {
+          return this.consumePocketItem(itemId, 1);
+        }
+        break;
+      }
+    }
+    return false;
+  }
+
+  private placeRailOrVehicleVariant(
+    variantItemId: CapytorioItemId,
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection
+  ): { ok: boolean; reason?: string; machine?: CapytorioMachine } {
+    const elevatedUnlocked = this.freeBuildMode || this.unlockedTechs.has('elevated_rail');
+    const cardinalDir16 = (dir & 3) * 4;
+
+    if (isCapytorioVehicleVariant(variantItemId)) {
+      if (!this.vehicleSystem) {
+        return { ok: false, reason: 'Vehicle system is still loading' };
+      }
+      if (variantItemId !== 'spidertron' && this.isTileWater(gx, gz)) {
+        return { ok: false, reason: 'Place ground vehicles on dry land' };
+      }
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
+      }
+      const yaw = -(dir & 3) * (Math.PI * 0.5);
+      const v = this.vehicleSystem.placeVehicle(
+        variantItemId as CapytorioVehicleKind,
+        gx * CAPYTORIO_TILE_SIZE,
+        gz * CAPYTORIO_TILE_SIZE,
+        yaw
+      );
+      if (!v) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Unable to place vehicle here' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      return { ok: true };
+    }
+
+    if (!this.railNetwork) {
+      return { ok: false, reason: 'Railway system is still loading' };
+    }
+
+    if (isCapytorioRollingStockVariant(variantItemId)) {
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
+      }
+      const placed =
+        this.railNetwork.placeRollingStock(
+          variantItemId as CapytorioRollingStockKind,
+          gx,
+          gz,
+          this.railElevatedLayer
+        ) ??
+        this.railNetwork.placeRollingStock(
+          variantItemId as CapytorioRollingStockKind,
+          gx,
+          gz,
+          !this.railElevatedLayer
+        );
+      if (!placed) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Place rolling stock directly on a rail track' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      return { ok: true };
+    }
+
+    // Rail structures
+    if (variantItemId === 'rail_ramp') {
+      if (!elevatedUnlocked) {
+        return { ok: false, reason: 'Research Elevated rail technology first' };
+      }
+      if (this.isTileWater(gx, gz)) {
+        return { ok: false, reason: 'Rail ramps require dry ground at their base' };
+      }
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: 'Craft Rail ramp first' };
+      }
+      const ramp = this.railNetwork.placeRamp(gx, gz, cardinalDir16);
+      if (!ramp) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Cannot place Rail ramp here' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      this.recordRailHistoryDelta('Place Rail ramp', {
+        entityKind: 'ramp',
+        action: 'place',
+        gx: ramp.gx,
+        gz: ramp.gz,
+        dir16: ramp.dir16,
+        elevated: false,
+        consumedPocket: !this.freeBuildMode,
+      });
+      return { ok: true };
+    }
+
+    if (variantItemId === 'rail_support') {
+      if (!elevatedUnlocked) {
+        return { ok: false, reason: 'Research Elevated rail technology first' };
+      }
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: 'Craft Rail support first' };
+      }
+      const sup = this.railNetwork.placeSupport(gx, gz);
+      if (!sup) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Cannot place Rail support here' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      this.recordRailHistoryDelta('Place Rail support', {
+        entityKind: 'support',
+        action: 'place',
+        gx: sup.gx,
+        gz: sup.gz,
+        dir16: sup.dir16 ?? 0,
+        elevated: false,
+        consumedPocket: !this.freeBuildMode,
+      });
+      return { ok: true };
+    }
+
+    if (variantItemId === 'train_stop') {
+      if (this.isTileWater(gx, gz)) {
+        return { ok: false, reason: 'Train stops require dry land' };
+      }
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: 'Craft Train stop first' };
+      }
+      const stop = this.railNetwork.placeTrainStop(gx, gz, cardinalDir16);
+      if (!stop) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Cannot place Train stop here' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      return { ok: true };
+    }
+
+    if (variantItemId === 'rail_signal' || variantItemId === 'rail_chain_signal') {
+      const elevated = this.railElevatedLayer && elevatedUnlocked;
+      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+        return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
+      }
+      const sig = this.railNetwork.placeSignal(
+        gx,
+        gz,
+        this.railDir16,
+        elevated,
+        variantItemId === 'rail_chain_signal'
+      );
+      if (!sig) {
+        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        return { ok: false, reason: 'Cannot place Rail signal here' };
+      }
+      this.topologyRevision++;
+      this.recordRecentTool(variantItemId);
+      return { ok: true };
+    }
+
+    // Default: 'rail'
+    const elevated = this.railElevatedLayer;
+    if (elevated && !elevatedUnlocked) {
+      return { ok: false, reason: 'Research Elevated rail technology first' };
+    }
+    if (!elevated && this.isTileWater(gx, gz)) {
+      return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails' };
+    }
+    if (!this.consumeOrAutoCraftPlacementItem('rail')) {
+      return { ok: false, reason: 'Craft Rail first' };
+    }
+    const snapped = this.railPlanner
+      ? this.railPlanner.snapSinglePiece(gx, gz, this.railDir16, elevated, this.railNetwork)
+      : { gx, gz, dir16: this.railDir16, elevated, kind: 'straight' as const };
+    const seg = this.railNetwork.placeRail(
+      snapped.gx,
+      snapped.gz,
+      snapped.dir16,
+      snapped.elevated,
+      snapped.kind,
+      snapped.curveEndDir16
+    );
+    if (!seg) {
+      if (!this.freeBuildMode) this.addPocketItem('rail', 1);
+      return { ok: false, reason: elevated ? 'Elevated rail needs a Rail support or Ramp within 14 tiles' : 'Cannot place Rail here' };
+    }
+    this.topologyRevision++;
+    this.recordRecentTool('rail');
+    this.recordRailHistoryDelta('Place Rail', {
+      entityKind: 'rail',
+      action: 'place',
+      gx: seg.gx,
+      gz: seg.gz,
+      dir16: seg.dir16,
+      elevated: seg.elevated,
+      railKind: seg.kind,
+      ...(seg.curveEndDir16 !== undefined ? { curveEndDir16: seg.curveEndDir16 } : {}),
+      consumedPocket: !this.freeBuildMode,
+    });
+    return { ok: true };
+  }
+
   public demolishAt(gx: number, gz: number): CapytorioMachineType | null {
     const m = this.getMachineAt(gx, gz);
-    if (!m) return null;
+    if (!m) {
+      const lx = gx * CAPYTORIO_TILE_SIZE;
+      const lz = gz * CAPYTORIO_TILE_SIZE;
+      if (this.vehicleSystem) {
+        const veh = this.vehicleSystem.getVehicleAt(lx, lz, 2.5);
+        if (veh && this.vehicleSystem.removeVehicle(veh.id)) {
+          if (this.inspectedVehicleId === veh.id) {
+            this.inspectedVehicleId = null;
+            this.inspectedTile = null;
+          }
+          this.addPocketItem(veh.kind, 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+      }
+      if (this.railNetwork) {
+        const train = this.railNetwork.findTrainAt(lx, lz, 3.0);
+        if (train && train.cars.length > 0) {
+          let bestCar = train.cars[0];
+          let bestDSq = Infinity;
+          for (let ci = 0; ci < train.cars.length; ci++) {
+            const c = train.cars[ci];
+            const dSq = (c.lx - lx) * (c.lx - lx) + (c.lz - lz) * (c.lz - lz);
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              bestCar = c;
+            }
+          }
+          if (this.railNetwork.removeRollingStock(bestCar.id)) {
+            if (this.inspectedTrainId === train.id && !this.railNetwork.getTrainById(train.id)) {
+              this.inspectedTrainId = null;
+              this.inspectedTile = null;
+            }
+            this.addPocketItem(bestCar.kind, 1);
+            this.topologyRevision++;
+            return 'chest';
+          }
+        }
+        const sigElev = this.railNetwork.getSignalAt(gx, gz, true);
+        if (sigElev && this.railNetwork.removeSignal(gx, gz, true)) {
+          this.addPocketItem(sigElev.isChain ? 'rail_chain_signal' : 'rail_signal', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        const sigGnd = this.railNetwork.getSignalAt(gx, gz, false);
+        if (sigGnd && this.railNetwork.removeSignal(gx, gz, false)) {
+          this.addPocketItem(sigGnd.isChain ? 'rail_chain_signal' : 'rail_signal', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeTrainStop(gx, gz)) {
+          this.addPocketItem('train_stop', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeRail(gx, gz, true)) {
+          this.addPocketItem('rail', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeRail(gx, gz, false)) {
+          this.addPocketItem('rail', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeRamp(gx, gz)) {
+          this.addPocketItem('rail_ramp', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+        if (this.railNetwork.removeSupport(gx, gz)) {
+          this.addPocketItem('rail_support', 1);
+          this.topologyRevision++;
+          return 'chest';
+        }
+      }
+      return null;
+    }
     const anchorKey = tileKey(m.gx, m.gz);
     const beforeSnap = this.snapshotMachineForUndo(m);
     const refundItemId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
@@ -3827,6 +4879,26 @@ export class CapytorioFactoryEngine {
     alignPrevTile: boolean = false
   ): { ok: boolean; machine?: CapytorioMachine; appliedDir: CapytorioDirection } {
     let targetDir = this.selectedDir;
+    if (toolOrType === 'rail') {
+      if (prevPlacedGx !== null && prevPlacedGz !== null) {
+        const dx = gx - prevPlacedGx;
+        const dz = gz - prevPlacedGz;
+        if (dx !== 0 || dz !== 0) {
+          const angleRad = Math.atan2(dx, -dz);
+          const dir16 = ((Math.round((angleRad / (Math.PI * 2)) * 16) % 16) + 16) % 16;
+          this.railDir16 = dir16;
+          targetDir = (Math.round(dir16 / 4) & 3) as CapytorioDirection;
+          this.selectedDir = targetDir;
+        }
+      }
+      const res = this.placeMachine('rail', gx, gz, targetDir);
+      return {
+        ok: res.ok,
+        machine: res.machine,
+        appliedDir: targetDir,
+      };
+    }
+
     if (prevPlacedGx !== null && prevPlacedGz !== null) {
       const dx = gx - prevPlacedGx;
       const dz = gz - prevPlacedGz;
@@ -3858,8 +4930,13 @@ export class CapytorioFactoryEngine {
     const allowReplaceBelts =
       resolvedDrag?.baseType === 'splitter' || resolvedDrag?.baseType === 'tunnel';
     const canReplaceChest = this.canFastReplaceChestAt(gx, gz, toolOrType);
+    const allowElevatedSignalDrag =
+      (toolOrType === 'rail_signal' || toolOrType === 'rail_chain_signal') &&
+      this.railElevatedLayer &&
+      (this.freeBuildMode || this.unlockedTechs.has('elevated_rail'));
     if (
       !canReplaceChest &&
+      !allowElevatedSignalDrag &&
       !this.canFootprintFit(
         gx,
         gz,
@@ -5644,27 +6721,41 @@ export class CapytorioFactoryEngine {
 
   public beginHistoryBatch(label: string): void {
     if (this.isReplayingHistory || this.activeHistoryBatch) return;
-    this.activeHistoryBatch = { label, deltas: [] };
+    this.activeHistoryBatch = { label, deltas: [], railDeltas: [] };
   }
 
   public commitHistoryBatch(labelOverride?: string): void {
     if (!this.activeHistoryBatch) return;
     const batch = this.activeHistoryBatch;
     this.activeHistoryBatch = null;
-    if (batch.deltas.length === 0) return;
+    if (batch.deltas.length === 0 && batch.railDeltas.length === 0) return;
     this.pushHistoryEntry({
       label: labelOverride ?? batch.label,
       deltas: batch.deltas,
+      ...(batch.railDeltas.length > 0 ? { railDeltas: batch.railDeltas } : {}),
     });
   }
 
   private pushHistoryEntry(entry: CapytorioHistoryEntry): void {
-    if (entry.deltas.length === 0) return;
+    if (entry.deltas.length === 0 && (!entry.railDeltas || entry.railDeltas.length === 0)) return;
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
       this.undoStack.shift();
     }
     this.redoStack.length = 0;
+  }
+
+  public recordRailHistoryDelta(label: string, delta: CapytorioRailUndoDelta): void {
+    if (this.isReplayingHistory) return;
+    if (this.activeHistoryBatch) {
+      this.activeHistoryBatch.railDeltas.push(delta);
+      return;
+    }
+    this.pushHistoryEntry({
+      label,
+      deltas: [],
+      railDeltas: [delta],
+    });
   }
 
   private recordHistoryDelta(
@@ -5960,6 +7051,67 @@ export class CapytorioFactoryEngine {
           }
         }
       }
+      if (entry.railDeltas && entry.railDeltas.length > 0 && this.railNetwork) {
+        for (let i = entry.railDeltas.length - 1; i >= 0; i--) {
+          const rd = entry.railDeltas[i];
+          const itemId: CapytorioItemId =
+            rd.entityKind === 'ramp'
+              ? 'rail_ramp'
+              : rd.entityKind === 'support'
+                ? 'rail_support'
+                : 'rail';
+          if (rd.action === 'place') {
+            let removed = false;
+            if (rd.entityKind === 'rail') {
+              removed = this.railNetwork.removeRail(
+                rd.gx,
+                rd.gz,
+                rd.elevated,
+                rd.dir16,
+                rd.curveEndDir16
+              );
+            } else if (rd.entityKind === 'ramp') {
+              removed = this.railNetwork.removeRamp(rd.gx, rd.gz);
+            } else {
+              removed = this.railNetwork.removeSupport(rd.gx, rd.gz);
+            }
+            if (removed) {
+              if (rd.consumedPocket) {
+                this.addPocketItem(itemId, 1);
+                rd.consumedPocket = false;
+              }
+              changedCount++;
+              this.topologyRevision++;
+            }
+          } else {
+            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < 1) continue;
+            let placed = false;
+            if (rd.entityKind === 'rail') {
+              placed =
+                this.railNetwork.placeRail(
+                  rd.gx,
+                  rd.gz,
+                  rd.dir16,
+                  rd.elevated,
+                  rd.railKind,
+                  rd.curveEndDir16
+                ) !== null;
+            } else if (rd.entityKind === 'ramp') {
+              placed = this.railNetwork.placeRamp(rd.gx, rd.gz, rd.dir16) !== null;
+            } else {
+              placed = this.railNetwork.placeSupport(rd.gx, rd.gz) !== null;
+            }
+            if (placed) {
+              if (!this.freeBuildMode) {
+                this.consumePocketItem(itemId, 1);
+              }
+              rd.consumedPocket = !this.freeBuildMode;
+              changedCount++;
+              this.topologyRevision++;
+            }
+          }
+        }
+      }
     } finally {
       this.isReplayingHistory = false;
     }
@@ -5999,6 +7151,67 @@ export class CapytorioFactoryEngine {
         } else {
           if (this.restoreMachineSnapshotFromPocket(d.after)) {
             changedCount++;
+          }
+        }
+      }
+      if (entry.railDeltas && entry.railDeltas.length > 0 && this.railNetwork) {
+        for (let i = 0; i < entry.railDeltas.length; i++) {
+          const rd = entry.railDeltas[i];
+          const itemId: CapytorioItemId =
+            rd.entityKind === 'ramp'
+              ? 'rail_ramp'
+              : rd.entityKind === 'support'
+                ? 'rail_support'
+                : 'rail';
+          if (rd.action === 'place') {
+            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < 1) continue;
+            let placed = false;
+            if (rd.entityKind === 'rail') {
+              placed =
+                this.railNetwork.placeRail(
+                  rd.gx,
+                  rd.gz,
+                  rd.dir16,
+                  rd.elevated,
+                  rd.railKind,
+                  rd.curveEndDir16
+                ) !== null;
+            } else if (rd.entityKind === 'ramp') {
+              placed = this.railNetwork.placeRamp(rd.gx, rd.gz, rd.dir16) !== null;
+            } else {
+              placed = this.railNetwork.placeSupport(rd.gx, rd.gz) !== null;
+            }
+            if (placed) {
+              if (!this.freeBuildMode) {
+                this.consumePocketItem(itemId, 1);
+              }
+              rd.consumedPocket = !this.freeBuildMode;
+              changedCount++;
+              this.topologyRevision++;
+            }
+          } else {
+            let removed = false;
+            if (rd.entityKind === 'rail') {
+              removed = this.railNetwork.removeRail(
+                rd.gx,
+                rd.gz,
+                rd.elevated,
+                rd.dir16,
+                rd.curveEndDir16
+              );
+            } else if (rd.entityKind === 'ramp') {
+              removed = this.railNetwork.removeRamp(rd.gx, rd.gz);
+            } else {
+              removed = this.railNetwork.removeSupport(rd.gx, rd.gz);
+            }
+            if (removed) {
+              if (rd.consumedPocket) {
+                this.addPocketItem(itemId, 1);
+                rd.consumedPocket = false;
+              }
+              changedCount++;
+              this.topologyRevision++;
+            }
           }
         }
       }
@@ -8106,6 +9319,23 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
+    if (target.variantItemId === 'gun_turret') {
+      if (
+        item !== 'firearm_magazine' &&
+        item !== 'piercing_rounds_magazine' &&
+        item !== 'uranium_rounds_magazine'
+      ) {
+        return false;
+      }
+      const totalMags =
+        (target.inputBuffer.firearm_magazine ?? 0) +
+        (target.inputBuffer.piercing_rounds_magazine ?? 0) +
+        (target.inputBuffer.uranium_rounds_magazine ?? 0);
+      if (totalMags >= 10) return false;
+      target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
+      return true;
+    }
+
     return false;
   }
 
@@ -8288,6 +9518,7 @@ export class CapytorioFactoryEngine {
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
     if (dt <= 0) return;
     const clampedDt = Math.min(0.1, dt);
+    this.activeStepCallbacks = callbacks;
     this.ensureMachineList();
     this.stepCraftingQueue(clampedDt, callbacks);
     if (this.activeTechId && this.hasAnyTechDelivered()) {
@@ -8338,6 +9569,9 @@ export class CapytorioFactoryEngine {
     }
     this.recomputePowerMetrics(clampedDt);
     this.fluidNetwork.consumeSteamForElectricLoad(this.getGeneratorLoad01Fn);
+    if (this.railNetwork && this.railNetwork.getAllTrains().length > 0) {
+      this.stepPumpFluidWagonDocking(clampedDt);
+    }
 
     // Step Circuit Network (1-tick double-buffered Int32 signals, combinators, radar bus, lamp RGB)
     this.circuitNetwork.stepTick(this.machineStepList);
@@ -8345,6 +9579,7 @@ export class CapytorioFactoryEngine {
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+    const hasActiveDogs = (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
 
     const baseCraftRate = this.getCraftSpeedMultiplier();
     const beltRate = this.getBeltSpeedTilesPerSec();
@@ -8781,6 +10016,12 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'belt') {
+        if (
+          hasActiveDogs &&
+          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
+        ) {
+          continue;
+        }
         const tileBeltRate = beltRate * mTierMult;
         const curveShape = getBeltCurveShape(this.occupancyGrid, m);
         // Sort beltItems highest-progress first (<= 8 items, zero-allocation insertion sort)
@@ -8935,6 +10176,12 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'splitter') {
+        if (
+          hasActiveDogs &&
+          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
+        ) {
+          continue;
+        }
         if (m.beltItems.length > 0) {
           const ports = this.getSplitterPortsScratch(m);
           const leftOut = this.getMachineAt(ports.leftOutGx, ports.leftOutGz);
@@ -8994,6 +10241,12 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'tunnel') {
+        if (
+          hasActiveDogs &&
+          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
+        ) {
+          continue;
+        }
         if (m.beltItems.length > 0) {
           const bItem = m.beltItems[0];
           const item = bItem.item;
@@ -9056,6 +10309,20 @@ export class CapytorioFactoryEngine {
           }
         }
         const dstIsLandingPad = !dstTarget && this.isLandingPadTile(dstGx, dstGz);
+        const hasRailTrains = this.railNetwork !== null && this.railNetwork.getAllTrains().length > 0;
+        const srcCargoWagon =
+          hasRailTrains && !srcM && !srcIsLandingPad
+            ? this.railNetwork!.findParkedCargoWagonAt(srcGx, srcGz, this.srcCargoWagonScratch)
+            : null;
+        const dstCargoWagon =
+          hasRailTrains && !dstTarget && !dstIsLandingPad
+            ? this.railNetwork!.findParkedCargoWagonAt(dstGx, dstGz, this.dstCargoWagonScratch)
+            : null;
+        const dstLoco =
+          hasRailTrains && !dstTarget && !dstIsLandingPad && !dstCargoWagon
+            ? this.railNetwork!.findParkedLocomotiveAt(dstGx, dstGz, this.dstLocoScratch)
+            : null;
+        const hasValidDst = Boolean(dstTarget || dstIsLandingPad || dstCargoWagon || dstLoco);
         const dropFromGx = dstGx - iFwdDx;
         const dropFromGz = dstGz - iFwdDz;
         const effectiveStack = this.getEffectiveInserterStack(m);
@@ -9098,7 +10365,7 @@ export class CapytorioFactoryEngine {
         if (m.inserterPhase === 'idle_pickup') {
           m.armSwing = 0;
           m.armExtend = Math.max(0, (m.armExtend ?? 0) - clampedDt * reachSpeed);
-          if (!m.holdingItem && (dstTarget || dstIsLandingPad)) {
+          if (!m.holdingItem && hasValidDst) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 for (let bi = 0; bi < srcM.beltItems.length; bi++) {
@@ -9107,7 +10374,13 @@ export class CapytorioFactoryEngine {
                     this.doesInserterAllowItem(m, candItem.item) &&
                     (dstTarget
                       ? this.wouldMachineAccept(dstTarget, candItem.item, dropFromGx, dropFromGz, true)
-                      : this.canLandingPadAcceptItem())
+                      : dstIsLandingPad
+                        ? this.canLandingPadAcceptItem()
+                        : dstCargoWagon
+                          ? true
+                          : dstLoco
+                            ? isCapytorioChemicalFuelItem(candItem.item)
+                            : false)
                   ) {
                     if (candItem.uid === undefined) candItem.uid = this.nextBeltItemUid++;
                     m.targetBeltUid = candItem.uid;
@@ -9131,7 +10404,13 @@ export class CapytorioFactoryEngine {
                     this.doesInserterAllowItem(m, cand) &&
                     (dstTarget
                       ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                      : this.canLandingPadAcceptItem())
+                      : dstIsLandingPad
+                        ? this.canLandingPadAcceptItem()
+                        : dstCargoWagon
+                          ? true
+                          : dstLoco
+                            ? isCapytorioChemicalFuelItem(cand)
+                            : false)
                   ) {
                     m.targetBeltUid = undefined;
                     m.pickupLane = 0;
@@ -9143,6 +10422,32 @@ export class CapytorioFactoryEngine {
                   }
                 }
               }
+            } else if (srcCargoWagon && srcCargoWagon.car.cargoInventory) {
+              for (const k in srcCargoWagon.car.cargoInventory) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (srcCargoWagon.car.cargoInventory[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? dstCargoWagon.train.id !== srcCargoWagon.train.id ||
+                          dstCargoWagon.car.id !== srcCargoWagon.car.id
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(cand)
+                          : false)
+                ) {
+                  m.targetBeltUid = undefined;
+                  m.pickupLane = 0;
+                  m.pickupLocalX = 0;
+                  m.pickupLocalZ = defaultReachDist;
+                  m.inserterPhase = 'reaching';
+                  m.armExtend = 0.05;
+                  break;
+                }
+              }
             } else if (srcIsLandingPad) {
               for (const k in this.landingPadStorage) {
                 const cand = k as CapytorioItemId;
@@ -9151,7 +10456,13 @@ export class CapytorioFactoryEngine {
                   this.doesInserterAllowItem(m, cand) &&
                   (dstTarget
                     ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : this.canLandingPadAcceptItem())
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? true
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(cand)
+                          : false)
                 ) {
                   m.targetBeltUid = undefined;
                   m.pickupLane = 0;
@@ -9175,7 +10486,13 @@ export class CapytorioFactoryEngine {
                   this.doesInserterAllowItem(m, sp.item) &&
                   (dstTarget
                     ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                    : this.canLandingPadAcceptItem())
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? true
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(sp.item)
+                          : false)
                 ) {
                   m.targetBeltUid = -sp.uid;
                   m.pickupLane = 0;
@@ -9201,7 +10518,7 @@ export class CapytorioFactoryEngine {
           m.armExtend = Math.min(1.0, (m.armExtend ?? 0) + clampedDt * reachSpeed);
           shouldGrabNow = (m.armExtend ?? 0) >= 1.0;
 
-          if (dstTarget || dstIsLandingPad) {
+          if (hasValidDst) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 let foundIdx = -1;
@@ -9218,7 +10535,13 @@ export class CapytorioFactoryEngine {
                       this.doesInserterAllowItem(m, candItem) &&
                       (dstTarget
                         ? this.wouldMachineAccept(dstTarget, candItem, dropFromGx, dropFromGz, true)
-                        : this.canLandingPadAcceptItem())
+                        : dstIsLandingPad
+                          ? this.canLandingPadAcceptItem()
+                          : dstCargoWagon
+                            ? true
+                            : dstLoco
+                              ? isCapytorioChemicalFuelItem(candItem)
+                              : false)
                     ) {
                       foundIdx = bi;
                       m.targetBeltUid = srcM.beltItems[bi].uid;
@@ -9232,7 +10555,13 @@ export class CapytorioFactoryEngine {
                     this.doesInserterAllowItem(m, bItem.item) &&
                     (dstTarget
                       ? this.wouldMachineAccept(dstTarget, bItem.item, dropFromGx, dropFromGz, true)
-                      : this.canLandingPadAcceptItem())
+                      : dstIsLandingPad
+                        ? this.canLandingPadAcceptItem()
+                        : dstCargoWagon
+                          ? true
+                          : dstLoco
+                            ? isCapytorioChemicalFuelItem(bItem.item)
+                            : false)
                   ) {
                     targetReady = true;
                     m.pickupLane = bItem.lane === 1 ? 1 : 0;
@@ -9269,7 +10598,13 @@ export class CapytorioFactoryEngine {
                     this.doesInserterAllowItem(m, cand) &&
                     (dstTarget
                       ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                      : this.canLandingPadAcceptItem())
+                      : dstIsLandingPad
+                        ? this.canLandingPadAcceptItem()
+                        : dstCargoWagon
+                          ? true
+                          : dstLoco
+                            ? isCapytorioChemicalFuelItem(cand)
+                            : false)
                   ) {
                     targetReady = true;
                     if (shouldGrabNow) {
@@ -9279,6 +10614,41 @@ export class CapytorioFactoryEngine {
                     }
                     break;
                   }
+                }
+              }
+            } else if (srcCargoWagon && srcCargoWagon.car.cargoInventory) {
+              m.pickupLocalX = 0;
+              m.pickupLocalZ = defaultReachDist;
+              for (const k in srcCargoWagon.car.cargoInventory) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (srcCargoWagon.car.cargoInventory[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  (dstTarget
+                    ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? dstCargoWagon.train.id !== srcCargoWagon.train.id ||
+                          dstCargoWagon.car.id !== srcCargoWagon.car.id
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(cand)
+                          : false)
+                ) {
+                  targetReady = true;
+                  if (shouldGrabNow) {
+                    const ext = this.railNetwork!.extractFromCargoWagon(
+                      srcCargoWagon.train.id,
+                      srcCargoWagon.car.id,
+                      cand,
+                      1,
+                      this.cargoExtractScratch
+                    );
+                    if (ext && ext.count > 0) {
+                      grabbedItem = ext.itemId;
+                    }
+                  }
+                  break;
                 }
               }
             } else if (srcIsLandingPad) {
@@ -9291,7 +10661,13 @@ export class CapytorioFactoryEngine {
                   this.doesInserterAllowItem(m, cand) &&
                   (dstTarget
                     ? this.wouldMachineAccept(dstTarget, cand, dropFromGx, dropFromGz, true)
-                    : this.canLandingPadAcceptItem())
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? true
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(cand)
+                          : false)
                 ) {
                   targetReady = true;
                   if (shouldGrabNow) {
@@ -9326,7 +10702,13 @@ export class CapytorioFactoryEngine {
                     this.doesInserterAllowItem(m, sp.item) &&
                     (dstTarget
                       ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                      : this.canLandingPadAcceptItem())
+                      : dstIsLandingPad
+                        ? this.canLandingPadAcceptItem()
+                        : dstCargoWagon
+                          ? true
+                          : dstLoco
+                            ? isCapytorioChemicalFuelItem(sp.item)
+                            : false)
                   ) {
                     foundIdx = si;
                     m.targetBeltUid = -sp.uid;
@@ -9340,7 +10722,13 @@ export class CapytorioFactoryEngine {
                   this.doesInserterAllowItem(m, sp.item) &&
                   (dstTarget
                     ? this.wouldMachineAccept(dstTarget, sp.item, dropFromGx, dropFromGz, true)
-                    : this.canLandingPadAcceptItem())
+                    : dstIsLandingPad
+                      ? this.canLandingPadAcceptItem()
+                      : dstCargoWagon
+                        ? true
+                        : dstLoco
+                          ? isCapytorioChemicalFuelItem(sp.item)
+                          : false)
                 ) {
                   targetReady = true;
                   const deltaX = sp.lx - m.gx * CAPYTORIO_TILE_SIZE;
@@ -9373,7 +10761,7 @@ export class CapytorioFactoryEngine {
           } else {
             m.armSwing = Math.min(1.0, m.armSwing + clampedDt * swingSpeed);
             m.armExtend = 1.0;
-            if (m.armSwing >= 1.0 && (dstTarget || dstIsLandingPad)) {
+            if (m.armSwing >= 1.0 && hasValidDst) {
               const delivered = dstTarget
                 ? this.tryAcceptItemIntoTarget(
                     dstTarget,
@@ -9384,7 +10772,23 @@ export class CapytorioFactoryEngine {
                     undefined,
                     true
                   )
-                : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1);
+                : dstIsLandingPad
+                  ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
+                  : dstCargoWagon
+                    ? this.railNetwork!.insertIntoCargoWagon(
+                        dstCargoWagon.train.id,
+                        dstCargoWagon.car.id,
+                        m.holdingItem,
+                        1
+                      ) > 0
+                    : dstLoco
+                      ? this.railNetwork!.insertFuelIntoLocomotive(
+                          dstLoco.trainId,
+                          dstLoco.carId,
+                          m.holdingItem,
+                          1
+                        ) > 0
+                      : false;
               if (delivered) {
                 if (effectiveStack > 1) {
                   if (
@@ -9409,7 +10813,23 @@ export class CapytorioFactoryEngine {
                               undefined,
                               true
                             )
-                          : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1));
+                          : dstIsLandingPad
+                            ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
+                            : dstCargoWagon
+                              ? this.railNetwork!.insertIntoCargoWagon(
+                                  dstCargoWagon.train.id,
+                                  dstCargoWagon.car.id,
+                                  m.holdingItem,
+                                  1
+                                ) > 0
+                              : dstLoco
+                                ? this.railNetwork!.insertFuelIntoLocomotive(
+                                    dstLoco.trainId,
+                                    dstLoco.carId,
+                                    m.holdingItem,
+                                    1
+                                  ) > 0
+                                : false);
                       if (extraDelivered) {
                         srcM.outputBuffer[m.holdingItem] = avail - 1;
                         if (avail - 1 <= 0) delete srcM.outputBuffer[m.holdingItem];
@@ -9432,7 +10852,23 @@ export class CapytorioFactoryEngine {
                               undefined,
                               true
                             )
-                          : this.tryAcceptItemIntoLandingPad(m.holdingItem, 1));
+                          : dstIsLandingPad
+                            ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
+                            : dstCargoWagon
+                              ? this.railNetwork!.insertIntoCargoWagon(
+                                  dstCargoWagon.train.id,
+                                  dstCargoWagon.car.id,
+                                  m.holdingItem,
+                                  1
+                                ) > 0
+                              : dstLoco
+                                ? this.railNetwork!.insertFuelIntoLocomotive(
+                                    dstLoco.trainId,
+                                    dstLoco.carId,
+                                    m.holdingItem,
+                                    1
+                                  ) > 0
+                                : false);
                       if (extraDelivered) {
                         this.landingPadStorage[m.holdingItem] = avail - 1;
                         if (avail - 1 <= 0) delete this.landingPadStorage[m.holdingItem];
@@ -9457,7 +10893,72 @@ export class CapytorioFactoryEngine {
             m.inserterPhase = 'idle_pickup';
           }
         }
+      } else if (isCapytorioGateVariant(m.variantItemId)) {
+        // Gate auto-open for Capybara hero, friendly vehicles, and trains — NEVER for Sausage Dogs!
+        const gateLx = m.gx * CAPYTORIO_TILE_SIZE;
+        const gateLz = m.gz * CAPYTORIO_TILE_SIZE;
+        const openRadiusSq = 64.0; // 8.0m (3.2 tiles)
+        const hdx = this.heroLx - gateLx;
+        const hdz = this.heroLz - gateLz;
+        let shouldOpen = hdx * hdx + hdz * hdz <= openRadiusSq;
+        if (!shouldOpen && this.vehicleSystem) {
+          const vehicles = this.vehicleSystem.getAllVehicles();
+          for (let vi = 0; vi < vehicles.length; vi++) {
+            const v = vehicles[vi];
+            const dx = v.lx - gateLx;
+            const dz = v.lz - gateLz;
+            if (dx * dx + dz * dz <= openRadiusSq) {
+              shouldOpen = true;
+              break;
+            }
+          }
+        }
+        if (!shouldOpen && this.railNetwork) {
+          const trains = this.railNetwork.getAllTrains();
+          for (let ti = 0; ti < trains.length && !shouldOpen; ti++) {
+            const cars = trains[ti].cars;
+            for (let ci = 0; ci < cars.length; ci++) {
+              const c = cars[ci];
+              const dx = c.lx - gateLx;
+              const dz = c.lz - gateLz;
+              if (dx * dx + dz * dz <= openRadiusSq) {
+                shouldOpen = true;
+                break;
+              }
+            }
+          }
+        }
+        const curOpen = m.gateOpen01 ?? 0;
+        m.gateOpen01 = shouldOpen
+          ? Math.min(1, curOpen + clampedDt * 4.5)
+          : Math.max(0, curOpen - clampedDt * 4.5);
+      } else if (isCapytorioTurretVariant(m.variantItemId)) {
+        this.stepTurretMachine(m, clampedDt, hasActiveDogs, callbacks);
       }
+    }
+
+    // Step Milestone 2 & 3 subsystems (zero per-frame heap allocations!)
+    const embarkedVeh = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
+    const heroInVehicle = embarkedVeh !== null;
+    if (this.railNetwork) {
+      this.railStepCtx.heroLx = this.heroLx;
+      this.railStepCtx.heroLz = this.heroLz;
+      this.railStepCtx.heroInVehicle = heroInVehicle;
+      this.railNetwork.step(clampedDt, this.railStepCtx);
+    }
+    if (this.vehicleSystem) {
+      this.vehicleStepCtx.moveX = this.vehicleMoveX;
+      this.vehicleStepCtx.moveZ = this.vehicleMoveZ;
+      this.vehicleStepCtx.fireHeld = this.vehicleFireHeld;
+      this.vehicleStepCtx.freeBuildMode = this.freeBuildMode;
+      this.vehicleSystem.step(clampedDt, this.vehicleStepCtx);
+    }
+    if (this.sausageDogSystem) {
+      this.dogStepCtx.heroLx = this.heroLx;
+      this.dogStepCtx.heroLz = this.heroLz;
+      this.dogStepCtx.heroInVehicle = heroInVehicle;
+      this.dogStepCtx.factoryActivityScore = this.machines.size * 3 + this.totalProduced * 0.12;
+      this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
     }
 
     this.stepSpilledItems(clampedDt);
@@ -9466,6 +10967,259 @@ export class CapytorioFactoryEngine {
     if (this.score !== this.lastReportedScore) {
       this.lastReportedScore = this.score;
       callbacks?.onScoreChanged?.(this.score);
+    }
+    this.activeStepCallbacks = undefined;
+  }
+
+  private stepPumpFluidWagonDocking(clampedDt: number): void {
+    const rn = this.railNetwork;
+    if (!rn) return;
+    const frameCap = 1200 * clampedDt;
+    for (let i = 0; i < this.machineStepList.length; i++) {
+      const m = this.machineStepList[i];
+      if (m.variantItemId !== 'pump') continue;
+      if ((m.powerSatisfaction01 ?? 0) <= 0.1) continue;
+      const dx = DIR_DX[m.dir];
+      const dz = DIR_DZ[m.dir];
+      const fp = this.getMachineFootprint(m);
+      const aheadGx = m.gx + dx * (dx > 0 ? fp.width : 1);
+      const aheadGz = m.gz + dz * (dz > 0 ? fp.height : 1);
+      const behindGx = m.gx - dx * (dx < 0 ? fp.width : 1);
+      const behindGz = m.gz - dz * (dz < 0 ? fp.height : 1);
+
+      const loadWagon = rn.findParkedFluidWagonAt(aheadGx, aheadGz, this.fluidWagonScratch);
+      if (loadWagon) {
+        const outBoxSeg = this.fluidNetwork.getMachineBoxSegment(m.id, 1);
+        const inBoxSeg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+        let loadedTotal = 0;
+        if (outBoxSeg && outBoxSeg.fluidId && outBoxSeg.amount > 1e-4) {
+          const res = rn.transferFluidWithWagon(
+            loadWagon.train.id,
+            loadWagon.car.id,
+            'load',
+            outBoxSeg.fluidId,
+            outBoxSeg.amount,
+            outBoxSeg.temperature,
+            clampedDt,
+            this.fluidTransferScratch
+          );
+          if (res.transferred > 0) {
+            this.fluidNetwork.pullFluidFromSegment(
+              outBoxSeg.segmentId,
+              outBoxSeg.fluidId,
+              res.transferred
+            );
+            loadedTotal += res.transferred;
+          }
+        }
+        const remainingCap = Math.max(0, frameCap - loadedTotal);
+        if (
+          remainingCap > 1e-4 &&
+          inBoxSeg &&
+          (!outBoxSeg || inBoxSeg.segmentId !== outBoxSeg.segmentId) &&
+          inBoxSeg.fluidId &&
+          inBoxSeg.amount > 1e-4
+        ) {
+          const res = rn.transferFluidWithWagon(
+            loadWagon.train.id,
+            loadWagon.car.id,
+            'load',
+            inBoxSeg.fluidId,
+            Math.min(inBoxSeg.amount, remainingCap),
+            inBoxSeg.temperature,
+            clampedDt,
+            this.fluidTransferScratch
+          );
+          if (res.transferred > 0) {
+            this.fluidNetwork.pullFluidFromSegment(
+              inBoxSeg.segmentId,
+              inBoxSeg.fluidId,
+              res.transferred
+            );
+          }
+        }
+      }
+
+      const unloadWagon = rn.findParkedFluidWagonAt(behindGx, behindGz, this.fluidWagonScratch);
+      if (unloadWagon) {
+        const outSeg =
+          this.fluidNetwork.getMachineBoxSegment(m.id, 1) ??
+          this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+        if (outSeg) {
+          const free = Math.max(0, outSeg.capacity - outSeg.amount);
+          if (free > 1e-4) {
+            const res = rn.transferFluidWithWagon(
+              unloadWagon.train.id,
+              unloadWagon.car.id,
+              'unload',
+              outSeg.fluidId,
+              free,
+              undefined,
+              clampedDt,
+              this.fluidTransferScratch
+            );
+            if (res.transferred > 0 && res.fluidId) {
+              this.fluidNetwork.pushFluidToSegment(
+                outSeg.segmentId,
+                res.fluidId,
+                res.transferred,
+                res.temperatureC
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private stepTurretMachine(
+    m: CapytorioMachine,
+    clampedDt: number,
+    hasActiveDogs: boolean,
+    callbacks?: CapytorioStepCallbacks
+  ): void {
+    const kind = m.variantItemId;
+    if (kind !== 'gun_turret' && kind !== 'laser_turret' && kind !== 'flamethrower_turret') {
+      return;
+    }
+    if ((m.turretCooldownSec ?? 0) > 0) {
+      m.turretCooldownSec = Math.max(0, (m.turretCooldownSec ?? 0) - clampedDt);
+    }
+    if ((m.turretFiringTimer ?? 0) > 0) {
+      m.turretFiringTimer = Math.max(0, (m.turretFiringTimer ?? 0) - clampedDt);
+    }
+    if (!hasActiveDogs || !this.sausageDogSystem) {
+      m.turretTargetDogId = null;
+      return;
+    }
+    const fp = this.getMachineFootprint(m);
+    const turretLx = capytorioMachineCenterLocalX(m.gx, fp.width);
+    const turretLz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+    const target = this.sausageDogSystem.findBestTurretTarget(turretLx, turretLz, kind, m.dir);
+    if (!target) {
+      m.turretTargetDogId = null;
+      return;
+    }
+    m.turretTargetDogId = target.dogId;
+    m.turretAimYaw = Math.atan2(-(target.lx - turretLx), -(target.lz - turretLz));
+    if ((m.turretCooldownSec ?? 0) > 0) return;
+
+    if (kind === 'gun_turret') {
+      let rawDmg = 0;
+      let ammoId: CapytorioItemId | null = null;
+      if ((m.inputBuffer.uranium_rounds_magazine ?? 0) > 0) {
+        ammoId = 'uranium_rounds_magazine';
+        rawDmg = 24;
+      } else if ((m.inputBuffer.piercing_rounds_magazine ?? 0) > 0) {
+        ammoId = 'piercing_rounds_magazine';
+        rawDmg = 8;
+      } else if ((m.inputBuffer.firearm_magazine ?? 0) > 0) {
+        ammoId = 'firearm_magazine';
+        rawDmg = 5;
+      } else if (this.freeBuildMode) {
+        rawDmg = 8;
+      } else {
+        return;
+      }
+      if (ammoId && !this.freeBuildMode) {
+        const shots = (m.turretMagShotsLeft ?? 0) - 1;
+        if (shots <= 0) {
+          const cur = m.inputBuffer[ammoId] ?? 0;
+          if (cur <= 1) delete m.inputBuffer[ammoId];
+          else m.inputBuffer[ammoId] = cur - 1;
+          m.turretMagShotsLeft = 10;
+        } else {
+          m.turretMagShotsLeft = shots;
+        }
+      }
+      m.turretCooldownSec = 0.1;
+      m.turretFiringTimer = 0.14;
+      const dmgRes = this.sausageDogSystem.applyTurretDamage(
+        target.dogId,
+        rawDmg,
+        'physical',
+        this.dogStepCtx
+      );
+      if (dmgRes.enteredRetreat) {
+        m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+      }
+      this.sausageDogSystem.recordTurretVfx(
+        'muzzle',
+        turretLx,
+        1.55,
+        turretLz,
+        target.lx,
+        0.7,
+        target.lz,
+        0.1,
+        0xfde047,
+        1.0
+      );
+      callbacks?.onTurretFire?.('physical', turretLx, turretLz);
+    } else if (kind === 'laser_turret') {
+      if ((m.powerSatisfaction01 ?? 0) <= 0.25) return;
+      m.turretCooldownSec = 1 / 1.5;
+      m.turretFiringTimer = 0.7;
+      const dmgRes = this.sausageDogSystem.applyTurretDamage(
+        target.dogId,
+        20,
+        'laser',
+        this.dogStepCtx
+      );
+      if (dmgRes.enteredRetreat) {
+        m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+      }
+      this.sausageDogSystem.recordTurretVfx(
+        'laser',
+        turretLx,
+        1.65,
+        turretLz,
+        target.lx,
+        0.7,
+        target.lz,
+        0.22,
+        0xf43f5e,
+        1.0
+      );
+      callbacks?.onTurretFire?.('laser', turretLx, turretLz);
+    } else {
+      const seg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+      let oilMult = 0;
+      if (seg && seg.fluidId && seg.amount >= 0.5) {
+        if (seg.fluidId === 'light_oil') oilMult = 1.1;
+        else if (seg.fluidId === 'heavy_oil') oilMult = 1.05;
+        else if (seg.fluidId === 'crude_oil') oilMult = 1.0;
+        if (oilMult > 0) {
+          this.fluidNetwork.pullFluidFromSegment(seg.segmentId, seg.fluidId, 0.5);
+        }
+      } else if (this.freeBuildMode) {
+        oilMult = 1.0;
+      }
+      if (oilMult <= 0) return;
+      m.turretCooldownSec = 1 / 6;
+      m.turretFiringTimer = 0.22;
+      const dmgRes = this.sausageDogSystem.applyTurretDamage(
+        target.dogId,
+        12 * oilMult,
+        'fire',
+        this.dogStepCtx
+      );
+      if (dmgRes.enteredRetreat) {
+        m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+      }
+      this.sausageDogSystem.recordTurretVfx(
+        'flame',
+        turretLx,
+        1.55,
+        turretLz,
+        target.lx,
+        0.7,
+        target.lz,
+        0.22,
+        0xf97316,
+        1.25
+      );
+      callbacks?.onTurretFire?.('fire', turretLx, turretLz);
     }
   }
 
@@ -9864,6 +11618,20 @@ export class CapytorioFactoryEngine {
       const meta = getCapytorioItemMeta(item);
       return meta.category === 'science' && (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item);
     }
+    if (target.variantItemId === 'gun_turret') {
+      if (
+        item !== 'firearm_magazine' &&
+        item !== 'piercing_rounds_magazine' &&
+        item !== 'uranium_rounds_magazine'
+      ) {
+        return false;
+      }
+      const totalMags =
+        (target.inputBuffer.firearm_magazine ?? 0) +
+        (target.inputBuffer.piercing_rounds_magazine ?? 0) +
+        (target.inputBuffer.uranium_rounds_magazine ?? 0);
+      return totalMags < 10;
+    }
     return false;
   }
 
@@ -9880,6 +11648,31 @@ export class CapytorioFactoryEngine {
   }
 
   public inspectTileAt(gx: number, gz: number): CapytorioTileInspection {
+    const tileLx = gx * CAPYTORIO_TILE_SIZE;
+    const tileLz = gz * CAPYTORIO_TILE_SIZE;
+    const train = this.railNetwork?.findTrainAt(tileLx, tileLz, 4.0) ?? null;
+    if (train) {
+      this.inspectedTrainId = train.id;
+      this.inspectedVehicleId = null;
+      const lead = train.cars[0];
+      const tx = lead ? Math.round(lead.lx / CAPYTORIO_TILE_SIZE) : gx;
+      const tz = lead ? Math.round(lead.lz / CAPYTORIO_TILE_SIZE) : gz;
+      this.inspectedTile = { gx: tx, gz: tz };
+      this.inspectedKey = null;
+      return this.inspectTileSnapshot(tx, tz, train, null);
+    }
+    const vehicle = this.vehicleSystem?.getVehicleAt(tileLx, tileLz, 3.5) ?? null;
+    if (vehicle) {
+      this.inspectedTrainId = null;
+      this.inspectedVehicleId = vehicle.id;
+      const vx = Math.round(vehicle.lx / CAPYTORIO_TILE_SIZE);
+      const vz = Math.round(vehicle.lz / CAPYTORIO_TILE_SIZE);
+      this.inspectedTile = { gx: vx, gz: vz };
+      this.inspectedKey = null;
+      return this.inspectTileSnapshot(vx, vz, null, vehicle);
+    }
+    this.inspectedTrainId = null;
+    this.inspectedVehicleId = null;
     const machine = this.getMachineAt(gx, gz);
     this.inspectedTile = machine ? { gx: machine.gx, gz: machine.gz } : { gx, gz };
     this.inspectedKey = machine ? tileKey(machine.gx, machine.gz) : null;
@@ -9889,6 +11682,8 @@ export class CapytorioFactoryEngine {
   public clearInspection(): void {
     this.inspectedTile = null;
     this.inspectedKey = null;
+    this.inspectedTrainId = null;
+    this.inspectedVehicleId = null;
   }
 
   public isLandingPadTile(gx: number, gz: number): boolean {
@@ -9919,7 +11714,12 @@ export class CapytorioFactoryEngine {
     return out;
   }
 
-  public inspectTileSnapshot(gx: number, gz: number): CapytorioTileInspection {
+  public inspectTileSnapshot(
+    gx: number,
+    gz: number,
+    forcedTrain?: CapytorioTrainState | null,
+    forcedVehicle?: CapytorioVehicleState | null
+  ): CapytorioTileInspection {
     const key = tileKey(gx, gz);
     const machine = this.getMachineAt(gx, gz) ?? null;
     let oreTile = this.getResourceAt(gx, gz);
@@ -10358,7 +12158,110 @@ export class CapytorioFactoryEngine {
     let subtitle = terrainInfo.subtitle;
     let actionHint = terrainInfo.hint;
 
-    if (machineDetail) {
+    const tileLx = gx * CAPYTORIO_TILE_SIZE;
+    const tileLz = gz * CAPYTORIO_TILE_SIZE;
+    const inspectedTrain =
+      forcedTrain !== undefined
+        ? forcedTrain
+        : (this.railNetwork?.findTrainAt(tileLx, tileLz, 4.0) ?? null);
+    const inspectedVehicle =
+      forcedVehicle !== undefined
+        ? forcedVehicle
+        : !inspectedTrain
+          ? (this.vehicleSystem?.getVehicleAt(tileLx, tileLz, 3.5) ?? null)
+          : null;
+    let inspectedTrainStop: CapytorioTrainStopState | null = null;
+    if (!inspectedTrain && !inspectedVehicle && this.railNetwork) {
+      const stops = this.railNetwork.getAllTrainStops();
+      for (let i = 0; i < stops.length; i++) {
+        const st = stops[i];
+        if (Math.abs(st.gx - gx) <= 1 && Math.abs(st.gz - gz) <= 1) {
+          inspectedTrainStop = st;
+          break;
+        }
+      }
+    }
+    let inspectedRailSignal: CapytorioRailSignalState | null = null;
+    if (!inspectedTrain && !inspectedVehicle && !inspectedTrainStop && this.railNetwork) {
+      const sigs = this.railNetwork.getAllSignals();
+      for (let i = 0; i < sigs.length; i++) {
+        const sg = sigs[i];
+        if (sg.gx === gx && sg.gz === gz) {
+          inspectedRailSignal = sg;
+          break;
+        }
+      }
+    }
+    const inspectedKennel =
+      !inspectedTrain &&
+      !inspectedVehicle &&
+      !inspectedTrainStop &&
+      !inspectedRailSignal &&
+      !machineDetail
+        ? (this.sausageDogSystem?.getKennelAt(gx, gz) ?? null)
+        : null;
+
+    let inspectedTurret: CapytorioInspectedTurretSummary | null = null;
+    if (
+      machine &&
+      (machine.variantItemId === 'gun_turret' ||
+        machine.variantItemId === 'laser_turret' ||
+        machine.variantItemId === 'flamethrower_turret')
+    ) {
+      const kind = machine.variantItemId;
+      let ammoItem: CapytorioItemId | null = null;
+      let ammoCount = 0;
+      if (kind === 'gun_turret') {
+        const u = machine.inputBuffer.uranium_rounds_magazine ?? 0;
+        const p = machine.inputBuffer.piercing_rounds_magazine ?? 0;
+        const f = machine.inputBuffer.firearm_magazine ?? 0;
+        ammoCount = u + p + f;
+        ammoItem = u > 0 ? 'uranium_rounds_magazine' : p > 0 ? 'piercing_rounds_magazine' : f > 0 ? 'firearm_magazine' : null;
+      }
+      const flameSeg = kind === 'flamethrower_turret' ? this.fluidNetwork.getMachineBoxSegment(machine.id, 0) : null;
+      inspectedTurret = {
+        kind,
+        ammoItem,
+        ammoCount,
+        fluidId: flameSeg?.fluidId ?? null,
+        fluidAmount: flameSeg ? +flameSeg.amount.toFixed(1) : 0,
+        powerOk: kind === 'laser_turret' ? (machine.powerSatisfaction01 ?? 0) > 0.25 : true,
+        shooCount: machine.turretShooCount ?? 0,
+        rangeTiles: kind === 'flamethrower_turret' ? 30 : kind === 'laser_turret' ? 24 : 18,
+      };
+    }
+
+    if (inspectedTrain) {
+      primaryKind = 'train';
+      title = inspectedTrain.name;
+      subtitle = `${inspectedTrain.mode === 'automatic' ? 'Automatic' : 'Manual'} · ${inspectedTrain.cars.length} car${inspectedTrain.cars.length === 1 ? '' : 's'} · ${Math.abs(inspectedTrain.speedMps).toFixed(1)} m/s`;
+      actionHint = 'Open Train Inspector to edit groups, schedule, interrupts & presets';
+    } else if (inspectedVehicle) {
+      primaryKind = 'vehicle';
+      title =
+        inspectedVehicle.kind === 'spidertron'
+          ? 'Spidertron'
+          : inspectedVehicle.kind === 'tank'
+            ? 'Tank'
+            : 'Car';
+      subtitle =
+        inspectedVehicle.kind === 'spidertron'
+          ? `8-Leg All-Terrain Mech · ${inspectedVehicle.waypoints.length} waypoint${inspectedVehicle.waypoints.length === 1 ? '' : 's'}`
+          : inspectedVehicle.kind === 'tank'
+            ? 'Heavy Tracked Vehicle · Tree Clearing + 6×8 Grid'
+            : 'Fast Scout Vehicle · Ackermann Steering';
+      actionHint = 'Press Drive or [Enter] nearby to board · Tapping inspects only';
+    } else if (inspectedTrainStop) {
+      primaryKind = 'train_stop';
+      title = inspectedTrainStop.name;
+      subtitle = `Train Stop · Limit ${inspectedTrainStop.trainLimit === 0 ? 'Unlimited' : inspectedTrainStop.trainLimit}`;
+      actionHint = 'Configure station name and train limit in Inspector';
+    } else if (inspectedRailSignal) {
+      primaryKind = 'rail_signal';
+      title = inspectedRailSignal.isChain ? 'Rail chain signal' : 'Rail signal';
+      subtitle = `${inspectedRailSignal.elevated ? 'Elevated' : 'Ground'} Block Signal · ${inspectedRailSignal.color.toUpperCase()}`;
+      actionHint = 'Separates railway blocks to prevent train deadlocks';
+    } else if (machineDetail) {
       primaryKind = 'machine';
       title = machineDetail.name;
       const fpLabel = `${machineDetail.width}×${machineDetail.height}`;
@@ -10531,6 +12434,15 @@ export class CapytorioFactoryEngine {
       electricNetworkSnapshot = this.getElectricNetworkSnapshot(1);
     }
 
+    if (inspectedKennel && primaryKind === 'terrain') {
+      primaryKind = 'kennel';
+      title = 'Sausage Dog Kennel';
+      subtitle = inspectedKennel.sleeping
+        ? 'Cozy 4×4 Meadow Kennel · Sleeping'
+        : `Cozy 4×4 Meadow Kennel · ${inspectedKennel.activeDogIds.length} active pup${inspectedKennel.activeDogIds.length === 1 ? '' : 's'}`;
+      actionHint = 'Permanent cozy shelter — dogs retreat here to nap on cooldown';
+    }
+
     return {
       gx: machineDetail ? machineDetail.gx : gx,
       gz: machineDetail ? machineDetail.gz : gz,
@@ -10539,6 +12451,12 @@ export class CapytorioFactoryEngine {
       title,
       subtitle,
       machine: machineDetail,
+      train: inspectedTrain,
+      vehicle: inspectedVehicle,
+      trainStop: inspectedTrainStop,
+      railSignal: inspectedRailSignal,
+      kennel: inspectedKennel,
+      turret: inspectedTurret,
       resource: resourceDetail,
       tree: treeDetail,
       spilledItems,
@@ -10557,11 +12475,39 @@ export class CapytorioFactoryEngine {
     const hoveredMachine = this.getMachineAt(this.hoveredGx, this.hoveredGz) ?? null;
     const activeTech = this.activeTechId ? TECH_BY_ID.get(this.activeTechId) : null;
     const hoveredTileInfo = this.inspectTileSnapshot(this.hoveredGx, this.hoveredGz);
-    const inspectedTile = this.inspectedTile
-      ? this.inspectTileSnapshot(this.inspectedTile.gx, this.inspectedTile.gz)
-      : inspected
-        ? this.inspectTileSnapshot(inspected.gx, inspected.gz)
-        : null;
+    let inspectedTile: CapytorioTileInspection | null = null;
+    if (this.inspectedTrainId !== null) {
+      const liveTrain = this.railNetwork?.getTrainById(this.inspectedTrainId) ?? null;
+      if (liveTrain) {
+        const lead = liveTrain.cars[0];
+        const tx = lead
+          ? Math.round(lead.lx / CAPYTORIO_TILE_SIZE)
+          : (this.inspectedTile?.gx ?? 0);
+        const tz = lead
+          ? Math.round(lead.lz / CAPYTORIO_TILE_SIZE)
+          : (this.inspectedTile?.gz ?? 0);
+        this.inspectedTile = { gx: tx, gz: tz };
+        inspectedTile = this.inspectTileSnapshot(tx, tz, liveTrain, null);
+      } else {
+        this.inspectedTrainId = null;
+        this.inspectedTile = null;
+      }
+    } else if (this.inspectedVehicleId !== null) {
+      const liveVehicle = this.vehicleSystem?.getVehicleById(this.inspectedVehicleId) ?? null;
+      if (liveVehicle) {
+        const vx = Math.round(liveVehicle.lx / CAPYTORIO_TILE_SIZE);
+        const vz = Math.round(liveVehicle.lz / CAPYTORIO_TILE_SIZE);
+        this.inspectedTile = { gx: vx, gz: vz };
+        inspectedTile = this.inspectTileSnapshot(vx, vz, null, liveVehicle);
+      } else {
+        this.inspectedVehicleId = null;
+        this.inspectedTile = null;
+      }
+    } else if (this.inspectedTile) {
+      inspectedTile = this.inspectTileSnapshot(this.inspectedTile.gx, this.inspectedTile.gz);
+    } else if (inspected) {
+      inspectedTile = this.inspectTileSnapshot(inspected.gx, inspected.gz);
+    }
 
     let techFrac = 0;
     if (activeTech) {
@@ -10734,6 +12680,28 @@ export class CapytorioFactoryEngine {
         progress: +q.progress.toFixed(2),
         isIntermediate: q.isIntermediate,
       })),
+      railDir16: this.railDir16,
+      railElevatedLayer: this.railElevatedLayer,
+      railElevatedUnlocked: this.freeBuildMode || this.unlockedTechs.has('elevated_rail'),
+      hasRailPlannerPreview: this.activeRailPlannerPreview !== null,
+      peacefulSausageDogs: this.sausageDogSystem
+        ? this.sausageDogSystem.isPeacefulMode()
+        : Boolean(this.mapGenConfig.peacefulSausageDogs),
+      railNetwork: this.railNetwork ? this.railNetwork.getSnapshot() : null,
+      vehicleSystem: this.vehicleSystem ? this.vehicleSystem.getSnapshot() : null,
+      sausageDogs: this.sausageDogSystem ? this.sausageDogSystem.getSnapshot() : null,
+      embarkedVehicle: this.vehicleSystem ? this.vehicleSystem.getEmbarkedVehicle() : null,
+      nearestBoopDog:
+        this.sausageDogSystem && !(this.vehicleSystem?.getEmbarkedVehicle())
+          ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8)
+          : null,
+      allTrainStops: this.railNetwork
+        ? this.railNetwork.getAllTrainStops().map((st) => ({
+            id: st.id,
+            name: st.name,
+            trainLimit: st.trainLimit,
+          }))
+        : [],
     };
   }
 
