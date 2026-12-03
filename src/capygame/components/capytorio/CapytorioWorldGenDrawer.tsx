@@ -334,6 +334,13 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     commitOrStage(next, true);
   };
 
+  const handleTogglePeacefulSausageDogs = () => {
+    const next = cloneCapytorioMapGenConfig(draftRef.current);
+    next.peacefulSausageDogs = !next.peacefulSausageDogs;
+    next.preset = 'custom';
+    commitOrStage(next, true);
+  };
+
   const updateTerrainSliderField = (key: TerrainSliderField, value: number) => {
     const next = cloneCapytorioMapGenConfig(draftRef.current);
     next[key] = value;
@@ -826,41 +833,39 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               onChange={(v) => updateTerrainSliderField('treesSize', v)}
               onCommit={flushPendingSliderApply}
             />
-            <SliderRow
-              label="Sausage Dog Kennels"
-              valueText={formatPct(draft.sausageDogKennelFrequency ?? 1.0, true)}
-              hint="0% disables wild Kennels (Factorio no-enemies)"
-              min={0}
-              max={3.0}
-              step={0.1}
-              value={draft.sausageDogKennelFrequency ?? 1.0}
-              onChange={(v) => updateTerrainSliderField('sausageDogKennelFrequency', v)}
-              onCommit={flushPendingSliderApply}
-            />
-            <div className={`${FACTORIO_WELL} p-2 flex items-center justify-between gap-2`}>
-              <div>
-                <div className="text-[10px] font-mono text-[#e6e8ec]">Peaceful Sausage Dogs</div>
-                <div className="text-[9px] text-[#8e95a2]">
-                  Saved in Factorio Map Exchange String (peaceful_mode)
+            <div className="pt-2 border-t border-[#2c303a] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono text-[#c4c9d4]">Peaceful Sausage Dogs</div>
+                  <div className="text-[9px] font-mono text-[#7c8494]">
+                    Dogs sleep peacefully in wild Kennels · Saved in Map Exchange String (peaceful_mode)
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  data-testid="worldgen-peaceful-dogs-toggle"
+                  aria-pressed={Boolean(draft.peacefulSausageDogs)}
+                  onClick={handleTogglePeacefulSausageDogs}
+                  className={`h-7 px-3 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0 ${
+                    draft.peacefulSausageDogs ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                  }`}
+                >
+                  {draft.peacefulSausageDogs ? 'ON' : 'OFF'}
+                </button>
               </div>
-              <button
-                type="button"
-                data-testid="capytorio-worldgen-peaceful-dogs"
-                onClick={() => {
-                  const next = cloneCapytorioMapGenConfig(draftRef.current);
-                  next.peacefulSausageDogs = !(next.peacefulSausageDogs === true);
-                  next.preset = 'custom';
-                  commitOrStage(next, true);
-                }}
-                className={`px-2.5 py-1 text-[10px] font-mono uppercase rounded-[2px] border transition-colors ${
-                  draft.peacefulSausageDogs
-                    ? 'bg-[#e69138] border-[#f4b165] text-[#111317] font-bold'
-                    : 'bg-[#2a2c31] border-[#4b4f58] text-[#c5cad3] hover:bg-[#34373e]'
-                }`}
-              >
-                {draft.peacefulSausageDogs ? 'Peaceful' : 'Playful'}
-              </button>
+
+              <SliderRow
+                testId="worldgen-kennel-frequency-slider"
+                label="Sausage Dog Kennels"
+                valueText={formatPct(draft.sausageDogKennelFrequency ?? 1, true)}
+                hint="0% disables wild Kennels (Factorio no-enemies) · Safe 90-tile starter radius"
+                min={0}
+                max={6}
+                step={0.1}
+                value={draft.sausageDogKennelFrequency ?? 1}
+                onChange={(v) => updateTerrainSliderField('sausageDogKennelFrequency', v)}
+                onCommit={flushPendingSliderApply}
+              />
             </div>
           </div>
         )}
@@ -1006,6 +1011,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
 };
 
 interface SliderRowProps {
+  testId?: string;
   label: string;
   valueText: string;
   hint?: string;
@@ -1018,6 +1024,7 @@ interface SliderRowProps {
 }
 
 const SliderRow: React.FC<SliderRowProps> = ({
+  testId,
   label,
   valueText,
   hint,
@@ -1035,6 +1042,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
     </div>
     <input
       type="range"
+      data-testid={testId}
       min={min}
       max={max}
       step={step}

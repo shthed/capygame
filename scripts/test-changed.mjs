@@ -36,6 +36,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
     'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
     'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
+    'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -117,21 +118,36 @@ export function selectTestSuitesForFiles(changedFiles) {
       continue;
     }
     if (
+      file.includes('CapytorioDogContracts') ||
       file.includes('CapytorioFallenTreeSystem') ||
       file.includes('CapytorioSausageDog') ||
-      file.includes('CapytorioTurretCombatMath')
+      file.includes('CapytorioTurretCombatMath') ||
+      file === 'public/data/capytorio/sausage-dogs.lua'
     ) {
       add(
+        'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
     }
-    if (file.includes('CapytorioRailNetwork') || file.includes('CapytorioRailRenderer')) {
+    if (
+      file.includes('CapytorioRailContracts') ||
+      file.includes('CapytorioRailNetwork') ||
+      file.includes('CapytorioRailPlanner') ||
+      file.includes('CapytorioRailRenderer') ||
+      file.includes('CapytorioRailVehicleModels') ||
+      file.includes('CapytorioVehicleSystem') ||
+      file.includes('CapytorioTrainInspectorModal') ||
+      file.includes('CapytorioVehicleHudBar')
+    ) {
       add(
         'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
+      if (file.includes('CapytorioRailNetwork') || file.includes('CapytorioRailContracts')) {
+        add('src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts');
+      }
       continue;
     }
     if (
@@ -204,6 +220,9 @@ export function selectTestSuitesForFiles(changedFiles) {
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
         'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
         'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
+        'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
+        'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
+        'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -248,6 +267,15 @@ export function selectTestSuitesForFiles(changedFiles) {
         'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );
+      if (file.includes('NativeBridge')) {
+        add('src/capygame/engine/UrlHashRoute.test.ts');
+      }
+      if (file.includes('QuadrupedGait')) {
+        add(
+          'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
+          'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts'
+        );
+      }
       continue;
     }
 

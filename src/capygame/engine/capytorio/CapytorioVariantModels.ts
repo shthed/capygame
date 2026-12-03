@@ -596,6 +596,7 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(blastLeaf);
+    g.userData.gateLeaf = blastLeaf;
 
     const hazard = addCastReceive(
       new THREE.Mesh(
@@ -2357,30 +2358,256 @@ export function buildDedicatedVariantModel(
     return true;
   }
 
+  if (variantItemId === 'rail_signal') {
+    // Native 1x1 (2.5m x 2.5m) regular rail block signal
+    const mast = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_signal_mast', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const plinth = chamferedBox(1.26, 0.22, 1.26, 0.06);
+          plinth.translate(0, 0.11, 0);
+          parts.push(plinth);
+          const pole = new THREE.CylinderGeometry(0.13, 0.17, 1.65, 8);
+          pole.translate(0, 0.96, 0.08);
+          parts.push(pole);
+          const hood = chamferedBox(0.56, 0.96, 0.44, 0.06);
+          hood.translate(0, 1.64, -0.06);
+          parts.push(hood);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(mast);
+
+    const lampFace = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_signal_lamps', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const ly of [1.34, 1.64, 1.94]) {
+            const lens = new THREE.CylinderGeometry(0.12, 0.12, 0.1, 10);
+            lens.rotateX(Math.PI * 0.5);
+            lens.translate(0, ly, -0.29);
+            parts.push(lens);
+          }
+          return mergeGeos(parts);
+        }),
+        accentMat
+      ),
+      false,
+      false
+    );
+    g.add(lampFace);
+    accentMeshes.push(lampFace);
+    return true;
+  }
+
+  if (variantItemId === 'rail_chain_signal') {
+    // Native 1x1 (2.5m x 2.5m) chain signal with distinct double-beacon gantry + blue dome
+    const gantry = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_chain_signal_gantry', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const octBase = new THREE.CylinderGeometry(0.72, 0.82, 0.26, 8);
+          octBase.translate(0, 0.13, 0);
+          parts.push(octBase);
+          const relay = chamferedBox(0.52, 0.56, 0.54, 0.06);
+          relay.translate(-0.26, 0.52, 0.18);
+          parts.push(relay);
+          const stem = new THREE.BoxGeometry(0.22, 1.54, 0.22);
+          stem.translate(0.18, 0.98, 0);
+          parts.push(stem);
+          const crossbar = chamferedBox(0.96, 0.24, 0.42, 0.05);
+          crossbar.translate(0.02, 1.72, -0.08);
+          parts.push(crossbar);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(gantry);
+
+    const chainDome = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_chain_signal_dome', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const orb = new THREE.OctahedronGeometry(0.28, 1);
+          orb.translate(0.02, 2.04, -0.08);
+          parts.push(orb);
+          for (const lx of [-0.28, 0.32]) {
+            const lens = new THREE.CylinderGeometry(0.11, 0.11, 0.12, 8);
+            lens.rotateX(Math.PI * 0.5);
+            lens.translate(lx, 1.72, -0.32);
+            parts.push(lens);
+          }
+          return mergeGeos(parts);
+        }),
+        accentMat
+      ),
+      false,
+      false
+    );
+    g.add(chainDome);
+    accentMeshes.push(chainDome);
+    return true;
+  }
+
+  if (variantItemId === 'rail_support') {
+    // Native 3x3 (7.5m x 7.5m) canonical Factorio 2.1.26 elevated rail pier
+    const foundation = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_support_pier_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const pad = chamferedBox(6.3, 0.52, 6.3, 0.2);
+          pad.translate(0, 0.26, 0);
+          parts.push(pad);
+          // Twin flared reinforced concrete columns
+          for (const px of [-1.75, 1.75]) {
+            const col = chamferedBox(1.55, 3.35, 2.35, 0.18);
+            col.translate(px, 2.12, 0);
+            parts.push(col);
+          }
+          const web = new THREE.BoxGeometry(2.1, 2.45, 0.85);
+          web.translate(0, 1.85, 0);
+          parts.push(web);
+          return mergeGeos(parts);
+        }),
+        mats.concrete
+      )
+    );
+    g.add(foundation);
+
+    const capGirder = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_support_cap_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const beam = chamferedBox(6.65, 0.58, 2.85, 0.12);
+          beam.translate(0, 3.92, 0);
+          parts.push(beam);
+          for (const sx of [-2.85, 2.85]) {
+            const bumper = new THREE.BoxGeometry(0.38, 0.44, 2.95);
+            bumper.translate(sx, 4.18, 0);
+            parts.push(bumper);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(capGirder);
+
+    const hazardTrim = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_support_hazard_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sz of [-1.46, 1.46]) {
+            const stripe = new THREE.BoxGeometry(5.6, 0.18, 0.08);
+            stripe.translate(0, 3.88, sz);
+            parts.push(stripe);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(hazardTrim);
+    return true;
+  }
+
+  if (variantItemId === 'rail_ramp') {
+    // Native 4x16 (10.0m x 40.0m) sloped viaduct ramp rising from ground (+Z) to elevated y=4.2m (-Z)
+    const abutments = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_ramp_abutments_4x16', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // 8 stepped concrete support bays along the 38.4m ramp span
+          const totalLen = 38.4;
+          const bayCount = 8;
+          const bayLen = totalLen / bayCount;
+          for (let i = 0; i < bayCount; i++) {
+            const t = (i + 0.5) / bayCount; // 0 = ground (+Z), 1 = elevated (-Z)
+            const h = Math.max(0.28, t * 4.05);
+            const zCenter = totalLen * 0.5 - (i + 0.5) * bayLen;
+            const bay = chamferedBox(8.2, h, bayLen - 0.18, 0.12);
+            bay.translate(0, h * 0.5, zCenter);
+            parts.push(bay);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.concrete
+      )
+    );
+    g.add(abutments);
+
+    const slopedRails = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_ramp_tracks_4x16', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const slopeLen = Math.hypot(38.4, 4.05);
+          const slopePitch = Math.atan2(4.05, 38.4);
+          // Deck parapet rails + twin steel track rails
+          for (const rx of [-3.95, 3.95]) {
+            const wall = new THREE.BoxGeometry(0.45, 0.65, slopeLen);
+            wall.rotateX(slopePitch);
+            wall.translate(rx, 2.38, 0);
+            parts.push(wall);
+          }
+          for (const tx of [-1.35, 1.35]) {
+            const rail = new THREE.BoxGeometry(0.22, 0.24, slopeLen);
+            rail.rotateX(slopePitch);
+            rail.translate(tx, 2.24, 0);
+            parts.push(rail);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(slopedRails);
+
+    const rampHazard = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_ramp_hazard_4x16', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const entryBar = new THREE.BoxGeometry(8.2, 0.22, 0.45);
+          entryBar.translate(0, 0.24, 19.0);
+          parts.push(entryBar);
+          const topBar = new THREE.BoxGeometry(8.2, 0.28, 0.55);
+          topBar.translate(0, 4.12, -19.0);
+          parts.push(topBar);
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(rampHazard);
+    return true;
+  }
+
   if (variantItemId === 'locomotive') {
-    // Native 1x2 proportions aligned along Z-axis (matching rail at dir=0, nose facing North -Z)
+    // Native 2x6 (5.0m x 15.0m) proportions aligned along Z-axis (nose facing North -Z)
     const underframe = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_loco_chassis_1x2', () => {
+        getCachedGeo('var_loco_chassis_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const deck = chamferedBox(CAPYTORIO_TILE_SIZE * 2 - 0.34, 0.28, 1.86, 0.08);
-          deck.translate(0, 0.44, 0);
+          const deck = chamferedBox(13.4, 0.46, 3.9, 0.14);
+          deck.translate(0, 0.72, 0);
           parts.push(deck);
-          // 4 pairs of steel bogie wheels
-          for (const wx of [-1.62, -0.82, 0.82, 1.62]) {
-            for (const wz of [-0.74, 0.74]) {
-              const wheel = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 10);
+          // 6 pairs of heavy steel bogie wheels
+          for (const wx of [-4.6, -3.1, -1.6, 1.6, 3.1, 4.6]) {
+            for (const wz of [-1.52, 1.52]) {
+              const wheel = new THREE.CylinderGeometry(0.48, 0.48, 0.26, 12);
               wheel.rotateX(Math.PI * 0.5);
-              wheel.translate(wx, 0.28, wz);
+              wheel.translate(wx, 0.48, wz);
               parts.push(wheel);
             }
           }
           // Front wedge cowcatcher plow (-X -> -Z after rotateY(-PI/2))
-          const plow = new THREE.ConeGeometry(0.92, 0.62, 4);
+          const plow = new THREE.ConeGeometry(1.75, 1.28, 4);
           plow.rotateZ(Math.PI * 0.5);
           plow.rotateX(Math.PI * 0.25);
-          plow.scale(1, 0.55, 1);
-          plow.translate(-2.42, 0.32, 0);
+          plow.scale(1, 0.58, 1);
+          plow.translate(-6.75, 0.56, 0);
           parts.push(plow);
           const merged = mergeGeos(parts);
           merged.rotateY(-Math.PI * 0.5);
@@ -2393,17 +2620,17 @@ export function buildDedicatedVariantModel(
 
     const body = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_loco_body_1x2', () => {
+        getCachedGeo('var_loco_body_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
           // Streamlined Capy-orange / crimson diesel body
-          const engineHood = chamferedBox(3.16, 1.18, 1.64, 0.14);
-          engineHood.translate(0.56, 1.12, 0);
+          const engineHood = chamferedBox(8.2, 2.05, 3.42, 0.22);
+          engineHood.translate(1.55, 1.92, 0);
           // Elevated forward engineer cab
-          const cab = chamferedBox(1.36, 1.38, 1.72, 0.14);
-          cab.translate(-1.38, 1.24, 0);
+          const cab = chamferedBox(3.4, 2.48, 3.68, 0.22);
+          cab.translate(-3.45, 2.16, 0);
           // Sloped aerodynamic nose
-          const nose = chamferedBox(0.68, 0.86, 1.54, 0.16);
-          nose.translate(-2.12, 0.96, 0);
+          const nose = chamferedBox(1.85, 1.56, 3.22, 0.24);
+          nose.translate(-5.55, 1.68, 0);
           parts.push(engineHood, cab, nose);
           const merged = mergeGeos(parts);
           merged.rotateY(-Math.PI * 0.5);
@@ -2417,9 +2644,9 @@ export function buildDedicatedVariantModel(
 
     const windshield = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_loco_glass_1x2', () => {
-          const glass = new THREE.BoxGeometry(0.18, 0.44, 1.44);
-          glass.translate(-2.06, 1.54, 0);
+        getCachedGeo('var_loco_glass_2x6', () => {
+          const glass = new THREE.BoxGeometry(0.28, 0.82, 3.05);
+          glass.translate(-5.18, 2.68, 0);
           glass.rotateY(-Math.PI * 0.5);
           return glass;
         }),
@@ -2432,14 +2659,14 @@ export function buildDedicatedVariantModel(
 
     const trim = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_loco_trim_1x2', () => {
-          const stripeL = new THREE.BoxGeometry(4.1, 0.16, 0.08);
-          stripeL.translate(-0.08, 0.88, -0.84);
-          const stripeR = new THREE.BoxGeometry(4.1, 0.16, 0.08);
-          stripeR.translate(-0.08, 0.88, 0.84);
-          const lamp = new THREE.CylinderGeometry(0.16, 0.18, 0.14, 10);
+        getCachedGeo('var_loco_trim_2x6', () => {
+          const stripeL = new THREE.BoxGeometry(11.4, 0.28, 0.14);
+          stripeL.translate(-0.2, 1.48, -1.78);
+          const stripeR = new THREE.BoxGeometry(11.4, 0.28, 0.14);
+          stripeR.translate(-0.2, 1.48, 1.78);
+          const lamp = new THREE.CylinderGeometry(0.32, 0.36, 0.26, 12);
           lamp.rotateZ(Math.PI * 0.5);
-          lamp.translate(-2.46, 1.06, 0);
+          lamp.translate(-6.52, 1.84, 0);
           const merged = mergeGeos([stripeL, stripeR, lamp]);
           merged.rotateY(-Math.PI * 0.5);
           return merged;
@@ -2451,16 +2678,16 @@ export function buildDedicatedVariantModel(
 
     // Twin roof radiator fans aligned along Z hood (reuses gearA/gearB rotation hooks cleanly!)
     const fanGeo = getCachedGeo('var_loco_fan', () => {
-      const b1 = new THREE.BoxGeometry(0.74, 0.06, 0.14);
-      const b2 = new THREE.BoxGeometry(0.14, 0.06, 0.74);
-      const hub = new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8);
+      const b1 = new THREE.BoxGeometry(1.52, 0.1, 0.26);
+      const b2 = new THREE.BoxGeometry(0.26, 0.1, 1.52);
+      const hub = new THREE.CylinderGeometry(0.22, 0.22, 0.18, 8);
       return mergeGeos([b1, b2, hub]);
     });
     const fanA = new THREE.Mesh(fanGeo, mats.steelLight);
-    fanA.position.set(0, 1.76, 0.32);
+    fanA.position.set(0, 3.04, 0.85);
     g.add(fanA);
     const fanB = new THREE.Mesh(fanGeo, mats.steelLight);
-    fanB.position.set(0, 1.76, 1.36);
+    fanB.position.set(0, 3.04, 3.45);
     g.add(fanB);
     g.userData.gearA = fanA;
     g.userData.gearB = fanB;
@@ -2468,26 +2695,26 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'cargo_wagon') {
-    // Native 1x2 proportions aligned along Z-axis (matching rail at dir=0)
+    // Native 2x6 (5.0m x 15.0m) proportions aligned along Z-axis
     const underframe = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_wagon_chassis_1x2', () => {
+        getCachedGeo('var_wagon_chassis_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const deck = chamferedBox(CAPYTORIO_TILE_SIZE * 2 - 0.32, 0.24, 1.84, 0.08);
-          deck.translate(0, 0.42, 0);
+          const deck = chamferedBox(13.2, 0.42, 3.85, 0.14);
+          deck.translate(0, 0.68, 0);
           parts.push(deck);
-          for (const wx of [-1.58, -0.78, 0.78, 1.58]) {
-            for (const wz of [-0.74, 0.74]) {
-              const wheel = new THREE.CylinderGeometry(0.27, 0.27, 0.14, 10);
+          for (const wx of [-4.5, -2.8, 2.8, 4.5]) {
+            for (const wz of [-1.52, 1.52]) {
+              const wheel = new THREE.CylinderGeometry(0.46, 0.46, 0.26, 12);
               wheel.rotateX(Math.PI * 0.5);
-              wheel.translate(wx, 0.27, wz);
+              wheel.translate(wx, 0.46, wz);
               parts.push(wheel);
             }
           }
           // End couplers
-          for (const cx of [-2.42, 2.42]) {
-            const coupler = new THREE.BoxGeometry(0.24, 0.18, 0.46);
-            coupler.translate(cx, 0.42, 0);
+          for (const cx of [-6.82, 6.82]) {
+            const coupler = new THREE.BoxGeometry(0.48, 0.34, 0.88);
+            coupler.translate(cx, 0.68, 0);
             parts.push(coupler);
           }
           const merged = mergeGeos(parts);
@@ -2501,15 +2728,15 @@ export function buildDedicatedVariantModel(
 
     const cargoBox = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_wagon_box_1x2', () => {
+        getCachedGeo('var_wagon_box_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const hull = chamferedBox(4.24, 0.98, 1.66, 0.1);
-          hull.translate(0, 1.02, 0);
+          const hull = chamferedBox(11.8, 1.72, 3.48, 0.18);
+          hull.translate(0, 1.75, 0);
           parts.push(hull);
           // External vertical structural ribs
-          for (const rx of [-1.56, -0.78, 0, 0.78, 1.56]) {
-            const rib = new THREE.BoxGeometry(0.14, 0.92, 1.76);
-            rib.translate(rx, 1.02, 0);
+          for (const rx of [-4.4, -2.2, 0, 2.2, 4.4]) {
+            const rib = new THREE.BoxGeometry(0.28, 1.62, 3.72);
+            rib.translate(rx, 1.75, 0);
             parts.push(rib);
           }
           const merged = mergeGeos(parts);
@@ -2524,11 +2751,11 @@ export function buildDedicatedVariantModel(
 
     const hatches = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_wagon_hatches_1x2', () => {
+        getCachedGeo('var_wagon_hatches_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const hx of [-1.18, 0, 1.18]) {
-            const hatch = chamferedBox(0.92, 0.14, 1.38, 0.04);
-            hatch.translate(hx, 1.56, 0);
+          for (const hx of [-3.4, 0, 3.4]) {
+            const hatch = chamferedBox(2.65, 0.24, 2.88, 0.08);
+            hatch.translate(hx, 2.68, 0);
             parts.push(hatch);
           }
           const merged = mergeGeos(parts);

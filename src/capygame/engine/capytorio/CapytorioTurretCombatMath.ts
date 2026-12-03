@@ -9,9 +9,12 @@
  */
 
 import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
+import type {
+  CapytorioDamageType,
+  CapytorioSausageDogEvolutionTier,
+} from './CapytorioDogContracts';
 
-export type CapytorioSausageDogEvolutionTier = 'small' | 'medium' | 'big' | 'behemoth';
-export type CapytorioDamageType = 'physical' | 'laser' | 'fire' | 'electric' | 'explosion';
+export type { CapytorioDamageType, CapytorioSausageDogEvolutionTier };
 
 export const DOG_TILE_SIZE = 2.5;
 export const DOG_WORLD_ORIGIN_X = 1200;

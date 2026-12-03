@@ -88,6 +88,22 @@ const LazyCapytorioWorldGenDrawer = React.lazy(() =>
     default: m.CapytorioWorldGenDrawer,
   }))
 );
+const LazyCapytorioTrainInspectorModal = React.lazy(() =>
+  import('./capytorio/CapytorioTrainInspectorModal').then((m) => ({
+    default: m.CapytorioTrainInspectorModal,
+  }))
+);
+const LazyCapytorioVehicleHudBar = React.lazy(() =>
+  import('./capytorio/CapytorioVehicleHudBar').then((m) => ({
+    default: m.CapytorioVehicleHudBar,
+  }))
+);
+import type {
+  CapytorioTrainInterrupt,
+  CapytorioTrainMode,
+  CapytorioTrainQuickPreset,
+  CapytorioTrainSchedule,
+} from '../engine/capytorio/CapytorioRailContracts';
 import {
   CapytorioTooltip,
   DIR_LABELS,
@@ -238,8 +254,6 @@ export interface CapytorioHudProps {
   onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
-  onToggleRailLayer?: () => void;
-  onToggleVehicleEmbark?: () => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
   onSetRecipeQuality?: (quality: string, gx?: number, gz?: number) => void;
@@ -257,6 +271,35 @@ export interface CapytorioHudProps {
   onDownloadSaveBackup?: () => void;
   activePlanetId?: CapytorioPlanetId;
   onFlyToPlanet?: (planetId: CapytorioPlanetId, autoLand?: boolean) => void;
+  onToggleRailElevatedLayer?: () => void;
+  onCancelRailPlanner?: () => void;
+  onSetTrainMode?: (trainId: number, mode: CapytorioTrainMode) => void;
+  onSetTrainGroup?: (trainId: number, groupName: string | null) => void;
+  onApplyTrainQuickPreset?: (
+    trainId: number,
+    preset: CapytorioTrainQuickPreset,
+    stationA?: string,
+    stationB?: string
+  ) => void;
+  onUpdateTrainSchedule?: (trainId: number, schedule: CapytorioTrainSchedule) => void;
+  onAddTrainInterrupt?: (trainId: number, interrupt: CapytorioTrainInterrupt) => void;
+  onRemoveTrainInterrupt?: (trainId: number, interruptId: string) => void;
+  onRenameTrainStop?: (stopId: number, name: string) => void;
+  onSetTrainStopLimit?: (stopId: number, limit: number) => void;
+  onSetCargoWagonSlotLimit?: (trainId: number, carId: number, limit: number | null) => void;
+  onEmbarkVehicle?: (vehicleId?: number) => void;
+  onDisembarkVehicle?: () => void;
+  onSetVehicleAutoFire?: (vehicleId: number, enabled: boolean) => void;
+  onFireVehicleManual?: () => void;
+  onClearSpidertronWaypoints?: (vehicleId: number) => void;
+  onAddVehicleEquipment?: (
+    vehicleId: number,
+    itemId: CapytorioItemId,
+    gx: number,
+    gy: number
+  ) => void;
+  onRemoveVehicleEquipment?: (vehicleId: number, idx: number) => void;
+  onBoopShooNearestDog?: (targetDogId?: number) => void;
   showToast: (msg: string) => void;
 }
 
@@ -477,8 +520,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onDepositChestItem,
   onWithdrawChestItem,
   onFlushFluidAt,
-  onToggleRailLayer,
-  onToggleVehicleEmbark,
   onInstallModule,
   onRemoveModule,
   onSetRecipeQuality,
@@ -488,6 +529,25 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onDownloadSaveBackup,
   activePlanetId = 'nauvis',
   onFlyToPlanet,
+  onToggleRailElevatedLayer,
+  onCancelRailPlanner,
+  onSetTrainMode,
+  onSetTrainGroup,
+  onApplyTrainQuickPreset,
+  onUpdateTrainSchedule,
+  onAddTrainInterrupt,
+  onRemoveTrainInterrupt,
+  onRenameTrainStop,
+  onSetTrainStopLimit,
+  onSetCargoWagonSlotLimit,
+  onEmbarkVehicle,
+  onDisembarkVehicle,
+  onSetVehicleAutoFire,
+  onFireVehicleManual,
+  onClearSpidertronWaypoints,
+  onAddVehicleEquipment,
+  onRemoveVehicleEquipment,
+  onBoopShooNearestDog,
   showToast,
 }) => {
   const filterableItems = useMemo(() => {
@@ -524,6 +584,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const [selectedChestItemId, setSelectedChestItemId] = useState<CapytorioItemId | null>(null);
   const [selectedPocketChestItemId, setSelectedPocketChestItemId] =
     useState<CapytorioItemId | null>(null);
+  const [trainStopNameDraft, setTrainStopNameDraft] = useState<string>('');
   const clipboardRowRef = useRef<HTMLDivElement | null>(null);
   const clipboardFullWidthRef = useRef<number>(0);
   const clipboardPrevSigRef = useRef<string>('');
@@ -535,6 +596,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   useEffect(() => {
     setHoverTooltip(null);
   }, [drawerTab]);
+
+  useEffect(() => {
+    setTrainStopNameDraft(snap.inspectedTile?.trainStop?.name ?? '');
+  }, [snap.inspectedTile?.trainStop?.id, snap.inspectedTile?.trainStop?.name]);
 
   useEffect(() => {
     setModulesExpanded(false);
@@ -642,6 +707,25 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     : null;
   const dirLabel = DIR_LABELS[inspected ? inspected.dir : snap.selectedDir] ?? 'E';
   const inspectedTile = snap.inspectedTile;
+  const hasMilestone2InspectDetails = Boolean(
+    inspectedTile?.train ||
+      inspectedTile?.vehicle ||
+      inspectedTile?.trainStop ||
+      inspectedTile?.railSignal ||
+      inspectedTile?.kennel
+  );
+  const isRailToolSelected =
+    snap.selectedTool === 'rail' ||
+    snap.selectedTool === 'rail_ramp' ||
+    snap.selectedTool === 'rail_support' ||
+    snap.selectedTool === 'rail_signal' ||
+    snap.selectedTool === 'rail_chain_signal';
+  const showVehicleHudBar =
+    isRailToolSelected ||
+    snap.railPreviewSegments > 1 ||
+    snap.hasEnterableVehicle ||
+    Boolean(snap.embarkedVehicle) ||
+    Boolean(snap.nearestBoopDog);
   const activeInfoTarget =
     inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
   const activeInfoBuildState = activeInfoTarget?.machine
@@ -845,7 +929,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       {/* CENTERED FACTORIO MODAL LAYER (sits cleanly below the single top line, leaves bottom Quickbar clickable) */}
       {drawerTab !== 'none' &&
         drawerTab !== 'worldgen' &&
-        (drawerTab !== 'inspect' || Boolean(inspected || hasInspectModalDetails(inspectedTile))) && (
+        (drawerTab !== 'inspect' ||
+          Boolean(inspected || hasInspectModalDetails(inspectedTile) || hasMilestone2InspectDetails)) && (
         <div
           className={`fixed inset-x-0 ${
             isTopBarVisible
@@ -902,8 +987,34 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             />
           )}
 
+          {/* TRAIN INSPECTOR MODAL (Lazily Loaded in feature-capytorio-rails) */}
+          {drawerTab === 'inspect' && inspectedTile?.train && (
+            <Suspense fallback={null}>
+              <LazyCapytorioTrainInspectorModal
+                train={inspectedTile.train}
+                allTrainStops={snap.allTrainStops}
+                onClose={() => setDrawerTab('none')}
+                onSetTrainMode={(trainId, mode) => onSetTrainMode?.(trainId, mode)}
+                onSetTrainGroup={(trainId, groupName) => onSetTrainGroup?.(trainId, groupName)}
+                onApplyQuickPreset={(trainId, preset, stationA, stationB) =>
+                  onApplyTrainQuickPreset?.(trainId, preset, stationA, stationB)
+                }
+                onUpdateTrainSchedule={(trainId, schedule) =>
+                  onUpdateTrainSchedule?.(trainId, schedule)
+                }
+                onAddTrainInterrupt={(trainId, interrupt) =>
+                  onAddTrainInterrupt?.(trainId, interrupt)
+                }
+                onRemoveTrainInterrupt={(trainId, interruptId) =>
+                  onRemoveTrainInterrupt?.(trainId, interruptId)
+                }
+                onSetCargoWagonSlotLimit={onSetCargoWagonSlotLimit}
+              />
+            </Suspense>
+          )}
+
           {/* MACHINE & UNIVERSAL ENTITY INSPECTOR WINDOW */}
-          {drawerTab === 'inspect' && (
+          {drawerTab === 'inspect' && !inspectedTile?.train && (
             <div
               data-testid="capytorio-drawer-inspect"
               role="dialog"
@@ -2347,6 +2458,30 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       })()
                     )}
 
+                    {/* Non-Lethal Turret Status Card */}
+                    {inspectedTile?.turret && (
+                      <div className="px-2 py-1.5 rounded-[2px] bg-[#121417] border border-[#2f3644] space-y-1 text-[10px] font-mono tabular-nums">
+                        <div className="flex items-center justify-between gap-2 text-[#f4b054] font-semibold">
+                          <span>Non-Lethal Deterrence Turret</span>
+                          <span>Range {inspectedTile.turret.rangeTiles} tiles</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[#c4c9d4]">
+                          <span>
+                            {inspectedTile.turret.kind === 'laser_turret'
+                              ? inspectedTile.turret.powerOk
+                                ? 'Power: Connected'
+                                : 'Power: Unpowered'
+                              : inspectedTile.turret.kind === 'flamethrower_turret'
+                                ? `Fuel: ${Math.round(inspectedTile.turret.fluidAmount)} ${inspectedTile.turret.fluidId ?? 'oil'}`
+                                : `Ammo: ${inspectedTile.turret.ammoCount} ${inspectedTile.turret.ammoItem ?? 'none'}`}
+                          </span>
+                          <span className="text-[#86ef92]">
+                            Dogs Shooed: {inspectedTile.turret.shooCount}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Maintenance / Integrity / Overclock */}
                     {inspectedTile?.machine && (
                       <div className="px-2 py-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
@@ -2817,6 +2952,292 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 ) : inspectedTile ? (
                   <div className={`${FACTORIO_WELL} p-2.5 space-y-2 text-[11px]`}>
                     <div className="text-[#c4c9d4]">{inspectedTile.subtitle}</div>
+
+                    {/* Drivable Vehicle Inspector (Car, Tank, Spidertron) */}
+                    {inspectedTile.vehicle && (
+                      <div className="space-y-2 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[#7ce680] font-bold capitalize">
+                            {inspectedTile.vehicle.kind} ·{' '}
+                            {Math.abs(inspectedTile.vehicle.speedMps).toFixed(1)} m/s
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="capytorio-vehicle-drive-btn"
+                              onClick={() => {
+                                onEmbarkVehicle?.(inspectedTile.vehicle!.id);
+                                setDrawerTab('none');
+                              }}
+                              className={`h-7 px-2.5 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                            >
+                              Drive [Enter]
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={inspectedTile.vehicle.autoFireEnabled}
+                              onClick={() =>
+                                onSetVehicleAutoFire?.(
+                                  inspectedTile.vehicle!.id,
+                                  !inspectedTile.vehicle!.autoFireEnabled
+                                )
+                              }
+                              className={`h-7 px-2 rounded-[2px] text-[10px] cursor-pointer ${
+                                inspectedTile.vehicle.autoFireEnabled
+                                  ? 'bg-[#1e3121] border border-[#45b649] text-[#86ef92] font-semibold'
+                                  : FACTORIO_BTN_IDLE
+                              }`}
+                            >
+                              Auto-Fire: {inspectedTile.vehicle.autoFireEnabled ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 text-[9.5px] tabular-nums">
+                          <div className="p-1.5 rounded-[2px] bg-[#111318] border border-[#2c303a]">
+                            <div className="text-[#8e95a2]">Fuel</div>
+                            <div className="text-[#f4b054] font-semibold">
+                              {inspectedTile.vehicle.kind === 'spidertron'
+                                ? 'Fusion'
+                                : Object.values(inspectedTile.vehicle.fuelInventory).reduce<number>(
+                                    (s, q) => s + (q ?? 0),
+                                    0
+                                  )}
+                            </div>
+                          </div>
+                          <div className="p-1.5 rounded-[2px] bg-[#111318] border border-[#2c303a]">
+                            <div className="text-[#8e95a2]">Ammo</div>
+                            <div className="text-[#e6e8ec] font-semibold">
+                              {Object.values(inspectedTile.vehicle.ammoInventory).reduce<number>(
+                                (s, q) => s + (q ?? 0),
+                                0
+                              )}
+                            </div>
+                          </div>
+                          <div className="p-1.5 rounded-[2px] bg-[#111318] border border-[#2c303a]">
+                            <div className="text-[#8e95a2]">Trunk (80)</div>
+                            <div className="text-[#7dd3fc] font-semibold">
+                              {Object.values(inspectedTile.vehicle.trunkInventory).reduce<number>(
+                                (s, q) => s + (q ?? 0),
+                                0
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {inspectedTile.vehicle.equipmentGridWidth > 0 && (
+                          <div className="p-2 rounded-[2px] bg-[#111318] border border-[#2c303a] space-y-1.5">
+                            <div className="flex items-center justify-between text-[9.5px]">
+                              <span className="text-[#7dd3fc] font-semibold">
+                                Equipment Grid ({inspectedTile.vehicle.equipmentGridWidth}×
+                                {inspectedTile.vehicle.equipmentGridHeight})
+                              </span>
+                              <span className="text-[#9aa0ac]">
+                                {inspectedTile.vehicle.equipmentModules.length} installed
+                              </span>
+                            </div>
+
+                            {inspectedTile.vehicle.equipmentModules.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {inspectedTile.vehicle.equipmentModules.map((mod, idx) => (
+                                  <button
+                                    key={mod.id}
+                                    type="button"
+                                    onClick={() =>
+                                      onRemoveVehicleEquipment?.(inspectedTile.vehicle!.id, idx)
+                                    }
+                                    title="Click to remove equipment module to pocket"
+                                    className="px-1.5 py-0.5 rounded-[2px] bg-[#1c2330] hover:bg-[#3a1a1a] border border-[#38bdf8]/45 text-[9px] text-[#e6e8ec] cursor-pointer"
+                                  >
+                                    {getCapytorioItemMeta(mod.moduleId).shortName} ({mod.x},{mod.y}) ×
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {onAddVehicleEquipment && (
+                              <div className="flex flex-wrap gap-1 pt-1 border-t border-[#242833]">
+                                {(
+                                  [
+                                    'solar_panel_equipment',
+                                    'battery_equipment',
+                                    'exoskeleton_equipment',
+                                    'personal_roboport_equipment',
+                                    'energy_shield_equipment',
+                                  ] as const
+                                ).map((eqId) => {
+                                  const stock = snap.pocketItems[eqId] ?? 0;
+                                  const canAdd = snap.freeBuildMode || stock > 0;
+                                  return (
+                                    <button
+                                      key={eqId}
+                                      type="button"
+                                      disabled={!canAdd}
+                                      onClick={() => {
+                                        const v = inspectedTile.vehicle!;
+                                        let placed = false;
+                                        for (let gy = 0; gy < v.equipmentGridHeight && !placed; gy++) {
+                                          for (let gx = 0; gx < v.equipmentGridWidth && !placed; gx++) {
+                                            const occupied = v.equipmentModules.some(
+                                              (m) =>
+                                                gx >= m.x &&
+                                                gx < m.x + m.w &&
+                                                gy >= m.y &&
+                                                gy < m.y + m.h
+                                            );
+                                            if (!occupied) {
+                                              onAddVehicleEquipment(v.id, eqId, gx, gy);
+                                              placed = true;
+                                            }
+                                          }
+                                        }
+                                      }}
+                                      className={`px-1.5 py-0.5 rounded-[2px] text-[9px] ${
+                                        canAdd
+                                          ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                                          : 'bg-[#1a1d22] border border-[#2b2f38] text-[#5c6270] cursor-not-allowed'
+                                      }`}
+                                    >
+                                      + {getCapytorioItemMeta(eqId).shortName}
+                                      {!snap.freeBuildMode ? ` (${stock})` : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {inspectedTile.vehicle.kind === 'spidertron' && (
+                          <div className="p-2 rounded-[2px] bg-[#111318] border border-[#2c303a] flex items-center justify-between gap-2">
+                            <span className="text-[#7dd3fc]">
+                              Spidertron Remote Waypoints: {inspectedTile.vehicle.waypoints.length}
+                            </span>
+                            {inspectedTile.vehicle.waypoints.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onClearSpidertronWaypoints?.(inspectedTile.vehicle!.id)
+                                }
+                                className={`h-6 px-2 rounded-[2px] text-[9.5px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              >
+                                Clear Waypoints
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Train Stop Configuration */}
+                    {inspectedTile.trainStop && (
+                      <div className="space-y-2 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={trainStopNameDraft}
+                            onChange={(e) => setTrainStopNameDraft(e.target.value)}
+                            aria-label="Train Stop Station Name"
+                            className="flex-1 min-w-[120px] h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10.5px] text-[#e6e8ec]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = trainStopNameDraft.trim();
+                              if (trimmed) {
+                                onRenameTrainStop?.(inspectedTile.trainStop!.id, trimmed);
+                              }
+                            }}
+                            className={`h-7 px-2.5 rounded-[2px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                          >
+                            Rename
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[#9aa0ac]">
+                            Train Limit:{' '}
+                            <strong className="text-[#f4b054]">
+                              {inspectedTile.trainStop.trainLimit > 0
+                                ? inspectedTile.trainStop.trainLimit
+                                : 'Unlimited (∞)'}
+                            </strong>
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetTrainStopLimit?.(
+                                  inspectedTile.trainStop!.id,
+                                  Math.max(0, inspectedTile.trainStop!.trainLimit - 1)
+                                )
+                              }
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                            >
+                              -
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetTrainStopLimit?.(
+                                  inspectedTile.trainStop!.id,
+                                  inspectedTile.trainStop!.trainLimit + 1
+                                )
+                              }
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSetTrainStopLimit?.(inspectedTile.trainStop!.id, 0)}
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                            >
+                              ∞
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Rail Signal / Chain Signal Readout */}
+                    {inspectedTile.railSignal && (
+                      <div className="space-y-1 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[#e6e8ec] font-semibold">
+                            {inspectedTile.railSignal.isChain ? 'Rail Chain Signal' : 'Rail Signal'}
+                          </span>
+                          <span className="uppercase text-[#f4b054] font-bold">
+                            {inspectedTile.railSignal.color}
+                          </span>
+                        </div>
+                        <div className="text-[#9aa0ac]">
+                          Layer: {inspectedTile.railSignal.elevated ? 'Elevated' : 'Ground'} ·
+                          Circuit:{' '}
+                          {inspectedTile.railSignal.circuitClosed ? 'Closed (Red)' : 'Open'}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Cozy Permanent Sausage Dog Kennel */}
+                    {inspectedTile.kennel && (
+                      <div className="space-y-1 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[#f4b054] font-semibold">
+                            {inspectedTile.kennel.sleeping ? 'Cozy Sleeping Kennel' : 'Active Kennel'}
+                          </span>
+                          <span className="text-[#7dd3fc]">
+                            {inspectedTile.kennel.activeDogIds.length} active pup
+                            {inspectedTile.kennel.activeDogIds.length === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <div className="text-[#9aa0ac]">
+                          Permanent cozy den (non-lethal). Cooldown:{' '}
+                          {Math.ceil(inspectedTile.kennel.cooldownSec)}s
+                        </div>
+                      </div>
+                    )}
+
                     {inspectedTile.resource && (
                       <div className="flex items-center justify-between font-mono tabular-nums">
                         <span className="text-[#9aa0ac]">Remaining Ore:</span>
@@ -3280,6 +3701,48 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 ? () => handleCraftMoreBuilding(activeInfoBuildState)
                 : undefined
             }
+            onEmbarkVehicle={(vehicleId) => {
+              onEmbarkVehicle?.(vehicleId);
+            }}
+            onOpenTrainInspector={(_trainId, gx, gz) => {
+              onInspectTileAt(gx, gz);
+              setDrawerTab('inspect');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* CONTEXTUAL LAZY RAIL / VEHICLE / BOOP HUD BAR (Mounted ONLY when active) */}
+      {drawerTab === 'none' &&
+        showVehicleHudBar &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
+        <Suspense fallback={null}>
+          <LazyCapytorioVehicleHudBar
+            isRailToolActive={isRailToolSelected}
+            railElevatedLayer={snap.railElevatedLayer}
+            railElevatedUnlocked={snap.railElevatedUnlocked}
+            railPreviewSegments={snap.railPreviewSegments}
+            railPreviewRamps={snap.railPreviewRamps}
+            railPreviewSupports={snap.railPreviewSupports}
+            railPreviewValid={snap.railPreviewValid}
+            railPreviewIsGhost={snap.railPreviewIsGhost}
+            railPreviewAffordable={snap.railPreviewAffordable}
+            hasEnterableVehicle={snap.hasEnterableVehicle}
+            embarkedVehicle={snap.embarkedVehicle}
+            embarkedFuelPct={snap.vehicleSystem?.embarkedFuelPct ?? 0}
+            nearestBoopDog={snap.nearestBoopDog}
+            onToggleRailElevatedLayer={() => onToggleRailElevatedLayer?.()}
+            onEmbarkVehicle={() => onEmbarkVehicle?.()}
+            onSetVehicleAutoFire={(vehicleId, enabled) =>
+              onSetVehicleAutoFire?.(vehicleId, enabled)
+            }
+            onFireVehicleManual={() => onFireVehicleManual?.()}
+            onDisembarkVehicle={() => onDisembarkVehicle?.()}
+            onClearSpidertronWaypoints={(vehicleId) =>
+              onClearSpidertronWaypoints?.(vehicleId)
+            }
+            onBoopShooDog={(dogId) => onBoopShooNearestDog?.(dogId)}
           />
         </Suspense>
       )}
@@ -3379,96 +3842,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           </div>
         </div>
       )}
-
-      {/* CONTEXTUAL RAIL LAYER & VEHICLE DRIVE BAR (Minimal, Desktop + 390px Mobile Safe) */}
-      {drawerTab === 'none' &&
-        !isClipboardActive &&
-        snap.railSummary &&
-        (snap.railSummary.mountedKind !== null ||
-          snap.selectedTool === 'rail' ||
-          snap.selectedTool === 'rail_ramp' ||
-          snap.selectedTool === 'rail_support' ||
-          snap.selectedTool === 'rail_signal' ||
-          snap.selectedTool === 'rail_chain_signal' ||
-          snap.railSummary.vehicleCount > 0 ||
-          snap.railSummary.trainCount > 0) && (
-          <div
-            data-testid="capytorio-rail-vehicle-bar"
-            aria-label="Rail Layer and Vehicle Controls"
-            className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-58px)] text-[#e6e8ec]"
-          >
-            <div className={`${FACTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1.5 flex-wrap`}>
-              {(snap.selectedTool === 'rail' ||
-                snap.selectedTool === 'rail_ramp' ||
-                snap.selectedTool === 'rail_support' ||
-                snap.selectedTool === 'rail_signal' ||
-                snap.selectedTool === 'rail_chain_signal') &&
-                onToggleRailLayer && (
-                  <button
-                    type="button"
-                    data-testid="capytorio-rail-layer-toggle"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onToggleRailLayer();
-                    }}
-                    disabled={!snap.railSummary.elevatedRailsUnlocked && snap.railSummary.railLayer === 'ground'}
-                    title={
-                      snap.railSummary.elevatedRailsUnlocked
-                        ? 'Toggle Ground / Elevated Rail Layer [G]'
-                        : 'Research Elevated rail (or enable Free Build Mode) to build elevated viaducts'
-                    }
-                    className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wide border transition-colors ${
-                      snap.railSummary.railLayer === 'elevated'
-                        ? 'bg-[#0284c7]/35 border-[#38bdf8] text-[#e0f2fe]'
-                        : 'bg-[#2a2e38] border-[#4b5263] text-[#e6e8ec] hover:border-[#f59e0b]'
-                    } disabled:opacity-55`}
-                  >
-                    {snap.railSummary.railLayer === 'elevated' ? 'Elevated [G]' : 'Ground [G]'}
-                  </button>
-                )}
-              {snap.railSummary.previewSegments > 1 && (
-                <span
-                  data-testid="capytorio-rail-preview-readout"
-                  className={`text-[10px] font-mono tabular-nums px-1 ${
-                    !snap.railSummary.previewValid
-                      ? 'text-[#f87171]'
-                      : snap.railSummary.previewIsGhost
-                        ? snap.railSummary.previewAffordable
-                          ? 'text-[#60a5fa]'
-                          : 'text-[#fbbf24]'
-                        : 'text-[#38bdf8]'
-                  }`}
-                >
-                  {snap.railSummary.previewSegments} rails
-                  {snap.railSummary.previewRamps > 0 ? ` · ${snap.railSummary.previewRamps} ramp` : ''}
-                  {snap.railSummary.previewSupports > 0 ? ` · ${snap.railSummary.previewSupports} pier` : ''}
-                </span>
-              )}
-              {(snap.railSummary.mountedKind !== null ||
-                snap.railSummary.vehicleCount > 0 ||
-                snap.railSummary.trainCount > 0) &&
-                onToggleVehicleEmbark && (
-                  <button
-                    type="button"
-                    data-testid="capytorio-vehicle-embark-btn"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onToggleVehicleEmbark();
-                    }}
-                    className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wide border transition-colors ${
-                      snap.railSummary.mountedKind !== null
-                        ? 'bg-[#b45309]/40 border-[#f59e0b] text-[#fef3c7]'
-                        : 'bg-[#2a2e38] border-[#4b5263] text-[#e6e8ec] hover:border-[#22c55e]'
-                    }`}
-                  >
-                    {snap.railSummary.mountedKind !== null
-                      ? `Exit ${snap.railSummary.mountedKind} · ${snap.railSummary.mountedSpeedKmh} km/h [Enter]`
-                      : 'Enter Vehicle [Enter]'}
-                  </button>
-                )}
-            </div>
-          </div>
-        )}
 
       {/* CONTEXTUAL CUT / COPY / PASTE SUB-BAR (Visible ONLY when Copy/Paste tool is active) */}
       {drawerTab === 'none' && isClipboardActive && (

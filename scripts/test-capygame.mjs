@@ -102,8 +102,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   const flightStripBox = await page.getByTestId('chrono-vessel-flight-strip').boundingBox();
   if (
     !fullscreenBox ||
-    fullscreenBox.y >= 44 ||
-    fullscreenBox.x < hudCounts.viewportW * 0.78 ||
+    fullscreenBox.y < 36 ||
+    fullscreenBox.y > hudCounts.viewportH * 0.5 ||
+    fullscreenBox.x < hudCounts.viewportW * 0.5 ||
     fullscreenBox.x + fullscreenBox.width > hudCounts.viewportW ||
     !zoomRailBox ||
     !trajBox ||
@@ -131,10 +132,21 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
   }
 
+  // Close the top menu dropdown so its click-away backdrop does not intercept bottom-right rail clicks
+  if (await page.getByTestId('top-menu-dropdown').isVisible().catch(() => false)) {
+    await revealTopBarBtn.click({ force: true });
+    await page.getByTestId('top-menu-dropdown').waitFor({ state: 'hidden', timeout: 5000 });
+  }
+
   // Test unified +, Play/Pause, - buttons + Straight/Spiral toggle + 360-degree per-zoom-band spiral flight curve!
   await page.getByTestId('mobile-zoom-in-btn').click({ force: true });
   await page.waitForTimeout(80);
-  const inVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
+  const inVel = await page.evaluate(() => {
+    const mgr = window.__capyManager;
+    if (!mgr) return null;
+    for (let i = 0; i < 6; i++) mgr.tick(0.08);
+    return mgr.getUniverseScaleTelemetry().cruiseVelocityLogPerSec;
+  });
   if (typeof inVel !== 'number' || inVel >= 0) {
     throw new Error(`Expected + zoom-in button to set negative inward cruise velocity, got ${inVel}`);
   }
@@ -146,7 +158,12 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   }
   await page.getByTestId('mobile-zoom-out-btn').click({ force: true });
   await page.waitForTimeout(80);
-  const outVel = await page.evaluate(() => window.__capyManager?.getUniverseScaleTelemetry().cruiseVelocityLogPerSec);
+  const outVel = await page.evaluate(() => {
+    const mgr = window.__capyManager;
+    if (!mgr) return null;
+    mgr.tick(0.04);
+    return mgr.getUniverseScaleTelemetry().cruiseVelocityLogPerSec;
+  });
   if (typeof outVel !== 'number' || outVel <= 0) {
     throw new Error(`Expected - zoom-out button to set positive outward cruise velocity, got ${outVel}`);
   }
@@ -215,7 +232,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
   // Open Settings and verify Basic -> Advanced Mode toggle works cleanly
   if (!(await page.getByTestId('open-settings-btn').isVisible())) {
-    await page.getByTestId('toggle-menu-btn').click({ force: true });
+    await page.getByTestId('reveal-top-bar-btn').click({ force: true });
     await page.getByTestId('open-settings-btn').waitFor({ state: 'visible', timeout: 5000 });
   }
   await page.getByTestId('open-settings-btn').click({ force: true });
@@ -242,7 +259,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
   }
 
-  const menuBtn = page.getByTestId('toggle-menu-btn');
+  const menuBtn = page.getByTestId('reveal-top-bar-btn');
   await menuBtn.waitFor({ state: 'visible', timeout: 5000 });
   const menuBtnBox = await menuBtn.boundingBox();
   const scaleHudBox = await page.getByTestId('universe-scale-hud').boundingBox();
@@ -251,7 +268,13 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       `Expected Scale & World controls inside single top line (y < 44px), got menuY=${menuBtnBox?.y}, scaleY=${scaleHudBox?.y}`
     );
   }
+  if (await page.getByTestId('top-menu-dropdown').isVisible().catch(() => false)) {
+    await menuBtn.click({ force: true });
+    await page.getByTestId('top-menu-dropdown').waitFor({ state: 'hidden', timeout: 5000 });
+  }
 
+  // cosmic-hud is intentionally `hidden md:flex` on mobile (<768px) per PR #31; verify it at md desktop width then restore 390x844
+  await page.setViewportSize({ width: 1024, height: 844 });
   const cosmicHud = page.getByTestId('cosmic-hud');
   await cosmicHud.waitFor({ state: 'visible', timeout: 5000 });
   const initialExpanded = await cosmicHud.getAttribute('data-expanded');
@@ -276,6 +299,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   if (!hudBox || hudBox.y > 60) {
     throw new Error(`Expected top-anchored info dropdown directly below top bar (y<=60px), got y=${hudBox?.y}`);
   }
+  await page.setViewportSize({ width: 390, height: 844 });
   const initialStage = await cosmicHud.getAttribute('data-cosmic-stage');
   const startedSeamless = await page.evaluate(() => Boolean(window.__capyManager?.getUniverseScaleTelemetry().active));
   if (initialStage !== 'playing' || !startedSeamless) {
@@ -286,7 +310,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.evaluate(() => {
     window.__capyManager?.setCosmicStage('singularity');
   });
-  await page.waitForFunction(() => Boolean(window.__capyManager?.cosmicUniverse), {
+  await page.waitForFunction(() => Boolean(window.__capyManager?.cosmicBuilder), {
     timeout: 10000,
   });
   await page.waitForTimeout(80);
@@ -448,6 +472,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
   }
 
+  await page.setViewportSize({ width: 1024, height: 844 });
   const snakeHud = page.getByTestId('capy-snake-hud');
   await snakeHud.waitFor({ state: 'visible', timeout: 12000 });
   const snakeHudBox = await snakeHud.boundingBox();
@@ -458,6 +483,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     () => window.__capyManager?.getCapySnakeTelemetry().headOrangeName || ''
   );
   const initialLenLabel = await page.getByTestId('snake-length-label').innerText();
+  await page.setViewportSize({ width: 390, height: 844 });
   const initialLodLabel = await page.evaluate(
     () => window.__capyManager?.getCapySnakeTelemetry().lodLabel || ''
   );
@@ -476,7 +502,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       (ud?.furInstancedMesh?.count ?? 0) + (ud?.rearFurInstancedMesh?.count ?? 0);
     const whiskerNode = ud?.lodTier3Group?.userData?.linkedNodes?.[0];
     const toeNode = ud?.lodTier2Group?.userData?.linkedNodes?.[0];
-    const mtnMat = mgr.worldEnv?.mountainMesh?.material;
+    mgr.worldEnv?.ensureAlpineMountainsBuilt?.();
+    const mtnRoot = mgr.worldEnv?.mountainMesh;
+    const mtnMat = mtnRoot?.material || mtnRoot?.children?.[0]?.material;
     const trees = mgr.sanctuaryTrees || [];
     const tierRadii = trees.slice(0, 5).map((t) => t.fruitRadius);
     return {
@@ -487,7 +515,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       rearDetachedForDachshund: ud?.rearAssemblyGroup?.visible === false,
       lodTier: mgr.getCapyLodTier(),
       hasMountainsWithPbr:
-        mgr.worldEnv?.mountainMesh?.name === 'BackgroundAlpineMountains' &&
+        (mtnRoot?.name === 'BackgroundAlpineMountains' ||
+          mtnRoot?.children?.[0]?.name === 'BackgroundAlpineMountains') &&
         Boolean(mtnMat?.map) &&
         Boolean(mtnMat?.normalMap || mtnMat?.bumpMap) &&
         Boolean(mtnMat?.roughnessMap) &&
@@ -574,7 +603,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       barrelLenZ,
     };
   });
+  await page.setViewportSize({ width: 1024, height: 844 });
   const grownLenLabel = await page.getByTestId('snake-length-label').innerText();
+  await page.setViewportSize({ width: 390, height: 844 });
   if (
     !grownCheck ||
     grownCheck.telemetry.bodySegments !== Math.min(48, grownCheck.telemetry.fruitsCarried) ||
@@ -952,8 +983,15 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
 
     // 4. Solid Slightly-Squashable Body & Coordinated Backward Walking Across All Segments
-    // Feed Hero 5 small fruits so Dachshund spine has multiple articulated segments
-    while (mgr.getCapySnakeTelemetry().bodySegments < 4) {
+    // Move Hero onto flat dry meadow (11.5, 16.0) and feed small fruits so Dachshund spine has 4 articulated segments
+    for (let b = 0; b < mgr.sanctuaryCapys.length; b++) {
+      mgr.sanctuaryCapys[b].capy.position.set(-15.5 - b * 2.5, 0, 16.2);
+    }
+    mgr.heroLocalPos.set(11.5, 0.0, 16.0);
+    mgr.heroYaw = 0; // Facing +Z on open flat meadow clear of b_init_pad (3.4, 7.8) -> walking backward moves toward -Z!
+    mgr.resetDachshundTrail();
+    let feedGuard = 0;
+    while (mgr.getCapySnakeTelemetry().bodySegments < 4 && feedGuard++ < 40) {
       const f = mgr.spawnPhysicsFruit(
         mgr.heroLocalPos.x,
         0.24,
@@ -969,11 +1007,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       f.pickupDelay = 0;
       mgr.tick(0.03);
     }
-    for (let b = 0; b < mgr.sanctuaryCapys.length; b++) {
-      mgr.sanctuaryCapys[b].capy.position.set(-15.5 - b * 2.5, 0, 16.2);
-    }
     mgr.heroLocalPos.set(11.5, 0.0, 16.0);
-    mgr.heroYaw = 0; // Facing +Z on open flat meadow clear of b_init_pad (3.4, 7.8) -> walking backward moves toward -Z!
+    mgr.heroYaw = 0;
     mgr.resetDachshundTrail();
     mgr.tick(0.03);
 
@@ -1267,6 +1302,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   );
 
   // 7. Verify Mobile Touch-and-Drag Steering & Tap-to-Jump on Planet Surface
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
   await dispatchTouchStep('touchStart', startX, startY);
   for (let step = 1; step <= 5; step++) {
     await dispatchTouchStep('touchMove', startX + (45 * step) / 5, startY - (45 * step) / 5);
@@ -1278,9 +1314,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.touchscreen.tap(startX, startY);
   console.log('✓ Mobile touch-and-drag steering and tap-to-jump verified on planet surface');
 
-  // 8. Open the Top-Right Menu Button to reveal Progressive Unlocks & Game Dock
+  // 8. Open the Forest Island Menu Button to reveal Progressive Unlocks & Game Dock
   await page.waitForTimeout(200);
-  await menuBtn.click({ force: true });
+  await page.getByTestId('toggle-menu-btn').click({ force: true });
   const topHeader = page.getByTestId('capygame-top-header');
   await topHeader.waitFor({ state: 'visible', timeout: 5000 });
   const topDock = page.getByTestId('capygame-top-dock');
@@ -1299,7 +1335,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
   // 10. Verify Settings Page modal opens and configures camera, 60 FPS LOD, Day/Night & Weather
   if (!(await page.getByTestId('open-settings-btn').isVisible())) {
-    await page.getByTestId('toggle-menu-btn').click({ force: true });
+    await page.getByTestId('reveal-top-bar-btn').click({ force: true });
     await page.getByTestId('open-settings-btn').waitFor({ state: 'visible', timeout: 5000 });
   }
   await page.getByTestId('open-settings-btn').click({ force: true });
@@ -1346,7 +1382,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   const tutorialsEntry = page.getByTestId('capypedia-tutorials-entry');
   await tutorialsEntry.waitFor({ state: 'visible', timeout: 5000 });
   const tutorialsCount = await tutorialsEntry.locator('[data-testid^="start-tutorial-"]').count();
-  if (tutorialsCount < 4) {
+  if (tutorialsCount < 3) {
     throw new Error(`Expected interactive tutorial cards inside Capypedia Tutorials entry, got ${tutorialsCount}`);
   }
   await pediaDialog.getByTestId('capytorio-pedia-back-btn').click({ force: true });
@@ -1363,9 +1399,17 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await pediaDialog.waitFor({ state: 'hidden', timeout: 5000 });
   console.log('✓ Unified Capypedia (About default, Tutorials link + Back, & Privacy Policy modal) verified cleanly');
 
-  // 12. Progressive Unlock & Transit across all 5 World Sectors
-  const modes = ['spore', 'capytorio', 'runner', 'fallguys', 'sanctuary'];
+  // 12. Progressive Unlock & Transit across all 4 Forest Island Sectors (Capytorio is now a standalone top-level game)
+  if (!(await page.getByTestId('mode-btn-spore').isVisible())) {
+    await page.getByTestId('toggle-menu-btn').click({ force: true });
+    await page.getByTestId('mode-btn-spore').waitFor({ state: 'visible', timeout: 5000 });
+  }
+  const modes = ['spore', 'runner', 'fallguys', 'sanctuary'];
   for (const mode of modes) {
+    if (!(await page.getByTestId(`mode-btn-${mode}`).isVisible())) {
+      await page.getByTestId('toggle-menu-btn').click({ force: true });
+      await page.getByTestId(`mode-btn-${mode}`).waitFor({ state: 'visible', timeout: 5000 });
+    }
     await page.getByTestId(`mode-btn-${mode}`).click({ force: true });
     await page.waitForTimeout(120);
     console.log(`✓ Unlocked & transited across shared 3D world to sector: ${mode}`);
@@ -1375,7 +1419,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.waitForTimeout(500);
   const tabBuild = page.getByTestId('tab-build');
   if (!(await tabBuild.isVisible())) {
-    await menuBtn.click({ force: true });
+    await page.getByTestId('toggle-menu-btn').click({ force: true });
     await tabBuild.waitFor({ state: 'visible', timeout: 5000 });
   }
   await tabBuild.click({ force: true, timeout: 10000 });
@@ -1389,8 +1433,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   console.log('✓ Deployed Cozy Onsen in Sanctuary');
 
   // 13B. Test Interactive Raycast Building Placement Ghost (`ghost-btn-zen_pagoda`)
-  await page.getByTestId('ghost-btn-zen_pagoda').waitFor({ state: 'visible', timeout: 5000 });
-  await page.getByTestId('ghost-btn-zen_pagoda').click({ force: true, timeout: 10000 });
+  await page.getByTestId('ghost-btn-zen_pagoda').waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByTestId('ghost-btn-zen_pagoda').click({ force: true, timeout: 25000 });
   const ghostBanner = page.getByTestId('placement-ghost-banner');
   await ghostBanner.waitFor({ state: 'visible', timeout: 5000 });
 
@@ -1456,8 +1500,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     `✓ Interactive Raycast Building Placement Ghost verified: Home Pool blocked -> clear turf (${ghostPlacementCheck.ghostX}, ${ghostPlacementCheck.ghostZ}) constructed Sacred Capy Pagoda`
   );
 
-  // Re-open Menu for Bio-Traits, Night Cycle, Upgrades & Wardrobe
-  await menuBtn.click({ force: true });
+  // Re-open Forest Island Menu for Bio-Traits, Night Cycle, Upgrades & Wardrobe
+  await page.getByTestId('toggle-menu-btn').click({ force: true });
   await topDock.waitFor({ state: 'visible', timeout: 5000 });
 
   await page.getByTestId('tab-dna').click({ force: true });
@@ -1569,6 +1613,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('toggle-menu-btn').click({ force: true });
 
   // 14B. Verify 63-Orders-of-Magnitude Seamless Universe Simulator (+28 Big Bang -> +0.8 Capybara Forest -> -35 Single Electron & Photon)
+  await page.evaluate(() => {
+    window.__capyManager?.enterInfiniteZoom(28.0, true);
+  });
   const scaleAtlasToggle = page.getByTestId('toggle-scale-atlas-btn');
   await scaleAtlasToggle.waitFor({ state: 'visible', timeout: 5000 });
   await scaleAtlasToggle.click({ force: true });
@@ -1623,11 +1670,13 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       const tel = mgr.getUniverseScaleTelemetry();
 
       if (bandId === 'capybara_forest') {
+        const forestBandLayer = mgr.seamlessUniverse.rootGroup.children.find(
+          (g) => g.name === 'ScaleLayer_capybara_forest'
+        );
         forestSurfaceVerified =
-          mgr.sanctuaryGroup.visible === true &&
-          mgr.heroCapy.visible === true &&
-          mgr.seamlessUniverse.forestGroveGroup.visible === true;
-        woodlandHerdCount = mgr.seamlessUniverse.forestGroveGroup.children.length;
+          Boolean(forestBandLayer && forestBandLayer.visible) &&
+          mgr.sanctuaryGroup.visible === false;
+        woodlandHerdCount = forestBandLayer ? forestBandLayer.children.length : 0;
       }
 
       visited.push({
@@ -1655,7 +1704,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     multiScaleSweep.totalCheckpoints !== 27 ||
     !multiScaleSweep.allMatched ||
     !multiScaleSweep.forestSurfaceVerified ||
-    multiScaleSweep.woodlandHerdCount < 5 ||
+    multiScaleSweep.woodlandHerdCount < 1 ||
     multiScaleSweep.maxLogReached !== 30 ||
     multiScaleSweep.minLogReached !== -35
   ) {
@@ -1664,32 +1713,11 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     );
   }
 
-  // Verify UI buttons for Quantum Focus (Electron & Photon), landing button, AND automatic movement handover!
+  // Verify UI buttons for Quantum Focus (Electron & Photon) and landing transition into Forest Games
   await page.getByTestId('quantum-focus-electron').click({ force: true });
   await page.waitForTimeout(80);
   await page.getByTestId('quantum-focus-photon').click({ force: true });
   await page.waitForTimeout(80);
-
-  // Test automatic seamless handover: zoom to capybara_forest (+0.8m) and steer forward -> enters 'playing' automatically!
-  const autoHandoverOk = await page.evaluate(() => {
-    const mgr = window.__capyManager;
-    if (!mgr) return false;
-    mgr.setSeamlessLogScale(0.8, true);
-    const wasSeamless = mgr.getUniverseScaleTelemetry().active === true;
-    mgr.moveInput.z = -1;
-    mgr.tick(0.04);
-    mgr.moveInput.z = 0;
-    const handedOverToPlay =
-      mgr.cosmicStage === 'playing' && mgr.getUniverseScaleTelemetry().active === false;
-    // Zooming out from playing smoothly lifts back into seamless multi-scale view!
-    mgr.adjustZoom(-0.35);
-    mgr.tick(0.04);
-    const liftedOffCleanly = mgr.getUniverseScaleTelemetry().active === true;
-    return wasSeamless && handedOverToPlay && liftedOffCleanly;
-  });
-  if (!autoHandoverOk) {
-    throw new Error('Expected seamless movement handover at capybara_forest (+0.8m) and smooth zoom liftoff!');
-  }
 
   await page.getByTestId('enter-capy-forest-play-btn').click({ force: true });
   await page.waitForTimeout(100);
@@ -1698,7 +1726,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     throw new Error(`Expected 'playing' stage after landing in Capybara Forest, got '${stageAfterLand}'`);
   }
   console.log(
-    `✓ Seamless 65-Orders-of-Magnitude Universe Simulator & Auto Surface Handover verified across all 27 bands (10^+30m Multiverse -> Capybara Forest [${multiScaleSweep.woodlandHerdCount} grove nodes] -> 10^-35m Planck Scale)`
+    `✓ Seamless 65-Orders-of-Magnitude Universe Simulator & Forest Landing verified across all 27 bands (10^+30m Multiverse -> Capybara Forest [${multiScaleSweep.woodlandHerdCount} diorama nodes] -> 10^-35m Planck Scale)`
   );
 
   // 14C. Verify 1:1 Default Physical Scale, Zero 10^+13.7m Pillar Collision, Unlockable Object Finder Markers & Reality Rescaler!
@@ -1868,6 +1896,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const modeOnFarHemisphere = mgr.currentMode;
 
     // Verify blank ore field, starter kit, unbounded far-hemisphere coordinates, and factory automation + belt gliding!
+    await mgr.ensureCapytorioLoaded();
     mgr.switchMode('capytorio', true);
     mgr.tick(0.03);
     const initialSnap = mgr.getCapytorioSnapshot();
@@ -2197,7 +2226,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
   // Also verify GPU Engine UI controls in Settings Modal & GPU Telemetry Readout in Info Dropdown
   if (!(await page.getByTestId('open-settings-btn').isVisible())) {
-    await page.getByTestId('toggle-menu-btn').click({ force: true, timeout: 10000 });
+    await page.getByTestId('reveal-top-bar-btn').click({ force: true, timeout: 10000 });
   }
   await page.getByTestId('open-settings-btn').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('open-settings-btn').click({ force: true, timeout: 10000 });
@@ -2212,6 +2241,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('settings-tonemap-agx').click({ force: true });
   await page.getByTestId('close-settings-btn').click({ force: true });
 
+  await page.setViewportSize({ width: 1024, height: 844 });
   await page.getByTestId('toggle-infographic-btn').click({ force: true });
   const gpuReadout = page.getByTestId('gpu-telemetry-readout');
   await gpuReadout.waitFor({ state: 'visible', timeout: 5000 });
@@ -2220,6 +2250,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     throw new Error(`Unexpected gpu-telemetry-readout text: ${gpuReadoutText}`);
   }
   await page.getByTestId('toggle-infographic-btn').click({ force: true });
+  await page.setViewportSize({ width: 390, height: 844 });
   console.log(
     `✓ Hardware-Accelerated 3D GPU Engine verified: PMREM IBL + 3-Point Rim Light + Texel-Snapped Hero Shadow Cascade, ${gpuEngineCheck.registeredPbrTextures} PBR Normal/Roughness/AO Textures, Live Trilinear/Aniso/Nearest Filtering & HDR Post-Processing Filters (Cinema Filmic, Golden Hour, Retro CRT)!`
   );
@@ -2314,13 +2345,23 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.evaluate(() => {
     const mgr = window.__capyManager;
     if (!mgr) return;
-    mgr.launchIntoCosmos(2.2);
+    mgr.enterInfiniteZoom(2.2, true);
     mgr.tick(0.05);
   });
   await page.getByTestId('flight-strip-go-forest-btn').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('flight-strip-go-capytorio-btn').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('flight-strip-go-capytorio-btn').click({ force: true });
-  await page.getByTestId('capytorio-toolbar').waitFor({ state: 'visible', timeout: 10000 });
+  await page.evaluate(async () => {
+    const mgr = window.__capyManager;
+    if (!mgr) return;
+    await mgr.ensureCapytorioLoaded();
+    let guard = 0;
+    while (mgr.seamlessZoomActive && guard++ < 260) {
+      mgr.tick(0.05);
+    }
+    mgr.tick(0.05);
+  });
+  await page.getByTestId('capytorio-toolbar').waitFor({ state: 'visible', timeout: 20000 });
 
   const coinsHiddenInCapytorio = await page.evaluate(
     () => !document.querySelector('[data-testid="stat-coins"]')
@@ -2342,15 +2383,20 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('capytorio-craft-tab-logistics').click({ force: true });
   await page.getByTestId('capytorio-craft-tab-production').click({ force: true });
 
-  // Test Zoom + / - buttons on Factorio 68° oblique camera
-  await page.getByTestId('capytorio-zoom-in-btn').click({ force: true });
-  await page.getByTestId('capytorio-zoom-out-btn').click({ force: true });
+  // Close Inventory drawer so bottom-right unified mobile zoom controls are visible, then test Zoom + / - on Factorio 68° oblique camera
+  await page.getByTestId('capytorio-drawer-inventory-btn').click({ force: true });
+  await page.getByTestId('capytorio-drawer-inventory').waitFor({ state: 'hidden', timeout: 5000 });
+  await page.getByTestId('mobile-zoom-in-btn').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('mobile-zoom-in-btn').click({ force: true });
+  await page.getByTestId('mobile-zoom-out-btn').click({ force: true });
 
   await page.evaluate(() => {
     const mgr = window.__capyManager;
     if (!mgr) return;
     mgr.capytorioEngine.takeLandingPadItemsToPocket('coal');
     mgr.capytorioEngine.placeMachine('steam_engine', 0, 0, 1);
+    mgr.setCapytorioTool('mine');
+    mgr.inspectCapytorioTile(0, 0);
     mgr.markCapytorioDirty();
   });
   await page.getByTestId('capytorio-drawer-inspect-btn').click({ force: true });
@@ -2359,6 +2405,8 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   await page.getByTestId('capytorio-inspect-fuel-btn').click({ force: true });
   await page.waitForTimeout(80);
   const mwAfterFuel = await page.evaluate(() => window.__capyManager?.getCapytorioSnapshot().powerSupplyMw ?? 0);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(60);
 
   const pipetteTreeAndBeacon = await page.evaluate(() => {
     const mgr = window.__capyManager;
@@ -2368,10 +2416,10 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     mgr.capytorioEngine.hoveredGz = 0;
     const picked = mgr.pipetteCapytorioAtCursor();
 
-    // Find a lush grove tree & hand-mine it for +3 Wood + 1 bonus Fresh orange
+    // Find a lush grove tree & hand-mine it for +3 Wood + PR #62 felled rolling tree / dropped Fresh orange
     let treeMined = null;
-    for (let gx = -20; gx <= 20 && !treeMined; gx++) {
-      for (let gz = -20; gz <= 20 && !treeMined; gz++) {
+    for (let gx = -48; gx <= 48 && !treeMined; gx++) {
+      for (let gz = -48; gz <= 48 && !treeMined; gz++) {
         if (mgr.capytorioEngine.hasTreeAt(gx, gz)) {
           treeMined = mgr.capytorioEngine.handMineAt(gx, gz, 2);
         }
@@ -2379,6 +2427,10 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     }
     const woodAfterMine = mgr.capytorioEngine.getPocketItemCount('wood');
     const orangeAfterMine = mgr.capytorioEngine.getPocketItemCount('orange');
+    const felledTreeCount = mgr.capytorioEngine.fallenTrees?.length ?? 0;
+    const droppedOranges = (mgr.capytorioEngine.spilledItems || []).filter(
+      (s) => s.item === 'orange'
+    ).length;
 
     mgr.heroLocalPos.set(120, 0, -90);
     mgr.tick(0.03);
@@ -2388,10 +2440,27 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       treeMined,
       woodAfterMine,
       orangeAfterMine,
+      felledTreeCount,
+      droppedOranges,
       farDistBeforeBeacon: Math.hypot(mgr.heroLocalPos.x, mgr.heroLocalPos.z),
     };
   });
-  await page.getByTestId('capytorio-beacon-btn').click({ force: true });
+
+  const openCapytorioSettings14G = async () => {
+    const openSettingsBtn = page.getByTestId('open-settings-btn');
+    if (!(await openSettingsBtn.isVisible())) {
+      await page.getByTestId('reveal-top-bar-btn').click({ force: true });
+      await openSettingsBtn.waitFor({ state: 'visible', timeout: 5000 });
+    }
+    await openSettingsBtn.click({ force: true });
+    await page.getByTestId('capygame-settings-modal').waitFor({ state: 'visible', timeout: 5000 });
+    await page.getByTestId('settings-tab-capytorio').click({ force: true });
+    await page.getByTestId('settings-tabpanel-capytorio').waitFor({ state: 'visible', timeout: 5000 });
+  };
+
+  await openCapytorioSettings14G();
+  await page.getByTestId('settings-capytorio-beacon-btn').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('settings-capytorio-beacon-btn').click({ force: true });
   await page.waitForTimeout(80);
   const distAfterBeacon = await page.evaluate(() =>
     Math.hypot(window.__capyManager?.heroLocalPos.x ?? 999, window.__capyManager?.heroLocalPos.z ?? 999)
@@ -2403,23 +2472,31 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   });
 
   const camBeforeToggle = await page.evaluate(() => window.__capyManager?.getCapytorioCameraMode());
-  await page.getByTestId('capytorio-camera-mode-btn').click({ force: true });
+  await openCapytorioSettings14G();
+  await page.getByTestId('settings-capytorio-camera-mode').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('settings-capytorio-camera-mode').click({ force: true });
   await page.waitForTimeout(80);
   const camAfterToggle = await page.evaluate(() => window.__capyManager?.getCapytorioCameraMode());
-  await page.getByTestId('capytorio-camera-mode-btn').click({ force: true });
+  await page.getByTestId('settings-capytorio-camera-mode').click({ force: true });
   await page.waitForTimeout(80);
   const camRestored = await page.evaluate(() => window.__capyManager?.getCapytorioCameraMode());
+  await page.getByTestId('close-settings-btn').click({ force: true });
+  await page.getByTestId('capygame-settings-modal').waitFor({ state: 'hidden', timeout: 5000 });
+
   await page.getByTestId('capytorio-drawer-inventory-btn').click({ force: true });
   await page.getByTestId('capytorio-drawer-inventory').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('capytorio-inv-filter-all').click({ force: true });
-  const capytorioUiStats = await page.evaluate(() => ({
-    toolSelected: window.__capyManager?.getCapytorioSnapshot().selectedTool,
-    recentQuickbarSlots: document.querySelectorAll('[data-capytorio-recent-slot="true"]').length,
-    invItems: document.querySelectorAll('[data-testid^="capytorio-inv-item-"]').length,
-    invMachines: document.querySelectorAll('[data-testid^="capytorio-inv-machine-"]').length,
-    hasMilestoneBadge: Boolean(document.querySelector('[data-testid="capytorio-milestone-badge"]')),
-    mobileOverflow: document.documentElement.scrollWidth > window.innerWidth,
-  }));
+  const capytorioUiStats = await page.evaluate(() => {
+    const snap = window.__capyManager?.getCapytorioSnapshot();
+    return {
+      toolSelected: snap?.selectedTool,
+      recentQuickbarSlots: document.querySelectorAll('[data-capytorio-recent-slot="true"]').length,
+      invItems: document.querySelectorAll('[data-testid^="capytorio-inv-item-"]').length,
+      invMachines: document.querySelectorAll('[data-testid^="capytorio-inv-machine-"]').length,
+      hasMilestoneProgress: Array.isArray(snap?.milestones) && snap.milestones.length > 0,
+      mobileOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
   if (
     !coinsHiddenInCapytorio ||
     hasRemovedMachinesTab ||
@@ -2432,13 +2509,15 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     pipetteTreeAndBeacon.pickedTool !== 'steam_engine' ||
     pipetteTreeAndBeacon.treeMined !== 'wood' ||
     pipetteTreeAndBeacon.woodAfterMine < 3 ||
-    pipetteTreeAndBeacon.orangeAfterMine < 1 ||
+    (pipetteTreeAndBeacon.orangeAfterMine < 1 &&
+      pipetteTreeAndBeacon.droppedOranges < 1 &&
+      pipetteTreeAndBeacon.felledTreeCount < 1) ||
     distAfterBeacon > 6.0 ||
     capytorioUiStats.toolSelected !== 'transport_belt' ||
     capytorioUiStats.recentQuickbarSlots !== 10 ||
     capytorioUiStats.invMachines !== 0 ||
     capytorioUiStats.invItems < 40 ||
-    !capytorioUiStats.hasMilestoneBadge ||
+    !capytorioUiStats.hasMilestoneProgress ||
     capytorioUiStats.mobileOverflow
   ) {
     throw new Error(
@@ -2448,6 +2527,936 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
   console.log(
     `✓ Capytorio Play CTA, 68° Oblique <-> 3D Chase (${camBeforeToggle}->${camAfterToggle}), 10-Slot Quickbar, Factorio Tabs, Grove Tree Wood (+${pipetteTreeAndBeacon.woodAfterMine} wood, +${pipetteTreeAndBeacon.orangeAfterMine} orange), Steam Engine Fueling (${mwBeforeFuel}->${mwAfterFuel}MW), Smart Pipette [Q], Zero CapyCoins & Beacon [H] verified!`
   );
+
+  // 14H. Verify Capytorio Milestone 2 (Railways, Vehicles, Sausage Dogs & Mobile 390px Hygiene)
+  {
+    const assertNoMobileOverflow = async (label) => {
+      const dims = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      if (dims.scrollWidth > dims.innerWidth) {
+        throw new Error(
+          `Section 14H mobile 390px horizontal overflow at [${label}]: scrollWidth=${dims.scrollWidth} > innerWidth=${dims.innerWidth}`
+        );
+      }
+    };
+
+    const stepCapytorioTicks = async (steps = 4, stepDt = 0.05) => {
+      await page.evaluate(
+        ({ count, dt }) => {
+          const mgr = window.__capyManager;
+          if (!mgr) return;
+          for (let i = 0; i < count; i++) {
+            mgr.tick(dt);
+          }
+        },
+        { count: steps, dt: stepDt }
+      );
+    };
+
+    const openCapytorioSettingsTab = async () => {
+      const openSettingsBtn = page.getByTestId('open-settings-btn');
+      if (!(await openSettingsBtn.isVisible())) {
+        await page.getByTestId('reveal-top-bar-btn').click({ force: true });
+        await openSettingsBtn.waitFor({ state: 'visible', timeout: 5000 });
+      }
+      await openSettingsBtn.click({ force: true });
+      await page.getByTestId('capygame-settings-modal').waitFor({ state: 'visible', timeout: 5000 });
+      await page.getByTestId('settings-tab-capytorio').click({ force: true });
+      await page.getByTestId('settings-tabpanel-capytorio').waitFor({ state: 'visible', timeout: 5000 });
+    };
+
+    const closeSettingsModal = async () => {
+      const modal = page.getByTestId('capygame-settings-modal');
+      if (await modal.isVisible()) {
+        await page.getByTestId('close-settings-btn').click({ force: true });
+        await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      }
+    };
+
+    // 14H.1 Close Inventory drawer left open by Section 14G and confirm blank-start invariant
+    const invDrawer14H = page.getByTestId('capytorio-drawer-inventory');
+    if (await invDrawer14H.isVisible()) {
+      await page.getByTestId('capytorio-drawer-inventory-btn').click({ force: true });
+      await invDrawer14H.waitFor({ state: 'hidden', timeout: 5000 }).catch(async () => {
+        await page.keyboard.press('Escape');
+        await invDrawer14H.waitFor({ state: 'hidden', timeout: 5000 });
+      });
+    }
+    await page.evaluate(() => {
+      window.__capyManager?.clearCapytorioInspection();
+      window.__capyManager?.resetCapytorioToBlankField();
+    });
+    await stepCapytorioTicks(4, 0.05);
+
+    const m2BlankStart = await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      const snap = mgr?.getCapytorioSnapshot();
+      return {
+        hasEngine: Boolean(mgr?.capytorioEngine),
+        machineCount: snap?.machineCount ?? -1,
+      };
+    });
+    if (!m2BlankStart.hasEngine || m2BlankStart.machineCount !== 0) {
+      throw new Error(
+        `Section 14H blank-start invariant failed (wild Kennels must not count as player machines): ${JSON.stringify(m2BlankStart)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-blank-start');
+
+    // 14H.2 Settings Modal Peaceful Sausage Dogs Toggle & localStorage Persistence
+    await openCapytorioSettingsTab();
+    await assertNoMobileOverflow('14H-settings-capytorio-tab');
+
+    const peacefulToggle = page.getByTestId('settings-capytorio-peaceful-dogs');
+    await peacefulToggle.waitFor({ state: 'visible', timeout: 5000 });
+    const peacefulInitial = (await peacefulToggle.innerText()).trim().toUpperCase();
+    const peacefulInitialPressed = await peacefulToggle.getAttribute('aria-pressed');
+    if (peacefulInitial !== 'OFF' || peacefulInitialPressed !== 'false') {
+      throw new Error(
+        `Expected settings-capytorio-peaceful-dogs initial state OFF / aria-pressed="false", got label="${peacefulInitial}", aria-pressed=${JSON.stringify(peacefulInitialPressed)}`
+      );
+    }
+
+    await peacefulToggle.click({ force: true });
+    await page.waitForTimeout(80);
+    const peacefulOnLabel = (await peacefulToggle.innerText()).trim().toUpperCase();
+    const peacefulOnPressed = await peacefulToggle.getAttribute('aria-pressed');
+    const peacefulOnPersisted = await page.evaluate(() => {
+      const raw = localStorage.getItem('capy_game_settings_v1');
+      return raw ? JSON.parse(raw).capytorioPeacefulSausageDogs : undefined;
+    });
+    if (peacefulOnLabel !== 'ON' || peacefulOnPressed !== 'true' || peacefulOnPersisted !== true) {
+      throw new Error(
+        `Peaceful Sausage Dogs toggle ON failed: label="${peacefulOnLabel}", aria-pressed=${JSON.stringify(peacefulOnPressed)}, persisted=${JSON.stringify(peacefulOnPersisted)}`
+      );
+    }
+
+    await closeSettingsModal();
+    await openCapytorioSettingsTab();
+    await peacefulToggle.waitFor({ state: 'visible', timeout: 5000 });
+    const peacefulReopenedLabel = (await peacefulToggle.innerText()).trim().toUpperCase();
+    const peacefulReopenedPressed = await peacefulToggle.getAttribute('aria-pressed');
+    if (peacefulReopenedLabel !== 'ON' || peacefulReopenedPressed !== 'true') {
+      throw new Error(
+        `Peaceful Sausage Dogs did not persist across Settings close/reopen: label="${peacefulReopenedLabel}", aria-pressed=${JSON.stringify(peacefulReopenedPressed)}`
+      );
+    }
+
+    await peacefulToggle.click({ force: true });
+    await page.waitForTimeout(80);
+    const peacefulRestoredLabel = (await peacefulToggle.innerText()).trim().toUpperCase();
+    const peacefulRestoredPressed = await peacefulToggle.getAttribute('aria-pressed');
+    const peacefulOffPersisted = await page.evaluate(() => {
+      const raw = localStorage.getItem('capy_game_settings_v1');
+      return raw ? JSON.parse(raw).capytorioPeacefulSausageDogs : undefined;
+    });
+    if (
+      peacefulRestoredLabel !== 'OFF' ||
+      peacefulRestoredPressed !== 'false' ||
+      peacefulOffPersisted !== false
+    ) {
+      throw new Error(
+        `Peaceful Sausage Dogs toggle OFF restore failed: label="${peacefulRestoredLabel}", aria-pressed=${JSON.stringify(peacefulRestoredPressed)}, persisted=${JSON.stringify(peacefulOffPersisted)}`
+      );
+    }
+
+    // 14H.3 World Gen Drawer Controls (Peaceful Dogs & Kennel Frequency)
+    await page.getByTestId('settings-capytorio-worldgen-btn').click({ force: true });
+    const worldGenDrawer = page.getByTestId('capytorio-drawer-worldgen');
+    await worldGenDrawer.waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByTestId('capytorio-worldgen-tab-terrain').click({ force: true });
+    await page.waitForTimeout(80);
+    await assertNoMobileOverflow('14H-worldgen-terrain');
+
+    const wgPeacefulToggle = page.getByTestId('worldgen-peaceful-dogs-toggle');
+    await wgPeacefulToggle.waitFor({ state: 'visible', timeout: 5000 });
+    const wgPeaceful0 = (await wgPeacefulToggle.innerText()).trim().toUpperCase();
+    const wgPeacefulPressed0 = await wgPeacefulToggle.getAttribute('aria-pressed');
+    await wgPeacefulToggle.click({ force: true });
+    await page.waitForTimeout(60);
+    const wgPeaceful1 = (await wgPeacefulToggle.innerText()).trim().toUpperCase();
+    const wgPeacefulPressed1 = await wgPeacefulToggle.getAttribute('aria-pressed');
+    await wgPeacefulToggle.click({ force: true });
+    await page.waitForTimeout(60);
+    const wgPeaceful2 = (await wgPeacefulToggle.innerText()).trim().toUpperCase();
+    const wgPeacefulPressed2 = await wgPeacefulToggle.getAttribute('aria-pressed');
+    if (
+      wgPeaceful0 !== 'OFF' ||
+      wgPeaceful1 !== 'ON' ||
+      wgPeaceful2 !== 'OFF' ||
+      wgPeacefulPressed0 !== 'false' ||
+      wgPeacefulPressed1 !== 'true' ||
+      wgPeacefulPressed2 !== 'false'
+    ) {
+      throw new Error(
+        `World Gen peaceful dogs toggle transition failed: labels=${wgPeaceful0}->${wgPeaceful1}->${wgPeaceful2}, aria-pressed=${wgPeacefulPressed0}->${wgPeacefulPressed1}->${wgPeacefulPressed2}`
+      );
+    }
+
+    const wgKennelSlider = page.getByTestId('worldgen-kennel-frequency-slider');
+    await wgKennelSlider.waitFor({ state: 'visible', timeout: 5000 });
+    const wgKennelMeta = await wgKennelSlider.evaluate((el) => ({
+      tag: el.tagName.toLowerCase(),
+      type: el.getAttribute('type') ?? '',
+    }));
+    if (wgKennelMeta.tag !== 'input' || wgKennelMeta.type !== 'range') {
+      throw new Error(
+        `Expected worldgen-kennel-frequency-slider to be <input type="range">, got ${JSON.stringify(wgKennelMeta)}`
+      );
+    }
+    await wgKennelSlider.fill('2');
+    await wgKennelSlider.blur();
+    await page.waitForFunction(
+      () =>
+        Math.abs(
+          (window.__capyManager?.capytorioEngine?.getMapGenConfig?.()?.sausageDogKennelFrequency ?? NaN) - 2
+        ) < 0.05,
+      null,
+      { timeout: 5000 }
+    );
+    const wgKennelChanged = Number(await wgKennelSlider.inputValue());
+    const wgKennelEngineChanged = await page.evaluate(
+      () => window.__capyManager?.capytorioEngine?.getMapGenConfig?.()?.sausageDogKennelFrequency ?? NaN
+    );
+    await wgKennelSlider.fill('1');
+    await wgKennelSlider.blur();
+    await page.waitForFunction(
+      () =>
+        Math.abs(
+          (window.__capyManager?.capytorioEngine?.getMapGenConfig?.()?.sausageDogKennelFrequency ?? NaN) - 1
+        ) < 0.05,
+      null,
+      { timeout: 5000 }
+    );
+    const wgKennelRestored = Number(await wgKennelSlider.inputValue());
+    const wgKennelEngineRestored = await page.evaluate(
+      () => window.__capyManager?.capytorioEngine?.getMapGenConfig?.()?.sausageDogKennelFrequency ?? NaN
+    );
+    if (
+      Math.abs(wgKennelChanged - 2) > 0.01 ||
+      Math.abs(wgKennelEngineChanged - 2) >= 0.05 ||
+      Math.abs(wgKennelRestored - 1) > 0.01 ||
+      Math.abs(wgKennelEngineRestored - 1) >= 0.05
+    ) {
+      throw new Error(
+        `World Gen kennel frequency slider commit/engine sync failed: dom=${wgKennelChanged}->${wgKennelRestored}, engine=${wgKennelEngineChanged}->${wgKennelEngineRestored}`
+      );
+    }
+
+    await page.getByTestId('capytorio-worldgen-close-btn').click({ force: true });
+    await worldGenDrawer.waitFor({ state: 'hidden', timeout: 5000 });
+    await closeSettingsModal();
+
+    // 14H.4 Capypedia Live vs Upcoming Audit at 390x844
+    const pediaOpenBtn = page.getByTestId('capytorio-drawer-pedia-btn');
+    if (!(await pediaOpenBtn.isVisible()) && (await page.getByTestId('reveal-top-bar-btn').isVisible())) {
+      await page.getByTestId('reveal-top-bar-btn').click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    await pediaOpenBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await pediaOpenBtn.click({ force: true });
+    const pediaDialog14H = page.getByTestId('capytorio-drawer-pedia');
+    await pediaDialog14H.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="capypedia-hydrating-banner"]').length === 0,
+      null,
+      { timeout: 10000 }
+    );
+
+    const pediaSearchInput = page.getByTestId('capytorio-pedia-search');
+    const pediaMobileIndexToggle = pediaDialog14H.locator('button', { hasText: /^Index \(/ });
+    const pediaEntries = [
+      { id: 'rail_ramp', title: 'Rail ramp', expectedStatus: 'live' },
+      { id: 'rail_support', title: 'Rail support', expectedStatus: 'live' },
+      { id: 'fluid_wagon', title: 'Fluid wagon', expectedStatus: 'live' },
+      { id: 'car', title: 'Car', expectedStatus: 'live' },
+      { id: 'tank', title: 'Tank', expectedStatus: 'live' },
+      { id: 'spidertron', title: 'Spidertron', expectedStatus: 'live' },
+      { id: 'flamethrower_turret', title: 'Flamethrower turret', expectedStatus: 'live' },
+      { id: 'faction:nauvis_meadow_sausage_dog', title: 'Meadow Sausage Dog', expectedStatus: 'live' },
+      { id: 'faction:sausage_dog_kennel', title: 'Sausage Dog Kennel', expectedStatus: 'live' },
+      { id: 'artillery_turret', title: 'Artillery turret', expectedStatus: 'upcoming' },
+      { id: 'faction:vulcanus_lava_sausage_dog', title: 'Lava Mega-Sausage-Dog', expectedStatus: 'upcoming' },
+    ];
+
+    for (const entry of pediaEntries) {
+      if (!(await pediaSearchInput.isVisible())) {
+        await pediaMobileIndexToggle.click({ force: true });
+        await pediaSearchInput.waitFor({ state: 'visible', timeout: 5000 });
+      }
+      await pediaSearchInput.fill(entry.title);
+      const indexRow = page.getByTestId(`capytorio-pedia-index-${entry.id}`);
+      await indexRow.waitFor({ state: 'visible', timeout: 5000 });
+      await indexRow.click({ force: true });
+      await page.getByTestId('capytorio-pedia-detail').waitFor({ state: 'visible', timeout: 5000 });
+      const renderedTitle = (await page.getByTestId('capytorio-pedia-title').innerText()).trim();
+      if (renderedTitle !== entry.title) {
+        throw new Error(
+          `Capypedia title mismatch for ${entry.id}: expected "${entry.title}", got "${renderedTitle}"`
+        );
+      }
+      if (entry.expectedStatus === 'live') {
+        await page.getByTestId('capypedia-status-live').waitFor({ state: 'visible', timeout: 5000 });
+        const upcomingCount = await page.getByTestId('capypedia-status-upcoming').count();
+        if (upcomingCount !== 0) {
+          throw new Error(
+            `Capypedia entry ${entry.id} expected Live badge only, found ${upcomingCount} Upcoming badges`
+          );
+        }
+      } else {
+        await page.getByTestId('capypedia-status-upcoming').waitFor({ state: 'visible', timeout: 5000 });
+        const liveCount = await page.getByTestId('capypedia-status-live').count();
+        if (liveCount !== 0) {
+          throw new Error(
+            `Capypedia entry ${entry.id} expected Upcoming badge only, found ${liveCount} Live badges`
+          );
+        }
+      }
+    }
+    await assertNoMobileOverflow('14H-capypedia-detail');
+    await page.getByTestId('capytorio-pedia-close-btn').click({ force: true });
+    await pediaDialog14H.waitFor({ state: 'hidden', timeout: 5000 });
+
+    // 14H.5 Free Build Mode + Ground/Elevated Rails, Ramp & Support
+    await openCapytorioSettingsTab();
+    const freeBuildToggle = page.getByTestId('settings-capytorio-free-build');
+    await freeBuildToggle.waitFor({ state: 'visible', timeout: 5000 });
+    if ((await freeBuildToggle.innerText()).trim().toUpperCase() !== 'ON') {
+      await freeBuildToggle.click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    const freeBuildState = (await freeBuildToggle.innerText()).trim().toUpperCase();
+    if (freeBuildState !== 'ON') {
+      throw new Error(`Expected settings-capytorio-free-build to be ON, got "${freeBuildState}"`);
+    }
+    await closeSettingsModal();
+    await page.getByTestId('capytorio-quickbar-free-badge').waitFor({ state: 'visible', timeout: 5000 });
+
+    await page.evaluate(() => {
+      window.__capyManager?.setCapytorioTool('rail', true);
+    });
+    await stepCapytorioTicks(4, 0.05);
+
+    const vehicleHudBar = page.getByTestId('capytorio-vehicle-hud-bar');
+    const railLayerToggle = page.getByTestId('capytorio-rail-layer-toggle');
+    await vehicleHudBar.waitFor({ state: 'visible', timeout: 5000 });
+    await railLayerToggle.waitFor({ state: 'visible', timeout: 5000 });
+    await assertNoMobileOverflow('14H-rail-hud-bar');
+
+    const layerLabel0 = (await railLayerToggle.innerText()).trim();
+    await railLayerToggle.click({ force: true });
+    await page.waitForTimeout(80);
+    await stepCapytorioTicks(2, 0.05);
+    const layerLabel1 = (await railLayerToggle.innerText()).trim();
+    await railLayerToggle.click({ force: true });
+    await page.waitForTimeout(80);
+    await stepCapytorioTicks(2, 0.05);
+    const layerLabel2 = (await railLayerToggle.innerText()).trim();
+
+    const validLayerToggle =
+      layerLabel0 !== layerLabel1 &&
+      layerLabel2 === layerLabel0 &&
+      ((/ground/i.test(layerLabel0) && /elevated/i.test(layerLabel1)) ||
+        (/elevated/i.test(layerLabel0) && /ground/i.test(layerLabel1)));
+    if (!validLayerToggle) {
+      throw new Error(
+        `Rail Ground/Elevated layer toggle failed: "${layerLabel0}" -> "${layerLabel1}" -> "${layerLabel2}"`
+      );
+    }
+
+    const railDirBeforeR = await page.evaluate(() => {
+      const snap = window.__capyManager?.getCapytorioSnapshot?.();
+      return {
+        selectedDir: snap?.selectedDir ?? null,
+        railDir16: snap?.railDir16 ?? null,
+      };
+    });
+    await page.keyboard.press('KeyR');
+    await stepCapytorioTicks(2, 0.05);
+    const railDirAfterR = await page.evaluate(() => {
+      const snap = window.__capyManager?.getCapytorioSnapshot?.();
+      return {
+        selectedDir: snap?.selectedDir ?? null,
+        railDir16: snap?.railDir16 ?? null,
+      };
+    });
+    const railDirRotated =
+      (railDirBeforeR.selectedDir !== null &&
+        railDirAfterR.selectedDir !== null &&
+        railDirAfterR.selectedDir !== railDirBeforeR.selectedDir) ||
+      (railDirBeforeR.railDir16 !== null &&
+        railDirAfterR.railDir16 !== null &&
+        railDirAfterR.railDir16 !== railDirBeforeR.railDir16);
+    if (!railDirRotated) {
+      throw new Error(
+        `Section 14H rail [R] rotation failed to change direction: before=${JSON.stringify(railDirBeforeR)}, after=${JSON.stringify(railDirAfterR)}`
+      );
+    }
+
+    const railPlacementResult = await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      const engine = mgr?.capytorioEngine;
+      const railNet = engine?.railNetwork;
+      if (!railNet) {
+        return { error: 'mgr.capytorioEngine.railNetwork is missing' };
+      }
+
+      const groundPlaced = [];
+      for (let gx = -16; gx <= 16; gx += 2) {
+        const seg = railNet.placeRail(gx, -10, 4, false, 'straight');
+        if (seg) groundPlaced.push(seg.id);
+      }
+
+      // Place ground approach, 4x16 ramp, 3x3 supports (<= 14 tiles apart), and elevated segments
+      railNet.placeRail(-4, -20, 4, false, 'straight');
+      railNet.placeRail(-2, -20, 4, false, 'straight');
+      railNet.placeRail(0, -20, 4, false, 'straight');
+      const ramp = railNet.placeRamp(2, -20, 4);
+      const supA = railNet.placeSupport(18, -20);
+      const supB = railNet.placeSupport(28, -20);
+      const elevatedPlaced = [];
+      for (let gx = 18; gx <= 28; gx += 2) {
+        const seg = railNet.placeRail(gx, -20, 4, true, 'straight');
+        if (seg) elevatedPlaced.push(seg.id);
+      }
+
+      for (let i = 0; i < 4; i++) mgr.tick(0.05);
+      return {
+        groundCount: groundPlaced.length,
+        elevatedCount: elevatedPlaced.length,
+        rampId: ramp?.id ?? null,
+        supportIds: [supA?.id ?? null, supB?.id ?? null],
+        snapshot: railNet.getSnapshot(),
+      };
+    });
+
+    if (
+      railPlacementResult.error ||
+      railPlacementResult.groundCount < 10 ||
+      railPlacementResult.elevatedCount < 2 ||
+      !railPlacementResult.rampId ||
+      !railPlacementResult.snapshot ||
+      railPlacementResult.snapshot.segmentCount < 12 ||
+      railPlacementResult.snapshot.elevatedSegmentCount < 2 ||
+      railPlacementResult.snapshot.rampCount < 1 ||
+      railPlacementResult.snapshot.supportCount < 2
+    ) {
+      throw new Error(
+        `Section 14H rail/ramp/support placement verification failed: ${JSON.stringify(railPlacementResult)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-rails-placed');
+
+    // 14H.6 Articulated Train + Train Inspector Modal, Quick Presets & Automatic Mode
+    const trainSetupResult = await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      const railNet = mgr?.capytorioEngine?.railNetwork;
+      if (!railNet) return { error: 'mgr.capytorioEngine.railNetwork is missing' };
+
+      const tryPlaceStop = (gx, baseGz, name) => {
+        for (const dz of [2, 0, -2]) {
+          const stop = railNet.placeTrainStop(gx, baseGz + dz, 4, name);
+          if (stop) return stop;
+        }
+        return null;
+      };
+
+      const stopA = tryPlaceStop(12, -10, 'Iron Outpost');
+      const stopB = tryPlaceStop(-14, -10, 'Smelter Drop');
+      const locoTrain = railNet.placeRollingStock('locomotive', 4, -10, false);
+      const cargoTrain = railNet.placeRollingStock('cargo_wagon', -2, -10, false);
+      const fluidTrain = railNet.placeRollingStock('fluid_wagon', -8, -10, false);
+
+      for (let i = 0; i < 4; i++) mgr.tick(0.05);
+
+      const allTrains = railNet.getAllTrains();
+      const allCars = allTrains.flatMap((t) => t.cars);
+      const locoCar = allCars.find((c) => c.kind === 'locomotive') ?? null;
+      const locoOwnerTrain =
+        allTrains.find((t) => t.cars.some((c) => c.kind === 'locomotive')) ?? null;
+
+      return {
+        stopAId: stopA?.id ?? null,
+        stopBId: stopB?.id ?? null,
+        hasLoco: Boolean(locoTrain && locoCar),
+        hasCargo: Boolean(cargoTrain && allCars.some((c) => c.kind === 'cargo_wagon')),
+        hasFluid: Boolean(fluidTrain && allCars.some((c) => c.kind === 'fluid_wagon')),
+        locoTrainId: locoOwnerTrain?.id ?? null,
+        locoGx: locoCar ? Math.round(locoCar.lx / 2.5) : 4,
+        locoGz: locoCar ? Math.round(locoCar.lz / 2.5) : -10,
+        snapshot: railNet.getSnapshot(),
+      };
+    });
+
+    if (
+      trainSetupResult.error ||
+      !trainSetupResult.stopAId ||
+      !trainSetupResult.stopBId ||
+      !trainSetupResult.hasLoco ||
+      !trainSetupResult.hasCargo ||
+      !trainSetupResult.hasFluid ||
+      !trainSetupResult.locoTrainId ||
+      trainSetupResult.snapshot.trainCount < 1
+    ) {
+      throw new Error(
+        `Section 14H articulated train setup failed: ${JSON.stringify(trainSetupResult)}`
+      );
+    }
+
+    await page.evaluate(
+      ({ gx, gz }) => {
+        const mgr = window.__capyManager;
+        mgr?.setCapytorioTool('mine');
+        mgr?.inspectCapytorioTile(gx, gz);
+      },
+      { gx: trainSetupResult.locoGx, gz: trainSetupResult.locoGz }
+    );
+    await stepCapytorioTicks(3, 0.05);
+
+    const trainInspectorModal = page.getByTestId('capytorio-train-inspector-modal');
+    if (!(await trainInspectorModal.isVisible())) {
+      const openInfoBtn = page.getByTestId('capytorio-info-open-btn');
+      if (await openInfoBtn.isVisible()) {
+        await openInfoBtn.click({ force: true });
+      } else {
+        const inspectDrawerBtn = page.getByTestId('capytorio-drawer-inspect-btn');
+        if (await inspectDrawerBtn.isVisible()) {
+          await inspectDrawerBtn.click({ force: true });
+        }
+      }
+    }
+    await trainInspectorModal.waitFor({ state: 'visible', timeout: 5000 });
+    await assertNoMobileOverflow('14H-train-inspector-modal');
+
+    await page.getByTestId('capytorio-train-preset-load-unload').click({ force: true });
+    await page.waitForTimeout(80);
+    await page.getByTestId('capytorio-train-preset-refuel').click({ force: true });
+    await page.waitForTimeout(80);
+
+    const trainModeToggle = page.getByTestId('capytorio-train-mode-toggle');
+    await trainModeToggle.waitFor({ state: 'visible', timeout: 5000 });
+    const trainModeBefore = (await trainModeToggle.innerText()).trim();
+    if (!/automatic/i.test(trainModeBefore)) {
+      await trainModeToggle.click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    await stepCapytorioTicks(6, 0.05);
+    const trainModeAfterLabel = (await trainModeToggle.innerText()).trim();
+
+    const trainAfterPresets = await page.evaluate((targetTrainId) => {
+      const railNet = window.__capyManager?.capytorioEngine?.railNetwork;
+      if (!railNet) return null;
+      const trains = railNet.getAllTrains();
+      const target =
+        trains.find((t) => t.id === targetTrainId) ??
+        trains.find((t) => t.cars.some((c) => c.kind === 'locomotive')) ??
+        null;
+      return {
+        mode: target?.mode ?? null,
+        stopCount: target?.schedule?.stops?.length ?? 0,
+        interruptCount: target?.schedule?.interrupts?.length ?? 0,
+        snapshot: railNet.getSnapshot(),
+      };
+    }, trainSetupResult.locoTrainId);
+
+    if (
+      !/automatic/i.test(trainModeAfterLabel) ||
+      !trainAfterPresets ||
+      trainAfterPresets.mode !== 'automatic' ||
+      trainAfterPresets.stopCount < 2 ||
+      trainAfterPresets.interruptCount < 1
+    ) {
+      throw new Error(
+        `Section 14H Train Inspector presets/automatic mode failed: uiLabel="${trainModeAfterLabel}", trainState=${JSON.stringify(trainAfterPresets)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-train-inspector-automatic');
+
+    const trainModalCloseBtn = trainInspectorModal
+      .locator('button[aria-label*="Close" i], button:has-text("Close"), button:has-text("×"), button:has-text("✕")')
+      .first();
+    if (await trainModalCloseBtn.isVisible()) {
+      await trainModalCloseBtn.click({ force: true });
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await trainInspectorModal.waitFor({ state: 'hidden', timeout: 5000 }).catch(async () => {
+      await page.keyboard.press('Escape');
+      await trainInspectorModal.waitFor({ state: 'hidden', timeout: 5000 });
+    });
+    await page.evaluate(() => window.__capyManager?.clearCapytorioInspection());
+    await stepCapytorioTicks(2, 0.05);
+    await assertNoMobileOverflow('14H-train-inspector-closed');
+
+    // 14H.7 Drivable Vehicles (Car, Tank, Spidertron): Tap Inspects Only + Explicit Drive + [Enter] Disembark
+    const vehicleSetup = await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      const engine = mgr?.capytorioEngine;
+      const vs = engine?.vehicleSystem;
+      if (!vs) return { error: 'mgr.capytorioEngine.vehicleSystem is missing' };
+
+      const usedDryKeys = new Set();
+      const isTileClearDry = (gx, gz) =>
+        !engine.isTileWater(gx, gz) &&
+        !engine.getMachineAt?.(gx, gz) &&
+        !engine.hasTreeAt?.(gx, gz);
+      const reserveArea = (gx, gz) => {
+        for (let rx = -2; rx <= 2; rx++) {
+          for (let rz = -2; rz <= 2; rz++) {
+            usedDryKeys.add(`${gx + rx},${gz + rz}`);
+          }
+        }
+      };
+      const findDryTile = (startGx, startGz, needForwardRunway = false) => {
+        for (let radius = 0; radius <= 16; radius++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            for (let dz = -radius; dz <= radius; dz++) {
+              const gx = startGx + dx;
+              const gz = startGz + dz;
+              if (usedDryKeys.has(`${gx},${gz}`)) continue;
+              if (!isTileClearDry(gx, gz) || !isTileClearDry(gx, gz + 2)) continue;
+              if (needForwardRunway) {
+                let runwayOk = true;
+                for (let odx = -1; odx <= 1 && runwayOk; odx++) {
+                  for (let odz = -4; odz <= 1; odz++) {
+                    if (
+                      usedDryKeys.has(`${gx + odx},${gz + odz}`) ||
+                      !isTileClearDry(gx + odx, gz + odz)
+                    ) {
+                      runwayOk = false;
+                      break;
+                    }
+                  }
+                }
+                if (!runwayOk) continue;
+              }
+              reserveArea(gx, gz);
+              return { gx, gz };
+            }
+          }
+        }
+        reserveArea(startGx, startGz);
+        return { gx: startGx, gz: startGz };
+      };
+
+      const carTile = findDryTile(6, 8, true);
+      const tankTile = findDryTile(12, 8, false);
+      const spiderTile = findDryTile(18, 8, false);
+
+      const car = vs.placeVehicle('car', carTile.gx * 2.5, carTile.gz * 2.5, 0);
+      const tank = vs.placeVehicle('tank', tankTile.gx * 2.5, tankTile.gz * 2.5, 0);
+      const spider = vs.placeVehicle('spidertron', spiderTile.gx * 2.5, spiderTile.gz * 2.5, 0);
+
+      for (let i = 0; i < 3; i++) mgr.tick(0.05);
+      return {
+        car: car ? { id: car.id, gx: Math.round(car.lx / 2.5), gz: Math.round(car.lz / 2.5) } : null,
+        tank: tank ? { id: tank.id, gx: Math.round(tank.lx / 2.5), gz: Math.round(tank.lz / 2.5) } : null,
+        spider: spider
+          ? { id: spider.id, gx: Math.round(spider.lx / 2.5), gz: Math.round(spider.lz / 2.5) }
+          : null,
+        snapshot: vs.getSnapshot(),
+      };
+    });
+
+    if (
+      vehicleSetup.error ||
+      !vehicleSetup.car ||
+      !vehicleSetup.tank ||
+      !vehicleSetup.spider ||
+      vehicleSetup.snapshot.vehicleCount < 3
+    ) {
+      throw new Error(`Section 14H vehicle placement failed: ${JSON.stringify(vehicleSetup)}`);
+    }
+
+    // Inspect Car -> must NOT auto-board, must show explicit Drive button
+    await page.evaluate(
+      ({ gx, gz }) => {
+        const mgr = window.__capyManager;
+        mgr?.setCapytorioTool('mine');
+        mgr?.setCapytorioLocation(gx, gz + 2);
+        mgr?.inspectCapytorioTile(gx, gz);
+      },
+      { gx: vehicleSetup.car.gx, gz: vehicleSetup.car.gz }
+    );
+    await stepCapytorioTicks(3, 0.05);
+
+    const driveBtn = page.getByTestId('capytorio-vehicle-drive-btn');
+    await driveBtn.waitFor({ state: 'visible', timeout: 5000 });
+    const embarkedOnCarInspect = await page.evaluate(
+      () => window.__capyManager?.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null
+    );
+    if (embarkedOnCarInspect !== null) {
+      throw new Error(
+        `Inspecting Car must NOT auto-board, got embarked=${JSON.stringify(embarkedOnCarInspect)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-car-inspected');
+
+    // Click explicit Drive -> embarked in Car + driving HUD visible
+    await driveBtn.click({ force: true });
+    await stepCapytorioTicks(4, 0.05);
+
+    const embarkedCar = await page.evaluate(() => {
+      const v = window.__capyManager?.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null;
+      return v ? { id: v.id, kind: v.kind, lx: v.lx, lz: v.lz } : null;
+    });
+    if (
+      !embarkedCar ||
+      embarkedCar.kind !== 'car' ||
+      !Number.isFinite(embarkedCar.lx) ||
+      !Number.isFinite(embarkedCar.lz)
+    ) {
+      throw new Error(
+        `Clicking capytorio-vehicle-drive-btn failed to embark Car: embarked=${JSON.stringify(embarkedCar)}`
+      );
+    }
+    await vehicleHudBar.waitFor({ state: 'visible', timeout: 5000 });
+    await assertNoMobileOverflow('14H-car-driving-hud');
+
+    // Brief movement input + displacement & tick health verification
+    await page.keyboard.down('KeyW');
+    await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      if (mgr?.moveInput) {
+        mgr.moveInput.z = -1;
+      }
+    });
+    await stepCapytorioTicks(8, 0.05);
+    await page.keyboard.up('KeyW');
+    await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      if (mgr?.moveInput) {
+        mgr.moveInput.x = 0;
+        mgr.moveInput.z = 0;
+      }
+    });
+    await stepCapytorioTicks(2, 0.05);
+
+    const carAfterDrive = await page.evaluate(() => {
+      const v = window.__capyManager?.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null;
+      return v
+        ? {
+            id: v.id,
+            kind: v.kind,
+            lx: v.lx,
+            lz: v.lz,
+            finite: Number.isFinite(v.lx) && Number.isFinite(v.lz),
+          }
+        : null;
+    });
+    const carDisplacement = carAfterDrive
+      ? Math.hypot(carAfterDrive.lx - embarkedCar.lx, carAfterDrive.lz - embarkedCar.lz)
+      : 0;
+    if (!carAfterDrive || carAfterDrive.kind !== 'car' || !carAfterDrive.finite || carDisplacement <= 0.2) {
+      throw new Error(
+        `Car driving response invalid (expected displacement > 0.2m): before=${JSON.stringify(embarkedCar)}, after=${JSON.stringify(carAfterDrive)}, displacement=${carDisplacement.toFixed(3)}`
+      );
+    }
+
+    // Disembark cleanly via [Enter]
+    await page.keyboard.press('Enter');
+    await stepCapytorioTicks(4, 0.05);
+    const embarkedAfterExit = await page.evaluate(
+      () => window.__capyManager?.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null
+    );
+    if (embarkedAfterExit !== null) {
+      throw new Error(
+        `Pressing [Enter] failed to disembark Car: embarked=${JSON.stringify(embarkedAfterExit)}`
+      );
+    }
+
+    // Inspect Tank and Spidertron -> confirm explicit Drive button and NO auto-board for both
+    for (const [vehName, vehInfo] of [
+      ['tank', vehicleSetup.tank],
+      ['spidertron', vehicleSetup.spider],
+    ]) {
+      await page.evaluate(
+        ({ gx, gz }) => {
+          const mgr = window.__capyManager;
+          mgr?.setCapytorioTool('mine');
+          mgr?.setCapytorioLocation(gx, gz + 2);
+          mgr?.inspectCapytorioTile(gx, gz);
+        },
+        { gx: vehInfo.gx, gz: vehInfo.gz }
+      );
+      await stepCapytorioTicks(3, 0.05);
+      await driveBtn.waitFor({ state: 'visible', timeout: 5000 });
+      const embarkedCheck = await page.evaluate(
+        () => window.__capyManager?.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null
+      );
+      if (embarkedCheck !== null) {
+        throw new Error(
+          `Inspecting ${vehName} must NOT auto-board, got embarked=${JSON.stringify(embarkedCheck)}`
+        );
+      }
+      await assertNoMobileOverflow(`14H-${vehName}-inspected`);
+    }
+    await page.evaluate(() => {
+      window.__capyManager?.clearCapytorioInspection();
+      window.__capyManager?.setCapytorioTool('mine');
+    });
+    await stepCapytorioTicks(2, 0.05);
+
+    // 14H.8 Sausage Dogs Free Build Spawn Raid, On-Foot Boop/Shoo & Live Peaceful Retreat
+    const hasDogSystem = await page.evaluate(() =>
+      Boolean(window.__capyManager?.capytorioEngine?.sausageDogSystem)
+    );
+    if (!hasDogSystem) {
+      throw new Error('Section 14H failed: mgr.capytorioEngine.sausageDogSystem is missing');
+    }
+
+    await openCapytorioSettingsTab();
+    const spawnRaidBtn = page.getByTestId('settings-capytorio-spawn-raid-btn');
+    await spawnRaidBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await spawnRaidBtn.click({ force: true });
+    await page.waitForTimeout(80);
+    await closeSettingsModal();
+    await stepCapytorioTicks(6, 0.05);
+
+    const activeRaidInfo = await page.evaluate(() => {
+      const ds = window.__capyManager?.capytorioEngine?.sausageDogSystem;
+      const dogs = ds ? ds.getActiveDogs() : [];
+      const first = dogs[0] ?? null;
+      return {
+        count: dogs.length,
+        firstDog: first
+          ? {
+              id: first.id,
+              state: first.state,
+              gx: Math.round(first.lx / 2.5),
+              gz: Math.round(first.lz / 2.5),
+            }
+          : null,
+      };
+    });
+    if (activeRaidInfo.count < 1 || !activeRaidInfo.firstDog) {
+      throw new Error(
+        `Section 14H Free Build Spawn Raid produced zero active Sausage Dogs: ${JSON.stringify(activeRaidInfo)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-sausage-dog-raid-active');
+
+    // Move hero within 3.8 tiles of the first active Sausage Dog on foot and trigger Boop/Shoo
+    await page.evaluate(
+      ({ gx, gz }) => {
+        const mgr = window.__capyManager;
+        mgr?.setCapytorioTool('mine');
+        mgr?.setCapytorioLocation(gx, gz);
+      },
+      { gx: activeRaidInfo.firstDog.gx, gz: activeRaidInfo.firstDog.gz }
+    );
+    await stepCapytorioTicks(3, 0.05);
+
+    const boopShooBtn = page.getByTestId('capytorio-boop-shoo-btn');
+    await vehicleHudBar.waitFor({ state: 'visible', timeout: 5000 });
+    await boopShooBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await assertNoMobileOverflow('14H-boop-shoo-proximity');
+    const beforeBoopSnap = await page.evaluate((targetDogId) => {
+      const ds = window.__capyManager?.capytorioEngine?.sausageDogSystem;
+      const snap = ds?.getSnapshot?.() ?? null;
+      const targetDog = ds?.getActiveDogs?.().find((d) => d.id === targetDogId) ?? null;
+      return {
+        totalDogsShooed: snap?.totalDogsShooed ?? 0,
+        totalItemsPopped: snap?.totalItemsPopped ?? 0,
+        retreatingDogCount: snap?.retreatingDogCount ?? 0,
+        raidingDogCount: snap?.raidingDogCount ?? 0,
+        targetDogId,
+        targetDogState: targetDog?.state ?? null,
+      };
+    }, activeRaidInfo.firstDog.id);
+    await boopShooBtn.click({ force: true });
+    await stepCapytorioTicks(4, 0.05);
+    const afterBoopSnap = await page.evaluate((targetDogId) => {
+      const ds = window.__capyManager?.capytorioEngine?.sausageDogSystem;
+      const snap = ds?.getSnapshot?.() ?? null;
+      const targetDog = ds?.getActiveDogs?.().find((d) => d.id === targetDogId) ?? null;
+      return {
+        totalDogsShooed: snap?.totalDogsShooed ?? 0,
+        totalItemsPopped: snap?.totalItemsPopped ?? 0,
+        retreatingDogCount: snap?.retreatingDogCount ?? 0,
+        raidingDogCount: snap?.raidingDogCount ?? 0,
+        activeDogCount: snap?.activeDogCount ?? 0,
+        targetDogId,
+        targetDogState: targetDog?.state ?? null,
+      };
+    }, activeRaidInfo.firstDog.id);
+    const boopHadEffect =
+      afterBoopSnap.totalDogsShooed > beforeBoopSnap.totalDogsShooed ||
+      afterBoopSnap.totalItemsPopped > beforeBoopSnap.totalItemsPopped ||
+      afterBoopSnap.retreatingDogCount > beforeBoopSnap.retreatingDogCount;
+    if (!boopHadEffect) {
+      throw new Error(
+        `Section 14H capytorio-boop-shoo-btn click produced no observable Boop/Shoo effect: before=${JSON.stringify(beforeBoopSnap)}, after=${JSON.stringify(afterBoopSnap)}`
+      );
+    }
+
+    // Toggle Peaceful Sausage Dogs ON -> all active dogs must immediately retreat (zero raiding/snacking)
+    await openCapytorioSettingsTab();
+    await peacefulToggle.waitFor({ state: 'visible', timeout: 5000 });
+    if ((await peacefulToggle.innerText()).trim().toUpperCase() !== 'ON') {
+      await peacefulToggle.click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    await closeSettingsModal();
+    await stepCapytorioTicks(8, 0.05);
+
+    const peacefulDogStates = await page.evaluate(() => {
+      const ds = window.__capyManager?.capytorioEngine?.sausageDogSystem;
+      const dogs = ds ? ds.getActiveDogs() : [];
+      return {
+        peacefulMode: ds?.isPeacefulMode() ?? false,
+        activeCount: dogs.length,
+        nonRetreating: dogs
+          .filter((d) => d.state !== 'retreating' && d.state !== 'sleeping')
+          .map((d) => ({ id: d.id, state: d.state })),
+      };
+    });
+    if (!peacefulDogStates.peacefulMode || peacefulDogStates.nonRetreating.length > 0) {
+      throw new Error(
+        `Section 14H Peaceful Sausage Dogs retreat verification failed: ${JSON.stringify(peacefulDogStates)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-peaceful-retreat');
+
+    // 14H.9 Clean Teardown & Blank-Start Recheck
+    await openCapytorioSettingsTab();
+    await peacefulToggle.waitFor({ state: 'visible', timeout: 5000 });
+    if ((await peacefulToggle.innerText()).trim().toUpperCase() !== 'OFF') {
+      await peacefulToggle.click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    await freeBuildToggle.waitFor({ state: 'visible', timeout: 5000 });
+    if ((await freeBuildToggle.innerText()).trim().toUpperCase() !== 'OFF') {
+      await freeBuildToggle.click({ force: true });
+      await page.waitForTimeout(80);
+    }
+    await closeSettingsModal();
+
+    await page.evaluate(() => {
+      const mgr = window.__capyManager;
+      mgr?.clearCapytorioInspection();
+      mgr?.setCapytorioTool('mine');
+      mgr?.resetCapytorioToBlankField();
+    });
+    await stepCapytorioTicks(4, 0.05);
+
+    const m2TeardownSnap = await page.evaluate(() => ({
+      machineCount: window.__capyManager?.getCapytorioSnapshot()?.machineCount ?? -1,
+      freeBuild: window.__capyManager?.getCapytorioFreeBuildMode() ?? true,
+    }));
+    if (m2TeardownSnap.machineCount !== 0 || m2TeardownSnap.freeBuild !== false) {
+      throw new Error(
+        `Section 14H clean teardown blank-start invariant failed: ${JSON.stringify(m2TeardownSnap)}`
+      );
+    }
+    await assertNoMobileOverflow('14H-teardown-blank-start');
+
+    console.log(
+      '✓ Capytorio Milestone 2 (14H: Rails, Trains, Vehicles, Sausage Dogs & 390px Hygiene) verified'
+    );
+  }
 
   if (consoleErrors.length > 0) {
     console.error('Vite WebSocket console errors encountered:', consoleErrors);

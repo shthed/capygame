@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.0] - 2026-12-03 ([#75](https://github.com/shthed/capygame/pull/75))
+
+- Completed Capytorio Milestone 2 railways and vehicle controls with a dedicated Train Inspector modal featuring Factorio 2.0 Train Groups, dynamic Fuel-Low, Wildcard, and Circuit Interrupts, and 1-tap Quick Presets alongside effortless 3-sleeper smart rail dragging, playful non-lethal train boop-hops, explicit `Drive` / `[Enter]` boarding, dual auto-target plus manual weapon firing, and detailed multi-part 3D models for Locomotives, Cargo and Fluid Wagons, Cars, tracked Tanks with rotating cannon turrets, and 8-legged IK Spidertrons. *(Est. ~1.5w by hand / ~30m AI)*
+- Completed non-lethal Meadow Sausage Dog factory raids with sculpted rounded dachshund heads, floppy ears, noses, collars, wagging tails, and articulated walking millipede legs alongside activity- and pollution-scaled evolution waves (`Small` through `Behemoth`), belt snacking and physical belt jamming, playful underground belt tunnel suction and `2x1` splitter squeeze-through, Wall channeling and automatic Gate logic, Gun, Laser, and Flamethrower turret counterplay, on-foot Capybara Boop/Shoo, a Free Build Mode `Spawn Raid` test button, and 100% protected dry-land recovery for popped stolen items. *(Est. ~1.5w by hand / ~30m AI)*
+- Upgraded Capytorio factory saves to schema `v7` (persisting railways, blueprint rail ghosts, articulated trains, vehicles, felled rolling trees, wild Kennels, and Sausage Dogs while keeping outer profile, Forest Games, and Infinite Zoom saves intact) and expanded automated verification to 30 deterministic unit suites plus full `390px` mobile Playwright 3D E2E coverage. *(Est. ~2d by hand / ~15m AI)*
+
 ## [1.59.7] - 2026-12-03 ([#72](https://github.com/shthed/capygame/pull/72))
 
 - Fixed a Capytorio tutorial power-routing edge case where distant ore outposts (90+ tiles away) could be left unpowered when Big electric poles or Substations ran out mid-bridge, ensuring every tutorial outpost cleanly transitions to Medium and Small electric poles across all map seeds. *(Est. ~1d by hand / ~15m AI)*

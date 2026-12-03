@@ -38,6 +38,7 @@ import {
   type FluidMachineRef,
 } from './CapytorioFluidNetwork.ts';
 import { buildDedicatedVariantModel } from './CapytorioVariantModels.ts';
+import { CapytorioRailNetwork } from './CapytorioRailNetwork.ts';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard.ts';
 import {
   SMART_DRAG_FOLLOW_DEADZONE_M,
@@ -518,24 +519,26 @@ test('Clean v6 save schema persists fluid levels/temperatures and cleanly discar
   engine.fluidNetwork.pushFluidToSegment(segId, 'steam', 12500, 165);
 
   const saved = engine.serialize();
-  assert.equal(saved.version, 6, 'Serialized save version must be 6');
+  assert.equal(saved.version, 7, 'Serialized save version must be 7');
 
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);
   restored.ensureFluidNetworkSynced();
   const restoredTank = restored.getMachineAt(8, 8);
-  assert.ok(restoredTank, 'Storage tank restored from v6 save');
+  assert.ok(restoredTank, 'Storage tank restored from v7 save');
   const snaps = restored.fluidNetwork.getMachineFluidSnapshots(restoredTank.id);
   assert.equal(snaps[0]?.fluidId, 'steam');
   assert.ok(Math.abs((snaps[0]?.amount ?? 0) - 12500) < 1, 'Steam volume round-trips cleanly');
   assert.equal(snaps[0]?.temperature, 165, 'Steam temperature round-trips cleanly');
 
-  // Legacy v4/v5 saves are cleanly discarded by sanitizeCapytorioStateShallow
+  // Legacy v4/v5/v6 saves are cleanly discarded by sanitizeCapytorioStateShallow
+  const legacyV6 = { ...saved, version: 6 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Legacy v6 save must be discarded');
   const legacyV5 = { ...saved, version: 5 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Legacy v5 save must be discarded');
   const legacyV4 = { ...saved, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
-  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v6 save passes state guard');
+  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v7 save passes state guard');
 
   // Flamethrower turret (2x3) accepts crude/heavy/light oil on its rear lateral passthrough ports and rejects water
   const oilEngine = new CapytorioFactoryEngine();
@@ -1965,6 +1968,63 @@ test('Smart-dragging Pipe to ground places paired entry/exit with automatic exit
   assert.ok(psmSrc.includes('activeSmartUndergroundPipeDragSession'));
   assert.ok(ctrlSrc.includes('autoOrientUndergroundPipeForTile'));
   assert.ok(ctrlSrc.includes('stepSmartUndergroundPipeDrag'));
+});
+
+test('Pump docking with Fluid Wagon never voids disallowed water into an empty oil-only Flamethrower turret segment', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const engine = new CapytorioFactoryEngine(null, { railNetwork });
+  engine.freeBuildMode = true;
+
+  // Lay East-West ground track at gz=10 and park a Fluid Wagon at (10, 10) loaded with 1000 water
+  for (let gx = 4; gx <= 18; gx += 2) {
+    assert.ok(railNetwork.placeRail(gx, 10, 4, false));
+  }
+  const train = railNetwork.placeRollingStock('fluid_wagon', 10, 10, false);
+  assert.ok(train);
+  const wagon = train!.cars[0];
+  railNetwork.transferFluidWithWagon(train!.id, wagon.id, 'load', 'water', 1000, 15);
+  assert.equal(wagon.fluidId, 'water');
+  assert.equal(wagon.fluidAmount, 1000);
+
+  // Place powered 1x2 Pump at (10, 12..13) facing South (dir=2) so behindGx/Gz = (10, 11) docks the wagon
+  // and output connects South via pipe at (10, 14) -> Flamethrower turret at (11, 12..14) rear West oil port at (11, 14)
+  assert.equal(engine.placeMachine('substation', 6, 14, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 3, 14, 0).ok, true);
+  assert.equal(engine.placeMachine('pump', 10, 12, 2).ok, true);
+  assert.equal(engine.placeMachine('pipe', 10, 14, 0).ok, true);
+  const ftRes = engine.placeMachine('flamethrower_turret', 11, 12, 0);
+  assert.equal(ftRes.ok, true, 'Flamethrower turret places cleanly with West rear port at (11, 14) facing pipe (10, 14)');
+  engine.ensureFluidNetworkSynced();
+
+  const ftSeg = engine.fluidNetwork.getMachineBoxSegment(ftRes.machine!.id, 0);
+  assert.ok(ftSeg);
+  assert.ok(ftSeg!.allowedFluidIds?.includes('light_oil'));
+  assert.equal(ftSeg!.allowedFluidIds?.includes('water'), false);
+
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(
+    wagon.fluidAmount,
+    1000,
+    'Disallowed water must NOT be deducted or voided from Fluid Wagon when unloading into an oil-only Flamethrower segment'
+  );
+  assert.equal(wagon.fluidId, 'water');
+  assert.equal(ftSeg!.fluidId, null, 'Empty oil-only Flamethrower segment must reject water');
+  assert.equal(ftSeg!.amount, 0);
+
+  // Replace wagon contents with allowed light_oil -> pump transfers cleanly with exact fluid conservation
+  railNetwork.transferFluidWithWagon(train!.id, wagon.id, 'unload', 'water', 1000);
+  railNetwork.transferFluidWithWagon(train!.id, wagon.id, 'load', 'light_oil', 1000, 25);
+  for (let i = 0; i < 5; i++) {
+    engine.step(0.1);
+  }
+  assert.equal(ftSeg!.fluidId, 'light_oil', 'Flamethrower segment must accept allowed light_oil from Fluid Wagon');
+  assert.ok(ftSeg!.amount > 0, 'Pump must transfer allowed light_oil into Flamethrower segment');
+  assert.ok(
+    Math.abs((wagon.fluidAmount ?? 0) + ftSeg!.amount - 1000) < 1e-3,
+    'Total fluid across wagon and segment must be strictly conserved'
+  );
 });
 
 

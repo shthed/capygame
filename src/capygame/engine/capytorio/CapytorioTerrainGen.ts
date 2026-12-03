@@ -656,7 +656,6 @@ function serializeCapytorioMapGenKey(
   const parts: Array<string | number> = [
     planetId,
     cfg.seed,
-    cfg.preset,
     cfg.mapType,
     quantizeMapGenFloat(cfg.waterScale),
     quantizeMapGenFloat(cfg.waterCoverage),
@@ -746,13 +745,19 @@ function activateKernelForConfigAndPlanet(
   const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
   const key = serializeCapytorioMapGenKey(sanitized, safePlanet);
   if (key === activeKernelKey && safePlanet === activePlanetId) {
+    const presetChanged = activeKernel.config.preset !== sanitized.preset;
+    activeKernel.config = sanitized;
     kernelSameConfigSkips++;
+    if (presetChanged) {
+      mapGenRevision++;
+    }
     return cloneCapytorioMapGenConfig(activeKernel.config);
   }
 
   activePlanetId = safePlanet;
   const cached = kernelCache.get(key);
   if (cached) {
+    cached.config = sanitized;
     kernelCache.delete(key);
     kernelCache.set(key, cached);
     activeKernel = cached;

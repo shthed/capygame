@@ -190,6 +190,19 @@ export class CapytorioCircuitNetwork {
   private readonly decodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
   private readonly selectorEntryPool: Array<{ key: string; value: number }> = [];
   private readonly selectorEntriesScratch: Array<{ key: string; value: number }> = [];
+  private accumOutRecord: Record<string, number> | null = null;
+  private accumActiveKeys: string[] | null = null;
+  private readonly accumEntryCb = (value: number, signalId: string): void => {
+    if (value === 0) return;
+    const rec = this.accumOutRecord!;
+    const prev = rec[signalId];
+    if (prev === undefined) {
+      rec[signalId] = value | 0;
+      this.accumActiveKeys!.push(signalId);
+    } else {
+      rec[signalId] = (prev + value) | 0;
+    }
+  };
   private topologyDirty = true;
   private tickCounter = 0;
 
@@ -310,6 +323,22 @@ export class CapytorioCircuitNetwork {
       sum = (sum + (this.readGreen.get(greenNet)?.get(signalId) ?? 0)) | 0;
     }
     return sum;
+  }
+
+  public accumulateNetworkSignalsToRecord(
+    networkId: number,
+    color: CircuitWireColor,
+    outRecord: Record<string, number>,
+    activeKeys: string[]
+  ): void {
+    if (networkId <= 0) return;
+    const netMap = (color === 'red' ? this.readRed : this.readGreen).get(networkId);
+    if (!netMap || netMap.size === 0) return;
+    this.accumOutRecord = outRecord;
+    this.accumActiveKeys = activeKeys;
+    netMap.forEach(this.accumEntryCb);
+    this.accumOutRecord = null;
+    this.accumActiveKeys = null;
   }
 
   private rebuildTopology(machines: ReadonlyArray<CircuitMachineRef>): void {

@@ -90,8 +90,9 @@ export interface CapySettingsModalProps {
   onSetCapytorioCameraMode: (mode: 'oblique' | 'chase') => void;
   onSetCapytorioBeltEndSpill: (enabled: boolean) => void;
   onSetCapytorioFreeBuildMode?: (enabled: boolean) => void;
-  onSetCapytorioAutoCollectChests?: (enabled: boolean) => void;
   onSetCapytorioPeacefulSausageDogs?: (enabled: boolean) => void;
+  onSpawnCapytorioTestRaid?: () => void;
+  onSetCapytorioAutoCollectChests?: (enabled: boolean) => void;
   onToggleCapytorioAltMode?: () => void;
   onOpenCapytorioWorldGen?: () => void;
   onReturnToCapytorioBeacon: () => void;
@@ -136,8 +137,9 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onSetCapytorioCameraMode,
   onSetCapytorioBeltEndSpill,
   onSetCapytorioFreeBuildMode,
-  onSetCapytorioAutoCollectChests,
   onSetCapytorioPeacefulSausageDogs,
+  onSpawnCapytorioTestRaid,
+  onSetCapytorioAutoCollectChests,
   onToggleCapytorioAltMode,
   onOpenCapytorioWorldGen,
   onReturnToCapytorioBeacon,
@@ -1920,36 +1922,6 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                   </div>
                 )}
 
-                {onSetCapytorioPeacefulSausageDogs && (
-                  <div className="flex items-center justify-between gap-4 p-3.5">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-zinc-100">
-                        Peaceful Sausage Dogs
-                      </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
-                        Keep Meadow Sausage Dogs snoozing near their Kennels instead of chasing
-                        fallen oranges dropped from rolling trees
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="settings-capytorio-peaceful-sausage-dogs"
-                      onClick={() =>
-                        onSetCapytorioPeacefulSausageDogs(
-                          !Boolean(gameSettings.capytorioPeacefulSausageDogs)
-                        )
-                      }
-                      className={`min-h-9 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 border whitespace-nowrap transition-colors ${
-                        gameSettings.capytorioPeacefulSausageDogs
-                          ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
-                          : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
-                      }`}
-                    >
-                      {gameSettings.capytorioPeacefulSausageDogs ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                )}
-
                 <div className="flex items-center justify-between gap-4 p-3.5">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-zinc-100">Belt End Item Spill</div>
@@ -1997,6 +1969,60 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                       }`}
                     >
                       {gameSettings.capytorioFreeBuildMode ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
+
+                {onSetCapytorioPeacefulSausageDogs && (
+                  <div className="flex items-center justify-between gap-4 p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-zinc-100">
+                        Peaceful Sausage Dogs
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Cozy peaceful mode: wild Sausage Dogs sleep in their Kennels and active raiders immediately scamper home
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="settings-capytorio-peaceful-dogs"
+                      aria-pressed={Boolean(gameSettings.capytorioPeacefulSausageDogs)}
+                      onClick={() =>
+                        onSetCapytorioPeacefulSausageDogs(
+                          !gameSettings.capytorioPeacefulSausageDogs
+                        )
+                      }
+                      className={`min-h-9 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 border whitespace-nowrap transition-colors ${
+                        gameSettings.capytorioPeacefulSausageDogs
+                          ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                          : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                      }`}
+                    >
+                      {gameSettings.capytorioPeacefulSausageDogs ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
+
+                {gameSettings.capytorioFreeBuildMode && onSpawnCapytorioTestRaid && (
+                  <div className="flex items-center justify-between gap-4 p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                        <span>Spawn Sausage Dog Raid</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                          Free Build
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Summon a playful test pack of Sausage Dogs nearby to test turrets, vehicles, and Boop / Shoo
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="settings-capytorio-spawn-raid-btn"
+                      onClick={onSpawnCapytorioTestRaid}
+                      className="min-h-9 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 border bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/45 whitespace-nowrap transition-colors"
+                    >
+                      Spawn Raid
                     </button>
                   </div>
                 )}

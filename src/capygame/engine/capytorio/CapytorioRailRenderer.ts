@@ -1,55 +1,112 @@
+/**
+ * Capytorio Milestone 2: Pooled InstancedMesh 3D Renderer for 16-Direction & Elevated
+ * Railways, 4x16 Ramps, 3x3 Piers, Train Stops, Emissive Signal Lamps, Articulated
+ * Rolling Stock, Drivable Vehicles (Car, Tank + Turret, Spidertron + 8-Leg IK),
+ * 3-Sleeper Live Hover/Drag Rail Ghosts & Persistent Blueprint Rail Ghosts (PR #69),
+ * and Signal Block Color Debug Overlay.
+ *
+ * - `this.root` is positioned at `(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z)`
+ *   so all instanced matrices operate cleanly in Capytorio local space with camera-local culling.
+ * - ZERO per-frame heap allocations inside sync().
+ */
+
 import * as THREE from 'three';
 import {
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
 } from '../CapytorioData';
-import type { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import type {
+  CapytorioRailHoverGhost,
+  CapytorioRailNetworkHandle,
+  CapytorioRailPlannerPreview,
+  CapytorioRailRendererHandle,
+  CapytorioRailSignalColor,
+  CapytorioVehicleSystemHandle,
+} from './CapytorioRailContracts';
 import {
-  ELEVATED_RAIL_HEIGHT_M,
-  RAIL_DIR16_YAW,
-  capytorioDirToRailDir16,
-  type RailSignalState,
+  CAPYTORIO_ELEVATED_RAIL_Y,
+  CAPYTORIO_GROUND_RAIL_Y,
+  CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
+  getDir16GridStep,
+  normalizeDir16,
 } from './CapytorioRailNetwork';
+import {
+  buildCarGeometries,
+  buildCargoWagonGeometries,
+  buildFluidWagonGeometries,
+  buildLocomotiveGeometries,
+  buildSpidertronGeometries,
+  buildTankGeometries,
+  buildTrainStopGeometries,
+} from './CapytorioRailVehicleModels';
 
-const MAX_RAIL_INSTANCES = 4096;
-const MAX_SUPPORT_INSTANCES = 512;
-const MAX_SIGNAL_INSTANCES = 512;
-const MAX_PREVIEW_INSTANCES = 512;
-const MAX_PREVIEW_SUPPORT_INSTANCES = 128;
-const MAX_GHOST_RAIL_INSTANCES = 2048;
-const MAX_GHOST_SUPPORT_INSTANCES = 256;
-const MAX_TRAIN_CAR_INSTANCES = 256;
-const MAX_VEHICLE_INSTANCES = 64;
-const MAX_SPIDER_LEG_SEGMENTS = MAX_VEHICLE_INSTANCES * 16; // 8 legs * 2 segments
+// ---------------------------------------------------------------------------
+// Module-Scoped Scratch Math Objects (ZERO allocations in sync())
+// ---------------------------------------------------------------------------
 
-const _mat4 = new THREE.Matrix4();
-const _pos = new THREE.Vector3();
-const _quat = new THREE.Quaternion();
-const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
-const _scale = new THREE.Vector3(1, 1, 1);
+const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
-const _legStart = new THREE.Vector3();
-const _legKnee = new THREE.Vector3();
-const _legEnd = new THREE.Vector3();
-const _legDir = new THREE.Vector3();
-const _upAxis = new THREE.Vector3(0, 1, 0);
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _vecC = new THREE.Vector3();
+const _dirVec = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
 
-const SIGNAL_HEX: Readonly<Record<RailSignalState, number>> = {
-  green: 0x22c55e,
-  yellow: 0xfacc15,
-  red: 0xef4444,
-  blue: 0x38bdf8,
-};
+// 8 hip mount offsets in Spidertron local space (4 right, 4 left)
+const SPIDER_HIP_ANGLES: readonly number[] = [
+  0.42, -0.42, 1.02, -1.02, 1.68, -1.68, 2.28, -2.28,
+];
+const SPIDER_HIP_RADIUS = 1.65;
 
-const SPIDER_HIP_ANGLES = new Float32Array([
-  -0.55, -1.15, -1.95, -2.55,
-  0.55, 1.15, 1.95, 2.55,
-]);
+// Distinct high-contrast palette for Signal Block debug lines
+const BLOCK_DEBUG_COLORS: readonly number[] = [
+  0x22d3ee,
+  0xf59e0b,
+  0x34d399,
+  0xf472b6,
+  0xa78bfa,
+  0xfacc15,
+  0x60a5fa,
+  0xfb7185,
+];
+
+const MAX_BLOCK_LINE_SEGMENTS = 2048;
+const ORBITAL_HIDE_ALTITUDE = 420;
+const CULL_DIST_METERS = 420;
+const CULL_DIST_SQ = CULL_DIST_METERS * CULL_DIST_METERS;
+
+const CAP_TIES = 4096;
+const CAP_RAILS = 4096;
+const CAP_VIADUCTS = 1536;
+const CAP_RAMPS = 128;
+const CAP_SUPPORTS = 256;
+const CAP_STOPS = 128;
+const CAP_SIGNALS = 512;
+const CAP_LOCOS = 64;
+const CAP_WAGONS = 128;
+const CAP_VEHICLES = 32;
+const CAP_SPIDER_LEGS = 512; // 32 Spidertrons * 8 legs * 2 segments
+const CAP_SPIDER_JOINTS = 256; // 32 Spidertrons * 8 knees / 8 feet
+
+const CAP_PREVIEW_TIES = 512;
+const CAP_PREVIEW_STEELS = 1024;
+const CAP_PREVIEW_DECKS = 512;
+const CAP_PREVIEW_RAMPS = 32;
+const CAP_PREVIEW_SUPPORTS = 128;
+
+const CAP_GHOST_TIES = 2048;
+const CAP_GHOST_STEELS = 4096;
+const CAP_GHOST_DECKS = 1024;
+const CAP_GHOST_RAMPS = 64;
+const CAP_GHOST_SUPPORTS = 256;
 
 /**
  * Builds a single BufferGeometry containing 3 wooden railway sleepers spaced evenly across
- * one tile along Z so both real tracks and translucent ghost tracks read unmistakably as rails.
+ * one rail unit along Z (`[-0.82, 0, 0.82]`) so both real tracks and translucent ghost tracks
+ * read unmistakably as railway ties.
  */
 function createMultiSleeperGeometry(): THREE.BufferGeometry {
   const offsets = [-0.82, 0, 0.82];
@@ -90,720 +147,1314 @@ function createMultiSleeperGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-export class CapytorioRailRenderer {
-  public readonly root = new THREE.Group();
+function signalColorHex(color: CapytorioRailSignalColor): number {
+  switch (color) {
+    case 'red':
+      return 0xef4444;
+    case 'yellow':
+      return 0xfacc15;
+    case 'blue':
+      return 0x38bdf8;
+    case 'green':
+    default:
+      return 0x22c55e;
+  }
+}
 
-  private readonly tieMesh: THREE.InstancedMesh;
-  private readonly steelLeftMesh: THREE.InstancedMesh;
-  private readonly steelRightMesh: THREE.InstancedMesh;
-  private readonly viaductDeckMesh: THREE.InstancedMesh;
-  private readonly supportPierMesh: THREE.InstancedMesh;
-  private readonly supportCapMesh: THREE.InstancedMesh;
-  private readonly signalPostMesh: THREE.InstancedMesh;
-  private readonly signalLampMesh: THREE.InstancedMesh;
+export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
+  public readonly root: THREE.Group;
 
-  private readonly previewTieMesh: THREE.InstancedMesh;
-  private readonly previewSteelLeftMesh: THREE.InstancedMesh;
-  private readonly previewSteelRightMesh: THREE.InstancedMesh;
-  private readonly previewDeckMesh: THREE.InstancedMesh;
-  private readonly previewSupportMesh: THREE.InstancedMesh;
+  private disposed = false;
+  private lastGhostRevision = -1;
+  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly ownedInstancedMeshes: THREE.InstancedMesh[] = [];
 
-  private readonly ghostTieMesh: THREE.InstancedMesh;
-  private readonly ghostSteelLeftMesh: THREE.InstancedMesh;
-  private readonly ghostSteelRightMesh: THREE.InstancedMesh;
-  private readonly ghostDeckMesh: THREE.InstancedMesh;
-  private readonly ghostSupportMesh: THREE.InstancedMesh;
+  // Track infrastructure pools
+  private readonly tieInstanced: THREE.InstancedMesh;
+  private readonly railBarInstanced: THREE.InstancedMesh;
+  private readonly viaductInstanced: THREE.InstancedMesh;
+  private readonly rampInstanced: THREE.InstancedMesh;
+  private readonly supportInstanced: THREE.InstancedMesh;
+  private readonly stopInstanced: THREE.InstancedMesh;
+  private readonly stopFrameInstanced: THREE.InstancedMesh;
+  private readonly signalPostInstanced: THREE.InstancedMesh;
+  private readonly signalLampInstanced: THREE.InstancedMesh;
 
-  private readonly locoMesh: THREE.InstancedMesh;
-  private readonly cargoWagonMesh: THREE.InstancedMesh;
-  private readonly fluidWagonMesh: THREE.InstancedMesh;
+  // Rolling stock multi-layer pools
+  private readonly locoInstanced: THREE.InstancedMesh;
+  private readonly locoDarkInstanced: THREE.InstancedMesh;
+  private readonly locoTrimInstanced: THREE.InstancedMesh;
+  private readonly locoGlassInstanced: THREE.InstancedMesh;
+  private readonly locoGlowInstanced: THREE.InstancedMesh;
+  private readonly cargoWagonInstanced: THREE.InstancedMesh;
+  private readonly cargoDarkInstanced: THREE.InstancedMesh;
+  private readonly cargoTrimInstanced: THREE.InstancedMesh;
+  private readonly fluidWagonInstanced: THREE.InstancedMesh;
+  private readonly fluidTankInstanced: THREE.InstancedMesh;
+  private readonly fluidTrimInstanced: THREE.InstancedMesh;
 
-  private readonly carMesh: THREE.InstancedMesh;
-  private readonly tankHullMesh: THREE.InstancedMesh;
-  private readonly tankTurretMesh: THREE.InstancedMesh;
-  private readonly spiderBodyMesh: THREE.InstancedMesh;
-  private readonly spiderLegMesh: THREE.InstancedMesh;
+  // Drivable vehicle multi-layer pools
+  private readonly carInstanced: THREE.InstancedMesh;
+  private readonly carDarkInstanced: THREE.InstancedMesh;
+  private readonly carGlassInstanced: THREE.InstancedMesh;
+  private readonly carTrimInstanced: THREE.InstancedMesh;
+  private readonly tankHullInstanced: THREE.InstancedMesh;
+  private readonly tankHullDarkInstanced: THREE.InstancedMesh;
+  private readonly tankTurretInstanced: THREE.InstancedMesh;
+  private readonly tankTurretSteelInstanced: THREE.InstancedMesh;
+  private readonly spiderBodyInstanced: THREE.InstancedMesh;
+  private readonly spiderDarkInstanced: THREE.InstancedMesh;
+  private readonly spiderDomeInstanced: THREE.InstancedMesh;
+  private readonly spiderLegInstanced: THREE.InstancedMesh;
+  private readonly spiderKneeInstanced: THREE.InstancedMesh;
+  private readonly spiderFootInstanced: THREE.InstancedMesh;
 
-  private readonly geometries: THREE.BufferGeometry[] = [];
-  private readonly materials: THREE.Material[] = [];
+  // Live hover & curved drag preview ghost pools (3-sleeper + twin rails + deck + ramps + piers)
+  private readonly previewTieInstanced: THREE.InstancedMesh;
+  private readonly previewSteelInstanced: THREE.InstancedMesh;
+  private readonly previewDeckInstanced: THREE.InstancedMesh;
+  private readonly previewRampInstanced: THREE.InstancedMesh;
+  private readonly previewSupportInstanced: THREE.InstancedMesh;
 
-  private lastTopologyRev = -1;
-  private lastGhostRev = -1;
+  // Persistent committed blueprint rail ghost pools (rebuilt only on ghostRevision change)
+  private readonly ghostTieInstanced: THREE.InstancedMesh;
+  private readonly ghostSteelInstanced: THREE.InstancedMesh;
+  private readonly ghostDeckInstanced: THREE.InstancedMesh;
+  private readonly ghostRampInstanced: THREE.InstancedMesh;
+  private readonly ghostSupportInstanced: THREE.InstancedMesh;
+
+  // Signal block debug line overlay (preallocated Float32Arrays)
+  private readonly blockLinePositions: Float32Array;
+  private readonly blockLineColors: Float32Array;
+  private readonly blockLineGeometry: THREE.BufferGeometry;
+  private readonly blockLines: THREE.LineSegments;
 
   constructor() {
-    this.root.name = 'CapytorioRailRenderer';
-    // Align rail renderer local grid space directly with Capytorio Island world origin!
+    this.root = new THREE.Group();
+    this.root.name = 'CapytorioRailRendererRoot';
+    // Align rail renderer local grid space directly with Capytorio Island world origin (PR #69)
     this.root.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
+    this.root.userData.ignoreCameraFade = true;
 
-    const tieGeo = createMultiSleeperGeometry();
-    const steelGeo = new THREE.BoxGeometry(0.16, 0.14, 2.58);
-    const deckGeo = new THREE.BoxGeometry(2.7, 0.38, 2.62);
-    const pierGeo = new THREE.BoxGeometry(1.45, ELEVATED_RAIL_HEIGHT_M, 1.45);
-    const capGeo = new THREE.BoxGeometry(3.2, 0.48, 1.85);
-    const postGeo = new THREE.CylinderGeometry(0.12, 0.16, 1.4, 8);
-    const lampGeo = new THREE.SphereGeometry(0.24, 10, 8);
-
-    const locoGeo = new THREE.BoxGeometry(1.95, 1.85, 4.65);
-    const cargoGeo = new THREE.BoxGeometry(1.9, 1.55, 4.55);
-    const fluidGeo = new THREE.CylinderGeometry(0.88, 0.88, 4.35, 14);
-    fluidGeo.rotateX(Math.PI / 2);
-
-    const carGeo = new THREE.BoxGeometry(1.95, 1.05, 3.15);
-    const tankHullGeo = new THREE.BoxGeometry(2.65, 1.15, 4.1);
-    const tankTurretGeo = new THREE.BoxGeometry(1.45, 0.68, 2.15);
-    const spiderBodyGeo = new THREE.SphereGeometry(1.45, 14, 10);
-    const spiderLegGeo = new THREE.CylinderGeometry(0.11, 0.08, 1.0, 6);
-
-    this.geometries.push(
-      tieGeo,
-      steelGeo,
-      deckGeo,
-      pierGeo,
-      capGeo,
-      postGeo,
-      lampGeo,
-      locoGeo,
-      cargoGeo,
-      fluidGeo,
-      carGeo,
-      tankHullGeo,
-      tankTurretGeo,
-      spiderBodyGeo,
-      spiderLegGeo
+    // --- Shared Materials (calibrated low-glare PBR + crisp translucent ghosts) ---
+    const woodTieMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6b4f35,
+        roughness: 0.88,
+        metalness: 0.05,
+        envMapIntensity: 0.35,
+      })
+    );
+    const steelRailMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xdbe4ef,
+        roughness: 0.32,
+        metalness: 0.8,
+        envMapIntensity: 0.5,
+      })
+    );
+    const concreteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8d959e,
+        roughness: 0.85,
+        metalness: 0.08,
+        envMapIntensity: 0.35,
+      })
+    );
+    const stopMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        emissive: 0x78350f,
+        emissiveIntensity: 0.25,
+        roughness: 0.45,
+        metalness: 0.3,
+        envMapIntensity: 0.4,
+      })
+    );
+    const signalPostMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.6,
+        metalness: 0.45,
+        envMapIntensity: 0.35,
+      })
+    );
+    const signalLampMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.9,
+        roughness: 0.3,
+        metalness: 0.1,
+      })
+    );
+    const darkSteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x26303d,
+        roughness: 0.62,
+        metalness: 0.52,
+        envMapIntensity: 0.38,
+      })
+    );
+    const chromeTrimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.32,
+        metalness: 0.78,
+        envMapIntensity: 0.55,
+      })
+    );
+    const glassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e3a5f,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.18,
+        roughness: 0.16,
+        metalness: 0.65,
+        envMapIntensity: 0.7,
+      })
+    );
+    const headlightMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef9c3,
+        emissive: 0xfde047,
+        emissiveIntensity: 0.95,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    );
+    const locoMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb91c1c,
+        roughness: 0.44,
+        metalness: 0.42,
+        envMapIntensity: 0.45,
+      })
+    );
+    const cargoMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xa16c3a,
+        roughness: 0.66,
+        metalness: 0.25,
+        envMapIntensity: 0.4,
+      })
+    );
+    const fluidTankMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.34,
+        metalness: 0.28,
+        envMapIntensity: 0.5,
+      })
+    );
+    const carMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xea580c,
+        roughness: 0.42,
+        metalness: 0.42,
+        envMapIntensity: 0.48,
+      })
+    );
+    const tankMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x4d5d42,
+        roughness: 0.66,
+        metalness: 0.34,
+        envMapIntensity: 0.35,
+      })
+    );
+    const tankTurretMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x596b4d,
+        roughness: 0.62,
+        metalness: 0.36,
+        envMapIntensity: 0.38,
+      })
+    );
+    const spiderBodyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        roughness: 0.44,
+        metalness: 0.52,
+        envMapIntensity: 0.48,
+      })
+    );
+    const spiderDomeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.42,
+        roughness: 0.18,
+        metalness: 0.45,
+        envMapIntensity: 0.65,
+      })
+    );
+    const spiderLegMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.5,
+        metalness: 0.62,
+        envMapIntensity: 0.45,
+      })
     );
 
-    const tieMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9, metalness: 0.08 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ef, roughness: 0.3, metalness: 0.86 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x7a828e, roughness: 0.85, metalness: 0.12 });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6, metalness: 0.5 });
-    const lampMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
-    });
-    const previewTieMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.52,
-      depthWrite: false,
-    });
-    const previewSteelMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-    });
-    const previewDeckMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    });
-    const ghostTieMat = new THREE.MeshBasicMaterial({
-      color: 0x60a5fa,
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-    });
-    const ghostSteelMat = new THREE.MeshBasicMaterial({
-      color: 0x93c5fd,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-    });
-    const ghostDeckMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    });
-    const locoMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.55 });
-    const cargoMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.45 });
-    const fluidMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3, metalness: 0.65 });
-    const carMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42, metalness: 0.5 });
-    const tankMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.62, metalness: 0.45 });
-    const spiderMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.38, metalness: 0.62 });
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.72 });
+    // Crisp translucent preview ghost materials (tinted per-instance via instanceColor)
+    const previewTieMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      })
+    );
+    const previewSteelMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      })
+    );
+    const previewDeckMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      })
+    );
 
-    this.materials.push(
-      tieMat,
-      steelMat,
-      concreteMat,
-      postMat,
-      lampMat,
+    // Persistent committed blueprint rail ghost materials
+    const ghostTieMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x60a5fa,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+      })
+    );
+    const ghostSteelMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x93c5fd,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    const ghostDeckMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      })
+    );
+
+    // Shared 3-sleeper tie, steel bar, deck, ramp & support geometries
+    const multiSleeperGeo = this.trackGeo(createMultiSleeperGeometry());
+    const railBarGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 1.0));
+    const viaductGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.55, 1.0));
+    const rampGeo = this.trackGeo(
+      new THREE.BoxGeometry(4.8, 0.55, CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE)
+    );
+    const supportGeo = this.trackGeo(
+      new THREE.CylinderGeometry(1.15, 1.55, CAPYTORIO_ELEVATED_RAIL_Y, 8)
+    );
+
+    // --- Track Infrastructure InstancedMeshes ---
+    this.tieInstanced = this.createPoolSharedGeo(multiSleeperGeo, woodTieMat, CAP_TIES, false, true);
+    this.railBarInstanced = this.createPoolSharedGeo(railBarGeo, steelRailMat, CAP_RAILS, false, true);
+    this.viaductInstanced = this.createPoolSharedGeo(viaductGeo, concreteMat, CAP_VIADUCTS, true, true);
+    this.rampInstanced = this.createPoolSharedGeo(rampGeo, concreteMat, CAP_RAMPS, true, true);
+    this.supportInstanced = this.createPoolSharedGeo(supportGeo, concreteMat, CAP_SUPPORTS, true, true);
+    const stopGeos = buildTrainStopGeometries();
+    this.stopInstanced = this.createPool(stopGeos.beacon, stopMat, CAP_STOPS, true, true);
+    this.stopFrameInstanced = this.createPool(stopGeos.frame, darkSteelMat, CAP_STOPS, true, true);
+    this.signalPostInstanced = this.createPool(
+      new THREE.CylinderGeometry(0.18, 0.22, 1.5, 6),
+      signalPostMat,
+      CAP_SIGNALS,
+      true,
+      false
+    );
+    this.signalLampInstanced = this.createPool(
+      new THREE.SphereGeometry(0.32, 8, 6),
+      signalLampMat,
+      CAP_SIGNALS,
+      false,
+      false
+    );
+
+    // --- Rolling Stock Multi-Part Factorio-Style InstancedMeshes ---
+    const locoGeos = buildLocomotiveGeometries();
+    this.locoInstanced = this.createPool(locoGeos.body, locoMat, CAP_LOCOS, true, true);
+    this.locoDarkInstanced = this.createPool(locoGeos.dark, darkSteelMat, CAP_LOCOS, true, true);
+    this.locoTrimInstanced = this.createPool(locoGeos.trim, chromeTrimMat, CAP_LOCOS, false, true);
+    this.locoGlassInstanced = this.createPool(locoGeos.glass, glassMat, CAP_LOCOS, false, false);
+    this.locoGlowInstanced = this.createPool(locoGeos.glow, headlightMat, CAP_LOCOS, false, false);
+
+    const cargoGeos = buildCargoWagonGeometries();
+    this.cargoWagonInstanced = this.createPool(cargoGeos.body, cargoMat, CAP_WAGONS, true, true);
+    this.cargoDarkInstanced = this.createPool(cargoGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
+    this.cargoTrimInstanced = this.createPool(cargoGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+
+    const fluidGeos = buildFluidWagonGeometries();
+    this.fluidWagonInstanced = this.createPool(fluidGeos.frame, darkSteelMat, CAP_WAGONS, true, true);
+    this.fluidTankInstanced = this.createPool(fluidGeos.tanks, fluidTankMat, CAP_WAGONS, true, true);
+    this.fluidTrimInstanced = this.createPool(fluidGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+
+    // --- Drivable Vehicle Multi-Part Factorio-Style InstancedMeshes ---
+    const carGeos = buildCarGeometries();
+    this.carInstanced = this.createPool(carGeos.body, carMat, CAP_VEHICLES, true, true);
+    this.carDarkInstanced = this.createPool(carGeos.dark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.carGlassInstanced = this.createPool(carGeos.glass, glassMat, CAP_VEHICLES, false, false);
+    this.carTrimInstanced = this.createPool(carGeos.trim, chromeTrimMat, CAP_VEHICLES, false, true);
+
+    const tankGeos = buildTankGeometries();
+    this.tankHullInstanced = this.createPool(tankGeos.hullArmor, tankMat, CAP_VEHICLES, true, true);
+    this.tankHullDarkInstanced = this.createPool(tankGeos.hullDark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.tankTurretInstanced = this.createPool(tankGeos.turretArmor, tankTurretMat, CAP_VEHICLES, true, true);
+    this.tankTurretSteelInstanced = this.createPool(tankGeos.turretSteel, darkSteelMat, CAP_VEHICLES, true, true);
+
+    const spiderGeos = buildSpidertronGeometries();
+    this.spiderBodyInstanced = this.createPool(spiderGeos.bodyArmor, spiderBodyMat, CAP_VEHICLES, true, true);
+    this.spiderDarkInstanced = this.createPool(spiderGeos.bodyDark, darkSteelMat, CAP_VEHICLES, true, true);
+    this.spiderDomeInstanced = this.createPool(spiderGeos.cockpitDome, spiderDomeMat, CAP_VEHICLES, false, false);
+    this.spiderLegInstanced = this.createPool(
+      new THREE.CylinderGeometry(0.17, 0.13, 1.0, 8),
+      spiderLegMat,
+      CAP_SPIDER_LEGS,
+      true,
+      false
+    );
+    this.spiderKneeInstanced = this.createPool(
+      new THREE.SphereGeometry(0.24, 8, 6),
+      spiderBodyMat,
+      CAP_SPIDER_JOINTS,
+      true,
+      false
+    );
+    this.spiderFootInstanced = this.createPool(
+      new THREE.CylinderGeometry(0.22, 0.30, 0.16, 8),
+      darkSteelMat,
+      CAP_SPIDER_JOINTS,
+      true,
+      false
+    );
+
+    // --- Live Hover & Drag Preview Rail Ghost InstancedMeshes (3-sleeper + twin rails) ---
+    this.previewTieInstanced = this.createPoolSharedGeo(
+      multiSleeperGeo,
       previewTieMat,
+      CAP_PREVIEW_TIES,
+      false,
+      false
+    );
+    this.previewSteelInstanced = this.createPoolSharedGeo(
+      railBarGeo,
       previewSteelMat,
+      CAP_PREVIEW_STEELS,
+      false,
+      false
+    );
+    this.previewDeckInstanced = this.createPoolSharedGeo(
+      viaductGeo,
       previewDeckMat,
+      CAP_PREVIEW_DECKS,
+      false,
+      false
+    );
+    this.previewRampInstanced = this.createPoolSharedGeo(
+      rampGeo,
+      previewDeckMat,
+      CAP_PREVIEW_RAMPS,
+      false,
+      false
+    );
+    this.previewSupportInstanced = this.createPoolSharedGeo(
+      supportGeo,
+      previewDeckMat,
+      CAP_PREVIEW_SUPPORTS,
+      false,
+      false
+    );
+
+    // --- Persistent Committed Blueprint Rail Ghost InstancedMeshes ---
+    this.ghostTieInstanced = this.createPoolSharedGeo(
+      multiSleeperGeo,
       ghostTieMat,
+      CAP_GHOST_TIES,
+      false,
+      false
+    );
+    this.ghostSteelInstanced = this.createPoolSharedGeo(
+      railBarGeo,
       ghostSteelMat,
+      CAP_GHOST_STEELS,
+      false,
+      false
+    );
+    this.ghostDeckInstanced = this.createPoolSharedGeo(
+      viaductGeo,
       ghostDeckMat,
-      locoMat,
-      cargoMat,
-      fluidMat,
-      carMat,
-      tankMat,
-      spiderMat,
-      legMat
-    );
-
-    this.tieMesh = this.makeInstanced(tieGeo, tieMat, MAX_RAIL_INSTANCES, false, true);
-    this.steelLeftMesh = this.makeInstanced(steelGeo, steelMat, MAX_RAIL_INSTANCES, true, true);
-    this.steelRightMesh = this.makeInstanced(steelGeo, steelMat, MAX_RAIL_INSTANCES, true, true);
-    this.viaductDeckMesh = this.makeInstanced(deckGeo, concreteMat, MAX_RAIL_INSTANCES, true, true);
-    this.supportPierMesh = this.makeInstanced(pierGeo, concreteMat, MAX_SUPPORT_INSTANCES, true, true);
-    this.supportCapMesh = this.makeInstanced(capGeo, concreteMat, MAX_SUPPORT_INSTANCES, true, true);
-    this.signalPostMesh = this.makeInstanced(postGeo, postMat, MAX_SIGNAL_INSTANCES, true, true);
-    this.signalLampMesh = this.makeInstanced(lampGeo, lampMat, MAX_SIGNAL_INSTANCES, false, false);
-
-    this.previewTieMesh = this.makeInstanced(tieGeo, previewTieMat, MAX_PREVIEW_INSTANCES, false, false);
-    this.previewSteelLeftMesh = this.makeInstanced(
-      steelGeo,
-      previewSteelMat,
-      MAX_PREVIEW_INSTANCES,
+      CAP_GHOST_DECKS,
       false,
       false
     );
-    this.previewSteelRightMesh = this.makeInstanced(
-      steelGeo,
-      previewSteelMat,
-      MAX_PREVIEW_INSTANCES,
-      false,
-      false
-    );
-    this.previewDeckMesh = this.makeInstanced(deckGeo, previewDeckMat, MAX_PREVIEW_INSTANCES, false, false);
-    this.previewSupportMesh = this.makeInstanced(
-      pierGeo,
-      previewDeckMat,
-      MAX_PREVIEW_SUPPORT_INSTANCES,
-      false,
-      false
-    );
-
-    this.ghostTieMesh = this.makeInstanced(tieGeo, ghostTieMat, MAX_GHOST_RAIL_INSTANCES, false, false);
-    this.ghostSteelLeftMesh = this.makeInstanced(
-      steelGeo,
-      ghostSteelMat,
-      MAX_GHOST_RAIL_INSTANCES,
-      false,
-      false
-    );
-    this.ghostSteelRightMesh = this.makeInstanced(
-      steelGeo,
-      ghostSteelMat,
-      MAX_GHOST_RAIL_INSTANCES,
-      false,
-      false
-    );
-    this.ghostDeckMesh = this.makeInstanced(deckGeo, ghostDeckMat, MAX_GHOST_RAIL_INSTANCES, false, false);
-    this.ghostSupportMesh = this.makeInstanced(
-      pierGeo,
+    this.ghostRampInstanced = this.createPoolSharedGeo(
+      rampGeo,
       ghostDeckMat,
-      MAX_GHOST_SUPPORT_INSTANCES,
+      CAP_GHOST_RAMPS,
+      false,
+      false
+    );
+    this.ghostSupportInstanced = this.createPoolSharedGeo(
+      supportGeo,
+      ghostDeckMat,
+      CAP_GHOST_SUPPORTS,
       false,
       false
     );
 
-    this.locoMesh = this.makeInstanced(locoGeo, locoMat, MAX_TRAIN_CAR_INSTANCES, true, true);
-    this.cargoWagonMesh = this.makeInstanced(cargoGeo, cargoMat, MAX_TRAIN_CAR_INSTANCES, true, true);
-    this.fluidWagonMesh = this.makeInstanced(fluidGeo, fluidMat, MAX_TRAIN_CAR_INSTANCES, true, true);
+    // Pre-allocate instanceColor buffers once at construction time (zero lazy alloc in sync())
+    _color.setHex(0xffffff);
+    this.signalLampInstanced.setColorAt(0, _color);
+    this.fluidTankInstanced.setColorAt(0, _color);
+    this.previewTieInstanced.setColorAt(0, _color);
+    this.previewSteelInstanced.setColorAt(0, _color);
+    this.previewDeckInstanced.setColorAt(0, _color);
+    this.previewRampInstanced.setColorAt(0, _color);
+    this.previewSupportInstanced.setColorAt(0, _color);
 
-    this.carMesh = this.makeInstanced(carGeo, carMat, MAX_VEHICLE_INSTANCES, true, true);
-    this.tankHullMesh = this.makeInstanced(tankHullGeo, tankMat, MAX_VEHICLE_INSTANCES, true, true);
-    this.tankTurretMesh = this.makeInstanced(tankTurretGeo, tankMat, MAX_VEHICLE_INSTANCES, true, true);
-    this.spiderBodyMesh = this.makeInstanced(spiderBodyGeo, spiderMat, MAX_VEHICLE_INSTANCES, true, true);
-    this.spiderLegMesh = this.makeInstanced(spiderLegGeo, legMat, MAX_SPIDER_LEG_SEGMENTS, true, false);
+    // --- Signal Block Debug Line Overlay (Zero-Alloc Float32Array buffers) ---
+    this.blockLinePositions = new Float32Array(MAX_BLOCK_LINE_SEGMENTS * 6);
+    this.blockLineColors = new Float32Array(MAX_BLOCK_LINE_SEGMENTS * 6);
+    this.blockLineGeometry = this.trackGeo(new THREE.BufferGeometry());
+    this.blockLineGeometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.blockLinePositions, 3)
+    );
+    this.blockLineGeometry.setAttribute(
+      'color',
+      new THREE.BufferAttribute(this.blockLineColors, 3)
+    );
+    this.blockLineGeometry.setDrawRange(0, 0);
+    const blockLineMat = this.trackMat(
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    this.blockLines = new THREE.LineSegments(this.blockLineGeometry, blockLineMat);
+    this.blockLines.frustumCulled = false;
+    this.blockLines.visible = false;
+    this.root.add(this.blockLines);
   }
 
-  private makeInstanced(
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    maxCount: number,
+  public sync(
+    railNetwork: CapytorioRailNetworkHandle | null,
+    vehicleSystem: CapytorioVehicleSystemHandle | null,
+    plannerPreview: CapytorioRailPlannerPreview | null,
+    camX: number,
+    camZ: number,
+    _dt: number,
+    _timeSec: number,
+    visible: boolean,
+    altitudeRadius: number,
+    showSignalBlocks: boolean,
+    hoverGhost: CapytorioRailHoverGhost | null = null
+  ): void {
+    if (this.disposed) return;
+
+    if (!visible || altitudeRadius > ORBITAL_HIDE_ALTITUDE) {
+      this.root.visible = false;
+      return;
+    }
+    this.root.visible = true;
+
+    const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
+    const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
+
+    this.syncRailNetwork(railNetwork, camLocalX, camLocalZ, showSignalBlocks);
+    this.syncPersistentGhosts(railNetwork);
+    this.syncVehicles(vehicleSystem, camLocalX, camLocalZ);
+    this.syncPlannerPreview(plannerPreview, hoverGhost);
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    for (let i = 0; i < this.ownedGeometries.length; i++) {
+      this.ownedGeometries[i].dispose();
+    }
+    for (let i = 0; i < this.ownedMaterials.length; i++) {
+      this.ownedMaterials[i].dispose();
+    }
+
+    // Match Capytorio3DRenderer.dispose() contract: avoid double-disposing InstancedMeshes
+    // when attached under Capytorio3DRendererRoot (which traverses and disposes them first).
+    const attachedTo3DRoot =
+      this.root.parent !== null && this.root.parent.name === 'Capytorio3DRendererRoot';
+    if (!attachedTo3DRoot) {
+      for (let i = 0; i < this.ownedInstancedMeshes.length; i++) {
+        this.ownedInstancedMeshes[i].dispose();
+      }
+    }
+
+    this.root.clear();
+  }
+
+  // =========================================================================
+  // Internal Pool Builders & Sync Routines (Zero-Allocation)
+  // =========================================================================
+
+  private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
+    this.ownedGeometries.push(geo);
+    return geo;
+  }
+
+  private trackMat<T extends THREE.Material>(mat: T): T {
+    this.ownedMaterials.push(mat);
+    return mat;
+  }
+
+  private createPool(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    capacity: number,
     castShadow: boolean,
     receiveShadow: boolean
   ): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
+    this.trackGeo(geometry);
+    return this.createPoolSharedGeo(geometry, material, capacity, castShadow, receiveShadow);
+  }
+
+  private createPoolSharedGeo(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    capacity: number,
+    castShadow: boolean,
+    receiveShadow: boolean
+  ): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.count = 0;
     mesh.frustumCulled = false;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = receiveShadow;
+    this.ownedInstancedMeshes.push(mesh);
     this.root.add(mesh);
     return mesh;
   }
 
-  public sync(
-    engine: CapytorioFactoryEngine,
-    camX: number,
-    camZ: number,
-    maxDist = 360
+  private syncRailNetwork(
+    railNetwork: CapytorioRailNetworkHandle | null,
+    camLocalX: number,
+    camLocalZ: number,
+    showSignalBlocks: boolean
   ): void {
-    const rn = engine.railNetwork;
-    const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
-    const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
-    const maxDistSq = maxDist * maxDist;
-
-    // 1. Rebuild static rail tracks, elevated decks & supports when topology changes
-    if (rn.topologyRevision !== this.lastTopologyRev) {
-      this.lastTopologyRev = rn.topologyRevision;
-      let railCount = 0;
-      let deckCount = 0;
-
-      for (const node of rn.rails.values()) {
-        if (railCount >= MAX_RAIL_INSTANCES) break;
-        const wx = node.gx * CAPYTORIO_TILE_SIZE;
-        const wz = node.gz * CAPYTORIO_TILE_SIZE;
-        const wy = node.isRamp
-          ? node.rampElevation01 * ELEVATED_RAIL_HEIGHT_M
-          : node.layer === 'elevated'
-            ? ELEVATED_RAIL_HEIGHT_M
-            : 0;
-        const yaw = RAIL_DIR16_YAW[node.dir16];
-        const pitch = node.isRamp ? (node.rampSlopeSign ?? 1) * 0.24 : 0;
-        const zStretch = node.dir16 % 4 !== 0 ? 1.38 : 1.04;
-
-        _euler.set(pitch, yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-
-        // 3 wooden sleepers across tile
-        _scale.set(1, 1, zStretch);
-        _pos.set(wx, wy + 0.09, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.tieMesh.setMatrixAt(railCount, _mat4);
-
-        // Twin steel rails (+/- 0.78m perpendicular to track yaw)
-        const perpX = Math.cos(yaw) * 0.78;
-        const perpZ = -Math.sin(yaw) * 0.78;
-        _pos.set(wx - perpX, wy + 0.17, wz - perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.steelLeftMesh.setMatrixAt(railCount, _mat4);
-
-        _pos.set(wx + perpX, wy + 0.17, wz + perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.steelRightMesh.setMatrixAt(railCount, _mat4);
-
-        if ((node.layer === 'elevated' || node.isRamp) && deckCount < MAX_RAIL_INSTANCES) {
-          _pos.set(wx, wy - 0.16, wz);
-          _mat4.compose(_pos, _quat, _scale);
-          this.viaductDeckMesh.setMatrixAt(deckCount, _mat4);
-          deckCount++;
-        }
-        railCount++;
-      }
-
-      this.tieMesh.count = railCount;
-      this.steelLeftMesh.count = railCount;
-      this.steelRightMesh.count = railCount;
-      this.viaductDeckMesh.count = deckCount;
-      this.tieMesh.instanceMatrix.needsUpdate = true;
-      this.steelLeftMesh.instanceMatrix.needsUpdate = true;
-      this.steelRightMesh.instanceMatrix.needsUpdate = true;
-      this.viaductDeckMesh.instanceMatrix.needsUpdate = true;
-
-      // Viaduct concrete supports
-      let supCount = 0;
-      _quat.identity();
-      _scale.set(1, 1, 1);
-      for (const sup of rn.supports.values()) {
-        if (supCount >= MAX_SUPPORT_INSTANCES) break;
-        const wx = sup.gx * CAPYTORIO_TILE_SIZE;
-        const wz = sup.gz * CAPYTORIO_TILE_SIZE;
-        _pos.set(wx, ELEVATED_RAIL_HEIGHT_M * 0.5, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.supportPierMesh.setMatrixAt(supCount, _mat4);
-
-        _pos.set(wx, ELEVATED_RAIL_HEIGHT_M - 0.32, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.supportCapMesh.setMatrixAt(supCount, _mat4);
-        supCount++;
-      }
-      this.supportPierMesh.count = supCount;
-      this.supportCapMesh.count = supCount;
-      this.supportPierMesh.instanceMatrix.needsUpdate = true;
-      this.supportCapMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    // 2. Live Block & Chain Signal Lamps (updated dynamically every frame)
-    let sigCount = 0;
-    _quat.identity();
-    _scale.set(1, 1, 1);
-    for (const sig of rn.signals.values()) {
-      if (sigCount >= MAX_SIGNAL_INSTANCES) break;
-      const wx = sig.gx * CAPYTORIO_TILE_SIZE;
-      const wz = sig.gz * CAPYTORIO_TILE_SIZE;
-      const dx = wx - camLocalX;
-      const dz = wz - camLocalZ;
-      if (dx * dx + dz * dz > maxDistSq) continue;
-      const wy = sig.layer === 'elevated' ? ELEVATED_RAIL_HEIGHT_M : 0;
-
-      _pos.set(wx, wy + 0.72, wz);
-      _mat4.compose(_pos, _quat, _scale);
-      this.signalPostMesh.setMatrixAt(sigCount, _mat4);
-
-      _pos.set(wx, wy + 1.56, wz);
-      _mat4.compose(_pos, _quat, _scale);
-      this.signalLampMesh.setMatrixAt(sigCount, _mat4);
-      _color.setHex(SIGNAL_HEX[sig.state] ?? 0x22c55e);
-      this.signalLampMesh.setColorAt(sigCount, _color);
-      sigCount++;
-    }
-    this.signalPostMesh.count = sigCount;
-    this.signalLampMesh.count = sigCount;
-    this.signalPostMesh.instanceMatrix.needsUpdate = true;
-    this.signalLampMesh.instanceMatrix.needsUpdate = true;
-    if (this.signalLampMesh.instanceColor) this.signalLampMesh.instanceColor.needsUpdate = true;
-
-    // 2.5 Persistent Committed Rail Ghosts (rebuilt only when ghostRevision changes)
-    if (rn.ghostRevision !== this.lastGhostRev) {
-      this.lastGhostRev = rn.ghostRevision;
-      let ghostCount = 0;
-      let ghostDeckCount = 0;
-      for (const seg of rn.ghostRails.values()) {
-        if (ghostCount >= MAX_GHOST_RAIL_INSTANCES) break;
-        const wx = seg.gx * CAPYTORIO_TILE_SIZE;
-        const wz = seg.gz * CAPYTORIO_TILE_SIZE;
-        const wy = seg.isRamp
-          ? seg.rampElevation01 * ELEVATED_RAIL_HEIGHT_M
-          : seg.layer === 'elevated'
-            ? ELEVATED_RAIL_HEIGHT_M
-            : 0;
-        const yaw = RAIL_DIR16_YAW[seg.dir16];
-        const pitch = seg.isRamp ? (seg.rampSlopeSign ?? 1) * 0.24 : 0;
-        const zStretch = seg.dir16 % 4 !== 0 ? 1.38 : 1.04;
-        _euler.set(pitch, yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _scale.set(1, 1, zStretch);
-
-        _pos.set(wx, wy + 0.11, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.ghostTieMesh.setMatrixAt(ghostCount, _mat4);
-
-        const perpX = Math.cos(yaw) * 0.78;
-        const perpZ = -Math.sin(yaw) * 0.78;
-        _pos.set(wx - perpX, wy + 0.19, wz - perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.ghostSteelLeftMesh.setMatrixAt(ghostCount, _mat4);
-
-        _pos.set(wx + perpX, wy + 0.19, wz + perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.ghostSteelRightMesh.setMatrixAt(ghostCount, _mat4);
-
-        if ((seg.layer === 'elevated' || seg.isRamp) && ghostDeckCount < MAX_GHOST_RAIL_INSTANCES) {
-          _pos.set(wx, wy - 0.14, wz);
-          _mat4.compose(_pos, _quat, _scale);
-          this.ghostDeckMesh.setMatrixAt(ghostDeckCount++, _mat4);
-        }
-        ghostCount++;
-      }
-      this.ghostTieMesh.count = ghostCount;
-      this.ghostSteelLeftMesh.count = ghostCount;
-      this.ghostSteelRightMesh.count = ghostCount;
-      this.ghostDeckMesh.count = ghostDeckCount;
-      this.ghostTieMesh.instanceMatrix.needsUpdate = true;
-      this.ghostSteelLeftMesh.instanceMatrix.needsUpdate = true;
-      this.ghostSteelRightMesh.instanceMatrix.needsUpdate = true;
-      this.ghostDeckMesh.instanceMatrix.needsUpdate = true;
-
-      let ghostSupCount = 0;
-      _quat.identity();
-      _scale.set(1, 1, 1);
-      for (const sup of rn.ghostSupports.values()) {
-        if (ghostSupCount >= MAX_GHOST_SUPPORT_INSTANCES) break;
-        const wx = sup.gx * CAPYTORIO_TILE_SIZE;
-        const wz = sup.gz * CAPYTORIO_TILE_SIZE;
-        _pos.set(wx, ELEVATED_RAIL_HEIGHT_M * 0.5, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.ghostSupportMesh.setMatrixAt(ghostSupCount++, _mat4);
-      }
-      this.ghostSupportMesh.count = ghostSupCount;
-      this.ghostSupportMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    // 3. Live Rail Ghost Preview (dragged curved path OR single hover ghost when Rail tool equipped)
-    let prevCount = 0;
-    let prevDeckCount = 0;
-    let prevSupCount = 0;
-    const plan = rn.activeSmartRailPreview;
-
-    if (plan) {
-      const previewHex = !plan.valid
-        ? 0xef4444
-        : plan.isGhostPlan
-          ? plan.affordable === false
-            ? 0xf59e0b
-            : 0x60a5fa
-          : 0x38bdf8;
-      _color.setHex(previewHex);
-
-      if (plan.segments.length > 0) {
-        for (let i = 0; i < plan.segments.length && prevCount < MAX_PREVIEW_INSTANCES; i++) {
-          const seg = plan.segments[i];
-          const wx = seg.gx * CAPYTORIO_TILE_SIZE;
-          const wz = seg.gz * CAPYTORIO_TILE_SIZE;
-          const wy = seg.isRamp
-            ? seg.rampElevation01 * ELEVATED_RAIL_HEIGHT_M
-            : seg.layer === 'elevated'
-              ? ELEVATED_RAIL_HEIGHT_M
-              : 0;
-          const yaw = RAIL_DIR16_YAW[seg.dir16];
-          const pitch = seg.isRamp ? (seg.rampSlopeSign ?? 1) * 0.24 : 0;
-          const zStretch = seg.dir16 % 4 !== 0 ? 1.38 : 1.04;
-          _euler.set(pitch, yaw, 0, 'YXZ');
-          _quat.setFromEuler(_euler);
-          _scale.set(1, 1, zStretch);
-
-          _pos.set(wx, wy + 0.13, wz);
-          _mat4.compose(_pos, _quat, _scale);
-          this.previewTieMesh.setMatrixAt(prevCount, _mat4);
-          this.previewTieMesh.setColorAt(prevCount, _color);
-
-          const perpX = Math.cos(yaw) * 0.78;
-          const perpZ = -Math.sin(yaw) * 0.78;
-          _pos.set(wx - perpX, wy + 0.21, wz - perpZ);
-          _mat4.compose(_pos, _quat, _scale);
-          this.previewSteelLeftMesh.setMatrixAt(prevCount, _mat4);
-          this.previewSteelLeftMesh.setColorAt(prevCount, _color);
-
-          _pos.set(wx + perpX, wy + 0.21, wz + perpZ);
-          _mat4.compose(_pos, _quat, _scale);
-          this.previewSteelRightMesh.setMatrixAt(prevCount, _mat4);
-          this.previewSteelRightMesh.setColorAt(prevCount, _color);
-
-          if ((seg.layer === 'elevated' || seg.isRamp) && prevDeckCount < MAX_PREVIEW_INSTANCES) {
-            _pos.set(wx, wy - 0.14, wz);
-            _mat4.compose(_pos, _quat, _scale);
-            this.previewDeckMesh.setMatrixAt(prevDeckCount, _mat4);
-            this.previewDeckMesh.setColorAt(prevDeckCount, _color);
-            prevDeckCount++;
-          }
-          prevCount++;
-        }
-
-        _quat.identity();
-        _scale.set(1, 1, 1);
-        for (let i = 0; i < plan.supports.length && prevSupCount < MAX_PREVIEW_SUPPORT_INSTANCES; i++) {
-          const sup = plan.supports[i];
-          _pos.set(
-            sup.gx * CAPYTORIO_TILE_SIZE,
-            ELEVATED_RAIL_HEIGHT_M * 0.5,
-            sup.gz * CAPYTORIO_TILE_SIZE
-          );
-          _mat4.compose(_pos, _quat, _scale);
-          this.previewSupportMesh.setMatrixAt(prevSupCount, _mat4);
-          this.previewSupportMesh.setColorAt(prevSupCount, _color);
-          prevSupCount++;
-        }
-      } else if (!plan.valid) {
-        // Blocked path feedback ghost rail at cursor endpoint
-        const endWy = plan.endLayer === 'elevated' ? ELEVATED_RAIL_HEIGHT_M : 0;
-        const yaw = RAIL_DIR16_YAW[capytorioDirToRailDir16(engine.selectedDir)];
-        _euler.set(0, yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _scale.set(1, 1, 1.04);
-        const wx = plan.endGx * CAPYTORIO_TILE_SIZE;
-        const wz = plan.endGz * CAPYTORIO_TILE_SIZE;
-        _pos.set(wx, endWy + 0.13, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.previewTieMesh.setMatrixAt(0, _mat4);
-        this.previewTieMesh.setColorAt(0, _color);
-
-        const perpX = Math.cos(yaw) * 0.78;
-        const perpZ = -Math.sin(yaw) * 0.78;
-        _pos.set(wx - perpX, endWy + 0.21, wz - perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.previewSteelLeftMesh.setMatrixAt(0, _mat4);
-        this.previewSteelLeftMesh.setColorAt(0, _color);
-
-        _pos.set(wx + perpX, endWy + 0.21, wz + perpZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.previewSteelRightMesh.setMatrixAt(0, _mat4);
-        this.previewSteelRightMesh.setColorAt(0, _color);
-        prevCount = 1;
-      }
-    } else if (engine.selectedTool === 'rail' && engine.clipboardToolState === 'off') {
-      // Hover rail ghost directly under cursor when Rail tool is equipped
-      const hoverLayer =
-        rn.railPlannerLayer === 'elevated' && engine.isElevatedRailsUnlocked() ? 'elevated' : 'ground';
-      const wy = hoverLayer === 'elevated' ? ELEVATED_RAIL_HEIGHT_M : 0;
-      const wx = engine.hoveredGx * CAPYTORIO_TILE_SIZE;
-      const wz = engine.hoveredGz * CAPYTORIO_TILE_SIZE;
-      const yaw = RAIL_DIR16_YAW[capytorioDirToRailDir16(engine.selectedDir)];
-      _color.setHex(0x38bdf8);
-      _euler.set(0, yaw, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _scale.set(1, 1, 1.04);
-
-      _pos.set(wx, wy + 0.13, wz);
-      _mat4.compose(_pos, _quat, _scale);
-      this.previewTieMesh.setMatrixAt(0, _mat4);
-      this.previewTieMesh.setColorAt(0, _color);
-
-      const perpX = Math.cos(yaw) * 0.78;
-      const perpZ = -Math.sin(yaw) * 0.78;
-      _pos.set(wx - perpX, wy + 0.21, wz - perpZ);
-      _mat4.compose(_pos, _quat, _scale);
-      this.previewSteelLeftMesh.setMatrixAt(0, _mat4);
-      this.previewSteelLeftMesh.setColorAt(0, _color);
-
-      _pos.set(wx + perpX, wy + 0.21, wz + perpZ);
-      _mat4.compose(_pos, _quat, _scale);
-      this.previewSteelRightMesh.setMatrixAt(0, _mat4);
-      this.previewSteelRightMesh.setColorAt(0, _color);
-
-      if (hoverLayer === 'elevated') {
-        _pos.set(wx, wy - 0.14, wz);
-        _mat4.compose(_pos, _quat, _scale);
-        this.previewDeckMesh.setMatrixAt(0, _mat4);
-        this.previewDeckMesh.setColorAt(0, _color);
-        prevDeckCount = 1;
-      }
-      prevCount = 1;
-    }
-
-    this.previewTieMesh.count = prevCount;
-    this.previewSteelLeftMesh.count = prevCount;
-    this.previewSteelRightMesh.count = prevCount;
-    this.previewDeckMesh.count = prevDeckCount;
-    this.previewSupportMesh.count = prevSupCount;
-    this.previewTieMesh.instanceMatrix.needsUpdate = true;
-    this.previewSteelLeftMesh.instanceMatrix.needsUpdate = true;
-    this.previewSteelRightMesh.instanceMatrix.needsUpdate = true;
-    this.previewDeckMesh.instanceMatrix.needsUpdate = true;
-    this.previewSupportMesh.instanceMatrix.needsUpdate = true;
-    if (this.previewTieMesh.instanceColor) this.previewTieMesh.instanceColor.needsUpdate = true;
-    if (this.previewSteelLeftMesh.instanceColor) this.previewSteelLeftMesh.instanceColor.needsUpdate = true;
-    if (this.previewSteelRightMesh.instanceColor) this.previewSteelRightMesh.instanceColor.needsUpdate = true;
-    if (this.previewDeckMesh.instanceColor) this.previewDeckMesh.instanceColor.needsUpdate = true;
-    if (this.previewSupportMesh.instanceColor) this.previewSupportMesh.instanceColor.needsUpdate = true;
-
-    // 4. Articulated Multi-Car Trains
+    let tieCount = 0;
+    let railBarCount = 0;
+    let viaductCount = 0;
+    let rampCount = 0;
+    let supportCount = 0;
+    let stopCount = 0;
+    let signalCount = 0;
     let locoCount = 0;
     let cargoCount = 0;
     let fluidCount = 0;
-    _scale.set(1, 1, 1);
-    for (let ti = 0; ti < rn.trains.length; ti++) {
-      const tr = rn.trains[ti];
-      for (let ci = 0; ci < tr.cars.length; ci++) {
-        const car = tr.cars[ci];
-        const dx = car.worldX - camLocalX;
-        const dz = car.worldZ - camLocalZ;
-        if (dx * dx + dz * dz > maxDistSq) continue;
-        _euler.set(car.pitch, car.yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(car.worldX, car.worldY + 1.15, car.worldZ);
-        _mat4.compose(_pos, _quat, _scale);
-        if (car.kind === 'locomotive' && locoCount < MAX_TRAIN_CAR_INSTANCES) {
-          this.locoMesh.setMatrixAt(locoCount++, _mat4);
-        } else if (car.kind === 'cargo_wagon' && cargoCount < MAX_TRAIN_CAR_INSTANCES) {
-          this.cargoWagonMesh.setMatrixAt(cargoCount++, _mat4);
-        } else if (car.kind === 'fluid_wagon' && fluidCount < MAX_TRAIN_CAR_INSTANCES) {
-          this.fluidWagonMesh.setMatrixAt(fluidCount++, _mat4);
+    let blockLineCount = 0;
+
+    if (railNetwork) {
+      // 1. Rail segments (ground & elevated) in Capytorio local space
+      const segments = railNetwork.getAllSegments();
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        const outDir = seg.curveEndDir16 ?? seg.dir16;
+        const step = getDir16GridStep(outDir);
+        const x0 = seg.gx * CAPYTORIO_TILE_SIZE;
+        const z0 = seg.gz * CAPYTORIO_TILE_SIZE;
+        const x1 = (seg.gx + step.dgx) * CAPYTORIO_TILE_SIZE;
+        const z1 = (seg.gz + step.dgz) * CAPYTORIO_TILE_SIZE;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.01) continue;
+
+        const yaw = Math.atan2(-dx, -dz);
+        const midX = (x0 + x1) * 0.5;
+        const midZ = (z0 + z1) * 0.5;
+        const y = seg.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+
+        // Parallel steel rails (left & right gauge offset = 0.85 m)
+        const rightX = Math.cos(yaw) * 0.85;
+        const rightZ = -Math.sin(yaw) * 0.85;
+
+        if (railBarCount + 2 <= CAP_RAILS) {
+          _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, len);
+          _dummy.updateMatrix();
+          this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+
+          _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+          _dummy.updateMatrix();
+          this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+        }
+
+        // Crisp 3-sleeper tie clusters spaced along segment
+        if (tieCount < CAP_TIES) {
+          const tieScaleZ = Math.max(0.9, len / 2.5);
+          _dummy.position.set(midX, y, midZ);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1.35, 1, tieScaleZ);
+          _dummy.updateMatrix();
+          this.tieInstanced.setMatrixAt(tieCount++, _dummy.matrix);
+        }
+
+        // Concrete viaduct deck beneath elevated segments
+        if (seg.elevated && viaductCount < CAP_VIADUCTS) {
+          _dummy.position.set(midX, y - 0.34, midZ);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, len + 0.6);
+          _dummy.updateMatrix();
+          this.viaductInstanced.setMatrixAt(viaductCount++, _dummy.matrix);
+        }
+
+        // Signal block color debug overlay line
+        if (showSignalBlocks && blockLineCount < MAX_BLOCK_LINE_SEGMENTS) {
+          const bid = Number.isFinite(seg.blockId) ? Math.trunc(seg.blockId!) : 0;
+          const colorLen = BLOCK_DEBUG_COLORS.length;
+          _color.setHex(BLOCK_DEBUG_COLORS[((bid % colorLen) + colorLen) % colorLen]);
+          const base = blockLineCount * 6;
+          this.blockLinePositions[base] = x0;
+          this.blockLinePositions[base + 1] = y + 0.45;
+          this.blockLinePositions[base + 2] = z0;
+          this.blockLinePositions[base + 3] = x1;
+          this.blockLinePositions[base + 4] = y + 0.45;
+          this.blockLinePositions[base + 5] = z1;
+
+          this.blockLineColors[base] = _color.r;
+          this.blockLineColors[base + 1] = _color.g;
+          this.blockLineColors[base + 2] = _color.b;
+          this.blockLineColors[base + 3] = _color.r;
+          this.blockLineColors[base + 4] = _color.g;
+          this.blockLineColors[base + 5] = _color.b;
+          blockLineCount++;
+        }
+      }
+
+      // 2. 4x16 Rail Ramps
+      const ramps = railNetwork.getAllRamps();
+      const rampLenMeters = CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE;
+      const rampSlopePitch = Math.atan2(CAPYTORIO_ELEVATED_RAIL_Y, rampLenMeters);
+      for (let i = 0; i < ramps.length && rampCount < CAP_RAMPS; i++) {
+        const ramp = ramps[i];
+        const d = normalizeDir16(ramp.dir16);
+        const ux = d === 4 ? 1 : d === 12 ? -1 : 0;
+        const uz = d === 8 ? 1 : d === 0 ? -1 : 0;
+        const topGx = ramp.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const topGz = ramp.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const x0 = ramp.gx * CAPYTORIO_TILE_SIZE;
+        const z0 = ramp.gz * CAPYTORIO_TILE_SIZE;
+        const x1 = topGx * CAPYTORIO_TILE_SIZE;
+        const z1 = topGz * CAPYTORIO_TILE_SIZE;
+        const yaw = Math.atan2(-(x1 - x0), -(z1 - z0));
+
+        _dummy.position.set((x0 + x1) * 0.5, CAPYTORIO_ELEVATED_RAIL_Y * 0.5, (z0 + z1) * 0.5);
+        _dummy.rotation.set(rampSlopePitch, yaw, 0, 'YXZ');
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.rampInstanced.setMatrixAt(rampCount++, _dummy.matrix);
+      }
+
+      // 3. 3x3 Rail Supports
+      const supports = railNetwork.getAllSupports();
+      for (let i = 0; i < supports.length && supportCount < CAP_SUPPORTS; i++) {
+        const sup = supports[i];
+        const lx = sup.gx * CAPYTORIO_TILE_SIZE;
+        const lz = sup.gz * CAPYTORIO_TILE_SIZE;
+        _dummy.position.set(lx, CAPYTORIO_ELEVATED_RAIL_Y * 0.5 - 0.25, lz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.supportInstanced.setMatrixAt(supportCount++, _dummy.matrix);
+      }
+
+      // 4. Train Stops
+      const stops = railNetwork.getAllTrainStops();
+      for (let i = 0; i < stops.length && stopCount < CAP_STOPS; i++) {
+        const st = stops[i];
+        const lx = st.gx * CAPYTORIO_TILE_SIZE;
+        const lz = st.gz * CAPYTORIO_TILE_SIZE;
+        const yaw = -st.dir16 * (Math.PI / 8);
+        _dummy.position.set(lx, 0, lz);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.stopInstanced.setMatrixAt(stopCount, _dummy.matrix);
+        this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
+        stopCount++;
+      }
+
+      // 5. Rail Signals & Chain Signals (camera-local culled, emissive lamp color)
+      const signals = railNetwork.getAllSignals();
+      for (let i = 0; i < signals.length && signalCount < CAP_SIGNALS; i++) {
+        const sig = signals[i];
+        const lx = sig.gx * CAPYTORIO_TILE_SIZE;
+        const lz = sig.gz * CAPYTORIO_TILE_SIZE;
+        const cdx = lx - camLocalX;
+        const cdz = lz - camLocalZ;
+        if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
+
+        const baseY = sig.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+        const yaw = -sig.dir16 * (Math.PI / 8);
+
+        _dummy.position.set(lx, baseY + 0.75, lz);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.signalPostInstanced.setMatrixAt(signalCount, _dummy.matrix);
+
+        _dummy.position.set(lx, baseY + 1.65, lz);
+        _dummy.scale.set(sig.isChain ? 1.15 : 1.0, sig.isChain ? 1.15 : 1.0, sig.isChain ? 1.15 : 1.0);
+        _dummy.updateMatrix();
+        this.signalLampInstanced.setMatrixAt(signalCount, _dummy.matrix);
+        _color.setHex(signalColorHex(sig.color));
+        this.signalLampInstanced.setColorAt(signalCount, _color);
+        signalCount++;
+      }
+
+      // 6. Articulated Rolling Stock (camera-local culled, detailed multi-layer models)
+      const trains = railNetwork.getAllTrains();
+      for (let t = 0; t < trains.length; t++) {
+        const cars = trains[t].cars;
+        for (let c = 0; c < cars.length; c++) {
+          const car = cars[c];
+          const lx = car.lx;
+          const lz = car.lz;
+          const cdx = lx - camLocalX;
+          const cdz = lz - camLocalZ;
+          if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
+          const pitch = car.pitch ?? 0;
+
+          if (car.kind === 'locomotive' && locoCount < CAP_LOCOS) {
+            _dummy.position.set(lx, car.ly, lz);
+            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            this.locoInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoDarkInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoTrimInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoGlassInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            this.locoGlowInstanced.setMatrixAt(locoCount, _dummy.matrix);
+            locoCount++;
+          } else if (car.kind === 'cargo_wagon' && cargoCount < CAP_WAGONS) {
+            _dummy.position.set(lx, car.ly, lz);
+            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            this.cargoWagonInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            this.cargoDarkInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            this.cargoTrimInstanced.setMatrixAt(cargoCount, _dummy.matrix);
+            cargoCount++;
+          } else if (car.kind === 'fluid_wagon' && fluidCount < CAP_WAGONS) {
+            _dummy.position.set(lx, car.ly, lz);
+            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            this.fluidWagonInstanced.setMatrixAt(fluidCount, _dummy.matrix);
+            this.fluidTankInstanced.setMatrixAt(fluidCount, _dummy.matrix);
+            this.fluidTrimInstanced.setMatrixAt(fluidCount, _dummy.matrix);
+            const fluidHex =
+              car.fluidId && CAPYTORIO_FLUID_SPECS[car.fluidId]
+                ? CAPYTORIO_FLUID_SPECS[car.fluidId].colorHex
+                : 0xcbd5e1;
+            _color.setHex(fluidHex);
+            this.fluidTankInstanced.setColorAt(fluidCount, _color);
+            fluidCount++;
+          }
         }
       }
     }
-    this.locoMesh.count = locoCount;
-    this.cargoWagonMesh.count = cargoCount;
-    this.fluidWagonMesh.count = fluidCount;
-    this.locoMesh.instanceMatrix.needsUpdate = true;
-    this.cargoWagonMesh.instanceMatrix.needsUpdate = true;
-    this.fluidWagonMesh.instanceMatrix.needsUpdate = true;
 
-    // 5. Drivable Vehicles (Car, Tank, 8-Leg IK Spidertron)
+    this.commitInstancedCount(this.tieInstanced, tieCount);
+    this.commitInstancedCount(this.railBarInstanced, railBarCount);
+    this.commitInstancedCount(this.viaductInstanced, viaductCount);
+    this.commitInstancedCount(this.rampInstanced, rampCount);
+    this.commitInstancedCount(this.supportInstanced, supportCount);
+    this.commitInstancedCount(this.stopInstanced, stopCount);
+    this.commitInstancedCount(this.stopFrameInstanced, stopCount);
+    this.commitInstancedCount(this.signalPostInstanced, signalCount);
+    this.commitInstancedCount(this.signalLampInstanced, signalCount, true);
+    this.commitInstancedCount(this.locoInstanced, locoCount);
+    this.commitInstancedCount(this.locoDarkInstanced, locoCount);
+    this.commitInstancedCount(this.locoTrimInstanced, locoCount);
+    this.commitInstancedCount(this.locoGlassInstanced, locoCount);
+    this.commitInstancedCount(this.locoGlowInstanced, locoCount);
+    this.commitInstancedCount(this.cargoWagonInstanced, cargoCount);
+    this.commitInstancedCount(this.cargoDarkInstanced, cargoCount);
+    this.commitInstancedCount(this.cargoTrimInstanced, cargoCount);
+    this.commitInstancedCount(this.fluidWagonInstanced, fluidCount);
+    this.commitInstancedCount(this.fluidTankInstanced, fluidCount, true);
+    this.commitInstancedCount(this.fluidTrimInstanced, fluidCount);
+
+    // Update Signal Block debug overlay
+    if (showSignalBlocks && blockLineCount > 0) {
+      this.blockLineGeometry.setDrawRange(0, blockLineCount * 2);
+      const posAttr = this.blockLineGeometry.getAttribute('position') as THREE.BufferAttribute;
+      const colAttr = this.blockLineGeometry.getAttribute('color') as THREE.BufferAttribute;
+      posAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+      this.blockLines.visible = true;
+    } else {
+      this.blockLineGeometry.setDrawRange(0, 0);
+      this.blockLines.visible = false;
+    }
+  }
+
+  private syncPersistentGhosts(railNetwork: CapytorioRailNetworkHandle | null): void {
+    const rev = railNetwork ? railNetwork.ghostRevision : 0;
+    if (rev === this.lastGhostRevision) return;
+    this.lastGhostRevision = rev;
+
+    let gTieCount = 0;
+    let gSteelCount = 0;
+    let gDeckCount = 0;
+    let gRampCount = 0;
+    let gSupportCount = 0;
+
+    if (railNetwork) {
+      const ghostRails = railNetwork.getAllGhostRails();
+      for (let i = 0; i < ghostRails.length && gTieCount < CAP_GHOST_TIES; i++) {
+        const p = ghostRails[i];
+        const outDir = p.curveEndDir16 ?? p.dir16;
+        const step = getDir16GridStep(outDir);
+        const x0 = p.gx * CAPYTORIO_TILE_SIZE;
+        const z0 = p.gz * CAPYTORIO_TILE_SIZE;
+        const x1 = (p.gx + step.dgx) * CAPYTORIO_TILE_SIZE;
+        const z1 = (p.gz + step.dgz) * CAPYTORIO_TILE_SIZE;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.01) continue;
+
+        const yaw = Math.atan2(-dx, -dz);
+        const midX = (x0 + x1) * 0.5;
+        const midZ = (z0 + z1) * 0.5;
+        const y = p.elevated ? CAPYTORIO_ELEVATED_RAIL_Y + 0.06 : CAPYTORIO_GROUND_RAIL_Y + 0.06;
+        const rightX = Math.cos(yaw) * 0.85;
+        const rightZ = -Math.sin(yaw) * 0.85;
+
+        // 3-sleeper ghost ties
+        _dummy.position.set(midX, y, midZ);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1.35, 1, Math.max(0.9, len / 2.5));
+        _dummy.updateMatrix();
+        this.ghostTieInstanced.setMatrixAt(gTieCount++, _dummy.matrix);
+
+        // Twin ghost steel rails
+        if (gSteelCount + 2 <= CAP_GHOST_STEELS) {
+          _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, len);
+          _dummy.updateMatrix();
+          this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
+
+          _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+          _dummy.updateMatrix();
+          this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
+        }
+
+        // Elevated ghost deck
+        if (p.elevated && gDeckCount < CAP_GHOST_DECKS) {
+          _dummy.position.set(midX, y - 0.34, midZ);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, len + 0.4);
+          _dummy.updateMatrix();
+          this.ghostDeckInstanced.setMatrixAt(gDeckCount++, _dummy.matrix);
+        }
+      }
+
+      const ghostRamps = railNetwork.getAllGhostRamps();
+      const rampLenMeters = CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE;
+      const rampSlopePitch = Math.atan2(CAPYTORIO_ELEVATED_RAIL_Y, rampLenMeters);
+      for (let i = 0; i < ghostRamps.length && gRampCount < CAP_GHOST_RAMPS; i++) {
+        const ramp = ghostRamps[i];
+        const d = normalizeDir16(ramp.dir16);
+        const ux = d === 4 ? 1 : d === 12 ? -1 : 0;
+        const uz = d === 8 ? 1 : d === 0 ? -1 : 0;
+        const topGx = ramp.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const topGz = ramp.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const x0 = ramp.gx * CAPYTORIO_TILE_SIZE;
+        const z0 = ramp.gz * CAPYTORIO_TILE_SIZE;
+        const x1 = topGx * CAPYTORIO_TILE_SIZE;
+        const z1 = topGz * CAPYTORIO_TILE_SIZE;
+        const yaw = Math.atan2(-(x1 - x0), -(z1 - z0));
+
+        _dummy.position.set((x0 + x1) * 0.5, CAPYTORIO_ELEVATED_RAIL_Y * 0.5, (z0 + z1) * 0.5);
+        _dummy.rotation.set(rampSlopePitch, yaw, 0, 'YXZ');
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.ghostRampInstanced.setMatrixAt(gRampCount++, _dummy.matrix);
+      }
+
+      const ghostSupports = railNetwork.getAllGhostSupports();
+      for (let i = 0; i < ghostSupports.length && gSupportCount < CAP_GHOST_SUPPORTS; i++) {
+        const sup = ghostSupports[i];
+        _dummy.position.set(
+          sup.gx * CAPYTORIO_TILE_SIZE,
+          CAPYTORIO_ELEVATED_RAIL_Y * 0.5 - 0.25,
+          sup.gz * CAPYTORIO_TILE_SIZE
+        );
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.ghostSupportInstanced.setMatrixAt(gSupportCount++, _dummy.matrix);
+      }
+    }
+
+    this.commitInstancedCount(this.ghostTieInstanced, gTieCount);
+    this.commitInstancedCount(this.ghostSteelInstanced, gSteelCount);
+    this.commitInstancedCount(this.ghostDeckInstanced, gDeckCount);
+    this.commitInstancedCount(this.ghostRampInstanced, gRampCount);
+    this.commitInstancedCount(this.ghostSupportInstanced, gSupportCount);
+  }
+
+  private syncVehicles(
+    vehicleSystem: CapytorioVehicleSystemHandle | null,
+    camLocalX: number,
+    camLocalZ: number
+  ): void {
     let carCount = 0;
     let tankCount = 0;
     let spiderCount = 0;
-    let legSegCount = 0;
+    let spiderLegCount = 0;
+    let spiderJointCount = 0;
 
-    for (let vi = 0; vi < rn.vehicles.length; vi++) {
-      const v = rn.vehicles[vi];
-      const dx = v.worldX - camLocalX;
-      const dz = v.worldZ - camLocalZ;
-      if (dx * dx + dz * dz > maxDistSq) continue;
+    if (vehicleSystem) {
+      const vehicles = vehicleSystem.getAllVehicles();
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        const lx = v.lx;
+        const lz = v.lz;
+        const cdx = lx - camLocalX;
+        const cdz = lz - camLocalZ;
+        if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
 
-      if (v.kind === 'car' && carCount < MAX_VEHICLE_INSTANCES) {
-        _euler.set(0, -v.yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(v.worldX, v.worldY + 0.62, v.worldZ);
-        _scale.set(1, 1, 1);
-        _mat4.compose(_pos, _quat, _scale);
-        this.carMesh.setMatrixAt(carCount++, _mat4);
-      } else if (v.kind === 'tank' && tankCount < MAX_VEHICLE_INSTANCES) {
-        _euler.set(0, -v.yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(v.worldX, v.worldY + 0.65, v.worldZ);
-        _scale.set(1, 1, 1);
-        _mat4.compose(_pos, _quat, _scale);
-        this.tankHullMesh.setMatrixAt(tankCount, _mat4);
+        if (v.kind === 'car' && carCount < CAP_VEHICLES) {
+          _dummy.position.set(lx, v.ly, lz);
+          _dummy.rotation.set(0, v.yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.carInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carDarkInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carGlassInstanced.setMatrixAt(carCount, _dummy.matrix);
+          this.carTrimInstanced.setMatrixAt(carCount, _dummy.matrix);
+          carCount++;
+        } else if (v.kind === 'tank' && tankCount < CAP_VEHICLES) {
+          _dummy.position.set(lx, v.ly, lz);
+          _dummy.rotation.set(0, v.yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.tankHullInstanced.setMatrixAt(tankCount, _dummy.matrix);
+          this.tankHullDarkInstanced.setMatrixAt(tankCount, _dummy.matrix);
 
-        _euler.set(0, -v.turretYaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(v.worldX, v.worldY + 1.48, v.worldZ);
-        _mat4.compose(_pos, _quat, _scale);
-        this.tankTurretMesh.setMatrixAt(tankCount, _mat4);
-        tankCount++;
-      } else if (v.kind === 'spidertron' && spiderCount < MAX_VEHICLE_INSTANCES) {
-        _euler.set(0, -v.yaw, 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(v.worldX, v.worldY + 1.55, v.worldZ);
-        _scale.set(1, 0.72, 1);
-        _mat4.compose(_pos, _quat, _scale);
-        this.spiderBodyMesh.setMatrixAt(spiderCount++, _mat4);
+          _dummy.position.set(lx, v.ly + 1.50, lz);
+          _dummy.rotation.set(0, v.turretYaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.tankTurretInstanced.setMatrixAt(tankCount, _dummy.matrix);
+          this.tankTurretSteelInstanced.setMatrixAt(tankCount, _dummy.matrix);
+          tankCount++;
+        } else if (v.kind === 'spidertron' && spiderCount < CAP_VEHICLES) {
+          const bodyY = Math.max(1.5, v.ly) + 0.45;
+          _dummy.position.set(lx, bodyY, lz);
+          _dummy.rotation.set(0, v.yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.spiderBodyInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          this.spiderDarkInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          this.spiderDomeInstanced.setMatrixAt(spiderCount, _dummy.matrix);
+          spiderCount++;
 
-        // Render 8 articulated 2-segment femur + tibia IK legs
-        for (let li = 0; li < 8 && legSegCount + 1 < MAX_SPIDER_LEG_SEGMENTS; li++) {
-          const hipAng = v.yaw + SPIDER_HIP_ANGLES[li];
-          _legStart.set(
-            v.worldX + Math.sin(hipAng) * 1.1,
-            v.worldY + 1.45,
-            v.worldZ - Math.cos(hipAng) * 1.1
-          );
-          _legEnd.set(
-            v.legFootWorld[li * 3],
-            v.legFootWorld[li * 3 + 1],
-            v.legFootWorld[li * 3 + 2]
-          );
-          // Elevated arched knee joint midway between hip and foot
-          _legKnee.set(
-            (_legStart.x + _legEnd.x) * 0.5,
-            Math.max(_legStart.y, _legEnd.y) + 1.15,
-            (_legStart.z + _legEnd.z) * 0.5
-          );
+          // Render 8 articulated 2-segment IK legs + knee hubs + foot pads from preallocated Float32Array(24)
+          const ik = v.ikFootWorldCoords;
+          if (ik && ik.length >= 24) {
+            for (let leg = 0; leg < 8 && spiderLegCount + 2 <= CAP_SPIDER_LEGS; leg++) {
+              const hipAngle = v.yaw + SPIDER_HIP_ANGLES[leg];
+              _vecA.set(
+                lx - Math.sin(hipAngle) * SPIDER_HIP_RADIUS,
+                bodyY - 0.10,
+                lz - Math.cos(hipAngle) * SPIDER_HIP_RADIUS
+              );
+              const base = leg * 3;
+              _vecC.set(ik[base], Math.max(0.05, ik[base + 1]), ik[base + 2]);
+              // Elevated articulated knee midpoint
+              _vecB.set(
+                (_vecA.x + _vecC.x) * 0.5,
+                Math.max(_vecA.y, _vecC.y) + 1.35,
+                (_vecA.z + _vecC.z) * 0.5
+              );
 
-          // Femur segment: hip -> knee
-          if (this.writeSegmentMatrix(_legStart, _legKnee, legSegCount)) legSegCount++;
-          // Tibia segment: knee -> foot
-          if (this.writeSegmentMatrix(_legKnee, _legEnd, legSegCount)) legSegCount++;
+              this.writeBoneSegmentMatrix(this.spiderLegInstanced, spiderLegCount++, _vecA, _vecB);
+              this.writeBoneSegmentMatrix(this.spiderLegInstanced, spiderLegCount++, _vecB, _vecC);
+
+              if (spiderJointCount < CAP_SPIDER_JOINTS) {
+                _dummy.position.copy(_vecB);
+                _dummy.rotation.set(0, 0, 0);
+                _dummy.scale.set(1, 1, 1);
+                _dummy.updateMatrix();
+                this.spiderKneeInstanced.setMatrixAt(spiderJointCount, _dummy.matrix);
+
+                _dummy.position.set(_vecC.x, Math.max(0.08, _vecC.y), _vecC.z);
+                _dummy.updateMatrix();
+                this.spiderFootInstanced.setMatrixAt(spiderJointCount, _dummy.matrix);
+                spiderJointCount++;
+              }
+            }
+          }
         }
       }
     }
 
-    this.carMesh.count = carCount;
-    this.tankHullMesh.count = tankCount;
-    this.tankTurretMesh.count = tankCount;
-    this.spiderBodyMesh.count = spiderCount;
-    this.spiderLegMesh.count = legSegCount;
-    this.carMesh.instanceMatrix.needsUpdate = true;
-    this.tankHullMesh.instanceMatrix.needsUpdate = true;
-    this.tankTurretMesh.instanceMatrix.needsUpdate = true;
-    this.spiderBodyMesh.instanceMatrix.needsUpdate = true;
-    this.spiderLegMesh.instanceMatrix.needsUpdate = true;
+    this.commitInstancedCount(this.carInstanced, carCount);
+    this.commitInstancedCount(this.carDarkInstanced, carCount);
+    this.commitInstancedCount(this.carGlassInstanced, carCount);
+    this.commitInstancedCount(this.carTrimInstanced, carCount);
+    this.commitInstancedCount(this.tankHullInstanced, tankCount);
+    this.commitInstancedCount(this.tankHullDarkInstanced, tankCount);
+    this.commitInstancedCount(this.tankTurretInstanced, tankCount);
+    this.commitInstancedCount(this.tankTurretSteelInstanced, tankCount);
+    this.commitInstancedCount(this.spiderBodyInstanced, spiderCount);
+    this.commitInstancedCount(this.spiderDarkInstanced, spiderCount);
+    this.commitInstancedCount(this.spiderDomeInstanced, spiderCount);
+    this.commitInstancedCount(this.spiderLegInstanced, spiderLegCount);
+    this.commitInstancedCount(this.spiderKneeInstanced, spiderJointCount);
+    this.commitInstancedCount(this.spiderFootInstanced, spiderJointCount);
   }
 
-  private writeSegmentMatrix(a: THREE.Vector3, b: THREE.Vector3, index: number): boolean {
-    _legDir.subVectors(b, a);
-    const len = _legDir.length();
-    if (len < 1e-4) return false;
-    _legDir.multiplyScalar(1 / len);
-    _quat.setFromUnitVectors(_upAxis, _legDir);
-    _pos.addVectors(a, b).multiplyScalar(0.5);
-    _scale.set(1, len, 1);
-    _mat4.compose(_pos, _quat, _scale);
-    this.spiderLegMesh.setMatrixAt(index, _mat4);
-    return true;
+  private writeBoneSegmentMatrix(
+    mesh: THREE.InstancedMesh,
+    index: number,
+    start: THREE.Vector3,
+    end: THREE.Vector3
+  ): void {
+    _dirVec.subVectors(end, start);
+    const len = _dirVec.length();
+    if (len < 1e-4) {
+      _dummy.position.copy(start);
+      _dummy.quaternion.identity();
+      _dummy.scale.set(0.001, 0.001, 0.001);
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(index, _dummy.matrix);
+      return;
+    }
+    _dirVec.multiplyScalar(1 / len);
+    _quat.setFromUnitVectors(_up, _dirVec);
+    _dummy.position.set(
+      (start.x + end.x) * 0.5,
+      (start.y + end.y) * 0.5,
+      (start.z + end.z) * 0.5
+    );
+    _dummy.quaternion.copy(_quat);
+    _dummy.scale.set(1, len, 1);
+    _dummy.updateMatrix();
+    mesh.setMatrixAt(index, _dummy.matrix);
   }
 
-  public dispose(): void {
-    for (let i = 0; i < this.geometries.length; i++) this.geometries[i].dispose();
-    for (let i = 0; i < this.materials.length; i++) this.materials[i].dispose();
-    this.root.clear();
+  private pushPreviewRailPiece(
+    gx: number,
+    gz: number,
+    dir16: number,
+    elevated: boolean,
+    colorHex: number,
+    counts: { tie: number; steel: number; deck: number }
+  ): void {
+    const step = getDir16GridStep(dir16);
+    const x0 = gx * CAPYTORIO_TILE_SIZE;
+    const z0 = gz * CAPYTORIO_TILE_SIZE;
+    const x1 = (gx + step.dgx) * CAPYTORIO_TILE_SIZE;
+    const z1 = (gz + step.dgz) * CAPYTORIO_TILE_SIZE;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) return;
+
+    const yaw = Math.atan2(-dx, -dz);
+    const midX = (x0 + x1) * 0.5;
+    const midZ = (z0 + z1) * 0.5;
+    const y = elevated ? CAPYTORIO_ELEVATED_RAIL_Y + 0.1 : CAPYTORIO_GROUND_RAIL_Y + 0.1;
+    const rightX = Math.cos(yaw) * 0.85;
+    const rightZ = -Math.sin(yaw) * 0.85;
+
+    _color.setHex(colorHex);
+
+    if (counts.tie < CAP_PREVIEW_TIES) {
+      _dummy.position.set(midX, y, midZ);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1.35, 1, Math.max(0.9, len / 2.5));
+      _dummy.updateMatrix();
+      this.previewTieInstanced.setMatrixAt(counts.tie, _dummy.matrix);
+      this.previewTieInstanced.setColorAt(counts.tie, _color);
+      counts.tie++;
+    }
+
+    if (counts.steel + 2 <= CAP_PREVIEW_STEELS) {
+      _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, len);
+      _dummy.updateMatrix();
+      this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
+      this.previewSteelInstanced.setColorAt(counts.steel, _color);
+      counts.steel++;
+
+      _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+      _dummy.updateMatrix();
+      this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
+      this.previewSteelInstanced.setColorAt(counts.steel, _color);
+      counts.steel++;
+    }
+
+    if (elevated && counts.deck < CAP_PREVIEW_DECKS) {
+      _dummy.position.set(midX, y - 0.34, midZ);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, len + 0.4);
+      _dummy.updateMatrix();
+      this.previewDeckInstanced.setMatrixAt(counts.deck, _dummy.matrix);
+      this.previewDeckInstanced.setColorAt(counts.deck, _color);
+      counts.deck++;
+    }
+  }
+
+  private readonly previewCountsScratch = { tie: 0, steel: 0, deck: 0 };
+
+  private syncPlannerPreview(
+    preview: CapytorioRailPlannerPreview | null,
+    hoverGhost: CapytorioRailHoverGhost | null
+  ): void {
+    const counts = this.previewCountsScratch;
+    counts.tie = 0;
+    counts.steel = 0;
+    counts.deck = 0;
+    let pRampCount = 0;
+    let pSupportCount = 0;
+
+    if (preview) {
+      const tintHex = !preview.valid
+        ? 0xef4444
+        : preview.isGhostPlan
+          ? preview.affordable === false
+            ? 0xf59e0b
+            : 0x60a5fa
+          : 0x38bdf8;
+
+      if (preview.pieces.length > 0) {
+        for (let i = 0; i < preview.pieces.length && counts.tie < CAP_PREVIEW_TIES; i++) {
+          const p = preview.pieces[i];
+          this.pushPreviewRailPiece(
+            p.gx,
+            p.gz,
+            p.curveEndDir16 ?? p.dir16,
+            p.elevated,
+            tintHex,
+            counts
+          );
+        }
+      } else if (!preview.valid && preview.endGx !== undefined && preview.endGz !== undefined) {
+        // Blocked-path red 3-sleeper feedback ghost directly at target tile
+        this.pushPreviewRailPiece(
+          preview.endGx,
+          preview.endGz,
+          preview.endDir16 ?? preview.startDir16 ?? 0,
+          Boolean(preview.endElevated),
+          0xef4444,
+          counts
+        );
+      } else if (hoverGhost) {
+        // Active zero-length drag anchor -> render live 3-sleeper hover ghost right under cursor
+        this.pushPreviewRailPiece(
+          hoverGhost.gx,
+          hoverGhost.gz,
+          hoverGhost.dir16,
+          hoverGhost.elevated,
+          tintHex,
+          counts
+        );
+      }
+
+      _color.setHex(tintHex);
+      const rampLenMeters = CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE;
+      const rampSlopePitch = Math.atan2(CAPYTORIO_ELEVATED_RAIL_Y, rampLenMeters);
+      for (let i = 0; i < preview.ramps.length && pRampCount < CAP_PREVIEW_RAMPS; i++) {
+        const ramp = preview.ramps[i];
+        const d = normalizeDir16(ramp.dir16);
+        const ux = d === 4 ? 1 : d === 12 ? -1 : 0;
+        const uz = d === 8 ? 1 : d === 0 ? -1 : 0;
+        const topGx = ramp.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const topGz = ramp.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const x0 = ramp.gx * CAPYTORIO_TILE_SIZE;
+        const z0 = ramp.gz * CAPYTORIO_TILE_SIZE;
+        const x1 = topGx * CAPYTORIO_TILE_SIZE;
+        const z1 = topGz * CAPYTORIO_TILE_SIZE;
+        const yaw = Math.atan2(-(x1 - x0), -(z1 - z0));
+
+        _dummy.position.set((x0 + x1) * 0.5, CAPYTORIO_ELEVATED_RAIL_Y * 0.5, (z0 + z1) * 0.5);
+        _dummy.rotation.set(rampSlopePitch, yaw, 0, 'YXZ');
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.previewRampInstanced.setMatrixAt(pRampCount, _dummy.matrix);
+        this.previewRampInstanced.setColorAt(pRampCount, _color);
+        pRampCount++;
+      }
+
+      for (let i = 0; i < preview.supports.length && pSupportCount < CAP_PREVIEW_SUPPORTS; i++) {
+        const sup = preview.supports[i];
+        _dummy.position.set(
+          sup.gx * CAPYTORIO_TILE_SIZE,
+          CAPYTORIO_ELEVATED_RAIL_Y * 0.5 - 0.25,
+          sup.gz * CAPYTORIO_TILE_SIZE
+        );
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.previewSupportInstanced.setMatrixAt(pSupportCount, _dummy.matrix);
+        this.previewSupportInstanced.setColorAt(pSupportCount, _color);
+        pSupportCount++;
+      }
+    } else if (hoverGhost) {
+      // Rail tool equipped without active drag -> crisp cyan 3-sleeper translucent hover ghost (PR #69)
+      this.pushPreviewRailPiece(
+        hoverGhost.gx,
+        hoverGhost.gz,
+        hoverGhost.dir16,
+        hoverGhost.elevated,
+        0x38bdf8,
+        counts
+      );
+    }
+
+    this.commitInstancedCount(this.previewTieInstanced, counts.tie, true);
+    this.commitInstancedCount(this.previewSteelInstanced, counts.steel, true);
+    this.commitInstancedCount(this.previewDeckInstanced, counts.deck, true);
+    this.commitInstancedCount(this.previewRampInstanced, pRampCount, true);
+    this.commitInstancedCount(this.previewSupportInstanced, pSupportCount, true);
+  }
+
+  private commitInstancedCount(
+    mesh: THREE.InstancedMesh,
+    count: number,
+    updateColors = false
+  ): void {
+    mesh.count = count;
+    mesh.visible = count > 0;
+    if (count > 0) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (updateColors && mesh.instanceColor) {
+        mesh.instanceColor.needsUpdate = true;
+      }
+    }
   }
 }

@@ -200,13 +200,13 @@ test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ 
   assert.equal(furnace.inputBuffer.coal, 1, 'Active stone_furnace consumes 1 coal');
   assert.ok(furnace.fuelTimer > 40, `Stone furnace fuelTimer reflects 4 MJ / 0.09 MW, got ${furnace.fuelTimer}`);
 
-  // Persist fuelTimer across v6 serialize/hydrate
+  // Persist fuelTimer across v7 serialize/hydrate
   const snap = engine.serialize();
-  assert.equal(snap.version, 6);
+  assert.equal(snap.version, 7);
   const rehydrated = new CapytorioFactoryEngine(snap);
   const reFurnace = rehydrated.getMachineAt(6, 0);
   assert.ok(reFurnace);
-  assert.ok(Math.abs(reFurnace.fuelTimer - furnace.fuelTimer) < 0.05, 'fuelTimer survives v6 round-trip');
+  assert.ok(Math.abs(reFurnace.fuelTimer - furnace.fuelTimer) < 0.05, 'fuelTimer survives v7 round-trip');
 
   // Burner inserter starts with cold-start reserve and self-fuels from coal on pickup belt
   const beltRes = engine.placeMachine('transport_belt', 10, 0, 1);
@@ -359,14 +359,47 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     setFactoryIdbAdapterForTest(adapter);
     ProgressionService.resetMultiTabSyncStateForTest();
 
-    // Clean v5->v6 drop preserves outer PlayerStats profile while clearing stale v5 factory
+    // Clean v6->v7 drop preserves outer PlayerStats profile while clearing stale v5/v6 factory
     const engine = new CapytorioFactoryEngine();
     engine.resetToBlankStarterField();
+    const v6Factory = { ...engine.serialize(), version: 6 };
+    assert.equal(sanitizeCapytorioStateShallow(v6Factory), undefined);
+    assert.equal(sanitizeCapytorioState(v6Factory), undefined);
     const v5Factory = { ...engine.serialize(), version: 5 };
     assert.equal(sanitizeCapytorioStateShallow(v5Factory), undefined);
     assert.equal(sanitizeCapytorioState(v5Factory), undefined);
 
-    // Build an oversized v6 factory payload (> 1.5 MB) to trigger two-phase IDB overflow
+    // Outer capy_game_save_v3 profile fields survive when a legacy v6 factory blob is discarded on load
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        ...structuredClone(INITIAL_PLAYER_STATS),
+        coins: 7777,
+        capytorioFactory: v6Factory,
+      })
+    );
+    const loadedFromLegacyV6 = ProgressionService.loadStats();
+    assert.equal(loadedFromLegacyV6.coins, 7777, 'Outer profile coins stay intact when legacy v6 factory is dropped');
+    assert.equal(loadedFromLegacyV6.capytorioFactory, undefined, 'Legacy v6 factory must be discarded cleanly');
+
+    // Settings sanitization preserves capytorioPeacefulSausageDogs cleanly and rejects malformed truthy values
+    ProgressionService.saveSettings({
+      ...ProgressionService.loadSettings(),
+      capytorioPeacefulSausageDogs: true,
+    });
+    assert.equal(ProgressionService.loadSettings().capytorioPeacefulSausageDogs, true);
+    for (const malformed of ['false', 'abc', 42, {}, []]) {
+      const sanitized = ProgressionService.sanitizeGameSettings({
+        capytorioPeacefulSausageDogs: malformed as unknown as boolean,
+      });
+      assert.equal(
+        sanitized.capytorioPeacefulSausageDogs,
+        false,
+        `Malformed capytorioPeacefulSausageDogs value ${JSON.stringify(malformed)} must sanitize to false`
+      );
+    }
+
+    // Build an oversized v7 factory payload (> 1.5 MB) to trigger two-phase IDB overflow
     const bigFactory = engine.serialize();
     bigFactory.blueprintLibrary = Array.from({ length: 120 }, (_, i) => ({
       id: `bp_${i}`,
@@ -398,7 +431,7 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     // Hydrate overflow back into PlayerStats cleanly
     const hydrated = await ProgressionService.hydrateOverflowFactoryAsync(rawSaved);
     assert.ok(hydrated.capytorioFactory, 'hydrateOverflowFactoryAsync must restore full factory from IDB');
-    assert.equal(hydrated.capytorioFactory.version, 6);
+    assert.equal(hydrated.capytorioFactory.version, 7);
     assert.equal(hydrated.capytorioFactory.blueprintLibrary?.length, 120);
 
     // Compact async export (>= 512 KB -> minified JSON) includes full hydrated factory

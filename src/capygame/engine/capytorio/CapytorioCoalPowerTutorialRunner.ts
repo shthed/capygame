@@ -208,6 +208,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (!planned.ok) {
       this.plan = null;
       this.status = 'blocked';
+      this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
       this.blockedReason = planned.reason;
       this.actionDetail = planned.reason;
       this.actionThought =
@@ -219,6 +220,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     this.plan = planned.plan;
     this.status = 'running';
+    this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.blockedReason = null;
@@ -250,6 +252,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public resume(): void {
     if (this.status === 'paused' || this.status === 'paused_by_input') {
       this.status = 'running';
+      this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
@@ -268,6 +271,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.engine.commitHistoryBatch();
     this.cleanupTempFurnace();
     this.status = 'idle';
+    this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
     this.plan = null;
     this.targetBeacon = null;
     this.undoSteps = [];
@@ -652,6 +656,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (this.phaseIndex >= this.plan.phases.length) {
         this.cleanupTempFurnace();
         this.status = 'completed';
+        this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
         this.targetBeacon = null;
         this.clearWalk();
         const totalMw = (

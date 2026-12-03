@@ -313,8 +313,8 @@ export interface CapyGameSettings {
   /** Cheat/Creative sandbox mode: freely craft & place any building or item without ingredients or tech unlocks (default false). */
   capytorioFreeBuildMode?: boolean;
   capytorioAutoCollectChests: boolean;
-  /** Pause Sausage Dog raids & orange-chasing in Capytorio (default false). */
-  capytorioPeacefulSausageDogs?: boolean;
+  /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and orange-chasing and recalls active pups home (default false). */
+  capytorioPeacefulSausageDogs: boolean;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
   invertMouseY: boolean;

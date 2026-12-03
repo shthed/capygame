@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.59.7';
+      : '1.60.0';
   } catch {
-    return '1.59.7';
+    return '1.60.0';
   }
 })();
 
@@ -162,10 +162,9 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-icons';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioFallenTreeSystem.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
             ) {
               return 'feature-capytorio-dogs';
             }
@@ -210,7 +209,12 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailVehicleModels.ts') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioTrainInspectorModal.tsx') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx')
             ) {
               return 'feature-capytorio-rails';
             }

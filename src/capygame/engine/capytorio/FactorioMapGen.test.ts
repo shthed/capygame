@@ -581,11 +581,14 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(engine.getMapGenConfig().preset, 'rail_world');
     assert.ok(getCapytorioMapGenRevision() > rev0);
 
-    const savedV6 = engine.serialize();
-    assert.equal(savedV6.version, 6);
-    assert.equal(savedV6.mapGen.seed, 654321);
-    assert.equal(savedV6.mapGen.preset, 'rail_world');
-    assert.ok(sanitizeCapytorioStateShallow(savedV6), 'Shallow guard accepts v6 saves');
+    const savedV7 = engine.serialize();
+    assert.equal(savedV7.version, 7);
+    assert.equal(savedV7.mapGen.seed, 654321);
+    assert.equal(savedV7.mapGen.preset, 'rail_world');
+    assert.ok(sanitizeCapytorioStateShallow(savedV7), 'Shallow guard accepts v7 saves');
+    const legacyV6 = { ...savedV7, version: 6 };
+    assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Shallow guard drops legacy v6 saves');
+    assert.equal(sanitizeCapytorioState(legacyV6), undefined, 'Full serializer drops legacy v6 saves');
 
     // Sausage Dogs MapGen sanitization, equality & Factorio Map Exchange String round-trip
     const dogCfgA = sanitizeCapytorioMapGenConfig({
@@ -673,7 +676,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();
     assert.equal(getActiveCapytorioMapGen().seed, DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
-    const restoredEngine = new CapytorioFactoryEngine(savedV6);
+    const restoredEngine = new CapytorioFactoryEngine(savedV7);
     assert.equal(restoredEngine.getMapGenConfig().seed, 654321);
     assert.equal(getActiveCapytorioMapGen().seed, 654321);
 

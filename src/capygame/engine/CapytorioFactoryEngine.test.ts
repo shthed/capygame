@@ -21,6 +21,7 @@ import {
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   CapytorioFactoryEngine,
   MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
+  MAX_CAPYTORIO_SPILLED_ITEMS,
   MAX_RECENT_CAPYTORIO_TOOLS,
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
@@ -2920,10 +2921,10 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
     { id: 'pump', expectedW: 1, expectedH: 2, factorioName: 'pump' },
     { id: 'oil_refinery', expectedW: 5, expectedH: 5, factorioName: 'oil-refinery' },
     { id: 'chemical_plant', expectedW: 3, expectedH: 3, factorioName: 'chemical-plant' },
-    { id: 'rail', expectedW: 1, expectedH: 1, factorioName: 'straight-rail' },
-    { id: 'train_stop', expectedW: 1, expectedH: 1, factorioName: 'train-stop' },
-    { id: 'locomotive', expectedW: 1, expectedH: 2, factorioName: 'locomotive' },
-    { id: 'cargo_wagon', expectedW: 1, expectedH: 2, factorioName: 'cargo-wagon' },
+    { id: 'rail', expectedW: 2, expectedH: 2, factorioName: 'straight-rail' },
+    { id: 'train_stop', expectedW: 2, expectedH: 2, factorioName: 'train-stop' },
+    { id: 'locomotive', expectedW: 2, expectedH: 6, factorioName: 'locomotive' },
+    { id: 'cargo_wagon', expectedW: 2, expectedH: 6, factorioName: 'cargo-wagon' },
     { id: 'roboport', expectedW: 4, expectedH: 4, factorioName: 'roboport' },
   ];
 
@@ -2939,18 +2940,18 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
     assert.equal(fpN.width, spec.expectedW, `${spec.id} North width`);
     assert.equal(fpN.height, spec.expectedH, `${spec.id} North height`);
 
-    if (spec.expectedW === 1 && spec.expectedH === 2) {
+    if (spec.expectedW !== spec.expectedH) {
       const fpE = getCapytorioFootprint(
         CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[spec.id].baseType,
         spec.id,
         1
       );
-      assert.equal(fpE.width, 2, `${spec.id} East width`);
-      assert.equal(fpE.height, 1, `${spec.id} East height`);
+      assert.equal(fpE.width, spec.expectedH, `${spec.id} East width`);
+      assert.equal(fpE.height, spec.expectedW, `${spec.id} East height`);
     }
 
     let placed = false;
-    for (let gz = -6; gz <= 20 && !placed; gz += 4) {
+    for (let gz = -12; gz <= 28 && !placed; gz += 4) {
       if (engine.canFootprintFit(cursorGx, gz, fpN.width, fpN.height)) {
         const res = engine.placeMachine(spec.id, cursorGx, gz, 0);
         assert.equal(res.ok, true, `Should place ${spec.id} at (${cursorGx}, ${gz})`);
@@ -2959,7 +2960,7 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
       }
     }
     assert.equal(placed, true, `Found clear spot for ${spec.id}`);
-    cursorGx += 5;
+    cursorGx += Math.max(5, fpN.width + 2);
   }
 
   // Blueprint round-trip of all 10 new buildings
@@ -3094,6 +3095,9 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
         assert.ok(grp.userData.asymmetricChute, 'burner_mining_drill must expose asymmetricChute for left/right flipping');
         assert.ok(grp.userData.asymmetricMirrorPart, 'burner_mining_drill must expose opposing firebox/smokestack mirror part');
         assert.ok(grp.userData.hearthMesh, 'burner_mining_drill must expose firebox hearthMesh');
+      }
+      if (variantId === 'gate') {
+        assert.ok(grp.userData.gateLeaf, 'gate must expose gateLeaf for automated open/close animation');
       }
       let meshCount = 0;
       const geoUuids: string[] = [];
@@ -3567,7 +3571,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   // 1. Save hydration sanitization
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 6,
+    version: 7,
     mapGen: engine.getMapGenConfig(),
     score: Number.NaN,
     techDelivered: -99,
@@ -4585,23 +4589,110 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.deepEqual(getCapytorioFootprint('chest', 'big_electric_pole', 0), { width: 2, height: 2 });
   assert.deepEqual(getCapytorioFootprint('chest', 'substation', 0), { width: 2, height: 2 });
 
-  // 5. Clean rejection of legacy version: 2, 3, 4, & 5 saves by BOTH shallow & full sanitizers + version: 6 acceptance
-  const validV6 = freshEngine.serialize();
-  assert.equal(validV6.version, 6);
-  assert.ok(sanitizeCapytorioStateShallow(validV6), 'Shallow guard accepts version 6');
-  assert.ok(sanitizeCapytorioState(validV6), 'Full sanitizer accepts version 6');
-  const legacyV5 = { ...validV6, version: 5 };
+  // 5. Clean rejection of legacy version: 2..6 saves by BOTH shallow & full sanitizers + version: 7 acceptance
+  const validV7 = freshEngine.serialize();
+  assert.equal(validV7.version, 7);
+  assert.ok(sanitizeCapytorioStateShallow(validV7), 'Shallow guard accepts version 7');
+  assert.ok(sanitizeCapytorioState(validV7), 'Full sanitizer accepts version 7');
+  const legacyV6 = { ...validV7, version: 6 };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Shallow guard rejects legacy version 6');
+  assert.equal(sanitizeCapytorioState(legacyV6), undefined, 'Full sanitizer rejects legacy version 6');
+  const legacyV5 = { ...validV7, version: 5 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Shallow guard rejects legacy version 5');
   assert.equal(sanitizeCapytorioState(legacyV5), undefined, 'Full sanitizer rejects legacy version 5');
-  const legacyV4 = { ...validV6, version: 4 };
+  const legacyV4 = { ...validV7, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard rejects legacy version 4');
   assert.equal(sanitizeCapytorioState(legacyV4), undefined, 'Full sanitizer rejects legacy version 4');
-  const legacyV3 = { ...validV6, version: 3 };
+  const legacyV3 = { ...validV7, version: 3 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard rejects legacy version 3');
   assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full sanitizer rejects legacy version 3');
-  const legacyV2 = { ...validV6, version: 2 };
+  const legacyV2 = { ...validV7, version: 2 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
   assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
+
+  // 5B. Protected recovery items land on dry ground, resist spill eviction, and round-trip in v7 saves
+  const recEngine = new CapytorioFactoryEngine();
+  recEngine.resetToBlankStarterField();
+  recEngine.beltEndSpillEnabled = true;
+  assert.equal(recEngine.spawnProtectedRecoveryItem('processing_unit', 0, 0), true);
+  assert.equal(recEngine.spilledItems.length, 1);
+  assert.equal(recEngine.spilledItems[0].isProtectedRecovery, true);
+  const landedGx = Math.round(recEngine.spilledItems[0].lx / CAPYTORIO_TILE_SIZE);
+  const landedGz = Math.round(recEngine.spilledItems[0].lz / CAPYTORIO_TILE_SIZE);
+  assert.equal(recEngine.isTileWater(landedGx, landedGz), false, 'Protected recovery item must land on dry ground');
+
+  // Saturate spilledItems with settled unprotected items and verify belt spill eviction never drops protected item
+  for (let i = 0; i < MAX_CAPYTORIO_SPILLED_ITEMS + 5; i++) {
+    recEngine.spilledItems.push({
+      uid: 10000 + i,
+      item: 'iron_ore',
+      lx: 5,
+      y: 0,
+      lz: 5,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      vrx: 0,
+      vrz: 0,
+      squish: 0,
+      settled: true,
+      ageSec: 5,
+    });
+  }
+  recEngine.addPocketItem('transport_belt', 1);
+  const spillBelt = recEngine.placeMachine('transport_belt', 6, 0, 1).machine!;
+  spillBelt.beltItems.push({ item: 'copper_ore', progress: 0.99, lane: 0, edgeProgress: 0.99 });
+  for (let i = 0; i < 15; i++) recEngine.step(0.05);
+  assert.ok(
+    recEngine.spilledItems.some((s) => s.item === 'processing_unit' && s.isProtectedRecovery === true),
+    'Protected recovery item must survive MAX_CAPYTORIO_SPILLED_ITEMS belt spill eviction'
+  );
+  const v7RoundTrip = new CapytorioFactoryEngine(recEngine.serialize());
+  assert.ok(
+    v7RoundTrip.spilledItems.some((s) => s.item === 'processing_unit' && s.isProtectedRecovery === true),
+    'Protected recovery flag must persist across v7 serialize/hydrate'
+  );
+
+  // 5C. Shoreline-edge protected recovery items never bounce or separate onto adjacent water tiles
+  const shoreEngine = new CapytorioFactoryEngine();
+  let shoreGx = 0;
+  let shoreGz = 0;
+  let foundShore = false;
+  for (let r = 1; r <= 120 && !foundShore; r++) {
+    for (let dz = -r; dz <= r && !foundShore; dz++) {
+      for (let dx = -r; dx <= r && !foundShore; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        if (!shoreEngine.isTileWater(dx, dz) && shoreEngine.isTileWater(dx + 1, dz)) {
+          shoreGx = dx;
+          shoreGz = dz;
+          foundShore = true;
+        }
+      }
+    }
+  }
+  assert.equal(foundShore, true, 'Found dry shoreline tile adjacent to water');
+  const edgeLx = shoreGx * CAPYTORIO_TILE_SIZE + CAPYTORIO_TILE_SIZE * 0.49;
+  const edgeLz = shoreGz * CAPYTORIO_TILE_SIZE;
+  for (let i = 0; i < 30; i++) {
+    assert.equal(shoreEngine.spawnProtectedRecoveryItem('iron_plate', edgeLx, edgeLz), true);
+  }
+  for (let step = 0; step < 240; step++) {
+    shoreEngine.step(1 / 30);
+  }
+  const settledOnWater = shoreEngine.spilledItems.filter((sp) =>
+    shoreEngine.isTileWater(
+      Math.round(sp.lx / CAPYTORIO_TILE_SIZE),
+      Math.round(sp.lz / CAPYTORIO_TILE_SIZE)
+    )
+  ).length;
+  assert.equal(
+    settledOnWater,
+    0,
+    `Expected 0 protected recovery items settled on water after shoreline edge pop, got ${settledOnWater}`
+  );
 
   // 6. parseCapytorioLuaCatalog handles Factorio 2.1 categories = {"smelting"} / {"rocket-building"} & 0.5s default energy_required
   const f21Lua = `

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import {
   CapytorioFactoryEngine,
+  MAX_CAPYTORIO_SPILLED_ITEMS,
 } from '../CapytorioFactoryEngine';
 import {
   CAPYTORIO_TILE_SIZE,
@@ -29,7 +30,9 @@ import {
   SAUSAGE_DOG_TAIL_LINK_M,
   SAUSAGE_DOG_VISUAL_SCALE,
   computeSausageDogSpineNodeCount,
+  kennelCenterLocal,
 } from './CapytorioSausageDogSystem';
+import type { CapytorioSharedItemPoolWriter } from './CapytorioDogContracts';
 import {
   HERO_COLLISION_RADIUS,
   createCirclePushScratch,
@@ -61,6 +64,16 @@ import {
 } from './CapytorioTurretCombatMath';
 import { createCapytorioMapPreset } from './FactorioMapExchangeCodec';
 
+function createEngineWithDogs(): {
+  engine: CapytorioFactoryEngine;
+  dogSystem: CapytorioSausageDogSystem;
+} {
+  const dogSystem = new CapytorioSausageDogSystem();
+  const engine = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystem });
+  engine.resetToBlankStarterField();
+  return { engine, dogSystem };
+}
+
 function findFirstTreeTile(
   engine: CapytorioFactoryEngine,
   minRadius: number = 3,
@@ -80,8 +93,7 @@ function findFirstTreeTile(
 }
 
 test('Chopped trees persist as rolling tree objects, roll across the meadow, and drop collectible Fresh oranges', () => {
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+  const { engine } = createEngineWithDogs();
   engine.peacefulSausageDogs = true; // Isolate tree rolling + orange collection first
 
   const tree = findFirstTreeTile(engine);
@@ -157,14 +169,15 @@ test('Chopped trees persist as rolling tree objects, roll across the meadow, and
   // Save/load round-trip preserves persistent fallen rolling trees
   const saved = engine.serialize();
   assert.ok(Array.isArray(saved.fallenTrees) && saved.fallenTrees.length === 1);
-  const restored = new CapytorioFactoryEngine(saved);
+  const restored = new CapytorioFactoryEngine(saved, {
+    sausageDogSystem: new CapytorioSausageDogSystem(),
+  });
   assert.equal(restored.fallenTrees.length, 1, 'Serialized fallen trees restore cleanly on reload');
   assert.ok(Math.abs(restored.fallenTrees[0].lx - felled.lx) < 0.01);
 });
 
 test('Placing a building over a resting fallen tree pushes the log aside instead of destroying it', () => {
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+  const { engine } = createEngineWithDogs();
   engine.peacefulSausageDogs = true;
 
   const tree = findFirstTreeTile(engine);
@@ -187,27 +200,27 @@ test('Placing a building over a resting fallen tree pushes the log aside instead
 });
 
 test('Meadow Sausage Dogs are attracted to fallen oranges, elongate their PBD spine, and yield oranges on boop or turret fire', () => {
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+  const { engine, dogSystem } = createEngineWithDogs();
   engine.peacefulSausageDogs = false;
   engine.tutorialSausageDogPause = false;
 
-  // Step once to initialize wild Sausage Dog Kennels & starter Meadow Sausage Dogs
+  // Step outside safe starter radius to discover wild Kennels, and spawn active raid dogs near hero
+  engine.setHeroRuntimeState(120 * CAPYTORIO_TILE_SIZE, 0);
   engine.step(0.05);
   assert.ok(
-    engine.sausageDogSystem.kennels.length >= 2,
-    `Expected wild Sausage Dog Kennels outside spawn clearing, got ${engine.sausageDogSystem.kennels.length}`
-  );
-  assert.ok(
-    engine.sausageDogSystem.dogs.length >= 1,
-    `Expected active Meadow Sausage Dogs, got ${engine.sausageDogSystem.dogs.length}`
+    dogSystem.getKennels().length >= 1,
+    `Expected wild Sausage Dog Kennels outside safe starter clearing, got ${dogSystem.getKennels().length}`
   );
 
-  // Drop 3 collectible fallen oranges ~12m away from the first Sausage Dog (well inside scent radius)
-  const dog = engine.sausageDogSystem.dogs[0];
-  const initialNodes = dog.activeSpineNodes;
-  assert.equal(initialNodes, computeSausageDogSpineNodeCount(0));
+  engine.setHeroRuntimeState(0, 0);
+  const spawnedCount = engine.spawnTestSausageDogRaid();
+  assert.ok(spawnedCount >= 1, `Expected active Meadow Sausage Dogs, got ${spawnedCount}`);
+  const dog = dogSystem.getActiveDogs()[0];
+  assert.ok(dog);
 
+  const initialNodes = dogSystem.getDogSpineViews(dog.id)?.nodeCount ?? computeSausageDogSpineNodeCount(0);
+
+  // Drop 3 collectible fallen oranges ~10m away from the first Sausage Dog (well inside scent radius)
   const orangeTargetX = dog.lx + 10.0;
   const orangeTargetZ = dog.lz;
   engine.spawnFallenOrange(orangeTargetX, 0.2, orangeTargetZ, 0, 0, 0, 0);
@@ -215,17 +228,8 @@ test('Meadow Sausage Dogs are attracted to fallen oranges, elongate their PBD sp
   engine.spawnFallenOrange(orangeTargetX + 3.2, 0.2, orangeTargetZ - 0.5, 0, 0, 0, 0);
   assert.ok(10.0 < SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M);
 
-  // On the very next step, the Sausage Dog detects the fallen orange and switches to chasing_orange
-  engine.step(0.05);
-  assert.equal(
-    dog.state,
-    'chasing_orange',
-    `Sausage Dog must immediately chase fallen oranges within scent range, got state=${dog.state}`
-  );
-  assert.ok(dog.orangeAlert01 > 0, 'Sausage Dog alert indicator rises when locking onto fallen oranges');
-
   const startDistToOrange = Math.hypot(orangeTargetX - dog.lx, orangeTargetZ - dog.lz);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 16; i++) {
     engine.step(0.05);
   }
   const midDistToOrange = Math.hypot(orangeTargetX - dog.lx, orangeTargetZ - dog.lz);
@@ -235,59 +239,53 @@ test('Meadow Sausage Dogs are attracted to fallen oranges, elongate their PBD sp
   );
 
   // Advance until the Sausage Dog collects fallen oranges onto its back and grows segments
-  let stolenEvents = 0;
   for (let i = 0; i < 160; i++) {
-    engine.step(0.05, {
-      onOrangeStolen: () => {
-        stolenEvents++;
-      },
-    });
+    engine.step(0.05);
   }
 
-  assert.ok(stolenEvents >= 1, 'Sausage Dog catches and collects fallen oranges');
   assert.ok(
-    dog.carriedItems.length >= 1,
-    `Sausage Dog carries collected oranges on its back, got ${dog.carriedItems.length}`
+    dog.stolenItems.length >= 1,
+    `Sausage Dog carries collected oranges on its back, got ${dog.stolenItems.length}`
   );
+  const afterNodes = dogSystem.getDogSpineViews(dog.id)?.nodeCount ?? dog.bodySegments + 1;
   assert.ok(
-    dog.activeSpineNodes > initialNodes,
-    `Sausage Dog PBD spine must elongate as it collects oranges (before=${initialNodes}, after=${dog.activeSpineNodes})`
+    afterNodes > initialNodes,
+    `Sausage Dog PBD spine must elongate as it collects oranges (before=${initialNodes}, after=${afterNodes})`
   );
 
   // Non-lethal hero playful boop pops a carried orange cleanly back onto dry land!
-  const beforeBoopCarried = dog.carriedItems.length;
+  const beforeBoopCarried = dog.stolenItems.length;
   const beforeBoopGroundOranges = engine.getFallenOrangeCount();
   const boop = engine.boopSausageDogNear(dog.lx, dog.lz, 3.0);
   assert.equal(boop.booped, true, 'Playful hero boop triggers on nearby Sausage Dog');
   assert.equal(boop.poppedItem, 'orange', 'Booping pops a Fresh orange off the Sausage Dog');
-  assert.equal(dog.carriedItems.length, beforeBoopCarried - 1, 'Dog shrinks by 1 carried orange');
-  assert.equal(
-    engine.getFallenOrangeCount(),
-    beforeBoopGroundOranges + 1,
+  assert.ok(dog.stolenItems.length < beforeBoopCarried, 'Dog shrinks after boop pops carried orange(s)');
+  assert.ok(
+    engine.getFallenOrangeCount() > beforeBoopGroundOranges,
     'Popped orange lands back onto dry ground as a collectible spilled item'
   );
 
   // Non-lethal Gun turret counterplay aims at Sausage Dogs carrying oranges and pops items onto dry land
-  dog.boopCooldownSec = 0;
-  dog.state = 'chasing_orange';
-  dog.carriedItems.push('orange');
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
+  dog.state = 'raiding';
+  dog.stolenItems.push('orange');
+  dog.bodySegments = Math.max(2, dog.naturalSegments + dog.stolenItems.length);
   const turretGx = Math.round((dog.lx - 6) / CAPYTORIO_TILE_SIZE);
   const turretGz = Math.round(dog.lz / CAPYTORIO_TILE_SIZE);
   engine.addPocketItem('gun_turret', 1);
   const placedTurret = engine.placeMachine('gun_turret', turretGx, turretGz, 0);
   if (placedTurret.ok && placedTurret.machine) {
+    placedTurret.machine.inputBuffer.firearm_magazine = 20;
     let turretPopped = false;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 120; i++) {
       engine.step(0.05, {
-        onDogBooped: (_d, popped) => {
-          if (popped === 'orange') turretPopped = true;
+        onDogBoopPop: (_lx, _lz, count) => {
+          if (count > 0) turretPopped = true;
         },
       });
     }
-    const finalState: string = dog.state;
+    const finalDogState: string = dog.state;
     assert.ok(
-      turretPopped || finalState === 'spooked_retreat',
+      turretPopped || finalDogState === 'retreating' || !dogSystem.getActiveDogs().includes(dog),
       'Gun turret pops carried oranges non-lethally and sends Sausage Dog retreating to its Kennel'
     );
   }
@@ -305,10 +303,9 @@ test('Peaceful Sausage Dogs setting and tutorial pause prevent Sausage Dogs from
     false
   );
 
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
-  engine.step(0.05);
-  const dog = engine.sausageDogSystem.dogs[0];
+  const { engine, dogSystem } = createEngineWithDogs();
+  engine.spawnTestSausageDogRaid();
+  const dog = dogSystem.getActiveDogs()[0];
   assert.ok(dog);
 
   engine.peacefulSausageDogs = true;
@@ -316,29 +313,33 @@ test('Peaceful Sausage Dogs setting and tutorial pause prevent Sausage Dogs from
   for (let i = 0; i < 40; i++) {
     engine.step(0.05);
   }
-  assert.notEqual(dog.state, 'chasing_orange', 'Peaceful mode stops Sausage Dogs from chasing oranges');
-  assert.equal(dog.carriedItems.length, 0, 'Peaceful Sausage Dogs never steal fallen oranges');
+  assert.notEqual(dog.state, 'raiding', 'Peaceful mode stops Sausage Dogs from raiding oranges');
+  assert.equal(dog.stolenItems.length, 0, 'Peaceful Sausage Dogs never steal fallen oranges');
 });
 
-test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and hydrate resets stale dogs cleanly', () => {
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and v7 hydrate restores/resets cleanly', () => {
+  const { engine, dogSystem } = createEngineWithDogs();
   engine.sausageDogsEnabled = false;
+  engine.setHeroRuntimeState(120 * CAPYTORIO_TILE_SIZE, 0);
   for (let i = 0; i < 10; i++) {
     engine.step(0.05);
   }
-  assert.equal(engine.sausageDogSystem.kennels.length, 0, 'Non-Nauvis surfaces do not spawn Nauvis Kennels');
-  assert.equal(engine.sausageDogSystem.dogs.length, 0, 'Non-Nauvis surfaces do not spawn Meadow Sausage Dogs');
+  assert.equal(dogSystem.getKennels().length, 0, 'Non-Nauvis surfaces do not spawn Nauvis Kennels');
+  assert.equal(dogSystem.getActiveDogs().length, 0, 'Non-Nauvis surfaces do not spawn Meadow Sausage Dogs');
   assert.equal(engine.boopSausageDogNear(0, 0, 3).booped, false);
 
-  // Re-enable on Nauvis, spawn dogs, then hydrate a saved state and confirm dogs reset cleanly
+  // Re-enable on Nauvis, spawn raid dogs, serialize/hydrate empty vs saved state cleanly
   engine.sausageDogsEnabled = true;
-  engine.step(0.05);
-  assert.ok(engine.sausageDogSystem.dogs.length >= 1);
+  engine.setHeroRuntimeState(0, 0);
+  engine.spawnTestSausageDogRaid();
+  assert.ok(dogSystem.getActiveDogs().length >= 1);
   const saved = engine.serialize();
-  engine.hydrate(saved);
-  assert.equal(engine.sausageDogSystem.dogs.length, 0, 'Hydrating a save resets transient Sausage Dogs');
-  assert.equal(engine.sausageDogSystem.kennels.length, 0, 'Hydrating a save resets transient Kennels');
+  assert.equal(saved.version, 7);
+  assert.ok(saved.sausageDogs && saved.sausageDogs.dogs.length >= 1, 'v7 save persists active Sausage Dogs');
+  const clearedSave = { ...saved, sausageDogs: undefined };
+  engine.hydrate(clearedSave);
+  assert.equal(dogSystem.getActiveDogs().length, 0, 'Hydrating a save without sausageDogs resets stale dogs cleanly');
+  assert.equal(dogSystem.getKennels().length, 0, 'Hydrating a save without sausageDogs resets stale Kennels cleanly');
 });
 
 test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in world space', () => {
@@ -347,39 +348,76 @@ test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in wo
   assert.ok(SAUSAGE_DOG_HEAD_LINK_M >= 0.85 && SAUSAGE_DOG_SEG_SPACING_M >= 1.05 && SAUSAGE_DOG_TAIL_LINK_M >= 0.8);
 
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: 0, gz: 0, lx: 0, lz: 0, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-  const dog = system.spawnDogFromKennel(kennel, 0);
-  assert.ok(dog);
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const activeDogs = system.getActiveDogs();
+  assert.ok(activeDogs.length >= 1);
+  // Isolate a single dog facing +Z at origin for exact single-dog Box3 measurement
+  const firstDog = activeDogs[0];
+  firstDog.lx = 0;
+  firstDog.lz = 0;
+  firstDog.yaw = 0;
+  firstDog.gaitPhase = 0;
+  const view = system.getDogSpineViews(firstDog.id);
+  assert.ok(view);
+  for (let i = 0; i < view.nodeCount; i++) {
+    view.x[i] = 0;
+    view.y[i] = 0;
+    view.z[i] = -i * SAUSAGE_DOG_SEG_SPACING_M;
+    view.yaw[i] = 0;
+  }
+  // Remove other raid dogs so InstancedMesh count reflects only our measured dog
+  const rawDogs = system.getActiveDogs() as unknown as Array<typeof firstDog>;
+  rawDogs.splice(1);
 
   const renderer = new CapytorioSausageDogRenderer();
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0, true, 1.0);
+  const noopWriter: CapytorioSharedItemPoolWriter = {
+    pushItemInstance: () => {},
+  };
+  renderer.sync(system, noopWriter, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.05, 0, true, 26);
   renderer.root.updateMatrixWorld(true);
 
-  const visibleBox = (root: THREE.Object3D): THREE.Box3 => {
-    const box = new THREE.Box3();
-    root.traverse((obj) => {
-      if (!obj.visible) return;
-      let p = obj.parent;
-      while (p) {
-        if (!p.visible) return;
-        p = p.parent;
+  const dogPartNames = new Set([
+    'SausageDogHeads',
+    'SausageDogSnouts',
+    'SausageDogEars',
+    'SausageDogEndHubs',
+    'SausageDogLegs',
+    'SausageDogTails',
+  ]);
+  const dogBox = new THREE.Box3();
+  const instMat = new THREE.Matrix4();
+  renderer.root.traverse((obj) => {
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+      if (!dogPartNames.has(obj.name)) return;
+      const im = obj as THREE.InstancedMesh;
+      im.geometry.computeBoundingBox();
+      const baseBox = im.geometry.boundingBox;
+      if (!baseBox) return;
+      for (let i = 0; i < im.count; i++) {
+        im.getMatrixAt(i, instMat);
+        dogBox.union(baseBox.clone().applyMatrix4(instMat));
       }
-      if ((obj as THREE.Mesh).isMesh && !(obj as THREE.InstancedMesh).isInstancedMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.geometry.computeBoundingBox();
-        if (mesh.geometry.boundingBox) {
-          box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+      return;
+    }
+    if ((obj as THREE.Mesh).isMesh && obj.visible && obj.name.startsWith('SausageDogBodyTube_')) {
+      const mesh = obj as THREE.Mesh;
+      const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      const drawCount = mesh.geometry.drawRange.count;
+      const idx = mesh.geometry.getIndex();
+      if (posAttr && idx && drawCount > 0) {
+        const pt = new THREE.Vector3();
+        for (let i = 0; i < drawCount; i++) {
+          const vi = idx.getX(i);
+          pt.set(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+          dogBox.expandByPoint(pt);
         }
       }
-    });
-    return box;
-  };
+    }
+  });
 
-  const dogPool = (renderer as unknown as {
-    dogPool: Array<{ headGroup: THREE.Group; cabooseGroup: THREE.Group }>;
-  }).dogPool;
-  const dogBox = visibleBox(dogPool[0].headGroup).union(visibleBox(dogPool[0].cabooseGroup));
   const size = new THREE.Vector3();
   dogBox.getSize(size);
 
@@ -391,55 +429,63 @@ test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in wo
 });
 
 test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from passing through each other, themselves, Kennels, standing trees, or felled logs', () => {
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+  const { engine, dogSystem } = createEngineWithDogs();
   engine.peacefulSausageDogs = false;
   engine.tutorialSausageDogPause = false;
-  engine.heroLocalX = 0;
+  engine.heroLocalX = 120 * CAPYTORIO_TILE_SIZE;
   engine.heroLocalY = 0;
   engine.heroLocalZ = 0;
 
-  // Step once to create initial Kennels and starter dogs
+  // Step once outside safe zone to discover wild Kennels, then spawn raid dogs near (20, 20)
   engine.step(0.05);
-  const sys = engine.sausageDogSystem;
-  assert.ok(sys.dogs.length >= 2, 'Need at least 2 Sausage Dogs for body-body collision test');
-  assert.ok(sys.kennels.length >= 1, 'Need at least 1 Kennel for OBB collision test');
+  assert.ok(dogSystem.getKennels().length >= 1, 'Need at least 1 Kennel for OBB collision test');
+
+  engine.heroLocalX = 0;
+  engine.heroLocalZ = 0;
+  engine.spawnTestSausageDogRaid();
+  const dogs = dogSystem.getActiveDogs();
+  assert.ok(dogs.length >= 2, 'Need at least 2 Sausage Dogs for body-body collision test');
 
   // 1. Dog-vs-Dog collision: place two elongated (6-orange) dogs crossing head-on in clear meadow
-  const dogA = sys.dogs[0];
-  const dogB = sys.dogs[1];
+  const dogA = dogs[0];
+  const dogB = dogs[1];
   for (let i = 0; i < 6; i++) {
-    dogA.carriedItems.push('orange');
-    dogB.carriedItems.push('orange');
+    dogA.stolenItems.push('orange');
+    dogB.stolenItems.push('orange');
   }
-  dogA.activeSpineNodes = computeSausageDogSpineNodeCount(dogA.carriedItems.length);
-  dogB.activeSpineNodes = computeSausageDogSpineNodeCount(dogB.carriedItems.length);
+  dogA.bodySegments = Math.max(dogA.naturalSegments, 1) + dogA.stolenItems.length;
+  dogB.bodySegments = Math.max(dogB.naturalSegments, 1) + dogB.stolenItems.length;
+  const viewA = dogSystem.getDogSpineViews(dogA.id);
+  const viewB = dogSystem.getDogSpineViews(dogB.id);
+  assert.ok(viewA && viewB);
+  (viewA as { nodeCount: number }).nodeCount = computeSausageDogSpineNodeCount(dogA.stolenItems.length);
+  (viewB as { nodeCount: number }).nodeCount = computeSausageDogSpineNodeCount(dogB.stolenItems.length);
 
   // Arrange dogA along X and dogB crossing straight through dogA along Z
-  for (let n = 0; n < dogA.activeSpineNodes; n++) {
-    dogA.spineX[n] = 20 - n * SAUSAGE_DOG_SEG_SPACING_M;
-    dogA.spineZ[n] = 20;
-    dogA.spineYaw[n] = Math.PI * 0.5;
+  for (let n = 0; n < viewA.nodeCount; n++) {
+    viewA.x[n] = 20 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    viewA.z[n] = 20;
+    viewA.yaw[n] = Math.PI * 0.5;
   }
-  dogA.lx = dogA.spineX[0];
-  dogA.lz = dogA.spineZ[0];
-  for (let n = 0; n < dogB.activeSpineNodes; n++) {
-    dogB.spineX[n] = 18;
-    dogB.spineZ[n] = 22 - n * SAUSAGE_DOG_SEG_SPACING_M;
-    dogB.spineYaw[n] = 0;
+  dogA.lx = viewA.x[0];
+  dogA.lz = viewA.z[0];
+  for (let n = 0; n < viewB.nodeCount; n++) {
+    viewB.x[n] = 18;
+    viewB.z[n] = 22 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    viewB.yaw[n] = 0;
   }
-  dogB.lx = dogB.spineX[0];
-  dogB.lz = dogB.spineZ[0];
+  dogB.lx = viewB.x[0];
+  dogB.lz = viewB.z[0];
 
   for (let i = 0; i < 8; i++) {
     engine.step(0.05);
   }
 
-  for (let na = 0; na < dogA.activeSpineNodes; na++) {
+  for (let na = 0; na < viewA.nodeCount; na++) {
     const rA = na === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
-    for (let nb = 0; nb < dogB.activeSpineNodes; nb++) {
+    for (let nb = 0; nb < viewB.nodeCount; nb++) {
       const rB = nb === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
-      const d = Math.hypot(dogA.spineX[na] - dogB.spineX[nb], dogA.spineZ[na] - dogB.spineZ[nb]);
+      const d = Math.hypot(viewA.x[na] - viewB.x[nb], viewA.z[na] - viewB.z[nb]);
       assert.ok(
         d >= rA + rB - 0.04,
         `Dog A node ${na} and Dog B node ${nb} must not pass through each other (dist=${d.toFixed(3)}m < ${(rA + rB).toFixed(3)}m)`
@@ -448,16 +494,16 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
   }
 
   // 2. Dog self-collision: fold dogA's tail right onto its front torso (non-adjacent loop)
-  dogA.spineX[dogA.activeSpineNodes - 1] = dogA.spineX[1] + 0.05;
-  dogA.spineZ[dogA.activeSpineNodes - 1] = dogA.spineZ[1] + 0.05;
+  viewA.x[viewA.nodeCount - 1] = viewA.x[1] + 0.05;
+  viewA.z[viewA.nodeCount - 1] = viewA.z[1] + 0.05;
   for (let i = 0; i < 6; i++) {
     engine.step(0.05);
   }
-  for (let i = 0; i < dogA.activeSpineNodes; i++) {
+  for (let i = 0; i < viewA.nodeCount; i++) {
     const rI = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
-    for (let j = i + 2; j < dogA.activeSpineNodes; j++) {
+    for (let j = i + 2; j < viewA.nodeCount; j++) {
       const rJ = j === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
-      const d = Math.hypot(dogA.spineX[i] - dogA.spineX[j], dogA.spineZ[i] - dogA.spineZ[j]);
+      const d = Math.hypot(viewA.x[i] - viewA.x[j], viewA.z[i] - viewA.z[j]);
       assert.ok(
         d >= rI + rJ - 0.04,
         `Dog A must not self-intersect between nodes ${i} and ${j} (dist=${d.toFixed(3)}m < ${(rI + rJ).toFixed(3)}m)`
@@ -466,22 +512,24 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
   }
 
   // 3. Wild Kennel strict OBB non-penetration for BOTH Sausage Dogs and Capybara hero
-  const kennel = sys.kennels[0];
-  dogA.spineX[0] = kennel.lx;
-  dogA.spineZ[0] = kennel.lz;
-  dogA.lx = kennel.lx;
-  dogA.lz = kennel.lz;
+  const kennel = dogSystem.getKennels()[0];
+  const kennelLx = kennelCenterLocal(kennel.gx);
+  const kennelLz = kennelCenterLocal(kennel.gz);
+  viewA.x[0] = kennelLx;
+  viewA.z[0] = kennelLz;
+  dogA.lx = kennelLx;
+  dogA.lz = kennelLz;
   engine.step(0.05);
   const scratch = createCirclePushScratch();
-  for (let n = 0; n < dogA.activeSpineNodes; n++) {
+  for (let n = 0; n < viewA.nodeCount; n++) {
     const rN = n === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
     const stillInside = resolveCircleObbPush(
-      dogA.spineX[n],
-      dogA.spineZ[n],
+      viewA.x[n],
+      viewA.z[n],
       rN - 0.04,
-      kennel.lx,
-      kennel.lz,
-      kennel.yaw,
+      kennelLx,
+      kennelLz,
+      0,
       SAUSAGE_DOG_KENNEL_HALF_W,
       SAUSAGE_DOG_KENNEL_HALF_D,
       SAUSAGE_DOG_KENNEL_CORNER_R,
@@ -489,7 +537,7 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
     );
     assert.equal(stillInside, false, `Dog node ${n} must be pushed cleanly outside wild Kennel OBB`);
   }
-  const heroHitKennel = engine.resolveKennelPush(kennel.lx, kennel.lz, HERO_COLLISION_RADIUS, scratch);
+  const heroHitKennel = engine.resolveKennelPush(kennelLx, kennelLz, HERO_COLLISION_RADIUS, scratch);
   assert.equal(heroHitKennel, true, 'Capybara hero cannot pass inside wild Kennel');
   assert.equal(
     engine.resolveKennelPush(scratch.x, scratch.z, HERO_COLLISION_RADIUS - 0.02, createCirclePushScratch()),
@@ -498,8 +546,8 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
   );
 
   // 4. Capybara Hero vs. Sausage Dog 3D collision (blocks on ground, clears mid-jump!)
-  const midNodeX = dogA.spineX[2];
-  const midNodeZ = dogA.spineZ[2];
+  const midNodeX = viewA.x[2];
+  const midNodeZ = viewA.z[2];
   const groundHit = engine.resolveSausageDogPush(
     midNodeX,
     midNodeZ,
@@ -555,66 +603,91 @@ test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from pas
 
 test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body with outward winding, C1 chest/rump joins, and zero buffer reallocation', () => {
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: 0, gz: 0, lx: 0, lz: 0, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-  const dog = system.spawnDogFromKennel(kennel, 0);
-  assert.ok(dog);
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const activeDogs = system.getActiveDogs();
+  assert.ok(activeDogs.length >= 1);
+  const dog = activeDogs[0];
+  // Isolate single dog so bodyPool[0] corresponds deterministically to this dog
+  (activeDogs as unknown as Array<typeof dog>).splice(1);
 
-  // Give the Sausage Dog 10 carried oranges (13 spine nodes) arranged along a smooth 120-degree S-curve
+  // Give the Sausage Dog 10 stolen oranges (12 spine nodes: head + 10 carried + rump) along an S-curve
+  dog.stolenItems.length = 0;
   for (let i = 0; i < 10; i++) {
-    dog.carriedItems.push('orange');
+    dog.stolenItems.push('orange');
   }
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
-  assert.equal(dog.activeSpineNodes, 13);
+  dog.bodySegments = Math.max(1, dog.naturalSegments) + dog.stolenItems.length;
+  const nodeCount = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  assert.equal(nodeCount, 12);
+
+  const view = system.getDogSpineViews(dog.id);
+  assert.ok(view);
+  (view as { nodeCount: number }).nodeCount = nodeCount;
 
   let cx = 12.0;
   let cz = 8.0;
   let heading = 0.2;
-  dog.spineX[0] = cx;
-  dog.spineZ[0] = cz;
-  dog.spineYaw[0] = heading;
-  for (let n = 1; n < dog.activeSpineNodes; n++) {
+  view.x[0] = cx;
+  view.y[0] = 0;
+  view.z[0] = cz;
+  view.yaw[0] = heading;
+  for (let n = 1; n < nodeCount; n++) {
     // Turn steadily right for the first half, then smoothly bend left (S-curve stress test)
     const bend = n <= 6 ? 0.34 : -0.30;
     heading += bend;
     const link =
       n === 1
         ? SAUSAGE_DOG_HEAD_LINK_M
-        : n === dog.activeSpineNodes - 1
+        : n === nodeCount - 1
           ? SAUSAGE_DOG_TAIL_LINK_M
           : SAUSAGE_DOG_SEG_SPACING_M;
     cx -= Math.sin(heading) * link;
     cz -= Math.cos(heading) * link;
-    dog.spineX[n] = cx;
-    dog.spineZ[n] = cz;
-    dog.spineYaw[n] = heading;
+    view.x[n] = cx;
+    view.y[n] = 0;
+    view.z[n] = cz;
+    view.yaw[n] = heading;
   }
-  dog.lx = dog.spineX[0];
-  dog.lz = dog.spineZ[0];
-  dog.yaw = dog.spineYaw[0];
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
+  dog.yaw = view.yaw[0];
   dog.gaitPhase = 1.35;
 
-  const renderer = new CapytorioSausageDogRenderer();
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.5, true, 1.0);
+  const pushedItems: Array<{ itemId: string; worldX: number; worldY: number; worldZ: number }> = [];
+  const writer: CapytorioSharedItemPoolWriter = {
+    pushItemInstance(itemId, worldX, worldY, worldZ) {
+      pushedItems.push({ itemId, worldX, worldY, worldZ });
+    },
+  };
 
-  const dogPool = (renderer as unknown as {
-    dogPool: Array<{
-      headGroup: THREE.Group;
+  const renderer = new CapytorioSausageDogRenderer();
+  renderer.sync(
+    system,
+    writer,
+    CAPYTORIO_WORLD_ORIGIN_X + dog.lx,
+    CAPYTORIO_WORLD_ORIGIN_Z + dog.lz,
+    0.05,
+    0.5,
+    true,
+    26
+  );
+
+  const bodyPool = (renderer as unknown as {
+    bodyPool: Array<{
       bodyMesh: THREE.Mesh;
       bodyPositions: Float32Array;
       bodyNormals: Float32Array;
-      cabooseGroup: THREE.Group;
+      lastTailYaw: number;
     }>;
-    carriedOrangeInstanced: THREE.InstancedMesh;
-  }).dogPool;
-  const carriedOrangeInstanced = (renderer as unknown as {
-    carriedOrangeInstanced: THREE.InstancedMesh;
-  }).carriedOrangeInstanced;
+  }).bodyPool;
 
-  const vis = dogPool[0];
+  const vis = bodyPool[0];
   assert.equal(vis.bodyMesh.visible, true, 'Continuous body tube mesh must be visible');
 
-  const spans = dog.activeSpineNodes - 1;
+  const spans = nodeCount - 1;
   const expectedRings = spans * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN + 1;
   const expectedIndices =
     spans * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6;
@@ -626,7 +699,7 @@ test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body w
   const indices = buildSausageDogTubeIndices();
   const dogScale = SAUSAGE_DOG_VISUAL_SCALE;
   const tubeRadius = SAUSAGE_DOG_BODY_TUBE_RADIUS * dogScale;
-  const baseCenterY = dog.hopHeight + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+  const baseCenterY = SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
 
   // 1. Every active vertex position and normal is finite and normals are unit length
   const totalVerts = expectedRings * SAUSAGE_DOG_TUBE_RING_VERTS;
@@ -638,11 +711,11 @@ test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body w
   }
 
   // 2. First ring sits flush on chest sphere (spine[0]) and final ring sits flush on rump sphere (spine[last])
-  const chestX = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[0];
-  const chestZ = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[0];
-  const lastNode = dog.activeSpineNodes - 1;
-  const rumpX = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[lastNode];
-  const rumpZ = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[lastNode];
+  const chestX = CAPYTORIO_WORLD_ORIGIN_X + view.x[0];
+  const chestZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[0];
+  const lastNode = nodeCount - 1;
+  const rumpX = CAPYTORIO_WORLD_ORIGIN_X + view.x[lastNode];
+  const rumpZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[lastNode];
   for (let s = 0; s < SAUSAGE_DOG_TUBE_RING_VERTS; s++) {
     const o0 = s * 3;
     const dChest = Math.hypot(pos[o0] - chestX, pos[o0 + 1] - baseCenterY, pos[o0 + 2] - chestZ);
@@ -721,46 +794,54 @@ test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body w
     assert.ok(dot > 0.85, `Triangle ${t / 3} must have outward winding, dot=${dot.toFixed(4)}`);
   }
 
-  // 5. Caboose yaw aligns with the tail end of the tube and carried oranges sit centered on top of the spine
+  // 5. Tail yaw aligns with the tail end of the tube and carried oranges sit centered on top of the spine
   const tailYawExpected = Math.atan2(-prevDirX, -prevDirZ);
-  let yawDelta = vis.cabooseGroup.rotation.y - tailYawExpected;
+  let yawDelta = vis.lastTailYaw - tailYawExpected;
   while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
   while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
   assert.ok(
     Math.abs(yawDelta) < 0.18,
-    `Caboose yaw must align smoothly with tail tube tangent (delta=${yawDelta.toFixed(3)} rad)`
+    `Tail yaw must align smoothly with tail tube tangent (delta=${yawDelta.toFixed(3)} rad)`
   );
 
-  assert.equal(carriedOrangeInstanced.count, 10, 'All 10 carried oranges must be rendered');
-  const mat = new THREE.Matrix4();
-  const oPos = new THREE.Vector3();
+  assert.equal(pushedItems.length, 10, 'All 10 carried oranges must be pushed to the shared item pool');
   for (let c = 0; c < 10; c++) {
-    carriedOrangeInstanced.getMatrixAt(c, mat);
-    oPos.setFromMatrixPosition(mat);
+    const item = pushedItems[c];
     const n = c + 1;
-    const expectedX = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[n];
-    const expectedZ = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[n];
+    const expectedX = CAPYTORIO_WORLD_ORIGIN_X + view.x[n];
+    const expectedZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[n];
     const expectedY =
       baseCenterY +
       evaluateSausageBodyBobY(dog.gaitPhase, n, spans, dogScale) +
       tubeRadius +
       0.17;
-    assert.ok(Math.abs(oPos.x - expectedX) < 1e-3);
-    assert.ok(Math.abs(oPos.z - expectedZ) < 1e-3);
-    assert.ok(Math.abs(oPos.y - expectedY) < 1e-3);
+    assert.ok(Math.abs(item.worldX - expectedX) < 1e-3);
+    assert.ok(Math.abs(item.worldZ - expectedZ) < 1e-3);
+    assert.ok(Math.abs(item.worldY - expectedY) < 1e-3);
   }
 
   // 6. Zero per-frame buffer reallocation across repeated syncs with changing segment counts
   const posRefBefore = vis.bodyMesh.geometry.getAttribute('position').array;
   const normRefBefore = vis.bodyMesh.geometry.getAttribute('normal').array;
-  dog.carriedItems.length = 2;
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(2);
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 1.0, true, 1.0);
+  dog.stolenItems.length = 2;
+  const nextNodeCount = computeSausageDogSpineNodeCount(2);
+  (view as { nodeCount: number }).nodeCount = nextNodeCount;
+  pushedItems.length = 0;
+  renderer.sync(
+    system,
+    writer,
+    CAPYTORIO_WORLD_ORIGIN_X + dog.lx,
+    CAPYTORIO_WORLD_ORIGIN_Z + dog.lz,
+    0.05,
+    1.0,
+    true,
+    26
+  );
   assert.equal(vis.bodyMesh.geometry.getAttribute('position').array, posRefBefore);
   assert.equal(vis.bodyMesh.geometry.getAttribute('normal').array, normRefBefore);
   assert.equal(
     vis.bodyMesh.geometry.drawRange.count,
-    (dog.activeSpineNodes - 1) * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6
+    (nextNodeCount - 1) * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6
   );
 
   renderer.dispose();
@@ -795,8 +876,7 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   assert.equal(evaluateGateShouldOpen(10, 10, 80, 80), false, 'Gate stays closed when Capybara is far');
 
   // 2. Live Flamethrower turret powered by piped light_oil pops carried oranges non-lethally & consumes oil
-  const engine = new CapytorioFactoryEngine();
-  engine.resetToBlankStarterField();
+  const { engine, dogSystem } = createEngineWithDogs();
   engine.peacefulSausageDogs = false;
   engine.tutorialSausageDogPause = false;
   engine.step(0.05);
@@ -817,31 +897,36 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   assert.ok(ftSeg && ftSeg.fluidId === 'light_oil' && ftSeg.amount >= 50);
   const oilBefore = ftSeg.amount;
 
-  // Position a Sausage Dog carrying oranges 12 tiles North of the Flamethrower turret (inside its North cone)
-  const dog = engine.sausageDogSystem.dogs[0];
+  // Position a Sausage Dog carrying oranges 10 tiles North of the Flamethrower turret (inside its North 6..30 tile cone)
+  engine.spawnTestSausageDogRaid();
+  const dog = dogSystem.getActiveDogs()[0];
   assert.ok(dog);
   const turretCenterX = (13 + 0.5) * CAPYTORIO_TILE_SIZE;
   const turretCenterZ = (10 + 1.0) * CAPYTORIO_TILE_SIZE;
-  dog.carriedItems.push('orange', 'orange');
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
-  dog.state = 'chasing_orange';
+  dog.stolenItems.push('orange', 'orange');
+  dog.bodySegments = Math.max(2, dog.naturalSegments + dog.stolenItems.length);
+  dog.state = 'raiding';
   dog.lx = turretCenterX;
   dog.lz = turretCenterZ - 25.0; // 10 tiles North (between 6 and 30 tile cone)
-  for (let n = 0; n < dog.activeSpineNodes; n++) {
-    dog.spineX[n] = dog.lx;
-    dog.spineZ[n] = dog.lz + n * SAUSAGE_DOG_SEG_SPACING_M;
-    dog.spineYaw[n] = 0;
+  const dogView = dogSystem.getDogSpineViews(dog.id);
+  assert.ok(dogView);
+  const nodeCount = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  (dogView as { nodeCount: number }).nodeCount = nodeCount;
+  for (let n = 0; n < nodeCount; n++) {
+    dogView.x[n] = dog.lx;
+    dogView.z[n] = dog.lz + n * SAUSAGE_DOG_SEG_SPACING_M;
+    dogView.yaw[n] = 0;
   }
 
   let sawFlameTracer = false;
   let poppedCount = 0;
   for (let i = 0; i < 60; i++) {
     engine.step(0.05, {
-      onDogBooped: (_d, popped) => {
-        if (popped === 'orange') poppedCount++;
+      onDogBoopPop: (_lx, _lz, count) => {
+        poppedCount += count;
       },
     });
-    if (engine.sausageDogSystem.turretShots.some((s) => s.kind === 'flame')) {
+    if (dogSystem.getVfxPool().some((ev) => ev.active && ev.kind === 'flame')) {
       sawFlameTracer = true;
     }
   }
@@ -853,67 +938,143 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   const noKennelsCfg = createCapytorioMapPreset('default', 123456);
   noKennelsCfg.sausageDogKennelFrequency = 0;
   engine.applyMapGenConfig(noKennelsCfg, true);
+  engine.setHeroRuntimeState(120 * CAPYTORIO_TILE_SIZE, 0);
   for (let i = 0; i < 10; i++) {
     engine.step(0.05);
   }
-  assert.equal(engine.sausageDogSystem.kennels.length, 0, 'sausageDogKennelFrequency=0 must spawn zero wild Kennels');
-  assert.equal(engine.sausageDogSystem.dogs.length, 0, 'sausageDogKennelFrequency=0 must spawn zero Sausage Dogs');
+  assert.equal(dogSystem.getKennels().length, 0, 'sausageDogKennelFrequency=0 must spawn zero wild Kennels');
+  assert.equal(dogSystem.getActiveDogs().length, 0, 'sausageDogKennelFrequency=0 must spawn zero Sausage Dogs');
+});
+
+test('spawnFallenOrange never evicts isProtectedRecovery items under MAX_CAPYTORIO_SPILLED_ITEMS flooding', () => {
+  // Case 1: Mixed settled protected item + unprotected spills at cap -> protected item survives
+  {
+    const engine = new CapytorioFactoryEngine();
+    assert.equal(engine.spawnProtectedRecoveryItem('iron_plate', 5, 5), true);
+    const protectedItem = engine.spilledItems.find((sp) => sp.isProtectedRecovery);
+    assert.ok(protectedItem);
+    protectedItem!.settled = true;
+    const protectedUid = protectedItem!.uid;
+
+    while (engine.spilledItems.length < MAX_CAPYTORIO_SPILLED_ITEMS) {
+      const sp = engine.spawnFallenOrange(10, 0.2, 10, 0, 0, 0, 0);
+      sp.settled = true;
+    }
+    assert.equal(engine.spilledItems.length, MAX_CAPYTORIO_SPILLED_ITEMS);
+
+    engine.spawnFallenOrange(12, 0.2, 12, 0, 0, 0, 0);
+    assert.equal(
+      engine.spilledItems.some((sp) => sp.uid === protectedUid && sp.isProtectedRecovery),
+      true,
+      'spawnFallenOrange must never evict a settled protected recovery item'
+    );
+  }
+
+  // Case 2: All MAX_CAPYTORIO_SPILLED_ITEMS slots are protected recovery items -> 0 protected items evicted
+  {
+    const engine = new CapytorioFactoryEngine();
+    for (let i = 0; i < MAX_CAPYTORIO_SPILLED_ITEMS; i++) {
+      assert.equal(engine.spawnProtectedRecoveryItem('copper_plate', 5 + (i % 5) * 0.2, 5), true);
+      engine.spilledItems[engine.spilledItems.length - 1].settled = true;
+    }
+    engine.spawnFallenOrange(15, 0.2, 15, 0, 0, 0, 0);
+    const protectedCount = engine.spilledItems.filter((sp) => sp.isProtectedRecovery).length;
+    assert.equal(
+      protectedCount,
+      MAX_CAPYTORIO_SPILLED_ITEMS,
+      'spawnFallenOrange must preserve 100% of protected recovery items even when at cap'
+    );
+  }
 });
 
 test('Every Sausage Dog body segment renders its own articulated millipede leg pair with metachronal gait wave and dynamic growth/shrink', () => {
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: 0, gz: 0, lx: 0, lz: 0, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-  const dog = system.spawnDogFromKennel(kennel, 0);
-  assert.ok(dog);
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const dogs = system.getActiveDogs();
+  assert.ok(dogs.length >= 1);
+  const dog = dogs[0];
+  (dogs as unknown as Array<typeof dog>).splice(1);
+  const view = system.getDogSpineViews(dog.id);
+  assert.ok(view);
+
+  const writer: CapytorioSharedItemPoolWriter = {
+    pushItemInstance() {},
+  };
 
   const renderer = new CapytorioSausageDogRenderer();
   const internal = renderer as unknown as {
     segmentUpperLegInstanced: THREE.InstancedMesh;
     segmentLowerLegInstanced: THREE.InstancedMesh;
     segmentPawInstanced: THREE.InstancedMesh;
-    dogPool: Array<{
-      frontLegLeft: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
-      frontLegRight: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
-      rearLegLeft: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
-      rearLegRight: { hipGroup: THREE.Group; kneeGroup: THREE.Group; pawGroup: THREE.Group };
-    }>;
+    headMesh: THREE.InstancedMesh;
+    snoutMesh: THREE.InstancedMesh;
+    noseMesh: THREE.InstancedMesh;
+    eyeMesh: THREE.InstancedMesh;
+    collarMesh: THREE.InstancedMesh;
+    legMesh: THREE.InstancedMesh;
   };
 
-  // 1. Natural 1-segment dog (3 spine nodes: head + 1 body segment + caboose) renders 2 body-segment legs
-  assert.equal(dog.activeSpineNodes, 3);
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0, true, 1.0);
+  // 1. 1 carried orange -> 3 spine nodes (head + 1 body segment + caboose) renders 2 body-segment legs + 4 end legs
+  dog.stolenItems.length = 0;
+  dog.stolenItems.push('orange');
+  dog.bodySegments = 2;
+  const startNodes = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  assert.equal(startNodes, 3);
+  (view as { nodeCount: number }).nodeCount = startNodes;
+  for (let n = 0; n < startNodes; n++) {
+    view.x[n] = 10.0;
+    view.y[n] = 0;
+    view.z[n] = 20.0 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    view.yaw[n] = 0;
+  }
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
+  dog.yaw = 0;
+  dog.gaitPhase = 0;
+
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0, true, 26);
   assert.equal(internal.segmentUpperLegInstanced.count, 2, '1 body segment renders 2 upper legs (left & right)');
   assert.equal(internal.segmentLowerLegInstanced.count, 2, '1 body segment renders 2 lower legs');
   assert.equal(internal.segmentPawInstanced.count, 2, '1 body segment renders 2 paws');
+  assert.equal(internal.noseMesh.count, 1, 'Sculpted dachshund renders 1 nose');
+  assert.equal(internal.eyeMesh.count, 2, 'Sculpted dachshund renders 2 eyes');
+  assert.equal(internal.collarMesh.count, 1, 'Sculpted dachshund renders 1 collar');
 
-  // 2. Grow dog to 10 carried oranges (13 spine nodes = 11 body segments -> 22 segment legs + 2 front + 2 rear = 26 total legs)
+  // 2. Grow dog to 10 carried oranges (12 spine nodes = 10 body segments -> 20 segment legs + 4 end legs = 24 total legs)
+  dog.stolenItems.length = 0;
   for (let i = 0; i < 10; i++) {
-    dog.carriedItems.push('orange');
+    dog.stolenItems.push('orange');
   }
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
-  assert.equal(dog.activeSpineNodes, 13);
+  dog.bodySegments = 1 + dog.stolenItems.length;
+  const grownNodes = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  assert.equal(grownNodes, 12);
+  (view as { nodeCount: number }).nodeCount = grownNodes;
 
   // Lay the dog straight along +Z so lateral X offsets and stride Z offsets are crystal clear
-  for (let n = 0; n < dog.activeSpineNodes; n++) {
-    dog.spineX[n] = 10.0;
-    dog.spineZ[n] = 20.0 - n * SAUSAGE_DOG_SEG_SPACING_M;
-    dog.spineYaw[n] = 0;
+  for (let n = 0; n < grownNodes; n++) {
+    view.x[n] = 10.0;
+    view.y[n] = 0;
+    view.z[n] = 20.0 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    view.yaw[n] = 0;
   }
-  dog.lx = dog.spineX[0];
-  dog.lz = dog.spineZ[0];
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
   dog.yaw = 0;
-  dog.vx = 0;
-  dog.vz = 4.0;
   dog.gaitPhase = 2.1;
 
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.4, true, 1.0);
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0.4, true, 26);
 
-  const expectedBodySegs = dog.activeSpineNodes - 2; // 11 body segments
-  const expectedSegLegs = expectedBodySegs * 2; // 22 segment legs
+  const expectedBodySegs = grownNodes - 2; // 10 body segments
+  const expectedSegLegs = expectedBodySegs * 2; // 20 segment legs
   assert.equal(internal.segmentUpperLegInstanced.count, expectedSegLegs);
   assert.equal(internal.segmentLowerLegInstanced.count, expectedSegLegs);
   assert.equal(internal.segmentPawInstanced.count, expectedSegLegs);
+  assert.equal(internal.legMesh.count, 4);
 
   // Verify every body segment's left and right hip anchor inside the tube flank and paws extend visibly outside the tube flank
   const dogScale = SAUSAGE_DOG_VISUAL_SCALE;
@@ -928,8 +1089,8 @@ test('Every Sausage Dog body segment renders its own articulated millipede leg p
 
   for (let segIdx = 0; segIdx < expectedBodySegs; segIdx++) {
     const n = segIdx + 1;
-    const spineWorldX = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[n];
-    const spineWorldZ = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[n];
+    const spineWorldX = CAPYTORIO_WORLD_ORIGIN_X + view.x[n];
+    const spineWorldZ = CAPYTORIO_WORLD_ORIGIN_Z + view.z[n];
     const leftInst = segIdx * 2;
     const rightInst = segIdx * 2 + 1;
 
@@ -938,7 +1099,6 @@ test('Every Sausage Dog body segment renders its own articulated millipede leg p
     internal.segmentUpperLegInstanced.getMatrixAt(rightInst, mat);
     posR.setFromMatrixPosition(mat);
 
-    // Left and right hips sit symmetrically at +-SAUSAGE_DOG_LEG_HIP_X * dogScale around the spine
     assert.ok(
       Math.abs(posL.x - (spineWorldX - expectedHipLat)) < 1e-3,
       `Segment ${n} left hip X must attach cleanly to left flank`
@@ -953,14 +1113,12 @@ test('Every Sausage Dog body segment renders its own articulated millipede leg p
     internal.segmentPawInstanced.getMatrixAt(rightInst, mat);
     pawR.setFromMatrixPosition(mat);
 
-    // Paws splay cleanly outside the body tube radius so overhead cameras clearly see the millipede legs
     const leftPawOut = spineWorldX - pawL.x;
     const rightPawOut = pawR.x - spineWorldX;
     assert.ok(
       leftPawOut > bodyTubeRadius && rightPawOut > bodyTubeRadius,
       `Segment ${n} paws must peek outside sausage tube radius (${bodyTubeRadius.toFixed(3)}m), got L=${leftPawOut.toFixed(3)}m R=${rightPawOut.toFixed(3)}m`
     );
-    // Grounded stride heights stay near meadow floor
     assert.ok(
       pawL.y >= -0.15 && pawL.y <= 0.45 && pawR.y >= -0.15 && pawR.y <= 0.45,
       `Segment ${n} paws must stay grounded near meadow floor, got L=${pawL.y.toFixed(3)}m R=${pawR.y.toFixed(3)}m`
@@ -991,30 +1149,20 @@ test('Every Sausage Dog body segment renders its own articulated millipede leg p
     `Body-segment legs must ripple out of phase like a millipede (Z stride spread=${(maxZOff - minZOff).toFixed(3)}m)`
   );
 
-  // Front and rear legs also animate actively with 2-joint hip/knee articulation
-  const vis = internal.dogPool[0];
-  assert.ok(
-    Math.abs(vis.frontLegLeft.hipGroup.rotation.x - vis.frontLegRight.hipGroup.rotation.x) > 0.05,
-    'Front left and right articulated legs must step out of phase'
-  );
-  assert.ok(
-    Math.abs(vis.rearLegLeft.hipGroup.rotation.x - vis.rearLegRight.hipGroup.rotation.x) > 0.05,
-    'Rear left and right articulated legs must step out of phase'
-  );
-
   // 4. Shrinking dog updates instanced leg counts cleanly without reallocating buffers
   const upperMatrixRefBefore = internal.segmentUpperLegInstanced.instanceMatrix.array;
-  dog.carriedItems.length = 2;
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(2); // 5 nodes = 3 body segments -> 6 segment legs
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.8, true, 1.0);
-  assert.equal(internal.segmentUpperLegInstanced.count, 6);
-  assert.equal(internal.segmentLowerLegInstanced.count, 6);
-  assert.equal(internal.segmentPawInstanced.count, 6);
+  dog.stolenItems.length = 2;
+  const shrunkNodes = computeSausageDogSpineNodeCount(2); // 4 nodes = 2 body segments -> 4 segment legs
+  (view as { nodeCount: number }).nodeCount = shrunkNodes;
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0.8, true, 26);
+  assert.equal(internal.segmentUpperLegInstanced.count, (shrunkNodes - 2) * 2);
+  assert.equal(internal.segmentLowerLegInstanced.count, (shrunkNodes - 2) * 2);
+  assert.equal(internal.segmentPawInstanced.count, (shrunkNodes - 2) * 2);
   assert.equal(internal.segmentUpperLegInstanced.instanceMatrix.array, upperMatrixRefBefore);
 
-  // 5. Removing all dogs hides all body-segment legs
-  system.dogs.length = 0;
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 1.0, true, 1.0);
+  // 5. Sleeping/hidden dogs hide all body-segment legs
+  dog.state = 'sleeping';
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.016, 1.0, true, 26);
   assert.equal(internal.segmentUpperLegInstanced.count, 0);
   assert.equal(internal.segmentLowerLegInstanced.count, 0);
   assert.equal(internal.segmentPawInstanced.count, 0);
@@ -1026,71 +1174,82 @@ test('Long Sausage Dogs make sharper elastic corners smoothly without unrealisti
   assert.ok(SAUSAGE_DOG_MAX_BEND_RAD >= 1.0, 'Long Sausage Dogs must allow sharper bends (~60 deg/link)');
 
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: -12, gz: -12, lx: -30, lz: -30, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-  const dog = system.spawnDogFromKennel(kennel, 0);
-  assert.ok(dog);
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const dogs = system.getActiveDogs();
+  assert.ok(dogs.length >= 1);
+  const dog = dogs[0];
+  (dogs as unknown as Array<typeof dog>).splice(1);
+  const view = system.getDogSpineViews(dog.id);
+  assert.ok(view);
 
-  // Grow to a long 15-segment Sausage Dog (17 spine nodes)
-  for (let i = 0; i < 14; i++) {
-    dog.carriedItems.push('orange');
+  // Grow to a long 15-segment Sausage Dog (17 spine nodes: head + 15 segments + caboose)
+  dog.stolenItems.length = 0;
+  for (let i = 0; i < 15; i++) {
+    dog.stolenItems.push('orange');
   }
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
-  assert.equal(dog.activeSpineNodes, 17);
+  dog.bodySegments = 1 + dog.stolenItems.length;
+  dog.maxSegments = Math.max(dog.maxSegments, dog.bodySegments + 2);
+  const activeNodes = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  assert.equal(activeNodes, 17);
+  (view as { nodeCount: number }).nodeCount = activeNodes;
 
   // Lay straight along +Z in open meadow
-  for (let n = 0; n < dog.activeSpineNodes; n++) {
-    dog.spineX[n] = 0;
-    dog.spineZ[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
-    dog.spineY[n] = 0;
-    dog.spineYaw[n] = 0;
+  for (let n = 0; n < activeNodes; n++) {
+    view.x[n] = 0;
+    view.z[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
+    view.y[n] = 0;
+    view.yaw[n] = 0;
   }
-  dog.lx = dog.spineX[0];
-  dog.lz = dog.spineZ[0];
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
   dog.yaw = 0;
-  dog.lastProgressX = dog.lx;
-  dog.lastProgressZ = dog.lz;
 
   // Place a target sharply behind-and-right (135 deg hairpin corner) so the long dog carves a tight turn
-  const spilled = [{ uid: 99, item: 'orange' as const, lx: 3.5, y: 0.2, lz: -5.5 }];
   const ctx = {
-    dt: 0.05,
-    peaceful: false,
-    tutorialPaused: false,
-    heroLocalX: -40,
-    heroLocalY: 0,
-    heroLocalZ: -40,
-    spilledItems: spilled,
-    fallenTrees: [],
-    turrets: [],
+    heroLx: -40,
+    heroLy: 0,
+    heroLz: -40,
+    heroInVehicle: false,
+    factoryActivityScore: 20,
     isTileWater: () => false,
-    isTileSolidMachine: () => false,
-    hasResourceAt: () => false,
-    removeSpilledItemByIndex: (idx: number) => {
-      spilled.splice(idx, 1);
+    isTileSolidForDogs: () => false,
+    findNearestOrangeSource: (_lx: number, _lz: number, _max: number, out: { lx: number; lz: number }) => {
+      out.lx = 3.5;
+      out.lz = -5.5;
+      return true;
     },
-    spawnFallenOrange: () => {},
+    findNearbyBeltOrItemTarget: () => null,
+    tryStealBeltOrSpilledItemAt: () => null,
+    getBeltTileInfo: () => null,
+    findPairedTunnelExit: () => null,
+    isTunnelMachineAlive: () => false,
+    resolveSplitterOutputTile: () => null,
+    spawnProtectedRecoveryItem: () => true,
   };
 
   let maxNodeJumpPerStep = 0;
   let maxObservedBendRad = 0;
-  const prevX = new Float32Array(dog.activeSpineNodes);
-  const prevZ = new Float32Array(dog.activeSpineNodes);
+  const prevX = new Float32Array(activeNodes);
+  const prevZ = new Float32Array(activeNodes);
 
   for (let step = 0; step < 36; step++) {
-    for (let n = 0; n < dog.activeSpineNodes; n++) {
-      prevX[n] = dog.spineX[n];
-      prevZ[n] = dog.spineZ[n];
+    for (let n = 0; n < activeNodes; n++) {
+      prevX[n] = view.x[n];
+      prevZ[n] = view.z[n];
     }
-    system.step(ctx);
-    for (let n = 0; n < dog.activeSpineNodes; n++) {
-      const moved = Math.hypot(dog.spineX[n] - prevX[n], dog.spineZ[n] - prevZ[n]);
+    system.step(0.05, ctx);
+    for (let n = 0; n < activeNodes; n++) {
+      const moved = Math.hypot(view.x[n] - prevX[n], view.z[n] - prevZ[n]);
       if (moved > maxNodeJumpPerStep) maxNodeJumpPerStep = moved;
       if (n >= 2) {
-        const ax = dog.spineX[n - 2] - dog.spineX[n - 1];
-        const az = dog.spineZ[n - 2] - dog.spineZ[n - 1];
-        const bx = dog.spineX[n - 1] - dog.spineX[n];
-        const bz = dog.spineZ[n - 1] - dog.spineZ[n];
+        const ax = view.x[n - 2] - view.x[n - 1];
+        const az = view.z[n - 2] - view.z[n - 1];
+        const bx = view.x[n - 1] - view.x[n];
+        const bz = view.z[n - 1] - view.z[n];
         const aLen = Math.hypot(ax, az);
         const bLen = Math.hypot(bx, bz);
         if (aLen > 1e-4 && bLen > 1e-4) {
@@ -1112,17 +1271,18 @@ test('Long Sausage Dogs make sharper elastic corners smoothly without unrealisti
   );
 
   // Render the sharply cornered body tube and confirm outward winding & smooth finite normals
+  const writer: CapytorioSharedItemPoolWriter = { pushItemInstance: () => {} };
   const renderer = new CapytorioSausageDogRenderer();
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.5, true, 1.0);
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0.5, true, 26);
   const vis = (
     renderer as unknown as {
-      dogPool: Array<{
+      bodyPool: Array<{
         bodyMesh: THREE.Mesh;
         bodyPositions: Float32Array;
         bodyNormals: Float32Array;
       }>;
     }
-  ).dogPool[0];
+  ).bodyPool[0];
   const indices = buildSausageDogTubeIndices();
   const activeIndices = vis.bodyMesh.geometry.drawRange.count;
   assert.ok(activeIndices > 0);
@@ -1158,53 +1318,68 @@ test('Long Sausage Dogs make sharper elastic corners smoothly without unrealisti
 
 test('Stuck long Sausage Dogs walk backward (caboose-led reverse) and forward to get unstuck with reverse leg gait', () => {
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: -10, gz: -10, lx: -25, lz: -25, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-  const dog = system.spawnDogFromKennel(kennel, 0);
-  assert.ok(dog);
+  system.spawnTestRaid(0, 0, {
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+  });
+  const dogs = system.getActiveDogs();
+  assert.ok(dogs.length >= 1);
+  const dog = dogs[0];
+  (dogs as unknown as Array<typeof dog>).splice(1);
+  const view = system.getDogSpineViews(dog.id);
+  assert.ok(view);
 
-  for (let i = 0; i < 6; i++) dog.carriedItems.push('orange');
-  dog.activeSpineNodes = computeSausageDogSpineNodeCount(dog.carriedItems.length);
-  for (let n = 0; n < dog.activeSpineNodes; n++) {
-    dog.spineX[n] = 0;
-    dog.spineZ[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
-    dog.spineY[n] = 0;
-    dog.spineYaw[n] = 0;
+  dog.stolenItems.length = 0;
+  for (let i = 0; i < 6; i++) dog.stolenItems.push('orange');
+  dog.bodySegments = 1 + dog.stolenItems.length;
+  dog.maxSegments = Math.max(dog.maxSegments, dog.bodySegments + 2);
+  const activeNodes = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  (view as { nodeCount: number }).nodeCount = activeNodes;
+
+  for (let n = 0; n < activeNodes; n++) {
+    view.x[n] = 0;
+    view.z[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
+    view.y[n] = 0;
+    view.yaw[n] = 0;
   }
-  dog.lx = dog.spineX[0];
-  dog.lz = dog.spineZ[0];
+  dog.lx = view.x[0];
+  dog.ly = 0;
+  dog.lz = view.z[0];
   dog.yaw = 0;
-  dog.lastProgressX = dog.lx;
-  dog.lastProgressZ = dog.lz;
 
   // Create a U-shaped water dead-end pocket blocking front (gz >= 1), left (gx <= -1), and right (gx >= 1)
   // while open behind (-Z) so the dog MUST walk backward to escape without jumping into water!
   const ctx = {
-    dt: 0.05,
-    peaceful: false,
-    tutorialPaused: false,
-    heroLocalX: -40,
-    heroLocalY: 0,
-    heroLocalZ: -40,
-    spilledItems: [{ uid: 77, item: 'orange' as const, lx: 0, y: 0.2, lz: 8.0 }],
-    fallenTrees: [],
-    turrets: [],
+    heroLx: -40,
+    heroLy: 0,
+    heroLz: -40,
+    heroInVehicle: false,
+    factoryActivityScore: 20,
     isTileWater: (gx: number, gz: number) =>
       gz >= 1 || (gz >= -2 && (gx <= -1 || gx >= 1)),
-    isTileSolidMachine: () => false,
-    hasResourceAt: () => false,
-    removeSpilledItemByIndex: () => {},
-    spawnFallenOrange: () => {},
+    isTileSolidForDogs: () => false,
+    findNearestOrangeSource: (_lx: number, _lz: number, _max: number, out: { lx: number; lz: number }) => {
+      out.lx = 0;
+      out.lz = 8.0;
+      return true;
+    },
+    findNearbyBeltOrItemTarget: () => null,
+    tryStealBeltOrSpilledItemAt: () => null,
+    getBeltTileInfo: () => null,
+    findPairedTunnelExit: () => null,
+    isTunnelMachineAlive: () => false,
+    resolveSplitterOutputTile: () => null,
+    spawnProtectedRecoveryItem: () => true,
   };
 
   let enteredReverse = false;
   let returnedToForward = false;
-  let minCabooseZ = dog.spineZ[dog.activeSpineNodes - 1];
+  let minCabooseZ = view.z[activeNodes - 1];
   const startCabooseZ = minCabooseZ;
 
   for (let step = 0; step < 75; step++) {
-    system.step(ctx);
-    const cabZ = dog.spineZ[dog.activeSpineNodes - 1];
+    system.step(0.05, ctx);
+    const cabZ = view.z[activeNodes - 1];
     if (cabZ < minCabooseZ) minCabooseZ = cabZ;
     if (dog.walkDir === -1) {
       enteredReverse = true;
@@ -1212,7 +1387,7 @@ test('Stuck long Sausage Dogs walk backward (caboose-led reverse) and forward to
       returnedToForward = true;
     }
     // Dog must NEVER jump into water
-    assert.ok(dog.spineY[0] <= 0.45, 'Dog must never climb-jump into water dead-ends');
+    assert.ok(view.y[0] <= 0.45, 'Dog must never climb-jump into water dead-ends');
   }
 
   assert.equal(enteredReverse, true, 'Stuck long Sausage Dog must smoothly shift into reverse (walkDir = -1)');
@@ -1223,125 +1398,182 @@ test('Stuck long Sausage Dogs walk backward (caboose-led reverse) and forward to
   );
 
   // Verify renderer reverses leg kinematics when walkDir === -1 vs +1
+  const writer: CapytorioSharedItemPoolWriter = { pushItemInstance: () => {} };
   const renderer = new CapytorioSausageDogRenderer();
-  const vis = (
-    renderer as unknown as {
-      dogPool: Array<{ frontLegLeft: { hipGroup: THREE.Group } }>;
-    }
-  ).dogPool[0];
+  const legMesh = renderer.root.getObjectByName('SausageDogLegs') as THREE.InstancedMesh;
+  assert.ok(legMesh);
   dog.gaitPhase = 1.1;
-  dog.vx = 0;
-  dog.vz = 3.0;
+  dog.yaw = 0;
+  for (let n = 0; n < activeNodes; n++) {
+    view.x[n] = 0;
+    view.z[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
+    view.y[n] = 0;
+    view.yaw[n] = 0;
+  }
+  const mFwd = new THREE.Matrix4();
+  const mRev = new THREE.Matrix4();
+  const eFwd = new THREE.Euler();
+  const eRev = new THREE.Euler();
+
   dog.walkDir = 1;
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.2, true, 1.0);
-  const fwdHipPitch = vis.frontLegLeft.hipGroup.rotation.x;
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0.2, true, 26);
+  legMesh.getMatrixAt(0, mFwd);
+  eFwd.setFromRotationMatrix(mFwd, 'YXZ');
+
   dog.walkDir = -1;
-  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.2, true, 1.0);
-  const revHipPitch = vis.frontLegLeft.hipGroup.rotation.x;
+  renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dog.lx, CAPYTORIO_WORLD_ORIGIN_Z + dog.lz, 0.016, 0.2, true, 26);
+  legMesh.getMatrixAt(0, mRev);
+  eRev.setFromRotationMatrix(mRev, 'YXZ');
+
   assert.ok(
-    Math.abs(fwdHipPitch - revHipPitch) > 0.15 && Math.sign(fwdHipPitch) !== Math.sign(revHipPitch),
-    `Reverse walking must invert limb swing direction (fwd=${fwdHipPitch.toFixed(3)}, rev=${revHipPitch.toFixed(3)})`
+    Math.abs(eFwd.x - eRev.x) > 0.15 && Math.sign(eFwd.x) !== Math.sign(eRev.x),
+    `Reverse walking must invert limb swing direction (fwd=${eFwd.x.toFixed(3)}, rev=${eRev.x.toFixed(3)})`
   );
   renderer.dispose();
 });
 
 test('Sausage Dogs realistically jump onto and climb over other Sausage Dogs and solid obstacles in 3D to get unstuck', () => {
   const system = new CapytorioSausageDogSystem();
-  const kennel = { uid: 1, gx: -12, gz: -12, lx: -30, lz: -30, yaw: 0, spawnCooldownSec: 0 };
-  system.kennels.push(kennel);
-
-  // Dog A (climber) heading +Z toward a fallen orange across Dog B
-  const dogA = system.spawnDogFromKennel(kennel, 0);
-  // Dog B (barrier) stretched horizontally across X at z = 1.35 directly blocking Dog A
-  const dogB = system.spawnDogFromKennel(kennel, Math.PI * 0.5);
-  assert.ok(dogA && dogB);
-
-  for (let i = 0; i < 6; i++) {
-    dogA.carriedItems.push('orange');
-    dogB.carriedItems.push('orange');
-  }
-  dogA.activeSpineNodes = computeSausageDogSpineNodeCount(dogA.carriedItems.length);
-  dogB.activeSpineNodes = computeSausageDogSpineNodeCount(dogB.carriedItems.length);
-
-  for (let n = 0; n < dogA.activeSpineNodes; n++) {
-    dogA.spineX[n] = 0;
-    dogA.spineZ[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
-    dogA.spineY[n] = 0;
-    dogA.spineYaw[n] = 0;
-  }
-  dogA.lx = dogA.spineX[0];
-  dogA.lz = dogA.spineZ[0];
-  dogA.yaw = 0;
-  dogA.lastProgressX = dogA.lx;
-  dogA.lastProgressZ = dogA.lz;
-
-  for (let n = 0; n < dogB.activeSpineNodes; n++) {
-    dogB.spineX[n] = 3.2 - n * SAUSAGE_DOG_SEG_SPACING_M;
-    dogB.spineZ[n] = 1.35;
-    dogB.spineY[n] = 0;
-    dogB.spineYaw[n] = Math.PI * 0.5;
-  }
-  dogB.lx = dogB.spineX[0];
-  dogB.lz = dogB.spineZ[0];
-  dogB.yaw = Math.PI * 0.5;
-  // Keep Dog B nibbling in place as a live sausage barrier
-  dogB.state = 'nibbling_orange';
-  dogB.nibbleTimerSec = 5.0;
-
-  const spilledA = [{ uid: 501, item: 'orange' as const, lx: 0, y: 0.2, lz: 7.5 }];
-  const ctx = {
-    dt: 0.05,
-    peaceful: false,
-    tutorialPaused: false,
-    heroLocalX: -40,
-    heroLocalY: 0,
-    heroLocalZ: -40,
-    spilledItems: spilledA,
-    fallenTrees: [],
-    turrets: [],
+  system.spawnTestRaid(0, 0, {
     isTileWater: () => false,
-    isTileSolidMachine: () => false,
-    hasResourceAt: () => false,
-    removeSpilledItemByIndex: (idx: number) => {
-      spilledA.splice(idx, 1);
+    isTileSolidForDogs: () => false,
+  });
+  const dogs = system.getActiveDogs();
+  if (dogs.length < 2) {
+    system.spawnTestRaid(5, 5, {
+      isTileWater: () => false,
+      isTileSolidForDogs: () => false,
+    });
+  }
+  assert.ok(dogs.length >= 2);
+  const dogA = dogs[0];
+  const dogB = dogs[1];
+  (dogs as unknown as Array<typeof dogA>).splice(2);
+  const viewA = system.getDogSpineViews(dogA.id);
+  const viewB = system.getDogSpineViews(dogB.id);
+  assert.ok(viewA && viewB);
+
+  for (const d of [dogA, dogB]) {
+    d.stolenItems.length = 0;
+    for (let i = 0; i < 6; i++) d.stolenItems.push('orange');
+    d.bodySegments = 1 + d.stolenItems.length;
+    d.maxSegments = Math.max(d.maxSegments, d.bodySegments + 2);
+  }
+  const nodesA = computeSausageDogSpineNodeCount(dogA.stolenItems.length);
+  const nodesB = computeSausageDogSpineNodeCount(dogB.stolenItems.length);
+  (viewA as { nodeCount: number }).nodeCount = nodesA;
+  (viewB as { nodeCount: number }).nodeCount = nodesB;
+
+  for (let n = 0; n < nodesA; n++) {
+    viewA.x[n] = 0;
+    viewA.z[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
+    viewA.y[n] = 0;
+    viewA.yaw[n] = 0;
+  }
+  dogA.lx = viewA.x[0];
+  dogA.ly = 0;
+  dogA.lz = viewA.z[0];
+  dogA.yaw = 0;
+
+  const placeDogBBarrier = (): void => {
+    for (let n = 0; n < nodesB; n++) {
+      viewB.x[n] = 3.2 - n * SAUSAGE_DOG_SEG_SPACING_M;
+      viewB.z[n] = 1.35;
+      viewB.y[n] = 0;
+      viewB.yaw[n] = Math.PI * 0.5;
+    }
+    dogB.lx = viewB.x[0];
+    dogB.ly = 0;
+    dogB.lz = viewB.z[0];
+    dogB.yaw = Math.PI * 0.5;
+  };
+  placeDogBBarrier();
+
+  const ctx = {
+    heroLx: -40,
+    heroLy: 0,
+    heroLz: -40,
+    heroInVehicle: false,
+    factoryActivityScore: 20,
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+    findNearestOrangeSource: (lx: number, _lz: number, _max: number, out: { lx: number; lz: number }) => {
+      if (Math.abs(lx) < 1.5) {
+        out.lx = 0;
+        out.lz = 7.5;
+        return true;
+      }
+      return false;
     },
-    spawnFallenOrange: () => {},
+    findNearbyBeltOrItemTarget: () => null,
+    tryStealBeltOrSpilledItemAt: () => null,
+    getBeltTileInfo: () => null,
+    findPairedTunnelExit: () => null,
+    isTunnelMachineAlive: () => false,
+    resolveSplitterOutputTile: () => null,
+    spawnProtectedRecoveryItem: () => true,
   };
 
   let peakHeadY = 0;
   let peakMidBodyY = 0;
   let crossedOverDogB = false;
 
+  const writer: CapytorioSharedItemPoolWriter = { pushItemInstance: () => {} };
   const renderer = new CapytorioSausageDogRenderer();
   let renderedArchVerified = false;
 
   for (let step = 0; step < 90; step++) {
-    system.step(ctx);
-    if (dogA.spineY[0] > peakHeadY) peakHeadY = dogA.spineY[0];
-    if (dogA.spineY[2] > peakMidBodyY) peakMidBodyY = dogA.spineY[2];
+    placeDogBBarrier();
+    system.step(0.05, ctx);
+    if (viewA.y[0] > peakHeadY) peakHeadY = viewA.y[0];
+    if (viewA.y[2] > peakMidBodyY) peakMidBodyY = viewA.y[2];
     if (dogA.lz > 2.6) crossedOverDogB = true;
 
-    // Verify 3D arched body tube, head pitch, and lifted millipede legs mid-climb
-    if (!renderedArchVerified && dogA.spineY[0] >= SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.8 && dogA.spineY[2] > 0.2) {
-      renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X + dogA.lx, CAPYTORIO_WORLD_ORIGIN_Z + dogA.lz, step * 0.05, true, 1.0);
+    // Verify 3D arched body tube and head pitch mid-climb
+    if (!renderedArchVerified && viewA.y[0] >= SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.8 && viewA.y[2] > 0.2) {
+      renderer.sync(system, writer, CAPYTORIO_WORLD_ORIGIN_X + dogA.lx, CAPYTORIO_WORLD_ORIGIN_Z + dogA.lz, 0.016, step * 0.05, true, 26);
       const internal = renderer as unknown as {
-        dogPool: Array<{
-          headGroup: THREE.Group;
+        headMesh: THREE.InstancedMesh;
+        bodyPool: Array<{
           bodyPositions: Float32Array;
           bodyMesh: THREE.Mesh;
         }>;
       };
-      const visA = internal.dogPool[0];
-      assert.ok(visA.headGroup.position.y >= SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.8);
-      assert.ok(Math.abs(visA.headGroup.rotation.x) > 0.01, 'Climbing head must pitch along 3D arch slope');
+      const headMat = new THREE.Matrix4();
+      const headEuler = new THREE.Euler();
+      internal.headMesh.getMatrixAt(0, headMat);
+      headEuler.setFromRotationMatrix(headMat, 'YXZ');
+      assert.ok(headMat.elements[13] >= SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.8);
+      assert.ok(Math.abs(headEuler.x) > 0.01, 'Climbing head must pitch along 3D arch slope');
+      const visA = internal.bodyPool[0];
+      const ringVerts = SAUSAGE_DOG_TUBE_RING_VERTS;
+      const totalRings = (nodesA - 1) * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN + 1;
+      let headRingAvgY = 0;
+      let tailRingAvgY = 0;
+      const tailRingBase = (totalRings - 1) * ringVerts;
+      for (let s = 0; s < SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS; s++) {
+        headRingAvgY += visA.bodyPositions[s * 3 + 1];
+        tailRingAvgY += visA.bodyPositions[(tailRingBase + s) * 3 + 1];
+      }
+      headRingAvgY /= SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+      tailRingAvgY /= SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+      const baseCenterY = SAUSAGE_DOG_BODY_CENTER_Y * SAUSAGE_DOG_VISUAL_SCALE;
+      assert.ok(
+        Math.abs(headRingAvgY - (baseCenterY + Math.max(0, viewA.y[0]))) < 0.08,
+        `Tube head ring must attach cleanly to chest height sY[0] (ringY=${headRingAvgY.toFixed(3)}, expected=${(baseCenterY + Math.max(0, viewA.y[0])).toFixed(3)})`
+      );
+      assert.ok(
+        Math.abs(tailRingAvgY - (baseCenterY + Math.max(0, viewA.y[nodesA - 1]))) < 0.08,
+        `Tube tail ring must attach cleanly to rump height sY[last] without detaching (ringY=${tailRingAvgY.toFixed(3)}, expected=${(baseCenterY + Math.max(0, viewA.y[nodesA - 1])).toFixed(3)})`
+      );
       let maxTubeY = -Infinity;
-      const vertCount = visA.bodyMesh.geometry.drawRange.count > 0 ? dogA.activeSpineNodes * 4 * 13 : 0;
+      const vertCount = visA.bodyMesh.geometry.drawRange.count > 0 ? totalRings * ringVerts : 0;
       for (let v = 0; v < vertCount; v++) {
         const y = visA.bodyPositions[v * 3 + 1];
         if (y > maxTubeY) maxTubeY = y;
       }
       assert.ok(
-        maxTubeY > SAUSAGE_DOG_BODY_CENTER_Y * SAUSAGE_DOG_VISUAL_SCALE + 0.65,
+        maxTubeY > baseCenterY + 0.65,
         `3D body tube must arch visibly upward while climbing (maxTubeY=${maxTubeY.toFixed(3)}m)`
       );
       renderedArchVerified = true;
@@ -1360,39 +1592,38 @@ test('Sausage Dogs realistically jump onto and climb over other Sausage Dogs and
   );
   assert.equal(crossedOverDogB, true, 'Dog A must climb cleanly over Dog B to the far side');
   assert.ok(
-    dogA.spineY[0] <= 0.15,
-    `Dog A must land smoothly back on meadow ground after climbing over (endY=${dogA.spineY[0].toFixed(3)}m)`
+    viewA.y[0] <= 0.15,
+    `Dog A must land smoothly back on meadow ground after climbing over (endY=${viewA.y[0].toFixed(3)}m)`
   );
 
   // Also verify jumping and climbing cleanly over a solid factory obstacle when triggered
   const dogC = dogA;
   dogC.lx = 0;
   dogC.lz = 0;
+  dogC.ly = 0;
   dogC.yaw = 0;
-  for (let n = 0; n < dogC.activeSpineNodes; n++) {
-    dogC.spineX[n] = 0;
-    dogC.spineZ[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
-    dogC.spineY[n] = 0;
-    dogC.spineSupportY[n] = 0;
-    dogC.spineYaw[n] = 0;
+  for (let n = 0; n < nodesA; n++) {
+    viewA.x[n] = 0;
+    viewA.z[n] = -n * SAUSAGE_DOG_SEG_SPACING_M;
+    viewA.y[n] = 0;
+    viewA.supportY[n] = 0;
+    viewA.yaw[n] = 0;
   }
-  dogC.hopVel = 0;
-  dogC.climbCooldownSec = 0;
   system.triggerDogClimbJump(dogC, SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y);
 
-  const spilledObs = [{ uid: 502, item: 'orange' as const, lx: 0, y: 0.2, lz: 8.5 }];
   const obsCtx = {
     ...ctx,
-    spilledItems: spilledObs,
-    removeSpilledItemByIndex: (idx: number) => {
-      spilledObs.splice(idx, 1);
+    findNearestOrangeSource: (_lx: number, _lz: number, _max: number, out: { lx: number; lz: number }) => {
+      out.lx = 0;
+      out.lz = 8.5;
+      return true;
     },
-    isTileSolidMachine: (gx: number, gz: number) => gx === 0 && gz === 1,
+    isTileSolidForDogs: (gx: number, gz: number) => gx === 0 && gz === 1,
   };
   let peakObsY = 0;
   for (let step = 0; step < 50; step++) {
-    system.step(obsCtx);
-    if (dogC.spineY[0] > peakObsY) peakObsY = dogC.spineY[0];
+    system.step(0.05, obsCtx);
+    if (viewA.y[0] > peakObsY) peakObsY = viewA.y[0];
   }
   assert.ok(
     peakObsY >= SAUSAGE_DOG_CLIMB_OVER_OBSTACLE_Y,

@@ -7,11 +7,19 @@ import {
   AudioMixerSettings,
   CapytorioPlacementSoundProfile,
   DEFAULT_AUDIO_MIXER_SETTINGS,
+  TurretPopKind,
   UiClickKind,
+  VehicleHornKind,
   canTriggerVoice,
   computeAmbientPhrasePlan,
   computeCapytorioAmbientMix,
   computeCosmicDroneMix,
+  computeDogBoopShooParams,
+  computeDogTunnelWhooshParams,
+  computeDogYipParams,
+  computeTrainWhistleParams,
+  computeTurretPopParams,
+  computeVehicleHornParams,
   humanizePitch,
   normalizeAudioMixerSettings,
   selectCapytorioPlacementProfile,
@@ -57,6 +65,12 @@ class CapyAudioService {
   private lastCapytorioPlaceMs: number = 0;
   private lastCapytorioUiMs: number = 0;
   private lastCapytorioMineMs: number = 0;
+  private lastTrainWhistleMs: number = 0;
+  private lastVehicleHornMs: number = 0;
+  private lastTurretPopMs: number = 0;
+  private lastDogYipMs: number = 0;
+  private lastDogBoopMs: number = 0;
+  private lastDogTunnelMs: number = 0;
   private voiceStepCounter: number = 0;
 
   // Continuous mode drones (smoothly crossfaded, lazily created on gesture)
@@ -2138,6 +2152,257 @@ class CapyAudioService {
     } else {
       this.playUiClick('tap');
     }
+  }
+
+  // Warm dual-tone steam locomotive whistle (cooldown-gated, SFX bus routed)
+  public playTrainWhistle(): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastTrainWhistleMs, now, 420)) return;
+    this.lastTrainWhistleMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeTrainWhistleParams(this.nextStep());
+    const t = this.ctx.currentTime;
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    oscA.type = 'triangle';
+    oscA.frequency.setValueAtTime(p.freqAHz, t);
+    oscA.frequency.linearRampToValueAtTime(p.freqAHz * 1.02, t + p.durationSec * 0.7);
+
+    oscB.type = 'sine';
+    oscB.frequency.setValueAtTime(p.freqBHz, t);
+    oscB.frequency.linearRampToValueAtTime(p.freqBHz * 1.015, t + p.durationSec * 0.7);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1650, t);
+    lp.Q.value = 0.9;
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(p.peakGain, t + 0.035);
+    gain.gain.setValueAtTime(p.peakGain * 0.85, t + p.durationSec * 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    oscA.connect(lp);
+    oscB.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    if (this.reverbInput) gain.connect(this.reverbInput);
+
+    oscA.start(t);
+    oscB.start(t);
+    oscA.stop(t + p.durationSec + 0.02);
+    oscB.stop(t + p.durationSec + 0.02);
+  }
+
+  // Distinct Car / Tank / Spidertron boarding & warning horn
+  public playVehicleHorn(kind: VehicleHornKind = 'car'): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastVehicleHornMs, now, 220)) return;
+    this.lastVehicleHornMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeVehicleHornParams(kind, this.nextStep());
+    const t = this.ctx.currentTime;
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    oscA.type = kind === 'tank' ? 'sawtooth' : 'triangle';
+    oscA.frequency.setValueAtTime(p.freqAHz, t);
+    oscB.type = 'triangle';
+    oscB.frequency.setValueAtTime(p.freqBHz, t);
+    if (kind === 'spidertron') {
+      oscA.frequency.exponentialRampToValueAtTime(p.freqAHz * 1.18, t + p.durationSec);
+      oscB.frequency.exponentialRampToValueAtTime(p.freqBHz * 1.18, t + p.durationSec);
+    }
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(p.filterHz, t);
+    lp.Q.value = 0.8;
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(p.peakGain, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    oscA.connect(lp);
+    oscB.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    if (this.reverbInput) gain.connect(this.reverbInput);
+
+    oscA.start(t);
+    oscB.start(t);
+    oscA.stop(t + p.durationSec + 0.02);
+    oscB.stop(t + p.durationSec + 0.02);
+  }
+
+  // Non-fatiguing turret & vehicle weapon foley (gun pop, laser chirp, flame burst, shell thump)
+  public playTurretPop(kind: TurretPopKind = 'physical'): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastTurretPopMs, now, 75)) return;
+    this.lastTurretPopMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeTurretPopParams(kind, this.nextStep());
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = kind === 'laser' ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(p.startHz, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, p.endHz), t + p.durationSec);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(p.filterHz, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(p.peakGain, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + p.durationSec + 0.015);
+
+    if (p.noiseGain > 0 && this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(p.filterHz, t);
+      bp.Q.value = kind === 'fire' ? 1.1 : 1.7;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t);
+      nGain.gain.linearRampToValueAtTime(p.noiseGain, t + 0.008);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dry);
+      src.start(t, (this.voiceStepCounter * 0.07) % 0.3, p.durationSec + 0.02);
+    }
+  }
+
+  // Playful Meadow Sausage Dog puppy yip
+  public playDogYip(): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastDogYipMs, now, 180)) return;
+    this.lastDogYipMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeDogYipParams(this.nextStep());
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(p.startHz, t);
+    osc.frequency.exponentialRampToValueAtTime(p.peakHz, t + p.durationSec * 0.45);
+    osc.frequency.exponentialRampToValueAtTime(p.endHz, t + p.durationSec);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2200, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(p.peakGain, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + p.durationSec + 0.015);
+  }
+
+  // Playful Capybara Boop/Shoo plush thump + bouncy recovered-item pop chimes
+  public playDogBoopShoo(poppedCount: number = 1): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastDogBoopMs, now, 110)) return;
+    this.lastDogBoopMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeDogBoopShooParams(poppedCount, this.nextStep());
+    const t = this.ctx.currentTime;
+
+    for (let i = 0; i < p.chimeCount; i++) {
+      const st = t + i * 0.048;
+      const freq = p.popBaseHz * Math.pow(p.chimeStepRatio, i);
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.48, st + 0.085);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2000, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(p.peakGain, st + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.11);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(dry);
+      if (this.reverbInput) gain.connect(this.reverbInput);
+      osc.start(st);
+      osc.stop(st + 0.125);
+    }
+  }
+
+  // Pneumatic underground belt suction whoosh when a Sausage Dog zooms through a tunnel
+  public playDogTunnelWhoosh(): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastDogTunnelMs, now, 220)) return;
+    this.lastDogTunnelMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry || !this.noiseBuffer) return;
+
+    const p = computeDogTunnelWhooshParams(this.nextStep());
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(p.startFilterHz, t);
+    bp.frequency.exponentialRampToValueAtTime(Math.max(120, p.endFilterHz), t + p.durationSec);
+    bp.Q.value = 2.0;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(p.peakGain, t + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(dry);
+    src.start(t, 0, p.durationSec + 0.02);
   }
 
   /**

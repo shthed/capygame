@@ -56,6 +56,8 @@ class NativeBridgeService {
   private modalCloseHandler: (() => void) | null = null;
   private hasHistorySentinel: boolean = false;
   private ignoreNextPopstate: boolean = false;
+  private silentSentinelHashchangeUntilMs: number = 0;
+  private prePopSentinelHash: string = '';
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -80,8 +82,15 @@ class NativeBridgeService {
   private handlePopState = (): void => {
     if (this.ignoreNextPopstate) {
       this.ignoreNextPopstate = false;
+      const curHash = typeof window !== 'undefined' ? (window.location?.hash ?? '') : '';
+      if (curHash === this.prePopSentinelHash) {
+        this.silentSentinelHashchangeUntilMs = 0;
+      }
+      this.prePopSentinelHash = '';
       return;
     }
+    this.silentSentinelHashchangeUntilMs = 0;
+    this.prePopSentinelHash = '';
     if (!this.hasHistorySentinel) return;
     this.hasHistorySentinel = false;
     const handler = this.modalCloseHandler;
@@ -125,6 +134,8 @@ class NativeBridgeService {
         );
       }
       this.hasHistorySentinel = true;
+      this.silentSentinelHashchangeUntilMs = 0;
+      this.prePopSentinelHash = '';
     } catch {
       // Ignore restricted history APIs (e.g. sandboxed iframes)
     }
@@ -137,12 +148,28 @@ class NativeBridgeService {
     try {
       const state = window.history.state as Record<string, unknown> | null;
       if (state && state[BACK_SENTINEL_KEY]) {
+        this.prePopSentinelHash = window.location?.hash ?? '';
         this.ignoreNextPopstate = true;
+        this.silentSentinelHashchangeUntilMs = Date.now() + 300;
         window.history.back();
       }
     } catch {
       this.ignoreNextPopstate = false;
+      this.silentSentinelHashchangeUntilMs = 0;
+      this.prePopSentinelHash = '';
     }
+  }
+
+  /**
+   * Returns true and clears the flag when a `hashchange` event was triggered solely by
+   * silently popping the internal modal-back history sentinel via `window.history.back()`.
+   */
+  public consumeSilentSentinelHashchange(): boolean {
+    if (this.silentSentinelHashchangeUntilMs <= 0) return false;
+    const active = Date.now() <= this.silentSentinelHashchangeUntilMs;
+    this.silentSentinelHashchangeUntilMs = 0;
+    this.prePopSentinelHash = '';
+    return active;
   }
 
   haptic(type: HapticType = 'tick', enabled: boolean = true): void {
@@ -185,6 +212,22 @@ class NativeBridgeService {
    */
   public hasActiveBackSentinel(): boolean {
     return this.hasHistorySentinel;
+  }
+
+  /**
+   * Deterministic unit-test helper: dispatches the internal popstate handler and/or resets
+   * sentinel state without leaking browser listeners across Node.js 22 unit suites.
+   */
+  public dispatchPopStateForTest(): void {
+    this.handlePopState();
+  }
+
+  public resetForTest(): void {
+    this.modalCloseHandler = null;
+    this.hasHistorySentinel = false;
+    this.ignoreNextPopstate = false;
+    this.silentSentinelHashchangeUntilMs = 0;
+    this.prePopSentinelHash = '';
   }
 }
 
