@@ -2295,3 +2295,322 @@ test('Underground exit emerged surface nodes maintain full rounded-AABB wall cle
   assert.equal(sawUndergroundTick, true, 'must observe intermediate underground emergence ticks');
 });
 
+test('Splitter cross-lane slide next to walled output lane reaches open lane with zero wall AABB penetration across all 4 cardinal directions', () => {
+  const pushScratch = createCirclePushScratch();
+  const portsScratch = {
+    leftGx: 0,
+    leftGz: 0,
+    rightGx: 0,
+    rightGz: 0,
+    leftOutGx: 0,
+    leftOutGz: 0,
+    rightOutGx: 0,
+    rightOutGz: 0,
+  };
+  const dirDx = [0, 1, 0, -1] as const;
+  const dirDz = [-1, 0, 1, 0] as const;
+
+  for (let dir = 0; dir < 4; dir++) {
+    for (const wallSide of ['left', 'right'] as const) {
+      const { engine, dogSystem } = createEngineWithDogs();
+      engine.freeBuildMode = true;
+      engine.peacefulSausageDogs = false;
+      engine.tutorialSausageDogPause = false;
+
+      const base = findDryClearBlock(engine, 9, 9);
+      const sx = base.gx + 4;
+      const sz = base.gz + 4;
+      assert.equal(
+        engine.placeMachine('splitter', sx, sz, dir as 0 | 1 | 2 | 3).ok,
+        true,
+        `place splitter dir=${dir}`
+      );
+      const splitter = engine.getMachineAt(sx, sz)!;
+      const ports = computeSplitterPortsInto(splitter.gx, splitter.gz, splitter.dir, portsScratch);
+
+      const wallGx = wallSide === 'left' ? ports.leftOutGx : ports.rightOutGx;
+      const wallGz = wallSide === 'left' ? ports.leftOutGz : ports.rightOutGz;
+      const openOutGx = wallSide === 'left' ? ports.rightOutGx : ports.leftOutGx;
+      const openOutGz = wallSide === 'left' ? ports.rightOutGz : ports.leftOutGz;
+      const entryGx = wallSide === 'left' ? ports.leftGx : ports.rightGx;
+      const entryGz = wallSide === 'left' ? ports.leftGz : ports.rightGz;
+
+      assert.equal(engine.placeMachine('stone_wall', wallGx, wallGz, 0).ok, true);
+      splitter.splitterOutputPriority = wallSide;
+
+      const yaw = Math.atan2(dirDx[dir], dirDz[dir]);
+      // Start near the forward edge of the walled splitter tile to stress-test AABB clearance
+      const startLx = (entryGx + dirDx[dir] * 0.3) * CAPYTORIO_TILE_SIZE;
+      const startLz = (entryGz + dirDz[dir] * 0.3) * CAPYTORIO_TILE_SIZE;
+      dogSystem.hydrate({
+        kennels: [],
+        dogs: [
+          {
+            id: 60 + dir * 2 + (wallSide === 'right' ? 1 : 0),
+            kennelId: 0,
+            prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+            tier: 'small',
+            state: 'raiding',
+            lx: startLx,
+            ly: 0,
+            lz: startLz,
+            yaw,
+            gaitPhase: 0,
+            naturalSegments: 1,
+            maxSegments: 24,
+            bodySegments: 5,
+            segmentHp: 35,
+            damageAccum: 0,
+            stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+          },
+        ],
+        activityScore: 50,
+        evolutionFactor: 0.1,
+        peacefulMode: false,
+      });
+
+      engine.setHeroRuntimeState(
+        (openOutGx + dirDx[dir] * 4) * CAPYTORIO_TILE_SIZE,
+        (openOutGz + dirDz[dir] * 4) * CAPYTORIO_TILE_SIZE
+      );
+
+      let enteredSplitter = false;
+      let exitedSplitter = false;
+      let reachedOpenLane = false;
+      for (let tick = 0; tick < 20; tick++) {
+        engine.step(0.05);
+        const dog = dogSystem.getActiveDogs()[0];
+        if (dog.state === 'splitter') enteredSplitter = true;
+        else if (enteredSplitter && !exitedSplitter) {
+          exitedSplitter = true;
+          const outGx = Math.round(dog.lx / CAPYTORIO_TILE_SIZE);
+          const outGz = Math.round(dog.lz / CAPYTORIO_TILE_SIZE);
+          const lateralMatch =
+            dir === 0 || dir === 2 ? outGx === openOutGx : outGz === openOutGz;
+          reachedOpenLane = lateralMatch;
+        }
+
+        const spine = dogSystem.getDogSpineViews(dog.id)!;
+        for (let i = 0; i < spine.nodeCount; i++) {
+          const rN = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+          assert.equal(
+            engine.resolveSolidMachinePush(spine.x[i], spine.z[i], rN - 1e-3, pushScratch),
+            false,
+            `dir=${dir} wallSide=${wallSide} tick=${tick} state=${dog.state} node[${i}] clipped wall AABB at (${spine.x[i].toFixed(3)}, ${spine.z[i].toFixed(3)})`
+          );
+        }
+        if (exitedSplitter) break;
+      }
+
+      assert.equal(enteredSplitter, true, `dir=${dir} wallSide=${wallSide}: must enter splitter`);
+      assert.equal(exitedSplitter, true, `dir=${dir} wallSide=${wallSide}: must exit splitter`);
+      assert.equal(
+        reachedOpenLane,
+        true,
+        `dir=${dir} wallSide=${wallSide}: must reach open output lane without snagging`
+      );
+    }
+  }
+});
+
+test('Mid-squeeze walling of chosen splitter output lane immediately aborts splitter state with zero wall AABB penetration', () => {
+  const { engine, dogSystem } = createEngineWithDogs();
+  engine.freeBuildMode = true;
+  engine.peacefulSausageDogs = false;
+  engine.tutorialSausageDogPause = false;
+
+  const base = findDryClearBlock(engine, 8, 8);
+  const sx = base.gx + 3;
+  const sz = base.gz + 3;
+  assert.equal(engine.placeMachine('splitter', sx, sz, 0).ok, true);
+  const splitter = engine.getMachineAt(sx, sz)!;
+  splitter.splitterOutputPriority = 'left';
+  const ports = computeSplitterPortsInto(splitter.gx, splitter.gz, splitter.dir, {
+    leftGx: 0,
+    leftGz: 0,
+    rightGx: 0,
+    rightGz: 0,
+    leftOutGx: 0,
+    leftOutGz: 0,
+    rightOutGx: 0,
+    rightOutGz: 0,
+  });
+
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 71,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: ports.leftGx * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: ports.leftGz * CAPYTORIO_TILE_SIZE,
+        yaw: Math.PI,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 5,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  engine.setHeroRuntimeState(ports.leftOutGx * CAPYTORIO_TILE_SIZE, (ports.leftOutGz - 4) * CAPYTORIO_TILE_SIZE);
+
+  // Enter splitter and advance 2 ticks mid-squeeze before walling the chosen left output tile
+  engine.step(0.05);
+  assert.equal(dogSystem.getActiveDogs()[0].state, 'splitter', 'dog must enter splitter state');
+  engine.step(0.05);
+  assert.equal(dogSystem.getActiveDogs()[0].state, 'splitter', 'dog must still be mid-squeeze');
+
+  // Place Stone wall directly on the chosen output tile mid-squeeze
+  assert.equal(engine.placeMachine('stone_wall', ports.leftOutGx, ports.leftOutGz, 0).ok, true);
+
+  const pushScratch = createCirclePushScratch();
+  for (let tick = 0; tick < 12; tick++) {
+    engine.step(0.05);
+    const dog = dogSystem.getActiveDogs()[0];
+    if (tick === 0) {
+      assert.notEqual(
+        dog.state,
+        'splitter',
+        'mid-squeeze walling of chosen output lane must abort splitter state immediately on next tick'
+      );
+    }
+    const spine = dogSystem.getDogSpineViews(dog.id)!;
+    for (let i = 0; i < spine.nodeCount; i++) {
+      const rN = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+      assert.equal(
+        engine.resolveSolidMachinePush(spine.x[i], spine.z[i], rN - 1e-3, pushScratch),
+        false,
+        `mid-squeeze wall tick=${tick} node[${i}] clipped newly placed wall AABB at (${spine.x[i].toFixed(3)}, ${spine.z[i].toFixed(3)})`
+      );
+    }
+  }
+});
+
+test('Shoreline-pinched wall push-out maintains zero wall AABB penetration and zero water tile entry across emergence and raiding', () => {
+  const { engine, dogSystem } = createEngineWithDogs();
+  engine.freeBuildMode = true;
+  engine.peacefulSausageDogs = false;
+  engine.tutorialSausageDogPause = false;
+
+  // Locate a deterministic dry exit tile with shoreline water immediately North (gz - 1)
+  // and dry space to the West, East, and South (default map includes (-8, -51) with water at (-8, -52)).
+  let exitGx = -8;
+  let exitGz = -51;
+  const isPinchSite = (gx: number, gz: number): boolean =>
+    !engine.isTileWater(gx, gz) &&
+    !engine.isTileWater(gx - 2, gz) &&
+    !engine.isTileWater(gx - 1, gz) &&
+    !engine.isTileWater(gx + 1, gz) &&
+    !engine.isTileWater(gx, gz + 1) &&
+    engine.isTileWater(gx, gz - 1);
+
+  if (!isPinchSite(exitGx, exitGz)) {
+    let found = false;
+    for (let r = 5; r <= 90 && !found; r++) {
+      for (let gx = -r; gx <= r && !found; gx++) {
+        for (let gz = -r; gz <= r && !found; gz++) {
+          if (Math.abs(gx) !== r && Math.abs(gz) !== r) continue;
+          if (isPinchSite(gx, gz)) {
+            exitGx = gx;
+            exitGz = gz;
+            found = true;
+          }
+        }
+      }
+    }
+    assert.equal(found, true, 'must locate a dry tile bordering North shoreline water');
+  }
+
+  const entryGx = exitGx - 2;
+  assert.equal(engine.placeMachine('underground_belt', entryGx, exitGz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', exitGx, exitGz, 1).ok, true);
+  assert.equal(engine.placeMachine('stone_wall', exitGx + 1, exitGz, 0).ok, true);
+  assert.equal(engine.placeMachine('stone_wall', exitGx, exitGz + 1, 0).ok, true);
+  const entryM = engine.getMachineAt(entryGx, exitGz)!;
+  const exitM = engine.getMachineAt(exitGx, exitGz)!;
+
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 81,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'underground',
+        lx: exitGx * CAPYTORIO_TILE_SIZE - 0.5,
+        ly: -0.9,
+        lz: exitGz * CAPYTORIO_TILE_SIZE,
+        yaw: Math.PI * 0.5,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 6,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+        undergroundTransit: {
+          entryMachineId: entryM.id,
+          exitMachineId: exitM.id,
+          entryGx,
+          entryGz: exitGz,
+          exitGx,
+          exitGz,
+          dir: 1,
+          variantItemId: 'underground_belt',
+          speedMetersPerSec: 4.125,
+          progressMeters: 4.5,
+          totalSpanMeters: (exitGx - entryGx) * CAPYTORIO_TILE_SIZE,
+        },
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  // Pull the emerged dog Northeast toward the pinched East wall + North shoreline water corner
+  engine.setHeroRuntimeState(
+    (exitGx + 3) * CAPYTORIO_TILE_SIZE,
+    (exitGz - 2) * CAPYTORIO_TILE_SIZE
+  );
+
+  const pushScratch = createCirclePushScratch();
+  let sawPostEmergenceRaiding = false;
+  for (let tick = 0; tick < 90; tick++) {
+    engine.step(0.05);
+    const dog = dogSystem.getActiveDogs()[0];
+    if (dog.state === 'raiding') sawPostEmergenceRaiding = true;
+    const spine = dogSystem.getDogSpineViews(dog.id)!;
+    for (let i = 0; i < spine.nodeCount; i++) {
+      if (spine.y[i] <= -0.35) continue;
+      const ngx = Math.round(spine.x[i] / CAPYTORIO_TILE_SIZE);
+      const ngz = Math.round(spine.z[i] / CAPYTORIO_TILE_SIZE);
+      assert.equal(
+        engine.isTileWater(ngx, ngz),
+        false,
+        `pinch tick=${tick} state=${dog.state} node[${i}] entered water tile (${ngx},${ngz})`
+      );
+      const rN = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+      assert.equal(
+        engine.resolveSolidMachinePush(spine.x[i], spine.z[i], rN - 1e-3, pushScratch),
+        false,
+        `pinch tick=${tick} state=${dog.state} node[${i}] clipped wall AABB at (${spine.x[i].toFixed(3)}, ${spine.z[i].toFixed(3)})`
+      );
+    }
+  }
+  assert.equal(sawPostEmergenceRaiding, true, 'dog must emerge and run post-emergence raiding ticks');
+});
+
+
