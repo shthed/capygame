@@ -3,11 +3,11 @@ declare const __CAPYGAME_VERSION__: string | undefined;
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.52.0';
+    : '1.53.0';
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.52.0'}`;
+  return `v${clean || '1.53.0'}`;
 }
 
 export const CAPYGAME_PUBLIC_REPO_URL = 'https://github.com/capyboop/capygame' as const;
@@ -196,6 +196,7 @@ export function consumePendingMergedPreviewNotice(): string | null {
 
 const GITHUB_PAGES_HOST_RE = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.github\.io$/i;
 const RESERVED_PREVIEW_SEGMENTS_RE = /^(?:pull|alpha|pr|beta)$/i;
+const GITHUB_REPO_SLUG_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
 
 /**
  * Resolves the GitHub repository URL corresponding to the current hosting origin and pathname:
@@ -263,5 +264,72 @@ export function resolveCapyGameDocGitHubUrl(
   return `${repoUrl}/blob/${branch}/${cleanRel}`;
 }
 
+export interface CapyGameGitHubRepoRef {
+  owner: string;
+  repo: string;
+}
 
+/**
+ * Resolves the active GitHub `{ owner, repo }` for a deployed PR preview without hardcoding
+ * any private owner handle:
+ * - Honors optional `?pr_repo=owner/repo` query override (handy for local dev testing)
+ * - Derives `{ owner, repo }` dynamically from `<owner>.github.io/<repo>/...` GitHub Pages hosts
+ */
+export function resolveCapyGameGitHubRepo(
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/',
+  origin: string = typeof window !== 'undefined' ? (window.location?.origin ?? '') : '',
+  search: string = typeof window !== 'undefined' ? (window.location?.search ?? '') : ''
+): CapyGameGitHubRepoRef | null {
+  if (search) {
+    try {
+      const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+      const override = (params.get('pr_repo') || '').trim();
+      const match = GITHUB_REPO_SLUG_RE.exec(override);
+      if (match) {
+        return { owner: match[1], repo: match[2] };
+      }
+    } catch {
+      // Ignore malformed query string
+    }
+  }
 
+  let hostname = '';
+  try {
+    hostname = origin ? new URL(origin).hostname.toLowerCase() : '';
+  } catch {
+    hostname = '';
+  }
+
+  const hostMatch = GITHUB_PAGES_HOST_RE.exec(hostname);
+  if (hostMatch) {
+    const owner = hostMatch[1];
+    const segments = (pathname || '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const firstSeg = segments[0];
+    if (
+      firstSeg &&
+      !/^(?:pull|alpha|PR|beta)$/i.test(firstSeg) &&
+      /^[A-Za-z0-9_.-]+$/.test(firstSeg)
+    ) {
+      return { owner, repo: firstSeg };
+    }
+    return { owner, repo: 'capygame' };
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a clickable GitHub pull request URL for a numeric PR preview build.
+ */
+export function resolveCapyGamePrUrl(
+  prNumber: number | null,
+  repoRef: CapyGameGitHubRepoRef | null = resolveCapyGameGitHubRepo()
+): string | null {
+  if (!Number.isInteger(prNumber) || (prNumber as number) <= 0 || !repoRef) {
+    return null;
+  }
+  return `https://github.com/${repoRef.owner}/${repoRef.repo}/pull/${prNumber}`;
+}
