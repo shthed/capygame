@@ -1734,5 +1734,110 @@ test('Burner mining drill one-sided output, flipMachineAt, Undo/Redo, Pipette, B
   }
 });
 
+test('CapytorioCoalPowerTutorialRunner: runs out long straight Water pipe runs rapidly at 1x speed in both Free Build and survival modes', () => {
+  try {
+    for (const freeBuild of [true, false]) {
+      const engine = createEngineForSeed(421337, 'default');
+      engine.freeBuildMode = freeBuild;
+      const hero = { x: 0, z: 4.35 };
+      const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      });
+      runner.start();
+      // Fast-forward setup phases at 4x, then switch to 1x as soon as the long Water pipeline starts
+      runner.setSpeed(4);
+      let inPipe = false;
+      let pipeStartSec = 0;
+      let pipeEndSec = -1;
+      let pipeLen = 0;
+      let simTime = 0;
+      let zoomDist = 18;
+      let travelActive = false;
+      const zoomScratch = {
+        nextZoomDist: 18,
+        walkSpeedMetersPerSec: 11.5,
+        travelZoomActive: false,
+      };
+      const dt = 0.05;
+
+      for (let i = 0; i < 8000; i++) {
+        const snap = runner.getSnapshot();
+        if (snap.status === 'completed' || snap.status === 'blocked') break;
+        const isPipe = snap.actionDetail.includes('Water pipeline');
+        if (isPipe && !inPipe) {
+          inPipe = true;
+          runner.setSpeed(1);
+          pipeStartSec = simTime;
+        }
+        if (isPipe) {
+          const m = snap.actionDetail.match(/\/(\d+)\)/);
+          if (m) pipeLen = Math.max(pipeLen, Number(m[1]));
+        }
+        if (
+          !isPipe &&
+          inPipe &&
+          pipeEndSec < 0 &&
+          !snap.actionDetail.includes('Pocket-crafting') &&
+          !snap.actionDetail.includes('Smelting') &&
+          !snap.actionDetail.includes('Hand-mining')
+        ) {
+          pipeEndSec = simTime;
+          break;
+        }
+        const wt = runner.getWalkTarget();
+        const speed = runner.getSpeed();
+        if (wt) {
+          const dx = wt.localX - hero.x;
+          const dz = wt.localZ - hero.z;
+          const dist = Math.hypot(dx, dz);
+          const rem = Math.max(dist, wt.remainingMeters ?? dist);
+          const zs = stepTutorialTravelZoomAndWalkSpeed(
+            zoomDist,
+            18,
+            rem,
+            travelActive,
+            dt,
+            speed,
+            true,
+            zoomScratch
+          );
+          zoomDist = zs.nextZoomDist;
+          travelActive = zs.travelZoomActive;
+          const walkSpeed = computeTutorialAutopilotWalkSpeed(
+            Math.max(11.5, zs.walkSpeedMetersPerSec),
+            speed
+          );
+          const step = Math.min(dist, walkSpeed * dt);
+          if (dist > 1e-4) {
+            hero.x += (dx / dist) * step;
+            hero.z += (dz / dist) * step;
+          }
+        }
+        runner.tick(dt);
+        engine.step(dt * speed);
+        simTime += dt;
+      }
+
+      assert.ok(pipeLen >= 40, `Expected long Water pipeline on seed 421337, got pipeLen=${pipeLen}`);
+      assert.ok(
+        pipeEndSec > pipeStartSec,
+        `Water pipeline must finish cleanly at 1x (freeBuild=${freeBuild})`
+      );
+      const durationSec = pipeEndSec - pipeStartSec;
+      const pipesPerSec = pipeLen / durationSec;
+      assert.ok(
+        pipesPerSec >= 8.0,
+        `Long straight Water pipeline (${pipeLen} tiles, freeBuild=${freeBuild}) must run out quickly at >= 8 pipes/s at 1x, got ${pipesPerSec.toFixed(1)} pipes/s (${durationSec.toFixed(2)}s)`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
 
 
