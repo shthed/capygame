@@ -3992,5 +3992,192 @@ test('Settings uiScale & textScale: defaults, clamping, 0.05 rounding, NaN fallb
   }
 });
 
+/* capy-dev-only:start */
+test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capygame commits with zero leaks', async () => {
+  const os = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const root = process.cwd();
+  const rebrandUrl = pathToFileURL(path.resolve(root, 'scripts/rebrand-persona.mjs')).href;
+  const rebrand = (await import(rebrandUrl)) as {
+    FORBIDDEN_PERSONA_REGEX: RegExp;
+    extractPrNumberFromSubject: (subject: string) => number | null;
+    buildMirrorCommitMaps: (opts: {
+      sourceRepoDir: string;
+      mirrorRepoDir?: string | null;
+      mirrorRef?: string;
+      sourceRef?: string;
+    }) => {
+      origShaToMirrorSha: Map<string, string>;
+      prToMirrorSha: Map<number, string>;
+      headOrigSha: string | null;
+      headPrNumber: number | null;
+      headParentMirrorSha: string | null;
+    };
+    rewriteChangelogLinksForMirror: (
+      content: string,
+      opts?: {
+        prToMirrorSha?: Map<number, string>;
+        origShaToMirrorSha?: Map<string, string>;
+        headPrNumber?: number | null;
+        headParentMirrorSha?: string | null;
+        headVersionTag?: string | null;
+      }
+    ) => { content: string; rewrittenPrLinks: number; rewrittenCommitLinks: number };
+    transformPersonaContent: (content: string) => string;
+  };
+
+  // 1. PR subject extraction
+  assert.equal(rebrand.extractPrNumberFromSubject('feat(capytorio): add thing (#49)'), 49);
+  assert.equal(
+    rebrand.extractPrNumberFromSubject('Merge pull request #2 from shthed/docs/drop-3d-branding'),
+    2
+  );
+  assert.equal(rebrand.extractPrNumberFromSubject('chore: release version 1.5.2'), null);
+
+  // 2. Link rewriting + persona sanitization
+  const sampleChangelog = [
+    '# Changelog',
+    '',
+    '## [1.49.1] - 2026-12-02 ([#51](https://github.com/shthed/capygame/pull/51))',
+    '- Current PR release.',
+    '',
+    '## [1.49.0] - 2026-12-02 ([#49](https://github.com/shthed/capygame/pull/49))',
+    '- Prior merged PR release.',
+    '',
+    '## [1.1.0] - 2026-11-25 ([`4536578`](https://github.com/shthed/capygame/commit/4536578))',
+    '- Pre-PR commit release.',
+    '',
+    '- Enabled Pages auto-deploy ([#7](https://github.com/shthed/capygame/pull/7)) ([`086df33`](https://github.com/shthed/capygame/commit/086df33)).',
+    '- Unmapped offline PR ([#999](https://github.com/shthed/capygame/pull/999)) and commit ([`deadbee`](https://github.com/shthed/capygame/commit/deadbee)).',
+  ].join('\n');
+
+  const rewritten = rebrand.rewriteChangelogLinksForMirror(sampleChangelog, {
+    prToMirrorSha: new Map([
+      [49, 'dcf1086bc3e02a491697ba13921fdf17db465b01'],
+      [7, 'aa11bb223344556677889900aabbccddeeff0011'],
+    ]),
+    origShaToMirrorSha: new Map([
+      ['4536578', 'c49753011223344556677889900aabbccddeeff0'],
+      ['086df33', 'aa11bb223344556677889900aabbccddeeff0011'],
+    ]),
+    headPrNumber: 51,
+    headParentMirrorSha: '253b3ba99887766554433221100ffeeddccbbaa9',
+    headVersionTag: 'v1.49.1',
+  });
+  const finalOut = rebrand.transformPersonaContent(rewritten.content);
+
+  assert.equal(rebrand.FORBIDDEN_PERSONA_REGEX.test(finalOut), false, 'Zero persona leaks allowed');
+  assert.ok(
+    finalOut.includes(
+      '## [1.49.1] - 2026-12-02 ([`v1.49.1`](https://github.com/capyboop/capygame/compare/253b3ba...v1.49.1))'
+    ),
+    'In-flight HEAD PR must link to capyboop/capygame compare/<parent>...v<version>'
+  );
+  assert.ok(
+    finalOut.includes(
+      '## [1.49.0] - 2026-12-02 ([`dcf1086`](https://github.com/capyboop/capygame/commit/dcf1086))'
+    ),
+    'Merged PR heading must link to its capyboop/capygame commit SHA'
+  );
+  assert.ok(
+    finalOut.includes(
+      '## [1.1.0] - 2026-11-25 ([`c497530`](https://github.com/capyboop/capygame/commit/c497530))'
+    ),
+    'Pre-PR commit heading must remap to its capyboop/capygame commit SHA'
+  );
+  assert.ok(
+    finalOut.includes(
+      '([#7](https://github.com/capyboop/capygame/commit/aa11bb2)) ([`aa11bb2`](https://github.com/capyboop/capygame/commit/aa11bb2))'
+    ),
+    'Lines with both PR and commit link must point both to the mirror commit without duplicating the hash label'
+  );
+  assert.ok(
+    finalOut.includes('Unmapped offline PR (#999) and commit (`deadbee`).'),
+    'Unmapped PR/commit URLs must still strip cleanly without leaking shthed URLs'
+  );
+
+  // 3. Real git repo alignment test (source vs mirror repos)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-mirror-map-test-'));
+  try {
+    const srcRepo = path.join(tmpDir, 'src');
+    const dstRepo = path.join(tmpDir, 'dst');
+    fs.mkdirSync(srcRepo);
+    fs.mkdirSync(dstRepo);
+    const git = (cwd: string, args: string[]) =>
+      execFileSync('git', ['-C', cwd, ...args], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      }).trim();
+
+    git(srcRepo, ['init', '-b', 'main']);
+    git(dstRepo, ['init', '-b', 'main']);
+
+    fs.writeFileSync(path.join(srcRepo, 'a.txt'), '1');
+    git(srcRepo, ['add', '-A']);
+    git(srcRepo, ['commit', '-m', 'Initial commit']);
+    const orig1 = git(srcRepo, ['rev-parse', 'HEAD']);
+
+    fs.writeFileSync(path.join(dstRepo, 'a.txt'), '1-clean');
+    git(dstRepo, ['add', '-A']);
+    git(dstRepo, ['commit', '-m', 'Initial commit']);
+    const dst1 = git(dstRepo, ['rev-parse', 'HEAD']);
+
+    fs.writeFileSync(path.join(srcRepo, 'a.txt'), '2');
+    git(srcRepo, ['add', '-A']);
+    git(srcRepo, ['commit', '-m', 'feat: add awesome thing (#42)']);
+    const orig2 = git(srcRepo, ['rev-parse', 'HEAD']);
+
+    fs.writeFileSync(path.join(dstRepo, 'a.txt'), '2-clean');
+    git(dstRepo, ['add', '-A']);
+    git(dstRepo, ['commit', '-m', 'feat: add awesome thing']);
+    const dst2 = git(dstRepo, ['rev-parse', 'HEAD']);
+
+    fs.writeFileSync(path.join(srcRepo, 'a.txt'), '3');
+    git(srcRepo, ['add', '-A']);
+    git(srcRepo, ['commit', '-m', 'fix: brand new unpushed PR (#43)']);
+
+    const maps = rebrand.buildMirrorCommitMaps({
+      sourceRepoDir: srcRepo,
+      mirrorRepoDir: dstRepo,
+      mirrorRef: 'HEAD',
+    });
+
+    assert.equal(maps.origShaToMirrorSha.get(orig1.slice(0, 7)), dst1);
+    assert.equal(maps.origShaToMirrorSha.get(orig2.slice(0, 7)), dst2);
+    assert.equal(maps.prToMirrorSha.get(42), dst2);
+    assert.equal(maps.prToMirrorSha.get(43), undefined);
+    assert.equal(maps.headPrNumber, 43);
+    assert.equal(maps.headParentMirrorSha, dst2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Verify publish-capyboop.yml invokes --rewrite-changelog and passes mirrorCommitMaps in replay
+  const publishWf = fs.readFileSync(
+    path.resolve(root, '.github/workflows/publish-capyboop.yml'),
+    'utf8'
+  );
+  assert.ok(
+    publishWf.includes('--rewrite-changelog'),
+    'publish-capyboop.yml must invoke --rewrite-changelog on incremental mirror publishes'
+  );
+  assert.ok(
+    publishWf.includes('--verify-clean /tmp/capyboop-stage'),
+    'publish-capyboop.yml must re-verify zero leaks after rewriting CHANGELOG.md'
+  );
+  assert.ok(
+    publishWf.includes('mirrorCommitMaps'),
+    'publish-capyboop.yml replay_full_clean_history must pass mirrorCommitMaps to exportCleanPersonaStage'
+  );
+});
+/* capy-dev-only:end */
+
 
 
