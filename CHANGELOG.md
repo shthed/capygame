@@ -8,6 +8,15 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 - Completed non-lethal Meadow Sausage Dog factory raids with sculpted rounded dachshund heads, floppy ears, noses, collars, wagging tails, and articulated walking millipede legs alongside activity- and pollution-scaled evolution waves (`Small` through `Behemoth`), belt snacking and physical belt jamming, playful underground belt tunnel suction and `2x1` splitter squeeze-through, Wall channeling and automatic Gate logic, Gun, Laser, and Flamethrower turret counterplay, on-foot Capybara Boop/Shoo, a Free Build Mode `Spawn Raid` test button, and 100% protected dry-land recovery for popped stolen items. *(Est. ~1.5w by hand / ~30m AI)*
 - Upgraded Capytorio factory saves to schema `v7` (persisting railways, blueprint rail ghosts, articulated trains, vehicles, felled rolling trees, wild Kennels, and Sausage Dogs while keeping outer profile, Forest Games, and Infinite Zoom saves intact) and expanded automated verification to 30 deterministic unit suites plus full `390px` mobile Playwright 3D E2E coverage. *(Est. ~2d by hand / ~15m AI)*
 
+## [1.59.5] - 2026-12-03 ([#74](https://github.com/shthed/capygame/pull/74))
+
+- Streamlined pull request automation so verified changes with passing builds and full readiness checks merge and deploy automatically without waiting on manual sign-off, while keeping explicit human-review holds available for changes that need owner intervention. *(Est. ~4h by hand / ~12m AI)*
+
+## [1.59.4] - 2026-12-03 ([#77](https://github.com/shthed/capygame/pull/77))
+
+- Fixed Starter Factory tutorial belt routing so Iron and Copper ore/plate belts no longer cut across the open expansion area in front of off-patch smelting arrays, keeping room ahead of every smelting column clear for effortless furnace expansion. *(Est. ~4h by hand / ~15m AI)*
+- Sped up Steam Power tutorial water pipe laying so long straight pipe runs lay continuously at running speed (with smooth flank walking and bulk pocket crafting in survival mode) instead of pausing slowly one pipe at a time. *(Est. ~3h by hand / ~12m AI)*
+
 ## [1.59.3] - 2026-12-03 ([#76](https://github.com/shthed/capygame/pull/76))
 
 - Gave every Capytorio Meadow Sausage Dog body segment its own pair of articulated walking legs and paws that ripple in a traveling millipede-style gait wave from chest to tail, matching the elongated Forest Sanctuary Capybara dachshund body as dogs grow longer carrying oranges. *(Est. ~4h by hand / ~10m AI)*

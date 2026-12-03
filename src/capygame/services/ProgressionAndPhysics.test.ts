@@ -3729,13 +3729,14 @@ test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo P
 
   assert.equal(/^\t/m.test(wf), false, 'cleanup-closed-pr.yml must not contain tab indentation');
   assert.match(wf, /pull_request:\s*\n\s+types:\s*\[closed\]/, 'must trigger on closed pull_request');
+  assert.match(wf, /workflow_dispatch:[\s\S]*pr_number:[\s\S]*head_ref:/, 'must accept workflow_dispatch pr_number and head_ref inputs');
 
   const deleteJobMatch = wf.match(/^  delete-merged-branch:\n([\s\S]*?)^  cleanup:/m);
   assert.ok(deleteJobMatch, 'cleanup-closed-pr.yml must define delete-merged-branch job');
   assert.match(
     deleteJobMatch[1],
-    /^\s{4}if:\s*github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
-    'delete-merged-branch must guard on same-repo PRs'
+    /^\s{4}if:\s*github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
+    'delete-merged-branch must guard on workflow_dispatch or same-repo PRs'
   );
   assert.ok(
     deleteJobMatch[1].includes('"${BRANCH_NAME}" = "beta"') &&
@@ -3754,8 +3755,8 @@ test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo P
   );
   assert.match(
     cleanupJob,
-    /^\s{4}if:\s*github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
-    'cleanup job must be gated strictly to same-repo PRs'
+    /^\s{4}if:\s*github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository\s*$/m,
+    'cleanup job must be gated strictly to workflow_dispatch or same-repo PRs'
   );
   assert.match(cleanupJob, /environment:\s*\n\s+name:\s*github-pages/, 'cleanup must use github-pages environment');
   assert.ok(
@@ -4268,6 +4269,65 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
   assert.ok(
     publishWf.includes('mirrorCommitMaps'),
     'publish-capyboop.yml replay_full_clean_history must pass mirrorCommitMaps to exportCleanPersonaStage'
+  );
+});
+
+test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork blocking, owner-required holds, and clean-room exclusion', async () => {
+  const root = process.cwd();
+  const gatePath = path.resolve(root, '.github/workflows/pr-review-gate.yml');
+  assert.equal(fs.existsSync(gatePath), true, 'pr-review-gate.yml must exist');
+  const gateWf = fs.readFileSync(gatePath, 'utf8');
+
+  assert.equal(/^\t/m.test(gateWf), false, 'pr-review-gate.yml must not contain tab indentation');
+  assert.match(gateWf, /^\s+checks:\s*read\s*$/m, 'must declare checks: read permission for listForRef');
+  assert.match(gateWf, /needs\.ai-review\.result != 'failure'/, 'review-gate must not proceed when ai-review fails');
+  assert.match(gateWf, /\/\^\\d\{1,3\}\$\/\.test\(rawScore\)/, 'ai-review must reject empty or non-integer ai_score');
+  assert.ok(gateWf.includes('const latestByName = new Map();'), 'must deduplicate check runs by latest run per check name');
+  assert.match(gateWf, /workflow_run:[\s\S]*Deploy GitHub Pages previews/, 'must re-evaluate after CI completes');
+  assert.match(gateWf, /workflow_dispatch:[\s\S]*pr_number:[\s\S]*ai_verdict:[\s\S]*ai_score:/, 'must support bot AI review dispatch');
+  assert.ok(gateWf.includes("pr.head?.repo?.full_name === `${owner}/${repo}`"), 'must restrict auto-merge to same-repo PRs');
+  assert.ok(gateWf.includes("labelNames.has('review:owner-required')"), 'must support explicit human intervention hold via review:owner-required');
+  assert.ok(gateWf.includes('PR Readiness Score:'), 'must require 100% PR Readiness Score');
+  assert.ok(gateWf.includes('github.rest.pulls.merge'), 'must auto-merge 100% ready PRs as github-actions[bot]');
+  assert.ok(
+    gateWf.includes("safeDispatch('deploy-branch.yml'") &&
+      gateWf.includes("safeDispatch('deploy-cloudflare.yml'") &&
+      gateWf.includes("safeDispatch('publish-capyboop.yml'") &&
+      gateWf.includes("safeDispatch('cleanup-closed-pr.yml'"),
+    'must dispatch post-merge deploy, mirror, and cleanup workflows after bot merge'
+  );
+
+  // Verify rebrand-persona.mjs excludes pr-review-gate.yml and blocks leaks
+  const rebrandSrc = fs.readFileSync(path.resolve(root, 'scripts/rebrand-persona.mjs'), 'utf8');
+  const devOnlyMatch = rebrandSrc.match(/DEV_ONLY_RELATIVE_PATHS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  assert.ok(devOnlyMatch, 'rebrand-persona.mjs must declare DEV_ONLY_RELATIVE_PATHS');
+  assert.ok(
+    devOnlyMatch[1].includes("'.github/workflows/pr-review-gate.yml'"),
+    'DEV_ONLY_RELATIVE_PATHS must exclude .github/workflows/pr-review-gate.yml'
+  );
+  const forbiddenRegexMatch = rebrandSrc.match(
+    /export const FORBIDDEN_PERSONA_REGEX\s*=\s*\n?\s*\/([^\n]+)\/([a-z]*);/
+  );
+  assert.ok(forbiddenRegexMatch, 'rebrand-persona.mjs must declare FORBIDDEN_PERSONA_REGEX');
+  const forbiddenRegex = new RegExp(forbiddenRegexMatch[1], forbiddenRegexMatch[2]);
+  assert.equal(
+    forbiddenRegex.test('pr-review-gate.yml'),
+    true,
+    'FORBIDDEN_PERSONA_REGEX must reject pr-review-gate.yml leaks'
+  );
+
+  // Verify AGENTS.md documents pr-review-gate.yml, session links, auto-approval, and stays under 16 KB
+  const agentsSrc = fs.readFileSync(path.resolve(root, 'AGENTS.md'), 'utf8');
+  assert.ok(
+    Buffer.byteLength(agentsSrc, 'utf8') < 16384,
+    `AGENTS.md must stay under 16 KB (got ${Buffer.byteLength(agentsSrc, 'utf8')} bytes)`
+  );
+  assert.ok(agentsSrc.includes('pr-review-gate.yml'), 'AGENTS.md must document pr-review-gate.yml');
+  assert.ok(agentsSrc.includes('review:owner-required'), 'AGENTS.md must document review:owner-required hold');
+  assert.ok(agentsSrc.includes('PR Readiness Score:'), 'AGENTS.md must document PR Readiness Score');
+  assert.ok(
+    agentsSrc.includes('ec566d37-5975-45ad-93ae-80e6e32daaa5'),
+    'AGENTS.md must document Antigravity session links on PRs'
   );
 });
 /* capy-dev-only:end */

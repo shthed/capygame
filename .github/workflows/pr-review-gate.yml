@@ -1,0 +1,616 @@
+name: Gate
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - converted_to_draft
+      - labeled
+      - unlabeled
+      - edited
+  pull_request_review:
+    types:
+      - submitted
+      - edited
+      - dismissed
+  issue_comment:
+    types:
+      - created
+      - edited
+  workflow_run:
+    workflows:
+      - Deploy GitHub Pages previews
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to evaluate or review'
+        required: true
+        type: string
+      head_sha:
+        description: 'Expected 40-char PR head SHA for bot AI review dispatch'
+        required: false
+        type: string
+      ai_verdict:
+        description: 'Optional AI review verdict (APPROVED or CHANGES_REQUESTED)'
+        required: false
+        type: string
+      ai_score:
+        description: 'Optional AI review score (0-100)'
+        required: false
+        type: string
+      ai_summary:
+        description: 'Optional concise markdown AI review summary'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  statuses: write
+  checks: read
+  actions: write
+
+concurrency:
+  group: pr-review-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  ai-review:
+    name: AI Review
+    if: >-
+      github.repository == 'shthed/capygame' &&
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.ai_verdict != '' || github.event.inputs.ai_score != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post bot-authored AI review verdict
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const prNumber = Number(context.payload.inputs?.pr_number || 0) || null;
+            if (!prNumber) {
+              core.setFailed('Input "pr_number" is required for AI review dispatch.');
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            if (pr.state !== 'open') {
+              core.info(`PR #${prNumber} is ${pr.state}; skipping AI review.`);
+              return;
+            }
+            if (pr.draft) {
+              core.setFailed(`PR #${prNumber} is still a draft; mark it ready before submitting AI review.`);
+              return;
+            }
+            if (pr.head?.repo?.full_name !== `${owner}/${repo}`) {
+              core.setFailed(`PR #${prNumber} originates from a fork; automated AI review is restricted to same-repo PRs.`);
+              return;
+            }
+
+            const headSha = pr.head.sha;
+            const expectedSha = String(context.payload.inputs?.head_sha || '').trim();
+            if (expectedSha && expectedSha.toLowerCase() !== headSha.toLowerCase()) {
+              core.setFailed(`Head SHA mismatch for PR #${prNumber}: expected ${expectedSha}, live HEAD is ${headSha}.`);
+              return;
+            }
+
+            const verdict = String(context.payload.inputs?.ai_verdict || '').trim().toUpperCase();
+            const rawScore = String(context.payload.inputs?.ai_score || '').trim();
+            const score = /^\d{1,3}$/.test(rawScore) ? Number(rawScore) : NaN;
+            const summary =
+              String(context.payload.inputs?.ai_summary || '').trim() ||
+              'Independent AI review completed via github-actions[bot].';
+
+            if ((verdict !== 'APPROVED' && verdict !== 'CHANGES_REQUESTED') || !Number.isFinite(score) || score < 0 || score > 100) {
+              core.setFailed(`Invalid ai_verdict (${verdict}) or ai_score (${rawScore || '(empty)'}).`);
+              return;
+            }
+
+            const FORBIDDEN_PUBLIC_CROSS_REF_RE =
+              /(?:https?:\/\/github\.com\/capyboop\/capygame\/(?:issues|pull)\/\d+|(?<![A-Za-z0-9_.-])capyboop\/capygame#\d+)/i;
+            const summaryCrossRef = summary.match(FORBIDDEN_PUBLIC_CROSS_REF_RE);
+            if (summaryCrossRef) {
+              core.setFailed(
+                `Forbidden public mirror cross-reference "${summaryCrossRef[0]}" in AI review summary. Use plain text instead of live URLs or #N shorthand.`
+              );
+              return;
+            }
+
+            const anyMarkerRe = new RegExp(
+              `<!--\\s*capy-review:\\s*actor=ai-agent\\s+verdict=(APPROVED|CHANGES_REQUESTED)\\s+sha=${headSha}\\s+score=(\\d{1,3})%[^>]*-->`,
+              'i'
+            );
+            const ALLOWED_LOGINS = new Set([owner.toLowerCase(), 'capyboop', 'github-actions[bot]']);
+            const ALLOWED_ASSOC = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const isTrusted = (item) =>
+              ALLOWED_LOGINS.has((item?.user?.login || '').toLowerCase()) ||
+              ALLOWED_ASSOC.has(String(item?.author_association || '').toUpperCase());
+
+            const [reviews, comments] = await Promise.all([
+              github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: prNumber, per_page: 100 }),
+              github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: prNumber, per_page: 100 }),
+            ]);
+            let latestMarker = null;
+            const recordMarker = (body, ts) => {
+              const m = String(body || '').match(anyMarkerRe);
+              if (!m) return;
+              if (!latestMarker || ts >= latestMarker.ts) {
+                latestMarker = { verdict: m[1].toUpperCase(), score: Number(m[2]), ts };
+              }
+            };
+            for (const r of reviews) {
+              if (String(r?.state || '').toUpperCase() !== 'DISMISSED' && isTrusted(r)) {
+                recordMarker(r.body, Date.parse(r.submitted_at || '') || 1);
+              }
+            }
+            for (const c of comments) {
+              if (isTrusted(c)) {
+                recordMarker(c.body, Date.parse(c.updated_at || c.created_at || '') || 1);
+              }
+            }
+            const alreadyLatestMatch =
+              Boolean(latestMarker) &&
+              latestMarker.verdict === verdict &&
+              latestMarker.score === score;
+
+            if (!alreadyLatestMatch) {
+              const reviewBody = [
+                summary,
+                '',
+                `<!-- capy-review: actor=ai-agent verdict=${verdict} sha=${headSha} score=${score}% -->`,
+              ].join('\n');
+
+              await github.rest.pulls.createReview({
+                owner,
+                repo,
+                pull_number: prNumber,
+                commit_id: headSha,
+                event: 'COMMENT',
+                body: reviewBody,
+              });
+            }
+
+            if (verdict === 'APPROVED' && score === 100) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: prNumber,
+                labels: ['review:ai-approved'],
+              });
+              const prLabelNames = new Set(
+                (pr.labels || [])
+                  .map((l) => (typeof l === 'string' ? l : l?.name || '').trim())
+                  .filter(Boolean)
+              );
+              if (prLabelNames.has('review:changes-requested')) {
+                const events = await github.paginate(github.rest.issues.listEvents, {
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  per_page: 100,
+                });
+                let latestActor = '';
+                for (const ev of events) {
+                  if (ev?.event === 'labeled' && ev?.label?.name === 'review:changes-requested') {
+                    latestActor = String(ev?.actor?.login || '').toLowerCase();
+                  }
+                }
+                if (latestActor === 'github-actions[bot]') {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      owner,
+                      repo,
+                      issue_number: prNumber,
+                      name: 'review:changes-requested',
+                    });
+                  } catch (err) {
+                    if (err?.status !== 404) core.warning(`Could not clear bot review:changes-requested: ${err.message}`);
+                  }
+                }
+              }
+            } else if (verdict === 'CHANGES_REQUESTED') {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: prNumber,
+                labels: ['review:changes-requested'],
+              });
+            }
+
+  review-gate:
+    name: AI & Owner Review Gate
+    needs: [ai-review]
+    if: >-
+      always() &&
+      needs.ai-review.result != 'failure' &&
+      needs.ai-review.result != 'cancelled' &&
+      github.repository == 'shthed/capygame' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request') ||
+        (github.actor != 'dependabot[bot]' &&
+          (github.actor != 'github-actions[bot]' ||
+            (github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review","converted_to_draft"]'), github.event.action)) ||
+            (github.event_name == 'pull_request_review' && contains(github.event.review.body || '', '<!-- capy-review:')) ||
+            (github.event_name == 'issue_comment' && contains(github.event.comment.body || '', '<!-- capy-review:') && !contains(github.event.comment.body || '', '<!-- capy-pages-preview -->'))))) &&
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request != null && !contains(github.event.comment.body || '', '<!-- capy-gate-status -->'))) &&
+      (github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null || github.event.changes.body != null || github.event.changes.title != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate Strict 100% AI Readiness & Auto-Merge
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            let prNumber =
+              context.payload.pull_request?.number ||
+              context.payload.issue?.number ||
+              context.payload.workflow_run?.pull_requests?.[0]?.number ||
+              (Number(context.payload.inputs?.pr_number || 0) || null);
+
+            if (!prNumber && context.eventName === 'workflow_run' && context.payload.workflow_run?.head_sha) {
+              const targetSha = context.payload.workflow_run.head_sha;
+              const openPrs = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'open',
+                per_page: 100,
+              });
+              prNumber = openPrs.find((p) => p.head?.sha === targetSha)?.number || null;
+            }
+            if (!prNumber) {
+              core.info('No pull request associated with event; skipping gate.');
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            if (pr.state !== 'open') {
+              core.info(`PR #${prNumber} is ${pr.state}; skipping gate.`);
+              return;
+            }
+
+            const headSha = pr.head.sha;
+            const baseRef = (pr.base?.ref || 'main').trim();
+            const headRef = (pr.head?.ref || '').trim();
+            const isSameRepo = pr.head?.repo?.full_name === `${owner}/${repo}`;
+            const isDraft = Boolean(pr.draft);
+            const ownerLogin = owner.toLowerCase();
+            const ALLOWED_OWNER_LOGINS = new Set([ownerLogin, 'capyboop']);
+            const ALLOWED_AI_LOGINS = new Set([ownerLogin, 'capyboop', 'github-actions[bot]']);
+            const ALLOWED_ASSOC = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+            const labelNames = new Set(
+              (pr.labels || [])
+                .map((l) => (typeof l === 'string' ? l : l?.name || '').trim())
+                .filter(Boolean)
+            );
+            const ownerRequired = labelNames.has('review:owner-required');
+
+            const [reviews, comments] = await Promise.all([
+              github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: prNumber, per_page: 100 }),
+              github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: prNumber, per_page: 100 }),
+            ]);
+
+            const isTrustedAi = (item) =>
+              ALLOWED_AI_LOGINS.has((item?.user?.login || '').toLowerCase()) ||
+              ALLOWED_ASSOC.has(String(item?.author_association || '').toUpperCase());
+
+            const aiApproveRe = new RegExp(
+              `<!--\\s*capy-review:\\s*actor=ai-agent\\s+verdict=APPROVED\\s+sha=${headSha}\\s+score=100%[^>]*-->`,
+              'i'
+            );
+            const aiRejectRe = new RegExp(
+              `<!--\\s*capy-review:\\s*actor=ai-agent\\s+verdict=CHANGES_REQUESTED\\s+sha=${headSha}\\s+score=\\d+%[^>]*-->`,
+              'i'
+            );
+
+            let latestAiApproveTs = 0;
+            let latestAiRejectTs = 0;
+            for (const r of reviews) {
+              if (String(r?.state || '').toUpperCase() === 'DISMISSED' || !isTrustedAi(r)) continue;
+              const ts = Date.parse(r.submitted_at || '') || 1;
+              if (aiApproveRe.test(r.body || '')) latestAiApproveTs = Math.max(latestAiApproveTs, ts);
+              if (aiRejectRe.test(r.body || '')) latestAiRejectTs = Math.max(latestAiRejectTs, ts);
+            }
+            for (const c of comments) {
+              if (!isTrustedAi(c)) continue;
+              const ts = Date.parse(c.updated_at || c.created_at || '') || 1;
+              if (aiApproveRe.test(c.body || '')) latestAiApproveTs = Math.max(latestAiApproveTs, ts);
+              if (aiRejectRe.test(c.body || '')) latestAiRejectTs = Math.max(latestAiRejectTs, ts);
+            }
+            const aiApprovedHead = latestAiApproveTs > 0 && latestAiApproveTs >= latestAiRejectTs;
+
+            // Keep review:ai-approved synced with current HEAD SHA
+            if (labelNames.has('review:ai-approved') && !aiApprovedHead && isSameRepo) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  name: 'review:ai-approved',
+                });
+                labelNames.delete('review:ai-approved');
+              } catch (err) {
+                if (err?.status !== 404) core.warning(`Could not clear stale review:ai-approved: ${err.message}`);
+              }
+            }
+
+            // Evaluate Owner approvals and holds
+            let latestOwnerReviewState = '';
+            let latestOwnerReviewSha = '';
+            let latestOwnerReviewTs = 0;
+            for (const r of reviews) {
+              const login = (r?.user?.login || '').toLowerCase();
+              const state = String(r?.state || '').toUpperCase();
+              if (!ALLOWED_OWNER_LOGINS.has(login) || state === 'DISMISSED' || state === 'COMMENTED' || state === 'PENDING') {
+                continue;
+              }
+              const ts = Date.parse(r.submitted_at || '') || 0;
+              if (ts >= latestOwnerReviewTs) {
+                latestOwnerReviewTs = ts;
+                latestOwnerReviewState = state;
+                latestOwnerReviewSha = r.commit_id || '';
+              }
+            }
+
+            let ownerHoldComment = false;
+            const { data: headCommit } = await github.rest.repos.getCommit({ owner, repo, ref: headSha });
+            const headCommitTs = Date.parse(headCommit.commit.committer?.date || headCommit.commit.author?.date || '') || 0;
+            const sortedOwnerComments = comments
+              .filter((c) => ALLOWED_OWNER_LOGINS.has((c?.user?.login || '').toLowerCase()))
+              .map((c) => ({
+                body: String(c.body || ''),
+                ts: Date.parse(c.created_at || '') || 0,
+              }))
+              .filter((c) => c.ts >= headCommitTs)
+              .sort((a, b) => a.ts - b.ts);
+            for (const c of sortedOwnerComments) {
+              const hasHoldKw = /\b(?:DO NOT MERGE|HOLD)\b/i.test(c.body);
+              const hasUnholdKw = /\b(?:UNHOLD|RESUME MERGE|LGTM)\b/i.test(c.body);
+              if (hasHoldKw && !hasUnholdKw) {
+                ownerHoldComment = true;
+              } else if (hasUnholdKw && !hasHoldKw) {
+                ownerHoldComment = false;
+              }
+            }
+
+            const ownerApprovedHead =
+              (latestOwnerReviewState === 'APPROVED' && latestOwnerReviewSha === headSha) ||
+              labelNames.has('review:owner-approved');
+            const hasHold =
+              labelNames.has('review:changes-requested') ||
+              latestOwnerReviewState === 'CHANGES_REQUESTED' ||
+              ownerHoldComment ||
+              latestAiRejectTs > latestAiApproveTs;
+
+            // Validate PR title and body readiness
+            const title = String(pr.title || '');
+            const rawBody = String(pr.body || '');
+            const strippedBody = rawBody.replace(/```[\s\S]*?```/g, '');
+            const hasSummary = /^##\s+Summary\b/m.test(strippedBody);
+            const hasHumanTesting = /^##\s+Human Testing\b/m.test(strippedBody);
+            const readinessMatch = strippedBody.match(/^###\s+PR Readiness Score:\s*(\d{1,3})%\s*$/m);
+            const readinessScore = readinessMatch ? Number(readinessMatch[1]) : null;
+            const hasSub100Bullet = /^-\s+\*\*(\d{1,2})%\*\*/m.test(strippedBody);
+            const hasUncheckedTask = /^\s*-\s+\[\s\]\s+/m.test(strippedBody);
+            const hasVersionInTitle = /\bv?\d+\.\d+\.\d+\b/i.test(title);
+            const FORBIDDEN_PUBLIC_CROSS_REF_RE =
+              /(?:https?:\/\/github\.com\/capyboop\/capygame\/(?:issues|pull)\/\d+|(?<![A-Za-z0-9_.-])capyboop\/capygame#\d+)/i;
+            const hasForbiddenCrossRef =
+              FORBIDDEN_PUBLIC_CROSS_REF_RE.test(title) || FORBIDDEN_PUBLIC_CROSS_REF_RE.test(rawBody);
+
+            const blockers = [];
+            if (!isSameRepo) blockers.push('Fork PR requires manual Owner review');
+            if (isDraft) blockers.push('PR is still in Draft');
+            if (!hasSummary) blockers.push('Missing `## Summary` section');
+            if (!hasHumanTesting) blockers.push('Missing `## Human Testing` section');
+            if (readinessScore !== 100) blockers.push('Missing `### PR Readiness Score: 100%`');
+            if (hasSub100Bullet) blockers.push('PR Readiness Checklist contains `< 100%` item');
+            if (hasUncheckedTask) blockers.push('Unchecked `- [ ]` task remains in PR description');
+            if (hasVersionInTitle) blockers.push('PR title contains a version number');
+            if (hasForbiddenCrossRef) blockers.push('Forbidden `capyboop/capygame` cross-reference in PR title/body');
+            if (!aiApprovedHead) blockers.push('Awaiting independent 100% AI review on current HEAD');
+            if (hasHold) blockers.push('Active `CHANGES_REQUESTED` or `HOLD` block');
+            if (ownerRequired && !ownerApprovedHead) {
+              blockers.push('`review:owner-required` active — awaiting explicit Human Project Owner approval');
+            }
+
+            const gatePassed = blockers.length === 0;
+            const statusState = gatePassed
+              ? 'success'
+              : hasHold || hasForbiddenCrossRef || hasVersionInTitle
+                ? 'failure'
+                : 'pending';
+            const statusDesc = gatePassed
+              ? ownerRequired
+                ? '100% AI + Owner approval verified'
+                : '100% AI readiness verified — auto-merge ready'
+              : blockers[0].slice(0, 140);
+
+            if (isSameRepo) {
+              await github.rest.repos.createCommitStatus({
+                owner,
+                repo,
+                sha: headSha,
+                state: statusState,
+                context: 'capygame/review-gate',
+                description: statusDesc,
+                target_url: `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`,
+              });
+
+              const commentBody = [
+                '<!-- capy-gate-status -->',
+                '### CapyGame Review Gate Status',
+                '',
+                `- **Target**: \`${baseRef}\` (**Human intervention ${ownerRequired ? 'REQUIRED (`review:owner-required`)' : 'NOT required'}**)`,
+                `- **Status**: ${gatePassed ? 'All gate requirements satisfied — ready to auto-merge' : blockers.join('; ')}`,
+                `- **HEAD**: \`${headSha.slice(0, 7)}\``,
+                '',
+                `- [${aiApprovedHead ? 'x' : ' '}] **AI Review (100% + \`review:ai-approved\`)**`,
+                `- [${hasSummary && hasHumanTesting && readinessScore === 100 && !hasSub100Bullet && !hasUncheckedTask ? 'x' : ' '}] **PR Description & Readiness** (\`## Summary\`, \`## Human Testing\`, \`PR Readiness Score: 100%\`, zero unchecked tasks)`,
+                `- [${!hasHold && !hasForbiddenCrossRef && !hasVersionInTitle ? 'x' : ' '}] **No Active Holds / Guardrail Violations**`,
+                ...(ownerRequired ? [`- [${ownerApprovedHead ? 'x' : ' '}] **Human Project Owner Approval**`] : []),
+              ].join('\n');
+
+              const existingGateComment = comments.find(
+                (c) =>
+                  (c?.user?.login || '').toLowerCase() === 'github-actions[bot]' &&
+                  String(c.body || '').includes('<!-- capy-gate-status -->')
+              );
+              if (existingGateComment) {
+                if (existingGateComment.body !== commentBody) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existingGateComment.id,
+                    body: commentBody,
+                  });
+                }
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  body: commentBody,
+                });
+              }
+            }
+
+            if (!gatePassed || !isSameRepo) {
+              core.info(`PR #${prNumber} held: ${blockers.join('; ')}`);
+              return;
+            }
+            if (baseRef !== 'main' && baseRef !== 'beta') {
+              core.info(`PR #${prNumber} targets stacked branch "${baseRef}"; waiting for parent branch merge.`);
+              return;
+            }
+            if (pr.mergeable === false) {
+              core.warning(`PR #${prNumber} has merge conflicts (mergeable=false); cannot auto-merge.`);
+              return;
+            }
+
+            // Verify latest Build & Test check run on current HEAD succeeded and no latest check run failed or is pending
+            let rawCheckRuns = [];
+            try {
+              const { data: checkData } = await github.rest.checks.listForRef({
+                owner,
+                repo,
+                ref: headSha,
+                per_page: 100,
+              });
+              rawCheckRuns = checkData.check_runs || [];
+            } catch (err) {
+              core.warning(`Could not read check runs for PR #${prNumber} (${headSha}): ${err.message}`);
+              return;
+            }
+
+            const latestByName = new Map();
+            for (const cr of rawCheckRuns) {
+              if (!cr?.name || cr.name === 'AI & Owner Review Gate' || cr.name === 'AI Review') continue;
+              const prev = latestByName.get(cr.name);
+              const crTs = Date.parse(cr.started_at || '') || 0;
+              const prevTs = prev ? Date.parse(prev.started_at || '') || 0 : -1;
+              if (!prev || crTs > prevTs || (crTs === prevTs && (cr.id || 0) > (prev.id || 0))) {
+                latestByName.set(cr.name, cr);
+              }
+            }
+            const latestChecks = [...latestByName.values()];
+            const buildRun = latestByName.get('Build & Test');
+            const buildGreen =
+              Boolean(buildRun) && buildRun.status === 'completed' && buildRun.conclusion === 'success';
+            const badCheck = latestChecks.find(
+              (cr) =>
+                cr.status !== 'completed' ||
+                (cr.conclusion !== 'success' && cr.conclusion !== 'skipped' && cr.conclusion !== 'neutral')
+            );
+
+            if (!buildGreen || badCheck) {
+              core.info(
+                `PR #${prNumber} gate is green, awaiting CI (${!buildGreen ? 'Build & Test not yet green' : `${badCheck.name}: ${badCheck.status}/${badCheck.conclusion}`}).`
+              );
+              return;
+            }
+
+            // Collect changed files before merge to decide which post-merge workflows to dispatch
+            let changedFiles = [];
+            try {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              });
+              changedFiles = files.map((f) => String(f?.filename || '')).filter(Boolean);
+            } catch (err) {
+              core.warning(`Could not list PR #${prNumber} files before merge: ${err.message}`);
+            }
+
+            // Squash-merge directly as github-actions[bot]
+            try {
+              await github.rest.pulls.merge({
+                owner,
+                repo,
+                pull_number: prNumber,
+                sha: headSha,
+                merge_method: 'squash',
+              });
+              core.info(`Auto-merged PR #${prNumber} into ${baseRef} as github-actions[bot].`);
+            } catch (err) {
+              core.warning(`Auto-merge skipped for PR #${prNumber}: ${err.message}`);
+              return;
+            }
+
+            // Because GITHUB_TOKEN merges do not emit push/pull_request events, dispatch post-merge workflows explicitly
+            const isDocsOnlyFile = (f) =>
+              /\.md$/i.test(f) || /^(?:docs|notes|\.agents)\//.test(f) || f === '.gitignore' || f === 'LICENSE';
+            const hasNonDocsChanges =
+              changedFiles.length === 0 || changedFiles.some((f) => !isDocsOnlyFile(f));
+
+            const safeDispatch = async (workflow_id, ref, inputs) => {
+              try {
+                const params = { owner, repo, workflow_id, ref };
+                if (inputs && Object.keys(inputs).length > 0) params.inputs = inputs;
+                await github.rest.actions.createWorkflowDispatch(params);
+                core.info(`Dispatched ${workflow_id} on ref=${ref} after bot merge of PR #${prNumber}.`);
+              } catch (err) {
+                core.warning(`Post-merge dispatch of ${workflow_id} failed: ${err.message}`);
+              }
+            };
+
+            if (hasNonDocsChanges) {
+              await safeDispatch('deploy-branch.yml', 'main', { target_branch: baseRef });
+              if (baseRef === 'main') {
+                await safeDispatch('deploy-cloudflare.yml', 'main');
+              }
+            }
+            if (baseRef === 'main') {
+              await safeDispatch('publish-capyboop.yml', 'main');
+            }
+            const deletableHeadRef =
+              headRef && headRef !== 'main' && headRef !== 'beta' && headRef !== 'gh-pages'
+                ? headRef
+                : '';
+            await safeDispatch('cleanup-closed-pr.yml', 'main', {
+              pr_number: String(prNumber),
+              head_ref: deletableHeadRef,
+            });
