@@ -202,13 +202,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.host = host;
   }
 
+  private setStatus(next: StarterTutorialStatus): void {
+    this.status = next;
+    this.engine.tutorialSausageDogPause = next === 'running';
+  }
+
   public start(): StarterTutorialSnapshot {
     this.resetRuntimeState();
     const planned = planCoalPowerTutorialForEngine(this.engine);
     if (!planned.ok) {
       this.plan = null;
-      this.status = 'blocked';
-      this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+      this.setStatus('blocked');
       this.blockedReason = planned.reason;
       this.actionDetail = planned.reason;
       this.actionThought =
@@ -219,8 +223,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     this.plan = planned.plan;
-    this.status = 'running';
-    this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
+    this.setStatus('running');
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.blockedReason = null;
@@ -234,7 +237,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public pause(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
-      this.status = 'paused';
+      this.setStatus('paused');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
@@ -243,7 +246,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
-      this.status = 'paused_by_input';
+      this.setStatus('paused_by_input');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
@@ -251,8 +254,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
   public resume(): void {
     if (this.status === 'paused' || this.status === 'paused_by_input') {
-      this.status = 'running';
-      this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
+      this.setStatus('running');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
@@ -270,8 +272,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public stop(): void {
     this.engine.commitHistoryBatch();
     this.cleanupTempFurnace();
-    this.status = 'idle';
-    this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+    this.setStatus('idle');
     this.plan = null;
     this.targetBeacon = null;
     this.undoSteps = [];
@@ -311,7 +312,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
       this.actionCooldown = 0;
       this.readHoldSec = 0;
-      this.status = 'paused';
+      this.setStatus('paused');
       this.prepareCurrentAction(false);
       const label = cur?.label ?? 'Current Coal Power Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
@@ -339,7 +340,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.machinesPlaced = rec.machinesPlaced;
     this.actionCooldown = 0;
     this.readHoldSec = 0;
-    this.status = 'paused';
+    this.setStatus('paused');
     this.prepareCurrentAction(false);
     this.currentActionHistoryStart = Math.min(rec.historyCountBefore, this.engine.getUndoCount());
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
@@ -655,8 +656,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       enteredNewPhase = true;
       if (this.phaseIndex >= this.plan.phases.length) {
         this.cleanupTempFurnace();
-        this.status = 'completed';
-        this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+        this.setStatus('completed');
         this.targetBeacon = null;
         this.clearWalk();
         const totalMw = (

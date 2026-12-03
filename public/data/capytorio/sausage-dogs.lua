@@ -26,7 +26,7 @@ data:extend({
       electric = 0,
       explosion = 15,
     },
-    description = "Mischievous Nauvis dachshund irresistibly attracted to fallen Fresh oranges dropped by rolling felled trees. Sprints straight to fallen oranges, nudges rolling trees to shake more fruit loose, and carries each collected orange visibly along its elongating PBD spine like Snake. Playful Capybara boops or Gun, Laser, and Flamethrower turret fire pop every carried orange cleanly back onto dry land and shrink the dog back down to 1 segment until it scurries back to its Kennel.",
+    description = "Mischievous Nauvis dachshund drawn to fallen Fresh oranges and factory transport belts. Scales into tougher evolution waves as factory activity grows, snacks on belt items to elongate its articulated PBD spine, playfully jams regular belts while standing on them, gets sucked through paired underground belts, squeezes through 2x1 splitters, and stays blocked by Stone walls and Gates (even when Gates open for the Capybara). Playful boops or Gun, Laser, and Flamethrower turret fire pop every carried item safely onto dry land and send the dog trotting back to its Kennel.",
   },
   {
     type = "sausage-dog",

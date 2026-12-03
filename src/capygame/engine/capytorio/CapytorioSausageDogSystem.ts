@@ -127,7 +127,6 @@ const CHUNK_SIZE_TILES = 16;
 const MIN_KENNEL_SPACING_TILES = 22;
 const KENNEL_WAKE_ACTIVITY_THRESHOLD = 15;
 const KENNEL_ARRIVAL_DIST_METERS = 2.6 * DOG_TILE_SIZE;
-const MAX_TILE_KEY_CACHE_SIZE = 8192;
 
 export interface CapytorioDogSpineView {
   readonly x: Float32Array;
@@ -336,8 +335,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   // Active runtime collections
   private readonly kennels: CapytorioSausageDogKennelState[] = [];
   private readonly dogs: CapytorioSausageDogState[] = [];
-  private readonly beltJamTiles = new Set<string>();
-  private readonly tileKeyCache = new Map<number, string>();
+  private readonly beltJamPacked = new Set<number>();
   private readonly scannedChunks = new Set<number>();
 
   // Fixed-slot SoA PBD spine storage (zero per-frame heap allocations)
@@ -480,8 +478,20 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ev.scale = scale;
   }
 
+  public isBeltTileJammedAt(gx: number, gz: number): boolean {
+    if (this.beltJamPacked.size === 0) return false;
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    return this.beltJamPacked.has(packCoords(Math.floor(gx), Math.floor(gz)));
+  }
+
   public isBeltTileJammed(tileKey: string): boolean {
-    return this.beltJamTiles.has(tileKey);
+    if (this.beltJamPacked.size === 0) return false;
+    const commaIdx = tileKey.indexOf(',');
+    if (commaIdx <= 0 || commaIdx >= tileKey.length - 1) return false;
+    const gx = Number(tileKey.slice(0, commaIdx));
+    const gz = Number(tileKey.slice(commaIdx + 1));
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    return this.beltJamPacked.has(packCoords(Math.floor(gx), Math.floor(gz)));
   }
 
   public findBestTurretTarget(
@@ -901,7 +911,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     // Clear and rebuild belt jam tile registry for this tick
-    this.beltJamTiles.clear();
+    this.beltJamPacked.clear();
 
     // Step active dogs in reverse so kennel return removal is safe in-place
     for (let di = this.dogs.length - 1; di >= 0; di--) {
@@ -1677,6 +1687,51 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ) {
       dog.lx = nextLx;
       dog.lz = nextLz;
+    } else if (
+      Math.abs(targetLz - prevLz) >= DOG_TILE_SIZE * 0.35 &&
+      !this.isSegmentBlockedForDog(
+        prevLx,
+        prevLz,
+        prevLx,
+        nextLz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      ) &&
+      !this.isSegmentBlockedForDog(
+        prevLx,
+        targetLz,
+        targetLx,
+        targetLz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      // Cross-lane squeeze inside a 2x1 East/West splitter chute: slide laterally
+      // onto the open output lane before advancing past a wall blocking the other lane.
+      dog.lx = prevLx;
+      dog.lz = nextLz;
+    } else if (
+      Math.abs(targetLx - prevLx) >= DOG_TILE_SIZE * 0.35 &&
+      !this.isSegmentBlockedForDog(
+        prevLx,
+        prevLz,
+        nextLx,
+        prevLz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      ) &&
+      !this.isSegmentBlockedForDog(
+        targetLx,
+        prevLz,
+        targetLx,
+        targetLz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      // Cross-lane squeeze inside a 2x1 North/South splitter chute.
+      dog.lx = nextLx;
+      dog.lz = prevLz;
     } else {
       dog.lx = prevLx;
       dog.lz = prevLz;
@@ -2213,15 +2268,18 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     // 5) Register all regular belt tiles physically occupied by this dog's surface spine
+    // (suppressed while paused / Peaceful / Autopilot tutorial so retreating dogs never jam belts)
     const finalNodeCount = this.getDogNodeCount(dog);
     view.nodeCount = finalNodeCount;
-    for (let i = 0; i < finalNodeCount; i++) {
-      if (view.y[i] <= -0.35) continue;
-      const ngx = Math.round(view.x[i] / DOG_TILE_SIZE);
-      const ngz = Math.round(view.z[i] / DOG_TILE_SIZE);
-      const bInfo = ctx.getBeltTileInfo(ngx, ngz);
-      if (bInfo && bInfo.kind === 'belt') {
-        this.beltJamTiles.add(this.getCachedTileKey(ngx, ngz));
+    if (!paused) {
+      for (let i = 0; i < finalNodeCount; i++) {
+        if (view.y[i] <= -0.35) continue;
+        const ngx = Math.round(view.x[i] / DOG_TILE_SIZE);
+        const ngz = Math.round(view.z[i] / DOG_TILE_SIZE);
+        const bInfo = ctx.getBeltTileInfo(ngx, ngz);
+        if (bInfo && bInfo.kind === 'belt') {
+          this.beltJamPacked.add(packCoords(ngx, ngz));
+        }
       }
     }
 
@@ -2852,6 +2910,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
   public reset(): void {
     this.clearRuntimeEntities();
+    this.autopilotPaused = false;
     this.scannedChunks.clear();
     this.initialRingDiscovered = false;
     this.lastDiscoveryChunkX = 0x7fffffff;
@@ -2878,7 +2937,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       activeDogCount: this.dogs.length,
       raidingDogCount,
       retreatingDogCount,
-      jammedBeltTileCount: this.beltJamTiles.size,
+      jammedBeltTileCount: this.beltJamPacked.size,
       peacefulMode: this.peacefulMode,
       autopilotPaused: this.autopilotPaused,
       evolutionTier: this.evolutionTier,
@@ -2894,7 +2953,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private clearRuntimeEntities(): void {
     this.kennels.length = 0;
     this.dogs.length = 0;
-    this.beltJamTiles.clear();
+    this.beltJamPacked.clear();
     this.dogSlotById.clear();
     this.slotUsed.fill(0);
     for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
@@ -2903,6 +2962,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   }
 
   private pauseKennelsAndRecallAllDogs(): void {
+    this.beltJamPacked.clear();
     for (let i = 0; i < this.kennels.length; i++) {
       this.kennels[i].sleeping = true;
     }
@@ -3208,7 +3268,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     dog: CapytorioSausageDogState,
     slot: number,
     nodeCount: number,
-    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+    ctx: Pick<
+      CapytorioDogStepContext,
+      'isTileWater' | 'isTileSolidForDogs' | 'resolveSolidMachinePush'
+    >
   ): void {
     const view = this.slotSpineViews[slot];
     const sX = view.x;
@@ -3260,6 +3323,48 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         ) {
           sX[i] = _pushOutScratch.x;
           sZ[i] = _pushOutScratch.z;
+        }
+      }
+
+      // Apply rounded-AABB solid machine clearance on emerged surface nodes so
+      // head/body circles never briefly clip adjacent wall faces before exit completes.
+      if (ctx.resolveSolidMachinePush) {
+        const rN = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+        if (ctx.resolveSolidMachinePush(sX[i], sZ[i], rN, _solidColScratch)) {
+          const nx = _solidColScratch.x;
+          const nz = _solidColScratch.z;
+          if (Number.isFinite(nx) && Number.isFinite(nz)) {
+            const ngx = Math.round(nx / DOG_TILE_SIZE);
+            const ngz = Math.round(nz / DOG_TILE_SIZE);
+            const pad = 0.42;
+            const gxMin = Math.round((nx - pad) / DOG_TILE_SIZE);
+            const gxMax = Math.round((nx + pad) / DOG_TILE_SIZE);
+            const gzMin = Math.round((nz - pad) / DOG_TILE_SIZE);
+            const gzMax = Math.round((nz + pad) / DOG_TILE_SIZE);
+            const pushHitsWater =
+              ctx.isTileWater(ngx, ngz) ||
+              ctx.isTileWater(gxMin, gzMin) ||
+              ctx.isTileWater(gxMax, gzMin) ||
+              ctx.isTileWater(gxMin, gzMax) ||
+              ctx.isTileWater(gxMax, gzMax);
+            if (
+              !pushHitsWater &&
+              !ctx.isTileSolidForDogs(ngx, ngz) &&
+              !this.isSegmentBlockedForDog(sX[i], sZ[i], nx, nz, ctx.isTileWater, ctx.isTileSolidForDogs) &&
+              (!hasPrev ||
+                !this.isSegmentBlockedForDog(
+                  sX[i - 1],
+                  sZ[i - 1],
+                  nx,
+                  nz,
+                  ctx.isTileWater,
+                  ctx.isTileSolidForDogs
+                ))
+            ) {
+              sX[i] = nx;
+              sZ[i] = nz;
+            }
+          }
         }
       }
     }
@@ -3699,18 +3804,5 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
     }
     return best;
-  }
-
-  private getCachedTileKey(gx: number, gz: number): string {
-    const packed = packCoords(gx, gz);
-    let key = this.tileKeyCache.get(packed);
-    if (key === undefined) {
-      if (this.tileKeyCache.size >= MAX_TILE_KEY_CACHE_SIZE) {
-        this.tileKeyCache.clear();
-      }
-      key = `${gx},${gz}`;
-      this.tileKeyCache.set(packed, key);
-    }
-    return key;
   }
 }

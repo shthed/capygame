@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.1] - 2026-12-03 ([#79](https://github.com/shthed/capygame/pull/79))
+
+- Hardened Capytorio Meadow Sausage Dog belt jamming so upstream belts, drills, splitters, tunnels, and inserters wait cleanly behind jammed tiles without stuffing extra items, while Peaceful mode and active Autopilot tutorials immediately clear belt jams as dogs retreat home. *(Est. ~1d by hand / ~15m AI)*
+- Refined underground belt tunnel suction, splitter lane routing, and open-gate navigation so dogs never get re-sucked from exit hoods across consecutive tunnel chains, avoid blocked splitter exits while honoring splitter output priority, keep smooth wall clearance while emerging underground, let Smart-Drag walk effortlessly through hero-opened Gates, and always resume cleanly whenever a tutorial pauses, undoes, or resets. *(Est. ~1.5d by hand / ~18m AI)*
+
 ## [1.60.0] - 2026-12-03 ([#75](https://github.com/shthed/capygame/pull/75))
 
 - Completed Capytorio Milestone 2 railways and vehicle controls with a dedicated Train Inspector modal featuring Factorio 2.0 Train Groups, dynamic Fuel-Low, Wildcard, and Circuit Interrupts, and 1-tap Quick Presets alongside effortless 3-sleeper smart rail dragging, playful non-lethal train boop-hops, explicit `Drive` / `[Enter]` boarding, dual auto-target plus manual weapon firing, and detailed multi-part 3D models for Locomotives, Cargo and Fluid Wagons, Cars, tracked Tanks with rotating cannon turrets, and 8-legged IK Spidertrons. *(Est. ~1.5w by hand / ~30m AI)*

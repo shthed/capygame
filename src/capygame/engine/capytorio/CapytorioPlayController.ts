@@ -4407,7 +4407,7 @@ export class CapytorioPlayController {
             for (let dz = -3; dz <= 3; dz++) {
               const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
               if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
-              if (m.variantItemId === 'gate' && (m.gateOpen01 ?? 0) > 0.45) continue;
+              if (engine.isGateOpen(m)) continue;
               let seen = false;
               for (let k = 0; k < this.host.nearbySolidMachinesScratch.length; k++) {
                 if (this.host.nearbySolidMachinesScratch[k] === m) {

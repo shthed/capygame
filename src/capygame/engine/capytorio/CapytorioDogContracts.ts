@@ -204,6 +204,7 @@ export type CapytorioDogVfxKind = 'muzzle' | 'laser' | 'flame' | 'boop';
 export interface CapytorioSausageDogSystemHandle {
   step(dt: number, ctx: CapytorioDogStepContext): void;
   isBeltTileJammed(tileKey: string): boolean;
+  isBeltTileJammedAt?(gx: number, gz: number): boolean;
   recordTurretVfx(
     kind: CapytorioDogVfxKind,
     x0: number,

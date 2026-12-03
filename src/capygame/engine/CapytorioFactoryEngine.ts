@@ -2439,6 +2439,10 @@ export class CapytorioFactoryEngine {
     return this.vehicleSystem.fireManual(this.vehicleStepCtx);
   }
 
+  public isGateOpen(m: CapytorioMachine | null | undefined): boolean {
+    return Boolean(m && m.variantItemId === 'gate' && (m.gateOpen01 ?? 0) > 0.45);
+  }
+
   public isTileSolidForDogs(gx: number, gz: number): boolean {
     const m = this.getMachineAt(gx, gz);
     if (!m) return false;
@@ -2451,8 +2455,18 @@ export class CapytorioFactoryEngine {
     const m = this.getMachineAt(gx, gz);
     if (!m) return false;
     if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') return false;
-    if (m.variantItemId === 'gate' && (m.gateOpen01 ?? 0) > 0.45) return false;
+    if (this.isGateOpen(m)) return false;
     return true;
+  }
+
+  private isMachineBeltTileJammed(m: CapytorioMachine): boolean {
+    if (!this.sausageDogsEnabled || !this.sausageDogSystem) return false;
+    if (this.sausageDogSystem.isBeltTileJammedAt) {
+      return this.sausageDogSystem.isBeltTileJammedAt(m.gx, m.gz);
+    }
+    return this.sausageDogSystem.isBeltTileJammed(
+      m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz))
+    );
   }
 
   private harvestTreeAtForVehicle(gx: number, gz: number): boolean {
@@ -2558,6 +2572,33 @@ export class CapytorioFactoryEngine {
     const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantItemId] ?? 5;
     const dx = DIR_DX[dir];
     const dz = DIR_DZ[dir];
+    // Walk upstream along (-dx, -dz) across collinear same-tier/same-direction tunnels within maxSpan
+    // to determine chain parity: even upstream count -> ENTRY hood, odd -> EXIT hood (never re-suck).
+    let upstreamCount = 0;
+    let curGx = entryGx;
+    let curGz = entryGz;
+    for (let hop = 0; hop < 32; hop++) {
+      let foundPrev = false;
+      for (let dist = 1; dist <= maxSpan; dist++) {
+        const prevM = this.getMachineAt(curGx - dx * dist, curGz - dz * dist);
+        if (
+          prevM &&
+          prevM.type === 'tunnel' &&
+          prevM.dir === dir &&
+          (prevM.variantItemId ?? 'underground_belt') === variantItemId
+        ) {
+          upstreamCount++;
+          curGx = prevM.gx;
+          curGz = prevM.gz;
+          foundPrev = true;
+          break;
+        }
+      }
+      if (!foundPrev) break;
+    }
+    if ((upstreamCount & 1) === 1) {
+      return null;
+    }
     for (let dist = 1; dist <= maxSpan; dist++) {
       const exitM = this.getMachineAt(entryGx + dx * dist, entryGz + dz * dist);
       if (
@@ -2583,8 +2624,29 @@ export class CapytorioFactoryEngine {
     const m = this.machineByIdMap.get(splitterMachineId);
     if (!m || m.type !== 'splitter') return null;
     const ports = this.getSplitterPortsScratch(m);
-    const useRight = (m.splitterToggle & 1) === 1;
-    m.splitterToggle = useRight ? 0 : 1;
+    const leftOpen =
+      !this.isTileWater(ports.leftOutGx, ports.leftOutGz) &&
+      !this.isTileSolidForDogs(ports.leftOutGx, ports.leftOutGz);
+    const rightOpen =
+      !this.isTileWater(ports.rightOutGx, ports.rightOutGz) &&
+      !this.isTileSolidForDogs(ports.rightOutGx, ports.rightOutGz);
+    if (!leftOpen && !rightOpen) {
+      return null;
+    }
+    const outPrio = m.splitterOutputPriority ?? 'none';
+    let useRight: boolean;
+    if (leftOpen && rightOpen) {
+      if (outPrio === 'right') {
+        useRight = true;
+      } else if (outPrio === 'left') {
+        useRight = false;
+      } else {
+        useRight = (m.splitterToggle & 1) === 1;
+        m.splitterToggle = useRight ? 0 : 1;
+      }
+    } else {
+      useRight = rightOpen;
+    }
     this.dogSplitterOutScratch.gx = useRight ? ports.rightOutGx : ports.leftOutGx;
     this.dogSplitterOutScratch.gz = useRight ? ports.rightOutGz : ports.leftOutGz;
     this.dogSplitterOutScratch.dir = m.dir;
@@ -2660,6 +2722,7 @@ export class CapytorioFactoryEngine {
         this.occupancyGrid.set(tileKey(m.gx + dx, m.gz + dz), m);
       }
     }
+    this.machineListDirty = true;
   }
 
   private unregisterMachineOccupancy(m: CapytorioMachine): void {
@@ -2672,6 +2735,7 @@ export class CapytorioFactoryEngine {
         }
       }
     }
+    this.machineListDirty = true;
   }
 
   public canFootprintFit(
@@ -9656,6 +9720,7 @@ export class CapytorioFactoryEngine {
     isInserterDrop: boolean = false
   ): boolean {
     if (target.type === 'splitter') {
+      if (this.isMachineBeltTileJammed(target)) return false;
       const maxSplitterItems = CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2;
       if (target.beltItems.length >= maxSplitterItems) return false;
       // Enforce splitter input priority (left/right) when prioritized feeder belt has ready items
@@ -9690,6 +9755,7 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.type === 'belt' || target.type === 'tunnel') {
+      if (this.isMachineBeltTileJammed(target)) return false;
       if (target.beltItems.length >= CAPYTORIO_BELT_MAX_ITEMS_PER_TILE) return false;
       const tDx = DIR_DX[target.dir];
       const tDz = DIR_DZ[target.dir];
@@ -10600,10 +10666,7 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'belt') {
-        if (
-          hasActiveDogs &&
-          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
-        ) {
+        if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
           continue;
         }
         const tileBeltRate = beltRate * mTierMult;
@@ -10760,10 +10823,7 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'splitter') {
-        if (
-          hasActiveDogs &&
-          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
-        ) {
+        if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
           continue;
         }
         if (m.beltItems.length > 0) {
@@ -10825,10 +10885,7 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'tunnel') {
-        if (
-          hasActiveDogs &&
-          this.sausageDogSystem!.isBeltTileJammed(m.tileKeyCached ?? (m.tileKeyCached = tileKey(m.gx, m.gz)))
-        ) {
+        if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
           continue;
         }
         if (m.beltItems.length > 0) {
@@ -12222,9 +12279,11 @@ export class CapytorioFactoryEngine {
     isInserterDrop: boolean = false
   ): boolean {
     if (target.type === 'splitter') {
+      if (this.isMachineBeltTileJammed(target)) return false;
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2;
     }
     if (target.type === 'belt') {
+      if (this.isMachineBeltTileJammed(target)) return false;
       if (isInserterDrop && dropFromGx !== undefined && dropFromGz !== undefined) {
         const tDx = DIR_DX[target.dir];
         const tDz = DIR_DZ[target.dir];
@@ -12248,6 +12307,7 @@ export class CapytorioFactoryEngine {
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
     }
     if (target.type === 'tunnel') {
+      if (this.isMachineBeltTileJammed(target)) return false;
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
     }
     if (isCapytorioStorageChest(target)) {
