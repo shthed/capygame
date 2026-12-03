@@ -155,7 +155,15 @@ export class CapytorioPlayController {
     walkSpeedMetersPerSec: 11.5,
     travelZoomActive: false,
   };
-  private activeSmartRailDragOrigin: { gx: number; gz: number } | null = null;
+  private activeSmartRailDragOrigin: {
+    gx: number;
+    gz: number;
+    moved: boolean;
+    forceGhost: boolean;
+    lastEndGx: number;
+    lastEndGz: number;
+    targetDir16: number | null;
+  } | null = null;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public constructor(host: any) {
@@ -544,6 +552,12 @@ export class CapytorioPlayController {
       this.host.capytorioEngine.hoveredGz = nextGz;
       this.host.capytorioEngine.autoOrientOffshorePumpForTile(nextGx, nextGz);
       this.host.capytorioEngine.autoOrientUndergroundPipeForTile(nextGx, nextGz);
+      if (
+        this.host.capytorioEngine.railNetwork.ghostPlanner.active &&
+        !this.activeSmartRailDragOrigin
+      ) {
+        this.host.capytorioEngine.updateRailGhostPlannerPreview(nextGx, nextGz);
+      }
     }
     let inspectChanged = false;
     if (
@@ -2231,10 +2245,125 @@ export class CapytorioPlayController {
 
   public toggleCapytorioRailLayer(): 'ground' | 'elevated' {
     if (!this.host.capytorioEngine) return 'ground';
-    const next = this.host.capytorioEngine.toggleRailPlannerLayer();
+    const engine = this.host.capytorioEngine;
+    const next = engine.toggleRailPlannerLayer();
+    if (engine.railNetwork.ghostPlanner.active) {
+      engine.updateRailGhostPlannerPreview(
+        engine.hoveredGx,
+        engine.hoveredGz,
+        this.activeSmartRailDragOrigin?.forceGhost
+      );
+    } else if (this.activeSmartRailDragOrigin) {
+      engine.previewSmartRailPlan(
+        this.activeSmartRailDragOrigin.gx,
+        this.activeSmartRailDragOrigin.gz,
+        engine.hoveredGx,
+        engine.hoveredGz,
+        undefined,
+        undefined,
+        undefined,
+        {
+          autoInferStartHeading: true,
+          endDir16: this.activeSmartRailDragOrigin.targetDir16 as 0 | null,
+          forceGhost: this.activeSmartRailDragOrigin.forceGhost,
+        }
+      );
+    }
     AudioService.playCapytorioRotate();
     this.host.emitCapytorioSnapshot();
     return next;
+  }
+
+  public toggleCapytorioRailGhostMode(): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const engine = this.host.capytorioEngine;
+    const enabled = engine.toggleRailGhostMode();
+    if (engine.railNetwork.ghostPlanner.active) {
+      engine.updateRailGhostPlannerPreview(engine.hoveredGx, engine.hoveredGz);
+    }
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    return enabled;
+  }
+
+  public rotateCapytorioRailPlannerTarget(ccw: boolean = false): number | null {
+    if (!this.host.capytorioEngine) return null;
+    const engine = this.host.capytorioEngine;
+    if (this.activeSmartRailDragOrigin) {
+      const origin = this.activeSmartRailDragOrigin;
+      const cur =
+        origin.targetDir16 ??
+        engine.railNetwork.activeSmartRailPreview?.endDir16 ??
+        ((engine.selectedDir * 4) % 16);
+      const nextDir16 = (((cur + (ccw ? -2 : 2)) % 16) + 16) % 16;
+      origin.targetDir16 = nextDir16;
+      engine.previewSmartRailPlan(
+        origin.gx,
+        origin.gz,
+        origin.lastEndGx,
+        origin.lastEndGz,
+        undefined,
+        undefined,
+        undefined,
+        {
+          autoInferStartHeading: true,
+          endDir16: nextDir16 as 0,
+          forceGhost: origin.forceGhost,
+        }
+      );
+      AudioService.playCapytorioRotate();
+      this.host.emitCapytorioSnapshot();
+      return nextDir16;
+    }
+    if (!engine.railNetwork.ghostPlanner.active) return null;
+    const nextDir16 = engine.rotateRailGhostPlannerTarget(ccw);
+    engine.updateRailGhostPlannerPreview(engine.hoveredGx, engine.hoveredGz);
+    AudioService.playCapytorioRotate();
+    this.host.emitCapytorioSnapshot();
+    return nextDir16;
+  }
+
+  public cancelCapytorioRailGhostPlanner(): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const engine = this.host.capytorioEngine;
+    const wasActive =
+      engine.railNetwork.ghostPlanner.active ||
+      Boolean(engine.railNetwork.activeSmartRailPreview) ||
+      Boolean(this.activeSmartRailDragOrigin);
+    this.activeSmartRailDragOrigin = null;
+    engine.cancelRailGhostPlanner();
+    if (wasActive) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.emitCapytorioSnapshot();
+    }
+    return wasActive;
+  }
+
+  public buildCapytorioRailGhosts(): { built: number; remaining: number } {
+    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') {
+      return { built: 0, remaining: 0 };
+    }
+    const res = this.host.capytorioEngine.buildRailGhosts();
+    const built = res.builtRails + res.builtRamps + res.builtSupports;
+    if (built > 0) {
+      this.host.pauseCapytorioStarterTutorialByInput();
+      AudioService.playCapytorioPlace('chest', true);
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    this.host.emitCapytorioSnapshot();
+    return { built, remaining: res.remaining };
+  }
+
+  public clearCapytorioRailGhosts(): number {
+    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') return 0;
+    const cleared = this.host.capytorioEngine.clearAllRailGhosts();
+    if (cleared > 0) {
+      AudioService.playCapytorioDemolish();
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    }
+    return cleared;
   }
 
   public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
@@ -2307,7 +2436,8 @@ export class CapytorioPlayController {
   public beginCapytorioSmartBeltDrag(
     ndcX: number,
     ndcY: number,
-    allowPlace: boolean = true
+    allowPlace: boolean = true,
+    forceGhost: boolean = false
   ): boolean {
     this.host.smartDragFollowActive = false;
     this.host.smartDragPointerNdcX = ndcX;
@@ -2324,6 +2454,7 @@ export class CapytorioPlayController {
       this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
+      this.activeSmartRailDragOrigin = null;
       return false;
     }
     const hit = this.host.raycastCapytorioGridFloat(ndcX, ndcY);
@@ -2333,6 +2464,7 @@ export class CapytorioPlayController {
       this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
+      this.activeSmartRailDragOrigin = null;
       return false;
     }
     this.host.capytorioEngine.hoveredGx = hit.gx;
@@ -2349,8 +2481,25 @@ export class CapytorioPlayController {
       this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
-      this.activeSmartRailDragOrigin = { gx: hit.gx, gz: hit.gz };
-      this.host.capytorioEngine.previewSmartRailPlan(hit.gx, hit.gz, hit.gx, hit.gz);
+      this.activeSmartRailDragOrigin = {
+        gx: hit.gx,
+        gz: hit.gz,
+        moved: false,
+        forceGhost,
+        lastEndGx: hit.gx,
+        lastEndGz: hit.gz,
+        targetDir16: null,
+      };
+      this.host.capytorioEngine.previewSmartRailPlan(
+        hit.gx,
+        hit.gz,
+        hit.gx,
+        hit.gz,
+        undefined,
+        undefined,
+        undefined,
+        { autoInferStartHeading: true, forceGhost }
+      );
       this.host.emitCapytorioSnapshot();
       return true;
     }
@@ -2472,13 +2621,32 @@ export class CapytorioPlayController {
     this.host.capytorioWalkHomeActive = false;
     this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
     if (this.activeSmartRailDragOrigin) {
-      this.host.capytorioEngine.previewSmartRailPlan(
-        this.activeSmartRailDragOrigin.gx,
-        this.activeSmartRailDragOrigin.gz,
-        this.host.capytorioEngine.hoveredGx,
-        this.host.capytorioEngine.hoveredGz
-      );
-      return { changed: true, placedDelta: 0, reorientedDelta: 0 };
+      const origin = this.activeSmartRailDragOrigin;
+      const hx = this.host.capytorioEngine.hoveredGx;
+      const hz = this.host.capytorioEngine.hoveredGz;
+      if (hx !== origin.gx || hz !== origin.gz) {
+        origin.moved = true;
+      }
+      if (hx !== origin.lastEndGx || hz !== origin.lastEndGz) {
+        origin.lastEndGx = hx;
+        origin.lastEndGz = hz;
+        this.host.capytorioEngine.previewSmartRailPlan(
+          origin.gx,
+          origin.gz,
+          hx,
+          hz,
+          undefined,
+          undefined,
+          undefined,
+          {
+            autoInferStartHeading: true,
+            endDir16: origin.targetDir16 as 0 | null,
+            forceGhost: origin.forceGhost,
+          }
+        );
+        this.host.emitCapytorioSnapshot();
+      }
+      return { changed: origin.moved, placedDelta: 0, reorientedDelta: 0 };
     }
     if (this.host.activeSmartPoleDragSession) {
       const poleRes = this.host.capytorioEngine.stepSmartPoleDrag(
@@ -2626,21 +2794,60 @@ export class CapytorioPlayController {
     };
   }
 
-  public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number } {
+  public endCapytorioSmartBeltDrag(): {
+    placedCount: number;
+    reorientedCount: number;
+    handledRail?: boolean;
+    railMessage?: string;
+  } {
     this.host.smartDragFollowActive = false;
     if (this.activeSmartRailDragOrigin && this.host.capytorioEngine) {
+      const origin = this.activeSmartRailDragOrigin;
       this.activeSmartRailDragOrigin = null;
-      const commitRes = this.host.capytorioEngine.commitSmartRailPlan();
-      if (commitRes.ok && commitRes.placed > 0) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('chest', true);
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
+      const engine = this.host.capytorioEngine;
+
+      const commitRes = engine.commitSmartRailPlan(undefined, {
+        forceGhost: origin.forceGhost,
+        fallbackToGhost: true,
+      });
+      if (commitRes.ok) {
+        const endGx = commitRes.endGx ?? origin.lastEndGx;
+        const endGz = commitRes.endGz ?? origin.lastEndGz;
+        if (commitRes.placed > 0) {
+          this.host.pauseCapytorioStarterTutorialByInput();
+          AudioService.playCapytorioPlace('chest', true);
+          this.host.vfxEngine?.emitBurst(
+            capytorioGridToWorldX(endGx),
+            0.55,
+            capytorioGridToWorldZ(endGz),
+            'citrus_burst',
+            6,
+            commitRes.isGhost ? 0x60a5fa : 0x38bdf8
+          );
+          this.host.markCapytorioDirty();
+          this.host.emitTelemetry();
+        }
         this.host.emitCapytorioSnapshot();
-      } else {
-        this.host.capytorioEngine.clearSmartRailPreview();
+        const noun = commitRes.isGhost
+          ? `rail ghost${commitRes.placed === 1 ? '' : 's'}`
+          : `rail${commitRes.placed === 1 ? '' : 's'}`;
+        const verb = commitRes.isGhost ? 'Planned' : 'Laid';
+        return {
+          placedCount: commitRes.placed,
+          reorientedCount: 0,
+          handledRail: true,
+          railMessage: commitRes.placed > 1 ? `${verb} ${commitRes.placed} ${noun}` : undefined,
+        };
       }
-      return { placedCount: commitRes.placed, reorientedCount: 0 };
+
+      engine.clearSmartRailPreview();
+      this.host.emitCapytorioSnapshot();
+      return {
+        placedCount: 0,
+        reorientedCount: 0,
+        handledRail: true,
+        railMessage: commitRes.reason ?? 'Blocked rail path',
+      };
     }
     if (this.host.activeSmartPoleDragSession) {
       const placedCount = this.host.activeSmartPoleDragSession.placedCount;

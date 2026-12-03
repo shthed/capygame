@@ -8498,6 +8498,28 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.toggleCapytorioRailLayer() : 'ground';
   }
 
+  public toggleCapytorioRailGhostMode(): boolean {
+    return this.capytorioController ? this.capytorioController.toggleCapytorioRailGhostMode() : false;
+  }
+
+  public rotateCapytorioRailPlannerTarget(ccw: boolean = false): number | null {
+    return this.capytorioController ? this.capytorioController.rotateCapytorioRailPlannerTarget(ccw) : null;
+  }
+
+  public cancelCapytorioRailGhostPlanner(): boolean {
+    return this.capytorioController ? this.capytorioController.cancelCapytorioRailGhostPlanner() : false;
+  }
+
+  public buildCapytorioRailGhosts(): { built: number; remaining: number } {
+    return this.capytorioController
+      ? this.capytorioController.buildCapytorioRailGhosts()
+      : { built: 0, remaining: 0 };
+  }
+
+  public clearCapytorioRailGhosts(): number {
+    return this.capytorioController ? this.capytorioController.clearCapytorioRailGhosts() : 0;
+  }
+
   public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
     return this.capytorioController
       ? this.capytorioController.toggleCapytorioVehicleEmbark()
@@ -8512,15 +8534,15 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.canStartCapytorioBeltReorientDragAtNdc(ndcX, ndcY, requireInspectedOrRotated) : { ok: false, gx: 0, gz: 0 };
   }
 
-  public beginCapytorioSmartBeltDrag(ndcX: number, ndcY: number, allowPlace: boolean = true): boolean {
-    return this.capytorioController ? this.capytorioController.beginCapytorioSmartBeltDrag(ndcX, ndcY, allowPlace) : false;
+  public beginCapytorioSmartBeltDrag(ndcX: number, ndcY: number, allowPlace: boolean = true, forceGhost: boolean = false): boolean {
+    return this.capytorioController ? this.capytorioController.beginCapytorioSmartBeltDrag(ndcX, ndcY, allowPlace, forceGhost) : false;
   }
 
   public stepCapytorioSmartBeltDrag(ndcX: number, ndcY: number): { changed: boolean; placedDelta: number; reorientedDelta: number } {
     return this.capytorioController ? this.capytorioController.stepCapytorioSmartBeltDrag(ndcX, ndcY) : { changed: false, placedDelta: 0, reorientedDelta: 0 };
   }
 
-  public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number } {
+  public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number; handledRail?: boolean; railMessage?: string } {
     return this.capytorioController ? this.capytorioController.endCapytorioSmartBeltDrag() : { placedCount: 0, reorientedCount: 0 };
   }
 

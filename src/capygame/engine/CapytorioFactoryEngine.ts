@@ -131,6 +131,7 @@ import {
 import {
   CapytorioRailNetwork,
   capytorioDirToRailDir16,
+  railNodeKey,
   type DrivableVehicleKind,
   type RailDir16,
   type RailLayer,
@@ -956,6 +957,16 @@ export interface CapytorioUiSnapshot {
     previewSegments: number;
     previewRamps: number;
     previewSupports: number;
+    previewAffordable: boolean;
+    previewIsGhost: boolean;
+    previewMissingSummary: string | null;
+    previewReason: string | null;
+    ghostPlannerActive: boolean;
+    ghostModeEnabled: boolean;
+    ghostCount: number;
+    anchorGx: number | null;
+    anchorGz: number | null;
+    targetDir16: RailDir16 | null;
   };
   craftingQueue: Array<{
     uid: number;
@@ -2200,6 +2211,7 @@ export class CapytorioFactoryEngine {
   public equipPlaceableTool(toolId: string, promoteToRecent: boolean = false): boolean {
     if (toolId === 'mine' || toolId === 'demolish') {
       this.selectedTool = toolId;
+      this.railNetwork.cancelRailGhostPlanner();
       return true;
     }
     const resolved = resolveCapytorioPlaceableSpec(toolId);
@@ -2210,6 +2222,9 @@ export class CapytorioFactoryEngine {
         : null;
     if (!canonical) return false;
     this.selectedTool = canonical;
+    if (canonical !== 'rail') {
+      this.railNetwork.cancelRailGhostPlanner();
+    }
     if (promoteToRecent) {
       this.recordRecentTool(canonical, true);
     }
@@ -4486,6 +4501,10 @@ export class CapytorioFactoryEngine {
       }
       if (this.railNetwork.removeRailAt(gx, gz)) {
         this.addPocketItem('rail', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeGhostRailAt(gx, gz)) {
         this.topologyRevision++;
         return 'chest';
       }
@@ -7330,6 +7349,9 @@ export class CapytorioFactoryEngine {
       if (existing.type === 'assembler' && existing.recipeId) {
         this.selectedRecipeId = existing.recipeId;
       }
+      if (toolId !== 'rail') {
+        this.railNetwork.cancelRailGhostPlanner();
+      }
       this.recordRecentTool(toolId);
       return {
         tool: toolId,
@@ -7337,7 +7359,18 @@ export class CapytorioFactoryEngine {
         copiedRecipeId: existing.recipeId,
       };
     }
+    if (
+      this.railNetwork.rails.has(railNodeKey(gx, gz, 'ground')) ||
+      this.railNetwork.rails.has(railNodeKey(gx, gz, 'elevated')) ||
+      this.railNetwork.ghostRails.has(railNodeKey(gx, gz, 'ground')) ||
+      this.railNetwork.ghostRails.has(railNodeKey(gx, gz, 'elevated'))
+    ) {
+      this.selectedTool = 'rail';
+      this.recordRecentTool('rail');
+      return { tool: 'rail', picked: true };
+    }
     this.selectedTool = 'mine';
+    this.railNetwork.cancelRailGhostPlanner();
     return { tool: 'mine', picked: false };
   }
 
@@ -11449,6 +11482,53 @@ export class CapytorioFactoryEngine {
     return this.setRailPlannerLayer(next);
   }
 
+  private evaluateSmartRailPlanAffordability(plan: SmartRailPlan): {
+    netRails: number;
+    netRamps: number;
+    netSupports: number;
+    affordable: boolean;
+    missingSummary: string | null;
+  } {
+    let netRails = 0;
+    for (let i = 0; i < plan.segments.length; i++) {
+      const seg = plan.segments[i];
+      if (!this.railNetwork.rails.has(railNodeKey(seg.gx, seg.gz, seg.layer))) {
+        netRails++;
+      }
+    }
+    let netRamps = 0;
+    for (let i = 0; i < plan.ramps.length; i++) {
+      const r = plan.ramps[i];
+      if (!this.railNetwork.ramps.has(`${r.gx},${r.gz}`)) {
+        netRamps++;
+      }
+    }
+    let netSupports = 0;
+    for (let i = 0; i < plan.supports.length; i++) {
+      const s = plan.supports[i];
+      if (!this.railNetwork.supports.has(`${s.gx},${s.gz}`)) {
+        netSupports++;
+      }
+    }
+    if (this.freeBuildMode) {
+      return { netRails, netRamps, netSupports, affordable: true, missingSummary: null };
+    }
+    const railsAvail = this.getPocketItemCount('rail');
+    const rampsAvail = this.getPocketItemCount('rail_ramp');
+    const supsAvail = this.getPocketItemCount('rail_support');
+    const missing: string[] = [];
+    if (railsAvail < netRails) missing.push(`${netRails - railsAvail} Rail`);
+    if (rampsAvail < netRamps) missing.push(`${netRamps - rampsAvail} Ramp`);
+    if (supsAvail < netSupports) missing.push(`${netSupports - supsAvail} Pier`);
+    return {
+      netRails,
+      netRamps,
+      netSupports,
+      affordable: missing.length === 0,
+      missingSummary: missing.length > 0 ? `Need ${missing.join(', ')}` : null,
+    };
+  }
+
   public previewSmartRailPlan(
     startGx: number,
     startGz: number,
@@ -11456,7 +11536,12 @@ export class CapytorioFactoryEngine {
     endGz: number,
     startDir16?: RailDir16,
     startLayer?: RailLayer,
-    endLayer?: RailLayer
+    endLayer?: RailLayer,
+    opts?: {
+      endDir16?: RailDir16 | null;
+      autoInferStartHeading?: boolean;
+      forceGhost?: boolean;
+    }
   ): SmartRailPlan {
     const dir16 = startDir16 ?? capytorioDirToRailDir16(this.selectedDir);
     const activeLayer: RailLayer =
@@ -11473,6 +11558,8 @@ export class CapytorioFactoryEngine {
       endLayer ?? activeLayer,
       {
         elevatedRailsUnlocked: this.isElevatedRailsUnlocked(),
+        endDir16: opts?.endDir16 ?? null,
+        autoInferStartHeading: opts?.autoInferStartHeading ?? false,
         isTileWater: (gx, gz) => isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)),
         isTileBlockedGround: (gx, gz) => {
           const m = this.getMachineAt(gx, gz);
@@ -11482,6 +11569,21 @@ export class CapytorioFactoryEngine {
         },
       }
     );
+    if (plan.valid) {
+      const afford = this.evaluateSmartRailPlanAffordability(plan);
+      plan.requiredRails = afford.netRails;
+      plan.requiredRamps = afford.netRamps;
+      plan.requiredSupports = afford.netSupports;
+      plan.affordable = afford.affordable;
+      plan.missingSummary = afford.missingSummary ?? undefined;
+      plan.isGhostPlan = Boolean(
+        opts?.forceGhost || this.railNetwork.ghostPlanner.ghostModeEnabled || !afford.affordable
+      );
+    } else {
+      plan.affordable = false;
+      plan.missingSummary = undefined;
+      plan.isGhostPlan = Boolean(opts?.forceGhost || this.railNetwork.ghostPlanner.ghostModeEnabled);
+    }
     this.railNetwork.activeSmartRailPreview = plan;
     return plan;
   }
@@ -11490,39 +11592,78 @@ export class CapytorioFactoryEngine {
     this.railNetwork.activeSmartRailPreview = null;
   }
 
-  public commitSmartRailPlan(plan?: SmartRailPlan | null): { ok: boolean; placed: number; reason?: string } {
+  public commitSmartRailPlan(
+    plan?: SmartRailPlan | null,
+    opts?: { forceGhost?: boolean; fallbackToGhost?: boolean }
+  ): {
+    ok: boolean;
+    placed: number;
+    placedGhosts?: number;
+    isGhost?: boolean;
+    endGx?: number;
+    endGz?: number;
+    endDir16?: RailDir16;
+    endLayer?: RailLayer;
+    reason?: string;
+  } {
     const activePlan = plan ?? this.railNetwork.activeSmartRailPreview;
     if (!activePlan || !activePlan.valid || activePlan.segments.length === 0) {
       return { ok: false, placed: 0, reason: activePlan?.reason ?? 'No valid rail plan to commit.' };
     }
+    const afford = this.evaluateSmartRailPlanAffordability(activePlan);
+    const commitAsGhost = Boolean(
+      opts?.forceGhost ||
+        this.railNetwork.ghostPlanner.ghostModeEnabled ||
+        (opts?.fallbackToGhost && !afford.affordable)
+    );
+
+    if (commitAsGhost) {
+      const placedGhosts = this.railNetwork.commitSmartRailPlanAsGhosts(activePlan);
+      this.railNetwork.activeSmartRailPreview = null;
+      if (placedGhosts > 0) {
+        this.topologyRevision++;
+        this.recordRecentTool('rail');
+      }
+      return {
+        ok: true,
+        placed: placedGhosts,
+        placedGhosts,
+        isGhost: true,
+        endGx: activePlan.endGx,
+        endGz: activePlan.endGz,
+        endDir16: activePlan.endDir16,
+        endLayer: activePlan.endLayer,
+      };
+    }
+
     if (!this.freeBuildMode) {
       const railsAvail = this.getPocketItemCount('rail');
       const rampsAvail = this.getPocketItemCount('rail_ramp');
       const supsAvail = this.getPocketItemCount('rail_support');
-      if (railsAvail < activePlan.requiredRails) {
+      if (railsAvail < afford.netRails) {
         return {
           ok: false,
           placed: 0,
-          reason: `Need ${activePlan.requiredRails} Rail (have ${railsAvail}).`,
+          reason: `Need ${afford.netRails} Rail (have ${railsAvail}).`,
         };
       }
-      if (rampsAvail < activePlan.requiredRamps) {
+      if (rampsAvail < afford.netRamps) {
         return {
           ok: false,
           placed: 0,
-          reason: `Need ${activePlan.requiredRamps} Rail ramp (have ${rampsAvail}).`,
+          reason: `Need ${afford.netRamps} Rail ramp (have ${rampsAvail}).`,
         };
       }
-      if (supsAvail < activePlan.requiredSupports) {
+      if (supsAvail < afford.netSupports) {
         return {
           ok: false,
           placed: 0,
-          reason: `Need ${activePlan.requiredSupports} Rail support (have ${supsAvail}).`,
+          reason: `Need ${afford.netSupports} Rail support (have ${supsAvail}).`,
         };
       }
-      if (activePlan.requiredRails > 0) this.consumePocketItem('rail', activePlan.requiredRails);
-      if (activePlan.requiredRamps > 0) this.consumePocketItem('rail_ramp', activePlan.requiredRamps);
-      if (activePlan.requiredSupports > 0) this.consumePocketItem('rail_support', activePlan.requiredSupports);
+      if (afford.netRails > 0) this.consumePocketItem('rail', afford.netRails);
+      if (afford.netRamps > 0) this.consumePocketItem('rail_ramp', afford.netRamps);
+      if (afford.netSupports > 0) this.consumePocketItem('rail_support', afford.netSupports);
     }
 
     const placed = this.railNetwork.commitSmartRailPlan(activePlan);
@@ -11532,7 +11673,107 @@ export class CapytorioFactoryEngine {
       this.score += placed * 5;
       this.recordRecentTool('rail');
     }
-    return { ok: true, placed };
+    return {
+      ok: true,
+      placed,
+      isGhost: false,
+      endGx: activePlan.endGx,
+      endGz: activePlan.endGz,
+      endDir16: activePlan.endDir16,
+      endLayer: activePlan.endLayer,
+    };
+  }
+
+  public anchorRailGhostPlanner(
+    gx: number,
+    gz: number,
+    opts?: { dir16?: RailDir16; layer?: RailLayer; headingLocked?: boolean }
+  ): SmartRailPlan {
+    const activeLayer: RailLayer =
+      opts?.layer ??
+      (this.railNetwork.railPlannerLayer === 'elevated' && this.isElevatedRailsUnlocked()
+        ? 'elevated'
+        : 'ground');
+    const dir16 = opts?.dir16 ?? capytorioDirToRailDir16(this.selectedDir);
+    this.railNetwork.anchorRailGhostPlanner(gx, gz, dir16, activeLayer, opts?.headingLocked ?? false);
+    return this.updateRailGhostPlannerPreview(gx, gz);
+  }
+
+  public updateRailGhostPlannerPreview(
+    hoverGx: number,
+    hoverGz: number,
+    forceGhost?: boolean
+  ): SmartRailPlan {
+    const gp = this.railNetwork.ghostPlanner;
+    const endLayer: RailLayer =
+      this.railNetwork.railPlannerLayer === 'elevated' && this.isElevatedRailsUnlocked()
+        ? 'elevated'
+        : 'ground';
+    return this.previewSmartRailPlan(
+      gp.anchorGx,
+      gp.anchorGz,
+      hoverGx,
+      hoverGz,
+      gp.anchorDir16,
+      gp.anchorLayer,
+      endLayer,
+      {
+        endDir16: gp.targetDir16,
+        autoInferStartHeading: !gp.headingLocked,
+        forceGhost,
+      }
+    );
+  }
+
+  public rotateRailGhostPlannerTarget(ccw = false): RailDir16 {
+    return this.railNetwork.rotateRailGhostPlannerTarget(ccw);
+  }
+
+  public cancelRailGhostPlanner(): void {
+    this.railNetwork.cancelRailGhostPlanner();
+  }
+
+  public setRailGhostMode(enabled: boolean): boolean {
+    const next = this.railNetwork.setRailGhostMode(enabled);
+    if (this.railNetwork.activeSmartRailPreview) {
+      const p = this.railNetwork.activeSmartRailPreview;
+      p.isGhostPlan = Boolean(next || p.affordable === false);
+    }
+    return next;
+  }
+
+  public toggleRailGhostMode(): boolean {
+    return this.setRailGhostMode(!this.railNetwork.ghostPlanner.ghostModeEnabled);
+  }
+
+  public buildRailGhosts(): { builtRails: number; builtRamps: number; builtSupports: number; remaining: number } {
+    const res = this.railNetwork.materializeRailGhosts({
+      freeBuild: this.freeBuildMode,
+      rails: this.getPocketItemCount('rail'),
+      ramps: this.getPocketItemCount('rail_ramp'),
+      supports: this.getPocketItemCount('rail_support'),
+    });
+    if (!this.freeBuildMode) {
+      if (res.builtRails > 0) this.consumePocketItem('rail', res.builtRails);
+      if (res.builtRamps > 0) this.consumePocketItem('rail_ramp', res.builtRamps);
+      if (res.builtSupports > 0) this.consumePocketItem('rail_support', res.builtSupports);
+    }
+    const totalBuilt = res.builtRails + res.builtRamps + res.builtSupports;
+    if (totalBuilt > 0) {
+      this.topologyRevision++;
+      this.score += totalBuilt * 5;
+      this.recordRecentTool('rail');
+    }
+    return {
+      ...res,
+      remaining: this.railNetwork.getTotalGhostCount(),
+    };
+  }
+
+  public clearAllRailGhosts(): number {
+    const cleared = this.railNetwork.clearAllRailGhosts();
+    if (cleared > 0) this.topologyRevision++;
+    return cleared;
   }
 
   public embarkNearestVehicle(playerWx: number, playerWz: number): boolean {
@@ -11575,6 +11816,7 @@ export class CapytorioFactoryEngine {
       mountedFuelPct = loco ? Math.min(100, Math.round((loco.fuelMj / 4) * 100)) : 0;
     }
     const prev = this.railNetwork.activeSmartRailPreview;
+    const gp = this.railNetwork.ghostPlanner;
     return {
       railLayer: this.railNetwork.railPlannerLayer,
       elevatedRailsUnlocked: this.isElevatedRailsUnlocked(),
@@ -11590,6 +11832,16 @@ export class CapytorioFactoryEngine {
       previewSegments: prev?.segments.length ?? 0,
       previewRamps: prev?.requiredRamps ?? 0,
       previewSupports: prev?.requiredSupports ?? 0,
+      previewAffordable: Boolean(prev?.affordable ?? prev?.valid),
+      previewIsGhost: Boolean(prev?.isGhostPlan),
+      previewMissingSummary: prev?.missingSummary ?? null,
+      previewReason: prev && !prev.valid ? (prev.reason ?? 'Blocked rail path') : null,
+      ghostPlannerActive: gp.active,
+      ghostModeEnabled: gp.ghostModeEnabled,
+      ghostCount: this.railNetwork.getTotalGhostCount(),
+      anchorGx: gp.active ? gp.anchorGx : null,
+      anchorGz: gp.active ? gp.anchorGz : null,
+      targetDir16: gp.active ? gp.targetDir16 : null,
     };
   }
 
