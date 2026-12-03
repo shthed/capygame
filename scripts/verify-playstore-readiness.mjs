@@ -138,6 +138,14 @@ if (fs.existsSync(distIndexPath)) {
     fs.existsSync(path.join(ROOT, 'dist/manifest.webmanifest')),
     'Missing dist/manifest.webmanifest in production build output'
   );
+  assertCond(
+    fs.existsSync(path.join(ROOT, 'dist/robots.txt')),
+    'Missing dist/robots.txt in production build output'
+  );
+  assertCond(
+    fs.existsSync(path.join(ROOT, 'dist/sitemap.xml')),
+    'Missing dist/sitemap.xml in production build output'
+  );
   const distAssetsDir = path.join(ROOT, 'dist/assets');
   if (fs.existsSync(distAssetsDir)) {
     const assetFiles = fs.readdirSync(distAssetsDir).filter((f) => f.endsWith('.js'));
