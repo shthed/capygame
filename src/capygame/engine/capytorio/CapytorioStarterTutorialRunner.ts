@@ -534,6 +534,8 @@ export class CapytorioStarterTutorialRunner {
   private stuckDetourTimerSec = 0;
   private stuckDetourX = 0;
   private stuckDetourZ = 0;
+  private settledBuildGoalGx = Number.NaN;
+  private settledBuildGoalGz = Number.NaN;
   private currentTickDt = 0.05;
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
@@ -663,6 +665,8 @@ export class CapytorioStarterTutorialRunner {
       this.actionCooldownSec = 0;
       this.readHoldSec = 0;
       this.hasWalkTarget = false;
+      this.settledBuildGoalGx = Number.NaN;
+      this.settledBuildGoalGz = Number.NaN;
       this.status = 'paused';
       const label = curAction?.label ?? 'Current Tutorial Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
@@ -703,6 +707,8 @@ export class CapytorioStarterTutorialRunner {
     this.readHoldSec = 0;
     this.verifyElapsedSec = 0;
     this.hasWalkTarget = false;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.status = 'paused';
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
     const rewoundAction = this.getCurrentAction();
@@ -923,6 +929,8 @@ export class CapytorioStarterTutorialRunner {
     this.walkWaypointIndex = 0;
     this.walkGoalGx = Number.NaN;
     this.walkGoalGz = Number.NaN;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
     this.walkPathTopoRev = -1;
     this.stuckCheckTimerSec = 0;
     this.lastStuckCheckX = 0;
@@ -977,6 +985,8 @@ export class CapytorioStarterTutorialRunner {
     this.activeBeltTunnels = [];
     this.activeTunnelByTile.clear();
     this.handMineRemaining = 0;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
 
     let enteredNewPhase = false;
     const curPhase = this.plan.phases[this.phaseIndex];
@@ -1056,8 +1066,16 @@ export class CapytorioStarterTutorialRunner {
       const wasWalking = this.hasWalkTarget;
       this.hasWalkTarget = false;
       this.clearWalkPath();
-      if (wasWalking && !skipSettleBeat && beaconKind === 'build' && this.speed < 4) {
-        // Brief aim-and-settle beat upon arriving at a new build spot so placements feel deliberate
+      if (
+        wasWalking &&
+        !skipSettleBeat &&
+        beaconKind === 'build' &&
+        this.speed < 4 &&
+        (this.settledBuildGoalGx !== gx || this.settledBuildGoalGz !== gz)
+      ) {
+        // Brief one-shot aim-and-settle beat upon arriving at a new build spot so placements feel deliberate
+        this.settledBuildGoalGx = gx;
+        this.settledBuildGoalGz = gz;
         this.actionCooldownSec = Math.max(this.actionCooldownSec, 0.16);
       }
       return true;

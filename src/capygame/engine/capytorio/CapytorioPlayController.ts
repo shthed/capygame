@@ -3244,7 +3244,7 @@ export class CapytorioPlayController {
       const heroWalkVx = (this.host.heroLocalPos.x - prevLx) * invDt;
       const heroWalkVz = (this.host.heroLocalPos.z - prevLz) * invDt;
       if (this.host.capytorioEngine) {
-        if (this.host.capytorioEngine.isHeroBeltImmune()) {
+        if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune()) {
           _beltVelScratch[0] = 0;
           _beltVelScratch[1] = 0;
         } else {

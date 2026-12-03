@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.49.2] - 2026-12-02
+
+- Fixed a bug where Capytorio tutorial autopilot could get stuck walking in place on a moving transport belt while pausing to place nearby buildings or poles at 1x speed. Autopilot now ignores passive conveyor push until you pause or take over, and arrival aim pauses only trigger once per build site so tutorials complete smoothly across every speed and belt layout. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.49.1] - 2026-12-02 ([#52](https://github.com/shthed/capygame/pull/52))
 
 - Preserved clickable commit links across `CHANGELOG.md` when publishing to `capyboop/capygame`, automatically remapping every merged pull request and historical commit link to its matching commit on the public repository so readers can browse changed files for every release directly.
