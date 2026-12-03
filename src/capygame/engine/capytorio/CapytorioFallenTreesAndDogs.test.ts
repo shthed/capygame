@@ -1,16 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 
 import {
   CapytorioFactoryEngine,
 } from '../CapytorioFactoryEngine';
-import { CAPYTORIO_TILE_SIZE } from '../CapytorioData';
+import {
+  CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
+} from '../CapytorioData';
 import { sampleCapytorioTreeAt } from './CapytorioTerrainGen';
 import { computeFallenTreeMidpoint } from './CapytorioFallenTreeSystem';
 import {
+  CapytorioSausageDogSystem,
+  SAUSAGE_DOG_HEAD_LINK_M,
+  SAUSAGE_DOG_KENNEL_SCALE,
   SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M,
+  SAUSAGE_DOG_SEG_SPACING_M,
+  SAUSAGE_DOG_TAIL_LINK_M,
+  SAUSAGE_DOG_VISUAL_SCALE,
   computeSausageDogSpineNodeCount,
 } from './CapytorioSausageDogSystem';
+import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
 import { ProgressionService } from '../../services/ProgressionService';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
 
@@ -292,4 +304,53 @@ test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and hydrate resets 
   engine.hydrate(saved);
   assert.equal(engine.sausageDogSystem.dogs.length, 0, 'Hydrating a save resets transient Sausage Dogs');
   assert.equal(engine.sausageDogSystem.kennels.length, 0, 'Hydrating a save resets transient Kennels');
+});
+
+test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in world space', () => {
+  assert.ok(SAUSAGE_DOG_VISUAL_SCALE >= 1.75 && SAUSAGE_DOG_VISUAL_SCALE <= 1.95);
+  assert.ok(SAUSAGE_DOG_KENNEL_SCALE >= 1.35 && SAUSAGE_DOG_KENNEL_SCALE <= 1.6);
+  assert.ok(SAUSAGE_DOG_HEAD_LINK_M >= 0.85 && SAUSAGE_DOG_SEG_SPACING_M >= 1.05 && SAUSAGE_DOG_TAIL_LINK_M >= 0.8);
+
+  const system = new CapytorioSausageDogSystem();
+  const kennel = { uid: 1, gx: 0, gz: 0, lx: 0, lz: 0, yaw: 0, spawnCooldownSec: 0 };
+  system.kennels.push(kennel);
+  const dog = system.spawnDogFromKennel(kennel, 0);
+  assert.ok(dog);
+
+  const renderer = new CapytorioSausageDogRenderer();
+  renderer.sync(system, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0, true, 1.0);
+  renderer.root.updateMatrixWorld(true);
+
+  const visibleBox = (root: THREE.Object3D): THREE.Box3 => {
+    const box = new THREE.Box3();
+    root.traverse((obj) => {
+      if (!obj.visible) return;
+      let p = obj.parent;
+      while (p) {
+        if (!p.visible) return;
+        p = p.parent;
+      }
+      if ((obj as THREE.Mesh).isMesh && !(obj as THREE.InstancedMesh).isInstancedMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry.computeBoundingBox();
+        if (mesh.geometry.boundingBox) {
+          box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+        }
+      }
+    });
+    return box;
+  };
+
+  const dogPool = (renderer as unknown as {
+    dogPool: Array<{ headGroup: THREE.Group; cabooseGroup: THREE.Group }>;
+  }).dogPool;
+  const dogBox = visibleBox(dogPool[0].headGroup).union(visibleBox(dogPool[0].cabooseGroup));
+  const size = new THREE.Vector3();
+  dogBox.getSize(size);
+
+  // Capybara hero is ~1.21m wide and ~1.55m head height with feet on y=0
+  assert.ok(size.x >= 1.15 && size.x <= 1.45, `Expected Capybara-matched width, got ${size.x.toFixed(3)}m`);
+  assert.ok(size.y >= 1.40 && size.y <= 1.65, `Expected Capybara-matched height, got ${size.y.toFixed(3)}m`);
+  assert.ok(dogBox.min.y >= -0.05 && dogBox.min.y <= 0.08, `Feet must rest on meadow ground, minY=${dogBox.min.y.toFixed(3)}m`);
+  renderer.dispose();
 });

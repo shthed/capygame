@@ -1805,7 +1805,7 @@ export class CapytorioPlayController {
     const boopRes = this.host.capytorioEngine.boopSausageDogNear(
       this.host.heroLocalPos.x,
       this.host.heroLocalPos.z,
-      3.2
+      3.6
     );
     if (boopRes.booped && boopRes.poppedItem) {
       AudioService.playCapytorioPickup();
@@ -3790,7 +3790,7 @@ export class CapytorioPlayController {
       const walkBoop = this.host.capytorioEngine.boopSausageDogNear(
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z,
-        1.55
+        2.05
       );
       if (walkBoop.booped && walkBoop.poppedItem) {
         AudioService.playCapytorioPickup();

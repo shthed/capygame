@@ -32,9 +32,13 @@ export const SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M = 64.0;
 export const SAUSAGE_DOG_TREE_CHASE_RADIUS_M = 28.0;
 export const SAUSAGE_DOG_NATURAL_SEGMENTS = 1;
 export const SAUSAGE_DOG_MAX_SEGMENTS = 24;
-export const SAUSAGE_DOG_HEAD_LINK_M = 0.64;
-export const SAUSAGE_DOG_SEG_SPACING_M = 0.78;
-export const SAUSAGE_DOG_TAIL_LINK_M = 0.58;
+/** Visual scale multiplier matching Meadow Sausage Dogs to the Capybara player's height and bulk (~1.5m tall, ~1.25m wide). */
+export const SAUSAGE_DOG_VISUAL_SCALE = 1.85;
+/** Kennel visual scale so Capybara-sized Sausage Dogs fit comfortably through the Kennel doorway. */
+export const SAUSAGE_DOG_KENNEL_SCALE = 1.45;
+export const SAUSAGE_DOG_HEAD_LINK_M = 0.92;
+export const SAUSAGE_DOG_SEG_SPACING_M = 1.12;
+export const SAUSAGE_DOG_TAIL_LINK_M = 0.86;
 
 export type CapytorioSausageDogState =
   | 'patrol'
@@ -146,7 +150,7 @@ const _gaitOptionsScratch = {
   hasWalkIntent: false,
   isAirborne: false,
   isSwimming: false,
-  strideRadius: 0.19,
+  strideRadius: 0.35,
 };
 const NO_BOOP_RESULT: {
   booped: boolean;
@@ -345,18 +349,22 @@ export class CapytorioSausageDogSystem {
     if (this.dogs.length >= MAX_ACTIVE_SAUSAGE_DOGS) return null;
     const uid = this.nextDogUid++;
     const yaw = initialYaw ?? kennel.yaw + ((uid % 5) - 2) * 0.28;
-    const spawnLx = kennel.lx + Math.sin(yaw) * 2.1;
-    const spawnLz = kennel.lz + Math.cos(yaw) * 2.1;
+    const spawnLx = kennel.lx + Math.sin(yaw) * 3.0;
+    const spawnLz = kennel.lz + Math.cos(yaw) * 3.0;
 
     const spineX = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
     const spineZ = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
     const spineYaw = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
     const activeNodes = computeSausageDogSpineNodeCount(0);
+    let distBack = 0;
     for (let n = 0; n < MAX_SAUSAGE_DOG_SPINE_NODES; n++) {
-      const distBack =
-        n === 0
-          ? 0
-          : SAUSAGE_DOG_HEAD_LINK_M + Math.max(0, n - 1) * SAUSAGE_DOG_SEG_SPACING_M;
+      if (n === 1) {
+        distBack += SAUSAGE_DOG_HEAD_LINK_M;
+      } else if (n === activeNodes - 1) {
+        distBack += SAUSAGE_DOG_TAIL_LINK_M;
+      } else if (n > 1) {
+        distBack += SAUSAGE_DOG_SEG_SPACING_M;
+      }
       spineX[n] = spawnLx - Math.sin(yaw) * distBack;
       spineZ[n] = spawnLz - Math.cos(yaw) * distBack;
       spineYaw[n] = yaw;
@@ -459,7 +467,7 @@ export class CapytorioSausageDogSystem {
       dz /= d;
     }
     // Pop cleanly onto dry land with brief grace so the player sees it bounce off the dog's back
-    spawnFallenOrange(px, 0.75, pz, dx * 2.2, 3.1, dz * 2.2, 0.35);
+    spawnFallenOrange(px, 1.32, pz, dx * 2.4, 3.3, dz * 2.4, 0.35);
     return item;
   }
 
@@ -624,7 +632,7 @@ export class CapytorioSausageDogSystem {
         }
 
         const dist = Math.hypot(orange.lx - dog.lx, orange.lz - dog.lz);
-        if (dist <= 1.05 && orange.y <= 0.75) {
+        if (dist <= 1.55 && orange.y <= 0.95) {
           // Chomp & collect the fallen orange onto its elongated sausage back!
           ctx.removeSpilledItemByIndex(chosenOrangeIdx);
           dog.carriedItems.push('orange');
@@ -826,10 +834,10 @@ export class CapytorioSausageDogSystem {
       ctx.fallenTrees,
       dog.lx,
       dog.lz,
-      0.55,
+      0.85,
       dog.vx,
       dog.vz,
-      2.6,
+      3.2,
       ctx.spawnFallenOrange
     );
   }
@@ -855,7 +863,7 @@ export class CapytorioSausageDogSystem {
     _gaitOptionsScratch.hasWalkIntent = disp > 0.002;
     _gaitOptionsScratch.isAirborne = dog.hopHeight > 0.08;
     _gaitOptionsScratch.isSwimming = false;
-    _gaitOptionsScratch.strideRadius = 0.19;
+    _gaitOptionsScratch.strideRadius = 0.35;
     dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
       dog.gaitPhase,
       disp,
