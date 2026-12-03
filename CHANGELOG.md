@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.56.0] - 2026-12-03 ([#67](https://github.com/shthed/capygame/pull/67))
+
+- Enforced strict 3D solid-body collision physics across Capytorio so the Capybara player and Meadow Sausage Dogs can no longer pass through each other, their own elongated dachshund bodies, wild Kennels, standing grove trees, felled rolling logs, solid buildings, water shorelines, or the parked UFO. *(Est. ~1.5d by hand / ~20m AI)*
+
 ## [1.55.0] - 2026-12-03 ([#66](https://github.com/shthed/capygame/pull/66))
 
 - Refactored Capytorio's autopilot tutorial planners onto a shared modular spatial core and unified belt, fluid pipe, heat pipe, power pole, and walking pathfinder so all future Space Age stage tutorials build on one tested foundation. *(Est. ~3d by hand / ~25m AI)*

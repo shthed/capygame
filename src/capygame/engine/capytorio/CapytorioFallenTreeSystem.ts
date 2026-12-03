@@ -10,6 +10,12 @@
  * Pure zero-allocation hot-path physics (safe for Node.js `tsx --test` and browser).
  */
 import { CAPYTORIO_TILE_SIZE } from '../CapytorioData';
+import {
+  createCirclePushScratch,
+  rangesOverlap3D,
+  resolveCircleCapsulePush,
+  type CirclePushScratch,
+} from '../SurfaceCollisionMath';
 import type { CapytorioTreeSample } from './CapytorioTerrainGen';
 
 export const MAX_CAPYTORIO_FALLEN_TREES = 160;
@@ -67,6 +73,8 @@ export interface CapytorioFallenTreeSerialized {
 export interface CapytorioFallenTreeStepCallbacks {
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidMachine: (gx: number, gz: number) => boolean;
+  resolveStandingTreePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveKennelPush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
   sampleBeltPushAt?: (lx: number, lz: number, out: [number, number]) => void;
   spawnFallenOrange: (
     lx: number,
@@ -149,8 +157,58 @@ export function computeFallenTreeMidpoint(
 }
 
 const _canopyScratch = { x: 0, y: 0, z: 0 };
+const _canopyColScratch = { x: 0, y: 0, z: 0 };
 const _midAScratch = { x: 0, z: 0 };
 const _midBScratch = { x: 0, z: 0 };
+const _treePushScratch = createCirclePushScratch();
+
+/**
+ * Resolves strict 3D tapered-capsule non-penetration between a movable body circle
+ * `(cx, cz, cRadius)` spanning `[cMinY, cMaxY]` and a felled tree spanning trunk base -> canopy.
+ * Zero heap allocations.
+ */
+export function resolveCircleAgainstFallenTree(
+  cx: number,
+  cz: number,
+  cRadius: number,
+  cMinY: number,
+  cMaxY: number,
+  tree: CapytorioFallenTree,
+  out: CirclePushScratch
+): boolean {
+  if (!tree.hasLanded) {
+    out.x = cx;
+    out.z = cz;
+    out.hit = false;
+    out.nx = 0;
+    out.nz = 0;
+    return false;
+  }
+  const treeTopY = tree.y + (tree.isDry ? 0.52 : 0.78) * tree.treeScale;
+  if (!rangesOverlap3D(cMinY, cMaxY, 0, treeTopY)) {
+    out.x = cx;
+    out.z = cz;
+    out.hit = false;
+    out.nx = 0;
+    out.nz = 0;
+    return false;
+  }
+  computeFallenTreeCanopyCenter(tree, _canopyColScratch);
+  const radBase = 0.36 * tree.treeScale;
+  const radCanopy = (tree.isDry ? 0.50 : 0.72) * tree.treeScale;
+  return resolveCircleCapsulePush(
+    cx,
+    cz,
+    cRadius,
+    tree.lx,
+    tree.lz,
+    _canopyColScratch.x,
+    _canopyColScratch.z,
+    radBase,
+    radCanopy,
+    out
+  );
+}
 
 function popOrangeFromFallenTree(
   tree: CapytorioFallenTree,
@@ -469,6 +527,60 @@ export function stepFallenTrees(
       }
     }
 
+    // Deflect cleanly off standing grove trees and wild Sausage Dog Kennels (midpoint & canopy)
+    if (callbacks.resolveStandingTreePush || callbacks.resolveKennelPush) {
+      for (let sampleIdx = 0; sampleIdx < 2; sampleIdx++) {
+        let sx: number;
+        let sz: number;
+        let sRad: number;
+        if (sampleIdx === 0) {
+          computeFallenTreeMidpoint(t, _midAScratch);
+          sx = _midAScratch.x;
+          sz = _midAScratch.z;
+          sRad = 0.56 * t.treeScale;
+        } else {
+          computeFallenTreeCanopyCenter(t, _canopyColScratch);
+          sx = _canopyColScratch.x;
+          sz = _canopyColScratch.z;
+          sRad = (t.isDry ? 0.48 : 0.70) * t.treeScale;
+        }
+
+        if (
+          callbacks.resolveStandingTreePush &&
+          callbacks.resolveStandingTreePush(sx, sz, sRad, _treePushScratch)
+        ) {
+          const px = _treePushScratch.x - sx;
+          const pz = _treePushScratch.z - sz;
+          t.lx += px;
+          t.lz += pz;
+          sx += px;
+          sz += pz;
+          const vn = t.vx * _treePushScratch.nx + t.vz * _treePushScratch.nz;
+          if (vn < 0) {
+            t.vx -= 1.45 * vn * _treePushScratch.nx;
+            t.vz -= 1.45 * vn * _treePushScratch.nz;
+            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.25;
+          }
+        }
+
+        if (
+          callbacks.resolveKennelPush &&
+          callbacks.resolveKennelPush(sx, sz, sRad, _treePushScratch)
+        ) {
+          const px = _treePushScratch.x - sx;
+          const pz = _treePushScratch.z - sz;
+          t.lx += px;
+          t.lz += pz;
+          const vn = t.vx * _treePushScratch.nx + t.vz * _treePushScratch.nz;
+          if (vn < 0) {
+            t.vx -= 1.5 * vn * _treePushScratch.nx;
+            t.vz -= 1.5 * vn * _treePushScratch.nz;
+            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.3;
+          }
+        }
+      }
+    }
+
     // Settle once nearly stationary on the meadow (immediately re-wakes if bumped)
     const speedSq = t.vx * t.vx + t.vz * t.vz;
     if (
@@ -550,29 +662,33 @@ export function nudgeFallenTreesFromCircle(
   actorVx: number,
   actorVz: number,
   pushStrength: number = 3.6,
-  spawnFallenOrange?: CapytorioFallenTreeStepCallbacks['spawnFallenOrange']
+  spawnFallenOrange?: CapytorioFallenTreeStepCallbacks['spawnFallenOrange'],
+  actorMinY: number = 0,
+  actorMaxY: number = 1.55
 ): number {
   let nudged = 0;
   for (let i = 0; i < fallenTrees.length; i++) {
     const t = fallenTrees[i];
-    if (!t.hasLanded) continue;
-    computeFallenTreeMidpoint(t, _midAScratch);
-    const contactRad = actorRadius + 0.88 * t.treeScale;
-    let dx = _midAScratch.x - actorLocalX;
-    let dz = _midAScratch.z - actorLocalZ;
-    const distSq = dx * dx + dz * dz;
-    if (distSq >= contactRad * contactRad) continue;
-
-    const dist = Math.sqrt(distSq);
-    if (dist < 1e-4) {
-      dx = Math.cos(t.fallYaw);
-      dz = -Math.sin(t.fallYaw);
-    } else {
-      dx /= dist;
-      dz /= dist;
+    if (
+      !resolveCircleAgainstFallenTree(
+        actorLocalX,
+        actorLocalZ,
+        actorRadius,
+        actorMinY,
+        actorMaxY,
+        t,
+        _treePushScratch
+      )
+    ) {
+      continue;
     }
 
-    const overlap = contactRad - dist;
+    // Outward normal from tree -> actor is (_treePushScratch.nx, _treePushScratch.nz),
+    // so push direction on the tree is the opposite (-nx, -nz).
+    const dx = -_treePushScratch.nx;
+    const dz = -_treePushScratch.nz;
+    const overlap = Math.hypot(_treePushScratch.x - actorLocalX, _treePushScratch.z - actorLocalZ);
+
     t.lx += dx * overlap * 0.65;
     t.lz += dz * overlap * 0.65;
 

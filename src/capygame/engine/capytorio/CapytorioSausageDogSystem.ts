@@ -15,6 +15,15 @@
  */
 import { CAPYTORIO_TILE_SIZE, type CapytorioItemId } from '../CapytorioData';
 import {
+  HERO_COLLISION_RADIUS,
+  createCirclePushScratch,
+  rangesOverlap3D,
+  resolveCircleAabbPush,
+  resolveCircleCirclePush,
+  resolveCircleObbPush,
+  type CirclePushScratch,
+} from '../SurfaceCollisionMath';
+import {
   advanceDisplacementCoupledGaitPhase,
   normalizeSignedAngle,
   solveBidirectionalSpinePass,
@@ -22,6 +31,7 @@ import {
 import {
   computeFallenTreeMidpoint,
   nudgeFallenTreesFromCircle,
+  resolveCircleAgainstFallenTree,
   type CapytorioFallenTree,
 } from './CapytorioFallenTreeSystem';
 
@@ -39,6 +49,16 @@ export const SAUSAGE_DOG_KENNEL_SCALE = 1.45;
 export const SAUSAGE_DOG_HEAD_LINK_M = 0.92;
 export const SAUSAGE_DOG_SEG_SPACING_M = 1.12;
 export const SAUSAGE_DOG_TAIL_LINK_M = 0.86;
+/** Solid 3D cylindrical collision radii for Capybara-sized Meadow Sausage Dog head and torso/caboose nodes. */
+export const SAUSAGE_DOG_HEAD_RADIUS_M = 0.56;
+export const SAUSAGE_DOG_BODY_RADIUS_M = 0.50;
+export const SAUSAGE_DOG_HEIGHT_M = 1.48;
+/** Oriented solid bounding-box half-extents for wild Sausage Dog Kennels (`2.6 x 2.5 * SAUSAGE_DOG_KENNEL_SCALE`). */
+export const SAUSAGE_DOG_KENNEL_HALF_W = 1.3 * SAUSAGE_DOG_KENNEL_SCALE;
+export const SAUSAGE_DOG_KENNEL_HALF_D = 1.25 * SAUSAGE_DOG_KENNEL_SCALE;
+export const SAUSAGE_DOG_KENNEL_CORNER_R = 0.22;
+export const SAUSAGE_DOG_KENNEL_SPAWN_DIST_M = 4.5;
+export const HERO_BODY_HEIGHT_M = 1.55;
 
 export type CapytorioSausageDogState =
   | 'patrol'
@@ -123,12 +143,17 @@ export interface CapytorioSausageDogStepContext {
   peaceful: boolean;
   tutorialPaused: boolean;
   heroLocalX: number;
+  heroLocalY?: number;
   heroLocalZ: number;
+  heroRadius?: number;
   spilledItems: CapytorioSpilledItemRef[];
   fallenTrees: CapytorioFallenTree[];
   turrets: CapytorioDefenseTurretRef[];
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidMachine: (gx: number, gz: number) => boolean;
+  resolveSolidMachinePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveStandingTreePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveUfoPush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
   hasResourceAt: (gx: number, gz: number) => boolean;
   removeSpilledItemByIndex: (index: number) => void;
   spawnFallenOrange: (
@@ -146,12 +171,20 @@ export interface CapytorioSausageDogStepContext {
 
 const _claimedOrangeUidsScratch = new Set<number>();
 const _treeMidScratch = { x: 0, z: 0 };
+const _dogPushScratch = createCirclePushScratch();
+const _kennelPushScratch = createCirclePushScratch();
+const _steerPushScratch = createCirclePushScratch();
+const _dogYieldScratch = createCirclePushScratch();
 const _gaitOptionsScratch = {
   hasWalkIntent: false,
   isAirborne: false,
   isSwimming: false,
   strideRadius: 0.35,
 };
+
+function getSausageDogNodeRadius(nodeIdx: number): number {
+  return nodeIdx === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+}
 const NO_BOOP_RESULT: {
   booped: boolean;
   poppedItem: CapytorioItemId | null;
@@ -349,8 +382,8 @@ export class CapytorioSausageDogSystem {
     if (this.dogs.length >= MAX_ACTIVE_SAUSAGE_DOGS) return null;
     const uid = this.nextDogUid++;
     const yaw = initialYaw ?? kennel.yaw + ((uid % 5) - 2) * 0.28;
-    const spawnLx = kennel.lx + Math.sin(yaw) * 3.0;
-    const spawnLz = kennel.lz + Math.cos(yaw) * 3.0;
+    const spawnLx = kennel.lx + Math.sin(yaw) * SAUSAGE_DOG_KENNEL_SPAWN_DIST_M;
+    const spawnLz = kennel.lz + Math.cos(yaw) * SAUSAGE_DOG_KENNEL_SPAWN_DIST_M;
 
     const spineX = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
     const spineZ = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
@@ -406,7 +439,116 @@ export class CapytorioSausageDogSystem {
   }
 
   /**
-   * Playfully boops the nearest Sausage Dog carrying items within `radius` of `(localX, localZ)`,
+   * Resolves strict OBB non-penetration for any circle `(lx, lz, radius)` against all wild Kennels.
+   * Zero heap allocations.
+   */
+  public resolveCircleAgainstKennels(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      if (
+        resolveCircleObbPush(
+          cx,
+          cz,
+          radius,
+          k.lx,
+          k.lz,
+          k.yaw,
+          SAUSAGE_DOG_KENNEL_HALF_W,
+          SAUSAGE_DOG_KENNEL_HALF_D,
+          SAUSAGE_DOG_KENNEL_CORNER_R,
+          _kennelPushScratch
+        )
+      ) {
+        cx = _kennelPushScratch.x;
+        cz = _kennelPushScratch.z;
+        lastNx = _kennelPushScratch.nx;
+        lastNz = _kennelPushScratch.nz;
+        hitAny = true;
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Resolves strict 3D solid-body non-penetration between an external body cylinder
+   * `(lx, lz, radius, [minY, maxY])` (e.g. the Capybara player) and EVERY articulated
+   * spine node of every Meadow Sausage Dog. Zero heap allocations.
+   */
+  public resolveCircleAgainstDogs(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch,
+    allowDogYield: boolean = true
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+
+    for (let di = 0; di < this.dogs.length; di++) {
+      const dog = this.dogs[di];
+      const dogMinY = dog.hopHeight;
+      const dogMaxY = dog.hopHeight + SAUSAGE_DOG_HEIGHT_M;
+      if (!rangesOverlap3D(minY, maxY, dogMinY, dogMaxY)) continue;
+
+      const nodeCount = dog.activeSpineNodes;
+      for (let ni = 0; ni < nodeCount; ni++) {
+        const nodeRad = getSausageDogNodeRadius(ni);
+        const nx = dog.spineX[ni];
+        const nz = dog.spineZ[ni];
+        if (resolveCircleCirclePush(cx, cz, radius, nx, nz, nodeRad, _dogYieldScratch)) {
+          const pushX = _dogYieldScratch.x - cx;
+          const pushZ = _dogYieldScratch.z - cz;
+          if (allowDogYield) {
+            cx += pushX * 0.72;
+            cz += pushZ * 0.72;
+            dog.spineX[ni] -= pushX * 0.28;
+            dog.spineZ[ni] -= pushZ * 0.28;
+            if (ni === 0) {
+              dog.lx = dog.spineX[0];
+              dog.lz = dog.spineZ[0];
+            }
+          } else {
+            cx = _dogYieldScratch.x;
+            cz = _dogYieldScratch.z;
+          }
+          lastNx = _dogYieldScratch.nx;
+          lastNz = _dogYieldScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Playfully boops the nearest Sausage Dog within `radius` of `(localX, localZ)` (checking
+   * head AND articulated torso nodes so bumping any part of an elongated pup works cleanly),
    * popping 1 carried orange cleanly back onto dry ground (`spilledItems`) and shrinking the dog.
    */
   public boopDogNear(
@@ -421,12 +563,15 @@ export class CapytorioSausageDogSystem {
     for (let i = 0; i < this.dogs.length; i++) {
       const d = this.dogs[i];
       if (d.boopCooldownSec > 0) continue;
-      const dx = d.lx - localX;
-      const dz = d.lz - localZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq <= bestDistSq) {
-        bestDistSq = distSq;
-        best = d;
+      const nodeCount = d.activeSpineNodes;
+      for (let ni = 0; ni < nodeCount; ni++) {
+        const dx = d.spineX[ni] - localX;
+        const dz = d.spineZ[ni] - localZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          best = d;
+        }
       }
     }
     if (!best) return NO_BOOP_RESULT;
@@ -565,7 +710,7 @@ export class CapytorioSausageDogSystem {
         dog.targetTreeUid = null;
         dog.orangeAlert01 = Math.max(0, dog.orangeAlert01 - dt * 2.5);
         const dHome = Math.hypot(dog.homeLx - dog.lx, dog.homeLz - dog.lz);
-        if (dHome > 3.2) {
+        if (dHome > 4.4) {
           this.steerDogToward(dog, dog.homeLx, dog.homeLz, 3.2, dt, ctx);
         } else {
           dog.vx *= Math.exp(-8 * dt);
@@ -580,7 +725,7 @@ export class CapytorioSausageDogSystem {
       if (dog.state === 'spooked_retreat') {
         dog.orangeAlert01 = Math.max(0, dog.orangeAlert01 - dt * 3.0);
         const dHome = Math.hypot(dog.homeLx - dog.lx, dog.homeLz - dog.lz);
-        if (dHome <= 2.8 || dog.stateTimerSec >= 12.0) {
+        if (dHome <= 4.2 || dog.stateTimerSec >= 12.0) {
           dog.state = 'patrol';
           dog.stateTimerSec = 0;
         } else {
@@ -693,7 +838,7 @@ export class CapytorioSausageDogSystem {
       if (dog.carriedItems.length > 0 && (dog.state === 'returning_kennel' || dog.stateTimerSec >= 6.0)) {
         dog.state = 'returning_kennel';
         const dHome = Math.hypot(dog.homeLx - dog.lx, dog.homeLz - dog.lz);
-        if (dHome <= 3.0) {
+        if (dHome <= 4.3) {
           dog.state = 'patrol';
           dog.stateTimerSec = 0;
         } else {
@@ -705,7 +850,7 @@ export class CapytorioSausageDogSystem {
         if (distToTarget < 1.8 || dog.stateTimerSec > 5.5) {
           dog.stateTimerSec = 0;
           dog.patrolAngle += 1.25 + ((dog.uid * 17) % 7) * 0.22;
-          const orbitRadius = 5.5 + ((dog.uid * 13) % 5) * 1.3;
+          const orbitRadius = 6.2 + ((dog.uid * 13) % 5) * 1.4;
           dog.targetLx = dog.homeLx + Math.cos(dog.patrolAngle) * orbitRadius;
           dog.targetLz = dog.homeLz + Math.sin(dog.patrolAngle) * orbitRadius;
         }
@@ -714,6 +859,13 @@ export class CapytorioSausageDogSystem {
 
       this.nudgeTreesNearDog(dog, ctx);
       this.updateDogSpineAndGait(dog, dt);
+    }
+
+    // 5B. Strict coupled 3D solid-body collision solver across ALL Sausage Dog spine nodes:
+    // enforces non-penetration against other dogs, own non-adjacent segments, Capybara player,
+    // felled rolling trees, Kennels, standing trees, solid buildings, water, and parked UFO.
+    if (this.dogs.length > 0) {
+      this.resolveAllDogSolidBodyCollisions(ctx);
     }
 
     // 6. Non-lethal automated turret counterplay (Gun turret & Laser turret)
@@ -788,34 +940,59 @@ export class CapytorioSausageDogSystem {
     let nextLx = dog.lx + Math.sin(dog.yaw) * stepSpeed * dt;
     let nextLz = dog.lz + Math.cos(dog.yaw) * stepSpeed * dt;
 
-    // Avoid deep water & solid factory buildings cleanly by sliding tangentially
-    const nextGx = Math.round(nextLx / CAPYTORIO_TILE_SIZE);
-    const nextGz = Math.round(nextLz / CAPYTORIO_TILE_SIZE);
-    if (ctx.isTileWater(nextGx, nextGz) || ctx.isTileSolidMachine(nextGx, nextGz)) {
-      const sideSign = (dog.uid & 1) === 0 ? 1 : -1;
-      const altYaw = dog.yaw + sideSign * 1.15;
-      const altLx = dog.lx + Math.sin(altYaw) * stepSpeed * dt;
-      const altLz = dog.lz + Math.cos(altYaw) * stepSpeed * dt;
-      const altGx = Math.round(altLx / CAPYTORIO_TILE_SIZE);
-      const altGz = Math.round(altLz / CAPYTORIO_TILE_SIZE);
-      if (!ctx.isTileWater(altGx, altGz) && !ctx.isTileSolidMachine(altGx, altGz)) {
-        nextLx = altLx;
-        nextLz = altLz;
-        dog.yaw = normalizeSignedAngle(altYaw);
-      } else {
-        const altYaw2 = dog.yaw - sideSign * 1.15;
-        const altLx2 = dog.lx + Math.sin(altYaw2) * stepSpeed * dt;
-        const altLz2 = dog.lz + Math.cos(altYaw2) * stepSpeed * dt;
-        const altGx2 = Math.round(altLx2 / CAPYTORIO_TILE_SIZE);
-        const altGz2 = Math.round(altLz2 / CAPYTORIO_TILE_SIZE);
-        if (!ctx.isTileWater(altGx2, altGz2) && !ctx.isTileSolidMachine(altGx2, altGz2)) {
-          nextLx = altLx2;
-          nextLz = altLz2;
-          dog.yaw = normalizeSignedAngle(altYaw2);
+    // Obstacle-aware solid steering: resolve candidate head against Kennels, buildings,
+    // standing trees, water, UFO, hero, and other dogs, sliding smoothly along contact normals.
+    const hitStatic = this.resolveNodeStaticObstacles(
+      nextLx,
+      nextLz,
+      SAUSAGE_DOG_HEAD_RADIUS_M,
+      ctx,
+      _steerPushScratch
+    );
+    if (hitStatic) {
+      nextLx = _steerPushScratch.x;
+      nextLz = _steerPushScratch.z;
+      const moveX = nextLx - dog.lx;
+      const moveZ = nextLz - dog.lz;
+      const moved = Math.hypot(moveX, moveZ);
+      if (moved < stepSpeed * dt * 0.35) {
+        // Steer tangentially around the obstacle normal so the pup flows smoothly around trees/Kennels/buildings
+        const sideSign = (dog.uid & 1) === 0 ? 1 : -1;
+        const tangX = -_steerPushScratch.nz * sideSign;
+        const tangZ = _steerPushScratch.nx * sideSign;
+        const altLx = dog.lx + tangX * stepSpeed * dt;
+        const altLz = dog.lz + tangZ * stepSpeed * dt;
+        if (
+          !this.resolveNodeStaticObstacles(
+            altLx,
+            altLz,
+            SAUSAGE_DOG_HEAD_RADIUS_M,
+            ctx,
+            _steerPushScratch
+          )
+        ) {
+          nextLx = altLx;
+          nextLz = altLz;
+          dog.yaw = normalizeSignedAngle(Math.atan2(tangX, tangZ));
         } else {
-          nextLx = dog.lx;
-          nextLz = dog.lz;
+          const altLx2 = dog.lx - tangX * stepSpeed * dt;
+          const altLz2 = dog.lz - tangZ * stepSpeed * dt;
+          if (
+            !this.resolveNodeStaticObstacles(
+              altLx2,
+              altLz2,
+              SAUSAGE_DOG_HEAD_RADIUS_M,
+              ctx,
+              _steerPushScratch
+            )
+          ) {
+            nextLx = altLx2;
+            nextLz = altLz2;
+            dog.yaw = normalizeSignedAngle(Math.atan2(-tangX, -tangZ));
+          }
         }
+      } else {
+        dog.yaw = normalizeSignedAngle(Math.atan2(moveX, moveZ));
       }
     }
 
@@ -823,6 +1000,299 @@ export class CapytorioSausageDogSystem {
     dog.vz = (nextLz - dog.lz) / dt;
     dog.lx = nextLx;
     dog.lz = nextLz;
+  }
+
+  /**
+   * Resolves a single Sausage Dog spine node circle against all rigid static world obstacles:
+   * Kennels (OBB), solid factory machines (rounded AABB), standing grove trees (trunk cylinders),
+   * water tile shorelines (AABB), and the parked UFO hull. Zero heap allocations.
+   */
+  private resolveNodeStaticObstacles(
+    lx: number,
+    lz: number,
+    radius: number,
+    ctx: CapytorioSausageDogStepContext,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+
+    // 1. Wild Sausage Dog Kennels (exact oriented boxes)
+    if (this.resolveCircleAgainstKennels(cx, cz, radius, _dogPushScratch)) {
+      cx = _dogPushScratch.x;
+      cz = _dogPushScratch.z;
+      lastNx = _dogPushScratch.nx;
+      lastNz = _dogPushScratch.nz;
+      hitAny = true;
+    }
+
+    // 2. Solid factory machines (exact rounded AABBs when available, else tile AABBs)
+    if (ctx.resolveSolidMachinePush) {
+      if (ctx.resolveSolidMachinePush(cx, cz, radius, _dogPushScratch)) {
+        cx = _dogPushScratch.x;
+        cz = _dogPushScratch.z;
+        lastNx = _dogPushScratch.nx;
+        lastNz = _dogPushScratch.nz;
+        hitAny = true;
+      }
+    }
+
+    // 3. Standing grove tree trunks
+    if (ctx.resolveStandingTreePush) {
+      if (ctx.resolveStandingTreePush(cx, cz, radius, _dogPushScratch)) {
+        cx = _dogPushScratch.x;
+        cz = _dogPushScratch.z;
+        lastNx = _dogPushScratch.nx;
+        lastNz = _dogPushScratch.nz;
+        hitAny = true;
+      }
+    }
+
+    // 4. Parked UFO hull
+    if (ctx.resolveUfoPush) {
+      if (ctx.resolveUfoPush(cx, cz, radius, _dogPushScratch)) {
+        cx = _dogPushScratch.x;
+        cz = _dogPushScratch.z;
+        lastNx = _dogPushScratch.nx;
+        lastNz = _dogPushScratch.nz;
+        hitAny = true;
+      }
+    }
+
+    // 5. Water shorelines (and fallback solid machine tiles if exact callback absent)
+    const gx = Math.round(cx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(cz / CAPYTORIO_TILE_SIZE);
+    const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const ngx = gx + dx;
+        const ngz = gz + dz;
+        const blocked =
+          ctx.isTileWater(ngx, ngz) ||
+          (!ctx.resolveSolidMachinePush && ctx.isTileSolidMachine(ngx, ngz));
+        if (!blocked) continue;
+        const tileCx = ngx * CAPYTORIO_TILE_SIZE;
+        const tileCz = ngz * CAPYTORIO_TILE_SIZE;
+        if (
+          resolveCircleAabbPush(
+            cx,
+            cz,
+            radius,
+            tileCx - halfTile,
+            tileCz - halfTile,
+            tileCx + halfTile,
+            tileCz + halfTile,
+            _dogPushScratch
+          )
+        ) {
+          cx = _dogPushScratch.x;
+          cz = _dogPushScratch.z;
+          lastNx = _dogPushScratch.nx;
+          lastNz = _dogPushScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Coupled multi-iteration PBD solid-body solver enforcing strict 3D non-penetration across:
+   * - Dog vs. Dog (all articulated spine nodes)
+   * - Dog self-collision (non-adjacent spine nodes `|i - j| >= 2`)
+   * - Dog spine nodes vs. Capybara player cylinder
+   * - Dog spine nodes vs. Felled rolling tree capsules
+   * - Dog spine nodes vs. Kennels, standing trees, solid buildings, water, and parked UFO
+   * Zero per-frame heap allocations.
+   */
+  private resolveAllDogSolidBodyCollisions(ctx: CapytorioSausageDogStepContext): void {
+    const dogCount = this.dogs.length;
+    const heroX = ctx.heroLocalX;
+    const heroY = ctx.heroLocalY ?? 0;
+    const heroZ = ctx.heroLocalZ;
+    const heroRad = ctx.heroRadius ?? HERO_COLLISION_RADIUS;
+    const heroMaxY = heroY + HERO_BODY_HEIGHT_M;
+    const fallenTrees = ctx.fallenTrees;
+    const fallenCount = fallenTrees.length;
+
+    const SOLVER_ITERS = 4;
+    for (let iter = 0; iter < SOLVER_ITERS; iter++) {
+      // A. Dog-vs-Dog spine-node collision (symmetric 50/50 push)
+      for (let aIdx = 0; aIdx < dogCount; aIdx++) {
+        const dogA = this.dogs[aIdx];
+        const aNodes = dogA.activeSpineNodes;
+        const aMinY = dogA.hopHeight;
+        const aMaxY = dogA.hopHeight + SAUSAGE_DOG_HEIGHT_M;
+        const aReach = aNodes * SAUSAGE_DOG_SEG_SPACING_M + SAUSAGE_DOG_HEAD_RADIUS_M;
+
+        for (let bIdx = aIdx + 1; bIdx < dogCount; bIdx++) {
+          const dogB = this.dogs[bIdx];
+          const bMinY = dogB.hopHeight;
+          const bMaxY = dogB.hopHeight + SAUSAGE_DOG_HEIGHT_M;
+          if (!rangesOverlap3D(aMinY, aMaxY, bMinY, bMaxY)) continue;
+
+          const bNodes = dogB.activeSpineNodes;
+          const maxPairReach = aReach + bNodes * SAUSAGE_DOG_SEG_SPACING_M + SAUSAGE_DOG_HEAD_RADIUS_M;
+          const hdx = dogA.spineX[0] - dogB.spineX[0];
+          const hdz = dogA.spineZ[0] - dogB.spineZ[0];
+          if (hdx * hdx + hdz * hdz > maxPairReach * maxPairReach) continue;
+
+          for (let na = 0; na < aNodes; na++) {
+            const rA = getSausageDogNodeRadius(na);
+            for (let nb = 0; nb < bNodes; nb++) {
+              const rB = getSausageDogNodeRadius(nb);
+              const minSep = rA + rB;
+              let dx = dogA.spineX[na] - dogB.spineX[nb];
+              let dz = dogA.spineZ[na] - dogB.spineZ[nb];
+              const distSq = dx * dx + dz * dz;
+              if (distSq >= minSep * minSep) continue;
+
+              let dist = Math.sqrt(distSq);
+              if (dist < 1e-4) {
+                const ang = ((dogA.uid * 13 + dogB.uid * 7 + na + nb) % 16) * (Math.PI / 8);
+                dx = Math.cos(ang);
+                dz = Math.sin(ang);
+                dist = 1;
+              } else {
+                dx /= dist;
+                dz /= dist;
+              }
+              const halfPush = (minSep - dist) * 0.5 + 0.002;
+              dogA.spineX[na] += dx * halfPush;
+              dogA.spineZ[na] += dz * halfPush;
+              dogB.spineX[nb] -= dx * halfPush;
+              dogB.spineZ[nb] -= dz * halfPush;
+            }
+          }
+        }
+      }
+
+      // B. Per-dog Self-Collision (`|ni - nj| >= 2`), Hero collision, Felled Tree capsules & Static Obstacles
+      for (let dIdx = 0; dIdx < dogCount; dIdx++) {
+        const dog = this.dogs[dIdx];
+        const nodeCount = dog.activeSpineNodes;
+        const dogMinY = dog.hopHeight;
+        const dogMaxY = dog.hopHeight + SAUSAGE_DOG_HEIGHT_M;
+        const overlapsHeroY = rangesOverlap3D(dogMinY, dogMaxY, heroY, heroMaxY);
+
+        // B1. Self-collision between non-adjacent spine nodes (prevents self-crossing loops)
+        for (let i = 0; i < nodeCount; i++) {
+          const rI = getSausageDogNodeRadius(i);
+          for (let j = i + 2; j < nodeCount; j++) {
+            const rJ = getSausageDogNodeRadius(j);
+            const minSep = rI + rJ;
+            let dx = dog.spineX[i] - dog.spineX[j];
+            let dz = dog.spineZ[i] - dog.spineZ[j];
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= minSep * minSep) continue;
+
+            let dist = Math.sqrt(distSq);
+            if (dist < 1e-4) {
+              dx = Math.cos(dog.spineYaw[i]);
+              dz = -Math.sin(dog.spineYaw[i]);
+              dist = 1;
+            } else {
+              dx /= dist;
+              dz /= dist;
+            }
+            const halfPush = (minSep - dist) * 0.5 + 0.002;
+            dog.spineX[i] += dx * halfPush;
+            dog.spineZ[i] += dz * halfPush;
+            dog.spineX[j] -= dx * halfPush;
+            dog.spineZ[j] -= dz * halfPush;
+          }
+        }
+
+        // B2. Hero body, Felled Rolling Trees & Rigid Static Obstacles on EVERY spine node
+        for (let ni = 0; ni < nodeCount; ni++) {
+          const rNode = getSausageDogNodeRadius(ni);
+          let nx = dog.spineX[ni];
+          let nz = dog.spineZ[ni];
+
+          if (overlapsHeroY) {
+            if (resolveCircleCirclePush(nx, nz, rNode, heroX, heroZ, heroRad, _dogPushScratch)) {
+              nx = _dogPushScratch.x;
+              nz = _dogPushScratch.z;
+            }
+          }
+
+          if (fallenCount > 0) {
+            for (let fi = 0; fi < fallenCount; fi++) {
+              const ft = fallenTrees[fi];
+              if (
+                resolveCircleAgainstFallenTree(
+                  nx,
+                  nz,
+                  rNode,
+                  dogMinY,
+                  dogMaxY,
+                  ft,
+                  _dogPushScratch
+                )
+              ) {
+                const pushX = _dogPushScratch.x - nx;
+                const pushZ = _dogPushScratch.z - nz;
+                nx += pushX * 0.55;
+                nz += pushZ * 0.55;
+                ft.lx -= pushX * 0.45;
+                ft.lz -= pushZ * 0.45;
+                ft.settled = false;
+              }
+            }
+          }
+
+          if (this.resolveNodeStaticObstacles(nx, nz, rNode, ctx, _dogPushScratch)) {
+            nx = _dogPushScratch.x;
+            nz = _dogPushScratch.z;
+          }
+
+          dog.spineX[ni] = nx;
+          dog.spineZ[ni] = nz;
+        }
+
+        // B3. Re-project spine link lengths on iterations 0..SOLVER_ITERS-2 so body segments stay connected
+        if (iter < SOLVER_ITERS - 1) {
+          dog.lx = dog.spineX[0];
+          dog.lz = dog.spineZ[0];
+          solveBidirectionalSpinePass(
+            dog.spineX,
+            dog.spineZ,
+            dog.spineYaw,
+            nodeCount,
+            false,
+            SAUSAGE_DOG_SEG_SPACING_M,
+            SAUSAGE_DOG_HEAD_LINK_M,
+            SAUSAGE_DOG_TAIL_LINK_M,
+            0.56,
+            true
+          );
+        }
+      }
+    }
+
+    // Final sync: commit solved head position & align every torso/caboose yaw smoothly along the solved spine
+    for (let dIdx = 0; dIdx < dogCount; dIdx++) {
+      const dog = this.dogs[dIdx];
+      const nodeCount = dog.activeSpineNodes;
+      dog.lx = dog.spineX[0];
+      dog.lz = dog.spineZ[0];
+      for (let ni = 1; ni < nodeCount; ni++) {
+        const dx = dog.spineX[ni - 1] - dog.spineX[ni];
+        const dz = dog.spineZ[ni - 1] - dog.spineZ[ni];
+        if (dx * dx + dz * dz > 1e-6) {
+          dog.spineYaw[ni] = Math.atan2(dx, dz);
+        }
+      }
+    }
   }
 
   private nudgeTreesNearDog(
