@@ -12,6 +12,8 @@ import {
 import {
   MAX_ACTIVE_SAUSAGE_DOGS,
   MAX_SAUSAGE_DOG_KENNELS,
+  SAUSAGE_DOG_KENNEL_SCALE,
+  SAUSAGE_DOG_VISUAL_SCALE,
   type CapytorioSausageDogSystem,
 } from './CapytorioSausageDogSystem';
 
@@ -370,6 +372,10 @@ export class CapytorioSausageDogRenderer {
     const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
     const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
 
+    const dogScale = SAUSAGE_DOG_VISUAL_SCALE * subPixelShrink;
+    const kennelScale = SAUSAGE_DOG_KENNEL_SCALE * subPixelShrink;
+    const carriedOrangeScale = 1.15 * subPixelShrink;
+
     // 1. Sync pooled Kennels
     let kennelVisIdx = 0;
     for (let i = 0; i < system.kennels.length && kennelVisIdx < this.kennelPool.length; i++) {
@@ -388,7 +394,7 @@ export class CapytorioSausageDogRenderer {
         CAPYTORIO_WORLD_ORIGIN_Z + k.lz
       );
       mesh.rotation.set(0, k.yaw, 0);
-      mesh.scale.setScalar(subPixelShrink);
+      mesh.scale.setScalar(kennelScale);
     }
     for (let i = kennelVisIdx; i < this.kennelPool.length; i++) {
       this.kennelPool[i].visible = false;
@@ -425,7 +431,7 @@ export class CapytorioSausageDogRenderer {
         dog.spineYaw[0],
         0
       );
-      vis.headGroup.scale.setScalar(subPixelShrink);
+      vis.headGroup.scale.setScalar(dogScale);
       vis.frontLegLeft.rotation.x = stride;
       vis.frontLegRight.rotation.x = strideOpp;
 
@@ -437,9 +443,9 @@ export class CapytorioSausageDogRenderer {
       // Alert indicator bobbing brightly when locked onto fallen oranges or rolling orange trees
       if (dog.orangeAlert01 > 0.25) {
         vis.alertHalo.visible = true;
-        vis.alertHalo.position.y = 1.06 + Math.sin(timeSec * 9.5 + dog.uid) * 0.1;
+        vis.alertHalo.position.y = 1.04 + Math.sin(timeSec * 9.5 + dog.uid) * 0.08;
         vis.alertHalo.rotation.y = timeSec * 4.5;
-        vis.alertHalo.scale.setScalar(0.65 + dog.orangeAlert01 * 0.45);
+        vis.alertHalo.scale.setScalar((0.65 + dog.orangeAlert01 * 0.45) * 0.62);
       } else {
         vis.alertHalo.visible = false;
       }
@@ -450,12 +456,12 @@ export class CapytorioSausageDogRenderer {
         const sx = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[n];
         const sz = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[n];
         const syaw = dog.spineYaw[n];
-        const segBob = hopY + Math.sin(dog.gaitPhase - n * 0.55) * 0.03;
+        const segBob = hopY + Math.sin(dog.gaitPhase - n * 0.55) * 0.04;
 
         if (torsoCount < MAX_TORSO_SEGMENTS) {
-          _dummy.position.set(sx, 0.36 * subPixelShrink + segBob, sz);
+          _dummy.position.set(sx, 0.36 * dogScale + segBob, sz);
           _dummy.rotation.set(0, syaw, 0);
-          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.scale.setScalar(dogScale);
           _dummy.updateMatrix();
           this.torsoInstanced.setMatrixAt(torsoCount++, _dummy.matrix);
         }
@@ -463,15 +469,16 @@ export class CapytorioSausageDogRenderer {
         // Render carried fallen orange visibly perched right on top of this sausage back segment!
         const carriedIdx = n - 1;
         if (carriedIdx < dog.carriedItems.length && orangeCount < MAX_CARRIED_ORANGES) {
-          _dummy.position.set(sx, 0.72 * subPixelShrink + segBob, sz);
+          const backTopY = 0.605 * dogScale + segBob;
+          _dummy.position.set(sx, backTopY + 0.19 * subPixelShrink, sz);
           _dummy.rotation.set(0, syaw + carriedIdx * 0.7, 0);
-          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.scale.setScalar(carriedOrangeScale);
           _dummy.updateMatrix();
           this.carriedOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
 
-          _dummy.position.set(sx, 0.93 * subPixelShrink + segBob, sz);
+          _dummy.position.set(sx, backTopY + 0.42 * subPixelShrink, sz);
           _dummy.rotation.set(0.15, syaw + 0.6, 0.2);
-          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.scale.setScalar(carriedOrangeScale);
           _dummy.updateMatrix();
           this.carriedLeafInstanced.setMatrixAt(orangeCount, _dummy.matrix);
           orangeCount++;
@@ -486,7 +493,7 @@ export class CapytorioSausageDogRenderer {
         CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[lastNode]
       );
       vis.cabooseGroup.rotation.set(0, dog.spineYaw[lastNode], 0);
-      vis.cabooseGroup.scale.setScalar(subPixelShrink);
+      vis.cabooseGroup.scale.setScalar(dogScale);
       vis.rearLegLeft.rotation.x = strideOpp;
       vis.rearLegRight.rotation.x = stride;
       const wagSpeed = dog.orangeAlert01 > 0.3 ? 16.0 : 8.5;
@@ -514,7 +521,7 @@ export class CapytorioSausageDogRenderer {
       this.tracerPositions[base + 1] = 1.45;
       this.tracerPositions[base + 2] = CAPYTORIO_WORLD_ORIGIN_Z + s.fromLz;
       this.tracerPositions[base + 3] = CAPYTORIO_WORLD_ORIGIN_X + s.toLx;
-      this.tracerPositions[base + 4] = 0.55;
+      this.tracerPositions[base + 4] = 0.55 * SAUSAGE_DOG_VISUAL_SCALE;
       this.tracerPositions[base + 5] = CAPYTORIO_WORLD_ORIGIN_Z + s.toLz;
 
       const r = s.kind === 'laser' ? 1.0 : 1.0;
