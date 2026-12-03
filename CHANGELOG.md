@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
-## [1.49.1] - 2026-12-02
+## [1.49.1] - 2026-12-02 ([#52](https://github.com/shthed/capygame/pull/52))
 
 - Preserved clickable commit links across `CHANGELOG.md` when publishing to `capyboop/capygame`, automatically remapping every merged pull request and historical commit link to its matching commit on the public repository so readers can browse changed files for every release directly.
 
