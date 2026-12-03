@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.59.1] - 2026-12-03
+
+- Fixed Google Analytics 4 reporting by switching Consent Mode v2 to region-aware defaults that stay cookieless in the EEA, UK, and Switzerland while enabling first-party analytics elsewhere so live and standard dashboards populate without ad tracking or cookie banners. Added app-level event tagging, `?ga_debug=1` DebugView support, and updated the Privacy Policy and Settings disclosures. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.59.0] - 2026-12-03 ([#63](https://github.com/shthed/capygame/pull/63))
 
 - Added live 2x3 Flamethrower turrets with oil-only rear passthrough pipe connections (accepting Crude, Heavy, and Light oil while blocking water or steam in any placement order), swiveling projector nozzles, and directional fire-cone counterplay that pops stolen oranges off Meadow Sausage Dogs without hurting factory buildings. *(Est. ~3d by hand / ~20m AI)*
