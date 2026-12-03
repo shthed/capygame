@@ -122,8 +122,30 @@
           sessionStorage.removeItem('warmup_last_reload_time');
           sessionStorage.removeItem('warmup_failed_sent');
         } catch (err) {}
+        var bootBeaconSent = false;
+        function reportAnonymousBootError(kind) {
+          if (bootBeaconSent) return;
+          bootBeaconSent = true;
+          try {
+            var host = (window.location && window.location.hostname || '').toLowerCase();
+            if (host !== 'capyboop.com' && host !== 'www.capyboop.com') return;
+            if (navigator.webdriver || navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return;
+            var rawSettings = localStorage.getItem('capy_game_settings_v1');
+            if (rawSettings && JSON.parse(rawSettings).anonymousAnalyticsEnabled === false) return;
+            if (typeof navigator.sendBeacon !== 'function') return;
+            var payload = JSON.stringify({
+              appVersion: 'boot',
+              platform: 'web',
+              sessionNonce: '00000000boot',
+              viewportBucket: window.innerWidth <= 640 ? 'mobile_portrait' : 'desktop',
+              events: [{ name: 'boot_error', contextPrimary: String(kind || 'boot_fail').slice(0, 32) }],
+            });
+            navigator.sendBeacon('/api/analytics', new Blob([payload], { type: 'text/plain' }));
+          } catch (err) {}
+        }
         function renderBootError(title, detail) {
           if (window.__capyBooted) return;
+          reportAnonymousBootError(title === 'Startup Promise Rejected' ? 'unhandled_rejection' : 'script_error');
           var root = document.getElementById('root');
           if (!root) return;
           while (root.firstChild) {

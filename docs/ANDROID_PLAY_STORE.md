@@ -78,11 +78,11 @@ Pure Chrome TWAs cannot call Android's native `com.google.android.gms:play-servi
 
 ## 4. Data Safety & Privacy Declarations
 
-CapyGame runs 100% client-side with zero game or account backend servers, zero analytics SDKs, and zero ad networks (only an optional stateless anonymous feedback relay when a player submits **Send Feedback**).
+CapyGame runs 100% client-side with zero player account servers, zero third-party advertising/tracking SDKs, and zero analytics cookies. It uses Cloudflare Web Analytics (cookie-less RUM), optional stateless Cloudflare Worker endpoints (`POST /api/feedback` for voluntary feedback and `POST /api/analytics` for anonymous gameplay/performance diagnostics), and optional cookieless Google Analytics 4 (Consent Mode v2 with `analytics_storage`, `ad_storage`, `ad_user_data`, and `ad_personalization` all denied when `VITE_GA_MEASUREMENT_ID` is configured).
 
 | Build Configuration | Play Console Data Safety Declaration |
 | :--- | :--- |
-| **Offline-Only Build (`VITE_GOOGLE_CLIENT_ID` unset)** | **No user data collected or shared.** All progression, settings, and factory saves stay strictly on-device in browser `localStorage` and Cache Storage. |
+| **Core Web / TWA Build (Anonymous Gameplay & Performance Analytics)** | Declare **App activity -> App interactions** and **App info and performance -> Diagnostics** as **Optional** (`Collected` ephemerally/anonymously via `POST /api/analytics` and optional cookieless GA4 Consent Mode v2 with zero `_ga` cookies or cross-session IDs — including batched building placement/demolition counts and menu/drawer actions — **Not linked to user identity**, **Not shared** with advertising brokers, **Encrypted in transit** via HTTPS, opt-out toggle in *Settings -> Saves & App -> Anonymous Analytics*). |
 | **With Optional Google Drive (`VITE_GOOGLE_CLIENT_ID` set) / Play Games Sync** | Declare **Account info (User ID / Email)** and **App activity (In-game save files)** as **Optional** (`Collected` only when the player explicitly signs in, **Not shared** with third parties, **Encrypted in transit** via HTTPS, **User can request/perform deletion** directly inside Settings or Google Drive). |
 | **Optional Anonymous In-Game Feedback (`Send Feedback`)** | Voluntary, user-initiated text submissions are sent over encrypted HTTPS to the CapyGame Cloudflare Worker relay (`POST /api/feedback`) solely to open an anonymous public issue on `capyboop/capygame` with app version, active mode, platform, and viewport only (no account, email, or personal identity collected; not shared with ad/analytics networks). |
 

@@ -3871,9 +3871,10 @@ test('Modular test scripts and scripts/test-changed.mjs map changed files to min
     ['src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts']
   );
 
-  // Privacy Policy edit runs only SaveAndCloudSync.test.ts
+  // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['public/privacy.html']).suites, [
     'src/capygame/services/SaveAndCloudSync.test.ts',
+    'src/capygame/services/AnalyticsAndWorker.test.ts',
   ]);
 
   // Pure prose doc edit skips unit suites completely

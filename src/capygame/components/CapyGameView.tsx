@@ -57,6 +57,13 @@ import {
   shouldUseNativePointerLock,
 } from '../engine/FocusGuard';
 import { AudioService } from '../services/AudioService';
+import {
+  accumulateGameCounter,
+  configureGameAnalytics,
+  setAnalyticsActiveMode,
+  startGameAnalyticsSession,
+  trackGameEvent,
+} from '../services/GameAnalyticsService';
 import { NativeBridge } from '../../services/NativeBridge';
 import { PwaService } from '../../services/PwaService';
 import {
@@ -5354,6 +5361,259 @@ export const CapyGameView: React.FC = () => {
   const isForestGames = activeGame === 'forest_games';
   const isCapytorioGame = activeGame === 'capytorio';
   const isCapytorioOrbitalFlight = Boolean(universeScale.isCapytorioOrbitalFlight);
+
+  // Privacy-first anonymous gameplay & performance analytics (strictly off the render loop)
+  const analyticsPerfRef = useRef({
+    activeGame,
+    liveFps: perfLog.liveFps,
+    drawCalls: gpuTelemetry.drawCalls,
+    gpuPreset: gameSettings.gpuQualityPreset,
+  });
+  analyticsPerfRef.current.activeGame = activeGame;
+  analyticsPerfRef.current.liveFps = perfLog.liveFps;
+  analyticsPerfRef.current.drawCalls = gpuTelemetry.drawCalls;
+  analyticsPerfRef.current.gpuPreset = gameSettings.gpuQualityPreset;
+
+  const analyticsPrevModeRef = useRef<TopLevelGameMode | null>(null);
+  const analyticsPrevTutorialRef = useRef<string | null>(null);
+  const analyticsPrevStickersRef = useRef<number>((stats.discoveredForestSpecimens ?? []).length);
+  const analyticsPrevZoomBandRef = useRef<string | null>(null);
+  const analyticsPrevFreeBuildRef = useRef<boolean>(Boolean(gameSettings.capytorioFreeBuildMode));
+  const analyticsPrevMachineCountRef = useRef<number | null>(null);
+  const analyticsPrevSanctuaryBuildingsRef = useRef<number>(stats.buildings.length);
+  const analyticsPrevMenuRef = useRef({
+    settingsOpen: isSettingsOpen,
+    settingsTab: settingsInitialTab,
+    advancedMode: Boolean(gameSettings.advancedMode),
+    pediaOpen: isPediaOpen,
+    drawerTab: capytorioDrawerTab,
+    forestMenuOpen: isMenuOpen,
+    scaleAtlasOpen: isScaleAtlasOpen,
+    opticsOpen: isOpticsOpen,
+    organsOpen: isOrgansMenuOpen,
+    feedbackOpen: isFeedbackOpen,
+  });
+
+  useEffect(() => {
+    configureGameAnalytics({
+      enabled: gameSettings.anonymousAnalyticsEnabled !== false,
+      activeMode: analyticsPerfRef.current.activeGame,
+    });
+    startGameAnalyticsSession(analyticsPerfRef.current.activeGame);
+  }, [gameSettings.anonymousAnalyticsEnabled]);
+
+  useEffect(() => {
+    setAnalyticsActiveMode(activeGame);
+    if (analyticsPrevModeRef.current === null) {
+      analyticsPrevModeRef.current = activeGame;
+      return;
+    }
+    if (analyticsPrevModeRef.current !== activeGame) {
+      const prev = analyticsPrevModeRef.current;
+      analyticsPrevModeRef.current = activeGame;
+      trackGameEvent('mode_switch', {
+        contextPrimary: activeGame,
+        contextSecondary: prev,
+      });
+    }
+  }, [activeGame]);
+
+  useEffect(() => {
+    if (!starterTutorialSnap) {
+      analyticsPrevTutorialRef.current = null;
+      return;
+    }
+    const kind = starterTutorialSnap.tutorialId || 'starter_factory';
+    const key = `${kind}:${starterTutorialSnap.status}`;
+    if (analyticsPrevTutorialRef.current === key) return;
+    analyticsPrevTutorialRef.current = key;
+    if (starterTutorialSnap.status === 'running') {
+      trackGameEvent('tutorial_start', { contextPrimary: kind });
+    } else if (starterTutorialSnap.status === 'completed') {
+      trackGameEvent('tutorial_complete', {
+        contextPrimary: kind,
+        valuePrimary: starterTutorialSnap.phaseCount ?? 0,
+      });
+    }
+  }, [starterTutorialSnap]);
+
+  useEffect(() => {
+    const count = (stats.discoveredForestSpecimens ?? []).length;
+    if (count > analyticsPrevStickersRef.current) {
+      trackGameEvent('forest_activity', {
+        contextPrimary: 'sticker_unlock',
+        valuePrimary: count,
+      });
+    }
+    analyticsPrevStickersRef.current = count;
+  }, [stats.discoveredForestSpecimens]);
+
+  useEffect(() => {
+    if (!isPureInfiniteZoom) return;
+    const band = universeScale.bandId || null;
+    if (!band || band === analyticsPrevZoomBandRef.current) return;
+    analyticsPrevZoomBandRef.current = band;
+    trackGameEvent('zoom_milestone', {
+      contextPrimary: band,
+      valuePrimary: Math.round(universeScale.logScaleMeters),
+    });
+  }, [isPureInfiniteZoom, universeScale.bandId, universeScale.logScaleMeters]);
+
+  useEffect(() => {
+    const next = Boolean(gameSettings.capytorioFreeBuildMode);
+    if (next !== analyticsPrevFreeBuildRef.current) {
+      analyticsPrevFreeBuildRef.current = next;
+      trackGameEvent('capytorio_milestone', {
+        contextPrimary: 'free_build_toggle',
+        valuePrimary: next ? 1 : 0,
+      });
+    }
+  }, [gameSettings.capytorioFreeBuildMode]);
+
+  useEffect(() => {
+    if (activeGame !== 'capytorio' || !capytorioSnap) {
+      analyticsPrevMachineCountRef.current = null;
+      return;
+    }
+    const nextCount = capytorioSnap.machineCount;
+    const prevCount = analyticsPrevMachineCountRef.current;
+    analyticsPrevMachineCountRef.current = nextCount;
+    if (prevCount === null || nextCount === prevCount) return;
+    if (starterTutorialSnap?.status === 'running') return;
+    const delta = nextCount - prevCount;
+    if (nextCount === 0 && prevCount > 10) return;
+    if (Math.abs(delta) > 250) return;
+    const toolSlug = capytorioSnap.selectedTool || (delta > 0 ? 'machine' : 'demolish');
+    accumulateGameCounter(
+      'building_action',
+      delta > 0 ? 'capytorio_place' : 'capytorio_demolish',
+      toolSlug,
+      Math.abs(delta),
+      { valuePrimary: nextCount }
+    );
+  }, [activeGame, capytorioSnap, starterTutorialSnap?.status]);
+
+  useEffect(() => {
+    const nextCount = stats.buildings.length;
+    const prevCount = analyticsPrevSanctuaryBuildingsRef.current;
+    analyticsPrevSanctuaryBuildingsRef.current = nextCount;
+    if (nextCount <= prevCount) return;
+    const delta = nextCount - prevCount;
+    if (delta > 4) return;
+    const latest = stats.buildings[nextCount - 1];
+    accumulateGameCounter(
+      'building_action',
+      'sanctuary_place',
+      latest?.type || 'sanctuary_building',
+      delta,
+      { valuePrimary: nextCount }
+    );
+  }, [stats.buildings]);
+
+  useEffect(() => {
+    const prev = analyticsPrevMenuRef.current;
+    const nextAdvanced = Boolean(gameSettings.advancedMode);
+    if (isSettingsOpen && !prev.settingsOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'settings_open',
+        contextSecondary: settingsInitialTab,
+      });
+    } else if (isSettingsOpen && settingsInitialTab !== prev.settingsTab) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'settings_tab',
+        contextSecondary: settingsInitialTab,
+      });
+    }
+    if (nextAdvanced !== prev.advancedMode) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'ui_mode',
+        contextSecondary: nextAdvanced ? 'advanced' : 'basic',
+      });
+    }
+    if (isPediaOpen && !prev.pediaOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'capypedia',
+        contextSecondary: activeGame,
+      });
+    }
+    if (capytorioDrawerTab !== 'none' && capytorioDrawerTab !== prev.drawerTab) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'capytorio_drawer',
+        contextSecondary: capytorioDrawerTab,
+      });
+    }
+    if (isMenuOpen && !prev.forestMenuOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'forest_menu',
+        contextSecondary: activeMode,
+      });
+    }
+    if (isScaleAtlasOpen && !prev.scaleAtlasOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'scale_atlas',
+        contextSecondary: 'open',
+      });
+    }
+    if (isOpticsOpen && !prev.opticsOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'cosmic_optics',
+        contextSecondary: 'open',
+      });
+    }
+    if (isOrgansMenuOpen && !prev.organsOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'anatomy_menu',
+        contextSecondary: 'open',
+      });
+    }
+    if (isFeedbackOpen && !prev.feedbackOpen) {
+      trackGameEvent('menu_action', {
+        contextPrimary: 'feedback_modal',
+        contextSecondary: activeGame,
+      });
+    }
+    analyticsPrevMenuRef.current = {
+      settingsOpen: isSettingsOpen,
+      settingsTab: settingsInitialTab,
+      advancedMode: nextAdvanced,
+      pediaOpen: isPediaOpen,
+      drawerTab: capytorioDrawerTab,
+      forestMenuOpen: isMenuOpen,
+      scaleAtlasOpen: isScaleAtlasOpen,
+      opticsOpen: isOpticsOpen,
+      organsOpen: isOrgansMenuOpen,
+      feedbackOpen: isFeedbackOpen,
+    };
+  }, [
+    activeGame,
+    activeMode,
+    capytorioDrawerTab,
+    gameSettings.advancedMode,
+    isFeedbackOpen,
+    isMenuOpen,
+    isOpticsOpen,
+    isOrgansMenuOpen,
+    isPediaOpen,
+    isScaleAtlasOpen,
+    isSettingsOpen,
+    settingsInitialTab,
+  ]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const snap = analyticsPerfRef.current;
+      if (snap.liveFps <= 0) return;
+      trackGameEvent('perf_health', {
+        contextPrimary: snap.activeGame,
+        contextSecondary: snap.gpuPreset,
+        durationSec: 60,
+        valuePrimary: Math.round(snap.liveFps),
+        valueSecondary: Math.round(snap.drawCalls),
+      });
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const unlockedCount = PROGRESSIVE_UNLOCKS.filter(
     (u) => allFeaturesUnlocked || stats.dna >= u.requiredDna

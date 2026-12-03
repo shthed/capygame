@@ -360,6 +360,7 @@ export interface CapyGameSettings {
   uiSoundsEnabled: boolean;
   uiScale: number;
   textScale: number;
+  anonymousAnalyticsEnabled: boolean;
 }
 
 export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
@@ -415,6 +416,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   uiSoundsEnabled: true,
   uiScale: 1.0,
   textScale: 1.0,
+  anonymousAnalyticsEnabled: true,
 };
 
 export interface ProgressiveUnlockMilestone {
