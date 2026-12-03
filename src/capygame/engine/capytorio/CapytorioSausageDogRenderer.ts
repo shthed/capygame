@@ -36,6 +36,7 @@ import {
   MAX_SAUSAGE_DOG_KENNELS,
   MAX_SAUSAGE_DOG_VFX_EVENTS,
   MAX_SPINE_NODES,
+  SAUSAGE_DOG_VISUAL_SCALE,
 } from './CapytorioSausageDogSystem';
 
 const MAX_TORSO_INSTANCES = MAX_SAUSAGE_DOGS * 32;
@@ -372,6 +373,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
       const coatHex = getTierCoatColorHex(dog.tier);
       _color.setHex(coatHex);
+      const dogScale = SAUSAGE_DOG_VISUAL_SCALE;
 
       // Head, snout, floppy ears & front legs (hidden while submerged in Underground Belt)
       if (sY[0] > SUBMERGED_Y_THRESHOLD && headCount < MAX_SAUSAGE_DOGS) {
@@ -385,12 +387,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         const rightZ = -sinY;
 
         evaluateRealisticLimbPose(dog.gaitPhase, 1, 0.42, 1.0, _limbPose);
-        const headBob = _limbPose.suspensionBounce;
+        const headBob = _limbPose.suspensionBounce * dogScale;
 
-        // Head
-        _dummy.position.set(hx, hy + 0.56 + headBob, hz);
+        // Head (~1.48 m top height matching Capybara player scale)
+        _dummy.position.set(hx, hy + 0.58 * dogScale + headBob, hz);
         _dummy.rotation.set(0, hyaw, _limbPose.pelvicRoll * 0.5);
-        _dummy.scale.set(1, 1, 1);
+        _dummy.scale.set(dogScale, dogScale, dogScale);
         _dummy.updateMatrix();
         this.headMesh.setMatrixAt(headCount, _dummy.matrix);
         this.headMesh.setColorAt(headCount, _color);
@@ -398,9 +400,13 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
         // Snout
         if (snoutCount < MAX_SAUSAGE_DOGS) {
-          _dummy.position.set(hx + sinY * 0.42, hy + 0.50 + headBob, hz + cosY * 0.42);
+          _dummy.position.set(
+            hx + sinY * 0.42 * dogScale,
+            hy + 0.52 * dogScale + headBob,
+            hz + cosY * 0.42 * dogScale
+          );
           _dummy.rotation.set(0, hyaw, 0);
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.snoutMesh.setMatrixAt(snoutCount, _dummy.matrix);
           snoutCount++;
@@ -411,29 +417,29 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         for (let side = -1; side <= 1; side += 2) {
           if (earCount >= MAX_EAR_INSTANCES) break;
           _dummy.position.set(
-            hx + rightX * side * 0.30 - sinY * 0.08,
-            hy + 0.52 + headBob,
-            hz + rightZ * side * 0.30 - cosY * 0.08
+            hx + rightX * side * 0.24 * dogScale - sinY * 0.08 * dogScale,
+            hy + 0.54 * dogScale + headBob,
+            hz + rightZ * side * 0.24 * dogScale - cosY * 0.08 * dogScale
           );
           _dummy.rotation.set(0, hyaw, side * (0.28 + earBounce));
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.earMesh.setMatrixAt(earCount, _dummy.matrix);
           earCount++;
         }
 
-        // Front 2 legs
+        // Front 2 legs (feet sit flush at y = 0 on meadow ground)
         for (let li = 0; li < 2; li++) {
           if (legCount >= MAX_LEG_INSTANCES) break;
           evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
-            hx + rightX * side * 0.24 - sinY * 0.16,
-            hy + 0.18 * _limbPose.hipDropFactor,
-            hz + rightZ * side * 0.24 - cosY * 0.16
+            hx + rightX * side * 0.24 * dogScale - sinY * 0.16 * dogScale,
+            hy + 0.21 * dogScale * _limbPose.hipDropFactor,
+            hz + rightZ * side * 0.24 * dogScale - cosY * 0.16 * dogScale
           );
           _dummy.rotation.set(_limbPose.hipPitch, hyaw, 0);
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
           legCount++;
@@ -448,9 +454,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         const sy = sY[i];
         const sz = DOG_WORLD_ORIGIN_Z + sZ[i];
         const syaw = sYaw[i];
-        _dummy.position.set(sx, sy + 0.38, sz);
+        _dummy.position.set(sx, sy + 0.44 * dogScale, sz);
         _dummy.rotation.set(0, syaw, 0);
-        _dummy.scale.set(1, 1, 1);
+        _dummy.scale.set(dogScale, dogScale, dogScale);
         _dummy.updateMatrix();
         this.torsoMesh.setMatrixAt(torsoCount, _dummy.matrix);
         this.torsoMesh.setColorAt(torsoCount, _color);
@@ -474,12 +480,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
-            tx + rightX * side * 0.24,
-            ty + 0.18 * _limbPose.hipDropFactor,
-            tz + rightZ * side * 0.24
+            tx + rightX * side * 0.24 * dogScale,
+            ty + 0.21 * dogScale * _limbPose.hipDropFactor,
+            tz + rightZ * side * 0.24 * dogScale
           );
           _dummy.rotation.set(_limbPose.hipPitch, tyaw, 0);
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
           legCount++;
@@ -487,9 +493,13 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
         if (tailCount < MAX_SAUSAGE_DOGS) {
           const wag = Math.sin(timeSec * 12 + dog.id * 1.7) * 0.45;
-          _dummy.position.set(tx - sinT * 0.42, ty + 0.50, tz - cosT * 0.42);
+          _dummy.position.set(
+            tx - sinT * 0.42 * dogScale,
+            ty + 0.54 * dogScale,
+            tz - cosT * 0.42 * dogScale
+          );
           _dummy.rotation.set(0.55, tyaw + wag, 0);
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.tailMesh.setMatrixAt(tailCount, _dummy.matrix);
           this.tailMesh.setColorAt(tailCount, _color);
@@ -503,7 +513,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           const segIdx = Math.min(nodeCount - 1, j + 1);
           if (sY[segIdx] <= SUBMERGED_Y_THRESHOLD) continue;
           const worldX = DOG_WORLD_ORIGIN_X + sX[segIdx];
-          const worldY = sY[segIdx] + 0.74 + Math.sin(timeSec * 6.0 + j * 0.7) * 0.03;
+          const worldY = sY[segIdx] + 0.78 * dogScale + Math.sin(timeSec * 6.0 + j * 0.7) * 0.03;
           const worldZ = DOG_WORLD_ORIGIN_Z + sZ[segIdx];
           itemPoolWriter.pushItemInstance(
             dog.stolenItems[j],
@@ -513,7 +523,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             0,
             sYaw[segIdx],
             0,
-            0.62
+            0.78
           );
         }
       }

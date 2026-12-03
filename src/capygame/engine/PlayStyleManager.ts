@@ -4570,6 +4570,11 @@ export class PlayStyleManager {
         true,
         this.getCapytorioCameraMode() === 'oblique' ? initPose.altitudeRadius : 26
       );
+      this.capytorioEngine.setHeroRuntimeState(
+        this.heroLocalPos.x,
+        this.heroLocalPos.z,
+        this.heroLocalPos.y
+      );
       this.emitCapytorioSnapshot();
     }
     this.emitTelemetry();
@@ -8329,6 +8334,16 @@ export class PlayStyleManager {
     AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
   }
 
+  public setCapytorioPeacefulSausageDogs(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.settings.capytorioPeacefulSausageDogs = next;
+    if (this.capytorioEngine) {
+      this.capytorioEngine.setPeacefulSausageDogs(next);
+      this.emitCapytorioSnapshot();
+    }
+    AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
+  }
+
   public setCapytorioAssemblerRecipe(recipeId: CapytorioRecipeId): boolean {
     return this.capytorioController ? this.capytorioController.setCapytorioAssemblerRecipe(recipeId) : false;
   }
@@ -8495,6 +8510,20 @@ export class PlayStyleManager {
 
   public isCapytorioPipeToolSelected(): boolean {
     return this.capytorioController ? this.capytorioController.isCapytorioPipeToolSelected() : false;
+  }
+
+  public isCapytorioRailToolSelected(): boolean {
+    return this.capytorioController ? this.capytorioController.isCapytorioRailToolSelected() : false;
+  }
+
+  public toggleCapytorioRailLayer(): 'ground' | 'elevated' {
+    return this.capytorioController ? this.capytorioController.toggleCapytorioRailLayer() : 'ground';
+  }
+
+  public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
+    return this.capytorioController
+      ? this.capytorioController.toggleCapytorioVehicleEmbark()
+      : { embarked: false, label: 'No vehicle nearby' };
   }
 
   public flushCapytorioFluidAt(gx: number, gz: number, boxIndex?: number): boolean {

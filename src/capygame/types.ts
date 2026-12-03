@@ -313,7 +313,7 @@ export interface CapyGameSettings {
   /** Cheat/Creative sandbox mode: freely craft & place any building or item without ingredients or tech unlocks (default false). */
   capytorioFreeBuildMode?: boolean;
   capytorioAutoCollectChests: boolean;
-  /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and recalls active pups home (default false). */
+  /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and orange-chasing and recalls active pups home (default false). */
   capytorioPeacefulSausageDogs: boolean;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
@@ -360,6 +360,7 @@ export interface CapyGameSettings {
   uiSoundsEnabled: boolean;
   uiScale: number;
   textScale: number;
+  anonymousAnalyticsEnabled: boolean;
 }
 
 export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
@@ -415,6 +416,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   uiSoundsEnabled: true,
   uiScale: 1.0,
   textScale: 1.0,
+  anonymousAnalyticsEnabled: true,
 };
 
 export interface ProgressiveUnlockMilestone {

@@ -361,6 +361,11 @@ export function hasInspectModalDetails(
         resource?: unknown | null;
         tree?: unknown | null;
         spilledTotalCount?: number;
+        train?: unknown | null;
+        vehicle?: unknown | null;
+        trainStop?: unknown | null;
+        railSignal?: unknown | null;
+        kennel?: unknown | null;
       }
     | null
     | undefined
@@ -371,7 +376,12 @@ export function hasInspectModalDetails(
       tile.landingPad ||
       tile.resource ||
       tile.tree ||
-      (tile.spilledTotalCount ?? 0) > 0
+      (tile.spilledTotalCount ?? 0) > 0 ||
+      tile.train ||
+      tile.vehicle ||
+      tile.trainStop ||
+      tile.railSignal ||
+      tile.kennel
   );
 }
 

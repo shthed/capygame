@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.51.0';
+      : '1.57.0';
   } catch {
-    return '1.51.0';
+    return '1.57.0';
   }
 })();
 
@@ -76,6 +76,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/services/AudioSynthesisMath.ts') ||
             norm.includes('/src/capygame/services/AudioService.ts') ||
             norm.includes('/src/capygame/services/FactoryIndexedDbStore.ts') ||
+            norm.includes('/src/capygame/services/GameAnalyticsService.ts') ||
             norm.includes('/src/capygame/services/ProgressionService.ts') ||
             norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
             norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||
@@ -131,9 +132,11 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsCatalog.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsLoader.ts') ||
+            norm.includes('/src/capygame/engine/PrPreviewService.ts') ||
             norm.includes('/src/capygame/engine/capytorio/FactorioDataSourceIndex.ts') ||
             norm.includes('/src/capygame/components/CapytorioPediaView.tsx') ||
-            norm.includes('/src/capygame/components/CapypediaDocView.tsx')
+            norm.includes('/src/capygame/components/CapypediaDocView.tsx') ||
+            norm.includes('/src/capygame/components/CapypediaPrPreviewView.tsx')
           ) {
             return 'feature-capytorio-pedia';
           }
@@ -159,6 +162,13 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-icons';
             }
             if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
+            ) {
+              return 'feature-capytorio-dogs';
+            }
+            if (
               norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||
               norm.includes('/src/capygame/engine/CapytorioAltIconRenderer.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts') ||
@@ -177,7 +187,8 @@ export default defineConfig(({ command }) => {
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialPowerRouter')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorial') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRecipeDagSolver')
             ) {
               return 'feature-capytorio-tutorial';
             }
@@ -205,13 +216,6 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx')
             ) {
               return 'feature-capytorio-rails';
-            }
-            if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
-            ) {
-              return 'feature-capytorio-dogs';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||

@@ -248,14 +248,15 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   centrifuge: { baseType: 'assembler', tierMult: 2.2, tintHex: 0x22c55e },
   // Rail, Elevated Rail, Signals, Trains & Vehicles
   rail: { baseType: 'chest', tierMult: 1.0, tintHex: 0x78716c },
-  rail_ramp: { baseType: 'chest', tierMult: 1.0, tintHex: 0x64748b },
-  rail_support: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
+  rail_ramp: { baseType: 'chest', tierMult: 1.5, tintHex: 0x64748b },
+  rail_support: { baseType: 'chest', tierMult: 1.2, tintHex: 0x94a3b8 },
   train_stop: { baseType: 'chest', tierMult: 1.2, tintHex: 0xef4444 },
   rail_signal: { baseType: 'chest', tierMult: 1.0, tintHex: 0x22c55e },
   rail_chain_signal: { baseType: 'chest', tierMult: 1.0, tintHex: 0x38bdf8 },
   locomotive: { baseType: 'chest', tierMult: 2.5, tintHex: 0xdc2626 },
   cargo_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0xf59e0b },
   fluid_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0x0ea5e9 },
+  // Drivable Vehicles
   car: { baseType: 'chest', tierMult: 1.5, tintHex: 0xeab308 },
   tank: { baseType: 'chest', tierMult: 2.5, tintHex: 0x65a30d },
   spidertron: { baseType: 'chest', tierMult: 3.0, tintHex: 0xa855f7 },
@@ -281,6 +282,9 @@ export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> 
   buffer_chest: 48,
   requester_chest: 48,
   cargo_wagon: 40,
+  car: 80,
+  tank: 80,
+  spidertron: 80,
 };
 
 /** Default fallback slot count (wooden_chest = 16). Prefer `getCapytorioChestSlotCount(variantItemId)`. */
@@ -1182,6 +1186,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'pipe_to_ground',
   'pump',
   'storage_tank',
+  'fluid_wagon',
   'offshore_pump',
   'boiler',
   'heat_exchanger',
@@ -1195,6 +1200,25 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'assembling_machine_3',
   'flamethrower_turret',
 ]);
+
+export function isCapytorioRailToolId(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'rail';
+}
+
+export function isCapytorioRailInfrastructureVariant(toolOrVariant: string | null | undefined): boolean {
+  return (
+    toolOrVariant === 'rail' ||
+    toolOrVariant === 'rail_ramp' ||
+    toolOrVariant === 'rail_support' ||
+    toolOrVariant === 'train_stop' ||
+    toolOrVariant === 'rail_signal' ||
+    toolOrVariant === 'rail_chain_signal'
+  );
+}
+
+export function isCapytorioDrivableVehicleVariant(toolOrVariant: string | null | undefined): boolean {
+  return toolOrVariant === 'car' || toolOrVariant === 'tank' || toolOrVariant === 'spidertron';
+}
 
 export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined): boolean {
   return toolOrVariant === 'pipe';

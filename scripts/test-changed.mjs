@@ -15,6 +15,7 @@ export const SUITE_GROUPS = {
     'src/capygame/services/SaveAndCloudSync.test.ts',
     'src/capygame/services/AudioSynthesisMath.test.ts',
     'src/capygame/services/FeedbackAndWorker.test.ts',
+    'src/capygame/services/AnalyticsAndWorker.test.ts',
     'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
   ],
   universe: [
@@ -33,11 +34,14 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
     'src/capygame/engine/capytorio/CapytorioHeatAndQuality.test.ts',
     'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
+    'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
+    'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
     'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts',
     'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
+    'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
     'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
     'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
   ],
@@ -112,8 +116,26 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
-    if (file.includes('CapytorioTutorialPowerRouter')) {
+    if (file.includes('CapytorioFallenTreeSystem') || file.includes('CapytorioSausageDog')) {
       add(
+        'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (file.includes('CapytorioRailNetwork') || file.includes('CapytorioRailRenderer')) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (
+      file.includes('CapytorioTutorial') ||
+      file.includes('CapytorioRecipeDagSolver')
+    ) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
         'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
         'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
       );
@@ -189,14 +211,20 @@ export function selectTestSuitesForFiles(changedFiles) {
     // Services & Worker
     if (file.includes('CloudSync') || file.includes('SaveSync') || file === 'public/privacy.html') {
       add('src/capygame/services/SaveAndCloudSync.test.ts');
+      if (file === 'public/privacy.html') {
+        add('src/capygame/services/AnalyticsAndWorker.test.ts');
+      }
       continue;
     }
     if (file.includes('Audio')) {
       add('src/capygame/services/AudioSynthesisMath.test.ts');
       continue;
     }
-    if (file.startsWith('worker/') || file.includes('Feedback')) {
-      add('src/capygame/services/FeedbackAndWorker.test.ts');
+    if (file.startsWith('worker/') || file.includes('Feedback') || file.includes('Analytics')) {
+      add(
+        'src/capygame/services/FeedbackAndWorker.test.ts',
+        'src/capygame/services/AnalyticsAndWorker.test.ts'
+      );
       continue;
     }
     if (

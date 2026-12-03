@@ -956,6 +956,10 @@ export class ProgressionService {
         typeof parsed.textScale === 'number' && Number.isFinite(parsed.textScale)
           ? Math.max(0.8, Math.min(1.4, Math.round(parsed.textScale * 20) / 20))
           : DEFAULT_CAPY_SETTINGS.textScale,
+      anonymousAnalyticsEnabled: cleanBool(
+        parsed.anonymousAnalyticsEnabled,
+        DEFAULT_CAPY_SETTINGS.anonymousAnalyticsEnabled
+      ),
     };
   }
 

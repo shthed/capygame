@@ -2030,7 +2030,7 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 1.5,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "iron-gear-wheel", amount = 10 },
@@ -2048,7 +2048,7 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 0.5,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 1 },
@@ -2064,7 +2064,7 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 0.5,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 1 },
@@ -2212,7 +2212,7 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 2,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "engine-unit", amount = 8 },
@@ -2229,7 +2229,7 @@ data:extend({
     subgroup = "combat",
     enabled = false,
     energy_required = 5,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "engine-unit", amount = 32 },
@@ -2247,7 +2247,7 @@ data:extend({
     subgroup = "combat",
     enabled = false,
     energy_required = 10,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "exoskeleton-equipment", amount = 4 },

@@ -2,6 +2,48 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.57.0] - 2026-12-03 ([#67](https://github.com/shthed/capygame/pull/67))
+
+- Enforced strict 3D solid-body collision physics across Capytorio so the Capybara player and Meadow Sausage Dogs can no longer pass through each other, their own elongated dachshund bodies, wild Kennels, standing grove trees, felled rolling logs, solid buildings, water shorelines, or the parked UFO. *(Est. ~1.5d by hand / ~20m AI)*
+
+## [1.56.0] - 2026-12-03 ([#60](https://github.com/shthed/capygame/pull/60))
+
+- Added 16-direction ground and elevated railways with a Factorio 2.0 Smart Rail Planner that auto-routes smooth curved tracks and inserts concrete ramps and viaduct piers over buildings and water once Elevated Rails is researched. Includes a quick Ground/Elevated layer toggle (`[G]` or HUD button) designed for both desktop and narrow mobile screens. *(Est. ~1.5w by hand / ~25m AI)*
+- Added automated rail block partitioning and deadlock-safe regular and chain signals (`Green`, `Yellow`, `Red`, and `Blue` states), plus articulated multi-car trains with Locomotives, Cargo wagons, and 50,000-unit Fluid wagons that dock with station pumps and support Train Groups and dynamic Fuel-Low, Wildcard, and Circuit Interrupts. *(Est. ~1.5w by hand / ~25m AI)*
+- Added drivable Cars, armored Tanks with pivot steering and tree-clearing treads, and 8-legged IK Spidertrons that step smoothly over factory buildings, belts, pipes, and shallow water and follow autonomous remote waypoints. Press `[Enter]` or tap the vehicle button to hop in and drive with WASD or the mobile touch joystick. *(Est. ~1w by hand / ~20m AI)*
+
+## [1.55.1] - 2026-12-03 ([#68](https://github.com/shthed/capygame/pull/68))
+
+- Fixed assembling machines so crafted items stay in their internal output buffer instead of auto-ejecting directly into adjacent storage chests or belts, matching authentic Factorio logistics where inserters must extract finished goods into provider chests, storage chests, belts, or downstream machines. *(Est. ~1d by hand / ~15m AI)*
+- Updated the Smart Starter Factory tutorial Mall with dedicated output inserters feeding the Transport belt and Inserter pickup chests so every assembling machine in the tutorial uses authentic inserter extraction. *(Est. ~1d by hand / ~15m AI)*
+
+## [1.55.0] - 2026-12-03 ([#66](https://github.com/shthed/capygame/pull/66))
+
+- Refactored Capytorio's autopilot tutorial planners onto a shared modular spatial core and unified belt, fluid pipe, heat pipe, power pole, and walking pathfinder so all future Space Age stage tutorials build on one tested foundation. *(Est. ~3d by hand / ~25m AI)*
+- Added a declarative parametric blueprint stamp engine and a data-driven production ratio solver with live factory bottleneck auditing, laying the groundwork for an intelligent guided-tour and factory-optimizer agent all the way to the Shattered Planet endgame. *(Est. ~4d by hand / ~25m AI)*
+
+## [1.54.2] - 2026-12-03 ([#65](https://github.com/shthed/capygame/pull/65))
+
+- Scaled Capytorio Meadow Sausage Dogs, their articulated dachshund spines, and wild Kennels up to match the Capybara player's world-space height and bulk so pups feel eye-to-eye on the meadow while keeping carried oranges authentic fruit size perched snugly on their backs. *(Est. ~2h by hand / ~8m AI)*
+
+## [1.54.1] - 2026-12-03 ([#64](https://github.com/shthed/capygame/pull/64))
+
+- Configured the default cookieless Google Analytics 4 tag for production builds on `capyboop.com`, keeping zero `_ga` cookies via Consent Mode v2 while honoring the in-game **Anonymous Analytics** opt-out toggle, browser privacy signals, and custom environment overrides. *(Est. ~1h by hand / ~5m AI)*
+
+## [1.54.0] - 2026-12-03 ([#55](https://github.com/shthed/capygame/pull/55))
+
+- Added privacy-first, cookie-less gameplay and performance analytics powered by Cloudflare Workers Analytics Engine and optional cookieless Google Analytics 4 (Consent Mode v2), measuring mode popularity, Capytorio tutorial completion, batched building placement and demolition counts, menu and drawer navigation, frame-rate health, and startup errors without storing personal data or setting analytics cookies. *(Est. ~2d by hand / ~35m AI)*
+- Added an **Anonymous Analytics** toggle under *Settings -> Saves & App* (visible in both Basic and Advanced modes) and updated the Privacy Policy so players can opt out of all gameplay analytics at any time, alongside automatic suppression when Do Not Track or Global Privacy Control is enabled. *(Est. ~4h by hand / ~10m AI)*
+
+## [1.53.0] - 2026-12-03 ([#61](https://github.com/shthed/capygame/pull/61))
+
+- Added a dedicated pull request preview entry inside Capypedia when playing a PR preview build, opening directly from the `PR #N` badge or top testing banner in About CapyGame. Testers can read the PR summary, follow a clickable `GitHub PR #N` link, jump to the full in-game Changelog, and check off Human Testing steps right inside the game with a Refresh button for live updates. *(Est. ~1d by hand / ~20m AI)*
+
+## [1.52.0] - 2026-12-03 ([#62](https://github.com/shthed/capygame/pull/62))
+
+- Chopped trees in Capytorio now stay in the world as physical rolling logs instead of vanishing on harvest. Felled trees topple away from you, bounce across the meadow, roll when nudged or carried by belts, and shake loose collectible Fresh oranges onto the grass as they tumble. *(Est. ~1.5d by hand / ~20m AI)*
+- Added playful non-lethal Meadow Sausage Dogs and wild Kennels across Nauvis that are irresistibly attracted to fallen oranges and rolling orange-laden trees. Sausage Dogs sprint straight toward fallen oranges, carry each collected orange visibly along their elongating dachshund spine, and cleanly pop carried oranges back onto dry land when booped by the Capybara or shooed by Gun and Laser turrets (with a live Peaceful Sausage Dogs toggle in Settings). *(Est. ~2.5d by hand / ~25m AI)*
+
 ## [1.51.0] - 2026-12-03 ([#59](https://github.com/shthed/capygame/pull/59))
 
 - Made the version badge (`vX.Y.Z`) and release-channel badge (`PR #N` / `BETA`) clickable across Capypedia and diagnostic recovery screens. Clicking the version badge jumps straight to the in-game Changelog, while clicking a PR or beta badge opens the matching pull request or branch on GitHub. *(Est. ~3h by hand / ~10m AI)*

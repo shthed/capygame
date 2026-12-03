@@ -10,6 +10,7 @@
 
 import type * as THREE from 'three';
 import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
+import type { CirclePushScratch } from '../SurfaceCollisionMath';
 
 export type CapytorioSausageDogEvolutionTier = 'small' | 'medium' | 'big' | 'behemoth';
 
@@ -119,11 +120,24 @@ export interface CapytorioDogOrangeTargetOut {
 
 export interface CapytorioDogStepContext {
   heroLx: number;
+  heroLy?: number;
   heroLz: number;
+  heroRadius?: number;
   heroInVehicle: boolean;
   factoryActivityScore: number;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidForDogs: (gx: number, gz: number) => boolean;
+  resolveSolidMachinePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveStandingTreePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveUfoPush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  resolveFallenTreePush?: (
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch
+  ) => boolean;
   findNearestOrangeSource?: (
     lx: number,
     lz: number,
@@ -243,6 +257,21 @@ export interface CapytorioSausageDogSystemHandle {
   getKennelAt(gx: number, gz: number): CapytorioSausageDogKennelState | null;
   getActiveDogs(): readonly CapytorioSausageDogState[];
   getKennels(): readonly CapytorioSausageDogKennelState[];
+  resolveCircleAgainstKennels(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean;
+  resolveCircleAgainstDogs(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch,
+    allowDogYield?: boolean
+  ): boolean;
   serialize(): CapytorioSausageDogsSerializedData;
   hydrate(data: CapytorioSausageDogsSerializedData | null | undefined): void;
   reset(): void;

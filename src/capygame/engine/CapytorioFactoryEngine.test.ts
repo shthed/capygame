@@ -505,12 +505,17 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
   assert.equal(engine.getPocketItemCount('wood'), 0);
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
-  // Hand-mining tree awards +3 Wood + 1 bonus Fresh orange and removes tree
+  // Hand-mining tree awards +3 Wood, keeps the tree object as a rolling fallen tree, and drops collectible Fresh oranges
   const mined = engine.handMineAt(treeGx, treeGz, 2);
   assert.equal(mined, 'wood');
   assert.equal(engine.getPocketItemCount('wood'), 3);
-  assert.equal(engine.getPocketItemCount('orange'), 1);
   assert.equal(engine.hasTreeAt(treeGx, treeGz), false);
+  assert.equal(engine.fallenTrees.length, 1, 'Chopped tree must persist as a rolling fallen tree object');
+  assert.ok(engine.getFallenOrangeCount() >= 1, 'Chopping a tree must drop collectible Fresh oranges onto the ground');
+  // Collect the fallen orange into pocket so steam engine fuel test below runs with wood + orange
+  engine.collectAllChestsAndOutputs();
+  assert.ok(engine.getPocketItemCount('orange') >= 1, 'Collected fallen orange enters pocket');
+  const collectedOranges = engine.getPocketItemCount('orange');
 
   // Fuel Steam engine cleanly: 20 coal occupies the single shared fuel slot without mixing wood/orange,
   // and clearing the slot lets wood load cleanly.
@@ -519,13 +524,13 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
   const loadedFuel = engine.insertPocketFuelToGenerator(4, 0, 30);
   assert.equal(loadedFuel, 20, `expected 20 coal to fill the 1-slot Steam engine without mixing wood/orange, got ${loadedFuel}`);
   assert.equal(engine.getPocketItemCount('wood'), 3, 'wood remains in pocket while coal occupies slot 1');
-  assert.equal(engine.getPocketItemCount('orange'), 1, 'orange remains in pocket while coal occupies slot 1');
+  assert.equal(engine.getPocketItemCount('orange'), collectedOranges, 'orange remains in pocket while coal occupies slot 1');
   const steamGen = engine.getMachineAt(4, 0)!;
   delete steamGen.inputBuffer.coal;
   assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 3, 'wood loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('wood'), 0);
   delete steamGen.inputBuffer.wood;
-  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), 1, 'orange loads cleanly once the single fuel slot is empty');
+  assert.equal(engine.insertPocketFuelToGenerator(4, 0, 10), collectedOranges, 'orange loads cleanly once the single fuel slot is empty');
   assert.equal(engine.getPocketItemCount('orange'), 0);
 
   // Place a drill on a real starter iron tile & test tree auto-harvest on building placement
@@ -551,10 +556,12 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
     }
   }
   assert.equal(found2, true);
+  const fallenBeforeBelt = engine.fallenTrees.length;
   assert.equal(engine.placeMachine('transport_belt', treeGx2, treeGz2, 1).ok, true);
   assert.equal(engine.hasTreeAt(treeGx2, treeGz2), false);
   assert.equal(engine.getPocketItemCount('wood'), 3);
-  assert.equal(engine.getPocketItemCount('orange'), 1);
+  assert.equal(engine.fallenTrees.length, fallenBeforeBelt + 1, 'Tree cleared by building becomes rolling fallen tree');
+  assert.ok(engine.getFallenOrangeCount() >= 1, 'Cleared tree drops collectible orange onto ground');
 
   const milestoneCoins: number[] = [];
   engine.evaluateMilestones({
@@ -2780,8 +2787,8 @@ test('Starter Mall sample factory builds cleanly on demand, produces Belts, Inse
     engine.step(0.1);
   }
 
-  const beltChest = engine.getMachineAt(-3, 6);
-  const inserterChest = engine.getMachineAt(7, 8);
+  const beltChest = engine.getMachineAt(-4, 6);
+  const inserterChest = engine.getMachineAt(7, 9);
   const circuitChest = engine.getMachineAt(11, 7);
   assert.ok(beltChest && beltChest.type === 'chest', 'Transport Belt output chest exists');
   assert.ok(inserterChest && inserterChest.type === 'chest', 'Inserter output chest exists');
@@ -3076,8 +3083,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 49 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 49);
+    // 1. All 53 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 53);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
@@ -4737,7 +4744,8 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.ok(sampleTree, 'Found tree for wood harvest & steam engine burn verification');
   assert.equal(freshEngine.handMineAt(sampleTree![0], sampleTree![1], 2), 'wood');
   assert.equal(freshEngine.getPocketItemCount('wood'), 3);
-  assert.equal(freshEngine.getPocketItemCount('orange'), 1);
+  assert.equal(freshEngine.fallenTrees.length, 1);
+  assert.ok(freshEngine.getFallenOrangeCount() >= 1);
   assert.equal(freshEngine.placeMachine('steam_engine', 4, 0, 1).ok, true);
   assert.equal(freshEngine.insertPocketFuelToGenerator(4, 0, 3), 3);
   assert.equal(freshEngine.getPocketItemCount('wood'), 0);
@@ -5688,3 +5696,65 @@ test('Recycler fluid guard rejects both plain and quality-tagged fluids across i
   assert.equal(internal.tryAcceptItemIntoTarget(recycler, 'iron_plate@rare', 9, 10), true, 'Recycler direct insertion accepts solid quality items');
   assert.equal(recycler.inputBuffer['iron_plate@rare'], 1);
 });
+
+test('Assembling machines never output directly to storage or belts — outputBuffer must be extracted by inserters into provider/storage chests', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Pick a clear dry spot near the UFO Landing Pad (powered within 18x18 hub supply)
+  let ox = 4;
+  let oz = -5;
+  outer: for (let gz = -7; gz <= 4; gz++) {
+    for (let gx = 3; gx <= 7; gx++) {
+      if (engine.canFootprintFit(gx, gz, 6, 4, undefined, false, false)) {
+        ox = gx;
+        oz = gz;
+        break outer;
+      }
+    }
+  }
+
+  // 1. Place Assembling machine facing East directly touching a Passive provider chest at its front tile (no inserter)
+  assert.equal(engine.placeMachine('assembling_machine_2', ox, oz, 1, 'iron_gear_wheel').ok, true);
+  assert.equal(engine.placeMachine('passive_provider_chest', ox + 3, oz + 1, 1).ok, true);
+  const asm = engine.getMachineAt(ox, oz)!;
+  const flushProvider = engine.getMachineAt(ox + 3, oz + 1)!;
+  asm.inputBuffer.iron_plate = 12;
+
+  for (let i = 0; i < 60; i++) engine.step(0.1);
+
+  assert.ok(
+    (asm.outputBuffer.iron_gear_wheel ?? 0) >= 4,
+    `Assembler should retain crafted gears inside outputBuffer (got ${asm.outputBuffer.iron_gear_wheel ?? 0})`
+  );
+  assert.equal(
+    flushProvider.outputBuffer.iron_gear_wheel ?? 0,
+    0,
+    'Assembling machine must NOT eject directly into an adjacent Passive provider chest without an inserter'
+  );
+
+  // Also verify flush adjacent transport belt receives zero items directly from the assembling machine
+  assert.ok(engine.demolishAt(ox + 3, oz + 1));
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 1, 1).ok, true);
+  const flushBelt = engine.getMachineAt(ox + 3, oz + 1)!;
+  for (let i = 0; i < 30; i++) engine.step(0.1);
+  assert.equal(
+    flushBelt.beltItems.length,
+    0,
+    'Assembling machine must NOT eject directly onto an adjacent Transport belt without an inserter'
+  );
+
+  // 2. Replace flush belt with an Inserter -> Passive provider chest and verify extraction works cleanly
+  assert.ok(engine.demolishAt(ox + 3, oz + 1));
+  assert.equal(engine.placeMachine('inserter', ox + 3, oz + 1, 1).ok, true);
+  assert.equal(engine.placeMachine('passive_provider_chest', ox + 4, oz + 1, 1).ok, true);
+  const providerChest = engine.getMachineAt(ox + 4, oz + 1)!;
+
+  for (let i = 0; i < 80; i++) engine.step(0.1);
+
+  assert.ok(
+    (providerChest.outputBuffer.iron_gear_wheel ?? 0) >= 4,
+    `Inserter must extract assembler outputBuffer into Passive provider chest (got ${providerChest.outputBuffer.iron_gear_wheel ?? 0})`
+  );
+});
+

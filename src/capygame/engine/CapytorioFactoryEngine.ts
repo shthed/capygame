@@ -184,10 +184,37 @@ import {
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
+  sampleCapytorioTreeDetail,
   setActiveCapytorioMapGen,
   type CapytorioTerrainSample,
   type CapytorioTerrainType,
+  type CapytorioTreeSample,
 } from './capytorio/CapytorioTerrainGen';
+import {
+  CAPYTORIO_BUILDING_CORNER_RADIUS,
+  HERO_COLLISION_RADIUS,
+  UFO_HULL_COLLISION_RADIUS,
+  computeCapytorioMachineWorldAabb,
+  createAabb2DScratch,
+  createCirclePushScratch,
+  isCapytorioMachineSolid,
+  resolveCircleCirclePush,
+  resolveCircleRoundedAabbPush,
+  type CirclePushScratch,
+} from './SurfaceCollisionMath';
+import {
+  computeCapytorioTreeScale,
+  computeFallenTreeMidpoint,
+  hashCapytorioTreeTile,
+  nudgeFallenTreesFromCircle,
+  pushFallenTreesOutOfFootprint,
+  resolveCircleAgainstFallenTree,
+  spawnFallenTreeFromHarvest,
+  stepFallenTrees,
+  type CapytorioFallenTree,
+  type CapytorioFallenTreeSerialized,
+  type CapytorioFallenTreeStepCallbacks,
+} from './capytorio/CapytorioFallenTreeSystem';
 import {
   cloneCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
@@ -410,6 +437,8 @@ export interface CapytorioSpilledItem {
   ageSec: number;
   /** True for stolen items popped off Sausage Dogs: guaranteed dry-ground landing & immune to spill eviction. */
   isProtectedRecovery?: boolean;
+  /** Brief grace period so freshly dropped oranges visibly bounce before walk-over pickup. */
+  pickupGraceSec?: number;
 }
 
 export interface CapytorioFactoryExtensions {
@@ -600,6 +629,7 @@ export interface CapytorioSerializedState {
     ry?: number;
     isProtectedRecovery?: boolean;
   }>;
+  fallenTrees?: CapytorioFallenTreeSerialized[];
   rails?: CapytorioRailsSerializedData;
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
@@ -986,6 +1016,9 @@ export interface CapytorioUiSnapshot {
   equipmentGrid?: PersonalEquipmentGridState;
   equipmentEffects?: PersonalEquipmentGridEffects;
   circuitWireCount?: number;
+  fallenTreeCount?: number;
+  fallenOrangeCount?: number;
+  sausageDogCount?: number;
   craftingQueue: Array<{
     uid: number;
     kind: 'recipe';
@@ -1033,6 +1066,7 @@ export interface CapytorioStepCallbacks {
   onDogYip?: (lx: number, lz: number) => void;
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+  onTreeGroundImpact?: (tree: CapytorioFallenTree) => void;
 }
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
@@ -1374,6 +1408,7 @@ export class CapytorioFactoryEngine {
   public activeRailPlannerPreview: CapytorioRailPlannerPreview | null = null;
   public showRailSignalBlocks = false;
   private heroLx = 0;
+  private heroLy = 0;
   private heroLz = 0;
   private vehicleMoveX = 0;
   private vehicleMoveZ = 0;
@@ -1382,6 +1417,7 @@ export class CapytorioFactoryEngine {
   private stashedRailsData: CapytorioRailsSerializedData | null = null;
   private stashedVehiclesData: CapytorioVehiclesSerializedData | null = null;
   private stashedSausageDogsData: CapytorioSausageDogsSerializedData | null = null;
+  private readonly fallenTreeMidScratch = { x: 0, z: 0 };
   public readonly equipmentGrid: PersonalEquipmentGridState = {
     armorId: null,
     modules: [],
@@ -1482,8 +1518,129 @@ export class CapytorioFactoryEngine {
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
   public freeBuildMode = false;
+  public get peacefulSausageDogs(): boolean {
+    return this.sausageDogSystem
+      ? this.sausageDogSystem.isPeacefulMode()
+      : Boolean(this.mapGenConfig.peacefulSausageDogs);
+  }
+  public set peacefulSausageDogs(value: boolean) {
+    this.setPeacefulSausageDogs(Boolean(value));
+  }
+  public get tutorialSausageDogPause(): boolean {
+    return this.sausageDogSystem ? this.sausageDogSystem.isAutopilotTutorialActive() : false;
+  }
+  public set tutorialSausageDogPause(value: boolean) {
+    this.sausageDogSystem?.setAutopilotTutorialActive(Boolean(value));
+  }
+  public sausageDogsEnabled = true;
+  public get heroLocalX(): number {
+    return this.heroLx;
+  }
+  public set heroLocalX(v: number) {
+    if (Number.isFinite(v)) this.heroLx = v;
+  }
+  public get heroLocalY(): number {
+    return this.heroLy;
+  }
+  public set heroLocalY(v: number) {
+    if (Number.isFinite(v)) this.heroLy = v;
+  }
+  public get heroLocalZ(): number {
+    return this.heroLz;
+  }
+  public set heroLocalZ(v: number) {
+    if (Number.isFinite(v)) this.heroLz = v;
+  }
   public readonly spilledItems: CapytorioSpilledItem[] = [];
   private nextSpilledItemUid = 1;
+  public readonly fallenTrees: CapytorioFallenTree[] = [];
+  private nextFallenTreeUid = 1;
+  private readonly treeSampleScratch: CapytorioTreeSample = {
+    hasTree: false,
+    style: 0,
+    offsetX: 0,
+    offsetZ: 0,
+  };
+  private readonly treeColSampleScratch: CapytorioTreeSample = {
+    hasTree: false,
+    style: 0,
+    offsetX: 0,
+    offsetZ: 0,
+  };
+  private readonly solidPushScratch: CirclePushScratch = createCirclePushScratch();
+  private readonly machineColAabbScratch = createAabb2DScratch();
+  private readonly nearbyColMachinesScratch: CapytorioMachine[] = [];
+  private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
+    Object.freeze({ booped: false, poppedItem: null });
+  private readonly isTileSolidMachineFn = (gx: number, gz: number): boolean => {
+    const m = this.occupancyGrid.get(tileKey(gx, gz));
+    return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
+  };
+  private readonly resolveSolidMachinePushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveSolidMachinePush(lx, lz, radius, out);
+  private readonly resolveStandingTreePushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveStandingTreePush(lx, lz, radius, out);
+  private readonly resolveKennelPushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveKennelPush(lx, lz, radius, out);
+  private readonly resolveUfoPushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveUfoPush(lx, lz, radius, out);
+  private readonly resolveFallenTreePushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveFallenTreePush(lx, lz, radius, minY, maxY, out);
+  private readonly sampleBeltPushFn = (lx: number, lz: number, out: [number, number]): void => {
+    const gx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    const m = this.getMachineAt(gx, gz);
+    if (!m || (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel')) {
+      out[0] = 0;
+      out[1] = 0;
+      return;
+    }
+    const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
+    const speed = this.getBeltSpeedTilesPerSec() * CAPYTORIO_TILE_SIZE * 0.55 * tierMult;
+    out[0] = DIR_DX[m.dir] * speed;
+    out[1] = DIR_DZ[m.dir] * speed;
+  };
+  private readonly spawnFallenOrangeFn = (
+    lx: number,
+    y: number,
+    lz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    pickupGraceSec: number = 0.78
+  ): void => {
+    this.spawnFallenOrange(lx, y, lz, vx, vy, vz, pickupGraceSec);
+  };
+  private readonly fallenTreeStepCallbacks: CapytorioFallenTreeStepCallbacks = {
+    isTileWater: this.isTileWaterFn,
+    isTileSolidMachine: this.isTileSolidMachineFn,
+    resolveStandingTreePush: this.resolveStandingTreePushFn,
+    resolveKennelPush: this.resolveKennelPushFn,
+    sampleBeltPushAt: this.sampleBeltPushFn,
+    spawnFallenOrange: this.spawnFallenOrangeFn,
+  };
 
   // Reusable ordered snapshot list for zero-allocation iteration inside step()
   private machineStepList: CapytorioMachine[] = [];
@@ -1677,6 +1834,7 @@ export class CapytorioFactoryEngine {
       machines: this.machines,
       occupancyGrid: this.occupancyGrid,
       spilledItems: this.spilledItems,
+      fallenTrees: this.fallenTrees,
       oreRemainingOverrides: this.oreRemainingOverrides,
       harvestedTrees: this.harvestedTrees,
       pocketItems: this.pocketItems,
@@ -1785,6 +1943,7 @@ export class CapytorioFactoryEngine {
       allocateMachineId: () => this.nextMachineId++,
       allocateBeltItemUid: () => this.nextBeltItemUid++,
       allocateSpilledItemUid: () => this.nextSpilledItemUid++,
+      allocateFallenTreeUid: () => this.nextFallenTreeUid++,
       allocateBlueprintUid: () => this.nextBlueprintUid++,
       getRecentTools: () => this.getRecentTools(),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater) =>
@@ -1952,13 +2111,18 @@ export class CapytorioFactoryEngine {
 
     this.dogStepCtx = {
       heroLx: 0,
+      heroLy: 0,
       heroLz: 0,
+      heroRadius: HERO_COLLISION_RADIUS,
       heroInVehicle: false,
       factoryActivityScore: 0,
       isTileWater: this.isTileWaterFn,
       isTileSolidForDogs: (gx, gz) => this.isTileSolidForDogs(gx, gz),
+      resolveSolidMachinePush: this.resolveSolidMachinePushFn,
+      resolveStandingTreePush: this.resolveStandingTreePushFn,
+      resolveUfoPush: this.resolveUfoPushFn,
+      resolveFallenTreePush: this.resolveFallenTreePushFn,
       findNearestOrangeSource: (lx, lz, maxDistMeters, out) => {
-        if (this.spilledItems.length === 0) return false;
         const maxDistSq = maxDistMeters * maxDistMeters;
         let bestDistSq = maxDistSq;
         let found = false;
@@ -1974,6 +2138,22 @@ export class CapytorioFactoryEngine {
             out.lx = sp.lx;
             out.lz = sp.lz;
             out.itemId = sp.item;
+            found = true;
+          }
+        }
+        // Also sense rolling/resting felled trees that still carry oranges (PR #62 hook, zero allocations)
+        for (let i = 0; i < this.fallenTrees.length; i++) {
+          const tree = this.fallenTrees[i];
+          if (tree.orangesRemaining <= 0) continue;
+          computeFallenTreeMidpoint(tree, this.fallenTreeMidScratch);
+          const dx = this.fallenTreeMidScratch.x - lx;
+          const dz = this.fallenTreeMidScratch.z - lz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            out.lx = this.fallenTreeMidScratch.x;
+            out.lz = this.fallenTreeMidScratch.z;
+            out.itemId = 'orange';
             found = true;
           }
         }
@@ -2025,9 +2205,10 @@ export class CapytorioFactoryEngine {
     );
   }
 
-  public setHeroRuntimeState(lx: number, lz: number): void {
+  public setHeroRuntimeState(lx: number, lz: number, ly?: number): void {
     if (Number.isFinite(lx)) this.heroLx = lx;
     if (Number.isFinite(lz)) this.heroLz = lz;
+    if (typeof ly === 'number' && Number.isFinite(ly)) this.heroLy = ly;
   }
 
   public setVehicleDriveInput(moveX: number, moveZ: number, fireHeld: boolean): void {
@@ -2622,6 +2803,7 @@ export class CapytorioFactoryEngine {
     this.machines.clear();
     this.occupancyGrid.clear();
     this.spilledItems.length = 0;
+    this.fallenTrees.length = 0;
     this.oreRemainingOverrides.clear();
     this.demoOreOverrides.clear();
     this.harvestedTrees.clear();
@@ -2768,14 +2950,373 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
-  public harvestTreeAt(gx: number, gz: number): boolean {
+  public harvestTreeAt(
+    gx: number,
+    gz: number,
+    pushFromLocalX?: number,
+    pushFromLocalZ?: number
+  ): boolean {
     if (!this.hasTreeAt(gx, gz)) return false;
+    const sample = sampleCapytorioTreeDetail(gx, gz, this.treeSampleScratch);
     this.harvestedTrees.add(tileKey(gx, gz));
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
-    this.addPocketItem('orange', 1);
     this.score += 6;
+    spawnFallenTreeFromHarvest(
+      this.fallenTrees,
+      this.nextFallenTreeUid++,
+      gx,
+      gz,
+      sample,
+      this.spawnFallenOrangeFn,
+      pushFromLocalX,
+      pushFromLocalZ
+    );
     return true;
+  }
+
+  /**
+   * Spawns a collectible Fresh orange (`spilledItems`) popping out of a felled/rolling tree
+   * or popped playfully off a Sausage Dog's back onto dry land.
+   */
+  public spawnFallenOrange(
+    lx: number,
+    y: number,
+    lz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    pickupGraceSec: number = 0.78
+  ): CapytorioSpilledItem {
+    if (this.spilledItems.length >= MAX_CAPYTORIO_SPILLED_ITEMS) {
+      // Evict oldest settled non-orange first so fallen oranges stay around for players & dogs
+      let evictIdx = 0;
+      for (let i = 0; i < this.spilledItems.length; i++) {
+        if (this.spilledItems[i].settled && this.spilledItems[i].item !== 'orange') {
+          evictIdx = i;
+          break;
+        }
+      }
+      this.spilledItems.splice(evictIdx, 1);
+    }
+    const uid = this.nextSpilledItemUid++;
+    const item: CapytorioSpilledItem = {
+      uid,
+      item: 'orange',
+      lx,
+      y: Math.max(0.05, y),
+      lz,
+      vx,
+      vy,
+      vz,
+      rx: 0,
+      ry: (uid * 1.618) % (Math.PI * 2),
+      rz: 0,
+      vrx: vz * 2.8,
+      vrz: -vx * 2.8,
+      squish: 0.25,
+      settled: false,
+      ageSec: 0,
+      pickupGraceSec: Math.max(0, pickupGraceSec),
+    };
+    this.spilledItems.push(item);
+    this.spilledSeparationDirty = true;
+    return item;
+  }
+
+  public nudgeFallenTreesFromHero(
+    heroLocalX: number,
+    heroLocalZ: number,
+    heroVx: number,
+    heroVz: number,
+    heroLocalY: number = 0
+  ): number {
+    this.heroLocalX = heroLocalX;
+    this.heroLocalY = heroLocalY;
+    this.heroLocalZ = heroLocalZ;
+    if (this.fallenTrees.length === 0) return 0;
+    return nudgeFallenTreesFromCircle(
+      this.fallenTrees,
+      heroLocalX,
+      heroLocalZ,
+      HERO_COLLISION_RADIUS,
+      heroVx,
+      heroVz,
+      3.8,
+      this.spawnFallenOrangeFn,
+      heroLocalY,
+      heroLocalY + 1.55
+    );
+  }
+
+  /**
+   * Resolves strict solid-trunk cylinder non-penetration against standing grove trees
+   * in the 3x3 tile neighborhood around `(lx, lz)`. Zero heap allocations.
+   */
+  public resolveStandingTreePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    const baseGx = Math.round(cx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(cz / CAPYTORIO_TILE_SIZE);
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const gx = baseGx + dx;
+        const gz = baseGz + dz;
+        if (!this.hasTreeAt(gx, gz)) continue;
+        const sample = sampleCapytorioTreeDetail(gx, gz, this.treeColSampleScratch);
+        if (!sample.hasTree) continue;
+        const style = sample.style || 1;
+        const treeScale = computeCapytorioTreeScale(style, hashCapytorioTreeTile(gx, gz));
+        const treeLx = (gx + sample.offsetX) * CAPYTORIO_TILE_SIZE;
+        const treeLz = (gz + sample.offsetZ) * CAPYTORIO_TILE_SIZE;
+        const trunkRad = 0.36 * treeScale;
+        if (resolveCircleCirclePush(cx, cz, radius, treeLx, treeLz, trunkRad, this.solidPushScratch)) {
+          cx = this.solidPushScratch.x;
+          cz = this.solidPushScratch.z;
+          lastNx = this.solidPushScratch.nx;
+          lastNz = this.solidPushScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Resolves strict rounded-AABB non-penetration against nearby solid factory machines
+   * in local Capytorio coordinates. Zero heap allocations.
+   */
+  public resolveSolidMachinePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    const baseGx = Math.round(cx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(cz / CAPYTORIO_TILE_SIZE);
+    this.nearbyColMachinesScratch.length = 0;
+
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const m = this.getMachineAt(baseGx + dx, baseGz + dz);
+        if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
+        let seen = false;
+        for (let k = 0; k < this.nearbyColMachinesScratch.length; k++) {
+          if (this.nearbyColMachinesScratch[k] === m) {
+            seen = true;
+            break;
+          }
+        }
+        if (seen) continue;
+        this.nearbyColMachinesScratch.push(m);
+        const fp = this.getMachineFootprint(m);
+        computeCapytorioMachineWorldAabb(
+          0,
+          0,
+          m.gx,
+          m.gz,
+          fp.width,
+          fp.height,
+          this.machineColAabbScratch
+        );
+        if (
+          resolveCircleRoundedAabbPush(
+            cx,
+            cz,
+            radius,
+            this.machineColAabbScratch.minX,
+            this.machineColAabbScratch.minZ,
+            this.machineColAabbScratch.maxX,
+            this.machineColAabbScratch.maxZ,
+            CAPYTORIO_BUILDING_CORNER_RADIUS,
+            this.solidPushScratch
+          )
+        ) {
+          cx = this.solidPushScratch.x;
+          cz = this.solidPushScratch.z;
+          lastNx = this.solidPushScratch.nx;
+          lastNz = this.solidPushScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Resolves strict 3D tapered-capsule non-penetration against all grounded felled trees.
+   * Zero heap allocations.
+   */
+  public resolveFallenTreePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    for (let i = 0; i < this.fallenTrees.length; i++) {
+      if (
+        resolveCircleAgainstFallenTree(
+          cx,
+          cz,
+          radius,
+          minY,
+          maxY,
+          this.fallenTrees[i],
+          this.solidPushScratch
+        )
+      ) {
+        cx = this.solidPushScratch.x;
+        cz = this.solidPushScratch.z;
+        lastNx = this.solidPushScratch.nx;
+        lastNz = this.solidPushScratch.nz;
+        hitAny = true;
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  public resolveKennelPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    if (
+      !this.sausageDogsEnabled ||
+      !this.sausageDogSystem ||
+      this.sausageDogSystem.getKennels().length === 0
+    ) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return this.sausageDogSystem.resolveCircleAgainstKennels(lx, lz, radius, out);
+  }
+
+  public resolveSausageDogPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch,
+    allowDogYield: boolean = true
+  ): boolean {
+    if (
+      !this.sausageDogsEnabled ||
+      !this.sausageDogSystem ||
+      this.sausageDogSystem.getActiveDogs().length === 0
+    ) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return this.sausageDogSystem.resolveCircleAgainstDogs(
+      lx,
+      lz,
+      radius,
+      minY,
+      maxY,
+      out,
+      allowDogYield
+    );
+  }
+
+  public resolveUfoPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    if (!this.ufoDockedOnLandingPad) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return resolveCircleCirclePush(lx, lz, radius, 0, 0, UFO_HULL_COLLISION_RADIUS, out);
+  }
+
+  public boopSausageDogNear(
+    localX: number,
+    localZ: number,
+    radius: number = 2.8
+  ): { booped: boolean; poppedItem: CapytorioItemId | null } {
+    if (
+      !this.sausageDogsEnabled ||
+      !this.sausageDogSystem ||
+      this.sausageDogSystem.getActiveDogs().length === 0
+    ) {
+      return this.noBoopSummary;
+    }
+    const nearest = this.sausageDogSystem.getNearestDogForBoop(
+      localX,
+      localZ,
+      radius / CAPYTORIO_TILE_SIZE
+    );
+    if (!nearest) return this.noBoopSummary;
+    const res = this.sausageDogSystem.applyOnFootBoopShoo(
+      localX,
+      localZ,
+      nearest.dogId,
+      this.dogStepCtx
+    );
+    if (!res.booped) return this.noBoopSummary;
+    return { booped: true, poppedItem: res.poppedItems[0] ?? null };
+  }
+
+  public getFallenOrangeCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.spilledItems.length; i++) {
+      if (this.spilledItems[i].item === 'orange') count++;
+    }
+    return count;
   }
 
   public getResourceAt(gx: number, gz: number): CapytorioResourceTile | null {
@@ -3046,14 +3587,20 @@ export class CapytorioFactoryEngine {
     stepCraftingQueueInHost(this.craftingQueueHost, dt, callbacks);
   }
 
-  public handMineAt(gx: number, gz: number, yieldCount: number = 2): CapytorioItemId | null {
+  public handMineAt(
+    gx: number,
+    gz: number,
+    yieldCount: number = 2,
+    pushFromLocalX?: number,
+    pushFromLocalZ?: number
+  ): CapytorioItemId | null {
     const res = this.depleteOreAt(gx, gz, yieldCount);
     if (res) {
       this.addPocketItem(res, yieldCount);
       this.score += 2 * yieldCount;
       return res;
     }
-    if (this.harvestTreeAt(gx, gz)) {
+    if (this.harvestTreeAt(gx, gz, pushFromLocalX, pushFromLocalZ)) {
       return 'wood';
     }
     return null;
@@ -3083,7 +3630,6 @@ export class CapytorioFactoryEngine {
     ) {
       return this.placeRailOrVehicleVariant(variantItemId, gx, gz, dir);
     }
-
     const resolvedFlipped =
       canCapytorioToolFlip(variantItemId)
         ? flipped !== undefined
@@ -3246,7 +3792,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    const allowWater = false;
+    const allowWater = resolved.id === 'rail_support';
     if (
       !this.canFootprintFit(
         gx,
@@ -3453,12 +3999,13 @@ export class CapytorioFactoryEngine {
       this.demolishAt(beltsToReplace[i].gx, beltsToReplace[i].gz);
     }
 
-    // Clear any citrus trees across the full footprint cleanly and award oranges!
+    // Clear any citrus trees across the full footprint into rolling felled logs and shove logs aside!
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         this.harvestTreeAt(gx + dx, gz + dz);
       }
     }
+    pushFallenTreesOutOfFootprint(this.fallenTrees, gx, gz, fp.width, fp.height);
 
     const machine: CapytorioMachine = {
       id: this.nextMachineId++,
@@ -8551,11 +9098,15 @@ export class CapytorioFactoryEngine {
       }
     }
     const radiusSq = pickupRadiusMeters * pickupRadiusMeters;
+    const orangeWalkPickupRadius = Math.min(pickupRadiusMeters, 1.95);
+    const orangeRadiusSq = orangeWalkPickupRadius * orangeWalkPickupRadius;
     for (let i = this.spilledItems.length - 1; i >= 0; i--) {
       const sp = this.spilledItems[i];
+      if (sp.pickupGraceSec && sp.pickupGraceSec > 0) continue;
       const dx = sp.lx - heroLocalX;
       const dz = sp.lz - heroLocalZ;
-      if (dx * dx + dz * dz <= radiusSq) {
+      const limitSq = sp.item === 'orange' ? orangeRadiusSq : radiusSq;
+      if (dx * dx + dz * dz <= limitSq) {
         this.addPocketItem(sp.item, 1);
         collected += 1;
         this.spilledItems.splice(i, 1);
@@ -9579,7 +10130,8 @@ export class CapytorioFactoryEngine {
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
-    const hasActiveDogs = (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
+    const hasActiveDogs =
+      this.sausageDogsEnabled && (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
 
     const baseCraftRate = this.getCraftSpeedMultiplier();
     const beltRate = this.getBeltSpeedTilesPerSec();
@@ -9965,27 +10517,9 @@ export class CapytorioFactoryEngine {
         } else {
           m.craftProgress = 0;
         }
-        const eject = this.getMachineFrontEjectTileScratch(m);
-        const ejectTarget = this.getMachineAt(eject.targetGx, eject.targetGz);
-        if (
-          ejectTarget &&
-          (ejectTarget.type === 'belt' ||
-            ejectTarget.type === 'splitter' ||
-            isCapytorioStorageChest(ejectTarget) ||
-            ejectTarget.type === 'tunnel')
-        ) {
-          for (const k in m.outputBuffer) {
-            const id = k as CapytorioItemId;
-            if (
-              (m.outputBuffer[id] ?? 0) > 0 &&
-              this.tryAcceptItemIntoTarget(ejectTarget, id, eject.edgeGx, eject.edgeGz)
-            ) {
-              m.outputBuffer[id] = (m.outputBuffer[id] ?? 1) - 1;
-              if (m.outputBuffer[id]! <= 0) delete m.outputBuffer[id];
-              break;
-            }
-          }
-        }
+        // Authentic Factorio behavior: Assembling machines never auto-eject solid outputs directly
+        // into adjacent chests or belts — finished items stay in `m.outputBuffer` until extracted
+        // by an Inserter (e.g., into a Passive provider chest, Iron chest, belt, or downstream machine).
       } else if (m.type === 'lab') {
         if (mPower > 0 && this.activeTechId && isCapytorioResearchLab(m)) {
           const tech = TECH_BY_ID.get(this.activeTechId);
@@ -10937,6 +11471,12 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    // Step rolling felled trees (PR #62 + PR #67 solid-body logs & orange drops)
+    if (this.fallenTrees.length > 0) {
+      this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
+      stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
+    }
+
     // Step Milestone 2 & 3 subsystems (zero per-frame heap allocations!)
     const embarkedVeh = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
     const heroInVehicle = embarkedVeh !== null;
@@ -10954,13 +11494,23 @@ export class CapytorioFactoryEngine {
       this.vehicleSystem.step(clampedDt, this.vehicleStepCtx);
     }
     if (this.sausageDogSystem) {
-      this.dogStepCtx.heroLx = this.heroLx;
-      this.dogStepCtx.heroLz = this.heroLz;
-      this.dogStepCtx.heroInVehicle = heroInVehicle;
-      this.dogStepCtx.factoryActivityScore = this.machines.size * 3 + this.totalProduced * 0.12;
-      this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
+      if (!this.sausageDogsEnabled) {
+        if (
+          this.sausageDogSystem.getActiveDogs().length > 0 ||
+          this.sausageDogSystem.getKennels().length > 0
+        ) {
+          this.sausageDogSystem.reset();
+        }
+      } else {
+        this.dogStepCtx.heroLx = this.heroLx;
+        this.dogStepCtx.heroLy = this.heroLy;
+        this.dogStepCtx.heroLz = this.heroLz;
+        this.dogStepCtx.heroRadius = HERO_COLLISION_RADIUS;
+        this.dogStepCtx.heroInVehicle = heroInVehicle;
+        this.dogStepCtx.factoryActivityScore = this.machines.size * 3 + this.totalProduced * 0.12;
+        this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
+      }
     }
-
     this.stepSpilledItems(clampedDt);
     this.evaluateMilestonesIfDirty(this.lastActiveGeneratorCount, callbacks);
 
@@ -11388,8 +11938,10 @@ export class CapytorioFactoryEngine {
     }
 
     const gravity = 14.5;
-    const restitution = 0.28;
-    const groundDrag = Math.exp(-7.5 * dt);
+    const baseRestitution = 0.28;
+    const orangeRestitution = 0.46;
+    const baseGroundDrag = Math.exp(-7.5 * dt);
+    const orangeGroundDrag = Math.exp(-2.65 * dt);
     const airDrag = Math.exp(-0.9 * dt);
     const minSep = 0.34;
     const minSepSq = minSep * minSep;
@@ -11398,54 +11950,74 @@ export class CapytorioFactoryEngine {
     for (let i = 0; i < count; i++) {
       const sp = this.spilledItems[i];
       sp.ageSec += dt;
+      if (sp.pickupGraceSec && sp.pickupGraceSec > 0) {
+        sp.pickupGraceSec = Math.max(0, sp.pickupGraceSec - dt);
+      }
       if (sp.squish > 0) {
         sp.squish = Math.max(0, sp.squish - dt * 4.8);
       }
 
       if (!sp.settled) {
+        const isOrange = sp.item === 'orange';
         sp.vy -= gravity * dt;
         const nextLx = sp.lx + sp.vx * dt;
         const nextLz = sp.lz + sp.vz * dt;
         if (
-          sp.isProtectedRecovery &&
-          this.isTileWater(
+          (sp.isProtectedRecovery || isOrange) &&
+          this.isTileWaterFn(
             Math.round(nextLx / CAPYTORIO_TILE_SIZE),
             Math.round(nextLz / CAPYTORIO_TILE_SIZE)
           )
         ) {
-          sp.vx = -sp.vx * 0.35;
-          sp.vz = -sp.vz * 0.35;
+          const bounceBack = sp.isProtectedRecovery ? 0.35 : 0.55;
+          sp.vx = -sp.vx * bounceBack;
+          sp.vz = -sp.vz * bounceBack;
         } else {
           sp.lx = nextLx;
           sp.lz = nextLz;
         }
         sp.y += sp.vy * dt;
-        sp.rx += sp.vrx * dt;
-        sp.rz += sp.vrz * dt;
+        if (isOrange && sp.y <= 0.04) {
+          // True spherical rolling spin on ground for oranges
+          sp.rx += (sp.vz / 0.28) * dt;
+          sp.rz -= (sp.vx / 0.28) * dt;
+        } else {
+          sp.rx += sp.vrx * dt;
+          sp.rz += sp.vrz * dt;
+        }
 
         if (sp.y <= 0) {
           sp.y = 0;
           if (sp.vy < -0.55) {
-            sp.vy = -sp.vy * restitution;
+            sp.vy = -sp.vy * (isOrange ? orangeRestitution : baseRestitution);
             sp.squish = Math.min(1.0, Math.max(sp.squish, 0.72));
-            sp.vx *= 0.72;
-            sp.vz *= 0.72;
+            const bounceHoriz = isOrange ? 0.84 : 0.72;
+            sp.vx *= bounceHoriz;
+            sp.vz *= bounceHoriz;
             sp.vrx *= 0.5;
             sp.vrz *= 0.5;
           } else {
             sp.vy = 0;
-            sp.vx *= groundDrag;
-            sp.vz *= groundDrag;
-            // Ease tumble angles flat on the meadow
-            sp.rx *= Math.exp(-8.0 * dt);
-            sp.rz *= Math.exp(-8.0 * dt);
+            const gDrag = isOrange ? orangeGroundDrag : baseGroundDrag;
+            sp.vx *= gDrag;
+            sp.vz *= gDrag;
+            if (!isOrange) {
+              // Ease flat items flat on the meadow
+              sp.rx *= Math.exp(-8.0 * dt);
+              sp.rz *= Math.exp(-8.0 * dt);
+            }
             sp.vrx = 0;
             sp.vrz = 0;
-            if (Math.hypot(sp.vx, sp.vz) < 0.06 && Math.abs(sp.rx) < 0.05 && Math.abs(sp.rz) < 0.05) {
+            if (
+              Math.hypot(sp.vx, sp.vz) < 0.06 &&
+              (isOrange || (Math.abs(sp.rx) < 0.05 && Math.abs(sp.rz) < 0.05))
+            ) {
               sp.vx = 0;
               sp.vz = 0;
-              sp.rx = 0;
-              sp.rz = 0;
+              if (!isOrange) {
+                sp.rx = 0;
+                sp.rz = 0;
+              }
               sp.settled = true;
             }
           }
@@ -12670,6 +13242,9 @@ export class CapytorioFactoryEngine {
       },
       equipmentEffects: { ...this.equipmentEffects },
       circuitWireCount: this.circuitNetwork.wires.length,
+      fallenTreeCount: this.fallenTrees.length,
+      fallenOrangeCount: this.getFallenOrangeCount(),
+      sausageDogCount: this.sausageDogSystem?.getActiveDogs().length ?? 0,
       craftingQueue: this.craftingQueue.map((q) => ({
         uid: q.uid,
         kind: q.kind,
@@ -12705,6 +13280,14 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  public isRailToolSelected(): boolean {
+    return this.selectedTool === 'rail';
+  }
+
+  public isElevatedRailsUnlocked(): boolean {
+    return this.freeBuildMode || this.unlockedTechs.has('elevated_rail');
+  }
+
   public serialize(): CapytorioSerializedState {
     this.ensureFluidNetworkSynced();
     this.fluidNetwork.syncFluidBoxesToMachines();
@@ -12712,6 +13295,7 @@ export class CapytorioFactoryEngine {
   }
 
   public hydrate(raw: CapytorioSerializedState): void {
+    this.sausageDogSystem?.reset();
     hydrateCapytorioEngineState(this.serializerHost, raw);
   }
 }

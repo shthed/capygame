@@ -209,6 +209,112 @@ export function resolveCircleRoundedAabbPush(
 }
 
 /**
+ * Returns true when two 3D vertical intervals [minA, maxA] and [minB, maxB] overlap.
+ * Allows true 3D clearance (e.g. jumping cleanly over a low resting log) while blocking
+ * any overlapping horizontal pass-through.
+ */
+export function rangesOverlap3D(minA: number, maxA: number, minB: number, maxB: number): boolean {
+  return minA < maxB && minB < maxA;
+}
+
+/**
+ * Resolves overlap between a movable circle (cx, cz, cRadius) and a Y-rotated oriented box
+ * centered at (boxCx, boxCz) with Three.js Y-rotation `boxYaw`, half-extents (halfW, halfD),
+ * and optional corner rounding `cornerRadius`. Zero heap allocations.
+ */
+export function resolveCircleObbPush(
+  cx: number,
+  cz: number,
+  cRadius: number,
+  boxCx: number,
+  boxCz: number,
+  boxYaw: number,
+  halfW: number,
+  halfD: number,
+  cornerRadius: number,
+  out: CirclePushScratch
+): boolean {
+  const dx = cx - boxCx;
+  const dz = cz - boxCz;
+  // Fast bounding-circle rejection before trig
+  const maxReach = cRadius + Math.hypot(halfW, halfD);
+  if (dx * dx + dz * dz >= maxReach * maxReach) {
+    out.x = cx;
+    out.z = cz;
+    out.hit = false;
+    out.nx = 0;
+    out.nz = 0;
+    return false;
+  }
+
+  const cosY = Math.cos(boxYaw);
+  const sinY = Math.sin(boxYaw);
+  // Inverse Three.js Ry(boxYaw): world -> local
+  const localX = dx * cosY - dz * sinY;
+  const localZ = dx * sinY + dz * cosY;
+
+  const hit = resolveCircleRoundedAabbPush(
+    localX,
+    localZ,
+    cRadius,
+    -halfW,
+    -halfD,
+    halfW,
+    halfD,
+    cornerRadius,
+    out
+  );
+  if (!hit) {
+    out.x = cx;
+    out.z = cz;
+    return false;
+  }
+
+  // Forward Three.js Ry(boxYaw): local -> world
+  const rx = out.x;
+  const rz = out.z;
+  const rnx = out.nx;
+  const rnz = out.nz;
+  out.x = boxCx + rx * cosY + rz * sinY;
+  out.z = boxCz - rx * sinY + rz * cosY;
+  out.nx = rnx * cosY + rnz * sinY;
+  out.nz = -rnx * sinY + rnz * cosY;
+  return true;
+}
+
+/**
+ * Resolves overlap between a movable circle (cx, cz, cRadius) and a 2D tapered capsule
+ * spanning segment (ax, az) -> (bx, bz) with radii `radiusA` at A and `radiusB` at B.
+ * Zero heap allocations.
+ */
+export function resolveCircleCapsulePush(
+  cx: number,
+  cz: number,
+  cRadius: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  radiusA: number,
+  radiusB: number,
+  out: CirclePushScratch
+): boolean {
+  const segX = bx - ax;
+  const segZ = bz - az;
+  const lenSq = segX * segX + segZ * segZ;
+  let t = 0;
+  if (lenSq > 1e-8) {
+    t = ((cx - ax) * segX + (cz - az) * segZ) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+  }
+  const px = ax + segX * t;
+  const pz = az + segZ * t;
+  const capRadius = radiusA + (radiusB - radiusA) * t;
+  return resolveCircleCirclePush(cx, cz, cRadius, px, pz, capRadius, out);
+}
+
+/**
  * Electric power poles that the Capybara can smoothly squeeze/weave past without getting hung up.
  */
 export function isCapytorioWeavablePoleVariant(variantItemId?: string): boolean {
@@ -234,10 +340,18 @@ export function isCapytorioHeatPipeVariant(variantItemId?: string): boolean {
   return variantItemId === 'heat_pipe';
 }
 
+export function isCapytorioWalkableRailVariant(variantItemId?: string): boolean {
+  return (
+    variantItemId === 'rail' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal'
+  );
+}
+
 /**
  * Transport belts, splitters, underground belts (tunnel riding), electric power poles (weaving),
- * surface/underground pipes (vault-jumping), and ground-level heat pipes (thermal foot-hopping)
- * stay non-blocking so movement feels fluid; all other Capytorio buildings remain solid colliders.
+ * surface/underground pipes (vault-jumping), ground-level heat pipes (thermal foot-hopping), and
+ * rail tracks/signals stay non-blocking so movement feels fluid; all other buildings remain solid.
  */
 export function isCapytorioMachineSolid(machineType: string, variantItemId?: string): boolean {
   if (machineType === 'belt' || machineType === 'splitter' || machineType === 'tunnel') {
@@ -246,7 +360,8 @@ export function isCapytorioMachineSolid(machineType: string, variantItemId?: str
   if (
     isCapytorioWeavablePoleVariant(variantItemId) ||
     isCapytorioJumpablePipeVariant(variantItemId) ||
-    isCapytorioHeatPipeVariant(variantItemId)
+    isCapytorioHeatPipeVariant(variantItemId) ||
+    isCapytorioWalkableRailVariant(variantItemId)
   ) {
     return false;
   }

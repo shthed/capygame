@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as THREE from 'three';
 import { PbrTextureSynthesizer } from '../engine/gpu/PbrTextureSynthesizer';
@@ -3626,6 +3627,97 @@ test('deploy-branch.yml deploys main, beta, and same-repo PR previews while pres
       '[Open Preview](https://example-owner.github.io/capygame/pull/42/)'
     )
   );
+
+  // Behavioral verification of Generate PR preview metadata step
+  const prMetaScript = extractGithubScriptBlock(wf, 'Generate PR preview metadata');
+  assert.equal(
+    prMetaScript.includes('${{'),
+    false,
+    'Generate PR preview metadata script must not inline raw GitHub expressions'
+  );
+  const { createRequire } = await import('node:module');
+  const scriptRequire = createRequire(import.meta.url);
+  const runPrMetaScript = new AsyncFunctionCtor(
+    'context',
+    'github',
+    'core',
+    'require',
+    prMetaScript
+  );
+  const tmpMetaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-pr-meta-'));
+  const tmpMetaPath = path.join(tmpMetaDir, 'pr-preview.json');
+  const prevPrEnv = process.env.PR_NUMBER;
+  const prevPreviewEnv = process.env.PREVIEW_URL;
+  const prevRefEnv = process.env.CHECKOUT_REF;
+  const prevOutEnv = process.env.PR_METADATA_PATH;
+  try {
+    process.env.PR_NUMBER = '54';
+    process.env.PREVIEW_URL = 'https://example-owner.github.io/capygame/pull/54/';
+    process.env.CHECKOUT_REF = 'abcdef1234567890';
+    process.env.PR_METADATA_PATH = tmpMetaPath;
+    const logs: string[] = [];
+    const warnings: string[] = [];
+    await runPrMetaScript(
+      {
+        serverUrl: 'https://github.com',
+        repo: { owner: 'example-owner', repo: 'capygame' },
+        payload: {},
+      },
+      {
+        rest: {
+          pulls: {
+            get: async ({ pull_number }: { pull_number: number }) => ({
+              data: {
+                number: pull_number,
+                title: 'feat(capypedia): in-game PR testing instructions',
+                body: '## Summary\n\nSummary text.\n\n## Human Testing\n\n1. Verify step one.',
+                html_url: `https://github.com/example-owner/capygame/pull/${pull_number}`,
+                head: { ref: 'feat/pr-preview', sha: 'deadbeef1234567' },
+                base: { ref: 'main' },
+                draft: false,
+                updated_at: '2026-12-03T02:00:00Z',
+              },
+            }),
+          },
+        },
+      },
+      {
+        info: (m: string) => logs.push(m),
+        warning: (m: string) => warnings.push(m),
+      },
+      scriptRequire
+    );
+    assert.equal(warnings.length, 0);
+    assert.equal(fs.existsSync(tmpMetaPath), true, 'Must write pr-preview.json for PR builds');
+    const written = JSON.parse(fs.readFileSync(tmpMetaPath, 'utf8')) as {
+      number: number;
+      title: string;
+      body: string;
+      htmlUrl: string;
+      repoFullName: string;
+      headBranch: string;
+      baseBranch: string;
+      headSha: string;
+      previewUrl: string;
+    };
+    assert.equal(written.number, 54);
+    assert.equal(written.repoFullName, 'example-owner/capygame');
+    assert.equal(written.headBranch, 'feat/pr-preview');
+    assert.equal(written.baseBranch, 'main');
+    assert.equal(written.headSha, 'deadbeef1234567');
+    assert.equal(written.previewUrl, 'https://example-owner.github.io/capygame/pull/54/');
+    assert.ok(written.body.includes('## Human Testing'));
+  } finally {
+    if (prevPrEnv === undefined) delete process.env.PR_NUMBER;
+    else process.env.PR_NUMBER = prevPrEnv;
+    if (prevPreviewEnv === undefined) delete process.env.PREVIEW_URL;
+    else process.env.PREVIEW_URL = prevPreviewEnv;
+    if (prevRefEnv === undefined) delete process.env.CHECKOUT_REF;
+    else process.env.CHECKOUT_REF = prevRefEnv;
+    if (prevOutEnv === undefined) delete process.env.PR_METADATA_PATH;
+    else process.env.PR_METADATA_PATH = prevOutEnv;
+    fs.rmSync(tmpMetaDir, { recursive: true, force: true });
+  }
 });
 
 /* capy-dev-only:start */
@@ -3779,9 +3871,10 @@ test('Modular test scripts and scripts/test-changed.mjs map changed files to min
     ['src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts']
   );
 
-  // Privacy Policy edit runs only SaveAndCloudSync.test.ts
+  // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['public/privacy.html']).suites, [
     'src/capygame/services/SaveAndCloudSync.test.ts',
+    'src/capygame/services/AnalyticsAndWorker.test.ts',
   ]);
 
   // Pure prose doc edit skips unit suites completely

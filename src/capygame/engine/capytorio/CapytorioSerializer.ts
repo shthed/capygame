@@ -61,11 +61,17 @@ import type {
   CapytorioVehiclesSerializedData,
 } from './CapytorioRailContracts';
 import type { CapytorioSausageDogsSerializedData } from './CapytorioDogContracts';
+import {
+  deserializeFallenTrees,
+  serializeFallenTrees,
+  type CapytorioFallenTree,
+} from './CapytorioFallenTreeSystem';
 
 export interface CapytorioSerializerHost {
   machines: Map<string, CapytorioMachine>;
   occupancyGrid: Map<string, CapytorioMachine>;
   spilledItems: CapytorioSpilledItem[];
+  fallenTrees: CapytorioFallenTree[];
   oreRemainingOverrides: Map<string, number>;
   harvestedTrees: Set<string>;
   recentTools: string[];
@@ -94,6 +100,7 @@ export interface CapytorioSerializerHost {
   allocateMachineId(): number;
   allocateBeltItemUid(): number;
   allocateSpilledItemUid(): number;
+  allocateFallenTreeUid(): number;
   allocateBlueprintUid(): number;
   getRecentTools(): string[];
   canFootprintFit(
@@ -287,6 +294,7 @@ export function serializeCapytorioEngineState(
     circuitWires: circuitWiresOut,
     equipmentGrid: equipmentGridOut,
     spilledItems: spilledOut,
+    fallenTrees: host.fallenTrees.length > 0 ? serializeFallenTrees(host.fallenTrees) : undefined,
     rails: railsOut,
     vehicles: vehiclesOut,
     sausageDogs: sausageDogsOut,
@@ -316,6 +324,7 @@ export function hydrateCapytorioEngineState(
   host.machines.clear();
   host.occupancyGrid.clear();
   host.spilledItems.length = 0;
+  host.fallenTrees.length = 0;
   host.oreRemainingOverrides.clear();
   host.harvestedTrees.clear();
   host.pasteAnchor = null;
@@ -361,6 +370,9 @@ export function hydrateCapytorioEngineState(
         host.harvestedTrees.add(raw.harvestedTrees[i]);
       }
     }
+  }
+  if (Array.isArray(raw.fallenTrees)) {
+    deserializeFallenTrees(raw.fallenTrees, host.fallenTrees, () => host.allocateFallenTreeUid());
   }
   if (Array.isArray(raw.recentTools)) {
     const cleaned: string[] = [];

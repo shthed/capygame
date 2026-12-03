@@ -61,6 +61,7 @@ import type {
   CapytorioSausageDogRendererHandle,
   CapytorioSharedItemPoolWriter,
 } from './capytorio/CapytorioDogContracts';
+import { MAX_CAPYTORIO_FALLEN_TREES } from './capytorio/CapytorioFallenTreeSystem';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
   buildDedicatedVariantModel,
@@ -451,10 +452,13 @@ export function resolveMachineVisualScale(
     variantItemId === 'cargo_wagon' ||
     variantItemId === 'fluid_wagon' ||
     variantItemId === 'flamethrower_turret' ||
+    variantItemId === 'rail_ramp' ||
+    variantItemId === 'rail_support' ||
     variantItemId === 'rail_signal' ||
     variantItemId === 'rail_chain_signal' ||
-    variantItemId === 'rail_support' ||
-    variantItemId === 'rail_ramp' ||
+    variantItemId === 'car' ||
+    variantItemId === 'tank' ||
+    variantItemId === 'spidertron' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
     variantItemId === 'recycler' ||
@@ -1877,6 +1881,13 @@ export class Capytorio3DRenderer {
   private treeTrunkInstanced: THREE.InstancedMesh;
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
+  private fallenTreeTrunkInstanced: THREE.InstancedMesh;
+  private fallenTreeCanopyInstanced: THREE.InstancedMesh;
+  private fallenTreeOrangeInstanced: THREE.InstancedMesh;
+  private readonly fallenTreeParentScratch = new THREE.Object3D();
+  private readonly fallenTreeRollScratch = new THREE.Object3D();
+  private readonly fallenTreeChildScratch = new THREE.Object3D();
+  private readonly fallenTreeMatScratch = new THREE.Matrix4();
 
   // Pooled composite machine groups (keyed by variant meshKey so every building variant has its own pool)
   private readonly activeMachineGroups = new Map<string, THREE.Group>();
@@ -2864,6 +2875,43 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.count = 0;
     this.treeOrangeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.treeOrangeInstanced);
+
+    // Dynamic InstancedMeshes for felled rolling trees (reusing identical trunk/canopy/orange geometry)
+    this.fallenTreeTrunkInstanced = new THREE.InstancedMesh(
+      trunkGeo,
+      trunkMat,
+      MAX_CAPYTORIO_FALLEN_TREES
+    );
+    this.fallenTreeTrunkInstanced.frustumCulled = false;
+    this.fallenTreeTrunkInstanced.count = 0;
+    this.fallenTreeTrunkInstanced.castShadow = true;
+    this.fallenTreeTrunkInstanced.receiveShadow = true;
+    this.fallenTreeTrunkInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.fallenTreeTrunkInstanced);
+
+    this.fallenTreeCanopyInstanced = new THREE.InstancedMesh(
+      canopyGeo,
+      canopyMat,
+      MAX_CAPYTORIO_FALLEN_TREES
+    );
+    this.fallenTreeCanopyInstanced.frustumCulled = false;
+    this.fallenTreeCanopyInstanced.count = 0;
+    this.fallenTreeCanopyInstanced.castShadow = true;
+    this.fallenTreeCanopyInstanced.receiveShadow = true;
+    this.fallenTreeCanopyInstanced.userData.ignoreCameraFade = true;
+    _color.setHex(0x2f8f34);
+    this.fallenTreeCanopyInstanced.setColorAt(0, _color);
+    this.root.add(this.fallenTreeCanopyInstanced);
+
+    this.fallenTreeOrangeInstanced = new THREE.InstancedMesh(
+      orangeGeo,
+      orangeMat,
+      MAX_CAPYTORIO_FALLEN_TREES * 4
+    );
+    this.fallenTreeOrangeInstanced.frustumCulled = false;
+    this.fallenTreeOrangeInstanced.count = 0;
+    this.fallenTreeOrangeInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.fallenTreeOrangeInstanced);
 
     this.sharedGeometries.push(trunkGeo, canopyGeo, orangeGeo);
     this.sharedMaterials.push(trunkMat, canopyMat, orangeMat);
@@ -5212,6 +5260,108 @@ export class Capytorio3DRenderer {
       this.treeOrangeInstanced.instanceMatrix.needsUpdate = true;
     }
 
+    // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
+    const fallenTrees = engine.fallenTrees;
+    this.fallenTreeTrunkInstanced.visible = showAny3dProps && fallenTrees.length > 0;
+    this.fallenTreeCanopyInstanced.visible = showAny3dProps && fallenTrees.length > 0;
+    this.fallenTreeOrangeInstanced.visible = showTreeFruits && fallenTrees.length > 0;
+    if (showAny3dProps && fallenTrees.length > 0) {
+      const maxFallenDist = Math.max(84, (terrainTileRadius + 8) * CAPYTORIO_TILE_SIZE);
+      const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
+      const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
+      let fTreeCount = 0;
+      let fOrangeCount = 0;
+      const maxFallenOranges = MAX_CAPYTORIO_FALLEN_TREES * 4;
+
+      for (let i = 0; i < fallenTrees.length && fTreeCount < MAX_CAPYTORIO_FALLEN_TREES; i++) {
+        const ft = fallenTrees[i];
+        if (
+          Math.abs(ft.lx - camLocalX) > maxFallenDist ||
+          Math.abs(ft.lz - camLocalZ) > maxFallenDist
+        ) {
+          continue;
+        }
+        const s = ft.treeScale * subPixelShrink;
+
+        // Parent frame: T(wx, y, wz) * Ry(fallYaw) * Rx(tipAngle)
+        this.fallenTreeParentScratch.position.set(
+          CAPYTORIO_WORLD_ORIGIN_X + ft.lx,
+          ft.y,
+          CAPYTORIO_WORLD_ORIGIN_Z + ft.lz
+        );
+        this.fallenTreeParentScratch.rotation.order = 'YXZ';
+        this.fallenTreeParentScratch.rotation.set(ft.tipAngle, ft.fallYaw, 0);
+        this.fallenTreeParentScratch.scale.setScalar(s);
+        this.fallenTreeParentScratch.updateMatrix();
+
+        // Roll frame around trunk's longitudinal +Y axis (zero-slip roll sign: -ft.rollAngle)
+        this.fallenTreeRollScratch.position.set(0, 0, 0);
+        this.fallenTreeRollScratch.rotation.set(0, -ft.rollAngle, 0);
+        this.fallenTreeRollScratch.scale.set(1, 1, 1);
+        this.fallenTreeRollScratch.updateMatrix();
+
+        // Trunk world matrix = Parent * Roll
+        this.fallenTreeMatScratch.multiplyMatrices(
+          this.fallenTreeParentScratch.matrix,
+          this.fallenTreeRollScratch.matrix
+        );
+        this.fallenTreeTrunkInstanced.setMatrixAt(fTreeCount, this.fallenTreeMatScratch);
+
+        // Canopy local transform inside trunk frame
+        this.fallenTreeChildScratch.position.set(0, ft.isDry ? 1.48 : 1.82, 0);
+        this.fallenTreeChildScratch.rotation.set(0.18, (ft.uid * 1.37) % 6.28, 0);
+        if (ft.isDry) {
+          this.fallenTreeChildScratch.scale.set(0.52, 0.38, 0.52);
+        } else {
+          this.fallenTreeChildScratch.scale.set(1.0, 0.88, 1.0);
+        }
+        this.fallenTreeChildScratch.updateMatrix();
+        _dummy.matrix.multiplyMatrices(
+          this.fallenTreeMatScratch,
+          this.fallenTreeChildScratch.matrix
+        );
+        this.fallenTreeCanopyInstanced.setMatrixAt(fTreeCount, _dummy.matrix);
+        _color.setHex(ft.canopyHex);
+        this.fallenTreeCanopyInstanced.setColorAt(fTreeCount, _color);
+
+        // Render any remaining oranges still clinging to the rolling canopy
+        if (showTreeFruits && ft.orangesRemaining > 0) {
+          for (let oi = 0; oi < ft.orangesRemaining && fOrangeCount < maxFallenOranges; oi++) {
+            const oAngle = (ft.uid * 0.91) + oi * 2.094;
+            this.fallenTreeChildScratch.position.set(
+              Math.cos(oAngle) * 0.84,
+              2.06 + (oi % 2) * 0.2,
+              Math.sin(oAngle) * 0.84
+            );
+            this.fallenTreeChildScratch.rotation.set(0, 0, 0);
+            this.fallenTreeChildScratch.scale.set(1, 1, 1);
+            this.fallenTreeChildScratch.updateMatrix();
+            _dummy.matrix.multiplyMatrices(
+              this.fallenTreeMatScratch,
+              this.fallenTreeChildScratch.matrix
+            );
+            this.fallenTreeOrangeInstanced.setMatrixAt(fOrangeCount++, _dummy.matrix);
+          }
+        }
+
+        fTreeCount++;
+      }
+
+      this.fallenTreeTrunkInstanced.count = fTreeCount;
+      this.fallenTreeTrunkInstanced.instanceMatrix.needsUpdate = true;
+      this.fallenTreeCanopyInstanced.count = fTreeCount;
+      this.fallenTreeCanopyInstanced.instanceMatrix.needsUpdate = true;
+      if (this.fallenTreeCanopyInstanced.instanceColor) {
+        this.fallenTreeCanopyInstanced.instanceColor.needsUpdate = true;
+      }
+      this.fallenTreeOrangeInstanced.count = fOrangeCount;
+      this.fallenTreeOrangeInstanced.instanceMatrix.needsUpdate = true;
+    } else {
+      this.fallenTreeTrunkInstanced.count = 0;
+      this.fallenTreeCanopyInstanced.count = 0;
+      this.fallenTreeOrangeInstanced.count = 0;
+    }
+
     // Pulse shared active emissive materials & animate Drop-Pod Beacon once per frame (zero allocations)
     this.matGeneratorFireboxActive.emissiveIntensity = 1.55 + Math.sin(timeSec * 8.0) * 0.35;
     this.matFurnaceHearthActive.emissiveIntensity = 1.65 + Math.sin(timeSec * 6.5) * 0.3;
@@ -5476,7 +5626,16 @@ export class Capytorio3DRenderer {
           }
         }
         }
-      } else if (useDetailedMachines && m.variantItemId !== 'pipe' && m.variantItemId !== 'heat_pipe') {
+      } else if (
+        useDetailedMachines &&
+        m.variantItemId !== 'pipe' &&
+        m.variantItemId !== 'heat_pipe' &&
+        m.variantItemId !== 'rail' &&
+        m.variantItemId !== 'rail_ramp' &&
+        m.variantItemId !== 'rail_support' &&
+        m.variantItemId !== 'rail_signal' &&
+        m.variantItemId !== 'rail_chain_signal'
+      ) {
         _activeKeysScratch.add(k);
         const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
         let group = this.activeMachineGroups.get(k);

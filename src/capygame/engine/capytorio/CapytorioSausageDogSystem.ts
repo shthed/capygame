@@ -35,6 +35,12 @@ import {
   solveSpineVerticalCoupling,
 } from '../physics/QuadrupedGaitSolver';
 import {
+  createCirclePushScratch,
+  resolveCircleCirclePush,
+  resolveCircleObbPush,
+  type CirclePushScratch,
+} from '../SurfaceCollisionMath';
+import {
   CAPYTORIO_TURRET_PROFILES,
   computeEvolutionFactor,
   computeEvolutionTier,
@@ -52,7 +58,30 @@ import {
 
 const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
 const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
+const _solidColScratch: CirclePushScratch = createCirclePushScratch();
 export const SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES = 32;
+export const SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M =
+  SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES * DOG_TILE_SIZE;
+
+// Capybara-matched visual & solid-body proportions (PR #65 + PR #67)
+export const SAUSAGE_DOG_VISUAL_SCALE = 1.85;
+export const SAUSAGE_DOG_KENNEL_SCALE = 1.45;
+export const SAUSAGE_DOG_HEAD_LINK_M = 0.92;
+export const SAUSAGE_DOG_SEG_SPACING_M = 1.12;
+export const SAUSAGE_DOG_TAIL_LINK_M = 0.86;
+export const SAUSAGE_DOG_HEAD_RADIUS_M = 0.54;
+export const SAUSAGE_DOG_BODY_RADIUS_M = 0.44;
+export const SAUSAGE_DOG_HEIGHT_M = 1.5;
+export const SAUSAGE_DOG_KENNEL_HALF_W = 3.4;
+export const SAUSAGE_DOG_KENNEL_HALF_D = 3.4;
+export const SAUSAGE_DOG_KENNEL_CORNER_R = 0.35;
+
+export function computeSausageDogSpineNodeCount(carriedOrStolenCount: number): number {
+  const extra = Number.isFinite(carriedOrStolenCount)
+    ? Math.max(0, Math.floor(carriedOrStolenCount))
+    : 0;
+  return Math.min(MAX_SPINE_NODES, Math.max(2, 2 + extra));
+}
 
 export const MAX_SAUSAGE_DOGS = 48;
 export const MAX_SPINE_NODES = 64;
@@ -897,6 +926,418 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
       const removed = this.stepSurfaceDog(dog, di, slot, safeDt, ctx, paused, safeHeroLx, safeHeroLz);
       if (removed) continue;
+    }
+
+    // Strict 3D solid-body separation pass (PR #67): dog-vs-dog, self-collision, kennels, trees, felled logs & UFO
+    this.resolveSolidBodyCollisions(ctx);
+  }
+
+  public resolveCircleAgainstKennels(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      const klx = kennelCenterLocal(k.gx);
+      const klz = kennelCenterLocal(k.gz);
+      if (
+        resolveCircleObbPush(
+          cx,
+          cz,
+          radius,
+          klx,
+          klz,
+          0,
+          SAUSAGE_DOG_KENNEL_HALF_W,
+          SAUSAGE_DOG_KENNEL_HALF_D,
+          SAUSAGE_DOG_KENNEL_CORNER_R,
+          _solidColScratch
+        )
+      ) {
+        cx = _solidColScratch.x;
+        cz = _solidColScratch.z;
+        lastNx = _solidColScratch.nx;
+        lastNz = _solidColScratch.nz;
+        hitAny = true;
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  public resolveCircleAgainstDogs(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch,
+    allowDogYield: boolean = true
+  ): boolean {
+    if (maxY < 0 || minY > SAUSAGE_DOG_HEIGHT_M) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    for (let di = 0; di < this.dogs.length; di++) {
+      const dog = this.dogs[di];
+      if (
+        dog.state === 'sleeping' ||
+        dog.state === 'underground' ||
+        dog.state === 'splitter'
+      ) {
+        continue;
+      }
+      const slot = this.dogSlotById.get(dog.id);
+      if (slot === undefined) continue;
+      const view = this.slotSpineViews[slot];
+      const nodeCount = Math.min(MAX_SPINE_NODES, Math.max(2, view.nodeCount));
+      for (let n = 0; n < nodeCount; n++) {
+        if (view.y[n] <= -0.35) continue;
+        const rNode = n === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+        if (
+          resolveCircleCirclePush(cx, cz, radius, view.x[n], view.z[n], rNode, _solidColScratch)
+        ) {
+          const pushDx = _solidColScratch.x - cx;
+          const pushDz = _solidColScratch.z - cz;
+          if (allowDogYield) {
+            cx += pushDx * 0.65;
+            cz += pushDz * 0.65;
+            view.x[n] -= pushDx * 0.35;
+            view.z[n] -= pushDz * 0.35;
+            if (n === 0) {
+              dog.lx = view.x[0];
+              dog.lz = view.z[0];
+            }
+          } else {
+            cx = _solidColScratch.x;
+            cz = _solidColScratch.z;
+          }
+          lastNx = _solidColScratch.nx;
+          lastNz = _solidColScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  private tryApplySolidPush(
+    curX: number,
+    curZ: number,
+    dx: number,
+    dz: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>,
+    arrX: Float32Array,
+    arrZ: Float32Array,
+    idx: number
+  ): void {
+    const nx = curX + dx;
+    const nz = curZ + dz;
+    const curGx = Math.round(curX / DOG_TILE_SIZE);
+    const curGz = Math.round(curZ / DOG_TILE_SIZE);
+    const gx = Math.round(nx / DOG_TILE_SIZE);
+    const gz = Math.round(nz / DOG_TILE_SIZE);
+    if (ctx.isTileSolidForDogs(gx, gz) || ctx.isTileWater(gx, gz)) return;
+    const pad = 0.42;
+    const gxMin = Math.round((nx - pad) / DOG_TILE_SIZE);
+    const gxMax = Math.round((nx + pad) / DOG_TILE_SIZE);
+    const gzMin = Math.round((nz - pad) / DOG_TILE_SIZE);
+    const gzMax = Math.round((nz + pad) / DOG_TILE_SIZE);
+    if (
+      ctx.isTileSolidForDogs(gxMin, gzMin) ||
+      ctx.isTileWater(gxMin, gzMin) ||
+      ctx.isTileSolidForDogs(gxMax, gzMin) ||
+      ctx.isTileWater(gxMax, gzMin) ||
+      ctx.isTileSolidForDogs(gxMin, gzMax) ||
+      ctx.isTileWater(gxMin, gzMax) ||
+      ctx.isTileSolidForDogs(gxMax, gzMax) ||
+      ctx.isTileWater(gxMax, gzMax)
+    ) {
+      return;
+    }
+    if (
+      gx !== curGx &&
+      gz !== curGz &&
+      ((ctx.isTileSolidForDogs(gx, curGz) || ctx.isTileWater(gx, curGz)) ||
+        (ctx.isTileSolidForDogs(curGx, gz) || ctx.isTileWater(curGx, gz)))
+    ) {
+      return;
+    }
+    if (this.isSegmentBlockedForDog(curX, curZ, nx, nz, ctx.isTileWater, ctx.isTileSolidForDogs)) {
+      return;
+    }
+    if (
+      idx > 0 &&
+      this.isSegmentBlockedForDog(
+        arrX[idx - 1],
+        arrZ[idx - 1],
+        nx,
+        nz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      return;
+    }
+    arrX[idx] = nx;
+    arrZ[idx] = nz;
+  }
+
+  private resolveSolidBodyCollisions(ctx: CapytorioDogStepContext): void {
+    const dogCount = this.dogs.length;
+    if (dogCount === 0) return;
+
+    for (let pass = 0; pass < 3; pass++) {
+      // 1. Dog-vs-Dog spine node separation (never crosses walls or water)
+      for (let ia = 0; ia < dogCount; ia++) {
+        const dogA = this.dogs[ia];
+        if (
+          dogA.state === 'sleeping' ||
+          dogA.state === 'underground' ||
+          dogA.state === 'splitter'
+        ) {
+          continue;
+        }
+        const slotA = this.dogSlotById.get(dogA.id);
+        if (slotA === undefined) continue;
+        const viewA = this.slotSpineViews[slotA];
+        const countA = Math.min(MAX_SPINE_NODES, Math.max(2, viewA.nodeCount));
+
+        for (let ib = ia + 1; ib < dogCount; ib++) {
+          const dogB = this.dogs[ib];
+          if (
+            dogB.state === 'sleeping' ||
+            dogB.state === 'underground' ||
+            dogB.state === 'splitter'
+          ) {
+            continue;
+          }
+          const slotB = this.dogSlotById.get(dogB.id);
+          if (slotB === undefined) continue;
+          const viewB = this.slotSpineViews[slotB];
+          const countB = Math.min(MAX_SPINE_NODES, Math.max(2, viewB.nodeCount));
+
+          for (let na = 0; na < countA; na++) {
+            const rA = na === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+            for (let nb = 0; nb < countB; nb++) {
+              const rB = nb === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+              const minD = rA + rB;
+              const dx = viewA.x[na] - viewB.x[nb];
+              const dz = viewA.z[na] - viewB.z[nb];
+              const distSq = dx * dx + dz * dz;
+              if (distSq >= minD * minD) continue;
+              let nx = 1;
+              let nz = 0;
+              let dist = 0;
+              if (distSq > 1e-8) {
+                dist = Math.sqrt(distSq);
+                nx = dx / dist;
+                nz = dz / dist;
+              }
+              const halfPush = (minD - dist) * 0.52;
+              this.tryApplySolidPush(
+                viewA.x[na],
+                viewA.z[na],
+                nx * halfPush,
+                nz * halfPush,
+                ctx,
+                viewA.x,
+                viewA.z,
+                na
+              );
+              this.tryApplySolidPush(
+                viewB.x[nb],
+                viewB.z[nb],
+                -nx * halfPush,
+                -nz * halfPush,
+                ctx,
+                viewB.x,
+                viewB.z,
+                nb
+              );
+            }
+          }
+        }
+      }
+
+      // 2. Dog self-collision + Kennel OBB + Standing Trees + Felled Logs + UFO
+      for (let di = 0; di < dogCount; di++) {
+        const dog = this.dogs[di];
+        if (
+          dog.state === 'sleeping' ||
+          dog.state === 'underground' ||
+          dog.state === 'splitter'
+        ) {
+          continue;
+        }
+        const slot = this.dogSlotById.get(dog.id);
+        if (slot === undefined) continue;
+        const view = this.slotSpineViews[slot];
+        const nodeCount = Math.min(MAX_SPINE_NODES, Math.max(2, view.nodeCount));
+
+        // 2a. Non-adjacent spine node self-collision (j >= i + 2; never crosses walls or water,
+        // and yields softly when coiled inside tight walled/water corridors so 1-tile dead-end pockets hold)
+        for (let i = 0; i < nodeCount; i++) {
+          const iGx = Math.round(view.x[i] / DOG_TILE_SIZE);
+          const iGz = Math.round(view.z[i] / DOG_TILE_SIZE);
+          if (
+            ctx.isTileSolidForDogs(iGx + 1, iGz) ||
+            ctx.isTileSolidForDogs(iGx - 1, iGz) ||
+            ctx.isTileSolidForDogs(iGx, iGz + 1) ||
+            ctx.isTileSolidForDogs(iGx, iGz - 1) ||
+            ctx.isTileWater(iGx + 1, iGz) ||
+            ctx.isTileWater(iGx - 1, iGz) ||
+            ctx.isTileWater(iGx, iGz + 1) ||
+            ctx.isTileWater(iGx, iGz - 1)
+          ) {
+            continue;
+          }
+          const rI = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+          for (let j = i + 2; j < nodeCount; j++) {
+            const jGx = Math.round(view.x[j] / DOG_TILE_SIZE);
+            const jGz = Math.round(view.z[j] / DOG_TILE_SIZE);
+            if (
+              ctx.isTileSolidForDogs(jGx + 1, jGz) ||
+              ctx.isTileSolidForDogs(jGx - 1, jGz) ||
+              ctx.isTileSolidForDogs(jGx, jGz + 1) ||
+              ctx.isTileSolidForDogs(jGx, jGz - 1) ||
+              ctx.isTileWater(jGx + 1, jGz) ||
+              ctx.isTileWater(jGx - 1, jGz) ||
+              ctx.isTileWater(jGx, jGz + 1) ||
+              ctx.isTileWater(jGx, jGz - 1)
+            ) {
+              continue;
+            }
+            const rJ = j === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+            const minD = rI + rJ;
+            const dx = view.x[i] - view.x[j];
+            const dz = view.z[i] - view.z[j];
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= minD * minD) continue;
+            let nx = 1;
+            let nz = 0;
+            let dist = 0;
+            if (distSq > 1e-8) {
+              dist = Math.sqrt(distSq);
+              nx = dx / dist;
+              nz = dz / dist;
+            }
+            const halfPush = (minD - dist) * 0.52;
+            this.tryApplySolidPush(
+              view.x[i],
+              view.z[i],
+              nx * halfPush,
+              nz * halfPush,
+              ctx,
+              view.x,
+              view.z,
+              i
+            );
+            this.tryApplySolidPush(
+              view.x[j],
+              view.z[j],
+              -nx * halfPush,
+              -nz * halfPush,
+              ctx,
+              view.x,
+              view.z,
+              j
+            );
+          }
+        }
+
+        // 2b. Kennel OBB + Standing Trees + Felled Logs + UFO per spine node
+        for (let n = 0; n < nodeCount; n++) {
+          const rN = n === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+          if (this.kennels.length > 0) {
+            if (this.resolveCircleAgainstKennels(view.x[n], view.z[n], rN, _solidColScratch)) {
+              view.x[n] = _solidColScratch.x;
+              view.z[n] = _solidColScratch.z;
+            }
+          }
+          if (
+            ctx.resolveStandingTreePush &&
+            ctx.resolveStandingTreePush(view.x[n], view.z[n], rN, _solidColScratch)
+          ) {
+            this.tryApplySolidPush(
+              view.x[n],
+              view.z[n],
+              _solidColScratch.x - view.x[n],
+              _solidColScratch.z - view.z[n],
+              ctx,
+              view.x,
+              view.z,
+              n
+            );
+          }
+          if (
+            ctx.resolveFallenTreePush &&
+            ctx.resolveFallenTreePush(
+              view.x[n],
+              view.z[n],
+              rN,
+              0,
+              SAUSAGE_DOG_HEIGHT_M,
+              _solidColScratch
+            )
+          ) {
+            this.tryApplySolidPush(
+              view.x[n],
+              view.z[n],
+              _solidColScratch.x - view.x[n],
+              _solidColScratch.z - view.z[n],
+              ctx,
+              view.x,
+              view.z,
+              n
+            );
+          }
+          if (
+            ctx.resolveUfoPush &&
+            ctx.resolveUfoPush(view.x[n], view.z[n], rN, _solidColScratch)
+          ) {
+            this.tryApplySolidPush(
+              view.x[n],
+              view.z[n],
+              _solidColScratch.x - view.x[n],
+              _solidColScratch.z - view.z[n],
+              ctx,
+              view.x,
+              view.z,
+              n
+            );
+          }
+        }
+
+        dog.lx = view.x[0];
+        dog.lz = view.z[0];
+        dog.ly = view.y[0];
+      }
     }
   }
 
