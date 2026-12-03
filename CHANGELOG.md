@@ -199,39 +199,39 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 - Switched CapyGame's source code to the **PolyForm Noncommercial License 1.0.0** and original creative assets to **CC BY-NC-SA 4.0**, keeping the game free to play, study, and mod noncommercially while preventing commercial repackaging.
 - Updated repository licenses, contributor docs, and Terms of Service (including explicit permission for gameplay recording and streaming) to match.
 
-## [1.30.1] - 2026-11-29
+## [1.30.1] - 2026-11-29 ([`0b42282`](https://github.com/shthed/capygame/commit/0b42282))
 
 - Moved the About CapyGame action buttons inside the scrollable modal body so they no longer take up permanent vertical space on mobile screens.
 
-## [1.30.0] - 2026-11-29
+## [1.30.0] - 2026-11-29 ([`0b42282`](https://github.com/shthed/capygame/commit/0b42282))
 
 - Made pressing **Help** while inspecting a building open its matching Capypedia entry directly with live context.
 - Added **Place More** and **Craft +1** buttons to the building inspector so you can equip or craft additional copies of an inspected building in one tap.
 
-## [1.29.0] - 2026-11-29
+## [1.29.0] - 2026-11-29 ([`0b42282`](https://github.com/shthed/capygame/commit/0b42282))
 
 - Added mobile long-press support (450 ms hold with a visual progress bar and haptic feedback) across inventory, crafting, quickbar, and recipe slots to open Capypedia entries without needing a keyboard Alt key.
 - Made the Capytorio **Help** button automatically open the Capypedia entry for whichever inventory item or crafting recipe is currently selected.
 
-## [1.28.0] - 2026-11-29
+## [1.28.0] - 2026-11-29 ([`2a91f4b`](https://github.com/shthed/capygame/commit/2a91f4b))
 
 - Added multi-tab save conflict protection so stale browser tabs never silently overwrite newer progress or resurrect deleted saves. When two open tabs diverge, an in-app banner lets you load the latest save or explicitly keep playing in the current tab.
 - Unified Capytorio's Character Inventory into one deduplicated grid with Owned/All and Craftable filters, and made tapping a craft tile select it first before crafting.
 
-## [1.27.0] - 2026-11-29
+## [1.27.0] - 2026-11-29 ([`4e03983`](https://github.com/shthed/capygame/commit/4e03983))
 
 - Upgraded the Smart Starter-Factory tutorial to salvage UFO supplies first, build scalable direct-insertion smelting and gear lines, rotate or split the starter hub to fit tight terrain, and route belts around obstacles with underground tunnels.
 - Added automatic stall recovery, upstream self-repair, walk-while-crafting, dynamic re-routing around player-built obstacles, and reuse of existing player power or smelting builds.
 
-## [1.26.2] - 2026-11-29
+## [1.26.2] - 2026-11-29 ([`3308926`](https://github.com/shthed/capygame/commit/3308926))
 
 - Renamed the Settings reset button to **Delete all save data** and added an in-app confirmation dialog so players cannot accidentally wipe progress in one click.
 
-## [1.26.1] - 2026-11-29
+## [1.26.1] - 2026-11-29 ([`92b171f`](https://github.com/shthed/capygame/commit/92b171f))
 
 - Improved the Starter Factory tutorial's smelting layout, batched Supply Chest trips, and redesigned the tutorial director bar for cleaner mobile readability with a single speed-cycle button.
 
-## [1.26.0] - 2026-11-29
+## [1.26.0] - 2026-11-29 ([`92b171f`](https://github.com/shthed/capygame/commit/92b171f))
 
 - Allowed placing any Belt Splitter directly on top of existing belts without demolishing them first, refunding replaced belts and carried items with full Undo/Redo support.
 - Made splitters passable so riding a belt into a splitter carries your Capybara smoothly through its output lanes like an item.
@@ -240,26 +240,26 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 
 - Hardened the post-deploy Cloudflare smoke test to fall back cleanly to API deployment checks when Cloudflare Bot Fight Mode challenges CI probes, preventing false deployment failures while keeping bot protection active.
 
-## [1.25.2] - 2026-11-29
+## [1.25.2] - 2026-11-29 ([`cc58456`](https://github.com/shthed/capygame/commit/cc58456))
 
 - Fixed Starter Tutorial layout, smelting, and belt-starvation bugs on tight Nauvis seeds so all four starter outputs produce reliably across map presets.
 - Added obstacle-avoiding hero pathfinding, automatic pause when you take manual control, and clearer mobile recovery buttons (`Retry` and `World Gen`) if a build tile is blocked.
 
-## [1.25.1] - 2026-11-29
+## [1.25.1] - 2026-11-29 ([`3695e99`](https://github.com/shthed/capygame/commit/3695e99))
 
 - Fixed a startup shader-warmup crash when a renderer is disposed or loses WebGL context by switching to cancellable, one-material-per-frame shader compilation.
 - Renamed user-facing "Capytoriopedia" labels to **Capypedia** and removed the redundant bottom footer for a cleaner encyclopedia layout.
 
-## [1.25.0] - 2026-11-29
+## [1.25.0] - 2026-11-29 ([`3695e99`](https://github.com/shthed/capygame/commit/3695e99))
 
 - Added the interactive **Smart Starter-Factory (Autopilot)** tutorial for Capytorio, which scans your live map seed and walks your Capybara step-by-step through mining, smelting, crafting, power, and automated starter production.
 - Included live captions, Pause/Resume, speed controls (`1x`/`2x`/`4x`), a 3D ground beacon, and seamless Take Over so you can keep playing with the live factory at any moment.
 
-## [1.24.1] - 2026-11-29
+## [1.24.1] - 2026-11-29 ([`9f82491`](https://github.com/shthed/capygame/commit/9f82491))
 
 - Smoothed Capytorio building collisions with rounded corners and a slimmer squeeze radius so your Capybara can slip comfortably between adjacent buildings and diagonal corners without clipping inside walls.
 
-## [1.24.0] - 2026-11-29
+## [1.24.0] - 2026-11-29 ([`d2067ee`](https://github.com/shthed/capygame/commit/d2067ee))
 
 - Upgraded smart belt dragging on desktop and mobile to lay gap-free straight runs and 90-degree corners in one undoable stroke, and added in-place belt-line reversal that preserves carried items at zero extra cost.
 - Hid the Capytorio Redo button until an action has been undone to keep the HUD uncluttered.
@@ -292,175 +292,175 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 - Added a **Capytorio Inspiration & Attribution** card in About CapyGame and Capypedia thanking Wube Software for Factorio, clarifying non-affiliation, and linking to `wube/factorio-data`.
 - Added direct **Report a Bug** buttons in About and Settings alongside updated Privacy Policy and Terms of Service support links.
 
-## [1.21.0] - 2026-11-28
+## [1.21.0] - 2026-11-28 ([`effdac8`](https://github.com/shthed/capygame/commit/effdac8))
 
 - Completely separated Forest World from Capytorio's surface map and physics so Forest terrain and obstacles never bleed into your factory.
 - Placed Forest World on the opposite hemisphere of Capy-Earth with dual orbital beacons and a new **Other Side** orbital maneuver, letting you fly your UFO freely between both worlds from orbit.
 
-## [1.20.0] - 2026-11-28
+## [1.20.0] - 2026-11-28 ([`eae27b2`](https://github.com/shthed/capygame/commit/eae27b2))
 
 - Fixed UFO flight orientation so the craft faces forward with natural pitch and banking, improved high-altitude framing, raised cloud decks clear of factory views, and expanded sun/moon shadow draw distance.
 - Added automatic Landing Pad touchdown when zooming down over the pad, defaulted Capytorio to the Inspect tool, scaled walking speed with camera height, and enabled the on-foot Home button to sprint back to base.
 
-## [1.19.1] - 2026-11-28
+## [1.19.1] - 2026-11-28 ([`4ce3d5a`](https://github.com/shthed/capygame/commit/4ce3d5a))
 
 - Fixed the flying UFO turning transparent or disappearing at high altitudes and replaced the abrupt orbit-to-ground jump with a smooth, reversible atmospheric entry transition.
 
-## [1.19.0] - 2026-11-28
+## [1.19.0] - 2026-11-28 ([`a2b4c46`](https://github.com/shthed/capygame/commit/a2b4c46))
 
 - Added automatic browser-storage location persistence so reloading CapyGame returns you to your exact last game mode, factory tile, Forest spot, or Infinite Zoom scale—even inside embedded preview frames—while still letting explicit `#hash` links take priority.
 
-## [1.18.0] - 2026-11-28
+## [1.18.0] - 2026-11-28 ([`9d0d6f3`](https://github.com/shthed/capygame/commit/9d0d6f3))
 
 - Added shareable deep-link URL hashes (`#factory,x,z`, `#zoom,level`, and `#forest`) that boot straight into the requested mode and location and stay synced as you explore.
 
-## [1.17.0] - 2026-11-28
+## [1.17.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Unified the surface and space zoom controls into one pixel-locked bottom-right rail so you can hold `-` smoothly from ground level all the way to the Multiverse without buttons shifting underneath your thumb.
 
-## [1.16.0] - 2026-11-28
+## [1.16.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Moved the flying altitude readout into the top-right info card, moved **Home** and **Enter Orbit** onto the bottom-right icon rail, and compacted the Capytorio quickbar into a single clean row with a combined Character button for Inventory and Crafting.
 
-## [1.15.0] - 2026-11-28
+## [1.15.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Added a live flying altitude readout and locked the UFO camera smoothly to the craft across all altitudes, eliminating high-altitude sky clipping and ensuring seamless jumps from air flight into planetary orbit.
 
-## [1.14.0] - 2026-11-28
+## [1.14.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Centered UFO landings directly onto the Home Landing Pad with an animated pad deployment and Capybara disembark hop, and made launching Capytorio from space smoothly zoom through every cosmic scale down to the surface.
 
-## [1.13.0] - 2026-11-28
+## [1.13.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Improved high-altitude UFO camera framing and boosted upper-atmosphere flight speeds so exploring distant continents feels fast and readable.
 - Replaced the Surveyor Beacon with an interactive **Landing Pad** at `(0, 0)` that stores starter supplies and supplies 12 MW of continuous base power right from the start.
 
-## [1.12.0] - 2026-11-28
+## [1.12.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Made **Land UFO** appear only when hovering low over clear dry land, added an **Enter Orbit** button at high altitude, synced the tile inspector underneath your flying UFO, and added an in-flight **Home** autopilot button.
 
-## [1.11.0] - 2026-11-28
+## [1.11.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Simplified the Capytorio top HUD into one uncluttered line, tucked World Generator and Alt-Mode into the Menu strip, and added a dedicated **Capytorio** tab inside Settings.
 
-## [1.10.0] - 2026-11-28
+## [1.10.0] - 2026-11-28 ([`374071b`](https://github.com/shthed/capygame/commit/374071b))
 
 - Reorganized Settings into five accessible tabs (`Gameplay`, `Graphics`, `World`, `Audio`, and `Saves & App`) with keyboard navigation and a pinned Basic/Advanced toggle for quicker discovery.
 
-## [1.9.1] - 2026-11-28
+## [1.9.1] - 2026-11-28 ([`5152f36`](https://github.com/shthed/capygame/commit/5152f36))
 
 - Fixed dry land turning light blue at mid-altitude zoom, smoothed UFO climbing during local air flight, and reset Capytorio zoom cleanly to ground level when returning from orbit.
 
-## [1.9.0] - 2026-11-28
+## [1.9.0] - 2026-11-28 ([`adc5e70`](https://github.com/shthed/capygame/commit/adc5e70))
 
 - Removed the stuck static boot overlay so CapyGame loads directly into the live 3D viewport, and added solid building and UFO collisions while keeping flat belts walkable.
 - Added local-air UFO fast-travel flight with a live dry-land landing reticle so you can take off, cruise over your factory, and land anywhere on dry ground.
 
-## [1.8.0] - 2026-11-27
+## [1.8.0] - 2026-11-27 ([`02347b7`](https://github.com/shthed/capygame/commit/02347b7))
 
 - Added a 5-ring planetary terrain clipmap with live factory footprints, procedural drifting cloud layers, and atmospheric haze so Nauvis coastlines, forests, and factories remain crisp all the way from ground level into high orbit.
 
-## [1.7.0] - 2026-11-27
+## [1.7.0] - 2026-11-27 ([`02347b7`](https://github.com/shthed/capygame/commit/02347b7))
 
 - Integrated the genuine `frankh/factorio-mapgen` WebAssembly Nauvis terrain generator for authentic biomes, all 6 resources, and 18 tree species, while expanding 3D view distance and adding automatic FPS-adaptive detail scaling.
 
-## [1.6.1] - 2026-11-27
+## [1.6.1] - 2026-11-27 ([`02347b7`](https://github.com/shthed/capygame/commit/02347b7))
 
 - Fixed overlapping mixed-resource ore blobs and ore bleeding into water, giving each resource clean separation, dry shoreline buffers, crisper coastlines, and proper pumpjack spacing.
 
-## [1.6.0] - 2026-11-27
+## [1.6.0] - 2026-11-27 ([`02347b7`](https://github.com/shthed/capygame/commit/02347b7))
 
 - Added a live seeded Factorio-style World Generator drawer with 5 biomes, 5 world presets, and Factorio map exchange string import/export so players can customize and preview new worlds instantly.
 - Added all 6 Nauvis resources including Crude Oil and Uranium Ore along with Pumpjacks, Centrifuges, Solid Fuel, and Nuclear Fuel Cells.
 
-## [1.5.2] - 2026-11-27
+## [1.5.2] - 2026-11-27 ([`a8efd1e`](https://github.com/shthed/capygame/commit/a8efd1e))
 
 - Updated the app title to **CapyBoop Game** and fixed mobile Capytorio HUD spacing so quickbar buttons, zoom controls, and the top-right tile info panel reflow cleanly without clipping or overlapping.
 
-## [1.5.1] - 2026-11-27
+## [1.5.1] - 2026-11-27 ([`43238cc`](https://github.com/shthed/capygame/commit/43238cc))
 
 - Added a concise Terms of Service page and embedded in-game viewer alongside Privacy Policy in About and Settings, clarifying free client-side play and player save ownership.
 
-## [1.5.0] - 2026-11-27
+## [1.5.0] - 2026-11-27 ([`601caca`](https://github.com/shthed/capygame/commit/601caca))
 
 - Overhauled Web Audio into a warm 3-bus studio mixer with mode-specific ambient soundscapes, subtle wooden UI clicks, and independent Master, SFX, Music, and UI Click controls in Settings.
 - Split Capytorio into smaller on-demand chunks for faster startup and added a graceful recovery overlay if the browser temporarily loses WebGL graphics context.
 
-## [1.4.2] - 2026-11-27
+## [1.4.2] - 2026-11-27 ([`1ff5c7a`](https://github.com/shthed/capygame/commit/1ff5c7a))
 
 - Adjusted cross-origin headers so Google Sign-In popups and profile avatars work cleanly, and fixed embedded preview iframe focus traps and first-click freezes so clicking in and out of the game feels seamless.
 
-## [1.4.1] - 2026-11-27
+## [1.4.1] - 2026-11-27 ([`49cb238`](https://github.com/shthed/capygame/commit/49cb238))
 
 - Replaced the Firebase SDK with direct, lazy-loaded Google Identity Services OAuth for Google Drive cloud saves, cutting bundle weight while keeping tokens strictly in memory.
 
-## [1.4.0] - 2026-11-26
+## [1.4.0] - 2026-11-26 ([`e73ada7`](https://github.com/shthed/capygame/commit/e73ada7))
 
 - Upgraded save portability with full-profile JSON backup/restore and optional Google Drive cloud sync featuring side-by-side overwrite/restore confirmations, plus Android Play Games detection.
 - Restored fast lazy cold-boot loading of 3D bundles, fixed Forest Micro-Glade fade transitions, and added Play Store preflight readiness checks.
 
-## [1.3.0] - 2026-11-26
+## [1.3.0] - 2026-11-26 ([`af5a859`](https://github.com/shthed/capygame/commit/af5a859))
 
 - Lazy-loaded Forest districts, micro-dioramas, and universe shaders on demand to keep initial loads fast, added Android hardware Back button dismissal for modals, and applied notch and gesture-bar safe-area insets across the HUD.
 - Added Google Play TWA packaging scaffolding and refreshed store screenshots.
 
-## [1.2.10] - 2026-11-26
+## [1.2.10] - 2026-11-26 ([`ee68d76`](https://github.com/shthed/capygame/commit/ee68d76))
 
 - Trimmed startup bundle and Service Worker precache weight by lazy-loading secondary modals, moving periodic factory autosaves off animation frames to eliminate hitches, and replacing a stale Forest bounty with **Orchard Shake**.
 
-## [1.2.9] - 2026-11-26
+## [1.2.9] - 2026-11-26 ([`c6f8f8f`](https://github.com/shthed/capygame/commit/c6f8f8f))
 
 - Switched to mode-scoped lazy world building and leaner NPC crowd detail so entering Capytorio skips downloading Forest physics and switching modes no longer causes brief freezes.
 
-## [1.2.8] - 2026-11-26
+## [1.2.8] - 2026-11-26 ([`1827c35`](https://github.com/shthed/capygame/commit/1827c35))
 
 - Restored lazy loading of 3D bundles, replaced the oversized favicon with a lightweight SVG, and cleaned up mobile top-bar crowding across all three modes.
 
-## [1.2.7] - 2026-11-26
+## [1.2.7] - 2026-11-26 ([`ce8914b`](https://github.com/shthed/capygame/commit/ce8914b))
 
 - Toned down harsh bloom halos on shiny glass, metal, and water surfaces so reflections look natural and comfortable on the eyes.
 
-## [1.2.6] - 2026-11-26
+## [1.2.6] - 2026-11-26 ([`ce8914b`](https://github.com/shthed/capygame/commit/ce8914b))
 
 - Restored one-tap Forest and Capytorio quick-skip buttons in the Infinite Zoom bottom bar and displayed the active zoom scale cleanly in both Basic and Advanced modes.
 
-## [1.2.5] - 2026-11-26
+## [1.2.5] - 2026-11-26 ([`ce8914b`](https://github.com/shthed/capygame/commit/ce8914b))
 
 - Fixed a startup crash when toggling flight trajectory during Infinite Zoom, added selectable error text with one-tap Copy Error buttons, and stopped CapyGame from stealing keyboard focus when running in an unfocused embedded window.
 
-## [1.2.4] - 2026-11-26
+## [1.2.4] - 2026-11-26 ([`7de1d4e`](https://github.com/shthed/capygame/commit/7de1d4e))
 
 - Renamed "CapyGame 3D" to **CapyGame** across titles, manifests, and documentation.
 
-## [1.2.3] - 2026-11-26
+## [1.2.3] - 2026-11-26 ([`0e74465`](https://github.com/shthed/capygame/commit/0e74465))
 
 - Standardized 3D rendering on WebGL2 across desktop and mobile for consistent cosmic visuals without experimental backend glitches, and fixed medium-width Infinite Zoom HUD overlap.
 
-## [1.2.2] - 2026-11-26
+## [1.2.2] - 2026-11-26 ([`0e74465`](https://github.com/shthed/capygame/commit/0e74465))
 
 - Softened harsh metallic glare across Capytorio machines and terrain with richer satin finishes, replaced Alt-Mode text labels with crisp item icons, and switched Undo/Redo to compact icon buttons for mobile screens.
 
-## [1.2.1] - 2026-11-26
+## [1.2.1] - 2026-11-26 ([`1215ee0`](https://github.com/shthed/capygame/commit/1215ee0))
 
 - Smoothed Infinite Zoom transitions from Planet down to DNA by removing visual gaps, adding a Chromatin Fiber bridge into the DNA helix, and smoothing sky crossfades and camera pitch.
 
-## [1.2.0] - 2026-11-26
+## [1.2.0] - 2026-11-26 ([`1215ee0`](https://github.com/shthed/capygame/commit/1215ee0))
 
 - Separated CapyGame into three focused standalone modes (**Infinite Zoom**, **Forest Games**, and **Capytorio**) with a top-bar switcher so each mode has a clean world, lighting, and HUD.
 - Made Infinite Zoom a pure continuous zoom from Multiverse to Planck scale and unified all four Forest mini-games onto one bridge-free island connected by meadow footpaths.
 
-## [1.1.2] - 2026-11-25
+## [1.1.2] - 2026-11-25 ([`c42f727`](https://github.com/shthed/capygame/commit/c42f727))
 
 - Enabled moving freely around your Capytorio factory while Copy, Cut, or Paste blueprint mode is active, with the blueprint ghost tracking smoothly alongside your cursor or Capybara.
 
-## [1.1.1] - 2026-11-25
+## [1.1.1] - 2026-11-25 ([`c42f727`](https://github.com/shthed/capygame/commit/c42f727))
 
 - Improved cold-boot speed by splitting Three.js out of the initial entry bundle, lazily building Alpine mountain meshes, compiling shaders asynchronously, and enabling Service Worker navigation preload.
 
-## [1.1.0] - 2026-11-25
+## [1.1.0] - 2026-11-25 ([`4536578`](https://github.com/shthed/capygame/commit/4536578))
 
-- Renamed the overview modal to **About CapyGame** with live version display, added interactive tutorial launchers with a non-blocking step banner, and made the Help button easy to reach across all modes ([`4536578`](https://github.com/shthed/capygame/commit/4536578)).
-- Adopted SemVer versioning and synchronized `CHANGELOG.md` workflow rules ([`4536578`](https://github.com/shthed/capygame/commit/4536578)).
+- Renamed the overview modal to **About CapyGame** with live version display, added interactive tutorial launchers with a non-blocking step banner, and made the Help button easy to reach across all modes.
+- Adopted SemVer versioning and synchronized `CHANGELOG.md` workflow rules.
 
 ## [1.0.0] - 2026-11-25
 
