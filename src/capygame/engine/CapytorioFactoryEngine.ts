@@ -8850,27 +8850,9 @@ export class CapytorioFactoryEngine {
         } else {
           m.craftProgress = 0;
         }
-        const eject = this.getMachineFrontEjectTileScratch(m);
-        const ejectTarget = this.getMachineAt(eject.targetGx, eject.targetGz);
-        if (
-          ejectTarget &&
-          (ejectTarget.type === 'belt' ||
-            ejectTarget.type === 'splitter' ||
-            isCapytorioStorageChest(ejectTarget) ||
-            ejectTarget.type === 'tunnel')
-        ) {
-          for (const k in m.outputBuffer) {
-            const id = k as CapytorioItemId;
-            if (
-              (m.outputBuffer[id] ?? 0) > 0 &&
-              this.tryAcceptItemIntoTarget(ejectTarget, id, eject.edgeGx, eject.edgeGz)
-            ) {
-              m.outputBuffer[id] = (m.outputBuffer[id] ?? 1) - 1;
-              if (m.outputBuffer[id]! <= 0) delete m.outputBuffer[id];
-              break;
-            }
-          }
-        }
+        // Authentic Factorio behavior: Assembling machines never auto-eject solid outputs directly
+        // into adjacent chests or belts — finished items stay in `m.outputBuffer` until extracted
+        // by an Inserter (e.g., into a Passive provider chest, Iron chest, belt, or downstream machine).
       } else if (m.type === 'lab') {
         if (mPower > 0 && this.activeTechId && isCapytorioResearchLab(m)) {
           const tech = TECH_BY_ID.get(this.activeTechId);
