@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning.
 
+## [1.49.1] - 2026-12-02
+
+- Preserved clickable commit links across `CHANGELOG.md` when publishing to `capyboop/capygame`, automatically remapping every merged pull request and historical commit link to its matching commit on the public repository so readers can browse changed files for every release directly.
+
 ## [1.49.0] - 2026-12-02 ([#49](https://github.com/shthed/capygame/pull/49))
 
 - Redesigned Iron and Copper mining and smelting in the Smart Starter Factory tutorial into easily expandable, straight-line aligned counter-flow columns. Opposing on-patch drills feed a left-aligned off-patch Splitter and counter-flow center plate belt with an inline buffer chest and underground exit, keeping the far end completely open for adding more drills or furnaces and preventing raw-ore side-loading.
