@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import {
+  resolveCapyGameChannelUrl,
   resolveCapyGameReleaseChannel,
   resolveMainReleaseUrlFromPreview,
 } from '../capygame/config/appVersion';
@@ -375,14 +376,29 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
                 <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
                   Diagnostic Recovery Mode
                 </span>
-                {channelInfo.badgeLabel && (
-                  <span
-                    data-testid="error-channel-badge"
-                    className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40"
-                  >
-                    {channelInfo.badgeLabel}
-                  </span>
-                )}
+                {channelInfo.badgeLabel &&
+                  (() => {
+                    const channelUrl = resolveCapyGameChannelUrl(channelInfo);
+                    return channelUrl ? (
+                      <a
+                        href={channelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="error-channel-badge"
+                        title={`Open ${channelInfo.branchLabel} on GitHub`}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 border border-amber-400/40 hover:border-amber-300/70 transition-colors cursor-pointer"
+                      >
+                        {channelInfo.badgeLabel}
+                      </a>
+                    ) : (
+                      <span
+                        data-testid="error-channel-badge"
+                        className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40"
+                      >
+                        {channelInfo.badgeLabel}
+                      </span>
+                    );
+                  })()}
               </div>
               <h1
                 data-testid="app-error-title"

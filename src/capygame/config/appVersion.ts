@@ -3,12 +3,14 @@ declare const __CAPYGAME_VERSION__: string | undefined;
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.50.2';
+    : '1.51.0';
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.50.2'}`;
+  return `v${clean || '1.51.0'}`;
 }
+
+export const CAPYGAME_PUBLIC_REPO_URL = 'https://github.com/capyboop/capygame' as const;
 
 export type CapyGameReleaseChannel = 'stable' | 'beta' | 'preview' | 'dev';
 
@@ -191,5 +193,75 @@ export function consumePendingMergedPreviewNotice(): string | null {
   pendingMergedPreviewNotice = null;
   return next;
 }
+
+const GITHUB_PAGES_HOST_RE = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.github\.io$/i;
+const RESERVED_PREVIEW_SEGMENTS_RE = /^(?:pull|alpha|pr|beta)$/i;
+
+/**
+ * Resolves the GitHub repository URL corresponding to the current hosting origin and pathname:
+ * - On GitHub Pages (`https://<owner>.github.io/<repo>/...`), derives `https://github.com/<owner>/<repo>`
+ *   so PR preview badges link directly to the active repository without hardcoding fork owners.
+ * - On custom domains (`capyboop.com`) or localhost, returns the canonical public repository URL.
+ */
+export function resolveCapyGameRepoUrl(
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/',
+  origin: string = typeof window !== 'undefined' ? (window.location?.origin ?? '') : ''
+): string {
+  try {
+    const parsedOrigin = origin ? new URL(origin) : null;
+    const hostname = parsedOrigin?.hostname.toLowerCase() ?? '';
+    const ghPagesMatch = GITHUB_PAGES_HOST_RE.exec(hostname);
+    if (ghPagesMatch) {
+      const owner = ghPagesMatch[1];
+      const segments = (pathname || '/').split('/').filter(Boolean);
+      const firstSeg = segments[0];
+      const repo =
+        firstSeg && !RESERVED_PREVIEW_SEGMENTS_RE.test(firstSeg) ? firstSeg : 'capygame';
+      return `https://github.com/${owner}/${repo}`;
+    }
+  } catch {
+    // Fall back to canonical public repository URL
+  }
+  return CAPYGAME_PUBLIC_REPO_URL;
+}
+
+/**
+ * Resolves the clickable GitHub URL for a release channel badge (`PR #N`, `BETA`, `PREVIEW`),
+ * or `null` when no channel badge is active.
+ */
+export function resolveCapyGameChannelUrl(
+  channelInfo: CapyGameReleaseChannelInfo = resolveCapyGameReleaseChannel(),
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/',
+  origin: string = typeof window !== 'undefined' ? (window.location?.origin ?? '') : ''
+): string | null {
+  if (!channelInfo.badgeLabel) return null;
+  const repoUrl = resolveCapyGameRepoUrl(pathname, origin);
+  if (channelInfo.channel === 'preview') {
+    if (channelInfo.prNumber !== null) {
+      return `${repoUrl}/pull/${channelInfo.prNumber}`;
+    }
+    return `${repoUrl}/pulls`;
+  }
+  if (channelInfo.channel === 'beta') {
+    return `${repoUrl}/tree/beta`;
+  }
+  return repoUrl;
+}
+
+/**
+ * Resolves the clickable GitHub blob URL for a repository documentation file (`README.md`, `CHANGELOG.md`, etc.).
+ */
+export function resolveCapyGameDocGitHubUrl(
+  repoRelPath: string,
+  channelInfo: CapyGameReleaseChannelInfo = resolveCapyGameReleaseChannel(),
+  pathname: string = typeof window !== 'undefined' ? (window.location?.pathname ?? '/') : '/',
+  origin: string = typeof window !== 'undefined' ? (window.location?.origin ?? '') : ''
+): string {
+  const repoUrl = resolveCapyGameRepoUrl(pathname, origin);
+  const cleanRel = repoRelPath.replace(/^\.?\//, '');
+  const branch = channelInfo.channel === 'beta' ? 'beta' : 'main';
+  return `${repoUrl}/blob/${branch}/${cleanRel}`;
+}
+
 
 
