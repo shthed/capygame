@@ -78,6 +78,11 @@ import {
 const LazyCapytorioEntityInfoPanel = React.lazy(() =>
   import('./CapytorioEntityInfoPanel').then((m) => ({ default: m.CapytorioEntityInfoPanel }))
 );
+import {
+  getCapytorioPlanetOrbitSpec,
+  type CapytorioPlanetId,
+} from '../engine/OrbitalFlightPhysics';
+
 const LazyCapytorioWorldGenDrawer = React.lazy(() =>
   import('./capytorio/CapytorioWorldGenDrawer').then((m) => ({
     default: m.CapytorioWorldGenDrawer,
@@ -248,6 +253,8 @@ export interface CapytorioHudProps {
     options?: ApplyCapytorioMapGenOptions
   ) => void;
   onDownloadSaveBackup?: () => void;
+  activePlanetId?: CapytorioPlanetId;
+  onFlyToPlanet?: (planetId: CapytorioPlanetId, autoLand?: boolean) => void;
   showToast: (msg: string) => void;
 }
 
@@ -475,6 +482,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onRepairMachine,
   onApplyMapGen,
   onDownloadSaveBackup,
+  activePlanetId = 'nauvis',
+  onFlyToPlanet,
   showToast,
 }) => {
   const filterableItems = useMemo(() => {
@@ -788,6 +797,27 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               <Redo2 className="w-3.5 h-3.5 shrink-0" />
             </button>
           )}
+
+          {onFlyToPlanet && (
+            <button
+              type="button"
+              data-testid="capytorio-planet-orbit-btn"
+              onClick={() => onFlyToPlanet(activePlanetId, false)}
+              title={`Launch into orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name} and fly to other Space Age planets`}
+              aria-label={`Enter orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name}`}
+              className={`h-6 px-2 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            >
+              <span
+                aria-hidden="true"
+                style={{ backgroundColor: getCapytorioPlanetOrbitSpec(activePlanetId).colorCss }}
+                className="w-2 h-2 rounded-full shrink-0"
+              />
+              <span className="truncate max-w-[68px]">
+                {getCapytorioPlanetOrbitSpec(activePlanetId).shortLabel}
+              </span>
+              <span className="text-[#7dd3fc] hidden sm:inline">· Orbit</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -796,9 +826,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         <Suspense fallback={null}>
           <LazyCapytorioWorldGenDrawer
             activeConfig={snap.mapGen}
+            activePlanetId={activePlanetId}
             machineCount={snap.machineCount}
             isTopBarVisible={isTopBarVisible}
             onApplyMapGen={onApplyMapGen}
+            onFlyToPlanet={onFlyToPlanet}
             onDownloadSaveBackup={onDownloadSaveBackup ?? (() => {})}
             onClose={() => setDrawerTab('none')}
             showToast={showToast}

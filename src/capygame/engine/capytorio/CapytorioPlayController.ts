@@ -169,19 +169,89 @@ export class CapytorioPlayController {
       const renderer = new rt.Capytorio3DRenderer();
       this.host.capytorioRenderer = renderer;
       this.host.capytorioGroup.add(renderer.root);
+      const syncedPlanetKeys = new Map<string, string>();
       renderer.planetarySurfaceLayer.onPlanetMapReady((planetMap) => {
-        if (this.host.lastSyncedNauvisPlanetRev === planetMap.revision) return;
-        this.host.lastSyncedNauvisPlanetRev = planetMap.revision;
+        const pId = planetMap.planetId ?? 'nauvis';
+        const sig = `${planetMap.revision}:${planetMap.width}x${planetMap.height}:${planetMap.regionalRgba ? 1 : 0}`;
+        if (syncedPlanetKeys.get(pId) === sig) return;
+        syncedPlanetKeys.set(pId, sig);
+        if (pId === this.host.activeCapytorioPlanetId) {
+          this.host.lastSyncedNauvisPlanetRev = planetMap.revision;
+        }
         this.host.seamlessUniverse?.setCapytorioPlanetSurfaceMap(
           planetMap.rgba,
           planetMap.width,
           planetMap.height,
           planetMap.avgColorHex,
-          planetMap
+          planetMap,
+          pId
         );
       });
     }
     return this.host.capytorioRenderer;
+  }
+
+  public switchCapytorioPlanetSurface(
+    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo'
+  ): void {
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!rt) return;
+    const prevEngine = this.host.capytorioEngine;
+    rt.setActiveCapytorioPlanet(planetId);
+    const universe = this.host.capytorioUniverse;
+    if (universe) {
+      let targetEngine = universe.getSurfaceEngine(planetId);
+      if (!targetEngine) {
+        targetEngine = new rt.CapytorioFactoryEngine();
+        targetEngine.resetToBlankStarterField();
+        if (prevEngine) {
+          targetEngine.applyMapGenConfig(prevEngine.getMapGenConfig(), true);
+          // Share player pocket inventory and unlocked research seamlessly across planetary visits
+          targetEngine.pocketItems = { ...prevEngine.pocketItems };
+          targetEngine.unlockedTechIds = new Set(prevEngine.unlockedTechIds);
+          targetEngine.freeBuildMode = prevEngine.freeBuildMode;
+          targetEngine.beltEndSpill = prevEngine.beltEndSpill;
+          targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+        }
+        universe.registerSurface(planetId, targetEngine, true);
+      } else {
+        if (prevEngine && prevEngine !== targetEngine) {
+          targetEngine.pocketItems = { ...prevEngine.pocketItems };
+          targetEngine.unlockedTechIds = new Set(prevEngine.unlockedTechIds);
+          targetEngine.freeBuildMode = prevEngine.freeBuildMode;
+          targetEngine.beltEndSpill = prevEngine.beltEndSpill;
+          targetEngine.autoCollectChests = prevEngine.autoCollectChests;
+        }
+        universe.switchActiveSurface(planetId);
+      }
+      this.host.capytorioEngine = universe.getActiveEngine();
+    }
+    const renderer = this.ensureCapytorioRenderer();
+    if (renderer) {
+      renderer.planetarySurfaceLayer.requestPlanetMapForPlanet(planetId, true, false);
+      const cached = renderer.planetarySurfaceLayer.getBakedPlanetMap(planetId);
+      if (cached) {
+        this.host.seamlessUniverse?.setCapytorioPlanetSurfaceMap(
+          cached.rgba,
+          cached.width,
+          cached.height,
+          cached.avgColorHex,
+          cached,
+          planetId
+        );
+      }
+      if (this.host.capytorioEngine) {
+        renderer.sync(
+          this.host.capytorioEngine,
+          CAPYTORIO_WORLD_ORIGIN_X,
+          CAPYTORIO_WORLD_ORIGIN_Z,
+          0.016,
+          0,
+          this.host.capytorioGroup.visible
+        );
+      }
+    }
+    this.emitCapytorioSnapshot();
   }
 
   public buildCapytorioWorld() {

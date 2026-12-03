@@ -234,10 +234,19 @@ import {
   type UfoLandingSiteSpec,
 } from './UfoFlightSequence';
 import {
+  INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+  cancelInterplanetaryTransfer,
   computeCircularOrbitalSpeedMps,
+  createInterplanetaryFlightState,
   createOrbitalNavigationState,
+  getCapytorioPlanetOrbitSpec,
+  isCapytorioPlanetId,
   resetOrbitalNavigationState,
+  startInterplanetaryTransfer,
+  stepInterplanetaryTransfer,
   stepOrbitalAndReentryPhysics,
+  type CapytorioPlanetId,
+  type InterplanetaryFlightState,
   type OrbitalPhysicsStepInput,
 } from './OrbitalFlightPhysics';
 import {
@@ -908,6 +917,10 @@ export class PlayStyleManager {
   private orbitalHemisphereSlewTargetYaw: number | null = null;
   private launchedFromSurfaceOrbit: boolean = false;
   private lastPublishedPlanetHemisphere: PlanetHemisphereId = 'capytorio';
+  public activeCapytorioPlanetId: CapytorioPlanetId = 'nauvis';
+  private interplanetaryFlight: InterplanetaryFlightState = createInterplanetaryFlightState();
+  private interplanetaryAutoLandOnArrival: boolean = false;
+  private lastPublishedInterplanetaryPct: number = -1;
   private surfaceCamYaw: number = Math.PI;
   private surfaceCamPitch: number = 0.44;
   private mouselookLastActiveTimeMs: number = -100000;
@@ -3813,6 +3826,9 @@ export class PlayStyleManager {
       pIn.isCapytorioContext = true;
       pIn.isHemisphereSlewing = false;
       pIn.idleLookMs = 0;
+      pIn.atmospherePressureHpa = getCapytorioPlanetOrbitSpec(
+        this.activeCapytorioPlanetId
+      ).pressureHpa;
       stepOrbitalAndReentryPhysics(this.orbitalNavState, pIn, dt);
       AudioService.updateReentryAudio(
         this.orbitalNavState.reentryHeat01,
@@ -4001,7 +4017,14 @@ export class PlayStyleManager {
     );
   }
 
+  public getActiveCapytorioPlanetId(): CapytorioPlanetId {
+    return this.activeCapytorioPlanetId;
+  }
+
   public getCurrentPlanetHemisphere(): PlanetHemisphereId {
+    if (this.activeCapytorioPlanetId !== 'nauvis') {
+      return 'capytorio';
+    }
     if (this.autoLandAtForestPending) {
       return this.autoLandTargetMode === 'sanctuary' ? 'forest' : 'capytorio';
     }
@@ -4009,11 +4032,116 @@ export class PlayStyleManager {
   }
 
   /**
-   * Smoothly orbits the UFO 180 degrees around Capy-Earth to the opposite hemisphere
+   * Switches the active Capytorio planetary surface (terrain kernel, multi-surface simulation,
+   * orbital globe textures, Rayleigh atmosphere & clouds) to any of the 5 Space Age planets.
+   */
+  public applyActiveCapytorioPlanetSurface(planetId: CapytorioPlanetId): void {
+    const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+    this.activeCapytorioPlanetId = safePlanet;
+    this.lastSyncedNauvisPlanetRev = -1;
+    this.seamlessUniverse?.setFocusedCapytorioPlanet(safePlanet);
+    if (this.capytorioController) {
+      this.capytorioController.switchCapytorioPlanetSurface(safePlanet);
+    } else {
+      void this.ensureCapytorioLoaded().then(() => {
+        if (!this.disposed && this.activeCapytorioPlanetId === safePlanet) {
+          this.capytorioController?.switchCapytorioPlanetSurface(safePlanet);
+          this.syncCapytorioOrbitalPyramidToGlobe(this.heroLocalPos.x, this.heroLocalPos.z);
+        }
+      });
+    }
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+  }
+
+  /**
+   * Launches the UFO (if on the ground) and flies a smooth 3-phase interplanetary transfer arc
+   * across the CapySol solar system into stable orbital capture around any of the 5 Space Age
+   * planets (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`).
+   */
+  public flyToCapytorioPlanet(
+    targetPlanetId: CapytorioPlanetId,
+    options?: { autoLand?: boolean }
+  ): void {
+    if (this.disposed) return;
+    const target: CapytorioPlanetId = isCapytorioPlanetId(targetPlanetId)
+      ? targetPlanetId
+      : 'nauvis';
+    const autoLand = options?.autoLand === true;
+    const spec = getCapytorioPlanetOrbitSpec(target);
+
+    // Ensure Capytorio runtime + terrain worker are warm so all 5 planet globes stream live
+    void this.ensureCapytorioLoaded().then(() => {
+      if (!this.disposed && this.capytorioRenderer) {
+        this.capytorioRenderer.planetarySurfaceLayer.requestPlanetMapForPlanet(target, true, false);
+      }
+    });
+
+    if (!this.seamlessZoomActive) {
+      this.launchIntoCosmos(UFO_ORBIT_TARGET_LOG_METERS, 'capytorio');
+    }
+
+    this.autoLandAtForestPending = false;
+    this.autoZoomDirection = 0;
+    this.cruiseVelocityLogPerSec = 0;
+    this.targetCruiseVelocityLogPerSec = 0;
+    this.launchedFromSurfaceOrbit = true;
+    this.lastLaunchSourceMode = 'capytorio';
+    this.orbitalHemisphereSlewTargetYaw = null;
+    this.orbitalAscentFromSurfaceActive = false;
+
+    // Already orbiting the target planet: settle neatly into orbital view (or land immediately)
+    if (target === this.activeCapytorioPlanetId && !this.interplanetaryFlight.active) {
+      this.interplanetaryAutoLandOnArrival = false;
+      this.seamlessUniverse.setInterplanetarySolarFocus(target, target, 1.0, false);
+      this.seamlessUniverse.setFocusedCapytorioPlanet(target);
+      this.capytorioRenderer?.planetarySurfaceLayer.requestPlanetMapForPlanet(target, true, false);
+      if (autoLand) {
+        this.engageCapytorioLanding({ rapidFromUniverse: false });
+        return;
+      }
+      this.targetLogScaleMeters = INTERPLANETARY_ARRIVAL_ORBIT_LOG;
+      if (target === 'nauvis' && resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw) === 'forest') {
+        this.orbitalHemisphereSlewTargetYaw = PLANET_HEMISPHERE_YAW_CAPYTORIO;
+      }
+      AudioService.playUiClick('select');
+      this.callbacks.onModeNotification?.(
+        `Orbiting ${spec.name} · ${spec.gravityMps2} m/s² · ${spec.solarPowerPct}% solar`
+      );
+      this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+      return;
+    }
+
+    // Begin smooth interplanetary departure -> heliocentric cruise -> orbital capture
+    const fromPlanet = this.activeCapytorioPlanetId;
+    this.interplanetaryAutoLandOnArrival = autoLand;
+    this.lastPublishedInterplanetaryPct = -1;
+    startInterplanetaryTransfer(
+      this.interplanetaryFlight,
+      fromPlanet,
+      target,
+      this.currentLogScaleMeters,
+      INTERPLANETARY_ARRIVAL_ORBIT_LOG
+    );
+    this.seamlessUniverse.setInterplanetarySolarFocus(fromPlanet, target, 0.0, true);
+    this.capytorioRenderer?.planetarySurfaceLayer.requestPlanetMapForPlanet(target, true, false);
+    AudioService.playCosmicWarp(1.32);
+    this.callbacks.onModeNotification?.(
+      `Transfer burn: ${getCapytorioPlanetOrbitSpec(fromPlanet).name} -> ${spec.name} (${spec.semiMajorAu.toFixed(2)} AU)`
+    );
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+  }
+
+  /**
+   * Smoothly orbits the UFO 180 degrees around Nauvis to the opposite hemisphere
    * (Capytorio Industrial Continent <-> Forest World Sanctuary).
    */
   public orbitToPlanetHemisphere(target: PlanetHemisphereId): void {
     if (this.disposed) return;
+    if (target === 'forest' && this.activeCapytorioPlanetId !== 'nauvis') {
+      // Forest World sits on Nauvis's far hemisphere — fly back to Nauvis first
+      this.flyToCapytorioPlanet('nauvis', { autoLand: false });
+      return;
+    }
     if (!this.seamlessZoomActive) {
       this.launchIntoCosmos(
         UFO_ORBIT_TARGET_LOG_METERS,
@@ -4033,7 +4161,7 @@ export class PlayStyleManager {
     this.callbacks.onModeNotification?.(
       target === 'forest'
         ? 'Orbiting to far hemisphere · Forest World (22.5°N 138.0°W)'
-        : 'Orbiting to near hemisphere · Capytorio (22.5°N 42.0°E)'
+        : 'Orbiting to near hemisphere · Capytorio Nauvis (22.5°N 42.0°E)'
     );
     this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
   }
@@ -6754,7 +6882,26 @@ export class PlayStyleManager {
   public engageCapytorioLanding(options?: {
     rapidFromUniverse?: boolean;
     deployLandingPadOnTouchdown?: boolean;
+    planetId?: CapytorioPlanetId;
   }): void {
+    if (
+      options?.planetId &&
+      isCapytorioPlanetId(options.planetId) &&
+      options.planetId !== this.activeCapytorioPlanetId
+    ) {
+      this.flyToCapytorioPlanet(options.planetId, { autoLand: true });
+      return;
+    }
+    if (this.interplanetaryFlight.active) {
+      cancelInterplanetaryTransfer(this.interplanetaryFlight);
+      this.interplanetaryAutoLandOnArrival = false;
+      this.seamlessUniverse.setInterplanetarySolarFocus(
+        this.activeCapytorioPlanetId,
+        this.activeCapytorioPlanetId,
+        1.0,
+        false
+      );
+    }
     if (
       this.seamlessZoomActive &&
       this.autoLandAtForestPending &&
@@ -14576,7 +14723,49 @@ export class PlayStyleManager {
 
     const prevLogVal = this.currentLogScaleMeters;
 
-    if (this.continuousZoomHoldDir !== 0 && !this.autoLandAtForestPending) {
+    if (this.interplanetaryFlight.active) {
+      stepInterplanetaryTransfer(this.interplanetaryFlight, dt);
+      this.currentLogScaleMeters = this.interplanetaryFlight.currentLogScale;
+      this.targetLogScaleMeters = this.interplanetaryFlight.currentLogScale;
+      this.cruiseVelocityLogPerSec = 0;
+      this.targetCruiseVelocityLogPerSec = 0;
+      this.autoZoomDirection = 0;
+      this.seamlessUniverse.setInterplanetarySolarFocus(
+        this.interplanetaryFlight.fromPlanet,
+        this.interplanetaryFlight.toPlanet,
+        this.interplanetaryFlight.solarFocusT,
+        this.interplanetaryFlight.active
+      );
+      if (this.interplanetaryFlight.justSwappedPlanet) {
+        this.applyActiveCapytorioPlanetSurface(this.interplanetaryFlight.toPlanet);
+      }
+      const pct = Math.round(this.interplanetaryFlight.progress01 * 20) * 5;
+      if (pct !== this.lastPublishedInterplanetaryPct) {
+        this.lastPublishedInterplanetaryPct = pct;
+        this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+      }
+      if (this.interplanetaryFlight.justArrivedInOrbit) {
+        const arrivedId = this.interplanetaryFlight.toPlanet;
+        const arrivedSpec = getCapytorioPlanetOrbitSpec(arrivedId);
+        this.seamlessUniverse.setInterplanetarySolarFocus(arrivedId, arrivedId, 1.0, false);
+        this.seamlessUniverse.setFocusedCapytorioPlanet(arrivedId);
+        this.cosmicOrbitYaw = PLANET_HEMISPHERE_YAW_CAPYTORIO;
+        this.cosmicOrbitPitch = 0.36;
+        this.targetLogScaleMeters = INTERPLANETARY_ARRIVAL_ORBIT_LOG;
+        this.currentLogScaleMeters = INTERPLANETARY_ARRIVAL_ORBIT_LOG;
+        this.lastPublishedInterplanetaryPct = -1;
+        AudioService.playUiClick('select');
+        this.callbacks.onModeNotification?.(
+          `Orbital capture complete · ${arrivedSpec.name} (${arrivedSpec.gravityMps2} m/s² · ${arrivedSpec.solarPowerPct}% solar)`
+        );
+        this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+        if (this.interplanetaryAutoLandOnArrival) {
+          this.interplanetaryAutoLandOnArrival = false;
+          this.engageCapytorioLanding({ rapidFromUniverse: false });
+          return;
+        }
+      }
+    } else if (this.continuousZoomHoldDir !== 0 && !this.autoLandAtForestPending) {
       this.continuousZoomHoldElapsedSec += dt;
       const holdVel = computeContinuousSpaceZoomLogSpeed(
         this.continuousZoomHoldDir,
@@ -14618,7 +14807,7 @@ export class PlayStyleManager {
           this.surfaceCameraOrbitReturnMode === null &&
           nextLog < CAPYTORIO_ORBIT_HANDOFF_LOG_METERS
         ) {
-          const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+          const curHemisphere = this.getCurrentPlanetHemisphere();
           if (curHemisphere === 'forest') {
             if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
               this.continuousZoomHoldDir = 0;
@@ -14735,7 +14924,7 @@ export class PlayStyleManager {
               return;
             }
           } else {
-            const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+            const curHemisphere = this.getCurrentPlanetHemisphere();
             if (curHemisphere === 'forest') {
               this.engageForestLanding({ rapidFromUniverse: false });
             } else {
@@ -14787,7 +14976,7 @@ export class PlayStyleManager {
               return;
             }
           } else {
-            const curHemisphere = resolvePlanetHemisphereFromOrbitYaw(this.cosmicOrbitYaw);
+            const curHemisphere = this.getCurrentPlanetHemisphere();
             if (curHemisphere === 'forest') {
               this.engageForestLanding({ rapidFromUniverse: false });
             } else {
@@ -15047,6 +15236,9 @@ export class PlayStyleManager {
     pIn.isCapytorioContext = isCapytorioSurfaceFlight;
     pIn.isHemisphereSlewing = this.orbitalHemisphereSlewTargetYaw !== null;
     pIn.idleLookMs = idleLookMs;
+    pIn.atmospherePressureHpa = getCapytorioPlanetOrbitSpec(
+      this.activeCapytorioPlanetId
+    ).pressureHpa;
     stepOrbitalAndReentryPhysics(this.orbitalNavState, pIn, dt);
     AudioService.updateReentryAudio(
       this.orbitalNavState.reentryHeat01,
@@ -15758,11 +15950,27 @@ export class PlayStyleManager {
       orbitalSpeedKmS: +(this.orbitalNavState.orbitalSpeedMps / 1000).toFixed(2),
       reentryHeat01: +this.orbitalNavState.reentryHeat01.toFixed(3),
       reentryMach: +this.orbitalNavState.machNumber.toFixed(1),
+      orbitedPlanetId: this.activeCapytorioPlanetId,
+      orbitedPlanetName: getCapytorioPlanetOrbitSpec(this.activeCapytorioPlanetId).name,
+      interplanetaryTransferActive: this.interplanetaryFlight.active,
+      interplanetaryFromPlanetId: this.interplanetaryFlight.fromPlanet,
+      interplanetaryToPlanetId: this.interplanetaryFlight.toPlanet,
+      interplanetaryProgress01: +this.interplanetaryFlight.progress01.toFixed(3),
     };
   }
 
   public setSeamlessLogScale(nextLogMeters: number, immediate: boolean = false) {
     if (this.disposed) return;
+    if (this.interplanetaryFlight.active) {
+      cancelInterplanetaryTransfer(this.interplanetaryFlight);
+      this.interplanetaryAutoLandOnArrival = false;
+      this.seamlessUniverse.setInterplanetarySolarFocus(
+        this.activeCapytorioPlanetId,
+        this.activeCapytorioPlanetId,
+        1.0,
+        false
+      );
+    }
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
     }
@@ -16015,7 +16223,8 @@ export class PlayStyleManager {
   private syncCapytorioOrbitalPyramidToGlobe(anchorWorldX: number, anchorWorldZ: number): void {
     if (!this.seamlessUniverse || !this.capytorioRenderer) return;
     const layer = this.capytorioRenderer.planetarySurfaceLayer;
-    const bakedPlanetMap = layer.getBakedPlanetMap();
+    const activePlanet = this.activeCapytorioPlanetId;
+    const bakedPlanetMap = layer.getBakedPlanetMap(activePlanet);
     if (bakedPlanetMap && this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision) {
       this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
       this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
@@ -16023,7 +16232,8 @@ export class PlayStyleManager {
         bakedPlanetMap.width,
         bakedPlanetMap.height,
         bakedPlanetMap.avgColorHex,
-        bakedPlanetMap
+        bakedPlanetMap,
+        activePlanet
       );
     }
     const outerRing = layer.getOuterRingProjectionInfo();
@@ -16048,9 +16258,10 @@ export class PlayStyleManager {
   ): void {
     if (!this.seamlessUniverse || this.seamlessZoomActive) return;
     // Keep ground, regional & lower stratosphere zoom (up to 32 km altitude) 100% pure generated
-    // Factorio Nauvis clipmap rings + drifting patchy clouds; activate the exact 1:1 curved Nauvis
+    // Factorio clipmap rings + drifting patchy clouds; activate the exact 1:1 curved planetary
     // pyramid underneath Ring 5 starting at 32 km so it reaches full opacity cleanly before Ring 5 fades.
     const skyAlpha = 1.0 - smoothstep01(3.85, 4.95, pose.logAlt);
+    const pSpec = getCapytorioPlanetOrbitSpec(this.activeCapytorioPlanetId);
     if (pose.altitudeRadius <= 32_000) {
       if (this.capytorioPlanetFadeActive) {
         this.capytorioPlanetFadeActive = false;
@@ -16059,13 +16270,15 @@ export class PlayStyleManager {
           this.oceanMesh.visible = this.camera.position.x < 680;
         }
       }
-      this.setSkyDomeAlpha(skyAlpha);
-      if (this.worldEnv) {
+      this.setSkyDomeAlpha(this.activeCapytorioPlanetId === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
+      if (this.activeCapytorioPlanetId !== 'nauvis') {
+        _colorHelper.setHex(pSpec.skyHorizonHex);
+      } else if (this.worldEnv) {
         _colorHelper.copy(this.worldEnv.currentHorizonSkyColor);
       } else {
         _colorHelper.setHex(this.activeBiome?.skyHex ?? 0x38bdf8);
       }
-      _seamlessSkyColor.setHex(0x0b1a36);
+      _seamlessSkyColor.setHex(this.activeCapytorioPlanetId !== 'nauvis' ? pSpec.skyTopHex : 0x0b1a36);
       _colorHelper.lerp(_seamlessSkyColor, 1.0 - skyAlpha);
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(_colorHelper);

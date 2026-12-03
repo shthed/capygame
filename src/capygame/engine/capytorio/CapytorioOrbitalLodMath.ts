@@ -358,14 +358,20 @@ export function getCapytorioMachineProxyHeight(
   }
 }
 
-/** Shared daylight RGB palette (0..255 sRGB) for Factorio Nauvis resources in clipmap tiles */
+/** Shared daylight RGB palette (0..255 sRGB) for Factorio Base & Space Age resources in clipmap tiles */
 export const CAPYTORIO_ORE_CLIPMAP_RGB: readonly (readonly [number, number, number])[] = [
   [104, 154, 198], // 0: iron_ore (steel-slate blue)
   [214, 114, 58],  // 1: copper_ore (warm copper orange)
   [36, 38, 42],    // 2: coal (charcoal)
   [178, 166, 134], // 3: stone (warm limestone)
-  [74, 212, 108],  // 4: uranium_ore (luminous emerald)
-  [54, 28, 72],    // 5: crude_oil (deep violet-black)
+  [54, 28, 72],    // 4: crude_oil (deep violet-black)
+  [74, 212, 108],  // 5: uranium_ore (luminous emerald)
+  [226, 224, 214], // 6: calcite (chalk-ivory volcanic mineral)
+  [124, 98, 138],  // 7: tungsten_ore (dense dark violet-steel)
+  [234, 206, 46],  // 8: sulfuric_acid (bright sulfur yellow geyser)
+  [184, 138, 118], // 9: scrap (metallic fulgoran salvage)
+  [196, 224, 240], // 10: lithium_brine (pale icy silver-blue)
+  [44, 216, 156],  // 11: fluorine (vibrant emerald-teal vent)
 ];
 
 /** Shared daylight RGB palette (0..255 sRGB) for the 5 Nauvis tree species styles (1..5) */

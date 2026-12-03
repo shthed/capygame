@@ -1879,6 +1879,12 @@ export interface UniverseScaleTelemetry {
   orbitalSpeedKmS?: number;
   reentryHeat01?: number;
   reentryMach?: number;
+  orbitedPlanetId?: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  orbitedPlanetName?: string;
+  interplanetaryTransferActive?: boolean;
+  interplanetaryFromPlanetId?: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  interplanetaryToPlanetId?: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  interplanetaryProgress01?: number;
 }
 
 export function findNearestScaleBandIndex(logMeters: number): number {

@@ -1866,6 +1866,138 @@ test('Orbital UFO landing into Capytorio keeps PhysicsWorldBridge activeDistrict
   );
 });
 
+test('5-planet CapySol specs, 3-phase interplanetary UFO flight transfer & pressure-scaled atmospheric re-entry', async () => {
+  const {
+    CAPYTORIO_PLANET_IDS,
+    CAPYTORIO_SPACE_PLANET_SPECS,
+    INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+    createInterplanetaryFlightState,
+    createOrbitalNavigationState,
+    resolveCapytorioPlanetFromMarkerId,
+    startInterplanetaryTransfer,
+    stepInterplanetaryTransfer,
+    stepOrbitalAndReentryPhysics,
+  } = await import('./OrbitalFlightPhysics.ts');
+
+  // 1. All 5 Space Age planets have monotonically increasing AU orbits & marker resolution
+  assert.deepEqual([...CAPYTORIO_PLANET_IDS], ['vulcanus', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
+  let prevAu = 0;
+  for (const pid of CAPYTORIO_PLANET_IDS) {
+    const spec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
+    assert.ok(spec.semiMajorAu > prevAu, `${pid} semiMajorAu should increase outward from sun`);
+    prevAu = spec.semiMajorAu;
+    assert.equal(resolveCapytorioPlanetFromMarkerId(spec.solarMarkerId), pid);
+    assert.equal(spec.hasForestHemisphere, pid === 'nauvis');
+  }
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.lavaEmissiveStrength, 1.0);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.liquidKind, 'lava');
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.fulgora.liquidKind, 'heavy_oil');
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.aquilo.liquidKind, 'ammonia');
+
+  // 2. Interplanetary transfer progresses departure_burn -> heliocentric_cruise (midpoint swap) -> orbital_capture -> arrived
+  const transfer = createInterplanetaryFlightState();
+  startInterplanetaryTransfer(transfer, 'nauvis', 'vulcanus', 7.1, INTERPLANETARY_ARRIVAL_ORBIT_LOG);
+  assert.equal(transfer.active, true);
+  assert.equal(transfer.phase, 'departure_burn');
+  assert.equal(transfer.fromPlanet, 'nauvis');
+  assert.equal(transfer.toPlanet, 'vulcanus');
+
+  let sawDeparture = false;
+  let sawCruise = false;
+  let sawCapture = false;
+  let swapCount = 0;
+  let peakLog = 0;
+  let arrived = false;
+  for (let i = 0; i < 400; i++) {
+    stepInterplanetaryTransfer(transfer, 0.02);
+    peakLog = Math.max(peakLog, transfer.currentLogScale);
+    const phase: string = transfer.phase;
+    if (phase === 'departure_burn') sawDeparture = true;
+    if (phase === 'heliocentric_cruise') sawCruise = true;
+    if (phase === 'orbital_capture') sawCapture = true;
+    if (transfer.justSwappedPlanet) {
+      swapCount++;
+      assert.ok(
+        transfer.currentLogScale >= 11.0,
+        `Planet globe swap must happen high in heliocentric cruise (>= 11.0), got ${transfer.currentLogScale}`
+      );
+    }
+    if (transfer.justArrivedInOrbit) {
+      arrived = true;
+      break;
+    }
+  }
+  assert.equal(sawDeparture, true);
+  assert.equal(sawCruise, true);
+  assert.equal(sawCapture, true);
+  assert.equal(swapCount, 1, 'Planet surface swap must fire exactly once at midpoint');
+  assert.equal(arrived, true, 'Transfer must arrive in orbit');
+  assert.equal(transfer.active, false);
+  assert.equal(transfer.solarFocusT, 1.0);
+  assert.ok(peakLog >= 11.35, `Expected heliocentric cruise peak >= 11.35, got ${peakLog}`);
+  assert.ok(Math.abs(transfer.currentLogScale - INTERPLANETARY_ARRIVAL_ORBIT_LOG) < 1e-4);
+
+  // 3. Atmospheric re-entry convective heating & aerobraking drag scale physically with planet pressure (Vulcanus 4000 hPa > Aquilo 300 hPa)
+  const navVulcanus = createOrbitalNavigationState();
+  const navAquilo = createOrbitalNavigationState();
+  navVulcanus.orbitalSpeedMps = 7500;
+  navAquilo.orbitalSpeedMps = 7500;
+  let peakHeatVulcanus = 0;
+  let peakHeatAquilo = 0;
+  let peakDragVulcanus = 0;
+  let peakDragAquilo = 0;
+  for (let i = 0; i < 20; i++) {
+    stepOrbitalAndReentryPhysics(
+      navVulcanus,
+      {
+        logScaleMeters: 4.94,
+        altitudeMeters: 88_000,
+        verticalSpeedMps: -2200,
+        steerX: 0,
+        steerZ: 0,
+        isOrbitalAscent: false,
+        isAutoLanding: true,
+        isPlanetaryOrbit: true,
+        isCapytorioContext: true,
+        isHemisphereSlewing: false,
+        idleLookMs: 1000,
+        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.pressureHpa,
+      },
+      0.05
+    );
+    stepOrbitalAndReentryPhysics(
+      navAquilo,
+      {
+        logScaleMeters: 4.94,
+        altitudeMeters: 88_000,
+        verticalSpeedMps: -2200,
+        steerX: 0,
+        steerZ: 0,
+        isOrbitalAscent: false,
+        isAutoLanding: true,
+        isPlanetaryOrbit: true,
+        isCapytorioContext: true,
+        isHemisphereSlewing: false,
+        idleLookMs: 1000,
+        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.aquilo.pressureHpa,
+      },
+      0.05
+    );
+    peakHeatVulcanus = Math.max(peakHeatVulcanus, navVulcanus.reentryHeat01);
+    peakHeatAquilo = Math.max(peakHeatAquilo, navAquilo.reentryHeat01);
+    peakDragVulcanus = Math.max(peakDragVulcanus, navVulcanus.aerobrakeDrag01);
+    peakDragAquilo = Math.max(peakDragAquilo, navAquilo.aerobrakeDrag01);
+  }
+  assert.ok(
+    peakHeatVulcanus > peakHeatAquilo + 0.15,
+    `Dense Vulcanus (4000 hPa) must heat more intensely than thin Aquilo (300 hPa): vulcanus=${peakHeatVulcanus.toFixed(3)}, aquilo=${peakHeatAquilo.toFixed(3)}`
+  );
+  assert.ok(
+    peakDragVulcanus > peakDragAquilo * 3.0,
+    `Dense Vulcanus (4000 hPa) must exert much stronger aerobraking drag than thin Aquilo (300 hPa): vulcanus=${peakDragVulcanus.toFixed(3)}, aquilo=${peakDragAquilo.toFixed(3)}`
+  );
+});
+
 
 
 

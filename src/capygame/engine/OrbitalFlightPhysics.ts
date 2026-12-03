@@ -62,6 +62,395 @@ export interface OrbitalNavigationState {
   phase: OrbitalFlightPhaseLabel;
 }
 
+export type CapytorioPlanetId = 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+
+export const CAPYTORIO_PLANET_IDS: readonly CapytorioPlanetId[] = Object.freeze([
+  'vulcanus',
+  'nauvis',
+  'gleba',
+  'fulgora',
+  'aquilo',
+]);
+
+export type CapytorioLiquidKind = 'water' | 'lava' | 'marsh' | 'heavy_oil' | 'ammonia';
+
+export interface CapytorioPlanetOrbitSpec {
+  readonly id: CapytorioPlanetId;
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly subtitle: string;
+  readonly solarPlanetId: string;
+  readonly solarMarkerId: string;
+  readonly semiMajorAu: number;
+  readonly radiusKm: number;
+  readonly eccentricity: number;
+  readonly inclinationDeg: number;
+  readonly orbitSpeed: number;
+  readonly initialOrbitPhaseRad: number;
+  readonly gravityMps2: number;
+  readonly pressureHpa: number;
+  readonly solarPowerPct: number;
+  readonly dayNightCycleSec: number;
+  readonly colorHex: number;
+  readonly colorCss: string;
+  readonly atmoRayleighRgb: readonly [number, number, number];
+  readonly cloudSunRgb: readonly [number, number, number];
+  readonly cloudShadowRgb: readonly [number, number, number];
+  readonly cloudDensity: number;
+  readonly hazeDayHex: number;
+  readonly hazeHighHex: number;
+  readonly skyTopHex: number;
+  readonly skyHorizonHex: number;
+  readonly lavaEmissiveStrength: number;
+  readonly polarIceStrength: number;
+  readonly hasForestHemisphere: boolean;
+  readonly liquidKind: CapytorioLiquidKind;
+}
+
+export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
+  Record<CapytorioPlanetId, CapytorioPlanetOrbitSpec>
+> = Object.freeze({
+  vulcanus: Object.freeze({
+    id: 'vulcanus',
+    name: 'Vulcanus',
+    shortLabel: 'Vulcanus',
+    subtitle: '0.56 AU · Volcanic Forge · 400% Solar · Lava Oceans',
+    solarPlanetId: 'vulcanus',
+    solarMarkerId: 'marker_planet_vulcanus',
+    semiMajorAu: 0.56,
+    radiusKm: 6120,
+    eccentricity: 0.042,
+    inclinationDeg: 2.6,
+    orbitSpeed: 1.32,
+    initialOrbitPhaseRad: 0.92,
+    gravityMps2: 40,
+    pressureHpa: 4000,
+    solarPowerPct: 400,
+    dayNightCycleSec: 90,
+    colorHex: 0xf97316,
+    colorCss: '#f97316',
+    atmoRayleighRgb: [1.0, 0.44, 0.14] as const,
+    cloudSunRgb: [0.96, 0.72, 0.54] as const,
+    cloudShadowRgb: [0.34, 0.20, 0.16] as const,
+    cloudDensity: 0.52,
+    hazeDayHex: 0xd97736,
+    hazeHighHex: 0x7c2d12,
+    skyTopHex: 0x431407,
+    skyHorizonHex: 0xea580c,
+    lavaEmissiveStrength: 1.0,
+    polarIceStrength: 0.0,
+    hasForestHemisphere: false,
+    liquidKind: 'lava',
+  }),
+  nauvis: Object.freeze({
+    id: 'nauvis',
+    name: 'Nauvis',
+    shortLabel: 'Nauvis',
+    subtitle: '1.00 AU · Temperate Home World · Forest & Factory',
+    solarPlanetId: 'capy_earth',
+    solarMarkerId: 'marker_planet_capy_earth',
+    semiMajorAu: 1.0,
+    radiusKm: 6371,
+    eccentricity: 0.017,
+    inclinationDeg: 0.0,
+    orbitSpeed: 0.85,
+    initialOrbitPhaseRad: 2.33,
+    gravityMps2: 10,
+    pressureHpa: 1000,
+    solarPowerPct: 100,
+    dayNightCycleSec: 420,
+    colorHex: 0x34d399,
+    colorCss: '#34d399',
+    atmoRayleighRgb: [0.2, 0.6, 1.0] as const,
+    cloudSunRgb: [1.0, 0.99, 0.97] as const,
+    cloudShadowRgb: [0.76, 0.84, 0.94] as const,
+    cloudDensity: 0.46,
+    hazeDayHex: 0x88c9f2,
+    hazeHighHex: 0x4682c8,
+    skyTopHex: 0x1e60a8,
+    skyHorizonHex: 0x93d4f8,
+    lavaEmissiveStrength: 0.0,
+    polarIceStrength: 1.0,
+    hasForestHemisphere: true,
+    liquidKind: 'water',
+  }),
+  gleba: Object.freeze({
+    id: 'gleba',
+    name: 'Gleba',
+    shortLabel: 'Gleba',
+    subtitle: '1.88 AU · Bioluminescent Marsh · Living Wetlands',
+    solarPlanetId: 'gleba',
+    solarMarkerId: 'marker_planet_gleba',
+    semiMajorAu: 1.88,
+    radiusKm: 6980,
+    eccentricity: 0.031,
+    inclinationDeg: 1.9,
+    orbitSpeed: 0.49,
+    initialOrbitPhaseRad: 3.65,
+    gravityMps2: 20,
+    pressureHpa: 2000,
+    solarPowerPct: 50,
+    dayNightCycleSec: 600,
+    colorHex: 0xa3e635,
+    colorCss: '#a3e635',
+    atmoRayleighRgb: [0.42, 0.88, 0.48] as const,
+    cloudSunRgb: [0.92, 0.98, 0.84] as const,
+    cloudShadowRgb: [0.40, 0.56, 0.42] as const,
+    cloudDensity: 0.64,
+    hazeDayHex: 0x86c97a,
+    hazeHighHex: 0x2d6a4f,
+    skyTopHex: 0x1b4332,
+    skyHorizonHex: 0x95d58c,
+    lavaEmissiveStrength: 0.0,
+    polarIceStrength: 0.0,
+    hasForestHemisphere: false,
+    liquidKind: 'marsh',
+  }),
+  fulgora: Object.freeze({
+    id: 'fulgora',
+    name: 'Fulgora',
+    shortLabel: 'Fulgora',
+    subtitle: '3.15 AU · Neon Lightning Ruins · Heavy Oil Seas',
+    solarPlanetId: 'fulgora',
+    solarMarkerId: 'marker_planet_fulgora',
+    semiMajorAu: 3.15,
+    radiusKm: 5480,
+    eccentricity: 0.064,
+    inclinationDeg: 4.1,
+    orbitSpeed: 0.36,
+    initialOrbitPhaseRad: 4.95,
+    gravityMps2: 8,
+    pressureHpa: 800,
+    solarPowerPct: 20,
+    dayNightCycleSec: 180,
+    colorHex: 0xc026d3,
+    colorCss: '#c026d3',
+    atmoRayleighRgb: [0.76, 0.34, 0.96] as const,
+    cloudSunRgb: [0.84, 0.66, 0.92] as const,
+    cloudShadowRgb: [0.24, 0.14, 0.34] as const,
+    cloudDensity: 0.56,
+    hazeDayHex: 0x8b5ca8,
+    hazeHighHex: 0x3b175e,
+    skyTopHex: 0x1e1038,
+    skyHorizonHex: 0x9b5de5,
+    lavaEmissiveStrength: 0.0,
+    polarIceStrength: 0.0,
+    hasForestHemisphere: false,
+    liquidKind: 'heavy_oil',
+  }),
+  aquilo: Object.freeze({
+    id: 'aquilo',
+    name: 'Aquilo',
+    shortLabel: 'Aquilo',
+    subtitle: '7.40 AU · Frozen Ammonia Ocean · -50 C Cryosphere',
+    solarPlanetId: 'aquilo',
+    solarMarkerId: 'marker_planet_aquilo',
+    semiMajorAu: 7.4,
+    radiusKm: 6620,
+    eccentricity: 0.048,
+    inclinationDeg: 3.2,
+    orbitSpeed: 0.21,
+    initialOrbitPhaseRad: 0.18,
+    gravityMps2: 15,
+    pressureHpa: 300,
+    solarPowerPct: 1,
+    dayNightCycleSec: 1200,
+    colorHex: 0x38bdf8,
+    colorCss: '#38bdf8',
+    atmoRayleighRgb: [0.42, 0.84, 1.0] as const,
+    cloudSunRgb: [0.88, 0.96, 1.0] as const,
+    cloudShadowRgb: [0.44, 0.62, 0.78] as const,
+    cloudDensity: 0.34,
+    hazeDayHex: 0x7dd3fc,
+    hazeHighHex: 0x1e3a5f,
+    skyTopHex: 0x0c1e38,
+    skyHorizonHex: 0x7dd3fc,
+    lavaEmissiveStrength: 0.0,
+    polarIceStrength: 0.35,
+    hasForestHemisphere: false,
+    liquidKind: 'ammonia',
+  }),
+});
+
+export function isCapytorioPlanetId(value: unknown): value is CapytorioPlanetId {
+  return (
+    value === 'nauvis' ||
+    value === 'vulcanus' ||
+    value === 'gleba' ||
+    value === 'fulgora' ||
+    value === 'aquilo'
+  );
+}
+
+export function getCapytorioPlanetOrbitSpec(planetId: string | null | undefined): CapytorioPlanetOrbitSpec {
+  if (isCapytorioPlanetId(planetId)) {
+    return CAPYTORIO_SPACE_PLANET_SPECS[planetId];
+  }
+  return CAPYTORIO_SPACE_PLANET_SPECS.nauvis;
+}
+
+export function resolveCapytorioPlanetFromMarkerId(markerId: string): CapytorioPlanetId | null {
+  for (let i = 0; i < CAPYTORIO_PLANET_IDS.length; i++) {
+    const id = CAPYTORIO_PLANET_IDS[i];
+    const spec = CAPYTORIO_SPACE_PLANET_SPECS[id];
+    if (markerId === spec.solarMarkerId || markerId === `marker_planet_${id}`) {
+      return id;
+    }
+  }
+  return null;
+}
+
+export type InterplanetaryTransferPhase =
+  | 'idle'
+  | 'departure_burn'
+  | 'heliocentric_cruise'
+  | 'orbital_capture';
+
+export interface InterplanetaryFlightState {
+  active: boolean;
+  phase: InterplanetaryTransferPhase;
+  fromPlanet: CapytorioPlanetId;
+  toPlanet: CapytorioPlanetId;
+  elapsedSec: number;
+  durationSec: number;
+  startLogScale: number;
+  cruiseLogScale: number;
+  arrivalLogScale: number;
+  currentLogScale: number;
+  /** Smooth 0..1 interpolation weight between origin and destination 3D solar-system positions */
+  solarFocusT: number;
+  /** True once the midpoint swap to the destination planet's close-up globe has fired */
+  swappedPlanetAtMidpoint: boolean;
+  /** One-shot flag true on the exact tick the midpoint swap occurs */
+  justSwappedPlanet: boolean;
+  /** One-shot flag true on the exact tick orbital capture finishes */
+  justArrivedInOrbit: boolean;
+  /** Normalized 0..1 overall trip progress */
+  progress01: number;
+}
+
+export const INTERPLANETARY_CRUISE_LOG_SCALE = 11.45;
+export const INTERPLANETARY_ARRIVAL_ORBIT_LOG = 7.1;
+
+export function createInterplanetaryFlightState(): InterplanetaryFlightState {
+  return {
+    active: false,
+    phase: 'idle',
+    fromPlanet: 'nauvis',
+    toPlanet: 'nauvis',
+    elapsedSec: 0,
+    durationSec: 4.2,
+    startLogScale: INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+    cruiseLogScale: INTERPLANETARY_CRUISE_LOG_SCALE,
+    arrivalLogScale: INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+    currentLogScale: INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+    solarFocusT: 1,
+    swappedPlanetAtMidpoint: false,
+    justSwappedPlanet: false,
+    justArrivedInOrbit: false,
+    progress01: 0,
+  };
+}
+
+export function startInterplanetaryTransfer(
+  state: InterplanetaryFlightState,
+  fromPlanet: CapytorioPlanetId,
+  toPlanet: CapytorioPlanetId,
+  startLogScale: number,
+  arrivalLogScale: number = INTERPLANETARY_ARRIVAL_ORBIT_LOG
+): void {
+  const fromAu = CAPYTORIO_SPACE_PLANET_SPECS[fromPlanet].semiMajorAu;
+  const toAu = CAPYTORIO_SPACE_PLANET_SPECS[toPlanet].semiMajorAu;
+  const deltaAu = Math.abs(toAu - fromAu);
+  // Crisp, exhilarating transfer duration scaled gently by interplanetary distance (3.6s .. 5.2s)
+  const duration = clamp(3.55 + Math.log1p(deltaAu) * 0.72, 3.55, 5.25);
+  const safeStartLog = Number.isFinite(startLogScale)
+    ? clamp(startLogScale, 4.5, 14.0)
+    : INTERPLANETARY_ARRIVAL_ORBIT_LOG;
+  // Peak cruise log scale scales slightly higher for outer-system transfers (Fulgora / Aquilo)
+  const cruiseLog = clamp(
+    Math.max(safeStartLog, INTERPLANETARY_CRUISE_LOG_SCALE + Math.log10(Math.max(1, Math.max(fromAu, toAu))) * 0.55),
+    11.35,
+    12.35
+  );
+
+  state.active = true;
+  state.phase = 'departure_burn';
+  state.fromPlanet = fromPlanet;
+  state.toPlanet = toPlanet;
+  state.elapsedSec = 0;
+  state.durationSec = duration;
+  state.startLogScale = safeStartLog;
+  state.cruiseLogScale = cruiseLog;
+  state.arrivalLogScale = clamp(arrivalLogScale, 5.8, 7.6);
+  state.currentLogScale = safeStartLog;
+  state.solarFocusT = 0;
+  state.swappedPlanetAtMidpoint = false;
+  state.justSwappedPlanet = false;
+  state.justArrivedInOrbit = false;
+  state.progress01 = 0;
+}
+
+export function cancelInterplanetaryTransfer(state: InterplanetaryFlightState): void {
+  state.active = false;
+  state.phase = 'idle';
+  state.justSwappedPlanet = false;
+  state.justArrivedInOrbit = false;
+}
+
+export function stepInterplanetaryTransfer(
+  state: InterplanetaryFlightState,
+  dt: number
+): InterplanetaryFlightState {
+  state.justSwappedPlanet = false;
+  state.justArrivedInOrbit = false;
+  if (!state.active) return state;
+
+  const safeDt = dt > 0 && Number.isFinite(dt) ? Math.min(dt, 0.1) : 0;
+  state.elapsedSec += safeDt;
+  const p = clamp01(state.elapsedSec / Math.max(0.5, state.durationSec));
+  state.progress01 = p;
+
+  if (p < 0.28) {
+    // Phase 1: Departure burn climbing cleanly out of origin gravity well to heliocentric cruise
+    state.phase = 'departure_burn';
+    const t = smoothstep01(0, 0.28, p);
+    state.currentLogScale = state.startLogScale + (state.cruiseLogScale - state.startLogScale) * t;
+    state.solarFocusT = smoothstep01(0.14, 0.78, p);
+  } else if (p < 0.72) {
+    // Phase 2: Heliocentric transfer arc across CapySol solar system
+    state.phase = 'heliocentric_cruise';
+    // Gentle parabolic apex arch during mid-cruise
+    const arcT = (p - 0.28) / 0.44;
+    const apexBoost = Math.sin(arcT * Math.PI) * 0.24;
+    state.currentLogScale = state.cruiseLogScale + apexBoost;
+    state.solarFocusT = smoothstep01(0.14, 0.78, p);
+    if (!state.swappedPlanetAtMidpoint && p >= 0.5) {
+      state.swappedPlanetAtMidpoint = true;
+      state.justSwappedPlanet = true;
+    }
+  } else {
+    // Phase 3: Orbital insertion & capture into destination planet's orbit
+    state.phase = 'orbital_capture';
+    if (!state.swappedPlanetAtMidpoint) {
+      state.swappedPlanetAtMidpoint = true;
+      state.justSwappedPlanet = true;
+    }
+    state.solarFocusT = smoothstep01(0.14, 0.78, p);
+    const t = smoothstep01(0.72, 1.0, p);
+    state.currentLogScale = state.cruiseLogScale + (state.arrivalLogScale - state.cruiseLogScale) * t;
+  }
+
+  if (p >= 1.0) {
+    state.active = false;
+    state.phase = 'idle';
+    state.currentLogScale = state.arrivalLogScale;
+    state.solarFocusT = 1.0;
+    state.justArrivedInOrbit = true;
+  }
+  return state;
+}
+
 export interface OrbitalPhysicsStepInput {
   /** Current logarithmic altitude/scale (`log10(meters)`) */
   logScaleMeters: number;
@@ -77,14 +466,16 @@ export interface OrbitalPhysicsStepInput {
   isOrbitalAscent: boolean;
   /** True when actively auto-landing toward a hemisphere pad */
   isAutoLanding: boolean;
-  /** True when orbiting freely around Capy-Earth (Capytorio or Forest UFO) */
+  /** True when orbiting freely around a CapySol planet (Capytorio or Forest UFO) */
   isPlanetaryOrbit: boolean;
-  /** True when flying over the Capytorio hemisphere */
+  /** True when flying over a Capytorio planet hemisphere */
   isCapytorioContext: boolean;
   /** True when an explicit hemisphere 180-deg slew is running */
   isHemisphereSlewing: boolean;
   /** Elapsed time since last manual pointer/mouselook drag (ms) */
   idleLookMs: number;
+  /** Optional planet atmospheric surface pressure in hPa (default 1000 hPa Nauvis) */
+  atmospherePressureHpa?: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -288,7 +679,11 @@ export function stepOrbitalAndReentryPhysics(
 
   // 3. Track physical orbital velocity & gravity-turn insertion spin-up
   const circularSpeedMps = input.isPlanetaryOrbit ? computeCircularOrbitalSpeedMps(logVal) : 0;
-  const rho = computeAtmosphereDensity01(altM);
+  const pressureScale =
+    typeof input.atmospherePressureHpa === 'number' && Number.isFinite(input.atmospherePressureHpa)
+      ? clamp(input.atmospherePressureHpa / 1000, 0.25, 2.2)
+      : 1.0;
+  const rho = clamp01(computeAtmosphereDensity01(altM) * pressureScale);
 
   if (altM >= REENTRY_KARMAN_ALT_M) {
     // In vacuum / planetary orbit: smoothly maintain Keplerian orbital speed
