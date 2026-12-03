@@ -6,12 +6,14 @@ import {
   Bug,
   Check,
   ChevronRight,
+  ClipboardCheck,
   Cpu,
   Droplets,
   ExternalLink,
   Factory,
   FileText,
   FlaskConical,
+  GitPullRequest,
   Globe,
   GraduationCap,
   Hammer,
@@ -55,6 +57,7 @@ import {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
   CAPYPEDIA_DOC_README_ENTRY_ID,
+  CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   FACTORIO_WIKI_BASE_URL,
   FACTORIOPEDIA_ONLINE_BASE_URL,
@@ -72,6 +75,11 @@ import {
   CAPYPEDIA_PROJECT_DOCS,
 } from '../engine/ProjectDocsCatalog';
 import {
+  getCachedPrPreviewPayload,
+  loadPrPreviewPayload,
+  type CapyGamePrPreviewPayload,
+} from '../engine/PrPreviewService';
+import {
   CAPYGAME_BUG_REPORT_URL,
   CAPYGAME_OTHER_TUTORIALS,
   CAPYGAME_OVERVIEW_COPY,
@@ -86,6 +94,7 @@ import {
 } from '../engine/FocusGuard';
 import { AudioService } from '../services/AudioService';
 import { CapypediaDocView, ProjectDocIcon } from './CapypediaDocView';
+import { CapypediaPrPreviewView } from './CapypediaPrPreviewView';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -198,6 +207,14 @@ const EntryIconView: React.FC<{
 }> = ({ icon, size, className = '' }) => {
   if (icon.kind === 'about') {
     return <Info style={{ width: size, height: size, color: icon.color }} className={className} />;
+  }
+  if (icon.kind === 'pr_preview') {
+    return (
+      <GitPullRequest
+        style={{ width: size, height: size, color: icon.color }}
+        className={className}
+      />
+    );
   }
   if (icon.kind === 'tutorials') {
     return (
@@ -326,10 +343,67 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   const [historyCursor, setHistoryCursor] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const releaseChannel = useMemo(() => resolveCapyGameReleaseChannel(), []);
+  const isPrPreviewRelease = releaseChannel.channel === 'preview';
+  const [prPreviewPayload, setPrPreviewPayload] = useState<CapyGamePrPreviewPayload | null>(() =>
+    isPrPreviewRelease ? getCachedPrPreviewPayload(releaseChannel) : null
+  );
+  const [isLoadingPrPreview, setIsLoadingPrPreview] = useState<boolean>(
+    () => isPrPreviewRelease && !getCachedPrPreviewPayload(releaseChannel)
+  );
+  const [isRefreshingPrPreview, setIsRefreshingPrPreview] = useState<boolean>(false);
+
+  // Fetch PR preview metadata (./pr-preview.json + silent GitHub freshness check) strictly on PR preview builds
+  useEffect(() => {
+    if (!isPrPreviewRelease) return;
+    let active = true;
+    const isViewingPrEntry = effectiveEntryId === CAPYPEDIA_PR_PREVIEW_ENTRY_ID;
+    if (!prPreviewPayload) {
+      setIsLoadingPrPreview(true);
+    }
+    void loadPrPreviewPayload(releaseChannel, {
+      checkLiveUpdate: isViewingPrEntry,
+    }).then((loaded) => {
+      if (!active) return;
+      if (loaded) setPrPreviewPayload(loaded);
+      setIsLoadingPrPreview(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isPrPreviewRelease, releaseChannel, effectiveEntryId]);
+
+  const handleRefreshPrPreview = () => {
+    if (!isPrPreviewRelease || isRefreshingPrPreview) return;
+    setIsRefreshingPrPreview(true);
+    void loadPrPreviewPayload(releaseChannel, { forceRefresh: true })
+      .then((loaded) => {
+        if (loaded) setPrPreviewPayload(loaded);
+      })
+      .finally(() => {
+        setIsRefreshingPrPreview(false);
+      });
+  };
+
   const catalogVersion = Math.max(luaCatalogInfo?.version ?? 0, localCatalogVersion);
   const catalog = useMemo(
-    () => buildCapytorioPediaCatalog(),
-    [catalogVersion]
+    () =>
+      buildCapytorioPediaCatalog(
+        isPrPreviewRelease
+          ? {
+              prPreview: {
+                prNumber: prPreviewPayload?.number ?? releaseChannel.prNumber,
+                badgeLabel: releaseChannel.badgeLabel ?? 'PR Preview',
+                branchLabel: releaseChannel.branchLabel,
+                versionLabel: formatAppVersionLabel(),
+                title: prPreviewPayload?.title ?? null,
+                body: prPreviewPayload?.body ?? null,
+                headBranch: prPreviewPayload?.headBranch ?? null,
+              },
+            }
+          : undefined
+      ),
+    [catalogVersion, isPrPreviewRelease, releaseChannel, prPreviewPayload]
   );
 
   // Push externally selected entryIds (e.g., new Alt+Left-Click or About -> Tutorials link) into history stack
@@ -920,37 +994,49 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         AudioService.playUiClick('tap');
                         jumpTo(CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 hover:text-sky-200 border border-sky-400/35 hover:border-sky-300/70 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 hover:text-sky-200 border border-sky-400/35 hover:border-sky-300/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
                     >
                       <span>{formatAppVersionLabel()}</span>
                     </button>
-                    {(() => {
-                      const channelInfo = resolveCapyGameReleaseChannel();
-                      const badge = channelInfo.badgeLabel;
-                      if (!badge) return null;
-                      const channelUrl = resolveCapyGameChannelUrl(channelInfo);
-                      return channelUrl ? (
-                        <a
-                          href={channelUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                    {releaseChannel.badgeLabel ? (
+                      isPrPreviewRelease ? (
+                        <button
+                          type="button"
                           data-testid="about-channel-badge"
-                          title={`Open ${channelInfo.branchLabel} on GitHub`}
-                          onClick={() => AudioService.playUiClick('tap')}
-                          className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/70 transition-colors cursor-pointer"
+                          title={`Open ${releaseChannel.badgeLabel} details & human testing instructions`}
+                          onClick={() => {
+                            AudioService.playUiClick('tap');
+                            jumpTo(CAPYPEDIA_PR_PREVIEW_ENTRY_ID);
+                          }}
+                          className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/75 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
                         >
-                          <span>{badge}</span>
-                          <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                        </a>
-                      ) : (
-                        <span
-                          data-testid="about-channel-badge"
-                          className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40"
-                        >
-                          {badge}
-                        </span>
-                      );
-                    })()}
+                          {releaseChannel.badgeLabel}
+                        </button>
+                      ) : (() => {
+                          const channelUrl = resolveCapyGameChannelUrl(releaseChannel);
+                          return channelUrl ? (
+                            <a
+                              href={channelUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="about-channel-badge"
+                              title={`Open ${releaseChannel.branchLabel} on GitHub`}
+                              onClick={() => AudioService.playUiClick('tap')}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                            >
+                              <span>{releaseChannel.badgeLabel}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <span
+                              data-testid="about-channel-badge"
+                              className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40"
+                            >
+                              {releaseChannel.badgeLabel}
+                            </span>
+                          );
+                        })()
+                    ) : null}
                   </div>
                   <p className="text-xs text-[#9aa0ac] mt-0.5">
                     {CAPYGAME_OVERVIEW_COPY.subtitle}
@@ -959,6 +1045,36 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               </div>
 
               <div data-testid="about-scroll-body" className="space-y-3.5">
+                {isPrPreviewRelease && (
+                  <button
+                    type="button"
+                    data-testid="about-open-pr-preview-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('tap');
+                      jumpTo(CAPYPEDIA_PR_PREVIEW_ENTRY_ID);
+                    }}
+                    className="w-full p-3 rounded-[2px] bg-[#1c1710] hover:bg-[#272015] border border-amber-400/50 hover:border-amber-300 text-left transition-colors cursor-pointer flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-[2px] bg-[#2a2013] border border-amber-400/50 flex items-center justify-center shrink-0">
+                        <ClipboardCheck className="w-5 h-5 text-emerald-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5 flex-wrap">
+                          <span>{releaseChannel.badgeLabel ?? 'PR Preview'} Testing Guide</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
+                            Human Testing
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#c7cdd9] leading-snug mt-0.5 truncate">
+                          {prPreviewPayload?.title || 'View PR summary and step-by-step testing instructions in-game.'}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-amber-300 shrink-0" />
+                  </button>
+                )}
+
                 {/* Overview & Quick Controls */}
                 <div className="p-3 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-2">
                   <p className="text-xs sm:text-[13px] text-[#e4e6eb] leading-relaxed">
@@ -1440,6 +1556,15 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 </div>
               );
             })()
+          ) : entry?.kind === 'pr_preview' ? (
+            <CapypediaPrPreviewView
+              channelInfo={releaseChannel}
+              payload={prPreviewPayload}
+              isLoading={isLoadingPrPreview}
+              isRefreshing={isRefreshingPrPreview}
+              onRefresh={handleRefreshPrPreview}
+              onNavigateEntry={jumpTo}
+            />
           ) : entry ? (
             <>
               {/* Live Tile Scan Context Bar (when Alt+Left-Clicked on the factory grid) */}

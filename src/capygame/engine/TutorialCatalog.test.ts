@@ -2,14 +2,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CAPYGAME_VERSION, formatAppVersionLabel } from '../config/appVersion';
+import {
+  CAPYGAME_VERSION,
+  formatAppVersionLabel,
+  resolveCapyGameGitHubRepo,
+  resolveCapyGamePrUrl,
+  resolveCapyGameReleaseChannel,
+} from '../config/appVersion';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
 } from './CapytorioPedia';
+import {
+  clearCheckedPrTestingSteps,
+  getCheckedPrTestingSteps,
+  loadPrPreviewPayload,
+  parsePrInlineMarkdown,
+  parsePrPreviewMarkdown,
+  resetPrPreviewCacheForTest,
+  toggleCheckedPrTestingStep,
+} from './PrPreviewService';
 import {
   CAPYGAME_BUG_REPORT_URL,
   CAPYGAME_OTHER_TUTORIALS,
@@ -659,7 +675,7 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
     'https://github.com/example-owner/capygame/blob/beta/README.md'
   );
 
-  // 2. Capypedia catalog includes all public project docs under 'docs' category right after Guide
+  // 2. Capypedia catalog includes all public project docs (including full CHANGELOG.md) under 'docs' category right after Guide
   const root = process.cwd();
   const catalog = buildCapytorioPediaCatalog();
   assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
@@ -693,6 +709,18 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
     assert.equal(entry?.category, 'docs');
     assert.equal(entry?.externalLinks, undefined, `Doc ${doc.id} should not attach Factorio Wiki links`);
   }
+
+  // Verify full CHANGELOG.md parses all release headings without truncation
+  const fullChangelogRaw = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  const parsedChangelog = parseProjectDocMarkdown(fullChangelogRaw);
+  const rawReleaseHeadings = fullChangelogRaw.match(/^## \[/gm) ?? [];
+  const parsedReleaseHeadings = parsedChangelog.headings.filter((h) => h.level === 2);
+  assert.ok(rawReleaseHeadings.length >= 20, 'CHANGELOG.md should contain full multi-release history');
+  assert.equal(
+    parsedReleaseHeadings.length,
+    rawReleaseHeadings.length,
+    'Capypedia Changelog parser must preserve every release heading from CHANGELOG.md without truncation'
+  );
 
   // Search matching for README & Changelog
   const changelogSearch = filterCapytorioPediaCatalog(catalog, {
@@ -759,7 +787,7 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   assert.ok(parsed.blocks.some((b) => b.kind === 'code' && b.code === 'npm run dev'));
   assert.ok(parsed.blocks.some((b) => b.kind === 'table' && b.rows.length === 1));
 
-  // 6. UI contract: clickable about-version-label, clickable about-channel-badge, and clickable error-channel-badge
+  // 6. UI contract: clickable about-version-label -> Changelog, clickable about-channel-badge, and clickable error-channel-badge
   const pediaViewSrc = fs.readFileSync(
     path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
     'utf8'
@@ -767,12 +795,12 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   assert.ok(
     pediaViewSrc.includes('data-testid="about-version-label"') &&
       pediaViewSrc.includes('jumpTo(CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID)'),
-    'CapytorioPediaView must wire about-version-label button to the Changelog entry'
+    'CapytorioPediaView must wire about-version-label button to the full Changelog entry'
   );
   assert.ok(
-    pediaViewSrc.includes('resolveCapyGameChannelUrl(channelInfo)') &&
+    pediaViewSrc.includes('resolveCapyGameChannelUrl(releaseChannel)') &&
       pediaViewSrc.includes('data-testid="about-channel-badge"'),
-    'CapytorioPediaView must render about-channel-badge as a clickable GitHub link'
+    'CapytorioPediaView must wire about-channel-badge to PR preview or clickable GitHub channel link'
   );
   assert.ok(
     pediaViewSrc.includes('data-testid="about-open-readme-btn"') &&
@@ -789,6 +817,248 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
     errorBoundarySrc.includes('resolveCapyGameChannelUrl(channelInfo)') &&
       errorBoundarySrc.includes('data-testid="error-channel-badge"'),
     'AppErrorBoundary must render error-channel-badge as a clickable GitHub link'
+  );
+});
+
+test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing markdown, loads snapshot+live updates, and replaces Live from GitHub with GitHub PR link', async () => {
+  // 1. Dynamic GitHub repo & PR URL resolution (zero hardcoded owner)
+  assert.deepEqual(
+    resolveCapyGameGitHubRepo('/capygame/pull/53/', 'https://example-owner.github.io', ''),
+    { owner: 'example-owner', repo: 'capygame' }
+  );
+  assert.deepEqual(
+    resolveCapyGameGitHubRepo('/', 'http://localhost:3000', '?capy_channel=preview&pr=53&pr_repo=my-org/my-repo'),
+    { owner: 'my-org', repo: 'my-repo' }
+  );
+  assert.equal(resolveCapyGameGitHubRepo('/', 'https://capyboop.com', ''), null);
+  assert.equal(
+    resolveCapyGamePrUrl(53, { owner: 'example-owner', repo: 'capygame' }),
+    'https://github.com/example-owner/capygame/pull/53'
+  );
+  assert.equal(resolveCapyGamePrUrl(null, { owner: 'example-owner', repo: 'capygame' }), null);
+
+  // 2. Markdown parsing lifts Human Testing & Summary, strips comments, preserves nested steps & safe links
+  const sampleBody = [
+    '**Live Preview:** [https://example-owner.github.io/capygame/pull/53/](https://example-owner.github.io/capygame/pull/53/)',
+    '<!-- internal comment -->',
+    '',
+    '## Summary',
+    '',
+    'Adds an **in-game** PR testing guide inside `Capypedia`.',
+    '',
+    '### Modified Files',
+    '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
+    '',
+    '## Human Testing',
+    '',
+    '1. Open **Capypedia** and click the `v1.50.0` or `PR #53` badge.',
+    '   - Verify the PR entry opens with the Human Testing section at the top.',
+    '   - Verify clicking [GitHub](https://github.com/example-owner/capygame/pull/53) and ignoring [Bad](javascript:alert(1)).',
+    '2. Check off step 1, close Capypedia, and reopen it to verify session progress persists.',
+    '',
+    '## Verification',
+    '',
+    '- `npm run lint` passed',
+  ].join('\n');
+
+  const parsed = parsePrPreviewMarkdown(sampleBody);
+  assert.equal(parsed.livePreviewUrl, 'https://example-owner.github.io/capygame/pull/53/');
+  assert.ok(parsed.humanTestingSection, 'Must extract ## Human Testing section');
+  assert.equal(parsed.humanTestingSection.heading, 'Human Testing');
+  assert.ok(parsed.summarySection, 'Must extract ## Summary section');
+  assert.equal(parsed.otherSections.length, 1);
+  assert.equal(parsed.otherSections[0].heading, 'Verification');
+  const testingList = parsed.humanTestingSection.blocks.find((b) => b.kind === 'list');
+  assert.ok(testingList && testingList.kind === 'list');
+  assert.equal(testingList.ordered, true);
+  assert.equal(testingList.items.length, 2);
+  assert.equal(testingList.items[0].subItems.length, 2);
+
+  // Safe inline markdown drops javascript: URLs back to plain text
+  const inlineTokens = parsePrInlineMarkdown(testingList.items[0].subItems[1].text);
+  assert.ok(
+    inlineTokens.some(
+      (t) => t.kind === 'link' && t.href === 'https://github.com/example-owner/capygame/pull/53'
+    )
+  );
+  assert.equal(
+    inlineTokens.some((t) => t.kind === 'link' && t.href.startsWith('javascript:')),
+    false,
+    'Inline markdown parser must never emit javascript: links'
+  );
+
+  // 3. Session checklist toggle & reset
+  resetPrPreviewCacheForTest();
+  assert.equal(getCheckedPrTestingSteps(53).size, 0);
+  toggleCheckedPrTestingStep(53, 'step-1');
+  assert.equal(getCheckedPrTestingSteps(53).has('step-1'), true);
+  toggleCheckedPrTestingStep(53, 'step-1');
+  assert.equal(getCheckedPrTestingSteps(53).has('step-1'), false);
+  toggleCheckedPrTestingStep(53, 'step-2');
+  clearCheckedPrTestingSteps(53);
+  assert.equal(getCheckedPrTestingSteps(53).size, 0);
+
+  // 4. Payload loader: returns null on stable, loads ./pr-preview.json on PR preview, upgrades from GitHub API when newer
+  const stableChannel = resolveCapyGameReleaseChannel('/capygame/', 'https://example-owner.github.io');
+  assert.equal(await loadPrPreviewPayload(stableChannel), null);
+
+  const prChannel = resolveCapyGameReleaseChannel('/capygame/pull/53/', 'https://example-owner.github.io');
+  let apiCalls = 0;
+  const mockFetch = (async (url: string | URL | Request) => {
+    const href = String(url);
+    if (href.includes('pr-preview.json')) {
+      return new Response(
+        JSON.stringify({
+          number: 53,
+          title: 'Snapshot PR title',
+          body: '## Human Testing\n\n1. Snapshot step.',
+          htmlUrl: 'https://github.com/example-owner/capygame/pull/53',
+          repoFullName: 'example-owner/capygame',
+          headBranch: 'feat/pr-preview',
+          baseBranch: 'main',
+          headSha: '1234567890abcdef',
+          draft: false,
+          updatedAt: '2026-12-03T01:00:00Z',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    apiCalls++;
+    return new Response(
+      JSON.stringify({
+        number: 53,
+        title: 'Updated live PR title',
+        body: '## Human Testing\n\n1. Updated live step.',
+        html_url: 'https://github.com/example-owner/capygame/pull/53',
+        head: { ref: 'feat/pr-preview', sha: 'fedcba0987654321' },
+        base: { ref: 'main' },
+        draft: false,
+        updated_at: '2026-12-03T02:00:00Z',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    resetPrPreviewCacheForTest();
+    const initial = await loadPrPreviewPayload(prChannel, {
+      fetchImpl: mockFetch,
+      repoRef: { owner: 'example-owner', repo: 'capygame' },
+    });
+    assert.ok(initial);
+    assert.equal(initial.source, 'build-snapshot');
+    assert.equal(initial.title, 'Snapshot PR title');
+    assert.equal(apiCalls, 0, 'Initial snapshot hit should not call GitHub API unless checking live updates');
+
+    const refreshed = await loadPrPreviewPayload(prChannel, {
+      fetchImpl: mockFetch,
+      repoRef: { owner: 'example-owner', repo: 'capygame' },
+      checkLiveUpdate: true,
+    });
+    assert.ok(refreshed);
+    assert.equal(refreshed.source, 'github-api');
+    assert.equal(refreshed.title, 'Updated live PR title');
+    assert.equal(apiCalls, 1);
+
+    // Offline fallback still preserves build-snapshot when GitHub API fails
+    resetPrPreviewCacheForTest();
+    const offlineFetch = (async (url: string | URL | Request) => {
+      if (String(url).includes('pr-preview.json')) {
+        return new Response(
+          JSON.stringify({
+            number: 53,
+            title: 'Offline Snapshot PR',
+            body: '## Human Testing\n\n1. Offline step.',
+            repoFullName: 'example-owner/capygame',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('rate limited', { status: 403 });
+    }) as typeof fetch;
+    const offlineRes = await loadPrPreviewPayload(prChannel, {
+      fetchImpl: offlineFetch,
+      repoRef: { owner: 'example-owner', repo: 'capygame' },
+      checkLiveUpdate: true,
+    });
+    assert.ok(offlineRes);
+    assert.equal(offlineRes.source, 'build-snapshot');
+    assert.equal(offlineRes.title, 'Offline Snapshot PR');
+  } finally {
+    resetPrPreviewCacheForTest();
+  }
+
+  // 5. Capypedia catalog includes PR entry at index 1 ONLY when prPreview is active (alongside full Docs/Changelog)
+  const defaultCatalog = buildCapytorioPediaCatalog();
+  assert.equal(
+    defaultCatalog.some((e) => e.id === CAPYPEDIA_PR_PREVIEW_ENTRY_ID),
+    false,
+    'Stable/default Capypedia catalog must omit PR preview entry'
+  );
+  const prCatalog = buildCapytorioPediaCatalog({
+    prPreview: {
+      prNumber: 53,
+      badgeLabel: 'PR #53',
+      branchLabel: 'PR #53 Preview',
+      versionLabel: formatAppVersionLabel(),
+      title: 'Add in-game PR testing guide',
+      body: sampleBody,
+      headBranch: 'feat/pr-preview',
+    },
+  });
+  assert.equal(prCatalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
+  assert.equal(prCatalog[1]?.id, CAPYPEDIA_PR_PREVIEW_ENTRY_ID);
+  assert.equal(prCatalog[1]?.kind, 'pr_preview');
+  assert.equal(prCatalog[1]?.category, 'guide');
+  assert.equal(prCatalog[1]?.title, 'PR #53');
+  assert.ok(prCatalog[1]?.searchText.includes('human testing'));
+  assert.ok(
+    prCatalog[0]?.relatedEntryIds?.some((rel) => rel.id === CAPYPEDIA_PR_PREVIEW_ENTRY_ID),
+    'About entry must link to PR preview entry on PR releases'
+  );
+  assert.equal(
+    getCapytorioPediaEntry(CAPYPEDIA_PR_PREVIEW_ENTRY_ID, prCatalog)?.id,
+    CAPYPEDIA_PR_PREVIEW_ENTRY_ID
+  );
+
+  // 6. UI contract: PR badge opens CAPYPEDIA_PR_PREVIEW_ENTRY_ID, "Live from GitHub" is replaced by clickable GitHub PR link, and Changelog is accessible from PR view
+  const root = process.cwd();
+  const pediaViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    'utf8'
+  );
+  const prViewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapypediaPrPreviewView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    pediaViewSrc.includes('jumpTo(CAPYPEDIA_PR_PREVIEW_ENTRY_ID)'),
+    'CapytorioPediaView must wire clickable PR badge to jumpTo(CAPYPEDIA_PR_PREVIEW_ENTRY_ID)'
+  );
+  assert.ok(
+    pediaViewSrc.includes('data-testid="about-open-pr-preview-btn"'),
+    'CapytorioPediaView About page must expose PR preview testing quick-open card on PR releases'
+  );
+  assert.equal(
+    prViewSrc.includes('Live from GitHub'),
+    false,
+    'CapypediaPrPreviewView must replace the static "Live from GitHub" badge with a clickable GitHub PR link'
+  );
+  assert.ok(
+    prViewSrc.includes('data-testid="pr-preview-github-link"') &&
+      prViewSrc.includes('href={prUrl}'),
+    'CapypediaPrPreviewView must render a clickable GitHub PR link'
+  );
+  assert.ok(
+    prViewSrc.includes('data-testid="pr-preview-open-changelog-btn"') &&
+      prViewSrc.includes('CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID'),
+    'CapypediaPrPreviewView must link version/Changelog controls directly to the full in-app Changelog'
+  );
+  assert.ok(
+    prViewSrc.includes('data-testid="capypedia-pr-preview-entry"') &&
+      prViewSrc.includes('data-testid="pr-preview-human-testing-section"') &&
+      prViewSrc.includes('data-testid="pr-preview-refresh-btn"'),
+    'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, and Refresh control'
   );
 });
 

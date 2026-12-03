@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.52.0';
+      : '1.53.0';
   } catch {
-    return '1.52.0';
+    return '1.53.0';
   }
 })();
 
@@ -131,9 +131,11 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsCatalog.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsLoader.ts') ||
+            norm.includes('/src/capygame/engine/PrPreviewService.ts') ||
             norm.includes('/src/capygame/engine/capytorio/FactorioDataSourceIndex.ts') ||
             norm.includes('/src/capygame/components/CapytorioPediaView.tsx') ||
-            norm.includes('/src/capygame/components/CapypediaDocView.tsx')
+            norm.includes('/src/capygame/components/CapypediaDocView.tsx') ||
+            norm.includes('/src/capygame/components/CapypediaPrPreviewView.tsx')
           ) {
             return 'feature-capytorio-pedia';
           }

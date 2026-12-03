@@ -46,6 +46,7 @@ import {
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
 } from './capytorio/CapytorioStateGuard';
 import {
@@ -66,12 +67,27 @@ export {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
   CAPYPEDIA_DOC_README_ENTRY_ID,
+  CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_PROJECT_DOCS,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   WUBE_FACTORIO_DATA_REPO_URL,
   WUBE_FACTORIO_DATA_TAG,
   resolveWubeFactorioDataUrl,
 };
+
+export interface CapytorioPediaPrPreviewDescriptor {
+  prNumber: number | null;
+  badgeLabel: string;
+  branchLabel: string;
+  versionLabel?: string | null;
+  title?: string | null;
+  body?: string | null;
+  headBranch?: string | null;
+}
+
+export interface BuildCapytorioPediaCatalogOptions {
+  prPreview?: CapytorioPediaPrPreviewDescriptor | null;
+}
 
 export type CapytorioPediaCategory =
   | 'guide'
@@ -90,6 +106,7 @@ export type CapytorioPediaCategory =
 
 export type CapytorioPediaIcon =
   | { kind: 'about'; color: string }
+  | { kind: 'pr_preview'; color: string }
   | { kind: 'tutorials'; color: string }
   | { kind: 'doc'; docKind: CapypediaProjectDocIconKind; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
@@ -126,7 +143,19 @@ export const FACTORIOPEDIA_ONLINE_BASE_URL = 'https://factoriopedia.lukasbach.co
 
 export interface CapytorioPediaEntry {
   id: string;
-  kind: 'about' | 'tutorials' | 'doc' | 'machine' | 'item' | 'fluid' | 'tech' | 'planet' | 'quality' | 'faction' | 'world';
+  kind:
+    | 'about'
+    | 'pr_preview'
+    | 'tutorials'
+    | 'doc'
+    | 'machine'
+    | 'item'
+    | 'fluid'
+    | 'tech'
+    | 'planet'
+    | 'quality'
+    | 'faction'
+    | 'world';
   title: string;
   shortName: string;
   subtitle: string;
@@ -722,7 +751,9 @@ function buildWorldEntries(allRecipes: CapytorioRecipeSpec[]): CapytorioPediaEnt
   ];
 }
 
-function buildGuideEntries(): CapytorioPediaEntry[] {
+function buildGuideEntries(
+  prPreview: CapytorioPediaPrPreviewDescriptor | null = null
+): CapytorioPediaEntry[] {
   const formatTutorialSearch = (list: typeof CAPYGAME_TUTORIALS) =>
     list
       .map(
@@ -735,7 +766,38 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
   const capygameTutorialSearchChunk = formatTutorialSearch(CAPYGAME_OTHER_TUTORIALS);
   const capytorioTutorialSearchChunk = formatTutorialSearch(CAPYTORIO_TUTORIALS);
 
-  return [
+  const aboutRelated: CapytorioPediaRelatedEntry[] = [];
+  if (prPreview) {
+    aboutRelated.push({
+      id: CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
+      label: `${prPreview.badgeLabel} Testing Guide`,
+      description: prPreview.title?.trim() || 'View PR summary and human testing instructions in-game',
+    });
+  }
+  aboutRelated.push(
+    {
+      id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+      label: 'Capytorio Tutorials',
+      description: 'Factory basics, Smart Starter Factory & Coal Power Autopilot',
+    },
+    {
+      id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
+      label: 'CapyGame Tutorials',
+      description: 'Infinite Zoom flight, Forest Games & Pilot Setup guides',
+    },
+    {
+      id: CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+      label: 'Changelog (Release History)',
+      description: 'Full chronological version history & release notes',
+    },
+    {
+      id: CAPYPEDIA_DOC_README_ENTRY_ID,
+      label: 'README (Project Overview)',
+      description: 'Modes, saves, credits, license & quick start',
+    }
+  );
+
+  const entries: CapytorioPediaEntry[] = [
     {
       id: CAPYPEDIA_ABOUT_ENTRY_ID,
       kind: 'about',
@@ -754,18 +816,7 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
         { label: 'Saves', value: '100% On-Device + Optional Drive' },
       ],
       icon: { kind: 'about', color: '#38bdf8' },
-      relatedEntryIds: [
-        {
-          id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
-          label: 'Capytorio Tutorials',
-          description: 'Factory basics, Smart Starter Factory & Coal Power Autopilot',
-        },
-        {
-          id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
-          label: 'CapyGame Tutorials',
-          description: 'Infinite Zoom flight, Forest Games & Pilot Setup guides',
-        },
-      ],
+      relatedEntryIds: aboutRelated,
       buildCost: [],
       producedByRecipes: [],
       usedInRecipes: [],
@@ -776,6 +827,61 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       techPrerequisites: [],
       searchText: `${CAPYPEDIA_ABOUT_ENTRY_ID} ${CAPYGAME_OVERVIEW_COPY.heading} ${CAPYGAME_OVERVIEW_COPY.subtitle} ${CAPYGAME_OVERVIEW_COPY.summary} ${CAPYGAME_OVERVIEW_COPY.controlsSummary} ${CAPYTORIO_ATTRIBUTION_COPY.heading} ${CAPYTORIO_ATTRIBUTION_COPY.tribute} ${CAPYTORIO_ATTRIBUTION_COPY.mapgenCredit} help overview controls credits attribution wube factorio frank hamand mapgen settings feedback bug report privacy terms version`.toLowerCase(),
     },
+  ];
+
+  if (prPreview) {
+    const prBadge = prPreview.badgeLabel.trim() || 'PR Preview';
+    const prSubtitle =
+      prPreview.title && prPreview.title.trim().length > 0
+        ? prPreview.title.trim()
+        : 'PR Release & Human Testing Instructions';
+    const prNumToken = prPreview.prNumber !== null ? `#${prPreview.prNumber} ${prPreview.prNumber}` : '';
+    entries.push({
+      id: CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
+      kind: 'pr_preview',
+      title: prBadge,
+      shortName: prBadge,
+      subtitle: prSubtitle,
+      category: 'guide',
+      categoryLabel: 'PR Preview',
+      status: 'live',
+      description:
+        'In-game pull request summary and step-by-step Human Testing instructions for this preview build.',
+      sourceSummary: prPreview.branchLabel || prBadge,
+      tips: [
+        'Check off Human Testing steps as you verify each scenario in-game.',
+        'Use Refresh to pull the latest PR description edits directly from GitHub.',
+      ],
+      stats: [
+        { label: 'Release', value: prPreview.versionLabel || prBadge },
+        { label: 'Channel', value: prPreview.branchLabel || prBadge },
+      ],
+      icon: { kind: 'pr_preview', color: '#f59e0b' },
+      relatedEntryIds: [
+        {
+          id: CAPYPEDIA_ABOUT_ENTRY_ID,
+          label: CAPYGAME_OVERVIEW_COPY.heading,
+          description: 'Overview, quick controls, credits, feedback & legal links',
+        },
+        {
+          id: CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
+          label: 'Changelog (Release History)',
+          description: 'Full chronological version history & release notes',
+        },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${CAPYPEDIA_PR_PREVIEW_ENTRY_ID} pr pull request preview release human testing instructions checklist verify qa ${prBadge} ${prPreview.branchLabel} ${prNumToken} ${prPreview.versionLabel ?? ''} ${prPreview.headBranch ?? ''} ${prSubtitle} ${(prPreview.body ?? '').slice(0, 4000)}`.toLowerCase(),
+    });
+  }
+
+  entries.push(
     {
       id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
       kind: 'tutorials',
@@ -863,8 +969,10 @@ function buildGuideEntries(): CapytorioPediaEntry[] {
       unlockedRecipesForTech: [],
       techPrerequisites: [],
       searchText: `${CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID} capytorio tutorials factory automation autopilot starter coal power plant boilers steam engines drills belts inserters ${capytorioTutorialSearchChunk}`.toLowerCase(),
-    },
-  ];
+    }
+  );
+
+  return entries;
 }
 
 function buildProjectDocEntries(): CapytorioPediaEntry[] {
@@ -923,7 +1031,9 @@ function buildProjectDocEntries(): CapytorioPediaEntry[] {
   }));
 }
 
-export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
+export function buildCapytorioPediaCatalog(
+  options?: BuildCapytorioPediaCatalogOptions
+): CapytorioPediaEntry[] {
   const entries: CapytorioPediaEntry[] = [];
   const seenIds = new Set<string>();
 
@@ -931,8 +1041,8 @@ export function buildCapytorioPediaCatalog(): CapytorioPediaEntry[] {
   const activeAllTechs = CAPYTORIO_ALL_TECHS.length > 0 ? CAPYTORIO_ALL_TECHS : CAPYTORIO_TECHS;
   const techLookup = ALL_TECH_BY_ID.size > 0 ? ALL_TECH_BY_ID : TECH_BY_ID;
 
-  // 0. Guide & Help Entries (About is default at index 0, Tutorials at index 1-2)
-  for (const guideEntry of buildGuideEntries()) {
+  // 0. Guide & Help Entries (About is default at index 0, optional PR Preview at index 1, Tutorials next)
+  for (const guideEntry of buildGuideEntries(options?.prPreview ?? null)) {
     entries.push(guideEntry);
     seenIds.add(guideEntry.id);
   }
@@ -1626,8 +1736,9 @@ function buildOrderIndexMap(ids: readonly string[]): ReadonlyMap<string, number>
 }
 
 const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap([
-  // Guide (pinned indices 0, 1, 2)
+  // Guide (pinned at top: About, optional PR Preview when on a PR build, Tutorials)
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   // Project Documentation (pinned right after Guide)

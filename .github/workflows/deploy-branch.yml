@@ -207,6 +207,66 @@ jobs:
           mkdir -p staging/web
           cp -r dist/* staging/web/
 
+      - name: Generate PR preview metadata
+        if: steps.target.outputs.skip != 'true' && steps.target.outputs.pr != ''
+        uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.target.outputs.pr }}
+          PREVIEW_URL: ${{ steps.target.outputs.preview_url }}
+          CHECKOUT_REF: ${{ steps.target.outputs.checkout_ref }}
+          PR_METADATA_PATH: staging/web/pr-preview.json
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const prNumber = Number(process.env.PR_NUMBER);
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              core.info('Skipping PR preview metadata generation (no numeric PR number).');
+              return;
+            }
+            const previewUrl = (process.env.PREVIEW_URL || '').trim();
+            const checkoutRef = (process.env.CHECKOUT_REF || '').trim();
+            const outPath = (process.env.PR_METADATA_PATH || 'staging/web/pr-preview.json').trim();
+
+            let pr = null;
+            try {
+              const { data } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: prNumber,
+              });
+              pr = data;
+            } catch (error) {
+              core.warning(`Failed to fetch PR #${prNumber} metadata via API: ${error.message}`);
+              pr = context.payload?.pull_request || null;
+            }
+
+            if (!pr) {
+              core.warning(`No PR payload available for #${prNumber}; skipping pr-preview.json.`);
+              return;
+            }
+
+            const metadata = {
+              number: pr.number || prNumber,
+              title: typeof pr.title === 'string' && pr.title.trim() ? pr.title.trim() : `PR #${prNumber}`,
+              body: typeof pr.body === 'string' ? pr.body : '',
+              htmlUrl:
+                typeof pr.html_url === 'string' && pr.html_url.trim()
+                  ? pr.html_url.trim()
+                  : `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/pull/${prNumber}`,
+              repoFullName: `${context.repo.owner}/${context.repo.repo}`,
+              headBranch: typeof pr.head?.ref === 'string' ? pr.head.ref : '',
+              baseBranch: typeof pr.base?.ref === 'string' ? pr.base.ref : '',
+              headSha: typeof pr.head?.sha === 'string' ? pr.head.sha : checkoutRef,
+              draft: Boolean(pr.draft),
+              updatedAt: typeof pr.updated_at === 'string' ? pr.updated_at : new Date().toISOString(),
+              previewUrl,
+            };
+
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+            core.info(`Wrote PR preview metadata for #${metadata.number} to ${outPath}.`);
+
       - name: Upload build artifacts
         if: steps.target.outputs.skip != 'true'
         uses: actions/upload-artifact@v7

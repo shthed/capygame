@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.53.0] - 2026-12-03 ([#61](https://github.com/shthed/capygame/pull/61))
+
+- Added a dedicated pull request preview entry inside Capypedia when playing a PR preview build, opening directly from the `PR #N` badge or top testing banner in About CapyGame. Testers can read the PR summary, follow a clickable `GitHub PR #N` link, jump to the full in-game Changelog, and check off Human Testing steps right inside the game with a Refresh button for live updates. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.52.0] - 2026-12-03 ([#62](https://github.com/shthed/capygame/pull/62))
 
 - Chopped trees in Capytorio now stay in the world as physical rolling logs instead of vanishing on harvest. Felled trees topple away from you, bounce across the meadow, roll when nudged or carried by belts, and shake loose collectible Fresh oranges onto the grass as they tumble. *(Est. ~1.5d by hand / ~20m AI)*
