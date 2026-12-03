@@ -12,14 +12,327 @@ import {
 import {
   MAX_ACTIVE_SAUSAGE_DOGS,
   MAX_SAUSAGE_DOG_KENNELS,
+  MAX_SAUSAGE_DOG_SPINE_NODES,
   SAUSAGE_DOG_KENNEL_SCALE,
   SAUSAGE_DOG_VISUAL_SCALE,
   type CapytorioSausageDogSystem,
 } from './CapytorioSausageDogSystem';
 
-const MAX_TORSO_SEGMENTS = MAX_ACTIVE_SAUSAGE_DOGS * 26;
 const MAX_CARRIED_ORANGES = MAX_ACTIVE_SAUSAGE_DOGS * 24;
 const MAX_TURRET_TRACERS = 24;
+
+/** Local unscaled torso tube radius matching the concentric chest and rump spheres for C1 seamless joins. */
+export const SAUSAGE_DOG_BODY_TUBE_RADIUS = 0.245;
+/** Local unscaled torso centerline height above ground matching chest and rump sphere centers. */
+export const SAUSAGE_DOG_BODY_CENTER_Y = 0.36;
+/** Cubic Hermite subdivisions per spine span for silky-smooth curvature around tight turns. */
+export const SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN = 4;
+/** Circular cross-section radial segments around the sausage body tube. */
+export const SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS = 12;
+export const SAUSAGE_DOG_TUBE_RING_VERTS = SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS + 1;
+export const SAUSAGE_DOG_TUBE_MAX_SPANS = MAX_SAUSAGE_DOG_SPINE_NODES - 1;
+export const SAUSAGE_DOG_TUBE_MAX_RINGS =
+  SAUSAGE_DOG_TUBE_MAX_SPANS * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN + 1;
+export const SAUSAGE_DOG_TUBE_MAX_VERTS =
+  SAUSAGE_DOG_TUBE_MAX_RINGS * SAUSAGE_DOG_TUBE_RING_VERTS;
+export const SAUSAGE_DOG_TUBE_MAX_INDICES =
+  SAUSAGE_DOG_TUBE_MAX_SPANS *
+  SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN *
+  SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS *
+  6;
+
+// Precomputed ring trig table and module-scoped scratch arrays (zero per-frame heap allocations)
+const _ringCos = new Float32Array(SAUSAGE_DOG_TUBE_RING_VERTS);
+const _ringSin = new Float32Array(SAUSAGE_DOG_TUBE_RING_VERTS);
+for (let s = 0; s < SAUSAGE_DOG_TUBE_RING_VERTS; s++) {
+  const phi = (s / SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS) * Math.PI * 2;
+  _ringCos[s] = Math.cos(phi);
+  _ringSin[s] = Math.sin(phi);
+}
+
+const _chordUx = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+const _chordUz = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+const _chordLen = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+const _tanX = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+const _tanZ = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+
+export interface SausageDogTubeResult {
+  ringCount: number;
+  indexCount: number;
+  headForwardYaw: number;
+  tailForwardYaw: number;
+}
+
+const _tubeResultScratch: SausageDogTubeResult = {
+  ringCount: 0,
+  indexCount: 0,
+  headForwardYaw: 0,
+  tailForwardYaw: 0,
+};
+
+/**
+ * Builds the fixed triangle index buffer for a pooled Sausage Dog body tube once at construction.
+ * Winding is verified outward for the right-handed frame `(right, up, forward)` along head -> tail.
+ */
+export function buildSausageDogTubeIndices(): Uint16Array {
+  const indices = new Uint16Array(SAUSAGE_DOG_TUBE_MAX_INDICES);
+  const ringVerts = SAUSAGE_DOG_TUBE_RING_VERTS;
+  const maxSegs = SAUSAGE_DOG_TUBE_MAX_SPANS * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN;
+  let ptr = 0;
+  for (let r = 0; r < maxSegs; r++) {
+    const row0 = r * ringVerts;
+    const row1 = (r + 1) * ringVerts;
+    for (let s = 0; s < SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS; s++) {
+      const a = row0 + s;
+      const b = row1 + s;
+      const c = row1 + s + 1;
+      const d = row0 + s + 1;
+      indices[ptr++] = a;
+      indices[ptr++] = d;
+      indices[ptr++] = b;
+      indices[ptr++] = d;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+    }
+  }
+  return indices;
+}
+
+/**
+ * Computes the smooth vertical walking ripple along the sausage body centerline,
+ * tapering to exactly `0` at both ends (`uTotal = 0` at chest, `uTotal = 1` at rump)
+ * so the tube stays flush with both spherical end hubs.
+ */
+export function evaluateSausageBodyBobY(
+  gaitPhase: number,
+  spanPos: number,
+  totalSpans: number,
+  dogScale: number
+): number {
+  if (totalSpans <= 0) return 0;
+  const uTotal = spanPos / totalSpans;
+  const endFade = Math.sin(uTotal * Math.PI);
+  return Math.sin(gaitPhase - spanPos * 0.55) * 0.032 * dogScale * endFade;
+}
+
+/**
+ * Writes a continuous, twist-free, C1-smooth cubic Hermite tubular Sausage Dog body
+ * directly into pre-allocated `positions` and `normals` Float32Arrays (zero heap allocations).
+ *
+ * Also fills `outNodeTangentsX` / `outNodeTangentsZ` (optional) with each spine node's
+ * unit head->tail tangent so carried oranges and caboose align identically with the body.
+ */
+export function updateSmoothSausageBodyTube(
+  spineX: Float32Array,
+  spineZ: Float32Array,
+  spineYaw: Float32Array,
+  nodeCount: number,
+  worldOriginX: number,
+  worldOriginZ: number,
+  baseCenterY: number,
+  tubeRadius: number,
+  gaitPhase: number,
+  dogScale: number,
+  positions: Float32Array,
+  normals: Float32Array,
+  outNodeTanX?: Float32Array,
+  outNodeTanZ?: Float32Array,
+  outResult: SausageDogTubeResult = _tubeResultScratch
+): SausageDogTubeResult {
+  const safeNodes = Math.min(MAX_SAUSAGE_DOG_SPINE_NODES, Math.max(0, nodeCount));
+  if (safeNodes < 2 || tubeRadius <= 1e-5) {
+    outResult.ringCount = 0;
+    outResult.indexCount = 0;
+    outResult.headForwardYaw = safeNodes > 0 ? spineYaw[0] : 0;
+    outResult.tailForwardYaw = safeNodes > 0 ? spineYaw[safeNodes - 1] : 0;
+    return outResult;
+  }
+
+  const spans = safeNodes - 1;
+  const fallbackHeadX = -Math.sin(spineYaw[0]);
+  const fallbackHeadZ = -Math.cos(spineYaw[0]);
+
+  // 1. Compute unit chord directions (head -> tail) and lengths across every spine span
+  for (let k = 0; k < spans; k++) {
+    const dx = spineX[k + 1] - spineX[k];
+    const dz = spineZ[k + 1] - spineZ[k];
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-4) {
+      _chordUx[k] = dx / len;
+      _chordUz[k] = dz / len;
+      _chordLen[k] = len;
+    } else if (k > 0) {
+      _chordUx[k] = _chordUx[k - 1];
+      _chordUz[k] = _chordUz[k - 1];
+      _chordLen[k] = 0;
+    } else {
+      _chordUx[k] = fallbackHeadX;
+      _chordUz[k] = fallbackHeadZ;
+      _chordLen[k] = 0;
+    }
+  }
+
+  // 2. Angle-bisector interior tangents (exact circumcircle tangent for uniform arcs)
+  for (let k = 1; k < spans; k++) {
+    const tx = _chordUx[k - 1] + _chordUx[k];
+    const tz = _chordUz[k - 1] + _chordUz[k];
+    const tLen = Math.hypot(tx, tz);
+    if (tLen > 1e-4) {
+      _tanX[k] = tx / tLen;
+      _tanZ[k] = tz / tLen;
+    } else {
+      _tanX[k] = _chordUx[k];
+      _tanZ[k] = _chordUz[k];
+    }
+  }
+
+  // Natural circular-arc boundary tangents at chest (node 0) and rump (node spans)
+  if (spans === 1) {
+    _tanX[0] = _chordUx[0];
+    _tanZ[0] = _chordUz[0];
+    _tanX[1] = _chordUx[0];
+    _tanZ[1] = _chordUz[0];
+  } else {
+    let sx0 = 2 * _chordUx[0] - _tanX[1];
+    let sz0 = 2 * _chordUz[0] - _tanZ[1];
+    const sLen0 = Math.hypot(sx0, sz0);
+    if (sLen0 > 1e-4 && (sx0 * _chordUx[0] + sz0 * _chordUz[0]) / sLen0 > 0.25) {
+      _tanX[0] = sx0 / sLen0;
+      _tanZ[0] = sz0 / sLen0;
+    } else {
+      _tanX[0] = _chordUx[0];
+      _tanZ[0] = _chordUz[0];
+    }
+
+    const lastSpan = spans - 1;
+    let sxE = 2 * _chordUx[lastSpan] - _tanX[lastSpan];
+    let szE = 2 * _chordUz[lastSpan] - _tanZ[lastSpan];
+    const sLenE = Math.hypot(sxE, szE);
+    if (sLenE > 1e-4 && (sxE * _chordUx[lastSpan] + szE * _chordUz[lastSpan]) / sLenE > 0.25) {
+      _tanX[spans] = sxE / sLenE;
+      _tanZ[spans] = szE / sLenE;
+    } else {
+      _tanX[spans] = _chordUx[lastSpan];
+      _tanZ[spans] = _chordUz[lastSpan];
+    }
+  }
+
+  if (outNodeTanX && outNodeTanZ) {
+    for (let k = 0; k < safeNodes; k++) {
+      outNodeTanX[k] = _tanX[k];
+      outNodeTanZ[k] = _tanZ[k];
+    }
+  }
+
+  // 3. Evaluate subdivided cubic Hermite rings and write positions + outward normals in-place
+  const subdivs = SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN;
+  const ringVerts = SAUSAGE_DOG_TUBE_RING_VERTS;
+  const totalRings = spans * subdivs + 1;
+  const bobScale = 0.032 * dogScale;
+  const piOverSpans = Math.PI / spans;
+
+  let ringIdx = 0;
+  for (let k = 0; k < spans; k++) {
+    const p0x = worldOriginX + spineX[k];
+    const p0z = worldOriginZ + spineZ[k];
+    const p1x = worldOriginX + spineX[k + 1];
+    const p1z = worldOriginZ + spineZ[k + 1];
+    const segLen = _chordLen[k];
+    const m0x = _tanX[k] * segLen;
+    const m0z = _tanZ[k] * segLen;
+    const m1x = _tanX[k + 1] * segLen;
+    const m1z = _tanZ[k + 1] * segLen;
+
+    const subEnd = k === spans - 1 ? subdivs : subdivs - 1;
+    for (let sub = 0; sub <= subEnd; sub++) {
+      const u = sub / subdivs;
+      const u2 = u * u;
+      const u3 = u2 * u;
+
+      // Cubic Hermite position along XZ centerline
+      const h00 = 2 * u3 - 3 * u2 + 1;
+      const h10 = u3 - 2 * u2 + u;
+      const h01 = -2 * u3 + 3 * u2;
+      const h11 = u3 - u2;
+      const cx = h00 * p0x + h10 * m0x + h01 * p1x + h11 * m1x;
+      const cz = h00 * p0z + h10 * m0z + h01 * p1z + h11 * m1z;
+
+      // Smooth vertical walking ripple and its analytical derivative wrt span parameter
+      const spanPos = k + u;
+      const phaseAngle = gaitPhase - spanPos * 0.55;
+      const fadeAngle = spanPos * piOverSpans;
+      const sinFade = Math.sin(fadeAngle);
+      const cosFade = Math.cos(fadeAngle);
+      const sinWave = Math.sin(phaseAngle);
+      const cosWave = Math.cos(phaseAngle);
+      const cy = baseCenterY + sinWave * bobScale * sinFade;
+      const dCyDu =
+        bobScale * (-0.55 * cosWave * sinFade + sinWave * piOverSpans * cosFade);
+
+      // Analytical Hermite tangent in XZ + Y
+      const dh00 = 6 * u2 - 6 * u;
+      const dh10 = 3 * u2 - 4 * u + 1;
+      const dh01 = -6 * u2 + 6 * u;
+      const dh11 = 3 * u2 - 2 * u;
+      let fx = dh00 * p0x + dh10 * m0x + dh01 * p1x + dh11 * m1x;
+      let fz = dh00 * p0z + dh10 * m0z + dh01 * p1z + dh11 * m1z;
+      let fy = dCyDu;
+
+      const xzLen = Math.hypot(fx, fz);
+      if (xzLen < 1e-4) {
+        fx = _tanX[k];
+        fz = _tanZ[k];
+        fy = 0;
+      }
+
+      const fLen = Math.hypot(fx, fy, fz);
+      fx /= fLen;
+      fy /= fLen;
+      fz /= fLen;
+
+      // Twist-free world-up orthonormal frame: right = normalize(worldUp x forward) = normalize(fz, 0, -fx)
+      let rx = fz;
+      let rz = -fx;
+      const rLen = Math.hypot(rx, rz);
+      if (rLen > 1e-5) {
+        rx /= rLen;
+        rz /= rLen;
+      } else {
+        rx = 1;
+        rz = 0;
+      }
+
+      // up = forward x right (since ry = 0: up = (fy*rz, fz*rx - fx*rz, -fy*rx))
+      const ux = fy * rz;
+      const uy = fz * rx - fx * rz;
+      const uz = -fy * rx;
+
+      const baseFloat = ringIdx * ringVerts * 3;
+      for (let s = 0; s < ringVerts; s++) {
+        const c = _ringCos[s];
+        const sn = _ringSin[s];
+        const nx = rx * c + ux * sn;
+        const ny = uy * sn;
+        const nz = rz * c + uz * sn;
+        const vOff = baseFloat + s * 3;
+        normals[vOff + 0] = nx;
+        normals[vOff + 1] = ny;
+        normals[vOff + 2] = nz;
+        positions[vOff + 0] = cx + nx * tubeRadius;
+        positions[vOff + 1] = cy + ny * tubeRadius;
+        positions[vOff + 2] = cz + nz * tubeRadius;
+      }
+
+      ringIdx++;
+    }
+  }
+
+  outResult.ringCount = totalRings;
+  outResult.indexCount = spans * subdivs * SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS * 6;
+  outResult.headForwardYaw = Math.atan2(-_tanX[0], -_tanZ[0]);
+  outResult.tailForwardYaw = Math.atan2(-_tanX[spans], -_tanZ[spans]);
+  return outResult;
+}
 
 interface PooledDogVisual {
   headGroup: THREE.Group;
@@ -28,6 +341,11 @@ interface PooledDogVisual {
   frontLegLeft: THREE.Mesh;
   frontLegRight: THREE.Mesh;
   alertHalo: THREE.Mesh;
+  bodyMesh: THREE.Mesh;
+  bodyPositions: Float32Array;
+  bodyNormals: Float32Array;
+  bodyPosAttr: THREE.BufferAttribute;
+  bodyNormAttr: THREE.BufferAttribute;
   cabooseGroup: THREE.Group;
   rearLegLeft: THREE.Mesh;
   rearLegRight: THREE.Mesh;
@@ -35,6 +353,8 @@ interface PooledDogVisual {
 }
 
 const _dummy = new THREE.Object3D();
+const _nodeTanXScratch = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
+const _nodeTanZScratch = new Float32Array(MAX_SAUSAGE_DOG_SPINE_NODES);
 
 export class CapytorioSausageDogRenderer {
   public readonly root = new THREE.Group();
@@ -43,7 +363,6 @@ export class CapytorioSausageDogRenderer {
   private readonly sharedMats: THREE.Material[] = [];
   private readonly kennelPool: THREE.Group[] = [];
   private readonly dogPool: PooledDogVisual[] = [];
-  private readonly torsoInstanced: THREE.InstancedMesh;
   private readonly carriedOrangeInstanced: THREE.InstancedMesh;
   private readonly carriedLeafInstanced: THREE.InstancedMesh;
   private readonly tracerLine: THREE.LineSegments;
@@ -134,7 +453,7 @@ export class CapytorioSausageDogRenderer {
       tracerMat
     );
 
-    // Shared geometries for Sausage Dog heads, limbs, segments, oranges, and Kennels
+    // Shared geometries for Sausage Dog heads, limbs, concentric chest/rump hubs, oranges, and Kennels
     const headGeo = new THREE.SphereGeometry(0.28, 10, 8);
     headGeo.scale(0.92, 0.92, 1.12);
     const snoutGeo = new THREE.CylinderGeometry(0.11, 0.16, 0.38, 8);
@@ -144,15 +463,10 @@ export class CapytorioSausageDogRenderer {
     const earGeo = new THREE.BoxGeometry(0.09, 0.32, 0.2);
     const collarGeo = new THREE.TorusGeometry(0.24, 0.048, 6, 12);
     const legGeo = new THREE.CapsuleGeometry(0.068, 0.16, 4, 6);
-    const chestGeo = new THREE.CapsuleGeometry(0.24, 0.32, 6, 8);
-    chestGeo.rotateX(Math.PI * 0.5);
+    // Concentric chest & rump spheres match SAUSAGE_DOG_BODY_TUBE_RADIUS (0.245) for exact C1 joins
+    const endHubGeo = new THREE.SphereGeometry(SAUSAGE_DOG_BODY_TUBE_RADIUS, 12, 10);
     const alertGeo = new THREE.OctahedronGeometry(0.14, 0);
-    const rumpGeo = new THREE.SphereGeometry(0.25, 9, 7);
-    rumpGeo.scale(0.96, 0.92, 1.08);
     const tailGeo = new THREE.CapsuleGeometry(0.045, 0.24, 4, 6);
-
-    const torsoGeo = new THREE.CapsuleGeometry(0.245, 0.44, 6, 10);
-    torsoGeo.rotateX(Math.PI * 0.5);
 
     const orangeGeo = new THREE.SphereGeometry(0.22, 8, 6);
     orangeGeo.scale(1.04, 0.92, 1.02);
@@ -173,11 +487,9 @@ export class CapytorioSausageDogRenderer {
       earGeo,
       collarGeo,
       legGeo,
-      chestGeo,
+      endHubGeo,
       alertGeo,
-      rumpGeo,
       tailGeo,
-      torsoGeo,
       orangeGeo,
       leafGeo,
       kBaseGeo,
@@ -186,16 +498,10 @@ export class CapytorioSausageDogRenderer {
       kCrestGeo
     );
 
-    // Instanced sausage torso segments
-    this.torsoInstanced = new THREE.InstancedMesh(torsoGeo, furMat, MAX_TORSO_SEGMENTS);
-    this.torsoInstanced.frustumCulled = false;
-    this.torsoInstanced.count = 0;
-    this.torsoInstanced.castShadow = true;
-    this.torsoInstanced.receiveShadow = true;
-    this.torsoInstanced.userData.ignoreCameraFade = true;
-    this.root.add(this.torsoInstanced);
+    // Shared static index buffer reused across all pooled continuous Sausage Dog tube geometries
+    const sharedTubeIndexAttr = new THREE.BufferAttribute(buildSausageDogTubeIndices(), 1);
 
-    // Instanced carried oranges perched on Sausage Dog backs
+    // Instanced carried oranges perched smoothly along Sausage Dog backs
     this.carriedOrangeInstanced = new THREE.InstancedMesh(
       orangeGeo,
       orangeMat,
@@ -242,15 +548,17 @@ export class CapytorioSausageDogRenderer {
       this.kennelPool.push(g);
     }
 
-    // Pool Sausage Dog heads & cabooses
+    // Pool Sausage Dog heads, continuous smooth tubular bodies, and cabooses
     for (let i = 0; i < MAX_ACTIVE_SAUSAGE_DOGS; i++) {
       const headGroup = new THREE.Group();
       headGroup.visible = false;
       headGroup.userData.ignoreCameraFade = true;
 
-      const chest = new THREE.Mesh(chestGeo, furMat);
-      chest.position.set(0, 0.36, -0.08);
+      // Spherical chest hub centered right on spine[0] so head rotation never detaches the torso
+      const chest = new THREE.Mesh(endHubGeo, furMat);
+      chest.position.set(0, SAUSAGE_DOG_BODY_CENTER_Y, 0);
       chest.castShadow = true;
+      chest.receiveShadow = true;
       headGroup.add(chest);
 
       const collar = new THREE.Mesh(collarGeo, collarMat);
@@ -302,14 +610,38 @@ export class CapytorioSausageDogRenderer {
 
       this.root.add(headGroup);
 
-      // Caboose / rump / rear legs / wagging tail
+      // Continuous smooth tubular sausage body mesh (pre-allocated dynamic Float32Arrays)
+      const bodyPositions = new Float32Array(SAUSAGE_DOG_TUBE_MAX_VERTS * 3);
+      const bodyNormals = new Float32Array(SAUSAGE_DOG_TUBE_MAX_VERTS * 3);
+      const bodyPosAttr = new THREE.BufferAttribute(bodyPositions, 3);
+      bodyPosAttr.setUsage(THREE.DynamicDrawUsage);
+      const bodyNormAttr = new THREE.BufferAttribute(bodyNormals, 3);
+      bodyNormAttr.setUsage(THREE.DynamicDrawUsage);
+
+      const bodyGeo = new THREE.BufferGeometry();
+      bodyGeo.setAttribute('position', bodyPosAttr);
+      bodyGeo.setAttribute('normal', bodyNormAttr);
+      bodyGeo.setIndex(sharedTubeIndexAttr);
+      bodyGeo.setDrawRange(0, 0);
+      this.sharedGeos.push(bodyGeo);
+
+      const bodyMesh = new THREE.Mesh(bodyGeo, furMat);
+      bodyMesh.visible = false;
+      bodyMesh.frustumCulled = false;
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      bodyMesh.userData.ignoreCameraFade = true;
+      this.root.add(bodyMesh);
+
+      // Caboose / concentric spherical rump / rear legs / wagging tail
       const cabooseGroup = new THREE.Group();
       cabooseGroup.visible = false;
       cabooseGroup.userData.ignoreCameraFade = true;
 
-      const rump = new THREE.Mesh(rumpGeo, furMat);
-      rump.position.set(0, 0.36, 0);
+      const rump = new THREE.Mesh(endHubGeo, furMat);
+      rump.position.set(0, SAUSAGE_DOG_BODY_CENTER_Y, 0);
       rump.castShadow = true;
+      rump.receiveShadow = true;
       cabooseGroup.add(rump);
 
       const rearLegLeft = new THREE.Mesh(legGeo, darkFurMat);
@@ -337,6 +669,11 @@ export class CapytorioSausageDogRenderer {
         frontLegLeft,
         frontLegRight,
         alertHalo,
+        bodyMesh,
+        bodyPositions,
+        bodyNormals,
+        bodyPosAttr,
+        bodyNormAttr,
         cabooseGroup,
         rearLegLeft,
         rearLegRight,
@@ -375,6 +712,7 @@ export class CapytorioSausageDogRenderer {
     const dogScale = SAUSAGE_DOG_VISUAL_SCALE * subPixelShrink;
     const kennelScale = SAUSAGE_DOG_KENNEL_SCALE * subPixelShrink;
     const carriedOrangeScale = 1.15 * subPixelShrink;
+    const bodyTubeRadius = SAUSAGE_DOG_BODY_TUBE_RADIUS * dogScale;
 
     // 1. Sync pooled Kennels
     let kennelVisIdx = 0;
@@ -400,9 +738,8 @@ export class CapytorioSausageDogRenderer {
       this.kennelPool[i].visible = false;
     }
 
-    // 2. Sync pooled Meadow Sausage Dogs + instanced torso segments + carried oranges
+    // 2. Sync pooled Meadow Sausage Dogs + continuous smooth tubular bodies + carried oranges
     let dogVisIdx = 0;
-    let torsoCount = 0;
     let orangeCount = 0;
 
     for (let i = 0; i < system.dogs.length && dogVisIdx < this.dogPool.length; i++) {
@@ -418,8 +755,40 @@ export class CapytorioSausageDogRenderer {
       const hopY = dog.hopHeight;
       const stride = Math.sin(dog.gaitPhase) * 0.55;
       const strideOpp = -stride;
+      const nodeCount = dog.activeSpineNodes;
+      const lastNode = nodeCount - 1;
+      const baseCenterY = hopY + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
 
-      // Head & front legs
+      // Update continuous smooth Hermite tubular sausage body mesh from chest to rump
+      const tubeRes = updateSmoothSausageBodyTube(
+        dog.spineX,
+        dog.spineZ,
+        dog.spineYaw,
+        nodeCount,
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        baseCenterY,
+        bodyTubeRadius,
+        dog.gaitPhase,
+        dogScale,
+        vis.bodyPositions,
+        vis.bodyNormals,
+        _nodeTanXScratch,
+        _nodeTanZScratch,
+        _tubeResultScratch
+      );
+
+      if (tubeRes.indexCount > 0) {
+        vis.bodyMesh.visible = true;
+        vis.bodyPosAttr.needsUpdate = true;
+        vis.bodyNormAttr.needsUpdate = true;
+        vis.bodyMesh.geometry.setDrawRange(0, tubeRes.indexCount);
+      } else {
+        vis.bodyMesh.visible = false;
+        vis.bodyMesh.geometry.setDrawRange(0, 0);
+      }
+
+      // Head & front legs (concentric chest sphere matches tube front ring seamlessly)
       vis.headGroup.visible = true;
       vis.headGroup.position.set(
         CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[0],
@@ -450,49 +819,40 @@ export class CapytorioSausageDogRenderer {
         vis.alertHalo.visible = false;
       }
 
-      // Intermediate sausage torso segments (nodes 1 .. activeSpineNodes - 2)
-      const lastNode = dog.activeSpineNodes - 1;
-      for (let n = 1; n < lastNode; n++) {
+      // Render carried fallen oranges centered directly along the smooth sausage back spine
+      const totalSpans = Math.max(1, lastNode);
+      const maxCarryNodes = Math.min(dog.carriedItems.length, Math.max(0, lastNode - 1));
+      for (let carriedIdx = 0; carriedIdx < maxCarryNodes; carriedIdx++) {
+        if (orangeCount >= MAX_CARRIED_ORANGES) break;
+        const n = carriedIdx + 1;
         const sx = CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[n];
         const sz = CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[n];
-        const syaw = dog.spineYaw[n];
-        const segBob = hopY + Math.sin(dog.gaitPhase - n * 0.55) * 0.04;
+        const segBobY = evaluateSausageBodyBobY(dog.gaitPhase, n, totalSpans, dogScale);
+        const syaw = Math.atan2(-_nodeTanXScratch[n], -_nodeTanZScratch[n]);
+        const backTopY = baseCenterY + segBobY + bodyTubeRadius;
 
-        if (torsoCount < MAX_TORSO_SEGMENTS) {
-          _dummy.position.set(sx, 0.36 * dogScale + segBob, sz);
-          _dummy.rotation.set(0, syaw, 0);
-          _dummy.scale.setScalar(dogScale);
-          _dummy.updateMatrix();
-          this.torsoInstanced.setMatrixAt(torsoCount++, _dummy.matrix);
-        }
+        _dummy.position.set(sx, backTopY + 0.17 * subPixelShrink, sz);
+        _dummy.rotation.set(0, syaw + carriedIdx * 0.7, 0);
+        _dummy.scale.setScalar(carriedOrangeScale);
+        _dummy.updateMatrix();
+        this.carriedOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
 
-        // Render carried fallen orange visibly perched right on top of this sausage back segment!
-        const carriedIdx = n - 1;
-        if (carriedIdx < dog.carriedItems.length && orangeCount < MAX_CARRIED_ORANGES) {
-          const backTopY = 0.605 * dogScale + segBob;
-          _dummy.position.set(sx, backTopY + 0.19 * subPixelShrink, sz);
-          _dummy.rotation.set(0, syaw + carriedIdx * 0.7, 0);
-          _dummy.scale.setScalar(carriedOrangeScale);
-          _dummy.updateMatrix();
-          this.carriedOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
-
-          _dummy.position.set(sx, backTopY + 0.42 * subPixelShrink, sz);
-          _dummy.rotation.set(0.15, syaw + 0.6, 0.2);
-          _dummy.scale.setScalar(carriedOrangeScale);
-          _dummy.updateMatrix();
-          this.carriedLeafInstanced.setMatrixAt(orangeCount, _dummy.matrix);
-          orangeCount++;
-        }
+        _dummy.position.set(sx, backTopY + 0.40 * subPixelShrink, sz);
+        _dummy.rotation.set(0.15, syaw + 0.6, 0.2);
+        _dummy.scale.setScalar(carriedOrangeScale);
+        _dummy.updateMatrix();
+        this.carriedLeafInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+        orangeCount++;
       }
 
-      // Caboose / rear legs / wagging tail
+      // Caboose / concentric spherical rump / rear legs / wagging tail aligned to exact tail tangent
       vis.cabooseGroup.visible = true;
       vis.cabooseGroup.position.set(
         CAPYTORIO_WORLD_ORIGIN_X + dog.spineX[lastNode],
         hopY,
         CAPYTORIO_WORLD_ORIGIN_Z + dog.spineZ[lastNode]
       );
-      vis.cabooseGroup.rotation.set(0, dog.spineYaw[lastNode], 0);
+      vis.cabooseGroup.rotation.set(0, tubeRes.tailForwardYaw, 0);
       vis.cabooseGroup.scale.setScalar(dogScale);
       vis.rearLegLeft.rotation.x = strideOpp;
       vis.rearLegRight.rotation.x = stride;
@@ -502,11 +862,10 @@ export class CapytorioSausageDogRenderer {
 
     for (let i = dogVisIdx; i < this.dogPool.length; i++) {
       this.dogPool[i].headGroup.visible = false;
+      this.dogPool[i].bodyMesh.visible = false;
       this.dogPool[i].cabooseGroup.visible = false;
     }
 
-    this.torsoInstanced.count = torsoCount;
-    this.torsoInstanced.instanceMatrix.needsUpdate = true;
     this.carriedOrangeInstanced.count = orangeCount;
     this.carriedOrangeInstanced.instanceMatrix.needsUpdate = true;
     this.carriedLeafInstanced.count = orangeCount;

@@ -1317,8 +1317,8 @@ export class CapytorioSausageDogSystem {
     if (n <= 1 || n >= MAX_SAUSAGE_DOG_SPINE_NODES) return;
     const prev = n - 1;
     const yaw = dog.spineYaw[prev];
-    dog.spineX[n] = dog.spineX[prev] - Math.sin(yaw) * SAUSAGE_DOG_SEG_SPACING_M;
-    dog.spineZ[n] = dog.spineZ[prev] - Math.cos(yaw) * SAUSAGE_DOG_SEG_SPACING_M;
+    dog.spineX[n] = dog.spineX[prev] - Math.sin(yaw) * SAUSAGE_DOG_TAIL_LINK_M;
+    dog.spineZ[n] = dog.spineZ[prev] - Math.cos(yaw) * SAUSAGE_DOG_TAIL_LINK_M;
     dog.spineYaw[n] = yaw;
   }
 

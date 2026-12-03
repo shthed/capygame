@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.58.1] - 2026-12-03 ([#70](https://github.com/shthed/capygame/pull/70))
+
+- Replaced segmented Sausage Dog torso capsules with a smooth, continuous curved dachshund body that flows seamlessly from chest to rump around tight turns with zero seams, gaps, or zig-zag offsets while keeping carried oranges aligned cleanly along the spine. *(Est. ~1d by hand / ~12m AI)*
+
 ## [1.58.0] - 2026-12-03 ([#69](https://github.com/shthed/capygame/pull/69))
 
 - Fixed `CapytorioRailRenderer` world-origin alignment (`CAPYTORIO_WORLD_ORIGIN_X/Z`) and camera culling so 3D railways, elevated viaducts, signals, trains, and drivable vehicles render directly on Capytorio Island right where you build them. *(Est. ~1d by hand / ~10m AI)*
