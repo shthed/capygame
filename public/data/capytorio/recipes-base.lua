@@ -2282,7 +2282,7 @@ data:extend({
     subgroup = "combat",
     enabled = false,
     energy_required = 20,
-    pocket_craftable = false,
+    pocket_craftable = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 30 },

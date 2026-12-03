@@ -833,13 +833,12 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               onChange={(v) => updateTerrainSliderField('treesSize', v)}
               onCommit={flushPendingSliderApply}
             />
-
             <div className="pt-2 border-t border-[#2c303a] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[10px] font-mono text-[#c4c9d4]">Peaceful Sausage Dogs</div>
                   <div className="text-[9px] font-mono text-[#7c8494]">
-                    Dogs sleep peacefully in wild Kennels
+                    Dogs sleep peacefully in wild Kennels · Saved in Map Exchange String (peaceful_mode)
                   </div>
                 </div>
                 <button
@@ -859,7 +858,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                 testId="worldgen-kennel-frequency-slider"
                 label="Sausage Dog Kennels"
                 valueText={formatPct(draft.sausageDogKennelFrequency ?? 1, true)}
-                hint="0% disables wild kennels · Safe 90-tile starter radius"
+                hint="0% disables wild Kennels (Factorio no-enemies) · Safe 90-tile starter radius"
                 min={0}
                 max={6}
                 step={0.1}

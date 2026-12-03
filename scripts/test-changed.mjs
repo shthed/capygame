@@ -116,7 +116,11 @@ export function selectTestSuitesForFiles(changedFiles) {
       );
       continue;
     }
-    if (file.includes('CapytorioFallenTreeSystem') || file.includes('CapytorioSausageDog')) {
+    if (
+      file.includes('CapytorioFallenTreeSystem') ||
+      file.includes('CapytorioSausageDog') ||
+      file.includes('CapytorioTurretCombatMath')
+    ) {
       add(
         'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'

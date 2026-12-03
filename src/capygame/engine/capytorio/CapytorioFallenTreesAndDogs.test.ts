@@ -46,6 +46,16 @@ import {
 } from './CapytorioSausageDogRenderer';
 import { ProgressionService } from '../../services/ProgressionService';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
+import {
+  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  computeEvolutionFactor,
+  computeEvolutionTier,
+  computeFactorioAppliedDamage,
+  evaluateFlamethrowerConeHit,
+  evaluateGateShouldOpen,
+  getFlamethrowerFluidMultiplier,
+} from './CapytorioTurretCombatMath';
+import { createCapytorioMapPreset } from './FactorioMapExchangeCodec';
 
 function createEngineWithDogs(): {
   engine: CapytorioFactoryEngine;
@@ -828,4 +838,103 @@ test('Elongated Sausage Dogs render a smooth, seamless continuous tubular body w
   );
 
   renderer.dispose();
+});
+
+test('Flamethrower turret fires pressurized oil cone streams using Factorio combat math and respects MapGen kennelFrequency=0', () => {
+  // 1. Pure Factorio resistance, evolution tier, fuel multiplier, cone, and gate math
+  assert.equal(getFlamethrowerFluidMultiplier('crude_oil'), 1.0);
+  assert.equal(getFlamethrowerFluidMultiplier('heavy_oil'), 1.05);
+  assert.equal(getFlamethrowerFluidMultiplier('light_oil'), 1.1);
+  assert.equal(computeFactorioAppliedDamage(20, 'fire', 'small'), 18);
+  assert.ok(computeFactorioAppliedDamage(20, 'physical', 'behemoth') < 20);
+  assert.equal(NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments, 1);
+  assert.equal(computeEvolutionTier(computeEvolutionFactor(0)), 'small');
+  assert.equal(computeEvolutionTier(0.95), 'behemoth');
+  assert.equal(
+    evaluateFlamethrowerConeHit(0, 0, 0, 0, -30, 'light_oil').hit,
+    true,
+    'Target 12 tiles North lies in North-facing cone'
+  );
+  assert.equal(
+    evaluateFlamethrowerConeHit(0, 0, 0, 0, 30, 'light_oil').hit,
+    false,
+    'Target behind Flamethrower turret is outside cone'
+  );
+  assert.equal(
+    evaluateFlamethrowerConeHit(0, 0, 0, 0, -5, 'light_oil').hit,
+    false,
+    'Target inside 6-tile min range is outside cone'
+  );
+  assert.equal(evaluateGateShouldOpen(10, 10, 12, 10), true, 'Gate opens for nearby Capybara');
+  assert.equal(evaluateGateShouldOpen(10, 10, 80, 80), false, 'Gate stays closed when Capybara is far');
+
+  // 2. Live Flamethrower turret powered by piped light_oil pops carried oranges non-lethally & consumes oil
+  const { engine, dogSystem } = createEngineWithDogs();
+  engine.peacefulSausageDogs = false;
+  engine.tutorialSausageDogPause = false;
+  engine.step(0.05);
+
+  engine.addPocketItem('flamethrower_turret', 1);
+  engine.addPocketItem('pipe', 1);
+  const pipeRes = engine.placeMachine('pipe', 12, 12, 0);
+  assert.equal(pipeRes.ok, true);
+  engine.ensureFluidNetworkSynced();
+  const oilSegId = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeRes.machine!.id);
+  engine.fluidNetwork.pushFluidToSegment(oilSegId, 'light_oil', 80, 25);
+
+  // Place 2x3 Flamethrower turret at (13, 10) facing North (dir=0); rear-left West port at (13, 12) links to pipe (12, 12)
+  const ftRes = engine.placeMachine('flamethrower_turret', 13, 10, 0);
+  assert.equal(ftRes.ok, true, 'Flamethrower turret places cleanly adjacent to light_oil pipe');
+  engine.ensureFluidNetworkSynced();
+  const ftSeg = engine.fluidNetwork.getMachineBoxSegment(ftRes.machine!.id, 0);
+  assert.ok(ftSeg && ftSeg.fluidId === 'light_oil' && ftSeg.amount >= 50);
+  const oilBefore = ftSeg.amount;
+
+  // Position a Sausage Dog carrying oranges 10 tiles North of the Flamethrower turret (inside its North 6..30 tile cone)
+  engine.spawnTestSausageDogRaid();
+  const dog = dogSystem.getActiveDogs()[0];
+  assert.ok(dog);
+  const turretCenterX = (13 + 0.5) * CAPYTORIO_TILE_SIZE;
+  const turretCenterZ = (10 + 1.0) * CAPYTORIO_TILE_SIZE;
+  dog.stolenItems.push('orange', 'orange');
+  dog.bodySegments = Math.max(2, dog.naturalSegments + dog.stolenItems.length);
+  dog.state = 'raiding';
+  dog.lx = turretCenterX;
+  dog.lz = turretCenterZ - 25.0; // 10 tiles North (between 6 and 30 tile cone)
+  const dogView = dogSystem.getDogSpineViews(dog.id);
+  assert.ok(dogView);
+  const nodeCount = computeSausageDogSpineNodeCount(dog.stolenItems.length);
+  (dogView as { nodeCount: number }).nodeCount = nodeCount;
+  for (let n = 0; n < nodeCount; n++) {
+    dogView.x[n] = dog.lx;
+    dogView.z[n] = dog.lz + n * SAUSAGE_DOG_SEG_SPACING_M;
+    dogView.yaw[n] = 0;
+  }
+
+  let sawFlameTracer = false;
+  let poppedCount = 0;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05, {
+      onDogBoopPop: (_lx, _lz, count) => {
+        poppedCount += count;
+      },
+    });
+    if (dogSystem.getVfxPool().some((ev) => ev.active && ev.kind === 'flame')) {
+      sawFlameTracer = true;
+    }
+  }
+  assert.equal(sawFlameTracer, true, 'Flamethrower turret must fire flame stream tracer FX');
+  assert.ok(poppedCount >= 1, 'Flamethrower turret must pop carried oranges non-lethally');
+  assert.ok(ftSeg.amount < oilBefore, 'Flamethrower turret must consume pressurized oil when firing');
+
+  // 3. MapGen sausageDogKennelFrequency = 0 disables wild Kennels and Sausage Dogs cleanly
+  const noKennelsCfg = createCapytorioMapPreset('default', 123456);
+  noKennelsCfg.sausageDogKennelFrequency = 0;
+  engine.applyMapGenConfig(noKennelsCfg, true);
+  engine.setHeroRuntimeState(120 * CAPYTORIO_TILE_SIZE, 0);
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(dogSystem.getKennels().length, 0, 'sausageDogKennelFrequency=0 must spawn zero wild Kennels');
+  assert.equal(dogSystem.getActiveDogs().length, 0, 'sausageDogKennelFrequency=0 must spawn zero Sausage Dogs');
 });

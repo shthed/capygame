@@ -236,7 +236,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   gate: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
   gun_turret: { baseType: 'inserter', tierMult: 1.5, tintHex: 0xf97316 },
   laser_turret: { baseType: 'inserter', tierMult: 2.0, tintHex: 0xef4444 },
-  flamethrower_turret: { baseType: 'chest', tierMult: 2.0, tintHex: 0xf97316 },
+  flamethrower_turret: { baseType: 'chest', tierMult: 2.2, tintHex: 0xf97316 },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
   // Fluids & Chemical Processing
   pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },

@@ -26,7 +26,7 @@ data:extend({
       electric = 0,
       explosion = 15,
     },
-    description = "Mischievous Nauvis dachshund irresistibly attracted to fallen Fresh oranges dropped by rolling felled trees. Sprints straight to fallen oranges, nudges rolling trees to shake more fruit loose, and carries each collected orange visibly along its elongating PBD spine like Snake. Playful Capybara boops or Gun and Laser turret fire pop every carried orange cleanly back onto dry land and shrink the dog back down to 1 segment until it scurries back to its Kennel.",
+    description = "Mischievous Nauvis dachshund irresistibly attracted to fallen Fresh oranges dropped by rolling felled trees. Sprints straight to fallen oranges, nudges rolling trees to shake more fruit loose, and carries each collected orange visibly along its elongating PBD spine like Snake. Playful Capybara boops or Gun, Laser, and Flamethrower turret fire pop every carried orange cleanly back onto dry land and shrink the dog back down to 1 segment until it scurries back to its Kennel.",
   },
   {
     type = "sausage-dog",

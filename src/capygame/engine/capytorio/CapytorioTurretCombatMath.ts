@@ -14,6 +14,8 @@ import type {
   CapytorioSausageDogEvolutionTier,
 } from './CapytorioDogContracts';
 
+export type { CapytorioDamageType, CapytorioSausageDogEvolutionTier };
+
 export const DOG_TILE_SIZE = 2.5;
 export const DOG_WORLD_ORIGIN_X = 1200;
 export const DOG_WORLD_ORIGIN_Z = 0;
