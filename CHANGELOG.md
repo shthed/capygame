@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.57.0] - 2026-12-03 ([#67](https://github.com/shthed/capygame/pull/67))
+
+- Enforced strict 3D solid-body collision physics across Capytorio so the Capybara player and Meadow Sausage Dogs can no longer pass through each other, their own elongated dachshund bodies, wild Kennels, standing grove trees, felled rolling logs, solid buildings, water shorelines, or the parked UFO. *(Est. ~1.5d by hand / ~20m AI)*
+
 ## [1.56.0] - 2026-12-03 ([#60](https://github.com/shthed/capygame/pull/60))
 
 - Added 16-direction ground and elevated railways with a Factorio 2.0 Smart Rail Planner that auto-routes smooth curved tracks and inserts concrete ramps and viaduct piers over buildings and water once Elevated Rails is researched. Includes a quick Ground/Elevated layer toggle (`[G]` or HUD button) designed for both desktop and narrow mobile screens. *(Est. ~1.5w by hand / ~25m AI)*

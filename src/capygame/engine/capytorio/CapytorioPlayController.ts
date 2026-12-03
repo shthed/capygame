@@ -3883,7 +3883,8 @@ export class CapytorioPlayController {
       this.host.heroLocalPos.x,
       this.host.heroLocalPos.z,
       heroMoveDx / safeDt,
-      heroMoveDz / safeDt
+      heroMoveDz / safeDt,
+      this.host.heroLocalPos.y
     );
 
     if (!tutorialRunning) {
@@ -3932,6 +3933,21 @@ export class CapytorioPlayController {
       this.host.capytorioUniverse.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
     } else {
       this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
+    }
+    // Post-step solid-body re-sync: guarantees zero hero overlap even when fast-moving Sausage Dogs
+    // or rolling felled trees contact a stationary Capybara during the factory simulation tick.
+    if (
+      !this.host.heroTunnelTransit.active &&
+      this.host.ufoFlightState.phase === 'parked_on_ground'
+    ) {
+      this.resolveCapytorioHeroCollisions(
+        zone.x,
+        zone.z,
+        this.host.heroLocalPos.x,
+        this.host.heroLocalPos.z
+      );
+      this.host.heroCapy.position.x = zone.x + this.host.heroLocalPos.x;
+      this.host.heroCapy.position.z = zone.z + this.host.heroLocalPos.z;
     }
     this.host.noteCapytorioSimulationStepped(dt);
     const activeAltitudeRadius =
@@ -4060,6 +4076,51 @@ export class CapytorioPlayController {
               }
             }
           }
+
+          // Strict 3D solid-body collisions against standing grove trees, wild Kennels,
+          // Meadow Sausage Dog articulated bodies, and grounded felled rolling trees.
+          let lx = wx - originX;
+          let lz = wz - originZ;
+          const heroMinY = this.host.heroLocalPos.y;
+          const heroMaxY = heroMinY + 1.55;
+
+          if (engine.resolveStandingTreePush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
+            lx = this.host.collisionPushScratch.x;
+            lz = this.host.collisionPushScratch.z;
+          }
+          if (engine.resolveKennelPush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
+            lx = this.host.collisionPushScratch.x;
+            lz = this.host.collisionPushScratch.z;
+          }
+          if (
+            engine.resolveSausageDogPush(
+              lx,
+              lz,
+              HERO_COLLISION_RADIUS,
+              heroMinY,
+              heroMaxY,
+              this.host.collisionPushScratch,
+              true
+            )
+          ) {
+            lx = this.host.collisionPushScratch.x;
+            lz = this.host.collisionPushScratch.z;
+          }
+          if (
+            engine.resolveFallenTreePush(
+              lx,
+              lz,
+              HERO_COLLISION_RADIUS,
+              heroMinY,
+              heroMaxY,
+              this.host.collisionPushScratch
+            )
+          ) {
+            lx = this.host.collisionPushScratch.x;
+            lz = this.host.collisionPushScratch.z;
+          }
+          wx = originX + lx;
+          wz = originZ + lz;
         }
 
         if (ufoParkedHere) {

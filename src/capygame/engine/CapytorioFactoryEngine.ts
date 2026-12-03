@@ -163,10 +163,24 @@ import {
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from './capytorio/CapytorioTerrainGen';
-import { isCapytorioMachineSolid } from './SurfaceCollisionMath';
 import {
+  CAPYTORIO_BUILDING_CORNER_RADIUS,
+  HERO_COLLISION_RADIUS,
+  UFO_HULL_COLLISION_RADIUS,
+  computeCapytorioMachineWorldAabb,
+  createAabb2DScratch,
+  createCirclePushScratch,
+  isCapytorioMachineSolid,
+  resolveCircleCirclePush,
+  resolveCircleRoundedAabbPush,
+  type CirclePushScratch,
+} from './SurfaceCollisionMath';
+import {
+  computeCapytorioTreeScale,
+  hashCapytorioTreeTile,
   nudgeFallenTreesFromCircle,
   pushFallenTreesOutOfFootprint,
+  resolveCircleAgainstFallenTree,
   spawnFallenTreeFromHarvest,
   stepFallenTrees,
   type CapytorioFallenTree,
@@ -1510,6 +1524,7 @@ export class CapytorioFactoryEngine {
   public tutorialSausageDogPause = false;
   public sausageDogsEnabled = true;
   public heroLocalX = 0;
+  public heroLocalY = 0;
   public heroLocalZ = 0;
   public readonly spilledItems: CapytorioSpilledItem[] = [];
   private nextSpilledItemUid = 1;
@@ -1522,6 +1537,15 @@ export class CapytorioFactoryEngine {
     offsetX: 0,
     offsetZ: 0,
   };
+  private readonly treeColSampleScratch: CapytorioTreeSample = {
+    hasTree: false,
+    style: 0,
+    offsetX: 0,
+    offsetZ: 0,
+  };
+  private readonly solidPushScratch: CirclePushScratch = createCirclePushScratch();
+  private readonly machineColAabbScratch = createAabb2DScratch();
+  private readonly nearbyColMachinesScratch: CapytorioMachine[] = [];
   private readonly turretRefsScratch: CapytorioDefenseTurretRef[] = [];
   private readonly turretRefPool: CapytorioDefenseTurretRef[] = [];
   private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
@@ -1530,6 +1554,30 @@ export class CapytorioFactoryEngine {
     const m = this.occupancyGrid.get(tileKey(gx, gz));
     return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
   };
+  private readonly resolveSolidMachinePushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveSolidMachinePush(lx, lz, radius, out);
+  private readonly resolveStandingTreePushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveStandingTreePush(lx, lz, radius, out);
+  private readonly resolveKennelPushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveKennelPush(lx, lz, radius, out);
+  private readonly resolveUfoPushFn = (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean => this.resolveUfoPush(lx, lz, radius, out);
   private readonly hasResourceAtFn = (gx: number, gz: number): boolean =>
     this.getResourceAt(gx, gz) !== null;
   private readonly sampleBeltPushFn = (lx: number, lz: number, out: [number, number]): void => {
@@ -1565,6 +1613,8 @@ export class CapytorioFactoryEngine {
   private readonly fallenTreeStepCallbacks: CapytorioFallenTreeStepCallbacks = {
     isTileWater: this.isTileWaterFn,
     isTileSolidMachine: this.isTileSolidMachineFn,
+    resolveStandingTreePush: this.resolveStandingTreePushFn,
+    resolveKennelPush: this.resolveKennelPushFn,
     sampleBeltPushAt: this.sampleBeltPushFn,
     spawnFallenOrange: this.spawnFallenOrangeFn,
   };
@@ -1573,12 +1623,17 @@ export class CapytorioFactoryEngine {
     peaceful: false,
     tutorialPaused: false,
     heroLocalX: 0,
+    heroLocalY: 0,
     heroLocalZ: 0,
+    heroRadius: HERO_COLLISION_RADIUS,
     spilledItems: this.spilledItems,
     fallenTrees: this.fallenTrees,
     turrets: this.turretRefsScratch,
     isTileWater: this.isTileWaterFn,
     isTileSolidMachine: this.isTileSolidMachineFn,
+    resolveSolidMachinePush: this.resolveSolidMachinePushFn,
+    resolveStandingTreePush: this.resolveStandingTreePushFn,
+    resolveUfoPush: this.resolveUfoPushFn,
     hasResourceAt: this.hasResourceAtFn,
     removeSpilledItemByIndex: this.removeSpilledItemByIndexFn,
     spawnFallenOrange: this.spawnFallenOrangeFn,
@@ -2248,21 +2303,251 @@ export class CapytorioFactoryEngine {
     heroLocalX: number,
     heroLocalZ: number,
     heroVx: number,
-    heroVz: number
+    heroVz: number,
+    heroLocalY: number = 0
   ): number {
     this.heroLocalX = heroLocalX;
+    this.heroLocalY = heroLocalY;
     this.heroLocalZ = heroLocalZ;
     if (this.fallenTrees.length === 0) return 0;
     return nudgeFallenTreesFromCircle(
       this.fallenTrees,
       heroLocalX,
       heroLocalZ,
-      0.78,
+      HERO_COLLISION_RADIUS,
       heroVx,
       heroVz,
       3.8,
-      this.spawnFallenOrangeFn
+      this.spawnFallenOrangeFn,
+      heroLocalY,
+      heroLocalY + 1.55
     );
+  }
+
+  /**
+   * Resolves strict solid-trunk cylinder non-penetration against standing grove trees
+   * in the 3x3 tile neighborhood around `(lx, lz)`. Zero heap allocations.
+   */
+  public resolveStandingTreePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    const baseGx = Math.round(cx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(cz / CAPYTORIO_TILE_SIZE);
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const gx = baseGx + dx;
+        const gz = baseGz + dz;
+        if (!this.hasTreeAt(gx, gz)) continue;
+        const sample = sampleCapytorioTreeDetail(gx, gz, this.treeColSampleScratch);
+        if (!sample.hasTree) continue;
+        const style = sample.style || 1;
+        const treeScale = computeCapytorioTreeScale(style, hashCapytorioTreeTile(gx, gz));
+        const treeLx = (gx + sample.offsetX) * CAPYTORIO_TILE_SIZE;
+        const treeLz = (gz + sample.offsetZ) * CAPYTORIO_TILE_SIZE;
+        const trunkRad = 0.36 * treeScale;
+        if (resolveCircleCirclePush(cx, cz, radius, treeLx, treeLz, trunkRad, this.solidPushScratch)) {
+          cx = this.solidPushScratch.x;
+          cz = this.solidPushScratch.z;
+          lastNx = this.solidPushScratch.nx;
+          lastNz = this.solidPushScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Resolves strict rounded-AABB non-penetration against nearby solid factory machines
+   * in local Capytorio coordinates. Zero heap allocations.
+   */
+  public resolveSolidMachinePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    const baseGx = Math.round(cx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(cz / CAPYTORIO_TILE_SIZE);
+    this.nearbyColMachinesScratch.length = 0;
+
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const m = this.getMachineAt(baseGx + dx, baseGz + dz);
+        if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
+        let seen = false;
+        for (let k = 0; k < this.nearbyColMachinesScratch.length; k++) {
+          if (this.nearbyColMachinesScratch[k] === m) {
+            seen = true;
+            break;
+          }
+        }
+        if (seen) continue;
+        this.nearbyColMachinesScratch.push(m);
+        const fp = this.getMachineFootprint(m);
+        computeCapytorioMachineWorldAabb(
+          0,
+          0,
+          m.gx,
+          m.gz,
+          fp.width,
+          fp.height,
+          this.machineColAabbScratch
+        );
+        if (
+          resolveCircleRoundedAabbPush(
+            cx,
+            cz,
+            radius,
+            this.machineColAabbScratch.minX,
+            this.machineColAabbScratch.minZ,
+            this.machineColAabbScratch.maxX,
+            this.machineColAabbScratch.maxZ,
+            CAPYTORIO_BUILDING_CORNER_RADIUS,
+            this.solidPushScratch
+          )
+        ) {
+          cx = this.solidPushScratch.x;
+          cz = this.solidPushScratch.z;
+          lastNx = this.solidPushScratch.nx;
+          lastNz = this.solidPushScratch.nz;
+          hitAny = true;
+        }
+      }
+    }
+
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  /**
+   * Resolves strict 3D tapered-capsule non-penetration against all grounded felled trees.
+   * Zero heap allocations.
+   */
+  public resolveFallenTreePush(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch
+  ): boolean {
+    let cx = lx;
+    let cz = lz;
+    let hitAny = false;
+    let lastNx = 0;
+    let lastNz = 0;
+    for (let i = 0; i < this.fallenTrees.length; i++) {
+      if (
+        resolveCircleAgainstFallenTree(
+          cx,
+          cz,
+          radius,
+          minY,
+          maxY,
+          this.fallenTrees[i],
+          this.solidPushScratch
+        )
+      ) {
+        cx = this.solidPushScratch.x;
+        cz = this.solidPushScratch.z;
+        lastNx = this.solidPushScratch.nx;
+        lastNz = this.solidPushScratch.nz;
+        hitAny = true;
+      }
+    }
+    out.x = cx;
+    out.z = cz;
+    out.hit = hitAny;
+    out.nx = lastNx;
+    out.nz = lastNz;
+    return hitAny;
+  }
+
+  public resolveKennelPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    if (!this.sausageDogsEnabled || this.sausageDogSystem.kennels.length === 0) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return this.sausageDogSystem.resolveCircleAgainstKennels(lx, lz, radius, out);
+  }
+
+  public resolveSausageDogPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    out: CirclePushScratch,
+    allowDogYield: boolean = true
+  ): boolean {
+    if (!this.sausageDogsEnabled || this.sausageDogSystem.dogs.length === 0) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return this.sausageDogSystem.resolveCircleAgainstDogs(
+      lx,
+      lz,
+      radius,
+      minY,
+      maxY,
+      out,
+      allowDogYield
+    );
+  }
+
+  public resolveUfoPush(
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch
+  ): boolean {
+    if (!this.ufoDockedOnLandingPad) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    return resolveCircleCirclePush(lx, lz, radius, 0, 0, UFO_HULL_COLLISION_RADIUS, out);
   }
 
   public boopSausageDogNear(
@@ -9968,6 +10253,7 @@ export class CapytorioFactoryEngine {
     dogCtx.peaceful = this.peacefulSausageDogs;
     dogCtx.tutorialPaused = this.tutorialSausageDogPause;
     dogCtx.heroLocalX = this.heroLocalX;
+    dogCtx.heroLocalY = this.heroLocalY;
     dogCtx.heroLocalZ = this.heroLocalZ;
     dogCtx.onOrangeStolen = callbacks?.onOrangeStolen;
     dogCtx.onDogBooped = callbacks?.onDogBooped;

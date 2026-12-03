@@ -14,7 +14,12 @@ import { sampleCapytorioTreeAt } from './CapytorioTerrainGen';
 import { computeFallenTreeMidpoint } from './CapytorioFallenTreeSystem';
 import {
   CapytorioSausageDogSystem,
+  SAUSAGE_DOG_BODY_RADIUS_M,
   SAUSAGE_DOG_HEAD_LINK_M,
+  SAUSAGE_DOG_HEAD_RADIUS_M,
+  SAUSAGE_DOG_KENNEL_CORNER_R,
+  SAUSAGE_DOG_KENNEL_HALF_D,
+  SAUSAGE_DOG_KENNEL_HALF_W,
   SAUSAGE_DOG_KENNEL_SCALE,
   SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M,
   SAUSAGE_DOG_SEG_SPACING_M,
@@ -22,6 +27,11 @@ import {
   SAUSAGE_DOG_VISUAL_SCALE,
   computeSausageDogSpineNodeCount,
 } from './CapytorioSausageDogSystem';
+import {
+  HERO_COLLISION_RADIUS,
+  createCirclePushScratch,
+  resolveCircleObbPush,
+} from '../SurfaceCollisionMath';
 import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
 import { ProgressionService } from '../../services/ProgressionService';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
@@ -353,4 +363,167 @@ test('Meadow Sausage Dogs and wild Kennels match the Capybara player scale in wo
   assert.ok(size.y >= 1.40 && size.y <= 1.65, `Expected Capybara-matched height, got ${size.y.toFixed(3)}m`);
   assert.ok(dogBox.min.y >= -0.05 && dogBox.min.y <= 0.08, `Feet must rest on meadow ground, minY=${dogBox.min.y.toFixed(3)}m`);
   renderer.dispose();
+});
+
+test('Strict 3D solid-body collisions prevent Sausage Dogs and Capybara from passing through each other, themselves, Kennels, standing trees, or felled logs', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.peacefulSausageDogs = false;
+  engine.tutorialSausageDogPause = false;
+  engine.heroLocalX = 0;
+  engine.heroLocalY = 0;
+  engine.heroLocalZ = 0;
+
+  // Step once to create initial Kennels and starter dogs
+  engine.step(0.05);
+  const sys = engine.sausageDogSystem;
+  assert.ok(sys.dogs.length >= 2, 'Need at least 2 Sausage Dogs for body-body collision test');
+  assert.ok(sys.kennels.length >= 1, 'Need at least 1 Kennel for OBB collision test');
+
+  // 1. Dog-vs-Dog collision: place two elongated (6-orange) dogs crossing head-on in clear meadow
+  const dogA = sys.dogs[0];
+  const dogB = sys.dogs[1];
+  for (let i = 0; i < 6; i++) {
+    dogA.carriedItems.push('orange');
+    dogB.carriedItems.push('orange');
+  }
+  dogA.activeSpineNodes = computeSausageDogSpineNodeCount(dogA.carriedItems.length);
+  dogB.activeSpineNodes = computeSausageDogSpineNodeCount(dogB.carriedItems.length);
+
+  // Arrange dogA along X and dogB crossing straight through dogA along Z
+  for (let n = 0; n < dogA.activeSpineNodes; n++) {
+    dogA.spineX[n] = 20 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    dogA.spineZ[n] = 20;
+    dogA.spineYaw[n] = Math.PI * 0.5;
+  }
+  dogA.lx = dogA.spineX[0];
+  dogA.lz = dogA.spineZ[0];
+  for (let n = 0; n < dogB.activeSpineNodes; n++) {
+    dogB.spineX[n] = 18;
+    dogB.spineZ[n] = 22 - n * SAUSAGE_DOG_SEG_SPACING_M;
+    dogB.spineYaw[n] = 0;
+  }
+  dogB.lx = dogB.spineX[0];
+  dogB.lz = dogB.spineZ[0];
+
+  for (let i = 0; i < 8; i++) {
+    engine.step(0.05);
+  }
+
+  for (let na = 0; na < dogA.activeSpineNodes; na++) {
+    const rA = na === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+    for (let nb = 0; nb < dogB.activeSpineNodes; nb++) {
+      const rB = nb === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+      const d = Math.hypot(dogA.spineX[na] - dogB.spineX[nb], dogA.spineZ[na] - dogB.spineZ[nb]);
+      assert.ok(
+        d >= rA + rB - 0.04,
+        `Dog A node ${na} and Dog B node ${nb} must not pass through each other (dist=${d.toFixed(3)}m < ${(rA + rB).toFixed(3)}m)`
+      );
+    }
+  }
+
+  // 2. Dog self-collision: fold dogA's tail right onto its front torso (non-adjacent loop)
+  dogA.spineX[dogA.activeSpineNodes - 1] = dogA.spineX[1] + 0.05;
+  dogA.spineZ[dogA.activeSpineNodes - 1] = dogA.spineZ[1] + 0.05;
+  for (let i = 0; i < 6; i++) {
+    engine.step(0.05);
+  }
+  for (let i = 0; i < dogA.activeSpineNodes; i++) {
+    const rI = i === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+    for (let j = i + 2; j < dogA.activeSpineNodes; j++) {
+      const rJ = j === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+      const d = Math.hypot(dogA.spineX[i] - dogA.spineX[j], dogA.spineZ[i] - dogA.spineZ[j]);
+      assert.ok(
+        d >= rI + rJ - 0.04,
+        `Dog A must not self-intersect between nodes ${i} and ${j} (dist=${d.toFixed(3)}m < ${(rI + rJ).toFixed(3)}m)`
+      );
+    }
+  }
+
+  // 3. Wild Kennel strict OBB non-penetration for BOTH Sausage Dogs and Capybara hero
+  const kennel = sys.kennels[0];
+  dogA.spineX[0] = kennel.lx;
+  dogA.spineZ[0] = kennel.lz;
+  dogA.lx = kennel.lx;
+  dogA.lz = kennel.lz;
+  engine.step(0.05);
+  const scratch = createCirclePushScratch();
+  for (let n = 0; n < dogA.activeSpineNodes; n++) {
+    const rN = n === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
+    const stillInside = resolveCircleObbPush(
+      dogA.spineX[n],
+      dogA.spineZ[n],
+      rN - 0.04,
+      kennel.lx,
+      kennel.lz,
+      kennel.yaw,
+      SAUSAGE_DOG_KENNEL_HALF_W,
+      SAUSAGE_DOG_KENNEL_HALF_D,
+      SAUSAGE_DOG_KENNEL_CORNER_R,
+      scratch
+    );
+    assert.equal(stillInside, false, `Dog node ${n} must be pushed cleanly outside wild Kennel OBB`);
+  }
+  const heroHitKennel = engine.resolveKennelPush(kennel.lx, kennel.lz, HERO_COLLISION_RADIUS, scratch);
+  assert.equal(heroHitKennel, true, 'Capybara hero cannot pass inside wild Kennel');
+  assert.equal(
+    engine.resolveKennelPush(scratch.x, scratch.z, HERO_COLLISION_RADIUS - 0.02, createCirclePushScratch()),
+    false,
+    'Resolved Capybara hero position sits cleanly outside Kennel OBB'
+  );
+
+  // 4. Capybara Hero vs. Sausage Dog 3D collision (blocks on ground, clears mid-jump!)
+  const midNodeX = dogA.spineX[2];
+  const midNodeZ = dogA.spineZ[2];
+  const groundHit = engine.resolveSausageDogPush(
+    midNodeX,
+    midNodeZ,
+    HERO_COLLISION_RADIUS,
+    0,
+    1.55,
+    scratch,
+    false
+  );
+  assert.equal(groundHit, true, 'Grounded Capybara hero must collide solidly with Sausage Dog body');
+  assert.ok(
+    Math.hypot(scratch.x - midNodeX, scratch.z - midNodeZ) >= HERO_COLLISION_RADIUS + SAUSAGE_DOG_BODY_RADIUS_M - 0.05,
+    'Capybara hero pushed cleanly outside Sausage Dog torso radius'
+  );
+  const jumpOverHit = engine.resolveSausageDogPush(
+    midNodeX,
+    midNodeZ,
+    HERO_COLLISION_RADIUS,
+    2.0,
+    3.55,
+    scratch,
+    false
+  );
+  assert.equal(jumpOverHit, false, 'Jumping Capybara above Sausage Dog height clears dog cleanly in 3D');
+
+  // 5. Standing Grove Tree strict solid-trunk collision
+  const treeTile = findFirstTreeTile(engine);
+  const hitTree = engine.resolveStandingTreePush(
+    treeTile.gx * CAPYTORIO_TILE_SIZE,
+    treeTile.gz * CAPYTORIO_TILE_SIZE,
+    HERO_COLLISION_RADIUS,
+    scratch
+  );
+  assert.equal(hitTree, true, 'Standing grove tree trunk blocks hero/dog pass-through');
+  assert.equal(
+    engine.resolveStandingTreePush(scratch.x, scratch.z, HERO_COLLISION_RADIUS - 0.02, createCirclePushScratch()),
+    false,
+    'Resolved position sits cleanly outside standing grove tree trunk'
+  );
+
+  // 6. Grounded Felled Rolling Tree exact capsule collision (blocks on ground, clears mid-jump)
+  engine.handMineAt(treeTile.gx, treeTile.gz, 2);
+  for (let i = 0; i < 60; i++) engine.step(0.05);
+  assert.ok(engine.fallenTrees.length >= 1);
+  const felled = engine.fallenTrees[0];
+  const mid = { x: 0, z: 0 };
+  computeFallenTreeMidpoint(felled, mid);
+  const hitLog = engine.resolveFallenTreePush(mid.x, mid.z, HERO_COLLISION_RADIUS, 0, 1.55, scratch);
+  assert.equal(hitLog, true, 'Grounded felled tree capsule blocks hero pass-through');
+  const jumpOverLog = engine.resolveFallenTreePush(mid.x, mid.z, HERO_COLLISION_RADIUS, 1.6, 3.15, scratch);
+  assert.equal(jumpOverLog, false, 'Jumping Capybara clears lying felled tree cleanly in 3D');
 });
