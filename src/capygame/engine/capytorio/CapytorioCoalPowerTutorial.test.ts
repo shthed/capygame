@@ -912,11 +912,19 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
   );
   const barSrc = fs.readFileSync(barPath, 'utf8');
   assert.ok(barSrc.includes('STARTER_TUTORIAL_SPEEDS'), 'Director bar must render STARTER_TUTORIAL_SPEEDS');
-  assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector pill group');
+  assert.ok(barSrc.includes('autopilot-speed-group'), 'Director bar must expose speed selector container');
+  assert.ok(barSrc.includes('autopilot-speed-select'), 'Director bar must collapse playback speeds into a single dropdown control');
   assert.ok(barSrc.includes('autopilot-undo-btn'), 'Director bar must expose Undo step button');
   assert.ok(barSrc.includes('autopilot-action-thought'), 'Director bar must display Capybara design thought');
   assert.ok(barSrc.includes('autopilot-phase-summary'), 'Director bar must display phase goal summary');
   assert.ok(barSrc.includes('autopilot-notes-toggle'), 'Director bar must expose Why/Notes toggle');
+  assert.ok(
+    barSrc.includes('left-[calc(0.5rem+var(--sal))]') &&
+      barSrc.includes('sm:right-auto') &&
+      !barSrc.includes('sm:left-1/2') &&
+      !barSrc.includes('sm:-translate-x-1/2'),
+    'Director bar must stay docked at the top-left on desktop instead of centering over the viewport'
+  );
 
   const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
   const ctrlPath = path.resolve(process.cwd(), 'src/capygame/engine/capytorio/CapytorioPlayController.ts');

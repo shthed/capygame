@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.50.1] - 2026-12-02 ([#56](https://github.com/shthed/capygame/pull/56))
+
+- Moved the Capytorio tutorial autopilot window to a compact top-left dock on desktop screens and collapsed the playback speed buttons into a single speed dropdown so controls stay on one crisp row and leave the center viewport unobstructed while the tutorial builds. *(Est. ~3h by hand / ~10m AI)*
+
 ## [1.50.0] - 2026-12-02 ([#53](https://github.com/shthed/capygame/pull/53))
 
 - Expanded Capytorio's WebAssembly map generator from Nauvis alone to all five Space Age planets: Nauvis, Vulcanus, Gleba, Fulgora, and Aquilo. Each world renders its authentic biomes, planetary liquids (water, volcanic lava, wetlands, heavy oil oceans, and ammoniacal seas), native resource patches, and a clear landing pad around spawn. *(Est. ~4d by hand / ~25m AI)*
