@@ -887,6 +887,7 @@ export class ProgressionService {
       capytorioBeltEndSpill: Boolean(parsed.capytorioBeltEndSpill),
       capytorioFreeBuildMode: Boolean(parsed.capytorioFreeBuildMode),
       capytorioAutoCollectChests: parsed.capytorioAutoCollectChests !== false,
+      capytorioPeacefulSausageDogs: Boolean(parsed.capytorioPeacefulSausageDogs),
       mouselookEnabled: cleanBool(parsed.mouselookEnabled, DEFAULT_CAPY_SETTINGS.mouselookEnabled),
       mouselookSensitivity:
         typeof parsed.mouselookSensitivity === 'number' &&

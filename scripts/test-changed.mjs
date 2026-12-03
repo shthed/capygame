@@ -33,6 +33,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
     'src/capygame/engine/capytorio/CapytorioHeatAndQuality.test.ts',
     'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
+    'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
     'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
     'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
     'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -108,6 +109,13 @@ export function selectTestSuitesForFiles(changedFiles) {
     if (file.includes('CapytorioCircuitNetwork') || file.includes('CapytorioBotNetwork')) {
       add(
         'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (file.includes('CapytorioFallenTreeSystem') || file.includes('CapytorioSausageDog')) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
