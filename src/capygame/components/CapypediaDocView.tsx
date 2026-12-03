@@ -25,6 +25,7 @@ import {
   parseProjectDocMarkdown,
   resolveProjectDocEntryIdFromHref,
   sanitizeProjectDocMarkdown,
+  slugifyDocHeading,
   type CapypediaProjectDocIconKind,
   type CapypediaProjectDocId,
   type DocBlockNode,
@@ -83,6 +84,9 @@ const DocImage: React.FC<{ src: string; alt: string; repoUrl: string; compact?: 
   compact = false,
 }) => {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src, repoUrl]);
   const resolved = resolveDocImageUrl(src, repoUrl);
   if (!resolved || failed) return null;
   return (
@@ -146,6 +150,7 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
   const [showSections, setShowSections] = useState(false);
+  const [pendingScrollHeadingId, setPendingScrollHeadingId] = useState<string | null>(null);
 
   const channelInfo = useMemo(() => resolveCapyGameReleaseChannel(), []);
   const repoUrl = useMemo(() => resolveCapyGameRepoUrl(), []);
@@ -160,6 +165,7 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
     setLoadError(null);
     setFilterText('');
     setShowSections(false);
+    setPendingScrollHeadingId(null);
 
     loadProjectDocRawMarkdown(docId)
       .then((content) => {
@@ -217,10 +223,28 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
 
   const scrollToHeading = (headingId: string) => {
     if (typeof document === 'undefined') return;
-    const el = document.getElementById(`capypedia-doc-${docId}-${headingId}`);
+    const directEl = document.getElementById(`capypedia-doc-${docId}-${headingId}`);
+    const el =
+      directEl ??
+      document.getElementById(`capypedia-doc-${docId}-${slugifyDocHeading(headingId)}`);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+  };
+
+  useEffect(() => {
+    if (!pendingScrollHeadingId || filterText.trim().length > 0 || !parsedDoc) return;
+    scrollToHeading(pendingScrollHeadingId);
+    setPendingScrollHeadingId(null);
+  }, [pendingScrollHeadingId, filterText, parsedDoc, docId]);
+
+  const jumpToHeading = (headingId: string) => {
+    if (filterText.trim().length > 0) {
+      setFilterText('');
+      setPendingScrollHeadingId(headingId);
+      return;
+    }
+    scrollToHeading(headingId);
   };
 
   const renderLink = (
@@ -229,7 +253,8 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
     key: string,
     isBadge = false
   ) => {
-    const internalDocId = resolveProjectDocEntryIdFromHref(href);
+    const trimmedHref = (href || '').trim();
+    const internalDocId = resolveProjectDocEntryIdFromHref(trimmedHref);
     const pillClass = isBadge
       ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#16202e] hover:bg-[#1f2f45] border border-[#2f4d73] text-[10px] font-mono text-[#93c5fd] transition-colors mr-1.5 mb-1 cursor-pointer'
       : 'text-[#7dd3fc] hover:text-[#bae6fd] underline decoration-[#38bdf8]/45 underline-offset-2 transition-colors cursor-pointer inline-flex items-center gap-0.5';
@@ -250,15 +275,15 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
       );
     }
 
-    if (href.startsWith('#')) {
-      const targetSlug = href.slice(1).toLowerCase();
+    if (trimmedHref.startsWith('#')) {
+      const targetSlug = trimmedHref.slice(1).toLowerCase();
       return (
         <button
           key={key}
           type="button"
           onClick={() => {
             AudioService.playUiClick('tap');
-            scrollToHeading(targetSlug);
+            jumpToHeading(targetSlug);
           }}
           className={pillClass}
         >
@@ -267,9 +292,26 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
       );
     }
 
-    const safeHref = /^https?:\/\//i.test(href)
-      ? href
-      : `${repoUrl}/blob/main/${href.replace(/^\.?\//, '')}`;
+    if (/^(?:javascript|data|vbscript):/i.test(trimmedHref)) {
+      return <span key={key}>{children}</span>;
+    }
+
+    if (/^mailto:/i.test(trimmedHref)) {
+      return (
+        <a
+          key={key}
+          href={trimmedHref}
+          onClick={() => AudioService.playUiClick('tap')}
+          className={pillClass}
+        >
+          <span>{children}</span>
+        </a>
+      );
+    }
+
+    const safeHref = /^https?:\/\//i.test(trimmedHref)
+      ? trimmedHref
+      : resolveCapyGameDocGitHubUrl(trimmedHref, channelInfo);
 
     return (
       <a
@@ -448,8 +490,7 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
                 type="button"
                 onClick={() => {
                   AudioService.playUiClick('tap');
-                  setFilterText('');
-                  scrollToHeading(h.id);
+                  jumpToHeading(h.id);
                 }}
                 className="px-2 py-0.5 rounded-[2px] bg-[#1b1f27] hover:bg-[#272d38] border border-[#323846] text-[10px] font-mono text-[#cdd4e0] cursor-pointer transition-colors"
               >
@@ -482,7 +523,7 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
           className="p-3.5 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-2.5 text-xs text-[#dce0e8] leading-relaxed select-text"
         >
           {visibleBlocks.map((block, bIdx) => {
-            const bKey = `blk-${bIdx}`;
+            const bKey = `${docId}-blk-${bIdx}`;
             switch (block.kind) {
               case 'heading': {
                 const domId = `capypedia-doc-${docId}-${block.id}`;

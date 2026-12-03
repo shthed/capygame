@@ -678,6 +678,15 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   for (const doc of CAPYPEDIA_PROJECT_DOCS) {
     const absPath = path.join(root, doc.repoRelPath);
     assert.equal(fs.existsSync(absPath), true, `Bundled Capypedia doc must exist on disk: ${doc.repoRelPath}`);
+    const rawDiskDoc = fs.readFileSync(absPath, 'utf8');
+    const sanitizedDiskDoc = sanitizeProjectDocMarkdown(rawDiskDoc, {
+      repoUrl: CAPYGAME_PUBLIC_REPO_URL,
+    });
+    const parsedDiskDoc = parseProjectDocMarkdown(sanitizedDiskDoc);
+    assert.ok(
+      parsedDiskDoc.blocks.length > 0,
+      `Bundled Capypedia doc must parse into at least one block: ${doc.repoRelPath}`
+    );
     const entry = getCapytorioPediaEntry(doc.id, catalog);
     assert.equal(entry?.id, doc.id);
     assert.equal(entry?.kind, 'doc');
