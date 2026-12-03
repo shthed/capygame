@@ -62,6 +62,7 @@ const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
 const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
 const _solidColScratch: CirclePushScratch = createCirclePushScratch();
 const _NO_SOLID_FOR_CLIMB = (_gx: number, _gz: number): boolean => false;
+const _REVERSE_PROBE_ANGLES = new Float32Array([0.55, -0.55, 1.05, -1.05]);
 export const SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES = 32;
 export const SAUSAGE_DOG_ORANGE_SCENT_RADIUS_M =
   SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES * DOG_TILE_SIZE;
@@ -1889,8 +1890,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         movedRev = true;
       } else {
         // Fan slightly left/right behind caboose to back smoothly around corners
-        for (const angleOffset of [0.55, -0.55, 1.05, -1.05]) {
-          const altYaw = tailYaw + angleOffset;
+        for (let ai = 0; ai < _REVERSE_PROBE_ANGLES.length; ai++) {
+          const altYaw = tailYaw + _REVERSE_PROBE_ANGLES[ai];
           const ax = cabPrevX - Math.sin(altYaw) * revStep;
           const az = cabPrevZ - Math.cos(altYaw) * revStep;
           if (

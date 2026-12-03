@@ -1546,14 +1546,34 @@ test('Sausage Dogs realistically jump onto and climb over other Sausage Dogs and
       assert.ok(headMat.elements[13] >= SAUSAGE_DOG_CLIMB_OVER_DOG_Y * 0.8);
       assert.ok(Math.abs(headEuler.x) > 0.01, 'Climbing head must pitch along 3D arch slope');
       const visA = internal.bodyPool[0];
+      const ringVerts = SAUSAGE_DOG_TUBE_RING_VERTS;
+      const totalRings = (nodesA - 1) * SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN + 1;
+      let headRingAvgY = 0;
+      let tailRingAvgY = 0;
+      const tailRingBase = (totalRings - 1) * ringVerts;
+      for (let s = 0; s < SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS; s++) {
+        headRingAvgY += visA.bodyPositions[s * 3 + 1];
+        tailRingAvgY += visA.bodyPositions[(tailRingBase + s) * 3 + 1];
+      }
+      headRingAvgY /= SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+      tailRingAvgY /= SAUSAGE_DOG_TUBE_RADIAL_SEGMENTS;
+      const baseCenterY = SAUSAGE_DOG_BODY_CENTER_Y * SAUSAGE_DOG_VISUAL_SCALE;
+      assert.ok(
+        Math.abs(headRingAvgY - (baseCenterY + Math.max(0, viewA.y[0]))) < 0.08,
+        `Tube head ring must attach cleanly to chest height sY[0] (ringY=${headRingAvgY.toFixed(3)}, expected=${(baseCenterY + Math.max(0, viewA.y[0])).toFixed(3)})`
+      );
+      assert.ok(
+        Math.abs(tailRingAvgY - (baseCenterY + Math.max(0, viewA.y[nodesA - 1]))) < 0.08,
+        `Tube tail ring must attach cleanly to rump height sY[last] without detaching (ringY=${tailRingAvgY.toFixed(3)}, expected=${(baseCenterY + Math.max(0, viewA.y[nodesA - 1])).toFixed(3)})`
+      );
       let maxTubeY = -Infinity;
-      const vertCount = visA.bodyMesh.geometry.drawRange.count > 0 ? nodesA * 4 * 13 : 0;
+      const vertCount = visA.bodyMesh.geometry.drawRange.count > 0 ? totalRings * ringVerts : 0;
       for (let v = 0; v < vertCount; v++) {
         const y = visA.bodyPositions[v * 3 + 1];
         if (y > maxTubeY) maxTubeY = y;
       }
       assert.ok(
-        maxTubeY > SAUSAGE_DOG_BODY_CENTER_Y * SAUSAGE_DOG_VISUAL_SCALE + 0.65,
+        maxTubeY > baseCenterY + 0.65,
         `3D body tube must arch visibly upward while climbing (maxTubeY=${maxTubeY.toFixed(3)}m)`
       );
       renderedArchVerified = true;

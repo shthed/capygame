@@ -111,12 +111,14 @@ const _chordUx = new Float32Array(MAX_SPINE_NODES);
 const _chordUz = new Float32Array(MAX_SPINE_NODES);
 const _chordLen = new Float32Array(MAX_SPINE_NODES);
 const _tanX = new Float32Array(MAX_SPINE_NODES);
+const _tanY = new Float32Array(MAX_SPINE_NODES);
 const _tanZ = new Float32Array(MAX_SPINE_NODES);
 const _nodeTanXScratch = new Float32Array(MAX_SPINE_NODES);
 const _nodeTanZScratch = new Float32Array(MAX_SPINE_NODES);
 
 // Scratch arrays for filtering partially submerged spines during underground-belt transit
 const _visX = new Float32Array(MAX_SPINE_NODES);
+const _visY = new Float32Array(MAX_SPINE_NODES);
 const _visZ = new Float32Array(MAX_SPINE_NODES);
 const _visYaw = new Float32Array(MAX_SPINE_NODES);
 
@@ -201,7 +203,8 @@ export function updateSmoothSausageBodyTube(
   normals: Float32Array,
   outNodeTanX?: Float32Array,
   outNodeTanZ?: Float32Array,
-  outResult: SausageDogTubeResult = _tubeResultScratch
+  outResult: SausageDogTubeResult = _tubeResultScratch,
+  spineY?: Float32Array
 ): SausageDogTubeResult {
   const safeNodes = Math.min(MAX_SPINE_NODES, Math.max(0, nodeCount));
   if (safeNodes < 2 || tubeRadius <= 1e-5) {
@@ -281,6 +284,26 @@ export function updateSmoothSausageBodyTube(
     }
   }
 
+  // Smooth vertical (Y) Catmull-Rom tangents for 3D climbing arches
+  if (spineY) {
+    for (let k = 0; k < safeNodes; k++) {
+      const yPrev = Math.max(0, spineY[Math.max(0, k - 1)]);
+      const yCurr = Math.max(0, spineY[k]);
+      const yNext = Math.max(0, spineY[Math.min(spans, k + 1)]);
+      if (k === 0) {
+        _tanY[0] = yNext - yCurr;
+      } else if (k === spans) {
+        _tanY[spans] = yCurr - yPrev;
+      } else {
+        _tanY[k] = 0.5 * (yNext - yPrev);
+      }
+    }
+  } else {
+    for (let k = 0; k < safeNodes; k++) {
+      _tanY[k] = 0;
+    }
+  }
+
   if (outNodeTanX && outNodeTanZ) {
     for (let k = 0; k < safeNodes; k++) {
       outNodeTanX[k] = _tanX[k];
@@ -288,7 +311,7 @@ export function updateSmoothSausageBodyTube(
     }
   }
 
-  // 3. Evaluate subdivided cubic Hermite rings and write positions + outward normals in-place
+  // 3. Evaluate subdivided 3D cubic Hermite rings and write positions + outward normals in-place
   const subdivs = SAUSAGE_DOG_TUBE_SUBDIVS_PER_SPAN;
   const ringVerts = SAUSAGE_DOG_TUBE_RING_VERTS;
   const totalRings = spans * subdivs + 1;
@@ -301,11 +324,20 @@ export function updateSmoothSausageBodyTube(
     const p0z = worldOriginZ + spineZ[k];
     const p1x = worldOriginX + spineX[k + 1];
     const p1z = worldOriginZ + spineZ[k + 1];
+    const p0y = baseCenterY + (spineY ? Math.max(0, spineY[k]) : 0);
+    const p1y = baseCenterY + (spineY ? Math.max(0, spineY[k + 1]) : 0);
     const segLen = _chordLen[k];
-    const m0x = _tanX[k] * segLen;
-    const m0z = _tanZ[k] * segLen;
-    const m1x = _tanX[k + 1] * segLen;
-    const m1z = _tanZ[k + 1] * segLen;
+    // Gently shorten Hermite tangents on sharp corners so 55-65 deg bends stay round with zero pinching
+    const dot0 = Math.max(0.2, _tanX[k] * _chordUx[k] + _tanZ[k] * _chordUz[k]);
+    const dot1 = Math.max(0.2, _tanX[k + 1] * _chordUx[k] + _tanZ[k + 1] * _chordUz[k]);
+    const mScale0 = segLen * (0.55 + 0.45 * dot0);
+    const mScale1 = segLen * (0.55 + 0.45 * dot1);
+    const m0x = _tanX[k] * mScale0;
+    const m0z = _tanZ[k] * mScale0;
+    const m1x = _tanX[k + 1] * mScale1;
+    const m1z = _tanZ[k + 1] * mScale1;
+    const m0y = _tanY[k];
+    const m1y = _tanY[k + 1];
 
     const subEnd = k === spans - 1 ? subdivs : subdivs - 1;
     for (let sub = 0; sub <= subEnd; sub++) {
@@ -313,13 +345,14 @@ export function updateSmoothSausageBodyTube(
       const u2 = u * u;
       const u3 = u2 * u;
 
-      // Cubic Hermite position along XZ centerline
+      // 3D Cubic Hermite position along (X, Y, Z) centerline
       const h00 = 2 * u3 - 3 * u2 + 1;
       const h10 = u3 - 2 * u2 + u;
       const h01 = -2 * u3 + 3 * u2;
       const h11 = u3 - u2;
       const cx = h00 * p0x + h10 * m0x + h01 * p1x + h11 * m1x;
       const cz = h00 * p0z + h10 * m0z + h01 * p1z + h11 * m1z;
+      const hermiteY = h00 * p0y + h10 * m0y + h01 * p1y + h11 * m1y;
 
       // Smooth vertical walking ripple and its analytical derivative wrt span parameter
       const spanPos = k + u;
@@ -329,8 +362,8 @@ export function updateSmoothSausageBodyTube(
       const cosFade = Math.cos(fadeAngle);
       const sinWave = Math.sin(phaseAngle);
       const cosWave = Math.cos(phaseAngle);
-      const cy = baseCenterY + sinWave * bobScale * sinFade;
-      const dCyDu =
+      const cy = hermiteY + sinWave * bobScale * sinFade;
+      const dBobDu =
         bobScale * (-0.55 * cosWave * sinFade + sinWave * piOverSpans * cosFade);
 
       // Analytical Hermite tangent in XZ + Y
@@ -340,7 +373,7 @@ export function updateSmoothSausageBodyTube(
       const dh11 = 3 * u2 - 2 * u;
       let fx = dh00 * p0x + dh10 * m0x + dh01 * p1x + dh11 * m1x;
       let fz = dh00 * p0z + dh10 * m0z + dh01 * p1z + dh11 * m1z;
-      let fy = dCyDu;
+      let fy = dh00 * p0y + dh10 * m0y + dh01 * p1y + dh11 * m1y + dBobDu;
 
       const xzLen = Math.hypot(fx, fz);
       if (xzLen < 1e-4) {
@@ -916,7 +949,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         if (bodyVisIdx < this.bodyPool.length) {
           const bodySlot = this.bodyPool[bodyVisIdx];
           bodySlot.bodyMesh.material = tierMat;
-          const baseCenterY = Math.max(0, sY[0]) + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+          const baseCenterY = SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
           if (nodeCount >= 2) {
             const tubeRes = updateSmoothSausageBodyTube(
               sX,
@@ -933,7 +966,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
               bodySlot.bodyNormals,
               _nodeTanXScratch,
               _nodeTanZScratch,
-              _tubeResultScratch
+              _tubeResultScratch,
+              sY
             );
             if (tubeRes.indexCount > 0) {
               bodySlot.bodyMesh.visible = true;
@@ -961,9 +995,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           }
           if (runIdx >= nodeCount) break;
           let runLen = 0;
-          const firstSurfaceY = Math.max(0, sY[runIdx]);
           while (runIdx < nodeCount && sY[runIdx] > SUBMERGED_Y_THRESHOLD) {
             _visX[runLen] = sX[runIdx];
+            _visY[runLen] = Math.max(0, sY[runIdx]);
             _visZ[runLen] = sZ[runIdx];
             _visYaw[runLen] = sYaw[runIdx];
             runLen++;
@@ -973,7 +1007,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           if (runLen >= 2 && bodyVisIdx < this.bodyPool.length) {
             const bodySlot = this.bodyPool[bodyVisIdx];
             bodySlot.bodyMesh.material = tierMat;
-            const runCenterY = firstSurfaceY + SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
+            const runCenterY = SAUSAGE_DOG_BODY_CENTER_Y * dogScale;
             const tubeRes = updateSmoothSausageBodyTube(
               _visX,
               _visZ,
@@ -989,7 +1023,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
               bodySlot.bodyNormals,
               undefined,
               undefined,
-              _tubeResultScratch
+              _tubeResultScratch,
+              _visY
             );
             if (tubeRes.indexCount > 0) {
               bodySlot.bodyMesh.visible = true;
@@ -1144,14 +1179,20 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         // Front 2 rounded legs (feet sit flush at y = 0 on meadow ground)
         for (let li = 0; li < 2; li++) {
           if (legCount >= MAX_LEG_INSTANCES) break;
-          evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
+          evaluateRealisticLimbPose(
+            dog.gaitPhase + LEG_PHASE_OFFSETS[li],
+            walkDirSign,
+            0.42,
+            1.0,
+            _limbPose
+          );
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
             hx + rightX * side * SAUSAGE_DOG_LEG_HIP_X * dogScale + sinY * 0.06 * dogScale,
             hy + 0.20 * dogScale * _limbPose.hipDropFactor,
             hz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale + cosY * 0.06 * dogScale
           );
-          _dummy.rotation.set(walkDirSign * _limbPose.hipPitch, hyaw, 0);
+          _dummy.rotation.set(_limbPose.hipPitch, hyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
@@ -1159,8 +1200,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         }
       }
 
-      // Articulated 2-joint millipede legs for EVERY visible intermediate body segment (nodes 1..nodeCount-2, PR #76)
-      const segWalkDirSign = dog.walkDir === -1 ? -1 : 1;
+      // Articulated 2-joint millipede legs for EVERY visible intermediate body segment (nodes 1..nodeCount-2, PR #76 & #78)
+      const segWalkDirSign: 1 | -1 = dog.walkDir === -1 ? -1 : 1;
       _scratchScale.setScalar(dogScale);
       for (let n = 1; n < nodeCount - 1; n++) {
         if (sY[n] <= SUBMERGED_Y_THRESHOLD) continue;
@@ -1170,9 +1211,13 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         const syaw = hasTubeTangents
           ? Math.atan2(-_nodeTanXScratch[n], -_nodeTanZScratch[n])
           : sYaw[n];
+        const prevSurfY = Math.max(0, sY[n - 1]);
+        const nextSurfY = Math.max(0, sY[n + 1]);
+        const segSpanXz = Math.hypot(sX[n - 1] - sX[n + 1], sZ[n - 1] - sZ[n + 1]) || 1;
+        const segPitch = Math.max(-0.55, Math.min(0.55, -Math.atan2(prevSurfY - nextSurfY, segSpanXz)));
 
         _scratchPos.set(sx, Math.max(0, sY[n]) + segBobY, sz);
-        _scratchEuler.set(0, syaw, 0, 'XYZ');
+        _scratchEuler.set(segPitch, syaw, 0, 'YXZ');
         _scratchQuat.setFromEuler(_scratchEuler);
         _segMat.compose(_scratchPos, _scratchQuat, _scratchScale);
 
@@ -1186,12 +1231,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
             const segPhase = computeSausageDogSegmentLegPhase(dog.gaitPhase, n, side);
             const pose = evaluateRealisticLimbPose(
               segPhase,
-              1,
+              segWalkDirSign,
               SAUSAGE_DOG_LEG_HIP_AMP,
               strideScale,
               _limbPose
             );
-            hipPitch = segWalkDirSign * pose.hipPitch;
+            hipPitch = pose.hipPitch;
             kneePitch = pose.kneePitch;
             anklePitch = pose.anklePitch;
           }
@@ -1248,14 +1293,20 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
         for (let li = 2; li < 4; li++) {
           if (legCount >= MAX_LEG_INSTANCES) break;
-          evaluateRealisticLimbPose(dog.gaitPhase + LEG_PHASE_OFFSETS[li], 1, 0.42, 1.0, _limbPose);
+          evaluateRealisticLimbPose(
+            dog.gaitPhase + LEG_PHASE_OFFSETS[li],
+            segWalkDirSign,
+            0.42,
+            1.0,
+            _limbPose
+          );
           const side = LEG_SIDE_SIGNS[li];
           _dummy.position.set(
             tx + rightX * side * SAUSAGE_DOG_LEG_HIP_X * dogScale,
             ty + 0.20 * dogScale * _limbPose.hipDropFactor,
             tz + rightZ * side * SAUSAGE_DOG_LEG_HIP_X * dogScale
           );
-          _dummy.rotation.set(segWalkDirSign * _limbPose.hipPitch, tyaw, 0);
+          _dummy.rotation.set(_limbPose.hipPitch, tyaw, 0);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.legMesh.setMatrixAt(legCount, _dummy.matrix);
@@ -1485,14 +1536,19 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (let i = 0; i < this.allInstancedMeshes.length; i++) {
-      this.allInstancedMeshes[i].dispose();
-    }
-    for (let i = 0; i < this.allGeometries.length; i++) {
-      this.allGeometries[i].dispose();
-    }
-    for (let i = 0; i < this.allMaterials.length; i++) {
-      this.allMaterials[i].dispose();
+    // Capytorio3DRenderer.dispose() already traverses its root and disposes every
+    // child Mesh/InstancedMesh geometry & material before invoking sausageDogRenderer.dispose().
+    const attachedTo3DRoot = this.root.parent?.name === 'Capytorio3DRendererRoot';
+    if (!attachedTo3DRoot) {
+      for (let i = 0; i < this.allInstancedMeshes.length; i++) {
+        this.allInstancedMeshes[i].dispose();
+      }
+      for (let i = 0; i < this.allGeometries.length; i++) {
+        this.allGeometries[i].dispose();
+      }
+      for (let i = 0; i < this.allMaterials.length; i++) {
+        this.allMaterials[i].dispose();
+      }
     }
     this.root.clear();
   }
