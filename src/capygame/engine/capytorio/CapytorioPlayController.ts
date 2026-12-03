@@ -155,6 +155,7 @@ export class CapytorioPlayController {
     walkSpeedMetersPerSec: 11.5,
     travelZoomActive: false,
   };
+  private activeSmartRailDragOrigin: { gx: number; gz: number } | null = null;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public constructor(host: any) {
@@ -2223,6 +2224,52 @@ export class CapytorioPlayController {
     return this.host.capytorioEngine.isPipeToolSelected();
   }
 
+  public isCapytorioRailToolSelected(): boolean {
+    if (!this.host.capytorioEngine) return false;
+    return this.host.capytorioEngine.isRailToolSelected();
+  }
+
+  public toggleCapytorioRailLayer(): 'ground' | 'elevated' {
+    if (!this.host.capytorioEngine) return 'ground';
+    const next = this.host.capytorioEngine.toggleRailPlannerLayer();
+    AudioService.playCapytorioRotate();
+    this.host.emitCapytorioSnapshot();
+    return next;
+  }
+
+  public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
+    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') {
+      return { embarked: false, label: 'No vehicle nearby' };
+    }
+    const engine = this.host.capytorioEngine;
+    const mountedVeh = engine.railNetwork.getMountedVehicle();
+    const mountedTrain = engine.railNetwork.getMountedTrain();
+    if (mountedVeh || mountedTrain) {
+      const exit = engine.disembarkActiveVehicle();
+      if (exit) {
+        this.host.heroLocalPos.set(exit.wx, 0, exit.wz);
+      }
+      this.host.heroCapy.visible = true;
+      AudioService.playCapytorioRotate();
+      this.host.emitCapytorioSnapshot();
+      return { embarked: false, label: 'Exited vehicle' };
+    }
+    const ok = engine.embarkNearestVehicle(this.host.heroLocalPos.x, this.host.heroLocalPos.z);
+    if (ok) {
+      this.host.heroCapy.visible = false;
+      this.host.capytorioWalkHomeActive = false;
+      this.host.pauseCapytorioStarterTutorialByInput();
+      AudioService.playCapytorioPlace('chest', true);
+      this.host.emitCapytorioSnapshot();
+      const summary = engine.getRailNetworkSummary();
+      return {
+        embarked: true,
+        label: `Driving ${summary.mountedKind ?? 'vehicle'} — WASD / Stick to drive, Enter to exit`,
+      };
+    }
+    return { embarked: false, label: 'Move closer to a Car, Tank, Spidertron, or Locomotive' };
+  }
+
   public flushCapytorioFluidAt(gx: number, gz: number, boxIndex?: number): boolean {
     if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') return false;
     const ok = this.host.capytorioEngine.flushFluidAt(gx, gz, boxIndex);
@@ -2296,6 +2343,18 @@ export class CapytorioPlayController {
     this.host.smartDragStartOffsetZ = this.host.heroLocalPos.z - hit.gz * CAPYTORIO_TILE_SIZE;
     this.host.smartDragCamAnchorX = this.host.heroLocalPos.x;
     this.host.smartDragCamAnchorZ = this.host.heroLocalPos.z;
+    if (allowPlace && this.host.capytorioEngine.isRailToolSelected()) {
+      this.host.activeSmartBeltDragSession = null;
+      this.host.activeSmartUndergroundBeltDragSession = null;
+      this.host.activeSmartUndergroundPipeDragSession = null;
+      this.host.activeSmartPoleDragSession = null;
+      this.host.activeSmartPipeDragSession = null;
+      this.activeSmartRailDragOrigin = { gx: hit.gx, gz: hit.gz };
+      this.host.capytorioEngine.previewSmartRailPlan(hit.gx, hit.gz, hit.gx, hit.gz);
+      this.host.emitCapytorioSnapshot();
+      return true;
+    }
+    this.activeSmartRailDragOrigin = null;
     if (allowPlace && this.host.capytorioEngine.isElectricPoleToolSelected()) {
       this.host.activeSmartBeltDragSession = null;
       this.host.activeSmartUndergroundBeltDragSession = null;
@@ -2394,7 +2453,8 @@ export class CapytorioPlayController {
     if (
       !this.host.capytorioEngine ||
       !this.host.capytorioRuntime ||
-      (!this.host.activeSmartBeltDragSession &&
+      (!this.activeSmartRailDragOrigin &&
+        !this.host.activeSmartBeltDragSession &&
         !this.host.activeSmartUndergroundBeltDragSession &&
         !this.host.activeSmartUndergroundPipeDragSession &&
         !this.host.activeSmartPoleDragSession &&
@@ -2411,6 +2471,15 @@ export class CapytorioPlayController {
     this.host.smartDragPointerNdcY = ndcY;
     this.host.capytorioWalkHomeActive = false;
     this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
+    if (this.activeSmartRailDragOrigin) {
+      this.host.capytorioEngine.previewSmartRailPlan(
+        this.activeSmartRailDragOrigin.gx,
+        this.activeSmartRailDragOrigin.gz,
+        this.host.capytorioEngine.hoveredGx,
+        this.host.capytorioEngine.hoveredGz
+      );
+      return { changed: true, placedDelta: 0, reorientedDelta: 0 };
+    }
     if (this.host.activeSmartPoleDragSession) {
       const poleRes = this.host.capytorioEngine.stepSmartPoleDrag(
         this.host.activeSmartPoleDragSession,
@@ -2559,6 +2628,20 @@ export class CapytorioPlayController {
 
   public endCapytorioSmartBeltDrag(): { placedCount: number; reorientedCount: number } {
     this.host.smartDragFollowActive = false;
+    if (this.activeSmartRailDragOrigin && this.host.capytorioEngine) {
+      this.activeSmartRailDragOrigin = null;
+      const commitRes = this.host.capytorioEngine.commitSmartRailPlan();
+      if (commitRes.ok && commitRes.placed > 0) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('chest', true);
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+        this.host.emitCapytorioSnapshot();
+      } else {
+        this.host.capytorioEngine.clearSmartRailPreview();
+      }
+      return { placedCount: commitRes.placed, reorientedCount: 0 };
+    }
     if (this.host.activeSmartPoleDragSession) {
       const placedCount = this.host.activeSmartPoleDragSession.placedCount;
       this.host.activeSmartPoleDragSession = null;
@@ -2981,7 +3064,24 @@ export class CapytorioPlayController {
     }
     this.wasTutorialActive = tutorialActive;
 
-    if (this.host.heroTunnelTransit.active) {
+    const mountedPose = this.host.capytorioEngine
+      ? this.host.capytorioEngine.applyActiveVehicleDriveInput(
+          dt,
+          this.host.moveInput.x,
+          -this.host.moveInput.z,
+          false
+        )
+      : null;
+
+    if (mountedPose) {
+      this.host.heroLocalPos.set(mountedPose.wx, mountedPose.wy, mountedPose.wz);
+      this.host.heroVelocity.set(0, 0, 0);
+      this.host.heroYaw = Math.PI - mountedPose.yaw;
+      this.host.heroCapy.rotation.y = this.host.heroYaw;
+      this.host.heroCapy.visible = false;
+      this.host.isGrounded = true;
+      this.host.resetCapyLegs(this.host.heroCapy, dt);
+    } else if (this.host.heroTunnelTransit.active) {
       // Underground belt transit drives heroLocalPos smoothly at exact item speed below
       this.host.resetCapyLegs(this.host.heroCapy, dt);
     } else if (tutorialActive) {
@@ -3356,7 +3456,7 @@ export class CapytorioPlayController {
           }
         }
       }
-    } else if (!inserterPickupHandledMovement) {
+    } else if (!inserterPickupHandledMovement && !mountedPose) {
       if (this.host.ufoFlightState.phase === 'parked_on_ground' && !this.host.heroCapy.visible) {
         this.host.heroCapy.visible = true;
       }

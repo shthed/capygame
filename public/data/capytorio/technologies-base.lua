@@ -981,7 +981,7 @@ data:extend({
     capytorio_label = "Automated rail transportation",
     subtitle = "Rail signals, Fluid wagons, and multi-train schedules",
     effect_summary = "Unlocks Rail signal, Rail chain signal, and 50,000-unit Fluid wagon",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 10,
     prerequisites = { "railway", "fluid-handling" },
     effects = {
@@ -1002,7 +1002,7 @@ data:extend({
     capytorio_label = "Automobilism",
     subtitle = "Drivable factory Car and armored Tank",
     effect_summary = "Unlocks Car and Tank",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 10,
     prerequisites = { "engine", "military-2" },
     effects = {
@@ -1044,7 +1044,7 @@ data:extend({
     capytorio_label = "Power armor & equipment grid",
     subtitle = "Personal equipment grids, Exoskeletons, and Personal roboports",
     effect_summary = "Unlocks Power armor, Power armor MK2, Portable solar/fission, Exoskeleton, Personal roboport, Battery, Nightvision, and Energy shield",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 14,
     prerequisites = { "military-2", "processing-unit", "robotics" },
     effects = {
@@ -1113,7 +1113,7 @@ data:extend({
     capytorio_label = "Spidertron",
     subtitle = "8-legged remote-controlled IK walker with personal logistics",
     effect_summary = "Unlocks Spidertron",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 22,
     prerequisites = { "power-armor-equipment", "utility-science-pack" },
     effects = { { type = "unlock-recipe", recipe = "spidertron" } },

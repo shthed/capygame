@@ -66,6 +66,7 @@ import {
 } from './capytorio/CapytorioVariantModels';
 import { CapytorioPowerWireRenderer } from './capytorio/CapytorioPowerWireRenderer';
 import { CapytorioFluidPipeRenderer } from './capytorio/CapytorioFluidPipeRenderer';
+import { CapytorioRailRenderer } from './capytorio/CapytorioRailRenderer';
 import { getMachineFluidBoxTemplates, portEdgeKey } from './capytorio/CapytorioFluidNetwork';
 import {
   createCapytorioAltitudeLodState,
@@ -446,6 +447,14 @@ export function resolveMachineVisualScale(
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
+    variantItemId === 'fluid_wagon' ||
+    variantItemId === 'rail_ramp' ||
+    variantItemId === 'rail_support' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal' ||
+    variantItemId === 'car' ||
+    variantItemId === 'tank' ||
+    variantItemId === 'spidertron' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
     variantItemId === 'recycler' ||
@@ -1983,6 +1992,7 @@ export class Capytorio3DRenderer {
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
   public readonly powerWireRenderer: CapytorioPowerWireRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
+  public readonly railRenderer: CapytorioRailRenderer;
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
@@ -2638,6 +2648,8 @@ export class Capytorio3DRenderer {
     this.root.add(this.powerWireRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
     this.root.add(this.fluidPipeRenderer.root);
+    this.railRenderer = new CapytorioRailRenderer();
+    this.root.add(this.railRenderer.root);
 
     // 3b2. Zero-allocation Instanced Flying Logistic & Construction Robots (up to 512 simultaneous)
     const flyingBotGeo = new THREE.OctahedronGeometry(0.32, 0);
@@ -4854,6 +4866,13 @@ export class Capytorio3DRenderer {
       this.fluidPipeRenderer.sync(engine, camX, camZ, 340, timeSec);
     }
 
+    // 1d2. 16-direction ground & elevated rails, viaduct piers, glowing signal lamps, trains & vehicles
+    const showRails = altitudeRadius <= 420;
+    this.railRenderer.root.visible = showRails;
+    if (showRails) {
+      this.railRenderer.sync(engine, camX, camZ, 420);
+    }
+
     // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots
     const botNet = engine.botNetwork;
     const showBots = altitudeRadius <= 420 && botNet.activeBotCount > 0;
@@ -5595,7 +5614,16 @@ export class Capytorio3DRenderer {
           }
         }
         }
-      } else if (useDetailedMachines && m.variantItemId !== 'pipe' && m.variantItemId !== 'heat_pipe') {
+      } else if (
+        useDetailedMachines &&
+        m.variantItemId !== 'pipe' &&
+        m.variantItemId !== 'heat_pipe' &&
+        m.variantItemId !== 'rail' &&
+        m.variantItemId !== 'rail_ramp' &&
+        m.variantItemId !== 'rail_support' &&
+        m.variantItemId !== 'rail_signal' &&
+        m.variantItemId !== 'rail_chain_signal'
+      ) {
         _activeKeysScratch.add(k);
         const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
         let group = this.activeMachineGroups.get(k);
@@ -6705,6 +6733,7 @@ export class Capytorio3DRenderer {
     this.powerWireRenderer.dispose();
     this.fluidPipeRenderer.dispose();
     this.sausageDogRenderer.dispose();
+    this.railRenderer.dispose();
     this.root.clear();
   }
 }

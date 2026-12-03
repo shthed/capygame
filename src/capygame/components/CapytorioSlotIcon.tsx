@@ -347,6 +347,82 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
             <circle cx="16.5" cy="17.5" r="2.1" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1" />
           </svg>
         );
+      case 'fluid_wagon':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="13.5" width="17" height="3" rx="0.8" fill="#475569" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="7.2" cy="10.2" r="3" fill="#0ea5e9" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="12" cy="10.2" r="3" fill="#38bdf8" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="16.8" cy="10.2" r="3" fill="#0ea5e9" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="7.5" cy="17.6" r="2" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1" />
+            <circle cx="16.5" cy="17.6" r="2" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1" />
+          </svg>
+        );
+      case 'rail_ramp':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <path d="M3.5 18.5L20.5 7.5V18.5H3.5Z" fill="#64748b" stroke="#111317" strokeWidth="1.3" strokeLinejoin="round" />
+            <path d="M4.5 16.5L19.5 6.8" stroke="#e2e8f0" strokeWidth="2.1" strokeLinecap="round" />
+            <path d="M11 18.5V13.8M16 18.5V10.5" stroke="#334155" strokeWidth="1.4" />
+          </svg>
+        );
+      case 'rail_support':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="4.5" width="16" height="4" rx="0.8" fill="#94a3b8" stroke="#111317" strokeWidth="1.3" />
+            <path d="M8.5 8.5H15.5L17 19.5H7L8.5 8.5Z" fill="#64748b" stroke="#111317" strokeWidth="1.3" strokeLinejoin="round" />
+            <rect x="5.5" y="18" width="13" height="2.2" rx="0.6" fill="#475569" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'rail_signal':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="8" y="3.5" width="8" height="14" rx="2" fill="#334155" stroke="#111317" strokeWidth="1.3" />
+            <circle cx="12" cy="6.8" r="1.7" fill="#ef4444" />
+            <circle cx="12" cy="10.5" r="1.7" fill="#facc15" />
+            <circle cx="12" cy="14.2" r="1.7" fill="#22c55e" />
+            <rect x="10.5" y="17.5" width="3" height="3" fill="#64748b" />
+          </svg>
+        );
+      case 'rail_chain_signal':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="6.5" y="4.5" width="11" height="12.5" rx="2.2" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.3" />
+            <circle cx="9.8" cy="8.2" r="1.5" fill="#ef4444" />
+            <circle cx="14.2" cy="8.2" r="1.5" fill="#38bdf8" />
+            <circle cx="9.8" cy="13" r="1.5" fill="#facc15" />
+            <circle cx="14.2" cy="13" r="1.5" fill="#22c55e" />
+            <rect x="10.5" y="17" width="3" height="3.2" fill="#64748b" />
+          </svg>
+        );
+      case 'car':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <path d="M4 13L6.5 8H16.5L19.5 12.5V16.5H4V13Z" fill={color} stroke="#111317" strokeWidth="1.4" strokeLinejoin="round" />
+            <rect x="8.2" y="9.2" width="6.2" height="3" rx="0.6" fill="#bae6fd" stroke="#111317" strokeWidth="0.9" />
+            <circle cx="7.5" cy="17" r="2.3" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.1" />
+            <circle cx="16.5" cy="17" r="2.3" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'tank':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="12.5" width="17" height="5.5" rx="2.2" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <rect x="6.5" y="7.5" width="9" height="5.5" rx="1.4" fill="#4d7c0f" stroke="#111317" strokeWidth="1.3" />
+            <path d="M15 9.8H21" stroke="#cbd5e1" strokeWidth="2.2" strokeLinecap="round" />
+            <circle cx="7" cy="15.3" r="1.3" fill="#94a3b8" />
+            <circle cx="12" cy="15.3" r="1.3" fill="#94a3b8" />
+            <circle cx="17" cy="15.3" r="1.3" fill="#94a3b8" />
+          </svg>
+        );
+      case 'spidertron':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <path d="M8 10L3.5 6.5M8 12L3 13M8 14L4 18.5M16 10L20.5 6.5M16 12L21 13M16 14L20 18.5" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" />
+            <ellipse cx="12" cy="12" rx="4.5" ry="4" fill={color} stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="11.4" r="1.7" fill="#38bdf8" stroke="#111317" strokeWidth="0.9" />
+          </svg>
+        );
       case 'roboport':
         return (
           <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">

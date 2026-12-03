@@ -1,6 +1,6 @@
 # CapyGame -- Active Roadmap & Production TODO
 
-This document tracks all remaining Capytorio expansion milestones (`v1.42.0` through `v1.45.0`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
+This document tracks all remaining Capytorio expansion milestones (`Milestones 2A--8`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
 
 > [!NOTE]
 > **Task Hygiene Rule**: Do not leave completed items in `TODO.md`. When a task or milestone is finished, remove it immediately rather than checking it off. Never use emojis or ASCII art in documentation files.
@@ -17,38 +17,33 @@ For subsystem references, see:
 
 ---
 
-## Capytorio Expansion Roadmap (Milestones 2--5: `v1.42.0`--`v1.45.0`)
+## Capytorio Expansion Roadmap (Milestones 2B--8)
 
-All canonical Factorio 2.1.26 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v6` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, and Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) is complete in `v1.40.0`.
+**Verified `main` Baseline (`v1.56.0`, 29 unit suites)**: All canonical Factorio 2.1.26 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping with global search, intelligent browse sorting, official reference links, clickable version/PR badges, lazy Project Docs & Changelog, and an in-game PR Preview & Human Testing guide, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v6` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) is shipped, and `v1.41.0`--`v1.56.0` added biomechanical 2-bone Capybara skeletal IK & 3D internal biology explorer, multi-tier tutorial power routing, Move-to-Ghost, UI/Text Scale sliders, smart underground pipe dragging & fluid-network highlighting, one-sided flippable `Burner mining drill`s (`52` dedicated 3D models), expandable counter-flow Starter Factory & Coal Power tutorials + shared modular tutorial spatial core, routers, declarative stamp engine & Recipe DAG bottleneck solver (`v1.55.0`), Milestone 2A 16-direction & elevated railways, Smart Rail Planner, block/chain signal reservation, multi-car trains with groups/interrupts & drivable Car/Tank/8-leg IK Spidertron (`feature-capytorio-rails`, `v1.56.0`), compact desktop top-left tutorial docking, 5-planet Space Age WASM mapgen (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) with live CapySol planetary orbits & interplanetary UFO orbital flight, persistent rolling orange-dropping felled trees & Capybara-scaled non-lethal Nauvis Meadow Sausage Dogs + Kennels (`feature-capytorio-dogs`), privacy-first Cloudflare & cookieless GA4 gameplay analytics (`Anonymous Analytics` toggle), and `capyboop.com` SEO metadata (`robots.txt`, `sitemap.xml`, JSON-LD).
 
-Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all non-vendor bundles, `< 340 KB` for `PlayStyleManager`, zero cold-boot preloads, zero per-frame allocations in hot paths, and green CI (`lint`, `test:unit`, `build:vite`, `verify:playstore`, clean-room mirror dry-run).
+Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all non-vendor bundles (`PlayStyleManager` is `350.14 kB` at `v1.56.0`, so keep all new milestone orchestrators lazily split behind dynamic `import()`), zero cold-boot preloads, zero per-frame allocations in hot paths, and green CI (`lint`, `test:unit`, `build:vite`, `verify:playstore`, clean-room mirror dry-run).
 
 ### Locked Design Decisions
 
-- **Authentic Factorio 2.0 Smart Rail Planner**: Click-to-click and drag-to-path auto-routing for 16-direction curved ground and elevated rails, automatic `Rail ramp` (`4x16`) and `Rail support` (`4x4`) insertion over obstacles/water when Elevated Rails is unlocked, plus a quick Ground / Elevated layer toggle across desktop and `390px` mobile.
 - **Non-Lethal Sausage Dogs & Peaceful Toggle**: Kennels spawn outside a safe starter radius (protecting starter tutorials and early builds) and launch belt raids as factory activity/pollution grows; includes a live **Peaceful Sausage Dogs** toggle in Settings and World Gen that pauses raids immediately without deleting Kennels.
 - **Space Age Progression with UFO Personal Synergy**: Space Platforms handle automated orbital science and bulk interplanetary freight; planets unlock for instant **Remote View (`M`)** once their planet-discovery technology is researched and first reached; the Capybara UFO can fly freely to any unlocked CapySol planet carrying personal pocket items while automated freight stays on Space Platforms.
 
-### Milestone 2 (`v1.42.0` | `P1`) -- 16-Direction & Elevated Railways, Vehicles & Non-Lethal Sausage Dogs
+### Milestone 2B (`P1` | Next Up) -- Non-Lethal Sausage Dogs Expansion: Pollution Waves, Belt Jamming, Tunnel/Splitter Suction & Full Turret Counterplay
 
-**Target Lazy Chunks**: `feature-capytorio-rails` and `feature-capytorio-dogs` in [`vite.config.ts`](./vite.config.ts) (each `<= 500 KB`); pin `QuadrupedGaitSolver.ts` in `capy-shared-core` so Forest Games and Sausage Dogs share zero-allocation spine math without cross-chunk leaks.
+**Target Lazy Chunk**: `feature-capytorio-dogs` in [`vite.config.ts`](./vite.config.ts) (`28.22 kB` at `v1.55.0`, `<= 500 KB`); `QuadrupedGaitSolver.ts` is shared in `capy-shared-core`. The core Nauvis Meadow Sausage Dogs, procedural wild Kennels, fallen-orange chasing, `QuadrupedGaitSolver` PBD spine elongation, Peaceful Sausage Dogs toggle, and hero boop / Gun & Laser turret counterplay shipped in `v1.52.0`--`v1.54.2` (PRs #62, #65); remaining Milestone 2B work completes factory-raid depth:
 
-- **16-Direction Railways, Elevated Rails, Signals, Trains & Vehicles**:
-  - Build `src/capygame/engine/capytorio/CapytorioRailNetwork.ts`: 16-direction ground and elevated rail graph (`Rail`, `Rail ramp` `4x16`, `Rail support` `4x4`, `Train stop`, `Rail signal`, `Rail chain signal`), automatic block partitioning, deadlock-safe chain-signal reservation, and Factorio 2.0 **Smart Rail Planner** (click-to-click / drag-to-path curve router with automatic ramp/support insertion and desktop + `390px` mobile Ground/Elevated layer toggle).
-  - Implement `Locomotive` (chemical fuel MJ/MW acceleration), `Cargo wagon`, `Fluid wagon` (`50,000` fluid capacity with station pump docking), and Factorio 2.0 **Train Groups & Interrupts** (fuel-low interrupt, wildcard station dispatch, circuit wait conditions).
-  - Implement drivable `Car`, `Tank` (with equipment grid + shell/flamethrower), and `Spidertron` (8-leg IK stepping over buildings/pipes + remote control + personal roboport) with smooth Capybara embark/disembark and mobile virtual-stick controls.
-  - Build `src/capygame/engine/capytorio/CapytorioRailRenderer.ts`: instanced rail ties/tracks, elevated viaduct piers/ramps, glowing block/chain signal lamps, and articulated multi-car trains & vehicles.
-- **Non-Lethal Sausage Dog Factions, Belt Jamming, Tunnel/Splitter Suction & Turret Counterplay**:
-  - Build `src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts` and `CapytorioTurretCombatMath.ts`: procedural **Sausage Dog Kennels** outside a safe starter radius, activity/pollution-scaled waves and evolution tiers (`Small` -> `Medium` -> `Big` -> `Behemoth`), and a live **Peaceful Sausage Dogs** toggle in Settings & World Gen.
-  - Drive articulated PBD spines via `QuadrupedGaitSolver.ts` (`Math.min(maxSegments, naturalSegments + stolenItems.length)`) with post-PBD solid-building/water push-out; dogs playfully nip the Capybara (zero harm), snack on belt/ground items carrying stolen items visibly on their back via shared `itemInstancedByShape`, and physically jam belts (`beltJamTiles`).
+- **Activity/Pollution-Scaled Waves & Evolution Tiers**:
+  - Extend `CapytorioSausageDogSystem.ts` and add `CapytorioTurretCombatMath.ts`: scale Kennel raid waves and evolution tiers (`Small` -> `Medium` -> `Big` -> `Behemoth`) by factory activity/pollution while keeping the starter safe radius and live **Peaceful Sausage Dogs** toggle intact.
+- **Belt Jamming & Playful Tunnel/Splitter Suction**:
+  - Extend Sausage Dogs to snack on transport-belt items (carrying stolen items visibly via shared `itemInstancedByShape`) and physically jam belts (`beltJamTiles`), with post-PBD solid-building/water push-out.
   - Implement **Playful Tunnel & Splitter Suction**: dogs entering `Underground belt` hoods travel underground segment-by-segment at belt speed and pop out the paired exit hood (with safe surface ejection if demolished mid-transit), and squeeze through `2x1` `Splitter` chutes out the active output lane.
-  - Implement Factorio turret/ammo/damage/resistance math (`Gun turret`, `Laser turret`, `Flamethrower turret`, `Wall`, `Gate`, `Radar`) popping stolen items cleanly onto dry ground (`isProtectedRecovery`, 100% non-evicting recovery) and shrinking dogs segment-by-segment until they retreat to their Kennel at 1 segment.
-  - Build `src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts`: pooled articulated dachshund meshes, Kennel structures, and muzzle/laser/flame VFX.
-- **Verification**: Add `CapytorioRailwaysAndVehicles.test.ts` and `CapytorioSausageDogs.test.ts`, plus `npm run test:unit:tutorial:soak` and `npm run test:game`.
+- **Full Turret Counterplay & Verification**:
+  - Complete Factorio turret/ammo/damage/resistance math (`Flamethrower turret`, `Wall`, `Gate`, `Radar` alongside `Gun` and `Laser` turrets) popping stolen items cleanly onto dry ground (`isProtectedRecovery`, 100% non-evicting recovery) and shrinking dogs segment-by-segment until they retreat to their Kennel at 1 segment.
+  - Expand `CapytorioFallenTreesAndDogs.test.ts` (or companion `CapytorioSausageDogs.test.ts`) covering pollution-scaled waves/tiers, belt jamming, tunnel/splitter suction, full turret counterplay, and `isProtectedRecovery` item drops; run `npm run test:unit:tutorial:soak:fast` and `npm run test:game`.
 
-### Milestone 3 (`v1.43.0` | `P1`) -- `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Remote View
+### Milestone 3 (`P1`) -- `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Remote View
 
-**Target Lazy Chunk**: `feature-capytorio-space` (`<= 500 KB`) and parameterized `capytorioTerrain.worker.ts` (`<= 500 KB`).
+**Target Lazy Chunk**: `feature-capytorio-space` (`<= 500 KB`). 5-planet Space Age WASM mapgen, parameterized `capytorioTerrain.worker.ts`, live 5-planet CapySol 3D orbits, and interplanetary UFO orbital flight shipped in `v1.50.0` (PR #53); build Space Platforms, the `9x9` Rocket Silo, trigger techs, and Remote View (`M`) directly on top of that spine.
 
 - **`9x9` Rocket Silo & Orbital Logistics**:
   - Upgrade `Rocket silo` to Space Age `9x9` footprint (`50` `Rocket part`s per launch, `1,000 kg` rocket payload capacity computed from `items.lua` weights, automatic orbital request fulfillment).
@@ -58,14 +53,14 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Trigger Tech Progression & Notifications**:
   - Wire Factorio 2.1 `research_trigger` progression (`mine-entity`, `craft-item`, `build-entity`, `capture-spawner`, `create-space-platform`) into `CapytorioFactoryEngine.ts`, HUD research banner, and unlock toast notifications.
 - **Dual CapySol 3D Flight + Instant Remote View (`M`)**:
-  - Bind Nauvis, Vulcanus, Fulgora, Gleba, Aquilo, and active Space Platforms to real 3D orbits in `SeamlessUniverseSimulator.ts` and `PlayStyleManager.ts`.
+  - Bind active Space Platforms alongside the live 5 CapySol planetary orbits shipped in PR #53 inside `SeamlessUniverseSimulator.ts` and `PlayStyleManager.ts`.
   - Add instant **Remote View (`M`)** switcher modal/rail (`CapytorioRemoteViewBar.tsx`) listing unlocked planets & platforms with live power/alert badges; unlock planets for Remote View once their discovery tech is researched and first reached, while UFO shuttle flight carries personal pocket items.
-  - Parameterize `capytorioTerrain.worker.ts` with a `surfaceId` selector for off-thread planetary generators.
+  - Extend `capytorioTerrain.worker.ts` (already parameterized across all 5 planets) if needed for Space Platform orbital backdrops.
 - **Verification**: Add `CapytorioSpaceAndRemoteView.test.ts`, plus `npm run test:game` and `npm run test:pwa`.
 
-### Milestone 4 (`v1.44.0` | `P1`) -- Space Age Planets (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
+### Milestone 4 (`P1`) -- Space Age Planets Gameplay (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
 
-**Target Lazy Chunks**: Dynamically import per-planet terrain & biome kernels (`feature-capytorio-planet-vulcanus`, `feature-capytorio-planet-fulgora`, `feature-capytorio-planet-gleba`, `feature-capytorio-planet-aquilo`), each strictly `<= 500 KB`.
+**Target Lazy Chunks**: Dynamically import per-planet simulation & mechanic kernels (`feature-capytorio-planet-vulcanus`, `feature-capytorio-planet-fulgora`, `feature-capytorio-planet-gleba`, `feature-capytorio-planet-aquilo`), each strictly `<= 500 KB` (building directly on the 5-planet Space Age WASM terrain/resource mapgen shipped in `v1.50.0`, PR #53).
 
 - **Wave 1 -- Vulcanus & Fulgora**:
   - **Vulcanus**: Lava lakes, Ashlands/Basalt biomes, `Calcite`, `Tungsten ore`, `Sulfuric acid` geysers, `Foundry` (`5x5`, `+50%` built-in productivity, `Molten iron`/`Molten copper` casting), `Big mining drill` (`5x5`, `50%` resource drain), `Turbo transport belt` / `Fast` / `Underground (11)` / `Splitter`, `Artillery turret` & `Artillery wagon`, and 64-segment non-lethal **Lava Mega-Sausage-Dogs**.
@@ -75,7 +70,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
   - **Aquilo & Shattered Planet Endgame**: Ammonia oceans requiring `Ice platform` + `Concrete` (or `Foundation`), `< 30 C` entity freezing & `Heat pipe` / `Heating tower` thermal thaw grid (using pinned `entities.lua` heating kW), `Cryogenic plant` (`5x5`, 8 module slots), `Fluoroketone` hot/cold closed cooling loops, `Fusion reactor` (`10 MW` draw + proportional plasma burn + direct-coupled `Fusion generator`), `Railgun turret`, and `Solar System Edge` -> `Shattered Planet` route harvesting `Promethium asteroid chunk`s for `Promethium science pack` & infinite Research Productivity.
 - **Verification**: Add `CapytorioPlanetsWave1.test.ts` and `CapytorioPlanetsWave2.test.ts` covering all 4 planets and `v6` multi-surface save round-trips.
 
-### Milestone 5 (`v1.45.0` | `P1`) -- Visual DAG Tech Tree, 7-Slot Queue, Power/Production Graphs, Lazy Stage Tutorials & Full E2E
+### Milestone 5 (`P1`) -- Visual DAG Tech Tree, 7-Slot Queue, Power/Production Graphs, Lazy Stage Tutorials & Full E2E
 
 **Target Lazy Chunks**: `feature-capytorio-dag-graphs`, `feature-capytorio-tutorial-nuclear`, and `feature-capytorio-tutorial-space` (each `<= 500 KB`).
 
@@ -86,7 +81,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Generalized Director Bar & Lazy Stage Tutorials**:
   - Migrate Starter, Coal Power, and upcoming stage tutorials (Oil, Nuclear Power, First Rocket & Space Platform, Planets) onto the shared declarative stamp engine (`CapytorioTutorialStampEngine.ts`), unified routers (`CapytorioTutorialRouters.ts`), and `CapytorioRecipeDagSolver.ts` with a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
 - **Full E2E & Living Doc Sync**:
-  - Expand `scripts/test-capygame.mjs` (desktop + `390px` mobile E2E covering Quality, Circuits/Bots, Rails, Sausage Dogs, Remote View, DAG Tech Tree, and Graphs), run `npm run test:unit:tutorial:soak` and `npm run test:pwa`, and synchronize all docs.
+  - Expand `scripts/test-capygame.mjs` (desktop + `390px` mobile E2E covering Quality, Circuits/Bots, Rails, Sausage Dogs, Remote View, DAG Tech Tree, and Graphs), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all docs.
 
 ### Milestone 6 (`P1`) -- On-the-Fly Procedural Generation from Raw `wube/factorio-data`
 

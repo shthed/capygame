@@ -93,9 +93,9 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 147, `expected 147 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 41, `expected 41 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 71);
+  assert.equal(CAPYTORIO_RECIPES.length, 155, `expected 155 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 46, `expected 46 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 79);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
@@ -2786,8 +2786,8 @@ test('Starter Mall sample factory builds cleanly on demand, produces Belts, Inse
     engine.step(0.1);
   }
 
-  const beltChest = engine.getMachineAt(-3, 6);
-  const inserterChest = engine.getMachineAt(7, 8);
+  const beltChest = engine.getMachineAt(-4, 6);
+  const inserterChest = engine.getMachineAt(7, 9);
   const circuitChest = engine.getMachineAt(11, 7);
   assert.ok(beltChest && beltChest.type === 'chest', 'Transport Belt output chest exists');
   assert.ok(inserterChest && inserterChest.type === 'chest', 'Inserter output chest exists');
@@ -3082,8 +3082,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 44 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 44);
+    // 1. All 52 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 52);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
@@ -5605,3 +5605,65 @@ test('Recycler fluid guard rejects both plain and quality-tagged fluids across i
   assert.equal(internal.tryAcceptItemIntoTarget(recycler, 'iron_plate@rare', 9, 10), true, 'Recycler direct insertion accepts solid quality items');
   assert.equal(recycler.inputBuffer['iron_plate@rare'], 1);
 });
+
+test('Assembling machines never output directly to storage or belts — outputBuffer must be extracted by inserters into provider/storage chests', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Pick a clear dry spot near the UFO Landing Pad (powered within 18x18 hub supply)
+  let ox = 4;
+  let oz = -5;
+  outer: for (let gz = -7; gz <= 4; gz++) {
+    for (let gx = 3; gx <= 7; gx++) {
+      if (engine.canFootprintFit(gx, gz, 6, 4, undefined, false, false)) {
+        ox = gx;
+        oz = gz;
+        break outer;
+      }
+    }
+  }
+
+  // 1. Place Assembling machine facing East directly touching a Passive provider chest at its front tile (no inserter)
+  assert.equal(engine.placeMachine('assembling_machine_2', ox, oz, 1, 'iron_gear_wheel').ok, true);
+  assert.equal(engine.placeMachine('passive_provider_chest', ox + 3, oz + 1, 1).ok, true);
+  const asm = engine.getMachineAt(ox, oz)!;
+  const flushProvider = engine.getMachineAt(ox + 3, oz + 1)!;
+  asm.inputBuffer.iron_plate = 12;
+
+  for (let i = 0; i < 60; i++) engine.step(0.1);
+
+  assert.ok(
+    (asm.outputBuffer.iron_gear_wheel ?? 0) >= 4,
+    `Assembler should retain crafted gears inside outputBuffer (got ${asm.outputBuffer.iron_gear_wheel ?? 0})`
+  );
+  assert.equal(
+    flushProvider.outputBuffer.iron_gear_wheel ?? 0,
+    0,
+    'Assembling machine must NOT eject directly into an adjacent Passive provider chest without an inserter'
+  );
+
+  // Also verify flush adjacent transport belt receives zero items directly from the assembling machine
+  assert.ok(engine.demolishAt(ox + 3, oz + 1));
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 1, 1).ok, true);
+  const flushBelt = engine.getMachineAt(ox + 3, oz + 1)!;
+  for (let i = 0; i < 30; i++) engine.step(0.1);
+  assert.equal(
+    flushBelt.beltItems.length,
+    0,
+    'Assembling machine must NOT eject directly onto an adjacent Transport belt without an inserter'
+  );
+
+  // 2. Replace flush belt with an Inserter -> Passive provider chest and verify extraction works cleanly
+  assert.ok(engine.demolishAt(ox + 3, oz + 1));
+  assert.equal(engine.placeMachine('inserter', ox + 3, oz + 1, 1).ok, true);
+  assert.equal(engine.placeMachine('passive_provider_chest', ox + 4, oz + 1, 1).ok, true);
+  const providerChest = engine.getMachineAt(ox + 4, oz + 1)!;
+
+  for (let i = 0; i < 80; i++) engine.step(0.1);
+
+  assert.ok(
+    (providerChest.outputBuffer.iron_gear_wheel ?? 0) >= 4,
+    `Inserter must extract assembler outputBuffer into Passive provider chest (got ${providerChest.outputBuffer.iron_gear_wheel ?? 0})`
+  );
+});
+

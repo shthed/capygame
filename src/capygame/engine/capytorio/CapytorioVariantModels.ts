@@ -71,9 +71,18 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'chemical_plant',
   // Rail & Trains
   'rail',
+  'rail_ramp',
+  'rail_support',
   'train_stop',
+  'rail_signal',
+  'rail_chain_signal',
   'locomotive',
   'cargo_wagon',
+  'fluid_wagon',
+  // Drivable Vehicles
+  'car',
+  'tank',
+  'spidertron',
   // Robotics
   'roboport',
   // Heat & Quality (Milestone 1)
@@ -118,9 +127,17 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'selector_combinator' ||
     variantItemId === 'small_lamp' ||
     variantItemId === 'rail' ||
+    variantItemId === 'rail_ramp' ||
+    variantItemId === 'rail_support' ||
     variantItemId === 'train_stop' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
+    variantItemId === 'fluid_wagon' ||
+    variantItemId === 'car' ||
+    variantItemId === 'tank' ||
+    variantItemId === 'spidertron' ||
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'offshore_pump'
   );
@@ -2433,6 +2450,299 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(hatches);
+    return true;
+  }
+
+  if (variantItemId === 'fluid_wagon') {
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_fluid_wagon_frame_1x2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const chassis = chamferedBox(1.86, 0.24, 4.38, 0.05);
+          chassis.translate(0, 0.42, 0);
+          parts.push(chassis);
+          for (const bz of [-1.45, 1.45]) {
+            const bogie = chamferedBox(1.56, 0.28, 0.92, 0.04);
+            bogie.translate(0, 0.18, bz);
+            parts.push(bogie);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(frame);
+
+    const tanks = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_fluid_wagon_tanks_1x2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const tz of [-1.34, 0, 1.34]) {
+            const sphere = new THREE.SphereGeometry(0.68, 12, 10);
+            sphere.translate(0, 1.12, tz);
+            parts.push(sphere);
+          }
+          const manifold = new THREE.CylinderGeometry(0.14, 0.14, 3.1, 8);
+          manifold.rotateX(Math.PI * 0.5);
+          manifold.translate(0, 1.82, 0);
+          parts.push(manifold);
+          return mergeGeos(parts);
+        }),
+        accentMat
+      )
+    );
+    g.add(tanks);
+    accentMeshes.push(tanks);
+    return true;
+  }
+
+  if (variantItemId === 'rail_ramp') {
+    const deck = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_ramp_4x16', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // 6.8m wide x 36.0m long sloped viaduct deck (fits inside 10x40m 4x16 footprint)
+          const steps = 8;
+          const totalLen = 36.0;
+          const stepLen = totalLen / steps;
+          for (let i = 0; i < steps; i++) {
+            const h = 0.35 + ((i + 0.5) / steps) * 3.85;
+            const seg = chamferedBox(6.6, h, stepLen + 0.1, 0.08);
+            seg.translate(0, h * 0.5, -totalLen * 0.5 + (i + 0.5) * stepLen);
+            parts.push(seg);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.concrete
+      )
+    );
+    g.add(deck);
+
+    const rails = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_ramp_rails_4x16', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const slopeLen = Math.hypot(36.0, 4.0);
+          const slopeAng = Math.atan2(4.0, 36.0);
+          for (const rx of [-1.1, 1.1]) {
+            const bar = new THREE.BoxGeometry(0.18, 0.16, slopeLen);
+            bar.rotateX(-slopeAng);
+            bar.translate(rx, 2.25, 0);
+            parts.push(bar);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(rails);
+    return true;
+  }
+
+  if (variantItemId === 'rail_support') {
+    const pier = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_support_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const footing = chamferedBox(4.8, 0.55, 4.8, 0.12);
+          footing.translate(0, 0.28, 0);
+          parts.push(footing);
+          const shaft = chamferedBox(2.3, 3.3, 2.3, 0.15);
+          shaft.translate(0, 2.1, 0);
+          parts.push(shaft);
+          const cap = chamferedBox(5.8, 0.65, 3.1, 0.12);
+          cap.translate(0, 3.92, 0);
+          parts.push(cap);
+          return mergeGeos(parts);
+        }),
+        mats.concrete
+      )
+    );
+    g.add(pier);
+
+    const bearings = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_rail_support_bearings_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const bx of [-1.6, 1.6]) {
+            const pad = chamferedBox(1.1, 0.24, 1.9, 0.04);
+            pad.translate(bx, 4.32, 0);
+            parts.push(pad);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(bearings);
+    return true;
+  }
+
+  if (variantItemId === 'rail_signal' || variantItemId === 'rail_chain_signal') {
+    const isChain = variantItemId === 'rail_chain_signal';
+    const base = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(isChain ? 'var_rail_chain_signal_base' : 'var_rail_signal_base', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const pad = chamferedBox(0.95, 0.22, 0.95, 0.04);
+          pad.translate(0, 0.11, 0);
+          parts.push(pad);
+          const mast = new THREE.CylinderGeometry(0.11, 0.14, 1.35, 8);
+          mast.translate(0, 0.85, 0);
+          parts.push(mast);
+          const hood = chamferedBox(isChain ? 0.62 : 0.44, isChain ? 0.62 : 0.78, 0.44, 0.05);
+          hood.translate(0, 1.62, 0);
+          parts.push(hood);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(base);
+
+    const lamp = new THREE.Mesh(
+      getCachedGeo(isChain ? 'var_rail_chain_lamp' : 'var_rail_sig_lamp', () => {
+        const s = new THREE.SphereGeometry(0.18, 10, 8);
+        s.translate(0, 1.64, 0.22);
+        return s;
+      }),
+      isChain ? mats.cyanGlow : mats.emeraldGlow
+    );
+    g.add(lamp);
+    return true;
+  }
+
+  if (variantItemId === 'car') {
+    const hull = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_car_hull_2x2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const body = chamferedBox(2.8, 0.78, 3.95, 0.12);
+          body.translate(0, 0.76, 0);
+          parts.push(body);
+          const hood = chamferedBox(2.2, 0.45, 1.5, 0.08);
+          hood.translate(0, 1.25, -0.35);
+          parts.push(hood);
+          return mergeGeos(parts);
+        }),
+        accentMat
+      )
+    );
+    g.add(hull);
+    accentMeshes.push(hull);
+
+    const wheels = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_car_wheels_2x2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const wx of [-1.46, 1.46]) {
+            for (const wz of [-1.25, 1.25]) {
+              const wheel = new THREE.CylinderGeometry(0.46, 0.46, 0.34, 10);
+              wheel.rotateZ(Math.PI * 0.5);
+              wheel.translate(wx, 0.46, wz);
+              parts.push(wheel);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(wheels);
+    return true;
+  }
+
+  if (variantItemId === 'tank') {
+    const tracks = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_tank_tracks_2x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const tx of [-1.62, 1.62]) {
+            const tread = chamferedBox(0.84, 0.92, 5.8, 0.16);
+            tread.translate(tx, 0.48, 0);
+            parts.push(tread);
+          }
+          const barrel = new THREE.CylinderGeometry(0.14, 0.18, 2.75, 10);
+          barrel.rotateX(Math.PI * 0.5);
+          barrel.translate(0, 1.78, -2.05);
+          parts.push(barrel);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(tracks);
+
+    const armor = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_tank_armor_2x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const hull = chamferedBox(2.9, 0.98, 5.1, 0.16);
+          hull.translate(0, 0.88, 0.1);
+          parts.push(hull);
+          const turret = chamferedBox(2.05, 0.72, 2.35, 0.14);
+          turret.translate(0, 1.72, -0.1);
+          parts.push(turret);
+          return mergeGeos(parts);
+        }),
+        accentMat
+      )
+    );
+    g.add(armor);
+    accentMeshes.push(armor);
+    return true;
+  }
+
+  if (variantItemId === 'spidertron') {
+    const legs = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_spidertron_legs_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const angles = [-0.55, -1.15, -1.95, -2.55, 0.55, 1.15, 1.95, 2.55];
+          for (const a of angles) {
+            const femur = new THREE.BoxGeometry(0.24, 0.24, 2.05);
+            femur.translate(0, 0, -1.02);
+            femur.rotateX(0.32);
+            femur.rotateY(a);
+            femur.translate(0, 1.65, 0);
+            parts.push(femur);
+
+            const tipX = Math.sin(a) * 3.05;
+            const tipZ = -Math.cos(a) * 3.05;
+            const foot = new THREE.CylinderGeometry(0.12, 0.22, 1.85, 6);
+            foot.translate(tipX, 0.92, tipZ);
+            parts.push(foot);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(legs);
+
+    const dome = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_spidertron_dome_3x3', () => {
+          const s = new THREE.SphereGeometry(1.55, 14, 10);
+          s.scale(1.0, 0.72, 1.0);
+          s.translate(0, 1.85, 0);
+          return s;
+        }),
+        accentMat
+      )
+    );
+    g.add(dome);
+    accentMeshes.push(dome);
+
+    const visor = new THREE.Mesh(
+      getCachedGeo('var_spidertron_visor_3x3', () => {
+        const s = new THREE.SphereGeometry(0.56, 10, 8);
+        s.translate(0, 1.92, -1.18);
+        return s;
+      }),
+      mats.cyanGlow
+    );
+    g.add(visor);
     return true;
   }
 
