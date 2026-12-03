@@ -183,6 +183,7 @@ jobs:
         if: steps.target.outputs.skip != 'true'
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GA_MEASUREMENT_ID: ${{ vars.VITE_GA_MEASUREMENT_ID }}
         run: |
           set -euo pipefail
           npm ci --prefer-offline --no-audit --no-fund

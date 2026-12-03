@@ -7,6 +7,13 @@ import {
   resolveFeedbackRepo,
   validateFeedbackPayload,
 } from './feedbackProtocol';
+import {
+  buildAnalyticsCorsHeaders,
+  buildAnalyticsDataPoints,
+  isAllowedAnalyticsOrigin,
+  MAX_ANALYTICS_BODY_BYTES,
+  validateAnalyticsBatchPayload,
+} from './analyticsProtocol';
 
 export interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -16,9 +23,21 @@ export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+export interface AnalyticsEngineDataPoint {
+  blobs?: Array<string | ArrayBuffer | null>;
+  doubles?: number[];
+  indexes?: Array<string | ArrayBuffer | null>;
+}
+
+export interface AnalyticsEngineDataset {
+  writeDataPoint(event?: AnalyticsEngineDataPoint): void;
+}
+
 export interface WorkerEnv {
   ASSETS: AssetsBinding;
   FEEDBACK_RATE_LIMITER?: RateLimitBinding;
+  ANALYTICS_RATE_LIMITER?: RateLimitBinding;
+  GAME_ANALYTICS?: AnalyticsEngineDataset;
   CAPYBOOP_FEEDBACK_TOKEN?: string;
   CAPYBOOP_FEEDBACK_REPO?: string;
   ALLOWED_EXTRA_ORIGINS?: string;
@@ -347,11 +366,94 @@ export async function handleFeedbackRequest(
   }
 }
 
+async function handleAnalyticsRequest(request: Request, env: WorkerEnv): Promise<Response> {
+  const origin = request.headers.get('Origin');
+  const originAllowed = isAllowedAnalyticsOrigin(origin, {
+    allowedExtraOrigins: env.ALLOWED_EXTRA_ORIGINS,
+    allowLocalhostOrigins: env.ALLOW_LOCALHOST_ORIGINS === 'true',
+  });
+  const corsHeaders = buildAnalyticsCorsHeaders(origin, originAllowed);
+
+  if (!originAllowed) {
+    return apiJsonResponse({ ok: false, error: 'Forbidden origin' }, 403, corsHeaders);
+  }
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: mergeApiSecurityHeaders(corsHeaders),
+    });
+  }
+
+  if (request.method !== 'POST') {
+    return apiJsonResponse({ ok: false, error: 'Method not allowed' }, 405, {
+      ...corsHeaders,
+      Allow: 'POST, OPTIONS',
+    });
+  }
+
+  if (env.ANALYTICS_RATE_LIMITER) {
+    const clientIp = extractClientIp(request);
+    const rl = await env.ANALYTICS_RATE_LIMITER.limit({ key: `analytics:${clientIp}` });
+    if (!rl.success) {
+      return apiJsonResponse({ ok: false, error: 'Too many requests' }, 429, {
+        ...corsHeaders,
+        'Retry-After': '60',
+      });
+    }
+  }
+
+  const contentType = (request.headers.get('Content-Type') || '').toLowerCase();
+  if (!contentType.includes('application/json') && !contentType.includes('text/plain')) {
+    return apiJsonResponse(
+      { ok: false, error: 'Expected application/json or text/plain content type.' },
+      415,
+      corsHeaders
+    );
+  }
+
+  const bodyResult = await readBoundedUtf8Body(request, MAX_ANALYTICS_BODY_BYTES);
+  if (!bodyResult.ok) {
+    if ('tooLarge' in bodyResult) {
+      return apiJsonResponse(
+        {
+          ok: false,
+          error: `Analytics payload exceeds the ${MAX_ANALYTICS_BODY_BYTES}-byte limit.`,
+        },
+        413,
+        corsHeaders
+      );
+    }
+    return apiJsonResponse({ ok: false, error: 'Could not read request body.' }, 400, corsHeaders);
+  }
+
+  const validation = validateAnalyticsBatchPayload(bodyResult.text);
+  if (!validation.ok) {
+    return apiJsonResponse({ ok: false, error: validation.error }, validation.status, corsHeaders);
+  }
+
+  if (env.GAME_ANALYTICS) {
+    const cfCountry = (request as Request & { cf?: { country?: string } }).cf?.country;
+    const points = buildAnalyticsDataPoints(validation.payload, cfCountry);
+    for (const point of points) {
+      env.GAME_ANALYTICS.writeDataPoint(point);
+    }
+  }
+
+  return new Response(null, {
+    status: 204,
+    headers: mergeApiSecurityHeaders(corsHeaders),
+  });
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api/feedback') {
       return handleFeedbackRequest(request, env);
+    }
+    if (url.pathname === '/api/analytics') {
+      return handleAnalyticsRequest(request, env);
     }
     if (url.pathname.startsWith('/api/')) {
       return apiJsonResponse({ ok: false, error: 'Not found' }, 404);

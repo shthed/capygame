@@ -15,6 +15,7 @@ export const SUITE_GROUPS = {
     'src/capygame/services/SaveAndCloudSync.test.ts',
     'src/capygame/services/AudioSynthesisMath.test.ts',
     'src/capygame/services/FeedbackAndWorker.test.ts',
+    'src/capygame/services/AnalyticsAndWorker.test.ts',
     'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
   ],
   universe: [
@@ -197,14 +198,20 @@ export function selectTestSuitesForFiles(changedFiles) {
     // Services & Worker
     if (file.includes('CloudSync') || file.includes('SaveSync') || file === 'public/privacy.html') {
       add('src/capygame/services/SaveAndCloudSync.test.ts');
+      if (file === 'public/privacy.html') {
+        add('src/capygame/services/AnalyticsAndWorker.test.ts');
+      }
       continue;
     }
     if (file.includes('Audio')) {
       add('src/capygame/services/AudioSynthesisMath.test.ts');
       continue;
     }
-    if (file.startsWith('worker/') || file.includes('Feedback')) {
-      add('src/capygame/services/FeedbackAndWorker.test.ts');
+    if (file.startsWith('worker/') || file.includes('Feedback') || file.includes('Analytics')) {
+      add(
+        'src/capygame/services/FeedbackAndWorker.test.ts',
+        'src/capygame/services/AnalyticsAndWorker.test.ts'
+      );
       continue;
     }
     if (

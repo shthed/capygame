@@ -81,9 +81,41 @@
 
       <h2>1. Data We Collect</h2>
       <p>
-        CapyGame does <strong>not</strong> operate game servers and does not collect, sell, or share
-        personal data with third parties. We do not integrate advertising networks, behavioral tracking
-        SDKs, cross-app identifiers, or external analytics servers.
+        CapyGame does <strong>not</strong> operate player account servers and does not collect, sell,
+        or share personal data with advertising brokers. We do not integrate advertising networks,
+        cross-app identifiers, or analytics tracking cookies. To understand page load performance and
+        gameplay health across devices, CapyGame uses cookie-less measurement layers that respect your
+        browser privacy signals and in-app opt-out toggle:
+      </p>
+      <ul>
+        <li>
+          <strong>Cloudflare Web Analytics (Real User Monitoring):</strong> Measures aggregate web
+          page views, country/device breakdowns, and Core Web Vitals (LCP, INP, CLS) without cookies
+          or cross-site tracking.
+        </li>
+        <li>
+          <strong>Optional Anonymous Gameplay &amp; Performance Metrics (<code>POST /api/analytics</code>):</strong>
+          Sends batched, non-personal event counts (such as session start/end, active game mode
+          switches, tutorial milestones, batched building placement/demolition counts, menu and drawer
+          navigation counts, median FPS/GPU health buckets, and boot/runtime error categories) using
+          an ephemeral in-memory per-tab session token that is never saved to storage or linked across
+          visits. Personal info, save contents, blueprint strings, and feedback text are never
+          included.
+        </li>
+        <li>
+          <strong>Optional Cookieless Google Analytics 4 (Consent Mode v2):</strong> When a public
+          measurement ID is configured for production builds, CapyGame lazily loads Google Analytics 4
+          strictly in cookieless Consent Mode v2 (<code>analytics_storage</code>,
+          <code>ad_storage</code>, <code>ad_user_data</code>, and <code>ad_personalization</code> all
+          denied, with IP anonymization enabled and zero <code>_ga</code> cookies). It receives only
+          the same anonymous gameplay, menu, building-count, and performance event slugs.
+        </li>
+      </ul>
+      <p>
+        All gameplay analytics (both Cloudflare Workers Analytics Engine and Google Analytics 4) are
+        automatically suppressed when your browser sends <em>Do Not Track</em> or
+        <em>Global Privacy Control</em>, and you can opt out at any time under
+        <em>Settings &rarr; Saves &amp; App &rarr; Anonymous Analytics</em>.
       </p>
 
       <h2>2. On-Device Storage</h2>
@@ -101,7 +133,8 @@
         </li>
         <li>
           <strong>Settings and Preferences:</strong> Saved locally under
-          <code>capy_game_settings_v1</code> (Basic or Advanced UI mode, UI/text size, camera, audio, and graphics quality).
+          <code>capy_game_settings_v1</code> (Basic or Advanced UI mode, UI/text size, camera, audio,
+          graphics quality, and the <code>anonymousAnalyticsEnabled</code> opt-out preference).
         </li>
         <li>
           <strong>Procedural World &amp; Setup Preferences:</strong> Saved locally under

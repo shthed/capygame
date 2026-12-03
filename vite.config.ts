@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.53.0';
+      : '1.54.0';
   } catch {
-    return '1.53.0';
+    return '1.54.0';
   }
 })();
 
@@ -76,6 +76,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/services/AudioSynthesisMath.ts') ||
             norm.includes('/src/capygame/services/AudioService.ts') ||
             norm.includes('/src/capygame/services/FactoryIndexedDbStore.ts') ||
+            norm.includes('/src/capygame/services/GameAnalyticsService.ts') ||
             norm.includes('/src/capygame/services/ProgressionService.ts') ||
             norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
             norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||

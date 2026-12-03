@@ -1630,6 +1630,29 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
             </button>
             <button
               type="button"
+              data-testid="toggle-anonymous-analytics-btn"
+              aria-pressed={gameSettings.anonymousAnalyticsEnabled !== false}
+              title="Send cookie-less gameplay counts and performance health (never personal data) to help improve CapyGame"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                onUpdateGameSettings({
+                  anonymousAnalyticsEnabled: !(gameSettings.anonymousAnalyticsEnabled !== false),
+                });
+              }}
+              className={`min-h-9 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${
+                gameSettings.anonymousAnalyticsEnabled !== false
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-400/40'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-white/10'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                Anonymous Analytics:{' '}
+                {gameSettings.anonymousAnalyticsEnabled !== false ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <button
+              type="button"
               data-testid="open-feedback-btn"
               onClick={() => {
                 AudioService.playUiClick('tap');
