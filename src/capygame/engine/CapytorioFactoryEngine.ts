@@ -129,6 +129,17 @@ import {
   type CapytorioFluidBoxUiSnapshot,
 } from './capytorio/CapytorioFluidNetwork';
 import {
+  CapytorioRailNetwork,
+  capytorioDirToRailDir16,
+  type DrivableVehicleKind,
+  type RailDir16,
+  type RailLayer,
+  type RailStepCallbacks,
+  type SerializedCapytorioRailNetwork,
+  type SmartRailPlan,
+  type TrainCarKind,
+} from './capytorio/CapytorioRailNetwork';
+import {
   evaluateUndergroundObstacleJump,
   resolveSmartDragUndergroundMapping,
   type SmartPipeDragSession,
@@ -556,6 +567,7 @@ export interface CapytorioSerializedState {
   }>;
   circuitWires?: CircuitWireLink[];
   equipmentGrid?: PersonalEquipmentGridState;
+  railNetwork?: SerializedCapytorioRailNetwork;
   spilledItems?: Array<{
     item: CapytorioItemId;
     lx: number;
@@ -915,6 +927,22 @@ export interface CapytorioUiSnapshot {
   fallenTreeCount?: number;
   fallenOrangeCount?: number;
   sausageDogCount?: number;
+  railSummary?: {
+    railLayer: RailLayer;
+    elevatedRailsUnlocked: boolean;
+    railCount: number;
+    signalCount: number;
+    stopCount: number;
+    trainCount: number;
+    vehicleCount: number;
+    mountedKind: DrivableVehicleKind | 'locomotive' | null;
+    mountedSpeedKmh: number;
+    mountedFuelPct: number;
+    previewValid: boolean;
+    previewSegments: number;
+    previewRamps: number;
+    previewSupports: number;
+  };
   craftingQueue: Array<{
     uid: number;
     kind: 'recipe';
@@ -1267,6 +1295,124 @@ export class CapytorioFactoryEngine {
   public readonly heatNetwork = new CapytorioHeatNetwork();
   public readonly circuitNetwork = new CapytorioCircuitNetwork();
   public readonly botNetwork = new CapytorioBotNetwork();
+  public readonly railNetwork = new CapytorioRailNetwork();
+  private readonly railCircuitSignalScratch = new Map<string, number>();
+  private readonly railDockedMachineIdsScratch = new Set<number>();
+  private readonly railStepCallbacks: RailStepCallbacks = {
+    getCircuitSignal: (stopMachineId, signalId) => {
+      if (typeof stopMachineId !== 'number') return 0;
+      const snap = this.circuitNetwork.getSignalsForMachine(
+        stopMachineId,
+        this.railCircuitSignalScratch
+      );
+      return snap.get(signalId) ?? 0;
+    },
+    transferFluidAtStation: (stop, wagon, dt) => {
+      // Dock with any adjacent Pump or Storage Tank within 2 tiles of the stopped Fluid Wagon
+      const wgx = Math.round(wagon.worldX / CAPYTORIO_TILE_SIZE);
+      const wgz = Math.round(wagon.worldZ / CAPYTORIO_TILE_SIZE);
+      const rate = 1200 * dt;
+      const stopNameLower = stop.name.toLowerCase();
+      const stationPrefersUnload =
+        /\bunload\b|\bdrop\b|\bempty\b/.test(stopNameLower);
+      const stationPrefersLoad =
+        !stationPrefersUnload &&
+        /\bload\b|\bmine\b|\bfill\b|\bpickup\b/.test(stopNameLower);
+      this.railDockedMachineIdsScratch.clear();
+      let moved = false;
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const m = this.getMachineAt(wgx + dx, wgz + dz);
+          if (!m) continue;
+          if (m.variantItemId !== 'pump' && m.variantItemId !== 'storage_tank') continue;
+          if (this.railDockedMachineIdsScratch.has(m.id)) continue;
+          this.railDockedMachineIdsScratch.add(m.id);
+          const seg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+          if (!seg) continue;
+
+          // Determine transfer direction cleanly so unloading stations never oscillate:
+          // - Pumps follow their facing arrow (into track = load wagon, away from track = unload wagon).
+          // - Storage tanks follow station naming hints or monotonic fill-ratio equalization.
+          let direction: 'load' | 'unload' | 'none' = 'none';
+          if (m.variantItemId === 'pump') {
+            const toWagonX = wgx - m.gx;
+            const toWagonZ = wgz - m.gz;
+            const dot = DIR_DX[m.dir] * toWagonX + DIR_DZ[m.dir] * toWagonZ;
+            if (dot > 0) direction = 'load';
+            else if (dot < 0) direction = 'unload';
+            else direction = stationPrefersUnload ? 'unload' : 'load';
+          } else {
+            if (stationPrefersUnload) {
+              direction = 'unload';
+            } else if (stationPrefersLoad) {
+              direction = 'load';
+            } else {
+              const segRatio = seg.capacity > 0 ? seg.amount / seg.capacity : 0;
+              const wagonRatio = wagon.fluidAmount / 50_000;
+              if (segRatio > wagonRatio + 0.02) direction = 'load';
+              else if (wagonRatio > segRatio + 0.02) direction = 'unload';
+            }
+          }
+
+          if (
+            direction === 'load' &&
+            seg.fluidId &&
+            seg.amount > 0.5 &&
+            (!wagon.fluidId || wagon.fluidId === seg.fluidId) &&
+            wagon.fluidAmount < 50_000
+          ) {
+            const take = Math.min(rate, seg.amount, 50_000 - wagon.fluidAmount);
+            if (take > 0.01) {
+              seg.amount -= take;
+              wagon.fluidId = seg.fluidId;
+              wagon.fluidAmount += take;
+              wagon.fluidTemperature = seg.temperature;
+              if (seg.amount <= 0.01) {
+                seg.amount = 0;
+                seg.fluidId = null;
+              }
+              moved = true;
+            }
+          } else if (
+            direction === 'unload' &&
+            wagon.fluidId &&
+            wagon.fluidAmount > 0.5 &&
+            (!seg.fluidId || seg.fluidId === wagon.fluidId)
+          ) {
+            const give = Math.min(rate, wagon.fluidAmount, Math.max(0, seg.capacity - seg.amount));
+            if (give > 0.01) {
+              wagon.fluidAmount -= give;
+              seg.fluidId = wagon.fluidId;
+              seg.amount += give;
+              seg.temperature = wagon.fluidTemperature;
+              if (wagon.fluidAmount <= 0.01) {
+                wagon.fluidAmount = 0;
+                wagon.fluidId = null;
+              }
+              moved = true;
+            }
+          }
+        }
+      }
+      if (moved) {
+        this.fluidNetwork.syncFluidBoxesToMachines();
+      }
+      return moved;
+    },
+    isWorldBlockedForGroundVehicle: (wx, wz) => {
+      const gx = Math.round(wx / CAPYTORIO_TILE_SIZE);
+      const gz = Math.round(wz / CAPYTORIO_TILE_SIZE);
+      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) return true;
+      const m = this.getMachineAt(gx, gz);
+      if (!m) return false;
+      return isCapytorioMachineSolid(m.type, m.variantItemId);
+    },
+    clearTreeAtWorld: (wx, wz) => {
+      const gx = Math.round(wx / CAPYTORIO_TILE_SIZE);
+      const gz = Math.round(wz / CAPYTORIO_TILE_SIZE);
+      return this.harvestTreeAt(gx, gz);
+    },
+  };
   public readonly equipmentGrid: PersonalEquipmentGridState = {
     armorId: null,
     modules: [],
@@ -1572,6 +1718,7 @@ export class CapytorioFactoryEngine {
       craftingQueue: this.craftingQueue,
       circuitNetwork: this.circuitNetwork,
       equipmentGrid: this.equipmentGrid,
+      railNetwork: this.railNetwork,
       get recentTools() {
         return self.recentTools;
       },
@@ -1950,6 +2097,7 @@ export class CapytorioFactoryEngine {
     this.heatNetwork.markDirty();
     this.circuitNetwork.clearAllWires();
     this.botNetwork.clearGhosts();
+    this.railNetwork.clear();
     this.equipmentGrid.armorId = null;
     this.equipmentGrid.modules.length = 0;
     this.equipmentGrid.storedEnergyMj = 0;
@@ -2444,6 +2592,100 @@ export class CapytorioFactoryEngine {
     }
     const baseType = resolved.baseType;
     const variantItemId = resolved.id;
+
+    // Mobile drivable vehicles (Car, Tank, Spidertron) & rail rolling stock (Locomotive, Cargo/Fluid wagons)
+    // live directly in CapytorioRailNetwork instead of occupying static machine tiles so they never
+    // trap themselves in solid spawn footprints, never leave stationary clones behind, and can be placed
+    // cleanly right on top of existing Rail tracks.
+    if (
+      variantItemId === 'car' ||
+      variantItemId === 'tank' ||
+      variantItemId === 'spidertron' ||
+      variantItemId === 'locomotive' ||
+      variantItemId === 'cargo_wagon' ||
+      variantItemId === 'fluid_wagon'
+    ) {
+      const isRollingStock =
+        variantItemId === 'locomotive' ||
+        variantItemId === 'cargo_wagon' ||
+        variantItemId === 'fluid_wagon';
+      const activeRailLayer: RailLayer =
+        this.railNetwork.railPlannerLayer === 'elevated' && this.isElevatedRailsUnlocked()
+          ? 'elevated'
+          : 'ground';
+
+      if (isRollingStock) {
+        const nearbyRail = this.railNetwork.findNearestRailKey(gx, gz, activeRailLayer, 2);
+        if (!nearbyRail && activeRailLayer !== 'elevated') {
+          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+            return { ok: false, reason: 'Cannot place rolling stock on water without elevated rails' };
+          }
+          const occ = this.getMachineAt(gx, gz);
+          if (occ && isCapytorioMachineSolid(occ.type, occ.variantItemId)) {
+            return { ok: false, reason: 'Clear solid buildings or place a Rail track first' };
+          }
+        }
+      } else if (variantItemId !== 'spidertron') {
+        if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+          return { ok: false, reason: 'Cannot place Car or Tank on water — place on solid ground' };
+        }
+        const occ = this.getMachineAt(gx, gz);
+        if (occ && isCapytorioMachineSolid(occ.type, occ.variantItemId)) {
+          return { ok: false, reason: 'Clear solid buildings first before placing a ground vehicle here' };
+        }
+      }
+
+      if (!this.freeBuildMode) {
+        const itemQty = this.getPocketItemCount(resolved.id);
+        if (itemQty > 0) {
+          this.consumePocketItem(resolved.id, 1);
+        } else {
+          let autoCrafted = false;
+          for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+            const rec = CAPYTORIO_RECIPES[i];
+            if (rec.result === resolved.id && this.canAffordPocketRecipe(rec.id)) {
+              autoCrafted = this.pocketCraftRecipe(rec.id, 1);
+              if (autoCrafted) {
+                this.consumePocketItem(resolved.id, 1);
+              }
+              break;
+            }
+          }
+          if (!autoCrafted) {
+            return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+          }
+        }
+      }
+
+      if (isRollingStock) {
+        const spawnedTrain = this.railNetwork.spawnRollingStock(
+          variantItemId as TrainCarKind,
+          gx,
+          gz,
+          activeRailLayer,
+          this.selectedRecipeQuality ?? 'normal',
+          undefined,
+          true
+        );
+        if (!spawnedTrain) {
+          if (!this.freeBuildMode) this.addPocketItem(resolved.id, 1);
+          return { ok: false, reason: 'Place rolling stock onto or directly beside a Rail track' };
+        }
+      } else {
+        const initialYaw = (dir * Math.PI) / 2;
+        this.railNetwork.spawnVehicle(
+          variantItemId as DrivableVehicleKind,
+          gx * CAPYTORIO_TILE_SIZE,
+          gz * CAPYTORIO_TILE_SIZE,
+          initialYaw
+        );
+      }
+
+      this.topologyRevision++;
+      this.score += 10;
+      this.recordRecentTool(resolved.id);
+      return { ok: true };
+    }
     const resolvedFlipped =
       canCapytorioToolFlip(variantItemId)
         ? flipped !== undefined
@@ -2604,7 +2846,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    const allowWater = false;
+    const allowWater = resolved.id === 'rail_support';
     if (
       !this.canFootprintFit(
         gx,
@@ -2856,6 +3098,31 @@ export class CapytorioFactoryEngine {
     this.topologyRevision++;
     this.heatNetwork.markDirty();
     this.circuitNetwork.markDirty();
+    const activeRailLayer: RailLayer =
+      this.railNetwork.railPlannerLayer === 'elevated' && this.isElevatedRailsUnlocked()
+        ? 'elevated'
+        : 'ground';
+    if (resolved.id === 'rail') {
+      this.railNetwork.addRailNode(
+        gx,
+        gz,
+        capytorioDirToRailDir16(dir),
+        activeRailLayer,
+        false,
+        activeRailLayer === 'elevated' ? 1 : 0,
+        machine.id
+      );
+    } else if (resolved.id === 'rail_support') {
+      this.railNetwork.addRailSupport(gx, gz, machine.id);
+    } else if (resolved.id === 'rail_ramp') {
+      this.railNetwork.addRailRamp(gx, gz, dir, machine.id);
+    } else if (resolved.id === 'train_stop') {
+      this.railNetwork.addTrainStop(gx, gz, capytorioDirToRailDir16(dir), undefined, activeRailLayer, machine.id);
+    } else if (resolved.id === 'rail_signal') {
+      this.railNetwork.addRailSignal(gx, gz, capytorioDirToRailDir16(dir), false, activeRailLayer, machine.id);
+    } else if (resolved.id === 'rail_chain_signal') {
+      this.railNetwork.addRailSignal(gx, gz, capytorioDirToRailDir16(dir), true, activeRailLayer, machine.id);
+    }
     this.inspectedKey = key;
     this.inspectedTile = { gx, gz };
     this.score += 10;
@@ -3883,7 +4150,62 @@ export class CapytorioFactoryEngine {
 
   public demolishAt(gx: number, gz: number): CapytorioMachineType | null {
     const m = this.getMachineAt(gx, gz);
-    if (!m) return null;
+    if (!m) {
+      // Fallback demolition for Smart-Rail-Planner tracks/ramps/supports, rolling stock, and vehicles
+      const removedVeh = this.railNetwork.removeVehicleAtTile(gx, gz);
+      if (removedVeh) {
+        this.addPocketItem(removedVeh.kind, 1);
+        for (const [k, v] of Object.entries(removedVeh.trunk) as Array<[CapytorioItemId, number]>) {
+          if (v > 0) this.addPocketItem(k, v);
+        }
+        for (const [k, v] of Object.entries(removedVeh.fuelInventory) as Array<[CapytorioItemId, number]>) {
+          if (v > 0) this.addPocketItem(k, v);
+        }
+        if (removedVeh.ammoItem && removedVeh.ammoCount > 0) {
+          this.addPocketItem(removedVeh.ammoItem, removedVeh.ammoCount);
+        }
+        this.topologyRevision++;
+        return 'chest';
+      }
+      const removedCar = this.railNetwork.removeTrainCarAtTile(gx, gz);
+      if (removedCar) {
+        this.addPocketItem(removedCar.kind, 1);
+        for (const [k, v] of Object.entries(removedCar.cargo) as Array<[CapytorioItemId, number]>) {
+          if (v > 0) this.addPocketItem(k, v);
+        }
+        for (const [k, v] of Object.entries(removedCar.fuelInventory) as Array<[CapytorioItemId, number]>) {
+          if (v > 0) this.addPocketItem(k, v);
+        }
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeSignalByMachineOrTile(gx, gz)) {
+        this.addPocketItem('rail_signal', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeStopByMachineOrTile(gx, gz)) {
+        this.addPocketItem('train_stop', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeRailRamp(gx, gz)) {
+        this.addPocketItem('rail_ramp', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeRailSupport(gx, gz)) {
+        this.addPocketItem('rail_support', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      if (this.railNetwork.removeRailAt(gx, gz)) {
+        this.addPocketItem('rail', 1);
+        this.topologyRevision++;
+        return 'chest';
+      }
+      return null;
+    }
     const anchorKey = tileKey(m.gx, m.gz);
     const beforeSnap = this.snapshotMachineForUndo(m);
     const refundItemId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
@@ -3911,6 +4233,26 @@ export class CapytorioFactoryEngine {
     this.machines.delete(anchorKey);
     this.circuitNetwork.removeMachineWires(m.id);
     this.heatNetwork.markDirty();
+    if (m.variantItemId === 'rail') {
+      this.railNetwork.removeRailAt(m.gx, m.gz);
+    } else if (m.variantItemId === 'rail_support') {
+      this.railNetwork.removeRailSupport(m.gx, m.gz);
+    } else if (m.variantItemId === 'rail_ramp') {
+      this.railNetwork.removeRailRamp(m.gx, m.gz);
+    } else if (m.variantItemId === 'rail_signal' || m.variantItemId === 'rail_chain_signal') {
+      this.railNetwork.removeSignalByMachineOrTile(m.gx, m.gz, m.id);
+    } else if (m.variantItemId === 'train_stop') {
+      this.railNetwork.removeStopByMachineOrTile(m.gx, m.gz, m.id);
+    } else if (m.variantItemId === 'car' || m.variantItemId === 'tank' || m.variantItemId === 'spidertron') {
+      const veh = this.railNetwork.vehicles.find((v) => v.machineId === m.id);
+      if (veh) this.railNetwork.removeVehicle(veh.id);
+    } else if (
+      m.variantItemId === 'locomotive' ||
+      m.variantItemId === 'cargo_wagon' ||
+      m.variantItemId === 'fluid_wagon'
+    ) {
+      this.railNetwork.removeTrainCarByMachineId(m.id);
+    }
     if (this.inspectedKey === anchorKey) this.inspectedKey = null;
     if (this.lastRotatedBeltKey === anchorKey) this.lastRotatedBeltKey = null;
     if (this.inspectedTile && this.inspectedTile.gx === gx && this.inspectedTile.gz === gz) {
@@ -8465,6 +8807,8 @@ export class CapytorioFactoryEngine {
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+    // Step 16-Direction Railways, Block/Chain Signals, Automated Trains & Drivable Vehicles
+    this.railNetwork.step(clampedDt, this.railStepCallbacks);
 
     const baseCraftRate = this.getCraftSpeedMultiplier();
     const beltRate = this.getBeltSpeedTilesPerSec();
@@ -10781,6 +11125,7 @@ export class CapytorioFactoryEngine {
       fallenTreeCount: this.fallenTrees.length,
       fallenOrangeCount: this.getFallenOrangeCount(),
       sausageDogCount: this.sausageDogSystem.dogs.length,
+      railSummary: this.getRailNetworkSummary(),
       craftingQueue: this.craftingQueue.map((q) => ({
         uid: q.uid,
         kind: q.kind,
@@ -10791,6 +11136,174 @@ export class CapytorioFactoryEngine {
         progress: +q.progress.toFixed(2),
         isIntermediate: q.isIntermediate,
       })),
+    };
+  }
+
+  public isRailToolSelected(): boolean {
+    return this.selectedTool === 'rail';
+  }
+
+  public isElevatedRailsUnlocked(): boolean {
+    return this.freeBuildMode || this.unlockedTechs.has('elevated_rail');
+  }
+
+  public getRailPlannerLayer(): RailLayer {
+    return this.railNetwork.railPlannerLayer;
+  }
+
+  public setRailPlannerLayer(layer: RailLayer): RailLayer {
+    if (layer === 'elevated' && !this.isElevatedRailsUnlocked()) {
+      return this.railNetwork.setRailPlannerLayer('ground');
+    }
+    return this.railNetwork.setRailPlannerLayer(layer);
+  }
+
+  public toggleRailPlannerLayer(): RailLayer {
+    const next: RailLayer = this.railNetwork.railPlannerLayer === 'ground' ? 'elevated' : 'ground';
+    return this.setRailPlannerLayer(next);
+  }
+
+  public previewSmartRailPlan(
+    startGx: number,
+    startGz: number,
+    endGx: number,
+    endGz: number,
+    startDir16?: RailDir16,
+    startLayer?: RailLayer,
+    endLayer?: RailLayer
+  ): SmartRailPlan {
+    const dir16 = startDir16 ?? capytorioDirToRailDir16(this.selectedDir);
+    const activeLayer: RailLayer =
+      this.railNetwork.railPlannerLayer === 'elevated' && this.isElevatedRailsUnlocked()
+        ? 'elevated'
+        : 'ground';
+    const plan = this.railNetwork.planSmartRailPath(
+      startGx,
+      startGz,
+      dir16,
+      startLayer ?? activeLayer,
+      endGx,
+      endGz,
+      endLayer ?? activeLayer,
+      {
+        elevatedRailsUnlocked: this.isElevatedRailsUnlocked(),
+        isTileWater: (gx, gz) => isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)),
+        isTileBlockedGround: (gx, gz) => {
+          const m = this.getMachineAt(gx, gz);
+          if (!m) return false;
+          if (m.variantItemId === 'rail') return false;
+          return true;
+        },
+      }
+    );
+    this.railNetwork.activeSmartRailPreview = plan;
+    return plan;
+  }
+
+  public clearSmartRailPreview(): void {
+    this.railNetwork.activeSmartRailPreview = null;
+  }
+
+  public commitSmartRailPlan(plan?: SmartRailPlan | null): { ok: boolean; placed: number; reason?: string } {
+    const activePlan = plan ?? this.railNetwork.activeSmartRailPreview;
+    if (!activePlan || !activePlan.valid || activePlan.segments.length === 0) {
+      return { ok: false, placed: 0, reason: activePlan?.reason ?? 'No valid rail plan to commit.' };
+    }
+    if (!this.freeBuildMode) {
+      const railsAvail = this.getPocketItemCount('rail');
+      const rampsAvail = this.getPocketItemCount('rail_ramp');
+      const supsAvail = this.getPocketItemCount('rail_support');
+      if (railsAvail < activePlan.requiredRails) {
+        return {
+          ok: false,
+          placed: 0,
+          reason: `Need ${activePlan.requiredRails} Rail (have ${railsAvail}).`,
+        };
+      }
+      if (rampsAvail < activePlan.requiredRamps) {
+        return {
+          ok: false,
+          placed: 0,
+          reason: `Need ${activePlan.requiredRamps} Rail ramp (have ${rampsAvail}).`,
+        };
+      }
+      if (supsAvail < activePlan.requiredSupports) {
+        return {
+          ok: false,
+          placed: 0,
+          reason: `Need ${activePlan.requiredSupports} Rail support (have ${supsAvail}).`,
+        };
+      }
+      if (activePlan.requiredRails > 0) this.consumePocketItem('rail', activePlan.requiredRails);
+      if (activePlan.requiredRamps > 0) this.consumePocketItem('rail_ramp', activePlan.requiredRamps);
+      if (activePlan.requiredSupports > 0) this.consumePocketItem('rail_support', activePlan.requiredSupports);
+    }
+
+    const placed = this.railNetwork.commitSmartRailPlan(activePlan);
+    this.railNetwork.activeSmartRailPreview = null;
+    if (placed > 0) {
+      this.topologyRevision++;
+      this.score += placed * 5;
+      this.recordRecentTool('rail');
+    }
+    return { ok: true, placed };
+  }
+
+  public embarkNearestVehicle(playerWx: number, playerWz: number): boolean {
+    return this.railNetwork.embarkNearest(playerWx, playerWz);
+  }
+
+  public disembarkActiveVehicle(): { wx: number; wz: number } | null {
+    return this.railNetwork.disembarkPlayer(this.railStepCallbacks.isWorldBlockedForGroundVehicle);
+  }
+
+  public applyActiveVehicleDriveInput(
+    dt: number,
+    steerInput: number,
+    throttleInput: number,
+    firePressed = false
+  ): { wx: number; wy: number; wz: number; yaw: number; firedWeapon: boolean } | null {
+    return this.railNetwork.applyPlayerDriveInput(
+      dt,
+      steerInput,
+      throttleInput,
+      firePressed,
+      this.railStepCallbacks
+    );
+  }
+
+  public getRailNetworkSummary(): NonNullable<CapytorioUiSnapshot['railSummary']> {
+    const mv = this.railNetwork.getMountedVehicle();
+    const mt = this.railNetwork.getMountedTrain();
+    let mountedKind: DrivableVehicleKind | 'locomotive' | null = null;
+    let mountedSpeedKmh = 0;
+    let mountedFuelPct = 100;
+    if (mv) {
+      mountedKind = mv.kind;
+      mountedSpeedKmh = Math.round(Math.abs(mv.speedMps) * 3.6);
+      mountedFuelPct = mv.kind === 'spidertron' ? 100 : Math.min(100, Math.round((mv.fuelMj / 4) * 100));
+    } else if (mt) {
+      mountedKind = 'locomotive';
+      mountedSpeedKmh = Math.round(Math.abs(mt.speedMps) * 3.6);
+      const loco = mt.cars.find((c) => c.kind === 'locomotive');
+      mountedFuelPct = loco ? Math.min(100, Math.round((loco.fuelMj / 4) * 100)) : 0;
+    }
+    const prev = this.railNetwork.activeSmartRailPreview;
+    return {
+      railLayer: this.railNetwork.railPlannerLayer,
+      elevatedRailsUnlocked: this.isElevatedRailsUnlocked(),
+      railCount: this.railNetwork.rails.size,
+      signalCount: this.railNetwork.signals.size,
+      stopCount: this.railNetwork.stops.size,
+      trainCount: this.railNetwork.trains.length,
+      vehicleCount: this.railNetwork.vehicles.length,
+      mountedKind,
+      mountedSpeedKmh,
+      mountedFuelPct,
+      previewValid: Boolean(prev?.valid),
+      previewSegments: prev?.segments.length ?? 0,
+      previewRamps: prev?.requiredRamps ?? 0,
+      previewSupports: prev?.requiredSupports ?? 0,
     };
   }
 

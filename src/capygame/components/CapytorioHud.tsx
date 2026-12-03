@@ -238,6 +238,8 @@ export interface CapytorioHudProps {
   onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
+  onToggleRailLayer?: () => void;
+  onToggleVehicleEmbark?: () => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
   onSetRecipeQuality?: (quality: string, gx?: number, gz?: number) => void;
@@ -475,6 +477,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onDepositChestItem,
   onWithdrawChestItem,
   onFlushFluidAt,
+  onToggleRailLayer,
+  onToggleVehicleEmbark,
   onInstallModule,
   onRemoveModule,
   onSetRecipeQuality,
@@ -3375,6 +3379,85 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           </div>
         </div>
       )}
+
+      {/* CONTEXTUAL RAIL LAYER & VEHICLE DRIVE BAR (Desktop + 390px Mobile Safe) */}
+      {drawerTab === 'none' &&
+        !isClipboardActive &&
+        snap.railSummary &&
+        (snap.railSummary.mountedKind !== null ||
+          snap.selectedTool === 'rail' ||
+          snap.selectedTool === 'rail_ramp' ||
+          snap.selectedTool === 'rail_support' ||
+          snap.selectedTool === 'rail_signal' ||
+          snap.selectedTool === 'rail_chain_signal' ||
+          snap.railSummary.vehicleCount > 0 ||
+          snap.railSummary.trainCount > 0) && (
+          <div
+            data-testid="capytorio-rail-vehicle-bar"
+            aria-label="Rail Layer and Vehicle Controls"
+            className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-58px)] text-[#e6e8ec]"
+          >
+            <div className={`${FACTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1.5 flex-wrap`}>
+              {(snap.selectedTool === 'rail' ||
+                snap.selectedTool === 'rail_ramp' ||
+                snap.selectedTool === 'rail_support' ||
+                snap.selectedTool === 'rail_signal' ||
+                snap.selectedTool === 'rail_chain_signal') &&
+                onToggleRailLayer && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-rail-layer-toggle"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleRailLayer();
+                    }}
+                    disabled={!snap.railSummary.elevatedRailsUnlocked && snap.railSummary.railLayer === 'ground'}
+                    title={
+                      snap.railSummary.elevatedRailsUnlocked
+                        ? 'Toggle Ground / Elevated Rail Layer [G]'
+                        : 'Research Elevated rail (or enable Free Build Mode) to build elevated viaducts'
+                    }
+                    className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wide border transition-colors ${
+                      snap.railSummary.railLayer === 'elevated'
+                        ? 'bg-[#0284c7]/35 border-[#38bdf8] text-[#e0f2fe]'
+                        : 'bg-[#2a2e38] border-[#4b5263] text-[#e6e8ec] hover:border-[#f59e0b]'
+                    } disabled:opacity-55`}
+                  >
+                    {snap.railSummary.railLayer === 'elevated' ? 'Elevated [G]' : 'Ground [G]'}
+                  </button>
+                )}
+              {snap.railSummary.previewSegments > 0 && (
+                <span className="text-[10px] font-mono tabular-nums text-[#38bdf8] px-1">
+                  {snap.railSummary.previewSegments} rails
+                  {snap.railSummary.previewRamps > 0 ? ` · ${snap.railSummary.previewRamps} ramp` : ''}
+                  {snap.railSummary.previewSupports > 0 ? ` · ${snap.railSummary.previewSupports} pier` : ''}
+                </span>
+              )}
+              {(snap.railSummary.mountedKind !== null ||
+                snap.railSummary.vehicleCount > 0 ||
+                snap.railSummary.trainCount > 0) &&
+                onToggleVehicleEmbark && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-vehicle-embark-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleVehicleEmbark();
+                    }}
+                    className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wide border transition-colors ${
+                      snap.railSummary.mountedKind !== null
+                        ? 'bg-[#b45309]/40 border-[#f59e0b] text-[#fef3c7]'
+                        : 'bg-[#2a2e38] border-[#4b5263] text-[#e6e8ec] hover:border-[#22c55e]'
+                    }`}
+                  >
+                    {snap.railSummary.mountedKind !== null
+                      ? `Exit ${snap.railSummary.mountedKind} · ${snap.railSummary.mountedSpeedKmh} km/h [Enter]`
+                      : 'Enter Vehicle [Enter]'}
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
 
       {/* CONTEXTUAL CUT / COPY / PASTE SUB-BAR (Visible ONLY when Copy/Paste tool is active) */}
       {drawerTab === 'none' && isClipboardActive && (

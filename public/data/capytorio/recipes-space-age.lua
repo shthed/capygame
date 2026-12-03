@@ -136,8 +136,8 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 0.5,
-    pocket_craftable = false,
-    capytorio_status = "upcoming",
+    pocket_craftable = true,
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "refined-concrete", amount = 100 },
       { type = "item", name = "rail", amount = 8 },
@@ -153,8 +153,8 @@ data:extend({
     subgroup = "logistics",
     enabled = false,
     energy_required = 0.5,
-    pocket_craftable = false,
-    capytorio_status = "upcoming",
+    pocket_craftable = true,
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "refined-concrete", amount = 20 },
       { type = "item", name = "steel-plate", amount = 10 },

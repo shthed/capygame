@@ -105,9 +105,17 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   centrifuge: 'centrifuge',
   rail: 'rail',
   'straight-rail': 'rail',
+  'rail-ramp': 'rail_ramp',
+  'rail-support': 'rail_support',
   'train-stop': 'train_stop',
+  'rail-signal': 'rail_signal',
+  'rail-chain-signal': 'rail_chain_signal',
   locomotive: 'locomotive',
   'cargo-wagon': 'cargo_wagon',
+  'fluid-wagon': 'fluid_wagon',
+  car: 'car',
+  tank: 'tank',
+  spidertron: 'spidertron',
   roboport: 'roboport',
 };
 

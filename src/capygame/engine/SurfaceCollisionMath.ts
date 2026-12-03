@@ -234,10 +234,18 @@ export function isCapytorioHeatPipeVariant(variantItemId?: string): boolean {
   return variantItemId === 'heat_pipe';
 }
 
+export function isCapytorioWalkableRailVariant(variantItemId?: string): boolean {
+  return (
+    variantItemId === 'rail' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal'
+  );
+}
+
 /**
  * Transport belts, splitters, underground belts (tunnel riding), electric power poles (weaving),
- * surface/underground pipes (vault-jumping), and ground-level heat pipes (thermal foot-hopping)
- * stay non-blocking so movement feels fluid; all other Capytorio buildings remain solid colliders.
+ * surface/underground pipes (vault-jumping), ground-level heat pipes (thermal foot-hopping), and
+ * rail tracks/signals stay non-blocking so movement feels fluid; all other buildings remain solid.
  */
 export function isCapytorioMachineSolid(machineType: string, variantItemId?: string): boolean {
   if (machineType === 'belt' || machineType === 'splitter' || machineType === 'tunnel') {
@@ -246,7 +254,8 @@ export function isCapytorioMachineSolid(machineType: string, variantItemId?: str
   if (
     isCapytorioWeavablePoleVariant(variantItemId) ||
     isCapytorioJumpablePipeVariant(variantItemId) ||
-    isCapytorioHeatPipeVariant(variantItemId)
+    isCapytorioHeatPipeVariant(variantItemId) ||
+    isCapytorioWalkableRailVariant(variantItemId)
   ) {
     return false;
   }

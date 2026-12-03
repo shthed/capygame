@@ -61,6 +61,7 @@ import {
   serializeFallenTrees,
   type CapytorioFallenTree,
 } from './CapytorioFallenTreeSystem';
+import type { CapytorioRailNetwork } from './CapytorioRailNetwork';
 
 export interface CapytorioSerializerHost {
   machines: Map<string, CapytorioMachine>;
@@ -92,6 +93,7 @@ export interface CapytorioSerializerHost {
   topologyRevision: number;
   circuitNetwork?: CapytorioCircuitNetwork;
   equipmentGrid?: PersonalEquipmentGridState;
+  railNetwork?: CapytorioRailNetwork;
   allocateMachineId(): number;
   allocateBeltItemUid(): number;
   allocateSpilledItemUid(): number;
@@ -251,6 +253,7 @@ export function serializeCapytorioEngineState(
           storedEnergyMj: +Math.max(0, host.equipmentGrid.storedEnergyMj).toFixed(2),
         }
       : undefined;
+  const railNetworkOut = host.railNetwork ? host.railNetwork.serialize() : undefined;
   return {
     version: 6,
     activeSurfaceId: 'nauvis',
@@ -258,6 +261,7 @@ export function serializeCapytorioEngineState(
     machines: machinesOut,
     circuitWires: circuitWiresOut,
     equipmentGrid: equipmentGridOut,
+    railNetwork: railNetworkOut,
     spilledItems: spilledOut,
     fallenTrees: host.fallenTrees.length > 0 ? serializeFallenTrees(host.fallenTrees) : undefined,
     depletions: Array.from(host.oreRemainingOverrides.entries()),
@@ -767,6 +771,10 @@ export function hydrateCapytorioEngineState(
         }
       }
     }
+  }
+
+  if (host.railNetwork) {
+    host.railNetwork.hydrate(raw.railNetwork);
   }
 
   if (Array.isArray(raw.spilledItems)) {

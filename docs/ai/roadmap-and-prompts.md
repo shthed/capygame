@@ -1,6 +1,6 @@
 # CapyGame & Capytorio -- Working AI Studio Implementation Plan
 
-**Current Verified Release Baseline**: `v1.55.0` (`f83a999`, PR #66 merged on `main`, `appVersionCode: 271`, `28` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
+**Current Verified Release Baseline**: `v1.56.0` (PR #60 Milestone 2A: 16-Direction & Elevated Railways, Smart Rail Planner, Trains & Drivable Vehicles, `appVersionCode: 273`, `29` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
 
 > [!NOTE]
 > All remaining milestones below are synchronized with [`TODO.md`](../../TODO.md). PRs prepared here use `gh workflow run open-pr.yml` as `github-actions[bot]` with version-free titles, a clickable top **Live Preview** link (`/capygame/pull/<N>/`), clickable links to all modified files, a `## Human Testing` section, and explicit Owner merge approval.
@@ -31,8 +31,7 @@ This plan structures all remaining Capytorio work from `v1.55.0` through the **S
 ## Prioritized Execution Order
 
 1. **Tutorial Planner Core Refactor — Phase 2 (`P1` | Phase 1 Shipped in PR #66)**: Migrate Starter, Coal Power, and upcoming stage tutorials onto reusable `TutorialStampSpec` templates, a unified stage runner base, and an optional **Optimize Factory** bottleneck advisor backed by `auditFactoryBottlenecks()` inside lazy `feature-capytorio-tutorial`.
-2. **Milestone 2A (`P1` | Active in PR #60 / Draft PR #63)**: 16-Direction & Elevated Railways, Smart Rail Planner, Signals, Trains/Interrupts & Drivable Vehicles (`Car`, `Tank`, `Spidertron`) (`feature-capytorio-rails`).
-3. **Milestone 2B (`P1` | Core Meadow Dogs Shipped in PRs #62 & #65)**: Expand `feature-capytorio-dogs` with pollution-scaled waves/evolution, belt jamming, tunnel/splitter suction & full turret counterplay (coordinate with open PR #67 & Draft PR #63).
+2. **Milestone 2B (`P1` | Core Meadow Dogs Shipped in PRs #62 & #65; Milestone 2A Railways & Vehicles Shipped in PR #60 `v1.56.0`)**: Expand `feature-capytorio-dogs` with pollution-scaled waves/evolution, belt jamming, tunnel/splitter suction & full turret counterplay (coordinate with open PR #67 & Draft PR #63).
 4. **Milestone 3 (`P1`)**: `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Instant Remote View (`M`) (`feature-capytorio-space`; builds directly on PR #53's shipped 5-planet orbits & interplanetary UFO flight).
 5. **Milestone 4 (`P1`)**: Space Age Planets Gameplay -- Wave 1 (Vulcanus, Fulgora) + Wave 2 (Gleba Spoilage/Stack Inserters/Biolab, Aquilo Freezing/Fusion & Deep-Space Promethium / Shattered Planet Endgame) (`feature-capytorio-planet-*`; builds directly on PR #53's shipped 5-planet WASM terrain mapgen).
 6. **Milestone 5 (`P1`)**: Interactive Visual DAG Tech Tree, 7-Slot Research Queue, `5s`--`1h` Power/Production Graphs & Full Desktop/Mobile E2E (`feature-capytorio-dag-graphs`).
