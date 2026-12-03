@@ -1,0 +1,2824 @@
+/**
+ * Pure, zero-Three.js, zero-per-frame-allocation simulation engine for Capytorio Milestone 2
+ * Non-Lethal Sausage Dogs, Permanent 4x4 Kennels, QuadrupedGaitSolver PBD Spine Growth,
+ * Belt Jamming, Underground Belt Suction, 2x1 Splitter Squeeze-Through, Playful Hop-Nip,
+ * On-Foot Boop/Shoo, and Turret Shrink-Drop-Flee Counterplay.
+ *
+ * Chunk target: `feature-capytorio-dogs` (imports ONLY `CapytorioTurretCombatMath`,
+ * `QuadrupedGaitSolver` from `capy-shared-core`, and `import type` contracts).
+ */
+
+import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
+import type {
+  CapytorioDamageType,
+  CapytorioDogBoopResult,
+  CapytorioDogStepContext,
+  CapytorioDogTurretDamageResult,
+  CapytorioSausageDogBehaviorState,
+  CapytorioSausageDogEvolutionTier,
+  CapytorioSausageDogKennelState,
+  CapytorioSausageDogSnapshot,
+  CapytorioSausageDogState,
+  CapytorioSausageDogSystemHandle,
+  CapytorioSausageDogUndergroundTransitState,
+  CapytorioSausageDogsSerializedData,
+} from './CapytorioDogContracts';
+import {
+  advanceDisplacementCoupledGaitPhase,
+  normalizeSignedAngle,
+  SANE_CABOOSE_LINK_DIST,
+  SANE_HERO_LINK_DIST,
+  SANE_MAX_SPINE_BEND_RAD,
+  SANE_SEGMENT_SPACING,
+  solveBidirectionalSpinePass,
+  solveSpineVerticalCoupling,
+} from '../physics/QuadrupedGaitSolver';
+import {
+  computeEvolutionFactor,
+  computeEvolutionTier,
+  computeFactorioAppliedDamage,
+  computeNonLethalSegmentOutcome,
+  DOG_DIR_DX,
+  DOG_DIR_DZ,
+  DOG_TILE_SIZE,
+  getEvolutionTierStats,
+  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  type NonLethalSegmentOutcome,
+  SAUSAGE_DOG_KENNEL_PROTOTYPE,
+} from './CapytorioTurretCombatMath';
+
+export const MAX_SAUSAGE_DOGS = 48;
+export const MAX_SPINE_NODES = 64;
+export const MAX_SAUSAGE_DOG_KENNELS = 64;
+export const MAX_SAUSAGE_DOG_VFX_EVENTS = 64;
+
+export const SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES = 90;
+export const SAUSAGE_DOG_BOOP_RANGE_TILES = 3.8;
+export const SAUSAGE_DOG_HOP_NIP_RANGE_METERS = 1.65;
+export const SAUSAGE_DOG_HOP_NIP_COOLDOWN_SEC = 4.5;
+export const SAUSAGE_DOG_SNACK_COOLDOWN_SEC = 0.35;
+export const SAUSAGE_DOG_SPLITTER_DURATION_SEC = 0.35;
+export const SAUSAGE_DOG_KENNEL_FOOTPRINT = SAUSAGE_DOG_KENNEL_PROTOTYPE.footprintTiles;
+
+export function kennelCenterTile(g: number): number {
+  return g + (SAUSAGE_DOG_KENNEL_FOOTPRINT - 1) * 0.5;
+}
+
+export function kennelCenterLocal(g: number): number {
+  return (g + (SAUSAGE_DOG_KENNEL_FOOTPRINT - 1) * 0.5) * DOG_TILE_SIZE;
+}
+
+const CHUNK_SIZE_TILES = 16;
+const MIN_KENNEL_SPACING_TILES = 22;
+const KENNEL_WAKE_ACTIVITY_THRESHOLD = 15;
+const KENNEL_ARRIVAL_DIST_METERS = 2.6 * DOG_TILE_SIZE;
+const MAX_TILE_KEY_CACHE_SIZE = 8192;
+
+export interface CapytorioDogSpineView {
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly z: Float32Array;
+  readonly yaw: Float32Array;
+  readonly supportY: Float32Array;
+  nodeCount: number;
+}
+
+export type CapytorioDogVfxKind = 'muzzle' | 'laser' | 'flame' | 'boop';
+
+export interface CapytorioDogVfxEvent {
+  active: boolean;
+  kind: CapytorioDogVfxKind;
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+  ageSec: number;
+  durationSec: number;
+  colorHex: number;
+  scale: number;
+}
+
+// Module-scoped zero-alloc scratch structs & precomputed spiral offsets
+const _segmentOutcomeScratch: NonLethalSegmentOutcome = {
+  poppedCount: 0,
+  remainingStolen: 0,
+  nextBodySegments: 1,
+  nextDamageAccum: 0,
+  enteredRetreat: false,
+};
+
+const _pushOutScratch = { x: 0, z: 0, found: false };
+
+// Module-scoped zero-alloc gait options & coil angle offsets (no per-frame literals)
+const _GAIT_OPTS_WALK = Object.freeze({
+  hasWalkIntent: true,
+  isAirborne: false,
+  isSwimming: false,
+});
+const _GAIT_OPTS_IDLE = Object.freeze({
+  hasWalkIntent: false,
+  isAirborne: false,
+  isSwimming: false,
+});
+
+// Angles (radians) sampled when coiling an ejected underground dog onto a single dry riverbank
+const _COIL_ANGLE_OFFSETS = new Float32Array([
+  0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.25, -2.25, 2.7, -2.7, Math.PI,
+]);
+
+// Float32-safe world bounds (prevents 1e40 -> Float32 Infinity -> NaN corruption)
+const MAX_SAFE_WORLD_COORD_METERS = 1e6;
+const MAX_SAFE_TILE_COORD = Math.floor(MAX_SAFE_WORLD_COORD_METERS / DOG_TILE_SIZE);
+// Acceptance ceiling for normal hydrated entity/next IDs (1B sequential headroom above 1_000_000_000
+// while remaining far below Number.MAX_SAFE_INTEGER). Hostile huge IDs above this ceiling (e.g. 1e30,
+// Number.MAX_SAFE_INTEGER) compact down to unused low positive integers (1..N) with full reference remapping.
+const MAX_HYDRATED_ENTITY_ID = 2_000_000_000;
+
+const MAX_SPIRAL_RADIUS = 12;
+const SPIRAL_OFFSETS_COUNT = (MAX_SPIRAL_RADIUS * 2 + 1) * (MAX_SPIRAL_RADIUS * 2 + 1);
+const SPIRAL_DX = new Int8Array(SPIRAL_OFFSETS_COUNT);
+const SPIRAL_DZ = new Int8Array(SPIRAL_OFFSETS_COUNT);
+const SPIRAL_RING_START = new Int16Array(MAX_SPIRAL_RADIUS + 2);
+let SPIRAL_LEN = 0;
+
+(function initSpiralOffsets() {
+  let idx = 0;
+  SPIRAL_RING_START[0] = 0;
+  SPIRAL_DX[idx] = 0;
+  SPIRAL_DZ[idx] = 0;
+  idx++;
+  SPIRAL_RING_START[1] = idx;
+  for (let r = 1; r <= MAX_SPIRAL_RADIUS; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        SPIRAL_DX[idx] = dx;
+        SPIRAL_DZ[idx] = dz;
+        idx++;
+      }
+    }
+    SPIRAL_RING_START[r + 1] = idx;
+  }
+  SPIRAL_LEN = idx;
+})();
+
+function hashChunk01(seed: number, cx: number, cz: number, salt: number): number {
+  let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(cx | 0, 0x85ebca6b) ^ Math.imul(cz | 0, 0xc2b2ae35) ^ Math.imul(salt | 0, 0x27d4eb2f)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function packCoords(x: number, z: number): number {
+  return ((x + 32768) & 0xffff) * 65536 + ((z + 32768) & 0xffff);
+}
+
+function clampFinite(v: number, fallback: number): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function clampWorldCoord(v: number, fallback: number = 0): number {
+  if (!Number.isFinite(v)) return fallback;
+  if (v > MAX_SAFE_WORLD_COORD_METERS) return MAX_SAFE_WORLD_COORD_METERS;
+  if (v < -MAX_SAFE_WORLD_COORD_METERS) return -MAX_SAFE_WORLD_COORD_METERS;
+  return v;
+}
+
+function clampTileCoord(v: number, fallback: number = 0): number {
+  if (!Number.isFinite(v)) return fallback;
+  const floored = Math.floor(v);
+  if (floored > MAX_SAFE_TILE_COORD) return MAX_SAFE_TILE_COORD;
+  if (floored < -MAX_SAFE_TILE_COORD) return -MAX_SAFE_TILE_COORD;
+  return floored;
+}
+
+function swapPopAt<T>(arr: T[], idx: number): void {
+  const last = arr.length - 1;
+  if (idx < 0 || idx > last) return;
+  if (idx < last) arr[idx] = arr[last];
+  arr.pop();
+}
+
+function sanitizeUndergroundTransit(
+  raw: unknown
+): CapytorioSausageDogUndergroundTransitState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.entryMachineId !== 'number' ||
+    !Number.isFinite(r.entryMachineId) ||
+    typeof r.exitMachineId !== 'number' ||
+    !Number.isFinite(r.exitMachineId) ||
+    typeof r.entryGx !== 'number' ||
+    !Number.isFinite(r.entryGx) ||
+    typeof r.entryGz !== 'number' ||
+    !Number.isFinite(r.entryGz) ||
+    typeof r.exitGx !== 'number' ||
+    !Number.isFinite(r.exitGx) ||
+    typeof r.exitGz !== 'number' ||
+    !Number.isFinite(r.exitGz) ||
+    typeof r.dir !== 'number' ||
+    !Number.isFinite(r.dir) ||
+    typeof r.speedMetersPerSec !== 'number' ||
+    !Number.isFinite(r.speedMetersPerSec) ||
+    typeof r.progressMeters !== 'number' ||
+    !Number.isFinite(r.progressMeters) ||
+    typeof r.totalSpanMeters !== 'number' ||
+    !Number.isFinite(r.totalSpanMeters) ||
+    r.totalSpanMeters <= 0
+  ) {
+    return null;
+  }
+
+  const entryGx = clampTileCoord(r.entryGx, 0);
+  const entryGz = clampTileCoord(r.entryGz, 0);
+  const exitGx = clampTileCoord(r.exitGx, entryGx);
+  const exitGz = clampTileCoord(r.exitGz, entryGz);
+  const totalSpanMeters = Math.max(0.01, Math.min(MAX_SAFE_WORLD_COORD_METERS, r.totalSpanMeters));
+  const speedMetersPerSec = Math.max(1.0, Math.min(100, r.speedMetersPerSec));
+  const maxProgress = totalSpanMeters + MAX_SPINE_NODES * SANE_SEGMENT_SPACING + 4;
+  const progressMeters = Math.max(0, Math.min(maxProgress, r.progressMeters));
+  const variantItemId: CapytorioItemId =
+    typeof r.variantItemId === 'string' && r.variantItemId.length > 0
+      ? r.variantItemId
+      : 'underground_belt';
+
+  return {
+    entryMachineId: Math.floor(r.entryMachineId),
+    exitMachineId: Math.floor(r.exitMachineId),
+    entryGx,
+    entryGz,
+    exitGx,
+    exitGz,
+    dir: (Math.floor(r.dir) & 3) as CapytorioDirection,
+    variantItemId,
+    speedMetersPerSec,
+    progressMeters,
+    totalSpanMeters,
+  };
+}
+
+function getLinkLength(frontIdx: number, totalNodes: number): number {
+  if (frontIdx === 0) return SANE_HERO_LINK_DIST;
+  if (frontIdx === totalNodes - 2) return SANE_CABOOSE_LINK_DIST;
+  return SANE_SEGMENT_SPACING;
+}
+
+function getCumulativeLinkOffset(nodeIdx: number, totalNodes: number): number {
+  let sum = 0;
+  for (let i = 0; i < nodeIdx; i++) {
+    sum += getLinkLength(i, totalNodes);
+  }
+  return sum;
+}
+
+export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandle {
+  // Active runtime collections
+  private readonly kennels: CapytorioSausageDogKennelState[] = [];
+  private readonly dogs: CapytorioSausageDogState[] = [];
+  private readonly beltJamTiles = new Set<string>();
+  private readonly tileKeyCache = new Map<number, string>();
+  private readonly scannedChunks = new Set<number>();
+
+  // Fixed-slot SoA PBD spine storage (zero per-frame heap allocations)
+  private readonly spineX = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
+  private readonly spineY = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
+  private readonly spineZ = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
+  private readonly spineYaw = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
+  private readonly spineSupportY = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
+  private readonly slotSpineViews: CapytorioDogSpineView[] = [];
+  private readonly slotTransitPool: CapytorioSausageDogUndergroundTransitState[] = [];
+  private readonly slotUsed = new Uint8Array(MAX_SAUSAGE_DOGS);
+  private readonly dogSlotById = new Map<number, number>();
+
+  // Per-slot internal locomotion & cooldown scratch buffers
+  private readonly slotSnackCooldown = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotTunnelCooldown = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotSplitterCooldown = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotHomeLx = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotHomeLz = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotSplitterOutLx = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotSplitterOutLz = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotSplitterOutYaw = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotWanderAngle = new Float32Array(MAX_SAUSAGE_DOGS);
+
+  // Preallocated VFX ring buffer
+  private readonly vfxPool: CapytorioDogVfxEvent[] = [];
+  private vfxWriteCursor = 0;
+
+  // MapGen & evolution state
+  private mapSeed = 1337;
+  private startingArea = 1.0;
+  private kennelFrequency = 1.0;
+  private initialRingDiscovered = false;
+  private lastDiscoveryChunkX = 0x7fffffff;
+  private lastDiscoveryChunkZ = 0x7fffffff;
+
+  private peacefulMode = false;
+  private autopilotPaused = false;
+  private activityScore = 0;
+  private evolutionFactor = 0;
+  private evolutionTier: CapytorioSausageDogEvolutionTier = 'small';
+  private totalItemsPopped = 0;
+  private totalDogsShooed = 0;
+  private nextDogId = 1;
+  private nextKennelId = 1;
+
+  constructor() {
+    for (let s = 0; s < MAX_SAUSAGE_DOGS; s++) {
+      const start = s * MAX_SPINE_NODES;
+      const end = start + MAX_SPINE_NODES;
+      this.slotSpineViews.push({
+        x: this.spineX.subarray(start, end),
+        y: this.spineY.subarray(start, end),
+        z: this.spineZ.subarray(start, end),
+        yaw: this.spineYaw.subarray(start, end),
+        supportY: this.spineSupportY.subarray(start, end),
+        nodeCount: 2,
+      });
+      this.slotTransitPool.push({
+        entryMachineId: 0,
+        exitMachineId: 0,
+        entryGx: 0,
+        entryGz: 0,
+        exitGx: 0,
+        exitGz: 0,
+        dir: 0,
+        variantItemId: 'underground_belt',
+        speedMetersPerSec: 4.125,
+        progressMeters: 0,
+        totalSpanMeters: DOG_TILE_SIZE,
+      });
+    }
+    for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
+      this.vfxPool.push({
+        active: false,
+        kind: 'boop',
+        x0: 0,
+        y0: 0,
+        z0: 0,
+        x1: 0,
+        y1: 0,
+        z1: 0,
+        ageSec: 0,
+        durationSec: 0.25,
+        colorHex: 0xfbbf24,
+        scale: 1,
+      });
+    }
+  }
+
+  public getEffectiveSafeRadiusTiles(): number {
+    const safeStartingArea = Number.isFinite(this.startingArea) ? Math.max(0.5, this.startingArea) : 1.0;
+    return Math.max(
+      SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES,
+      Math.ceil(SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES * safeStartingArea)
+    );
+  }
+
+  public getDogSpineViews(dogId: number): Readonly<CapytorioDogSpineView> | null {
+    const slot = this.dogSlotById.get(dogId);
+    if (slot === undefined) return null;
+    return this.slotSpineViews[slot];
+  }
+
+  public getVfxPool(): readonly CapytorioDogVfxEvent[] {
+    return this.vfxPool;
+  }
+
+  public recordTurretVfx(
+    kind: CapytorioDogVfxKind,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    durationSec: number,
+    colorHex: number,
+    scale: number = 1
+  ): void {
+    const ev = this.vfxPool[this.vfxWriteCursor];
+    this.vfxWriteCursor = (this.vfxWriteCursor + 1) % MAX_SAUSAGE_DOG_VFX_EVENTS;
+    ev.active = true;
+    ev.kind = kind;
+    ev.x0 = x0;
+    ev.y0 = y0;
+    ev.z0 = z0;
+    ev.x1 = x1;
+    ev.y1 = y1;
+    ev.z1 = z1;
+    ev.ageSec = 0;
+    ev.durationSec = Math.max(0.05, durationSec);
+    ev.colorHex = colorHex;
+    ev.scale = scale;
+  }
+
+  public isBeltTileJammed(tileKey: string): boolean {
+    return this.beltJamTiles.has(tileKey);
+  }
+
+  public setPeacefulMode(peaceful: boolean): void {
+    const next = Boolean(peaceful);
+    if (this.peacefulMode === next) return;
+    this.peacefulMode = next;
+    if (next) {
+      this.pauseKennelsAndRecallAllDogs();
+    } else if (!this.autopilotPaused) {
+      this.wakeKennelsIfReady();
+    }
+  }
+
+  public isPeacefulMode(): boolean {
+    return this.peacefulMode;
+  }
+
+  public setAutopilotTutorialActive(active: boolean): void {
+    const next = Boolean(active);
+    if (this.autopilotPaused === next) return;
+    this.autopilotPaused = next;
+    if (next) {
+      this.pauseKennelsAndRecallAllDogs();
+    } else if (!this.peacefulMode) {
+      this.wakeKennelsIfReady();
+    }
+  }
+
+  public isAutopilotTutorialActive(): boolean {
+    return this.autopilotPaused;
+  }
+
+  public setMapGenConfig(
+    seed: number,
+    startingArea: number,
+    kennelFrequency: number,
+    peaceful: boolean
+  ): void {
+    const nextSeed = Number.isFinite(seed) ? Math.floor(seed) : 1337;
+    const nextStarting = Number.isFinite(startingArea) ? Math.max(0.25, Math.min(6, startingArea)) : 1.0;
+    const nextFreq = Number.isFinite(kennelFrequency) ? Math.max(0, Math.min(6, kennelFrequency)) : 1.0;
+    const nextPeaceful = Boolean(peaceful);
+
+    const terrainChanged =
+      this.mapSeed !== nextSeed ||
+      Math.abs(this.startingArea - nextStarting) > 1e-6 ||
+      Math.abs(this.kennelFrequency - nextFreq) > 1e-6;
+
+    this.mapSeed = nextSeed;
+    this.startingArea = nextStarting;
+    this.kennelFrequency = nextFreq;
+    this.peacefulMode = nextPeaceful;
+
+    if (terrainChanged) {
+      this.clearRuntimeEntities();
+      this.scannedChunks.clear();
+      this.initialRingDiscovered = false;
+      this.lastDiscoveryChunkX = 0x7fffffff;
+      this.lastDiscoveryChunkZ = 0x7fffffff;
+    } else if (nextPeaceful) {
+      this.pauseKennelsAndRecallAllDogs();
+    } else if (!this.autopilotPaused) {
+      this.wakeKennelsIfReady();
+    }
+  }
+
+  public getKennelAt(gx: number, gz: number): CapytorioSausageDogKennelState | null {
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      if (
+        ix >= k.gx &&
+        ix < k.gx + SAUSAGE_DOG_KENNEL_FOOTPRINT &&
+        iz >= k.gz &&
+        iz < k.gz + SAUSAGE_DOG_KENNEL_FOOTPRINT
+      ) {
+        return k;
+      }
+    }
+    return null;
+  }
+
+  public getActiveDogs(): readonly CapytorioSausageDogState[] {
+    return this.dogs;
+  }
+
+  public getKennels(): readonly CapytorioSausageDogKennelState[] {
+    return this.kennels;
+  }
+
+  /**
+   * Deterministically discovers dry-land 4x4 Kennels outside the safe starter radius
+   * (`>= 90` tiles, scaled by `startingArea`). Safe to invoke repeatedly; chunks are cached.
+   */
+  public discoverKennelsAround(
+    centerGx: number,
+    centerGz: number,
+    isTileWater: (gx: number, gz: number) => boolean
+  ): number {
+    if (this.kennelFrequency <= 0 || this.kennels.length >= MAX_SAUSAGE_DOG_KENNELS) {
+      return 0;
+    }
+    const safeRadius = this.getEffectiveSafeRadiusTiles();
+    let spawned = 0;
+
+    if (!this.initialRingDiscovered) {
+      this.initialRingDiscovered = true;
+      const maxRingTiles = safeRadius + 72;
+      const minChunk = -Math.ceil(maxRingTiles / CHUNK_SIZE_TILES);
+      const maxChunk = Math.ceil(maxRingTiles / CHUNK_SIZE_TILES);
+      for (let cz = minChunk; cz <= maxChunk; cz++) {
+        for (let cx = minChunk; cx <= maxChunk; cx++) {
+          if (this.kennels.length >= MAX_SAUSAGE_DOG_KENNELS) break;
+          spawned += this.trySeedKennelInChunk(cx, cz, safeRadius, isTileWater);
+        }
+      }
+    }
+
+    const heroCx = Math.floor(centerGx / CHUNK_SIZE_TILES);
+    const heroCz = Math.floor(centerGz / CHUNK_SIZE_TILES);
+    if (
+      Math.abs(heroCx - this.lastDiscoveryChunkX) >= 2 ||
+      Math.abs(heroCz - this.lastDiscoveryChunkZ) >= 2
+    ) {
+      this.lastDiscoveryChunkX = heroCx;
+      this.lastDiscoveryChunkZ = heroCz;
+      const scanRadiusChunks = 7;
+      for (let dz = -scanRadiusChunks; dz <= scanRadiusChunks; dz++) {
+        for (let dx = -scanRadiusChunks; dx <= scanRadiusChunks; dx++) {
+          if (this.kennels.length >= MAX_SAUSAGE_DOG_KENNELS) break;
+          spawned += this.trySeedKennelInChunk(heroCx + dx, heroCz + dz, safeRadius, isTileWater);
+        }
+      }
+    }
+
+    return spawned;
+  }
+
+  private trySeedKennelInChunk(
+    cx: number,
+    cz: number,
+    safeRadius: number,
+    isTileWater: (gx: number, gz: number) => boolean
+  ): number {
+    const cKey = packCoords(cx, cz);
+    if (this.scannedChunks.has(cKey)) return 0;
+    this.scannedChunks.add(cKey);
+
+    // Quick chunk distance reject before hashing/water checks
+    const chunkCenterGx = cx * CHUNK_SIZE_TILES + CHUNK_SIZE_TILES * 0.5;
+    const chunkCenterGz = cz * CHUNK_SIZE_TILES + CHUNK_SIZE_TILES * 0.5;
+    if (Math.hypot(chunkCenterGx, chunkCenterGz) + CHUNK_SIZE_TILES < safeRadius) {
+      return 0;
+    }
+
+    const spawnProb = Math.min(0.85, 0.22 * this.kennelFrequency);
+    const roll = hashChunk01(this.mapSeed, cx, cz, 11);
+    if (roll >= spawnProb) return 0;
+
+    const offsetX = Math.floor(hashChunk01(this.mapSeed, cx, cz, 23) * (CHUNK_SIZE_TILES - SAUSAGE_DOG_KENNEL_FOOTPRINT));
+    const offsetZ = Math.floor(hashChunk01(this.mapSeed, cx, cz, 37) * (CHUNK_SIZE_TILES - SAUSAGE_DOG_KENNEL_FOOTPRINT));
+    const gx = cx * CHUNK_SIZE_TILES + offsetX;
+    const gz = cz * CHUNK_SIZE_TILES + offsetZ;
+
+    // Enforce strict >= safeRadius (and >= 90 tiles) on EVERY tile of the 4x4 Kennel footprint + center
+    const centerGx = kennelCenterTile(gx);
+    const centerGz = kennelCenterTile(gz);
+    if (Math.hypot(centerGx, centerGz) < safeRadius) return 0;
+
+    for (let oz = 0; oz < SAUSAGE_DOG_KENNEL_FOOTPRINT; oz++) {
+      for (let ox = 0; ox < SAUSAGE_DOG_KENNEL_FOOTPRINT; ox++) {
+        const tx = gx + ox;
+        const tz = gz + oz;
+        if (Math.hypot(tx, tz) < safeRadius) return 0;
+        if (isTileWater(tx, tz)) return 0;
+      }
+    }
+
+    // Enforce clean inter-kennel spacing
+    for (let i = 0; i < this.kennels.length; i++) {
+      const other = this.kennels[i];
+      if (Math.hypot(other.gx - gx, other.gz - gz) < MIN_KENNEL_SPACING_TILES) {
+        return 0;
+      }
+    }
+
+    const paused = this.peacefulMode || this.autopilotPaused;
+    this.kennels.push({
+      id: this.nextKennelId++,
+      gx,
+      gz,
+      factionId: 'nauvis-meadow',
+      cooldownSec: 0,
+      activeDogIds: [],
+      sleeping: paused || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD,
+    });
+    return 1;
+  }
+
+  public spawnTestRaid(
+    nearGx: number,
+    nearGz: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): number {
+    if (this.peacefulMode || this.autopilotPaused) return 0;
+    const desiredCount = 3;
+    const baseGx = Math.round(clampFinite(nearGx, 0));
+    const baseGz = Math.round(clampFinite(nearGz, 0));
+    const nearestKennel = this.findNearestKennel(baseGx * DOG_TILE_SIZE, baseGz * DOG_TILE_SIZE);
+
+    let spawned = 0;
+    for (let attempt = 0; attempt < desiredCount; attempt++) {
+      if (this.dogs.length >= MAX_SAUSAGE_DOGS) break;
+      const angle = (attempt * Math.PI * 2) / desiredCount + 0.45;
+      const candidateGx = baseGx + Math.round(Math.cos(angle) * 8);
+      const candidateGz = baseGz + Math.round(Math.sin(angle) * 8);
+
+      const found = this.findNearestValidDryTile(
+        candidateGx,
+        candidateGz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      );
+      if (!found) continue;
+
+      const lx = _pushOutScratch.x;
+      const lz = _pushOutScratch.z;
+      const yaw = Math.atan2(baseGx * DOG_TILE_SIZE - lx, baseGz * DOG_TILE_SIZE - lz);
+      const kennelId = nearestKennel ? nearestKennel.id : 0;
+      const dog = this.spawnDogInternal(kennelId, lx, lz, yaw);
+      if (!dog) break;
+
+      if (nearestKennel) {
+        nearestKennel.activeDogIds.push(dog.id);
+        nearestKennel.sleeping = false;
+      } else {
+        // Synthetic far-perimeter retreat anchor >= 96 tiles away when no Kennel exists yet
+        const slot = this.dogSlotById.get(dog.id);
+        if (slot !== undefined) {
+          const outAngle = Math.atan2(lz, lx);
+          this.slotHomeLx[slot] = Math.cos(outAngle) * (this.getEffectiveSafeRadiusTiles() + 8) * DOG_TILE_SIZE;
+          this.slotHomeLz[slot] = Math.sin(outAngle) * (this.getEffectiveSafeRadiusTiles() + 8) * DOG_TILE_SIZE;
+        }
+      }
+      spawned++;
+    }
+    return spawned;
+  }
+
+  public step(dt: number, ctx: CapytorioDogStepContext): void {
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0;
+    const safeHeroLx = clampWorldCoord(ctx.heroLx, 0);
+    const safeHeroLz = clampWorldCoord(ctx.heroLz, 0);
+    this.activityScore = Math.max(0, clampFinite(ctx.factoryActivityScore, this.activityScore));
+    this.evolutionFactor = computeEvolutionFactor(this.activityScore);
+    this.evolutionTier = computeEvolutionTier(this.evolutionFactor);
+
+    // Step VFX decay pool (zero allocations)
+    for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
+      const ev = this.vfxPool[i];
+      if (!ev.active) continue;
+      ev.ageSec += safeDt;
+      if (ev.ageSec >= ev.durationSec) {
+        ev.active = false;
+      }
+    }
+
+    // Discover frontier Kennels outside >= 90-tile safe radius
+    const heroGx = Math.round(safeHeroLx / DOG_TILE_SIZE);
+    const heroGz = Math.round(safeHeroLz / DOG_TILE_SIZE);
+    this.discoverKennelsAround(heroGx, heroGz, ctx.isTileWater);
+
+    const paused = this.peacefulMode || this.autopilotPaused;
+    const tierStats = getEvolutionTierStats(this.evolutionTier);
+
+    // Update Kennels & gentle activity-gated raid waves
+    for (let ki = 0; ki < this.kennels.length; ki++) {
+      const k = this.kennels[ki];
+      // Prune inactive dog IDs in-place (zero allocations)
+      for (let di = k.activeDogIds.length - 1; di >= 0; di--) {
+        if (!this.dogSlotById.has(k.activeDogIds[di])) {
+          swapPopAt(k.activeDogIds, di);
+        }
+      }
+
+      if (k.cooldownSec > 0) {
+        k.cooldownSec = Math.max(0, k.cooldownSec - safeDt);
+      }
+
+      if (paused) {
+        k.sleeping = true;
+        continue;
+      }
+
+      if (k.cooldownSec > 0 || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD) {
+        k.sleeping = true;
+        continue;
+      }
+
+      k.sleeping = false;
+      if (
+        k.activeDogIds.length < tierStats.maxDogsPerKennel &&
+        this.dogs.length < MAX_SAUSAGE_DOGS
+      ) {
+        const kennelCenterLx = kennelCenterLocal(k.gx);
+        const kennelCenterLz = kennelCenterLocal(k.gz);
+        const distToHeroTiles = Math.hypot(kennelCenterLx - safeHeroLx, kennelCenterLz - safeHeroLz) / DOG_TILE_SIZE;
+        const distToOriginTiles = Math.hypot(kennelCenterLx, kennelCenterLz) / DOG_TILE_SIZE;
+        if (distToHeroTiles <= 260 || distToOriginTiles <= 220) {
+          const spawnGx = Math.round(kennelCenterTile(k.gx));
+          const spawnGz = k.gz + SAUSAGE_DOG_KENNEL_FOOTPRINT;
+          if (
+            this.findNearestValidDryTile(
+              spawnGx,
+              spawnGz,
+              ctx.isTileWater,
+              ctx.isTileSolidForDogs
+            )
+          ) {
+            const lx = _pushOutScratch.x;
+            const lz = _pushOutScratch.z;
+            const yaw = Math.atan2(safeHeroLx - lx, safeHeroLz - lz);
+            const spawnedDog = this.spawnDogInternal(k.id, lx, lz, yaw);
+            if (spawnedDog) {
+              k.activeDogIds.push(spawnedDog.id);
+              if (k.activeDogIds.length >= tierStats.maxDogsPerKennel) {
+                k.cooldownSec = Math.max(
+                  12,
+                  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec * (1 - 0.35 * this.evolutionFactor)
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Clear and rebuild belt jam tile registry for this tick
+    this.beltJamTiles.clear();
+
+    // Step active dogs in reverse so kennel return removal is safe in-place
+    for (let di = this.dogs.length - 1; di >= 0; di--) {
+      const dog = this.dogs[di];
+      const slot = this.dogSlotById.get(dog.id);
+      if (slot === undefined) continue;
+
+      if (dog.nipCooldownSec !== undefined && dog.nipCooldownSec > 0) {
+        dog.nipCooldownSec = Math.max(0, dog.nipCooldownSec - safeDt);
+      }
+      if (this.slotSnackCooldown[slot] > 0) {
+        this.slotSnackCooldown[slot] = Math.max(0, this.slotSnackCooldown[slot] - safeDt);
+      }
+      if (this.slotTunnelCooldown[slot] > 0) {
+        this.slotTunnelCooldown[slot] = Math.max(0, this.slotTunnelCooldown[slot] - safeDt);
+      }
+      if (this.slotSplitterCooldown[slot] > 0) {
+        this.slotSplitterCooldown[slot] = Math.max(0, this.slotSplitterCooldown[slot] - safeDt);
+      }
+
+      if (paused) {
+        if (dog.state === 'underground') {
+          this.ejectDogFromUnderground(dog, slot, ctx, true);
+        } else if (dog.state !== 'retreating' && dog.state !== 'sleeping') {
+          dog.state = 'retreating';
+          dog.splitterExitTimerSec = 0;
+        }
+        if (dog.stolenItems.length > 0) {
+          this.enforcePostPbdSolidAndWaterPushOut(dog, slot, this.getDogNodeCount(dog), ctx);
+          this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+        }
+      }
+
+      if (dog.state === 'sleeping') {
+        continue;
+      }
+
+      if (dog.state === 'underground') {
+        this.stepUndergroundDog(dog, slot, safeDt, ctx, paused);
+        continue;
+      }
+
+      if (dog.state === 'splitter') {
+        this.stepSplitterDog(dog, slot, safeDt, ctx, paused);
+        continue;
+      }
+
+      const removed = this.stepSurfaceDog(dog, di, slot, safeDt, ctx, paused, safeHeroLx, safeHeroLz);
+      if (removed) continue;
+    }
+  }
+
+  private stepUndergroundDog(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    dt: number,
+    ctx: CapytorioDogStepContext,
+    paused: boolean
+  ): void {
+    const transit = dog.undergroundTransit;
+    if (
+      !transit ||
+      !Number.isFinite(transit.entryGx) ||
+      !Number.isFinite(transit.entryGz) ||
+      !Number.isFinite(transit.exitGx) ||
+      !Number.isFinite(transit.exitGz) ||
+      !Number.isFinite(transit.progressMeters) ||
+      !Number.isFinite(transit.totalSpanMeters) ||
+      transit.totalSpanMeters <= 0 ||
+      !ctx.isTunnelMachineAlive(transit.entryMachineId) ||
+      !ctx.isTunnelMachineAlive(transit.exitMachineId)
+    ) {
+      this.ejectDogFromUnderground(dog, slot, ctx, paused);
+      return;
+    }
+
+    const view = this.slotSpineViews[slot];
+    const nodeCount = this.getDogNodeCount(dog);
+    view.nodeCount = nodeCount;
+
+    const speed = Math.max(1.0, clampFinite(transit.speedMetersPerSec, 4.125));
+    transit.progressMeters += speed * dt;
+
+    const dirIdx = (Math.floor(clampFinite(transit.dir, 0)) & 3) as CapytorioDirection;
+    const dx = DOG_DIR_DX[dirIdx];
+    const dz = DOG_DIR_DZ[dirIdx];
+    const entryLx = transit.entryGx * DOG_TILE_SIZE;
+    const entryLz = transit.entryGz * DOG_TILE_SIZE;
+    const exitLx = transit.exitGx * DOG_TILE_SIZE;
+    const exitLz = transit.exitGz * DOG_TILE_SIZE;
+    const totalSpan = Math.max(0.01, transit.totalSpanMeters);
+    const tunnelYaw = Math.atan2(dx, dz);
+
+    const tailOffset = getCumulativeLinkOffset(nodeCount - 1, nodeCount);
+    const maxRawPast = Math.max(0, transit.progressMeters - totalSpan);
+    const maxClearPast = this.computeMaxClearRayMeters(
+      transit.exitGx,
+      transit.exitGz,
+      dx,
+      dz,
+      maxRawPast,
+      ctx
+    );
+    const maxClearPre = this.computeMaxClearRayMeters(
+      transit.entryGx,
+      transit.entryGz,
+      -dx,
+      -dz,
+      tailOffset,
+      ctx
+    );
+
+    // Precompute orthogonal deflection along the clear near-side of any obstacle ahead of exit
+    const halfSafe = DOG_TILE_SIZE * 0.44;
+    const maxOverflow = Math.max(0, maxRawPast - maxClearPast);
+    let deflectDx = 0;
+    let deflectDz = 0;
+    let deflectMax = 0;
+    let deflectYaw = tunnelYaw;
+    if (maxOverflow > 0) {
+      const clearSteps = Math.floor(maxClearPast / DOG_TILE_SIZE);
+      const anchorGx = transit.exitGx + dx * clearSteps;
+      const anchorGz = transit.exitGz + dz * clearSteps;
+      const leftMax = this.computeMaxClearRayMeters(anchorGx, anchorGz, -dz, dx, maxOverflow, ctx);
+      if (leftMax > halfSafe) {
+        deflectDx = -dz;
+        deflectDz = dx;
+        deflectMax = leftMax;
+        deflectYaw = Math.atan2(deflectDx, deflectDz);
+      } else {
+        const rightMax = this.computeMaxClearRayMeters(anchorGx, anchorGz, dz, -dx, maxOverflow, ctx);
+        if (rightMax > halfSafe) {
+          deflectDx = dz;
+          deflectDz = -dx;
+          deflectMax = rightMax;
+          deflectYaw = Math.atan2(deflectDx, deflectDz);
+        }
+      }
+    }
+
+    const sX = view.x;
+    const sY = view.y;
+    const sZ = view.z;
+    const sYaw = view.yaw;
+
+    for (let i = 0; i < nodeCount; i++) {
+      const offsetBehind = getCumulativeLinkOffset(i, nodeCount);
+      const d = transit.progressMeters - offsetBehind;
+      if (d < 0) {
+        const clampedBehind = Math.min(-d, maxClearPre);
+        sX[i] = entryLx - dx * clampedBehind;
+        sZ[i] = entryLz - dz * clampedBehind;
+        sY[i] = 0;
+        sYaw[i] = tunnelYaw;
+      } else if (d <= totalSpan) {
+        const t = d / totalSpan;
+        sX[i] = entryLx + (exitLx - entryLx) * t;
+        sZ[i] = entryLz + (exitLz - entryLz) * t;
+        sY[i] = -0.9;
+        sYaw[i] = tunnelYaw;
+      } else {
+        const rawPast = d - totalSpan;
+        if (rawPast <= maxClearPast) {
+          sX[i] = exitLx + dx * rawPast;
+          sZ[i] = exitLz + dz * rawPast;
+          sYaw[i] = tunnelYaw;
+        } else {
+          const overflow = rawPast - maxClearPast;
+          const sideDist = Math.min(overflow, deflectMax);
+          sX[i] = exitLx + dx * maxClearPast + deflectDx * sideDist;
+          sZ[i] = exitLz + dz * maxClearPast + deflectDz * sideDist;
+          sYaw[i] = deflectMax > 0 ? deflectYaw : tunnelYaw;
+        }
+        sY[i] = 0;
+      }
+    }
+
+    this.enforceSurfaceOnlySolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+    dog.yaw = sYaw[0];
+    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
+      dog.gaitPhase,
+      speed * dt,
+      dt,
+      _GAIT_OPTS_WALK
+    );
+
+    if (transit.progressMeters >= totalSpan + tailOffset + 0.35) {
+      dog.undergroundTransit = null;
+      dog.ly = 0;
+      for (let i = 0; i < nodeCount; i++) {
+        sY[i] = 0;
+      }
+      dog.state = paused ? 'retreating' : 'raiding';
+      this.slotTunnelCooldown[slot] = 0.7;
+      this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+    }
+  }
+
+  private ejectDogFromUnderground(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs' | 'onDogYip'>,
+    paused: boolean
+  ): void {
+    const transit = dog.undergroundTransit;
+    const refGx = Math.round(
+      clampWorldCoord(
+        dog.lx,
+        transit && Number.isFinite(transit.entryGx) ? transit.entryGx * DOG_TILE_SIZE : 0
+      ) / DOG_TILE_SIZE
+    );
+    const refGz = Math.round(
+      clampWorldCoord(
+        dog.lz,
+        transit && Number.isFinite(transit.entryGz) ? transit.entryGz * DOG_TILE_SIZE : 0
+      ) / DOG_TILE_SIZE
+    );
+
+    let safeLx = clampWorldCoord(refGx * DOG_TILE_SIZE, 0);
+    let safeLz = clampWorldCoord(refGz * DOG_TILE_SIZE, 0);
+    if (this.findNearestValidDryTile(refGx, refGz, ctx.isTileWater, ctx.isTileSolidForDogs)) {
+      safeLx = _pushOutScratch.x;
+      safeLz = _pushOutScratch.z;
+    } else if (
+      transit &&
+      Number.isFinite(transit.exitGx) &&
+      Number.isFinite(transit.exitGz) &&
+      this.findNearestValidDryTile(
+        Math.round(transit.exitGx),
+        Math.round(transit.exitGz),
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      safeLx = _pushOutScratch.x;
+      safeLz = _pushOutScratch.z;
+    } else if (
+      transit &&
+      Number.isFinite(transit.entryGx) &&
+      Number.isFinite(transit.entryGz) &&
+      this.findNearestValidDryTile(
+        Math.round(transit.entryGx),
+        Math.round(transit.entryGz),
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      safeLx = _pushOutScratch.x;
+      safeLz = _pushOutScratch.z;
+    }
+
+    dog.lx = safeLx;
+    dog.ly = 0;
+    dog.lz = safeLz;
+    dog.yaw = normalizeSignedAngle(clampFinite(dog.yaw, 0));
+    dog.undergroundTransit = null;
+    dog.splitterExitTimerSec = 0;
+    dog.state = paused ? 'retreating' : 'raiding';
+    this.slotTunnelCooldown[slot] = 0.7;
+
+    const nodeCount = this.getDogNodeCount(dog);
+    this.initializeCoiledDrySpine(slot, dog.lx, dog.lz, dog.yaw, nodeCount, ctx);
+    this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+    ctx.onDogYip?.(dog.lx, dog.lz);
+  }
+
+  private stepSplitterDog(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    dt: number,
+    ctx: CapytorioDogStepContext,
+    paused: boolean
+  ): void {
+    const remaining = Math.max(0, (dog.splitterExitTimerSec ?? SAUSAGE_DOG_SPLITTER_DURATION_SEC) - dt);
+    dog.splitterExitTimerSec = remaining;
+
+    dog.lx = clampWorldCoord(dog.lx, 0);
+    dog.lz = clampWorldCoord(dog.lz, 0);
+    const targetLx = clampWorldCoord(this.slotSplitterOutLx[slot], dog.lx);
+    const targetLz = clampWorldCoord(this.slotSplitterOutLz[slot], dog.lz);
+    const targetYaw = normalizeSignedAngle(clampFinite(this.slotSplitterOutYaw[slot], dog.yaw));
+
+    const alpha = remaining <= 1e-4 ? 1 : Math.min(1, dt / (remaining + dt));
+    const prevLx = dog.lx;
+    const prevLz = dog.lz;
+    const nextLx = dog.lx + (targetLx - dog.lx) * alpha;
+    const nextLz = dog.lz + (targetLz - dog.lz) * alpha;
+    let blockedMidSplitter = false;
+    if (
+      !this.isSegmentBlockedForDog(
+        prevLx,
+        prevLz,
+        nextLx,
+        nextLz,
+        ctx.isTileWater,
+        ctx.isTileSolidForDogs
+      )
+    ) {
+      dog.lx = nextLx;
+      dog.lz = nextLz;
+    } else {
+      dog.lx = prevLx;
+      dog.lz = prevLz;
+      blockedMidSplitter = true;
+    }
+    dog.ly = 0;
+    dog.yaw = normalizeSignedAngle(dog.yaw + normalizeSignedAngle(targetYaw - dog.yaw) * Math.min(1, dt * 14));
+
+    const disp = Math.hypot(dog.lx - prevLx, dog.lz - prevLz);
+    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
+      dog.gaitPhase,
+      disp,
+      dt,
+      _GAIT_OPTS_WALK
+    );
+
+    const nodeCount = this.getDogNodeCount(dog);
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
+    view.x[0] = dog.lx;
+    view.y[0] = 0;
+    view.z[0] = dog.lz;
+    view.yaw[0] = dog.yaw;
+    for (let i = 0; i < nodeCount; i++) {
+      view.supportY[i] = 0;
+    }
+
+    solveBidirectionalSpinePass(
+      view.x,
+      view.z,
+      view.yaw,
+      nodeCount,
+      false,
+      SANE_SEGMENT_SPACING,
+      SANE_HERO_LINK_DIST,
+      SANE_CABOOSE_LINK_DIST,
+      SANE_MAX_SPINE_BEND_RAD,
+      true
+    );
+    solveSpineVerticalCoupling(
+      view.x,
+      view.y,
+      view.z,
+      view.supportY,
+      nodeCount,
+      false,
+      dt,
+      SANE_SEGMENT_SPACING,
+      SANE_HERO_LINK_DIST,
+      SANE_CABOOSE_LINK_DIST
+    );
+
+    // Enforce solid & water push-out on EVERY splitter tick (not just exit tick)
+    this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+
+    if (blockedMidSplitter || remaining <= 0) {
+      dog.state = paused ? 'retreating' : 'raiding';
+      dog.splitterExitTimerSec = 0;
+      this.slotSplitterCooldown[slot] = 0.7;
+    }
+  }
+
+  private stepSurfaceDog(
+    dog: CapytorioSausageDogState,
+    dogIndex: number,
+    slot: number,
+    dt: number,
+    ctx: CapytorioDogStepContext,
+    paused: boolean,
+    safeHeroLx: number,
+    safeHeroLz: number
+  ): boolean {
+    dog.lx = clampWorldCoord(dog.lx, 0);
+    dog.lz = clampWorldCoord(dog.lz, 0);
+
+    const tierStats = getEvolutionTierStats(dog.tier);
+    const isRetreating = dog.state === 'retreating';
+    const moveSpeed = tierStats.moveSpeed * (isRetreating ? 1.25 : 1.0);
+
+    let targetLx = safeHeroLx;
+    let targetLz = safeHeroLz;
+
+    if (isRetreating) {
+      dog.retreatTimerSec = (dog.retreatTimerSec ?? 0) + dt;
+      const homeKennel = this.findKennelById(dog.kennelId);
+      if (homeKennel) {
+        targetLx = kennelCenterLocal(homeKennel.gx);
+        targetLz = kennelCenterLocal(homeKennel.gz);
+      } else {
+        targetLx = clampWorldCoord(this.slotHomeLx[slot], dog.lx);
+        targetLz = clampWorldCoord(this.slotHomeLz[slot], dog.lz);
+      }
+
+      const distHome = Math.hypot(targetLx - dog.lx, targetLz - dog.lz);
+      if (
+        (Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
+        (dog.retreatTimerSec ?? 0) >= 90
+      ) {
+        if (dog.stolenItems.length > 0) {
+          this.enforcePostPbdSolidAndWaterPushOut(dog, slot, this.getDogNodeCount(dog), ctx);
+          this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+        }
+        if (homeKennel) {
+          homeKennel.cooldownSec = Math.max(
+            homeKennel.cooldownSec,
+            NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec
+          );
+          homeKennel.sleeping = true;
+          const idx = homeKennel.activeDogIds.indexOf(dog.id);
+          if (idx >= 0) swapPopAt(homeKennel.activeDogIds, idx);
+        }
+        this.removeDogAt(dogIndex);
+        return true;
+      }
+    } else {
+      const beltOrItem = ctx.findNearbyBeltOrItemTarget(dog.lx, dog.lz, 36);
+      if (beltOrItem && Number.isFinite(beltOrItem.lx) && Number.isFinite(beltOrItem.lz)) {
+        targetLx = clampWorldCoord(beltOrItem.lx, safeHeroLx);
+        targetLz = clampWorldCoord(beltOrItem.lz, safeHeroLz);
+      } else {
+        // Gentle playful meander toward hero/factory
+        this.slotWanderAngle[slot] += dt * 0.65;
+        targetLx = safeHeroLx + Math.cos(this.slotWanderAngle[slot]) * 4.0;
+        targetLz = safeHeroLz + Math.sin(this.slotWanderAngle[slot]) * 4.0;
+      }
+    }
+
+    targetLx = clampWorldCoord(targetLx, dog.lx);
+    targetLz = clampWorldCoord(targetLz, dog.lz);
+
+    // Move head while respecting solid walls, closed gates, machines, and deep water
+    const toTargetX = targetLx - dog.lx;
+    const toTargetZ = targetLz - dog.lz;
+    const toTargetDist = Math.hypot(toTargetX, toTargetZ);
+    const prevLx = dog.lx;
+    const prevLz = dog.lz;
+
+    if (Number.isFinite(toTargetDist) && toTargetDist > 0.05 && dt > 0) {
+      const stepDist = Math.min(toTargetDist, moveSpeed * dt);
+      const dirX = toTargetX / toTargetDist;
+      const dirZ = toTargetZ / toTargetDist;
+      const candX = dog.lx + dirX * stepDist;
+      const candZ = dog.lz + dirZ * stepDist;
+
+      if (
+        !this.isSegmentBlockedForDog(
+          prevLx,
+          prevLz,
+          candX,
+          candZ,
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        )
+      ) {
+        dog.lx = candX;
+        dog.lz = candZ;
+      } else if (
+        !this.isSegmentBlockedForDog(
+          prevLx,
+          prevLz,
+          candX,
+          prevLz,
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        )
+      ) {
+        // Slide smoothly along X wall face
+        dog.lx = candX;
+      } else if (
+        !this.isSegmentBlockedForDog(
+          prevLx,
+          prevLz,
+          prevLx,
+          candZ,
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        )
+      ) {
+        // Slide smoothly along Z wall face
+        dog.lz = candZ;
+      } else {
+        // Try orthogonal channeling around walls/closed gates
+        const orthoX1 = prevLx - dirZ * stepDist;
+        const orthoZ1 = prevLz + dirX * stepDist;
+        const orthoX2 = prevLx + dirZ * stepDist;
+        const orthoZ2 = prevLz - dirX * stepDist;
+        if (
+          !this.isSegmentBlockedForDog(
+            prevLx,
+            prevLz,
+            orthoX1,
+            orthoZ1,
+            ctx.isTileWater,
+            ctx.isTileSolidForDogs
+          )
+        ) {
+          dog.lx = orthoX1;
+          dog.lz = orthoZ1;
+        } else if (
+          !this.isSegmentBlockedForDog(
+            prevLx,
+            prevLz,
+            orthoX2,
+            orthoZ2,
+            ctx.isTileWater,
+            ctx.isTileSolidForDogs
+          )
+        ) {
+          dog.lx = orthoX2;
+          dog.lz = orthoZ2;
+        }
+      }
+    }
+
+    const movedDx = dog.lx - prevLx;
+    const movedDz = dog.lz - prevLz;
+    const planarDisp = Math.hypot(movedDx, movedDz);
+
+    if (planarDisp > 1e-4) {
+      const desiredYaw = Math.atan2(movedDx, movedDz);
+      const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
+      dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 10));
+    } else if (Number.isFinite(toTargetDist) && toTargetDist > 0.1) {
+      const desiredYaw = Math.atan2(toTargetX, toTargetZ);
+      const yawDiff = normalizeSignedAngle(desiredYaw - dog.yaw);
+      dog.yaw = normalizeSignedAngle(dog.yaw + yawDiff * Math.min(1, dt * 6));
+    }
+
+    dog.ly = 0;
+    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
+      dog.gaitPhase,
+      planarDisp,
+      dt,
+      Number.isFinite(toTargetDist) && toTargetDist > 0.05 ? _GAIT_OPTS_WALK : _GAIT_OPTS_IDLE
+    );
+
+    // Solve QuadrupedGaitSolver PBD spine in-place (zero allocations)
+    const nodeCount = this.getDogNodeCount(dog);
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
+    view.x[0] = dog.lx;
+    view.y[0] = 0;
+    view.z[0] = dog.lz;
+    view.yaw[0] = dog.yaw;
+    for (let i = 0; i < nodeCount; i++) {
+      view.supportY[i] = 0;
+    }
+
+    solveBidirectionalSpinePass(
+      view.x,
+      view.z,
+      view.yaw,
+      nodeCount,
+      false,
+      SANE_SEGMENT_SPACING,
+      SANE_HERO_LINK_DIST,
+      SANE_CABOOSE_LINK_DIST,
+      SANE_MAX_SPINE_BEND_RAD,
+      true
+    );
+    solveSpineVerticalCoupling(
+      view.x,
+      view.y,
+      view.z,
+      view.supportY,
+      nodeCount,
+      false,
+      dt,
+      SANE_SEGMENT_SPACING,
+      SANE_HERO_LINK_DIST,
+      SANE_CABOOSE_LINK_DIST
+    );
+
+    // Post-PBD solid & water push-out guarantees NO spine node intrudes into walls, gates, machines, or water
+    this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+
+    // Belt, tunnel, splitter, snacking & hop-nip interactions (only while raiding/snacking)
+    const headGx = Math.round(dog.lx / DOG_TILE_SIZE);
+    const headGz = Math.round(dog.lz / DOG_TILE_SIZE);
+
+    if (!paused && !isRetreating) {
+      const headBeltInfo = ctx.getBeltTileInfo(headGx, headGz);
+
+      // 1) Playful Underground Belt suction (reuses preallocated slotTransitPool — zero alloc)
+      if (
+        headBeltInfo &&
+        headBeltInfo.kind === 'tunnel' &&
+        this.slotTunnelCooldown[slot] <= 0
+      ) {
+        const dirIdx = (headBeltInfo.dir & 3) as CapytorioDirection;
+        const fdx = DOG_DIR_DX[dirIdx];
+        const fdz = DOG_DIR_DZ[dirIdx];
+        const dot = Math.sin(dog.yaw) * fdx + Math.cos(dog.yaw) * fdz;
+        const variantId: CapytorioItemId = headBeltInfo.variantItemId ?? 'underground_belt';
+        const exit = ctx.findPairedTunnelExit(headGx, headGz, headBeltInfo.dir, variantId);
+        if (exit && dot >= -0.35) {
+          const spanMeters = Math.max(
+            DOG_TILE_SIZE,
+            Math.hypot(exit.gx - headGx, exit.gz - headGz) * DOG_TILE_SIZE
+          );
+          const transit = this.slotTransitPool[slot];
+          transit.entryMachineId = headBeltInfo.machineId;
+          transit.exitMachineId = exit.machineId;
+          transit.entryGx = headGx;
+          transit.entryGz = headGz;
+          transit.exitGx = exit.gx;
+          transit.exitGz = exit.gz;
+          transit.dir = headBeltInfo.dir;
+          transit.variantItemId = variantId;
+          transit.speedMetersPerSec = Math.max(
+            1.0,
+            exit.speedMetersPerSec || headBeltInfo.beltSpeedMetersPerSec || 4.125
+          );
+          transit.progressMeters = 0;
+          transit.totalSpanMeters = spanMeters;
+          dog.undergroundTransit = transit;
+          dog.state = 'underground';
+          ctx.onDogTunnelWhoosh?.(dog.lx, dog.lz);
+          return false;
+        }
+      }
+
+      // 2) Playful 2x1 Splitter chute squeeze-through
+      if (
+        headBeltInfo &&
+        headBeltInfo.kind === 'splitter' &&
+        this.slotSplitterCooldown[slot] <= 0
+      ) {
+        const outTile = ctx.resolveSplitterOutputTile(headBeltInfo.machineId);
+        if (outTile) {
+          const outDir = (outTile.dir & 3) as CapytorioDirection;
+          const odx = DOG_DIR_DX[outDir];
+          const odz = DOG_DIR_DZ[outDir];
+          this.slotSplitterOutLx[slot] = (outTile.gx + odx * 0.75) * DOG_TILE_SIZE;
+          this.slotSplitterOutLz[slot] = (outTile.gz + odz * 0.75) * DOG_TILE_SIZE;
+          this.slotSplitterOutYaw[slot] = Math.atan2(odx, odz);
+          dog.state = 'splitter';
+          dog.splitterExitTimerSec = SAUSAGE_DOG_SPLITTER_DURATION_SEC;
+          ctx.onDogTunnelWhoosh?.(dog.lx, dog.lz);
+          return false;
+        }
+      }
+
+      // 3) Belt & ground item snacking -> linear Snake-like PBD spine growth
+      const maxStolen = Math.max(0, dog.maxSegments - dog.naturalSegments);
+      if (this.slotSnackCooldown[slot] <= 0 && dog.stolenItems.length < maxStolen) {
+        const stolen = ctx.tryStealBeltOrSpilledItemAt(headGx, headGz);
+        if (stolen) {
+          const prevNodeCount = this.getDogNodeCount(dog);
+          dog.stolenItems.push(stolen);
+          dog.bodySegments = Math.min(dog.maxSegments, dog.naturalSegments + dog.stolenItems.length);
+          const nextNodeCount = this.getDogNodeCount(dog);
+          if (nextNodeCount > prevNodeCount) {
+            this.appendSpineTailNodes(slot, prevNodeCount, nextNodeCount);
+            this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nextNodeCount, ctx);
+          }
+          this.slotSnackCooldown[slot] = SAUSAGE_DOG_SNACK_COOLDOWN_SEC;
+          dog.state = dog.stolenItems.length >= maxStolen ? 'retreating' : 'snacking';
+          ctx.onDogYip?.(dog.lx, dog.lz);
+        } else if (dog.state === 'snacking') {
+          dog.state = 'raiding';
+        }
+      }
+
+      // 4) Playful Capybara hop-nip (zero harm, 4.5s cooldown)
+      if (!ctx.heroInVehicle && (dog.nipCooldownSec ?? 0) <= 0) {
+        const distHero = Math.hypot(dog.lx - safeHeroLx, dog.lz - safeHeroLz);
+        if (Number.isFinite(distHero) && distHero <= SAUSAGE_DOG_HOP_NIP_RANGE_METERS) {
+          dog.nipCooldownSec = SAUSAGE_DOG_HOP_NIP_COOLDOWN_SEC;
+          ctx.onDogHopNipHero?.(dog.id, dog.lx, dog.lz);
+          ctx.onDogYip?.(dog.lx, dog.lz);
+        }
+      }
+    }
+
+    // 5) Register all regular belt tiles physically occupied by this dog's surface spine
+    const finalNodeCount = this.getDogNodeCount(dog);
+    view.nodeCount = finalNodeCount;
+    for (let i = 0; i < finalNodeCount; i++) {
+      if (view.y[i] <= -0.35) continue;
+      const ngx = Math.round(view.x[i] / DOG_TILE_SIZE);
+      const ngz = Math.round(view.z[i] / DOG_TILE_SIZE);
+      const bInfo = ctx.getBeltTileInfo(ngx, ngz);
+      if (bInfo && bInfo.kind === 'belt') {
+        this.beltJamTiles.add(this.getCachedTileKey(ngx, ngz));
+      }
+    }
+
+    return false;
+  }
+
+  public applyTurretDamage(
+    dogId: number,
+    rawDamage: number,
+    damageType: CapytorioDamageType,
+    ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogYip' | 'onDogBoopPop'>
+  ): CapytorioDogTurretDamageResult {
+    const dog = this.findDogById(dogId);
+    if (!dog || dog.state === 'underground' || dog.state === 'sleeping') {
+      return {
+        hit: false,
+        appliedDamage: 0,
+        poppedItems: [],
+        enteredRetreat: false,
+        remainingSegments: dog ? dog.bodySegments : 0,
+      };
+    }
+
+    const appliedDamage = computeFactorioAppliedDamage(rawDamage, damageType, dog.tier);
+    const out = computeNonLethalSegmentOutcome(
+      dog.bodySegments,
+      dog.naturalSegments,
+      dog.maxSegments,
+      dog.stolenItems.length,
+      dog.segmentHp,
+      dog.damageAccum,
+      appliedDamage,
+      _segmentOutcomeScratch
+    );
+
+    const poppedItems: CapytorioItemId[] = [];
+    const slot = this.dogSlotById.get(dog.id);
+    const view = slot !== undefined ? this.slotSpineViews[slot] : null;
+
+    for (let p = 0; p < out.poppedCount; p++) {
+      const item = dog.stolenItems.pop();
+      if (!item) break;
+      const dropNodeIdx = view ? Math.max(0, Math.min(view.nodeCount - 1, dog.stolenItems.length + 1)) : 0;
+      const dropLx = view ? view.x[dropNodeIdx] : dog.lx;
+      const dropLz = view ? view.z[dropNodeIdx] : dog.lz;
+      ctx.spawnProtectedRecoveryItem(item, dropLx, dropLz);
+      poppedItems.push(item);
+      this.totalItemsPopped++;
+    }
+
+    dog.bodySegments = out.nextBodySegments;
+    dog.damageAccum = out.nextDamageAccum;
+    if (view) {
+      view.nodeCount = this.getDogNodeCount(dog);
+    }
+
+    if (out.enteredRetreat) {
+      if (dog.state !== 'retreating') {
+        dog.state = 'retreating';
+        this.totalDogsShooed++;
+      }
+      ctx.onDogYip?.(dog.lx, dog.lz);
+    }
+
+    if (poppedItems.length > 0) {
+      ctx.onDogBoopPop?.(dog.lx, dog.lz, poppedItems.length);
+      this.recordTurretVfx('boop', dog.lx, 0.55, dog.lz, dog.lx, 0.55, dog.lz, 0.35, 0xfbbf24, 1.0);
+    }
+
+    return {
+      hit: true,
+      appliedDamage,
+      poppedItems,
+      enteredRetreat: out.enteredRetreat,
+      remainingSegments: dog.bodySegments,
+    };
+  }
+
+  public getNearestDogForBoop(
+    heroLx: number,
+    heroLz: number,
+    maxRangeTiles: number = SAUSAGE_DOG_BOOP_RANGE_TILES,
+    out?: { dogId: number; distTiles: number; lx: number; lz: number }
+  ): { dogId: number; distTiles: number; lx: number; lz: number } | null {
+    if (!Number.isFinite(heroLx) || !Number.isFinite(heroLz)) return null;
+    const safeRange = Number.isFinite(maxRangeTiles) ? Math.max(0.5, maxRangeTiles) : SAUSAGE_DOG_BOOP_RANGE_TILES;
+    const maxMeters = safeRange * DOG_TILE_SIZE;
+    let bestDog: CapytorioSausageDogState | null = null;
+    let bestDistMeters = Infinity;
+
+    for (let i = 0; i < this.dogs.length; i++) {
+      const dog = this.dogs[i];
+      if (dog.state === 'underground' || dog.state === 'sleeping') continue;
+      const d = this.computeMinDistToDogMeters(dog, heroLx, heroLz);
+      if (d <= maxMeters && d < bestDistMeters) {
+        bestDistMeters = d;
+        bestDog = dog;
+      }
+    }
+
+    if (!bestDog) return null;
+    if (out) {
+      out.dogId = bestDog.id;
+      out.distTiles = bestDistMeters / DOG_TILE_SIZE;
+      out.lx = bestDog.lx;
+      out.lz = bestDog.lz;
+      return out;
+    }
+    return {
+      dogId: bestDog.id,
+      distTiles: bestDistMeters / DOG_TILE_SIZE,
+      lx: bestDog.lx,
+      lz: bestDog.lz,
+    };
+  }
+
+  public applyOnFootBoopShoo(
+    heroLx: number,
+    heroLz: number,
+    targetDogId: number | null,
+    ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogYip' | 'onDogBoopPop'>
+  ): CapytorioDogBoopResult {
+    if (!Number.isFinite(heroLx) || !Number.isFinite(heroLz)) {
+      return {
+        booped: false,
+        dogId: null,
+        poppedItems: [],
+        sentRetreating: false,
+      };
+    }
+
+    const maxRangeMeters = SAUSAGE_DOG_BOOP_RANGE_TILES * DOG_TILE_SIZE;
+    let targetDog: CapytorioSausageDogState | null = null;
+
+    if (targetDogId !== null) {
+      const candidate = this.findDogById(targetDogId);
+      if (
+        candidate &&
+        candidate.state !== 'underground' &&
+        candidate.state !== 'sleeping' &&
+        this.computeMinDistToDogMeters(candidate, heroLx, heroLz) <= maxRangeMeters
+      ) {
+        targetDog = candidate;
+      }
+    } else {
+      let bestDist = Infinity;
+      for (let i = 0; i < this.dogs.length; i++) {
+        const candidate = this.dogs[i];
+        if (candidate.state === 'underground' || candidate.state === 'sleeping') continue;
+        const dist = this.computeMinDistToDogMeters(candidate, heroLx, heroLz);
+        if (dist <= maxRangeMeters && dist < bestDist) {
+          bestDist = dist;
+          targetDog = candidate;
+        }
+      }
+    }
+
+    if (!targetDog) {
+      return {
+        booped: false,
+        dogId: null,
+        poppedItems: [],
+        sentRetreating: false,
+      };
+    }
+
+    const poppedItems: CapytorioItemId[] = [];
+    const slot = this.dogSlotById.get(targetDog.id);
+    const view = slot !== undefined ? this.slotSpineViews[slot] : null;
+
+    if (targetDog.stolenItems.length > 0) {
+      const toPop = Math.min(targetDog.stolenItems.length, targetDog.stolenItems.length >= 2 ? 2 : 1);
+      for (let p = 0; p < toPop; p++) {
+        const item = targetDog.stolenItems.pop();
+        if (!item) break;
+        const dropIdx = view ? Math.max(0, Math.min(view.nodeCount - 1, targetDog.stolenItems.length + 1)) : 0;
+        const dropLx = view ? view.x[dropIdx] : targetDog.lx;
+        const dropLz = view ? view.z[dropIdx] : targetDog.lz;
+        ctx.spawnProtectedRecoveryItem(item, dropLx, dropLz);
+        poppedItems.push(item);
+        this.totalItemsPopped++;
+      }
+      targetDog.bodySegments = Math.max(
+        1,
+        Math.min(targetDog.maxSegments, targetDog.naturalSegments + targetDog.stolenItems.length)
+      );
+      targetDog.damageAccum = 0;
+      if (view) {
+        view.nodeCount = this.getDogNodeCount(targetDog);
+      }
+    }
+
+    let sentRetreating = false;
+    if (
+      targetDog.stolenItems.length === 0 &&
+      targetDog.bodySegments <= Math.max(1, targetDog.naturalSegments)
+    ) {
+      if (targetDog.state !== 'retreating') {
+        targetDog.state = 'retreating';
+        this.totalDogsShooed++;
+      }
+      sentRetreating = true;
+    }
+
+    this.recordTurretVfx(
+      'boop',
+      targetDog.lx,
+      0.6,
+      targetDog.lz,
+      targetDog.lx,
+      0.6,
+      targetDog.lz,
+      0.42,
+      0xf472b6,
+      1.25
+    );
+    if (poppedItems.length > 0) {
+      ctx.onDogBoopPop?.(targetDog.lx, targetDog.lz, poppedItems.length);
+    }
+    ctx.onDogYip?.(targetDog.lx, targetDog.lz);
+
+    return {
+      booped: true,
+      dogId: targetDog.id,
+      poppedItems,
+      sentRetreating,
+    };
+  }
+
+  public serialize(): CapytorioSausageDogsSerializedData {
+    const kennelsOut: CapytorioSausageDogKennelState[] = this.kennels.map((k) => ({
+      id: k.id,
+      gx: k.gx,
+      gz: k.gz,
+      factionId: k.factionId,
+      cooldownSec: Math.round(k.cooldownSec * 100) / 100,
+      activeDogIds: k.activeDogIds.slice(),
+      sleeping: k.sleeping,
+    }));
+
+    const dogsOut: CapytorioSausageDogState[] = this.dogs.map((d) => {
+      const slot = this.dogSlotById.get(d.id);
+      const view = slot !== undefined ? this.slotSpineViews[slot] : null;
+      const nodeCount = this.getDogNodeCount(d);
+      const spineCoords: number[] = [];
+      if (view) {
+        for (let i = 0; i < nodeCount; i++) {
+          spineCoords.push(Math.round(view.x[i] * 1000) / 1000);
+          spineCoords.push(Math.round(view.z[i] * 1000) / 1000);
+        }
+      }
+      return {
+        id: d.id,
+        kennelId: d.kennelId,
+        prototypeId: d.prototypeId,
+        tier: d.tier,
+        state: d.state,
+        lx: Math.round(d.lx * 1000) / 1000,
+        ly: Math.round(d.ly * 1000) / 1000,
+        lz: Math.round(d.lz * 1000) / 1000,
+        yaw: Math.round(d.yaw * 10000) / 10000,
+        gaitPhase: Math.round(d.gaitPhase * 10000) / 10000,
+        naturalSegments: d.naturalSegments,
+        maxSegments: d.maxSegments,
+        bodySegments: d.bodySegments,
+        segmentHp: d.segmentHp,
+        damageAccum: Math.round(d.damageAccum * 1000) / 1000,
+        stolenItems: d.stolenItems.slice(),
+        spineCoords,
+        undergroundTransit: d.undergroundTransit ? { ...d.undergroundTransit } : null,
+        splitterExitTimerSec: d.splitterExitTimerSec ?? 0,
+        nipCooldownSec: d.nipCooldownSec ?? 0,
+        retreatTimerSec: d.retreatTimerSec ?? 0,
+      };
+    });
+
+    return {
+      kennels: kennelsOut,
+      dogs: dogsOut,
+      activityScore: Math.round(this.activityScore * 100) / 100,
+      evolutionFactor: Math.round(this.evolutionFactor * 10000) / 10000,
+      peacefulMode: this.peacefulMode,
+      totalItemsPopped: this.totalItemsPopped,
+      totalDogsShooed: this.totalDogsShooed,
+      nextDogId: this.nextDogId,
+      nextKennelId: this.nextKennelId,
+    };
+  }
+
+  public hydrate(data: CapytorioSausageDogsSerializedData | null | undefined): void {
+    this.reset();
+    if (!data || typeof data !== 'object') return;
+
+    this.activityScore = Math.max(0, clampFinite(data.activityScore, 0));
+    this.evolutionFactor = Number.isFinite(data.evolutionFactor)
+      ? Math.max(0, Math.min(1, data.evolutionFactor))
+      : computeEvolutionFactor(this.activityScore);
+    this.evolutionTier = computeEvolutionTier(this.evolutionFactor);
+    this.peacefulMode = Boolean(data.peacefulMode);
+    this.totalItemsPopped = Math.max(0, Math.floor(clampFinite(data.totalItemsPopped ?? 0, 0)));
+    this.totalDogsShooed = Math.max(0, Math.floor(clampFinite(data.totalDogsShooed ?? 0, 0)));
+
+    let maxKennelId = 0;
+    const kennelIdRemap = new Map<number, number>();
+    const rawKennelActiveDogIds: number[][] = [];
+    if (Array.isArray(data.kennels)) {
+      const reservedKennelIds = new Set<number>();
+      for (let i = 0; i < data.kennels.length; i++) {
+        const raw = data.kennels[i];
+        if (!raw || typeof raw !== 'object') continue;
+        if (typeof raw.id === 'number' && Number.isFinite(raw.id)) {
+          const floored = Math.floor(raw.id);
+          if (floored >= 1 && floored <= MAX_HYDRATED_ENTITY_ID) {
+            reservedKennelIds.add(floored);
+          }
+        }
+      }
+
+      const seenKennelIds = new Set<number>();
+      const seenRawHostileKennelIds = new Set<number>();
+      let nextCompactKennelId = 1;
+      for (let i = 0; i < data.kennels.length && this.kennels.length < MAX_SAUSAGE_DOG_KENNELS; i++) {
+        const raw = data.kennels[i];
+        if (!raw || typeof raw !== 'object') continue;
+        let id: number;
+        if (typeof raw.id === 'number' && Number.isFinite(raw.id)) {
+          const floored = Math.floor(raw.id);
+          if (floored >= 1 && floored <= MAX_HYDRATED_ENTITY_ID) {
+            id = floored;
+            if (seenKennelIds.has(id)) continue;
+          } else if (floored > MAX_HYDRATED_ENTITY_ID) {
+            if (seenRawHostileKennelIds.has(floored)) continue;
+            seenRawHostileKennelIds.add(floored);
+            while (reservedKennelIds.has(nextCompactKennelId) || seenKennelIds.has(nextCompactKennelId)) {
+              nextCompactKennelId++;
+            }
+            id = nextCompactKennelId++;
+            kennelIdRemap.set(floored, id);
+          } else {
+            while (reservedKennelIds.has(nextCompactKennelId) || seenKennelIds.has(nextCompactKennelId)) {
+              nextCompactKennelId++;
+            }
+            id = nextCompactKennelId++;
+          }
+        } else {
+          while (reservedKennelIds.has(nextCompactKennelId) || seenKennelIds.has(nextCompactKennelId)) {
+            nextCompactKennelId++;
+          }
+          id = nextCompactKennelId++;
+        }
+        seenKennelIds.add(id);
+        if (id > maxKennelId) maxKennelId = id;
+        rawKennelActiveDogIds.push(
+          Array.isArray(raw.activeDogIds)
+            ? raw.activeDogIds.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+            : []
+        );
+        this.kennels.push({
+          id,
+          gx: clampTileCoord(raw.gx, 100),
+          gz: clampTileCoord(raw.gz, 0),
+          factionId: typeof raw.factionId === 'string' && raw.factionId ? raw.factionId : 'nauvis-meadow',
+          cooldownSec: Math.max(0, clampFinite(raw.cooldownSec, 0)),
+          activeDogIds: [],
+          sleeping: Boolean(raw.sleeping),
+        });
+      }
+      if (this.kennels.length > 0) {
+        this.initialRingDiscovered = true;
+      }
+    }
+
+    let maxDogId = 0;
+    const dogIdRemap = new Map<number, number>();
+    if (Array.isArray(data.dogs)) {
+      const reservedDogIds = new Set<number>();
+      for (let i = 0; i < data.dogs.length; i++) {
+        const raw = data.dogs[i];
+        if (!raw || typeof raw !== 'object') continue;
+        if (typeof raw.id === 'number' && Number.isFinite(raw.id)) {
+          const floored = Math.floor(raw.id);
+          if (floored >= 1 && floored <= MAX_HYDRATED_ENTITY_ID) {
+            reservedDogIds.add(floored);
+          }
+        }
+      }
+
+      const seenDogIds = new Set<number>();
+      const seenRawHostileDogIds = new Set<number>();
+      let nextCompactDogId = 1;
+      for (let i = 0; i < data.dogs.length && this.dogs.length < MAX_SAUSAGE_DOGS; i++) {
+        const raw = data.dogs[i];
+        if (!raw || typeof raw !== 'object') continue;
+        let id: number;
+        let hostileRawId: number | null = null;
+        let usedCompactId = false;
+        if (typeof raw.id === 'number' && Number.isFinite(raw.id)) {
+          const floored = Math.floor(raw.id);
+          if (floored >= 1 && floored <= MAX_HYDRATED_ENTITY_ID) {
+            id = floored;
+            if (seenDogIds.has(id)) continue;
+          } else if (floored > MAX_HYDRATED_ENTITY_ID) {
+            if (seenRawHostileDogIds.has(floored)) continue;
+            hostileRawId = floored;
+            while (reservedDogIds.has(nextCompactDogId) || seenDogIds.has(nextCompactDogId)) {
+              nextCompactDogId++;
+            }
+            id = nextCompactDogId;
+            usedCompactId = true;
+          } else {
+            while (reservedDogIds.has(nextCompactDogId) || seenDogIds.has(nextCompactDogId)) {
+              nextCompactDogId++;
+            }
+            id = nextCompactDogId;
+            usedCompactId = true;
+          }
+        } else {
+          while (reservedDogIds.has(nextCompactDogId) || seenDogIds.has(nextCompactDogId)) {
+            nextCompactDogId++;
+          }
+          id = nextCompactDogId;
+          usedCompactId = true;
+        }
+
+        const slot = this.allocateSlot();
+        if (slot < 0) break;
+        if (hostileRawId !== null) {
+          seenRawHostileDogIds.add(hostileRawId);
+          dogIdRemap.set(hostileRawId, id);
+        }
+        if (usedCompactId) {
+          nextCompactDogId = id + 1;
+        }
+        seenDogIds.add(id);
+        if (id > maxDogId) maxDogId = id;
+
+        const tier: CapytorioSausageDogEvolutionTier =
+          raw.tier === 'medium' || raw.tier === 'big' || raw.tier === 'behemoth' ? raw.tier : 'small';
+        const tierStats = getEvolutionTierStats(tier);
+        const naturalSegments = Math.max(
+          1,
+          Math.min(MAX_SPINE_NODES - 1, Math.floor(clampFinite(raw.naturalSegments, tierStats.naturalSegments)))
+        );
+        const maxSegments = Math.max(
+          naturalSegments,
+          Math.min(MAX_SPINE_NODES - 1, Math.floor(clampFinite(raw.maxSegments, tierStats.maxSegments)))
+        );
+        const maxStolen = Math.max(0, maxSegments - naturalSegments);
+        const filteredStolen: CapytorioItemId[] = Array.isArray(raw.stolenItems)
+          ? raw.stolenItems.filter((item): item is string => typeof item === 'string' && item.length > 0)
+          : [];
+        const stolenItems: CapytorioItemId[] =
+          filteredStolen.length > maxStolen ? filteredStolen.slice(0, maxStolen) : filteredStolen;
+        const bodySegments = Math.max(1, Math.min(maxSegments, naturalSegments + stolenItems.length));
+
+        const rawValidState: CapytorioSausageDogBehaviorState =
+          raw.state === 'raiding' ||
+          raw.state === 'snacking' ||
+          raw.state === 'underground' ||
+          raw.state === 'splitter' ||
+          raw.state === 'retreating' ||
+          raw.state === 'sleeping'
+            ? raw.state
+            : 'raiding';
+        let validState: CapytorioSausageDogBehaviorState =
+          rawValidState === 'splitter' ? 'raiding' : rawValidState;
+
+        const sanitizedTransit =
+          validState === 'underground' ? sanitizeUndergroundTransit(raw.undergroundTransit) : null;
+        let pooledTransit: CapytorioSausageDogUndergroundTransitState | null = null;
+        if (sanitizedTransit) {
+          const poolEntry = this.slotTransitPool[slot];
+          poolEntry.entryMachineId = sanitizedTransit.entryMachineId;
+          poolEntry.exitMachineId = sanitizedTransit.exitMachineId;
+          poolEntry.entryGx = sanitizedTransit.entryGx;
+          poolEntry.entryGz = sanitizedTransit.entryGz;
+          poolEntry.exitGx = sanitizedTransit.exitGx;
+          poolEntry.exitGz = sanitizedTransit.exitGz;
+          poolEntry.dir = sanitizedTransit.dir;
+          poolEntry.variantItemId = sanitizedTransit.variantItemId;
+          poolEntry.speedMetersPerSec = sanitizedTransit.speedMetersPerSec;
+          poolEntry.progressMeters = sanitizedTransit.progressMeters;
+          poolEntry.totalSpanMeters = sanitizedTransit.totalSpanMeters;
+          pooledTransit = poolEntry;
+        } else if (validState === 'underground') {
+          validState = 'raiding';
+        }
+
+        const safeLx = clampWorldCoord(raw.lx, 0);
+        const safeLz = clampWorldCoord(raw.lz, 0);
+        const safeLy =
+          validState === 'underground'
+            ? Math.max(-2, Math.min(2, clampFinite(raw.ly, -0.9)))
+            : 0;
+        const safeYaw = normalizeSignedAngle(clampFinite(raw.yaw, 0));
+
+        let mappedKennelId = 0;
+        if (typeof raw.kennelId === 'number' && Number.isFinite(raw.kennelId)) {
+          const flooredKennelId = Math.floor(raw.kennelId);
+          if (flooredKennelId > MAX_HYDRATED_ENTITY_ID) {
+            mappedKennelId = kennelIdRemap.get(flooredKennelId) ?? 0;
+          } else if (flooredKennelId >= 1) {
+            mappedKennelId = flooredKennelId;
+          }
+        }
+
+        const dog: CapytorioSausageDogState = {
+          id,
+          kennelId: mappedKennelId,
+          prototypeId:
+            typeof raw.prototypeId === 'string' && raw.prototypeId
+              ? raw.prototypeId
+              : NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          tier,
+          state: validState,
+          lx: safeLx,
+          ly: safeLy,
+          lz: safeLz,
+          yaw: safeYaw,
+          gaitPhase: clampWorldCoord(raw.gaitPhase, 0),
+          naturalSegments,
+          maxSegments,
+          bodySegments,
+          segmentHp: Math.max(1, clampFinite(raw.segmentHp, tierStats.segmentHp)),
+          damageAccum: Math.max(0, clampFinite(raw.damageAccum, 0)),
+          stolenItems,
+          undergroundTransit: pooledTransit,
+          splitterExitTimerSec: 0,
+          nipCooldownSec: Math.max(0, clampFinite(raw.nipCooldownSec ?? 0, 0)),
+          retreatTimerSec: Math.max(0, clampFinite(raw.retreatTimerSec ?? 0, 0)),
+        };
+
+        this.dogs.push(dog);
+        this.dogSlotById.set(dog.id, slot);
+        this.slotSnackCooldown[slot] = 0;
+        this.slotTunnelCooldown[slot] = 0;
+        this.slotSplitterCooldown[slot] = 0;
+        this.slotSplitterOutLx[slot] = dog.lx;
+        this.slotSplitterOutLz[slot] = dog.lz;
+        this.slotSplitterOutYaw[slot] = dog.yaw;
+        this.slotWanderAngle[slot] = (id * 1.618) % (Math.PI * 2);
+
+        const homeKennel = this.findKennelById(dog.kennelId);
+        if (homeKennel) {
+          this.slotHomeLx[slot] = kennelCenterLocal(homeKennel.gx);
+          this.slotHomeLz[slot] = kennelCenterLocal(homeKennel.gz);
+        } else {
+          this.slotHomeLx[slot] = (this.getEffectiveSafeRadiusTiles() + 8) * DOG_TILE_SIZE;
+          this.slotHomeLz[slot] = 0;
+        }
+
+        const nodeCount = this.getDogNodeCount(dog);
+        this.initializeStraightSpine(slot, dog.lx, dog.lz, dog.yaw, nodeCount);
+        if (Array.isArray(raw.spineCoords) && raw.spineCoords.length >= 4) {
+          const view = this.slotSpineViews[slot];
+          const pairs = Math.min(nodeCount, Math.floor(raw.spineCoords.length / 2));
+          for (let p = 0; p < pairs; p++) {
+            const px = raw.spineCoords[p * 2];
+            const pz = raw.spineCoords[p * 2 + 1];
+            if (Number.isFinite(px) && Number.isFinite(pz)) {
+              view.x[p] = clampWorldCoord(px, dog.lx);
+              view.z[p] = clampWorldCoord(pz, dog.lz);
+              view.y[p] = dog.ly;
+            }
+          }
+          for (let p = 1; p < pairs; p++) {
+            const ddx = view.x[p - 1] - view.x[p];
+            const ddz = view.z[p - 1] - view.z[p];
+            if (ddx * ddx + ddz * ddz > 1e-6) {
+              view.yaw[p] = Math.atan2(ddx, ddz);
+            }
+          }
+        }
+      }
+    }
+
+    // Finalize kennel activeDogIds references using compacted dog IDs
+    for (let k = 0; k < this.kennels.length; k++) {
+      const rawIds = rawKennelActiveDogIds[k];
+      if (!rawIds || rawIds.length === 0) continue;
+      const seenActive = new Set<number>();
+      const mappedIds: number[] = [];
+      for (let j = 0; j < rawIds.length; j++) {
+        const rawDogId = rawIds[j];
+        const flooredDogId = Math.floor(rawDogId);
+        let mappedId: number | null = null;
+        if (flooredDogId > MAX_HYDRATED_ENTITY_ID) {
+          mappedId = dogIdRemap.get(flooredDogId) ?? null;
+        } else if (flooredDogId >= 1) {
+          mappedId = flooredDogId;
+        }
+        if (mappedId !== null && !seenActive.has(mappedId)) {
+          seenActive.add(mappedId);
+          mappedIds.push(mappedId);
+        }
+      }
+      this.kennels[k].activeDogIds = mappedIds;
+    }
+
+    const rawNextKennelId = data.nextKennelId;
+    this.nextKennelId =
+      typeof rawNextKennelId === 'number' &&
+      Number.isFinite(rawNextKennelId) &&
+      Math.floor(rawNextKennelId) > maxKennelId &&
+      Math.floor(rawNextKennelId) <= MAX_HYDRATED_ENTITY_ID
+        ? Math.floor(rawNextKennelId)
+        : maxKennelId + 1;
+
+    const rawNextDogId = data.nextDogId;
+    this.nextDogId =
+      typeof rawNextDogId === 'number' &&
+      Number.isFinite(rawNextDogId) &&
+      Math.floor(rawNextDogId) > maxDogId &&
+      Math.floor(rawNextDogId) <= MAX_HYDRATED_ENTITY_ID
+        ? Math.floor(rawNextDogId)
+        : maxDogId + 1;
+
+    if (this.peacefulMode || this.autopilotPaused) {
+      this.pauseKennelsAndRecallAllDogs();
+    }
+  }
+
+  public reset(): void {
+    this.clearRuntimeEntities();
+    this.scannedChunks.clear();
+    this.initialRingDiscovered = false;
+    this.lastDiscoveryChunkX = 0x7fffffff;
+    this.lastDiscoveryChunkZ = 0x7fffffff;
+    this.activityScore = 0;
+    this.evolutionFactor = 0;
+    this.evolutionTier = 'small';
+    this.totalItemsPopped = 0;
+    this.totalDogsShooed = 0;
+    this.nextDogId = 1;
+    this.nextKennelId = 1;
+  }
+
+  public getSnapshot(): CapytorioSausageDogSnapshot {
+    let raidingDogCount = 0;
+    let retreatingDogCount = 0;
+    for (let i = 0; i < this.dogs.length; i++) {
+      const st = this.dogs[i].state;
+      if (st === 'retreating') retreatingDogCount++;
+      else if (st !== 'sleeping') raidingDogCount++;
+    }
+    return {
+      kennelCount: this.kennels.length,
+      activeDogCount: this.dogs.length,
+      raidingDogCount,
+      retreatingDogCount,
+      jammedBeltTileCount: this.beltJamTiles.size,
+      peacefulMode: this.peacefulMode,
+      autopilotPaused: this.autopilotPaused,
+      evolutionTier: this.evolutionTier,
+      evolutionFactor: this.evolutionFactor,
+      activityScore: this.activityScore,
+      totalItemsPopped: this.totalItemsPopped,
+      totalDogsShooed: this.totalDogsShooed,
+    };
+  }
+
+  // --- Internal Helpers ---
+
+  private clearRuntimeEntities(): void {
+    this.kennels.length = 0;
+    this.dogs.length = 0;
+    this.beltJamTiles.clear();
+    this.dogSlotById.clear();
+    this.slotUsed.fill(0);
+    for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
+      this.vfxPool[i].active = false;
+    }
+  }
+
+  private pauseKennelsAndRecallAllDogs(): void {
+    for (let i = 0; i < this.kennels.length; i++) {
+      this.kennels[i].sleeping = true;
+    }
+    for (let i = 0; i < this.dogs.length; i++) {
+      const dog = this.dogs[i];
+      if (dog.state === 'sleeping') continue;
+      // Leave 'underground' dogs in 'underground' so the next ctx-aware step() safely
+      // runs ejectDogFromUnderground(dog, slot, ctx, true) with water/solid checks.
+      if (dog.state === 'underground') continue;
+      dog.splitterExitTimerSec = 0;
+      dog.state = 'retreating';
+    }
+  }
+
+  private flushAllStolenItemsToProtectedRecovery(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogBoopPop'>
+  ): number {
+    if (dog.stolenItems.length === 0) return 0;
+    const view = this.slotSpineViews[slot];
+    const fallbackLx = clampWorldCoord(dog.lx, 0);
+    const fallbackLz = clampWorldCoord(dog.lz, 0);
+    let poppedCount = 0;
+
+    while (dog.stolenItems.length > 0) {
+      const item = dog.stolenItems.pop();
+      if (!item) break;
+      const dropIdx = view
+        ? Math.max(0, Math.min(view.nodeCount - 1, dog.stolenItems.length + 1))
+        : 0;
+      const useView = view && view.y[dropIdx] > -0.35;
+      const dropLx = useView ? clampWorldCoord(view.x[dropIdx], fallbackLx) : fallbackLx;
+      const dropLz = useView ? clampWorldCoord(view.z[dropIdx], fallbackLz) : fallbackLz;
+      ctx.spawnProtectedRecoveryItem(item, dropLx, dropLz);
+      this.totalItemsPopped++;
+      poppedCount++;
+    }
+
+    dog.bodySegments = Math.max(1, Math.min(dog.maxSegments, dog.naturalSegments));
+    dog.damageAccum = 0;
+    if (view) {
+      view.nodeCount = this.getDogNodeCount(dog);
+    }
+    if (poppedCount > 0) {
+      ctx.onDogBoopPop?.(fallbackLx, fallbackLz, poppedCount);
+      this.recordTurretVfx(
+        'boop',
+        fallbackLx,
+        0.55,
+        fallbackLz,
+        fallbackLx,
+        0.55,
+        fallbackLz,
+        0.35,
+        0xfbbf24,
+        1.0
+      );
+    }
+    return poppedCount;
+  }
+
+  private wakeKennelsIfReady(): void {
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      if (k.cooldownSec <= 0 && this.activityScore >= KENNEL_WAKE_ACTIVITY_THRESHOLD) {
+        k.sleeping = false;
+      }
+    }
+  }
+
+  private allocateSlot(): number {
+    for (let s = 0; s < MAX_SAUSAGE_DOGS; s++) {
+      if (this.slotUsed[s] === 0) {
+        this.slotUsed[s] = 1;
+        return s;
+      }
+    }
+    return -1;
+  }
+
+  private spawnDogInternal(
+    kennelId: number,
+    lx: number,
+    lz: number,
+    yaw: number
+  ): CapytorioSausageDogState | null {
+    const slot = this.allocateSlot();
+    if (slot < 0) return null;
+
+    const stats = getEvolutionTierStats(this.evolutionTier);
+    const id = this.nextDogId++;
+    const safeLx = clampWorldCoord(lx, 0);
+    const safeLz = clampWorldCoord(lz, 0);
+    const safeYaw = normalizeSignedAngle(clampFinite(yaw, 0));
+
+    const dog: CapytorioSausageDogState = {
+      id,
+      kennelId,
+      prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+      tier: this.evolutionTier,
+      state: 'raiding',
+      lx: safeLx,
+      ly: 0,
+      lz: safeLz,
+      yaw: safeYaw,
+      gaitPhase: 0,
+      naturalSegments: stats.naturalSegments,
+      maxSegments: stats.maxSegments,
+      bodySegments: stats.naturalSegments,
+      segmentHp: stats.segmentHp,
+      damageAccum: 0,
+      stolenItems: [],
+      undergroundTransit: null,
+      splitterExitTimerSec: 0,
+      nipCooldownSec: 0,
+      retreatTimerSec: 0,
+    };
+
+    this.dogs.push(dog);
+    this.dogSlotById.set(id, slot);
+    this.slotSnackCooldown[slot] = 0;
+    this.slotTunnelCooldown[slot] = 0;
+    this.slotSplitterCooldown[slot] = 0;
+    this.slotSplitterOutLx[slot] = safeLx;
+    this.slotSplitterOutLz[slot] = safeLz;
+    this.slotSplitterOutYaw[slot] = safeYaw;
+    this.slotWanderAngle[slot] = (id * 2.39996) % (Math.PI * 2);
+
+    const k = this.findKennelById(kennelId);
+    if (k) {
+      this.slotHomeLx[slot] = kennelCenterLocal(k.gx);
+      this.slotHomeLz[slot] = kennelCenterLocal(k.gz);
+    } else {
+      this.slotHomeLx[slot] = safeLx;
+      this.slotHomeLz[slot] = safeLz;
+    }
+
+    this.initializeStraightSpine(slot, safeLx, safeLz, safeYaw, this.getDogNodeCount(dog));
+    return dog;
+  }
+
+  private removeDogAt(dogIndex: number): void {
+    const dog = this.dogs[dogIndex];
+    const slot = this.dogSlotById.get(dog.id);
+    if (slot !== undefined) {
+      this.slotUsed[slot] = 0;
+      this.dogSlotById.delete(dog.id);
+    }
+    swapPopAt(this.dogs, dogIndex);
+  }
+
+  private getDogNodeCount(dog: CapytorioSausageDogState): number {
+    return Math.min(MAX_SPINE_NODES, Math.max(2, dog.bodySegments + 1));
+  }
+
+  private initializeStraightSpine(
+    slot: number,
+    headLx: number,
+    headLz: number,
+    yaw: number,
+    nodeCount: number
+  ): void {
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    let distBehind = 0;
+    for (let i = 0; i < nodeCount; i++) {
+      if (i > 0) {
+        distBehind += getLinkLength(i - 1, nodeCount);
+      }
+      view.x[i] = headLx - fx * distBehind;
+      view.y[i] = 0;
+      view.z[i] = headLz - fz * distBehind;
+      view.yaw[i] = yaw;
+      view.supportY[i] = 0;
+    }
+  }
+
+  private initializeCoiledDrySpine(
+    slot: number,
+    headLx: number,
+    headLz: number,
+    yaw: number,
+    nodeCount: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): void {
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
+    const safeHeadLx = clampWorldCoord(headLx, 0);
+    const safeHeadLz = clampWorldCoord(headLz, 0);
+    const safeYaw = normalizeSignedAngle(clampFinite(yaw, 0));
+    const halfSafe = DOG_TILE_SIZE * 0.44;
+
+    view.x[0] = safeHeadLx;
+    view.y[0] = 0;
+    view.z[0] = safeHeadLz;
+    view.yaw[0] = safeYaw;
+    view.supportY[0] = 0;
+
+    for (let i = 1; i < nodeCount; i++) {
+      const prevX = view.x[i - 1];
+      const prevZ = view.z[i - 1];
+      const prevYaw = view.yaw[i - 1];
+      const linkLen = getLinkLength(i - 1, nodeCount);
+
+      let placed = false;
+      for (let a = 0; a < _COIL_ANGLE_OFFSETS.length; a++) {
+        const candYaw = normalizeSignedAngle(prevYaw + _COIL_ANGLE_OFFSETS[a]);
+        const candX = prevX - Math.sin(candYaw) * linkLen;
+        const candZ = prevZ - Math.cos(candYaw) * linkLen;
+        if (
+          !this.isSegmentBlockedForDog(
+            prevX,
+            prevZ,
+            candX,
+            candZ,
+            ctx.isTileWater,
+            ctx.isTileSolidForDogs
+          )
+        ) {
+          view.x[i] = candX;
+          view.y[i] = 0;
+          view.z[i] = candZ;
+          view.yaw[i] = candYaw;
+          view.supportY[i] = 0;
+          placed = true;
+          break;
+        }
+      }
+
+      if (!placed) {
+        // 1x1 isolated dry island fallback: coil tightly inside the ejected safe tile center
+        const headTileCenterX = Math.round(safeHeadLx / DOG_TILE_SIZE) * DOG_TILE_SIZE;
+        const headTileCenterZ = Math.round(safeHeadLz / DOG_TILE_SIZE) * DOG_TILE_SIZE;
+        const angle = safeYaw + Math.PI + i * 0.85;
+        const radius = Math.min(halfSafe * 0.85, 0.18 + (i % 4) * 0.22);
+        const cx = headTileCenterX + Math.sin(angle) * radius;
+        const cz = headTileCenterZ + Math.cos(angle) * radius;
+        view.x[i] = cx;
+        view.y[i] = 0;
+        view.z[i] = cz;
+        view.yaw[i] = normalizeSignedAngle(Math.atan2(prevX - cx, prevZ - cz));
+        view.supportY[i] = 0;
+      }
+    }
+  }
+
+  private appendSpineTailNodes(slot: number, prevCount: number, nextCount: number): void {
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nextCount;
+    const lastIdx = Math.max(0, prevCount - 1);
+    let curX = view.x[lastIdx];
+    let curZ = view.z[lastIdx];
+    const tailYaw = view.yaw[lastIdx];
+    const fx = Math.sin(tailYaw);
+    const fz = Math.cos(tailYaw);
+
+    for (let i = prevCount; i < nextCount; i++) {
+      const linkLen = getLinkLength(i - 1, nextCount);
+      curX -= fx * linkLen;
+      curZ -= fz * linkLen;
+      view.x[i] = curX;
+      view.y[i] = 0;
+      view.z[i] = curZ;
+      view.yaw[i] = tailYaw;
+      view.supportY[i] = 0;
+    }
+  }
+
+  private computeMaxClearRayMeters(
+    startGx: number,
+    startGz: number,
+    stepDx: number,
+    stepDz: number,
+    maxDesiredMeters: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): number {
+    if (!Number.isFinite(maxDesiredMeters) || maxDesiredMeters <= 0) return 0;
+    if (ctx.isTileSolidForDogs(startGx, startGz) || ctx.isTileWater(startGx, startGz)) {
+      return 0;
+    }
+    const halfSafe = DOG_TILE_SIZE * 0.44;
+    const maxSteps = Math.min(32, Math.ceil(maxDesiredMeters / DOG_TILE_SIZE) + 1);
+    for (let k = 1; k <= maxSteps; k++) {
+      const gx = startGx + stepDx * k;
+      const gz = startGz + stepDz * k;
+      if (ctx.isTileSolidForDogs(gx, gz) || ctx.isTileWater(gx, gz)) {
+        return Math.min(maxDesiredMeters, (k - 1) * DOG_TILE_SIZE + halfSafe);
+      }
+    }
+    return maxDesiredMeters;
+  }
+
+  private enforceSurfaceOnlySolidAndWaterPushOut(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    nodeCount: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): void {
+    const view = this.slotSpineViews[slot];
+    const sX = view.x;
+    const sZ = view.z;
+    const sY = view.y;
+    const fallbackLx = clampWorldCoord(dog.lx, 0);
+    const fallbackLz = clampWorldCoord(dog.lz, 0);
+
+    for (let i = 0; i < nodeCount; i++) {
+      if (!Number.isFinite(sY[i])) {
+        sY[i] = 0;
+      }
+      if (sY[i] <= -0.35) continue;
+      if (!Number.isFinite(sX[i]) || !Number.isFinite(sZ[i])) {
+        sX[i] = fallbackLx;
+        sZ[i] = fallbackLz;
+      } else {
+        sX[i] = clampWorldCoord(sX[i], fallbackLx);
+        sZ[i] = clampWorldCoord(sZ[i], fallbackLz);
+      }
+      const hasPrev = i > 0 && sY[i - 1] > -0.35;
+      const gx = Math.round(sX[i] / DOG_TILE_SIZE);
+      const gz = Math.round(sZ[i] / DOG_TILE_SIZE);
+      const nodeBlocked = ctx.isTileSolidForDogs(gx, gz) || ctx.isTileWater(gx, gz);
+      const segBlocked =
+        hasPrev &&
+        !nodeBlocked &&
+        this.isSegmentBlockedForDog(
+          sX[i - 1],
+          sZ[i - 1],
+          sX[i],
+          sZ[i],
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        );
+      if (nodeBlocked || segBlocked) {
+        if (
+          this.findNearestValidDryPoint(
+            gx,
+            gz,
+            sX[i],
+            sZ[i],
+            hasPrev ? sX[i - 1] : sX[i],
+            hasPrev ? sZ[i - 1] : sZ[i],
+            hasPrev,
+            ctx.isTileWater,
+            ctx.isTileSolidForDogs
+          )
+        ) {
+          sX[i] = _pushOutScratch.x;
+          sZ[i] = _pushOutScratch.z;
+        }
+      }
+    }
+
+    dog.lx = sX[0];
+    dog.ly = sY[0];
+    dog.lz = sZ[0];
+  }
+
+  private enforcePostPbdSolidAndWaterPushOut(
+    dog: CapytorioSausageDogState,
+    slot: number,
+    nodeCount: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): void {
+    const view = this.slotSpineViews[slot];
+    const sX = view.x;
+    const sZ = view.z;
+    const sY = view.y;
+    const fallbackLx = clampWorldCoord(dog.lx, 0);
+    const fallbackLz = clampWorldCoord(dog.lz, 0);
+
+    for (let i = 0; i < nodeCount; i++) {
+      if (!Number.isFinite(sX[i]) || !Number.isFinite(sZ[i])) {
+        sX[i] = fallbackLx;
+        sZ[i] = fallbackLz;
+      } else {
+        sX[i] = clampWorldCoord(sX[i], fallbackLx);
+        sZ[i] = clampWorldCoord(sZ[i], fallbackLz);
+      }
+      const hasPrev = i > 0;
+      const gx = Math.round(sX[i] / DOG_TILE_SIZE);
+      const gz = Math.round(sZ[i] / DOG_TILE_SIZE);
+      const nodeBlocked = ctx.isTileSolidForDogs(gx, gz) || ctx.isTileWater(gx, gz);
+      const segBlocked =
+        hasPrev &&
+        !nodeBlocked &&
+        this.isSegmentBlockedForDog(
+          sX[i - 1],
+          sZ[i - 1],
+          sX[i],
+          sZ[i],
+          ctx.isTileWater,
+          ctx.isTileSolidForDogs
+        );
+      if (nodeBlocked || segBlocked) {
+        if (
+          this.findNearestValidDryPoint(
+            gx,
+            gz,
+            sX[i],
+            sZ[i],
+            hasPrev ? sX[i - 1] : sX[i],
+            hasPrev ? sZ[i - 1] : sZ[i],
+            hasPrev,
+            ctx.isTileWater,
+            ctx.isTileSolidForDogs
+          )
+        ) {
+          sX[i] = _pushOutScratch.x;
+          sZ[i] = _pushOutScratch.z;
+        }
+      }
+      if (!Number.isFinite(sY[i])) {
+        sY[i] = 0;
+      }
+    }
+
+    dog.lx = sX[0];
+    dog.lz = sZ[0];
+    dog.ly = sY[0];
+  }
+
+  private isSegmentBlockedForDog(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    isTileWater: (gx: number, gz: number) => boolean,
+    isTileSolidForDogs: (gx: number, gz: number) => boolean
+  ): boolean {
+    if (
+      !Number.isFinite(ax) ||
+      !Number.isFinite(az) ||
+      !Number.isFinite(bx) ||
+      !Number.isFinite(bz)
+    ) {
+      return true;
+    }
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    if (!Number.isFinite(dist)) return true;
+    if (dist > DOG_TILE_SIZE * 8) return true;
+
+    const steps =
+      dist > DOG_TILE_SIZE * 1.5
+        ? Math.min(24, Math.max(4, Math.ceil(dist / (DOG_TILE_SIZE * 0.35))))
+        : 4;
+    let prevGx = Math.round(ax / DOG_TILE_SIZE);
+    let prevGz = Math.round(az / DOG_TILE_SIZE);
+
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const mx = ax + dx * t;
+      const mz = az + dz * t;
+      const gx = Math.round(mx / DOG_TILE_SIZE);
+      const gz = Math.round(mz / DOG_TILE_SIZE);
+      if (isTileWater(gx, gz) || isTileSolidForDogs(gx, gz)) {
+        return true;
+      }
+      if (gx !== prevGx && gz !== prevGz) {
+        if (
+          isTileWater(gx, prevGz) ||
+          isTileSolidForDogs(gx, prevGz) ||
+          isTileWater(prevGx, gz) ||
+          isTileSolidForDogs(prevGx, gz)
+        ) {
+          return true;
+        }
+      }
+      prevGx = gx;
+      prevGz = gz;
+    }
+    return false;
+  }
+
+  private findNearestValidDryPoint(
+    baseGx: number,
+    baseGz: number,
+    refX: number,
+    refZ: number,
+    prevValidX: number,
+    prevValidZ: number,
+    hasPrev: boolean,
+    isTileWater: (gx: number, gz: number) => boolean,
+    isTileSolidForDogs: (gx: number, gz: number) => boolean,
+    maxRadius: number = 6
+  ): boolean {
+    const halfSafe = DOG_TILE_SIZE * 0.44;
+    const clampedMaxRadius = Math.max(0, Math.min(MAX_SPIRAL_RADIUS, maxRadius));
+
+    if (hasPrev && Number.isFinite(prevValidX) && Number.isFinite(prevValidZ)) {
+      const prevGx = Math.round(prevValidX / DOG_TILE_SIZE);
+      const prevGz = Math.round(prevValidZ / DOG_TILE_SIZE);
+
+      // Clamp target reference reach from prevValid so far-side PBD overshoots pull cleanly
+      // onto the near-side edge rather than stretching across tiles.
+      let targetRefX = refX;
+      let targetRefZ = refZ;
+      const toRefX = refX - prevValidX;
+      const toRefZ = refZ - prevValidZ;
+      const toRefDist = Math.hypot(toRefX, toRefZ);
+      const maxRefReach = DOG_TILE_SIZE * 0.55;
+      if (Number.isFinite(toRefDist) && toRefDist > maxRefReach) {
+        const scale = maxRefReach / toRefDist;
+        targetRefX = prevValidX + toRefX * scale;
+        targetRefZ = prevValidZ + toRefZ * scale;
+      }
+
+      // Evaluate ALL 9 tiles in the 3x3 neighborhood of prevValid (rings 0 + 1)
+      // to eliminate row-major North/West spiral bias and guarantee unobstructed continuity.
+      let bestScore = Infinity;
+      let bestX = prevValidX;
+      let bestZ = prevValidZ;
+      let foundUnobstructed = false;
+
+      const neighborhoodEnd = SPIRAL_RING_START[2];
+      for (let k = 0; k < neighborhoodEnd; k++) {
+        const tx = prevGx + SPIRAL_DX[k];
+        const tz = prevGz + SPIRAL_DZ[k];
+        if (isTileWater(tx, tz) || isTileSolidForDogs(tx, tz)) continue;
+
+        const centerX = tx * DOG_TILE_SIZE;
+        const centerZ = tz * DOG_TILE_SIZE;
+        const candX = Math.max(centerX - halfSafe, Math.min(centerX + halfSafe, targetRefX));
+        const candZ = Math.max(centerZ - halfSafe, Math.min(centerZ + halfSafe, targetRefZ));
+
+        if (
+          this.isSegmentBlockedForDog(
+            prevValidX,
+            prevValidZ,
+            candX,
+            candZ,
+            isTileWater,
+            isTileSolidForDogs
+          )
+        ) {
+          continue;
+        }
+
+        const dxRef = candX - targetRefX;
+        const dzRef = candZ - targetRefZ;
+        const dxPrev = candX - prevValidX;
+        const dzPrev = candZ - prevValidZ;
+        const score = dxRef * dxRef + dzRef * dzRef + 1e-4 * (dxPrev * dxPrev + dzPrev * dzPrev);
+        if (score < bestScore) {
+          bestScore = score;
+          bestX = candX;
+          bestZ = candZ;
+          foundUnobstructed = true;
+        }
+      }
+
+      if (foundUnobstructed) {
+        _pushOutScratch.x = bestX;
+        _pushOutScratch.z = bestZ;
+        _pushOutScratch.found = true;
+        return true;
+      }
+
+      // Fallback when prevValid's tile itself is valid (e.g., 1x1 dry island)
+      if (!isTileWater(prevGx, prevGz) && !isTileSolidForDogs(prevGx, prevGz)) {
+        const centerX = prevGx * DOG_TILE_SIZE;
+        const centerZ = prevGz * DOG_TILE_SIZE;
+        _pushOutScratch.x = Math.max(centerX - halfSafe, Math.min(centerX + halfSafe, prevValidX));
+        _pushOutScratch.z = Math.max(centerZ - halfSafe, Math.min(centerZ + halfSafe, prevValidZ));
+        _pushOutScratch.found = true;
+        return true;
+      }
+    }
+
+    // Full-ring minimum-distance search around (baseGx, baseGz) (for head i === 0 or no valid prev).
+    // Evaluates ALL tiles in ring r before terminating to eliminate North/West bias.
+    for (let r = 0; r <= clampedMaxRadius; r++) {
+      const ringStart = SPIRAL_RING_START[r];
+      const ringEnd = SPIRAL_RING_START[r + 1];
+      let bestDistSq = Infinity;
+      let bestX = 0;
+      let bestZ = 0;
+      let foundInRing = false;
+
+      for (let k = ringStart; k < ringEnd; k++) {
+        const tx = baseGx + SPIRAL_DX[k];
+        const tz = baseGz + SPIRAL_DZ[k];
+        if (isTileWater(tx, tz) || isTileSolidForDogs(tx, tz)) continue;
+
+        const centerX = tx * DOG_TILE_SIZE;
+        const centerZ = tz * DOG_TILE_SIZE;
+        const candX = Math.max(centerX - halfSafe, Math.min(centerX + halfSafe, refX));
+        const candZ = Math.max(centerZ - halfSafe, Math.min(centerZ + halfSafe, refZ));
+
+        const dx = candX - refX;
+        const dz = candZ - refZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          bestX = candX;
+          bestZ = candZ;
+          foundInRing = true;
+        }
+      }
+
+      if (foundInRing) {
+        _pushOutScratch.x = bestX;
+        _pushOutScratch.z = bestZ;
+        _pushOutScratch.found = true;
+        return true;
+      }
+    }
+
+    _pushOutScratch.found = false;
+    return false;
+  }
+
+  private findNearestValidDryTile(
+    baseGx: number,
+    baseGz: number,
+    isTileWater: (gx: number, gz: number) => boolean,
+    isTileSolidForDogs: (gx: number, gz: number) => boolean
+  ): boolean {
+    for (let i = 0; i < SPIRAL_LEN; i++) {
+      const gx = baseGx + SPIRAL_DX[i];
+      const gz = baseGz + SPIRAL_DZ[i];
+      if (!isTileWater(gx, gz) && !isTileSolidForDogs(gx, gz)) {
+        _pushOutScratch.x = gx * DOG_TILE_SIZE;
+        _pushOutScratch.z = gz * DOG_TILE_SIZE;
+        _pushOutScratch.found = true;
+        return true;
+      }
+    }
+    _pushOutScratch.found = false;
+    return false;
+  }
+
+  private computeMinDistToDogMeters(
+    dog: CapytorioSausageDogState,
+    px: number,
+    pz: number
+  ): number {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return Infinity;
+    let minDistSq = (dog.lx - px) * (dog.lx - px) + (dog.lz - pz) * (dog.lz - pz);
+    const slot = this.dogSlotById.get(dog.id);
+    if (slot !== undefined) {
+      const view = this.slotSpineViews[slot];
+      for (let i = 1; i < view.nodeCount; i++) {
+        if (view.y[i] <= -0.35) continue;
+        const dx = view.x[i] - px;
+        const dz = view.z[i] - pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+    }
+    return Math.sqrt(minDistSq);
+  }
+
+  private findDogById(dogId: number): CapytorioSausageDogState | null {
+    for (let i = 0; i < this.dogs.length; i++) {
+      if (this.dogs[i].id === dogId) return this.dogs[i];
+    }
+    return null;
+  }
+
+  private findKennelById(kennelId: number): CapytorioSausageDogKennelState | null {
+    if (kennelId <= 0) return null;
+    for (let i = 0; i < this.kennels.length; i++) {
+      if (this.kennels[i].id === kennelId) return this.kennels[i];
+    }
+    return null;
+  }
+
+  private findNearestKennel(lx: number, lz: number): CapytorioSausageDogKennelState | null {
+    let best: CapytorioSausageDogKennelState | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      const kx = kennelCenterLocal(k.gx);
+      const kz = kennelCenterLocal(k.gz);
+      const dSq = (kx - lx) * (kx - lx) + (kz - lz) * (kz - lz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  private getCachedTileKey(gx: number, gz: number): string {
+    const packed = packCoords(gx, gz);
+    let key = this.tileKeyCache.get(packed);
+    if (key === undefined) {
+      if (this.tileKeyCache.size >= MAX_TILE_KEY_CACHE_SIZE) {
+        this.tileKeyCache.clear();
+      }
+      key = `${gx},${gz}`;
+      this.tileKeyCache.set(packed, key);
+    }
+    return key;
+  }
+}

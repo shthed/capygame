@@ -116,10 +116,13 @@ data:extend({
   { type = "item", name = "construction-robot", capytorio_label = "Construction robot", short_name = "Con bot", category = "logistics", shape = "drone", css_color = "#facc15", stack_size = 50, weight = 20000, capytorio_status = "live" },
   { type = "ammo", name = "firearm-magazine", capytorio_label = "Firearm magazine", short_name = "Ammo", category = "combat", shape = "ammo", css_color = "#eab308", stack_size = 100, weight = 10000, capytorio_status = "live" },
   { type = "ammo", name = "piercing-rounds-magazine", capytorio_label = "Piercing rounds magazine", short_name = "AP ammo", category = "combat", shape = "ammo", css_color = "#ef4444", stack_size = 100, weight = 20000, capytorio_status = "live" },
-  { type = "ammo", name = "uranium-rounds-magazine", capytorio_label = "Uranium rounds magazine", short_name = "U-ammo", category = "combat", shape = "ammo", css_color = "#4ade80", stack_size = 100, weight = 40000, capytorio_status = "upcoming" },
+  { type = "ammo", name = "uranium-rounds-magazine", capytorio_label = "Uranium rounds magazine", short_name = "U-ammo", category = "combat", shape = "ammo", css_color = "#4ade80", stack_size = 100, weight = 40000, capytorio_status = "live" },
   { type = "capsule", name = "grenade", capytorio_label = "Grenade", short_name = "Grenade", category = "combat", shape = "ammo", css_color = "#475569", stack_size = 100, weight = 10000, capytorio_status = "live" },
-  { type = "ammo", name = "rocket", capytorio_label = "Rocket", short_name = "Rocket", category = "combat", shape = "ammo", css_color = "#f97316", stack_size = 100, weight = 40000, capytorio_status = "upcoming" },
-  { type = "gun", name = "rocket-launcher", capytorio_label = "Rocket launcher", short_name = "Rkt lnch", category = "combat", shape = "ammo", css_color = "#f97316", stack_size = 5, capytorio_status = "upcoming" },
+  { type = "ammo", name = "rocket", capytorio_label = "Rocket", short_name = "Rocket", category = "combat", shape = "ammo", css_color = "#f97316", stack_size = 100, weight = 40000, capytorio_status = "live" },
+  { type = "ammo", name = "cannon-shell", capytorio_label = "Cannon shell", short_name = "Shell", category = "combat", shape = "ammo", css_color = "#f59e0b", stack_size = 100, weight = 20000, capytorio_status = "live" },
+  { type = "ammo", name = "flamethrower-ammo", capytorio_label = "Flamethrower ammo", short_name = "Flame am", category = "combat", shape = "ammo", css_color = "#fb923c", stack_size = 50, weight = 20000, capytorio_status = "live" },
+  { type = "gun", name = "rocket-launcher", capytorio_label = "Rocket launcher", short_name = "Rkt lnch", category = "combat", shape = "ammo", css_color = "#f97316", stack_size = 5, capytorio_status = "live" },
+  { type = "item", name = "spidertron-remote", capytorio_label = "Spidertron remote", short_name = "Spd rem", category = "combat", shape = "module", css_color = "#a855f7", stack_size = 1, weight = 20000, capytorio_status = "live" },
   { type = "gun", name = "teslagun", capytorio_label = "Tesla gun", short_name = "Tes gun", category = "combat", shape = "ammo", css_color = "#38bdf8", stack_size = 5, capytorio_status = "upcoming" },
   { type = "ammo", name = "artillery-shell", capytorio_label = "Artillery shell", short_name = "Arty shl", category = "combat", shape = "ammo", css_color = "#dc2626", stack_size = 1, weight = 100000, capytorio_status = "upcoming" },
   { type = "ammo", name = "tesla-ammo", capytorio_label = "Tesla ammo", short_name = "Tes ammo", category = "combat", shape = "ammo", css_color = "#38bdf8", stack_size = 100, weight = 10000, capytorio_status = "upcoming" },
@@ -137,8 +140,8 @@ data:extend({
   { type = "item", name = "battery-equipment", capytorio_label = "Personal battery", short_name = "Pers bat", category = "combat", shape = "cell", css_color = "#38bdf8", stack_size = 20, weight = 50000, capytorio_status = "live" },
   { type = "item", name = "exoskeleton-equipment", capytorio_label = "Exoskeleton", short_name = "Exo", category = "combat", shape = "module", css_color = "#f59e0b", stack_size = 20, weight = 100000, capytorio_status = "live" },
   { type = "item", name = "personal-roboport-equipment", capytorio_label = "Personal roboport", short_name = "Pers bot", category = "combat", shape = "module", css_color = "#eab308", stack_size = 20, weight = 100000, capytorio_status = "live" },
-  { type = "item", name = "night-vision-equipment", capytorio_label = "Nightvision", short_name = "N-Vis", category = "combat", shape = "module", css_color = "#4ade80", stack_size = 20, weight = 50000, capytorio_status = "upcoming" },
-  { type = "item", name = "energy-shield-equipment", capytorio_label = "Energy shield", short_name = "Shield", category = "combat", shape = "module", css_color = "#60a5fa", stack_size = 20, weight = 50000, capytorio_status = "upcoming" },
+  { type = "item", name = "night-vision-equipment", capytorio_label = "Nightvision", short_name = "N-Vis", category = "combat", shape = "module", css_color = "#4ade80", stack_size = 20, weight = 50000, capytorio_status = "live" },
+  { type = "item", name = "energy-shield-equipment", capytorio_label = "Energy shield", short_name = "Shield", category = "combat", shape = "module", css_color = "#60a5fa", stack_size = 20, weight = 50000, capytorio_status = "live" },
 
   -- =========================================================================
   -- 5. ALL 12 SCIENCE PACKS (Base 7 + Space Age 5)

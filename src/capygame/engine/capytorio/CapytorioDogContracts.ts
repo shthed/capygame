@@ -1,0 +1,232 @@
+/**
+ * Pure type-only contracts for Capytorio Milestone 2 Non-Lethal Sausage Dogs,
+ * Kennels, Turret Counterplay, Shared 3D Item Pool Writer, and Dog Renderer.
+ *
+ * INVARIANT: This module MUST contain ONLY `import type`, `export type`, and
+ * `export interface` declarations so TypeScript emits ZERO runtime JavaScript
+ * bytes and `feature-capytorio-sim` / `feature-capytorio-3d` stay 100% decoupled
+ * from the lazy `feature-capytorio-dogs` chunk.
+ */
+
+import type * as THREE from 'three';
+import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
+
+export type CapytorioSausageDogEvolutionTier = 'small' | 'medium' | 'big' | 'behemoth';
+
+export type CapytorioSausageDogBehaviorState =
+  | 'raiding'
+  | 'snacking'
+  | 'underground'
+  | 'splitter'
+  | 'retreating'
+  | 'sleeping';
+
+export type CapytorioDamageType = 'physical' | 'laser' | 'fire' | 'electric' | 'explosion';
+
+export interface CapytorioSausageDogUndergroundTransitState {
+  entryMachineId: number;
+  exitMachineId: number;
+  entryGx: number;
+  entryGz: number;
+  exitGx: number;
+  exitGz: number;
+  dir: CapytorioDirection;
+  variantItemId: CapytorioItemId;
+  speedMetersPerSec: number;
+  progressMeters: number;
+  totalSpanMeters: number;
+}
+
+export interface CapytorioSausageDogKennelState {
+  id: number;
+  gx: number;
+  gz: number;
+  factionId: string;
+  cooldownSec: number;
+  activeDogIds: number[];
+  sleeping: boolean;
+}
+
+export interface CapytorioSausageDogState {
+  id: number;
+  kennelId: number;
+  prototypeId: string; // e.g. 'nauvis-meadow-sausage-dog'
+  tier: CapytorioSausageDogEvolutionTier;
+  state: CapytorioSausageDogBehaviorState;
+  // Head world-local position & yaw
+  lx: number;
+  ly: number;
+  lz: number;
+  yaw: number;
+  gaitPhase: number;
+  // Spine & segment health
+  naturalSegments: number;
+  maxSegments: number;
+  bodySegments: number;
+  segmentHp: number;
+  damageAccum: number;
+  stolenItems: CapytorioItemId[];
+  // Optional compact spine snapshot (serialized as flat [x0,z0,x1,z1,...])
+  spineCoords?: number[];
+  // Active tunnel/splitter/nip timers
+  undergroundTransit?: CapytorioSausageDogUndergroundTransitState | null;
+  splitterExitTimerSec?: number;
+  nipCooldownSec?: number;
+  retreatTimerSec?: number;
+}
+
+export interface CapytorioSausageDogsSerializedData {
+  kennels: CapytorioSausageDogKennelState[];
+  dogs: CapytorioSausageDogState[];
+  activityScore: number;
+  evolutionFactor: number;
+  peacefulMode: boolean;
+  totalItemsPopped?: number;
+  totalDogsShooed?: number;
+  nextDogId?: number;
+  nextKennelId?: number;
+}
+
+export interface CapytorioSharedItemPoolWriter {
+  pushItemInstance(
+    itemId: string,
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    scale: number
+  ): void;
+}
+
+export interface CapytorioDogBeltTarget {
+  gx: number;
+  gz: number;
+  machineId: number;
+  kind: 'belt' | 'tunnel' | 'splitter';
+  dir: CapytorioDirection;
+  variantItemId?: CapytorioItemId;
+  hasItem: boolean;
+  beltSpeedMetersPerSec: number;
+}
+
+export interface CapytorioDogStepContext {
+  heroLx: number;
+  heroLz: number;
+  heroInVehicle: boolean;
+  factoryActivityScore: number;
+  isTileWater: (gx: number, gz: number) => boolean;
+  isTileSolidForDogs: (gx: number, gz: number) => boolean;
+  findNearbyBeltOrItemTarget: (
+    lx: number,
+    lz: number,
+    searchRadiusTiles: number
+  ) => { lx: number; lz: number; gx: number; gz: number; kind: 'belt' | 'spilled' } | null;
+  tryStealBeltOrSpilledItemAt: (gx: number, gz: number) => CapytorioItemId | null;
+  getBeltTileInfo: (gx: number, gz: number) => CapytorioDogBeltTarget | null;
+  findPairedTunnelExit: (
+    entryGx: number,
+    entryGz: number,
+    dir: CapytorioDirection,
+    variantItemId: CapytorioItemId
+  ) => { machineId: number; gx: number; gz: number; speedMetersPerSec: number } | null;
+  isTunnelMachineAlive: (machineId: number) => boolean;
+  resolveSplitterOutputTile: (
+    splitterMachineId: number
+  ) => { gx: number; gz: number; dir: CapytorioDirection } | null;
+  spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number) => boolean;
+  onDogHopNipHero?: (dogId: number, lx: number, lz: number) => void;
+  onDogYip?: (lx: number, lz: number) => void;
+  onDogTunnelWhoosh?: (lx: number, lz: number) => void;
+  onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+}
+
+export interface CapytorioDogBoopResult {
+  booped: boolean;
+  dogId: number | null;
+  poppedItems: CapytorioItemId[];
+  sentRetreating: boolean;
+}
+
+export interface CapytorioDogTurretDamageResult {
+  hit: boolean;
+  appliedDamage: number;
+  poppedItems: CapytorioItemId[];
+  enteredRetreat: boolean;
+  remainingSegments: number;
+}
+
+export interface CapytorioSausageDogSnapshot {
+  kennelCount: number;
+  activeDogCount: number;
+  raidingDogCount: number;
+  retreatingDogCount: number;
+  jammedBeltTileCount: number;
+  peacefulMode: boolean;
+  autopilotPaused: boolean;
+  evolutionTier: CapytorioSausageDogEvolutionTier;
+  evolutionFactor: number;
+  activityScore: number;
+  totalItemsPopped: number;
+  totalDogsShooed: number;
+}
+
+export interface CapytorioSausageDogSystemHandle {
+  step(dt: number, ctx: CapytorioDogStepContext): void;
+  isBeltTileJammed(tileKey: string): boolean;
+  applyTurretDamage(
+    dogId: number,
+    rawDamage: number,
+    damageType: CapytorioDamageType,
+    ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogYip' | 'onDogBoopPop'>
+  ): CapytorioDogTurretDamageResult;
+  applyOnFootBoopShoo(
+    heroLx: number,
+    heroLz: number,
+    targetDogId: number | null,
+    ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogYip' | 'onDogBoopPop'>
+  ): CapytorioDogBoopResult;
+  getNearestDogForBoop(
+    heroLx: number,
+    heroLz: number,
+    maxRangeTiles?: number
+  ): { dogId: number; distTiles: number; lx: number; lz: number } | null;
+  spawnTestRaid(
+    nearGx: number,
+    nearGz: number,
+    ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
+  ): number;
+  setPeacefulMode(peaceful: boolean): void;
+  isPeacefulMode(): boolean;
+  setAutopilotTutorialActive(active: boolean): void;
+  isAutopilotTutorialActive(): boolean;
+  setMapGenConfig(
+    seed: number,
+    startingArea: number,
+    kennelFrequency: number,
+    peaceful: boolean
+  ): void;
+  getKennelAt(gx: number, gz: number): CapytorioSausageDogKennelState | null;
+  getActiveDogs(): readonly CapytorioSausageDogState[];
+  getKennels(): readonly CapytorioSausageDogKennelState[];
+  serialize(): CapytorioSausageDogsSerializedData;
+  hydrate(data: CapytorioSausageDogsSerializedData | null | undefined): void;
+  reset(): void;
+  getSnapshot(): CapytorioSausageDogSnapshot;
+}
+
+export interface CapytorioSausageDogRendererHandle {
+  readonly root: THREE.Group;
+  sync(
+    dogSystem: CapytorioSausageDogSystemHandle | null,
+    itemPoolWriter: CapytorioSharedItemPoolWriter,
+    camX: number,
+    camZ: number,
+    dt: number,
+    timeSec: number,
+    visible: boolean,
+    altitudeRadius: number
+  ): void;
+  dispose(): void;
+}

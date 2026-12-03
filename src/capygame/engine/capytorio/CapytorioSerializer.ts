@@ -56,6 +56,11 @@ import {
   type EquipmentItemId,
   type PersonalEquipmentGridState,
 } from './CapytorioBotNetwork';
+import type {
+  CapytorioRailsSerializedData,
+  CapytorioVehiclesSerializedData,
+} from './CapytorioRailContracts';
+import type { CapytorioSausageDogsSerializedData } from './CapytorioDogContracts';
 
 export interface CapytorioSerializerHost {
   machines: Map<string, CapytorioMachine>;
@@ -103,6 +108,12 @@ export interface CapytorioSerializerHost {
   registerMachineOccupancy(m: CapytorioMachine): void;
   getMapGenConfig(): CapytorioMapGenConfig;
   setMapGenConfig(config: CapytorioMapGenConfig): void;
+  serializeRails?(): CapytorioRailsSerializedData | undefined;
+  serializeVehicles?(): CapytorioVehiclesSerializedData | undefined;
+  serializeSausageDogs?(): CapytorioSausageDogsSerializedData | undefined;
+  hydrateRails?(data: CapytorioRailsSerializedData | undefined): void;
+  hydrateVehicles?(data: CapytorioVehiclesSerializedData | undefined): void;
+  hydrateSausageDogs?(data: CapytorioSausageDogsSerializedData | undefined): void;
   markHydratedAndRecomputePower(): void;
 }
 
@@ -195,16 +206,37 @@ export function serializeCapytorioEngineState(
       })),
     });
   }
-  const spilledOut =
-    host.spilledItems.length > 0
-      ? host.spilledItems.slice(0, MAX_CAPYTORIO_SPILLED_ITEMS).map((sp) => ({
-          item: sp.item,
-          lx: +sp.lx.toFixed(2),
-          y: +sp.y.toFixed(2),
-          lz: +sp.lz.toFixed(2),
-          ry: +sp.ry.toFixed(2),
-        }))
-      : undefined;
+  let spilledOut: CapytorioSerializedState['spilledItems'];
+  if (host.spilledItems.length > 0) {
+    const out: NonNullable<CapytorioSerializedState['spilledItems']> = [];
+    // Always preserve protected recovery items first so they are never dropped on serialize
+    for (let i = 0; i < host.spilledItems.length; i++) {
+      const sp = host.spilledItems[i];
+      if (!sp.isProtectedRecovery) continue;
+      out.push({
+        item: sp.item,
+        lx: +sp.lx.toFixed(2),
+        y: +sp.y.toFixed(2),
+        lz: +sp.lz.toFixed(2),
+        ry: +sp.ry.toFixed(2),
+        isProtectedRecovery: true,
+      });
+    }
+    for (let i = 0; i < host.spilledItems.length && out.length < MAX_CAPYTORIO_SPILLED_ITEMS; i++) {
+      const sp = host.spilledItems[i];
+      if (sp.isProtectedRecovery) continue;
+      out.push({
+        item: sp.item,
+        lx: +sp.lx.toFixed(2),
+        y: +sp.y.toFixed(2),
+        lz: +sp.lz.toFixed(2),
+        ry: +sp.ry.toFixed(2),
+      });
+    }
+    if (out.length > 0) {
+      spilledOut = out;
+    }
+  }
   const blueprintsOut =
     host.blueprintLibrary.length > 0
       ? host.blueprintLibrary.slice(0, MAX_CAPYTORIO_BLUEPRINT_LIBRARY).map((bp) => ({
@@ -244,14 +276,20 @@ export function serializeCapytorioEngineState(
           storedEnergyMj: +Math.max(0, host.equipmentGrid.storedEnergyMj).toFixed(2),
         }
       : undefined;
+  const railsOut = host.serializeRails?.();
+  const vehiclesOut = host.serializeVehicles?.();
+  const sausageDogsOut = host.serializeSausageDogs?.();
   return {
-    version: 6,
+    version: 7,
     activeSurfaceId: 'nauvis',
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     circuitWires: circuitWiresOut,
     equipmentGrid: equipmentGridOut,
     spilledItems: spilledOut,
+    rails: railsOut,
+    vehicles: vehiclesOut,
+    sausageDogs: sausageDogsOut,
     depletions: Array.from(host.oreRemainingOverrides.entries()),
     harvestedTrees: Array.from(host.harvestedTrees.values()),
     recentTools: host.getRecentTools(),
@@ -758,14 +796,14 @@ export function hydrateCapytorioEngineState(
   }
 
   if (Array.isArray(raw.spilledItems)) {
-    for (
-      let i = 0;
-      i < raw.spilledItems.length && host.spilledItems.length < MAX_CAPYTORIO_SPILLED_ITEMS;
-      i++
-    ) {
+    for (let i = 0; i < raw.spilledItems.length; i++) {
       const sp = raw.spilledItems[i];
+      if (!sp) continue;
+      const isProtected = Boolean(sp.isProtectedRecovery);
+      if (!isProtected && host.spilledItems.length >= MAX_CAPYTORIO_SPILLED_ITEMS) {
+        continue;
+      }
       if (
-        !sp ||
         typeof sp.item !== 'string' ||
         typeof sp.lx !== 'number' ||
         !Number.isFinite(sp.lx) ||
@@ -794,6 +832,7 @@ export function hydrateCapytorioEngineState(
         squish: 0,
         settled: cleanY <= 0.01,
         ageSec: 0,
+        isProtectedRecovery: isProtected ? true : undefined,
       });
     }
   }
@@ -880,6 +919,10 @@ export function hydrateCapytorioEngineState(
     }
   }
 
+  host.hydrateRails?.(raw.rails);
+  host.hydrateVehicles?.(raw.vehicles);
+  host.hydrateSausageDogs?.(raw.sausageDogs);
+
   host.markHydratedAndRecomputePower();
 }
 
@@ -889,7 +932,7 @@ export function sanitizeCapytorioSerializedState(
 ): CapytorioSerializedState | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as CapytorioSerializedState;
-  if (candidate.version !== 6 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
+  if (candidate.version !== 7 || !candidate.mapGen || typeof candidate.mapGen !== 'object') {
     return undefined;
   }
   const eng = createEngine(candidate);

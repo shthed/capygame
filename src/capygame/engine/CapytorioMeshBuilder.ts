@@ -56,6 +56,11 @@ import {
   stepCapytorioAdaptiveLod,
   type CapytorioAdaptiveLodState,
 } from './capytorio/CapytorioAdaptiveLod';
+import type { CapytorioRailRendererHandle } from './capytorio/CapytorioRailContracts';
+import type {
+  CapytorioSausageDogRendererHandle,
+  CapytorioSharedItemPoolWriter,
+} from './capytorio/CapytorioDogContracts';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
   buildDedicatedVariantModel,
@@ -444,6 +449,12 @@ export function resolveMachineVisualScale(
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
+    variantItemId === 'fluid_wagon' ||
+    variantItemId === 'flamethrower_turret' ||
+    variantItemId === 'rail_signal' ||
+    variantItemId === 'rail_chain_signal' ||
+    variantItemId === 'rail_support' ||
+    variantItemId === 'rail_ramp' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
     variantItemId === 'recycler' ||
@@ -1860,6 +1871,9 @@ export class Capytorio3DRenderer {
   private coastMat: THREE.MeshStandardMaterial;
   private itemGeosByShape: Record<CapytorioItemShape, THREE.BufferGeometry>;
   private itemInstancedByShape: Record<CapytorioItemShape, THREE.InstancedMesh>;
+  private readonly sharedItemPoolWriter: CapytorioSharedItemPoolWriter;
+  private railRenderer: CapytorioRailRendererHandle | null = null;
+  private sausageDogRenderer: CapytorioSausageDogRendererHandle | null = null;
   private treeTrunkInstanced: THREE.InstancedMesh;
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
@@ -2758,6 +2772,34 @@ export class Capytorio3DRenderer {
     }
     this.itemGeosByShape = shapeGeos;
     this.itemInstancedByShape = shapePools;
+    // Zero-allocation shared 3D item pool writer reused by CapytorioSausageDogRenderer
+    this.sharedItemPoolWriter = {
+      pushItemInstance: (
+        itemId: string,
+        worldX: number,
+        worldY: number,
+        worldZ: number,
+        rx: number,
+        ry: number,
+        rz: number,
+        scale: number
+      ): void => {
+        const meta = getCapytorioItemMeta(itemId);
+        const shape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
+        const idx = _shapeCounts[shape];
+        if (idx >= MAX_SHAPE_ITEM_INSTANCES) return;
+        _dummy.position.set(worldX, worldY, worldZ);
+        _dummy.rotation.order = 'YXZ';
+        _dummy.rotation.set(rx, ry, rz);
+        _dummy.scale.setScalar(scale);
+        _dummy.updateMatrix();
+        const instMesh = this.itemInstancedByShape[shape];
+        instMesh.setMatrixAt(idx, _dummy.matrix);
+        _color.setHex(meta.colorHex);
+        instMesh.setColorAt(idx, _color);
+        _shapeCounts[shape] = idx + 1;
+      },
+    };
 
     // 4B. Instanced Tropical Citrus Trees (Flared Lathe trunk + multi-lobed organic crown + ripe oranges)
     const trunkProfile = [
@@ -5971,6 +6013,34 @@ export class Capytorio3DRenderer {
       }
     }
 
+    // Sync attached Milestone 2 sub-renderers BEFORE flushing shared itemInstancedByShape GPU buffers
+    if (this.sausageDogRenderer) {
+      this.sausageDogRenderer.sync(
+        engine.sausageDogSystem,
+        this.sharedItemPoolWriter,
+        camX,
+        camZ,
+        dt,
+        timeSec,
+        visible,
+        altitudeRadius
+      );
+    }
+    if (this.railRenderer) {
+      this.railRenderer.sync(
+        engine.railNetwork,
+        engine.vehicleSystem,
+        null,
+        camX,
+        camZ,
+        dt,
+        timeSec,
+        visible,
+        altitudeRadius,
+        false
+      );
+    }
+
     for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
       const shape = CAPYTORIO_ITEM_SHAPES[sIdx];
       const inst = this.itemInstancedByShape[shape];
@@ -6468,6 +6538,26 @@ export class Capytorio3DRenderer {
     }
   }
 
+  public attachRailRenderer(renderer: CapytorioRailRendererHandle | null): void {
+    if (this.railRenderer && this.railRenderer !== renderer) {
+      this.root.remove(this.railRenderer.root);
+    }
+    this.railRenderer = renderer;
+    if (renderer && renderer.root.parent !== this.root) {
+      this.root.add(renderer.root);
+    }
+  }
+
+  public attachSausageDogRenderer(renderer: CapytorioSausageDogRendererHandle | null): void {
+    if (this.sausageDogRenderer && this.sausageDogRenderer !== renderer) {
+      this.root.remove(this.sausageDogRenderer.root);
+    }
+    this.sausageDogRenderer = renderer;
+    if (renderer && renderer.root.parent !== this.root) {
+      this.root.add(renderer.root);
+    }
+  }
+
   public dispose(): void {
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
@@ -6502,6 +6592,10 @@ export class Capytorio3DRenderer {
     this.planetarySurfaceLayer.dispose();
     this.powerWireRenderer.dispose();
     this.fluidPipeRenderer.dispose();
+    this.railRenderer?.dispose();
+    this.railRenderer = null;
+    this.sausageDogRenderer?.dispose();
+    this.sausageDogRenderer = null;
     this.root.clear();
   }
 }

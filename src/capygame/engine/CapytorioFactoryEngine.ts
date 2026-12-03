@@ -106,6 +106,17 @@ import {
   type EntityCircuitBehavior,
   type SelectorCombinatorConfig,
 } from './capytorio/CapytorioCircuitNetwork';
+import type {
+  CapytorioRailNetworkHandle,
+  CapytorioRailPlannerHandle,
+  CapytorioRailsSerializedData,
+  CapytorioVehicleSystemHandle,
+  CapytorioVehiclesSerializedData,
+} from './capytorio/CapytorioRailContracts';
+import type {
+  CapytorioSausageDogSystemHandle,
+  CapytorioSausageDogsSerializedData,
+} from './capytorio/CapytorioDogContracts';
 import {
   CapytorioBotNetwork,
   canPlaceEquipmentInGrid,
@@ -369,6 +380,15 @@ export interface CapytorioSpilledItem {
   squish: number; // 0..1 elastic landing bounce squish
   settled: boolean;
   ageSec: number;
+  /** True for stolen items popped off Sausage Dogs: guaranteed dry-ground landing & immune to spill eviction. */
+  isProtectedRecovery?: boolean;
+}
+
+export interface CapytorioFactoryExtensions {
+  railNetwork?: CapytorioRailNetworkHandle;
+  railPlanner?: CapytorioRailPlannerHandle;
+  vehicleSystem?: CapytorioVehicleSystemHandle;
+  sausageDogSystem?: CapytorioSausageDogSystemHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -488,7 +508,7 @@ export interface CapytorioMilestoneStatus {
 }
 
 export interface CapytorioSerializedState {
-  version: 6;
+  version: 7;
   activeSurfaceId?: string;
   mapGen: CapytorioMapGenConfig;
   machines: Array<{
@@ -542,7 +562,11 @@ export interface CapytorioSerializedState {
     y: number;
     lz: number;
     ry?: number;
+    isProtectedRecovery?: boolean;
   }>;
+  rails?: CapytorioRailsSerializedData;
+  vehicles?: CapytorioVehiclesSerializedData;
+  sausageDogs?: CapytorioSausageDogsSerializedData;
   depletions: Array<[string, number]>;
   harvestedTrees?: string[];
   recentTools?: string[];
@@ -1240,6 +1264,14 @@ export class CapytorioFactoryEngine {
   public readonly heatNetwork = new CapytorioHeatNetwork();
   public readonly circuitNetwork = new CapytorioCircuitNetwork();
   public readonly botNetwork = new CapytorioBotNetwork();
+  // Lazy-injected Milestone 2 subsystems (decoupled via type-only contracts to keep feature-capytorio-sim <= 500 KB)
+  public railNetwork: CapytorioRailNetworkHandle | null = null;
+  public railPlanner: CapytorioRailPlannerHandle | null = null;
+  public vehicleSystem: CapytorioVehicleSystemHandle | null = null;
+  public sausageDogSystem: CapytorioSausageDogSystemHandle | null = null;
+  private stashedRailsData: CapytorioRailsSerializedData | null = null;
+  private stashedVehiclesData: CapytorioVehiclesSerializedData | null = null;
+  private stashedSausageDogsData: CapytorioSausageDogsSerializedData | null = null;
   public readonly equipmentGrid: PersonalEquipmentGridState = {
     armorId: null,
     modules: [],
@@ -1369,8 +1401,17 @@ export class CapytorioFactoryEngine {
   private readonly blueprintHost: CapytorioBlueprintHost;
   private readonly serializerHost: CapytorioSerializerHost;
 
-  constructor(initialState?: CapytorioSerializedState | null) {
+  constructor(
+    initialState?: CapytorioSerializedState | null,
+    extensions?: CapytorioFactoryExtensions
+  ) {
     const self = this;
+    if (extensions) {
+      this.railNetwork = extensions.railNetwork ?? null;
+      this.railPlanner = extensions.railPlanner ?? null;
+      this.vehicleSystem = extensions.vehicleSystem ?? null;
+      this.sausageDogSystem = extensions.sausageDogSystem ?? null;
+    }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
       craftingQueue: this.craftingQueue,
@@ -1578,6 +1619,40 @@ export class CapytorioFactoryEngine {
       setMapGenConfig: (cfg) => {
         this.mapGenConfig = setActiveCapytorioMapGen(cfg);
       },
+      serializeRails: () =>
+        this.railNetwork ? this.railNetwork.serialize() : (this.stashedRailsData ?? undefined),
+      serializeVehicles: () =>
+        this.vehicleSystem
+          ? this.vehicleSystem.serialize()
+          : (this.stashedVehiclesData ?? undefined),
+      serializeSausageDogs: () =>
+        this.sausageDogSystem
+          ? this.sausageDogSystem.serialize()
+          : (this.stashedSausageDogsData ?? undefined),
+      hydrateRails: (data) => {
+        if (this.railNetwork) {
+          this.railNetwork.hydrate(data);
+          this.stashedRailsData = null;
+        } else {
+          this.stashedRailsData = data ?? null;
+        }
+      },
+      hydrateVehicles: (data) => {
+        if (this.vehicleSystem) {
+          this.vehicleSystem.hydrate(data);
+          this.stashedVehiclesData = null;
+        } else {
+          this.stashedVehiclesData = data ?? null;
+        }
+      },
+      hydrateSausageDogs: (data) => {
+        if (this.sausageDogSystem) {
+          this.sausageDogSystem.hydrate(data);
+          this.stashedSausageDogsData = null;
+        } else {
+          this.stashedSausageDogsData = data ?? null;
+        }
+      },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
         this.powerDirty = true;
@@ -1590,11 +1665,37 @@ export class CapytorioFactoryEngine {
       },
     };
 
-    if (initialState && initialState.version === 6) {
+    if (initialState && initialState.version === 7) {
       this.hydrate(initialState);
     } else {
       this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
       this.resetToBlankStarterField();
+    }
+  }
+
+  public attachRailModules(
+    railNetwork: CapytorioRailNetworkHandle | null,
+    railPlanner: CapytorioRailPlannerHandle | null,
+    vehicleSystem: CapytorioVehicleSystemHandle | null
+  ): void {
+    this.railNetwork = railNetwork;
+    this.railPlanner = railPlanner;
+    this.vehicleSystem = vehicleSystem;
+    if (this.railNetwork && this.stashedRailsData) {
+      this.railNetwork.hydrate(this.stashedRailsData);
+      this.stashedRailsData = null;
+    }
+    if (this.vehicleSystem && this.stashedVehiclesData) {
+      this.vehicleSystem.hydrate(this.stashedVehiclesData);
+      this.stashedVehiclesData = null;
+    }
+  }
+
+  public attachSausageDogModule(sausageDogSystem: CapytorioSausageDogSystemHandle | null): void {
+    this.sausageDogSystem = sausageDogSystem;
+    if (this.sausageDogSystem && this.stashedSausageDogsData) {
+      this.sausageDogSystem.hydrate(this.stashedSausageDogsData);
+      this.stashedSausageDogsData = null;
     }
   }
 
@@ -1847,6 +1948,12 @@ export class CapytorioFactoryEngine {
     this.equipmentGrid.armorId = null;
     this.equipmentGrid.modules.length = 0;
     this.equipmentGrid.storedEnergyMj = 0;
+    this.stashedRailsData = null;
+    this.stashedVehiclesData = null;
+    this.stashedSausageDogsData = null;
+    this.railNetwork?.reset();
+    this.vehicleSystem?.reset();
+    this.sausageDogSystem?.reset();
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     this.machineListDirty = true;
     this.recomputePowerMetrics();
@@ -9389,14 +9496,26 @@ export class CapytorioFactoryEngine {
     const lateralSpeed = jitterA * 0.55;
 
     if (this.spilledItems.length >= MAX_CAPYTORIO_SPILLED_ITEMS) {
-      let evictIdx = 0;
+      // Never evict protected recovery items popped off Sausage Dogs; prefer oldest settled unprotected spill.
+      let evictIdx = -1;
       for (let i = 0; i < this.spilledItems.length; i++) {
-        if (this.spilledItems[i].settled) {
+        const sp = this.spilledItems[i];
+        if (!sp.isProtectedRecovery && sp.settled) {
           evictIdx = i;
           break;
         }
       }
-      this.spilledItems.splice(evictIdx, 1);
+      if (evictIdx === -1) {
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          if (!this.spilledItems[i].isProtectedRecovery) {
+            evictIdx = i;
+            break;
+          }
+        }
+      }
+      if (evictIdx >= 0) {
+        this.spilledItems.splice(evictIdx, 1);
+      }
     }
 
     this.spilledItems.push({
@@ -9418,6 +9537,89 @@ export class CapytorioFactoryEngine {
       ageSec: 0,
     });
     this.spilledSeparationDirty = true;
+  }
+
+  /**
+   * Spawns a 100% protected recovery ground item (popped off a Sausage Dog) onto the nearest dry,
+   * non-water ground tile around `(lx, lz)` with `isProtectedRecovery = true` so it can never be
+   * evicted by `MAX_CAPYTORIO_SPILLED_ITEMS`.
+   */
+  public spawnProtectedRecoveryItem(itemId: CapytorioItemId, lx: number, lz: number): boolean {
+    if (!itemId) return false;
+    const baseGx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    let landLx = lx;
+    let landLz = lz;
+
+    if (this.isTileWater(baseGx, baseGz)) {
+      let foundDry = false;
+      for (let radius = 1; radius <= 12 && !foundDry; radius++) {
+        for (let dz = -radius; dz <= radius && !foundDry; dz++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (Math.abs(dx) !== radius && Math.abs(dz) !== radius) continue;
+            const gx = baseGx + dx;
+            const gz = baseGz + dz;
+            if (!this.isTileWater(gx, gz)) {
+              landLx = gx * CAPYTORIO_TILE_SIZE;
+              landLz = gz * CAPYTORIO_TILE_SIZE;
+              foundDry = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!foundDry) {
+        landLx = CAPYTORIO_LANDING_PAD_GX * CAPYTORIO_TILE_SIZE;
+        landLz = CAPYTORIO_LANDING_PAD_GZ * CAPYTORIO_TILE_SIZE;
+      }
+    } else {
+      // If on a dry shoreline tile bordering water, pull the spawn safely inside the tile center
+      // away from any water-facing seam so popped recovery items start well clear of water.
+      const waterEast = this.isTileWater(baseGx + 1, baseGz);
+      const waterWest = this.isTileWater(baseGx - 1, baseGz);
+      const waterSouth = this.isTileWater(baseGx, baseGz + 1);
+      const waterNorth = this.isTileWater(baseGx, baseGz - 1);
+      if (waterEast || waterWest || waterSouth || waterNorth) {
+        const centerLx = baseGx * CAPYTORIO_TILE_SIZE;
+        const centerLz = baseGz * CAPYTORIO_TILE_SIZE;
+        const maxSafeOffset = CAPYTORIO_TILE_SIZE * 0.22;
+        const dxCenter = landLx - centerLx;
+        const dzCenter = landLz - centerLz;
+        landLx = centerLx + Math.max(-maxSafeOffset, Math.min(maxSafeOffset, dxCenter));
+        landLz = centerLz + Math.max(-maxSafeOffset, Math.min(maxSafeOffset, dzCenter));
+        if (waterEast && landLx > centerLx) landLx = centerLx;
+        if (waterWest && landLx < centerLx) landLx = centerLx;
+        if (waterSouth && landLz > centerLz) landLz = centerLz;
+        if (waterNorth && landLz < centerLz) landLz = centerLz;
+      }
+    }
+
+    const uid = this.nextSpilledItemUid++;
+    const h1 = Math.sin(uid * 17.31 + landLx * 0.43 + landLz * 0.71) * 43758.5453;
+    const angle = (h1 - Math.floor(h1)) * Math.PI * 2;
+    const popSpeed = 0.55;
+
+    this.spilledItems.push({
+      uid,
+      item: itemId,
+      lx: landLx,
+      y: 0.42,
+      lz: landLz,
+      vx: Math.cos(angle) * popSpeed,
+      vy: 1.55,
+      vz: Math.sin(angle) * popSpeed,
+      rx: 0,
+      ry: angle,
+      rz: 0,
+      vrx: 1.8,
+      vrz: 1.4,
+      squish: 0.25,
+      settled: false,
+      ageSec: 0,
+      isProtectedRecovery: true,
+    });
+    this.spilledSeparationDirty = true;
+    return true;
   }
 
   private stepSpilledItems(dt: number): void {
@@ -9444,9 +9646,22 @@ export class CapytorioFactoryEngine {
 
       if (!sp.settled) {
         sp.vy -= gravity * dt;
-        sp.lx += sp.vx * dt;
+        const nextLx = sp.lx + sp.vx * dt;
+        const nextLz = sp.lz + sp.vz * dt;
+        if (
+          sp.isProtectedRecovery &&
+          this.isTileWater(
+            Math.round(nextLx / CAPYTORIO_TILE_SIZE),
+            Math.round(nextLz / CAPYTORIO_TILE_SIZE)
+          )
+        ) {
+          sp.vx = -sp.vx * 0.35;
+          sp.vz = -sp.vz * 0.35;
+        } else {
+          sp.lx = nextLx;
+          sp.lz = nextLz;
+        }
         sp.y += sp.vy * dt;
-        sp.lz += sp.vz * dt;
         sp.rx += sp.vrx * dt;
         sp.rz += sp.vrz * dt;
 
@@ -9514,11 +9729,46 @@ export class CapytorioFactoryEngine {
             dz /= dist;
           }
           const overlap = (minSep - dist) * 0.35;
-          a.lx -= dx * overlap;
-          a.lz -= dz * overlap;
-          b.lx += dx * overlap;
-          b.lz += dz * overlap;
-          anySeparated = true;
+          const nextALx = a.lx - dx * overlap;
+          const nextALz = a.lz - dz * overlap;
+          const nextBLx = b.lx + dx * overlap;
+          const nextBLz = b.lz + dz * overlap;
+          let movedPair = false;
+          if (a.isProtectedRecovery) {
+            const curAGz = Math.round(a.lz / CAPYTORIO_TILE_SIZE);
+            if (!this.isTileWater(Math.round(nextALx / CAPYTORIO_TILE_SIZE), curAGz)) {
+              a.lx = nextALx;
+              movedPair = true;
+            }
+            const curAGx = Math.round(a.lx / CAPYTORIO_TILE_SIZE);
+            if (!this.isTileWater(curAGx, Math.round(nextALz / CAPYTORIO_TILE_SIZE))) {
+              a.lz = nextALz;
+              movedPair = true;
+            }
+          } else {
+            a.lx = nextALx;
+            a.lz = nextALz;
+            movedPair = true;
+          }
+          if (b.isProtectedRecovery) {
+            const curBGz = Math.round(b.lz / CAPYTORIO_TILE_SIZE);
+            if (!this.isTileWater(Math.round(nextBLx / CAPYTORIO_TILE_SIZE), curBGz)) {
+              b.lx = nextBLx;
+              movedPair = true;
+            }
+            const curBGx = Math.round(b.lx / CAPYTORIO_TILE_SIZE);
+            if (!this.isTileWater(curBGx, Math.round(nextBLz / CAPYTORIO_TILE_SIZE))) {
+              b.lz = nextBLz;
+              movedPair = true;
+            }
+          } else {
+            b.lx = nextBLx;
+            b.lz = nextBLz;
+            movedPair = true;
+          }
+          if (movedPair) {
+            anySeparated = true;
+          }
         }
       }
     }

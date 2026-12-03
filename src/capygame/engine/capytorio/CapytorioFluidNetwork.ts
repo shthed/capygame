@@ -71,11 +71,18 @@ export interface FluidMachineRef {
   lastBoilerLoad01?: number;
 }
 
+export const CAPYTORIO_FLAMETHROWER_TURRET_FLUIDS: readonly CapytorioFluidId[] = Object.freeze([
+  'crude_oil',
+  'heavy_oil',
+  'light_oil',
+]);
+
 export interface FluidBoxTemplate {
   boxIndex: number;
   volume: number;
   role: FluidPortRole;
   filterFluidId: CapytorioFluidId | null;
+  allowedFluidIds?: readonly CapytorioFluidId[];
   ports: Array<{
     gx: number;
     gz: number;
@@ -112,6 +119,7 @@ export interface FluidBuildingConnectionSeam {
 export interface FluidSegmentRuntime {
   segmentId: number;
   fluidId: CapytorioFluidId | null;
+  allowedFluidIds: readonly CapytorioFluidId[] | null;
   amount: number;
   capacity: number;
   temperature: number;
@@ -341,6 +349,7 @@ interface BuiltFluidBoxNode {
   volume: number;
   role: FluidPortRole;
   filterFluidId: CapytorioFluidId | null;
+  allowedFluidIds?: readonly CapytorioFluidId[];
   segmentId: number;
   ports: Array<{
     gx: number;
@@ -379,6 +388,20 @@ const DIR_DZ = [-1, 0, 1, 0] as const;
 
 export function oppositeFluidDir(dir: CapytorioDirection): CapytorioDirection {
   return ((dir + 2) & 3) as CapytorioDirection;
+}
+
+function intersectAllowedFluidIds(
+  a: readonly CapytorioFluidId[] | null | undefined,
+  b: readonly CapytorioFluidId[] | null | undefined
+): readonly CapytorioFluidId[] | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  if (a === b) return a;
+  const out: CapytorioFluidId[] = [];
+  for (let i = 0; i < a.length; i++) {
+    if (b.includes(a[i])) out.push(a[i]);
+  }
+  return out;
 }
 
 function rotateLocalPort(
@@ -745,6 +768,26 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
+  if (v === 'flamethrower_turret') {
+    const base = getCapytorioBaseFootprint(type, v); // 2x3
+    // Rear lateral oil passthrough ports (West & East on rear row 2) so adjacent turrets daisy-chain cleanly.
+    const leftP = rotateLocalPort(0, 2, 3, base.width, base.height, dir);
+    const rightP = rotateLocalPort(1, 2, 1, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 100,
+        role: 'passthrough',
+        filterFluidId: null,
+        allowedFluidIds: CAPYTORIO_FLAMETHROWER_TURRET_FLUIDS,
+        ports: [
+          { gx: gx + leftP.rx, gz: gz + leftP.rz, outDir: leftP.outDir, role: 'passthrough' },
+          { gx: gx + rightP.rx, gz: gz + rightP.rz, outDir: rightP.outDir, role: 'passthrough' },
+        ],
+      },
+    ];
+  }
+
   return [];
 }
 
@@ -809,6 +852,8 @@ export class CapytorioFluidNetwork {
   private readonly pipeNeighborMaskByMachineId = new Map<number, number>();
   private readonly pipeAltBadgeAnchorMachineIds = new Set<number>();
   private readonly ufParent: number[] = [];
+  private readonly ufFilterFluid: Array<CapytorioFluidId | null> = [];
+  private readonly ufAllowedFluids: Array<readonly CapytorioFluidId[] | null> = [];
 
   private readonly pumps: PumpLinkRuntime[] = [];
   private readonly boilers: BoilerLinkRuntime[] = [];
@@ -836,14 +881,6 @@ export class CapytorioFluidNetwork {
       cur = next;
     }
     return root;
-  }
-
-  private ufUnion(a: number, b: number): void {
-    const ra = this.ufFind(a);
-    const rb = this.ufFind(b);
-    if (ra !== rb) {
-      this.ufParent[rb] = ra;
-    }
   }
 
   /**
@@ -928,6 +965,7 @@ export class CapytorioFluidNetwork {
           volume: tpl.volume,
           role: tpl.role,
           filterFluidId: tpl.filterFluidId,
+          allowedFluidIds: tpl.allowedFluidIds,
           segmentId: 0,
           ports: tpl.ports,
         };
@@ -976,11 +1014,15 @@ export class CapytorioFluidNetwork {
       }
     }
 
-    // 2. Initialize Union-Find over fluidboxes
+    // 2. Initialize Union-Find over fluidboxes (tracking component-level filter & allowedFluidIds)
     const nBoxes = this.boxes.length;
     this.ufParent.length = nBoxes;
+    this.ufFilterFluid.length = nBoxes;
+    this.ufAllowedFluids.length = nBoxes;
     for (let i = 0; i < nBoxes; i++) {
       this.ufParent[i] = i;
+      this.ufFilterFluid[i] = this.boxes[i].filterFluidId;
+      this.ufAllowedFluids[i] = this.boxes[i].allowedFluidIds ?? null;
     }
 
     const canConnectBoxes = (a: BuiltFluidBoxNode, b: BuiltFluidBoxNode): boolean => {
@@ -990,6 +1032,44 @@ export class CapytorioFluidNetwork {
       if (a.filterFluidId && b.filterFluidId && a.filterFluidId !== b.filterFluidId) {
         return false;
       }
+      if (a.allowedFluidIds && b.filterFluidId && !a.allowedFluidIds.includes(b.filterFluidId)) {
+        return false;
+      }
+      if (b.allowedFluidIds && a.filterFluidId && !b.allowedFluidIds.includes(a.filterFluidId)) {
+        return false;
+      }
+      if (a.allowedFluidIds && b.allowedFluidIds) {
+        let hasCommon = false;
+        for (let k = 0; k < a.allowedFluidIds.length; k++) {
+          if (b.allowedFluidIds.includes(a.allowedFluidIds[k])) {
+            hasCommon = true;
+            break;
+          }
+        }
+        if (!hasCommon) return false;
+      }
+      return true;
+    };
+
+    const tryUnionCompatible = (idxA: number, idxB: number): boolean => {
+      const rA = this.ufFind(idxA);
+      const rB = this.ufFind(idxB);
+      if (rA === rB) return true;
+      const fA = this.ufFilterFluid[rA];
+      const fB = this.ufFilterFluid[rB];
+      if (fA && fB && fA !== fB) return false;
+      const mergedFilter = fA ?? fB;
+      const mergedAllowed = intersectAllowedFluidIds(
+        this.ufAllowedFluids[rA],
+        this.ufAllowedFluids[rB]
+      );
+      if (mergedAllowed !== null && mergedAllowed.length === 0) return false;
+      if (mergedFilter && mergedAllowed && !mergedAllowed.includes(mergedFilter)) {
+        return false;
+      }
+      this.ufParent[rB] = rA;
+      this.ufFilterFluid[rA] = mergedFilter;
+      this.ufAllowedFluids[rA] = mergedAllowed;
       return true;
     };
 
@@ -1008,7 +1088,7 @@ export class CapytorioFluidNetwork {
         if (otherIdx === undefined) continue;
         const other = this.boxes[otherIdx];
         if (!canConnectBoxes(box, other)) continue;
-        this.ufUnion(i, otherIdx);
+        if (!tryUnionCompatible(i, otherIdx)) continue;
         pipeMask |= 1 << p.outDir;
         this.connectedPortKeys.add(portEdgeKey(p.gx, p.gz, p.outDir));
         if (i < otherIdx) {
@@ -1056,7 +1136,7 @@ export class CapytorioFluidNetwork {
         if (!cand) continue;
         if (cand.machine.dir === oppDir) {
           if (!pairedUndergroundIds.has(cand.machine.id)) {
-            this.ufUnion(entry.boxIdx, cand.boxIdx);
+            if (!tryUnionCompatible(entry.boxIdx, cand.boxIdx)) break;
             pairedUndergroundIds.add(mA.id);
             pairedUndergroundIds.add(cand.machine.id);
             const link: UndergroundPipeLink = {
@@ -1100,6 +1180,7 @@ export class CapytorioFluidNetwork {
           seg = {
             segmentId: 0,
             fluidId: null,
+            allowedFluidIds: null,
             amount: 0,
             capacity: 0,
             temperature: 15,
@@ -1114,6 +1195,7 @@ export class CapytorioFluidNetwork {
         }
         seg.segmentId = nextSegId++;
         seg.fluidId = null;
+        seg.allowedFluidIds = null;
         seg.amount = 0;
         seg.capacity = 0;
         seg.temperature = 15;
@@ -1137,6 +1219,7 @@ export class CapytorioFluidNetwork {
       segBoxes.push(box);
       seg.capacity += box.volume;
       seg.boxCount += 1;
+      seg.allowedFluidIds = intersectAllowedFluidIds(seg.allowedFluidIds, box.allowedFluidIds);
       for (let pi = 0; pi < box.ports.length; pi++) {
         const p = box.ports[pi];
         if (p.gx < seg.minGx) seg.minGx = p.gx;
@@ -1144,12 +1227,24 @@ export class CapytorioFluidNetwork {
         if (p.gz < seg.minGz) seg.minGz = p.gz;
         if (p.gz > seg.maxGz) seg.maxGz = p.gz;
       }
+    }
 
-      // Restore persisted/snapshotted fluid from machine.fluidBoxes[boxIndex]
+    // Restore persisted/snapshotted fluid from machine.fluidBoxes[boxIndex] AFTER segment
+    // allowedFluidIds are computed so corrupted/mismatched fluids are never restored into
+    // restricted segments (e.g. water into a flamethrower_turret).
+    for (let i = 0; i < nBoxes; i++) {
+      const box = this.boxes[i];
+      const seg = this.segmentById.get(box.segmentId);
+      if (!seg) continue;
       const savedBox = box.machine.fluidBoxes?.[box.boxIndex];
       const filterId = box.filterFluidId;
       if (savedBox && savedBox.fluidId && savedBox.amount > 1e-6) {
-        if (!filterId || filterId === savedBox.fluidId) {
+        const allowedByBox =
+          (!filterId || filterId === savedBox.fluidId) &&
+          (!box.allowedFluidIds || box.allowedFluidIds.includes(savedBox.fluidId));
+        const allowedBySeg =
+          !seg.allowedFluidIds || seg.allowedFluidIds.includes(savedBox.fluidId);
+        if (allowedByBox && allowedBySeg) {
           if (!seg.fluidId) {
             seg.fluidId = savedBox.fluidId;
             seg.amount = savedBox.amount;
@@ -1352,6 +1447,9 @@ export class CapytorioFluidNetwork {
     const seg = this.segmentById.get(segmentId);
     if (!seg || seg.capacity <= 0) return 0;
     if (seg.overExtent) return 0;
+    if (seg.allowedFluidIds && !seg.allowedFluidIds.includes(fluidId)) {
+      return 0;
+    }
     if (seg.fluidId && seg.fluidId !== fluidId && seg.amount > 1e-4) {
       return 0;
     }
@@ -1437,6 +1535,7 @@ export class CapytorioFluidNetwork {
         if (box.filterFluidId && box.filterFluidId !== res.fluid) continue;
         const seg = this.segmentById.get(box.segmentId);
         if (!seg || seg.overExtent) continue;
+        if (seg.allowedFluidIds && !seg.allowedFluidIds.includes(res.fluid)) continue;
         if (seg.fluidId && seg.fluidId !== res.fluid && seg.amount > 1e-4) continue;
         if (seg.capacity - seg.amount >= res.amount - 1e-5) {
           hasRoom = true;
@@ -1489,11 +1588,44 @@ export class CapytorioFluidNetwork {
         if (box.filterFluidId && box.filterFluidId !== res.fluid) continue;
         const seg = this.segmentById.get(box.segmentId);
         if (!seg || seg.overExtent) continue;
+        if (seg.allowedFluidIds && !seg.allowedFluidIds.includes(res.fluid)) continue;
         if (seg.fluidId && seg.fluidId !== res.fluid && seg.amount > 1e-4) continue;
         this.pushFluidToSegment(seg.segmentId, res.fluid, res.amount, res.temperature);
         break;
       }
     }
+  }
+
+  private resolveSegmentAllowedFluidIds(
+    segmentId: number,
+    ignoreMachineId?: number
+  ): readonly CapytorioFluidId[] | null {
+    const seg = this.segmentById.get(segmentId);
+    if (!seg) return null;
+    if (ignoreMachineId === undefined) return seg.allowedFluidIds;
+    const boxes = this.boxesBySegmentId.get(segmentId);
+    if (!boxes) return null;
+    let allowed: readonly CapytorioFluidId[] | null = null;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.machine.id === ignoreMachineId) continue;
+      allowed = intersectAllowedFluidIds(allowed, b.allowedFluidIds);
+    }
+    return allowed;
+  }
+
+  private resolveSegmentFilterFluidId(
+    segmentId: number,
+    ignoreMachineId?: number
+  ): CapytorioFluidId | null {
+    const boxes = this.boxesBySegmentId.get(segmentId);
+    if (!boxes) return null;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (ignoreMachineId !== undefined && b.machine.id === ignoreMachineId) continue;
+      if (b.filterFluidId) return b.filterFluidId;
+    }
+    return null;
   }
 
   /**
@@ -1516,6 +1648,16 @@ export class CapytorioFluidNetwork {
     for (let ti = 0; ti < templates.length; ti++) {
       const tpl = templates[ti];
       let detectedFluid: CapytorioFluidId | null = tpl.filterFluidId;
+      let allowedConstraint: readonly CapytorioFluidId[] | null = tpl.allowedFluidIds ?? null;
+
+      if (detectedFluid && allowedConstraint && !allowedConstraint.includes(detectedFluid)) {
+        const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
+        return {
+          ok: false,
+          reason: `Incompatible fluid filter (${nameA})`,
+          conflictFluidA: detectedFluid,
+        };
+      }
 
       for (let pi = 0; pi < tpl.ports.length; pi++) {
         const p = tpl.ports[pi];
@@ -1528,12 +1670,52 @@ export class CapytorioFluidNetwork {
         if (ignoreMachineId !== undefined && other.machine.id === ignoreMachineId) continue;
 
         const seg = this.segmentById.get(other.segmentId);
+        // Inspect neighbor & segment allowedFluidIds BEFORE skipping empty neighbors so empty
+        // restricted boxes (e.g. flamethrower_turret or empty pipe chains attached to one)
+        // enforce their allowed fluid set in both placement orders.
+        const segAllowed = this.resolveSegmentAllowedFluidIds(other.segmentId, ignoreMachineId);
+        const neighborAllowed = intersectAllowedFluidIds(other.allowedFluidIds, segAllowed);
+        if (neighborAllowed) {
+          allowedConstraint = intersectAllowedFluidIds(allowedConstraint, neighborAllowed);
+          if (allowedConstraint !== null && allowedConstraint.length === 0) {
+            return {
+              ok: false,
+              reason: 'Cannot connect fluidboxes with incompatible allowed fluids',
+            };
+          }
+          if (detectedFluid && !allowedConstraint!.includes(detectedFluid)) {
+            const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
+            return {
+              ok: false,
+              reason: `Neighbor only accepts oil fuels (cannot connect ${nameA})`,
+              conflictFluidA: detectedFluid,
+            };
+          }
+        }
+
         const neighborFluid: CapytorioFluidId | null =
           seg && seg.fluidId && seg.amount > 1e-4
             ? seg.fluidId
-            : other.filterFluidId;
+            : (other.filterFluidId ??
+              this.resolveSegmentFilterFluidId(other.segmentId, ignoreMachineId));
         if (!neighborFluid) continue;
 
+        if (tpl.allowedFluidIds && !tpl.allowedFluidIds.includes(neighborFluid)) {
+          const nameB = getCapytorioFluidSpec(neighborFluid)?.name ?? neighborFluid;
+          return {
+            ok: false,
+            reason: `Flamethrower turret requires Crude, Heavy, or Light oil (cannot connect ${nameB})`,
+            conflictFluidB: neighborFluid,
+          };
+        }
+        if (allowedConstraint && !allowedConstraint.includes(neighborFluid)) {
+          const nameB = getCapytorioFluidSpec(neighborFluid)?.name ?? neighborFluid;
+          return {
+            ok: false,
+            reason: `Neighbor only accepts oil fuels (cannot connect ${nameB})`,
+            conflictFluidB: neighborFluid,
+          };
+        }
         if (detectedFluid && detectedFluid !== neighborFluid) {
           const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
           const nameB = getCapytorioFluidSpec(neighborFluid)?.name ?? neighborFluid;
@@ -1563,7 +1745,44 @@ export class CapytorioFluidNetwork {
           if (ignoreMachineId !== undefined && partner.machine.id === ignoreMachineId) continue;
           if (partner.machine.dir !== oppDir) continue;
           const seg = this.segmentById.get(partner.segmentId);
-          const pFluid = seg && seg.fluidId && seg.amount > 1e-4 ? seg.fluidId : null;
+          const partnerSegAllowed = this.resolveSegmentAllowedFluidIds(
+            partner.segmentId,
+            ignoreMachineId
+          );
+          const partnerAllowed = intersectAllowedFluidIds(
+            partner.allowedFluidIds,
+            partnerSegAllowed
+          );
+          if (partnerAllowed) {
+            allowedConstraint = intersectAllowedFluidIds(allowedConstraint, partnerAllowed);
+            if (allowedConstraint !== null && allowedConstraint.length === 0) {
+              return {
+                ok: false,
+                reason: 'Cannot connect fluidboxes with incompatible allowed fluids',
+              };
+            }
+            if (detectedFluid && !allowedConstraint!.includes(detectedFluid)) {
+              const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
+              return {
+                ok: false,
+                reason: `Neighbor only accepts oil fuels (cannot connect ${nameA})`,
+                conflictFluidA: detectedFluid,
+              };
+            }
+          }
+          const pFluid: CapytorioFluidId | null =
+            seg && seg.fluidId && seg.amount > 1e-4
+              ? seg.fluidId
+              : (partner.filterFluidId ??
+                this.resolveSegmentFilterFluidId(partner.segmentId, ignoreMachineId));
+          if (pFluid && allowedConstraint && !allowedConstraint.includes(pFluid)) {
+            const nameB = getCapytorioFluidSpec(pFluid)?.name ?? pFluid;
+            return {
+              ok: false,
+              reason: `Neighbor only accepts oil fuels (cannot connect ${nameB})`,
+              conflictFluidB: pFluid,
+            };
+          }
           if (pFluid && detectedFluid && detectedFluid !== pFluid) {
             const nameA = getCapytorioFluidSpec(detectedFluid)?.name ?? detectedFluid;
             const nameB = getCapytorioFluidSpec(pFluid)?.name ?? pFluid;
@@ -1831,6 +2050,7 @@ export class CapytorioFluidNetwork {
       if (!inSeg || !outSeg || inSeg.segmentId === outSeg.segmentId) continue;
       if (!inSeg.fluidId || inSeg.amount <= 1e-5) continue;
       if (outSeg.overExtent) continue;
+      if (outSeg.allowedFluidIds && !outSeg.allowedFluidIds.includes(inSeg.fluidId)) continue;
       if (outSeg.fluidId && outSeg.fluidId !== inSeg.fluidId && outSeg.amount > 1e-4) continue;
 
       const maxMove = CAPYTORIO_PUMP_RATE_PER_SEC * sat * safeDt;
@@ -1852,6 +2072,7 @@ export class CapytorioFluidNetwork {
       const sSeg = this.segmentById.get(this.boxes[b.steamBoxIdx].segmentId);
       if (!wSeg || !sSeg || wSeg.fluidId !== 'water' || wSeg.amount <= 1e-5) continue;
       if (sSeg.overExtent) continue;
+      if (sSeg.allowedFluidIds && !sSeg.allowedFluidIds.includes('steam')) continue;
       if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
 
       if (b.isHeatExchanger) {

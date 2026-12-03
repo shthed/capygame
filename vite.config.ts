@@ -80,6 +80,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/services/SaveSyncMath.ts') ||
             norm.includes('/src/capygame/engine/physics/YuzuGhostRecorder.ts') ||
             norm.includes('/src/capygame/engine/physics/CapyAnatomyExplorerMath.ts') ||
+            norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver.ts') ||
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
@@ -114,7 +115,8 @@ export default defineConfig(({ command }) => {
               !norm.includes('/GpuEngineTypes.ts')) ||
             (norm.includes('/src/capygame/engine/physics/') &&
               !norm.includes('/YuzuGhostRecorder.ts') &&
-              !norm.includes('/CapyAnatomyExplorerMath.ts'))
+              !norm.includes('/CapyAnatomyExplorerMath.ts') &&
+              !norm.includes('/QuadrupedGaitSolver.ts'))
           ) {
             return 'capy-world-renderer';
           }
@@ -187,6 +189,23 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioBotNetwork.ts')
             ) {
               return 'feature-capytorio-circuits-bots';
+            }
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioTrainInspectorModal.tsx') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx')
+            ) {
+              return 'feature-capytorio-rails';
+            }
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts')
+            ) {
+              return 'feature-capytorio-dogs';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||
