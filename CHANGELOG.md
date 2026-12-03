@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.59.7] - 2026-12-03 ([#72](https://github.com/shthed/capygame/pull/72))
+
+- Fixed a Capytorio tutorial power-routing edge case where distant ore outposts (90+ tiles away) could be left unpowered when Big electric poles or Substations ran out mid-bridge, ensuring every tutorial outpost cleanly transitions to Medium and Small electric poles across all map seeds. *(Est. ~1d by hand / ~15m AI)*
+
 ## [1.59.6] - 2026-12-03 ([#78](https://github.com/shthed/capygame/pull/78))
 
 - Improved long Capytorio Meadow Sausage Dog body physics with softer elastic angular compliance and sharper cornering (~62 degrees per segment) so elongated bodies curve smoothly around tight corners and U-turns without whip-snapping when bumping obstacles. *(Est. ~1d by hand / ~12m AI)*
