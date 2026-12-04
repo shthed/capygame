@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.3] - 2026-12-03
+
+- Broke the in-game Performance Analysis report's "Active District Logic" line into a nested Capytorio breakdown (hero and autopilot, factory sim networks and machine loop, background planets, 3D scene sync sections, and HUD snapshots) with per-second rebuild counters and factory gauges, so slow frames can be traced to the exact subsystem on real devices ([#82](https://github.com/shthed/capygame/pull/82)). *(Est. ~1d by hand / ~25m AI)*
+
 ## [1.60.2] - 2026-12-03 ([#80](https://github.com/shthed/capygame/pull/80))
 
 - Dramatically sped up Capytorio Starter Factory planning (up to 4--7x faster via local 2D prefix-sum terrain caching and deferred smelter template builds) so launching interactive tutorials stays snappy in-game and cuts local test run times in half. *(Est. ~1d by hand / ~15m AI)*

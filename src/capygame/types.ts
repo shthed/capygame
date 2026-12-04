@@ -293,6 +293,10 @@ export type {
   ProfilerModuleMetric,
   ProfilerActionEvent,
   ProfilerPhaseId,
+  ProfilerDistrictBreakdown,
+  ProfilerSubPhaseMetric,
+  ProfilerCounterMetric,
+  ProfilerGaugeMetric,
 } from './engine/gpu/GpuEngineTypes';
 
 import type {

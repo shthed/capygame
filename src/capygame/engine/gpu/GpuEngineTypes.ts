@@ -297,6 +297,42 @@ export interface PerformanceAnalysisSnapshot {
   frameBudgetPercent: number;
   modules: ProfilerModuleMetric[];
   recentEvents: ProfilerActionEvent[];
+  /** Nested breakdown of the `district_gameplay` phase (present once any sub-phase recorded). */
+  districtBreakdown?: ProfilerDistrictBreakdown;
+}
+
+export interface ProfilerSubPhaseMetric {
+  id: string;
+  label: string;
+  depth: 1 | 2;
+  avgMs: number;
+  p95Ms: number;
+  maxMs: number;
+  /** Share of the parent `district_gameplay` average, in percent. */
+  parentPercent: number;
+}
+
+export interface ProfilerCounterMetric {
+  id: string;
+  label: string;
+  perSecond: number;
+  /** Highest single-frame count within the history window. */
+  maxPerFrame: number;
+}
+
+export interface ProfilerGaugeMetric {
+  id: string;
+  label: string;
+  value: number;
+}
+
+export interface ProfilerDistrictBreakdown {
+  parentAvgMs: number;
+  /** Parent average minus all depth-1 sub-phase averages (hero/camera glue, autosave, etc.). */
+  unattributedAvgMs: number;
+  subPhases: ProfilerSubPhaseMetric[];
+  counters: ProfilerCounterMetric[];
+  gauges: ProfilerGaugeMetric[];
 }
 
 export function getPresetPatchForGpuQuality(
