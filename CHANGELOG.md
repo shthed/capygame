@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.5] - 2026-12-04
+
+- Performance reports (Summary, Analysis, and Detail) now start with a full system summary: app version, Android build number, commit, build time, release channel, page URL, device, GPU, memory, scene, and sausage dog state, so every pasted report shows exactly which build and device produced it ([#84](https://github.com/shthed/capygame/pull/84)). *(Est. ~3h by hand / ~15m AI)*
+
 ## [1.60.4] - 2026-12-03
 
 - Applied the first round of Capytorio performance quick wins found by the new district profiler: sausage dogs skip collision checks against far-away dogs and kennels and reuse tile lookups within a frame, belt items stop re-uploading empty or unused GPU buffers every frame, tree/ore props and the ground deck rebuild less often while walking, HUD snapshots stop deep-copying the blueprint library, tutorial autopilot skips repeated line-of-sight scans, and the auto-optimizer no longer lowers graphics quality when the CPU (not the GPU) is the bottleneck ([#83](https://github.com/shthed/capygame/pull/83)). *(Est. ~2d by hand / ~40m AI)*

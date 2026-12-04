@@ -11,6 +11,7 @@ import type {
   StellarColorMappingMode,
 } from './CosmicUniverseBuilder';
 import { SeamlessUniverseSimulator } from './SeamlessUniverseSimulator';
+import { formatSystemSummaryLines } from '../config/systemSummary';
 import {
   ExponentialFruitTree,
   HomePoolSystem,
@@ -7658,12 +7659,64 @@ export class PlayStyleManager {
   }
 
   public formatPerformanceAnalysisReport(): string {
-    return this.profiler.formatAnalysisReport();
+    return this.formatAnalysisReportWithSystemSummary();
+  }
+
+  /**
+   * Shared SYSTEM SUMMARY lines (build/version/commit, URL/channel, device, GPU, scene, governor) so every
+   * pasted telemetry report identifies exactly which build, page, and hardware produced it.
+   */
+  private buildSystemSummaryLines(): string[] {
+    const extra: string[] = [];
+    try {
+      const gpu = this.gpuEngine?.getTelemetry();
+      if (gpu) {
+        extra.push(
+          `GPU: ${gpu.backendLabel} | ${gpu.gpuRenderer || 'Default'}${gpu.isSoftwareGl ? ' [SOFTWARE GL]' : ''} | Preset ${gpu.qualityPreset}`
+        );
+        extra.push(
+          `Memory: JS Heap ${
+            gpu.jsHeapUsedMB !== null ? `${gpu.jsHeapUsedMB}/${gpu.jsHeapTotalMB ?? '?'}MB` : 'n/a'
+          } | Est VRAM ${gpu.estimatedTotalVramMB}MB${gpu.lowMemoryModeActive ? ' [LEAN MEM]' : ''}`
+        );
+      }
+    } catch {
+      // GPU telemetry unavailable (headless/tests)
+    }
+    const perf = this.performanceLog.getSnapshot(Date.now());
+    const capLabel = perf.maxFpsLimit > 0 ? `${perf.maxFpsLimit}` : 'Unlim';
+    extra.push(
+      `Scene: ${this.currentMode}${this.seamlessZoomActive ? ` · ${this.cosmicStage}` : ''} | Target ${perf.fpsTarget} FPS (Cap ${capLabel}) | AutoOpt ${
+        perf.autoOptimizerEnabled ? `ON T${perf.activeGovernorTier}` : 'OFF'
+      }`
+    );
+    if (this.capytorioEngine) {
+      extra.push(
+        `Capytorio: Peaceful Dogs ${this.capytorioEngine.peacefulSausageDogs ? 'ON' : 'OFF'} | Active Dogs ${
+          this.capytorioEngine.sausageDogSystem?.getActiveDogs().length ?? 0
+        }`
+      );
+    }
+    return formatSystemSummaryLines({ extraLines: extra });
+  }
+
+  private formatAnalysisReportWithSystemSummary(): string {
+    const report = this.profiler.formatAnalysisReport();
+    const nl = report.indexOf('\n');
+    const header = nl >= 0 ? report.slice(0, nl) : report;
+    const body = nl >= 0 ? report.slice(nl + 1) : '';
+    return [
+      header,
+      'SYSTEM SUMMARY:',
+      ...this.buildSystemSummaryLines(),
+      '----------------------------------------',
+      body,
+    ].join('\n');
   }
 
   public generatePerformanceDebugReport(mode: 'summary' | 'detail' | 'analysis' = 'summary'): string {
     if (mode === 'analysis') {
-      return this.profiler.formatAnalysisReport();
+      return this.formatAnalysisReportWithSystemSummary();
     }
 
     const perf = this.performanceLog.getSnapshot(Date.now());
@@ -7682,6 +7735,8 @@ export class PlayStyleManager {
     if (mode === 'summary') {
       const sLines: string[] = [];
       sLines.push('=== CAPYGAME PERF SUMMARY ===');
+      sLines.push(...this.buildSystemSummaryLines());
+      sLines.push('----------------------------------------');
       sLines.push(`Target: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} (AutoOpt: ${perf.autoOptimizerEnabled ? `ON T${perf.activeGovernorTier}` : 'OFF'})`);
       sLines.push(`Live: ${perf.liveFps} | Avg: ${perf.avgFps} | Min: ${perf.minFps} | Drops: ${perf.droppedFramesCount} | Avg ${perf.avgFrameMs}ms / P95 ${perf.p95FrameMs}ms / Spike ${perf.maxFrameMs}ms`);
       sLines.push(`Scene: ${this.currentMode} · ${this.cosmicStage} | Scale: ${this.currentLogScaleMeters.toFixed(1)} log-m (T+${computeCosmicAgeGyr(this.currentLogScaleMeters).toFixed(2)} Gyr)`);
@@ -7712,8 +7767,9 @@ export class PlayStyleManager {
 
     const lines: string[] = [];
     lines.push('=== CAPYGAME PERFORMANCE DEBUG REPORT ===');
-    lines.push(`Generated: ${new Date().toISOString()}`);
-    lines.push(`Uptime: ${Math.floor(performance.now() / 1000)}s`);
+    lines.push('--- SYSTEM SUMMARY ---');
+    lines.push(...this.buildSystemSummaryLines());
+    lines.push('');
     lines.push(`Target FPS: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} (Auto GPU Optimizer: ${perf.autoOptimizerEnabled ? `ON Tier ${perf.activeGovernorTier}` : 'OFF'})`);
     lines.push(`Active GPU Reductions: ${disabledStr}`);
     lines.push('');
@@ -7778,17 +7834,6 @@ export class PlayStyleManager {
       });
     }
     lines.push('');
-    lines.push('--- CLIENT PLATFORM & RUNTIME ---');
-    if (typeof navigator !== 'undefined') {
-      lines.push(`User Agent: ${navigator.userAgent}`);
-      lines.push(`Cores: ${navigator.hardwareConcurrency ?? 'N/A'}`);
-      const devMem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
-      if (devMem) lines.push(`Device Memory: ~${devMem} GB`);
-    }
-    if (typeof window !== 'undefined') {
-      lines.push(`Viewport: ${window.innerWidth}x${window.innerHeight} (DevicePixelRatio: ${window.devicePixelRatio})`);
-      lines.push(`URL: ${window.location.href}`);
-    }
     lines.push('=== END OF REPORT ===');
 
     return lines.join('\n');
