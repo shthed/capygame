@@ -1183,6 +1183,7 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
 test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Autopilot recall (zero double-drop)', () => {
   // Subtest A: Kennel arrival & 90s timeout flush 100% of stolen items before despawn
   const sysA = new CapytorioSausageDogSystem();
+  sysA.farLodEnabled = false; // single-step arrival check; distance LOD is covered by test 28
   const kCenterLx = kennelCenterLocal(100);
   const kCenterLz = kennelCenterLocal(0);
   sysA.hydrate({
@@ -1267,6 +1268,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
 
   // Subtest B: Live Peaceful & Autopilot recall flush items immediately with zero double-drop on despawn
   const sysB = new CapytorioSausageDogSystem();
+  sysB.farLodEnabled = false; // single-step kennel arrival; distance LOD is covered by test 28
   sysB.hydrate({
     kennels: [
       {
@@ -2576,6 +2578,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
   // Subtest F: Immediate Kennel arrival flush without spineCoords next to water enforces dry recovery coordinates
   {
     const sys = new CapytorioSausageDogSystem();
+    sys.farLodEnabled = false; // single-step arrival flush; distance LOD is covered by test 28
     const kGx = 100;
     const kGz = 0;
     const kCenterLx = kennelCenterLocal(kGx);
@@ -3793,3 +3796,141 @@ test('27. PR #70 renderer splits above-ground runs during underground belt subme
 
 
 
+
+test('28. Distance LOD: far dogs step on a stride but keep moving and jamming belts; near dogs are identical with LOD on/off; hysteresis', () => {
+  const makeDog = (id: number, lx: number, lz: number) => ({
+    id,
+    kennelId: 0,
+    prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+    tier: 'small' as const,
+    state: 'raiding' as const,
+    lx,
+    ly: 0,
+    lz,
+    yaw: 0,
+    gaitPhase: 0,
+    naturalSegments: 1,
+    maxSegments: 24,
+    bodySegments: 1,
+    segmentHp: 35,
+    damageAccum: 0,
+    stolenItems: [],
+  });
+  const hydrateWith = (sys: CapytorioSausageDogSystem, dogs: ReturnType<typeof makeDog>[]) =>
+    sys.hydrate({ kennels: [], dogs, activityScore: 0, evolutionFactor: 0, peacefulMode: false });
+
+  // a) A far dog (80 tiles away) still closes distance toward the hero over time, and is counted as far.
+  const farSys = new CapytorioSausageDogSystem();
+  hydrateWith(farSys, [makeDog(1, 80 * DOG_TILE_SIZE, 0)]);
+  const startDist = 80 * DOG_TILE_SIZE;
+  for (let i = 0; i < 120; i++) farSys.step(1 / 60, createBaseStepContext());
+  assert.equal(farSys.getFarLodDogCount(), 1);
+  const farDog = farSys.getActiveDogs()[0];
+  assert.ok(Number.isFinite(farDog.lx) && Number.isFinite(farDog.lz));
+  const endDist = Math.hypot(farDog.lx, farDog.lz);
+  assert.ok(endDist < startDist - 1, `far dog should keep advancing (start ${startDist}, end ${endDist})`);
+
+  // Far-LOD movement over 2s should roughly match full-rate movement (same total dt, just batched).
+  const fullSys = new CapytorioSausageDogSystem();
+  fullSys.farLodEnabled = false;
+  hydrateWith(fullSys, [makeDog(1, 80 * DOG_TILE_SIZE, 0)]);
+  for (let i = 0; i < 120; i++) fullSys.step(1 / 60, createBaseStepContext());
+  assert.equal(fullSys.getFarLodDogCount(), 0);
+  const fullDist = Math.hypot(fullSys.getActiveDogs()[0].lx, fullSys.getActiveDogs()[0].lz);
+  assert.ok(Math.abs(fullDist - endDist) < 1.5, `far LOD travel ${startDist - endDist} vs full ${startDist - fullDist}`);
+
+  // b) A far dog standing on a belt keeps that belt jammed on EVERY frame, including skipped frames.
+  const beltSys = new CapytorioSausageDogSystem();
+  const beltGx = 100;
+  hydrateWith(beltSys, [makeDog(2, beltGx * DOG_TILE_SIZE, 0)]);
+  const beltInfo: CapytorioDogBeltTarget = {
+    gx: beltGx,
+    gz: 0,
+    machineId: 501,
+    kind: 'belt',
+    dir: 1,
+    hasItem: false,
+    beltSpeedMetersPerSec: 0,
+  };
+  const beltCtx = createBaseStepContext({
+    getBeltTileInfo: (gx, gz) => (gx === beltGx && gz === 0 ? beltInfo : null),
+    findNearbyBeltOrItemTarget: () => ({ lx: beltGx * DOG_TILE_SIZE, lz: 0, gx: beltGx, gz: 0, kind: 'belt' }),
+  });
+  for (let i = 0; i < 8; i++) {
+    beltSys.step(1 / 60, beltCtx);
+    assert.equal(beltSys.getFarLodDogCount(), 1);
+    assert.equal(beltSys.isBeltTileJammed(`${beltGx},0`), true, `belt must stay jammed on frame ${i}`);
+  }
+
+  // c) Near dogs (within the LOD radius) behave bit-identically with LOD on vs off.
+  const nearOn = new CapytorioSausageDogSystem();
+  const nearOff = new CapytorioSausageDogSystem();
+  nearOff.farLodEnabled = false;
+  const nearDogs = () => [makeDog(3, 10 * DOG_TILE_SIZE, 4 * DOG_TILE_SIZE), makeDog(4, -12 * DOG_TILE_SIZE, 3 * DOG_TILE_SIZE)];
+  hydrateWith(nearOn, nearDogs());
+  hydrateWith(nearOff, nearDogs());
+  for (let i = 0; i < 90; i++) {
+    nearOn.step(1 / 60, createBaseStepContext());
+    nearOff.step(1 / 60, createBaseStepContext());
+  }
+  assert.equal(nearOn.getFarLodDogCount(), 0);
+  const onDogs = nearOn.getActiveDogs();
+  const offDogs = nearOff.getActiveDogs();
+  assert.equal(onDogs.length, offDogs.length);
+  for (let i = 0; i < onDogs.length; i++) {
+    assert.equal(onDogs[i].lx, offDogs[i].lx);
+    assert.equal(onDogs[i].lz, offDogs[i].lz);
+    const sa = nearOn.getDogSpineViews(onDogs[i].id)!;
+    const sb = nearOff.getDogSpineViews(offDogs[i].id)!;
+    assert.equal(sa.nodeCount, sb.nodeCount);
+    for (let n = 0; n < sa.nodeCount; n++) {
+      assert.equal(sa.x[n], sb.x[n]);
+      assert.equal(sa.z[n], sb.z[n]);
+    }
+  }
+
+  // d) Hysteresis: 56 tiles is near when entering, still far after being far, and near again inside 52 tiles.
+  const hysSys = new CapytorioSausageDogSystem();
+  hydrateWith(hysSys, [makeDog(5, 56 * DOG_TILE_SIZE, 0)]);
+  hysSys.step(1 / 60, createBaseStepContext());
+  assert.equal(hysSys.getFarLodDogCount(), 0, '56 tiles is inside the 60-tile enter radius');
+  const hysDog = hysSys.getActiveDogs()[0];
+  hysDog.lx = 70 * DOG_TILE_SIZE;
+  hysSys.step(1 / 60, createBaseStepContext());
+  assert.equal(hysSys.getFarLodDogCount(), 1, '70 tiles enters the far band');
+  hysDog.lx = 56 * DOG_TILE_SIZE;
+  hysSys.step(1 / 60, createBaseStepContext());
+  assert.equal(hysSys.getFarLodDogCount(), 1, '56 tiles stays far until inside the 52-tile exit radius');
+  hysDog.lx = 45 * DOG_TILE_SIZE;
+  hysSys.step(1 / 60, createBaseStepContext());
+  assert.equal(hysSys.getFarLodDogCount(), 0, '45 tiles returns to full-rate stepping');
+
+  // e) A far retreating dog that reaches its Kennel still despawns (and flushes items) within one LOD stride.
+  const arriveSys = new CapytorioSausageDogSystem();
+  arriveSys.hydrate({
+    kennels: [
+      { id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [9], sleeping: false },
+    ],
+    dogs: [
+      {
+        ...makeDog(9, kennelCenterLocal(100), kennelCenterLocal(0)),
+        kennelId: 1,
+        state: 'retreating' as const,
+        stolenItems: ['iron_plate'],
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+  const recovered: CapytorioItemId[] = [];
+  const arriveCtx = createBaseStepContext({
+    spawnProtectedRecoveryItem: (item) => {
+      recovered.push(item);
+      return true;
+    },
+  });
+  for (let i = 0; i < 4 && arriveSys.getActiveDogs().length > 0; i++) arriveSys.step(1 / 60, arriveCtx);
+  assert.equal(arriveSys.getActiveDogs().length, 0, 'far retreating dog must despawn within one stride');
+  assert.deepEqual(recovered, ['iron_plate']);
+});
