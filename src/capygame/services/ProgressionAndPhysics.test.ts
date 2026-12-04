@@ -4485,6 +4485,10 @@ test('classifyGovernorBottleneck only reports GPU-bound when GPU feature tiers w
   assert.equal(classifyGovernorBottleneck(16.67, 8, 12, 8), 'gpu');
   // Real GPU timer: moderate GPU load but CPU dominates
   assert.equal(classifyGovernorBottleneck(16.67, 20, 8, 20), 'cpu');
+  // Real GPU timer: heavy GPU (>= 60% budget) but CPU far over budget -> CPU, so no SSAO escalate/unwind flapping
+  assert.equal(classifyGovernorBottleneck(16.67, 50, 11, 50), 'cpu');
+  // Real GPU timer: GPU heavy and comparable to CPU -> GPU
+  assert.equal(classifyGovernorBottleneck(16.67, 14, 12, 14), 'gpu');
   // No GPU timer: main-thread work alone fills the budget -> CPU-bound
   assert.equal(classifyGovernorBottleneck(16.67, 16, 0, 0), 'cpu');
   // No GPU timer and work under budget: keep the legacy GPU mitigation path
