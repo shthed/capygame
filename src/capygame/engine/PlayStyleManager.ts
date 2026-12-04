@@ -37,6 +37,7 @@ import {
   doesSphereBlockPlayerSightline,
   findNextEffectiveMitigationLevel,
   findPrevEffectiveMitigationLevel,
+  classifyGovernorBottleneck,
   installFastMatrixCull,
   isLowMemoryEnvironment,
   isMobileEnvironment,
@@ -7628,6 +7629,26 @@ export class PlayStyleManager {
     return this.profiler.isEnabled();
   }
 
+  /** Steps the adaptive GPU mitigation tier down one effective level (shared by idle recovery & CPU-bound unwind). */
+  private stepAdaptiveMitigationDown(nowMs: number): void {
+    this.adaptiveRecoveryAccumSec = 0;
+    this.adaptiveLastStepMs = nowMs;
+    const baseCfg = this.buildGpuConfigFromSettings(this.settings);
+    const prevLevel = findPrevEffectiveMitigationLevel(
+      this.adaptiveMitigationLevel,
+      baseCfg,
+      this.settings.autoCapyLod !== false,
+      this.settings.manualCapyLodTier ?? 3
+    );
+    this.adaptiveMitigationLevel = prevLevel;
+    const effCfg = this.buildEffectiveGpuConfig(this.settings, prevLevel);
+    // Queue for start of next rAF before render() so recovery never flashes black
+    this.pendingAdaptiveGpuConfig = effCfg;
+    this.performanceLog.activeGovernorTier = prevLevel;
+    this.performanceLog.disabledFeatures = this.adaptiveMitigationResult.disabledFeatures.slice();
+    this.performanceLog.notifyTransitionWarmup(2);
+  }
+
   public setPerformanceAnalysisEnabled(enabled: boolean): void {
     this.profiler.setEnabled(enabled);
   }
@@ -11119,8 +11140,32 @@ export class PlayStyleManager {
     );
 
     if (this.settings.lock60FpsGovernor !== false) {
+      // GPU feature tiers (SSAO/Bloom/Scale/Shadows/AA) only help when the GPU is the bottleneck.
+      const gpuTimerMs =
+        this.profiler.isEnabled() && this.profiler.isGpuTimerAvailable()
+          ? this.profiler.getGpuExecutionMs()
+          : 0;
+      const governorBottleneck = classifyGovernorBottleneck(
+        budgetMs,
+        workMs,
+        gpuTimerMs,
+        this.profiler.getTotalCpuMs()
+      );
+      const gpuBound = governorBottleneck === 'gpu';
       if (res.shouldReduceLoad) {
-        this.adaptiveRecoveryAccumSec = 0;
+        if (
+          governorBottleneck === 'cpu_gpu_headroom' &&
+          this.adaptiveMitigationLevel > 1 &&
+          !this.isSoftwareGl
+        ) {
+          // CPU-bound with large GPU headroom: unwind GPU feature tiers (keep the CPU-helpful LOD cap tier).
+          this.adaptiveRecoveryAccumSec += intervalMs / 1000;
+          if (this.adaptiveRecoveryAccumSec >= 10.0 && nowMs - this.adaptiveLastStepMs >= 10000) {
+            this.stepAdaptiveMitigationDown(nowMs);
+          }
+        } else {
+          this.adaptiveRecoveryAccumSec = 0;
+        }
         if (
           !this.isSoftwareGl &&
           this.settings.autoCapyLod !== false &&
@@ -11139,7 +11184,8 @@ export class PlayStyleManager {
               this.settings.autoCapyLod !== false,
               this.settings.manualCapyLodTier ?? 3
             );
-            if (nextLevel > this.adaptiveMitigationLevel) {
+            // CPU-bound frames: allow only the LOD-cap tier (1); GPU feature tiers (>=2) need a GPU bottleneck.
+            if (nextLevel > this.adaptiveMitigationLevel && (gpuBound || nextLevel <= 1)) {
               this.adaptiveMitigationLevel = nextLevel;
               this.adaptiveLastStepMs = nowMs;
               const effCfg = this.buildEffectiveGpuConfig(this.settings, nextLevel);
@@ -11171,22 +11217,7 @@ export class PlayStyleManager {
             nowMs - this.adaptiveLastStepMs >= 10000 &&
             this.performanceLog.getAvgFrameMs() <= budgetMs * 0.85
           ) {
-            this.adaptiveRecoveryAccumSec = 0;
-            this.adaptiveLastStepMs = nowMs;
-            const baseCfg = this.buildGpuConfigFromSettings(this.settings);
-            const prevLevel = findPrevEffectiveMitigationLevel(
-              this.adaptiveMitigationLevel,
-              baseCfg,
-              this.settings.autoCapyLod !== false,
-              this.settings.manualCapyLodTier ?? 3
-            );
-            this.adaptiveMitigationLevel = prevLevel;
-            const effCfg = this.buildEffectiveGpuConfig(this.settings, prevLevel);
-            // Queue for start of next rAF before render() so recovery never flashes black
-            this.pendingAdaptiveGpuConfig = effCfg;
-            this.performanceLog.activeGovernorTier = prevLevel;
-            this.performanceLog.disabledFeatures = this.adaptiveMitigationResult.disabledFeatures.slice();
-            this.performanceLog.notifyTransitionWarmup(2);
+            this.stepAdaptiveMitigationDown(nowMs);
           }
         }
       }

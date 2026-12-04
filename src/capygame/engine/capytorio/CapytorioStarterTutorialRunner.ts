@@ -527,6 +527,12 @@ export class CapytorioStarterTutorialRunner {
   private walkGoalGx = Number.NaN;
   private walkGoalGz = Number.NaN;
   private walkPathTopoRev = -1;
+  // LOS lookahead memo: the result depends only on hero tile, path ref/index and topology revision.
+  private losMemoGx = Number.NaN;
+  private losMemoGz = Number.NaN;
+  private losMemoIdx = -1;
+  private losMemoTopoRev = -1;
+  private losMemoPath: GridCoord[] | null = null;
   private stuckCheckTimerSec = 0;
   private lastStuckCheckX = 0;
   private lastStuckCheckZ = 0;
@@ -1048,6 +1054,7 @@ export class CapytorioStarterTutorialRunner {
 
   private clearWalkPath(): void {
     this.walkWaypoints = [];
+    this.losMemoPath = null;
     this.walkWaypointIndex = 0;
     this.walkGoalGx = Number.NaN;
     this.walkGoalGz = Number.NaN;
@@ -1148,12 +1155,26 @@ export class CapytorioStarterTutorialRunner {
       }
     }
     if (this.walkWaypointIndex < this.walkWaypoints.length - 1) {
-      for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIndex; j--) {
-        const cand = this.walkWaypoints[j];
-        if (hasClearHeroLineOfSight(this.engine, startGx, startGz, cand.gx, cand.gz, 0.42)) {
-          this.walkWaypointIndex = j;
-          break;
+      const topoRev = this.engine.topologyRevision;
+      if (
+        startGx !== this.losMemoGx ||
+        startGz !== this.losMemoGz ||
+        this.walkWaypointIndex !== this.losMemoIdx ||
+        this.walkWaypoints !== this.losMemoPath ||
+        topoRev !== this.losMemoTopoRev
+      ) {
+        for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIndex; j--) {
+          const cand = this.walkWaypoints[j];
+          if (hasClearHeroLineOfSight(this.engine, startGx, startGz, cand.gx, cand.gz, 0.42)) {
+            this.walkWaypointIndex = j;
+            break;
+          }
         }
+        this.losMemoGx = startGx;
+        this.losMemoGz = startGz;
+        this.losMemoIdx = this.walkWaypointIndex;
+        this.losMemoPath = this.walkWaypoints;
+        this.losMemoTopoRev = topoRev;
       }
     }
 

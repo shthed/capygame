@@ -157,6 +157,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   // Walk path, action pacing, reading pauses & step undo checkpoints
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
+  // LOS lookahead memo: the result depends only on hero tile, path ref/index and topology revision.
+  private losMemoGx = Number.NaN;
+  private losMemoGz = Number.NaN;
+  private losMemoIdx = -1;
+  private losMemoTopoRev = -1;
+  private losMemoPath: GridCoord[] | null = null;
   private walkGoalTile: GridCoord | null = null;
   private settledBuildGoalGx: number = Number.NaN;
   private settledBuildGoalGz: number = Number.NaN;
@@ -457,6 +463,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
   private clearWalk(): void {
     this.walkWaypoints = [];
+    this.losMemoPath = null;
     this.walkWaypointIdx = 0;
     this.walkGoalTile = null;
   }
@@ -492,14 +499,30 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         break;
       }
     }
+    // heroPosScratch was refreshed at the top of advanceWalkProgress (same tile as getHeroGridTile()).
+    const hgx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
+    const hgz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
     if (this.walkWaypointIdx < this.walkWaypoints.length - 1) {
-      const heroTile = this.getHeroGridTile();
-      for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIdx; j--) {
-        const cand = this.walkWaypoints[j];
-        if (hasClearHeroLineOfSight(this.engine, heroTile.gx, heroTile.gz, cand.gx, cand.gz, 0.42)) {
-          this.walkWaypointIdx = j;
-          break;
+      const topoRev = this.engine.topologyRevision;
+      if (
+        hgx !== this.losMemoGx ||
+        hgz !== this.losMemoGz ||
+        this.walkWaypointIdx !== this.losMemoIdx ||
+        this.walkWaypoints !== this.losMemoPath ||
+        topoRev !== this.losMemoTopoRev
+      ) {
+        for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIdx; j--) {
+          const cand = this.walkWaypoints[j];
+          if (hasClearHeroLineOfSight(this.engine, hgx, hgz, cand.gx, cand.gz, 0.42)) {
+            this.walkWaypointIdx = j;
+            break;
+          }
         }
+        this.losMemoGx = hgx;
+        this.losMemoGz = hgz;
+        this.losMemoIdx = this.walkWaypointIdx;
+        this.losMemoPath = this.walkWaypoints;
+        this.losMemoTopoRev = topoRev;
       }
     }
   }

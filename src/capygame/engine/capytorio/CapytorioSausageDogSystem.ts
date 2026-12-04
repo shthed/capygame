@@ -61,6 +61,31 @@ import {
 const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
 const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
 const _solidColScratch: CirclePushScratch = createCirclePushScratch();
+// Dog-vs-dog broad phase: per-dog XZ spine bounds (minX, maxX, minZ, maxZ) with dirty flags so the
+// O(N^2) node-pair test only runs for dogs whose padded bounds overlap. Grown on demand, never per frame.
+let _dogPairBounds = new Float64Array(64 * 4);
+let _dogPairBoundsDirty = new Uint8Array(64);
+
+function refreshDogPairBounds(dogIdx: number, xs: Float32Array, zs: Float32Array, count: number): void {
+  let minX = xs[0];
+  let maxX = minX;
+  let minZ = zs[0];
+  let maxZ = minZ;
+  for (let n = 1; n < count; n++) {
+    const x = xs[n];
+    const z = zs[n];
+    if (x < minX) minX = x;
+    else if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    else if (z > maxZ) maxZ = z;
+  }
+  const o = dogIdx * 4;
+  _dogPairBounds[o] = minX;
+  _dogPairBounds[o + 1] = maxX;
+  _dogPairBounds[o + 2] = minZ;
+  _dogPairBounds[o + 3] = maxZ;
+  _dogPairBoundsDirty[dogIdx] = 0;
+}
 const _NO_SOLID_FOR_CLIMB = (_gx: number, _gz: number): boolean => false;
 const _REVERSE_PROBE_ANGLES = new Float32Array([0.55, -0.55, 1.05, -1.05]);
 export const SAUSAGE_DOG_ORANGE_SCENT_RANGE_TILES = 32;
@@ -983,10 +1008,19 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     let hitAny = false;
     let lastNx = 0;
     let lastNz = 0;
+    // Same bounding-circle reach resolveCircleObbPush rejects with; the axis test below only skips
+    // kennels that call would reject anyway (rejection leaves cx/cz/hit untouched), so results are identical.
+    const kennelReach =
+      radius + Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D);
     for (let i = 0; i < this.kennels.length; i++) {
       const k = this.kennels[i];
       const klx = kennelCenterLocal(k.gx);
       const klz = kennelCenterLocal(k.gz);
+      const kdx = cx - klx;
+      const kdz = cz - klz;
+      if (kdx >= kennelReach || kdx <= -kennelReach || kdz >= kennelReach || kdz <= -kennelReach) {
+        continue;
+      }
       if (
         resolveCircleObbPush(
           cx,
@@ -1326,8 +1360,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private resolveSolidBodyCollisions(ctx: CapytorioDogStepContext): void {
     const dogCount = this.dogs.length;
     if (dogCount === 0) return;
+    if (_dogPairBoundsDirty.length < dogCount) {
+      const cap = Math.max(dogCount, _dogPairBoundsDirty.length * 2);
+      _dogPairBounds = new Float64Array(cap * 4);
+      _dogPairBoundsDirty = new Uint8Array(cap);
+    }
+    // Any node pair closer than rA + rB has |dx| and |dz| below this pad, so a bounds gap >= pad is an exact reject.
+    const pairPad = 2 * Math.max(SAUSAGE_DOG_HEAD_RADIUS_M, SAUSAGE_DOG_BODY_RADIUS_M);
 
     for (let pass = 0; pass < 3; pass++) {
+      // Spines move during every pass (dog-vs-dog pushes and the section 2 resolves), so start each pass dirty.
+      _dogPairBoundsDirty.fill(1, 0, dogCount);
       // 1. Dog-vs-Dog spine node separation (never crosses walls or water)
       for (let ia = 0; ia < dogCount; ia++) {
         const dogA = this.dogs[ia];
@@ -1357,6 +1400,23 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           const viewB = this.slotSpineViews[slotB];
           const countB = Math.min(MAX_SPINE_NODES, Math.max(2, viewB.nodeCount));
 
+          if (_dogPairBoundsDirty[ia] === 1) {
+            refreshDogPairBounds(ia, viewA.x, viewA.z, countA);
+          }
+          if (_dogPairBoundsDirty[ib] === 1) {
+            refreshDogPairBounds(ib, viewB.x, viewB.z, countB);
+          }
+          const ao = ia * 4;
+          const bo = ib * 4;
+          if (
+            _dogPairBounds[bo] - _dogPairBounds[ao + 1] >= pairPad ||
+            _dogPairBounds[ao] - _dogPairBounds[bo + 1] >= pairPad ||
+            _dogPairBounds[bo + 2] - _dogPairBounds[ao + 3] >= pairPad ||
+            _dogPairBounds[ao + 2] - _dogPairBounds[bo + 3] >= pairPad
+          ) {
+            continue;
+          }
+
           for (let na = 0; na < countA; na++) {
             const rA = na === 0 ? SAUSAGE_DOG_HEAD_RADIUS_M : SAUSAGE_DOG_BODY_RADIUS_M;
             const aMinY = Math.max(0, viewA.y[na]);
@@ -1380,6 +1440,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
                 nz = dz / dist;
               }
               const halfPush = (minD - dist) * 0.52;
+              _dogPairBoundsDirty[ia] = 1;
+              _dogPairBoundsDirty[ib] = 1;
               this.tryApplySolidPush(
                 viewA.x[na],
                 viewA.z[na],
