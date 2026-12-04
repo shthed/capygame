@@ -34,10 +34,56 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.60.4';
+      : '1.60.5';
   } catch {
-    return '1.60.4';
+    return '1.60.5';
   }
+})();
+
+// Android/TWA build number (twa-manifest.json appVersionCode), surfaced in telemetry reports.
+const BUILD_VERSION_CODE = (() => {
+  try {
+    const twaPath = path.resolve(process.cwd(), 'twa-manifest.json');
+    const parsed = JSON.parse(fs.readFileSync(twaPath, 'utf8')) as { appVersionCode?: number };
+    return typeof parsed.appVersionCode === 'number' && Number.isFinite(parsed.appVersionCode)
+      ? String(parsed.appVersionCode)
+      : '';
+  } catch {
+    return '';
+  }
+})();
+
+// Commit SHA of the checked-out tree (falls back to GITHUB_SHA in CI, then empty).
+const BUILD_COMMIT_SHA = (() => {
+  try {
+    const gitDir = path.resolve(process.cwd(), '.git');
+    const headPath = fs.statSync(gitDir).isDirectory() ? path.join(gitDir, 'HEAD') : '';
+    if (headPath) {
+      const head = fs.readFileSync(headPath, 'utf8').trim();
+      if (/^[0-9a-f]{40}$/i.test(head)) return head.toLowerCase();
+      const ref = /^ref:\s*(.+)$/.exec(head)?.[1];
+      if (ref) {
+        const refPath = path.join(gitDir, ref);
+        if (fs.existsSync(refPath)) {
+          const sha = fs.readFileSync(refPath, 'utf8').trim();
+          if (/^[0-9a-f]{40}$/i.test(sha)) return sha.toLowerCase();
+        }
+        const packed = path.join(gitDir, 'packed-refs');
+        if (fs.existsSync(packed)) {
+          const line = fs
+            .readFileSync(packed, 'utf8')
+            .split('\n')
+            .find((l) => l.trim().endsWith(` ${ref}`));
+          const sha = line?.split(' ')[0]?.trim();
+          if (sha && /^[0-9a-f]{40}$/i.test(sha)) return sha.toLowerCase();
+        }
+      }
+    }
+  } catch {
+    // Fall through to CI env
+  }
+  const envSha = (process.env.GITHUB_SHA || '').trim();
+  return /^[0-9a-f]{40}$/i.test(envSha) ? envSha.toLowerCase() : '';
 })();
 
 export default defineConfig(({ command }) => {
@@ -48,6 +94,9 @@ export default defineConfig(({ command }) => {
     base: './',
     define: {
       __CAPYGAME_VERSION__: JSON.stringify(PACKAGE_VERSION),
+      __CAPYGAME_BUILD_CODE__: JSON.stringify(BUILD_VERSION_CODE),
+      __CAPYGAME_BUILD_SHA__: JSON.stringify(BUILD_COMMIT_SHA),
+      __CAPYGAME_BUILD_TIME__: JSON.stringify(command === 'build' ? new Date().toISOString() : ''),
     },
   plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin()],
   worker: {

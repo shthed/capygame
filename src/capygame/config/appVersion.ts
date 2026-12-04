@@ -1,13 +1,28 @@
 declare const __CAPYGAME_VERSION__: string | undefined;
+declare const __CAPYGAME_BUILD_CODE__: string | undefined;
+declare const __CAPYGAME_BUILD_SHA__: string | undefined;
+declare const __CAPYGAME_BUILD_TIME__: string | undefined;
 
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.60.4';
+    : '1.60.5';
+
+/** Android/TWA build number (twa-manifest.json appVersionCode); empty outside Vite builds. */
+export const CAPYGAME_BUILD_CODE: string =
+  typeof __CAPYGAME_BUILD_CODE__ !== 'undefined' ? __CAPYGAME_BUILD_CODE__.trim() : '';
+
+/** Full 40-char commit SHA the bundle was built from; empty when unknown. */
+export const CAPYGAME_BUILD_SHA: string =
+  typeof __CAPYGAME_BUILD_SHA__ !== 'undefined' ? __CAPYGAME_BUILD_SHA__.trim() : '';
+
+/** ISO timestamp of the production build; empty for dev server and tests. */
+export const CAPYGAME_BUILD_TIME: string =
+  typeof __CAPYGAME_BUILD_TIME__ !== 'undefined' ? __CAPYGAME_BUILD_TIME__.trim() : '';
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.60.4'}`;
+  return `v${clean || '1.60.5'}`;
 }
 
 export const CAPYGAME_PUBLIC_REPO_URL = 'https://github.com/capyboop/capygame' as const;
