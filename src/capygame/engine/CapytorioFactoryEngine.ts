@@ -1334,6 +1334,16 @@ export class CapytorioFactoryEngine {
   public readonly machines = new Map<string, CapytorioMachine>();
   /** O(1) multi-tile spatial lookup mapping EVERY occupied sub-tile `tileKey(tx, tz)` to its owning machine */
   public readonly occupancyGrid = new Map<string, CapytorioMachine>();
+  // Per-world-step tile memo: occupancy & water are immutable inside the capy_sim_world section (any
+  // register/unregister/clear bumps the stamp), so dog/vehicle collision probes skip string tileKey
+  // allocations. Zero-alloc direct-mapped cache; only active between world-section begin/end.
+  private readonly tileMemoKeyX = new Int32Array(4096);
+  private readonly tileMemoKeyZ = new Int32Array(4096);
+  private readonly tileMemoStamp = new Uint32Array(4096);
+  private readonly tileMemoFlags = new Uint8Array(4096); // bit0 machine resolved, bit1 water resolved, bit2 isWater
+  private readonly tileMemoMachine: (CapytorioMachine | null)[] = new Array<CapytorioMachine | null>(4096).fill(null);
+  private tileMemoCurStamp = 1;
+  private tileMemoActive = false;
   private readonly oreRemainingOverrides = new Map<string, number>();
   private readonly demoOreOverrides = new Map<string, { resource: CapytorioItemId; initialAmount: number }>();
   private readonly harvestedTrees = new Set<string>();
@@ -1385,6 +1395,12 @@ export class CapytorioFactoryEngine {
   public pasteAnchor: { gx: number; gz: number } | null = null;
   public blueprintLibrary: CapytorioSavedBlueprint[] = [];
   public readonly presetBlueprints: CapytorioSavedBlueprint[] = [createSampleStarterMallBlueprint()];
+  // UI snapshot clone cache: saved blueprints are never mutated after creation (only the library array
+  // changes), so per-object identity caching keeps 10 Hz snapshots from deep-cloning the whole library.
+  private readonly uiBlueprintCloneCache = new WeakMap<CapytorioSavedBlueprint, CapytorioSavedBlueprint>();
+  private uiBlueprintLibrarySrcItems: CapytorioSavedBlueprint[] = [];
+  private uiBlueprintLibraryClone: CapytorioSavedBlueprint[] = [];
+  private uiPresetBlueprintsClone: CapytorioSavedBlueprint[] | null = null;
   public activeBlueprintId: string | null = null;
   private nextBlueprintUid = 1;
   public readonly previewSelectedKeys = new Set<string>();
@@ -1514,6 +1530,17 @@ export class CapytorioFactoryEngine {
   };
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
     isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
+  private readonly isTileWaterMemoFn = (gx: number, gz: number): boolean => {
+    if (!this.tileMemoActive || (gx | 0) !== gx || (gz | 0) !== gz) return this.isTileWaterFn(gx, gz);
+    const s = this.tileMemoSlot(gx, gz);
+    const f = this.tileMemoFlags[s];
+    if ((f & 2) === 0) {
+      const w = this.isTileWaterFn(gx, gz);
+      this.tileMemoFlags[s] = f | 2 | (w ? 4 : 0);
+      return w;
+    }
+    return (f & 4) !== 0;
+  };
   private readonly machineByIdMap = new Map<number, CapytorioMachine>();
   private readonly getGeneratorLoad01Fn = (machineId: number): number => {
     const m = this.machineByIdMap.get(machineId);
@@ -1582,7 +1609,7 @@ export class CapytorioFactoryEngine {
   private readonly noBoopSummary: { booped: boolean; poppedItem: CapytorioItemId | null } =
     Object.freeze({ booped: false, poppedItem: null });
   private readonly isTileSolidMachineFn = (gx: number, gz: number): boolean => {
-    const m = this.occupancyGrid.get(tileKey(gx, gz));
+    const m = this.getMachineAt(gx, gz);
     return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
   };
   private readonly resolveSolidMachinePushFn = (
@@ -1653,6 +1680,8 @@ export class CapytorioFactoryEngine {
 
   // Reusable ordered snapshot list for zero-allocation iteration inside step()
   private machineStepList: CapytorioMachine[] = [];
+  /** Belt/splitter/tunnel subset of machineStepList (same order) for dog belt-target scans. */
+  private beltLikeStepList: CapytorioMachine[] = [];
   private beaconStepList: CapytorioMachine[] = [];
   private machineListDirty = true;
   /** Monotonic revision incremented on machine placement/demolish/rotate, tree harvest, ore depletion, reset, or hydrate */
@@ -2125,7 +2154,7 @@ export class CapytorioFactoryEngine {
       heroRadius: HERO_COLLISION_RADIUS,
       heroInVehicle: false,
       factoryActivityScore: 0,
-      isTileWater: this.isTileWaterFn,
+      isTileWater: this.isTileWaterMemoFn,
       isTileSolidForDogs: (gx, gz) => this.isTileSolidForDogs(gx, gz),
       resolveSolidMachinePush: this.resolveSolidMachinePushFn,
       resolveStandingTreePush: this.resolveStandingTreePushFn,
@@ -2487,13 +2516,15 @@ export class CapytorioFactoryEngine {
     let bestDistSq = maxDistSq;
     let found = false;
 
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel') continue;
+    const belts = this.beltLikeStepList;
+    for (let i = 0; i < belts.length; i++) {
+      const m = belts[i];
       if (m.beltItems.length === 0) continue;
       const mx = m.gx * CAPYTORIO_TILE_SIZE;
       const mz = m.gz * CAPYTORIO_TILE_SIZE;
       const dx = mx - lx;
+      // Exact early-out: |dx| >= maxDistM implies dSq >= maxDistSq >= bestDistSq.
+      if (dx >= maxDistM || dx <= -maxDistM) continue;
       const dz = mz - lz;
       const dSq = dx * dx + dz * dz;
       if (dSq < bestDistSq) {
@@ -2709,7 +2740,35 @@ export class CapytorioFactoryEngine {
   }
 
   public getMachineAt(gx: number, gz: number): CapytorioMachine | undefined {
+    if (this.tileMemoActive && (gx | 0) === gx && (gz | 0) === gz) {
+      const s = this.tileMemoSlot(gx, gz);
+      if ((this.tileMemoFlags[s] & 1) === 0) {
+        this.tileMemoMachine[s] = this.occupancyGrid.get(tileKey(gx, gz)) ?? null;
+        this.tileMemoFlags[s] |= 1;
+      }
+      return this.tileMemoMachine[s] ?? undefined;
+    }
     return this.occupancyGrid.get(tileKey(gx, gz));
+  }
+
+  private tileMemoSlot(gx: number, gz: number): number {
+    const s = (Math.imul(gx, 0x9e3779b1) ^ Math.imul(gz, 0x85ebca77)) >>> 20;
+    if (
+      this.tileMemoStamp[s] !== this.tileMemoCurStamp ||
+      this.tileMemoKeyX[s] !== gx ||
+      this.tileMemoKeyZ[s] !== gz
+    ) {
+      this.tileMemoStamp[s] = this.tileMemoCurStamp;
+      this.tileMemoKeyX[s] = gx;
+      this.tileMemoKeyZ[s] = gz;
+      this.tileMemoFlags[s] = 0;
+      this.tileMemoMachine[s] = null;
+    }
+    return s;
+  }
+
+  private invalidateTileMemo(): void {
+    this.tileMemoCurStamp = (this.tileMemoCurStamp + 1) >>> 0 || 1;
   }
 
   public isTileWater(gx: number, gz: number): boolean {
@@ -2717,6 +2776,7 @@ export class CapytorioFactoryEngine {
   }
 
   private registerMachineOccupancy(m: CapytorioMachine): void {
+    this.invalidateTileMemo();
     const fp = this.getMachineFootprint(m);
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
@@ -2727,6 +2787,7 @@ export class CapytorioFactoryEngine {
   }
 
   private unregisterMachineOccupancy(m: CapytorioMachine): void {
+    this.invalidateTileMemo();
     const fp = this.getMachineFootprint(m);
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
@@ -2875,6 +2936,7 @@ export class CapytorioFactoryEngine {
   public resetToBlankStarterField(): void {
     this.machines.clear();
     this.occupancyGrid.clear();
+    this.invalidateTileMemo();
     this.spilledItems.length = 0;
     this.fallenTrees.length = 0;
     this.oreRemainingOverrides.clear();
@@ -9641,10 +9703,14 @@ export class CapytorioFactoryEngine {
   private ensureMachineList(): void {
     if (!this.machineListDirty) return;
     this.machineStepList.length = 0;
+    this.beltLikeStepList.length = 0;
     this.beaconStepList.length = 0;
     this.machineByIdMap.clear();
     for (const m of this.machines.values()) {
       this.machineStepList.push(m);
+      if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') {
+        this.beltLikeStepList.push(m);
+      }
       this.machineByIdMap.set(m.id, m);
       if (m.variantItemId === 'beacon') {
         this.beaconStepList.push(m);
@@ -11587,46 +11653,52 @@ export class CapytorioFactoryEngine {
 
     // Step rolling felled trees (PR #62 + PR #67 solid-body logs & orange drops)
     profSubStart('capy_sim_world');
-    if (this.fallenTrees.length > 0) {
-      this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
-      stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
-    }
-
-    // Step Milestone 2 & 3 subsystems (zero per-frame heap allocations!)
-    const embarkedVeh = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
-    const heroInVehicle = embarkedVeh !== null;
-    if (this.railNetwork) {
-      this.railStepCtx.heroLx = this.heroLx;
-      this.railStepCtx.heroLz = this.heroLz;
-      this.railStepCtx.heroInVehicle = heroInVehicle;
-      this.railNetwork.step(clampedDt, this.railStepCtx);
-    }
-    if (this.vehicleSystem) {
-      this.vehicleStepCtx.moveX = this.vehicleMoveX;
-      this.vehicleStepCtx.moveZ = this.vehicleMoveZ;
-      this.vehicleStepCtx.fireHeld = this.vehicleFireHeld;
-      this.vehicleStepCtx.freeBuildMode = this.freeBuildMode;
-      this.vehicleSystem.step(clampedDt, this.vehicleStepCtx);
-    }
-    if (this.sausageDogSystem) {
-      if (!this.sausageDogsEnabled) {
-        if (
-          this.sausageDogSystem.getActiveDogs().length > 0 ||
-          this.sausageDogSystem.getKennels().length > 0
-        ) {
-          this.sausageDogSystem.reset();
-        }
-      } else {
-        this.dogStepCtx.heroLx = this.heroLx;
-        this.dogStepCtx.heroLy = this.heroLy;
-        this.dogStepCtx.heroLz = this.heroLz;
-        this.dogStepCtx.heroRadius = HERO_COLLISION_RADIUS;
-        this.dogStepCtx.heroInVehicle = heroInVehicle;
-        this.dogStepCtx.factoryActivityScore = this.machines.size * 3 + this.totalProduced * 0.12;
-        this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
+    this.invalidateTileMemo();
+    this.tileMemoActive = true;
+    try {
+      if (this.fallenTrees.length > 0) {
+        this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
+        stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
       }
+
+      // Step Milestone 2 & 3 subsystems (zero per-frame heap allocations!)
+      const embarkedVeh = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
+      const heroInVehicle = embarkedVeh !== null;
+      if (this.railNetwork) {
+        this.railStepCtx.heroLx = this.heroLx;
+        this.railStepCtx.heroLz = this.heroLz;
+        this.railStepCtx.heroInVehicle = heroInVehicle;
+        this.railNetwork.step(clampedDt, this.railStepCtx);
+      }
+      if (this.vehicleSystem) {
+        this.vehicleStepCtx.moveX = this.vehicleMoveX;
+        this.vehicleStepCtx.moveZ = this.vehicleMoveZ;
+        this.vehicleStepCtx.fireHeld = this.vehicleFireHeld;
+        this.vehicleStepCtx.freeBuildMode = this.freeBuildMode;
+        this.vehicleSystem.step(clampedDt, this.vehicleStepCtx);
+      }
+      if (this.sausageDogSystem) {
+        if (!this.sausageDogsEnabled) {
+          if (
+            this.sausageDogSystem.getActiveDogs().length > 0 ||
+            this.sausageDogSystem.getKennels().length > 0
+          ) {
+            this.sausageDogSystem.reset();
+          }
+        } else {
+          this.dogStepCtx.heroLx = this.heroLx;
+          this.dogStepCtx.heroLy = this.heroLy;
+          this.dogStepCtx.heroLz = this.heroLz;
+          this.dogStepCtx.heroRadius = HERO_COLLISION_RADIUS;
+          this.dogStepCtx.heroInVehicle = heroInVehicle;
+          this.dogStepCtx.factoryActivityScore = this.machines.size * 3 + this.totalProduced * 0.12;
+          this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
+        }
+      }
+      this.stepSpilledItems(clampedDt);
+    } finally {
+      this.tileMemoActive = false;
     }
-    this.stepSpilledItems(clampedDt);
     profSubEnd('capy_sim_world');
     this.evaluateMilestonesIfDirty(this.lastActiveGeneratorCount, callbacks);
 
@@ -13217,6 +13289,48 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  private cloneSavedBlueprintForUi(bp: CapytorioSavedBlueprint): CapytorioSavedBlueprint {
+    let c = this.uiBlueprintCloneCache.get(bp);
+    if (!c) {
+      c = {
+        id: bp.id,
+        label: bp.label,
+        sourceMode: bp.sourceMode,
+        createdAt: bp.createdAt,
+        width: bp.width,
+        height: bp.height,
+        entries: bp.entries.map((e) => ({
+          ...e,
+          inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
+        })),
+      };
+      this.uiBlueprintCloneCache.set(bp, c);
+    }
+    return c;
+  }
+
+  /** Returns a stable array reference until library membership/order changes (React-friendly). */
+  private getUiBlueprintLibraryClone(): CapytorioSavedBlueprint[] {
+    const lib = this.blueprintLibrary;
+    const prev = this.uiBlueprintLibrarySrcItems;
+    let same = lib.length === prev.length;
+    for (let i = 0; same && i < lib.length; i++) {
+      if (lib[i] !== prev[i]) same = false;
+    }
+    if (!same) {
+      this.uiBlueprintLibrarySrcItems = lib.slice();
+      this.uiBlueprintLibraryClone = lib.map((bp) => this.cloneSavedBlueprintForUi(bp));
+    }
+    return this.uiBlueprintLibraryClone;
+  }
+
+  private getUiPresetBlueprintsClone(): CapytorioSavedBlueprint[] {
+    if (!this.uiPresetBlueprintsClone) {
+      this.uiPresetBlueprintsClone = this.presetBlueprints.map((bp) => this.cloneSavedBlueprintForUi(bp));
+    }
+    return this.uiPresetBlueprintsClone;
+  }
+
   public getUiSnapshot(): CapytorioUiSnapshot {
     const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) ?? null : null;
     const hoveredOre = this.getResourceAt(this.hoveredGx, this.hoveredGz);
@@ -13378,30 +13492,8 @@ export class CapytorioFactoryEngine {
         nextRedoLabel:
           this.redoStack.length > 0 ? this.redoStack[this.redoStack.length - 1].label : null,
       },
-      blueprintLibrary: this.blueprintLibrary.map((bp) => ({
-        id: bp.id,
-        label: bp.label,
-        sourceMode: bp.sourceMode,
-        createdAt: bp.createdAt,
-        width: bp.width,
-        height: bp.height,
-        entries: bp.entries.map((e) => ({
-          ...e,
-          inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-        })),
-      })),
-      presetBlueprints: this.presetBlueprints.map((bp) => ({
-        id: bp.id,
-        label: bp.label,
-        sourceMode: bp.sourceMode,
-        createdAt: bp.createdAt,
-        width: bp.width,
-        height: bp.height,
-        entries: bp.entries.map((e) => ({
-          ...e,
-          inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-        })),
-      })),
+      blueprintLibrary: this.getUiBlueprintLibraryClone(),
+      presetBlueprints: this.getUiPresetBlueprintsClone(),
       altModeEnabled: this.altModeEnabled,
       entitySettingsClipboard: this.entitySettingsClipboard
         ? {

@@ -109,6 +109,19 @@ export class PerformanceProfiler {
     return this.enabled;
   }
 
+  /** Last GPU execution sample (timer query when available, else render-submit CPU estimate). */
+  public getGpuExecutionMs(): number {
+    return this.gpuExecutionMs;
+  }
+
+  public getTotalCpuMs(): number {
+    return this.totalCpuMs;
+  }
+
+  public isGpuTimerAvailable(): boolean {
+    return this.timerAvailable;
+  }
+
   public initGlContext(gl: RenderingContext | null): void {
     if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
       this.glContext = gl;

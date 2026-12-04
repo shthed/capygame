@@ -1557,4 +1557,35 @@ export function measureSceneMemoryFootprint(
   };
 }
 
+export const GOVERNOR_GPU_BOUND_BUDGET_FRACTION = 0.6;
+export const GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION = 0.35;
+export const GOVERNOR_CPU_BOUND_WORK_FRACTION = 0.9;
+export const GOVERNOR_GPU_DOMINANCE_CPU_FRACTION = 0.8;
 
+export type GovernorBottleneck = 'gpu' | 'cpu' | 'cpu_gpu_headroom';
+
+/**
+ * Decides whether GPU feature tiers (SSAO/Bloom/Scale/Shadows/AA) would help.
+ * `gpuTimerMs` > 0 only when a real GPU timer-query sample exists; otherwise falls back to
+ * main-thread `workMs` (CPU-bound if work alone nearly fills the budget, else the legacy GPU path).
+ */
+export function classifyGovernorBottleneck(
+  budgetMs: number,
+  workMs: number,
+  gpuTimerMs: number,
+  cpuMs: number
+): GovernorBottleneck {
+  if (gpuTimerMs > 0) {
+    // GPU must both be heavy AND dominate CPU time; otherwise a CPU-bound frame whose GPU time hovers
+    // around the threshold would escalate a GPU tier, then unwind it once headroom appears (tier flapping).
+    if (
+      (gpuTimerMs >= budgetMs * GOVERNOR_GPU_BOUND_BUDGET_FRACTION &&
+        gpuTimerMs >= cpuMs * GOVERNOR_GPU_DOMINANCE_CPU_FRACTION) ||
+      gpuTimerMs > cpuMs * 1.3
+    ) {
+      return 'gpu';
+    }
+    return gpuTimerMs <= budgetMs * GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION ? 'cpu_gpu_headroom' : 'cpu';
+  }
+  return workMs >= budgetMs * GOVERNOR_CPU_BOUND_WORK_FRACTION ? 'cpu' : 'gpu';
+}

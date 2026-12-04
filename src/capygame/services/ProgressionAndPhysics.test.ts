@@ -101,6 +101,7 @@ import {
   dampShortestAngle,
   findNextEffectiveMitigationLevel,
   findPrevEffectiveMitigationLevel,
+  classifyGovernorBottleneck,
   SANCTUARY_SURFACE_LAT_DEG,
   SANCTUARY_SURFACE_LON_DEG,
   computeTexelSnappedShadowOrigin,
@@ -4476,3 +4477,20 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
 
 
 
+
+test('classifyGovernorBottleneck only reports GPU-bound when GPU feature tiers would help', () => {
+  // Real GPU timer: CPU-bound frame with lots of GPU headroom (the reported 48 ms Capytorio case)
+  assert.equal(classifyGovernorBottleneck(16.67, 50, 4.4, 50), 'cpu_gpu_headroom');
+  // Real GPU timer: GPU-heavy frame
+  assert.equal(classifyGovernorBottleneck(16.67, 8, 12, 8), 'gpu');
+  // Real GPU timer: moderate GPU load but CPU dominates
+  assert.equal(classifyGovernorBottleneck(16.67, 20, 8, 20), 'cpu');
+  // Real GPU timer: heavy GPU (>= 60% budget) but CPU far over budget -> CPU, so no SSAO escalate/unwind flapping
+  assert.equal(classifyGovernorBottleneck(16.67, 50, 11, 50), 'cpu');
+  // Real GPU timer: GPU heavy and comparable to CPU -> GPU
+  assert.equal(classifyGovernorBottleneck(16.67, 14, 12, 14), 'gpu');
+  // No GPU timer: main-thread work alone fills the budget -> CPU-bound
+  assert.equal(classifyGovernorBottleneck(16.67, 16, 0, 0), 'cpu');
+  // No GPU timer and work under budget: keep the legacy GPU mitigation path
+  assert.equal(classifyGovernorBottleneck(16.67, 6, 0, 0), 'gpu');
+});

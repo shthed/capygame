@@ -5758,3 +5758,54 @@ test('Assembling machines never output directly to storage or belts — outputBu
   );
 });
 
+
+test('Capytorio UI snapshot reuses blueprint library clones until the library changes', () => {
+  const engine = new CapytorioFactoryEngine();
+  const bpA = {
+    id: 'bp-a',
+    label: 'A',
+    sourceMode: 'copy' as const,
+    createdAt: 1,
+    width: 1,
+    height: 1,
+    entries: [{ dx: 0, dz: 0, toolId: 'belt', baseType: 'belt' as const, dir: 0 as const }],
+  };
+  engine.blueprintLibrary = [bpA];
+  const s1 = engine.getUiSnapshot();
+  const s2 = engine.getUiSnapshot();
+  assert.equal(s1.blueprintLibrary, s2.blueprintLibrary, 'stable library reference while unchanged');
+  assert.equal(s1.presetBlueprints, s2.presetBlueprints, 'stable preset reference');
+  assert.notEqual(s1.blueprintLibrary[0], bpA, 'snapshot exposes a clone, not the live blueprint');
+  assert.equal(s1.blueprintLibrary[0].entries.length, 1);
+  assert.equal(s1.blueprintLibrary[0].entries[0].baseType, 'belt');
+
+  const bpB = { ...bpA, id: 'bp-b', label: 'B', entries: [] };
+  engine.blueprintLibrary.unshift(bpB);
+  const s3 = engine.getUiSnapshot();
+  assert.notEqual(s3.blueprintLibrary, s1.blueprintLibrary, 'new reference after library change');
+  assert.equal(s3.blueprintLibrary.length, 2);
+  assert.equal(s3.blueprintLibrary[0].id, 'bp-b');
+  assert.equal(s3.blueprintLibrary[1], s1.blueprintLibrary[0], 'unchanged blueprints reuse cached clones');
+
+  engine.clearBlueprintLibrary();
+  assert.equal(engine.getUiSnapshot().blueprintLibrary.length, 0);
+});
+
+test('Capytorio world-step tile memo never serves stale occupancy after placement or removal', () => {
+  const engine = new CapytorioFactoryEngine();
+  const internals = engine as unknown as { tileMemoActive: boolean };
+  internals.tileMemoActive = true;
+  try {
+    assert.equal(engine.getMachineAt(3, 3), undefined);
+    engine.occupancyGrid.set('3,3', { id: 1 } as never);
+    // Direct Map writes bypass invalidation, but register/unregister/clear always bump the memo stamp.
+    (engine as unknown as { invalidateTileMemo(): void }).invalidateTileMemo();
+    assert.equal(engine.getMachineAt(3, 3)?.id, 1);
+    engine.occupancyGrid.delete('3,3');
+    (engine as unknown as { invalidateTileMemo(): void }).invalidateTileMemo();
+    assert.equal(engine.getMachineAt(3, 3), undefined);
+  } finally {
+    internals.tileMemoActive = false;
+  }
+  assert.equal(engine.getMachineAt(3, 3), undefined);
+});

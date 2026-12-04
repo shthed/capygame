@@ -119,6 +119,8 @@ const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
 const MAX_BELT_INSTANCES = 1400;
 const MAX_CURVED_BELT_INSTANCES = 600;
 const MAX_SHAPE_ITEM_INSTANCES = 2048;
+/** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
+const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
@@ -1886,6 +1888,9 @@ export class Capytorio3DRenderer {
   private coastMat: THREE.MeshStandardMaterial;
   private itemGeosByShape: Record<CapytorioItemShape, THREE.BufferGeometry>;
   private itemInstancedByShape: Record<CapytorioItemShape, THREE.InstancedMesh>;
+  /** Preallocated per-shape GPU upload ranges so only the used instance prefix is uploaded each frame. */
+  private readonly itemMatUpdateRanges: { start: number; count: number }[] = CAPYTORIO_ITEM_SHAPES.map(() => ({ start: 0, count: 0 }));
+  private readonly itemColorUpdateRanges: { start: number; count: number }[] = CAPYTORIO_ITEM_SHAPES.map(() => ({ start: 0, count: 0 }));
   private readonly sharedItemPoolWriter: CapytorioSharedItemPoolWriter;
   private railRenderer: CapytorioRailRendererHandle | null = null;
   private sausageDogRenderer: CapytorioSausageDogRendererHandle | null = null;
@@ -2782,6 +2787,7 @@ export class Capytorio3DRenderer {
       const inst = new THREE.InstancedMesh(geo, mat, MAX_SHAPE_ITEM_INSTANCES);
       inst.frustumCulled = false;
       inst.count = 0;
+      inst.visible = false;
       inst.castShadow = true;
       inst.userData.ignoreCameraFade = true;
       _color.setHex(0xffffff);
@@ -5027,8 +5033,21 @@ export class Capytorio3DRenderer {
       const snapTiles = Math.max(4, 4 * lodStep);
       const rawCenterGx = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
       const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
-      const snapGx = Math.round(rawCenterGx / snapTiles) * snapTiles;
-      const snapGz = Math.round(rawCenterGz / snapTiles) * snapTiles;
+      // Hysteresis: keep the current snap until the camera drifts > 0.75 * snapTiles from it,
+      // avoiding rebuild ping-pong when hovering on a half-snap boundary (deck half-width is 64 tiles).
+      let snapGx = this.lastDeckSnapGx;
+      let snapGz = this.lastDeckSnapGz;
+      const deckHyst = snapTiles * 0.75;
+      if (
+        lodStep !== this.lastDeckLodStep ||
+        !Number.isFinite(snapGx) ||
+        !Number.isFinite(snapGz) ||
+        Math.abs(rawCenterGx - snapGx) > deckHyst ||
+        Math.abs(rawCenterGz - snapGz) > deckHyst
+      ) {
+        snapGx = Math.round(rawCenterGx / snapTiles) * snapTiles;
+        snapGz = Math.round(rawCenterGz / snapTiles) * snapTiles;
+      }
 
       const curMapGenRev = getCapytorioMapGenRevision();
       if (
@@ -5083,9 +5102,16 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.visible = showTreeFruits;
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
+    // Hysteresis: only rescan once the camera drifts >= N tiles (Chebyshev) from the last scan center;
+    // the scan radius below is padded by N so no pop-in occurs. Radius/topology/mapgen/tier still force a rescan.
+    const propsCenterDrifted =
+      terrainTileRadius > 0 &&
+      (!Number.isFinite(this.lastTerrainCenterGx) ||
+        !Number.isFinite(this.lastTerrainCenterGz) ||
+        Math.abs(centerGx - this.lastTerrainCenterGx) >= PROP_RESCAN_HYSTERESIS_TILES ||
+        Math.abs(centerGz - this.lastTerrainCenterGz) >= PROP_RESCAN_HYSTERESIS_TILES);
     const terrainDirty =
-      centerGx !== this.lastTerrainCenterGx ||
-      centerGz !== this.lastTerrainCenterGz ||
+      propsCenterDrifted ||
       terrainTileRadius !== this.lastTerrainRadius ||
       engine.topologyRevision !== this.lastTerrainTopoRev ||
       curMapGenRevForProps !== this.lastTerrainMapGenRev ||
@@ -5098,6 +5124,7 @@ export class Capytorio3DRenderer {
       this.lastTerrainCenterGx = centerGx;
       this.lastTerrainCenterGz = centerGz;
       this.lastTerrainRadius = terrainTileRadius;
+      const scanTileRadius = terrainTileRadius > 0 ? terrainTileRadius + PROP_RESCAN_HYSTERESIS_TILES : 0;
       this.lastTerrainTopoRev = engine.topologyRevision;
       this.lastTerrainMapGenRev = curMapGenRevForProps;
       this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
@@ -5245,9 +5272,9 @@ export class Capytorio3DRenderer {
       };
 
       // Concentric square-ring outward scan so nearest tiles always fill symmetrically to the horizon
-      if (terrainTileRadius > 0) {
+      if (scanTileRadius > 0) {
         emitTileProps(centerGx, centerGz, 0);
-        for (let ring = 1; ring <= terrainTileRadius; ring++) {
+        for (let ring = 1; ring <= scanTileRadius; ring++) {
           if (oreCount >= maxOres && treeCount >= maxTrees) break;
           const minX = centerGx - ring;
           const maxX = centerGx + ring;
@@ -6259,10 +6286,31 @@ export class Capytorio3DRenderer {
     for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
       const shape = CAPYTORIO_ITEM_SHAPES[sIdx];
       const inst = this.itemInstancedByShape[shape];
-      inst.count = _shapeCounts[shape];
-      itemsDrawn += inst.count;
+      const nextCount = _shapeCounts[shape];
+      if (nextCount === 0) {
+        // Empty this frame: skip the buffer upload and hide so draw + shadow passes skip it entirely.
+        if (inst.count !== 0 || inst.visible) {
+          inst.count = 0;
+          inst.visible = false;
+        }
+        continue;
+      }
+      inst.count = nextCount;
+      inst.visible = true;
+      itemsDrawn += nextCount;
+      // Upload only the used prefix of the 2048-slot buffers via preallocated ranges (no per-frame allocation).
+      const matRange = this.itemMatUpdateRanges[sIdx];
+      matRange.count = nextCount * 16;
+      inst.instanceMatrix.updateRanges.length = 0;
+      inst.instanceMatrix.updateRanges.push(matRange);
       inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      if (inst.instanceColor) {
+        const colRange = this.itemColorUpdateRanges[sIdx];
+        colRange.count = nextCount * 3;
+        inst.instanceColor.updateRanges.length = 0;
+        inst.instanceColor.updateRanges.push(colRange);
+        inst.instanceColor.needsUpdate = true;
+      }
     }
     profGauge('belt_items_drawn', itemsDrawn);
 
