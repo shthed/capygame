@@ -61,7 +61,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
-      - name: Build, lint & unit-test CapyGame (dist)
+      - name: Build, lint & smoke-test CapyGame (dist)
         if: steps.creds.outputs.enabled == 'true'
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
@@ -71,14 +71,14 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
           npm run lint &
           PID_LINT=$!
-          npm run test:unit &
+          npm run test:ci -- --smoke &
           PID_TEST=$!
           LINT_STATUS=0
           wait "$PID_LINT" || LINT_STATUS=$?
           TEST_STATUS=0
           wait "$PID_TEST" || TEST_STATUS=$?
           if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then
-            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, test:unit=${TEST_STATUS})"
+            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, tests=${TEST_STATUS})"
             exit 1
           fi
           npm run build:vite

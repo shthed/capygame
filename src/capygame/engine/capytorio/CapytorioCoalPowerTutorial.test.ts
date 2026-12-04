@@ -1071,74 +1071,60 @@ test('CapytorioCoalPowerTutorialRunner: completes cleanly in Free Build Mode wit
 test('CapytorioCoalPowerTutorialPlanner: isolated running Coal Power Station with walled-off Main Grid returns ok:false (never false already_healthy)', () => {
   try {
     const engine = createEngineForSeed(1593868273, 'default');
-    const { runner } = runCoalPowerToCompletion(engine, 4800);
-    assert.equal(runner.getStatus(), 'completed', 'Initial Coal Power plant must complete');
 
-    // Place an isolated running station fixture > 44 tiles from UFO, or use the existing station if > 40 tiles away,
+    // Place a clean isolated running Coal Power Station fixture > 44 tiles from UFO (0,0),
     // then wall off r=2..38 around (0,0) so NO pole tier (even 32-tile Big electric pole) can bridge to Network 1.
-    const existingEngines = Array.from(engine.machines.values()).filter(
-      (m) => m.variantItemId === 'steam_engine'
-    );
-    let seAnchor = existingEngines[0];
-    assert.ok(seAnchor, 'Expected built Steam engines');
-
-    if (Math.hypot(seAnchor.gx, seAnchor.gz) <= 40) {
-      // Midpoint placement put the station right next to the UFO! Create a clean isolated station > 45 tiles away.
-      engine.freeBuildMode = true;
-      for (const m of Array.from(engine.machines.values())) {
-        engine.demolishAt(m.gx, m.gz);
-      }
-      const shores = findShorelinePumpCandidates(engine, new Set<string>(), 110)
-        .filter((s) => Math.hypot(s.gx, s.gz) >= 48)
-        .sort((a, b) => Math.hypot(a.gx, a.gz) - Math.hypot(b.gx, b.gz));
-      assert.ok(shores.length > 0, 'Seed 1593868273 must have a distant shoreline >= 48 tiles from UFO');
-      let placed = false;
-      for (const shore of shores) {
-        const offsets = [
-          { bx: shore.outTile.gx + 1, bz: shore.outTile.gz - 1 },
-          { bx: shore.outTile.gx - 3, bz: shore.outTile.gz - 1 },
-        ];
-        for (const { bx, bz } of offsets) {
+    engine.freeBuildMode = true;
+    const shores = findShorelinePumpCandidates(engine, new Set<string>(), 110)
+      .filter((s) => Math.hypot(s.gx, s.gz) >= 48)
+      .sort((a, b) => Math.hypot(a.gx, a.gz) - Math.hypot(b.gx, b.gz));
+    assert.ok(shores.length > 0, 'Seed 1593868273 must have a distant shoreline >= 48 tiles from UFO');
+    let seAnchor: ReturnType<typeof engine.getMachineAt> = undefined;
+    for (const shore of shores) {
+      const offsets = [
+        { bx: shore.outTile.gx + 1, bz: shore.outTile.gz - 1 },
+        { bx: shore.outTile.gx - 3, bz: shore.outTile.gz - 1 },
+      ];
+      for (const { bx, bz } of offsets) {
+        if (
+          Math.hypot(bx, bz) >= 44 &&
+          engine.canFootprintFit(bx, bz - 6, 4, 10, undefined, false, false)
+        ) {
           if (
-            Math.hypot(bx, bz) >= 44 &&
-            engine.canFootprintFit(bx, bz - 6, 4, 10, undefined, false, false)
+            engine.placeMachine('offshore_pump', shore.gx, shore.gz, shore.dir).ok &&
+            engine.placeMachine('pipe', shore.outTile.gx, shore.outTile.gz, 0).ok &&
+            engine.placeMachine('boiler', bx, bz, 0).ok &&
+            engine.placeMachine('steam_engine', bx, bz - 5, 0).ok &&
+            engine.placeMachine('burner_inserter', bx + 1, bz + 2, 0).ok &&
+            engine.placeMachine('small_electric_pole', bx + 3, bz - 3, 0).ok
           ) {
-            if (
-              engine.placeMachine('offshore_pump', shore.gx, shore.gz, shore.dir).ok &&
-              engine.placeMachine('pipe', shore.outTile.gx, shore.outTile.gz, 0).ok &&
-              engine.placeMachine('boiler', bx, bz, 0).ok &&
-              engine.placeMachine('steam_engine', bx, bz - 5, 0).ok &&
-              engine.placeMachine('burner_inserter', bx + 1, bz + 2, 0).ok &&
-              engine.placeMachine('small_electric_pole', bx + 3, bz - 3, 0).ok
-            ) {
-              engine.insertPocketFuelToGenerator(bx, bz, 10);
-              engine.step(0.5);
-              seAnchor = engine.getMachineAt(bx, bz - 5)!;
-              placed = true;
-              break;
-            }
+            engine.insertPocketFuelToGenerator(bx, bz, 10);
+            engine.step(0.5);
+            seAnchor = engine.getMachineAt(bx, bz - 5);
+            break;
           }
         }
-        if (placed) break;
       }
-      engine.freeBuildMode = false;
-      assert.equal(placed, true, 'Must place isolated distant station fixture > 44 tiles from UFO');
-    } else {
-      // Demolish all relay poles between station and UFO Landing Pad, keeping only local station poles
-      const toRemove: Array<{ gx: number; gz: number }> = [];
-      for (const m of engine.machines.values()) {
-        if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
-        if (Math.hypot(m.gx - seAnchor.gx, m.gz - seAnchor.gz) > 8) {
-          toRemove.push({ gx: m.gx, gz: m.gz });
-        }
-      }
-      for (const p of toRemove) {
-        engine.demolishAt(p.gx, p.gz);
+      if (seAnchor) break;
+    }
+    assert.ok(seAnchor, 'Must place isolated distant station fixture > 44 tiles from UFO');
+
+    // Wall off UFO Landing Pad (0,0) across r=2..38 so no pole tier (even 32-tile Big pole) can bridge to Network 1.
+    // Tile with 5x5 oil_refinery -> 3x3 assembling_machine_1 -> 1x1 wooden_chest gap fill to cover every dry tile
+    // using ~300 placements instead of ~5,800 individual 1x1 chests.
+    for (let gx = -38; gx <= 34; gx += 5) {
+      for (let gz = -38; gz <= 34; gz += 5) {
+        if (gx + 4 >= -1 && gx <= 1 && gz + 4 >= -1 && gz <= 1) continue;
+        engine.placeMachine('oil_refinery', gx, gz, 0);
       }
     }
-
-    // Wall off UFO Landing Pad (0,0) across r=2..38 so no pole tier (even 32-tile Big pole) can bridge to Network 1
-    engine.freeBuildMode = true;
+    for (let gx = -38; gx <= 36; gx += 3) {
+      for (let gz = -38; gz <= 36; gz += 3) {
+        if (gx + 2 >= -1 && gx <= 1 && gz + 2 >= -1 && gz <= 1) continue;
+        if (engine.getMachineAt(gx, gz)) continue;
+        engine.placeMachine('assembling_machine_1', gx, gz, 0);
+      }
+    }
     for (let gx = -38; gx <= 38; gx++) {
       for (let gz = -38; gz <= 38; gz++) {
         if (Math.abs(gx) <= 1 && Math.abs(gz) <= 1) continue;
