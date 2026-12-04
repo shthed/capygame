@@ -29,9 +29,9 @@ import {
   CAPYTORIO_ELEVATED_RAIL_Y,
   CAPYTORIO_GROUND_RAIL_Y,
   CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
-  getDir16GridStep,
   normalizeDir16,
 } from './CapytorioRailNetwork';
+import { dir16ToYaw, getRailPieceTemplate } from './CapytorioRailGeometry';
 import {
   buildCarGeometries,
   buildCargoWagonGeometries,
@@ -73,14 +73,14 @@ const BLOCK_DEBUG_COLORS: readonly number[] = [
   0xfb7185,
 ];
 
-const MAX_BLOCK_LINE_SEGMENTS = 2048;
+const MAX_BLOCK_LINE_SEGMENTS = 4096;
 const ORBITAL_HIDE_ALTITUDE = 420;
 const CULL_DIST_METERS = 420;
 const CULL_DIST_SQ = CULL_DIST_METERS * CULL_DIST_METERS;
 
-const CAP_TIES = 4096;
-const CAP_RAILS = 4096;
-const CAP_VIADUCTS = 1536;
+const CAP_TIES = 8192;
+const CAP_RAILS = 12288;
+const CAP_VIADUCTS = 4096;
 const CAP_RAMPS = 128;
 const CAP_SUPPORTS = 256;
 const CAP_STOPS = 128;
@@ -91,15 +91,16 @@ const CAP_VEHICLES = 32;
 const CAP_SPIDER_LEGS = 512; // 32 Spidertrons * 8 legs * 2 segments
 const CAP_SPIDER_JOINTS = 256; // 32 Spidertrons * 8 knees / 8 feet
 
-const CAP_PREVIEW_TIES = 512;
-const CAP_PREVIEW_STEELS = 1024;
-const CAP_PREVIEW_DECKS = 512;
+const CAP_PREVIEW_TIES = 1536;
+const CAP_PREVIEW_STEELS = 3072;
+const CAP_PREVIEW_DECKS = 1536;
 const CAP_PREVIEW_RAMPS = 32;
 const CAP_PREVIEW_SUPPORTS = 128;
+const CAP_BUILD_ARROWS = 64;
 
-const CAP_GHOST_TIES = 2048;
-const CAP_GHOST_STEELS = 4096;
-const CAP_GHOST_DECKS = 1024;
+const CAP_GHOST_TIES = 4096;
+const CAP_GHOST_STEELS = 8192;
+const CAP_GHOST_DECKS = 2048;
 const CAP_GHOST_RAMPS = 64;
 const CAP_GHOST_SUPPORTS = 256;
 
@@ -145,6 +146,31 @@ function createMultiSleeperGeometry(): THREE.BufferGeometry {
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
+}
+
+/**
+ * Builds a flat, crisp Factorio-style emerald green rail-planner chevron arrow pointing
+ * along local `-Z` (matching `dir16ToYaw(dir16)` forward orientation).
+ */
+function createBuildArrowGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  // Shape XY lies in XZ after rotateX(-PI/2): +Y in shape maps to -Z in world!
+  shape.moveTo(0, 1.75); // Forward tip (-Z)
+  shape.lineTo(1.18, 0.35);
+  shape.lineTo(0.48, 0.35);
+  shape.lineTo(0.48, -0.85);
+  shape.lineTo(-0.48, -0.85);
+  shape.lineTo(-0.48, 0.35);
+  shape.lineTo(-1.18, 0.35);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.16,
+    bevelEnabled: false,
+    curveSegments: 1,
+  });
+  geo.rotateX(-Math.PI * 0.5);
+  return geo;
 }
 
 function signalColorHex(color: CapytorioRailSignalColor): number {
@@ -216,6 +242,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly previewDeckInstanced: THREE.InstancedMesh;
   private readonly previewRampInstanced: THREE.InstancedMesh;
   private readonly previewSupportInstanced: THREE.InstancedMesh;
+  private readonly buildArrowInstanced: THREE.InstancedMesh;
 
   // Persistent committed blueprint rail ghost pools (rebuilt only on ghostRevision change)
   private readonly ghostTieInstanced: THREE.InstancedMesh;
@@ -451,7 +478,16 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       })
     );
 
-    // Shared 3-sleeper tie, steel bar, deck, ramp & support geometries
+    const buildArrowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+
+    // Shared 3-sleeper tie, steel bar, deck, ramp, support & build-arrow geometries
     const multiSleeperGeo = this.trackGeo(createMultiSleeperGeometry());
     const railBarGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 1.0));
     const viaductGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.55, 1.0));
@@ -461,6 +497,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const supportGeo = this.trackGeo(
       new THREE.CylinderGeometry(1.15, 1.55, CAPYTORIO_ELEVATED_RAIL_Y, 8)
     );
+    const buildArrowGeo = this.trackGeo(createBuildArrowGeometry());
 
     // --- Track Infrastructure InstancedMeshes ---
     this.tieInstanced = this.createPoolSharedGeo(multiSleeperGeo, woodTieMat, CAP_TIES, false, true);
@@ -579,6 +616,14 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       false,
       false
     );
+    this.buildArrowInstanced = this.createPoolSharedGeo(
+      buildArrowGeo,
+      buildArrowMat,
+      CAP_BUILD_ARROWS,
+      false,
+      false
+    );
+    this.buildArrowInstanced.renderOrder = 6;
 
     // --- Persistent Committed Blueprint Rail Ghost InstancedMeshes ---
     this.ghostTieInstanced = this.createPoolSharedGeo(
@@ -626,6 +671,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.previewDeckInstanced.setColorAt(0, _color);
     this.previewRampInstanced.setColorAt(0, _color);
     this.previewSupportInstanced.setColorAt(0, _color);
+    this.buildArrowInstanced.setColorAt(0, _color);
 
     // --- Signal Block Debug Line Overlay (Zero-Alloc Float32Array buffers) ---
     this.blockLinePositions = new Float32Array(MAX_BLOCK_LINE_SEGMENTS * 6);
@@ -680,7 +726,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.syncRailNetwork(railNetwork, camLocalX, camLocalZ, showSignalBlocks);
     this.syncPersistentGhosts(railNetwork);
     this.syncVehicles(vehicleSystem, camLocalX, camLocalZ);
-    this.syncPlannerPreview(plannerPreview, hoverGhost);
+    this.syncPlannerPreview(plannerPreview, hoverGhost, _timeSec);
   }
 
   public dispose(): void {
@@ -768,81 +814,91 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     let blockLineCount = 0;
 
     if (railNetwork) {
-      // 1. Rail segments (ground & elevated) in Capytorio local space
+      // 1. Rail segments (ground & elevated, straight + Factorio 2.1 radius-13 multi-slice curves)
       const segments = railNetwork.getAllSegments();
       for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
-        const outDir = seg.curveEndDir16 ?? seg.dir16;
-        const step = getDir16GridStep(outDir);
-        const x0 = seg.gx * CAPYTORIO_TILE_SIZE;
-        const z0 = seg.gz * CAPYTORIO_TILE_SIZE;
-        const x1 = (seg.gx + step.dgx) * CAPYTORIO_TILE_SIZE;
-        const z1 = (seg.gz + step.dgz) * CAPYTORIO_TILE_SIZE;
-        const dx = x1 - x0;
-        const dz = z1 - z0;
-        const len = Math.hypot(dx, dz);
-        if (len < 0.01) continue;
-
-        const yaw = Math.atan2(-dx, -dz);
-        const midX = (x0 + x1) * 0.5;
-        const midZ = (z0 + z1) * 0.5;
+        const tpl = getRailPieceTemplate(seg.dir16, seg.curveEndDir16);
         const y = seg.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+        const slices = tpl.slices;
+        const isCurve = slices.length > 1;
 
-        // Parallel steel rails (left & right gauge offset = 0.85 m)
-        const rightX = Math.cos(yaw) * 0.85;
-        const rightZ = -Math.sin(yaw) * 0.85;
+        for (let si = 0; si < slices.length; si++) {
+          const sl = slices[si];
+          const len = sl.lenTiles * CAPYTORIO_TILE_SIZE;
+          if (len < 0.01) continue;
 
-        if (railBarCount + 2 <= CAP_RAILS) {
-          _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
-          _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1, 1, len);
-          _dummy.updateMatrix();
-          this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+          const yaw = sl.yaw;
+          const midX = (seg.gx + sl.midRx) * CAPYTORIO_TILE_SIZE;
+          const midZ = (seg.gz + sl.midRz) * CAPYTORIO_TILE_SIZE;
 
-          _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
-          _dummy.updateMatrix();
-          this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+          // Parallel steel rails (left & right gauge offset = 0.85 m, slight overlap closes curve miters)
+          const rightX = Math.cos(yaw) * 0.85;
+          const rightZ = -Math.sin(yaw) * 0.85;
+          const railLen = isCurve ? len + 0.24 : len + 0.06;
+
+          if (railBarCount + 2 <= CAP_RAILS) {
+            _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1, 1, railLen);
+            _dummy.updateMatrix();
+            this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+
+            _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+            _dummy.updateMatrix();
+            this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+          }
+
+          // Radial 3-sleeper tie clusters spaced smoothly along straight and curved arcs
+          if (tieCount < CAP_TIES) {
+            const tieScaleZ = isCurve
+              ? Math.max(0.68, len / 2.65)
+              : Math.max(0.9, len / 2.5);
+            _dummy.position.set(midX, y, midZ);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1.35, 1, tieScaleZ);
+            _dummy.updateMatrix();
+            this.tieInstanced.setMatrixAt(tieCount++, _dummy.matrix);
+          }
+
+          // Continuous curved concrete viaduct deck beneath elevated segments
+          if (seg.elevated && viaductCount < CAP_VIADUCTS) {
+            _dummy.position.set(midX, y - 0.34, midZ);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1, 1, isCurve ? len + 0.72 : len + 0.6);
+            _dummy.updateMatrix();
+            this.viaductInstanced.setMatrixAt(viaductCount++, _dummy.matrix);
+          }
         }
 
-        // Crisp 3-sleeper tie clusters spaced along segment
-        if (tieCount < CAP_TIES) {
-          const tieScaleZ = Math.max(0.9, len / 2.5);
-          _dummy.position.set(midX, y, midZ);
-          _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1.35, 1, tieScaleZ);
-          _dummy.updateMatrix();
-          this.tieInstanced.setMatrixAt(tieCount++, _dummy.matrix);
-        }
-
-        // Concrete viaduct deck beneath elevated segments
-        if (seg.elevated && viaductCount < CAP_VIADUCTS) {
-          _dummy.position.set(midX, y - 0.34, midZ);
-          _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1, 1, len + 0.6);
-          _dummy.updateMatrix();
-          this.viaductInstanced.setMatrixAt(viaductCount++, _dummy.matrix);
-        }
-
-        // Signal block color debug overlay line
-        if (showSignalBlocks && blockLineCount < MAX_BLOCK_LINE_SEGMENTS) {
+        // Signal block color debug overlay line (follows exact curved polyline)
+        if (showSignalBlocks) {
+          const poly = tpl.polyRel;
+          const segCountPoly = tpl.samplePointCount - 1;
           const bid = Number.isFinite(seg.blockId) ? Math.trunc(seg.blockId!) : 0;
           const colorLen = BLOCK_DEBUG_COLORS.length;
           _color.setHex(BLOCK_DEBUG_COLORS[((bid % colorLen) + colorLen) % colorLen]);
-          const base = blockLineCount * 6;
-          this.blockLinePositions[base] = x0;
-          this.blockLinePositions[base + 1] = y + 0.45;
-          this.blockLinePositions[base + 2] = z0;
-          this.blockLinePositions[base + 3] = x1;
-          this.blockLinePositions[base + 4] = y + 0.45;
-          this.blockLinePositions[base + 5] = z1;
+          for (let pi = 0; pi < segCountPoly && blockLineCount < MAX_BLOCK_LINE_SEGMENTS; pi++) {
+            const ax = poly[pi * 2];
+            const az = poly[pi * 2 + 1];
+            const bx = poly[(pi + 1) * 2];
+            const bz = poly[(pi + 1) * 2 + 1];
+            const base = blockLineCount * 6;
+            this.blockLinePositions[base] = (seg.gx + ax) * CAPYTORIO_TILE_SIZE;
+            this.blockLinePositions[base + 1] = y + 0.45;
+            this.blockLinePositions[base + 2] = (seg.gz + az) * CAPYTORIO_TILE_SIZE;
+            this.blockLinePositions[base + 3] = (seg.gx + bx) * CAPYTORIO_TILE_SIZE;
+            this.blockLinePositions[base + 4] = y + 0.45;
+            this.blockLinePositions[base + 5] = (seg.gz + bz) * CAPYTORIO_TILE_SIZE;
 
-          this.blockLineColors[base] = _color.r;
-          this.blockLineColors[base + 1] = _color.g;
-          this.blockLineColors[base + 2] = _color.b;
-          this.blockLineColors[base + 3] = _color.r;
-          this.blockLineColors[base + 4] = _color.g;
-          this.blockLineColors[base + 5] = _color.b;
-          blockLineCount++;
+            this.blockLineColors[base] = _color.r;
+            this.blockLineColors[base + 1] = _color.g;
+            this.blockLineColors[base + 2] = _color.b;
+            this.blockLineColors[base + 3] = _color.r;
+            this.blockLineColors[base + 4] = _color.g;
+            this.blockLineColors[base + 5] = _color.b;
+            blockLineCount++;
+          }
         }
       }
 
@@ -910,7 +966,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
 
         const baseY = sig.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
-        const yaw = -sig.dir16 * (Math.PI / 8);
+        const yaw = dir16ToYaw(sig.dir16);
 
         _dummy.position.set(lx, baseY + 0.75, lz);
         _dummy.rotation.set(0, yaw, 0);
@@ -1030,51 +1086,55 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       const ghostRails = railNetwork.getAllGhostRails();
       for (let i = 0; i < ghostRails.length && gTieCount < CAP_GHOST_TIES; i++) {
         const p = ghostRails[i];
-        const outDir = p.curveEndDir16 ?? p.dir16;
-        const step = getDir16GridStep(outDir);
-        const x0 = p.gx * CAPYTORIO_TILE_SIZE;
-        const z0 = p.gz * CAPYTORIO_TILE_SIZE;
-        const x1 = (p.gx + step.dgx) * CAPYTORIO_TILE_SIZE;
-        const z1 = (p.gz + step.dgz) * CAPYTORIO_TILE_SIZE;
-        const dx = x1 - x0;
-        const dz = z1 - z0;
-        const len = Math.hypot(dx, dz);
-        if (len < 0.01) continue;
-
-        const yaw = Math.atan2(-dx, -dz);
-        const midX = (x0 + x1) * 0.5;
-        const midZ = (z0 + z1) * 0.5;
+        const tpl = getRailPieceTemplate(p.dir16, p.curveEndDir16);
         const y = p.elevated ? CAPYTORIO_ELEVATED_RAIL_Y + 0.06 : CAPYTORIO_GROUND_RAIL_Y + 0.06;
-        const rightX = Math.cos(yaw) * 0.85;
-        const rightZ = -Math.sin(yaw) * 0.85;
+        const slices = tpl.slices;
+        const isCurve = slices.length > 1;
 
-        // 3-sleeper ghost ties
-        _dummy.position.set(midX, y, midZ);
-        _dummy.rotation.set(0, yaw, 0);
-        _dummy.scale.set(1.35, 1, Math.max(0.9, len / 2.5));
-        _dummy.updateMatrix();
-        this.ghostTieInstanced.setMatrixAt(gTieCount++, _dummy.matrix);
+        for (let si = 0; si < slices.length && gTieCount < CAP_GHOST_TIES; si++) {
+          const sl = slices[si];
+          const len = sl.lenTiles * CAPYTORIO_TILE_SIZE;
+          if (len < 0.01) continue;
 
-        // Twin ghost steel rails
-        if (gSteelCount + 2 <= CAP_GHOST_STEELS) {
-          _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+          const yaw = sl.yaw;
+          const midX = (p.gx + sl.midRx) * CAPYTORIO_TILE_SIZE;
+          const midZ = (p.gz + sl.midRz) * CAPYTORIO_TILE_SIZE;
+          const rightX = Math.cos(yaw) * 0.85;
+          const rightZ = -Math.sin(yaw) * 0.85;
+          const railLen = isCurve ? len + 0.24 : len + 0.06;
+
+          // 3-sleeper ghost ties
+          _dummy.position.set(midX, y, midZ);
           _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1, 1, len);
+          _dummy.scale.set(
+            1.35,
+            1,
+            isCurve ? Math.max(0.68, len / 2.65) : Math.max(0.9, len / 2.5)
+          );
           _dummy.updateMatrix();
-          this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
+          this.ghostTieInstanced.setMatrixAt(gTieCount++, _dummy.matrix);
 
-          _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
-          _dummy.updateMatrix();
-          this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
-        }
+          // Twin ghost steel rails
+          if (gSteelCount + 2 <= CAP_GHOST_STEELS) {
+            _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1, 1, railLen);
+            _dummy.updateMatrix();
+            this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
 
-        // Elevated ghost deck
-        if (p.elevated && gDeckCount < CAP_GHOST_DECKS) {
-          _dummy.position.set(midX, y - 0.34, midZ);
-          _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1, 1, len + 0.4);
-          _dummy.updateMatrix();
-          this.ghostDeckInstanced.setMatrixAt(gDeckCount++, _dummy.matrix);
+            _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+            _dummy.updateMatrix();
+            this.ghostSteelInstanced.setMatrixAt(gSteelCount++, _dummy.matrix);
+          }
+
+          // Elevated ghost deck
+          if (p.elevated && gDeckCount < CAP_GHOST_DECKS) {
+            _dummy.position.set(midX, y - 0.34, midZ);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1, 1, isCurve ? len + 0.65 : len + 0.4);
+            _dummy.updateMatrix();
+            this.ghostDeckInstanced.setMatrixAt(gDeckCount++, _dummy.matrix);
+          }
         }
       }
 
@@ -1271,61 +1331,67 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     dir16: number,
     elevated: boolean,
     colorHex: number,
-    counts: { tie: number; steel: number; deck: number }
+    counts: { tie: number; steel: number; deck: number },
+    curveEndDir16?: number
   ): void {
-    const step = getDir16GridStep(dir16);
-    const x0 = gx * CAPYTORIO_TILE_SIZE;
-    const z0 = gz * CAPYTORIO_TILE_SIZE;
-    const x1 = (gx + step.dgx) * CAPYTORIO_TILE_SIZE;
-    const z1 = (gz + step.dgz) * CAPYTORIO_TILE_SIZE;
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.01) return;
-
-    const yaw = Math.atan2(-dx, -dz);
-    const midX = (x0 + x1) * 0.5;
-    const midZ = (z0 + z1) * 0.5;
+    const tpl = getRailPieceTemplate(dir16, curveEndDir16);
     const y = elevated ? CAPYTORIO_ELEVATED_RAIL_Y + 0.1 : CAPYTORIO_GROUND_RAIL_Y + 0.1;
-    const rightX = Math.cos(yaw) * 0.85;
-    const rightZ = -Math.sin(yaw) * 0.85;
+    const slices = tpl.slices;
+    const isCurve = slices.length > 1;
 
     _color.setHex(colorHex);
 
-    if (counts.tie < CAP_PREVIEW_TIES) {
-      _dummy.position.set(midX, y, midZ);
-      _dummy.rotation.set(0, yaw, 0);
-      _dummy.scale.set(1.35, 1, Math.max(0.9, len / 2.5));
-      _dummy.updateMatrix();
-      this.previewTieInstanced.setMatrixAt(counts.tie, _dummy.matrix);
-      this.previewTieInstanced.setColorAt(counts.tie, _color);
-      counts.tie++;
-    }
+    for (let si = 0; si < slices.length; si++) {
+      const sl = slices[si];
+      const len = sl.lenTiles * CAPYTORIO_TILE_SIZE;
+      if (len < 0.01) continue;
 
-    if (counts.steel + 2 <= CAP_PREVIEW_STEELS) {
-      _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
-      _dummy.rotation.set(0, yaw, 0);
-      _dummy.scale.set(1, 1, len);
-      _dummy.updateMatrix();
-      this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
-      this.previewSteelInstanced.setColorAt(counts.steel, _color);
-      counts.steel++;
+      const yaw = sl.yaw;
+      const midX = (gx + sl.midRx) * CAPYTORIO_TILE_SIZE;
+      const midZ = (gz + sl.midRz) * CAPYTORIO_TILE_SIZE;
+      const rightX = Math.cos(yaw) * 0.85;
+      const rightZ = -Math.sin(yaw) * 0.85;
+      const railLen = isCurve ? len + 0.24 : len + 0.06;
 
-      _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
-      _dummy.updateMatrix();
-      this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
-      this.previewSteelInstanced.setColorAt(counts.steel, _color);
-      counts.steel++;
-    }
+      if (counts.tie < CAP_PREVIEW_TIES) {
+        _dummy.position.set(midX, y, midZ);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(
+          1.35,
+          1,
+          isCurve ? Math.max(0.68, len / 2.65) : Math.max(0.9, len / 2.5)
+        );
+        _dummy.updateMatrix();
+        this.previewTieInstanced.setMatrixAt(counts.tie, _dummy.matrix);
+        this.previewTieInstanced.setColorAt(counts.tie, _color);
+        counts.tie++;
+      }
 
-    if (elevated && counts.deck < CAP_PREVIEW_DECKS) {
-      _dummy.position.set(midX, y - 0.34, midZ);
-      _dummy.rotation.set(0, yaw, 0);
-      _dummy.scale.set(1, 1, len + 0.4);
-      _dummy.updateMatrix();
-      this.previewDeckInstanced.setMatrixAt(counts.deck, _dummy.matrix);
-      this.previewDeckInstanced.setColorAt(counts.deck, _color);
-      counts.deck++;
+      if (counts.steel + 2 <= CAP_PREVIEW_STEELS) {
+        _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, railLen);
+        _dummy.updateMatrix();
+        this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
+        this.previewSteelInstanced.setColorAt(counts.steel, _color);
+        counts.steel++;
+
+        _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+        _dummy.updateMatrix();
+        this.previewSteelInstanced.setMatrixAt(counts.steel, _dummy.matrix);
+        this.previewSteelInstanced.setColorAt(counts.steel, _color);
+        counts.steel++;
+      }
+
+      if (elevated && counts.deck < CAP_PREVIEW_DECKS) {
+        _dummy.position.set(midX, y - 0.34, midZ);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, isCurve ? len + 0.65 : len + 0.4);
+        _dummy.updateMatrix();
+        this.previewDeckInstanced.setMatrixAt(counts.deck, _dummy.matrix);
+        this.previewDeckInstanced.setColorAt(counts.deck, _color);
+        counts.deck++;
+      }
     }
   }
 
@@ -1333,7 +1399,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
   private syncPlannerPreview(
     preview: CapytorioRailPlannerPreview | null,
-    hoverGhost: CapytorioRailHoverGhost | null
+    hoverGhost: CapytorioRailHoverGhost | null,
+    timeSec: number
   ): void {
     const counts = this.previewCountsScratch;
     counts.tie = 0;
@@ -1341,6 +1408,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     counts.deck = 0;
     let pRampCount = 0;
     let pSupportCount = 0;
+    let arrowCount = 0;
 
     if (preview) {
       const tintHex = !preview.valid
@@ -1357,10 +1425,11 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.pushPreviewRailPiece(
             p.gx,
             p.gz,
-            p.curveEndDir16 ?? p.dir16,
+            p.dir16,
             p.elevated,
             tintHex,
-            counts
+            counts,
+            p.curveEndDir16
           );
         }
       } else if (!preview.valid && preview.endGx !== undefined && preview.endGz !== undefined) {
@@ -1381,7 +1450,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           hoverGhost.dir16,
           hoverGhost.elevated,
           tintHex,
-          counts
+          counts,
+          hoverGhost.curveEndDir16
         );
       }
 
@@ -1425,15 +1495,66 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         pSupportCount++;
       }
     } else if (hoverGhost) {
-      // Rail tool equipped without active drag -> crisp cyan 3-sleeper translucent hover ghost (PR #69)
+      // Rail tool equipped without active drag -> crisp cyan 3-sleeper translucent hover ghost
       this.pushPreviewRailPiece(
         hoverGhost.gx,
         hoverGhost.gz,
         hoverGhost.dir16,
         hoverGhost.elevated,
         0x38bdf8,
-        counts
+        counts,
+        hoverGhost.curveEndDir16
       );
+    }
+
+    // Factorio-style pulsing emerald green build arrows on open rail ends & active planner anchor
+    if (hoverGhost) {
+      const pulse = 1.0 + 0.08 * Math.sin(timeSec * 5.2);
+      const bob = 0.08 * Math.sin(timeSec * 5.2);
+      const arrows = hoverGhost.buildArrows;
+      const hoveredIdx = hoverGhost.hoveredArrowIndex ?? -1;
+      if (arrows && arrows.length > 0 && !hoverGhost.activeAnchor) {
+        for (let ai = 0; ai < arrows.length && arrowCount < CAP_BUILD_ARROWS; ai++) {
+          const arrow = arrows[ai];
+          const isHovered = ai === hoveredIdx;
+          const yBase = arrow.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+          const yaw = dir16ToYaw(arrow.dir16);
+          // Offset arrow slightly outward from the open rail port along its heading
+          const fwdX = -Math.sin(yaw);
+          const fwdZ = -Math.cos(yaw);
+          const scale = isHovered ? 1.24 * pulse : 0.96 * pulse;
+          _dummy.position.set(
+            arrow.gx * CAPYTORIO_TILE_SIZE + fwdX * 1.45,
+            yBase + 0.42 + bob,
+            arrow.gz * CAPYTORIO_TILE_SIZE + fwdZ * 1.45
+          );
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(scale, 1, scale);
+          _dummy.updateMatrix();
+          this.buildArrowInstanced.setMatrixAt(arrowCount, _dummy.matrix);
+          _color.setHex(isHovered ? 0x86efac : 0x22c55e);
+          this.buildArrowInstanced.setColorAt(arrowCount, _color);
+          arrowCount++;
+        }
+      }
+      if (hoverGhost.activeAnchor && arrowCount < CAP_BUILD_ARROWS) {
+        const anc = hoverGhost.activeAnchor;
+        const yBase = anc.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+        const yaw = dir16ToYaw(anc.dir16);
+        const scale = 1.18 * pulse;
+        _dummy.position.set(
+          anc.gx * CAPYTORIO_TILE_SIZE,
+          yBase + 0.48 + bob,
+          anc.gz * CAPYTORIO_TILE_SIZE
+        );
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(scale, 1, scale);
+        _dummy.updateMatrix();
+        this.buildArrowInstanced.setMatrixAt(arrowCount, _dummy.matrix);
+        _color.setHex(0x4ade80);
+        this.buildArrowInstanced.setColorAt(arrowCount, _color);
+        arrowCount++;
+      }
     }
 
     this.commitInstancedCount(this.previewTieInstanced, counts.tie, true);
@@ -1441,6 +1562,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.previewDeckInstanced, counts.deck, true);
     this.commitInstancedCount(this.previewRampInstanced, pRampCount, true);
     this.commitInstancedCount(this.previewSupportInstanced, pSupportCount, true);
+    this.commitInstancedCount(this.buildArrowInstanced, arrowCount, true);
   }
 
   private commitInstancedCount(

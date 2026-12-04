@@ -6269,11 +6269,56 @@ export class Capytorio3DRenderer {
       const isRailHoverTool =
         engine.selectedTool === 'rail' && engine.clipboardToolState === 'off';
       if (isRailHoverTool) {
-        _railHoverGhostScratch.gx = Math.round(engine.hoveredGx / 2) * 2;
-        _railHoverGhostScratch.gz = Math.round(engine.hoveredGz / 2) * 2;
-        _railHoverGhostScratch.dir16 = engine.railDir16;
-        _railHoverGhostScratch.elevated =
+        const hoverElevated =
           engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
+        if (engine.railPlanner && engine.railNetwork) {
+          const snapped = engine.railPlanner.snapSinglePiece(
+            engine.hoveredGx,
+            engine.hoveredGz,
+            engine.railDir16,
+            hoverElevated,
+            engine.railNetwork
+          );
+          _railHoverGhostScratch.gx = snapped.gx;
+          _railHoverGhostScratch.gz = snapped.gz;
+          _railHoverGhostScratch.dir16 = snapped.dir16;
+          _railHoverGhostScratch.elevated = snapped.elevated;
+          _railHoverGhostScratch.kind = snapped.kind;
+          _railHoverGhostScratch.curveEndDir16 = snapped.curveEndDir16;
+        } else {
+          _railHoverGhostScratch.gx = Math.round(engine.hoveredGx / 2) * 2;
+          _railHoverGhostScratch.gz = Math.round(engine.hoveredGz / 2) * 2;
+          _railHoverGhostScratch.dir16 = engine.railDir16;
+          _railHoverGhostScratch.elevated = hoverElevated;
+          _railHoverGhostScratch.kind = undefined;
+          _railHoverGhostScratch.curveEndDir16 = undefined;
+        }
+        if (engine.railNetwork) {
+          const arrows = engine.railNetwork.getBuildArrowsNear(
+            engine.hoveredGx,
+            engine.hoveredGz,
+            hoverElevated,
+            9.5
+          );
+          _railHoverGhostScratch.buildArrows = arrows;
+          let hoveredIdx = -1;
+          let bestDSq = 3.2 * 3.2;
+          for (let ai = 0; ai < arrows.length; ai++) {
+            const a = arrows[ai];
+            const dSq =
+              (a.gx - engine.hoveredGx) * (a.gx - engine.hoveredGx) +
+              (a.gz - engine.hoveredGz) * (a.gz - engine.hoveredGz);
+            if (dSq <= bestDSq) {
+              bestDSq = dSq;
+              hoveredIdx = ai;
+            }
+          }
+          _railHoverGhostScratch.hoveredArrowIndex = hoveredIdx;
+        } else {
+          _railHoverGhostScratch.buildArrows = undefined;
+          _railHoverGhostScratch.hoveredArrowIndex = -1;
+        }
+        _railHoverGhostScratch.activeAnchor = engine.activeRailPlannerAnchor;
       }
       this.railRenderer.sync(
         engine.railNetwork,

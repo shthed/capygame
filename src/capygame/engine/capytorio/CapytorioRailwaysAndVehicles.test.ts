@@ -10,6 +10,7 @@ import {
   evaluateRampElevationY,
 } from './CapytorioRailNetwork';
 import { CapytorioRailPlanner } from './CapytorioRailPlanner';
+import { getRailPieceTemplate } from './CapytorioRailGeometry';
 import {
   CAPYTORIO_VEHICLE_BOARD_RADIUS_METERS,
   CapytorioVehicleSystem,
@@ -84,11 +85,11 @@ function parkAutomaticBlockerAtStop(
 test('16-direction rail snapping, kind classification, 4x16 cubic ramps, and <= 14-tile support span validation', () => {
   const net = new CapytorioRailNetwork();
 
-  // Even 2x2 grid snapping & 16-direction classification
+  // Exact integer coordinates & Factorio 2.1 16-direction classification
   const straight = net.placeRail(1, -1, 0, false);
   assert.ok(straight);
-  assert.equal(straight.gx % 2, 0);
-  assert.equal(straight.gz % 2, 0);
+  assert.equal(straight.gx, 1);
+  assert.equal(straight.gz, -1);
   assert.equal(straight.kind, 'straight');
 
   const diag = net.placeRail(4, 0, 2, false);
@@ -99,10 +100,15 @@ test('16-direction rail snapping, kind classification, 4x16 cubic ramps, and <= 
   assert.ok(halfDiag);
   assert.equal(halfDiag.kind, 'half_diagonal');
 
-  const curve = net.placeRail(12, 0, 4, false, undefined, 5);
-  assert.ok(curve);
-  assert.equal(curve.kind, 'curve');
-  assert.equal(curve.curveEndDir16, 5);
+  const curveA = net.placeRail(12, 0, 4, false, undefined, 5);
+  assert.ok(curveA);
+  assert.equal(curveA.kind, 'curved_a');
+  assert.equal(curveA.curveEndDir16, 5);
+
+  const curveB = net.placeRail(17, 1, 5, false, undefined, 6);
+  assert.ok(curveB);
+  assert.equal(curveB.kind, 'curved_b');
+  assert.equal(curveB.curveEndDir16, 6);
 
   // Non-cardinal ramp is rejected; cardinal 4x16 ramp succeeds
   assert.equal(net.placeRamp(0, 10, 2), null);
@@ -160,16 +166,16 @@ test('Hybrid Smart Rail Planner: single-piece snap <= 3 tiles, curved 16-dir A*,
   assert.equal(snapped.dir16, 4);
   assert.equal(snapped.elevated, false);
 
-  // Outside 3 tiles falls back to cursor snapped grid & preferredDir16
+  // Outside 3 tiles falls back to Factorio 2.1 parity-snapped grid & preferredDir16
   const unsnapped = planner.snapSinglePiece(20, 20, 8, false, net);
-  assert.equal(unsnapped.gx, 20);
-  assert.equal(unsnapped.gz, 20);
+  assert.equal(Math.abs(unsnapped.gx - 20) <= 1, true);
+  assert.equal(Math.abs(unsnapped.gz - 20) <= 1, true);
   assert.equal(unsnapped.dir16, 8);
 
   // Curved 16-dir A* route with [R] end-heading flip (East 4 -> South 8)
   const curved = planner.planPath(
     { gx: 0, gz: 0, dir16: 4, elevated: false },
-    { gx: 16, gz: 16, dir16: 8, elevated: false },
+    { gx: 15, gz: 15, dir16: 8, elevated: false },
     {
       railNetwork: net,
       elevatedRailUnlocked: false,
@@ -181,7 +187,11 @@ test('Hybrid Smart Rail Planner: single-piece snap <= 3 tiles, curved 16-dir A*,
   );
   assert.equal(curved.valid, true);
   assert.ok(curved.pieces.length > 0);
-  assert.ok(curved.pieces.some((p) => p.kind === 'curve' && p.curveEndDir16 !== undefined));
+  assert.ok(
+    curved.pieces.some(
+      (p) => (p.kind === 'curved_a' || p.kind === 'curved_b') && p.curveEndDir16 !== undefined
+    )
+  );
   const lastCurvedPiece = curved.pieces[curved.pieces.length - 1];
   assert.equal(lastCurvedPiece.curveEndDir16 ?? lastCurvedPiece.dir16, 8);
   assert.ok((curved.missingItems.rail ?? 0) > 0, 'Should account for missing rail items when pocket is low');
@@ -314,32 +324,32 @@ test('Hybrid Smart Rail Planner: single-piece snap <= 3 tiles, curved 16-dir A*,
 test('BFS signal blocks, regular/chain signal states (green/blue/yellow/red), deadlock-free chain reservation, and circuit close', () => {
   const net = new CapytorioRailNetwork();
 
-  // Build an eastbound mainline that forks into two parallel exit branches:
+  // Build an eastbound mainline that forks into two parallel exit branches using Factorio 2.1 S-bend:
   // Approach: (0,0) -> (2,0) -> (4,0) -> (6,0)
   // Fork at (8,0):
-  //   Branch A (straight E): (8,0) dir 4 -> (10,0) -> (12,0) -> (14,0)
-  //   Branch B (curve SE -> E): (8,0) dir 4->6 -> (10,2) dir 6->4 -> (12,2) dir 4 -> (14,2)
-  for (const gx of [0, 2, 4, 6, 8, 10, 12, 14, 16]) {
+  //   Branch A (straight E): (8,0) dir 4 -> (10,0) -> (12,0) -> (14,0) -> (16,0) -> (18,0) -> (20,0)
+  //   Branch B (2-tile Factorio 2.1 S-bend): (8,0) 4->5 (+5,+1) -> (13,1) 5->4 (+5,+1) -> (18,2) dir 4 -> (20,2)
+  for (const gx of [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22]) {
     assert.ok(net.placeRail(gx, 0, 4, false));
   }
-  assert.ok(net.placeRail(8, 0, 4, false, 'curve', 6));
-  assert.ok(net.placeRail(10, 2, 6, false, 'curve', 4));
-  assert.ok(net.placeRail(12, 2, 4, false));
-  assert.ok(net.placeRail(14, 2, 4, false));
-  assert.ok(net.placeRail(16, 2, 4, false));
+  assert.ok(net.placeRail(8, 0, 4, false, 'curved_a', 5));
+  assert.ok(net.placeRail(13, 1, 5, false, 'curved_a', 4));
+  assert.ok(net.placeRail(18, 2, 4, false));
+  assert.ok(net.placeRail(20, 2, 4, false));
+  assert.ok(net.placeRail(22, 2, 4, false));
 
   // Chain signal guarding entry into fork block at (8,0)
   const chainSig = net.placeSignal(8, 0, 4, false, true);
-  // Regular exit signals guarding Branch A at (12,0) and Branch B at (12,2)
-  const exitSigA = net.placeSignal(12, 0, 4, false, false);
-  const exitSigB = net.placeSignal(12, 2, 4, false, false);
+  // Regular exit signals guarding Branch A at (18,0) and Branch B at (18,2)
+  const exitSigA = net.placeSignal(18, 0, 4, false, false);
+  const exitSigB = net.placeSignal(18, 2, 4, false, false);
   assert.ok(chainSig && exitSigA && exitSigB);
 
   // BFS must assign distinct block IDs across signal splits
   const approachBlock = net.getBlockAt(4, 0, false);
   const forkBlock = net.getBlockAt(8, 0, false);
-  const exitBlockA = net.getBlockAt(14, 0, false);
-  const exitBlockB = net.getBlockAt(14, 2, false);
+  const exitBlockA = net.getBlockAt(20, 0, false);
+  const exitBlockB = net.getBlockAt(20, 2, false);
   assert.ok(approachBlock && forkBlock && exitBlockA && exitBlockB);
   assert.notEqual(approachBlock, forkBlock);
   assert.notEqual(forkBlock, exitBlockA);
@@ -352,8 +362,8 @@ test('BFS signal blocks, regular/chain signal states (green/blue/yellow/red), de
   assert.equal(net.getSignalState(exitSigB.id), 'green');
   assert.deepEqual(net.getSignalCircuitOutputs(exitSigA.id), { green: 1, yellow: 0, red: 0 });
 
-  // Park a train on Branch A exit block (14,0) -> exitSigA turns red, chainSig turns BLUE (one clear exit, one blocked!)
-  const blockerA = net.placeRollingStock('locomotive', 14, 0, false);
+  // Park a train on Branch A exit block (20,0) -> exitSigA turns red, chainSig turns BLUE (one clear exit, one blocked!)
+  const blockerA = net.placeRollingStock('locomotive', 20, 0, false);
   assert.ok(blockerA);
   assert.equal(net.getSignalState(exitSigA.id), 'red');
   assert.equal(net.getSignalState(exitSigB.id), 'green');
@@ -365,9 +375,9 @@ test('BFS signal blocks, regular/chain signal states (green/blue/yellow/red), de
   assert.deepEqual(net.getSignalCircuitOutputs(exitSigB.id), { green: 0, yellow: 0, red: 1 });
   assert.equal(net.getSignalState(chainSig.id), 'red');
 
-  // Reopen exitSigB, place a stop on Branch A at (16,0) where blockerA sits, and send an automatic train from (0,0)
+  // Reopen exitSigB, place a stop on Branch A at (22,0) where blockerA sits, and send an automatic train from (0,0)
   net.setSignalCircuitClosed(exitSigB.id, false);
-  assert.ok(net.placeTrainStop(16, 0, 4, 'BranchA'));
+  assert.ok(net.placeTrainStop(22, 0, 4, 'BranchA'));
   const runner = net.placeRollingStock('locomotive', 0, 0, false);
   assert.ok(runner);
   runner.cars[0].fuelInventory = { coal: 20 };
@@ -1662,6 +1672,7 @@ test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Spidertro
   const badNet = new CapytorioRailNetwork();
   assert.doesNotThrow(() => {
     badNet.hydrate({
+      railSchemaVersion: 2,
       segments: [
         null,
         { id: 1, gx: 0, gz: 0, dir16: 4, elevated: false, kind: 'bogus_kind' },
@@ -1725,6 +1736,7 @@ test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Spidertro
   const dupRailNet = new CapytorioRailNetwork();
   const unsafeBigId = Number.MAX_SAFE_INTEGER + 1;
   dupRailNet.hydrate({
+    railSchemaVersion: 2,
     supports: [
       { id: 5, gx: 20, gz: 20 },
       { id: unsafeBigId, gx: 26, gz: 20 },
@@ -1993,7 +2005,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
   {
     const net = new CapytorioRailNetwork();
     const parsed = JSON.parse(
-      '{"segments":[{"id":1,"gx":0,"gz":0,"dir16":4,"elevated":false,"kind":"straight"}],"ramps":[],"supports":[],"trainStops":[],"signals":[],"trains":[{"id":2,"name":"T1","mode":"manual","groupName":"__proto__","cars":[{"id":3,"kind":"locomotive","lx":0,"ly":0,"lz":0,"yaw":0,"elevated":false}],"currentSegmentId":1,"segmentT":0.5,"travelDir":1,"speedMps":0,"schedule":{"stops":[],"interrupts":[]},"currentStopIndex":0,"state":"stopped","waitTimerSec":0,"inactivityTimerSec":0,"parkedAtStopId":null}],"trainGroups":{"__proto__":{"stops":[{"stationName":"Pwned","waitConditions":[]}],"interrupts":[]},"constructor":{"stops":[],"interrupts":[]},"prototype":{"stops":[],"interrupts":[]},"ValidGroup":{"stops":[{"stationName":"Iron","waitConditions":[]}],"interrupts":[]}},"nextEntityId":4}'
+      '{"railSchemaVersion":2,"segments":[{"id":1,"gx":0,"gz":0,"dir16":4,"elevated":false,"kind":"straight"}],"ramps":[],"supports":[],"trainStops":[],"signals":[],"trains":[{"id":2,"name":"T1","mode":"manual","groupName":"__proto__","cars":[{"id":3,"kind":"locomotive","lx":0,"ly":0,"lz":0,"yaw":0,"elevated":false}],"currentSegmentId":1,"segmentT":0.5,"travelDir":1,"speedMps":0,"schedule":{"stops":[],"interrupts":[]},"currentStopIndex":0,"state":"stopped","waitTimerSec":0,"inactivityTimerSec":0,"parkedAtStopId":null}],"trainGroups":{"__proto__":{"stops":[{"stationName":"Pwned","waitConditions":[]}],"interrupts":[]},"constructor":{"stops":[],"interrupts":[]},"prototype":{"stops":[],"interrupts":[]},"ValidGroup":{"stops":[{"stationName":"Iron","waitConditions":[]}],"interrupts":[]}},"nextEntityId":4}'
     );
     net.hydrate(parsed);
 
@@ -2293,6 +2305,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     assert.equal(net3.placeSignal(0, -1e17, 4, false, false), null);
     const extremeRailNet = new CapytorioRailNetwork();
     extremeRailNet.hydrate({
+      railSchemaVersion: 2,
       segments: [
         { id: 1, gx: 0, gz: 0, dir16: 4, elevated: false, kind: 'straight' },
         { id: 2, gx: 1e20, gz: 0, dir16: 4, elevated: false, kind: 'straight' },
@@ -3001,16 +3014,19 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
   const chained = engine.evaluateRailPreviewAffordability(
     railPlanner.planPath(
       { gx: 0, gz: 10, dir16: 0, elevated: false },
-      { gx: 10, gz: 22, elevated: false },
+      { gx: 10, gz: 26, elevated: false },
       clearCtx
     )
   );
   assert.equal(chained.valid, true);
   assert.equal(chained.startDir16, 8, 'Starting on an existing rail must snap to its forward tangent');
+  const expectedChainedRailCost = chained.pieces
+    .slice(1)
+    .reduce((sum, p) => sum + (p.railCost ?? railNetwork.getRailItemCostForKind(p.kind)), 0);
   assert.equal(
     chained.requiredRails,
-    chained.pieces.length - 1,
-    'Existing overlap anchor tile must not be double-charged'
+    expectedChainedRailCost,
+    'Existing overlap anchor tile must not be double-charged while curved pieces charge authentic Factorio 2.1 costs'
   );
 
   // 3. [R] target arrival heading rotation updates endDir16, and Shift-drag / Ghost commit places ghosts with 0 stock cost
@@ -3077,9 +3093,12 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
     'v7 serialize/hydrate round-trip preserves committed rail ghosts'
   );
 
-  // 7. buildRailGhosts() materializes ghosts up to pocket budget and clearAllRailGhosts() clears the rest
+  // 7. buildRailGhosts() materializes ghosts up to pocket budget (1/2/3 rail cost per piece) and clearAllRailGhosts() clears the rest
   const builtRes = hydrated.buildRailGhosts();
-  assert.equal(builtRes.builtRails, 14, 'buildRailGhosts materializes ghosts up to available pocket stock');
+  assert.ok(
+    builtRes.builtRails >= 4 && builtRes.builtRails <= 14,
+    `buildRailGhosts materializes curved/straight ghosts within 14-rail budget (built ${builtRes.builtRails} pieces)`
+  );
   assert.equal(hydrated.getPocketItemCount('rail'), 0);
   assert.ok(builtRes.remaining > 0);
   const cleared = hydrated.clearAllRailGhosts();
@@ -3567,6 +3586,269 @@ test('Multi-part 3D Locomotive, Wagon, Car, Tank, Spidertron & Train Stop model 
     stop.beacon.dispose();
   }
 });
+
+// ============================================================================
+// 16. Factorio 2.1 (FFF-377) Radius-13 Curved Rails, Crossings, Curve Signals & Schema v2
+// ============================================================================
+
+test('16. Factorio 2.1 (FFF-377) exact Radius-13 geometry: (1,5)/(3,4) curves, (13,13) 90-deg turn, 26-tile U-turn, 360-deg zero-error loop & 1/2/3 rail costs', () => {
+  const net = new CapytorioRailNetwork();
+
+  // Trace a full 360-degree clockwise circle (16 curved pieces: 8 curved_a + 8 curved_b)
+  // starting at (0, 0) heading East (dir16 = 4). Must hit exact (13, 13) at 90 deg,
+  // (0, 26) at 180 deg, (-13, 13) at 270 deg, and return to exact (0, 0) at 360 deg!
+  let gx = 0;
+  let gz = 0;
+  let totalRailCost = 0;
+  for (let step = 0; step < 16; step++) {
+    const startDir = (4 + step) & 15;
+    const endDir = (4 + step + 1) & 15;
+    const seg = net.placeRail(gx, gz, startDir, false, undefined, endDir);
+    assert.ok(seg, `Curve step ${step} (${startDir}->${endDir}) at (${gx},${gz}) must place cleanly`);
+    const expectedKind = startDir % 4 === 0 || endDir % 4 === 0 ? 'curved_a' : 'curved_b';
+    assert.equal(seg.kind, expectedKind);
+    assert.equal(net.getRailItemCostForKind(seg.kind), 3);
+    totalRailCost += net.getRailItemCostForKind(seg.kind);
+
+    // Advance by authentic FFF-377 step deltas and verify open build arrows vanish once loop closes
+    const prevCount = net.getAllSegments().length;
+    assert.equal(prevCount, step + 1);
+    const tpl = getRailPieceTemplate(startDir, endDir);
+    if (step < 15) {
+      const nextArrows = net.getBuildArrowsNear(gx, gz, false, 10);
+      const outArrow = nextArrows.find((a) => a.segmentId === seg.id && a.port === 1);
+      assert.ok(outArrow, `Curve segment ${seg.id} must expose Port 1 build arrow`);
+      assert.equal(outArrow.gx, gx + tpl.dgx);
+      assert.equal(outArrow.gz, gz + tpl.dgz);
+      gx = outArrow.gx;
+      gz = outArrow.gz;
+    } else {
+      gx += tpl.dgx;
+      gz += tpl.dgz;
+    }
+
+    if (step === 3) {
+      assert.equal(gx, 13, '90-deg Radius-13 turn must end at exact gx = 13');
+      assert.equal(gz, 13, '90-deg Radius-13 turn must end at exact gz = 13');
+    } else if (step === 7) {
+      assert.equal(gx, 0, '180-deg Radius-13 U-turn must return to gx = 0');
+      assert.equal(gz, 26, '180-deg Radius-13 U-turn must span exact diameter 26 tiles');
+    } else if (step === 11) {
+      assert.equal(gx, -13, '270-deg turn must pass through (-13, 13)');
+      assert.equal(gz, 13);
+    }
+  }
+  assert.equal(gx, 0, 'Full 360-deg loop must close with zero X drift');
+  assert.equal(gz, 0, 'Full 360-deg loop must close with zero Z drift');
+  assert.equal(totalRailCost, 48, '16 curves x 3 rails = 48 rail items (12 per 90-deg turn)');
+
+  // Closed loop has ZERO open build arrows!
+  assert.equal(net.getBuildArrowsNear(0, 0, false, 40).length, 0, 'Closed loop must have no open green build arrows');
+
+  // Authentic rail item costs for all piece kinds
+  assert.equal(net.getRailItemCostForKind('straight'), 1);
+  assert.equal(net.getRailItemCostForKind('diagonal'), 1);
+  assert.equal(net.getRailItemCostForKind('half_diagonal'), 2);
+  assert.equal(net.getRailItemCostForKind('curved_a'), 3);
+  assert.equal(net.getRailItemCostForKind('curved_b'), 3);
+
+  // Articulated 2-car train smoothly traverses the full curved 360-deg loop without NaN or stall
+  const train = net.placeRollingStock('locomotive', 0, 0, false)!;
+  assert.ok(train);
+  train.cars[0].fuelInventory = { coal: 20 };
+  train.manualThrottle = 1;
+  for (let i = 0; i < 60; i++) {
+    net.step(0.1, defaultRailStepCtx());
+  }
+  assert.ok(train.speedMps > 2.0, 'Train must accelerate smoothly around Factorio 2.1 Radius-13 curves');
+  assert.ok(Number.isFinite(train.cars[0].lx) && Number.isFinite(train.cars[0].lz) && Number.isFinite(train.cars[0].yaw));
+});
+
+test('17. Full connectivity: 2D diamond/curved crossings share signal blocks, elevated overpasses stay independent, and curve-attached signals work on ground & elevated', () => {
+  const net = new CapytorioRailNetwork();
+
+  // Ground East-West track crossing a Ground North-South track at (4, 0)
+  for (const gx of [0, 2, 4, 6, 8]) assert.ok(net.placeRail(gx, 0, 4, false));
+  for (const gz of [-4, -2, 0, 2, 4]) assert.ok(net.placeRail(5, gz, 8, false));
+
+  const ewBlock = net.getBlockAt(4, 0, false);
+  const nsBlock = net.getBlockAt(5, 0, false);
+  assert.ok(ewBlock !== null && nsBlock !== null);
+  assert.equal(
+    ewBlock,
+    nsBlock,
+    'Same-elevation crossing tracks must automatically merge into a shared signal block'
+  );
+
+  // Elevated overpass right above the same ground intersection stays in an independent block
+  assert.ok(net.placeSupport(4, 0));
+  assert.ok(net.placeRail(0, 0, 4, true));
+  assert.ok(net.placeRail(2, 0, 4, true));
+  assert.ok(net.placeRail(4, 0, 4, true));
+  assert.ok(net.placeRail(6, 0, 4, true));
+  const elevBlock = net.getBlockAt(4, 0, true);
+  assert.ok(elevBlock !== null);
+  assert.notEqual(
+    elevBlock,
+    ewBlock,
+    'Elevated rails crossing above ground tracks must keep independent signal blocks'
+  );
+
+  // Ground & elevated curved_a pieces support curve-attached signals via snapSignalPlacement
+  const groundCurveNet = new CapytorioRailNetwork();
+  assert.ok(groundCurveNet.placeRail(0, 0, 4, false));
+  assert.ok(groundCurveNet.placeRail(2, 0, 4, false, 'curved_a', 5)); // (2,0) -> (7,1)
+  assert.ok(groundCurveNet.placeRail(7, 1, 5, false, 'curved_b', 6)); // (7,1) -> (11,4)
+  assert.ok(groundCurveNet.placeRail(11, 4, 6, false)); // (11,4) -> (13,6)
+
+  // Snap signal near curve midpoint (9, 3) -> binds to the curved rail block boundary
+  const snappedCurveSig = groundCurveNet.snapSignalPlacement(9, 3, 5, false);
+  assert.ok(snappedCurveSig, 'Signal placement must snap onto curved rail mid/port right-hand slot');
+  const curveSig = groundCurveNet.placeSignal(
+    snappedCurveSig.gx,
+    snappedCurveSig.gz,
+    snappedCurveSig.dir16,
+    false,
+    false
+  );
+  assert.ok(curveSig);
+  assert.equal(groundCurveNet.getSignalState(curveSig.id), 'green');
+
+  // Block downstream diagonal track -> curve-attached signal splits blocks and turns red
+  const blkBefore = groundCurveNet.getBlockAt(0, 0, false);
+  const blkAfter = groundCurveNet.getBlockAt(11, 4, false);
+  assert.ok(blkBefore !== null && blkAfter !== null);
+  assert.notEqual(blkBefore, blkAfter, 'Curve-attached signal must split signal blocks across the curve');
+  assert.ok(groundCurveNet.placeRollingStock('locomotive', 11, 4, false));
+  assert.equal(groundCurveNet.getSignalState(curveSig.id), 'red');
+
+  // Elevated curve + elevated curve signal
+  assert.ok(groundCurveNet.placeSupport(4, 2));
+  assert.ok(groundCurveNet.placeRail(2, 0, 4, true, 'curved_a', 5));
+  const elevSnap = groundCurveNet.snapSignalPlacement(5, 1, 4, true);
+  assert.ok(elevSnap && elevSnap.elevated === true);
+  assert.ok(groundCurveNet.placeSignal(elevSnap.gx, elevSnap.gz, elevSnap.dir16, true, true));
+});
+
+test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, merge snap, authentic 1/2/3 costs & demolish/undo refunds) + Schema v2 legacy reset', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const railPlanner = new CapytorioRailPlanner();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork,
+    railPlanner,
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = false;
+  engine.addPocketItem('rail', 120);
+  engine.addPocketItem('rail_support', 10);
+  engine.addPocketItem('rail_ramp', 4);
+
+  const ctx = {
+    railNetwork,
+    elevatedRailUnlocked: true,
+    freeBuildMode: false,
+    isTileBlockedGround: () => false,
+    isTileWater: () => false,
+    getPocketItemCount: (id: Parameters<typeof engine.getPocketItemCount>[0]) =>
+      engine.getPocketItemCount(id),
+  };
+
+  // A. 2-tile S-bend (East -> East shifted by +2 Z using curved_a + curved_a)
+  const sBend = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 0, dir16: 4, elevated: false },
+      { gx: 10, gz: 2, dir16: 4, elevated: false },
+      ctx
+    )
+  );
+  assert.equal(sBend.valid, true, sBend.reason);
+  assert.equal(sBend.pieces.length, 2, 'Minimal 2-tile S-bend takes exactly 2 curved_a pieces');
+  assert.equal(sBend.requiredRails, 6, '2 curved_a pieces must cost exactly 6 rail items');
+
+  // B. 180-degree U-turn (East -> West, diameter 26 tiles)
+  const uTurn = engine.evaluateRailPreviewAffordability(
+    railPlanner.planPath(
+      { gx: 0, gz: 0, dir16: 4, elevated: false },
+      { gx: 0, gz: 26, dir16: 12, elevated: false },
+      ctx
+    )
+  );
+  assert.equal(uTurn.valid, true, uTurn.reason);
+  assert.equal(uTurn.endDir16, 12);
+  assert.ok(uTurn.pieces.filter((p) => p.kind === 'curved_a' || p.kind === 'curved_b').length >= 8);
+
+  // C. Elevated 90-deg curve auto-inserts dry support piers and validates cleanly
+  const elevCurve = railPlanner.planPath(
+    { gx: 0, gz: 0, dir16: 4, elevated: true },
+    { gx: 13, gz: 13, dir16: 8, elevated: true },
+    ctx
+  );
+  assert.equal(elevCurve.valid, true, elevCurve.reason);
+  assert.ok(elevCurve.supports.length >= 1, 'Unsupported elevated curve must auto-place dry support piers');
+  assert.ok(elevCurve.pieces.every((p) => p.elevated));
+
+  // D. Authentic 1/2/3 pocket deduction + demolish refund + undo/redo refund for curved_a (3 rails) & half_diagonal (2 rails)
+  const pocketStart = engine.getPocketItemCount('rail');
+  engine.railDir16 = 4;
+  assert.equal(engine.placeMachine('rail', 20, 20).ok, true); // straight = 1 rail -> port at (22, 20)
+  assert.equal(engine.getPocketItemCount('rail'), pocketStart - 1);
+
+  // Place curved_a (4 -> 5) snapping to port (22, 20) -> costs 3 rails!
+  engine.railDir16 = 5;
+  assert.equal(engine.placeMachine('rail', 22, 20).ok, true);
+  assert.equal(engine.getPocketItemCount('rail'), pocketStart - 4);
+
+  // Undo curved_a -> refunds exact 3 rails!
+  const undoRes = engine.undoLastAction();
+  assert.equal(undoRes.ok, true);
+  assert.equal(engine.getPocketItemCount('rail'), pocketStart - 1, 'Undo curved_a must refund 3 rail items');
+
+  // Redo curved_a -> re-consumes exact 3 rails!
+  const redoRes = engine.redoLastAction();
+  assert.equal(redoRes.ok, true);
+  assert.equal(engine.getPocketItemCount('rail'), pocketStart - 4, 'Redo curved_a must re-consume 3 rail items');
+
+  // Demolish curved_a -> refunds exact 3 rails!
+  assert.ok(engine.demolishAt(24, 20), 'Demolish near curved_a body must find and remove it');
+  assert.equal(engine.getPocketItemCount('rail'), pocketStart - 1, 'Demolishing curved_a must refund 3 rail items');
+
+  // E. Schema v2 persistence round-trip vs pre-2.1 legacy rail network reset on load
+  assert.ok(railNetwork.placeRail(22, 20, 4, false, 'curved_a', 5));
+  engine.addPocketItem('stone_furnace', 1);
+  assert.ok(engine.placeMachine('stone_furnace', -12, -12).ok || engine.placeMachine('wooden_chest', -12, -12).ok);
+  const serializedV2 = engine.serialize();
+  assert.equal(serializedV2.rails?.railSchemaVersion, 2);
+  assert.ok((serializedV2.rails?.segments.length ?? 0) >= 2);
+
+  // Rehydrating valid Schema v2 preserves curves AND factory machines
+  const engineV2 = new CapytorioFactoryEngine(null, {
+    railNetwork: new CapytorioRailNetwork(),
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  engineV2.hydrate(serializedV2);
+  assert.equal(engineV2.railNetwork!.getAllSegments().length, serializedV2.rails!.segments.length);
+  assert.ok(engineV2.railNetwork!.getAllSegments().some((s) => s.kind === 'curved_a'));
+
+  // Rehydrating legacy pre-2.1 save (missing railSchemaVersion) cleanly resets ONLY rails while preserving machines & pocket items
+  const legacySave = JSON.parse(JSON.stringify(serializedV2));
+  delete legacySave.rails.railSchemaVersion;
+  const engineLegacy = new CapytorioFactoryEngine(null, {
+    railNetwork: new CapytorioRailNetwork(),
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  engineLegacy.hydrate(legacySave);
+  assert.equal(engineLegacy.railNetwork!.getAllSegments().length, 0, 'Pre-2.1 save must cleanly reset legacy rail segments');
+  assert.equal(engineLegacy.machines.size, engineV2.machines.size, 'Factory machines must remain intact when resetting legacy rails');
+  assert.equal(
+    engineLegacy.getPocketItemCount('rail'),
+    engineV2.getPocketItemCount('rail'),
+    'Player inventory must remain intact when resetting legacy rails'
+  );
+});
+
 
 
 

@@ -177,6 +177,10 @@ export class CapytorioPlayController {
     lastEndGx: number;
     lastEndGz: number;
     targetDir16: number | null;
+    anchoredDir16?: number;
+    anchoredElevated?: boolean;
+    startedOnArrow?: boolean;
+    anchoredClickCommit?: boolean;
   } | null = null;
   private vehicleFireHeld: boolean = false;
 
@@ -290,8 +294,12 @@ export class CapytorioPlayController {
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.switchActiveSurface(planetId);
       }
-      if (prevEngine) prevEngine.activeRailPlannerPreview = null;
+      if (prevEngine) {
+        prevEngine.activeRailPlannerPreview = null;
+        prevEngine.activeRailPlannerAnchor = null;
+      }
       targetEngine.activeRailPlannerPreview = null;
+      targetEngine.activeRailPlannerAnchor = null;
       this.railPlannerAnchor = null;
       this.host.capytorioEngine = universe.getActiveEngine();
     }
@@ -1510,41 +1518,76 @@ export class CapytorioPlayController {
       return { ok: false, message: 'Place a Spidertron first to send Remote waypoints' };
     }
 
-    // Hybrid Smart Rail Planner: commit active curved/elevated ghost path or start from rail end
+    // Hybrid Smart Rail Planner: commit active curved/elevated path or anchor to Factorio green build arrow
     if (tool === 'rail' && this.host.capytorioEngine.railNetwork && this.host.capytorioEngine.railPlanner) {
-      if (this.railPlannerAnchor && this.host.capytorioEngine.activeRailPlannerPreview?.valid) {
-        const committed = this.commitActiveRailPlannerPreview();
-        if (committed.placedCount > 0) {
-          this.host.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioPlace('rail', false);
-          this.host.markCapytorioDirty();
-          this.host.emitTelemetry();
-          return {
-            ok: true,
-            message: `Built ${committed.placedCount} rail piece${committed.placedCount === 1 ? '' : 's'}`,
-          };
+      const eng = this.host.capytorioEngine;
+      const rn = eng.railNetwork;
+      if (this.railPlannerAnchor && eng.activeRailPlannerPreview?.valid) {
+        const preview = eng.activeRailPlannerPreview;
+        const shouldCommitGhost = Boolean(
+          this.railGhostModeEnabled || preview.isGhostPlan || preview.affordable === false
+        );
+        if (shouldCommitGhost) {
+          const added = rn.commitPlannerPreviewAsGhosts(preview);
+          this.chainRailPlannerAnchorFromPreview(preview);
+          eng.activeRailPlannerPreview = null;
+          if (added > 0) {
+            this.host.pauseCapytorioStarterTutorialByInput();
+            AudioService.playCapytorioPlace('chest', true);
+            eng.topologyRevision++;
+            this.host.markCapytorioDirty();
+            this.host.emitTelemetry();
+            return {
+              ok: true,
+              message: `Planned ${added} rail ghost${added === 1 ? '' : 's'} — move cursor to continue`,
+            };
+          }
+        } else {
+          const committed = this.commitActiveRailPlannerPreview();
+          if (committed.placedCount > 0) {
+            this.host.pauseCapytorioStarterTutorialByInput();
+            AudioService.playCapytorioPlace('rail', false);
+            this.host.markCapytorioDirty();
+            this.host.emitTelemetry();
+            return {
+              ok: true,
+              message: `Built ${committed.placedCount} rail piece${committed.placedCount === 1 ? '' : 's'}`,
+            };
+          }
         }
       }
+      const arrow = rn.findNearestBuildArrowPort(gx, gz, eng.railElevatedLayer, 3.2);
+      if (arrow) {
+        this.setRailPlannerAnchor({
+          gx: arrow.gx,
+          gz: arrow.gz,
+          dir16: arrow.dir16,
+          elevated: arrow.elevated,
+        });
+        eng.railDir16 = arrow.dir16;
+        eng.railElevatedLayer = arrow.elevated;
+        this.refreshRailPlannerPreview(gx, gz);
+        AudioService.playCapytorioUiClick('pipette');
+        this.host.emitCapytorioSnapshot();
+        return {
+          ok: true,
+          message: 'Rail Planner anchored — move cursor and click to extend curved track (R rotates, Right-Click cancels)',
+        };
+      }
       const existingSeg =
-        this.host.capytorioEngine.railNetwork.getSegmentAt(
-          gx,
-          gz,
-          this.host.capytorioEngine.railElevatedLayer
-        ) ??
-        this.host.capytorioEngine.railNetwork.getSegmentAt(
-          gx,
-          gz,
-          !this.host.capytorioEngine.railElevatedLayer
-        );
+        rn.getSegmentAt(gx, gz, eng.railElevatedLayer) ??
+        rn.findSegmentNear(gx, gz, eng.railElevatedLayer, 1.8) ??
+        rn.getSegmentAt(gx, gz, !eng.railElevatedLayer) ??
+        rn.findSegmentNear(gx, gz, !eng.railElevatedLayer, 1.8);
       if (existingSeg) {
-        this.railPlannerAnchor = {
+        this.setRailPlannerAnchor({
           gx: existingSeg.gx,
           gz: existingSeg.gz,
           dir16: existingSeg.curveEndDir16 ?? existingSeg.dir16,
           elevated: existingSeg.elevated,
-        };
-        this.host.capytorioEngine.railDir16 = this.railPlannerAnchor.dir16;
-        this.host.capytorioEngine.railElevatedLayer = this.railPlannerAnchor.elevated;
+        });
+        eng.railDir16 = this.railPlannerAnchor!.dir16;
+        eng.railElevatedLayer = this.railPlannerAnchor!.elevated;
         this.refreshRailPlannerPreview(gx, gz);
         AudioService.playCapytorioUiClick('pipette');
         this.host.emitCapytorioSnapshot();
@@ -1721,7 +1764,7 @@ export class CapytorioPlayController {
   public setCapytorioTool(tool: string, promoteToRecent: boolean = false): void {
     if (!this.host.capytorioEngine) return;
     if (tool !== 'rail') {
-      this.railPlannerAnchor = null;
+      this.setRailPlannerAnchor(null);
       this.host.capytorioEngine.activeRailPlannerPreview = null;
     }
     this.host.capytorioEngine.clipboardToolState = 'off';
@@ -2424,30 +2467,45 @@ export class CapytorioPlayController {
       if (!this.railPlannerAnchor) {
         const anchorGx = prevPlacedGx ?? gx;
         const anchorGz = prevPlacedGz ?? gz;
-        const existingSeg =
-          eng.railNetwork.getSegmentAt(anchorGx, anchorGz, eng.railElevatedLayer) ??
-          eng.railNetwork.getSegmentAt(anchorGx, anchorGz, !eng.railElevatedLayer);
-        if (existingSeg) {
-          this.railPlannerAnchor = {
-            gx: existingSeg.gx,
-            gz: existingSeg.gz,
-            dir16: existingSeg.curveEndDir16 ?? existingSeg.dir16,
-            elevated: existingSeg.elevated,
-          };
+        const arrow = eng.railNetwork.findNearestBuildArrowPort(
+          anchorGx,
+          anchorGz,
+          eng.railElevatedLayer,
+          3.0
+        );
+        if (arrow) {
+          this.setRailPlannerAnchor({
+            gx: arrow.gx,
+            gz: arrow.gz,
+            dir16: arrow.dir16,
+            elevated: arrow.elevated,
+          });
         } else {
-          const snapped = eng.railPlanner.snapSinglePiece(
-            anchorGx,
-            anchorGz,
-            eng.railDir16,
-            eng.railElevatedLayer,
-            eng.railNetwork
-          );
-          this.railPlannerAnchor = {
-            gx: snapped.gx,
-            gz: snapped.gz,
-            dir16: snapped.curveEndDir16 ?? snapped.dir16,
-            elevated: snapped.elevated,
-          };
+          const existingSeg =
+            eng.railNetwork.getSegmentAt(anchorGx, anchorGz, eng.railElevatedLayer) ??
+            eng.railNetwork.getSegmentAt(anchorGx, anchorGz, !eng.railElevatedLayer);
+          if (existingSeg) {
+            this.setRailPlannerAnchor({
+              gx: existingSeg.gx,
+              gz: existingSeg.gz,
+              dir16: existingSeg.curveEndDir16 ?? existingSeg.dir16,
+              elevated: existingSeg.elevated,
+            });
+          } else {
+            const snapped = eng.railPlanner.snapSinglePiece(
+              anchorGx,
+              anchorGz,
+              eng.railDir16,
+              eng.railElevatedLayer,
+              eng.railNetwork
+            );
+            this.setRailPlannerAnchor({
+              gx: snapped.gx,
+              gz: snapped.gz,
+              dir16: snapped.curveEndDir16 ?? snapped.dir16,
+              elevated: snapped.elevated,
+            });
+          }
         }
       }
       this.refreshRailPlannerPreview(gx, gz);
@@ -2624,16 +2682,50 @@ export class CapytorioPlayController {
       this.host.activeSmartUndergroundPipeDragSession = null;
       this.host.activeSmartPoleDragSession = null;
       this.host.activeSmartPipeDragSession = null;
-      this.railPlannerAnchor = null;
-      this.activeSmartRailDragOrigin = {
-        gx: hit.gx,
-        gz: hit.gz,
-        moved: false,
-        forceGhost,
-        lastEndGx: hit.gx,
-        lastEndGz: hit.gz,
-        targetDir16: null,
-      };
+      const eng = this.host.capytorioEngine;
+      const elevated = eng.railElevatedLayer && eng.isElevatedRailsUnlocked();
+      if (this.railPlannerAnchor) {
+        // Already anchored via Factorio green build arrow: clicking commits the live curved path
+        // (and holding + dragging lets you fine-tune the destination before release).
+        this.activeSmartRailDragOrigin = {
+          gx: this.railPlannerAnchor.gx,
+          gz: this.railPlannerAnchor.gz,
+          moved: true,
+          forceGhost,
+          lastEndGx: hit.gx,
+          lastEndGz: hit.gz,
+          targetDir16: eng.railDir16,
+          anchoredDir16: this.railPlannerAnchor.dir16,
+          anchoredElevated: this.railPlannerAnchor.elevated,
+          anchoredClickCommit: true,
+        };
+      } else {
+        const arrow = eng.railNetwork.findNearestBuildArrowPort(hit.gx, hit.gz, elevated, 3.2);
+        if (arrow) {
+          this.activeSmartRailDragOrigin = {
+            gx: arrow.gx,
+            gz: arrow.gz,
+            moved: false,
+            forceGhost,
+            lastEndGx: hit.gx,
+            lastEndGz: hit.gz,
+            targetDir16: null,
+            anchoredDir16: arrow.dir16,
+            anchoredElevated: arrow.elevated,
+            startedOnArrow: true,
+          };
+        } else {
+          this.activeSmartRailDragOrigin = {
+            gx: hit.gx,
+            gz: hit.gz,
+            moved: false,
+            forceGhost,
+            lastEndGx: hit.gx,
+            lastEndGz: hit.gz,
+            targetDir16: null,
+          };
+        }
+      }
       this.refreshSmartRailDragPreview();
       this.host.emitCapytorioSnapshot();
       return true;
@@ -2932,9 +3024,33 @@ export class CapytorioPlayController {
       }
       const preview = engine.activeRailPlannerPreview;
       this.activeSmartRailDragOrigin = null;
-      this.railPlannerAnchor = null;
+
+      // Factorio green-arrow single click: activate click-to-plan anchor without placing a stray rail!
+      if (origin.startedOnArrow && !origin.moved && origin.anchoredDir16 !== undefined) {
+        this.setRailPlannerAnchor({
+          gx: origin.gx,
+          gz: origin.gz,
+          dir16: origin.anchoredDir16,
+          elevated: Boolean(origin.anchoredElevated),
+        });
+        engine.railDir16 = origin.anchoredDir16;
+        engine.railElevatedLayer = Boolean(origin.anchoredElevated);
+        this.refreshRailPlannerPreview(origin.lastEndGx, origin.lastEndGz);
+        AudioService.playCapytorioUiClick('pipette');
+        this.host.emitCapytorioSnapshot();
+        return {
+          placedCount: 0,
+          reorientedCount: 0,
+          handledRail: true,
+          railMessage:
+            'Rail Planner anchored — move cursor and click to extend curved track (R rotates, Right-Click cancels)',
+        };
+      }
 
       if (!preview || !rn) {
+        if (!origin.anchoredClickCommit) {
+          this.setRailPlannerAnchor(null);
+        }
         engine.activeRailPlannerPreview = null;
         this.host.emitCapytorioSnapshot();
         return { placedCount: 0, reorientedCount: 0, handledRail: true };
@@ -2942,7 +3058,10 @@ export class CapytorioPlayController {
 
       if (!preview.valid) {
         const reason = preview.reason ?? 'Blocked rail path';
-        engine.activeRailPlannerPreview = null;
+        if (!origin.anchoredClickCommit) {
+          this.setRailPlannerAnchor(null);
+          engine.activeRailPlannerPreview = null;
+        }
         this.host.emitCapytorioSnapshot();
         return { placedCount: 0, reorientedCount: 0, handledRail: true, railMessage: reason };
       }
@@ -2958,6 +3077,11 @@ export class CapytorioPlayController {
 
       if (shouldCommitGhost) {
         const added = rn.commitPlannerPreviewAsGhosts(preview);
+        if (origin.anchoredClickCommit) {
+          this.chainRailPlannerAnchorFromPreview(preview);
+        } else {
+          this.setRailPlannerAnchor(null);
+        }
         engine.activeRailPlannerPreview = null;
         if (added > 0) {
           this.host.pauseCapytorioStarterTutorialByInput();
@@ -2979,13 +3103,22 @@ export class CapytorioPlayController {
           placedCount: added,
           reorientedCount: 0,
           handledRail: true,
-          railMessage: added > 1 ? `Planned ${added} rail ghosts` : added === 1 && origin.forceGhost ? 'Planned 1 rail ghost' : undefined,
+          railMessage:
+            added > 1
+              ? `Planned ${added} rail ghosts`
+              : added === 1 && origin.forceGhost
+                ? 'Planned 1 rail ghost'
+                : undefined,
         };
       }
 
       const commitRes = this.commitActiveRailPlannerPreview();
-      // Keep drag-release clean: don't leave a dangling click-to-click anchor after releasing drag
-      this.railPlannerAnchor = null;
+      if (!origin.anchoredClickCommit) {
+        // Keep drag-release clean: don't leave a dangling click-to-click anchor after releasing drag
+        this.setRailPlannerAnchor(null);
+      } else if (this.railPlannerAnchor) {
+        this.refreshRailPlannerPreview(engine.hoveredGx, engine.hoveredGz);
+      }
       if (commitRes.placedCount > 0) {
         this.host.pauseCapytorioStarterTutorialByInput();
         AudioService.playCapytorioPlace('chest', true);
@@ -4565,6 +4698,32 @@ export class CapytorioPlayController {
     };
   }
 
+  private setRailPlannerAnchor(
+    anchor: { gx: number; gz: number; dir16: number; elevated: boolean } | null
+  ): void {
+    this.railPlannerAnchor = anchor;
+    if (this.host.capytorioEngine) {
+      this.host.capytorioEngine.activeRailPlannerAnchor = anchor;
+    }
+  }
+
+  private chainRailPlannerAnchorFromPreview(preview: CapytorioRailPlannerPreview): void {
+    if (preview.endGx !== undefined && preview.endGz !== undefined && preview.endDir16 !== undefined) {
+      this.setRailPlannerAnchor({
+        gx: preview.endGx,
+        gz: preview.endGz,
+        dir16: preview.endDir16,
+        elevated: Boolean(preview.endElevated),
+      });
+      if (this.host.capytorioEngine) {
+        this.host.capytorioEngine.railDir16 = preview.endDir16;
+        this.host.capytorioEngine.railElevatedLayer = Boolean(preview.endElevated);
+      }
+    } else {
+      this.setRailPlannerAnchor(null);
+    }
+  }
+
   private refreshRailPlannerPreview(targetGx: number, targetGz: number): void {
     const engine = this.host.capytorioEngine;
     const hadPreview = Boolean(engine?.activeRailPlannerPreview);
@@ -4581,15 +4740,19 @@ export class CapytorioPlayController {
       if (hadPreview) this.host.emitCapytorioSnapshot();
       return;
     }
-    engine.activeRailPlannerPreview = engine.railPlanner.planPath(
+    const planned = engine.railPlanner.planPath(
       this.railPlannerAnchor,
       {
         gx: targetGx,
         gz: targetGz,
         dir16: engine.railDir16,
-        elevated: engine.railElevatedLayer,
+        elevated: engine.railElevatedLayer && engine.isElevatedRailsUnlocked(),
       },
       ctx
+    );
+    engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(
+      planned,
+      this.railGhostModeEnabled
     );
     if ((engine.activeRailPlannerPreview !== null) !== hadPreview) {
       this.host.emitCapytorioSnapshot();
@@ -4645,11 +4808,15 @@ export class CapytorioPlayController {
     }
     for (let i = 0; i < preview.pieces.length; i++) {
       const p = preview.pieces[i];
-      if (!engine.freeBuildMode && engine.getPocketItemCount('rail') < 1) continue;
+      if (rn.hasEquivalentSegment(p.gx, p.gz, p.dir16, p.elevated, p.curveEndDir16)) {
+        continue;
+      }
+      const pieceCost = p.railCost ?? rn.getRailItemCostForKind(p.kind);
+      if (!engine.freeBuildMode && engine.getPocketItemCount('rail') < pieceCost) continue;
       const seg = rn.placeRail(p.gx, p.gz, p.dir16, p.elevated, p.kind, p.curveEndDir16);
       if (seg) {
         const consumedPocket = !engine.freeBuildMode;
-        if (consumedPocket) engine.consumePocketItem('rail', 1);
+        if (consumedPocket) engine.consumePocketItem('rail', pieceCost);
         engine.recordRailHistoryDelta('Build Rail Path', {
           entityKind: 'rail',
           action: 'place',
@@ -4659,6 +4826,7 @@ export class CapytorioPlayController {
           elevated: seg.elevated,
           railKind: seg.kind,
           ...(seg.curveEndDir16 !== undefined ? { curveEndDir16: seg.curveEndDir16 } : {}),
+          railCost: pieceCost,
           consumedPocket,
         });
         placedCount++;
@@ -4666,15 +4834,9 @@ export class CapytorioPlayController {
     }
     engine.commitHistoryBatch();
     if (preview.pieces.length > 0) {
-      const last = preview.pieces[preview.pieces.length - 1];
-      this.railPlannerAnchor = {
-        gx: last.gx,
-        gz: last.gz,
-        dir16: last.curveEndDir16 ?? last.dir16,
-        elevated: last.elevated,
-      };
+      this.chainRailPlannerAnchorFromPreview(preview);
     } else {
-      this.railPlannerAnchor = null;
+      this.setRailPlannerAnchor(null);
     }
     engine.activeRailPlannerPreview = null;
     if (placedCount > 0) {
@@ -4698,16 +4860,40 @@ export class CapytorioPlayController {
       return;
     }
     const elevated = engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
-    const startGx = Math.round(origin.gx / 2) * 2;
-    const startGz = Math.round(origin.gz / 2) * 2;
-    const endGx = Math.round(origin.lastEndGx / 2) * 2;
-    const endGz = Math.round(origin.lastEndGz / 2) * 2;
     const forceGhost = Boolean(origin.forceGhost || this.railGhostModeEnabled);
 
-    if (!origin.moved || (startGx === endGx && startGz === endGz)) {
+    if (origin.anchoredDir16 !== undefined && (origin.anchoredClickCommit || origin.moved)) {
+      const planned = engine.railPlanner.planPath(
+        {
+          gx: origin.gx,
+          gz: origin.gz,
+          dir16: origin.anchoredDir16,
+          elevated: Boolean(origin.anchoredElevated),
+        },
+        {
+          gx: origin.lastEndGx,
+          gz: origin.lastEndGz,
+          ...(origin.targetDir16 !== null ? { dir16: origin.targetDir16 } : {}),
+          elevated,
+        },
+        {
+          ...ctx,
+          autoInferStartHeading: false,
+        }
+      );
+      engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(planned, forceGhost);
+      return;
+    }
+
+    if (origin.startedOnArrow && !origin.moved) {
+      engine.activeRailPlannerPreview = null;
+      return;
+    }
+
+    if (!origin.moved || (origin.gx === origin.lastEndGx && origin.gz === origin.lastEndGz)) {
       const preview = engine.railPlanner.planSinglePiece(
-        startGx,
-        startGz,
+        origin.gx,
+        origin.gz,
         origin.targetDir16 ?? engine.railDir16,
         elevated,
         ctx
@@ -4721,14 +4907,14 @@ export class CapytorioPlayController {
 
     const planned = engine.railPlanner.planPath(
       {
-        gx: startGx,
-        gz: startGz,
+        gx: origin.gx,
+        gz: origin.gz,
         dir16: engine.railDir16,
         elevated,
       },
       {
-        gx: endGx,
-        gz: endGz,
+        gx: origin.lastEndGx,
+        gz: origin.lastEndGz,
         ...(origin.targetDir16 !== null ? { dir16: origin.targetDir16 } : {}),
         elevated,
       },
@@ -4758,6 +4944,11 @@ export class CapytorioPlayController {
     this.railGhostModeEnabled = !this.railGhostModeEnabled;
     if (this.activeSmartRailDragOrigin) {
       this.refreshSmartRailDragPreview();
+    } else if (this.railPlannerAnchor) {
+      this.refreshRailPlannerPreview(
+        this.host.capytorioEngine.hoveredGx,
+        this.host.capytorioEngine.hoveredGz
+      );
     }
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
@@ -4789,10 +4980,11 @@ export class CapytorioPlayController {
     const wasActive = Boolean(
       this.activeSmartRailDragOrigin ||
         this.railPlannerAnchor ||
-        engine?.activeRailPlannerPreview
+        engine?.activeRailPlannerPreview ||
+        engine?.activeRailPlannerAnchor
     );
     this.activeSmartRailDragOrigin = null;
-    this.railPlannerAnchor = null;
+    this.setRailPlannerAnchor(null);
     if (engine) {
       engine.activeRailPlannerPreview = null;
       if (wasActive) {

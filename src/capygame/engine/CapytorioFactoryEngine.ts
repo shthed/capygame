@@ -937,6 +937,7 @@ export interface CapytorioRailUndoDelta {
   elevated: boolean;
   railKind?: CapytorioRailSegmentKind;
   curveEndDir16?: number;
+  railCost?: number;
   consumedPocket: boolean;
 }
 
@@ -1463,6 +1464,12 @@ export class CapytorioFactoryEngine {
   public railDir16 = 4;
   public railElevatedLayer = false;
   public activeRailPlannerPreview: CapytorioRailPlannerPreview | null = null;
+  public activeRailPlannerAnchor: {
+    gx: number;
+    gz: number;
+    dir16: number;
+    elevated: boolean;
+  } | null = null;
   public showRailSignalBlocks = false;
   private heroLx = 0;
   private heroLy = 0;
@@ -3078,6 +3085,7 @@ export class CapytorioFactoryEngine {
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
+    this.activeRailPlannerAnchor = null;
     this.syncSausageDogMapGenConfig();
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     this.machineListDirty = true;
@@ -5344,16 +5352,20 @@ export class CapytorioFactoryEngine {
     return { ok: false, reason: 'This building variant does not accept pasted settings' };
   }
 
-  private consumeOrAutoCraftPlacementItem(itemId: CapytorioItemId): boolean {
+  private consumeOrAutoCraftPlacementItem(itemId: CapytorioItemId, count: number = 1): boolean {
     if (this.freeBuildMode) return true;
-    if (this.getPocketItemCount(itemId) > 0) {
-      return this.consumePocketItem(itemId, 1);
+    const needed = Math.max(1, Math.trunc(count));
+    if (this.getPocketItemCount(itemId) >= needed) {
+      return this.consumePocketItem(itemId, needed);
     }
     for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
       const rec = CAPYTORIO_RECIPES[i];
-      if (rec.result === itemId && this.canAffordPocketRecipe(rec.id)) {
-        if (this.pocketCraftRecipe(rec.id, 1)) {
-          return this.consumePocketItem(itemId, 1);
+      if (rec.result === itemId) {
+        while (this.getPocketItemCount(itemId) < needed && this.canAffordPocketRecipe(rec.id)) {
+          if (!this.pocketCraftRecipe(rec.id, 1)) break;
+        }
+        if (this.getPocketItemCount(itemId) >= needed) {
+          return this.consumePocketItem(itemId, needed);
         }
         break;
       }
@@ -5504,11 +5516,17 @@ export class CapytorioFactoryEngine {
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
         return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
       }
-      const sig = this.railNetwork.placeSignal(
+      const snappedSig = this.railNetwork.snapSignalPlacement(
         gx,
         gz,
         this.railDir16,
-        elevated,
+        elevated
+      );
+      const sig = this.railNetwork.placeSignal(
+        snappedSig ? snappedSig.gx : gx,
+        snappedSig ? snappedSig.gz : gz,
+        snappedSig ? snappedSig.dir16 : this.railDir16,
+        snappedSig ? snappedSig.elevated : elevated,
         variantItemId === 'rail_chain_signal'
       );
       if (!sig) {
@@ -5528,12 +5546,16 @@ export class CapytorioFactoryEngine {
     if (!elevated && this.isTileWater(gx, gz)) {
       return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails' };
     }
-    if (!this.consumeOrAutoCraftPlacementItem('rail')) {
-      return { ok: false, reason: 'Craft Rail first' };
-    }
     const snapped = this.railPlanner
       ? this.railPlanner.snapSinglePiece(gx, gz, this.railDir16, elevated, this.railNetwork)
       : { gx, gz, dir16: this.railDir16, elevated, kind: 'straight' as const };
+    const pieceCost = this.railNetwork.getRailItemCostForKind(snapped.kind);
+    if (!this.consumeOrAutoCraftPlacementItem('rail', pieceCost)) {
+      return {
+        ok: false,
+        reason: pieceCost > 1 ? `Need ${pieceCost} Rail items to place this piece` : 'Craft Rail first',
+      };
+    }
     const seg = this.railNetwork.placeRail(
       snapped.gx,
       snapped.gz,
@@ -5543,7 +5565,7 @@ export class CapytorioFactoryEngine {
       snapped.curveEndDir16
     );
     if (!seg) {
-      if (!this.freeBuildMode) this.addPocketItem('rail', 1);
+      if (!this.freeBuildMode) this.addPocketItem('rail', pieceCost);
       return { ok: false, reason: elevated ? 'Elevated rail needs a Rail support or Ramp within 14 tiles' : 'Cannot place Rail here' };
     }
     this.topologyRevision++;
@@ -5557,6 +5579,7 @@ export class CapytorioFactoryEngine {
       elevated: seg.elevated,
       railKind: seg.kind,
       ...(seg.curveEndDir16 !== undefined ? { curveEndDir16: seg.curveEndDir16 } : {}),
+      railCost: pieceCost,
       consumedPocket: !this.freeBuildMode,
     });
     return { ok: true };
@@ -5619,13 +5642,21 @@ export class CapytorioFactoryEngine {
           this.topologyRevision++;
           return 'chest';
         }
+        const segElev =
+          this.railNetwork.getSegmentAt(gx, gz, true) ??
+          this.railNetwork.findSegmentNear(gx, gz, true, 1.6);
         if (this.railNetwork.removeRail(gx, gz, true)) {
-          this.addPocketItem('rail', 1);
+          const refundElev = segElev ? this.railNetwork.getRailItemCostForKind(segElev.kind) : 1;
+          this.addPocketItem('rail', refundElev);
           this.topologyRevision++;
           return 'chest';
         }
+        const segGnd =
+          this.railNetwork.getSegmentAt(gx, gz, false) ??
+          this.railNetwork.findSegmentNear(gx, gz, false, 1.6);
         if (this.railNetwork.removeRail(gx, gz, false)) {
-          this.addPocketItem('rail', 1);
+          const refundGnd = segGnd ? this.railNetwork.getRailItemCostForKind(segGnd.kind) : 1;
+          this.addPocketItem('rail', refundGnd);
           this.topologyRevision++;
           return 'chest';
         }
@@ -7886,6 +7917,14 @@ export class CapytorioFactoryEngine {
               : rd.entityKind === 'support'
                 ? 'rail_support'
                 : 'rail';
+          const itemCount =
+            rd.entityKind === 'rail'
+              ? Math.max(
+                  1,
+                  rd.railCost ??
+                    (rd.railKind ? this.railNetwork.getRailItemCostForKind(rd.railKind) : 1)
+                )
+              : 1;
           if (rd.action === 'place') {
             let removed = false;
             if (rd.entityKind === 'rail') {
@@ -7903,14 +7942,14 @@ export class CapytorioFactoryEngine {
             }
             if (removed) {
               if (rd.consumedPocket) {
-                this.addPocketItem(itemId, 1);
+                this.addPocketItem(itemId, itemCount);
                 rd.consumedPocket = false;
               }
               changedCount++;
               this.topologyRevision++;
             }
           } else {
-            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < 1) continue;
+            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < itemCount) continue;
             let placed = false;
             if (rd.entityKind === 'rail') {
               placed =
@@ -7929,7 +7968,7 @@ export class CapytorioFactoryEngine {
             }
             if (placed) {
               if (!this.freeBuildMode) {
-                this.consumePocketItem(itemId, 1);
+                this.consumePocketItem(itemId, itemCount);
               }
               rd.consumedPocket = !this.freeBuildMode;
               changedCount++;
@@ -7989,8 +8028,16 @@ export class CapytorioFactoryEngine {
               : rd.entityKind === 'support'
                 ? 'rail_support'
                 : 'rail';
+          const itemCount =
+            rd.entityKind === 'rail'
+              ? Math.max(
+                  1,
+                  rd.railCost ??
+                    (rd.railKind ? this.railNetwork.getRailItemCostForKind(rd.railKind) : 1)
+                )
+              : 1;
           if (rd.action === 'place') {
-            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < 1) continue;
+            if (!this.freeBuildMode && this.getPocketItemCount(itemId) < itemCount) continue;
             let placed = false;
             if (rd.entityKind === 'rail') {
               placed =
@@ -8009,7 +8056,7 @@ export class CapytorioFactoryEngine {
             }
             if (placed) {
               if (!this.freeBuildMode) {
-                this.consumePocketItem(itemId, 1);
+                this.consumePocketItem(itemId, itemCount);
               }
               rd.consumedPocket = !this.freeBuildMode;
               changedCount++;
@@ -8032,7 +8079,7 @@ export class CapytorioFactoryEngine {
             }
             if (removed) {
               if (rd.consumedPocket) {
-                this.addPocketItem(itemId, 1);
+                this.addPocketItem(itemId, itemCount);
                 rd.consumedPocket = false;
               }
               changedCount++;
@@ -13750,7 +13797,8 @@ export class CapytorioFactoryEngine {
       railDir16: this.railDir16,
       railElevatedLayer: this.railElevatedLayer,
       railElevatedUnlocked: this.freeBuildMode || this.unlockedTechs.has('elevated_rail'),
-      hasRailPlannerPreview: this.activeRailPlannerPreview !== null,
+      hasRailPlannerPreview:
+        this.activeRailPlannerPreview !== null || this.activeRailPlannerAnchor !== null,
       railPreviewSegments: this.activeRailPlannerPreview?.pieces.length ?? 0,
       railPreviewRamps: this.activeRailPlannerPreview?.ramps.length ?? 0,
       railPreviewSupports: this.activeRailPlannerPreview?.supports.length ?? 0,
@@ -13799,6 +13847,7 @@ export class CapytorioFactoryEngine {
 
   public clearSmartRailPreview(): void {
     this.activeRailPlannerPreview = null;
+    this.activeRailPlannerAnchor = null;
   }
 
   public evaluateRailPreviewAffordability(
@@ -13808,8 +13857,12 @@ export class CapytorioFactoryEngine {
     let requiredRails = 0;
     for (let i = 0; i < preview.pieces.length; i++) {
       const p = preview.pieces[i];
-      if (!this.railNetwork || !this.railNetwork.getSegmentAt(p.gx, p.gz, p.elevated)) {
-        requiredRails++;
+      if (
+        !this.railNetwork ||
+        !this.railNetwork.hasEquivalentSegment(p.gx, p.gz, p.dir16, p.elevated, p.curveEndDir16)
+      ) {
+        requiredRails +=
+          p.railCost ?? (this.railNetwork ? this.railNetwork.getRailItemCostForKind(p.kind) : 1);
       }
     }
     const requiredRamps = preview.ramps.length;
@@ -13860,7 +13913,8 @@ export class CapytorioFactoryEngine {
       supports: this.getPocketItemCount('rail_support'),
     });
     if (!this.freeBuildMode) {
-      if (res.builtRails > 0) this.consumePocketItem('rail', res.builtRails);
+      const consumedRails = res.consumedRailItems ?? res.builtRails;
+      if (consumedRails > 0) this.consumePocketItem('rail', consumedRails);
       if (res.builtRamps > 0) this.consumePocketItem('rail_ramp', res.builtRamps);
       if (res.builtSupports > 0) this.consumePocketItem('rail_support', res.builtSupports);
     }

@@ -1,11 +1,13 @@
 /**
- * Capytorio Milestone 2: Hybrid Smart Rail Planner.
+ * Capytorio Factorio 2.1 (FFF-377) Curved & Elevated Rail Planner.
  *
- * - Single-piece 16-direction cursor snapping within <= 3 tiles of open rail/ramp ports.
- * - Bounded state-space A* path planner over (gx, gz, dir16, elevated) supporting smooth
- *   |deltaDir| <= 1 16-direction curves, [R] end-heading matching, automatic ground ->
- *   elevated 4x16 Rail ramp overpasses over blocked terrain/water, and greedy 3x3 Rail
- *   support pier insertion enforcing the <= 14-tile elevated span limit.
+ * Implements authentic Radius-13 piece-transition A* pathfinding across:
+ *   - straight-rail (cardinal, 2 tiles, cost 1)
+ *   - diagonal straight-rail (45°, 2x2 tiles, cost 1)
+ *   - half-diagonal-rail (1:2 / 2:1 slope, 2x4 tiles, cost 2)
+ *   - curved-rail-a (cardinal <-> half-diagonal, (1,5)/(5,1), R=13, cost 3)
+ *   - curved-rail-b (half-diagonal <-> diagonal, (3,4)/(4,3), R=13, cost 3)
+ *   - 4x16 elevated rail ramps & 3x3 rail supports (ground & elevated curves)
  *
  * Pure simulation module (ZERO Three.js imports).
  */
@@ -21,18 +23,24 @@ import type {
 import {
   CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
   CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES,
-  classifyRailKind,
-  getDir16GridStep,
-  getDir16Vector,
-  getRampElevatedTopGrid,
+} from './CapytorioRailNetwork';
+import {
+  classifyRailPieceKind,
+  DIR16_UNIT_VECTORS,
+  getFactorio21PortParity,
+  getRailPieceItemCost,
+  getRailPieceTemplate,
   isCardinalDir16,
   normalizeDir16,
   oppositeDir16,
   shortestDir16Diff,
-  snapRailGridCoord,
-} from './CapytorioRailNetwork';
+  snapToFactorio21Parity,
+} from './CapytorioRailGeometry';
 
-interface PlannerNodeRecord {
+const DEFAULT_MAX_STEPS = 4500;
+const SINGLE_SNAP_RADIUS_TILES = 3.2;
+
+interface AStarNode {
   readonly key: string;
   readonly gx: number;
   readonly gz: number;
@@ -40,111 +48,188 @@ interface PlannerNodeRecord {
   readonly elevated: boolean;
   readonly g: number;
   readonly f: number;
-  readonly parentKey: string | null;
-  readonly pieceFromParent: CapytorioRailPlannerPiece | null;
-  readonly rampFromParent: { gx: number; gz: number; dir16: number } | null;
+  readonly parent: AStarNode | null;
+  readonly viaPiece: CapytorioRailPlannerPiece | null;
+  readonly viaRamp: { gx: number; gz: number; dir16: number } | null;
 }
 
-interface AnchorPoint {
-  readonly gx: number;
-  readonly gz: number;
-}
+class MinHeap {
+  private readonly items: AStarNode[] = [];
 
-const ELEVATED_PIECE_PENALTY = 0.15;
-const RAMP_TRANSITION_PENALTY = 6.0;
+  public get size(): number {
+    return this.items.length;
+  }
+
+  public push(node: AStarNode): void {
+    const arr = this.items;
+    arr.push(node);
+    let idx = arr.length - 1;
+    while (idx > 0) {
+      const parentIdx = (idx - 1) >> 1;
+      if (arr[parentIdx].f <= arr[idx].f) break;
+      const tmp = arr[parentIdx];
+      arr[parentIdx] = arr[idx];
+      arr[idx] = tmp;
+      idx = parentIdx;
+    }
+  }
+
+  public pop(): AStarNode | undefined {
+    const arr = this.items;
+    if (arr.length === 0) return undefined;
+    const top = arr[0];
+    const last = arr.pop()!;
+    if (arr.length > 0) {
+      arr[0] = last;
+      let idx = 0;
+      const len = arr.length;
+      while (true) {
+        const left = (idx << 1) + 1;
+        const right = left + 1;
+        let smallest = idx;
+        if (left < len && arr[left].f < arr[smallest].f) smallest = left;
+        if (right < len && arr[right].f < arr[smallest].f) smallest = right;
+        if (smallest === idx) break;
+        const tmp = arr[idx];
+        arr[idx] = arr[smallest];
+        arr[smallest] = tmp;
+        idx = smallest;
+      }
+    }
+    return top;
+  }
+}
 
 function stateKey(gx: number, gz: number, dir16: number, elevated: boolean): string {
   return `${gx},${gz},${dir16},${elevated ? 1 : 0}`;
 }
 
-function hasRampAtTileInAncestors(
-  node: PlannerNodeRecord,
+function snapCoordToTargetParity(v: number, parity: 0 | 1): number {
+  const s = Math.round((v - parity) / 2) * 2 + parity;
+  return s === 0 ? 0 : s;
+}
+
+function getCardinalUnit(dir16: number): { ux: number; uz: number } {
+  switch (normalizeDir16(dir16)) {
+    case 0:
+      return { ux: 0, uz: -1 };
+    case 4:
+      return { ux: 1, uz: 0 };
+    case 8:
+      return { ux: 0, uz: 1 };
+    case 12:
+      return { ux: -1, uz: 0 };
+    default:
+      return { ux: 0, uz: 0 };
+  }
+}
+
+function vectorToNearestDir16(dx: number, dz: number): number {
+  let bestDir = 0;
+  let bestDot = -Infinity;
+  for (let d = 0; d < 16; d++) {
+    const v = DIR16_UNIT_VECTORS[d];
+    const dot = dx * v.dx + dz * v.dz;
+    if (dot > bestDot) {
+      bestDot = dot;
+      bestDir = d;
+    }
+  }
+  return bestDir;
+}
+
+function isPieceFootprintBlockedGround(
   gx: number,
   gz: number,
-  records: ReadonlyMap<string, PlannerNodeRecord>
+  dir16: number,
+  curveEndDir16: number | undefined,
+  ctx: CapytorioRailPlannerContext
 ): boolean {
-  let cursor: PlannerNodeRecord | undefined = node;
-  while (cursor) {
-    if (cursor.rampFromParent && cursor.rampFromParent.gx === gx && cursor.rampFromParent.gz === gz) {
+  const tpl = getRailPieceTemplate(dir16, curveEndDir16);
+  const offsets = tpl.footprintOffsets;
+  for (let i = 0; i < offsets.length; i++) {
+    const tx = gx + offsets[i].dgx;
+    const tz = gz + offsets[i].dgz;
+    if (ctx.isTileWater(tx, tz) || ctx.isTileBlockedGround(tx, tz)) {
       return true;
     }
-    cursor = cursor.parentKey !== null ? records.get(cursor.parentKey) : undefined;
   }
   return false;
 }
 
-function isGroundTileClear(
+function isRampFootprintBlocked(
   gx: number,
   gz: number,
-  ctx: CapytorioRailPlannerContext
-): boolean {
-  return !ctx.isTileBlockedGround(gx, gz) && !ctx.isTileWater(gx, gz);
-}
-
-function isSegmentGroundClear(
-  gx0: number,
-  gz0: number,
-  gx1: number,
-  gz1: number,
-  ctx: CapytorioRailPlannerContext
-): boolean {
-  const midGx = Math.round((gx0 + gx1) * 0.5);
-  const midGz = Math.round((gz0 + gz1) * 0.5);
-  return (
-    isGroundTileClear(gx0, gz0, ctx) &&
-    isGroundTileClear(midGx, midGz, ctx) &&
-    isGroundTileClear(gx1, gz1, ctx)
-  );
-}
-
-function isRampBaseClear(
-  baseGx: number,
-  baseGz: number,
   dir16: number,
   ctx: CapytorioRailPlannerContext
 ): boolean {
-  const ux = dir16 === 4 ? 1 : dir16 === 12 ? -1 : 0;
-  const uz = dir16 === 8 ? 1 : dir16 === 0 ? -1 : 0;
-  const rx = -uz;
-  const rz = ux;
-
-  // Verify the ground entry apron of the 4x16 ramp (first 4 tiles along ramp, width 3) is dry & unblocked
-  for (let d = 0; d <= 4; d += 2) {
-    for (let w = -1; w <= 1; w++) {
-      if (!isGroundTileClear(baseGx + ux * d + rx * w, baseGz + uz * d + rz * w, ctx)) {
-        return false;
-      }
+  const { ux, uz } = getCardinalUnit(dir16);
+  // Ground entry foot of the 16-tile ramp requires dry, unobstructed ground while the elevated top can span water
+  for (let step = 0; step <= 4; step += 2) {
+    const tx = gx + ux * step;
+    const tz = gz + uz * step;
+    if (ctx.isTileWater(tx, tz) || ctx.isTileBlockedGround(tx, tz)) {
+      return true;
     }
-  }
-  return true;
-}
-
-function isSupportFootprintClear(
-  cx: number,
-  cz: number,
-  ctx: CapytorioRailPlannerContext
-): boolean {
-  for (let ox = -1; ox <= 1; ox++) {
-    for (let oz = -1; oz <= 1; oz++) {
-      if (!isGroundTileClear(cx + ox, cz + oz, ctx)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function isWithinSpanOfAnyAnchor(gx: number, gz: number, anchors: readonly AnchorPoint[], maxSpan: number): boolean {
-  const maxDistSq = maxSpan * maxSpan;
-  for (let i = 0; i < anchors.length; i++) {
-    const dx = gx - anchors[i].gx;
-    const dz = gz - anchors[i].gz;
-    if (dx * dx + dz * dz <= maxDistSq + 1e-6) return true;
   }
   return false;
 }
 
+function isSupport3x3Dry(gx: number, gz: number, ctx: CapytorioRailPlannerContext): boolean {
+  for (let ox = -1; ox <= 1; ox++) {
+    for (let oz = -1; oz <= 1; oz++) {
+      if (ctx.isTileWater(gx + ox, gz + oz) || ctx.isTileBlockedGround(gx + ox, gz + oz)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function findDrySupportNear(
+  gx: number,
+  gz: number,
+  ctx: CapytorioRailPlannerContext
+): { gx: number; gz: number } | null {
+  const baseGx = Math.round(gx);
+  const baseGz = Math.round(gz);
+  const maxR = CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES;
+  const maxRSq = maxR * maxR;
+
+  let best3x3: { gx: number; gz: number } | null = null;
+  let best3x3DistSq = Infinity;
+  let bestSingle: { gx: number; gz: number } | null = null;
+  let bestSingleDistSq = Infinity;
+
+  for (let dx = -maxR; dx <= maxR; dx++) {
+    for (let dz = -maxR; dz <= maxR; dz++) {
+      const tx = baseGx + dx;
+      const tz = baseGz + dz;
+      const fdx = tx - gx;
+      const fdz = tz - gz;
+      const dSq = fdx * fdx + fdz * fdz;
+      if (dSq > maxRSq) continue;
+      if (ctx.isTileWater(tx, tz) || ctx.isTileBlockedGround(tx, tz)) continue;
+
+      if (dSq < bestSingleDistSq) {
+        bestSingleDistSq = dSq;
+        bestSingle = { gx: tx, gz: tz };
+      }
+      if (dSq < best3x3DistSq && isSupport3x3Dry(tx, tz, ctx)) {
+        best3x3DistSq = dSq;
+        best3x3 = { gx: tx, gz: tz };
+      }
+    }
+  }
+  return best3x3 ?? bestSingle;
+}
+
 export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
+  /**
+   * Snaps a single rail piece to the nearest compatible existing rail port (<= 3.2 tiles),
+   * generating an authentic Factorio 2.1 straight, diagonal, half-diagonal, curved_a, or
+   * curved_b piece; otherwise aligns to the canonical Factorio 2.1 parity lattice.
+   */
   public snapSinglePiece(
     gx: number,
     gz: number,
@@ -152,91 +237,51 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
     elevated: boolean,
     network: CapytorioRailNetworkHandle
   ): CapytorioRailPlannerPiece {
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
-    const normPref = normalizeDir16(preferredDir16);
+    const prefDir = normalizeDir16(preferredDir16);
+    const isElev = Boolean(elevated);
 
-    let bestDistSq = 9.0 + 1e-6; // <= 3 tiles snap radius
-    let bestPortGx = sgx;
-    let bestPortGz = sgz;
-    let bestOutDir = normPref;
-    let snappedToPort = false;
-
-    const testPort = (px: number, pz: number, outDir: number) => {
-      const dx = gx - px;
-      const dz = gz - pz;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestPortGx = px;
-        bestPortGz = pz;
-        bestOutDir = outDir;
-        snappedToPort = true;
+    const nearPort = network.findNearestBuildArrowPort(gx, gz, isElev, SINGLE_SNAP_RADIUS_TILES);
+    if (nearPort && nearPort.elevated === isElev) {
+      const diff = shortestDir16Diff(nearPort.dir16, prefDir);
+      if (diff === 1) {
+        const kind = classifyRailPieceKind(nearPort.dir16, prefDir);
+        return {
+          gx: nearPort.gx,
+          gz: nearPort.gz,
+          dir16: nearPort.dir16,
+          elevated: isElev,
+          kind,
+          curveEndDir16: prefDir,
+          railCost: getRailPieceItemCost(kind),
+        };
       }
-    };
-
-    const segments = network.getAllSegments();
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      if (seg.elevated !== elevated) continue;
-      const outDir = seg.curveEndDir16 ?? seg.dir16;
-      const step = getDir16GridStep(outDir);
-      // Port 1 (forward end)
-      testPort(seg.gx + step.dgx, seg.gz + step.dgz, outDir);
-      // Port 0 (backward end)
-      testPort(seg.gx, seg.gz, oppositeDir16(seg.dir16));
-    }
-
-    const ramps = network.getAllRamps();
-    for (let i = 0; i < ramps.length; i++) {
-      const ramp = ramps[i];
-      if (!elevated) {
-        testPort(ramp.gx, ramp.gz, oppositeDir16(ramp.dir16));
-      } else {
-        const top = getRampElevatedTopGrid(ramp);
-        testPort(top.gx, top.gz, ramp.dir16);
-      }
-    }
-
-    if (!snappedToPort) {
+      const kind = classifyRailPieceKind(nearPort.dir16, undefined);
       return {
-        gx: sgx,
-        gz: sgz,
-        dir16: normPref,
-        elevated: Boolean(elevated),
-        kind: classifyRailKind(normPref),
+        gx: nearPort.gx,
+        gz: nearPort.gz,
+        dir16: nearPort.dir16,
+        elevated: isElev,
+        kind,
+        railCost: getRailPieceItemCost(kind),
       };
     }
 
-    // If cursor is noticeably angled from port outDir (within 1-2 dir16 steps), gently curve by +/- 1
-    let curveEndDir16: number | undefined;
-    const dx = gx - bestPortGx;
-    const dz = gz - bestPortGz;
-    if (dx * dx + dz * dz >= 1.2) {
-      const forward = getDir16Vector(bestOutDir);
-      const dot = dx * forward.dx + dz * forward.dz;
-      if (dot > 0.3) {
-        // Cross product in XZ plane (clockwise = positive)
-        const rightX = -forward.dz;
-        const rightZ = forward.dx;
-        const side = dx * rightX + dz * rightZ;
-        if (Math.abs(side) > Math.abs(dot) * 0.25) {
-          curveEndDir16 = normalizeDir16(bestOutDir + (side > 0 ? 1 : -1));
-        }
-      }
-    }
-
-    const kind = classifyRailKind(bestOutDir, curveEndDir16);
+    const aligned = snapToFactorio21Parity(gx, gz, prefDir);
+    const kind = classifyRailPieceKind(prefDir, undefined);
     return {
-      gx: bestPortGx,
-      gz: bestPortGz,
-      dir16: bestOutDir,
-      elevated: Boolean(elevated),
+      gx: aligned.gx === 0 ? 0 : aligned.gx,
+      gz: aligned.gz === 0 ? 0 : aligned.gz,
+      dir16: prefDir,
+      elevated: isElev,
       kind,
-      ...(curveEndDir16 !== undefined && curveEndDir16 !== bestOutDir ? { curveEndDir16 } : {}),
+      railCost: getRailPieceItemCost(kind),
     };
   }
 
+  /**
+   * Plans and validates a single rail piece at the cursor, checking all footprint tiles
+   * against water/buildings and auto-computing elevated support placement + Factorio 2.1 rail cost.
+   */
   public planSinglePiece(
     gx: number,
     gz: number,
@@ -244,164 +289,213 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
     elevated: boolean,
     ctx: CapytorioRailPlannerContext
   ): CapytorioRailPlannerPreview {
-    const snapped = this.snapSinglePiece(gx, gz, preferredDir16, elevated, ctx.railNetwork);
-    const outDir = snapped.curveEndDir16 ?? snapped.dir16;
-    const step = getDir16GridStep(outDir);
-    const endGx = snapped.gx + step.dgx;
-    const endGz = snapped.gz + step.dgz;
+    const piece = this.snapSinglePiece(gx, gz, preferredDir16, elevated, ctx.railNetwork);
+    const tpl = getRailPieceTemplate(piece.dir16, piece.curveEndDir16);
+    const endGx = piece.gx + tpl.dgx;
+    const endGz = piece.gz + tpl.dgz;
+    const endDir16 = tpl.curveEndDir16 ?? tpl.dir16;
 
-    if (!elevated) {
-      const clearGround = isSegmentGroundClear(snapped.gx, snapped.gz, endGx, endGz, ctx);
-      if (!clearGround) {
-        return {
-          pieces: [],
-          ramps: [],
-          supports: [],
-          missingItems: {},
-          valid: false,
-          reason: 'Blocked rail tile',
-          startGx: snapped.gx,
-          startGz: snapped.gz,
-          endGx: snapped.gx,
-          endGz: snapped.gz,
-          startDir16: snapped.dir16,
-          endDir16: outDir,
-          endElevated: false,
-        };
-      }
-      return {
-        pieces: [snapped],
-        ramps: [],
-        supports: [],
-        missingItems: {},
-        valid: true,
-        startGx: snapped.gx,
-        startGz: snapped.gz,
-        endGx: snapped.gx,
-        endGz: snapped.gz,
-        startDir16: snapped.dir16,
-        endDir16: outDir,
-        endElevated: false,
-      };
-    }
-
-    if (!ctx.elevatedRailUnlocked) {
+    if (piece.elevated && !ctx.elevatedRailUnlocked) {
       return {
         pieces: [],
         ramps: [],
         supports: [],
         missingItems: {},
         valid: false,
-        reason: 'Research Elevated Rails first',
-        startGx: snapped.gx,
-        startGz: snapped.gz,
-        endGx: snapped.gx,
-        endGz: snapped.gz,
-        startDir16: snapped.dir16,
-        endDir16: outDir,
+        reason: 'Research Elevated rail technology first',
+        startGx: piece.gx,
+        startGz: piece.gz,
+        endGx,
+        endGz,
+        startDir16: piece.dir16,
+        endDir16,
         endElevated: true,
       };
     }
 
+    if (!piece.elevated && isPieceFootprintBlockedGround(piece.gx, piece.gz, piece.dir16, piece.curveEndDir16, ctx)) {
+      return {
+        pieces: [],
+        ramps: [],
+        supports: [],
+        missingItems: {},
+        valid: false,
+        reason: 'Ground rail blocked by obstacle or water',
+        startGx: piece.gx,
+        startGz: piece.gz,
+        endGx,
+        endGz,
+        startDir16: piece.dir16,
+        endDir16,
+        endElevated: false,
+      };
+    }
+
     const supports: Array<{ gx: number; gz: number }> = [];
-    if (!ctx.railNetwork.isElevatedSpanSupported(snapped.gx, snapped.gz)) {
-      if (isSupportFootprintClear(snapped.gx, snapped.gz, ctx)) {
-        supports.push({ gx: snapped.gx, gz: snapped.gz });
-      } else {
-        return {
-          pieces: [],
-          ramps: [],
-          supports: [],
-          missingItems: {},
-          valid: false,
-          reason: 'Elevated rail needs a Rail support or Ramp within 14 tiles',
-          startGx: snapped.gx,
-          startGz: snapped.gz,
-          endGx: snapped.gx,
-          endGz: snapped.gz,
-          startDir16: snapped.dir16,
-          endDir16: outDir,
-          endElevated: true,
-        };
+    if (piece.elevated) {
+      const midGx = piece.gx + tpl.dgx * 0.5;
+      const midGz = piece.gz + tpl.dgz * 0.5;
+      const alreadySupported =
+        ctx.railNetwork.isElevatedSpanSupported(piece.gx, piece.gz) ||
+        ctx.railNetwork.isElevatedSpanSupported(endGx, endGz) ||
+        ctx.railNetwork.isElevatedSpanSupported(midGx, midGz);
+      if (!alreadySupported) {
+        const drySup =
+          !ctx.isTileWater(piece.gx, piece.gz) && !ctx.isTileBlockedGround(piece.gx, piece.gz)
+            ? { gx: piece.gx, gz: piece.gz }
+            : findDrySupportNear(midGx, midGz, ctx);
+        if (!drySup) {
+          return {
+            pieces: [],
+            ramps: [],
+            supports: [],
+            missingItems: {},
+            valid: false,
+            reason: 'Elevated rail needs a Rail support or Ramp within 14 tiles',
+            startGx: piece.gx,
+            startGz: piece.gz,
+            endGx,
+            endGz,
+            startDir16: piece.dir16,
+            endDir16,
+            endElevated: true,
+          };
+        }
+        supports.push(drySup);
       }
     }
 
+    const requiredRails = ctx.railNetwork.hasEquivalentSegment(
+      piece.gx,
+      piece.gz,
+      piece.dir16,
+      piece.elevated,
+      piece.curveEndDir16
+    )
+      ? 0
+      : tpl.itemCost;
+
+    const missingItems = this.computeMissingItems(requiredRails, 0, supports.length, ctx);
     return {
-      pieces: [snapped],
+      pieces: [piece],
       ramps: [],
       supports,
-      missingItems: {},
+      missingItems,
       valid: true,
-      startGx: snapped.gx,
-      startGz: snapped.gz,
-      endGx: snapped.gx,
-      endGz: snapped.gz,
-      startDir16: snapped.dir16,
-      endDir16: outDir,
-      endElevated: true,
+      startGx: piece.gx,
+      startGz: piece.gz,
+      endGx,
+      endGz,
+      startDir16: piece.dir16,
+      endDir16,
+      endElevated: piece.elevated,
+      requiredRails,
+      requiredRamps: 0,
+      requiredSupports: supports.length,
     };
   }
 
+  /**
+   * Plans a Factorio 2.1 Radius-13 curved & elevated railway route from `start` to `target`
+   * using weighted A* over canonical straight, diagonal, half-diagonal, curved-rail-a,
+   * curved-rail-b, and ramp transitions.
+   */
   public planPath(
     start: { gx: number; gz: number; dir16: number; elevated: boolean },
     target: { gx: number; gz: number; dir16?: number; elevated?: boolean },
     ctx: CapytorioRailPlannerContext
   ): CapytorioRailPlannerPreview {
-    const startGx = snapRailGridCoord(start.gx);
-    const startGz = snapRailGridCoord(start.gz);
-    const startElevated = Boolean(start.elevated);
+    const startElev = Boolean(start.elevated);
+    const targetElev = target.elevated !== undefined ? Boolean(target.elevated) : startElev;
 
-    const targetGx = snapRailGridCoord(target.gx);
-    const targetGz = snapRailGridCoord(target.gz);
-    const targetDir = target.dir16 !== undefined ? normalizeDir16(target.dir16) : undefined;
-    const targetElevated = target.elevated !== undefined ? Boolean(target.elevated) : startElevated;
-
-    const dxTotal = targetGx - startGx;
-    const dzTotal = targetGz - startGz;
-    let startDir = normalizeDir16(start.dir16);
-    const existingStartSeg = ctx.railNetwork.getSegmentAt(startGx, startGz, startElevated);
-    if (existingStartSeg && (dxTotal !== 0 || dzTotal !== 0)) {
-      const fwdDir = normalizeDir16(existingStartSeg.curveEndDir16 ?? existingStartSeg.dir16);
-      const revDir = oppositeDir16(existingStartSeg.dir16);
-      const fwdVec = getDir16Vector(fwdDir);
-      const revVec = getDir16Vector(revDir);
-      const fwdDot = dxTotal * fwdVec.dx + dzTotal * fwdVec.dz;
-      const revDot = dxTotal * revVec.dx + dzTotal * revVec.dz;
-      startDir = fwdDot >= revDot ? fwdDir : revDir;
-    } else if (ctx.autoInferStartHeading && (dxTotal !== 0 || dzTotal !== 0)) {
-      startDir = normalizeDir16(Math.round((Math.atan2(dxTotal, -dzTotal) * 8) / Math.PI));
-    }
-
-    const canElevate = Boolean(ctx.elevatedRailUnlocked || ctx.freeBuildMode);
-    if ((startElevated || targetElevated) && !canElevate) {
+    if ((startElev || targetElev) && !ctx.elevatedRailUnlocked) {
       return {
         pieces: [],
         ramps: [],
         supports: [],
         missingItems: {},
         valid: false,
-        reason: 'Elevated rails are not unlocked',
-        startGx,
-        startGz,
-        endGx: targetGx,
-        endGz: targetGz,
-        startDir16: startDir,
-        endDir16: targetDir ?? startDir,
-        endElevated: targetElevated,
-        requiredRails: 0,
-        requiredRamps: 0,
-        requiredSupports: 0,
-        affordable: false,
-        isGhostPlan: false,
+        reason: 'Research Elevated rail technology first',
+        startGx: Math.round(start.gx),
+        startGz: Math.round(start.gz),
+        endGx: Math.round(target.gx),
+        endGz: Math.round(target.gz),
+        startDir16: normalizeDir16(start.dir16),
+        endDir16: target.dir16 !== undefined ? normalizeDir16(target.dir16) : normalizeDir16(start.dir16),
+        endElevated: targetElev,
       };
     }
 
-    // Trivial zero-length path check
+    let rawStartGx = Math.round(start.gx) === 0 ? 0 : Math.round(start.gx);
+    let rawStartGz = Math.round(start.gz) === 0 ? 0 : Math.round(start.gz);
+    const rawTargetGx = Math.round(target.gx) === 0 ? 0 : Math.round(target.gx);
+    const rawTargetGz = Math.round(target.gz) === 0 ? 0 : Math.round(target.gz);
+
+    let startDir = normalizeDir16(start.dir16);
+    if (ctx.autoInferStartHeading) {
+      const dx = rawTargetGx - rawStartGx;
+      const dz = rawTargetGz - rawStartGz;
+      const existingAtStart =
+        ctx.railNetwork.getSegmentAt(rawStartGx, rawStartGz, startElev) ??
+        ctx.railNetwork.findSegmentNear(rawStartGx, rawStartGz, startElev, 1.8);
+      if (existingAtStart) {
+        const fwdDir = normalizeDir16(existingAtStart.curveEndDir16 ?? existingAtStart.dir16);
+        const revDir = oppositeDir16(existingAtStart.dir16);
+        const fv = DIR16_UNIT_VECTORS[fwdDir];
+        const rv = DIR16_UNIT_VECTORS[revDir];
+        const useFwd = dx * fv.dx + dz * fv.dz >= dx * rv.dx + dz * rv.dz;
+        startDir = useFwd ? fwdDir : revDir;
+        rawStartGx = existingAtStart.gx;
+        rawStartGz = existingAtStart.gz;
+      } else if (dx * dx + dz * dz >= 4) {
+        startDir = vectorToNearestDir16(dx, dz);
+      }
+    }
+
+    // Check if the cursor is hovering right over an existing rail port for seamless merge/loop snapping
+    let goalGx = rawTargetGx;
+    let goalGz = rawTargetGz;
+    let desiredEndDir: number | undefined =
+      target.dir16 !== undefined ? normalizeDir16(target.dir16) : undefined;
+
+    if (desiredEndDir === undefined) {
+      const mergePort = ctx.railNetwork.findNearestBuildArrowPort(
+        rawTargetGx,
+        rawTargetGz,
+        targetElev,
+        2.6
+      );
+      if (
+        mergePort &&
+        mergePort.elevated === targetElev &&
+        (mergePort.gx !== rawStartGx || mergePort.gz !== rawStartGz)
+      ) {
+        // Enter the existing rail port opposite its outward build arrow so tracks connect smoothly
+        goalGx = mergePort.gx;
+        goalGz = mergePort.gz;
+        desiredEndDir = oppositeDir16(mergePort.dir16);
+      }
+    }
+
+    // Align target coordinate onto the exact reachable Factorio 2.1 parity from `start`
+    const startCanonParity = getFactorio21PortParity(startDir);
+    const shiftPx = ((rawStartGx & 1) ^ startCanonParity.px) & 1;
+    const shiftPz = ((rawStartGz & 1) ^ startCanonParity.pz) & 1;
+
+    if (desiredEndDir !== undefined) {
+      const endCanon = getFactorio21PortParity(desiredEndDir);
+      const reachPx = ((endCanon.px ^ shiftPx) & 1) as 0 | 1;
+      const reachPz = ((endCanon.pz ^ shiftPz) & 1) as 0 | 1;
+      goalGx = snapCoordToTargetParity(goalGx, reachPx);
+      goalGz = snapCoordToTargetParity(goalGz, reachPz);
+    }
+
+    // Quick exit if start === goal and heading already matches
     if (
-      startGx === targetGx &&
-      startGz === targetGz &&
-      startElevated === targetElevated &&
-      (targetDir === undefined || targetDir === startDir)
+      rawStartGx === goalGx &&
+      rawStartGz === goalGz &&
+      startElev === targetElev &&
+      (desiredEndDir === undefined || desiredEndDir === startDir)
     ) {
       return {
         pieces: [],
@@ -409,239 +503,196 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         supports: [],
         missingItems: {},
         valid: true,
-        startGx,
-        startGz,
-        endGx: targetGx,
-        endGz: targetGz,
+        startGx: rawStartGx,
+        startGz: rawStartGz,
+        endGx: goalGx,
+        endGz: goalGz,
         startDir16: startDir,
         endDir16: startDir,
-        endElevated: startElevated,
+        endElevated: startElev,
         requiredRails: 0,
         requiredRamps: 0,
         requiredSupports: 0,
-        affordable: true,
-        isGhostPlan: false,
       };
     }
 
-    const existingRamps = ctx.railNetwork.getAllRamps();
-    const existingRampTiles = new Set<string>();
-    for (let i = 0; i < existingRamps.length; i++) {
-      existingRampTiles.add(`${existingRamps[i].gx},${existingRamps[i].gz}`);
-    }
+    // Bound search box generously so wide R=13 U-turns and obstacle detours always have room
+    const spanDist = Math.hypot(goalGx - rawStartGx, goalGz - rawStartGz);
+    const margin = Math.max(36, Math.min(84, Math.ceil(spanDist * 0.45) + 32));
+    const minX = Math.min(rawStartGx, goalGx) - margin;
+    const maxX = Math.max(rawStartGx, goalGx) + margin;
+    const minZ = Math.min(rawStartGz, goalGz) - margin;
+    const maxZ = Math.max(rawStartGz, goalGz) + margin;
 
-    const rawMaxSteps = typeof ctx.maxSteps === 'number' && Number.isFinite(ctx.maxSteps) ? ctx.maxSteps : 400;
-    const maxExpansions = Math.max(64, Math.min(4000, rawMaxSteps * 6));
-    const straightDist = Math.hypot(targetGx - startGx, targetGz - startGz);
-    const maxBoundRadius = Math.max(48, straightDist * 1.9 + 44);
+    const maxSteps =
+      typeof ctx.maxSteps === 'number' && Number.isFinite(ctx.maxSteps) && ctx.maxSteps > 0
+        ? Math.min(20000, Math.floor(ctx.maxSteps))
+        : DEFAULT_MAX_STEPS;
 
-    const heuristic = (gx: number, gz: number, dir16: number, elevated: boolean): number => {
-      const dist = Math.hypot(targetGx - gx, targetGz - gz);
-      const elevPenalty = elevated !== targetElevated ? RAMP_TRANSITION_PENALTY : 0;
-      const dirPenalty = targetDir !== undefined ? shortestDir16Diff(dir16, targetDir) * 1.4 : 0;
-      return dist + elevPenalty + dirPenalty;
-    };
+    const open = new MinHeap();
+    const bestG = new Map<string, number>();
 
-    const gScores = new Map<string, number>();
-    const records = new Map<string, PlannerNodeRecord>();
-    const openHeap: PlannerNodeRecord[] = [];
-
-    const pushOpen = (node: PlannerNodeRecord) => {
-      openHeap.push(node);
-      let idx = openHeap.length - 1;
-      while (idx > 0) {
-        const parent = (idx - 1) >> 1;
-        if (openHeap[parent].f <= openHeap[idx].f) break;
-        const tmp = openHeap[parent];
-        openHeap[parent] = openHeap[idx];
-        openHeap[idx] = tmp;
-        idx = parent;
+    const heuristic = (nx: number, nz: number, ndir: number, nelev: boolean): number => {
+      const dist = Math.hypot(goalGx - nx, goalGz - nz);
+      let turnEst = 0;
+      if (desiredEndDir !== undefined) {
+        turnEst = shortestDir16Diff(ndir, desiredEndDir) * 4.4;
+      } else if (dist > 4) {
+        const toward = vectorToNearestDir16(goalGx - nx, goalGz - nz);
+        turnEst = shortestDir16Diff(ndir, toward) * 2.2;
       }
+      const elevEst = nelev !== targetElev ? CAPYTORIO_RAIL_RAMP_LENGTH_TILES : 0;
+      return dist * 1.18 + turnEst + elevEst;
     };
 
-    const popOpen = (): PlannerNodeRecord | undefined => {
-      if (openHeap.length === 0) return undefined;
-      const top = openHeap[0];
-      const last = openHeap.pop()!;
-      if (openHeap.length > 0) {
-        openHeap[0] = last;
-        let idx = 0;
-        const len = openHeap.length;
-        while (true) {
-          let smallest = idx;
-          const l = idx * 2 + 1;
-          const r = l + 1;
-          if (l < len && openHeap[l].f < openHeap[smallest].f) smallest = l;
-          if (r < len && openHeap[r].f < openHeap[smallest].f) smallest = r;
-          if (smallest === idx) break;
-          const tmp = openHeap[idx];
-          openHeap[idx] = openHeap[smallest];
-          openHeap[smallest] = tmp;
-          idx = smallest;
-        }
-      }
-      return top;
-    };
-
-    const startKey = stateKey(startGx, startGz, startDir, startElevated);
-    const startNode: PlannerNodeRecord = {
-      key: startKey,
-      gx: startGx,
-      gz: startGz,
+    const startNode: AStarNode = {
+      key: stateKey(rawStartGx, rawStartGz, startDir, startElev),
+      gx: rawStartGx,
+      gz: rawStartGz,
       dir16: startDir,
-      elevated: startElevated,
+      elevated: startElev,
       g: 0,
-      f: heuristic(startGx, startGz, startDir, startElevated),
-      parentKey: null,
-      pieceFromParent: null,
-      rampFromParent: null,
+      f: heuristic(rawStartGx, rawStartGz, startDir, startElev),
+      parent: null,
+      viaPiece: null,
+      viaRamp: null,
     };
-    gScores.set(startKey, 0);
-    records.set(startKey, startNode);
-    pushOpen(startNode);
+    open.push(startNode);
+    bestG.set(startNode.key, 0);
 
-    let goalNode: PlannerNodeRecord | null = null;
-    let expansions = 0;
+    let goalNode: AStarNode | null = null;
+    let bestFallbackNode: AStarNode | null = null;
+    let bestFallbackDistSq = Infinity;
+    let expanded = 0;
 
-    while (openHeap.length > 0 && expansions < maxExpansions) {
-      const curr = popOpen()!;
-      expansions++;
+    // Exact arrival tolerance: exact port (0) when heading is fixed, or <= 1.5 tiles when free-heading
+    // (< 2 tiles so straight 2-tile runs always hit the exact target tile while curved free-heading allows 1-tile parity)
+    const exactGoalDistSq = desiredEndDir !== undefined ? 0.01 : 2.25;
 
-      if (curr.g > (gScores.get(curr.key) ?? Number.POSITIVE_INFINITY) + 1e-6) {
-        continue;
-      }
+    while (open.size > 0 && expanded < maxSteps) {
+      const curr = open.pop()!;
+      const knownG = bestG.get(curr.key);
+      if (knownG !== undefined && curr.g > knownG + 1e-6) continue;
+      expanded++;
 
-      // Check goal match
-      const distToTarget = Math.hypot(curr.gx - targetGx, curr.gz - targetGz);
-      const reachedPos = curr.gx === targetGx && curr.gz === targetGz;
-      const isCardinalAligned = curr.gx === targetGx || curr.gz === targetGz;
-      const closeEnoughForDiag =
-        distToTarget <= 0.01 ||
-        (targetDir === undefined && !isCardinalAligned && distToTarget <= 2.1 && expansions > 1);
-      if (
-        curr.elevated === targetElevated &&
-        (reachedPos || closeEnoughForDiag) &&
-        (targetDir === undefined || curr.dir16 === targetDir)
-      ) {
+      const dgxGoal = goalGx - curr.gx;
+      const dgzGoal = goalGz - curr.gz;
+      const distSq = dgxGoal * dgxGoal + dgzGoal * dgzGoal;
+      const headingOk = desiredEndDir === undefined || curr.dir16 === desiredEndDir;
+
+      if (curr.elevated === targetElev && headingOk && distSq <= exactGoalDistSq) {
         goalNode = curr;
         break;
       }
 
-      // Prune states wandering way outside bounding box
-      if (Math.hypot(curr.gx - targetGx, curr.gz - targetGz) > maxBoundRadius) {
-        continue;
+      if (curr.elevated === targetElev && headingOk && distSq < bestFallbackDistSq && curr.parent !== null) {
+        bestFallbackDistSq = distSq;
+        bestFallbackNode = curr;
       }
 
-      // Transition 1: Smooth 16-direction rail pieces (deltaDir in {-1, 0, +1})
-      for (let delta = -1; delta <= 1; delta++) {
-        const outDir = normalizeDir16(curr.dir16 + delta);
-        const step = getDir16GridStep(outDir);
-        const nx = curr.gx + step.dgx;
-        const nz = curr.gz + step.dgz;
+      // Generate Factorio 2.1 piece transitions: Straight, Curve Right (+1), Curve Left (-1)
+      const transitions: Array<number | undefined> = [
+        undefined,
+        (curr.dir16 + 1) & 15,
+        (curr.dir16 + 15) & 15,
+      ];
 
-        if (!curr.elevated && !isSegmentGroundClear(curr.gx, curr.gz, nx, nz, ctx)) {
+      for (let t = 0; t < 3; t++) {
+        const endDirOpt = transitions[t];
+        const tpl = getRailPieceTemplate(curr.dir16, endDirOpt);
+        const nx = curr.gx + tpl.dgx;
+        const nz = curr.gz + tpl.dgz;
+        if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
+
+        const outDir = tpl.curveEndDir16 ?? tpl.dir16;
+        if (!curr.elevated && isPieceFootprintBlockedGround(curr.gx, curr.gz, curr.dir16, endDirOpt, ctx)) {
           continue;
         }
 
-        const stepLen = Math.hypot(step.dgx, step.dgz);
-        const turnPenalty = delta === 0 ? 0 : 0.35;
-        const elevPenalty = curr.elevated ? ELEVATED_PIECE_PENALTY : 0;
-        const nextG = curr.g + stepLen + turnPenalty + elevPenalty;
-        const nextKey = stateKey(nx, nz, outDir, curr.elevated);
+        const nKey = stateKey(nx, nz, outDir, curr.elevated);
+        const alreadyExists = ctx.railNetwork.hasEquivalentSegment(
+          curr.gx,
+          curr.gz,
+          curr.dir16,
+          curr.elevated,
+          endDirOpt
+        );
+        // Gentle smoothness weighting: prefer straight runs when aligned, smooth R=13 curves when turning
+        const turnPenalty = endDirOpt !== undefined ? 0.35 : tpl.kind === 'half_diagonal' ? 0.2 : 0;
+        const elevPenalty = curr.elevated && !targetElev ? 0.45 : 0;
+        const stepCost = alreadyExists
+          ? tpl.arcLengthTiles * 0.5
+          : tpl.arcLengthTiles + turnPenalty + elevPenalty;
+        const ng = curr.g + stepCost;
+        const prevBest = bestG.get(nKey);
+        if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
 
-        if (nextG < (gScores.get(nextKey) ?? Number.POSITIVE_INFINITY) - 1e-6) {
-          const piece: CapytorioRailPlannerPiece = {
-            gx: curr.gx,
-            gz: curr.gz,
-            dir16: curr.dir16,
-            elevated: curr.elevated,
-            kind: classifyRailKind(curr.dir16, delta !== 0 ? outDir : undefined),
-            ...(delta !== 0 ? { curveEndDir16: outDir } : {}),
-          };
-          const rec: PlannerNodeRecord = {
-            key: nextKey,
-            gx: nx,
-            gz: nz,
-            dir16: outDir,
-            elevated: curr.elevated,
-            g: nextG,
-            f: nextG + heuristic(nx, nz, outDir, curr.elevated),
-            parentKey: curr.key,
-            pieceFromParent: piece,
-            rampFromParent: null,
-          };
-          gScores.set(nextKey, nextG);
-          records.set(nextKey, rec);
-          pushOpen(rec);
-        }
+        bestG.set(nKey, ng);
+        const piece: CapytorioRailPlannerPiece = {
+          gx: curr.gx,
+          gz: curr.gz,
+          dir16: curr.dir16,
+          elevated: curr.elevated,
+          kind: tpl.kind,
+          ...(tpl.curveEndDir16 !== undefined ? { curveEndDir16: tpl.curveEndDir16 } : {}),
+          railCost: tpl.itemCost,
+        };
+        open.push({
+          key: nKey,
+          gx: nx,
+          gz: nz,
+          dir16: outDir,
+          elevated: curr.elevated,
+          g: ng,
+          f: ng + heuristic(nx, nz, outDir, curr.elevated),
+          parent: curr,
+          viaPiece: piece,
+          viaRamp: null,
+        });
       }
 
-      // Transition 2: Ascending 4x16 Rail Ramp (ground -> elevated, cardinal only)
-      if (
-        canElevate &&
-        !curr.elevated &&
-        curr.rampFromParent === null &&
-        isCardinalDir16(curr.dir16) &&
-        !existingRampTiles.has(`${curr.gx},${curr.gz}`) &&
-        !hasRampAtTileInAncestors(curr, curr.gx, curr.gz, records)
-      ) {
-        if (isRampBaseClear(curr.gx, curr.gz, curr.dir16, ctx)) {
-          const top = getRampElevatedTopGrid({ gx: curr.gx, gz: curr.gz, dir16: curr.dir16 });
-          const nextG = curr.g + CAPYTORIO_RAIL_RAMP_LENGTH_TILES + RAMP_TRANSITION_PENALTY;
-          const nextKey = stateKey(top.gx, top.gz, curr.dir16, true);
-          if (nextG < (gScores.get(nextKey) ?? Number.POSITIVE_INFINITY) - 1e-6) {
-            const rec: PlannerNodeRecord = {
-              key: nextKey,
-              gx: top.gx,
-              gz: top.gz,
-              dir16: curr.dir16,
-              elevated: true,
-              g: nextG,
-              f: nextG + heuristic(top.gx, top.gz, curr.dir16, true),
-              parentKey: curr.key,
-              pieceFromParent: null,
-              rampFromParent: { gx: curr.gx, gz: curr.gz, dir16: curr.dir16 },
-            };
-            gScores.set(nextKey, nextG);
-            records.set(nextKey, rec);
-            pushOpen(rec);
+      // 4x16 Ramp transition (ground <-> elevated on cardinal headings)
+      if (ctx.elevatedRailUnlocked && isCardinalDir16(curr.dir16)) {
+        const { ux, uz } = getCardinalUnit(curr.dir16);
+        const nx = curr.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        const nz = curr.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+        if (nx >= minX && nx <= maxX && nz >= minZ && nz <= maxZ) {
+          const nextElev = !curr.elevated;
+          // Ramp entity always stores its ground port & ground->elevated heading
+          const rampGx = curr.elevated ? nx : curr.gx;
+          const rampGz = curr.elevated ? nz : curr.gz;
+          const rampDir = curr.elevated ? oppositeDir16(curr.dir16) : curr.dir16;
+
+          const overlapsParentRamp =
+            curr.viaRamp !== null && curr.viaRamp.gx === rampGx && curr.viaRamp.gz === rampGz;
+          if (!overlapsParentRamp && !isRampFootprintBlocked(rampGx, rampGz, rampDir, ctx)) {
+            const nKey = stateKey(nx, nz, curr.dir16, nextElev);
+            const rampCost = CAPYTORIO_RAIL_RAMP_LENGTH_TILES + 2.5;
+            const ng = curr.g + rampCost;
+            const prevBest = bestG.get(nKey);
+            if (prevBest === undefined || ng < prevBest - 1e-6) {
+              bestG.set(nKey, ng);
+              open.push({
+                key: nKey,
+                gx: nx,
+                gz: nz,
+                dir16: curr.dir16,
+                elevated: nextElev,
+                g: ng,
+                f: ng + heuristic(nx, nz, curr.dir16, nextElev),
+                parent: curr,
+                viaPiece: null,
+                viaRamp: { gx: rampGx, gz: rampGz, dir16: rampDir },
+              });
+            }
           }
         }
       }
+    }
 
-      // Transition 3: Descending 4x16 Rail Ramp (elevated -> ground, cardinal only)
-      if (canElevate && curr.elevated && isCardinalDir16(curr.dir16)) {
-        const ux = curr.dir16 === 4 ? 1 : curr.dir16 === 12 ? -1 : 0;
-        const uz = curr.dir16 === 8 ? 1 : curr.dir16 === 0 ? -1 : 0;
-        const landGx = curr.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        const landGz = curr.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        const rampDir = oppositeDir16(curr.dir16); // ground -> elevated points back toward curr
-        if (
-          !existingRampTiles.has(`${landGx},${landGz}`) &&
-          !hasRampAtTileInAncestors(curr, landGx, landGz, records) &&
-          isRampBaseClear(landGx, landGz, rampDir, ctx)
-        ) {
-          const nextG = curr.g + CAPYTORIO_RAIL_RAMP_LENGTH_TILES + RAMP_TRANSITION_PENALTY;
-          const nextKey = stateKey(landGx, landGz, curr.dir16, false);
-          if (nextG < (gScores.get(nextKey) ?? Number.POSITIVE_INFINITY) - 1e-6) {
-            const rec: PlannerNodeRecord = {
-              key: nextKey,
-              gx: landGx,
-              gz: landGz,
-              dir16: curr.dir16,
-              elevated: false,
-              g: nextG,
-              f: nextG + heuristic(landGx, landGz, curr.dir16, false),
-              parentKey: curr.key,
-              pieceFromParent: null,
-              rampFromParent: { gx: landGx, gz: landGz, dir16: rampDir },
-            };
-            gScores.set(nextKey, nextG);
-            records.set(nextKey, rec);
-            pushOpen(rec);
-          }
-        }
-      }
+    // Allow close fallback within 2.5 tiles only when exact tile couldn't be hit within budget
+    if (!goalNode && bestFallbackNode && bestFallbackDistSq <= 6.25) {
+      goalNode = bestFallbackNode;
     }
 
     if (!goalNode) {
@@ -651,193 +702,158 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         supports: [],
         missingItems: {},
         valid: false,
-        reason: canElevate
-          ? 'No valid rail path found within planner step budget'
-          : 'Ground path blocked and elevated rails are not unlocked',
-        startGx,
-        startGz,
-        endGx: targetGx,
-        endGz: targetGz,
+        reason: 'No valid Factorio 2.1 curved rail path found — try rotating [R] or moving farther',
+        startGx: rawStartGx,
+        startGz: rawStartGz,
+        endGx: goalGx,
+        endGz: goalGz,
         startDir16: startDir,
-        endDir16: targetDir ?? startDir,
-        endElevated: targetElevated,
-        requiredRails: 0,
-        requiredRamps: 0,
-        requiredSupports: 0,
-        affordable: false,
-        isGhostPlan: false,
+        endDir16: desiredEndDir ?? startDir,
+        endElevated: targetElev,
       };
     }
 
-    // Reconstruct path pieces & ramps in start -> target order
+    // Reconstruct path from start to goal
     const pieces: CapytorioRailPlannerPiece[] = [];
     const ramps: Array<{ gx: number; gz: number; dir16: number }> = [];
-    let cursor: PlannerNodeRecord | undefined = goalNode;
-    while (cursor && cursor.parentKey !== null) {
-      if (cursor.pieceFromParent) pieces.push(cursor.pieceFromParent);
-      if (cursor.rampFromParent) ramps.push(cursor.rampFromParent);
-      cursor = records.get(cursor.parentKey);
+    let walk: AStarNode | null = goalNode;
+    while (walk && walk.parent) {
+      if (walk.viaPiece) pieces.push(walk.viaPiece);
+      if (walk.viaRamp) ramps.push(walk.viaRamp);
+      walk = walk.parent;
     }
     pieces.reverse();
     ramps.reverse();
 
-    // Defense-in-depth: verify no duplicate or colliding ramp placements
-    const plannedRampTiles = new Set<string>();
+    // Auto-place 3x3 Rail Supports along elevated spans (including elevated curves!)
+    const supports: Array<{ gx: number; gz: number }> = [];
+    const supportPoints: Array<{ gx: number; gz: number }> = [];
+
+    // Seed with existing supports, existing ramp tops, and planned ramp tops
+    const existingSupports = ctx.railNetwork.getAllSupports();
+    for (let i = 0; i < existingSupports.length; i++) {
+      supportPoints.push({ gx: existingSupports[i].gx, gz: existingSupports[i].gz });
+    }
+    const existingRamps = ctx.railNetwork.getAllRamps();
+    for (let i = 0; i < existingRamps.length; i++) {
+      const r = existingRamps[i];
+      const { ux, uz } = getCardinalUnit(r.dir16);
+      supportPoints.push({
+        gx: r.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
+        gz: r.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
+      });
+    }
     for (let i = 0; i < ramps.length; i++) {
-      const rKey = `${ramps[i].gx},${ramps[i].gz}`;
-      if (plannedRampTiles.has(rKey) || existingRampTiles.has(rKey)) {
+      const r = ramps[i];
+      const { ux, uz } = getCardinalUnit(r.dir16);
+      supportPoints.push({
+        gx: r.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
+        gz: r.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
+      });
+    }
+
+    const maxSpanSq = CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES * CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES;
+    const isCoveredBySupports = (px: number, pz: number): boolean => {
+      for (let i = 0; i < supportPoints.length; i++) {
+        const dx = px - supportPoints[i].gx;
+        const dz = pz - supportPoints[i].gz;
+        if (dx * dx + dz * dz <= maxSpanSq) return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (!p.elevated) continue;
+      const tpl = getRailPieceTemplate(p.dir16, p.curveEndDir16);
+      const midGx = p.gx + tpl.dgx * 0.5;
+      const midGz = p.gz + tpl.dgz * 0.5;
+      const endGx = p.gx + tpl.dgx;
+      const endGz = p.gz + tpl.dgz;
+      if (isCoveredBySupports(p.gx, p.gz) || isCoveredBySupports(midGx, midGz) || isCoveredBySupports(endGx, endGz)) {
+        continue;
+      }
+      const dry = findDrySupportNear(midGx, midGz, ctx);
+      if (!dry) {
         return {
           pieces: [],
           ramps: [],
           supports: [],
           missingItems: {},
           valid: false,
-          reason: 'Planned ramp collides with an existing or overlapping ramp',
+          reason: 'Elevated span exceeds 14-tile max pier gap over deep water or obstacles',
+          startGx: rawStartGx,
+          startGz: rawStartGz,
+          endGx: goalNode.gx,
+          endGz: goalNode.gz,
+          startDir16: startDir,
+          endDir16: goalNode.dir16,
+          endElevated: goalNode.elevated,
         };
       }
-      plannedRampTiles.add(rKey);
+      supports.push(dry);
+      supportPoints.push(dry);
     }
 
-    // Auto-insert 3x3 Rail Supports along elevated spans (strictly <= 14 tiles reach)
-    const supports: Array<{ gx: number; gz: number }> = [];
-    const anchors: AnchorPoint[] = [];
-    const existingSupportTiles = new Set<string>();
-
-    const existingSupports = ctx.railNetwork.getAllSupports();
-    for (let i = 0; i < existingSupports.length; i++) {
-      anchors.push({ gx: existingSupports[i].gx, gz: existingSupports[i].gz });
-      existingSupportTiles.add(`${existingSupports[i].gx},${existingSupports[i].gz}`);
-    }
-    for (let i = 0; i < existingRamps.length; i++) {
-      anchors.push(getRampElevatedTopGrid(existingRamps[i]));
-    }
-    for (let i = 0; i < ramps.length; i++) {
-      anchors.push(getRampElevatedTopGrid(ramps[i]));
-    }
-
-    let supportValid = true;
-    let invalidReason: string | undefined;
-
-    for (let i = 0; i < pieces.length; i++) {
-      const p = pieces[i];
-      if (!p.elevated) continue;
-      if (isWithinSpanOfAnyAnchor(p.gx, p.gz, anchors, CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES)) {
-        continue;
-      }
-
-      // Greedy lookahead: pick the farthest dry 3x3 support location forward along elevated pieces
-      // that is still <= 14 tiles from this uncovered piece (maximizes bridge coverage over water,
-      // including unit-offset odd-coordinate 3x3 islands!)
-      let chosenSupport: { gx: number; gz: number } | null = null;
-      const maxSpan = CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES;
-      const maxSpanSq = maxSpan * maxSpan;
-
-      for (let j = pieces.length - 1; j >= i && !chosenSupport; j--) {
-        const cand = pieces[j];
-        if (!cand.elevated) continue;
-        const offsets: ReadonlyArray<readonly [number, number]> = [
-          [0, 0],
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ];
-        for (let k = 0; k < offsets.length; k++) {
-          const sx = cand.gx + offsets[k][0];
-          const sz = cand.gz + offsets[k][1];
-          const dx = sx - p.gx;
-          const dz = sz - p.gz;
-          if (dx * dx + dz * dz > maxSpanSq) continue;
-          if (!existingSupportTiles.has(`${sx},${sz}`) && isSupportFootprintClear(sx, sz, ctx)) {
-            chosenSupport = { gx: sx, gz: sz };
-            break;
-          }
-        }
-      }
-
-      // Fallback spiral search (unit step) around the uncovered elevated piece within <= 14 tiles
-      if (!chosenSupport) {
-        let bestDistSq = Number.POSITIVE_INFINITY;
-        for (let r = 0; r <= maxSpan && !chosenSupport; r += 1) {
-          for (let ox = -r; ox <= r; ox += 1) {
-            for (let oz = -r; oz <= r; oz += 1) {
-              if (Math.abs(ox) !== r && Math.abs(oz) !== r) continue;
-              const dSq = ox * ox + oz * oz;
-              if (dSq > maxSpanSq || dSq >= bestDistSq) continue;
-              const sx = p.gx + ox;
-              const sz = p.gz + oz;
-              if (!existingSupportTiles.has(`${sx},${sz}`) && isSupportFootprintClear(sx, sz, ctx)) {
-                bestDistSq = dSq;
-                chosenSupport = { gx: sx, gz: sz };
-              }
-            }
-          }
-        }
-      }
-
-      if (!chosenSupport) {
-        supportValid = false;
-        invalidReason = 'Elevated span exceeds 14-tile rail support reach over blocked or water terrain';
-        break;
-      }
-
-      supports.push(chosenSupport);
-      anchors.push(chosenSupport);
-      existingSupportTiles.add(`${chosenSupport.gx},${chosenSupport.gz}`);
-    }
-
-    // Compute net new pieces/ramps/supports (never double-charging tiles already built)
+    // Authentic Factorio 2.1 item cost tallying (1 straight/diag, 2 half-diag, 3 curved_a/curved_b)
     let requiredRails = 0;
     for (let i = 0; i < pieces.length; i++) {
       const p = pieces[i];
-      if (!ctx.railNetwork.getSegmentAt(p.gx, p.gz, p.elevated)) {
-        requiredRails++;
+      if (
+        !ctx.railNetwork.hasEquivalentSegment(
+          p.gx,
+          p.gz,
+          p.dir16,
+          p.elevated,
+          p.curveEndDir16
+        )
+      ) {
+        requiredRails += p.railCost ?? getRailPieceItemCost(p.kind);
       }
     }
-    const requiredRamps = ramps.length;
-    const requiredSupports = supports.length;
 
-    // Compute missing pocket items (zero in Free Build Mode)
-    const missingItems: Partial<Record<CapytorioItemId, number>> = {};
-    const missingParts: string[] = [];
-    if (!ctx.freeBuildMode && ctx.getPocketItemCount) {
-      const checkItem = (itemId: CapytorioItemId, required: number, label: string) => {
-        if (required <= 0) return;
-        const have = Math.max(0, Math.floor(ctx.getPocketItemCount!(itemId)));
-        if (required > have) {
-          const diff = required - have;
-          missingItems[itemId] = diff;
-          missingParts.push(`${diff} ${label}`);
-        }
-      };
-      checkItem('rail', requiredRails, 'Rail');
-      checkItem('rail_ramp', requiredRamps, 'Ramp');
-      checkItem('rail_support', requiredSupports, 'Pier');
-    }
-
-    const affordable = missingParts.length === 0;
-    const missingSummary = missingParts.length > 0 ? `Missing ${missingParts.join(', ')}` : undefined;
+    const missingItems = this.computeMissingItems(requiredRails, ramps.length, supports.length, ctx);
 
     return {
       pieces,
       ramps,
       supports,
       missingItems,
-      valid: supportValid,
-      ...(invalidReason ? { reason: invalidReason } : {}),
-      startGx,
-      startGz,
+      valid: true,
+      startGx: rawStartGx,
+      startGz: rawStartGz,
       endGx: goalNode.gx,
       endGz: goalNode.gz,
       startDir16: startDir,
       endDir16: goalNode.dir16,
       endElevated: goalNode.elevated,
       requiredRails,
-      requiredRamps,
-      requiredSupports,
-      affordable,
-      isGhostPlan: !affordable,
-      ...(missingSummary ? { missingSummary } : {}),
+      requiredRamps: ramps.length,
+      requiredSupports: supports.length,
     };
+  }
+
+  private computeMissingItems(
+    requiredRails: number,
+    requiredRamps: number,
+    requiredSupports: number,
+    ctx: CapytorioRailPlannerContext
+  ): Partial<Record<CapytorioItemId, number>> {
+    const missing: Partial<Record<CapytorioItemId, number>> = {};
+    if (ctx.freeBuildMode || !ctx.getPocketItemCount) return missing;
+
+    if (requiredRails > 0) {
+      const have = ctx.getPocketItemCount('rail');
+      if (requiredRails > have) missing.rail = requiredRails - have;
+    }
+    if (requiredRamps > 0) {
+      const have = ctx.getPocketItemCount('rail_ramp');
+      if (requiredRamps > have) missing.rail_ramp = requiredRamps - have;
+    }
+    if (requiredSupports > 0) {
+      const have = ctx.getPocketItemCount('rail_support');
+      if (requiredSupports > have) missing.rail_support = requiredSupports - have;
+    }
+    return missing;
   }
 }

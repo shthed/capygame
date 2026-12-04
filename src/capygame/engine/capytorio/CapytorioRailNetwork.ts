@@ -23,6 +23,7 @@ import type {
   CapytorioFluidTransferResult,
   CapytorioParkedLocomotiveMatch,
   CapytorioParkedWagonMatch,
+  CapytorioRailBuildArrow,
   CapytorioRailNetworkHandle,
   CapytorioRailNetworkSnapshot,
   CapytorioRailPlannerPiece,
@@ -31,6 +32,7 @@ import type {
   CapytorioRailSegmentKind,
   CapytorioRailSegmentState,
   CapytorioRailSignalColor,
+  CapytorioRailSignalSnap,
   CapytorioRailSignalState,
   CapytorioRailStepContext,
   CapytorioRailSupportState,
@@ -48,6 +50,25 @@ import type {
   CapytorioTrainWaitCondition,
   CapytorioTrainWaitConditionType,
 } from './CapytorioRailContracts';
+import {
+  CAPYTORIO_RAIL_SCHEMA_VERSION,
+  classifyRailPieceKind,
+  DIR16_STRAIGHT_STEPS,
+  DIR16_UNIT_VECTORS as GEOM_DIR16_UNIT_VECTORS,
+  distanceSqPointToRailPieceTiles,
+  doRailPiecesCross2D,
+  evaluateRailPiecePose,
+  getCanonicalRailSegmentKey,
+  getRailPieceItemCost,
+  getRailPieceSignalSlots,
+  getRailPieceTemplate,
+  isCardinalDir16 as geomIsCardinalDir16,
+  normalizeDir16 as geomNormalizeDir16,
+  oppositeDir16 as geomOppositeDir16,
+  shortestDir16Diff as geomShortestDir16Diff,
+  type RailPose2D,
+  type RailSignalSlotLocal,
+} from './CapytorioRailGeometry';
 
 // ---------------------------------------------------------------------------
 // Exported Domain Constants
@@ -109,51 +130,21 @@ export interface Dir16GridStep {
   readonly dgz: number;
 }
 
-const DIR16_UNIT_VECTORS: readonly Dir16Vec[] = Array.from({ length: 16 }, (_, i) => {
-  const theta = i * (Math.PI / 8);
-  return { dx: Math.sin(theta), dz: -Math.cos(theta) };
-});
-
-/**
- * Even 2-tile grid step for each of the 16 directions (0=N, 4=E, 8=S, 12=W).
- * Half-diagonals follow Factorio 2.0's exact 1:2 slope on the even 2x2 rail grid.
- */
-const DIR16_GRID_STEPS: readonly Dir16GridStep[] = [
-  { dgx: 0, dgz: -2 },  // 0: N
-  { dgx: 2, dgz: -4 },  // 1: NNE
-  { dgx: 2, dgz: -2 },  // 2: NE
-  { dgx: 4, dgz: -2 },  // 3: ENE
-  { dgx: 2, dgz: 0 },   // 4: E
-  { dgx: 4, dgz: 2 },   // 5: ESE
-  { dgx: 2, dgz: 2 },   // 6: SE
-  { dgx: 2, dgz: 4 },   // 7: SSE
-  { dgx: 0, dgz: 2 },   // 8: S
-  { dgx: -2, dgz: 4 },  // 9: SSW
-  { dgx: -2, dgz: 2 },  // 10: SW
-  { dgx: -4, dgz: 2 },  // 11: WSW
-  { dgx: -2, dgz: 0 },  // 12: W
-  { dgx: -4, dgz: -2 }, // 13: WNW
-  { dgx: -2, dgz: -2 }, // 14: NW
-  { dgx: -2, dgz: -4 }, // 15: NNW
-];
-
 export function normalizeDir16(dir16: number): number {
   if (!Number.isFinite(dir16)) return 0;
-  return ((Math.round(dir16) % 16) + 16) % 16;
+  return geomNormalizeDir16(dir16);
 }
 
 export function oppositeDir16(dir16: number): number {
-  return (normalizeDir16(dir16) + 8) & 15;
+  return geomOppositeDir16(normalizeDir16(dir16));
 }
 
 export function shortestDir16Diff(a: number, b: number): number {
-  const diff = Math.abs(normalizeDir16(a) - normalizeDir16(b));
-  return diff > 8 ? 16 - diff : diff;
+  return geomShortestDir16Diff(normalizeDir16(a), normalizeDir16(b));
 }
 
 export function isCardinalDir16(dir16: number): boolean {
-  const d = normalizeDir16(dir16);
-  return d === 0 || d === 4 || d === 8 || d === 12;
+  return geomIsCardinalDir16(normalizeDir16(dir16));
 }
 
 export function snapRailGridCoord(coord: number): number {
@@ -163,26 +154,20 @@ export function snapRailGridCoord(coord: number): number {
 }
 
 export function getDir16Vector(dir16: number): Dir16Vec {
-  return DIR16_UNIT_VECTORS[normalizeDir16(dir16)];
+  return GEOM_DIR16_UNIT_VECTORS[normalizeDir16(dir16)];
 }
 
 export function getDir16GridStep(dir16: number): Dir16GridStep {
-  return DIR16_GRID_STEPS[normalizeDir16(dir16)];
+  return DIR16_STRAIGHT_STEPS[normalizeDir16(dir16)];
 }
 
 export function dir16ToYaw(dir16: number): number {
-  // Three.js Y-rotation for forward = -Z: N=0, E=-PI/2, S=PI, W=+PI/2
-  return -normalizeDir16(dir16) * (Math.PI / 8);
+  const v = GEOM_DIR16_UNIT_VECTORS[normalizeDir16(dir16)];
+  return Math.atan2(-v.dx, -v.dz);
 }
 
 export function classifyRailKind(dir16: number, curveEndDir16?: number): CapytorioRailSegmentKind {
-  const d = normalizeDir16(dir16);
-  if (curveEndDir16 !== undefined && normalizeDir16(curveEndDir16) !== d) {
-    return 'curve';
-  }
-  if (d % 4 === 0) return 'straight';
-  if (d % 4 === 2) return 'diagonal';
-  return 'half_diagonal';
+  return classifyRailPieceKind(normalizeDir16(dir16), curveEndDir16);
 }
 
 export function evaluateRampElevationY(t: number): number {
@@ -299,6 +284,16 @@ const SCRATCH_POSE: ScratchTrackPose = {
   pitch: 0,
   elevated: false,
 };
+
+const SCRATCH_POSE_2D: RailPose2D = {
+  lx: 0,
+  lz: 0,
+  tx: 0,
+  tz: -1,
+  yaw: 0,
+};
+
+const SCRATCH_SIGNAL_SLOTS: RailSignalSlotLocal[] = [];
 
 interface ScratchSignalCheckResult {
   blocked: boolean;
@@ -632,6 +627,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   // Spatial & topology lookup indexes
   private segmentsByTile: Map<string, CapytorioRailSegmentState[]> = new Map();
+  private canonicalSegmentKeys: Set<string> = new Set();
   private rampsByTile: Map<string, CapytorioRailRampState> = new Map();
   private supportsByTile: Map<string, CapytorioRailSupportState> = new Map();
   private stopsByTile: Map<string, CapytorioTrainStopState> = new Map();
@@ -683,47 +679,70 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     curveEndDir16?: number
   ): CapytorioRailSegmentState | null {
     if (!isSafeRailGridCoord(gx, gz)) return null;
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
+    const sgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const sgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
     const normDir = normalizeDir16(dir16);
-    const normCurveEnd =
-      curveEndDir16 !== undefined && normalizeDir16(curveEndDir16) !== normDir
-        ? normalizeDir16(curveEndDir16)
-        : undefined;
 
-    if (elevated && !this.isElevatedSpanSupported(sgx, sgz)) {
-      return null;
-    }
-
-    const key = tileKey(sgx, sgz, elevated);
-    const existing = this.segmentsByTile.get(key);
-    if (existing) {
-      for (let i = 0; i < existing.length; i++) {
-        const s = existing[i];
-        if (s.dir16 === normDir && s.curveEndDir16 === normCurveEnd) {
+    let normCurveEnd: number | undefined;
+    if (curveEndDir16 !== undefined) {
+      const candidate = normalizeDir16(curveEndDir16);
+      if (candidate !== normDir) {
+        if (shortestDir16Diff(normDir, candidate) !== 1) {
+          // Factorio 2.1 curves strictly transition by +/- 1 direction step (curved_a or curved_b)
           return null;
         }
+        normCurveEnd = candidate;
       }
     }
 
-    const resolvedKind = kind ?? classifyRailKind(normDir, normCurveEnd);
+    const tpl = getRailPieceTemplate(normDir, normCurveEnd);
+    const endGx = sgx + tpl.dgx;
+    const endGz = sgz + tpl.dgz;
+    const midGx = sgx + tpl.dgx * 0.5;
+    const midGz = sgz + tpl.dgz * 0.5;
+    const isElev = Boolean(elevated);
+
+    if (
+      isElev &&
+      !this.isElevatedSpanSupported(sgx, sgz) &&
+      !this.isElevatedSpanSupported(endGx, endGz) &&
+      !this.isElevatedSpanSupported(midGx, midGz)
+    ) {
+      return null;
+    }
+
+    const canonKey = getCanonicalRailSegmentKey(sgx, sgz, normDir, isElev, normCurveEnd);
+    if (this.canonicalSegmentKeys.has(canonKey)) {
+      return null;
+    }
+
+    const key = tileKey(sgx, sgz, isElev);
+    const existing = this.segmentsByTile.get(key);
+    const resolvedKind: CapytorioRailSegmentKind =
+      normCurveEnd !== undefined
+        ? classifyRailPieceKind(normDir, normCurveEnd)
+        : kind && kind !== 'curve' && kind !== 'curved_a' && kind !== 'curved_b'
+          ? kind
+          : classifyRailPieceKind(normDir, undefined);
+
     const seg: CapytorioRailSegmentState = {
       id: this.nextEntityId++,
       gx: sgx,
       gz: sgz,
       dir16: normDir,
-      elevated: Boolean(elevated),
+      elevated: isElev,
       kind: resolvedKind,
       ...(normCurveEnd !== undefined ? { curveEndDir16: normCurveEnd } : {}),
     };
 
     this.segments.push(seg);
+    this.canonicalSegmentKeys.add(canonKey);
     if (existing) {
       existing.push(seg);
     } else {
       this.segmentsByTile.set(key, [seg]);
     }
-    if (this.ghostRails.delete(key)) {
+    if (this.ghostRails.delete(canonKey) || this.ghostRails.delete(key)) {
       this.ghostRevision++;
     }
     this.bumpTopology();
@@ -738,39 +757,86 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     curveEndDir16?: number
   ): boolean {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
-    const key = tileKey(sgx, sgz, elevated);
-    const list = this.segmentsByTile.get(key);
-    if (!list || list.length === 0) return false;
+    const sgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const sgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
+    const isElev = Boolean(elevated);
 
     let removed: CapytorioRailSegmentState | undefined;
+    let removedTileKey: string | undefined;
+
     if (dir16 !== undefined) {
       const normDir = normalizeDir16(dir16);
       const normCurveEnd =
-        curveEndDir16 !== undefined && normalizeDir16(curveEndDir16) !== normDir
+        curveEndDir16 !== undefined && shortestDir16Diff(normDir, curveEndDir16) === 1
           ? normalizeDir16(curveEndDir16)
           : undefined;
-      for (let i = list.length - 1; i >= 0; i--) {
-        const s = list[i];
-        if (s.dir16 === normDir && s.curveEndDir16 === normCurveEnd) {
-          removed = list.splice(i, 1)[0];
+      const targetCanon = getCanonicalRailSegmentKey(sgx, sgz, normDir, isElev, normCurveEnd);
+      for (let i = this.segments.length - 1; i >= 0; i--) {
+        const s = this.segments[i];
+        if (s.elevated !== isElev) continue;
+        const sCanon = getCanonicalRailSegmentKey(s.gx, s.gz, s.dir16, s.elevated, s.curveEndDir16);
+        if (sCanon === targetCanon) {
+          removed = this.segments.splice(i, 1)[0];
+          removedTileKey = tileKey(removed.gx, removed.gz, removed.elevated);
           break;
         }
       }
       if (!removed) return false;
     } else {
-      removed = list.pop()!;
-    }
-    if (list.length === 0) {
-      this.segmentsByTile.delete(key);
-    }
-    for (let i = this.segments.length - 1; i >= 0; i--) {
-      if (this.segments[i].id === removed.id) {
-        this.segments.splice(i, 1);
-        break;
+      // Check exact start port first, then 2x2 snapped port, then nearest curved/straight body within 1.6 tiles
+      const tryKeys = [tileKey(sgx, sgz, isElev)];
+      const snappedKey = tileKey(snapRailGridCoord(gx), snapRailGridCoord(gz), isElev);
+      if (snappedKey !== tryKeys[0]) tryKeys.push(snappedKey);
+
+      for (let k = 0; k < tryKeys.length && !removed; k++) {
+        const list = this.segmentsByTile.get(tryKeys[k]);
+        if (list && list.length > 0) {
+          removed = list[list.length - 1];
+          removedTileKey = tryKeys[k];
+        }
+      }
+
+      if (!removed) {
+        const near = this.findSegmentNear(gx, gz, isElev, 1.6);
+        if (near) {
+          removed = near;
+          removedTileKey = tileKey(near.gx, near.gz, near.elevated);
+        }
+      }
+
+      if (!removed) return false;
+
+      for (let i = this.segments.length - 1; i >= 0; i--) {
+        if (this.segments[i].id === removed.id) {
+          this.segments.splice(i, 1);
+          break;
+        }
       }
     }
+
+    if (removedTileKey) {
+      const list = this.segmentsByTile.get(removedTileKey);
+      if (list) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].id === removed.id) {
+            list.splice(i, 1);
+            break;
+          }
+        }
+        if (list.length === 0) {
+          this.segmentsByTile.delete(removedTileKey);
+        }
+      }
+    }
+
+    const removedCanon = getCanonicalRailSegmentKey(
+      removed.gx,
+      removed.gz,
+      removed.dir16,
+      removed.elevated,
+      removed.curveEndDir16
+    );
+    this.canonicalSegmentKeys.delete(removedCanon);
     this.bumpTopology();
     return true;
   }
@@ -781,8 +847,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!isCardinalDir16(normDir)) {
       return null;
     }
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
+    const sgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const sgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
     const key = tileKey2D(sgx, sgz);
     if (this.rampsByTile.has(key)) return null;
 
@@ -803,10 +869,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   public removeRamp(gx: number, gz: number): boolean {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
-    const key = tileKey2D(sgx, sgz);
-    const existing = this.rampsByTile.get(key);
+    const sgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const sgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
+    let key = tileKey2D(sgx, sgz);
+    let existing = this.rampsByTile.get(key);
+    if (!existing) {
+      const snappedKey = tileKey2D(snapRailGridCoord(gx), snapRailGridCoord(gz));
+      existing = this.rampsByTile.get(snappedKey);
+      if (existing) key = snappedKey;
+    }
     if (!existing) return false;
 
     this.rampsByTile.delete(key);
@@ -1000,14 +1071,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   public getBlockAt(gx: number, gz: number, elevated = false): number | null {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return null;
     this.ensureTopologyBuilt();
-    const seg = this.getSegmentAt(gx, gz, elevated);
+    const seg = this.getSegmentAt(gx, gz, elevated) ?? this.findSegmentNear(gx, gz, elevated, 1.5);
     if (seg) {
       const node = this.trackNodes.get(seg.id);
       return node ? node.blockId : (seg.blockId ?? null);
     }
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
-    const ramp = this.rampsByTile.get(tileKey2D(sgx, sgz));
+    const rgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const rgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
+    const ramp =
+      this.rampsByTile.get(tileKey2D(rgx, rgz)) ??
+      this.rampsByTile.get(tileKey2D(snapRailGridCoord(gx), snapRailGridCoord(gz)));
     if (ramp) {
       const node = this.trackNodes.get(ramp.id);
       return node ? node.blockId : (ramp.blockId ?? null);
@@ -1017,10 +1090,213 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   public getSegmentAt(gx: number, gz: number, elevated = false): CapytorioRailSegmentState | null {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return null;
+    const isElev = Boolean(elevated);
+    const rgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const rgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
+    const exact = this.segmentsByTile.get(tileKey(rgx, rgz, isElev));
+    if (exact && exact.length > 0) return exact[0];
     const sgx = snapRailGridCoord(gx);
     const sgz = snapRailGridCoord(gz);
-    const list = this.segmentsByTile.get(tileKey(sgx, sgz, elevated));
-    return list && list.length > 0 ? list[0] : null;
+    if (sgx !== rgx || sgz !== rgz) {
+      const snapped = this.segmentsByTile.get(tileKey(sgx, sgz, isElev));
+      if (snapped && snapped.length > 0) return snapped[0];
+    }
+    return null;
+  }
+
+  public findSegmentNear(
+    gx: number,
+    gz: number,
+    elevated: boolean,
+    maxRadiusTiles = 2.5
+  ): CapytorioRailSegmentState | null {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return null;
+    const isElev = Boolean(elevated);
+    const maxSq = maxRadiusTiles * maxRadiusTiles;
+    let best: CapytorioRailSegmentState | null = null;
+    let bestSq = maxSq;
+    for (let i = 0; i < this.segments.length; i++) {
+      const s = this.segments[i];
+      if (s.elevated !== isElev) continue;
+      const dSq = distanceSqPointToRailPieceTiles(gx, gz, s.gx, s.gz, s.dir16, s.curveEndDir16);
+      if (dSq <= bestSq) {
+        bestSq = dSq;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  public hasEquivalentSegment(
+    gx: number,
+    gz: number,
+    dir16: number,
+    elevated: boolean,
+    curveEndDir16?: number
+  ): boolean {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    const normDir = normalizeDir16(dir16);
+    const normCurveEnd =
+      curveEndDir16 !== undefined && shortestDir16Diff(normDir, curveEndDir16) === 1
+        ? normalizeDir16(curveEndDir16)
+        : undefined;
+    const canon = getCanonicalRailSegmentKey(gx, gz, normDir, Boolean(elevated), normCurveEnd);
+    return this.canonicalSegmentKeys.has(canon);
+  }
+
+  /**
+   * Returns Factorio-style green build-arrow ports near the hovered tile so players can
+   * click any rail endpoint to anchor continuous Factorio 2.1 curved rail planning.
+   */
+  public getBuildArrowsNear(
+    gx: number,
+    gz: number,
+    preferredElevated: boolean,
+    maxRadiusTiles = 7.5,
+    includeConnected = false
+  ): CapytorioRailBuildArrow[] {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz) || this.segments.length === 0) return [];
+    this.ensureTopologyBuilt();
+    const maxSq = maxRadiusTiles * maxRadiusTiles;
+    const seen = new Set<string>();
+    const results: Array<{ arrow: CapytorioRailBuildArrow; score: number }> = [];
+
+    const pushCandidate = (
+      segId: number,
+      port: 0 | 1,
+      pgx: number,
+      pgz: number,
+      dir16: number,
+      elevated: boolean,
+      isOpenEnd: boolean
+    ) => {
+      if (!includeConnected && !isOpenEnd) return;
+      const dx = pgx - gx;
+      const dz = pgz - gz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxSq) return;
+      const key = `${pgx},${pgz},${dir16},${elevated ? 1 : 0}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      // Prefer matching elevation layer and open rail ends
+      const elevPenalty = elevated === preferredElevated ? 0 : 4;
+      const openBonus = isOpenEnd ? 0 : 2.5;
+      results.push({
+        arrow: { gx: pgx, gz: pgz, dir16, elevated, segmentId: segId, port },
+        score: dSq + elevPenalty + openBonus,
+      });
+    };
+
+    for (let i = 0; i < this.segments.length; i++) {
+      const seg = this.segments[i];
+      const node = this.trackNodes.get(seg.id);
+      if (!node) continue;
+      // Fast reject by segment bounding distance
+      const segDistSq = distanceSqPointToRailPieceTiles(
+        gx,
+        gz,
+        seg.gx,
+        seg.gz,
+        seg.dir16,
+        seg.curveEndDir16
+      );
+      if (segDistSq > (maxRadiusTiles + 5.5) * (maxRadiusTiles + 5.5)) continue;
+
+      pushCandidate(
+        seg.id,
+        0,
+        node.p0Gx,
+        node.p0Gz,
+        node.p0OutDir16,
+        node.p0Elevated,
+        node.revEdges.length === 0
+      );
+      pushCandidate(
+        seg.id,
+        1,
+        node.p1Gx,
+        node.p1Gz,
+        node.p1OutDir16,
+        node.p1Elevated,
+        node.fwdEdges.length === 0
+      );
+    }
+
+    results.sort((a, b) => a.score - b.score);
+    const limit = Math.min(results.length, 12);
+    const out: CapytorioRailBuildArrow[] = [];
+    for (let i = 0; i < limit; i++) {
+      out.push(results[i].arrow);
+    }
+    return out;
+  }
+
+  public findNearestBuildArrowPort(
+    gx: number,
+    gz: number,
+    preferredElevated: boolean,
+    maxRadiusTiles = 3.2
+  ): CapytorioRailBuildArrow | null {
+    const arrows = this.getBuildArrowsNear(gx, gz, preferredElevated, maxRadiusTiles, true);
+    return arrows.length > 0 ? arrows[0] : null;
+  }
+
+  /**
+   * Snaps a Rail Signal or Chain Signal onto the nearest valid right-hand attachment slot
+   * along any nearby straight, diagonal, half-diagonal, or curved rail (ground or elevated).
+   */
+  public snapSignalPlacement(
+    gx: number,
+    gz: number,
+    preferredDir16: number,
+    elevated: boolean
+  ): CapytorioRailSignalSnap | null {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return null;
+    const isElev = Boolean(elevated);
+    const prefDir = normalizeDir16(preferredDir16);
+    let bestSnap: CapytorioRailSignalSnap | null = null;
+    let bestScore = 10.5; // within ~3.2 tiles
+
+    for (let i = 0; i < this.segments.length; i++) {
+      const seg = this.segments[i];
+      if (seg.elevated !== isElev) continue;
+      const segDistSq = distanceSqPointToRailPieceTiles(
+        gx,
+        gz,
+        seg.gx,
+        seg.gz,
+        seg.dir16,
+        seg.curveEndDir16
+      );
+      if (segDistSq > 16) continue;
+
+      getRailPieceSignalSlots(seg.gx, seg.gz, seg.dir16, seg.curveEndDir16, SCRATCH_SIGNAL_SLOTS);
+      for (let s = 0; s < SCRATCH_SIGNAL_SLOTS.length; s++) {
+        const slot = SCRATCH_SIGNAL_SLOTS[s];
+        const dx = slot.relGx - gx;
+        const dz = slot.relGz - gz;
+        const dSq = dx * dx + dz * dz;
+        const headingPenalty = shortestDir16Diff(slot.dir16, prefDir) * 0.12;
+        const score = dSq + headingPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestSnap = {
+            gx: slot.relGx,
+            gz: slot.relGz,
+            dir16: slot.dir16,
+            elevated: isElev,
+            yaw: slot.yaw,
+            segmentId: seg.id,
+            travelDir: slot.travelDir,
+          };
+        }
+      }
+    }
+    return bestSnap;
+  }
+
+  public getRailItemCostForKind(kind: CapytorioRailSegmentKind): number {
+    return getRailPieceItemCost(kind);
   }
 
   public getTrainStopAt(gx: number, gz: number): CapytorioTrainStopState | null {
@@ -1877,6 +2153,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     });
     this.ensureGhostListsSynced();
     return {
+      railSchemaVersion: CAPYTORIO_RAIL_SCHEMA_VERSION,
       segments: this.segments.map((s) => ({ ...s })),
       ramps: this.ramps.map((r) => ({ ...r })),
       supports: this.supports.map((s) => ({ ...s })),
@@ -1906,6 +2183,10 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   public hydrate(data: CapytorioRailsSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
+    // Cleanly reset legacy pre-2.1 rail networks on load while preserving machines/inventory
+    if (data.railSchemaVersion !== CAPYTORIO_RAIL_SCHEMA_VERSION) {
+      return;
+    }
 
     const usedEntityIds = new Set<number>();
     let nextAllocId = 1;
@@ -1954,8 +2235,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         if (!r || typeof r !== 'object' || !isSafeRailGridCoord(r.gx, r.gz)) continue;
         const dir16 = normalizeDir16(r.dir16);
         if (!isCardinalDir16(dir16)) continue;
-        const gx = snapRailGridCoord(r.gx);
-        const gz = snapRailGridCoord(r.gz);
+        const gx = Math.round(r.gx) === 0 ? 0 : Math.round(r.gx);
+        const gz = Math.round(r.gz) === 0 ? 0 : Math.round(r.gz);
         const rKey = tileKey2D(gx, gz);
         if (this.rampsByTile.has(rKey)) continue;
         const id = allocateId(r.id);
@@ -1974,37 +2255,33 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       for (let i = 0; i < data.segments.length; i++) {
         const s = data.segments[i];
         if (!s || typeof s !== 'object' || !isSafeRailGridCoord(s.gx, s.gz)) continue;
-        const gx = snapRailGridCoord(s.gx);
-        const gz = snapRailGridCoord(s.gz);
+        const gx = Math.round(s.gx) === 0 ? 0 : Math.round(s.gx);
+        const gz = Math.round(s.gz) === 0 ? 0 : Math.round(s.gz);
         const elevated = Boolean(s.elevated);
         const dir16 = normalizeDir16(s.dir16);
-        const curveEndDir16 =
-          typeof s.curveEndDir16 === 'number' &&
-          Number.isFinite(s.curveEndDir16) &&
-          normalizeDir16(s.curveEndDir16) !== dir16
+        const rawEnd =
+          typeof s.curveEndDir16 === 'number' && Number.isFinite(s.curveEndDir16)
             ? normalizeDir16(s.curveEndDir16)
             : undefined;
+        const curveEndDir16 =
+          rawEnd !== undefined && rawEnd !== dir16 && shortestDir16Diff(dir16, rawEnd) === 1
+            ? rawEnd
+            : undefined;
+        if (rawEnd !== undefined && rawEnd !== dir16 && curveEndDir16 === undefined) {
+          continue;
+        }
+        const canonKey = getCanonicalRailSegmentKey(gx, gz, dir16, elevated, curveEndDir16);
+        if (this.canonicalSegmentKeys.has(canonKey)) continue;
+
         const key = tileKey(gx, gz, elevated);
         const existing = this.segmentsByTile.get(key);
-        if (existing) {
-          let isDupSeg = false;
-          for (let j = 0; j < existing.length; j++) {
-            const ex = existing[j];
-            if (ex.dir16 === dir16 && ex.curveEndDir16 === curveEndDir16) {
-              isDupSeg = true;
-              break;
-            }
-          }
-          if (isDupSeg) continue;
-        }
         const id = allocateId(s.id);
         const validKind: CapytorioRailSegmentKind =
-          s.kind === 'straight' ||
-          s.kind === 'diagonal' ||
-          s.kind === 'half_diagonal' ||
-          s.kind === 'curve'
-            ? s.kind
-            : classifyRailKind(dir16, curveEndDir16);
+          curveEndDir16 !== undefined
+            ? classifyRailPieceKind(dir16, curveEndDir16)
+            : s.kind === 'straight' || s.kind === 'diagonal' || s.kind === 'half_diagonal'
+              ? s.kind
+              : classifyRailPieceKind(dir16, undefined);
         const seg: CapytorioRailSegmentState = {
           id,
           gx,
@@ -2015,6 +2292,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           ...(curveEndDir16 !== undefined ? { curveEndDir16 } : {}),
         };
         this.segments.push(seg);
+        this.canonicalSegmentKeys.add(canonKey);
         if (existing) existing.push(seg);
         else this.segmentsByTile.set(key, [seg]);
       }
@@ -2312,8 +2590,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         if (!gr || typeof gr !== 'object' || !isSafeRailGridCoord(gr.gx, gr.gz)) continue;
         const dir16 = normalizeDir16(gr.dir16);
         if (!isCardinalDir16(dir16)) continue;
-        const gx = snapRailGridCoord(gr.gx);
-        const gz = snapRailGridCoord(gr.gz);
+        const gx = Math.round(gr.gx) === 0 ? 0 : Math.round(gr.gx);
+        const gz = Math.round(gr.gz) === 0 ? 0 : Math.round(gr.gz);
         const k = tileKey2D(gx, gz);
         if (this.rampsByTile.has(k)) continue;
         this.ghostRamps.set(k, { gx, gz, dir16 });
@@ -2323,23 +2601,29 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       for (let i = 0; i < data.ghostRails.length; i++) {
         const g = data.ghostRails[i];
         if (!g || typeof g !== 'object' || !isSafeRailGridCoord(g.gx, g.gz)) continue;
-        const gx = snapRailGridCoord(g.gx);
-        const gz = snapRailGridCoord(g.gz);
+        const gx = Math.round(g.gx) === 0 ? 0 : Math.round(g.gx);
+        const gz = Math.round(g.gz) === 0 ? 0 : Math.round(g.gz);
         const elevated = Boolean(g.elevated);
-        const k = tileKey(gx, gz, elevated);
-        if (this.segmentsByTile.has(k)) continue;
         const dir16 = normalizeDir16(g.dir16);
-        const curveEndDir16 =
-          typeof g.curveEndDir16 === 'number' && normalizeDir16(g.curveEndDir16) !== dir16
+        const rawEnd =
+          typeof g.curveEndDir16 === 'number' && Number.isFinite(g.curveEndDir16)
             ? normalizeDir16(g.curveEndDir16)
             : undefined;
-        this.ghostRails.set(k, {
+        const curveEndDir16 =
+          rawEnd !== undefined && rawEnd !== dir16 && shortestDir16Diff(dir16, rawEnd) === 1
+            ? rawEnd
+            : undefined;
+        const canonKey = getCanonicalRailSegmentKey(gx, gz, dir16, elevated, curveEndDir16);
+        if (this.canonicalSegmentKeys.has(canonKey) || this.ghostRails.has(canonKey)) continue;
+        const kind = classifyRailPieceKind(dir16, curveEndDir16);
+        this.ghostRails.set(canonKey, {
           gx,
           gz,
           dir16,
           elevated,
-          kind: classifyRailKind(dir16, curveEndDir16),
+          kind,
           ...(curveEndDir16 !== undefined ? { curveEndDir16 } : {}),
+          railCost: getRailPieceItemCost(kind),
         });
       }
     }
@@ -2371,6 +2655,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.trainGroups.clear();
 
     this.segmentsByTile.clear();
+    this.canonicalSegmentKeys.clear();
     this.rampsByTile.clear();
     this.supportsByTile.clear();
     this.stopsByTile.clear();
@@ -2465,14 +2750,23 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   public hasGhostRailAt(gx: number, gz: number): boolean {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
-    return (
-      this.ghostRails.has(tileKey(sgx, sgz, false)) ||
-      this.ghostRails.has(tileKey(sgx, sgz, true)) ||
-      this.ghostRamps.has(tileKey2D(sgx, sgz)) ||
-      this.ghostSupports.has(tileKey2D(Math.round(gx), Math.round(gz)))
-    );
+    const rgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const rgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
+    if (
+      this.ghostRamps.has(tileKey2D(rgx, rgz)) ||
+      this.ghostSupports.has(tileKey2D(rgx, rgz))
+    ) {
+      return true;
+    }
+    for (const g of this.ghostRails.values()) {
+      if (
+        (g.gx === rgx && g.gz === rgz) ||
+        distanceSqPointToRailPieceTiles(gx, gz, g.gx, g.gz, g.dir16, g.curveEndDir16) <= 1.5
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public commitPlannerPreviewAsGhosts(preview: CapytorioRailPlannerPreview): number {
@@ -2495,8 +2789,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       if (!isSafeRailGridCoord(rp.gx, rp.gz)) continue;
       const dir16 = normalizeDir16(rp.dir16);
       if (!isCardinalDir16(dir16)) continue;
-      const gx = snapRailGridCoord(rp.gx);
-      const gz = snapRailGridCoord(rp.gz);
+      const gx = Math.round(rp.gx) === 0 ? 0 : Math.round(rp.gx);
+      const gz = Math.round(rp.gz) === 0 ? 0 : Math.round(rp.gz);
       const k = tileKey2D(gx, gz);
       if (this.rampsByTile.has(k) || this.ghostRamps.has(k)) continue;
       this.ghostRamps.set(k, { gx, gz, dir16 });
@@ -2506,23 +2800,25 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     for (let i = 0; i < preview.pieces.length; i++) {
       const p = preview.pieces[i];
       if (!isSafeRailGridCoord(p.gx, p.gz)) continue;
-      const gx = snapRailGridCoord(p.gx);
-      const gz = snapRailGridCoord(p.gz);
+      const gx = Math.round(p.gx) === 0 ? 0 : Math.round(p.gx);
+      const gz = Math.round(p.gz) === 0 ? 0 : Math.round(p.gz);
       const elevated = Boolean(p.elevated);
-      const k = tileKey(gx, gz, elevated);
-      if (this.segmentsByTile.has(k) || this.ghostRails.has(k)) continue;
       const dir16 = normalizeDir16(p.dir16);
       const curveEndDir16 =
-        p.curveEndDir16 !== undefined && normalizeDir16(p.curveEndDir16) !== dir16
+        p.curveEndDir16 !== undefined && shortestDir16Diff(dir16, p.curveEndDir16) === 1
           ? normalizeDir16(p.curveEndDir16)
           : undefined;
-      this.ghostRails.set(k, {
+      const canonKey = getCanonicalRailSegmentKey(gx, gz, dir16, elevated, curveEndDir16);
+      if (this.canonicalSegmentKeys.has(canonKey) || this.ghostRails.has(canonKey)) continue;
+      const kind = classifyRailPieceKind(dir16, curveEndDir16);
+      this.ghostRails.set(canonKey, {
         gx,
         gz,
         dir16,
         elevated,
-        kind: p.kind ?? classifyRailKind(dir16, curveEndDir16),
+        kind,
         ...(curveEndDir16 !== undefined ? { curveEndDir16 } : {}),
+        railCost: getRailPieceItemCost(kind),
       });
       added++;
     }
@@ -2535,13 +2831,22 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   public removeGhostRailAt(gx: number, gz: number): boolean {
     if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
-    const sgx = snapRailGridCoord(gx);
-    const sgz = snapRailGridCoord(gz);
+    const rgx = Math.round(gx) === 0 ? 0 : Math.round(gx);
+    const rgz = Math.round(gz) === 0 ? 0 : Math.round(gz);
     let removed = false;
-    if (this.ghostRails.delete(tileKey(sgx, sgz, false))) removed = true;
-    else if (this.ghostRails.delete(tileKey(sgx, sgz, true))) removed = true;
-    else if (this.ghostRamps.delete(tileKey2D(sgx, sgz))) removed = true;
-    else if (this.ghostSupports.delete(tileKey2D(Math.round(gx), Math.round(gz)))) removed = true;
+
+    for (const [k, g] of this.ghostRails.entries()) {
+      if (
+        (g.gx === rgx && g.gz === rgz) ||
+        distanceSqPointToRailPieceTiles(gx, gz, g.gx, g.gz, g.dir16, g.curveEndDir16) <= 1.6
+      ) {
+        this.ghostRails.delete(k);
+        removed = true;
+        break;
+      }
+    }
+    if (!removed && this.ghostRamps.delete(tileKey2D(rgx, rgz))) removed = true;
+    else if (!removed && this.ghostSupports.delete(tileKey2D(rgx, rgz))) removed = true;
 
     if (removed) {
       this.ghostRevision++;
@@ -2564,13 +2869,14 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     rails: number;
     ramps: number;
     supports: number;
-  }): { builtRails: number; builtRamps: number; builtSupports: number } {
+  }): { builtRails: number; builtRamps: number; builtSupports: number; consumedRailItems: number } {
     let remSupports = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.supports));
     let remRamps = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.ramps));
     let remRails = budget.freeBuild ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(budget.rails));
     let builtSupports = 0;
     let builtRamps = 0;
     let builtRails = 0;
+    let consumedRailItems = 0;
 
     // 1. Supports first (so elevated spans become supported)
     for (const [k, sp] of Array.from(this.ghostSupports.entries())) {
@@ -2594,9 +2900,10 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     }
 
-    // 3. Ground and elevated rail pieces
+    // 3. Ground and elevated rail pieces (deducting Factorio 2.1 authentic 1/2/3 rail cost)
     for (const [k, seg] of Array.from(this.ghostRails.entries())) {
-      if (remRails <= 0) break;
+      const pieceCost = getRailPieceItemCost(seg.kind);
+      if (remRails < pieceCost) continue;
       const placed = this.placeRail(
         seg.gx,
         seg.gz,
@@ -2607,15 +2914,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       );
       if (placed) {
         this.ghostRails.delete(k);
-        remRails--;
+        remRails -= pieceCost;
         builtRails++;
+        consumedRailItems += pieceCost;
       }
     }
 
     if (builtSupports > 0 || builtRamps > 0 || builtRails > 0) {
       this.ghostRevision++;
     }
-    return { builtRails, builtRamps, builtSupports };
+    return { builtRails, builtRamps, builtSupports, consumedRailItems };
   }
 
   // =========================================================================
@@ -2651,14 +2959,14 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       list.push({ node, port });
     };
 
-    // 1. Register all rail segments
+    // 1. Register all Factorio 2.1 rail segments using exact Radius-13 template geometry
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
-      const outDir = seg.curveEndDir16 ?? seg.dir16;
-      const step = getDir16GridStep(outDir);
-      const p1Gx = seg.gx + step.dgx;
-      const p1Gz = seg.gz + step.dgz;
-      const lengthMeters = Math.hypot(step.dgx, step.dgz) * CAPYTORIO_TILE_SIZE;
+      const tpl = getRailPieceTemplate(seg.dir16, seg.curveEndDir16);
+      const outDir = tpl.curveEndDir16 ?? tpl.dir16;
+      const p1Gx = seg.gx + tpl.dgx;
+      const p1Gz = seg.gz + tpl.dgz;
+      const lengthMeters = tpl.arcLengthTiles * CAPYTORIO_TILE_SIZE;
 
       const node: TrackNodeRecord = {
         id: seg.id,
@@ -2668,8 +2976,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         p0Gx: seg.gx,
         p0Gz: seg.gz,
         p0Elevated: seg.elevated,
-        p0InDir16: seg.dir16,
-        p0OutDir16: oppositeDir16(seg.dir16),
+        p0InDir16: tpl.dir16,
+        p0OutDir16: oppositeDir16(tpl.dir16),
         p1Gx,
         p1Gz,
         p1Elevated: seg.elevated,
@@ -2717,7 +3025,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       registerPort(node.p1Gx, node.p1Gz, true, node, 1);
     }
 
-    // 3. Connect directed edges at matching ports with compatible headings
+    // 3. Connect directed edges at matching ports with exact Factorio 2.1 tangent match
     portBuckets.forEach((entries) => {
       for (let i = 0; i < entries.length; i++) {
         const a = entries[i];
@@ -2729,7 +3037,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           const b = entries[j];
           if (a.node.id === b.node.id) continue;
           const bInHeading = b.port === 0 ? b.node.p0InDir16 : b.node.p1InDir16;
-          if (shortestDir16Diff(aOutHeading, bInHeading) <= 2) {
+          if (aOutHeading === bInHeading) {
             const toTravelDir: 1 | -1 = b.port === 0 ? 1 : -1;
             if (!aEdgeList.some((e) => e.toNodeId === b.node.id && e.toTravelDir === toTravelDir)) {
               aEdgeList.push({ toNodeId: b.node.id, toTravelDir });
@@ -2739,23 +3047,36 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     });
 
-    // 4. Register same-tile same-elevation crossings so diamond crossings share a block
-    this.segmentsByTile.forEach((list) => {
-      if (list.length <= 1) return;
-      for (let i = 0; i < list.length; i++) {
-        const nodeA = this.trackNodes.get(list[i].id);
-        if (!nodeA) continue;
-        for (let j = 0; j < list.length; j++) {
-          if (i === j) continue;
-          const idB = list[j].id;
-          if (!nodeA.crossingNodeIds.includes(idB)) {
-            nodeA.crossingNodeIds.push(idB);
-          }
+    // 4. Register same-elevation geometric crossings (diamond, diagonal & curved crossovers share a signal block)
+    const segCount = this.segments.length;
+    for (let i = 0; i < segCount; i++) {
+      const segA = this.segments[i];
+      const nodeA = this.trackNodes.get(segA.id);
+      if (!nodeA) continue;
+      for (let j = i + 1; j < segCount; j++) {
+        const segB = this.segments[j];
+        if (segA.elevated !== segB.elevated) continue;
+        if (
+          doRailPiecesCross2D(
+            segA.gx,
+            segA.gz,
+            segA.dir16,
+            segA.curveEndDir16,
+            segB.gx,
+            segB.gz,
+            segB.dir16,
+            segB.curveEndDir16
+          )
+        ) {
+          const nodeB = this.trackNodes.get(segB.id);
+          if (!nodeB) continue;
+          if (!nodeA.crossingNodeIds.includes(nodeB.id)) nodeA.crossingNodeIds.push(nodeB.id);
+          if (!nodeB.crossingNodeIds.includes(nodeA.id)) nodeB.crossingNodeIds.push(nodeA.id);
         }
       }
-    });
+    }
 
-    // 5. Bind signals to ALL guarded track nodes entering the matched rail port (handles Y-switches cleanly)
+    // 5. Bind signals to ALL guarded track nodes entering the matched rail port (including curved & half-diagonal rails)
     const signalSplitEdges = new Set<string>();
     const undirEdgeKey = (a: number, b: number) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
@@ -2776,7 +3097,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       for (let p = 0; p < portEntries.length; p++) {
         const entry = portEntries[p];
         const entryInHeading = entry.port === 0 ? entry.node.p0InDir16 : entry.node.p1InDir16;
-        if (shortestDir16Diff(entryInHeading, sig.dir16) <= 2) {
+        if (shortestDir16Diff(entryInHeading, sig.dir16) <= 1) {
           const tDir: 1 | -1 = entry.port === 0 ? 1 : -1;
           guardedEntries.push({ node: entry.node, travelDir: tDir });
           const entryPortEdges = tDir === 1 ? entry.node.revEdges : entry.node.fwdEdges;
@@ -2785,6 +3106,17 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
             if (!fromNodeIds.includes(prevId)) fromNodeIds.push(prevId);
             signalSplitEdges.add(undirEdgeKey(prevId, entry.node.id));
           }
+        }
+      }
+
+      // Ensure the directly matched curved/straight node is always guarded even if signal sits near curve midpoint
+      if (!guardedEntries.some((ge) => ge.node.id === node.id && ge.travelDir === travelDir)) {
+        guardedEntries.push({ node, travelDir });
+        const entryPortEdges = travelDir === 1 ? node.revEdges : node.fwdEdges;
+        for (let k = 0; k < entryPortEdges.length; k++) {
+          const prevId = entryPortEdges[k].toNodeId;
+          if (!fromNodeIds.includes(prevId)) fromNodeIds.push(prevId);
+          signalSplitEdges.add(undirEdgeKey(prevId, node.id));
         }
       }
 
@@ -2839,7 +3171,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
             queue.push(nxtId);
           }
         }
-        // Same-tile diamond crossing neighbors
+        // Same-elevation geometric crossing neighbors
         for (let k = 0; k < curr.crossingNodeIds.length; k++) {
           const nxtId = curr.crossingNodeIds[k];
           const nxt = this.trackNodes.get(nxtId);
@@ -2898,7 +3230,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       if (node.isRamp && sig.elevated !== node.p0Elevated && sig.elevated !== node.p1Elevated) return;
 
       // Check Port 0 entry (travelDir = +1)
-      if (node.p0Elevated === sig.elevated && shortestDir16Diff(node.p0InDir16, sig.dir16) <= 2) {
+      if (node.p0Elevated === sig.elevated && shortestDir16Diff(node.p0InDir16, sig.dir16) <= 1) {
         const dx = node.p0Gx - sig.gx;
         const dz = node.p0Gz - sig.gz;
         const dSq = dx * dx + dz * dz;
@@ -2909,7 +3241,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         }
       }
       // Check Port 1 entry (travelDir = -1)
-      if (node.p1Elevated === sig.elevated && shortestDir16Diff(node.p1InDir16, sig.dir16) <= 2) {
+      if (node.p1Elevated === sig.elevated && shortestDir16Diff(node.p1InDir16, sig.dir16) <= 1) {
         const dx = node.p1Gx - sig.gx;
         const dz = node.p1Gz - sig.gz;
         const dSq = dx * dx + dz * dz;
@@ -2917,6 +3249,28 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           bestDistSq = dSq;
           bestNode = node;
           bestDir = -1;
+        }
+      }
+      // Check Factorio 2.1 curve / half-diagonal right-hand signal attachment slots
+      if (node.segment && (node.segment.curveEndDir16 !== undefined || node.segment.kind === 'half_diagonal')) {
+        getRailPieceSignalSlots(
+          node.segment.gx,
+          node.segment.gz,
+          node.segment.dir16,
+          node.segment.curveEndDir16,
+          SCRATCH_SIGNAL_SLOTS
+        );
+        for (let s = 0; s < SCRATCH_SIGNAL_SLOTS.length; s++) {
+          const slot = SCRATCH_SIGNAL_SLOTS[s];
+          if (shortestDir16Diff(slot.dir16, sig.dir16) > 1) continue;
+          const dx = slot.relGx - sig.gx;
+          const dz = slot.relGz - sig.gz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestNode = node;
+            bestDir = slot.travelDir;
+          }
         }
       }
     });
@@ -3552,12 +3906,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     out: ScratchTrackPose
   ): void {
     const u = t < 0 ? 0 : t > 1 ? 1 : t;
-    const x0 = node.p0Gx * CAPYTORIO_TILE_SIZE;
-    const z0 = node.p0Gz * CAPYTORIO_TILE_SIZE;
-    const x1 = node.p1Gx * CAPYTORIO_TILE_SIZE;
-    const z1 = node.p1Gz * CAPYTORIO_TILE_SIZE;
 
     if (node.isRamp) {
+      const x0 = node.p0Gx * CAPYTORIO_TILE_SIZE;
+      const z0 = node.p0Gz * CAPYTORIO_TILE_SIZE;
+      const x1 = node.p1Gx * CAPYTORIO_TILE_SIZE;
+      const z1 = node.p1Gz * CAPYTORIO_TILE_SIZE;
       out.lx = x0 + (x1 - x0) * u;
       out.lz = z0 + (z1 - z0) * u;
       const rampDeltaY = CAPYTORIO_ELEVATED_RAIL_Y - CAPYTORIO_GROUND_RAIL_Y;
@@ -3572,34 +3926,25 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       return;
     }
 
-    if (node.segment && node.segment.kind === 'curve' && node.segment.curveEndDir16 !== undefined) {
-      // Smooth cubic Hermite spline matching start & end headings
-      const v0 = getDir16Vector(node.segment.dir16);
-      const v1 = getDir16Vector(node.segment.curveEndDir16);
-      const tanScale = node.lengthMeters;
-      const m0x = v0.dx * tanScale;
-      const m0z = v0.dz * tanScale;
-      const m1x = v1.dx * tanScale;
-      const m1z = v1.dz * tanScale;
-
-      const u2 = u * u;
-      const u3 = u2 * u;
-      const h00 = 2 * u3 - 3 * u2 + 1;
-      const h10 = u3 - 2 * u2 + u;
-      const h01 = -2 * u3 + 3 * u2;
-      const h11 = u3 - u2;
-
-      out.lx = h00 * x0 + h10 * m0x + h01 * x1 + h11 * m1x;
-      out.lz = h00 * z0 + h10 * m0z + h01 * z1 + h11 * m1z;
-
-      const dh00 = 6 * u2 - 6 * u;
-      const dh10 = 3 * u2 - 4 * u + 1;
-      const dh01 = -6 * u2 + 6 * u;
-      const dh11 = 3 * u2 - 2 * u;
-      const tx = (dh00 * x0 + dh10 * m0x + dh01 * x1 + dh11 * m1x) * travelDir;
-      const tz = (dh00 * z0 + dh10 * m0z + dh01 * z1 + dh11 * m1z) * travelDir;
-      out.yaw = Math.atan2(-tx, -tz);
+    if (node.segment) {
+      evaluateRailPiecePose(
+        node.p0Gx,
+        node.p0Gz,
+        node.segment.dir16,
+        node.segment.curveEndDir16,
+        u,
+        travelDir,
+        CAPYTORIO_TILE_SIZE,
+        SCRATCH_POSE_2D
+      );
+      out.lx = SCRATCH_POSE_2D.lx;
+      out.lz = SCRATCH_POSE_2D.lz;
+      out.yaw = SCRATCH_POSE_2D.yaw;
     } else {
+      const x0 = node.p0Gx * CAPYTORIO_TILE_SIZE;
+      const z0 = node.p0Gz * CAPYTORIO_TILE_SIZE;
+      const x1 = node.p1Gx * CAPYTORIO_TILE_SIZE;
+      const z1 = node.p1Gz * CAPYTORIO_TILE_SIZE;
       out.lx = x0 + (x1 - x0) * u;
       out.lz = z0 + (z1 - z0) * u;
       const dx = (x1 - x0) * travelDir;

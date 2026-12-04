@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.61.0] - 2026-12-04
+
+- Implemented authentic Factorio 2.1 (FFF-377) Radius-13 curved rails (`curved-rail-a`, `curved-rail-b`, and `half-diagonal-rail` across all 16 headings on both ground and elevated layers) with smooth multi-slice curved track/viaduct rendering, full 2D diamond and curved crossing signal-block merging (keeping elevated overpasses independent), curve-attached regular and chain signals, and authentic rail item costs (`1` straight/diagonal, `2` half-diagonal, `3` per curve) across building, ghost materialization, demolition, and undo/redo. *(Est. ~3d by hand / ~1h AI)*
+- Upgraded the Rail Planner to support both Factorio-style green build-arrow click-to-plan chaining on open rail ends and click-and-drag curved routing (including S-bends, 90-degree turns, 26-tile U-turns, auto-merge snapping, and elevated curve pier support), bumping serialized rails to schema v2 so pre-2.1 rail networks cleanly reset on load without affecting factory machines or inventory. *(Est. ~2d by hand / ~40m AI)*
+
 ## [1.60.8] - 2026-12-04
 
 - Fixed the Auto GPU Optimizer on phones without a hardware GPU timer so CPU-bound frames stop lowering graphics tiers and automatically unwind prior GPU quality reductions back to Tier 1, while splitting Capytorio's world simulation profiler into depth-3 sub-phases for fallen trees, rails, vehicles, spilled items, and Sausage Dog kennels, AI, and solid collisions. *(Est. ~1d by hand / ~25m AI)*

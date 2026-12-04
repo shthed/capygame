@@ -16,7 +16,13 @@ export type CapytorioRailSignalColor = 'green' | 'yellow' | 'red' | 'blue';
 
 export type CapytorioTrainQuickPreset = 'load_unload' | 'refuel_interrupt';
 
-export type CapytorioRailSegmentKind = 'straight' | 'diagonal' | 'half_diagonal' | 'curve';
+export type CapytorioRailSegmentKind =
+  | 'straight'
+  | 'diagonal'
+  | 'half_diagonal'
+  | 'curved_a'
+  | 'curved_b'
+  | 'curve';
 
 export interface CapytorioRailSegmentState {
   id: number;
@@ -212,6 +218,7 @@ export interface CapytorioVehicleState {
 }
 
 export interface CapytorioRailsSerializedData {
+  railSchemaVersion?: number;
   segments: CapytorioRailSegmentState[];
   ramps: CapytorioRailRampState[];
   supports: CapytorioRailSupportState[];
@@ -238,6 +245,7 @@ export interface CapytorioRailPlannerPiece {
   elevated: boolean;
   kind: CapytorioRailSegmentKind;
   curveEndDir16?: number;
+  railCost?: number;
 }
 
 export interface CapytorioRailPlannerPreview {
@@ -262,11 +270,40 @@ export interface CapytorioRailPlannerPreview {
   missingSummary?: string;
 }
 
+export interface CapytorioRailBuildArrow {
+  gx: number;
+  gz: number;
+  dir16: number;
+  elevated: boolean;
+  segmentId: number;
+  port: 0 | 1;
+}
+
+export interface CapytorioRailSignalSnap {
+  gx: number;
+  gz: number;
+  dir16: number;
+  elevated: boolean;
+  yaw: number;
+  segmentId: number;
+  travelDir: 1 | -1;
+}
+
 export interface CapytorioRailHoverGhost {
   gx: number;
   gz: number;
   dir16: number;
   elevated: boolean;
+  kind?: CapytorioRailSegmentKind;
+  curveEndDir16?: number;
+  buildArrows?: readonly CapytorioRailBuildArrow[];
+  hoveredArrowIndex?: number;
+  activeAnchor?: {
+    gx: number;
+    gz: number;
+    dir16: number;
+    elevated: boolean;
+  } | null;
 }
 
 export interface CapytorioRailPlannerContext {
@@ -399,6 +436,38 @@ export interface CapytorioRailNetworkHandle {
   getSignalState(signalId: number): CapytorioRailSignalColor;
   getBlockAt(gx: number, gz: number, elevated?: boolean): number | null;
   getSegmentAt(gx: number, gz: number, elevated?: boolean): CapytorioRailSegmentState | null;
+  findSegmentNear(
+    gx: number,
+    gz: number,
+    elevated: boolean,
+    maxRadiusTiles?: number
+  ): CapytorioRailSegmentState | null;
+  hasEquivalentSegment(
+    gx: number,
+    gz: number,
+    dir16: number,
+    elevated: boolean,
+    curveEndDir16?: number
+  ): boolean;
+  getBuildArrowsNear(
+    gx: number,
+    gz: number,
+    preferredElevated: boolean,
+    maxRadiusTiles?: number
+  ): CapytorioRailBuildArrow[];
+  findNearestBuildArrowPort(
+    gx: number,
+    gz: number,
+    preferredElevated: boolean,
+    maxRadiusTiles?: number
+  ): CapytorioRailBuildArrow | null;
+  snapSignalPlacement(
+    gx: number,
+    gz: number,
+    preferredDir16: number,
+    elevated: boolean
+  ): CapytorioRailSignalSnap | null;
+  getRailItemCostForKind(kind: CapytorioRailSegmentKind): number;
   getTrainStopAt(gx: number, gz: number): CapytorioTrainStopState | null;
   getSignalAt(gx: number, gz: number, elevated?: boolean): CapytorioRailSignalState | null;
   getAllSegments(): readonly CapytorioRailSegmentState[];
@@ -500,7 +569,7 @@ export interface CapytorioRailNetworkHandle {
     rails: number;
     ramps: number;
     supports: number;
-  }): { builtRails: number; builtRamps: number; builtSupports: number };
+  }): { builtRails: number; builtRamps: number; builtSupports: number; consumedRailItems?: number };
 
   // Persistence & lifecycle
   serialize(): CapytorioRailsSerializedData;

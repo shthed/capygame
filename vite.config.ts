@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.60.8';
+      : '1.61.0';
   } catch {
-    return '1.60.8';
+    return '1.61.0';
   }
 })();
 
@@ -257,6 +257,7 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-circuits-bots';
             }
             if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioRailGeometry.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem.ts') ||
