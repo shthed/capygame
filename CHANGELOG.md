@@ -4,7 +4,7 @@ All notable changes to CapyGame are documented in this file using Semantic Versi
 
 ## [1.60.3] - 2026-12-03
 
-- Broke the in-game Performance Analysis report's "Active District Logic" line into a nested Capytorio breakdown (hero and autopilot, factory sim networks and machine loop, background planets, 3D scene sync sections, and HUD snapshots) with per-second rebuild counters and factory gauges, so slow frames can be traced to the exact subsystem on real devices. *(Est. ~1d by hand / ~25m AI)*
+- Broke the in-game Performance Analysis report's "Active District Logic" line into a nested Capytorio breakdown (hero and autopilot, factory sim networks and machine loop, background planets, 3D scene sync sections, and HUD snapshots) with per-second rebuild counters and factory gauges, so slow frames can be traced to the exact subsystem on real devices ([#82](https://github.com/shthed/capygame/pull/82)). *(Est. ~1d by hand / ~25m AI)*
 
 ## [1.60.2] - 2026-12-03 ([#80](https://github.com/shthed/capygame/pull/80))
 
