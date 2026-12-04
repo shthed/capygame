@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.2] - 2026-12-03 ([#80](https://github.com/shthed/capygame/pull/80))
+
+- Dramatically sped up Capytorio Starter Factory planning (up to 4--7x faster via local 2D prefix-sum terrain caching and deferred smelter template builds) so launching interactive tutorials stays snappy in-game and cuts local test run times in half. *(Est. ~1d by hand / ~15m AI)*
+- Simplified unit test orchestration into a single parallel in-process batched runner (`scripts/run-unit-tests.mjs`) and switched GitHub Actions pull-request and deploy checks to fast targeted CI testing (`npm run test:ci`) while keeping the full 30-suite verification available locally for development work. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.60.1] - 2026-12-03 ([#79](https://github.com/shthed/capygame/pull/79))
 
 - Hardened Capytorio Meadow Sausage Dog belt jamming so upstream belts, drills, splitters, tunnels, and inserters wait cleanly behind jammed tiles without stuffing extra items, while Peaceful mode and active Autopilot tutorials immediately clear belt jams as dogs retreat home. *(Est. ~1d by hand / ~15m AI)*

@@ -5,64 +5,45 @@
  * Inspects git-changed files (working tree + diff vs origin/main, or explicit --files args)
  * and runs only the matching unit test suites via local `tsx --test` so iterative dev stays fast.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  ALL_UNIT_SUITES,
+  CI_SMOKE_SUITES,
+  HEAVY_TUTORIAL_SUITES,
+  SUITE_GROUPS,
+  runUnitTestFiles,
+} from './run-unit-tests.mjs';
 
-export const SUITE_GROUPS = {
-  core: [
-    'src/capygame/services/ProgressionAndPhysics.test.ts',
-    'src/capygame/services/SaveAndCloudSync.test.ts',
-    'src/capygame/services/AudioSynthesisMath.test.ts',
-    'src/capygame/services/FeedbackAndWorker.test.ts',
-    'src/capygame/services/AnalyticsAndWorker.test.ts',
-    'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
-  ],
-  universe: [
-    'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts',
-    'src/capygame/engine/UniverseAndGpuMath.test.ts',
-    'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
-    'src/capygame/engine/forestMicroSpecimens.test.ts',
-    'src/capygame/engine/UfoFlightSequence.test.ts',
-    'src/capygame/engine/TutorialCatalog.test.ts',
-    'src/capygame/engine/FocusGuard.test.ts',
-    'src/capygame/engine/UrlHashRoute.test.ts',
-  ],
-  capytorio: [
-    'src/capygame/engine/CapytorioFactoryEngine.test.ts',
-    'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
-    'src/capygame/engine/capytorio/CapytorioPhase0B.test.ts',
-    'src/capygame/engine/capytorio/CapytorioHeatAndQuality.test.ts',
-    'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
-    'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
-    'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
-    'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
-    'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
-    'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
-    'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
-    'src/capygame/components/capytorio/CapytorioInventoryLogic.test.ts',
-    'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
-    'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
-    'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
-    'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
-  ],
-};
+export { ALL_UNIT_SUITES, CI_SMOKE_SUITES, HEAVY_TUTORIAL_SUITES, SUITE_GROUPS };
 
-export const ALL_UNIT_SUITES = [
-  ...SUITE_GROUPS.core,
-  ...SUITE_GROUPS.universe,
-  ...SUITE_GROUPS.capytorio,
-];
+const HEAVY_TUTORIAL_SET = new Set(HEAVY_TUTORIAL_SUITES);
 
 /**
  * Pure deterministic mapper from changed repo-relative file paths to minimal unit test suites.
+ *
+ * When `options.ci` is true (GitHub Actions PR / push mode):
+ * - Heavy multi-thousand-tick autopilot tutorial simulation suites (`CapytorioStarterTutorial.test.ts`
+ *   and `CapytorioCoalPowerTutorial.test.ts`) are deferred to local dev verification (`npm run test:unit` /
+ *   `npm run test:unit:capytorio` / `npm run test:unit:tutorial:soak`) and replaced with the fast
+ *   `CapytorioTutorialPlannerCore.test.ts` contract suite so CI finishes in seconds.
+ * - An empty changed-file list falls back to `CI_SMOKE_SUITES` rather than running all 30 suites.
  */
-export function selectTestSuitesForFiles(changedFiles) {
+export function selectTestSuitesForFiles(changedFiles, options = {}) {
+  const ciMode = Boolean(options?.ci);
   const normalized = changedFiles
     .map((f) => String(f || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
     .filter(Boolean);
 
   if (normalized.length === 0) {
+    if (ciMode) {
+      return {
+        suites: [...CI_SMOKE_SUITES],
+        reason: `no changed files detected in CI mode (running ${CI_SMOKE_SUITES.length} smoke suites)`,
+      };
+    }
     return { suites: [...ALL_UNIT_SUITES], reason: 'no changed files detected (running all suites)' };
   }
 
@@ -380,14 +361,30 @@ export function selectTestSuitesForFiles(changedFiles) {
     }
   }
 
+  let deferredHeavyCount = 0;
+  if (ciMode) {
+    for (const heavy of HEAVY_TUTORIAL_SET) {
+      if (selected.delete(heavy)) {
+        deferredHeavyCount++;
+      }
+    }
+    if (deferredHeavyCount > 0) {
+      selected.add('src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts');
+    }
+  }
+
   // Preserve canonical suite ordering
   const ordered = ALL_UNIT_SUITES.filter((s) => selected.has(s));
+  const deferredNote =
+    deferredHeavyCount > 0
+      ? ` (deferred ${deferredHeavyCount} heavy tutorial sim suite(s) to local dev)`
+      : '';
   return {
     suites: ordered,
     reason:
       ordered.length === 0
         ? `docs-only diff (${normalized.length} file(s), no unit suites affected)`
-        : `matched ${ordered.length}/${ALL_UNIT_SUITES.length} suite(s) from ${normalized.length} changed file(s)`,
+        : `matched ${ordered.length}/${ALL_UNIT_SUITES.length} suite(s) from ${normalized.length} changed file(s)${deferredNote}`,
   };
 }
 
@@ -411,48 +408,84 @@ function collectChangedFilesFromGit(baseRef = 'origin/main') {
   return Array.from(files);
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   let explicitFiles = null;
+  let filesFile = null;
   let dryRun = false;
+  let ciMode = false;
+  let smokeMode = false;
+  let verbose = false;
+  let workers = undefined;
   let baseRef = 'origin/main';
 
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--dry-run') {
+    const arg = args[i];
+    if (arg === '--dry-run') {
       dryRun = true;
-    } else if (args[i] === '--base' && args[i + 1]) {
+    } else if (arg === '--ci') {
+      ciMode = true;
+    } else if (arg === '--smoke') {
+      smokeMode = true;
+    } else if (arg === '--verbose' || arg === '-v') {
+      verbose = true;
+    } else if (arg.startsWith('--workers=')) {
+      workers = Number.parseInt(arg.slice('--workers='.length), 10);
+    } else if (arg === '--workers' && args[i + 1]) {
+      workers = Number.parseInt(args[++i], 10);
+    } else if (arg === '--base' && args[i + 1]) {
       baseRef = args[++i];
-    } else if (args[i] === '--files') {
+    } else if (arg === '--files-file' && args[i + 1]) {
+      filesFile = args[++i];
+    } else if (arg === '--files') {
       explicitFiles = args.slice(i + 1).filter((a) => !a.startsWith('--'));
       break;
     }
   }
 
-  const changedFiles = explicitFiles ?? collectChangedFilesFromGit(baseRef);
-  const { suites, reason } = selectTestSuitesForFiles(changedFiles);
-  console.log(`[test:changed] ${reason}`);
+  let suites;
+  let reason;
+  if (smokeMode) {
+    suites = [...CI_SMOKE_SUITES];
+    reason = `CI smoke mode (${suites.length} core contract suites)`;
+  } else {
+    let changedFiles = explicitFiles;
+    if (changedFiles === null && filesFile && fs.existsSync(filesFile)) {
+      changedFiles = fs
+        .readFileSync(filesFile, 'utf8')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
+    if (changedFiles === null) {
+      changedFiles = collectChangedFilesFromGit(baseRef);
+    }
+    ({ suites, reason } = selectTestSuitesForFiles(changedFiles, { ci: ciMode }));
+  }
+
+  const tag = ciMode || smokeMode ? '[test:ci]' : '[test:changed]';
+  console.log(`${tag} ${reason}`);
   if (suites.length === 0) {
-    process.exit(0);
+    return;
   }
   for (const s of suites) {
     console.log(`  - ${s}`);
   }
   if (dryRun) {
-    process.exit(0);
+    return;
   }
 
-  const tsxBin = path.resolve(
-    process.cwd(),
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'tsx.cmd' : 'tsx'
-  );
-  const res = spawnSync(tsxBin, ['--test', ...suites], { stdio: 'inherit' });
-  process.exit(res.status ?? 1);
+  const res = await runUnitTestFiles(suites, { workers, verbose });
+  if (!res.ok) {
+    process.exitCode = 1;
+  }
 }
 
 const isEntrypoint =
   process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 if (isEntrypoint) {
-  main();
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
 }

@@ -1783,15 +1783,15 @@ test('Phase 5 Build, Security Headers, Manifest & CI Invariants', () => {
     );
   }
 
-  // 5. tsx is installed in devDependencies, test:unit uses local tsx, and bun.lock is absent
+  // 5. tsx is installed in devDependencies, test:unit uses unified scripts/run-unit-tests.mjs, and bun.lock is absent
   const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {
     scripts?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
   assert.ok(pkg.devDependencies?.tsx, 'tsx must be present in devDependencies');
   assert.ok(
-    pkg.scripts?.['test:unit']?.startsWith('tsx --test '),
-    'test:unit must invoke local tsx directly in a single run'
+    pkg.scripts?.['test:unit']?.includes('scripts/run-unit-tests.mjs'),
+    'test:unit must invoke unified scripts/run-unit-tests.mjs runner'
   );
   assert.equal(fs.existsSync(path.resolve(root, 'bun.lock')), false, 'bun.lock must not exist');
 
@@ -3079,7 +3079,7 @@ test('open-pr.yml enforces bot-authored PR security invariants and executes clea
 });
 /* capy-dev-only:end */
 
-test('CI workflows run lint and test:unit concurrently with strict exit-code checks before build:vite', () => {
+test('CI workflows run lint and fast test:ci concurrently with strict exit-code checks before build:vite', () => {
   const root = process.cwd();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {
     scripts?: Record<string, string>;
@@ -3100,6 +3100,10 @@ test('CI workflows run lint and test:unit concurrently with strict exit-code che
     'tsc -p tsconfig.json --noEmit',
     'package.json lint script must remain strict tsc --noEmit'
   );
+  assert.ok(
+    pkg.scripts?.['test:ci']?.includes('scripts/test-changed.mjs --ci'),
+    'package.json must expose fast test:ci script for GitHub Actions'
+  );
 
   const assertParallelWorkflow = (relPath: string) => {
     const wfPath = path.resolve(root, relPath);
@@ -3109,8 +3113,8 @@ test('CI workflows run lint and test:unit concurrently with strict exit-code che
     assert.match(wf, /npm run lint &\s*\n\s*PID_LINT=\$!/, `${relPath} must background npm run lint`);
     assert.match(
       wf,
-      /npm run test:unit &\s*\n\s*PID_TEST=\$!/,
-      `${relPath} must background npm run test:unit`
+      /npm run test:ci[\s\S]*?PID_TEST=\$!/,
+      `${relPath} must background fast npm run test:ci`
     );
     assert.match(
       wf,
@@ -3831,45 +3835,90 @@ test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo P
 });
 /* capy-dev-only:end */
 
-test('Modular test scripts and scripts/test-changed.mjs map changed files to minimal unit test suites', async () => {
-  const pkgPath = path.resolve(process.cwd(), 'package.json');
+test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed.mjs map changed files and CI mode cleanly', async () => {
+  const root = process.cwd();
+  const pkgPath = path.resolve(root, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
   assert.ok(pkg.scripts?.['test:changed']?.includes('scripts/test-changed.mjs'));
-  assert.ok(pkg.scripts?.['test:unit:core']?.startsWith('tsx --test '));
-  assert.ok(pkg.scripts?.['test:unit:universe']?.startsWith('tsx --test '));
-  assert.ok(pkg.scripts?.['test:unit:capytorio']?.startsWith('tsx --test '));
+  assert.ok(pkg.scripts?.['test:ci']?.includes('scripts/test-changed.mjs --ci'));
+  assert.equal(pkg.scripts?.['test:unit'], 'node scripts/run-unit-tests.mjs --group=all');
+  assert.equal(pkg.scripts?.['test:unit:fast'], 'node scripts/run-unit-tests.mjs --group=fast');
+  assert.equal(pkg.scripts?.['test:unit:core'], 'node scripts/run-unit-tests.mjs --group=core');
+  assert.equal(pkg.scripts?.['test:unit:universe'], 'node scripts/run-unit-tests.mjs --group=universe');
+  assert.equal(pkg.scripts?.['test:unit:capytorio'], 'node scripts/run-unit-tests.mjs --group=capytorio');
   assert.ok(pkg.scripts?.['test:unit:tutorial:soak']?.includes('CAPY_TUTORIAL_FULL_SEEDS=1'));
 
-  const modPath = path.resolve(process.cwd(), 'scripts/test-changed.mjs');
-  const { ALL_UNIT_SUITES, selectTestSuitesForFiles } = (await import(
+  const runnerPath = path.resolve(root, 'scripts/run-unit-tests.mjs');
+  const {
+    ALL_UNIT_SUITES,
+    CI_SMOKE_SUITES,
+    FAST_UNIT_SUITES,
+    HEAVY_TUTORIAL_SUITES,
+    partitionSuitesForWorkers,
+    resolveSuiteGroup,
+  } = (await import(`file://${runnerPath}`)) as {
+    ALL_UNIT_SUITES: string[];
+    CI_SMOKE_SUITES: string[];
+    FAST_UNIT_SUITES: string[];
+    HEAVY_TUTORIAL_SUITES: string[];
+    partitionSuitesForWorkers: (files: string[], workers: number) => string[][];
+    resolveSuiteGroup: (group: string) => string[];
+  };
+
+  const modPath = path.resolve(root, 'scripts/test-changed.mjs');
+  const { ALL_UNIT_SUITES: CHANGED_SUITES, selectTestSuitesForFiles } = (await import(
     `file://${modPath}`
   )) as {
     ALL_UNIT_SUITES: string[];
-    selectTestSuitesForFiles: (files: string[]) => { suites: string[]; reason: string };
+    selectTestSuitesForFiles: (
+      files: string[],
+      options?: { ci?: boolean }
+    ) => { suites: string[]; reason: string };
   };
 
-  // Every suite in package.json test:unit must be represented in ALL_UNIT_SUITES
-  const pkgUnitSuites = (pkg.scripts?.['test:unit'] ?? '')
-    .replace(/^tsx --test\s+/, '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  assert.deepEqual(
-    [...ALL_UNIT_SUITES].sort(),
-    [...pkgUnitSuites].sort(),
-    'ALL_UNIT_SUITES in scripts/test-changed.mjs must stay synchronized with package.json test:unit'
+  // Single source of truth: test-changed.mjs re-exports exact ALL_UNIT_SUITES and every suite exists on disk
+  assert.deepEqual(CHANGED_SUITES, ALL_UNIT_SUITES);
+  assert.equal(resolveSuiteGroup('all').length, ALL_UNIT_SUITES.length);
+  assert.equal(
+    FAST_UNIT_SUITES.length + HEAVY_TUTORIAL_SUITES.length,
+    ALL_UNIT_SUITES.length,
+    'FAST_UNIT_SUITES + HEAVY_TUTORIAL_SUITES must partition ALL_UNIT_SUITES'
   );
+  for (const relSuite of ALL_UNIT_SUITES) {
+    assert.equal(
+      fs.existsSync(path.resolve(root, relSuite)),
+      true,
+      `Registered unit suite must exist on disk: ${relSuite}`
+    );
+  }
+
+  // LPT bin-packing isolates the heaviest tutorial suite on its own worker on 2-core runners
+  const twoCoreBatches = partitionSuitesForWorkers(ALL_UNIT_SUITES, 2);
+  assert.equal(twoCoreBatches.length, 2);
+  assert.equal(
+    twoCoreBatches.reduce((sum, b) => sum + b.length, 0),
+    ALL_UNIT_SUITES.length
+  );
+  assert.deepEqual(twoCoreBatches[0], [
+    'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
+  ]);
 
   // Audio-only change runs only AudioSynthesisMath.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
     'src/capygame/services/AudioSynthesisMath.test.ts',
   ]);
 
-  // Starter tutorial change runs only CapytorioStarterTutorial.test.ts
+  // Starter tutorial change runs CapytorioStarterTutorial.test.ts locally, but defers to fast PlannerCore in --ci mode
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'])
       .suites,
     ['src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'], {
+      ci: true,
+    }).suites,
+    ['src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts']
   );
 
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
@@ -3881,8 +3930,9 @@ test('Modular test scripts and scripts/test-changed.mjs map changed files to min
   // Pure prose doc edit skips unit suites completely
   assert.deepEqual(selectTestSuitesForFiles(['GAME.md', 'CAPYTORIO.md']).suites, []);
 
-  // Empty diff falls back safely to all suites
+  // Empty diff falls back to all suites locally and compact CI_SMOKE_SUITES in --ci mode
   assert.equal(selectTestSuitesForFiles([]).suites.length, ALL_UNIT_SUITES.length);
+  assert.deepEqual(selectTestSuitesForFiles([], { ci: true }).suites, CI_SMOKE_SUITES);
 });
 
 test('Beta & PR preview branch detection: identifies /beta/ and /pull/<N>/, bypasses SW caching, and classifies stale chunk errors', async () => {

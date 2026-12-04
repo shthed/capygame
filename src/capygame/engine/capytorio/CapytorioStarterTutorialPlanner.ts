@@ -3408,7 +3408,17 @@ function findOffPatchSmeltingArrayCandidates(
   targetFurnaces: 4 | 2,
   maxCandidates: number
 ): OffPatchIronSmelterArrayPlan[] {
-  const candidates: Array<{ plan: OffPatchIronSmelterArrayPlan; score: number }> = [];
+  interface RawSmelterCandidate {
+    sym: HubSymmetryTransform;
+    layout: 'double_row' | 'single_row';
+    furnaceCount: number;
+    anyOreTiles: number;
+    alignedExitKey?: string;
+    flowDir: CapytorioDirection;
+    score: number;
+  }
+
+  const candidates: RawSmelterCandidate[] = [];
   const seenBuckets = new Set<string>();
   const miningAnchor = miningExits[0]?.exitTile ?? { gx: 0, gz: 0 };
 
@@ -3418,6 +3428,116 @@ function findOffPatchSmeltingArrayCandidates(
   };
   const searchCenters: GridCoord[] = [miningAnchor, midAnchor, { gx: 0, gz: 0 }];
 
+  // Precompute a compact local grid + 2D prefix sums covering the candidate search window
+  // so O(W*H) rect availability, ore overlap, and furnace off-ore checks execute in O(1)
+  // without allocating millions of tileKey strings per plan.
+  const probeCount = Math.min(miningExits.length, 14);
+  let minGx = Infinity;
+  let maxGx = -Infinity;
+  let minGz = Infinity;
+  let maxGz = -Infinity;
+  const expandBounds = (cx: number, cz: number, pad: number): void => {
+    if (cx - pad < minGx) minGx = cx - pad;
+    if (cx + pad > maxGx) maxGx = cx + pad;
+    if (cz - pad < minGz) minGz = cz - pad;
+    if (cz + pad > maxGz) maxGz = cz + pad;
+  };
+  expandBounds(searchCenters[0].gx, searchCenters[0].gz, 72);
+  expandBounds(searchCenters[1].gx, searchCenters[1].gz, 64);
+  expandBounds(searchCenters[2].gx, searchCenters[2].gz, 64);
+  for (let mi = 0; mi < probeCount; mi++) {
+    expandBounds(miningExits[mi].exitTile.gx, miningExits[mi].exitTile.gz, 52);
+  }
+
+  const gridW = maxGx - minGx + 1;
+  const gridH = maxGz - minGz + 1;
+  const usePrefixCache = gridW > 0 && gridH > 0 && gridW * gridH <= 260_000;
+  const stride = gridW + 1;
+  const blockedGrid = usePrefixCache ? new Uint8Array(gridW * gridH) : null;
+  const anyOreGrid = usePrefixCache ? new Uint8Array(gridW * gridH) : null;
+  const blockedSum = usePrefixCache ? new Int32Array((gridW + 1) * (gridH + 1)) : null;
+  const anyOreSum = usePrefixCache ? new Int32Array((gridW + 1) * (gridH + 1)) : null;
+  const targetBaseOreSum = usePrefixCache ? new Int32Array((gridW + 1) * (gridH + 1)) : null;
+  const targetAnyOreSum = usePrefixCache ? new Int32Array((gridW + 1) * (gridH + 1)) : null;
+
+  if (
+    usePrefixCache &&
+    blockedGrid &&
+    anyOreGrid &&
+    blockedSum &&
+    anyOreSum &&
+    targetBaseOreSum &&
+    targetAnyOreSum
+  ) {
+    for (let iz = 0; iz < gridH; iz++) {
+      const gz = minGz + iz;
+      const rowOffset = iz * gridW;
+      const sumRowOffset = (iz + 1) * stride;
+      const prevSumRowOffset = iz * stride;
+      let rowBlocked = 0;
+      let rowAnyOre = 0;
+      let rowTargetBase = 0;
+      let rowTargetAny = 0;
+      for (let ix = 0; ix < gridW; ix++) {
+        const gx = minGx + ix;
+        const isBlocked = isTileAvailable(engine, reserved, gx, gz) ? 0 : 1;
+        const baseRes = sampleCapytorioBaseResource(gx, gz);
+        const hasAnyOre = baseRes !== null ? 1 : 0;
+        const isTargetBase = baseRes?.resource === targetResource ? 1 : 0;
+        const isTargetAny =
+          isTargetBase || engine.getResourceAt(gx, gz)?.resource === targetResource ? 1 : 0;
+
+        blockedGrid[rowOffset + ix] = isBlocked;
+        anyOreGrid[rowOffset + ix] = hasAnyOre;
+        rowBlocked += isBlocked;
+        rowAnyOre += hasAnyOre;
+        rowTargetBase += isTargetBase;
+        rowTargetAny += isTargetAny;
+
+        const sumIdx = sumRowOffset + ix + 1;
+        const aboveIdx = prevSumRowOffset + ix + 1;
+        blockedSum[sumIdx] = blockedSum[aboveIdx] + rowBlocked;
+        anyOreSum[sumIdx] = anyOreSum[aboveIdx] + rowAnyOre;
+        targetBaseOreSum[sumIdx] = targetBaseOreSum[aboveIdx] + rowTargetBase;
+        targetAnyOreSum[sumIdx] = targetAnyOreSum[aboveIdx] + rowTargetAny;
+      }
+    }
+  }
+
+  const inCacheRect = (gx: number, gz: number, w: number, h: number): boolean =>
+    usePrefixCache &&
+    gx >= minGx &&
+    gz >= minGz &&
+    gx + w - 1 <= maxGx &&
+    gz + h - 1 <= maxGz;
+
+  const rectPrefixSum = (sum: Int32Array, gx: number, gz: number, w: number, h: number): number => {
+    const x0 = gx - minGx;
+    const z0 = gz - minGz;
+    const x1 = x0 + w;
+    const z1 = z0 + h;
+    return (
+      sum[z1 * stride + x1] -
+      sum[z0 * stride + x1] -
+      sum[z1 * stride + x0] +
+      sum[z0 * stride + x0]
+    );
+  };
+
+  const isTileClearCached = (gx: number, gz: number): boolean => {
+    if (blockedGrid && gx >= minGx && gx <= maxGx && gz >= minGz && gz <= maxGz) {
+      return blockedGrid[(gz - minGz) * gridW + (gx - minGx)] === 0;
+    }
+    return isTileAvailable(engine, reserved, gx, gz);
+  };
+
+  const isRectClearCached = (gx: number, gz: number, w: number, h: number): boolean => {
+    if (blockedSum && inCacheRect(gx, gz, w, h)) {
+      return rectPrefixSum(blockedSum, gx, gz, w, h) === 0;
+    }
+    return isRectAvailable(engine, reserved, gx, gz, w, h);
+  };
+
   const isFurnaceOffTargetOre = (
     sym: HubSymmetryTransform,
     furnaceCoords: ReadonlyArray<[number, number]>
@@ -3425,14 +3545,18 @@ function findOffPatchSmeltingArrayCandidates(
     for (let i = 0; i < furnaceCoords.length; i++) {
       const a = transformHubPoint(sym, furnaceCoords[i][0], furnaceCoords[i][1]);
       const b = transformHubPoint(sym, furnaceCoords[i][0] + 2, furnaceCoords[i][1] + 2);
-      const minGx = Math.min(a.gx, b.gx);
-      const minGz = Math.min(a.gz, b.gz);
-      for (let dx = 0; dx < 3; dx++) {
-        for (let dz = 0; dz < 3; dz++) {
-          const tx = minGx + dx;
-          const tz = minGz + dz;
-          if (sampleCapytorioBaseResource(tx, tz)?.resource === targetResource) return false;
-          if (engine.getResourceAt(tx, tz)?.resource === targetResource) return false;
+      const fMinGx = Math.min(a.gx, b.gx);
+      const fMinGz = Math.min(a.gz, b.gz);
+      if (targetAnyOreSum && inCacheRect(fMinGx, fMinGz, 3, 3)) {
+        if (rectPrefixSum(targetAnyOreSum, fMinGx, fMinGz, 3, 3) > 0) return false;
+      } else {
+        for (let dx = 0; dx < 3; dx++) {
+          for (let dz = 0; dz < 3; dz++) {
+            const tx = fMinGx + dx;
+            const tz = fMinGz + dz;
+            if (sampleCapytorioBaseResource(tx, tz)?.resource === targetResource) return false;
+            if (engine.getResourceAt(tx, tz)?.resource === targetResource) return false;
+          }
         }
       }
     }
@@ -3454,10 +3578,23 @@ function findOffPatchSmeltingArrayCandidates(
         total12++;
         if (dz < 3) total3++;
         const pt = transformHubPoint(sym, lx, canonH + dz);
+        let clearAndOffOre: boolean;
         if (
-          isTileAvailable(engine, reserved, pt.gx, pt.gz) &&
-          sampleCapytorioBaseResource(pt.gx, pt.gz) === null
+          blockedGrid &&
+          anyOreGrid &&
+          pt.gx >= minGx &&
+          pt.gx <= maxGx &&
+          pt.gz >= minGz &&
+          pt.gz <= maxGz
         ) {
+          const idx = (pt.gz - minGz) * gridW + (pt.gx - minGx);
+          clearAndOffOre = blockedGrid[idx] === 0 && anyOreGrid[idx] === 0;
+        } else {
+          clearAndOffOre =
+            isTileAvailable(engine, reserved, pt.gx, pt.gz) &&
+            sampleCapytorioBaseResource(pt.gx, pt.gz) === null;
+        }
+        if (clearAndOffOre) {
           clear12++;
           if (dz < 3) clear3++;
         }
@@ -3487,27 +3624,22 @@ function findOffPatchSmeltingArrayCandidates(
       : `${layout}:${furnaceCount}:${dirRot}:${mirrorX ? 1 : 0}:${Math.floor(gx / 3)},${Math.floor(gz / 3)}`;
     if (seenBuckets.has(bucketKey)) return;
 
-    // Fast corner & center rejection before full footprint scan
-    if (
-      !isTileAvailable(engine, reserved, gx, gz) ||
-      !isTileAvailable(engine, reserved, gx + boxW - 1, gz) ||
-      !isTileAvailable(engine, reserved, gx, gz + boxH - 1) ||
-      !isTileAvailable(engine, reserved, gx + boxW - 1, gz + boxH - 1) ||
-      !isTileAvailable(engine, reserved, gx + (boxW >> 1), gz + (boxH >> 1))
-    ) {
-      return;
-    }
-    if (!isRectAvailable(engine, reserved, gx, gz, boxW, boxH)) return;
+    if (!isRectClearCached(gx, gz, boxW, boxH)) return;
     if (!isFurnaceOffTargetOre(sym, furnaceLocalOrigins)) return;
 
     let targetOreTiles = 0;
     let anyOreTiles = 0;
-    for (let dx = 0; dx < boxW; dx++) {
-      for (let dz = 0; dz < boxH; dz++) {
-        const baseRes = sampleCapytorioBaseResource(gx + dx, gz + dz);
-        if (baseRes !== null) {
-          anyOreTiles++;
-          if (baseRes.resource === targetResource) targetOreTiles++;
+    if (anyOreSum && targetBaseOreSum && inCacheRect(gx, gz, boxW, boxH)) {
+      anyOreTiles = rectPrefixSum(anyOreSum, gx, gz, boxW, boxH);
+      targetOreTiles = rectPrefixSum(targetBaseOreSum, gx, gz, boxW, boxH);
+    } else {
+      for (let dx = 0; dx < boxW; dx++) {
+        for (let dz = 0; dz < boxH; dz++) {
+          const baseRes = sampleCapytorioBaseResource(gx + dx, gz + dz);
+          if (baseRes !== null) {
+            anyOreTiles++;
+            if (baseRes.resource === targetResource) targetOreTiles++;
+          }
         }
       }
     }
@@ -3533,14 +3665,12 @@ function findOffPatchSmeltingArrayCandidates(
       distOrigin * 0.25;
 
     candidates.push({
-      plan: buildOffPatchSmelterTemplate(
-        sym,
-        targetResource,
-        layout,
-        furnaceCount,
-        anyOreTiles,
-        alignedExitKey
-      ),
+      sym,
+      layout,
+      furnaceCount,
+      anyOreTiles,
+      alignedExitKey,
+      flowDir: transformHubDir(2, sym.rot, sym.mirrorX),
       score,
     });
   };
@@ -3562,7 +3692,6 @@ function findOffPatchSmeltingArrayCandidates(
           [8, 6],
         ];
 
-  const probeCount = Math.min(miningExits.length, 14);
   for (let mi = 0; mi < probeCount; mi++) {
     const me = miningExits[mi];
     // Canonical flowDir is South (2); compute rot such that transformHubDir(2, rot, false) === me.beltDir
@@ -3575,7 +3704,7 @@ function findOffPatchSmeltingArrayCandidates(
     for (let gap = 1; gap <= 22; gap++) {
       const tx = me.exitTile.gx + dx * gap;
       const tz = me.exitTile.gz + dz * gap;
-      if (!isTileAvailable(engine, reserved, tx, tz)) {
+      if (!isTileClearCached(tx, tz)) {
         corridorClear = false;
         break;
       }
@@ -3634,14 +3763,22 @@ function findOffPatchSmeltingArrayCandidates(
           for (let oz = -r; oz <= r; oz += step) {
             if (r > 0 && Math.max(Math.abs(ox), Math.abs(oz)) < r - step + 1) continue;
 
+            // Check normal (rot 0/2) and rotated (rot 1/3) bounding boxes once per site
+            const normGx = center.gx + ox - Math.floor(canonW * 0.5);
+            const normGz = center.gz + oz - Math.floor(canonH * 0.5);
+            const normFits = isRectClearCached(normGx, normGz, canonW, canonH);
+            const rotGx = center.gx + ox - Math.floor(canonH * 0.5);
+            const rotGz = center.gz + oz - Math.floor(canonW * 0.5);
+            const rotFits = isRectClearCached(rotGx, rotGz, canonH, canonW);
+            if (!normFits && !rotFits) continue;
+
             for (let rot = 0; rot < 4; rot++) {
+              const oddRot = rot === 1 || rot === 3;
+              if (oddRot ? !rotFits : !normFits) continue;
               const dirRot = rot as CapytorioDirection;
+              const gx = oddRot ? rotGx : normGx;
+              const gz = oddRot ? rotGz : normGz;
               for (const mirrorX of [false, true]) {
-                const oddRot = dirRot === 1 || dirRot === 3;
-                const boxW = oddRot ? canonH : canonW;
-                const boxH = oddRot ? canonW : canonH;
-                const gx = center.gx + ox - Math.floor(boxW * 0.5);
-                const gz = center.gz + oz - Math.floor(boxH * 0.5);
                 const sym = createHubSymmetry(gx, gz, canonW, canonH, dirRot, mirrorX);
                 evaluateCandidateSym(
                   sym,
@@ -3675,7 +3812,7 @@ function findOffPatchSmeltingArrayCandidates(
 
   // Tier 1b (Iron fallback): 2-furnace counter-flow double-row (15 x 9) if 4-furnace double-row is tight
   const hasCleanDoubleRow = candidates.some(
-    (c) => c.plan.layout === 'double_row' && c.plan.oreOverlap === 0
+    (c) => c.layout === 'double_row' && c.anyOreTiles === 0
   );
   if (targetFurnaces === 4 && (!hasCleanDoubleRow || candidates.length < 12)) {
     evaluateTemplateSpec(
@@ -3730,33 +3867,44 @@ function findOffPatchSmeltingArrayCandidates(
   candidates.sort((a, b) => b.score - a.score);
 
   // Preserve top straight-aligned candidates first, then orientation diversity across all 4 flow directions
-  const diverse: OffPatchIronSmelterArrayPlan[] = [];
+  const diverseRaw: RawSmelterCandidate[] = [];
   const used = new Set<number>();
 
   let alignedPicked = 0;
   const alignedCap = Math.max(8, Math.floor(maxCandidates * 0.4));
-  for (let i = 0; i < candidates.length && alignedPicked < alignedCap && diverse.length < maxCandidates; i++) {
-    if (!candidates[i].plan.alignedExitKey) continue;
+  for (let i = 0; i < candidates.length && alignedPicked < alignedCap && diverseRaw.length < maxCandidates; i++) {
+    if (!candidates[i].alignedExitKey) continue;
     used.add(i);
-    diverse.push(candidates[i].plan);
+    diverseRaw.push(candidates[i]);
     alignedPicked++;
   }
 
   const dirCounts = [0, 0, 0, 0];
   const quota = Math.max(4, Math.floor(maxCandidates / 4));
-  for (let i = 0; i < candidates.length && diverse.length < maxCandidates; i++) {
+  for (let i = 0; i < candidates.length && diverseRaw.length < maxCandidates; i++) {
     if (used.has(i)) continue;
     const c = candidates[i];
-    if (dirCounts[c.plan.flowDir] >= quota) continue;
-    dirCounts[c.plan.flowDir]++;
+    if (dirCounts[c.flowDir] >= quota) continue;
+    dirCounts[c.flowDir]++;
     used.add(i);
-    diverse.push(c.plan);
+    diverseRaw.push(c);
   }
-  for (let i = 0; i < candidates.length && diverse.length < maxCandidates; i++) {
+  for (let i = 0; i < candidates.length && diverseRaw.length < maxCandidates; i++) {
     if (used.has(i)) continue;
-    diverse.push(candidates[i].plan);
+    diverseRaw.push(candidates[i]);
   }
-  return diverse;
+
+  // Materialize full smelter templates only for the selected top candidates
+  return diverseRaw.map((c) =>
+    buildOffPatchSmelterTemplate(
+      c.sym,
+      targetResource,
+      c.layout,
+      c.furnaceCount,
+      c.anyOreTiles,
+      c.alignedExitKey
+    )
+  );
 }
 
 function findDryStandTileNear(

@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: false
+      run_full_tests:
+        description: 'Run full 30-suite unit test suite on GitHub Actions (default runs fast CI subset)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,6 +104,7 @@ jobs:
             }
 
             let isDocsOnlyPr = false;
+            let prChangedFilesPath = '';
             if (isPullRequest && prNumber) {
               try {
                 const files = await github.paginate(github.rest.pulls.listFiles, {
@@ -107,6 +113,13 @@ jobs:
                   pull_number: prNumber,
                   per_page: 100,
                 });
+                const filenames = files.map((f) => f.filename).filter(Boolean);
+                if (filenames.length > 0 && process.env.RUNNER_TEMP) {
+                  const fs = await import('node:fs');
+                  const path = await import('node:path');
+                  prChangedFilesPath = path.join(process.env.RUNNER_TEMP, 'pr-changed-files.txt');
+                  fs.writeFileSync(prChangedFilesPath, `${filenames.join('\n')}\n`, 'utf8');
+                }
                 isDocsOnlyPr =
                   files.length > 0 &&
                   files.every(
@@ -162,6 +175,7 @@ jobs:
             core.setOutput('preview_url', previewUrl);
             core.setOutput('skip', shouldSkip ? 'true' : 'false');
             core.setOutput('checkout_ref', checkoutRef);
+            core.setOutput('pr_changed_files_path', prChangedFilesPath);
 
             core.summary.addRaw(summaryLines.join('\n')).write();
 
@@ -179,24 +193,32 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
-      - name: Build, lint & unit-test CapyGame
+      - name: Build, lint & fast CI test CapyGame
         if: steps.target.outputs.skip != 'true'
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
           VITE_GA_MEASUREMENT_ID: ${{ vars.VITE_GA_MEASUREMENT_ID }}
+          PR_CHANGED_FILES_PATH: ${{ steps.target.outputs.pr_changed_files_path }}
+          RUN_FULL_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_full_tests && 'true' || 'false' }}
         run: |
           set -euo pipefail
           npm ci --prefer-offline --no-audit --no-fund
           npm run lint &
           PID_LINT=$!
-          npm run test:unit &
+          if [ "${RUN_FULL_TESTS}" = "true" ]; then
+            npm run test:unit &
+          elif [ -n "${PR_CHANGED_FILES_PATH}" ] && [ -s "${PR_CHANGED_FILES_PATH}" ]; then
+            npm run test:ci -- --files-file "${PR_CHANGED_FILES_PATH}" &
+          else
+            npm run test:ci -- --smoke &
+          fi
           PID_TEST=$!
           LINT_STATUS=0
           wait "$PID_LINT" || LINT_STATUS=$?
           TEST_STATUS=0
           wait "$PID_TEST" || TEST_STATUS=$?
           if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then
-            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, test:unit=${TEST_STATUS})"
+            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, tests=${TEST_STATUS})"
             exit 1
           fi
           npm run build:vite
