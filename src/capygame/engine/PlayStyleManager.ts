@@ -7714,11 +7714,12 @@ export class PlayStyleManager {
     ].join('\n');
   }
 
-  public generatePerformanceDebugReport(mode: 'summary' | 'detail' | 'analysis' = 'summary'): string {
-    if (mode === 'analysis') {
-      return this.formatAnalysisReportWithSystemSummary();
-    }
-
+  /**
+   * Single unified performance log (replaces the former Summary / Analysis / Detail tabs): system summary,
+   * pacing summary, CPU/GPU profiler analysis with the Capytorio district breakdown, scene context, graphics
+   * pipeline, RAM/VRAM metrics, and the grouped incident log. Built on demand only (never per frame).
+   */
+  public generatePerformanceDebugReport(): string {
     const perf = this.performanceLog.getSnapshot(Date.now());
     const gpu = this.gpuEngine.getTelemetry();
     const rInfo = (this.renderer as unknown as {
@@ -7732,108 +7733,58 @@ export class PlayStyleManager {
     const disabledStr =
       perf.disabledFeatures.length > 0 ? perf.disabledFeatures.join(', ') : 'None (Full Quality)';
 
-    if (mode === 'summary') {
-      const sLines: string[] = [];
-      sLines.push('=== CAPYGAME PERF SUMMARY ===');
-      sLines.push(...this.buildSystemSummaryLines());
-      sLines.push('----------------------------------------');
-      sLines.push(`Target: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} (AutoOpt: ${perf.autoOptimizerEnabled ? `ON T${perf.activeGovernorTier}` : 'OFF'})`);
-      sLines.push(`Live: ${perf.liveFps} | Avg: ${perf.avgFps} | Min: ${perf.minFps} | Drops: ${perf.droppedFramesCount} | Avg ${perf.avgFrameMs}ms / P95 ${perf.p95FrameMs}ms / Spike ${perf.maxFrameMs}ms`);
-      sLines.push(`Scene: ${this.currentMode} · ${this.cosmicStage} | Scale: ${this.currentLogScaleMeters.toFixed(1)} log-m (T+${computeCosmicAgeGyr(this.currentLogScaleMeters).toFixed(2)} Gyr)`);
-      sLines.push(`Vessel: ${this.vesselMode} | Velocity: ${this.cruiseVelocityLogPerSec.toFixed(1)} log/s`);
-      sLines.push(`GPU: ${gpu.backendLabel} (${gpu.gpuRenderer ? gpu.gpuRenderer.slice(0, 32) : 'Default'}) | Preset: ${gpu.qualityPreset}`);
-      sLines.push(`Pipeline: Shadows ${gpu.shadowCasterMode.toUpperCase()} (${gpu.shadowMapSize}px) | Bloom: ${gpu.bloomEnabled ? 'ON' : 'OFF'} | SSAO: ${gpu.ssaoEnabled ? 'ON' : 'OFF'} | AA: ${gpu.antiAliasing} | Scale: ${gpu.resolutionScale}x (DPR ${gpu.effectivePixelRatio})`);
-      sLines.push(`Opt Cuts: ${disabledStr}`);
-      const heapStr =
-        gpu.jsHeapUsedMB !== null
-          ? `${gpu.jsHeapUsedMB}/${gpu.jsHeapTotalMB ?? '?'}MB`
-          : 'N/A';
-      sLines.push(`Draw: ${gpu.drawCalls} calls | ${(rInfo?.render?.triangles ?? gpu.triangles).toLocaleString()} tris | Geo/Tex: ${rInfo?.memory?.geometries ?? gpu.geometriesInVram} geos, ${rInfo?.memory?.textures ?? gpu.texturesInVram} texs`);
-      sLines.push(`Memory: JS Heap ${heapStr} | Est VRAM ${gpu.estimatedTotalVramMB}MB (Geo ${gpu.estimatedGeoVramMB} + Tex ${gpu.estimatedTexVramMB} + FBO ${gpu.estimatedRenderTargetVramMB})${gpu.lowMemoryModeActive ? ' [LEAN MEM]' : ''}`);
-      sLines.push('Incidents:');
-      if (perf.entries.length === 0) {
-        sLines.push(`- Zero frame drops recorded (steady ${perf.fpsTarget} FPS target).`);
-      } else {
-        perf.entries.slice(0, 8).forEach((e, i) => {
-          const rep = e.repeatCount && e.repeatCount > 1 ? ` [x${e.repeatCount}]` : '';
-          const fpsRange = e.minFps && e.maxFps && e.minFps !== e.maxFps ? `${e.minFps}-${e.maxFps}` : `${e.fps}`;
-          const timeRange = e.lastElapsedLabel && e.lastElapsedLabel !== e.elapsedLabel ? `${e.elapsedLabel}-${e.lastElapsedLabel}` : e.elapsedLabel;
-          sLines.push(`- (${i + 1})${rep} T+${timeRange} | ${fpsRange} FPS (${e.maxFrameMs ?? e.frameMs}ms) | ${e.stageLabel} | ${e.cause} -> ${e.mitigation}`);
-        });
-      }
-      sLines.push('================================');
-      return sLines.join('\n');
-    }
-
     const lines: string[] = [];
-    lines.push('=== CAPYGAME PERFORMANCE DEBUG REPORT ===');
+    lines.push('=== CAPYGAME PERFORMANCE LOG ===');
     lines.push('--- SYSTEM SUMMARY ---');
     lines.push(...this.buildSystemSummaryLines());
     lines.push('');
-    lines.push(`Target FPS: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} (Auto GPU Optimizer: ${perf.autoOptimizerEnabled ? `ON Tier ${perf.activeGovernorTier}` : 'OFF'})`);
+    lines.push('--- PERFORMANCE SUMMARY ---');
+    lines.push(`Target: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} | Auto GPU Optimizer: ${perf.autoOptimizerEnabled ? `ON Tier ${perf.activeGovernorTier}` : 'OFF'}`);
+    lines.push(`FPS: Live ${perf.liveFps} | Avg ${perf.avgFps} | Min ${perf.minFps} | Dropped Frames ${perf.droppedFramesCount}`);
+    lines.push(`Frame Time: Avg ${perf.avgFrameMs}ms | P95 ${perf.p95FrameMs}ms | Max Spike ${perf.maxFrameMs}ms`);
     lines.push(`Active GPU Reductions: ${disabledStr}`);
+    lines.push(`Alerts: ${perf.alertCount} | Last: ${perf.lastAlertSummary ?? 'None'}`);
     lines.push('');
-    lines.push('--- REAL-TIME PACING & FPS ---');
-    lines.push(`Live FPS: ${perf.liveFps}`);
-    lines.push(`Average FPS: ${perf.avgFps}`);
-    lines.push(`Min FPS: ${perf.minFps}`);
-    lines.push(`Avg Frame Duration: ${perf.avgFrameMs} ms`);
-    lines.push(`P95 Frame Duration: ${perf.p95FrameMs} ms`);
-    lines.push(`Max Frame Spike: ${perf.maxFrameMs} ms`);
-    lines.push(`Total Dropped Frames: ${perf.droppedFramesCount}`);
-    lines.push(`Alert Count: ${perf.alertCount}`);
-    lines.push(`Last Alert: ${perf.lastAlertSummary ?? 'None'}`);
+    lines.push('--- CPU/GPU PROFILER ANALYSIS ---');
+    if (!this.profiler.isEnabled()) {
+      lines.push('Profiler is off: enable Performance Analysis in Settings for per-module CPU/GPU timings.');
+    } else {
+      lines.push(...this.profiler.formatAnalysisSectionLines());
+    }
     lines.push('');
     lines.push('--- SCENE & SCALE CONTEXT ---');
-    lines.push(`Current Mode: ${this.currentMode}`);
-    lines.push(`Cosmic Stage: ${this.cosmicStage}`);
-    lines.push(`Seamless Zoom Active: ${this.seamlessZoomActive}`);
-    lines.push(`Log Scale Meters: ${this.currentLogScaleMeters.toFixed(2)} (Target: ${this.targetLogScaleMeters.toFixed(2)})`);
-    lines.push(`Vessel Mode: ${this.vesselMode}`);
-    lines.push(`Cruise Velocity: ${this.cruiseVelocityLogPerSec.toFixed(2)} log/s (Dir: ${this.autoZoomDirection})`);
-    lines.push(`Cosmic Age: ${computeCosmicAgeGyr(this.currentLogScaleMeters).toFixed(2)} Gyr`);
+    lines.push(`Mode: ${this.currentMode} | Cosmic Stage: ${this.cosmicStage} | Seamless Zoom: ${this.seamlessZoomActive ? 'ON' : 'OFF'}`);
+    lines.push(`Scale: ${this.currentLogScaleMeters.toFixed(2)} log-m (Target ${this.targetLogScaleMeters.toFixed(2)}) | Cosmic Age: ${computeCosmicAgeGyr(this.currentLogScaleMeters).toFixed(2)} Gyr`);
+    lines.push(`Vessel: ${this.vesselMode} | Cruise: ${this.cruiseVelocityLogPerSec.toFixed(2)} log/s (Dir ${this.autoZoomDirection})`);
     lines.push(`Buildings: ${this.stats.buildings.length} | Capy Heroes: ${PLAYABLE_CAPY_HEROES.length}`);
     lines.push('');
     lines.push('--- GRAPHICS PIPELINE & GPU TELEMETRY ---');
-    lines.push(`Backend: ${gpu.backendLabel}`);
-    lines.push(`GPU Renderer: ${gpu.gpuRenderer}`);
-    lines.push(`Software GL: ${gpu.isSoftwareGl}`);
-    lines.push(`Quality Preset: ${gpu.qualityPreset}`);
-    lines.push(`Tone Mapping: ${gpu.toneMapping} (Exposure: ${gpu.exposure.toFixed(2)})`);
-    lines.push(`Shadows: ${gpu.shadowCasterMode.toUpperCase()} (Map: ${gpu.shadowMapSize}px, Quality: ${gpu.shadowQuality})`);
-    lines.push(`Bloom: ${gpu.bloomEnabled ? 'ON' : 'OFF'} | SSAO/GTAO: ${gpu.ssaoEnabled ? 'ON' : 'OFF'}`);
-    lines.push(`PostProcessing: ${gpu.postProcessingActive ? 'ON' : 'OFF'} | Filter: ${gpu.visualFilterLabel}`);
-    lines.push(`Anti-Aliasing: ${gpu.antiAliasing} (MSAA Samples: ${gpu.msaaSamples}) | Render Scale: ${gpu.resolutionScale}x (DPR: ${gpu.effectivePixelRatio})`);
-    lines.push(`Anisotropy: ${gpu.activeAnisotropy}/${gpu.maxHardwareAnisotropy}`);
+    lines.push(`Backend: ${gpu.backendLabel} | Renderer: ${gpu.gpuRenderer} | Software GL: ${gpu.isSoftwareGl}`);
+    lines.push(`Quality Preset: ${gpu.qualityPreset} | Tone Mapping: ${gpu.toneMapping} (Exposure ${gpu.exposure.toFixed(2)})`);
+    lines.push(`Shadows: ${gpu.shadowCasterMode.toUpperCase()} (Map ${gpu.shadowMapSize}px, Quality ${gpu.shadowQuality})`);
+    lines.push(`Bloom: ${gpu.bloomEnabled ? 'ON' : 'OFF'} | SSAO/GTAO: ${gpu.ssaoEnabled ? 'ON' : 'OFF'} | PostProcessing: ${gpu.postProcessingActive ? 'ON' : 'OFF'} | Filter: ${gpu.visualFilterLabel}`);
+    lines.push(`Anti-Aliasing: ${gpu.antiAliasing} (MSAA ${gpu.msaaSamples}) | Render Scale: ${gpu.resolutionScale}x (DPR ${gpu.effectivePixelRatio}) | Anisotropy: ${gpu.activeAnisotropy}/${gpu.maxHardwareAnisotropy}`);
     lines.push('');
     lines.push('--- THREE.JS RAM & VRAM METRICS ---');
-    lines.push(`Draw Calls: ${gpu.drawCalls}`);
-    lines.push(`Triangles: ${(rInfo?.render?.triangles ?? gpu.triangles).toLocaleString()}`);
-    lines.push(`Lines: ${rInfo?.render?.lines ?? 0} | Points: ${rInfo?.render?.points ?? 0}`);
-    lines.push(`Geometries in VRAM: ${rInfo?.memory?.geometries ?? gpu.geometriesInVram} (~${gpu.estimatedGeoVramMB} MB)`);
-    lines.push(`Textures in VRAM: ${rInfo?.memory?.textures ?? gpu.texturesInVram} (~${gpu.estimatedTexVramMB} MB)`);
-    lines.push(`Offscreen FBO / Shadow Targets: ~${gpu.estimatedRenderTargetVramMB} MB`);
-    lines.push(`Estimated Total VRAM: ~${gpu.estimatedTotalVramMB} MB`);
+    lines.push(`Draw Calls: ${gpu.drawCalls} | Triangles: ${(rInfo?.render?.triangles ?? gpu.triangles).toLocaleString()} | Lines: ${rInfo?.render?.lines ?? 0} | Points: ${rInfo?.render?.points ?? 0}`);
+    lines.push(`Geometries: ${rInfo?.memory?.geometries ?? gpu.geometriesInVram} (~${gpu.estimatedGeoVramMB} MB) | Textures: ${rInfo?.memory?.textures ?? gpu.texturesInVram} (~${gpu.estimatedTexVramMB} MB) | FBO/Shadow Targets: ~${gpu.estimatedRenderTargetVramMB} MB`);
+    lines.push(`Estimated Total VRAM: ~${gpu.estimatedTotalVramMB} MB | Shader Programs: ${gpu.shaderPrograms}`);
     lines.push(
-      `JS Heap RAM: ${gpu.jsHeapUsedMB !== null ? `${gpu.jsHeapUsedMB} MB used / ${gpu.jsHeapTotalMB ?? '?'} MB total` : 'Not exposed by browser'}`
+      `JS Heap RAM: ${gpu.jsHeapUsedMB !== null ? `${gpu.jsHeapUsedMB} MB used / ${gpu.jsHeapTotalMB ?? '?'} MB total` : 'Not exposed by browser'} | Lean Memory Mode: ${gpu.lowMemoryModeActive ? 'ON' : 'OFF'}`
     );
-    lines.push(`Lean Memory Mode: ${gpu.lowMemoryModeActive ? 'ON (Reduced textures & pools)' : 'OFF'}`);
-    lines.push(`Shader Programs: ${gpu.shaderPrograms}`);
     lines.push('');
-    lines.push('--- INCIDENT LOG ENTRIES (GROUPED) ---');
+    lines.push('--- INCIDENT LOG (GROUPED) ---');
     if (perf.entries.length === 0) {
-      lines.push('Zero frame drops or lag spikes recorded.');
+      lines.push(`Zero frame drops recorded (steady ${perf.fpsTarget} FPS target).`);
     } else {
       perf.entries.forEach((e, idx) => {
-        const rep = e.repeatCount && e.repeatCount > 1 ? ` (Grouped x${e.repeatCount} instances)` : '';
+        const rep = e.repeatCount && e.repeatCount > 1 ? ` [x${e.repeatCount}]` : '';
         const fpsRange = e.minFps && e.maxFps && e.minFps !== e.maxFps ? `${e.minFps}-${e.maxFps}` : `${e.fps}`;
         const timeRange = e.lastElapsedLabel && e.lastElapsedLabel !== e.elapsedLabel ? `${e.elapsedLabel}-${e.lastElapsedLabel}` : e.elapsedLabel;
-        lines.push(`[${idx + 1}] T+${timeRange} | ${fpsRange} FPS (Spike: ${e.maxFrameMs ?? e.frameMs} ms)${rep} | Severity: ${e.severity.toUpperCase()} | Stage: ${e.stageLabel}`);
-        lines.push(`    Cause: ${e.cause}`);
-        lines.push(`    Mitigation: ${e.mitigation}`);
+        lines.push(`[${idx + 1}]${rep} T+${timeRange} | ${fpsRange} FPS (Spike ${e.maxFrameMs ?? e.frameMs} ms) | ${e.severity.toUpperCase()} | ${e.stageLabel}`);
+        lines.push(`    Cause: ${e.cause} -> ${e.mitigation}`);
       });
     }
-    lines.push('');
     lines.push('=== END OF REPORT ===');
 
     return lines.join('\n');

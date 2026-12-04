@@ -855,6 +855,14 @@ test('PerformanceProfiler: measures subsystem CPU/GPU times, traces actions, and
   // No Capytorio sub-phases recorded -> breakdown section stays hidden
   assert.equal(snap.districtBreakdown, undefined);
   assert.ok(!report.includes('ACTIVE DISTRICT LOGIC BREAKDOWN'));
+
+  // Unified performance log embeds the analysis without its standalone banner / closing rule
+  const section = profiler.formatAnalysisSectionLines();
+  assert.ok(section.includes('MODULE / SUBSYSTEM CPU BREAKDOWN:'));
+  assert.ok(section.includes('ANALYSIS INSIGHTS & HOTSPOTS:'));
+  assert.ok(section.some((l) => l.startsWith('CPU Work: ')));
+  assert.ok(!section.some((l) => l.startsWith('=== ') || /^=+$/.test(l)));
+  assert.equal(section.length, report.split('\n').length - 2);
 });
 
 test('PerformanceProfiler: nested Active District Logic sub-phases, rebuild counters & gauges', () => {

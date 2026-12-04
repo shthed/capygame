@@ -37,7 +37,6 @@ export type PersistedPediaCategory =
 
 export type PersistedFirstRunTab = 'pilot' | 'vessel' | 'universe';
 
-export type PersistedDebugReportMode = 'summary' | 'analysis' | 'detail';
 
 export interface PersistedGameWindowState {
   version: 1;
@@ -71,7 +70,6 @@ export interface PersistedGameWindowState {
   isJsonEditorOpen: boolean;
   isPerfLogOpen: boolean;
   isDebugReportOpen: boolean;
-  debugReportMode: PersistedDebugReportMode;
 }
 
 export interface WindowUiStorageBackend {
@@ -127,12 +125,6 @@ const VALID_FIRST_RUN_TABS: ReadonlySet<PersistedFirstRunTab> = new Set([
   'pilot',
   'vessel',
   'universe',
-]);
-
-const VALID_DEBUG_REPORT_MODES: ReadonlySet<PersistedDebugReportMode> = new Set([
-  'summary',
-  'analysis',
-  'detail',
 ]);
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9_.:-]{1,96}$/;
@@ -210,7 +202,6 @@ export function createDefaultPersistedGameWindowState(
     isJsonEditorOpen: false,
     isPerfLogOpen: false,
     isDebugReportOpen: false,
-    debugReportMode: 'summary',
   };
 }
 
@@ -263,11 +254,6 @@ export function sanitizePersistedGameWindowState(raw: unknown): PersistedGameWin
   base.firstRunTab = VALID_FIRST_RUN_TABS.has(rec.firstRunTab as PersistedFirstRunTab)
     ? (rec.firstRunTab as PersistedFirstRunTab)
     : 'pilot';
-  base.debugReportMode = VALID_DEBUG_REPORT_MODES.has(
-    rec.debugReportMode as PersistedDebugReportMode
-  )
-    ? (rec.debugReportMode as PersistedDebugReportMode)
-    : 'summary';
 
   const rawTutorialId =
     typeof rec.activeTutorialId === 'string' ? rec.activeTutorialId.trim() : '';

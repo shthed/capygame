@@ -446,6 +446,21 @@ export class PerformanceProfiler {
     };
   }
 
+  /**
+   * Analysis report lines without the standalone banner and closing rule, for embedding inside the
+   * unified performance log (which supplies its own header and footer).
+   */
+  public formatAnalysisSectionLines(): string[] {
+    const out: string[] = [];
+    const lines = this.formatAnalysisReport().split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith('=== ') || /^=+$/.test(line)) continue;
+      out.push(line);
+    }
+    return out;
+  }
+
   public formatAnalysisReport(): string {
     const snap = this.getTelemetrySnapshot();
     const lines: string[] = [];

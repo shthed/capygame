@@ -7,7 +7,7 @@ export interface CapyPerfLogPopoverProps {
   gpuTelemetry: GpuEngineTelemetry;
   onClose: () => void;
   onToggleLock60: () => void;
-  onOpenDebugReport: (mode: 'summary' | 'analysis') => void;
+  onOpenDebugReport: () => void;
   onClearLog: () => void;
   onCopyIncident: (text: string) => void;
 }
@@ -125,22 +125,12 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
       <button
         type="button"
         data-testid="perf-copy-debug-btn"
-        onClick={() => onOpenDebugReport('summary')}
+        onClick={() => onOpenDebugReport()}
         className="py-1.5 px-2.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900/90 text-cyan-200 border border-cyan-400/40 text-[10px] font-mono flex items-center gap-1 cursor-pointer shrink-0"
-        title="View and Copy Full Diagnostic Debug Log"
+        title="View and Copy the Combined Performance Log (summary, CPU/GPU analysis & telemetry)"
       >
         <Copy className="w-3 h-3" />
         <span>Debug Log</span>
-      </button>
-      <button
-        type="button"
-        data-testid="perf-analysis-btn"
-        onClick={() => onOpenDebugReport('analysis')}
-        className="py-1.5 px-2.5 rounded-lg bg-indigo-950/80 hover:bg-indigo-900/90 text-indigo-200 border border-indigo-400/40 text-[10px] font-mono flex items-center gap-1 cursor-pointer shrink-0"
-        title="View Detailed CPU & GPU Subsystem Profiler Analysis"
-      >
-        <Activity className="w-3 h-3" />
-        <span>Analysis</span>
       </button>
       <button
         type="button"
