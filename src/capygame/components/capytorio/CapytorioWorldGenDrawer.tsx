@@ -408,7 +408,8 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     const renderPreview = async () => {
       const rt = getLoadedCapytorioRuntime() ?? (await loadCapytorioRuntime());
       if (cancelled || !planetPreviewCanvasRef.current) return;
-      const preview = rt.renderCapytorioPlanetPreviewRgba(previewPlanetId, draft, 4, 4);
+      const preview = await rt.renderCapytorioPlanetPreviewRgbaAsync(previewPlanetId, draft, 4, 4);
+      if (cancelled) return;
       const canvas = planetPreviewCanvasRef.current;
       if (!canvas) return;
       if (canvas.width !== preview.size || canvas.height !== preview.size) {

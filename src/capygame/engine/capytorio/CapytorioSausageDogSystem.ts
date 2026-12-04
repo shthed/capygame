@@ -58,6 +58,32 @@ import {
   type NonLethalSegmentOutcome,
   SAUSAGE_DOG_KENNEL_PROTOTYPE,
 } from './CapytorioTurretCombatMath';
+import { CapytorioDogPhysicsBridge } from './CapytorioDogPhysicsBridge';
+import {
+  DOG_PHYS_FLAG_FAR_LOD,
+  DOG_PHYS_FLAG_REVERSING,
+  DOG_PHYS_FLAG_RUN_SPINE,
+  DOG_PHYS_HDR_COUNT,
+  DOG_PHYS_HDR_DT,
+  DOG_PHYS_HDR_FLAGS,
+  DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP,
+  DOG_PHYS_REC_DOG_ID,
+  DOG_PHYS_REC_ELASTIC_COMPLIANCE,
+  DOG_PHYS_REC_FLAGS,
+  DOG_PHYS_REC_MAX_BEND_RAD,
+  DOG_PHYS_REC_NODE_COUNT,
+  DOG_PHYS_REC_OUT_MOVED,
+  DOG_PHYS_REC_SLOT,
+  DOG_PHYS_REC_STEP_DT,
+  DOG_PHYS_REC_SUPPORT_Y_OFF,
+  DOG_PHYS_REC_X_OFF,
+  DOG_PHYS_REC_YAW_OFF,
+  DOG_PHYS_REC_Y_OFF,
+  DOG_PHYS_REC_Z_OFF,
+  dogPhysicsRecordOffset,
+} from './CapytorioDogPhysicsKernel';
+
+const WORKER_PBD_MIN_ACTIVE_DOGS = 5;
 
 const _turretTargetScratch = { dogId: 0, lx: 0, lz: 0, distMeters: 0 };
 const _orangeTargetScratch: CapytorioDogOrangeTargetOut = { lx: 0, lz: 0 };
@@ -418,6 +444,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private lastFarLodCount = 0;
   /** Distance LOD for far surface dogs (tests may disable it for exact full-rate stepping). */
   public farLodEnabled = true;
+  /** Off-thread PBD spine + dog-vs-dog physics worker (active when > 4 surface dogs & Worker exists). */
+  public workerPhysicsEnabled = true;
+  private readonly dogPhysicsBridge = new CapytorioDogPhysicsBridge();
+  private readonly slotLastStepDt = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotWorkerDeferredSpine = new Uint8Array(MAX_SAUSAGE_DOGS);
+  private readonly slotWorkerSeeded = new Uint8Array(MAX_SAUSAGE_DOGS);
 
   // Preallocated VFX ring buffer
   private readonly vfxPool: CapytorioDogVfxEvent[] = [];
@@ -970,11 +1002,25 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
     profSubEnd('capy_dogs_kennels');
 
+    // Apply previous frame's off-thread PBD spine + dog-vs-dog separation buffer (if ready)
+    const appliedWorkerPairSep = this.applyCompletedWorkerPhysics(ctx);
+    this.slotWorkerDeferredSpine.fill(0);
+
     // Clear and rebuild belt jam tile registry for this tick
     profSubStart('capy_dogs_step');
     this.beltJamPacked.clear();
     this.lodTick = (this.lodTick + 1) % SAUSAGE_DOG_LOD_FAR_STRIDE;
     let farLodCount = 0;
+    let surfaceDogCount = 0;
+    for (let i = 0; i < this.dogs.length; i++) {
+      const st = this.dogs[i].state;
+      if (st === 'raiding' || st === 'retreating') surfaceDogCount++;
+    }
+    const deferSpineToWorker =
+      this.workerPhysicsEnabled &&
+      surfaceDogCount >= WORKER_PBD_MIN_ACTIVE_DOGS &&
+      this.dogPhysicsBridge.isAvailable() &&
+      this.dogPhysicsBridge.getCompletedStepCount() > 0;
 
     // Step active dogs in reverse so kennel return removal is safe in-place
     for (let di = this.dogs.length - 1; di >= 0; di--) {
@@ -1057,7 +1103,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         this.slotLodPendingDt[slot] = 0;
       }
 
-      const removed = this.stepSurfaceDog(dog, di, slot, stepDt, ctx, paused, safeHeroLx, safeHeroLz);
+      const removed = this.stepSurfaceDog(
+        dog,
+        di,
+        slot,
+        stepDt,
+        ctx,
+        paused,
+        safeHeroLx,
+        safeHeroLz,
+        deferSpineToWorker
+      );
       if (removed) continue;
     }
     this.lastFarLodCount = farLodCount;
@@ -1065,8 +1121,145 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     // Strict 3D solid-body separation pass (PR #67): dog-vs-dog, self-collision, kennels, trees, felled logs & UFO
     profSubStart('capy_dogs_collisions');
-    this.resolveSolidBodyCollisions(ctx);
+    this.resolveSolidBodyCollisions(ctx, appliedWorkerPairSep);
     profSubEnd('capy_dogs_collisions');
+
+    // Dispatch next ping-pong buffer to the Sausage Dog PBD physics worker when busy
+    if (
+      this.workerPhysicsEnabled &&
+      surfaceDogCount >= WORKER_PBD_MIN_ACTIVE_DOGS &&
+      this.dogPhysicsBridge.isAvailable()
+    ) {
+      this.dispatchWorkerPhysics(safeDt);
+    }
+  }
+
+  private applyCompletedWorkerPhysics(ctx: CapytorioDogStepContext): boolean {
+    const buf = this.dogPhysicsBridge.takeCompletedBuffer();
+    if (!buf) return false;
+    const count = Math.max(0, Math.min(MAX_SAUSAGE_DOGS, buf[DOG_PHYS_HDR_COUNT] | 0));
+    const didPairSep = (buf[DOG_PHYS_HDR_FLAGS] & DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP) !== 0;
+
+    for (let i = 0; i < count; i++) {
+      const recOff = dogPhysicsRecordOffset(i);
+      const dogId = buf[recOff + DOG_PHYS_REC_DOG_ID] | 0;
+      const slot = this.dogSlotById.get(dogId);
+      if (slot === undefined) continue;
+      if ((buf[recOff + DOG_PHYS_REC_OUT_MOVED] | 0) === 0) {
+        this.slotWorkerSeeded[slot] = 1;
+        continue;
+      }
+      // Locate matching dog object (MAX_SAUSAGE_DOGS <= 48, fast linear scan, zero alloc)
+      let dog: CapytorioSausageDogState | null = null;
+      for (let d = 0; d < this.dogs.length; d++) {
+        if (this.dogs[d].id === dogId) {
+          dog = this.dogs[d];
+          break;
+        }
+      }
+      if (!dog || (dog.state !== 'raiding' && dog.state !== 'retreating')) continue;
+
+      const view = this.slotSpineViews[slot];
+      const recNodes = buf[recOff + DOG_PHYS_REC_NODE_COUNT] | 0;
+      const nodeCount = this.getDogNodeCount(dog);
+      if (recNodes !== nodeCount || nodeCount < 2 || nodeCount > MAX_SPINE_NODES) continue;
+
+      const xOff = recOff + DOG_PHYS_REC_X_OFF;
+      const yOff = recOff + DOG_PHYS_REC_Y_OFF;
+      const zOff = recOff + DOG_PHYS_REC_Z_OFF;
+      const yawOff = recOff + DOG_PHYS_REC_YAW_OFF;
+
+      // Apply bounded pair-separation push to head if finite and reasonable
+      const wx0 = buf[xOff];
+      const wz0 = buf[zOff];
+      if (
+        didPairSep &&
+        Number.isFinite(wx0) &&
+        Number.isFinite(wz0) &&
+        Math.hypot(wx0 - view.x[0], wz0 - view.z[0]) <= 1.5
+      ) {
+        view.x[0] = wx0;
+        view.z[0] = wz0;
+        dog.lx = wx0;
+        dog.lz = wz0;
+      }
+
+      for (let n = 1; n < nodeCount; n++) {
+        const wx = buf[xOff + n];
+        const wy = buf[yOff + n];
+        const wz = buf[zOff + n];
+        const wyaw = buf[yawOff + n];
+        if (
+          Number.isFinite(wx) &&
+          Number.isFinite(wy) &&
+          Number.isFinite(wz) &&
+          Number.isFinite(wyaw)
+        ) {
+          view.x[n] = wx;
+          view.y[n] = wy;
+          view.z[n] = wz;
+          view.yaw[n] = wyaw;
+        }
+      }
+
+      this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+      this.slotWorkerSeeded[slot] = 1;
+    }
+
+    this.dogPhysicsBridge.releaseBuffer(buf);
+    return didPairSep;
+  }
+
+  private dispatchWorkerPhysics(dt: number): void {
+    const buf = this.dogPhysicsBridge.acquireWriteBuffer();
+    if (!buf) return;
+    let packed = 0;
+    for (let di = 0; di < this.dogs.length && packed < MAX_SAUSAGE_DOGS; di++) {
+      const dog = this.dogs[di];
+      if (dog.state !== 'raiding' && dog.state !== 'retreating') continue;
+      const slot = this.dogSlotById.get(dog.id);
+      if (slot === undefined) continue;
+      const view = this.slotSpineViews[slot];
+      const nodeCount = Math.min(MAX_SPINE_NODES, Math.max(2, view.nodeCount));
+      const recOff = dogPhysicsRecordOffset(packed);
+
+      buf[recOff + DOG_PHYS_REC_DOG_ID] = dog.id;
+      buf[recOff + DOG_PHYS_REC_SLOT] = slot;
+      buf[recOff + DOG_PHYS_REC_NODE_COUNT] = nodeCount;
+      let flags = 0;
+      if (dog.walkDir === -1) flags |= DOG_PHYS_FLAG_REVERSING;
+      if (this.slotFarLod[slot] === 1) flags |= DOG_PHYS_FLAG_FAR_LOD;
+      if (this.slotWorkerDeferredSpine[slot] === 1) flags |= DOG_PHYS_FLAG_RUN_SPINE;
+      buf[recOff + DOG_PHYS_REC_FLAGS] = flags;
+      buf[recOff + DOG_PHYS_REC_STEP_DT] = this.slotLastStepDt[slot] > 0 ? this.slotLastStepDt[slot] : dt;
+      buf[recOff + DOG_PHYS_REC_MAX_BEND_RAD] = SAUSAGE_DOG_MAX_BEND_RAD;
+      buf[recOff + DOG_PHYS_REC_ELASTIC_COMPLIANCE] = SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE;
+      buf[recOff + DOG_PHYS_REC_OUT_MOVED] = 0;
+
+      const xOff = recOff + DOG_PHYS_REC_X_OFF;
+      const yOff = recOff + DOG_PHYS_REC_Y_OFF;
+      const zOff = recOff + DOG_PHYS_REC_Z_OFF;
+      const yawOff = recOff + DOG_PHYS_REC_YAW_OFF;
+      const supOff = recOff + DOG_PHYS_REC_SUPPORT_Y_OFF;
+      for (let n = 0; n < nodeCount; n++) {
+        buf[xOff + n] = view.x[n];
+        buf[yOff + n] = view.y[n];
+        buf[zOff + n] = view.z[n];
+        buf[yawOff + n] = view.yaw[n];
+        buf[supOff + n] = view.supportY[n];
+      }
+      packed++;
+    }
+
+    if (packed < WORKER_PBD_MIN_ACTIVE_DOGS) {
+      this.dogPhysicsBridge.releaseBuffer(buf);
+      return;
+    }
+
+    buf[DOG_PHYS_HDR_COUNT] = packed;
+    buf[DOG_PHYS_HDR_DT] = dt;
+    buf[DOG_PHYS_HDR_FLAGS] = DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP;
+    this.dogPhysicsBridge.dispatchBuffer(buf);
   }
 
   public resolveCircleAgainstKennels(
@@ -1429,7 +1622,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     arrZ[idx] = nz;
   }
 
-  private resolveSolidBodyCollisions(ctx: CapytorioDogStepContext): void {
+  private resolveSolidBodyCollisions(
+    ctx: CapytorioDogStepContext,
+    skipDogPairSep: boolean = false
+  ): void {
     const dogCount = this.dogs.length;
     if (dogCount === 0) return;
     if (_dogPairBoundsDirty.length < dogCount) {
@@ -1461,8 +1657,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       _dogMovedNextPass.fill(0, 0, dogCount);
       let anyMovedThisPass = false;
 
-      // 1. Dog-vs-Dog spine node separation (never crosses walls or water)
-      for (let ia = 0; ia < dogCount; ia++) {
+      // 1. Dog-vs-Dog spine node separation (skipped when already resolved off-thread in the physics worker)
+      for (let ia = 0; !skipDogPairSep && ia < dogCount; ia++) {
         const dogA = this.dogs[ia];
         if (
           dogA.state === 'sleeping' ||
@@ -2193,8 +2389,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ctx: CapytorioDogStepContext,
     paused: boolean,
     safeHeroLx: number,
-    safeHeroLz: number
+    safeHeroLz: number,
+    deferSpineToWorker: boolean = false
   ): boolean {
+    this.slotLastStepDt[slot] = dt;
     dog.lx = clampWorldCoord(dog.lx, 0);
     dog.lz = clampWorldCoord(dog.lz, 0);
 
@@ -2297,6 +2495,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const prevLz = dog.lz;
     const nodeCount = this.getDogNodeCount(dog);
     const view = this.slotSpineViews[slot];
+    const prevNodeCount = view.nodeCount;
     view.nodeCount = nodeCount;
 
     if (dog.walkDir !== -1) dog.walkDir = 1;
@@ -2542,42 +2741,52 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           : this.computeNodeClimbSupportY(dog.id, view.x[i], view.z[i], Math.max(0, view.y[i]), ctx);
     }
 
-    solveBidirectionalSpinePass(
-      view.x,
-      view.z,
-      view.yaw,
-      nodeCount,
-      isReversing,
-      SANE_SEGMENT_SPACING,
-      SANE_HERO_LINK_DIST,
-      SANE_CABOOSE_LINK_DIST,
-      SAUSAGE_DOG_MAX_BEND_RAD,
-      !isReversing,
-      SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE,
-      SAUSAGE_DOG_MIN_COMPRESSION_RATIO,
-      SAUSAGE_DOG_MAX_STRETCH_RATIO,
-      SAUSAGE_DOG_MAX_ANGLE_PULL_M
-    );
-    if (isReversing) {
-      dog.lx = view.x[0];
-      dog.lz = view.z[0];
-      dog.yaw = view.yaw[0];
-    }
-    solveSpineVerticalCoupling(
-      view.x,
-      view.y,
-      view.z,
-      view.supportY,
-      nodeCount,
-      isReversing,
-      dt,
-      SANE_SEGMENT_SPACING,
-      SANE_HERO_LINK_DIST,
-      SANE_CABOOSE_LINK_DIST
-    );
+    const canDeferSpine =
+      deferSpineToWorker &&
+      !isReversing &&
+      this.slotWorkerSeeded[slot] === 1 &&
+      prevNodeCount === nodeCount;
 
-    // Post-PBD solid & water push-out guarantees NO spine node intrudes into walls, gates, machines, or water
-    this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+    if (canDeferSpine) {
+      this.slotWorkerDeferredSpine[slot] = 1;
+    } else {
+      solveBidirectionalSpinePass(
+        view.x,
+        view.z,
+        view.yaw,
+        nodeCount,
+        isReversing,
+        SANE_SEGMENT_SPACING,
+        SANE_HERO_LINK_DIST,
+        SANE_CABOOSE_LINK_DIST,
+        SAUSAGE_DOG_MAX_BEND_RAD,
+        !isReversing,
+        SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE,
+        SAUSAGE_DOG_MIN_COMPRESSION_RATIO,
+        SAUSAGE_DOG_MAX_STRETCH_RATIO,
+        SAUSAGE_DOG_MAX_ANGLE_PULL_M
+      );
+      if (isReversing) {
+        dog.lx = view.x[0];
+        dog.lz = view.z[0];
+        dog.yaw = view.yaw[0];
+      }
+      solveSpineVerticalCoupling(
+        view.x,
+        view.y,
+        view.z,
+        view.supportY,
+        nodeCount,
+        isReversing,
+        dt,
+        SANE_SEGMENT_SPACING,
+        SANE_HERO_LINK_DIST,
+        SANE_CABOOSE_LINK_DIST
+      );
+
+      // Post-PBD solid & water push-out guarantees NO spine node intrudes into walls, gates, machines, or water
+      this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+    }
 
     // Belt, tunnel, splitter, snacking & hop-nip interactions (only while raiding/snacking)
     const headGx = Math.round(dog.lx / DOG_TILE_SIZE);
@@ -3338,6 +3547,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   }
 
   public reset(): void {
+    this.dogPhysicsBridge.invalidateGeneration();
+    this.slotWorkerSeeded.fill(0);
+    this.slotWorkerDeferredSpine.fill(0);
     this.clearRuntimeEntities();
     this.autopilotPaused = false;
     this.scannedChunks.clear();
@@ -3351,6 +3563,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.totalDogsShooed = 0;
     this.nextDogId = 1;
     this.nextKennelId = 1;
+  }
+
+  public dispose(): void {
+    this.dogPhysicsBridge.dispose();
+    this.slotWorkerSeeded.fill(0);
+    this.slotWorkerDeferredSpine.fill(0);
   }
 
   public getSnapshot(): CapytorioSausageDogSnapshot {
@@ -3529,6 +3747,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.slotFarLod[slot] = 0;
     this.slotLodPendingDt[slot] = 0;
     this.slotLodSkipped[slot] = 0;
+    this.slotWorkerSeeded[slot] = 0;
+    this.slotWorkerDeferredSpine[slot] = 0;
+    this.slotLastStepDt[slot] = 0;
     this.slotTargetCooldown[slot] = 0;
     this.slotTargetKind[slot] = 0;
     this.slotLastProgressX[slot] = safeLx;

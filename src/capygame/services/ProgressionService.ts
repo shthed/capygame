@@ -51,9 +51,12 @@ import {
 } from './SaveSyncMath';
 import {
   FACTORY_IDB_DB_NAME,
+  canUseFactorySaveWorker,
   clearAllFactoryRevisionsInIdb,
+  disposeFactorySaveWorker,
   pruneFactoryRevisionsInIdb,
   readFactoryRevisionFromIdb,
+  stageFactorySaveOffThread,
   writeFactoryRevisionToIdb,
 } from './FactoryIndexedDbStore';
 import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
@@ -548,6 +551,10 @@ export class ProgressionService {
     this.autosavePaused = false;
     this.pendingExternalMeta = null;
     this.conflictState = null;
+    this.offThreadFactorySaveInFlight = false;
+    this.queuedOffThreadFactorySave = null;
+    this.pendingIdbCommitPromise = null;
+    disposeFactorySaveWorker();
     if (options?.clearListeners !== false) {
       this.syncListeners.clear();
       this.beforeUnloadFlushers.clear();
@@ -1012,6 +1019,8 @@ export class ProgressionService {
 
   private static factoryOverflowThresholdBytes: number = FACTORY_IDB_OVERFLOW_BYTES;
   private static pendingIdbCommitPromise: Promise<boolean> | null = null;
+  private static offThreadFactorySaveInFlight: boolean = false;
+  private static queuedOffThreadFactorySave: { stats: PlayerStats; timestampMs: number } | null = null;
 
   public static setFactoryOverflowThresholdForTest(bytes?: number): void {
     this.factoryOverflowThresholdBytes =
@@ -1022,6 +1031,19 @@ export class ProgressionService {
 
   public static flushPendingOverflowCommitForTest(): Promise<boolean> {
     return this.pendingIdbCommitPromise ?? Promise.resolve(true);
+  }
+
+  public static assembleStatsJsonWithPrebakedFactory(
+    shellStatsJson: string,
+    factoryJson: string
+  ): string {
+    const trimmed = shellStatsJson.trim();
+    if (!trimmed.endsWith('}')) {
+      return shellStatsJson;
+    }
+    const body = trimmed.slice(0, -1);
+    const sep = body.trim() === '{' ? '' : ',';
+    return `${body}${sep}"capytorioFactory":${factoryJson}}`;
   }
 
   private static sanitizeFactoryOverflowPointer(
@@ -1383,12 +1405,199 @@ export class ProgressionService {
     return commitPromise;
   }
 
+  /**
+   * Offloads factory JSON.stringify() and IndexedDB overflow staging to the Save Worker
+   * during non-teardown periodic autosaves. Re-verifies multi-tab ownership right before
+   * committing compact localStorage metadata.
+   */
+  public static startOffThreadFactorySave(
+    stats: PlayerStats,
+    timestampMs: number = Date.now()
+  ): Promise<boolean> {
+    if (this.offThreadFactorySaveInFlight) {
+      this.queuedOffThreadFactorySave = { stats, timestampMs };
+      return this.pendingIdbCommitPromise ?? Promise.resolve(true);
+    }
+
+    const commitPromise = (async (): Promise<boolean> => {
+      this.offThreadFactorySaveInFlight = true;
+      let current: { stats: PlayerStats; timestampMs: number } | null = { stats, timestampMs };
+      let lastOk = false;
+
+      try {
+        while (current) {
+          const item = current;
+          current = null;
+
+          if (!item.stats.capytorioFactory) {
+            lastOk = this.persistStatsToStorageRaw(item.stats, item.timestampMs, false, false);
+          } else {
+            const storedMeta = this.readStoredSaveMeta();
+            const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
+            const machineCount = item.stats.capytorioFactory.machines?.length ?? 0;
+            const tabId = this.getTabId();
+
+            const staged = await stageFactorySaveOffThread({
+              rev: targetRev,
+              tabId,
+              updatedAtMs: item.timestampMs,
+              machineCount,
+              overflowThresholdBytes: this.factoryOverflowThresholdBytes,
+              factorySnapshot: item.stats.capytorioFactory,
+            });
+
+            // Re-verify multi-tab ownership before touching localStorage
+            if (!staged.ok || this.autosavePaused) {
+              lastOk = false;
+            } else {
+              const latestMeta = this.readStoredSaveMeta();
+              if (this.isStoredMetaConflicting(latestMeta)) {
+                this.hasUnsavedLocalChanges = true;
+                this.raiseConflict(
+                  latestMeta,
+                  latestMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+                );
+                lastOk = false;
+              } else if (staged.overflowed) {
+                const pointer: CapytorioFactoryOverflowPointer = {
+                  store: FACTORY_IDB_DB_NAME,
+                  rev: staged.rev,
+                  bytes: staged.bytes,
+                  machineCount: staged.machineCount,
+                  updatedAtMs: staged.updatedAtMs,
+                };
+                if (this.cachedStats) {
+                  this.cachedStats = {
+                    ...this.cachedStats,
+                    capytorioFactoryOverflow: pointer,
+                  };
+                }
+                const compactStats: PlayerStats = {
+                  ...item.stats,
+                  capytorioFactory: undefined,
+                  capytorioFactoryOverflow: pointer,
+                };
+                try {
+                  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+                    localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+                    this.recordLocalSaveTimestampMs(item.timestampMs);
+                    this.writeSaveMeta('save', item.timestampMs);
+                    this.hasUnsavedLocalChanges = false;
+                  }
+                  await pruneFactoryRevisionsInIdb(staged.rev);
+                  lastOk = true;
+                } catch {
+                  lastOk = false;
+                }
+              } else if (typeof staged.factoryJson === 'string') {
+                // Assemble inline JSON without re-stringifying capytorioFactory on the main thread
+                const shellStats: PlayerStats = {
+                  ...item.stats,
+                  capytorioFactory: undefined,
+                  capytorioFactoryOverflow: undefined,
+                };
+                const combinedJson = this.assembleStatsJsonWithPrebakedFactory(
+                  JSON.stringify(shellStats),
+                  staged.factoryJson
+                );
+                try {
+                  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+                    localStorage.setItem(SAVE_KEY, combinedJson);
+                    this.recordLocalSaveTimestampMs(item.timestampMs);
+                    this.writeSaveMeta('save', item.timestampMs);
+                    this.hasUnsavedLocalChanges = false;
+                  }
+                  lastOk = true;
+                } catch (e) {
+                  const isQuotaError =
+                    e instanceof Error &&
+                    (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+                  if (isQuotaError) {
+                    const forced = await stageFactorySaveOffThread({
+                      rev: targetRev,
+                      tabId,
+                      updatedAtMs: item.timestampMs,
+                      machineCount,
+                      overflowThresholdBytes: this.factoryOverflowThresholdBytes,
+                      factorySnapshot: item.stats.capytorioFactory,
+                      forceIdb: true,
+                    });
+                    if (forced.ok && !this.autosavePaused) {
+                      const postQuotaMeta = this.readStoredSaveMeta();
+                      if (!this.isStoredMetaConflicting(postQuotaMeta)) {
+                        const pointer: CapytorioFactoryOverflowPointer = {
+                          store: FACTORY_IDB_DB_NAME,
+                          rev: forced.rev,
+                          bytes: forced.bytes,
+                          machineCount: forced.machineCount,
+                          updatedAtMs: forced.updatedAtMs,
+                        };
+                        if (this.cachedStats) {
+                          this.cachedStats = {
+                            ...this.cachedStats,
+                            capytorioFactoryOverflow: pointer,
+                          };
+                        }
+                        const compactStats: PlayerStats = {
+                          ...item.stats,
+                          capytorioFactory: undefined,
+                          capytorioFactoryOverflow: pointer,
+                        };
+                        try {
+                          if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+                            localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+                            this.recordLocalSaveTimestampMs(item.timestampMs);
+                            this.writeSaveMeta('save', item.timestampMs);
+                            this.hasUnsavedLocalChanges = false;
+                          }
+                          await pruneFactoryRevisionsInIdb(forced.rev);
+                          lastOk = true;
+                        } catch {
+                          lastOk = false;
+                        }
+                      }
+                    }
+                  } else {
+                    lastOk = false;
+                  }
+                }
+              }
+            }
+          }
+
+          if (this.queuedOffThreadFactorySave) {
+            current = this.queuedOffThreadFactorySave;
+            this.queuedOffThreadFactorySave = null;
+          }
+        }
+      } finally {
+        this.offThreadFactorySaveInFlight = false;
+      }
+
+      return lastOk;
+    })();
+
+    this.pendingIdbCommitPromise = commitPromise;
+    return commitPromise;
+  }
+
   private static persistStatsToStorageRaw(
     stats: PlayerStats,
     timestampMs: number = Date.now(),
-    isPageTeardown: boolean = false
+    isPageTeardown: boolean = false,
+    preferOffThreadFactory: boolean = false
   ): boolean {
     if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+
+    if (
+      preferOffThreadFactory &&
+      !isPageTeardown &&
+      stats.capytorioFactory &&
+      canUseFactorySaveWorker()
+    ) {
+      void this.startOffThreadFactorySave(stats, timestampMs);
+      return true;
+    }
 
     const factoryJson = stats.capytorioFactory ? JSON.stringify(stats.capytorioFactory) : '';
     const exceedsOverflowThreshold =
@@ -1466,7 +1675,10 @@ export class ProgressionService {
     return false;
   }
 
-  public static flushPendingSave(isPageTeardown: boolean = false): boolean {
+  public static flushPendingSave(
+    isPageTeardown: boolean = false,
+    preferOffThreadFactory: boolean = false
+  ): boolean {
     if (this.saveTimerId !== null) {
       clearTimeout(this.saveTimerId);
       this.saveTimerId = null;
@@ -1500,8 +1712,13 @@ export class ProgressionService {
     }
 
     const nowMs = Date.now();
-    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs, isPageTeardown);
-    if (ok) {
+    const useOffThread =
+      preferOffThreadFactory &&
+      !isPageTeardown &&
+      Boolean(this.cachedStats.capytorioFactory) &&
+      canUseFactorySaveWorker();
+    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs, isPageTeardown, useOffThread);
+    if (ok && !useOffThread) {
       this.writeSaveMeta('save', nowMs);
       this.hasUnsavedLocalChanges = false;
     }
@@ -1535,7 +1752,7 @@ export class ProgressionService {
     }
     this.saveTimerId = setTimeout(() => {
       this.saveTimerId = null;
-      this.flushPendingSave();
+      this.flushPendingSave(false, true);
     }, delayMs);
   }
 

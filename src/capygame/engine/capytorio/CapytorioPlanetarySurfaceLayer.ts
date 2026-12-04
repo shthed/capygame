@@ -40,6 +40,7 @@ import {
   CapytorioTerrainWorkerBridge,
   DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
   DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
+  registerSharedCapytorioTerrainBridge,
   type BakedNauvisPlanetSurfaceMap,
 } from './CapytorioTerrainWorkerBridge';
 
@@ -209,6 +210,7 @@ export class CapytorioPlanetarySurfaceLayer {
     uvAttr.needsUpdate = true;
 
     const initialMapGenRev = getCapytorioMapGenRevision();
+    registerSharedCapytorioTerrainBridge(this.terrainWorker);
     this.terrainWorker.syncConfig(initialMapGenRev, getActiveCapytorioMapGen(), true);
 
     for (let i = 0; i < CAPYTORIO_CLIPMAP_RINGS.length; i++) {
@@ -413,6 +415,9 @@ uniform vec3 uHazeColor;`
     const curTopoRev = engine.topologyRevision;
 
     this.terrainWorker.syncConfig(curMapGenRev, getActiveCapytorioMapGen(), true, curPlanetId);
+    if (altitudeRadius < 250) {
+      this.terrainWorker.prefetchGameplayChunksAround(camTileX, camTileZ, 2);
+    }
 
     // Sync planet-specific atmospheric haze & cloud deck tints with zero allocations
     const pSpec = getCapytorioPlanetOrbitSpec(curPlanetId);

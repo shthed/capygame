@@ -279,6 +279,7 @@ export interface CapytorioSausageDogSystemHandle {
   serialize(): CapytorioSausageDogsSerializedData;
   hydrate(data: CapytorioSausageDogsSerializedData | null | undefined): void;
   reset(): void;
+  dispose?(): void;
   getSnapshot(): CapytorioSausageDogSnapshot;
 }
 

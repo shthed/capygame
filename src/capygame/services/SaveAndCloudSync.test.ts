@@ -11,6 +11,12 @@ import {
   type CrossTabSyncEvent,
 } from './ProgressionService';
 import {
+  FACTORY_IDB_DB_NAME,
+  setFactoryIdbAdapterForTest,
+  stageFactorySaveOffThread,
+  type FactoryIdbRevisionRecord,
+} from './FactoryIndexedDbStore';
+import {
   LAST_ROUTE_COOKIE_NAME,
   LAST_ROUTE_STORAGE_KEY,
 } from '../engine/UrlHashRoute';
@@ -819,4 +825,161 @@ test('CloudSyncService: parseGisExpiresInSeconds and GIS script loader remove fa
     }
   }
 });
+
+test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overflow commit, pruning & multi-tab guard', async () => {
+  // 1. Prebaked factory JSON assembly produces valid JSON identical to direct serialization
+  const shellJson = JSON.stringify({ coins: 42, dna: 7 });
+  const factoryJson = JSON.stringify({ version: 7, machines: [{ id: 1, type: 'belt' }] });
+  const assembled = ProgressionService.assembleStatsJsonWithPrebakedFactory(shellJson, factoryJson);
+  const parsed = JSON.parse(assembled) as { coins: number; dna: number; capytorioFactory: { version: number; machines: unknown[] } };
+  assert.equal(parsed.coins, 42);
+  assert.equal(parsed.dna, 7);
+  assert.equal(parsed.capytorioFactory.version, 7);
+  assert.equal(parsed.capytorioFactory.machines.length, 1);
+
+  // Empty shell edge case
+  const fromEmpty = ProgressionService.assembleStatsJsonWithPrebakedFactory('{}', factoryJson);
+  assert.equal(JSON.parse(fromEmpty).capytorioFactory.version, 7);
+
+  // 2. End-to-end off-thread save staging (below threshold inline + above threshold IDB overflow + multi-tab guard)
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    pruneExcept: async (keepRev) => {
+      for (const k of Array.from(idbRecords.keys())) {
+        if (k !== keepRev) idbRecords.delete(k);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      localStorage: mockStorage,
+    };
+    (globalThis as Record<string, unknown>).localStorage = mockStorage;
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_worker_save_test' });
+    ProgressionService.setFactoryOverflowThresholdForTest(120);
+
+    // 2a. Small factory stays inline via prebaked assembly (no IDB write)
+    const smallFactory = {
+      version: 7,
+      machines: [],
+      inventory: {},
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+    const smallStage = await stageFactorySaveOffThread({
+      rev: 1,
+      tabId: 'tab_worker_save_test',
+      updatedAtMs: 1000,
+      machineCount: 0,
+      overflowThresholdBytes: 120,
+      factorySnapshot: smallFactory,
+    });
+    assert.equal(smallStage.ok, true);
+    assert.equal(smallStage.overflowed, false);
+    assert.equal(typeof smallStage.factoryJson, 'string');
+    assert.equal(idbRecords.size, 0);
+
+    const smallStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 555,
+      capytorioFactory: smallFactory,
+    };
+    const inlineCommitted = await ProgressionService.startOffThreadFactorySave(smallStats, 2000);
+    assert.equal(inlineCommitted, true);
+    const savedInline = JSON.parse(store.get('capy_game_save_v3')!);
+    assert.equal(savedInline.coins, 555);
+    assert.equal(savedInline.capytorioFactory.version, 7);
+    assert.equal(savedInline.capytorioFactoryOverflow, undefined);
+
+    // 2b. Large factory overflows to IndexedDB off-thread and writes compact pointer to localStorage
+    const bigMachines = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      type: 'belt',
+      gx: i,
+      gz: 0,
+      dir: 0,
+    }));
+    const bigFactory = {
+      version: 7,
+      machines: bigMachines,
+      inventory: { iron_ore: 99 },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+    const bigStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 777,
+      capytorioFactory: bigFactory,
+    };
+    const overflowCommitted = await ProgressionService.startOffThreadFactorySave(bigStats, 3000);
+    assert.equal(overflowCommitted, true);
+    const savedCompact = JSON.parse(store.get('capy_game_save_v3')!);
+    assert.equal(savedCompact.coins, 777);
+    assert.equal(savedCompact.capytorioFactory, undefined);
+    assert.equal(savedCompact.capytorioFactoryOverflow.store, FACTORY_IDB_DB_NAME);
+    assert.equal(savedCompact.capytorioFactoryOverflow.machineCount, 12);
+    assert.equal(idbRecords.size, 1);
+
+    // 2c. Multi-tab guard: if another tab advances SAVE_META_KEY, off-thread commit aborts without clobbering
+    const curMeta = JSON.parse(store.get(SAVE_META_KEY)!);
+    store.set(
+      SAVE_META_KEY,
+      JSON.stringify({
+        rev: curMeta.rev + 5,
+        tabId: 'tab_other_owner',
+        updatedAtMs: 4000,
+        kind: 'save',
+      })
+    );
+    const blocked = await ProgressionService.startOffThreadFactorySave(
+      { ...bigStats, coins: 9999 },
+      5000
+    );
+    assert.equal(blocked, false, 'Off-thread save must abort when another tab owns a newer revision');
+    assert.equal(
+      JSON.parse(store.get('capy_game_save_v3')!).coins,
+      777,
+      'Blocked off-thread save must not overwrite localStorage'
+    );
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    ProgressionService.resetMultiTabSyncStateForTest();
+    setFactoryIdbAdapterForTest(null);
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevLocalStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    } else {
+      (globalThis as Record<string, unknown>).localStorage = prevLocalStorage;
+    }
+  }
+});
+
 

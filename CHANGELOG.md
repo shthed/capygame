@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.62.0] - 2026-12-04
+
+- Offloaded four major CPU-heavy main-thread workloads to Web Workers with zero-copy transferable buffers and automatic synchronous fallbacks: Capytorio gameplay `32x32` chunk prefetch and WorldGen Drawer previews on the existing WASM SIMD terrain worker, procedural PBR normal/ORM/albedo baking with instant placeholder textures and in-place GPU uploads, periodic factory autosave JSON serialization and IndexedDB staging (`capy_game_factory_idb_v1`) while preserving multi-tab ownership and synchronous unload durability, and double-buffered Sausage Dog PBD spine and dog-vs-dog collision physics during busy raids. *(Est. ~3d by hand / ~45m AI)*
+
 ## [1.61.0] - 2026-12-04
 
 - Implemented authentic Factorio 2.1 (FFF-377) Radius-13 curved rails (`curved-rail-a`, `curved-rail-b`, and `half-diagonal-rail` across all 16 headings on both ground and elevated layers) with smooth multi-slice curved track/viaduct rendering, full 2D diamond and curved crossing signal-block merging (keeping elevated overpasses independent), curve-attached regular and chain signals, and authentic rail item costs (`1` straight/diagonal, `2` half-diagonal, `3` per curve) across building, ghost materialization, demolition, and undo/redo. *(Est. ~3d by hand / ~1h AI)*

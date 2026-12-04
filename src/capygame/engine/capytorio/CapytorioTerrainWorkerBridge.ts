@@ -1,7 +1,9 @@
 /**
  * Asynchronous off-thread bridge to `capytorioTerrain.worker.ts` with automatic revision
  * invalidation, in-flight deduplication, multi-planet equirectangular globe caching,
- * LRU chunk caching, and synchronous fallback when Web Workers are unavailable (e.g. Node.js tests).
+ * LRU macro clipmap caching, velocity-aware 32x32 gameplay chunk lookahead prefetching,
+ * async WorldGen preview rendering with stale-request cancellation, and synchronous fallback
+ * when Web Workers are unavailable (e.g. Node.js tests).
  */
 
 import type { CapytorioMapGenConfig } from './FactorioMapExchangeCodec';
@@ -13,6 +15,11 @@ import {
   bakeCapytorioMacroClipmapChunkRGBA,
   bakePlanetEquirectangularMap,
 } from './CapytorioMacroTerrainKernel';
+import {
+  hasCachedCapytorioGameplayChunk,
+  injectPrebakedCapytorioGameplayChunk,
+  renderCapytorioPlanetPreviewRgba,
+} from './CapytorioTerrainGen';
 import type {
   CapytorioTerrainWorkerInboundMessage,
   CapytorioTerrainWorkerOutboundMessage,
@@ -34,12 +41,56 @@ export interface BakedNauvisPlanetSurfaceMap {
   readonly continentalRgba?: Uint8Array;
 }
 
+export interface WorldGenPreviewResult {
+  readonly size: number;
+  readonly rgba: Uint8Array;
+}
+
 const MAX_WORKER_CACHED_CHUNKS = 384;
 const MAX_INFLIGHT_CHUNKS = 32;
+const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 12;
+const GAMEPLAY_CHUNK_SIZE = 32;
 export const DEFAULT_NAUVIS_PLANET_MAP_WIDTH = 512;
 export const DEFAULT_NAUVIS_PLANET_MAP_HEIGHT = 256;
 const SOLAR_PLANET_OVERVIEW_WIDTH = 256;
 const SOLAR_PLANET_OVERVIEW_HEIGHT = 128;
+
+// Reusable scratch ordering buffer for lookahead prefetch ring (zero per-frame allocations)
+const _prefetchOrderCx = new Int32Array(25);
+const _prefetchOrderCy = new Int32Array(25);
+const _prefetchOrderScore = new Float32Array(25);
+
+let activeSharedTerrainBridge: CapytorioTerrainWorkerBridge | null = null;
+let fallbackPreviewBridge: CapytorioTerrainWorkerBridge | null = null;
+
+export function registerSharedCapytorioTerrainBridge(
+  bridge: CapytorioTerrainWorkerBridge | null
+): void {
+  activeSharedTerrainBridge = bridge;
+}
+
+/**
+ * Renders a WorldGen Drawer planet preview off-thread on the shared WASM SIMD terrain worker
+ * (with automatic synchronous fallback when Web Workers are unavailable).
+ */
+export function renderCapytorioPlanetPreviewRgbaAsync(
+  planetId: CapytorioPlanetId,
+  config: CapytorioMapGenConfig,
+  scale: number = 4,
+  chunksPerAxis: number = 4
+): Promise<WorldGenPreviewResult> {
+  const bridge =
+    activeSharedTerrainBridge ??
+    (typeof Worker !== 'undefined'
+      ? (fallbackPreviewBridge ?? (fallbackPreviewBridge = new CapytorioTerrainWorkerBridge()))
+      : null);
+  if (!bridge) {
+    return Promise.resolve(
+      renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis)
+    );
+  }
+  return bridge.renderWorldGenPreviewAsync(planetId, config, scale, chunksPerAxis);
+}
 
 export class CapytorioTerrainWorkerBridge {
   private worker: Worker | null = null;
@@ -50,6 +101,26 @@ export class CapytorioTerrainWorkerBridge {
 
   private readonly cachedChunks = new Map<string, Uint8Array>();
   private readonly inFlightChunkKeys = new Set<string>();
+  private readonly inFlightGameplayChunkKeys = new Set<string>();
+
+  // Velocity-aware gameplay chunk prefetch tracking (zero allocations per frame)
+  private lastPrefetchRevision = -1;
+  private lastPrefetchPlanet: CapytorioPlanetId = 'nauvis';
+  private lastPrefetchCx = Number.NaN;
+  private lastPrefetchCy = Number.NaN;
+  private lastPrefetchDirX = 0;
+  private lastPrefetchDirZ = 0;
+  private gameplayChunksHydratedCount = 0;
+
+  // WorldGen preview request tracking (stale requests resolve cleanly or fall back on crash)
+  private nextPreviewRequestId = 1;
+  private readonly pendingPreviewResolvers = new Map<
+    number,
+    {
+      resolve: (res: WorldGenPreviewResult) => void;
+      fallback: () => WorldGenPreviewResult;
+    }
+  >();
 
   private planetMap: BakedNauvisPlanetSurfaceMap | null = null;
   private readonly planetMapsByPlanet = new Map<CapytorioPlanetId, BakedNauvisPlanetSurfaceMap>();
@@ -74,6 +145,8 @@ export class CapytorioTerrainWorkerBridge {
       worker.onerror = () => {
         this.workerBroken = true;
         this.inFlightChunkKeys.clear();
+        this.inFlightGameplayChunkKeys.clear();
+        this.rejectPendingPreviewsWithFallback();
         if (this.worker) {
           this.worker.onmessage = null;
           this.worker.onerror = null;
@@ -93,8 +166,48 @@ export class CapytorioTerrainWorkerBridge {
     }
   }
 
+  private rejectPendingPreviewsWithFallback(): void {
+    if (this.pendingPreviewResolvers.size === 0) return;
+    const entries = Array.from(this.pendingPreviewResolvers.values());
+    this.pendingPreviewResolvers.clear();
+    for (let i = 0; i < entries.length; i++) {
+      entries[i].resolve(entries[i].fallback());
+    }
+  }
+
   private handleWorkerMessage(msg: CapytorioTerrainWorkerOutboundMessage): void {
-    if (!msg || msg.revision !== this.syncedRevision) {
+    if (!msg) return;
+
+    if (msg.type === 'worldgen_preview_ready') {
+      const entry = this.pendingPreviewResolvers.get(msg.requestId);
+      this.pendingPreviewResolvers.delete(msg.requestId);
+      if (entry) {
+        entry.resolve({ size: msg.size, rgba: msg.rgba });
+      }
+      return;
+    }
+
+    if (msg.revision !== this.syncedRevision) {
+      return;
+    }
+
+    if (msg.type === 'gameplay_chunk_ready') {
+      const key = `${msg.planetId}:${msg.cx},${msg.cy}`;
+      this.inFlightGameplayChunkKeys.delete(key);
+      if (
+        injectPrebakedCapytorioGameplayChunk(msg.revision, msg.planetId, {
+          cx: msg.cx,
+          cy: msg.cy,
+          tileIds: msg.tileIds,
+          resKind: msg.resKind,
+          resAmount: msg.resAmount,
+          treeStyle: msg.treeStyle,
+          treeOffX: msg.treeOffX,
+          treeOffZ: msg.treeOffZ,
+        })
+      ) {
+        this.gameplayChunksHydratedCount++;
+      }
       return;
     }
 
@@ -166,7 +279,10 @@ export class CapytorioTerrainWorkerBridge {
     this.activeConfig = config;
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
+    this.inFlightGameplayChunkKeys.clear();
     this.requestedPlanetMapKeys.clear();
+    this.lastPrefetchCx = Number.NaN;
+    this.lastPrefetchCy = Number.NaN;
     if (revisionChanged) {
       this.planetMapsByPlanet.clear();
     }
@@ -210,6 +326,137 @@ export class CapytorioTerrainWorkerBridge {
   /** Returns true when an active off-thread Web Worker is available for async baking. */
   public isWorkerActive(): boolean {
     return this.ensureWorker() !== null;
+  }
+
+  public getGameplayChunksHydratedCount(): number {
+    return this.gameplayChunksHydratedCount;
+  }
+
+  /**
+   * Velocity-aware off-thread lookahead prefetching for 32x32 Capytorio gameplay chunks
+   * (terrain + ores + trees). Zero per-frame allocations when remaining inside the same chunk.
+   * Returns the number of newly queued worker requests.
+   */
+  public prefetchGameplayChunksAround(
+    tileX: number,
+    tileZ: number,
+    radiusChunks: number = 2
+  ): number {
+    if (!Number.isFinite(tileX) || !Number.isFinite(tileZ) || !this.activeConfig) {
+      return 0;
+    }
+    const cx = Math.floor(tileX / GAMEPLAY_CHUNK_SIZE);
+    const cy = Math.floor(tileZ / GAMEPLAY_CHUNK_SIZE);
+    if (
+      cx === this.lastPrefetchCx &&
+      cy === this.lastPrefetchCy &&
+      this.syncedRevision === this.lastPrefetchRevision &&
+      this.syncedPlanetId === this.lastPrefetchPlanet
+    ) {
+      return 0;
+    }
+
+    const dirX = Number.isFinite(this.lastPrefetchCx) ? Math.sign(cx - this.lastPrefetchCx) : 0;
+    const dirZ = Number.isFinite(this.lastPrefetchCy) ? Math.sign(cy - this.lastPrefetchCy) : 0;
+    if (dirX !== 0 || dirZ !== 0) {
+      this.lastPrefetchDirX = dirX;
+      this.lastPrefetchDirZ = dirZ;
+    }
+    this.lastPrefetchCx = cx;
+    this.lastPrefetchCy = cy;
+    this.lastPrefetchRevision = this.syncedRevision;
+    this.lastPrefetchPlanet = this.syncedPlanetId;
+
+    const worker = this.ensureWorker();
+    if (!worker) return 0;
+
+    const r = Math.max(1, Math.min(2, Math.trunc(radiusChunks)));
+    let count = 0;
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const tx = cx + dx;
+        const ty = cy + dz;
+        if (hasCachedCapytorioGameplayChunk(tx, ty)) continue;
+        // Prioritize chunks directly ahead of travel direction and closest to camera/hero
+        const distSq = dx * dx + dz * dz;
+        const aheadDot = dx * this.lastPrefetchDirX + dz * this.lastPrefetchDirZ;
+        _prefetchOrderCx[count] = tx;
+        _prefetchOrderCy[count] = ty;
+        _prefetchOrderScore[count] = distSq - aheadDot * 1.25;
+        count++;
+      }
+    }
+
+    // Simple insertion sort over <= 25 candidates (zero allocations)
+    for (let i = 1; i < count; i++) {
+      const sc = _prefetchOrderScore[i];
+      const px = _prefetchOrderCx[i];
+      const py = _prefetchOrderCy[i];
+      let j = i - 1;
+      while (j >= 0 && _prefetchOrderScore[j] > sc) {
+        _prefetchOrderScore[j + 1] = _prefetchOrderScore[j];
+        _prefetchOrderCx[j + 1] = _prefetchOrderCx[j];
+        _prefetchOrderCy[j + 1] = _prefetchOrderCy[j];
+        j--;
+      }
+      _prefetchOrderScore[j + 1] = sc;
+      _prefetchOrderCx[j + 1] = px;
+      _prefetchOrderCy[j + 1] = py;
+    }
+
+    let queued = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.inFlightGameplayChunkKeys.size >= MAX_INFLIGHT_GAMEPLAY_CHUNKS) break;
+      const tx = _prefetchOrderCx[i];
+      const ty = _prefetchOrderCy[i];
+      const key = `${this.syncedPlanetId}:${tx},${ty}`;
+      if (this.inFlightGameplayChunkKeys.has(key)) continue;
+      this.inFlightGameplayChunkKeys.add(key);
+      const msg: CapytorioTerrainWorkerInboundMessage = {
+        type: 'bake_gameplay_chunk',
+        revision: this.syncedRevision,
+        planetId: this.syncedPlanetId,
+        cx: tx,
+        cy: ty,
+      };
+      worker.postMessage(msg);
+      queued++;
+    }
+    return queued;
+  }
+
+  /**
+   * Renders a WorldGen Drawer planet preview off-thread using the worker's WASM SIMD kernel,
+   * automatically falling back to synchronous rendering when Web Workers are unavailable.
+   */
+  public renderWorldGenPreviewAsync(
+    planetId: CapytorioPlanetId,
+    config: CapytorioMapGenConfig,
+    scale: number = 4,
+    chunksPerAxis: number = 4
+  ): Promise<WorldGenPreviewResult> {
+    const worker = this.ensureWorker();
+    if (!worker) {
+      return Promise.resolve(
+        renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis)
+      );
+    }
+    const requestId = this.nextPreviewRequestId++;
+    return new Promise<WorldGenPreviewResult>((resolve) => {
+      this.pendingPreviewResolvers.set(requestId, {
+        resolve,
+        fallback: () => renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis),
+      });
+      const msg: CapytorioTerrainWorkerInboundMessage = {
+        type: 'bake_worldgen_preview',
+        requestId,
+        planetId,
+        config,
+        scale,
+        chunksPerAxis,
+      };
+      worker.postMessage(msg);
+    });
   }
 
   public getOrQueueMacroChunk(
@@ -373,6 +620,9 @@ export class CapytorioTerrainWorkerBridge {
   }
 
   public dispose(): void {
+    if (activeSharedTerrainBridge === this) {
+      activeSharedTerrainBridge = null;
+    }
     if (this.worker) {
       this.worker.onmessage = null;
       this.worker.onerror = null;
@@ -385,6 +635,8 @@ export class CapytorioTerrainWorkerBridge {
     }
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
+    this.inFlightGameplayChunkKeys.clear();
+    this.rejectPendingPreviewsWithFallback();
     this.requestedPlanetMapKeys.clear();
     this.planetMapsByPlanet.clear();
     this.planetMapListeners.length = 0;

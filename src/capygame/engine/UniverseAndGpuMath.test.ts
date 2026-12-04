@@ -77,6 +77,14 @@ import {
 import { DEFAULT_GPU_PIPELINE_CONFIG } from './gpu/GpuEngineTypes';
 import { HardwareGpuEngine } from './gpu/HardwareGpuEngine';
 import {
+  bakePbrSpecialPixels,
+  bakePbrSurfacePixels,
+  createPlaceholderPbrNormalPixels,
+  createPlaceholderPbrSurfacePixels,
+  type PbrSpecialTextureKind,
+  type PbrSurfaceMaterialKind,
+} from './gpu/PbrTextureBakeKernel';
+import {
   PerformanceLogTracker,
   computeAdaptiveGpuMitigation,
   computeEffectivePixelRatio,
@@ -1822,6 +1830,87 @@ test('Zoom-adaptive directional shadows tighten frustum down to 6m on close zoom
     gpu.dispose();
   }
 });
+
+test('PbrTextureBakeKernel: pure worker kernel bakes all 8 surfaces + 4 specials deterministically and swaps DataTexture in-place', () => {
+  const surfaceKinds: PbrSurfaceMaterialKind[] = [
+    'grass',
+    'sand',
+    'mountain',
+    'bark',
+    'foliage',
+    'basalt',
+    'timber',
+    'cobble',
+  ];
+  for (const kind of surfaceKinds) {
+    const placeholder = createPlaceholderPbrSurfacePixels(kind);
+    assert.equal(placeholder.size, 2);
+    assert.equal(placeholder.normalBytes.length, 2 * 2 * 4);
+    assert.ok(placeholder.ormBytes !== null);
+    assert.equal(placeholder.ormBytes.length, 2 * 2 * 4);
+    if (kind === 'cobble') {
+      assert.ok(placeholder.albedoBytes !== null);
+      assert.equal(placeholder.albedoBytes.length, 2 * 2 * 4);
+    } else {
+      assert.equal(placeholder.albedoBytes, null);
+    }
+
+    const bakedA = bakePbrSurfacePixels(kind, 32);
+    const bakedB = bakePbrSurfacePixels(kind, 32);
+    assert.equal(bakedA.size, 32);
+    assert.deepEqual(bakedA.normalBytes, bakedB.normalBytes, `${kind} normal map must be deterministic`);
+    assert.ok(bakedA.ormBytes !== null && bakedB.ormBytes !== null);
+    assert.deepEqual(bakedA.ormBytes, bakedB.ormBytes, `${kind} ORM map must be deterministic`);
+    assert.deepEqual(bakedA.albedoBytes, bakedB.albedoBytes, `${kind} albedo map must be deterministic`);
+    // ORM channel contract: R === B (AO), G > 0 (roughness), A === 255
+    for (let i = 0; i < 32 * 32; i += 17) {
+      const idx = i * 4;
+      assert.equal(bakedA.ormBytes[idx], bakedA.ormBytes[idx + 2], `${kind} ORM R/B AO parity`);
+      assert.ok(bakedA.ormBytes[idx + 1] > 0, `${kind} ORM G roughness > 0`);
+      assert.equal(bakedA.ormBytes[idx + 3], 255, `${kind} ORM alpha = 255`);
+    }
+  }
+
+  const specialKinds: PbrSpecialTextureKind[] = ['water_primary', 'water_secondary', 'fur', 'citrus'];
+  for (const kind of specialKinds) {
+    const placeholder = createPlaceholderPbrNormalPixels();
+    assert.equal(placeholder.normalBytes.length, 2 * 2 * 4);
+    const baked = bakePbrSpecialPixels(kind, 32);
+    assert.equal(baked.size, 32);
+    assert.equal(baked.normalBytes.length, 32 * 32 * 4);
+    // Tangent-space normal Z channel stays positive (+Z upward)
+    assert.ok(baked.normalBytes[2] >= 128, `${kind} tangent-space normal Z must point outward`);
+  }
+
+  // Verify zero-rebind in-place DataTexture upgrade preserves object identity and colorSpace
+  const phCobble = createPlaceholderPbrSurfacePixels('cobble');
+  const normalTex = new THREE.DataTexture(phCobble.normalBytes, phCobble.size, phCobble.size, THREE.RGBAFormat);
+  normalTex.colorSpace = THREE.NoColorSpace;
+  const ormTex = new THREE.DataTexture(phCobble.ormBytes!, phCobble.size, phCobble.size, THREE.RGBAFormat);
+  ormTex.colorSpace = THREE.NoColorSpace;
+  const albedoTex = new THREE.DataTexture(phCobble.albedoBytes!, phCobble.size, phCobble.size, THREE.RGBAFormat);
+  albedoTex.colorSpace = THREE.SRGBColorSpace;
+
+  const fullCobble = bakePbrSurfacePixels('cobble', 32);
+  PbrTextureSynthesizer.applyBakedPixelsInPlace(
+    { normal: normalTex, orm: ormTex, albedo: albedoTex },
+    fullCobble
+  );
+  assert.equal(normalTex.image.width, 32);
+  assert.equal(normalTex.colorSpace, THREE.NoColorSpace);
+  assert.equal(ormTex.image.width, 32);
+  assert.equal(ormTex.colorSpace, THREE.NoColorSpace);
+  assert.equal(albedoTex.image.width, 32);
+  assert.equal(albedoTex.image.height, 32);
+  assert.equal(albedoTex.colorSpace, THREE.SRGBColorSpace);
+  assert.equal((albedoTex.image.data as Uint8Array).length, 32 * 32 * 4);
+
+  normalTex.dispose();
+  ormTex.dispose();
+  albedoTex.dispose();
+  PbrTextureSynthesizer.clearSurfaceCache();
+});
+
 
 
 

@@ -29,6 +29,7 @@ export interface CapytorioRuntimeBundle {
   setActiveCapytorioPlanet: typeof import('./CapytorioTerrainGen').setActiveCapytorioPlanet;
   getActiveCapytorioPlanet: typeof import('./CapytorioTerrainGen').getActiveCapytorioPlanet;
   renderCapytorioPlanetPreviewRgba: typeof import('./CapytorioTerrainGen').renderCapytorioPlanetPreviewRgba;
+  renderCapytorioPlanetPreviewRgbaAsync: typeof import('./CapytorioTerrainWorkerBridge').renderCapytorioPlanetPreviewRgbaAsync;
   CapytorioUniverseManager: typeof import('./CapytorioUniverseManager').CapytorioUniverseManager;
   CapytorioPlayController: typeof import('./CapytorioPlayController').CapytorioPlayController;
   createFactoryExtensions: () => CapytorioFactoryExtensions;
@@ -62,6 +63,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./CapytorioRailRenderer'),
       import('./CapytorioSausageDogSystem'),
       import('./CapytorioSausageDogRenderer'),
+      import('./CapytorioTerrainWorkerBridge'),
     ])
       .then(
         async ([
@@ -78,6 +80,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           railRendererMod,
           dogSysMod,
           dogRendererMod,
+          terrainBridgeMod,
         ]) => {
           await dataMod.ensureCapytorioCatalogLoaded();
           loadedBundle = {
@@ -107,6 +110,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             setActiveCapytorioPlanet: terrainMod.setActiveCapytorioPlanet,
             getActiveCapytorioPlanet: terrainMod.getActiveCapytorioPlanet,
             renderCapytorioPlanetPreviewRgba: terrainMod.renderCapytorioPlanetPreviewRgba,
+            renderCapytorioPlanetPreviewRgbaAsync: terrainBridgeMod.renderCapytorioPlanetPreviewRgbaAsync,
             CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
             CapytorioPlayController: controllerMod.CapytorioPlayController,
             createFactoryExtensions: () => ({

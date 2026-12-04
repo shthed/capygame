@@ -47,6 +47,41 @@ import {
   HERO_COLLISION_RADIUS,
   createCirclePushScratch,
 } from '../SurfaceCollisionMath';
+import {
+  SANE_CABOOSE_LINK_DIST,
+  SANE_HERO_LINK_DIST,
+  SANE_SEGMENT_SPACING,
+  solveBidirectionalSpinePass,
+  solveSpineVerticalCoupling,
+} from '../physics/QuadrupedGaitSolver';
+import {
+  createDogPhysicsBuffer,
+  DOG_PHYS_FLAG_RUN_SPINE,
+  DOG_PHYS_HDR_COUNT,
+  DOG_PHYS_HDR_DT,
+  DOG_PHYS_HDR_FLAGS,
+  DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP,
+  DOG_PHYS_HDR_OUT_PAIR_SEPS,
+  DOG_PHYS_MAX_ANGLE_PULL_M,
+  DOG_PHYS_MAX_STRETCH_RATIO,
+  DOG_PHYS_MIN_COMPRESSION_RATIO,
+  DOG_PHYS_REC_DOG_ID,
+  DOG_PHYS_REC_ELASTIC_COMPLIANCE,
+  DOG_PHYS_REC_FLAGS,
+  DOG_PHYS_REC_MAX_BEND_RAD,
+  DOG_PHYS_REC_NODE_COUNT,
+  DOG_PHYS_REC_OUT_MOVED,
+  DOG_PHYS_REC_SLOT,
+  DOG_PHYS_REC_STEP_DT,
+  DOG_PHYS_REC_SUPPORT_Y_OFF,
+  DOG_PHYS_REC_X_OFF,
+  DOG_PHYS_REC_YAW_OFF,
+  DOG_PHYS_REC_Y_OFF,
+  DOG_PHYS_REC_Z_OFF,
+  dogPhysicsRecordOffset,
+  stepDogPhysicsBuffer,
+} from './CapytorioDogPhysicsKernel';
+import { CapytorioDogPhysicsBridge } from './CapytorioDogPhysicsBridge';
 import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
 import {
   CapytorioFactoryEngine,
@@ -4016,5 +4051,140 @@ test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel s
   assert.ok(pairDist > 0.7, `Overlapping dogs must separate cleanly, got ${pairDist.toFixed(3)}m`);
   const kennelDist = Math.hypot(d3.lx - kennelCenterLocal(10), d3.lz - kennelCenterLocal(0));
   assert.ok(kennelDist > 2.5, `Dog spawned inside kennel must be pushed outside kennel OBB, got ${kennelDist.toFixed(3)}m`);
+  sys.dispose();
 });
+
+test('CapytorioDogPhysicsKernel: exact PBD spine parity with QuadrupedGaitSolver, dog-vs-dog separation & bridge hygiene', () => {
+  const nodeCount = 8;
+  const dt = 1 / 60;
+  const maxBendRad = 1.08;
+  const compliance = 0.22;
+
+  // Build identical initial curved spine for synchronous reference vs flat SoA worker kernel
+  const refX = new Float32Array(nodeCount);
+  const refY = new Float32Array(nodeCount);
+  const refZ = new Float32Array(nodeCount);
+  const refYaw = new Float32Array(nodeCount);
+  const refSup = new Float32Array(nodeCount);
+  for (let i = 0; i < nodeCount; i++) {
+    refX[i] = i === 0 ? 1.2 : -i * 0.95;
+    refY[i] = i < 2 ? 0.35 : 0;
+    refZ[i] = Math.sin(i * 0.45) * 0.6;
+    refYaw[i] = 0.25;
+    refSup[i] = i === 1 ? 0.2 : 0;
+  }
+
+  const buf = createDogPhysicsBuffer();
+  buf[DOG_PHYS_HDR_COUNT] = 1;
+  buf[DOG_PHYS_HDR_DT] = dt;
+  buf[DOG_PHYS_HDR_FLAGS] = 0;
+  const rec0 = dogPhysicsRecordOffset(0);
+  buf[rec0 + DOG_PHYS_REC_DOG_ID] = 10;
+  buf[rec0 + DOG_PHYS_REC_SLOT] = 0;
+  buf[rec0 + DOG_PHYS_REC_NODE_COUNT] = nodeCount;
+  buf[rec0 + DOG_PHYS_REC_FLAGS] = DOG_PHYS_FLAG_RUN_SPINE;
+  buf[rec0 + DOG_PHYS_REC_STEP_DT] = dt;
+  buf[rec0 + DOG_PHYS_REC_MAX_BEND_RAD] = maxBendRad;
+  buf[rec0 + DOG_PHYS_REC_ELASTIC_COMPLIANCE] = compliance;
+  for (let i = 0; i < nodeCount; i++) {
+    buf[rec0 + DOG_PHYS_REC_X_OFF + i] = refX[i];
+    buf[rec0 + DOG_PHYS_REC_Y_OFF + i] = refY[i];
+    buf[rec0 + DOG_PHYS_REC_Z_OFF + i] = refZ[i];
+    buf[rec0 + DOG_PHYS_REC_YAW_OFF + i] = refYaw[i];
+    buf[rec0 + DOG_PHYS_REC_SUPPORT_Y_OFF + i] = refSup[i];
+  }
+
+  // Run synchronous reference
+  solveBidirectionalSpinePass(
+    refX,
+    refZ,
+    refYaw,
+    nodeCount,
+    false,
+    SANE_SEGMENT_SPACING,
+    SANE_HERO_LINK_DIST,
+    SANE_CABOOSE_LINK_DIST,
+    maxBendRad,
+    true,
+    compliance,
+    DOG_PHYS_MIN_COMPRESSION_RATIO,
+    DOG_PHYS_MAX_STRETCH_RATIO,
+    DOG_PHYS_MAX_ANGLE_PULL_M
+  );
+  solveSpineVerticalCoupling(
+    refX,
+    refY,
+    refZ,
+    refSup,
+    nodeCount,
+    false,
+    dt,
+    SANE_SEGMENT_SPACING,
+    SANE_HERO_LINK_DIST,
+    SANE_CABOOSE_LINK_DIST
+  );
+
+  // Run worker kernel
+  stepDogPhysicsBuffer(buf);
+  assert.equal(buf[rec0 + DOG_PHYS_REC_OUT_MOVED], 1);
+  for (let i = 0; i < nodeCount; i++) {
+    assert.ok(
+      Math.abs(buf[rec0 + DOG_PHYS_REC_X_OFF + i] - refX[i]) < 1e-5,
+      `Spine X parity mismatch at node ${i}`
+    );
+    assert.ok(
+      Math.abs(buf[rec0 + DOG_PHYS_REC_Y_OFF + i] - refY[i]) < 1e-5,
+      `Spine Y parity mismatch at node ${i}`
+    );
+    assert.ok(
+      Math.abs(buf[rec0 + DOG_PHYS_REC_Z_OFF + i] - refZ[i]) < 1e-5,
+      `Spine Z parity mismatch at node ${i}`
+    );
+    assert.ok(
+      Math.abs(buf[rec0 + DOG_PHYS_REC_YAW_OFF + i] - refYaw[i]) < 1e-5,
+      `Spine yaw parity mismatch at node ${i}`
+    );
+  }
+
+  // 2. Two overlapping dogs in the SoA buffer separate cleanly across 3 passes with zero NaNs
+  const pairBuf = createDogPhysicsBuffer();
+  pairBuf[DOG_PHYS_HDR_COUNT] = 2;
+  pairBuf[DOG_PHYS_HDR_DT] = dt;
+  pairBuf[DOG_PHYS_HDR_FLAGS] = DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP;
+
+  for (let d = 0; d < 2; d++) {
+    const rec = dogPhysicsRecordOffset(d);
+    pairBuf[rec + DOG_PHYS_REC_DOG_ID] = d + 1;
+    pairBuf[rec + DOG_PHYS_REC_SLOT] = d;
+    pairBuf[rec + DOG_PHYS_REC_NODE_COUNT] = 4;
+    pairBuf[rec + DOG_PHYS_REC_FLAGS] = 0;
+    for (let n = 0; n < 4; n++) {
+      pairBuf[rec + DOG_PHYS_REC_X_OFF + n] = d * 0.1 + n * 0.9;
+      pairBuf[rec + DOG_PHYS_REC_Y_OFF + n] = 0;
+      pairBuf[rec + DOG_PHYS_REC_Z_OFF + n] = d * 0.05;
+      pairBuf[rec + DOG_PHYS_REC_YAW_OFF + n] = 0;
+      pairBuf[rec + DOG_PHYS_REC_SUPPORT_Y_OFF + n] = 0;
+    }
+  }
+
+  const sepCount = stepDogPhysicsBuffer(pairBuf);
+  assert.ok(sepCount > 0, 'Overlapping dogs in worker kernel must generate pair separations');
+  assert.equal(pairBuf[DOG_PHYS_HDR_OUT_PAIR_SEPS], sepCount);
+  const r0 = dogPhysicsRecordOffset(0);
+  const r1 = dogPhysicsRecordOffset(1);
+  const headDist = Math.hypot(
+    pairBuf[r0 + DOG_PHYS_REC_X_OFF] - pairBuf[r1 + DOG_PHYS_REC_X_OFF],
+    pairBuf[r0 + DOG_PHYS_REC_Z_OFF] - pairBuf[r1 + DOG_PHYS_REC_Z_OFF]
+  );
+  assert.ok(Number.isFinite(headDist) && headDist >= 0.9, `Heads should separate cleanly, got ${headDist.toFixed(3)}m`);
+
+  // 3. Bridge in non-Worker Node environment degrades cleanly without throwing or leaking timers
+  const bridge = new CapytorioDogPhysicsBridge();
+  assert.equal(bridge.isAvailable(), false);
+  assert.equal(bridge.acquireWriteBuffer(), null);
+  assert.equal(bridge.takeCompletedBuffer(), null);
+  bridge.invalidateGeneration();
+  bridge.dispose();
+});
+
 

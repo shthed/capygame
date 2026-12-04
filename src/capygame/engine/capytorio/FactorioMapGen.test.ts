@@ -18,11 +18,14 @@ import {
   type CapytorioMapGenConfig,
 } from './FactorioMapExchangeCodec';
 import {
+  bakeCapytorioGameplayChunkForWorker,
   getActiveCapytorioMapGen,
   getActiveCapytorioPlanet,
   getCapytorioMapGenRevision,
   getFactorioMapGenDiagnostics,
   getOrBakeCapytorioClipmapChunkRGBA,
+  hasCachedCapytorioGameplayChunk,
+  injectPrebakedCapytorioGameplayChunk,
   renderCapytorioPlanetPreviewRgba,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioBaseResource,
@@ -67,7 +70,10 @@ import {
   CAPYTORIO_PLANET_IDS,
   type CapytorioPlanetId,
 } from '../OrbitalFlightPhysics';
-import { CapytorioTerrainWorkerBridge } from './CapytorioTerrainWorkerBridge';
+import {
+  CapytorioTerrainWorkerBridge,
+  renderCapytorioPlanetPreviewRgbaAsync,
+} from './CapytorioTerrainWorkerBridge';
 import { SeamlessUniverseSimulator } from '../SeamlessUniverseSimulator';
 import * as THREE from 'three';
 import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard';
@@ -1816,4 +1822,103 @@ test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcan
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rejection, and async WorldGen preview', async () => {
+  resetActiveCapytorioMapGenToDefault();
+  const cfg = createCapytorioMapPreset('default', 246810);
+  try {
+    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioMapGen(cfg);
+
+    // Target a chunk far enough from origin so it is not yet cached
+    const testCx = 7;
+    const testCy = -5;
+    assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
+
+    // Bake chunk via the pure worker helper (returns transferable owned TypedArrays)
+    const baked = bakeCapytorioGameplayChunkForWorker('nauvis', cfg, testCx, testCy);
+    assert.equal(baked.cx, testCx);
+    assert.equal(baked.cy, testCy);
+    assert.equal(baked.tileIds.length, 32 * 32);
+    assert.equal(baked.resKind.length, 32 * 32);
+    assert.equal(baked.resAmount.length, 32 * 32);
+    assert.equal(baked.treeStyle.length, 32 * 32);
+    assert.equal(baked.treeOffX.length, 32 * 32);
+    assert.equal(baked.treeOffZ.length, 32 * 32);
+
+    // Evict the 6-entry kernel LRU to simulate receiving `baked` from a separate worker thread
+    const flushKernelLru = () => {
+      for (let s = 1; s <= 7; s++) {
+        setActiveCapytorioMapGen(createCapytorioMapPreset('desert_frontier', 980000 + s));
+      }
+      setActiveCapytorioMapGen(cfg);
+    };
+    flushKernelLru();
+    const freshRev = getCapytorioMapGenRevision();
+    assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
+
+    // Stale revision or mismatched planet MUST be rejected cleanly
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev - 1, 'nauvis', baked), false);
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'vulcanus', baked), false);
+    assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
+
+    // Matching revision + planet hydrates directly into the gameplay chunk cache
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'nauvis', baked), true);
+    assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), true);
+
+    // Sample injected tiles, resources, and trees
+    const injectedSamples: Array<{ tileId: string; resKind: string | null; resAmount: number; tree: boolean }> = [];
+    for (let ly = 0; ly < 32; ly += 4) {
+      for (let lx = 0; lx < 32; lx += 4) {
+        const gx = testCx * 32 + lx;
+        const gz = testCy * 32 + ly;
+        const t = sampleCapytorioTerrainDetail(gx, gz);
+        const r = sampleCapytorioBaseResource(gx, gz);
+        const tr = sampleCapytorioTreeDetail(gx, gz);
+        injectedSamples.push({
+          tileId: t.factorioTileName ?? t.type,
+          resKind: r ? r.resource : null,
+          resAmount: r ? r.initialAmount : 0,
+          tree: tr.hasTree,
+        });
+      }
+    }
+
+    // Flush kernel LRU and sample synchronously -> must match bit-for-bit
+    flushKernelLru();
+    assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
+    let idx = 0;
+    for (let ly = 0; ly < 32; ly += 4) {
+      for (let lx = 0; lx < 32; lx += 4) {
+        const gx = testCx * 32 + lx;
+        const gz = testCy * 32 + ly;
+        const t = sampleCapytorioTerrainDetail(gx, gz);
+        const r = sampleCapytorioBaseResource(gx, gz);
+        const tr = sampleCapytorioTreeDetail(gx, gz);
+        const expected = injectedSamples[idx++];
+        assert.equal(t.factorioTileName ?? t.type, expected.tileId, `Tile parity mismatch at (${gx},${gz})`);
+        assert.equal(r ? r.resource : null, expected.resKind, `Resource kind mismatch at (${gx},${gz})`);
+        assert.equal(r ? r.initialAmount : 0, expected.resAmount, `Resource amount mismatch at (${gx},${gz})`);
+        assert.equal(tr.hasTree, expected.tree, `Tree presence mismatch at (${gx},${gz})`);
+      }
+    }
+
+    // Async WorldGen preview falls back deterministically in Node and matches synchronous render
+    const syncPreview = renderCapytorioPlanetPreviewRgba('nauvis', cfg, 4, 2);
+    const asyncPreview = await renderCapytorioPlanetPreviewRgbaAsync('nauvis', cfg, 4, 2);
+    assert.equal(asyncPreview.size, syncPreview.size);
+    assert.deepEqual(asyncPreview.rgba, syncPreview.rgba);
+
+    // Bridge prefetch in non-Worker Node environment is a safe zero-throw no-op
+    const bridge = new CapytorioTerrainWorkerBridge();
+    bridge.syncConfig(getCapytorioMapGenRevision(), cfg, false, 'nauvis');
+    bridge.prefetchGameplayChunksAround(0, 0, 2);
+    assert.equal(bridge.getGameplayChunksHydratedCount(), 0);
+    bridge.dispose();
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 

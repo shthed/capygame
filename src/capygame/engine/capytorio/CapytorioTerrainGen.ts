@@ -943,6 +943,102 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   return chunk;
 }
 
+export interface CapytorioGameplayChunkPayload {
+  readonly cx: number;
+  readonly cy: number;
+  readonly tileIds: Int16Array;
+  readonly resKind: Int8Array;
+  readonly resAmount: Int32Array;
+  readonly treeStyle: Uint8Array;
+  readonly treeOffX: Int8Array;
+  readonly treeOffZ: Int8Array;
+}
+
+/**
+ * Returns true when the active planet kernel already has gameplay chunk (cx, cy) cached in O(1).
+ */
+export function hasCachedCapytorioGameplayChunk(cx: number, cy: number): boolean {
+  const k = activeKernel;
+  if (k.lastFullChunk && k.lastFullCx === cx && k.lastFullCy === cy) {
+    return true;
+  }
+  const key = (cx + 32768) * 65536 + (cy + 32768);
+  return k.fullChunks.has(key);
+}
+
+/**
+ * Hydrates a 32x32 gameplay chunk pre-baked off-thread by `capytorioTerrain.worker.ts` directly
+ * into the active kernel cache so main-thread exploration hits O(1) memory with 0 ms noise stall.
+ */
+export function injectPrebakedCapytorioGameplayChunk(
+  revision: number,
+  planetId: CapytorioPlanetId,
+  payload: CapytorioGameplayChunkPayload
+): boolean {
+  if (revision !== mapGenRevision || planetId !== activeKernel.planetId) {
+    return false;
+  }
+  if (
+    !payload ||
+    payload.tileIds.length !== CHUNK_TILES ||
+    payload.resKind.length !== CHUNK_TILES ||
+    payload.resAmount.length !== CHUNK_TILES ||
+    payload.treeStyle.length !== CHUNK_TILES ||
+    payload.treeOffX.length !== CHUNK_TILES ||
+    payload.treeOffZ.length !== CHUNK_TILES
+  ) {
+    return false;
+  }
+  const k = activeKernel;
+  const cx = Math.trunc(payload.cx);
+  const cy = Math.trunc(payload.cy);
+  const key = (cx + 32768) * 65536 + (cy + 32768);
+  if (k.fullChunks.has(key)) {
+    return true;
+  }
+  const chunk: CachedNauvisChunk = {
+    cx,
+    cy,
+    tileIds: payload.tileIds,
+    resKind: payload.resKind,
+    resAmount: payload.resAmount,
+    treeStyle: payload.treeStyle,
+    treeOffX: payload.treeOffX,
+    treeOffZ: payload.treeOffZ,
+  };
+  k.fullChunks.set(key, chunk);
+  if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
+    const oldestKey = k.fullChunks.keys().next().value;
+    if (oldestKey !== undefined) k.fullChunks.delete(oldestKey);
+    k.fullRenderer.trim(MAX_CACHED_FULL_CHUNKS);
+  }
+  return true;
+}
+
+/**
+ * Evaluates a 32x32 gameplay chunk inside a Web Worker (using the warm WASM SIMD kernel)
+ * and returns freshly owned TypedArrays safe for zero-copy `postMessage` transfer.
+ */
+export function bakeCapytorioGameplayChunkForWorker(
+  planetId: CapytorioPlanetId,
+  config: CapytorioMapGenConfig,
+  cx: number,
+  cy: number
+): CapytorioGameplayChunkPayload {
+  activateKernelForConfigAndPlanet(config, planetId);
+  const chunk = getOrGenerateFullChunk(activeKernel, Math.trunc(cx), Math.trunc(cy));
+  return {
+    cx: chunk.cx,
+    cy: chunk.cy,
+    tileIds: new Int16Array(chunk.tileIds),
+    resKind: new Int8Array(chunk.resKind),
+    resAmount: new Int32Array(chunk.resAmount),
+    treeStyle: new Uint8Array(chunk.treeStyle),
+    treeOffX: new Int8Array(chunk.treeOffX),
+    treeOffZ: new Int8Array(chunk.treeOffZ),
+  };
+}
+
 function getOrGenerateOverviewTileId(
   k: CompiledWorldKernel,
   gx: number,

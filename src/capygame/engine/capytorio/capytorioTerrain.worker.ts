@@ -1,10 +1,10 @@
 /// <reference lib="webworker" />
 
 /**
- * Off-thread WebAssembly SIMD multi-planet macro terrain & planetary globe baker for Capytorio.
- * Generates seed-faithful terrain & orbital globe pyramids for all 5 Space Age planets
- * (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) using transferable ArrayBuffers for
- * zero-copy RGBA delivery with 0 ms main-thread stall.
+ * Off-thread WebAssembly SIMD multi-planet terrain, gameplay chunk & WorldGen preview baker for Capytorio.
+ * Generates seed-faithful macro clipmaps, orbital globe pyramids, live 32x32 gameplay chunks
+ * (tiles + ores + trees), and WorldGen Drawer preview bitmaps for all 5 Space Age planets
+ * (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) using zero-copy transferable ArrayBuffers.
  */
 
 import type { CapytorioMapGenConfig } from './FactorioMapExchangeCodec';
@@ -14,6 +14,10 @@ import {
   bakePlanetEquirectangularMap,
   resetMacroTerrainKernelCache,
 } from './CapytorioMacroTerrainKernel';
+import {
+  bakeCapytorioGameplayChunkForWorker,
+  renderCapytorioPlanetPreviewRgba,
+} from './CapytorioTerrainGen';
 
 export type CapytorioTerrainWorkerInboundMessage =
   | {
@@ -29,6 +33,21 @@ export type CapytorioTerrainWorkerInboundMessage =
       scale: number;
       cx: number;
       cy: number;
+    }
+  | {
+      type: 'bake_gameplay_chunk';
+      revision: number;
+      planetId?: CapytorioPlanetId;
+      cx: number;
+      cy: number;
+    }
+  | {
+      type: 'bake_worldgen_preview';
+      requestId: number;
+      planetId: CapytorioPlanetId;
+      config: CapytorioMapGenConfig;
+      scale: number;
+      chunksPerAxis: number;
     }
   | {
       type: 'bake_planet_map';
@@ -47,6 +66,25 @@ export type CapytorioTerrainWorkerOutboundMessage =
       scale: number;
       cx: number;
       cy: number;
+      rgba: Uint8Array;
+    }
+  | {
+      type: 'gameplay_chunk_ready';
+      revision: number;
+      planetId: CapytorioPlanetId;
+      cx: number;
+      cy: number;
+      tileIds: Int16Array;
+      resKind: Int8Array;
+      resAmount: Int32Array;
+      treeStyle: Uint8Array;
+      treeOffX: Int8Array;
+      treeOffZ: Int8Array;
+    }
+  | {
+      type: 'worldgen_preview_ready';
+      requestId: number;
+      size: number;
       rgba: Uint8Array;
     }
   | {
@@ -90,8 +128,58 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
     return;
   }
 
+  // WorldGen preview requests carry their own draft config and run independent of activeRevision
+  if (msg.type === 'bake_worldgen_preview') {
+    const preview = renderCapytorioPlanetPreviewRgba(
+      msg.planetId,
+      msg.config,
+      msg.scale,
+      msg.chunksPerAxis
+    );
+    const response: CapytorioTerrainWorkerOutboundMessage = {
+      type: 'worldgen_preview_ready',
+      requestId: msg.requestId,
+      size: preview.size,
+      rgba: preview.rgba,
+    };
+    self.postMessage(response, [preview.rgba.buffer]);
+    return;
+  }
+
   // Discard stale queued work immediately if mapgen revision has advanced
   if (msg.revision !== activeRevision || !activeConfig) {
+    return;
+  }
+
+  if (msg.type === 'bake_gameplay_chunk') {
+    const planetId = msg.planetId ?? activePlanetId;
+    const chunk = bakeCapytorioGameplayChunkForWorker(
+      planetId,
+      activeConfig,
+      msg.cx,
+      msg.cy
+    );
+    const response: CapytorioTerrainWorkerOutboundMessage = {
+      type: 'gameplay_chunk_ready',
+      revision: msg.revision,
+      planetId,
+      cx: chunk.cx,
+      cy: chunk.cy,
+      tileIds: chunk.tileIds,
+      resKind: chunk.resKind,
+      resAmount: chunk.resAmount,
+      treeStyle: chunk.treeStyle,
+      treeOffX: chunk.treeOffX,
+      treeOffZ: chunk.treeOffZ,
+    };
+    self.postMessage(response, [
+      chunk.tileIds.buffer,
+      chunk.resKind.buffer,
+      chunk.resAmount.buffer,
+      chunk.treeStyle.buffer,
+      chunk.treeOffX.buffer,
+      chunk.treeOffZ.buffer,
+    ]);
     return;
   }
 
