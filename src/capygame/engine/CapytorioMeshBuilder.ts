@@ -6235,6 +6235,15 @@ export class Capytorio3DRenderer {
     // Sync attached Milestone 2 sub-renderers BEFORE flushing shared itemInstancedByShape GPU buffers
     profSubStart('capy_sync_rail_dogs');
     if (this.sausageDogRenderer) {
+      const dogViewRadiusM = Math.min(
+        340,
+        Math.max(
+          90,
+          terrainTileRadius > 0
+            ? (terrainTileRadius + 12) * CAPYTORIO_TILE_SIZE
+            : altitudeRadius * 1.9 + 55
+        )
+      );
       this.sausageDogRenderer.sync(
         engine.sausageDogSystem,
         this.sharedItemPoolWriter,
@@ -6243,7 +6252,8 @@ export class Capytorio3DRenderer {
         dt,
         timeSec,
         visible,
-        altitudeRadius
+        altitudeRadius,
+        dogViewRadiusM
       );
     }
     if (this.railRenderer) {

@@ -6,7 +6,7 @@ declare const __CAPYGAME_BUILD_TIME__: string | undefined;
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.60.7';
+    : '1.60.8';
 
 /** Android/TWA build number (twa-manifest.json appVersionCode); empty outside Vite builds. */
 export const CAPYGAME_BUILD_CODE: string =
@@ -22,7 +22,7 @@ export const CAPYGAME_BUILD_TIME: string =
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.60.7'}`;
+  return `v${clean || '1.60.8'}`;
 }
 
 export const CAPYGAME_PUBLIC_REPO_URL = 'https://github.com/capyboop/capygame' as const;

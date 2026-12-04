@@ -867,7 +867,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     _dt: number,
     timeSec: number,
     visible: boolean,
-    altitudeRadius: number
+    altitudeRadius: number,
+    maxViewRadiusMeters?: number
   ): void {
     if (this.disposed) return;
 
@@ -882,6 +883,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     const camLx = camX - DOG_WORLD_ORIGIN_X;
     const camLz = camZ - DOG_WORLD_ORIGIN_Z;
     const renderItemsAtScale = altitudeRadius <= 260;
+    const effectiveCullDist =
+      maxViewRadiusMeters !== undefined && Number.isFinite(maxViewRadiusMeters)
+        ? Math.min(MAX_CULL_DIST_METERS, Math.max(55, maxViewRadiusMeters))
+        : MAX_CULL_DIST_METERS;
+    const effectiveCullDistSq = effectiveCullDist * effectiveCullDist;
+    const segLegMaxDistSq = 75 * 75; // 30 tiles: sub-pixel intermediate paws skipped cleanly
 
     let headCount = 0;
     let snoutCount = 0;
@@ -905,7 +912,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
       const ddx = dog.lx - camLx;
       const ddz = dog.lz - camLz;
-      if (ddx * ddx + ddz * ddz > MAX_CULL_DIST_SQ) continue;
+      const distSq = ddx * ddx + ddz * ddz;
+      if (distSq > effectiveCullDistSq) continue;
 
       const spineView = sys.getDogSpineViews ? sys.getDogSpineViews(dog.id) : null;
       let sX: Float32Array;
@@ -1202,6 +1210,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
       // Articulated 2-joint millipede legs for EVERY visible intermediate body segment (nodes 1..nodeCount-2, PR #76 & #78)
       const segWalkDirSign: 1 | -1 = dog.walkDir === -1 ? -1 : 1;
+      if (distSq <= segLegMaxDistSq) {
       _scratchScale.setScalar(dogScale);
       for (let n = 1; n < nodeCount - 1; n++) {
         if (sY[n] <= SUBMERGED_Y_THRESHOLD) continue;
@@ -1267,6 +1276,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
           segLegCount++;
         }
+      }
       }
 
       // Concentric rump hub, rear 2 rounded legs & tapered wagging tail aligned to the tail tangent of the tube
@@ -1378,7 +1388,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       const klz = kennelCenterLocal(k.gz);
       const kdx = klx - camLx;
       const kdz = klz - camLz;
-      if (kdx * kdx + kdz * kdz > MAX_CULL_DIST_SQ) continue;
+      if (kdx * kdx + kdz * kdz > effectiveCullDistSq) continue;
 
       const kwx = DOG_WORLD_ORIGIN_X + klx;
       const kwz = DOG_WORLD_ORIGIN_Z + klz;

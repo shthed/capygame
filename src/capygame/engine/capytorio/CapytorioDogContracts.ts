@@ -292,7 +292,8 @@ export interface CapytorioSausageDogRendererHandle {
     dt: number,
     timeSec: number,
     visible: boolean,
-    altitudeRadius: number
+    altitudeRadius: number,
+    maxViewRadiusMeters?: number
   ): void;
   dispose(): void;
 }

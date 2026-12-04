@@ -4503,6 +4503,67 @@ test('classifyGovernorBottleneck only reports GPU-bound when GPU feature tiers w
   assert.equal(classifyGovernorBottleneck(16.67, 16, 0, 0), 'cpu');
   // No GPU timer and work under budget: keep the legacy GPU mitigation path
   assert.equal(classifyGovernorBottleneck(16.67, 6, 0, 0), 'gpu');
+  // No GPU timer + Android PowerVR Capytorio profile (18.4ms CPU work, 20.3ms frame, 3.2ms render submit):
+  // rolling main-thread CPU dominates frame time -> report cpu_gpu_headroom so GPU tiers unwind to Tier 1
+  assert.equal(classifyGovernorBottleneck(16.67, 18.4, 0, 18.4, 20.3, 3.2), 'cpu_gpu_headroom');
+  // No GPU timer + moderate CPU (13.5ms = 81% of 16.67ms budget) with heavier render submit (8.0ms) -> hold at cpu
+  assert.equal(classifyGovernorBottleneck(16.67, 13.5, 0, 13.5, 18.0, 8.0), 'cpu');
+  // No GPU timer + light CPU (5ms) on a slow 24ms frame -> genuinely GPU-bound
+  assert.equal(classifyGovernorBottleneck(16.67, 5.0, 0, 5.0, 24.0, 3.5), 'gpu');
+});
+
+test('PerformanceLogTracker tracks rolling main-thread work ms and clears cleanly', () => {
+  const tracker = new PerformanceLogTracker();
+  for (let i = 0; i < 60; i++) {
+    tracker.recordFrame(17.5, 20.0, false, 'Capytorio', 1000 + i * 20);
+  }
+  const avgWork = tracker.getAvgWorkMs();
+  assert.ok(avgWork >= 16.5 && avgWork <= 18.0, `Expected rolling work avg near 17.5ms, got ${avgWork}`);
+  tracker.clear();
+  assert.equal(tracker.getAvgWorkMs(), 4.0);
+});
+
+test('PerformanceProfiler formats depth-3 world-sim sub-phases and points hotspot at deepest leaf', () => {
+  const profiler = new PerformanceProfiler(1000);
+  profiler.setEnabled(true);
+  const origNow = performance.now.bind(performance);
+  let fakeNow = 5000;
+  performance.now = () => fakeNow;
+  try {
+    for (let f = 0; f < 4; f++) {
+      profiler.beginFrame();
+      profiler.startPhase('district_gameplay');
+      profSubStart('capy_sim_active');
+      profSubStart('capy_sim_world');
+      profSubStart('capy_world_trees');
+      fakeNow += 0.3;
+      profSubEnd('capy_world_trees');
+      profSubStart('capy_dogs_kennels');
+      fakeNow += 0.2;
+      profSubEnd('capy_dogs_kennels');
+      profSubStart('capy_dogs_step');
+      fakeNow += 2.1;
+      profSubEnd('capy_dogs_step');
+      profSubStart('capy_dogs_collisions');
+      fakeNow += 7.4;
+      profSubEnd('capy_dogs_collisions');
+      profSubEnd('capy_sim_world');
+      profSubEnd('capy_sim_active');
+      profiler.endPhase('district_gameplay');
+      profiler.endFrame();
+    }
+    const report = profiler.formatAnalysisReport();
+    assert.ok(report.includes('    · Dogs: Solid Collisions'), 'Expected depth-3 indentation for Dogs: Solid Collisions');
+    assert.ok(report.includes('    · Dogs: AI, Move & Spine'), 'Expected depth-3 indentation for Dogs: AI, Move & Spine');
+    assert.ok(report.includes('    · Fallen Trees'), 'Expected depth-3 indentation for Fallen Trees');
+    assert.ok(
+      report.includes('Top district sub-phase: Dogs: Solid Collisions'),
+      `Expected deepest leaf hotspot to be Dogs: Solid Collisions, got:\n${report}`
+    );
+  } finally {
+    performance.now = origNow;
+    profiler.setEnabled(false);
+  }
 });
 
 test('SystemSummary: telemetry reports carry build number, commit, URL, channel, and device info', () => {

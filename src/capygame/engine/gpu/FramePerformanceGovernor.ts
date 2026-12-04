@@ -963,6 +963,7 @@ const PERF_MAX_LOG_ENTRIES = 32;
 export class PerformanceLogTracker {
   private readonly fpsHistory = new Float32Array(PERF_HISTORY_LEN);
   private readonly msHistory = new Float32Array(PERF_HISTORY_LEN);
+  private readonly workMsHistory = new Float32Array(PERF_HISTORY_LEN);
   private readonly sortedScratch = new Float32Array(PERF_HISTORY_LEN);
   private writeIdx = 0;
   private sampleCount = 0;
@@ -986,6 +987,7 @@ export class PerformanceLogTracker {
     this.startTimestampMs = startTimeMs;
     this.fpsHistory.fill(60);
     this.msHistory.fill(16.67);
+    this.workMsHistory.fill(4.0);
   }
 
   public getEffectiveTargetFps(): number {
@@ -1032,8 +1034,10 @@ export class PerformanceLogTracker {
     const rawInstantFps = Math.min(240, Math.round((1000 / Math.max(4, effectiveMs)) * 10) / 10);
     const recordedFps = Math.min(displayCap, rawInstantFps);
 
+    const safeWorkMs = Number.isFinite(frameWorkMs) && frameWorkMs > 0 ? frameWorkMs : 0.5;
     this.fpsHistory[this.writeIdx] = recordedFps;
     this.msHistory[this.writeIdx] = effectiveMs;
+    this.workMsHistory[this.writeIdx] = safeWorkMs;
     this.writeIdx = (this.writeIdx + 1) % PERF_HISTORY_LEN;
     if (this.sampleCount < PERF_HISTORY_LEN) this.sampleCount++;
 
@@ -1089,6 +1093,7 @@ export class PerformanceLogTracker {
     const cappedFps = Math.min(this.getDisplayFpsCap(), fps);
     this.fpsHistory[this.writeIdx] = cappedFps;
     this.msHistory[this.writeIdx] = frameMs;
+    this.workMsHistory[this.writeIdx] = Math.min(frameMs, 4.0);
     this.writeIdx = (this.writeIdx + 1) % PERF_HISTORY_LEN;
     if (this.sampleCount < PERF_HISTORY_LEN) this.sampleCount++;
     this.lastSampleMs = frameMs;
@@ -1185,6 +1190,7 @@ export class PerformanceLogTracker {
     this.lastAlertTimestampMs = nowMs - 10000;
     this.fpsHistory.fill(resetFps);
     this.msHistory.fill(resetMs);
+    this.workMsHistory.fill(4.0);
     this.lastSampleMs = resetMs;
     this.smoothedFps = resetFps;
     this.liveFps = resetFps;
@@ -1194,6 +1200,13 @@ export class PerformanceLogTracker {
     const n = Math.max(1, this.sampleCount);
     let sum = 0;
     for (let i = 0; i < n; i++) sum += this.msHistory[i];
+    return sum / n;
+  }
+
+  public getAvgWorkMs(): number {
+    const n = Math.max(1, this.sampleCount);
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += this.workMsHistory[i];
     return sum / n;
   }
 
@@ -1559,21 +1572,28 @@ export function measureSceneMemoryFootprint(
 
 export const GOVERNOR_GPU_BOUND_BUDGET_FRACTION = 0.6;
 export const GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION = 0.35;
-export const GOVERNOR_CPU_BOUND_WORK_FRACTION = 0.9;
+export const GOVERNOR_CPU_BOUND_WORK_FRACTION = 0.78;
+export const GOVERNOR_CPU_DOMINANCE_WALL_FRACTION = 0.72;
+export const GOVERNOR_CPU_UNWIND_WALL_FRACTION = 0.82;
+export const GOVERNOR_CPU_UNWIND_BUDGET_FRACTION = 0.85;
 export const GOVERNOR_GPU_DOMINANCE_CPU_FRACTION = 0.8;
 
 export type GovernorBottleneck = 'gpu' | 'cpu' | 'cpu_gpu_headroom';
 
 /**
  * Decides whether GPU feature tiers (SSAO/Bloom/Scale/Shadows/AA) would help.
- * `gpuTimerMs` > 0 only when a real GPU timer-query sample exists; otherwise falls back to
- * main-thread `workMs` (CPU-bound if work alone nearly fills the budget, else the legacy GPU path).
+ * `gpuTimerMs` > 0 only when a real GPU timer-query sample exists; otherwise uses rolling
+ * main-thread `workMs`, observed frame wall time (`avgFrameMs`), and optional profiler
+ * `cpuMs` / `gpuSubmitMs` so devices without hardware GPU timers never downgrade GPU quality
+ * (and cleanly unwind prior GPU tiers back to Tier 1) when main-thread CPU work dominates.
  */
 export function classifyGovernorBottleneck(
   budgetMs: number,
   workMs: number,
   gpuTimerMs: number,
-  cpuMs: number
+  cpuMs: number,
+  avgFrameMs: number = 0,
+  gpuSubmitMs: number = 0
 ): GovernorBottleneck {
   if (gpuTimerMs > 0) {
     // GPU must both be heavy AND dominate CPU time; otherwise a CPU-bound frame whose GPU time hovers
@@ -1587,5 +1607,30 @@ export function classifyGovernorBottleneck(
     }
     return gpuTimerMs <= budgetMs * GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION ? 'cpu_gpu_headroom' : 'cpu';
   }
-  return workMs >= budgetMs * GOVERNOR_CPU_BOUND_WORK_FRACTION ? 'cpu' : 'gpu';
+
+  // No hardware GPU timer: inspect rolling main-thread work against both frame budget and wall time.
+  const effectiveCpuMs = cpuMs > 0 ? Math.max(workMs, cpuMs) : workMs;
+  const cpuFillsBudget = effectiveCpuMs >= budgetMs * GOVERNOR_CPU_BOUND_WORK_FRACTION;
+  const cpuDominatesWall = avgFrameMs > 0 && effectiveCpuMs >= avgFrameMs * GOVERNOR_CPU_DOMINANCE_WALL_FRACTION;
+  const profilerSaysCpu =
+    cpuMs > 0 &&
+    gpuSubmitMs > 0 &&
+    cpuMs >= budgetMs * GOVERNOR_CPU_BOUND_WORK_FRACTION &&
+    gpuSubmitMs <= cpuMs * 0.45;
+
+  if (cpuFillsBudget || cpuDominatesWall || profilerSaysCpu) {
+    // Clear GPU headroom on a no-timer device: either main-thread CPU consumes nearly the entire
+    // wall frame (minimal GPU wait), or profiler render-submit is small while CPU work dominates.
+    const lowRenderSubmit =
+      gpuSubmitMs > 0 &&
+      gpuSubmitMs <= budgetMs * GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION &&
+      effectiveCpuMs >= gpuSubmitMs * 2.0;
+    const cpuOwnsWallFrame =
+      avgFrameMs > 0 &&
+      effectiveCpuMs >= avgFrameMs * GOVERNOR_CPU_UNWIND_WALL_FRACTION &&
+      effectiveCpuMs >= budgetMs * GOVERNOR_CPU_UNWIND_BUDGET_FRACTION;
+    return lowRenderSubmit || cpuOwnsWallFrame ? 'cpu_gpu_headroom' : 'cpu';
+  }
+
+  return 'gpu';
 }

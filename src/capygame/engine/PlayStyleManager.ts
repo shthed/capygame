@@ -11137,15 +11137,25 @@ export class PlayStyleManager {
 
     if (this.settings.lock60FpsGovernor !== false) {
       // GPU feature tiers (SSAO/Bloom/Scale/Shadows/AA) only help when the GPU is the bottleneck.
+      const profilerOn = this.profiler.isEnabled();
       const gpuTimerMs =
-        this.profiler.isEnabled() && this.profiler.isGpuTimerAvailable()
-          ? this.profiler.getGpuExecutionMs()
+        profilerOn && this.profiler.isGpuTimerAvailable()
+          ? this.profiler.getAvgGpuExecutionMs()
+          : 0;
+      const avgWorkMs = this.performanceLog.getAvgWorkMs();
+      const avgFrameMs = this.performanceLog.getAvgFrameMs();
+      const avgCpuMs = profilerOn ? this.profiler.getAvgTotalCpuMs() : 0;
+      const avgGpuSubmitMs =
+        profilerOn && !this.profiler.isGpuTimerAvailable()
+          ? this.profiler.getAvgPhaseMs('gpu_render_submit')
           : 0;
       const governorBottleneck = classifyGovernorBottleneck(
         budgetMs,
-        workMs,
+        avgWorkMs,
         gpuTimerMs,
-        this.profiler.getTotalCpuMs()
+        avgCpuMs,
+        avgFrameMs,
+        avgGpuSubmitMs
       );
       const gpuBound = governorBottleneck === 'gpu';
       if (res.shouldReduceLoad) {
@@ -11154,7 +11164,7 @@ export class PlayStyleManager {
           this.adaptiveMitigationLevel > 1 &&
           !this.isSoftwareGl
         ) {
-          // CPU-bound with large GPU headroom: unwind GPU feature tiers (keep the CPU-helpful LOD cap tier).
+          // CPU-bound with clear GPU headroom: unwind GPU feature tiers (keep the CPU-helpful LOD cap tier).
           this.adaptiveRecoveryAccumSec += intervalMs / 1000;
           if (this.adaptiveRecoveryAccumSec >= 10.0 && nowMs - this.adaptiveLastStepMs >= 10000) {
             this.stepAdaptiveMitigationDown(nowMs);
@@ -11170,7 +11180,13 @@ export class PlayStyleManager {
           this.applyGlobalCapyLodTier((this.currentCapyLodTier - 1) as CapyLodTier);
         }
         if (!this.isSoftwareGl && nowMs - this.adaptiveLastStepMs >= 2600) {
-          this.adaptiveLowPerfStreak++;
+          // Only accumulate escalation streak when the next tier can actually help:
+          // CPU-bound frames may reach Tier 1 (LOD cap), but must not poison the streak for GPU tiers (>=2).
+          if (gpuBound || this.adaptiveMitigationLevel < 1) {
+            this.adaptiveLowPerfStreak++;
+          } else {
+            this.adaptiveLowPerfStreak = 0;
+          }
           if (this.adaptiveLowPerfStreak >= 3) {
             this.adaptiveLowPerfStreak = 0;
             const baseCfg = this.buildGpuConfigFromSettings(this.settings);

@@ -304,7 +304,7 @@ export interface PerformanceAnalysisSnapshot {
 export interface ProfilerSubPhaseMetric {
   id: string;
   label: string;
-  depth: 1 | 2;
+  depth: 1 | 2 | 3;
   avgMs: number;
   p95Ms: number;
   maxMs: number;

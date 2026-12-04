@@ -3934,3 +3934,87 @@ test('28. Distance LOD: far dogs step on a stride but keep moving and jamming be
   assert.equal(arriveSys.getActiveDogs().length, 0, 'far retreating dog must despawn within one stride');
   assert.deepEqual(recovered, ['iron_plate']);
 });
+
+test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel separation', () => {
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.hydrate({
+    kennels: [
+      { id: 1, gx: 10, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1, 2], sleeping: false },
+    ],
+    dogs: [
+      // Two overlapping dogs right next to each other + a third inside a kennel
+      {
+        id: 1,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 0,
+        ly: 0,
+        lz: 0,
+        yaw: 0,
+        naturalSegments: 2,
+        bodySegments: 4,
+        maxSegments: 8,
+        stolenItems: ['iron_plate', 'iron_plate'],
+        segmentHp: 35,
+        damageAccum: 0,
+        gaitPhase: 0,
+      },
+      {
+        id: 2,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 0.1,
+        ly: 0,
+        lz: 0.05,
+        yaw: Math.PI,
+        naturalSegments: 2,
+        bodySegments: 4,
+        maxSegments: 8,
+        stolenItems: ['copper_plate', 'copper_plate'],
+        segmentHp: 35,
+        damageAccum: 0,
+        gaitPhase: 0,
+      },
+      {
+        id: 3,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: kennelCenterLocal(10),
+        ly: 0,
+        lz: kennelCenterLocal(0),
+        yaw: 0,
+        naturalSegments: 2,
+        bodySegments: 2,
+        maxSegments: 8,
+        stolenItems: [],
+        segmentHp: 35,
+        damageAccum: 0,
+        gaitPhase: 0,
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+
+  const ctx = createBaseStepContext();
+  for (let i = 0; i < 6; i++) {
+    sys.step(1 / 60, ctx);
+  }
+  const dogs = sys.getActiveDogs();
+  const d1 = dogs.find((d) => d.id === 1)!;
+  const d2 = dogs.find((d) => d.id === 2)!;
+  const d3 = dogs.find((d) => d.id === 3)!;
+  const pairDist = Math.hypot(d1.lx - d2.lx, d1.lz - d2.lz);
+  assert.ok(pairDist > 0.7, `Overlapping dogs must separate cleanly, got ${pairDist.toFixed(3)}m`);
+  const kennelDist = Math.hypot(d3.lx - kennelCenterLocal(10), d3.lz - kennelCenterLocal(0));
+  assert.ok(kennelDist > 2.5, `Dog spawned inside kennel must be pushed outside kennel OBB, got ${kennelDist.toFixed(3)}m`);
+});
+

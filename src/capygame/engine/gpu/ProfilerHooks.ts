@@ -17,8 +17,8 @@
 export interface ProfilerSubPhaseDef {
   readonly id: string;
   readonly label: string;
-  /** 1 = direct child of Active District Logic, 2 = child of the preceding depth-1 entry. */
-  readonly depth: 1 | 2;
+  /** 1 = direct child of Active District Logic, 2 = child of depth-1 entry, 3 = child of depth-2 entry. */
+  readonly depth: 1 | 2 | 3;
 }
 
 export const PROFILER_SUB_PHASE_DEFS = [
@@ -30,6 +30,13 @@ export const PROFILER_SUB_PHASE_DEFS = [
   { id: 'capy_sim_circuit_bots', label: 'Circuit & Bot Networks', depth: 2 },
   { id: 'capy_sim_machines', label: 'Machine Loop (Belts/Ins/Crafters)', depth: 2 },
   { id: 'capy_sim_world', label: 'Rail, Vehicles, Dogs & Trees', depth: 2 },
+  { id: 'capy_world_trees', label: 'Fallen Trees', depth: 3 },
+  { id: 'capy_world_rails', label: 'Rails & Trains', depth: 3 },
+  { id: 'capy_world_vehicles', label: 'Drivable Vehicles', depth: 3 },
+  { id: 'capy_dogs_kennels', label: 'Dogs: Kennels & Spawn', depth: 3 },
+  { id: 'capy_dogs_step', label: 'Dogs: AI, Move & Spine', depth: 3 },
+  { id: 'capy_dogs_collisions', label: 'Dogs: Solid Collisions', depth: 3 },
+  { id: 'capy_world_spills', label: 'Spilled Items', depth: 3 },
   { id: 'capy_sim_background', label: 'Background Planet Surfaces', depth: 1 },
   { id: 'capy_render_sync', label: 'Scene Sync (3D Renderer)', depth: 1 },
   { id: 'capy_sync_surface', label: 'Clipmap Surface Layer', depth: 2 },

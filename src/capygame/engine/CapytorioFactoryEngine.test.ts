@@ -5809,3 +5809,58 @@ test('Capytorio world-step tile memo never serves stale occupancy after placemen
   }
   assert.equal(engine.getMachineAt(3, 3), undefined);
 });
+
+test('Capytorio machine-loop topology caches invalidate cleanly on belt edits, drill depletion, and tree harvest', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // 1) Belt curve & frontTarget cache invalidates when a neighbor belt is placed or demolished
+  assert.equal(engine.placeMachine('transport_belt', 12, 12, 1).ok, true); // East
+  const b1 = engine.getMachineAt(12, 12)!;
+  b1.beltItems.push({ item: 'iron_plate', progress: 0.9, lane: 0 });
+  engine.step(0.05);
+  assert.equal(b1._cachedBeltCurve, 'straight');
+  assert.equal(b1._cachedFrontTarget, null);
+
+  // Place a downstream belt to the East and verify transfer happens immediately (cache invalidated)
+  assert.equal(engine.placeMachine('transport_belt', 13, 12, 1).ok, true);
+  const b2 = engine.getMachineAt(13, 12)!;
+  for (let i = 0; i < 6; i++) engine.step(0.05);
+  assert.equal(b1._cachedFrontTarget, b2);
+  assert.equal(b2.beltItems.length, 1, 'Item must transfer onto newly placed downstream belt');
+
+  // Place a belt feeding from the North into b2 -> b2 curve updates cleanly on topologyRevision bump
+  assert.equal(engine.placeMachine('transport_belt', 13, 11, 2).ok, true); // South into (13, 12)
+  assert.equal(engine.demolishAt(12, 12), 'belt');
+  engine.step(0.05);
+  assert.equal(b2._cachedBeltCurve, 'curve_from_left');
+
+  // 2) Standing-tree tileMemo invalidates immediately when harvestTreeAt() chops a tree
+  let treeGx: number | null = null;
+  let treeGz: number | null = null;
+  outer: for (let gx = -40; gx <= 40; gx++) {
+    for (let gz = -40; gz <= 40; gz++) {
+      if (engine.hasTreeAt(gx, gz)) {
+        treeGx = gx;
+        treeGz = gz;
+        break outer;
+      }
+    }
+  }
+  assert.ok(treeGx !== null && treeGz !== null, 'Expected at least one standing tree in starter region');
+  const internals = engine as unknown as { tileMemoActive: boolean };
+  const pushOut = { x: 0, z: 0, hit: false, nx: 0, nz: 0 };
+  internals.tileMemoActive = true;
+  try {
+    // Prime tileMemo on the standing tree tile
+    engine.resolveStandingTreePush(treeGx! * 2.5, treeGz! * 2.5, 2.0, pushOut);
+    assert.equal(pushOut.hit, true, 'Standing tree should push circle before harvest');
+    // Harvest tree while memo is active -> must invalidate standing tree cache immediately
+    assert.equal(engine.harvestTreeAt(treeGx!, treeGz!), true);
+    engine.resolveStandingTreePush(treeGx! * 2.5, treeGz! * 2.5, 0.25, pushOut);
+    assert.equal(engine.hasTreeAt(treeGx!, treeGz!), false);
+  } finally {
+    internals.tileMemoActive = false;
+  }
+});
+

@@ -114,8 +114,40 @@ export class PerformanceProfiler {
     return this.gpuExecutionMs;
   }
 
+  /** Rolling average GPU execution time across recent samples (zero allocations). */
+  public getAvgGpuExecutionMs(): number {
+    const count = this.gpuSampleCount;
+    if (count <= 0) return this.gpuExecutionMs;
+    let sum = 0;
+    for (let s = 0; s < count; s++) sum += this.gpuHistory[s];
+    return sum / count;
+  }
+
   public getTotalCpuMs(): number {
     return this.totalCpuMs;
+  }
+
+  /** Rolling average CPU time for a single top-level profiler phase (zero allocations). */
+  public getAvgPhaseMs(phase: ProfilerPhaseId): number {
+    const idx = PHASE_INDEX_MAP[phase];
+    const count = this.sampleCount;
+    if (idx === undefined || count <= 0) return 0;
+    const base = idx * HISTORY_LEN;
+    let sum = 0;
+    for (let s = 0; s < count; s++) sum += this.history[base + s];
+    return sum / count;
+  }
+
+  /** Rolling average total CPU time summed across all top-level phases (zero allocations). */
+  public getAvgTotalCpuMs(): number {
+    const count = this.sampleCount;
+    if (count <= 0) return this.totalCpuMs;
+    let sum = 0;
+    for (let i = 0; i < PHASE_COUNT; i++) {
+      const base = i * HISTORY_LEN;
+      for (let s = 0; s < count; s++) sum += this.history[base + s];
+    }
+    return sum / count;
   }
 
   public isGpuTimerAvailable(): boolean {
@@ -502,7 +534,8 @@ export class PerformanceProfiler {
           ' '
         )} ${`${max.toFixed(1)}ms`.padStart(6, ' ')} ${`${pct.toFixed(1)}%`.padStart(7, ' ')}`;
       for (const sp of bd.subPhases) {
-        const label = sp.depth === 2 ? `  - ${sp.label}` : sp.label;
+        const label =
+          sp.depth === 3 ? `    · ${sp.label}` : sp.depth === 2 ? `  - ${sp.label}` : sp.label;
         lines.push(fmtRow(label, sp.avgMs, sp.p95Ms, sp.maxMs, sp.parentPercent));
       }
       const unattribPct = bd.parentAvgMs > 0 ? (bd.unattributedAvgMs / bd.parentAvgMs) * 100 : 0;
@@ -542,11 +575,12 @@ export class PerformanceProfiler {
       lines.push('- Workload distribution is well-balanced across all subsystems.');
     }
     if (bd && top && top.id === 'district_gameplay') {
-      // Leaf = depth-2 entries plus depth-1 entries without children
+      // Leaf = any sub-phase whose immediate successor is not strictly deeper
       let leaf: (typeof bd.subPhases)[number] | null = null;
       for (let i = 0; i < bd.subPhases.length; i++) {
         const sp = bd.subPhases[i];
-        const hasChildren = sp.depth === 1 && bd.subPhases[i + 1]?.depth === 2;
+        const next = bd.subPhases[i + 1];
+        const hasChildren = Boolean(next && next.depth > sp.depth);
         if (hasChildren) continue;
         if (!leaf || sp.avgMs > leaf.avgMs) leaf = sp;
       }
