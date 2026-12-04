@@ -3,7 +3,6 @@ import { Activity, Check, Copy, X } from 'lucide-react';
 import type { GpuEngineTelemetry, PerformanceLogSnapshot } from '../types';
 
 export interface CapyDebugReportModalProps {
-  debugReportMode: 'summary' | 'analysis' | 'detail';
   debugReportText: string;
   selectedSnippet: string;
   isReportCopied: boolean;
@@ -11,12 +10,10 @@ export interface CapyDebugReportModalProps {
   gpuTelemetry: GpuEngineTelemetry;
   onClose: () => void;
   onCopyDebugReport: (snippet?: string) => void;
-  onToggleDebugReportMode: (mode: 'summary' | 'analysis' | 'detail') => void;
   onSelectSnippet: (snippet: string) => void;
 }
 
 export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
-  debugReportMode,
   debugReportText,
   selectedSnippet,
   isReportCopied,
@@ -24,7 +21,6 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
   gpuTelemetry,
   onClose,
   onCopyDebugReport,
-  onToggleDebugReportMode,
   onSelectSnippet,
 }) => {
   return (
@@ -77,13 +73,7 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
                 <>
                   <Copy className="w-3.5 h-3.5" />
                   <span>
-                    {selectedSnippet
-                      ? 'Copy All'
-                      : debugReportMode === 'summary'
-                        ? 'Copy Summary'
-                        : debugReportMode === 'analysis'
-                          ? 'Copy Analysis'
-                          : 'Copy Full Detail'}
+                    {selectedSnippet ? 'Copy All' : 'Copy Full Log'}
                   </span>
                 </>
               )}
@@ -100,50 +90,11 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
           </div>
         </div>
 
-        {/* Mode Selector and Quick Stats Bar */}
+        {/* Quick Stats Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
-          {/* Mode Toggle Pills */}
-          <div
-            data-testid="perf-report-mode-toggle"
-            className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-white/10"
-          >
-            <button
-              type="button"
-              data-testid="perf-mode-summary-btn"
-              onClick={() => onToggleDebugReportMode('summary')}
-              className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer ${
-                debugReportMode === 'summary'
-                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40 shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Summary (~120 tokens · Chat)
-            </button>
-            <button
-              type="button"
-              data-testid="perf-mode-analysis-btn"
-              onClick={() => onToggleDebugReportMode('analysis')}
-              className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer ${
-                debugReportMode === 'analysis'
-                  ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/50 shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              CPU/GPU Profiler (Analysis)
-            </button>
-            <button
-              type="button"
-              data-testid="perf-mode-detail-btn"
-              onClick={() => onToggleDebugReportMode('detail')}
-              className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer ${
-                debugReportMode === 'detail'
-                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40 shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Full Detail (Deep Telemetry)
-            </button>
-          </div>
+          <span className="text-zinc-400">
+            System summary, performance summary, CPU/GPU profiler analysis &amp; deep telemetry
+          </span>
 
           {/* Quick telemetry metrics */}
           <div className="flex items-center gap-1.5">
@@ -164,7 +115,7 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
           <span className="truncate">
             {selectedSnippet
               ? `Selected ${selectedSnippet.split('\n').length} line(s) (${selectedSnippet.length} chars). Click "Copy Selected" or right-click to copy.`
-              : 'Select any specific line or text with your cursor, or use Summary mode for minimal tokens.'}
+              : 'Select any specific line or text with your cursor to copy just that part.'}
           </span>
           <button
             type="button"
@@ -213,9 +164,7 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
         {/* Footer */}
         <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 pt-1 border-t border-white/10">
           <span className="truncate">
-            {debugReportMode === 'summary'
-              ? 'Ultra-compact grouped log (~110-140 tokens) ready to paste into chat.'
-              : 'Full GPU buffer, shadow cascades & engine memory specs.'}
+            One combined log: paste it whole, or select only the sections you need.
           </span>
           <button
             type="button"

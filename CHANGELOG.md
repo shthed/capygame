@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.6] - 2026-12-04
+
+- Combined the three performance debug log tabs (Summary, Analysis, and Full Detail) and the separate Analysis button into one Debug Log containing the system summary, performance summary, CPU/GPU profiler analysis, scene context, graphics and memory telemetry, and the incident log, so one copy captures everything ([#85](https://github.com/shthed/capygame/pull/85)). *(Est. ~3h by hand / ~15m AI)*
+
 ## [1.60.5] - 2026-12-04
 
 - Performance reports (Summary, Analysis, and Detail) now start with a full system summary: app version, Android build number, commit, build time, release channel, page URL, device, GPU, memory, scene, and sausage dog state, so every pasted report shows exactly which build and device produced it ([#84](https://github.com/shthed/capygame/pull/84)). *(Est. ~3h by hand / ~15m AI)*

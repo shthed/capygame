@@ -657,9 +657,6 @@ export const CapyGameView: React.FC = () => {
   const [isDebugReportOpen, setIsDebugReportOpen] = useState<boolean>(
     () => initialWindowState?.isDebugReportOpen ?? false
   );
-  const [debugReportMode, setDebugReportMode] = useState<'summary' | 'analysis' | 'detail'>(
-    () => initialWindowState?.debugReportMode ?? 'summary'
-  );
   const [debugReportText, setDebugReportText] = useState<string>('');
   const [selectedSnippet, setSelectedSnippet] = useState<string>('');
   const [isReportCopied, setIsReportCopied] = useState<boolean>(false);
@@ -907,7 +904,6 @@ export const CapyGameView: React.FC = () => {
       isJsonEditorOpen,
       isPerfLogOpen,
       isDebugReportOpen,
-      debugReportMode,
     });
   }, [
     isTopBarVisible,
@@ -938,7 +934,6 @@ export const CapyGameView: React.FC = () => {
     isJsonEditorOpen,
     isPerfLogOpen,
     isDebugReportOpen,
-    debugReportMode,
   ]);
   flushWindowUiStateRef.current = persistCurrentWindowUiState;
 
@@ -5187,26 +5182,15 @@ export const CapyGameView: React.FC = () => {
     );
   };
 
-  const handleOpenDebugReport = (mode?: 'summary' | 'analysis' | 'detail') => {
+  const handleOpenDebugReport = () => {
     AudioService.playUiClick('tap');
-    const effectiveMode = mode ?? debugReportMode;
     const report = managerRef.current
-      ? managerRef.current.generatePerformanceDebugReport(effectiveMode)
+      ? managerRef.current.generatePerformanceDebugReport()
       : 'CapyGame: Engine not initialized';
     setDebugReportText(report);
     setSelectedSnippet('');
     setIsDebugReportOpen(true);
     setIsReportCopied(false);
-  };
-
-  const handleToggleDebugReportMode = (mode: 'summary' | 'analysis' | 'detail') => {
-    setDebugReportMode(mode);
-    if (managerRef.current) {
-      const report = managerRef.current.generatePerformanceDebugReport(mode);
-      setDebugReportText(report);
-      setSelectedSnippet('');
-      setIsReportCopied(false);
-    }
   };
 
   const handleCopyDebugReport = async (textToCopy?: string) => {
@@ -5238,11 +5222,7 @@ export const CapyGameView: React.FC = () => {
         ? 'Incident log entry copied'
         : selectedSnippet
         ? `Selected snippet copied (${text.length} chars)`
-        : debugReportMode === 'summary'
-        ? 'Summary performance report copied (~120 tokens)'
-        : debugReportMode === 'analysis'
-        ? 'Fine-grained performance analysis copied'
-        : 'Full diagnostic report copied';
+        : 'Full performance log copied';
       showToast(msg);
       window.setTimeout(() => {
         if (isMountedRef.current) setIsReportCopied(false);
@@ -6936,7 +6916,7 @@ export const CapyGameView: React.FC = () => {
                 setPerfLog(managerRef.current.getPerformanceLogSnapshot());
               }
             }}
-            onOpenDebugReport={(mode) => handleOpenDebugReport(mode)}
+            onOpenDebugReport={handleOpenDebugReport}
             onClearLog={() => {
               managerRef.current?.clearPerformanceLog();
               if (managerRef.current) {
@@ -6952,7 +6932,6 @@ export const CapyGameView: React.FC = () => {
       {isDebugReportOpen && (
         <Suspense fallback={null}>
           <LazyCapyDebugReportModal
-            debugReportMode={debugReportMode}
             debugReportText={debugReportText}
             selectedSnippet={selectedSnippet}
             isReportCopied={isReportCopied}
@@ -6960,7 +6939,6 @@ export const CapyGameView: React.FC = () => {
             gpuTelemetry={gpuTelemetry}
             onClose={() => setIsDebugReportOpen(false)}
             onCopyDebugReport={handleCopyDebugReport}
-            onToggleDebugReportMode={handleToggleDebugReportMode}
             onSelectSnippet={setSelectedSnippet}
           />
         </Suspense>
