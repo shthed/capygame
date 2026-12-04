@@ -132,6 +132,14 @@ export const MAX_SPINE_NODES = 64;
 export const MAX_SAUSAGE_DOG_KENNELS = 64;
 export const MAX_SAUSAGE_DOG_VFX_EVENTS = 64;
 
+// Distance LOD: surface dogs farther than ~60 tiles from the hero take a full step only every
+// SAUSAGE_DOG_LOD_FAR_STRIDE frames (with the accumulated dt) and skip dog-vs-dog separation.
+// Near dogs step every frame exactly as before. Exit radius < enter radius for hysteresis.
+export const SAUSAGE_DOG_LOD_FAR_ENTER_M = 60 * DOG_TILE_SIZE;
+export const SAUSAGE_DOG_LOD_FAR_EXIT_M = 52 * DOG_TILE_SIZE;
+export const SAUSAGE_DOG_LOD_FAR_STRIDE = 4;
+export const SAUSAGE_DOG_LOD_MAX_STEP_DT = 0.25;
+
 export const SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES = 90;
 export const SAUSAGE_DOG_BOOP_RANGE_TILES = 3.8;
 export const SAUSAGE_DOG_HOP_NIP_RANGE_METERS = 1.65;
@@ -392,6 +400,14 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private readonly slotClimbCooldown = new Float32Array(MAX_SAUSAGE_DOGS);
   private readonly slotLastProgressX = new Float32Array(MAX_SAUSAGE_DOGS);
   private readonly slotLastProgressZ = new Float32Array(MAX_SAUSAGE_DOGS);
+  // Distance LOD per-slot state (far flag with hysteresis, deferred dt, skipped-this-frame flag)
+  private readonly slotFarLod = new Uint8Array(MAX_SAUSAGE_DOGS);
+  private readonly slotLodPendingDt = new Float32Array(MAX_SAUSAGE_DOGS);
+  private readonly slotLodSkipped = new Uint8Array(MAX_SAUSAGE_DOGS);
+  private lodTick = 0;
+  private lastFarLodCount = 0;
+  /** Distance LOD for far surface dogs (tests may disable it for exact full-rate stepping). */
+  public farLodEnabled = true;
 
   // Preallocated VFX ring buffer
   private readonly vfxPool: CapytorioDogVfxEvent[] = [];
@@ -580,6 +596,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     } else if (!this.autopilotPaused) {
       this.wakeKennelsIfReady();
     }
+  }
+
+  /** Surface dogs currently in the far distance-LOD band (diagnostics). */
+  public getFarLodDogCount(): number {
+    return this.lastFarLodCount;
   }
 
   public isPeacefulMode(): boolean {
@@ -939,12 +960,15 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     // Clear and rebuild belt jam tile registry for this tick
     this.beltJamPacked.clear();
+    this.lodTick = (this.lodTick + 1) % SAUSAGE_DOG_LOD_FAR_STRIDE;
+    let farLodCount = 0;
 
     // Step active dogs in reverse so kennel return removal is safe in-place
     for (let di = this.dogs.length - 1; di >= 0; di--) {
       const dog = this.dogs[di];
       const slot = this.dogSlotById.get(dog.id);
       if (slot === undefined) continue;
+      this.slotLodSkipped[slot] = 0;
 
       if (dog.nipCooldownSec !== undefined && dog.nipCooldownSec > 0) {
         dog.nipCooldownSec = Math.max(0, dog.nipCooldownSec - safeDt);
@@ -989,9 +1013,41 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         continue;
       }
 
-      const removed = this.stepSurfaceDog(dog, di, slot, safeDt, ctx, paused, safeHeroLx, safeHeroLz);
+      let stepDt = safeDt;
+      if (this.farLodEnabled) {
+        const distHeroSq = (dog.lx - safeHeroLx) * (dog.lx - safeHeroLx) + (dog.lz - safeHeroLz) * (dog.lz - safeHeroLz);
+        const wasFar = this.slotFarLod[slot] === 1;
+        const farR = wasFar ? SAUSAGE_DOG_LOD_FAR_EXIT_M : SAUSAGE_DOG_LOD_FAR_ENTER_M;
+        const isFar = Number.isFinite(distHeroSq) && distHeroSq > farR * farR;
+        this.slotFarLod[slot] = isFar ? 1 : 0;
+        if (isFar) {
+          farLodCount++;
+          if ((slot + this.lodTick) % SAUSAGE_DOG_LOD_FAR_STRIDE !== 0) {
+            this.slotLodPendingDt[slot] = Math.min(
+              SAUSAGE_DOG_LOD_MAX_STEP_DT,
+              this.slotLodPendingDt[slot] + safeDt
+            );
+            this.slotLodSkipped[slot] = 1;
+            if (!paused) {
+              this.registerDogBeltJam(slot, this.slotSpineViews[slot].nodeCount, ctx);
+            }
+            continue;
+          }
+        }
+        // Step frame (or a dog that just turned near): flush any deferred dt into this step.
+        if (this.slotLodPendingDt[slot] > 0) {
+          stepDt = Math.min(SAUSAGE_DOG_LOD_MAX_STEP_DT, this.slotLodPendingDt[slot] + safeDt);
+          this.slotLodPendingDt[slot] = 0;
+        }
+      } else {
+        this.slotFarLod[slot] = 0;
+        this.slotLodPendingDt[slot] = 0;
+      }
+
+      const removed = this.stepSurfaceDog(dog, di, slot, stepDt, ctx, paused, safeHeroLx, safeHeroLz);
       if (removed) continue;
     }
+    this.lastFarLodCount = farLodCount;
 
     // Strict 3D solid-body separation pass (PR #67): dog-vs-dog, self-collision, kennels, trees, felled logs & UFO
     this.resolveSolidBodyCollisions(ctx);
@@ -1383,6 +1439,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         }
         const slotA = this.dogSlotById.get(dogA.id);
         if (slotA === undefined) continue;
+        // Distance LOD: far dogs skip dog-vs-dog separation entirely (both as A and as B).
+        if (this.slotFarLod[slotA] === 1) continue;
         const viewA = this.slotSpineViews[slotA];
         const countA = Math.min(MAX_SPINE_NODES, Math.max(2, viewA.nodeCount));
 
@@ -1397,6 +1455,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           }
           const slotB = this.dogSlotById.get(dogB.id);
           if (slotB === undefined) continue;
+          if (this.slotFarLod[slotB] === 1) continue;
           const viewB = this.slotSpineViews[slotB];
           const countB = Math.min(MAX_SPINE_NODES, Math.max(2, viewB.nodeCount));
 
@@ -1479,6 +1538,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         }
         const slot = this.dogSlotById.get(dog.id);
         if (slot === undefined) continue;
+        // Distance LOD: a far dog that skipped its step this frame has not moved, so skip its resolves.
+        if (this.slotLodSkipped[slot] === 1) continue;
         const view = this.slotSpineViews[slot];
         const nodeCount = Math.min(MAX_SPINE_NODES, Math.max(2, view.nodeCount));
 
@@ -2529,18 +2590,24 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const finalNodeCount = this.getDogNodeCount(dog);
     view.nodeCount = finalNodeCount;
     if (!paused) {
-      for (let i = 0; i < finalNodeCount; i++) {
-        if (view.y[i] <= -0.35) continue;
-        const ngx = Math.round(view.x[i] / DOG_TILE_SIZE);
-        const ngz = Math.round(view.z[i] / DOG_TILE_SIZE);
-        const bInfo = ctx.getBeltTileInfo(ngx, ngz);
-        if (bInfo && bInfo.kind === 'belt') {
-          this.beltJamPacked.add(packCoords(ngx, ngz));
-        }
-      }
+      this.registerDogBeltJam(slot, finalNodeCount, ctx);
     }
 
     return false;
+  }
+
+  /** Adds every regular belt tile under this dog's surface spine to the per-tick belt-jam registry. */
+  private registerDogBeltJam(slot: number, nodeCount: number, ctx: CapytorioDogStepContext): void {
+    const view = this.slotSpineViews[slot];
+    for (let i = 0; i < nodeCount; i++) {
+      if (view.y[i] <= -0.35) continue;
+      const ngx = Math.round(view.x[i] / DOG_TILE_SIZE);
+      const ngz = Math.round(view.z[i] / DOG_TILE_SIZE);
+      const bInfo = ctx.getBeltTileInfo(ngx, ngz);
+      if (bInfo && bInfo.kind === 'belt') {
+        this.beltJamPacked.add(packCoords(ngx, ngz));
+      }
+    }
   }
 
   public applyTurretDamage(
@@ -3084,6 +3151,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         this.slotStuckTimer[slot] = 0;
         this.slotReverseTimer[slot] = 0;
         this.slotClimbCooldown[slot] = 0;
+        this.slotFarLod[slot] = 0;
+        this.slotLodPendingDt[slot] = 0;
+        this.slotLodSkipped[slot] = 0;
         this.slotLastProgressX[slot] = dog.lx;
         this.slotLastProgressZ[slot] = dog.lz;
 
@@ -3356,6 +3426,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.slotStuckTimer[slot] = 0;
     this.slotReverseTimer[slot] = 0;
     this.slotClimbCooldown[slot] = 0;
+    this.slotFarLod[slot] = 0;
+    this.slotLodPendingDt[slot] = 0;
+    this.slotLodSkipped[slot] = 0;
     this.slotLastProgressX[slot] = safeLx;
     this.slotLastProgressZ[slot] = safeLz;
 

@@ -7694,7 +7694,7 @@ export class PlayStyleManager {
       extra.push(
         `Capytorio: Peaceful Dogs ${this.capytorioEngine.peacefulSausageDogs ? 'ON' : 'OFF'} | Active Dogs ${
           this.capytorioEngine.sausageDogSystem?.getActiveDogs().length ?? 0
-        }`
+        } (Far LOD ${this.capytorioEngine.sausageDogSystem?.getFarLodDogCount?.() ?? 0})`
       );
     }
     return formatSystemSummaryLines({ extraLines: extra });

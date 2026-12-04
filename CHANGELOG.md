@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.60.7] - 2026-12-04
+
+- Sausage dogs more than about 60 tiles from the Capybara now update a quarter as often (catching up on the skipped time each update) and skip dog-to-dog shoving, roughly halving the dog simulation cost with 48 raiding dogs. Nearby dogs behave exactly as before, far dogs still jam belts every frame, and the performance log now shows how many dogs are in the far band ([#86](https://github.com/shthed/capygame/pull/86)). *(Est. ~4h by hand / ~25m AI)*
+
 ## [1.60.6] - 2026-12-04
 
 - Combined the three performance debug log tabs (Summary, Analysis, and Full Detail) and the separate Analysis button into one Debug Log containing the system summary, performance summary, CPU/GPU profiler analysis, scene context, graphics and memory telemetry, and the incident log, so one copy captures everything ([#85](https://github.com/shthed/capygame/pull/85)). *(Est. ~3h by hand / ~15m AI)*
