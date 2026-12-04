@@ -78,12 +78,13 @@ let hooksEnabled = false;
 let scopeActive = false;
 let suspendDepth = 0;
 
-const subStartTimes = new Float64Array(SUB_PHASE_COUNT);
+const NO_START = -1;
+const subStartTimes = new Float64Array(SUB_PHASE_COUNT).fill(NO_START);
 /** Per-frame accumulated sub-phase milliseconds (read by `PerformanceProfiler.endFrame`). */
 export const subPhaseFrameMs = new Float32Array(SUB_PHASE_COUNT);
 /** Per-frame counter increments (read by `PerformanceProfiler.endFrame`). */
 export const counterFrame = new Float32Array(COUNTER_COUNT);
-/** Latest gauge values (sticky across frames). */
+/** Latest gauge values (sticky across frames, cleared whenever profiling is toggled). */
 export const gaugeValues = new Float32Array(GAUGE_COUNT);
 
 function isRecording(): boolean {
@@ -92,10 +93,10 @@ function isRecording(): boolean {
 
 export function setProfilerHooksEnabled(enabled: boolean): void {
   hooksEnabled = enabled;
-  if (!enabled) {
-    scopeActive = false;
-    subStartTimes.fill(0);
-  }
+  scopeActive = false;
+  suspendDepth = 0;
+  subStartTimes.fill(NO_START);
+  gaugeValues.fill(0);
 }
 
 export function areProfilerHooksRecording(): boolean {
@@ -105,14 +106,18 @@ export function areProfilerHooksRecording(): boolean {
 /** Toggled by `PerformanceProfiler` when the `district_gameplay` phase starts/ends. */
 export function setProfilerHooksScope(active: boolean): void {
   scopeActive = active;
-  if (!active) subStartTimes.fill(0);
+  if (!active) subStartTimes.fill(NO_START);
 }
 
-/** Clears per-frame accumulators (called from `PerformanceProfiler.beginFrame`). */
+/**
+ * Clears per-frame accumulators (called from `PerformanceProfiler.beginFrame`). Also closes the
+ * district scope as a safety net in case a previous district tick threw before `endPhase`.
+ */
 export function resetProfilerHooksFrame(): void {
+  scopeActive = false;
   subPhaseFrameMs.fill(0);
   counterFrame.fill(0);
-  subStartTimes.fill(0);
+  subStartTimes.fill(NO_START);
 }
 
 export function profSubStart(id: ProfilerSubPhaseId): void {
@@ -124,9 +129,9 @@ export function profSubEnd(id: ProfilerSubPhaseId): void {
   if (!isRecording()) return;
   const idx = SUB_INDEX[id];
   const start = subStartTimes[idx];
-  if (start > 0) {
+  if (start !== NO_START) {
     subPhaseFrameMs[idx] += performance.now() - start;
-    subStartTimes[idx] = 0;
+    subStartTimes[idx] = NO_START;
   }
 }
 
