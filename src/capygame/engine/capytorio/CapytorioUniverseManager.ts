@@ -1,4 +1,5 @@
 import { CAPYTORIO_PLANET_CATALOG } from '../CapytorioData';
+import { profGauge, profResume, profSubEnd, profSubStart, profSuspend } from '../gpu/ProfilerHooks';
 import type {
   CapytorioFactoryEngine,
   CapytorioSerializedState,
@@ -110,10 +111,13 @@ export class CapytorioUniverseManager {
     const safeDt = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
     if (safeDt <= 0) return;
     this.universeSimSec += safeDt;
+    profGauge('surfaces', this.surfaces.size);
 
     for (const entry of this.surfaces.values()) {
       if (entry.surfaceId === this.activeSurfaceId) {
+        profSubStart('capy_sim_active');
         entry.engine.step(safeDt, callbacks);
+        profSubEnd('capy_sim_active');
         entry.lastSteppedSimSec = this.universeSimSec;
       } else {
         entry.backgroundAccumSec += safeDt;
@@ -124,7 +128,16 @@ export class CapytorioUniverseManager {
           );
           const stepDt = steps * CAPYTORIO_BACKGROUND_SURFACE_QUANTUM_SEC;
           entry.backgroundAccumSec -= stepDt;
-          entry.engine.step(stepDt, callbacks);
+          // Background surfaces reuse the engine's internal sub-phase hooks; suspend them so this
+          // work is attributed only to the Background Planet Surfaces timer.
+          profSubStart('capy_sim_background');
+          profSuspend();
+          try {
+            entry.engine.step(stepDt, callbacks);
+          } finally {
+            profResume();
+          }
+          profSubEnd('capy_sim_background');
           entry.lastSteppedSimSec = this.universeSimSec;
         }
       }

@@ -1,3 +1,4 @@
+import { profSubEnd, profSubStart } from './gpu/ProfilerHooks';
 import {
   CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
   CAPYTORIO_BEACON_SPEC,
@@ -10194,6 +10195,7 @@ export class CapytorioFactoryEngine {
 
     // Ignite Boilers and legacy non-steam fuel generators before heat & fluid steps
     // (Nuclear Reactor and Heating Tower fuel burning is handled directly inside heatNetwork.step()).
+    profSubStart('capy_sim_networks');
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
       if (m.variantItemId === 'nuclear_reactor' || m.variantItemId === 'heating_tower') {
@@ -10239,13 +10241,17 @@ export class CapytorioFactoryEngine {
     if (this.railNetwork && this.railNetwork.getAllTrains().length > 0) {
       this.stepPumpFluidWagonDocking(clampedDt);
     }
+    profSubEnd('capy_sim_networks');
 
     // Step Circuit Network (1-tick double-buffered Int32 signals, combinators, radar bus, lamp RGB)
+    profSubStart('capy_sim_circuit_bots');
     this.circuitNetwork.stepTick(this.machineStepList);
     // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+    profSubEnd('capy_sim_circuit_bots');
+    profSubStart('capy_sim_machines');
     const hasActiveDogs =
       this.sausageDogsEnabled && (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
 
@@ -11577,8 +11583,10 @@ export class CapytorioFactoryEngine {
         this.stepTurretMachine(m, clampedDt, hasActiveDogs, callbacks);
       }
     }
+    profSubEnd('capy_sim_machines');
 
     // Step rolling felled trees (PR #62 + PR #67 solid-body logs & orange drops)
+    profSubStart('capy_sim_world');
     if (this.fallenTrees.length > 0) {
       this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
       stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
@@ -11619,6 +11627,7 @@ export class CapytorioFactoryEngine {
       }
     }
     this.stepSpilledItems(clampedDt);
+    profSubEnd('capy_sim_world');
     this.evaluateMilestonesIfDirty(this.lastActiveGeneratorCount, callbacks);
 
     if (this.score !== this.lastReportedScore) {

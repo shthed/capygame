@@ -1,9 +1,24 @@
 import {
   PerformanceAnalysisSnapshot,
   ProfilerActionEvent,
+  ProfilerDistrictBreakdown,
   ProfilerModuleMetric,
   ProfilerPhaseId,
 } from './GpuEngineTypes';
+import {
+  COUNTER_COUNT,
+  GAUGE_COUNT,
+  PROFILER_COUNTER_DEFS,
+  PROFILER_GAUGE_DEFS,
+  PROFILER_SUB_PHASE_DEFS,
+  SUB_PHASE_COUNT,
+  counterFrame,
+  gaugeValues,
+  resetProfilerHooksFrame,
+  setProfilerHooksEnabled,
+  setProfilerHooksScope,
+  subPhaseFrameMs,
+} from './ProfilerHooks';
 
 export const PROFILER_PHASES: readonly ProfilerPhaseId[] = [
   'input_camera',
@@ -43,6 +58,7 @@ for (let i = 0; i < PROFILER_PHASES.length; i++) {
   PHASE_INDEX_MAP[PROFILER_PHASES[i]] = i;
 }
 const GPU_RENDER_SUBMIT_IDX = PHASE_INDEX_MAP.gpu_render_submit;
+const DISTRICT_IDX = PHASE_INDEX_MAP.district_gameplay;
 const HISTORY_LEN = 60;
 const MAX_EVENTS = 24;
 
@@ -75,12 +91,18 @@ export class PerformanceProfiler {
   private readonly recentEvents: ProfilerActionEvent[] = [];
   private nextEventId = 1;
 
+  // Nested `district_gameplay` sub-phase timers, rebuild counters & frame timestamps (see ProfilerHooks)
+  private readonly subHistory = new Float32Array(SUB_PHASE_COUNT * HISTORY_LEN);
+  private readonly counterHistory = new Float32Array(COUNTER_COUNT * HISTORY_LEN);
+  private readonly frameEndTimes = new Float64Array(HISTORY_LEN);
+
   constructor(startTimestampMs: number = Date.now()) {
     this.startTimestampMs = startTimestampMs;
   }
 
   public setEnabled(val: boolean): void {
     this.enabled = val;
+    setProfilerHooksEnabled(val);
   }
 
   public isEnabled(): boolean {
@@ -106,6 +128,7 @@ export class PerformanceProfiler {
   public beginFrame(): void {
     if (!this.enabled) return;
     this.curFrameMs.fill(0);
+    resetProfilerHooksFrame();
     this.checkPendingGpuQuery();
   }
 
@@ -114,6 +137,7 @@ export class PerformanceProfiler {
     const idx = PHASE_INDEX_MAP[phase];
     if (idx !== undefined) {
       this.phaseStartTimes[idx] = performance.now();
+      if (idx === DISTRICT_IDX) setProfilerHooksScope(true);
     }
   }
 
@@ -121,6 +145,7 @@ export class PerformanceProfiler {
     if (!this.enabled) return;
     const idx = PHASE_INDEX_MAP[phase];
     if (idx !== undefined) {
+      if (idx === DISTRICT_IDX) setProfilerHooksScope(false);
       const start = this.phaseStartTimes[idx];
       if (start > 0) {
         const elapsed = performance.now() - start;
@@ -205,6 +230,15 @@ export class PerformanceProfiler {
       this.history[i * HISTORY_LEN + this.writeIdx] = val;
     }
     this.totalCpuMs = Math.round(sumCpu * 100) / 100;
+
+    // Nested sub-phases are a breakdown of `district_gameplay`, so they are NOT added to sumCpu
+    for (let i = 0; i < SUB_PHASE_COUNT; i++) {
+      this.subHistory[i * HISTORY_LEN + this.writeIdx] = subPhaseFrameMs[i];
+    }
+    for (let i = 0; i < COUNTER_COUNT; i++) {
+      this.counterHistory[i * HISTORY_LEN + this.writeIdx] = counterFrame[i];
+    }
+    this.frameEndTimes[this.writeIdx] = performance.now();
 
     // Fall back to render submit time if GPU query is unsupported
     if (!this.timerAvailable || this.gpuExecutionMs === 0) {
@@ -304,6 +338,9 @@ export class PerformanceProfiler {
         ? 'cpu'
         : 'balanced';
 
+    const districtModule = modules.find((m) => m.id === 'district_gameplay');
+    const districtBreakdown = this.buildDistrictBreakdown(count, districtModule?.avgMs ?? 0);
+
     return {
       enabled: this.enabled,
       totalCpuMs: this.totalCpuMs,
@@ -313,6 +350,86 @@ export class PerformanceProfiler {
       frameBudgetPercent,
       modules,
       recentEvents: [...this.recentEvents],
+      ...(districtBreakdown ? { districtBreakdown } : {}),
+    };
+  }
+
+  /** Aggregates the nested `district_gameplay` sub-phase ring; returns undefined when no sub-phase ran. */
+  private buildDistrictBreakdown(count: number, parentAvgMs: number): ProfilerDistrictBreakdown | undefined {
+    let anyData = false;
+    const subPhases: ProfilerDistrictBreakdown['subPhases'] = [];
+    let depth1Sum = 0;
+    for (let i = 0; i < SUB_PHASE_COUNT; i++) {
+      let sum = 0;
+      let max = 0;
+      for (let s = 0; s < count; s++) {
+        const val = this.subHistory[i * HISTORY_LEN + s];
+        sum += val;
+        if (val > max) max = val;
+        this.sortScratch[s] = val;
+      }
+      if (sum > 0) anyData = true;
+      this.sortScratch.subarray(0, count).sort();
+      const p95 = this.sortScratch[Math.min(count - 1, Math.floor(count * 0.95))];
+      const avg = sum / count;
+      const def = PROFILER_SUB_PHASE_DEFS[i];
+      if (def.depth === 1) depth1Sum += avg;
+      subPhases.push({
+        id: def.id,
+        label: def.label,
+        depth: def.depth,
+        avgMs: Math.round(avg * 100) / 100,
+        p95Ms: Math.round(p95 * 100) / 100,
+        maxMs: Math.round(max * 100) / 100,
+        parentPercent: parentAvgMs > 0 ? Math.round((avg / parentAvgMs) * 1000) / 10 : 0,
+      });
+    }
+    if (!anyData) return undefined;
+
+    // Rates per second across the sampled window (falls back to 60 FPS when timestamps are degenerate)
+    let windowSec = count / 60;
+    if (count > 1) {
+      let minT = Infinity;
+      let maxT = -Infinity;
+      for (let s = 0; s < count; s++) {
+        const t = this.frameEndTimes[s];
+        if (t < minT) minT = t;
+        if (t > maxT) maxT = t;
+      }
+      const spanSec = ((maxT - minT) / 1000) * (count / (count - 1));
+      if (Number.isFinite(spanSec) && spanSec > 0.05) windowSec = spanSec;
+    }
+    const counters: ProfilerDistrictBreakdown['counters'] = [];
+    for (let i = 0; i < COUNTER_COUNT; i++) {
+      let sum = 0;
+      let max = 0;
+      for (let s = 0; s < count; s++) {
+        const val = this.counterHistory[i * HISTORY_LEN + s];
+        sum += val;
+        if (val > max) max = val;
+      }
+      counters.push({
+        id: PROFILER_COUNTER_DEFS[i].id,
+        label: PROFILER_COUNTER_DEFS[i].label,
+        perSecond: Math.round((sum / windowSec) * 10) / 10,
+        maxPerFrame: max,
+      });
+    }
+    const gauges: ProfilerDistrictBreakdown['gauges'] = [];
+    for (let i = 0; i < GAUGE_COUNT; i++) {
+      gauges.push({
+        id: PROFILER_GAUGE_DEFS[i].id,
+        label: PROFILER_GAUGE_DEFS[i].label,
+        value: gaugeValues[i],
+      });
+    }
+
+    return {
+      parentAvgMs,
+      unattributedAvgMs: Math.round(Math.max(0, parentAvgMs - depth1Sum) * 100) / 100,
+      subPhases,
+      counters,
+      gauges,
     };
   }
 
@@ -346,6 +463,35 @@ export class PerformanceProfiler {
       lines.push(`${namePad} ${avgPad} ${p95Pad} ${maxPad} ${pctPad}  ${statusIcon}`);
     }
 
+    const bd = snap.districtBreakdown;
+    if (bd) {
+      lines.push('----------------------------------------');
+      lines.push(`ACTIVE DISTRICT LOGIC BREAKDOWN (${bd.parentAvgMs.toFixed(1)}ms avg):`);
+      lines.push('Sub-phase                            Avg    P95    Max  %Parent');
+      const fmtRow = (label: string, avg: number, p95: number, max: number, pct: number) =>
+        `${label.padEnd(34, ' ')} ${`${avg.toFixed(2)}ms`.padStart(7, ' ')} ${`${p95.toFixed(1)}ms`.padStart(
+          6,
+          ' '
+        )} ${`${max.toFixed(1)}ms`.padStart(6, ' ')} ${`${pct.toFixed(1)}%`.padStart(7, ' ')}`;
+      for (const sp of bd.subPhases) {
+        const label = sp.depth === 2 ? `  - ${sp.label}` : sp.label;
+        lines.push(fmtRow(label, sp.avgMs, sp.p95Ms, sp.maxMs, sp.parentPercent));
+      }
+      const unattribPct = bd.parentAvgMs > 0 ? (bd.unattributedAvgMs / bd.parentAvgMs) * 100 : 0;
+      lines.push(
+        `${'(Unattributed glue & autosave)'.padEnd(34, ' ')} ${`${bd.unattributedAvgMs.toFixed(2)}ms`.padStart(
+          7,
+          ' '
+        )} ${'-'.padStart(6, ' ')} ${'-'.padStart(6, ' ')} ${`${unattribPct.toFixed(1)}%`.padStart(7, ' ')}`
+      );
+      lines.push(
+        `Rebuilds/s: ${bd.counters
+          .map((c) => `${c.label} ${c.perSecond.toFixed(1)} (max ${c.maxPerFrame}/f)`)
+          .join(' | ')}`
+      );
+      lines.push(`Gauges: ${bd.gauges.map((g) => `${g.label} ${Math.round(g.value)}`).join(' | ')}`);
+    }
+
     if (snap.recentEvents.length > 0) {
       lines.push('----------------------------------------');
       lines.push('RECENT ACTIONS & TIMED EVENTS:');
@@ -366,6 +512,23 @@ export class PerformanceProfiler {
       lines.push(`- Primary Hotspot: ${top.label} consuming ${top.budgetPercent.toFixed(1)}% of frame budget.`);
     } else {
       lines.push('- Workload distribution is well-balanced across all subsystems.');
+    }
+    if (bd && top && top.id === 'district_gameplay') {
+      // Leaf = depth-2 entries plus depth-1 entries without children
+      let leaf: (typeof bd.subPhases)[number] | null = null;
+      for (let i = 0; i < bd.subPhases.length; i++) {
+        const sp = bd.subPhases[i];
+        const hasChildren = sp.depth === 1 && bd.subPhases[i + 1]?.depth === 2;
+        if (hasChildren) continue;
+        if (!leaf || sp.avgMs > leaf.avgMs) leaf = sp;
+      }
+      if (leaf && leaf.avgMs > 0) {
+        lines.push(
+          `- Top district sub-phase: ${leaf.label} at ${leaf.avgMs.toFixed(2)}ms avg (${leaf.parentPercent.toFixed(
+            1
+          )}% of Active District Logic).`
+        );
+      }
     }
 
     if (snap.bottleneck === 'gpu') {

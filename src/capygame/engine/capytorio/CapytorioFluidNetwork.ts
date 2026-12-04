@@ -16,6 +16,7 @@
  * - Fluid-mixing prevention blocks placements/recipe changes that would merge two distinct
  *   non-empty fluids, and `flushSegment` / `flushMachineFluid` clear fluids on demand.
  */
+import { profCount } from '../gpu/ProfilerHooks';
 
 import {
   CAPYTORIO_FLUID_SPECS,
@@ -914,6 +915,7 @@ export class CapytorioFluidNetwork {
    * Rebuilds all contiguous fluid segments, underground pipe links, and 4-way pipe neighbor bitmasks.
    */
   public rebuild(machines: readonly FluidMachineRef[]): void {
+    profCount('fluid_rebuilds');
     if (this.boxes.length > 0 && this.segments.length > 0) {
       this.syncFluidBoxesToMachines();
     }

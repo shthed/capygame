@@ -1,3 +1,4 @@
+import { profCount } from '../gpu/ProfilerHooks';
 import {
   CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
   CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW,
@@ -320,6 +321,7 @@ export class CapytorioElectricNetwork {
    * whenever poles or machines are added/removed.
    */
   public rebuild(machines: readonly ElectricMachineRef[]): void {
+    profCount('electric_rebuilds');
     this.dirty = false;
     this.revision++;
 

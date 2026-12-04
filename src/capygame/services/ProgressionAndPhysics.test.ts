@@ -117,6 +117,15 @@ import {
 } from '../engine/gpu/FramePerformanceGovernor';
 import { DEFAULT_GPU_PIPELINE_CONFIG } from '../engine/gpu/GpuEngineTypes';
 import { PerformanceProfiler } from '../engine/gpu/PerformanceProfiler';
+import {
+  areProfilerHooksRecording,
+  profCount,
+  profGauge,
+  profResume,
+  profSubEnd,
+  profSubStart,
+  profSuspend,
+} from '../engine/gpu/ProfilerHooks';
 import { PlayStyleManager } from '../engine/PlayStyleManager';
 
 test('Sightline Occlusion Regression: side/ahead objects stay 100% solid; blocking objects uniformly dither to 0.25 ghost visibility and dissolve near lens', () => {
@@ -841,6 +850,89 @@ test('PerformanceProfiler: measures subsystem CPU/GPU times, traces actions, and
   assert.ok(report.includes('MODULE / SUBSYSTEM CPU BREAKDOWN:'));
   assert.ok(report.includes('RECENT ACTIONS & TIMED EVENTS:'));
   assert.ok(report.includes('ANALYSIS INSIGHTS & HOTSPOTS:'));
+  // No Capytorio sub-phases recorded -> breakdown section stays hidden
+  assert.equal(snap.districtBreakdown, undefined);
+  assert.ok(!report.includes('ACTIVE DISTRICT LOGIC BREAKDOWN'));
+});
+
+test('PerformanceProfiler: nested Active District Logic sub-phases, rebuild counters & gauges', () => {
+  const profiler = new PerformanceProfiler(1000);
+  profiler.setEnabled(true);
+  const spin = (ms: number) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      // busy-wait to produce measurable sub-phase time
+    }
+  };
+
+  for (let f = 0; f < 6; f++) {
+    profiler.beginFrame();
+    // Outside the district scope: hooks must be ignored
+    profSubStart('capy_render_sync');
+    spin(0.3);
+    profSubEnd('capy_render_sync');
+    profCount('props_rebuilds', 99);
+
+    profiler.startPhase('district_gameplay');
+    profSubStart('capy_sim_active');
+    profSubStart('capy_sim_machines');
+    spin(1.2);
+    profSubEnd('capy_sim_machines');
+    profSubEnd('capy_sim_active');
+    profSubStart('capy_sim_background');
+    profSuspend();
+    // Suspended engine hooks (background surfaces) must not leak into active-surface sub-phases
+    profSubStart('capy_sim_machines');
+    spin(0.4);
+    profSubEnd('capy_sim_machines');
+    profCount('fluid_rebuilds', 50);
+    profResume();
+    profSubEnd('capy_sim_background');
+    profCount('topology_bumps', 2);
+    profGauge('machines', 518);
+    profiler.endPhase('district_gameplay');
+    profiler.endFrame();
+  }
+
+  const snap = profiler.getTelemetrySnapshot();
+  const bd = snap.districtBreakdown;
+  assert.ok(bd, 'breakdown must be present once district sub-phases ran');
+  const byId = new Map(bd!.subPhases.map((sp) => [sp.id, sp]));
+  const machines = byId.get('capy_sim_machines')!;
+  const active = byId.get('capy_sim_active')!;
+  const background = byId.get('capy_sim_background')!;
+  assert.equal(machines.depth, 2);
+  assert.ok(machines.avgMs >= 1.0 && machines.avgMs < 3.0, `machines avg ${machines.avgMs}`);
+  assert.ok(active.avgMs >= machines.avgMs);
+  assert.ok(background.avgMs >= 0.3);
+  assert.equal(byId.get('capy_render_sync')!.avgMs, 0);
+  assert.ok(bd!.parentAvgMs >= active.avgMs + background.avgMs - 0.05);
+  assert.ok(bd!.unattributedAvgMs >= 0);
+
+  const counters = new Map(bd!.counters.map((c) => [c.id, c]));
+  assert.equal(counters.get('topology_bumps')!.maxPerFrame, 2);
+  assert.ok(counters.get('topology_bumps')!.perSecond > 0);
+  assert.equal(counters.get('props_rebuilds')!.maxPerFrame, 0);
+  assert.equal(counters.get('fluid_rebuilds')!.maxPerFrame, 0);
+  assert.equal(bd!.gauges.find((g) => g.id === 'machines')!.value, 518);
+
+  // Sub-phases are a nested breakdown and never inflate the frame CPU total
+  const district = snap.modules.find((m) => m.id === 'district_gameplay')!;
+  const moduleSum = snap.modules.reduce((acc, m) => acc + m.curMs, 0);
+  assert.ok(Math.abs(snap.totalCpuMs - moduleSum) < 0.1);
+  assert.ok(district.avgMs >= bd!.parentAvgMs - 0.01);
+
+  const report = profiler.formatAnalysisReport();
+  assert.ok(report.includes('ACTIVE DISTRICT LOGIC BREAKDOWN'));
+  assert.ok(report.includes('  - Machine Loop (Belts/Ins/Crafters)'));
+  assert.ok(report.includes('Rebuilds/s: Topology Bumps'));
+  assert.ok(report.includes('Gauges: Machines 518'));
+  assert.ok(report.includes('- Top district sub-phase: Machine Loop (Belts/Ins/Crafters)'));
+
+  profiler.setEnabled(false);
+  // Disabled profiler -> hooks are inert
+  profSubStart('capy_sim_machines');
+  assert.equal(areProfilerHooksRecording(), false);
 });
 
 test('Spaceship Flight Throttle: mousewheel smoothly controls velocity instead of discrete zoom snapping', () => {

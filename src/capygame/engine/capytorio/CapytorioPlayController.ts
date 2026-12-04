@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { profCount, profGauge, profSubEnd, profSubStart } from '../gpu/ProfilerHooks';
 import { CHRONO_VESSEL_ONE_TO_ONE_SCALE } from '../gpu/FramePerformanceGovernor';
 import { ZONE_LOCATIONS } from '../../types';
 import { AudioService } from '../../services/AudioService';
@@ -158,6 +159,8 @@ export class CapytorioPlayController {
   private readonly host: any;
   private tutorialTravelZoomActive: boolean = false;
   private wasTutorialActive: boolean = false;
+  /** Last engine topology revision seen by the profiler (counts rebuild-triggering bumps per frame). */
+  private lastProfiledTopologyRevision = -1;
   private tutorialBuildZoomDist: number = 1.15;
   private readonly tutorialTravelZoomScratch: TutorialTravelZoomResult = {
     nextZoomDist: 1.15,
@@ -3383,6 +3386,7 @@ export class CapytorioPlayController {
   }
 
   public tickCapytorio(dt: number) {
+    profSubStart('capy_hero_camera');
     const zone = ZONE_LOCATIONS.capytorio;
     const prevLx = this.host.heroLocalPos.x;
     const prevLz = this.host.heroLocalPos.z;
@@ -3510,7 +3514,9 @@ export class CapytorioPlayController {
         } else {
           this.host.resetCapyLegs(this.host.heroCapy, dt);
         }
+        profSubStart('capy_tutorial_tick');
         tutorialRunner.tick(dt);
+        profSubEnd('capy_tutorial_tick');
       }
     } else if (this.host.capytorioWalkHomeActive) {
       const hasManualMove = Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04;
@@ -3887,7 +3893,9 @@ export class CapytorioPlayController {
       this.host.coyoteGroundedTimer =
         phys.grounded || phys.inFluid ? 0.14 : Math.max(0, this.host.coyoteGroundedTimer - dt);
       this.host.heroLocalPos.set(phys.wx - zone.x, phys.wy, phys.wz - zone.z);
+      profSubStart('capy_hero_collisions');
       this.host.resolveCapytorioHeroCollisions(zone.x, zone.z, prevLx, prevLz);
+      profSubEnd('capy_hero_collisions');
       this.host.heroVelocity.y = phys.vy;
       if (this.host.isGroundPounding && (phys.grounded || phys.inFluid)) {
         this.host.handleGroundPoundImpact(
@@ -4189,7 +4197,10 @@ export class CapytorioPlayController {
       this.host.heroCapy.rotation.z = 0;
     }
 
-    if (!this.host.capytorioEngine) return;
+    if (!this.host.capytorioEngine) {
+      profSubEnd('capy_hero_camera');
+      return;
+    }
 
     // Keep paste blueprint ghost traveling smoothly with the player as they walk/pan
     const heroMoveDx = this.host.heroLocalPos.x - prevLx;
@@ -4285,11 +4296,24 @@ export class CapytorioPlayController {
         this.host.ufoFlightState.site.padX - CAPYTORIO_WORLD_ORIGIN_X,
         this.host.ufoFlightState.site.padZ - CAPYTORIO_WORLD_ORIGIN_Z
       ) <= 4.5;
+    profSubEnd('capy_hero_camera');
     if (this.host.capytorioUniverse) {
+      // UniverseManager records capy_sim_active / capy_sim_background itself
       this.host.capytorioUniverse.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
     } else {
+      profSubStart('capy_sim_active');
       this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
+      profSubEnd('capy_sim_active');
     }
+    {
+      const topoRev = this.host.capytorioEngine.topologyRevision;
+      if (this.lastProfiledTopologyRevision >= 0 && topoRev > this.lastProfiledTopologyRevision) {
+        profCount('topology_bumps', topoRev - this.lastProfiledTopologyRevision);
+      }
+      this.lastProfiledTopologyRevision = topoRev;
+      profGauge('machines', this.host.capytorioEngine.machines.size);
+    }
+    profSubStart('capy_hero_camera');
     if (isDrivingVehicle) {
       const embarkedAfter = this.host.capytorioEngine.vehicleSystem?.getEmbarkedVehicle() ?? null;
       if (embarkedAfter) {
@@ -4309,21 +4333,25 @@ export class CapytorioPlayController {
     ) {
       // Post-step solid-body re-sync: guarantees zero hero overlap even when fast-moving Sausage Dogs
       // or rolling felled trees contact a stationary Capybara during the factory simulation tick.
+      profSubStart('capy_hero_collisions');
       this.resolveCapytorioHeroCollisions(
         zone.x,
         zone.z,
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z
       );
+      profSubEnd('capy_hero_collisions');
       this.host.heroCapy.position.x = zone.x + this.host.heroLocalPos.x;
       this.host.heroCapy.position.z = zone.z + this.host.heroLocalPos.z;
     }
     this.host.noteCapytorioSimulationStepped(dt);
+    profSubEnd('capy_hero_camera');
     const activeAltitudeRadius =
       this.host.getCapytorioCameraMode() === 'oblique'
         ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
         : 26;
     const capyElapsedSec = this.host.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
+    profSubStart('capy_render_sync');
     const capyRenderer = this.host.ensureCapytorioRenderer();
     capyRenderer?.sync(
       this.host.capytorioEngine,
@@ -4342,11 +4370,14 @@ export class CapytorioPlayController {
       tutorialBeacon ? tutorialBeacon.kind : 'build',
       capyElapsedSec
     );
+    profSubEnd('capy_render_sync');
 
     this.host.capytorioUiAccum += dt;
     if (this.host.capytorioUiAccum >= 0.1) {
       this.host.capytorioUiAccum = 0;
+      profSubStart('capy_ui_snapshot');
       this.host.emitCapytorioSnapshot();
+      profSubEnd('capy_ui_snapshot');
       AudioService.updateCapytorioAmbient(
         this.host.capytorioEngine.machines.size,
         this.host.capytorioEngine.powerEfficiency,

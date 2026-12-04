@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { profCount, profGauge, profSubEnd, profSubStart } from './gpu/ProfilerHooks';
 import {
   CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_SHAPES,
@@ -4881,6 +4882,7 @@ export class Capytorio3DRenderer {
     stepCapytorioAdaptiveLod(this.adaptiveLod, dt);
 
     // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory) + drifting clouds
+    profSubStart('capy_sync_surface');
     this.planetarySurfaceLayer.sync(
       engine,
       camX,
@@ -4890,8 +4892,10 @@ export class Capytorio3DRenderer {
       lod,
       this.adaptiveLod.qualityTier <= 1
     );
+    profSubEnd('capy_sync_surface');
 
     // 1c. 3D copper catenary wires, pole supply-area overlays & pulsing No-Power icons
+    profSubStart('capy_sync_wires_pipes');
     const showPowerWires = altitudeRadius <= 340;
     this.powerWireRenderer.root.visible = showPowerWires;
     if (showPowerWires) {
@@ -4904,6 +4908,7 @@ export class Capytorio3DRenderer {
     if (showFluidPipes) {
       this.fluidPipeRenderer.sync(engine, camX, camZ, 340, timeSec);
     }
+    profSubEnd('capy_sync_wires_pipes');
 
     // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots
     const botNet = engine.botNetwork;
@@ -4991,6 +4996,7 @@ export class Capytorio3DRenderer {
       (gGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 
+    profSubStart('capy_sync_terrain_props');
     // Close-range tile-exact 128x128 3D groundDeck & animated waterDeck (10 m - 340 m),
     // seamlessly handing off to Ring 0's 1-tile-per-pixel GPU clipmap right underneath.
     // waterDeck relies on groundDeck's depth buffer to mask tucked dry-land vertices (-8 m),
@@ -5031,6 +5037,7 @@ export class Capytorio3DRenderer {
         lodStep !== this.lastDeckLodStep ||
         curMapGenRev !== this.lastDeckMapGenRev
       ) {
+        profCount('deck_rebuilds');
         this.rebuildTerrainDeckGeometry(snapGx, snapGz, lodStep);
       }
 
@@ -5087,6 +5094,7 @@ export class Capytorio3DRenderer {
       Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005;
 
     if (terrainDirty) {
+      profCount('props_rebuilds');
       this.lastTerrainCenterGx = centerGx;
       this.lastTerrainCenterGz = centerGz;
       this.lastTerrainRadius = terrainTileRadius;
@@ -5371,6 +5379,7 @@ export class Capytorio3DRenderer {
       this.fallenTreeCanopyInstanced.count = 0;
       this.fallenTreeOrangeInstanced.count = 0;
     }
+    profSubEnd('capy_sync_terrain_props');
 
     // Pulse shared active emissive materials & animate Drop-Pod Beacon once per frame (zero allocations)
     this.matGeneratorFireboxActive.emissiveIntensity = 1.55 + Math.sin(timeSec * 8.0) * 0.35;
@@ -5384,6 +5393,7 @@ export class Capytorio3DRenderer {
     }
 
     // 3. Synchronize belt chevron UV scroll strictly 1:1 with CapytorioFactoryEngine.beltScrollPhase
+    profSubStart('capy_sync_machines');
     this.lastBeltScrollPhase = engine.beltScrollPhase;
     for (let t = 0; t < this.beltTrackTextures.length; t++) {
       const tex = this.beltTrackTextures[t];
@@ -5430,6 +5440,7 @@ export class Capytorio3DRenderer {
           Math.abs(subPixelShrink - this.lastBeltSubPixel) > 0.004));
     const beltVisibleMeters = maxVisibleMeters + CAPYTORIO_TILE_SIZE * 4;
     if (beltsDirty) {
+      profCount('belt_rebuilds');
       this.lastUseDetailedBelts = useDetailedBelts;
       this.lastBeltTopoRev = engine.topologyRevision;
       this.lastBeltCamX = camX;
@@ -5449,6 +5460,7 @@ export class Capytorio3DRenderer {
           Math.abs(subPixelShrink - this.lastProxyScale) > 0.015));
 
     if (proxyDirty) {
+      profCount('proxy_rebuilds');
       this.lastProxyMachinesOn = useProxyMachines;
       this.lastProxyBeltsOn = useProxyBelts;
       this.lastProxyTopoRev = engine.topologyRevision;
@@ -6191,7 +6203,10 @@ export class Capytorio3DRenderer {
       }
     }
 
+    profSubEnd('capy_sync_machines');
+
     // Sync attached Milestone 2 sub-renderers BEFORE flushing shared itemInstancedByShape GPU buffers
+    profSubStart('capy_sync_rail_dogs');
     if (this.sausageDogRenderer) {
       this.sausageDogRenderer.sync(
         engine.sausageDogSystem,
@@ -6238,15 +6253,21 @@ export class Capytorio3DRenderer {
       );
     }
 
+    profSubEnd('capy_sync_rail_dogs');
+
+    let itemsDrawn = 0;
     for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
       const shape = CAPYTORIO_ITEM_SHAPES[sIdx];
       const inst = this.itemInstancedByShape[shape];
       inst.count = _shapeCounts[shape];
+      itemsDrawn += inst.count;
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     }
+    profGauge('belt_items_drawn', itemsDrawn);
 
     // 4. Update Cursor Hover Tile, Selection Highlights & Multi-Building Paste Ghost
+    profSubStart('capy_sync_cursor');
     const showCursorAndRing = altitudeRadius <= 650;
     const isPasteMode = engine.clipboardToolState === 'paste' && engine.clipboard !== null && engine.clipboard.entries.length > 0;
     const isSelectMode =
@@ -6604,6 +6625,7 @@ export class Capytorio3DRenderer {
     } else {
       this.inspectRingMesh.visible = false;
     }
+    profSubEnd('capy_sync_cursor');
   }
 
   /**
