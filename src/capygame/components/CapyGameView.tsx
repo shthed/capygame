@@ -4851,7 +4851,12 @@ export const CapyGameView: React.FC = () => {
   };
 
   useEffect(() => {
-    if (starterTutorialSnap?.status !== 'running') return;
+    if (
+      starterTutorialSnap?.status !== 'running' &&
+      starterTutorialSnap?.status !== 'paused_by_distance'
+    ) {
+      return;
+    }
     if (
       capytorioDrawerTab !== 'none' ||
       isPediaOpen ||
@@ -6372,7 +6377,7 @@ export const CapyGameView: React.FC = () => {
               data-cosmic-stage={cosmicStage}
               data-expanded={isInfographicExpanded ? 'true' : 'false'}
               className={`pointer-events-auto min-w-0 max-w-full sm:max-w-[360px] lg:max-w-[440px] overflow-hidden items-center justify-center ${
-                !toastText && (isCapytorioGame || !isAdvancedMode)
+                isCapytorioGame || (!toastText && !isAdvancedMode)
                   ? 'hidden'
                   : !toastText && (universeScale.active || isForestGames)
                     ? 'hidden md:flex'
@@ -6466,6 +6471,22 @@ export const CapyGameView: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* CAPYTORIO TOAST: Positioned cleanly below the top-left Undo/Redo/Planet controls */}
+        {isCapytorioGame && toastText && (
+          <div
+            data-testid="capytorio-toast"
+            role="status"
+            aria-live="polite"
+            className={`fixed left-[calc(0.5rem+var(--sal))] z-40 pointer-events-none max-w-[min(320px,calc(100vw-1rem))] ${
+              isTopBarVisible ? 'top-[calc(84px+var(--sat))]' : 'top-[calc(44px+var(--sat))]'
+            }`}
+          >
+            <div className="px-2.5 py-1 rounded-md bg-zinc-950/92 backdrop-blur-md border border-white/15 shadow-lg font-mono text-[10px] text-sky-300 truncate">
+              {toastText}
+            </div>
+          </div>
+        )}
 
         {/* RIGHT FLOATING PILL CLUSTER: Always Visible in One Consistent Style */}
         <div

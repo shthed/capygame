@@ -1824,6 +1824,40 @@ test('CapytorioCoalPowerTutorialRunner: runs out long straight Water pipe runs r
   }
 });
 
+test('CapytorioCoalPowerTutorialRunner: pauseByDistance keeps target beacon visible, resumes cleanly, and supports manual override', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    assert.equal(runner.start().status, 'running');
+    runner.setSpeed(4);
+    for (let i = 0; i < 60 && !runner.getTargetBeacon(); i++) {
+      runner.tick(0.05);
+    }
+
+    runner.pauseByDistance();
+    assert.equal(runner.getStatus(), 'paused_by_distance');
+    assert.ok(
+      runner.getTargetBeacon() !== null,
+      'Coal Power tutorial beacon must remain visible while paused_by_distance'
+    );
+
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+
+    runner.pauseByDistance();
+    runner.pauseByManualInput();
+    assert.equal(runner.getStatus(), 'paused_by_input');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

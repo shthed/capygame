@@ -203,6 +203,7 @@ export type StarterTutorialStatus =
   | 'running'
   | 'paused'
   | 'paused_by_input'
+  | 'paused_by_distance'
   | 'completed'
   | 'blocked';
 
@@ -265,7 +266,16 @@ export {
   TUTORIAL_BUILD_ZOOM_MIN_DIST,
   TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
   TUTORIAL_TRAVEL_ZOOM_TRIGGER_M,
+  TUTORIAL_PROXIMITY_PAUSE_DIST_M,
+  TUTORIAL_PROXIMITY_RESUME_DIST_M,
+  TUTORIAL_IDLE_RESUME_DELAY_SEC,
+  TUTORIAL_NEARBY_IDLE_HANDOFF_SEC,
+  createTutorialInteractiveProximityState,
+  resetTutorialInteractiveProximityState,
+  stepTutorialInteractiveProximity,
   stepTutorialTravelZoomAndWalkSpeed,
+  type TutorialInteractiveProximityState,
+  type TutorialInteractiveStepAction,
   type TutorialTravelZoomResult,
 } from '../UfoFlightSequence';
 
@@ -292,6 +302,7 @@ export interface CapytorioAutopilotRunner {
   tick(dtSeconds: number): StarterTutorialSnapshot | void;
   pause(): void;
   pauseByManualInput(): void;
+  pauseByDistance(): void;
   resume(): void;
   setSpeed(speed: StarterTutorialSpeed): void;
   stop(): void;
@@ -602,15 +613,28 @@ export class CapytorioStarterTutorialRunner {
 
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
-    if (this.status === 'running') {
+    if (this.status === 'running' || this.status === 'paused_by_distance') {
       this.setStatus('paused_by_input');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
     }
   }
 
+  public pauseByDistance(): void {
+    this.engine.commitHistoryBatch();
+    if (this.status === 'running') {
+      this.setStatus('paused_by_distance');
+      this.hasWalkTarget = false;
+      this.emitSnapshotNow();
+    }
+  }
+
   public resume(): void {
-    if (this.status === 'paused' || this.status === 'paused_by_input') {
+    if (
+      this.status === 'paused' ||
+      this.status === 'paused_by_input' ||
+      this.status === 'paused_by_distance'
+    ) {
       this.setStatus('running');
       this.emitSnapshotNow();
     }
@@ -759,7 +783,10 @@ export class CapytorioStarterTutorialRunner {
   }
 
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
-    return this.status === 'running' || this.status === 'paused' || this.status === 'paused_by_input'
+    return this.status === 'running' ||
+      this.status === 'paused' ||
+      this.status === 'paused_by_input' ||
+      this.status === 'paused_by_distance'
       ? this.targetBeacon
       : null;
   }

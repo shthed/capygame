@@ -1496,3 +1496,118 @@ export function stepUfoFlightSequence(
   }
   return out;
 }
+
+/** Distance from the active tutorial action (meters) beyond which walking away auto-pauses the tutorial. */
+export const TUTORIAL_PROXIMITY_PAUSE_DIST_M = 35;
+/** Hysteresis return radius (meters) within which stopping idle automatically resumes a distance-paused tutorial. */
+export const TUTORIAL_PROXIMITY_RESUME_DIST_M = 28;
+/** Idle duration (seconds) back near the active action before auto-resuming from a distance pause. */
+export const TUTORIAL_IDLE_RESUME_DELAY_SEC = 1.0;
+/** Brief idle handoff delay (seconds) after local manual roaming before autopilot resumes steering the hero. */
+export const TUTORIAL_NEARBY_IDLE_HANDOFF_SEC = 0.65;
+
+export interface TutorialInteractiveProximityState {
+  playerManualRoaming: boolean;
+  idleSec: number;
+}
+
+export type TutorialInteractiveStepAction =
+  | 'inactive'
+  | 'autopilot'
+  | 'manual_move_while_running'
+  | 'manual_idle_while_running'
+  | 'pause_manual'
+  | 'pause_distance'
+  | 'paused_distance_wait'
+  | 'auto_resume';
+
+export function createTutorialInteractiveProximityState(): TutorialInteractiveProximityState {
+  return {
+    playerManualRoaming: false,
+    idleSec: 0,
+  };
+}
+
+export function resetTutorialInteractiveProximityState(
+  state: TutorialInteractiveProximityState
+): void {
+  state.playerManualRoaming = false;
+  state.idleSec = 0;
+}
+
+/**
+ * Pure zero-allocation proximity & idle handoff controller for interactive Capytorio tutorials.
+ * Lets players freely walk around and inspect nearby machines while the tutorial runs,
+ * auto-pauses when they wander too far (> 35 m) from the current action, and automatically
+ * resumes once they return within 28 m and remain idle for 1.0 s.
+ */
+export function stepTutorialInteractiveProximity(
+  state: TutorialInteractiveProximityState,
+  status: string,
+  hasManualMove: boolean,
+  isAirborneOrUfo: boolean,
+  distToActionM: number,
+  dtSec: number
+): TutorialInteractiveStepAction {
+  const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(0.25, dtSec) : 0;
+  const safeDist = Number.isFinite(distToActionM) && distToActionM >= 0 ? distToActionM : 0;
+
+  if (status === 'running') {
+    if (isAirborneOrUfo) {
+      state.playerManualRoaming = false;
+      state.idleSec = 0;
+      return 'pause_manual';
+    }
+    if (hasManualMove) {
+      state.playerManualRoaming = true;
+      state.idleSec = 0;
+      if (safeDist > TUTORIAL_PROXIMITY_PAUSE_DIST_M) {
+        return 'pause_distance';
+      }
+      return 'manual_move_while_running';
+    }
+    if (state.playerManualRoaming) {
+      if (safeDist > TUTORIAL_PROXIMITY_PAUSE_DIST_M) {
+        state.idleSec = 0;
+        return 'pause_distance';
+      }
+      state.idleSec += safeDt;
+      if (state.idleSec < TUTORIAL_NEARBY_IDLE_HANDOFF_SEC) {
+        return 'manual_idle_while_running';
+      }
+      state.playerManualRoaming = false;
+      state.idleSec = 0;
+      return 'autopilot';
+    }
+    return 'autopilot';
+  }
+
+  if (status === 'paused_by_distance') {
+    if (isAirborneOrUfo) {
+      state.playerManualRoaming = false;
+      state.idleSec = 0;
+      return 'pause_manual';
+    }
+    if (hasManualMove) {
+      state.playerManualRoaming = true;
+      state.idleSec = 0;
+      return 'paused_distance_wait';
+    }
+    if (safeDist <= TUTORIAL_PROXIMITY_RESUME_DIST_M) {
+      state.idleSec += safeDt;
+      if (state.idleSec >= TUTORIAL_IDLE_RESUME_DELAY_SEC) {
+        state.playerManualRoaming = false;
+        state.idleSec = 0;
+        return 'auto_resume';
+      }
+    } else {
+      state.idleSec = 0;
+    }
+    return 'paused_distance_wait';
+  }
+
+  state.playerManualRoaming = false;
+  state.idleSec = 0;
+  return 'inactive';
+}
+

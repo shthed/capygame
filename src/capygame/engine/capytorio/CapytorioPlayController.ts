@@ -10,9 +10,13 @@ import {
   TUTORIAL_BUILD_ZOOM_MIN_DIST,
   computeCapytorioWalkSpeedForAltitude,
   computeTutorialAutopilotWalkSpeed,
+  createTutorialInteractiveProximityState,
+  resetTutorialInteractiveProximityState,
   resolveCapytorioWalkHomeTarget,
   setParkedOnGroundImmediate,
+  stepTutorialInteractiveProximity,
   stepTutorialTravelZoomAndWalkSpeed,
+  type TutorialInteractiveProximityState,
   type TutorialTravelZoomResult,
 } from '../UfoFlightSequence';
 import {
@@ -167,6 +171,8 @@ export class CapytorioPlayController {
     walkSpeedMetersPerSec: 11.5,
     travelZoomActive: false,
   };
+  private readonly tutorialProximityState: TutorialInteractiveProximityState =
+    createTutorialInteractiveProximityState();
   private railPlannerAnchor: { gx: number; gz: number; dir16: number; elevated: boolean } | null = null;
   private railGhostModeEnabled: boolean = false;
   private activeSmartRailDragOrigin: {
@@ -457,10 +463,13 @@ export class CapytorioPlayController {
         out.x = this.host.heroLocalPos.x;
         out.z = this.host.heroLocalPos.z;
       },
-      setSelectedTool: (toolId: string) => {
+      setSelectedTool: (_toolId: string) => {
         if (!this.host.capytorioEngine) return;
-        this.host.capytorioEngine.selectedTool = toolId;
-        this.host.emitCapytorioSnapshot();
+        // Always keep Inspect active during tutorials so players can freely inspect buildings & tiles
+        if (this.host.capytorioEngine.selectedTool !== 'inspect') {
+          this.host.capytorioEngine.selectedTool = 'inspect';
+          this.host.emitCapytorioSnapshot();
+        }
       },
       onHandMineStrike: () => {
         AudioService.playCapytorioMine('ore');
@@ -511,7 +520,9 @@ export class CapytorioPlayController {
     this.host.moveInput.x = 0;
     this.host.moveInput.z = 0;
     this.host.pointerTargetX = null;
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
     engine.clearInspection();
+    this.ensureTutorialInspectToolActive();
     this.host.capytorioStarterTutorial = runner;
     const snap = runner.start();
     if (isCoalPower && snap.status === 'blocked') {
@@ -525,12 +536,44 @@ export class CapytorioPlayController {
     return snap;
   }
 
+  private isTutorialInteractiveActive(): boolean {
+    const runner = this.host.capytorioStarterTutorial;
+    if (!runner) return false;
+    const st = runner.getStatus();
+    return st === 'running' || st === 'paused_by_distance';
+  }
+
+  private ensureTutorialInspectToolActive(): void {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return;
+    let changed = false;
+    if (engine.selectedTool !== 'inspect') {
+      engine.selectedTool = 'inspect';
+      changed = true;
+    }
+    if (engine.clipboardToolState !== 'off') {
+      engine.clipboardToolState = 'off';
+      engine.previewSelectedKeys.clear();
+      changed = true;
+    }
+    if (this.railPlannerAnchor || engine.activeRailPlannerPreview) {
+      this.setRailPlannerAnchor(null);
+      engine.activeRailPlannerPreview = null;
+      changed = true;
+    }
+    if (changed) {
+      this.host.emitCapytorioSnapshot();
+    }
+  }
+
   public pauseCapytorioStarterTutorial(): void {
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
     this.host.capytorioStarterTutorial?.pause();
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
   }
 
   public pauseCapytorioStarterTutorialByInput(): void {
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
     this.host.capytorioStarterTutorial?.pauseByManualInput();
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
   }
@@ -538,6 +581,8 @@ export class CapytorioPlayController {
   public resumeCapytorioStarterTutorial(): void {
     if (!this.host.capytorioStarterTutorial) return;
     this.host.capytorioWalkHomeActive = false;
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
+    this.ensureTutorialInspectToolActive();
     this.host.capytorioStarterTutorial.resume();
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(
       this.host.capytorioStarterTutorial.isRunning()
@@ -549,6 +594,7 @@ export class CapytorioPlayController {
   }
 
   public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
     this.host.capytorioStarterTutorialStartSeq++;
     const hadActive =
       this.host.capytorioStarterTutorial !== null &&
@@ -1422,6 +1468,18 @@ export class CapytorioPlayController {
         this.host.capytorioEngine.inspectedTile.gx === gx &&
         this.host.capytorioEngine.inspectedTile.gz === gz;
 
+      // Pure Inspect tool (and active interactive tutorials) always inspect without mining or pausing
+      if (activeTool === 'inspect' || this.isTutorialInteractiveActive()) {
+        const info = this.host.capytorioEngine.inspectTileAt(gx, gz);
+        AudioService.playCapytorioUiClick('tool');
+        this.host.emitCapytorioSnapshot();
+        return {
+          ok: true,
+          inspected: true,
+          message: `Inspecting ${info.title}`,
+        };
+      }
+
       // Trees: first tap inspects so players can inspect flora without accidentally destroying it;
       // second tap on the already-inspected tree (or pressing [E] / Chop button) harvests it.
       if (this.host.capytorioEngine.hasTreeAt(gx, gz) && !alreadyInspectingThisTile) {
@@ -1763,6 +1821,14 @@ export class CapytorioPlayController {
 
   public setCapytorioTool(tool: string, promoteToRecent: boolean = false): void {
     if (!this.host.capytorioEngine) return;
+    if (this.isTutorialInteractiveActive() && tool !== 'inspect') {
+      this.ensureTutorialInspectToolActive();
+      AudioService.playCapytorioUiClick('tool');
+      this.host.callbacks.onModeNotification?.(
+        'Inspect tool stays active during tutorial · Pause or Take Over to build'
+      );
+      return;
+    }
     if (tool !== 'rail') {
       this.setRailPlannerAnchor(null);
       this.host.capytorioEngine.activeRailPlannerPreview = null;
@@ -3549,7 +3615,11 @@ export class CapytorioPlayController {
       equipmentWalkMult;
 
     const tutorialRunner = this.host.capytorioStarterTutorial;
-    const tutorialActive = tutorialRunner !== null && tutorialRunner.isRunning();
+    const tutorialStatus = tutorialRunner ? tutorialRunner.getStatus() : 'idle';
+    const tutorialActive = tutorialRunner !== null && tutorialStatus === 'running';
+    const tutorialDistancePaused =
+      tutorialRunner !== null && tutorialStatus === 'paused_by_distance';
+    const tutorialInteractive = tutorialActive || tutorialDistancePaused;
     const tutorialSimSpeed = tutorialActive ? tutorialRunner.getSpeed() : 1;
 
     if (this.host.capytorioEngine) {
@@ -3558,6 +3628,9 @@ export class CapytorioPlayController {
         this.host.heroLocalPos.z
       );
       this.host.capytorioEngine.sausageDogSystem?.setAutopilotTutorialActive(tutorialActive);
+      if (tutorialInteractive) {
+        this.ensureTutorialInspectToolActive();
+      }
     }
 
     const embarkedVehicleBeforeStep =
@@ -3592,15 +3665,70 @@ export class CapytorioPlayController {
     } else if (this.host.heroTunnelTransit.active) {
       // Underground belt transit drives heroLocalPos smoothly at exact item speed below
       this.host.resetCapyLegs(this.host.heroCapy, dt);
-    } else if (tutorialActive) {
+    } else if (tutorialInteractive && tutorialRunner) {
       const hasManualMove = Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04;
-      if (hasManualMove || this.host.ufoFlightState.phase !== 'parked_on_ground') {
+      const isAirborneOrUfo = this.host.ufoFlightState.phase !== 'parked_on_ground';
+      const beacon = tutorialRunner.getTargetBeacon();
+      const walkTarget = tutorialRunner.getWalkTarget();
+      let distToActionM = 0;
+      if (beacon) {
+        distToActionM = Math.hypot(
+          beacon.gx * CAPYTORIO_TILE_SIZE - this.host.heroLocalPos.x,
+          beacon.gz * CAPYTORIO_TILE_SIZE - this.host.heroLocalPos.z
+        );
+      } else if (walkTarget) {
+        distToActionM = Math.hypot(
+          walkTarget.localX - this.host.heroLocalPos.x,
+          walkTarget.localZ - this.host.heroLocalPos.z
+        );
+      }
+
+      const proximityAction = stepTutorialInteractiveProximity(
+        this.tutorialProximityState,
+        tutorialStatus,
+        hasManualMove,
+        isAirborneOrUfo,
+        distToActionM,
+        dt
+      );
+
+      if (proximityAction === 'pause_manual') {
         this.tutorialTravelZoomActive = false;
         tutorialRunner.pauseByManualInput();
         this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+      } else if (proximityAction === 'pause_distance') {
+        this.tutorialTravelZoomActive = false;
+        tutorialRunner.pauseByDistance();
+        this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+        this.host.callbacks.onModeNotification?.(
+          'Tutorial paused · Return near the pulsing beacon to auto-resume'
+        );
+      } else if (proximityAction === 'paused_distance_wait') {
+        this.tutorialTravelZoomActive = false;
+        this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+      } else if (proximityAction === 'auto_resume') {
+        this.host.capytorioWalkHomeActive = false;
+        this.ensureTutorialInspectToolActive();
+        tutorialRunner.resume();
+        this.host.resetCapyLegs(this.host.heroCapy, dt);
+        this.host.callbacks.onModeNotification?.('Tutorial resumed');
+      } else if (proximityAction === 'manual_move_while_running') {
+        // Player is moving freely around the active tutorial area to look & inspect
+        this.tutorialTravelZoomActive = false;
+        this.host.capytorioWalkHomeActive = false;
+        this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+        profSubStart('capy_tutorial_tick');
+        tutorialRunner.tick(dt);
+        profSubEnd('capy_tutorial_tick');
+      } else if (proximityAction === 'manual_idle_while_running') {
+        // Short breather after stopping nearby so player can comfortably tap/inspect
+        this.tutorialTravelZoomActive = false;
+        this.host.resetCapyLegs(this.host.heroCapy, dt);
+        profSubStart('capy_tutorial_tick');
+        tutorialRunner.tick(dt);
+        profSubEnd('capy_tutorial_tick');
       } else {
         this.host.capytorioWalkHomeActive = false;
-        const walkTarget = tutorialRunner.getWalkTarget();
         const isOblique = this.host.getCapytorioCameraMode() === 'oblique';
         let dx = 0;
         let dz = 0;

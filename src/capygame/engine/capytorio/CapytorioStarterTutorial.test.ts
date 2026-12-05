@@ -2231,6 +2231,41 @@ test('CapytorioStarterTutorialPlanner: routed belts never cut in front of Iron o
   }
 });
 
+test('CapytorioStarterTutorialRunner: pauseByDistance keeps target beacon visible, resumes cleanly, and upgrades to paused_by_input on manual override', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    assert.equal(runner.start().status, 'running');
+    runner.setSpeed(4);
+    for (let i = 0; i < 60 && !runner.getTargetBeacon(); i++) {
+      runner.tick(0.05);
+    }
+
+    runner.pauseByDistance();
+    assert.equal(runner.getStatus(), 'paused_by_distance');
+    assert.ok(
+      runner.getTargetBeacon() !== null,
+      'Target beacon must remain visible while paused_by_distance so the player sees where to return'
+    );
+
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+
+    runner.pauseByDistance();
+    assert.equal(runner.getStatus(), 'paused_by_distance');
+    runner.pauseByManualInput();
+    assert.equal(runner.getStatus(), 'paused_by_input');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

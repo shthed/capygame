@@ -47,7 +47,10 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   if (snapshot.status === 'idle') return null;
 
   const isRunning = snapshot.status === 'running';
-  const isPaused = snapshot.status === 'paused' || snapshot.status === 'paused_by_input';
+  const isPaused =
+    snapshot.status === 'paused' ||
+    snapshot.status === 'paused_by_input' ||
+    snapshot.status === 'paused_by_distance';
   const isCompleted = snapshot.status === 'completed';
   const isBlocked = snapshot.status === 'blocked';
   const pct = Math.round(Math.max(0, Math.min(1, snapshot.progress01)) * 100);
@@ -57,11 +60,13 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
     ? 'Complete'
     : isBlocked
       ? 'Paused · Map Issue'
-      : snapshot.status === 'paused_by_input'
-        ? 'Paused · Manual Control'
-        : isPaused
-          ? 'Paused'
-          : 'Autopilot';
+      : snapshot.status === 'paused_by_distance'
+        ? 'Paused · Return to Resume'
+        : snapshot.status === 'paused_by_input'
+          ? 'Paused · Manual Control'
+          : isPaused
+            ? 'Paused'
+            : 'Autopilot';
 
   const isCoalPower = snapshot.tutorialId === 'coal_power';
   const coalTel = snapshot.coalPower ?? null;

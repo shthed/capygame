@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.63.1] - 2026-12-04
+
+- Repositioned Capytorio action toasts (such as `"Undid: ..."`) directly beneath the top-left Undo/Redo bar so they never obscure Undo, Redo, or Planet controls on narrow mobile screens. *(Est. ~1h by hand / ~5m AI)*
+- Improved Capytorio tutorial interactivity by keeping the Inspect tool active throughout running tutorials, letting players walk around and inspect machines near the active step without interrupting autopilot, auto-pausing if the player walks too far away (`> 35 m`), and auto-resuming once they return near the target beacon and settle idle. *(Est. ~4h by hand / ~15m AI)*
+
 ## [1.63.0] - 2026-12-04
 
 - Decoupled Capytorio factory simulation (fixed 60 UPS with an adaptive frame-yield scheduler and off-thread background planet worker) from 60 FPS rendering so megabases stay visually smooth while reporting live FPS, UPS, tick time, sleeping entity share, and belt transport lines in the HUD and Performance Log. *(Est. ~3d by hand / ~50m AI)*

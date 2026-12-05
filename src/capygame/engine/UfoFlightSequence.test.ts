@@ -54,8 +54,15 @@ import {
   resolveCapytorioWalkHomeTarget,
   resolveRapidUniverseDescentStartLog,
   resolveSmoothDescentStartLog,
+  TUTORIAL_IDLE_RESUME_DELAY_SEC,
+  TUTORIAL_NEARBY_IDLE_HANDOFF_SEC,
+  TUTORIAL_PROXIMITY_PAUSE_DIST_M,
+  TUTORIAL_PROXIMITY_RESUME_DIST_M,
+  createTutorialInteractiveProximityState,
+  resetTutorialInteractiveProximityState,
   setParkedOnGroundImmediate,
   stepAirFlightKinematics,
+  stepTutorialInteractiveProximity,
   stepUfoFlightSequence,
 } from './UfoFlightSequence.ts';
 import {
@@ -1996,6 +2003,166 @@ test('5-planet CapySol specs, 3-phase interplanetary UFO flight transfer & press
     peakDragVulcanus > peakDragAquilo * 3.0,
     `Dense Vulcanus (4000 hPa) must exert much stronger aerobraking drag than thin Aquilo (300 hPa): vulcanus=${peakDragVulcanus.toFixed(3)}, aquilo=${peakDragAquilo.toFixed(3)}`
   );
+});
+
+test('tutorial interactive proximity allows nearby roaming, auto-pauses when walking too far, and auto-resumes when returning and staying idle', () => {
+  const state = createTutorialInteractiveProximityState();
+
+  // 1. No manual input while running -> autopilot
+  assert.equal(
+    stepTutorialInteractiveProximity(state, 'running', false, false, 6, 0.05),
+    'autopilot'
+  );
+
+  // 2. Manual movement within pause radius keeps tutorial running
+  assert.equal(
+    stepTutorialInteractiveProximity(state, 'running', true, false, 12, 0.05),
+    'manual_move_while_running'
+  );
+  assert.equal(state.playerManualRoaming, true);
+
+  // 3. Releasing movement nearby holds briefly before handing walking back to autopilot
+  assert.equal(
+    stepTutorialInteractiveProximity(
+      state,
+      'running',
+      false,
+      false,
+      12,
+      0.2
+    ),
+    'manual_idle_while_running'
+  );
+  let handoffAction = 'manual_idle_while_running';
+  for (let i = 0; i < 6 && handoffAction !== 'autopilot'; i++) {
+    handoffAction = stepTutorialInteractiveProximity(
+      state,
+      'running',
+      false,
+      false,
+      12,
+      0.2
+    );
+  }
+  assert.equal(handoffAction, 'autopilot');
+  assert.equal(state.playerManualRoaming, false);
+
+  // 4. Walking past TUTORIAL_PROXIMITY_PAUSE_DIST_M triggers pause_distance
+  assert.equal(
+    stepTutorialInteractiveProximity(
+      state,
+      'running',
+      true,
+      false,
+      TUTORIAL_PROXIMITY_PAUSE_DIST_M + 2,
+      0.05
+    ),
+    'pause_distance'
+  );
+
+  // 5. While paused_by_distance and still outside resume radius, staying idle never resumes
+  for (let i = 0; i < 40; i++) {
+    assert.equal(
+      stepTutorialInteractiveProximity(
+        state,
+        'paused_by_distance',
+        false,
+        false,
+        TUTORIAL_PROXIMITY_RESUME_DIST_M + 1.5,
+        0.1
+      ),
+      'paused_distance_wait'
+    );
+  }
+  assert.equal(state.idleSec, 0);
+
+  // 6. Walking back inside resume radius resets idle timer while actively moving
+  assert.equal(
+    stepTutorialInteractiveProximity(
+      state,
+      'paused_by_distance',
+      true,
+      false,
+      TUTORIAL_PROXIMITY_RESUME_DIST_M - 4,
+      0.2
+    ),
+    'paused_distance_wait'
+  );
+  assert.equal(state.idleSec, 0);
+
+  // 7. Staying idle inside resume radius waits for TUTORIAL_IDLE_RESUME_DELAY_SEC then auto-resumes
+  assert.equal(
+    stepTutorialInteractiveProximity(
+      state,
+      'paused_by_distance',
+      false,
+      false,
+      TUTORIAL_PROXIMITY_RESUME_DIST_M - 4,
+      0.2
+    ),
+    'paused_distance_wait'
+  );
+  let resumed = false;
+  const maxIdleSteps = Math.ceil(TUTORIAL_IDLE_RESUME_DELAY_SEC / 0.2) + 2;
+  for (let i = 0; i < maxIdleSteps; i++) {
+    const act = stepTutorialInteractiveProximity(
+      state,
+      'paused_by_distance',
+      false,
+      false,
+      TUTORIAL_PROXIMITY_RESUME_DIST_M - 4,
+      0.2
+    );
+    if (act === 'auto_resume') {
+      resumed = true;
+      break;
+    }
+  }
+  assert.equal(resumed, true, 'Returning within resume radius and staying idle must auto-resume');
+
+  // 8. Flying UFO while running triggers manual pause
+  assert.equal(
+    stepTutorialInteractiveProximity(state, 'running', false, true, 4, 0.05),
+    'pause_manual'
+  );
+
+  // 9. Explicitly paused or paused_by_input stays inactive and never auto-resumes
+  resetTutorialInteractiveProximityState(state);
+  assert.equal(
+    stepTutorialInteractiveProximity(state, 'paused', false, false, 2, 0.25),
+    'inactive'
+  );
+  assert.equal(
+    stepTutorialInteractiveProximity(state, 'paused_by_input', false, false, 2, 0.25),
+    'inactive'
+  );
+  assert.ok(TUTORIAL_NEARBY_IDLE_HANDOFF_SEC > 0);
+});
+
+test('Capytorio Undo toast sits cleanly below top-left Undo/Redo bar and tutorials enforce live Inspect tool', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const viewSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /data-testid="capytorio-toast"/);
+  assert.match(viewSrc, /isTopBarVisible \? 'top-\[calc\(84px\+var\(--sat\)\)\]' : 'top-\[calc\(44px\+var\(--sat\)\)\]'/);
+  assert.match(viewSrc, /data-testid="cosmic-hud"[\s\S]{0,400}isCapytorioGame \|\| \(!toastText && !isAdvancedMode\)[\s\S]{0,60}\? 'hidden'/);
+
+  const directorSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapytorioTutorialDirectorBar.tsx'),
+    'utf8'
+  );
+  assert.match(directorSrc, /snapshot\.status === 'paused_by_distance'/);
+  assert.match(directorSrc, /Paused · Return to Resume/);
+
+  const controllerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    'utf8'
+  );
+  assert.match(controllerSrc, /ensureTutorialInspectToolActive/);
+  assert.match(controllerSrc, /stepTutorialInteractiveProximity\(/);
+  assert.match(controllerSrc, /pauseByDistance\(\)/);
 });
 
 

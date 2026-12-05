@@ -251,15 +251,28 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
-    if (this.status === 'running') {
+    if (this.status === 'running' || this.status === 'paused_by_distance') {
       this.setStatus('paused_by_input');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
   }
 
+  public pauseByDistance(): void {
+    this.engine.commitHistoryBatch();
+    if (this.status === 'running') {
+      this.setStatus('paused_by_distance');
+      this.clearWalk();
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+    }
+  }
+
   public resume(): void {
-    if (this.status === 'paused' || this.status === 'paused_by_input') {
+    if (
+      this.status === 'paused' ||
+      this.status === 'paused_by_input' ||
+      this.status === 'paused_by_distance'
+    ) {
       this.setStatus('running');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
