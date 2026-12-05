@@ -1,0 +1,108 @@
+name: Comment on capyboop/capygame Issue
+
+# Dev-only (excluded from the clean-room mirror by scripts/rebrand-persona.mjs).
+# Posts or edits a comment on a public capyboop/capygame issue as the capyboop
+# persona account using the CAPYBOOP_SYNC_TOKEN fine-grained PAT, which must
+# include Issues: Read and write on capyboop/capygame. The body is rejected if it
+# contains any private-persona identifier, so nothing from shthed leaks publicly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'capyboop/capygame issue number to comment on'
+        required: true
+        type: string
+      body:
+        description: 'Comment body (markdown). Ignored when body_path is set.'
+        required: false
+        type: string
+      body_path:
+        description: 'Optional repo-relative path to a markdown file on the dispatched ref to use as the body'
+        required: false
+        type: string
+      comment_id:
+        description: 'Optional existing comment ID to edit in place instead of creating a new comment'
+        required: false
+        type: string
+
+concurrency:
+  group: comment-capyboop-issue
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    name: Post capyboop/capygame issue comment
+    if: github.repository == 'shthed/capygame'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dispatched ref
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs and persona-scan comment body
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+          BODY_INPUT: ${{ inputs.body }}
+          BODY_PATH: ${{ inputs.body_path }}
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { FORBIDDEN_PERSONA_REGEX } from './scripts/rebrand-persona.mjs';
+
+          const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
+          const issue = String(process.env.ISSUE_NUMBER || '').trim();
+          const commentId = String(process.env.COMMENT_ID || '').trim();
+          if (!/^\d{1,7}$/.test(issue)) fail('issue_number must be a positive integer');
+          if (commentId && !/^\d{1,20}$/.test(commentId)) fail('comment_id must be numeric when provided');
+
+          let body = String(process.env.BODY_INPUT || '');
+          const bodyPath = String(process.env.BODY_PATH || '').trim();
+          if (bodyPath) {
+            const resolved = path.resolve(bodyPath);
+            if (!resolved.startsWith(process.cwd() + path.sep)) fail('body_path must stay inside the repository');
+            if (!fs.existsSync(resolved)) fail(`body_path not found: ${bodyPath}`);
+            body = fs.readFileSync(resolved, 'utf8');
+          }
+          body = body.trim();
+          if (!body) fail('Provide a non-empty body or body_path');
+          if (body.length > 60000) fail('Comment body exceeds 60000 characters');
+          const match = body.match(FORBIDDEN_PERSONA_REGEX);
+          if (match) fail(`Comment body contains forbidden private-persona identifier: ${match[0]}`);
+          if (/antigravity\.google\.com|conversation:\/\//i.test(body)) fail('Comment body must not contain private session links');
+
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'capyboop-comment.md'), body + '\n');
+          console.log(`Validated ${body.length}-char comment for capyboop/capygame issue ${issue}`);
+          EOF
+
+      - name: Post or edit comment as capyboop
+        env:
+          GH_TOKEN: ${{ secrets.CAPYBOOP_SYNC_TOKEN }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::CAPYBOOP_SYNC_TOKEN is not configured"
+            exit 1
+          fi
+          BODY_FILE="${RUNNER_TEMP}/capyboop-comment.md"
+          if [ -n "${COMMENT_ID}" ]; then
+            URL="$(gh api -X PATCH "repos/capyboop/capygame/issues/comments/${COMMENT_ID}" -F "body=@${BODY_FILE}" --jq '.html_url')"
+            ACTION="Edited"
+          else
+            URL="$(gh api -X POST "repos/capyboop/capygame/issues/${ISSUE_NUMBER}/comments" -F "body=@${BODY_FILE}" --jq '.html_url')"
+            ACTION="Posted"
+          fi
+          echo "${ACTION} comment: ${URL}"
+          {
+            echo "### capyboop/capygame issue comment"
+            echo ""
+            echo "- ${ACTION}: ${URL}"
+          } >> "$GITHUB_STEP_SUMMARY"

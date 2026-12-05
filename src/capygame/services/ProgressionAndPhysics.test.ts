@@ -3828,6 +3828,29 @@ test('deploy-branch.yml deploys main, beta, and same-repo PR previews while pres
 });
 
 /* capy-dev-only:start */
+test('comment-capyboop-issue.yml posts persona-scanned comments to the public mirror and stays excluded from it', async () => {
+  const root = process.cwd();
+  const wfPath = path.resolve(root, '.github/workflows/comment-capyboop-issue.yml');
+  assert.equal(fs.existsSync(wfPath), true, 'comment-capyboop-issue.yml must exist');
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  assert.equal(/^\t/m.test(wf), false, 'comment-capyboop-issue.yml must not contain tab indentation');
+  assert.match(wf, /workflow_dispatch:[\s\S]*issue_number:[\s\S]*body:[\s\S]*body_path:[\s\S]*comment_id:/, 'must accept issue, body, body_path, and comment_id inputs');
+  assert.ok(wf.includes("if: github.repository == 'shthed/capygame'"), 'must only run in the private dev repo');
+  assert.ok(wf.includes('secrets.CAPYBOOP_SYNC_TOKEN'), 'must post via the capyboop persona token');
+  assert.ok(wf.includes('FORBIDDEN_PERSONA_REGEX'), 'must persona-scan the body before posting');
+  assert.ok(wf.includes('repos/capyboop/capygame/issues/'), 'must target capyboop/capygame issues only');
+  assert.match(wf, /^permissions:\s*\n\s+contents:\s*read\s*$/m, 'GITHUB_TOKEN must stay read-only');
+
+  const { pathToFileURL } = await import('node:url');
+  const rebrand = (await import(pathToFileURL(path.resolve(root, 'scripts/rebrand-persona.mjs')).href)) as {
+    DEV_ONLY_RELATIVE_PATHS: Set<string>;
+    FORBIDDEN_PERSONA_REGEX: RegExp;
+  };
+  assert.ok(rebrand.DEV_ONLY_RELATIVE_PATHS.has('.github/workflows/comment-capyboop-issue.yml'), 'must be excluded from the mirror');
+  assert.equal(rebrand.FORBIDDEN_PERSONA_REGEX.test('see comment-capyboop-issue.yml'), true, 'references must be flagged as leaks');
+  assert.equal(rebrand.FORBIDDEN_PERSONA_REGEX.test('Thanks for the feedback on the item icons.'), false, 'plain replies must pass');
+});
+
 test('cleanup-closed-pr.yml and cleanup-gh-pages-previews.mjs enable same-repo PR cleanup while protecting beta', () => {
   const root = process.cwd();
   const cleanupWfPath = path.resolve(root, '.github/workflows/cleanup-closed-pr.yml');

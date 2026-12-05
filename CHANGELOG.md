@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.68.1] - 2026-12-05
+
+- Added a maintainer workflow for replying to public community feedback issues, with an automatic privacy scan on every reply before it is posted. *(Est. ~2h by hand / ~10m AI)*
+
 ## [1.68.0] - 2026-12-05
 
 - Closed the Capytorio multi-planet background worker save gap and orbit/landing persistence bugs: offloaded planets now isolate per-planet terrain kernels and stream periodic checkpoints so synchronous and unload saves always include background worker progress, returning to an offloaded planet preserves player pocket inventory and unlocked research, non-Nauvis and cleared-kennel machines survive hydration intact, and non-factory stats saves can no longer clobber active factories or newer IndexedDB overflow pointers. *(Est. ~2d by hand / ~35m AI)*
