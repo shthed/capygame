@@ -24,6 +24,7 @@ import {
   CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
+  HERO_TREE_SQUEEZE_RADIUS,
   SMART_DRAG_RELATIVE_DEADZONE_M,
   UFO_HULL_COLLISION_RADIUS,
   beginInserterHeroPickup,
@@ -189,6 +190,9 @@ export class CapytorioPlayController {
     anchoredClickCommit?: boolean;
   } | null = null;
   private vehicleFireHeld: boolean = false;
+  private boopHeld: boolean = false;
+  private boopHoldTimerSec: number = 0;
+  private readonly nearestStandingTreeScratch = { x: 0, z: 0, distSq: Infinity };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public constructor(host: any) {
@@ -3650,6 +3654,8 @@ export class CapytorioPlayController {
     this.wasTutorialActive = tutorialActive;
 
     if (isDrivingVehicle) {
+      this.boopHeld = false;
+      this.boopHoldTimerSec = 0;
       this.host.heroCapy.visible = false;
       this.host.capytorioEngine.setVehicleDriveInput(
         this.host.moveInput.x,
@@ -3658,6 +3664,13 @@ export class CapytorioPlayController {
       );
     } else if (this.host.capytorioEngine) {
       this.host.capytorioEngine.setVehicleDriveInput(0, 0, false);
+      if (this.boopHeld) {
+        this.boopHoldTimerSec -= dt;
+        if (this.boopHoldTimerSec <= 0) {
+          this.boopShooNearestDog();
+          this.boopHoldTimerSec = 0.13;
+        }
+      }
     }
 
     if (isDrivingVehicle) {
@@ -4350,10 +4363,11 @@ export class CapytorioPlayController {
         }
       }
 
-      // Scan immediate 3x3 tiles for nearest weavable electric power pole
-      let nearestPoleDistSq = Infinity;
-      let nearestPoleWx = 0;
-      let nearestPoleWz = 0;
+      // Scan immediate 3x3 tiles for nearest weavable electric power pole OR standing tree trunk
+      let nearestWeaveDistSq = Infinity;
+      let nearestWeaveWx = 0;
+      let nearestWeaveWz = 0;
+      let nearestWeaveIsTree = false;
       for (let pdx = -1; pdx <= 1; pdx++) {
         for (let pdz = -1; pdz <= 1; pdz++) {
           const pm = this.host.capytorioEngine.getMachineAt(heroGx + pdx, heroGz + pdz);
@@ -4361,26 +4375,43 @@ export class CapytorioPlayController {
           const pWx = capytorioGridToWorldX(pm.gx);
           const pWz = capytorioGridToWorldZ(pm.gz);
           const dSq = (heroWx - pWx) * (heroWx - pWx) + (heroWz - pWz) * (heroWz - pWz);
-          if (dSq < nearestPoleDistSq) {
-            nearestPoleDistSq = dSq;
-            nearestPoleWx = pWx;
-            nearestPoleWz = pWz;
+          if (dSq < nearestWeaveDistSq) {
+            nearestWeaveDistSq = dSq;
+            nearestWeaveWx = pWx;
+            nearestWeaveWz = pWz;
           }
         }
+      }
+      if (
+        this.host.capytorioEngine.findNearestStandingTreeLocal(
+          this.host.heroLocalPos.x,
+          this.host.heroLocalPos.z,
+          this.nearestStandingTreeScratch
+        ) &&
+        this.nearestStandingTreeScratch.distSq < nearestWeaveDistSq
+      ) {
+        nearestWeaveDistSq = this.nearestStandingTreeScratch.distSq;
+        nearestWeaveWx = CAPYTORIO_WORLD_ORIGIN_X + this.nearestStandingTreeScratch.x;
+        nearestWeaveWz = CAPYTORIO_WORLD_ORIGIN_Z + this.nearestStandingTreeScratch.z;
+        nearestWeaveIsTree = true;
       }
 
       let targetWeaveX = 0;
       let targetWeaveZ = 0;
       let targetWeaveRoll = 0;
+      const weaveRadius = nearestWeaveIsTree ? 1.15 : 1.35;
       if (
-        nearestPoleDistSq < 1.35 * 1.35 &&
+        nearestWeaveDistSq < weaveRadius * weaveRadius &&
         computePoleWeavePose(
           heroWx,
           heroWz,
-          nearestPoleWx,
-          nearestPoleWz,
+          nearestWeaveWx,
+          nearestWeaveWz,
           this.host.heroYaw,
-          this.host.poleWeaveScratch
+          this.host.poleWeaveScratch,
+          weaveRadius,
+          nearestWeaveIsTree ? 0.36 : 0.62,
+          nearestWeaveIsTree ? 0.22 : 0.28
         )
       ) {
         targetWeaveX = this.host.poleWeaveScratch.offsetX;
@@ -4755,7 +4786,19 @@ export class CapytorioPlayController {
           const heroMinY = this.host.heroLocalPos.y;
           const heroMaxY = heroMinY + 1.55;
 
-          if (engine.resolveStandingTreePush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
+          const moveDirX = moveDist > 1e-4 ? moveDx / moveDist : this.host.moveInput.x;
+          const moveDirZ = moveDist > 1e-4 ? moveDz / moveDist : this.host.moveInput.z;
+          if (
+            engine.resolveStandingTreePush(
+              lx,
+              lz,
+              HERO_TREE_SQUEEZE_RADIUS,
+              this.host.collisionPushScratch,
+              true,
+              moveDirX,
+              moveDirZ
+            )
+          ) {
             lx = this.host.collisionPushScratch.x;
             lz = this.host.collisionPushScratch.z;
             anyPush = true;
@@ -5243,6 +5286,17 @@ export class CapytorioPlayController {
       return this.disembarkVehicle();
     }
     return this.embarkVehicle();
+  }
+
+  public setBoopHeld(held: boolean): void {
+    const next = Boolean(held);
+    if (next && !this.boopHeld) {
+      this.boopHoldTimerSec = 0.13;
+    }
+    this.boopHeld = next;
+    if (!next) {
+      this.boopHoldTimerSec = 0;
+    }
   }
 
   public boopShooNearestDog(targetDogId?: number): boolean {

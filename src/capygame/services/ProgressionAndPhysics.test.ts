@@ -2531,18 +2531,18 @@ test('v1.5.2 Window Title & Mobile HUD Layout Invariants: CapyBoop Game title, t
     'utf8'
   );
 
-  // 1. Window title, OpenGraph title, and Apple web app title are set to "CapyBoop Game"
+  // 1. Window title, OpenGraph title, and Apple web app title are set to "Capytorio"
   assert.ok(
-    indexHtml.includes('<title>CapyBoop Game</title>'),
-    'index.html <title> must be CapyBoop Game'
+    indexHtml.includes('<title>Capytorio</title>'),
+    'index.html <title> must be Capytorio'
   );
   assert.ok(
-    indexHtml.includes('property="og:title" content="CapyBoop Game"'),
-    'index.html og:title must be CapyBoop Game'
+    indexHtml.includes('property="og:title" content="Capytorio"'),
+    'index.html og:title must be Capytorio'
   );
   assert.ok(
-    indexHtml.includes('name="apple-mobile-web-app-title" content="CapyBoop Game"'),
-    'index.html apple-mobile-web-app-title must be CapyBoop Game'
+    indexHtml.includes('name="apple-mobile-web-app-title" content="Capytorio"'),
+    'index.html apple-mobile-web-app-title must be Capytorio'
   );
 
   // 2. CapytorioQuickbar stays on one compact line with icon-only right-side action buttons and combined Character (Inventory+Craft) button

@@ -134,8 +134,24 @@ export interface CapytorioDogStepContext {
   sampleFactorioBiterSpawnersInChunk?: (cx: number, cy: number) => Int16Array;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidForDogs: (gx: number, gz: number) => boolean;
-  resolveSolidMachinePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
-  resolveStandingTreePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
+  /** Optional strict wall/gate tile barrier (stone_wall & gate) separating hard defensive walls from squeezable factory buildings. */
+  isTileHardWallForDogs?: (gx: number, gz: number) => boolean;
+  resolveSolidMachinePush?: (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch,
+    buildingSqueezeRadius?: number
+  ) => boolean;
+  resolveStandingTreePush?: (
+    lx: number,
+    lz: number,
+    radius: number,
+    out: CirclePushScratch,
+    allowWeaveSqueeze?: boolean,
+    moveDirX?: number,
+    moveDirZ?: number
+  ) => boolean;
   resolveUfoPush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;
   resolveFallenTreePush?: (
     lx: number,

@@ -2768,6 +2768,8 @@ export const CapyGameView: React.FC = () => {
       const clearHeldInputs = () => {
         heldMoveKeys.clear();
         isSpaceHeldRef.current = false;
+        managerRef.current?.getCapytorioController()?.setBoopHeld(false);
+        managerRef.current?.getCapytorioController()?.setVehicleFireHeld(false);
         if (managerRef.current) {
           managerRef.current.moveInput.x = 0;
           managerRef.current.moveInput.z = 0;
@@ -2903,11 +2905,12 @@ export const CapyGameView: React.FC = () => {
                   }
                 } else if (spaceCapSnap?.nearestBoopDog) {
                   e.preventDefault();
+                  const ctrl = managerRef.current.getCapytorioController();
+                  ctrl?.setBoopHeld(true);
                   if (!e.repeat) {
-                    const booped =
-                      managerRef.current.getCapytorioController()?.boopShooNearestDog() ?? false;
+                    const booped = ctrl?.boopShooNearestDog() ?? false;
                     if (booped) {
-                      showToast('Boop! Shooed Sausage Dog');
+                      showToast('Boop!');
                     }
                   }
                 } else {
@@ -3313,7 +3316,9 @@ export const CapyGameView: React.FC = () => {
         if (key === ' ') {
           isSpaceHeldRef.current = false;
           managerRef.current.isJumping = false;
-          managerRef.current.getCapytorioController()?.setVehicleFireHeld(false);
+          const ctrl = managerRef.current.getCapytorioController();
+          ctrl?.setVehicleFireHeld(false);
+          ctrl?.setBoopHeld(false);
         }
       };
 

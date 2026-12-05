@@ -69,6 +69,7 @@ import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   HERO_BUILDING_SQUEEZE_RADIUS,
   HERO_COLLISION_RADIUS,
+  HERO_TREE_SQUEEZE_RADIUS,
   CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
   UFO_HULL_COLLISION_RADIUS,
   WATER_SWIM_ENTER_DURATION_S,
@@ -95,6 +96,7 @@ import {
   resolveCircleAabbPush,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  resolveTreeClusterWeavePush,
   stepInserterHeroPickup,
   stepUndergroundBeltTransit,
   stepWaterSwimAnimation,
@@ -2163,6 +2165,123 @@ test('Capytorio Undo toast sits cleanly below top-left Undo/Redo bar and tutoria
   assert.match(controllerSrc, /ensureTutorialInspectToolActive/);
   assert.match(controllerSrc, /stepTutorialInteractiveProximity\(/);
   assert.match(controllerSrc, /pauseByDistance\(\)/);
+});
+
+test('resolveTreeClusterWeavePush lets the Capybara weave and squeeze through dense thick-tree clusters without ever getting stuck', () => {
+  const scratch = createCirclePushScratch();
+
+  // 1. Walking dead-on into a lone trunk smoothly glides tangentially around it instead of dead-stopping
+  const loneX = new Float32Array([0]);
+  const loneZ = new Float32Array([0]);
+  const loneR = new Float32Array([0.38]);
+  let hx = 0;
+  let hz = -0.9;
+  for (let step = 0; step < 30; step++) {
+    hz += 0.08;
+    if (
+      resolveTreeClusterWeavePush(
+        hx,
+        hz,
+        HERO_TREE_SQUEEZE_RADIUS,
+        loneX,
+        loneZ,
+        loneR,
+        1,
+        0,
+        1,
+        scratch
+      )
+    ) {
+      hx = scratch.x;
+      hz = scratch.z;
+    }
+  }
+  assert.ok(
+    hz > 0.75,
+    `Capybara walking straight toward a lone trunk must glide smoothly past it (got hz=${hz.toFixed(3)}, hx=${hx.toFixed(3)})`
+  );
+
+  // 2. Tight pinch pair (two trunks only 0.48 m apart) still opens a squeezable gap so the hero passes straight through
+  const pairX = new Float32Array([-0.24, 0.24]);
+  const pairZ = new Float32Array([0, 0]);
+  const pairR = new Float32Array([0.42, 0.42]);
+  hx = 0;
+  hz = -0.9;
+  for (let step = 0; step < 35; step++) {
+    hz += 0.08;
+    if (
+      resolveTreeClusterWeavePush(
+        hx,
+        hz,
+        HERO_TREE_SQUEEZE_RADIUS,
+        pairX,
+        pairZ,
+        pairR,
+        2,
+        0,
+        1,
+        scratch
+      )
+    ) {
+      hx = scratch.x;
+      hz = scratch.z;
+    }
+  }
+  assert.ok(
+    hz > 0.9,
+    `Capybara must squeeze smoothly between a tight tree pinch (0.48 m apart), got hz=${hz.toFixed(3)}`
+  );
+
+  // 3. Thick 4-tree dense cluster (staggered forest wall) never deadlocks forward progress
+  const forestX = new Float32Array([-0.42, 0.36, -0.08, 0.58]);
+  const forestZ = new Float32Array([-0.15, -0.1, 0.45, 0.5]);
+  const forestR = new Float32Array([0.42, 0.40, 0.44, 0.39]);
+  hx = 0.02;
+  hz = -1.1;
+  for (let step = 0; step < 50; step++) {
+    hz += 0.08;
+    if (
+      resolveTreeClusterWeavePush(
+        hx,
+        hz,
+        HERO_TREE_SQUEEZE_RADIUS,
+        forestX,
+        forestZ,
+        forestR,
+        4,
+        0,
+        1,
+        scratch
+      )
+    ) {
+      hx = scratch.x;
+      hz = scratch.z;
+    }
+  }
+  assert.ok(
+    hz > 1.2,
+    `Capybara must weave cleanly through a dense 4-tree thicket without getting stuck, got hz=${hz.toFixed(3)}`
+  );
+});
+
+test('Boop HUD button is labeled Boop [Space] and supports press-and-hold rapid booping', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const barSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx'),
+    'utf8'
+  );
+  assert.match(barSrc, /<span>Boop \[Space\]<\/span>/);
+  assert.doesNotMatch(barSrc, /<span>Boop \/ Shoo \[Space\]<\/span>/);
+  assert.match(barSrc, /onPointerDown=/);
+  assert.match(barSrc, /startRapidBoop/);
+  assert.match(barSrc, /window\.setInterval/);
+
+  const viewSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /setBoopHeld\(true\)/);
+  assert.match(viewSrc, /setBoopHeld\(false\)/);
 });
 
 

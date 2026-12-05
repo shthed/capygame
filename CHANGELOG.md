@@ -2,6 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.63.2] - 2026-12-04
+
+- Fixed Capytorio player pathfinding and dense-forest weaving with neighbor-aware trunk squeezing, tangential trunk gliding, and tree-aware A* routing so the capybara never gets stuck in thick groves. *(Est. ~4h by hand / ~15m AI)*
+- Upgraded Meadow Sausage Dog navigation and collision squeezing so dogs smoothly steer around and slip through adjacent building seams and diagonal corners like the player while keeping stone walls, gates, and water impassable. *(Est. ~4h by hand / ~15m AI)*
+- Renamed the `Boop / Shoo` action button to `Boop` and enabled press-and-hold (button or `Space`) rapid booping to sweep through all nearby Sausage Dogs. *(Est. ~1.5h by hand / ~10m AI)*
+- Updated OpenGraph, Twitter, and structured metadata in `index.html` so shared links on Discord and social apps display as **Capytorio** without the AI-generated banner image. *(Est. ~30m by hand / ~5m AI)*
+
 ## [1.63.1] - 2026-12-04
 
 - Repositioned Capytorio action toasts (such as `"Undid: ..."`) directly beneath the top-left Undo/Redo bar so they never obscure Undo, Redo, or Planet controls on narrow mobile screens. *(Est. ~1h by hand / ~5m AI)*

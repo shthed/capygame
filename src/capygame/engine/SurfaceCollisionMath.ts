@@ -29,6 +29,28 @@ export const CAPYTORIO_BUILDING_COLLISION_INSET = 0.24;
  */
 export const HERO_BUILDING_SQUEEZE_RADIUS = 0.14;
 /**
+ * Slim capybara torso collision radius against standing Capytorio trees (0.28 m diameter)
+ * so the player always weaves and squeezes smoothly through even thick forests without
+ * getting trapped between closely-spaced trunks.
+ */
+export const HERO_TREE_SQUEEZE_RADIUS = 0.14;
+/**
+ * Ratio from flared root-base tree radius (`0.36 * scale`) to actual waist-height trunk
+ * radius (`0.22 * scale` in CapytorioMeshBuilder LatheGeometry) for natural tree weaving.
+ */
+export const CAPYTORIO_TREE_WAIST_TRUNK_RATIO = 0.60;
+/**
+ * Slim Sausage Dog torso collision radius against regular Capytorio factory buildings
+ * (matching `HERO_BUILDING_SQUEEZE_RADIUS` so dogs can squeeze between adjacent buildings
+ * sideways and diagonally just like the player, while stone walls & gates remain strictly full-radius).
+ */
+export const SAUSAGE_DOG_BUILDING_SQUEEZE_RADIUS_M = 0.14;
+/**
+ * Slim Sausage Dog squeeze radius against standing forest trees so raiding dogs weave
+ * smoothly through groves instead of jamming between trunks.
+ */
+export const SAUSAGE_DOG_TREE_SQUEEZE_RADIUS_M = 0.16;
+/**
  * Corner rounding radius for Capytorio building colliders. Preserves flat walls at exact
  * outer AABB faces while flaring gap entrances and diagonal corners for smooth slide-through.
  */
@@ -96,6 +118,171 @@ export function resolveCircleCirclePush(
   out.hit = true;
   out.nx = nx;
   out.nz = nz;
+  return true;
+}
+
+const _treeWeaveEffRads = new Float64Array(16);
+const _treeWeaveSinglePush: CirclePushScratch = { x: 0, z: 0, hit: false, nx: 0, nz: 0 };
+
+/**
+ * Resolves smooth, non-trapping weave/squeeze collision against a local cluster of standing
+ * trees (`<= 16` trunks). Uses realistic waist-height trunk radii for lone/sparse trees,
+ * dynamically tightens trunk clearance when neighboring trunks sit very close together so a
+ * clear squeeze corridor ALWAYS remains open, adds gentle tangential glide when walking dead-on
+ * into a single trunk, and yields backward pinch forces if 2+ overlapping trunks oppose motion.
+ * Zero heap allocations.
+ */
+export function resolveTreeClusterWeavePush(
+  cx: number,
+  cz: number,
+  radius: number,
+  treeXs: ArrayLike<number>,
+  treeZs: ArrayLike<number>,
+  treeBaseRads: ArrayLike<number>,
+  treeCount: number,
+  moveDirX: number,
+  moveDirZ: number,
+  out: CirclePushScratch
+): boolean {
+  const count = treeCount > 16 ? 16 : treeCount;
+  if (count <= 0) {
+    out.x = cx;
+    out.z = cz;
+    out.hit = false;
+    out.nx = 0;
+    out.nz = 0;
+    return false;
+  }
+
+  // 1. Compute neighbor-aware effective trunk radii so tightly clustered trees always leave
+  //    a guaranteed squeeze gap wider than `2 * radius`.
+  for (let i = 0; i < count; i++) {
+    const xi = treeXs[i];
+    const zi = treeZs[i];
+    const waistR = treeBaseRads[i] * CAPYTORIO_TREE_WAIST_TRUNK_RATIO;
+    let minNeighborDist = Infinity;
+    for (let j = 0; j < count; j++) {
+      if (i === j) continue;
+      const d = Math.hypot(xi - treeXs[j], zi - treeZs[j]);
+      if (d < minNeighborDist) minNeighborDist = d;
+    }
+    if (minNeighborDist < Infinity) {
+      const gapAllowance = Math.max(0.04, minNeighborDist * 0.5 - radius - 0.045);
+      _treeWeaveEffRads[i] = waistR < gapAllowance ? waistR : gapAllowance;
+    } else {
+      _treeWeaveEffRads[i] = waistR;
+    }
+  }
+
+  const origX = cx;
+  const origZ = cz;
+  let rx = cx;
+  let rz = cz;
+  let hitAny = false;
+  let lastNx = 0;
+  let lastNz = 0;
+  let firstNx = 0;
+  let firstNz = 0;
+  let hitCount = 0;
+  let singleTreeIdx = -1;
+  let pinched = false;
+
+  for (let pass = 0; pass < 2; pass++) {
+    let passHit = false;
+    for (let i = 0; i < count; i++) {
+      if (
+        resolveCircleCirclePush(
+          rx,
+          rz,
+          radius,
+          treeXs[i],
+          treeZs[i],
+          _treeWeaveEffRads[i],
+          _treeWeaveSinglePush
+        )
+      ) {
+        const nx = _treeWeaveSinglePush.nx;
+        const nz = _treeWeaveSinglePush.nz;
+        if (hitCount === 0) {
+          firstNx = nx;
+          firstNz = nz;
+          singleTreeIdx = i;
+        } else if (i !== singleTreeIdx) {
+          if (firstNx * nx + firstNz * nz < -0.15) {
+            pinched = true;
+          }
+          singleTreeIdx = -2;
+        }
+        rx = _treeWeaveSinglePush.x;
+        rz = _treeWeaveSinglePush.z;
+        lastNx = nx;
+        lastNz = nz;
+        hitCount++;
+        hitAny = true;
+        passHit = true;
+      }
+    }
+    if (!passHit) break;
+  }
+
+  if (!hitAny) {
+    out.x = cx;
+    out.z = cz;
+    out.hit = false;
+    out.nx = 0;
+    out.nz = 0;
+    return false;
+  }
+
+  const moveMag = Math.hypot(moveDirX, moveDirZ);
+  if (moveMag > 1e-3) {
+    const mdx = moveDirX / moveMag;
+    const mdz = moveDirZ / moveMag;
+
+    if (pinched) {
+      // Extreme overlapping-trunk pinch: preserve lateral centering between trunks while
+      // removing backward deadlock resistance along the player's intended movement vector.
+      const netDx = rx - origX;
+      const netDz = rz - origZ;
+      const netAlongMove = netDx * mdx + netDz * mdz;
+      if (netAlongMove < -0.01) {
+        rx -= mdx * netAlongMove;
+        rz -= mdz * netAlongMove;
+      }
+    } else if (singleTreeIdx >= 0) {
+      // Single-tree head-on contact: gently deflect tangentially around the trunk so walking
+      // straight into a tree smoothly weaves past it instead of dead-stopping.
+      const headOn = -(mdx * firstNx + mdz * firstNz);
+      if (headOn > 0.72) {
+        const tx = -firstNz;
+        const tz = firstNx;
+        const sideDot = mdx * tx + mdz * tz;
+        // Favor whichever side the player is already leaning toward (deterministic +1 if exact 0)
+        const sign = sideDot < -1e-4 ? -1 : 1;
+        const glideMag = ((headOn - 0.72) / 0.28) * 0.14;
+        const gx = rx + tx * sign * glideMag;
+        const gz = rz + tz * sign * glideMag;
+        // Keep glided position cleanly on/outside the trunk circle
+        const toTreeX = gx - treeXs[singleTreeIdx];
+        const toTreeZ = gz - treeZs[singleTreeIdx];
+        const dist = Math.hypot(toTreeX, toTreeZ);
+        const minSep = radius + _treeWeaveEffRads[singleTreeIdx];
+        if (dist > 1e-5 && dist < minSep) {
+          rx = treeXs[singleTreeIdx] + (toTreeX / dist) * minSep;
+          rz = treeZs[singleTreeIdx] + (toTreeZ / dist) * minSep;
+        } else {
+          rx = gx;
+          rz = gz;
+        }
+      }
+    }
+  }
+
+  out.x = rx;
+  out.z = rz;
+  out.hit = true;
+  out.nx = lastNx;
+  out.nz = lastNz;
   return true;
 }
 

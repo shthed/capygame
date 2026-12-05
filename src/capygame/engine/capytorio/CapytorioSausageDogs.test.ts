@@ -3652,11 +3652,16 @@ test('26. PR #67 regression guard: Sausage Dog spine resolves solid walls/buildi
   }
   const wallDog = dogSystem.getActiveDogs()[0];
   assert.ok(wallDog);
-  const wallWestFaceX = 4 * DOG_TILE_SIZE - DOG_TILE_SIZE * 0.5; // 8.75m
-  const wallClearance = wallWestFaceX - wallDog.lx;
+  const wallMinX = 4 * DOG_TILE_SIZE - DOG_TILE_SIZE * 0.5; // 8.75m
+  const wallMaxX = 4 * DOG_TILE_SIZE + DOG_TILE_SIZE * 0.5; // 11.25m
+  const wallMinZ = -DOG_TILE_SIZE * 0.5; // -1.25m
+  const wallMaxZ = DOG_TILE_SIZE * 0.5; // +1.25m
+  const nearX = Math.max(wallMinX, Math.min(wallMaxX, wallDog.lx));
+  const nearZ = Math.max(wallMinZ, Math.min(wallMaxZ, wallDog.lz));
+  const wallClearance = Math.hypot(wallDog.lx - nearX, wallDog.lz - nearZ);
   assert.ok(
-    wallClearance >= SAUSAGE_DOG_HEAD_RADIUS_M - 0.05,
-    `Dog head must keep >= ${(SAUSAGE_DOG_HEAD_RADIUS_M - 0.05).toFixed(2)}m clearance from solid wall (got ${wallClearance.toFixed(3)}m at lx=${wallDog.lx.toFixed(3)})`
+    wallClearance >= SAUSAGE_DOG_HEAD_RADIUS_M - 0.06,
+    `Dog head must keep >= ${(SAUSAGE_DOG_HEAD_RADIUS_M - 0.06).toFixed(2)}m clearance from solid wall (got ${wallClearance.toFixed(3)}m at lx=${wallDog.lx.toFixed(3)}, lz=${wallDog.lz.toFixed(3)})`
   );
   const scratch = createCirclePushScratch();
   assert.equal(

@@ -206,6 +206,7 @@ import {
   isCapytorioMachineSolid,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  resolveTreeClusterWeavePush,
   type CirclePushScratch,
 } from './SurfaceCollisionMath';
 import {
@@ -1694,18 +1695,26 @@ export class CapytorioFactoryEngine {
     const m = this.getMachineAt(gx, gz);
     return Boolean(m && isCapytorioMachineSolid(m.type, m.variantItemId));
   };
+  private readonly treeColXScratch = new Float64Array(9);
+  private readonly treeColZScratch = new Float64Array(9);
+  private readonly treeColRadScratch = new Float64Array(9);
   private readonly resolveSolidMachinePushFn = (
     lx: number,
     lz: number,
     radius: number,
-    out: CirclePushScratch
-  ): boolean => this.resolveSolidMachinePush(lx, lz, radius, out);
+    out: CirclePushScratch,
+    buildingSqueezeRadius?: number
+  ): boolean => this.resolveSolidMachinePush(lx, lz, radius, out, buildingSqueezeRadius);
   private readonly resolveStandingTreePushFn = (
     lx: number,
     lz: number,
     radius: number,
-    out: CirclePushScratch
-  ): boolean => this.resolveStandingTreePush(lx, lz, radius, out);
+    out: CirclePushScratch,
+    allowWeaveSqueeze: boolean = false,
+    moveDirX: number = 0,
+    moveDirZ: number = 0
+  ): boolean =>
+    this.resolveStandingTreePush(lx, lz, radius, out, allowWeaveSqueeze, moveDirX, moveDirZ);
   private readonly resolveKennelPushFn = (
     lx: number,
     lz: number,
@@ -2278,6 +2287,7 @@ export class CapytorioFactoryEngine {
           : EMPTY_BITER_SPAWNERS_INT16,
       isTileWater: this.isTileWaterMemoFn,
       isTileSolidForDogs: (gx, gz) => this.isTileSolidForDogs(gx, gz),
+      isTileHardWallForDogs: (gx, gz) => this.isTileHardWallForDogs(gx, gz),
       resolveSolidMachinePush: this.resolveSolidMachinePushFn,
       resolveStandingTreePush: this.resolveStandingTreePushFn,
       resolveUfoPush: this.resolveUfoPushFn,
@@ -2598,9 +2608,18 @@ export class CapytorioFactoryEngine {
   public isTileSolidForDogs(gx: number, gz: number): boolean {
     const m = this.getMachineAt(gx, gz);
     if (!m) return false;
-    if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') return false;
     if (m.variantItemId === 'stone_wall' || m.variantItemId === 'gate') return true;
-    return true;
+    return isCapytorioMachineSolid(m.type, m.variantItemId);
+  }
+
+  /**
+   * Returns true strictly for hard defensive perimeter tiles (`stone_wall` and `gate`)
+   * that Sausage Dogs can never squeeze past (unlike regular factory buildings with 0.48 m seams).
+   */
+  public isTileHardWallForDogs(gx: number, gz: number): boolean {
+    const m = this.getMachineAt(gx, gz);
+    if (!m) return false;
+    return m.variantItemId === 'stone_wall' || m.variantItemId === 'gate';
   }
 
   public isTileSolidForVehicles(gx: number, gz: number): boolean {
@@ -3392,14 +3411,19 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Resolves strict solid-trunk cylinder non-penetration against standing grove trees
-   * in the 3x3 tile neighborhood around `(lx, lz)`. Zero heap allocations.
+   * Resolves trunk collision against standing grove trees in the 3x3 tile neighborhood
+   * around `(lx, lz)`. When `allowWeaveSqueeze` is true, dynamically adjusts neighbor
+   * trunk clearance so the Capybara hero and Sausage Dogs always weave smoothly through
+   * thick forests without ever getting trapped. Zero heap allocations.
    */
   public resolveStandingTreePush(
     lx: number,
     lz: number,
     radius: number,
-    out: CirclePushScratch
+    out: CirclePushScratch,
+    allowWeaveSqueeze: boolean = false,
+    moveDirX: number = 0,
+    moveDirZ: number = 0
   ): boolean {
     let cx = lx;
     let cz = lz;
@@ -3410,6 +3434,7 @@ export class CapytorioFactoryEngine {
     const baseGz = Math.round(cz / CAPYTORIO_TILE_SIZE);
 
     const useMemo = this.tileMemoActive;
+    let treeCount = 0;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         const gx = baseGx + dx;
@@ -3452,7 +3477,14 @@ export class CapytorioFactoryEngine {
           treeLz = (gz + sample.offsetZ) * CAPYTORIO_TILE_SIZE;
           trunkRad = 0.36 * treeScale;
         }
-        if (resolveCircleCirclePush(cx, cz, radius, treeLx, treeLz, trunkRad, this.solidPushScratch)) {
+        if (allowWeaveSqueeze) {
+          this.treeColXScratch[treeCount] = treeLx;
+          this.treeColZScratch[treeCount] = treeLz;
+          this.treeColRadScratch[treeCount] = trunkRad;
+          treeCount++;
+        } else if (
+          resolveCircleCirclePush(cx, cz, radius, treeLx, treeLz, trunkRad, this.solidPushScratch)
+        ) {
           cx = this.solidPushScratch.x;
           cz = this.solidPushScratch.z;
           lastNx = this.solidPushScratch.nx;
@@ -3460,6 +3492,21 @@ export class CapytorioFactoryEngine {
           hitAny = true;
         }
       }
+    }
+
+    if (allowWeaveSqueeze) {
+      return resolveTreeClusterWeavePush(
+        lx,
+        lz,
+        radius,
+        this.treeColXScratch,
+        this.treeColZScratch,
+        this.treeColRadScratch,
+        treeCount,
+        moveDirX,
+        moveDirZ,
+        out
+      );
     }
 
     out.x = cx;
@@ -3471,14 +3518,59 @@ export class CapytorioFactoryEngine {
   }
 
   /**
+   * Finds the nearest standing tree trunk in the 3x3 tile neighborhood around `(lx, lz)`,
+   * writing local coordinates and squared distance into `out`. Zero heap allocations.
+   */
+  public findNearestStandingTreeLocal(
+    lx: number,
+    lz: number,
+    out: { x: number; z: number; distSq: number }
+  ): boolean {
+    const baseGx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const baseGz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    let bestDistSq = Infinity;
+    let bestX = 0;
+    let bestZ = 0;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const gx = baseGx + dx;
+        const gz = baseGz + dz;
+        if (!this.hasTreeAt(gx, gz)) continue;
+        const sample = sampleCapytorioTreeDetail(gx, gz, this.treeColSampleScratch);
+        if (!sample.hasTree) continue;
+        const tx = (gx + sample.offsetX) * CAPYTORIO_TILE_SIZE;
+        const tz = (gz + sample.offsetZ) * CAPYTORIO_TILE_SIZE;
+        const dSq = (lx - tx) * (lx - tx) + (lz - tz) * (lz - tz);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestX = tx;
+          bestZ = tz;
+        }
+      }
+    }
+    if (!Number.isFinite(bestDistSq)) {
+      out.distSq = Infinity;
+      return false;
+    }
+    out.x = bestX;
+    out.z = bestZ;
+    out.distSq = bestDistSq;
+    return true;
+  }
+
+  /**
    * Resolves strict rounded-AABB non-penetration against nearby solid factory machines
-   * in local Capytorio coordinates. Zero heap allocations.
+   * in local Capytorio coordinates. When `buildingSqueezeRadius` is provided, defensive
+   * `stone_wall`/`gate` tiles still enforce full `radius` + zero inset while regular factory
+   * buildings use `buildingSqueezeRadius` so Sausage Dogs can squeeze through the 0.48 m
+   * building seams and rounded diagonal corners just like the player. Zero heap allocations.
    */
   public resolveSolidMachinePush(
     lx: number,
     lz: number,
     radius: number,
-    out: CirclePushScratch
+    out: CirclePushScratch,
+    buildingSqueezeRadius?: number
   ): boolean {
     let cx = lx;
     let cz = lz;
@@ -3521,6 +3613,8 @@ export class CapytorioFactoryEngine {
         this.nearbyColMachinesScratch.push(m);
         const fp = this.getMachineFootprint(m);
         const wallFullTile = m.variantItemId === 'stone_wall' || m.variantItemId === 'gate';
+        const effectiveRadius =
+          !wallFullTile && buildingSqueezeRadius !== undefined ? buildingSqueezeRadius : radius;
         computeCapytorioMachineWorldAabb(
           0,
           0,
@@ -3535,12 +3629,12 @@ export class CapytorioFactoryEngine {
           resolveCircleRoundedAabbPush(
             cx,
             cz,
-            radius,
+            effectiveRadius,
             this.machineColAabbScratch.minX,
             this.machineColAabbScratch.minZ,
             this.machineColAabbScratch.maxX,
             this.machineColAabbScratch.maxZ,
-            CAPYTORIO_BUILDING_CORNER_RADIUS,
+            wallFullTile ? 0.06 : CAPYTORIO_BUILDING_CORNER_RADIUS,
             this.solidPushScratch
           )
         ) {

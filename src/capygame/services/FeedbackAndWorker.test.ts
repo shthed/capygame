@@ -895,18 +895,28 @@ test('SEO metadata: robots.txt, sitemap.xml, _headers MIME rules, canonical/OG/T
   );
   assert.match(
     indexHtml,
-    /<meta\s+name="robots"\s+content="index,\s*follow,\s*max-image-preview:large"\s*\/>/i,
-    'index.html must enable max-image-preview:large indexing'
+    /<meta\s+name="robots"\s+content="index,\s*follow"\s*\/>/i,
+    'index.html must enable index, follow robots directive'
   );
   assert.match(
     indexHtml,
-    /<meta\s+property="og:image"\s+content="https:\/\/capyboop\.com\/assets\/feature-graphic-1024x500\.png"\s*\/>/i,
-    'index.html must declare og:image pointing to feature-graphic-1024x500.png'
+    /<meta\s+property="og:title"\s+content="Capytorio"\s*\/>/i,
+    'index.html must declare og:title Capytorio'
   );
   assert.match(
     indexHtml,
-    /<meta\s+name="twitter:card"\s+content="summary_large_image"\s*\/>/i,
-    'index.html must declare twitter:card summary_large_image'
+    /<meta\s+property="og:site_name"\s+content="Capytorio"\s*\/>/i,
+    'index.html must declare og:site_name Capytorio'
+  );
+  assert.equal(
+    /property="og:image"|name="twitter:image"|feature-graphic-1024x500\.png/i.test(indexHtml),
+    false,
+    'index.html must not embed the AI-generated feature graphic in OpenGraph/Twitter link previews'
+  );
+  assert.match(
+    indexHtml,
+    /<meta\s+name="twitter:card"\s+content="summary"\s*\/>/i,
+    'index.html must declare twitter:card summary'
   );
   assert.match(indexHtml, /<noscript>[\s\S]*<h1\b/i, 'index.html must include semantic <noscript> heading');
 

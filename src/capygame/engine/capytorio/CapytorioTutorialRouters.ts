@@ -840,11 +840,43 @@ export function findNearestWalkableHeroTile(
   return null;
 }
 
+function countStandingTreesOnSegment(
+  engine: CapytorioFactoryEngine,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  limit: number = 3
+): number {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return 0;
+  const steps = Math.max(2, Math.ceil(dist * 3));
+  let prevGx = Math.round(x0);
+  let prevGz = Math.round(z0);
+  let trees = 0;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const gx = Math.round(x0 + dx * t);
+    const gz = Math.round(z0 + dz * t);
+    if (gx === prevGx && gz === prevGz) continue;
+    prevGx = gx;
+    prevGz = gz;
+    if (engine.hasTreeAt(gx, gz)) {
+      trees++;
+      if (trees >= limit) return trees;
+    }
+  }
+  return trees;
+}
+
 /**
  * Computes an any-angle, obstacle-avoiding waypoint path for the autopilot Capybara using
- * 8-directional Octile A* (no corner-cutting, wall-clearance preference) followed by thick-ray
- * line-of-sight string-pulling so it walks directly toward destinations and curves cleanly
- * around water, the parked UFO hull, and placed solid buildings without getting stuck.
+ * 8-directional Octile A* (no corner-cutting, wall-clearance preference, and soft dense-tree
+ * avoidance) followed by thick-ray line-of-sight string-pulling so it walks directly toward
+ * destinations and curves cleanly around water, the parked UFO hull, thick tree clusters, and
+ * placed solid buildings without getting stuck.
  */
 export function routeWalkableHeroPath(
   engine: CapytorioFactoryEngine,
@@ -862,7 +894,8 @@ export function routeWalkableHeroPath(
 
   if (
     !goalIsSolid &&
-    hasClearHeroLineOfSight(engine, start.gx, start.gz, goal.gx, goal.gz, 0.42)
+    hasClearHeroLineOfSight(engine, start.gx, start.gz, goal.gx, goal.gz, 0.42) &&
+    countStandingTreesOnSegment(engine, start.gx, start.gz, goal.gx, goal.gz, 2) < 2
   ) {
     return [{ gx: goal.gx, gz: goal.gz }];
   }
@@ -942,6 +975,13 @@ export function routeWalkableHeroPath(
             break;
           }
         }
+        // Standing trees are always physically weavable/squeezable, so never block them —
+        // apply a modest soft cost so hero pathfinding prefers open clearings around thick
+        // groves when a clean detour is nearby, while still weaving straight through dense
+        // forests when that is the shortest or only route.
+        if (engine.hasTreeAt(nx, nz)) {
+          clearancePenalty += 0.68;
+        }
       }
 
       const ng = cur.g + HERO_DIR_COST[d] + clearancePenalty;
@@ -979,7 +1019,7 @@ export function routeWalkableHeroPath(
     return [{ gx: goal.gx, gz: goal.gz }];
   }
 
-  // Thick-ray line-of-sight string-pulling
+  // Thick-ray line-of-sight string-pulling (avoid pulling an open clearing route back through a dense tree grove)
   const smoothed: GridCoord[] = [];
   let anchorIdx = 0;
   while (anchorIdx < raw.length - 1) {
@@ -987,7 +1027,8 @@ export function routeWalkableHeroPath(
     const anchor = raw[anchorIdx];
     for (let j = raw.length - 1; j > anchorIdx + 1; j--) {
       if (
-        hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.42)
+        hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.42) &&
+        countStandingTreesOnSegment(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 2) < 2
       ) {
         nextIdx = j;
         break;

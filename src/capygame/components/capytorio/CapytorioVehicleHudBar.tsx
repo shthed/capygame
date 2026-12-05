@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
   Flame,
@@ -76,6 +76,49 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     const showBoop = !embarkedVehicle && nearestBoopDog !== null;
     const showEnterVehicle = !embarkedVehicle && hasEnterableVehicle;
     const showPreviewReadout = railPreviewSegments > 1;
+    const [isHoldingBoop, setIsHoldingBoop] = useState(false);
+    const boopIntervalRef = useRef<number | null>(null);
+    const onBoopRef = useRef(onBoopShooDog);
+    onBoopRef.current = onBoopShooDog;
+
+    const stopRapidBoop = useCallback(() => {
+      if (boopIntervalRef.current !== null) {
+        window.clearInterval(boopIntervalRef.current);
+        boopIntervalRef.current = null;
+      }
+      setIsHoldingBoop(false);
+    }, []);
+
+    const startRapidBoop = useCallback(() => {
+      stopRapidBoop();
+      setIsHoldingBoop(true);
+      onBoopRef.current();
+      boopIntervalRef.current = window.setInterval(() => {
+        onBoopRef.current();
+      }, 130);
+    }, [stopRapidBoop]);
+
+    useEffect(() => {
+      if (!showBoop) {
+        stopRapidBoop();
+      }
+    }, [showBoop, stopRapidBoop]);
+
+    useEffect(() => {
+      if (!isHoldingBoop) return;
+      const handleRelease = () => stopRapidBoop();
+      window.addEventListener('pointerup', handleRelease);
+      window.addEventListener('pointercancel', handleRelease);
+      window.addEventListener('blur', handleRelease);
+      return () => {
+        window.removeEventListener('pointerup', handleRelease);
+        window.removeEventListener('pointercancel', handleRelease);
+        window.removeEventListener('blur', handleRelease);
+      };
+    }, [isHoldingBoop, stopRapidBoop]);
+
+    useEffect(() => stopRapidBoop, [stopRapidBoop]);
+
     if (
       !isRailToolActive &&
       !showPreviewReadout &&
@@ -229,17 +272,33 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
             </div>
           )}
 
-          {/* On-Foot Sausage Dog Proximity Boop / Shoo */}
+          {/* On-Foot Sausage Dog Proximity Boop (tap or hold to rapidly boop all nearby dogs) */}
           {showBoop && nearestBoopDog && (
             <button
               type="button"
               data-testid="capytorio-boop-shoo-btn"
-              onClick={() => onBoopShooDog(nearestBoopDog.dogId)}
-              title="Playfully boop nearby Sausage Dog to pop stolen items and shoo it home [Space]"
-              className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${BTN_ACTIVE}`}
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.preventDefault();
+                startRapidBoop();
+              }}
+              onPointerUp={stopRapidBoop}
+              onPointerCancel={stopRapidBoop}
+              onPointerLeave={stopRapidBoop}
+              onBlur={stopRapidBoop}
+              onClick={(e) => {
+                // Pointer press already fires immediately via onPointerDown; handle keyboard activation here
+                if (e.detail === 0) {
+                  onBoopShooDog();
+                }
+              }}
+              title="Tap or hold to rapidly boop all nearby Sausage Dogs [Space]"
+              className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 cursor-pointer select-none touch-none whitespace-nowrap shrink-0 transition-transform ${
+                isHoldingBoop ? 'scale-95 ring-2 ring-[#fde68a]/80 ' : ''
+              }${BTN_ACTIVE}`}
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Boop / Shoo [Space]</span>
+              <span>Boop [Space]</span>
             </button>
           )}
         </div>

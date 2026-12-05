@@ -35,6 +35,7 @@ import {
 import type { CapytorioSharedItemPoolWriter } from './CapytorioDogContracts';
 import {
   HERO_COLLISION_RADIUS,
+  SAUSAGE_DOG_BUILDING_SQUEEZE_RADIUS_M,
   createCirclePushScratch,
   resolveCircleObbPush,
 } from '../SurfaceCollisionMath';
@@ -2613,4 +2614,273 @@ test('Shoreline-pinched wall push-out maintains zero wall AABB penetration and z
   assert.equal(sawPostEmergenceRaiding, true, 'dog must emerge and run post-emergence raiding ticks');
 });
 
+test('Sausage Dogs squeeze cleanly sideways between adjacent 3x3 Assemblers and diagonally between corner-touching 2x2 Furnaces, while stone walls stay 100% impenetrable', () => {
+  const dogSystem = new CapytorioSausageDogSystem();
+  dogSystem.farLodEnabled = false;
+  dogSystem.workerPhysicsEnabled = false;
+  const engine = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystem });
+  engine.freeBuildMode = true;
 
+  // Subtest A: Two adjacent 3x3 Assembling Machines placed side-by-side along X at gx=6..8 and gx=9..11, gz=2..4.
+  // Their shared seam lies at local X = 8.5 * 2.5 = 21.25 m with a 0.48 m passable corridor!
+  assert.equal(engine.placeMachine('assembler', 6, 2, 0).ok, true);
+  assert.equal(engine.placeMachine('assembler', 9, 2, 0).ok, true);
+
+  const seamX = 8.5 * CAPYTORIO_TILE_SIZE; // 21.25 m
+  const startZ = 0.2 * CAPYTORIO_TILE_SIZE; // North of both assemblers
+  const goalZ = 6.2 * CAPYTORIO_TILE_SIZE; // South of both assemblers
+
+  // Start slightly off-center facing the left assembler face so steering must find and enter the seam!
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 7101,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: seamX - 1.1,
+        ly: 0,
+        lz: startZ,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 2,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate'],
+      },
+    ],
+    activityScore: 80,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  // Put hero directly south of the seam so the dog squeezes between the two 3x3 Assemblers
+  engine.setHeroRuntimeState(seamX, goalZ, 0);
+  const pushScratch = createCirclePushScratch();
+  let crossedThroughSeam = false;
+  for (let tick = 0; tick < 160; tick++) {
+    engine.step(0.05);
+    const dog = dogSystem.getActiveDogs()[0];
+    assert.ok(dog);
+    const spine = dogSystem.getDogSpineViews(dog.id)!;
+    // Verify zero clipping inside either 3x3 Assembler's collision box
+    for (let i = 0; i < spine.nodeCount; i++) {
+      assert.equal(
+        engine.resolveSolidMachinePush(
+          spine.x[i],
+          spine.z[i],
+          SAUSAGE_DOG_BUILDING_SQUEEZE_RADIUS_M - 0.02,
+          pushScratch,
+          SAUSAGE_DOG_BUILDING_SQUEEZE_RADIUS_M - 0.02
+        ),
+        false,
+        `Tick ${tick} node[${i}] clipped inside Assembler at (${spine.x[i].toFixed(2)}, ${spine.z[i].toFixed(2)})`
+      );
+    }
+    if (dog.lz > 5.0 * CAPYTORIO_TILE_SIZE && Math.abs(dog.lx - seamX) < 3.0) {
+      crossedThroughSeam = true;
+      break;
+    }
+  }
+  assert.equal(
+    crossedThroughSeam,
+    true,
+    `Sausage Dog must steer into and squeeze cleanly through the 0.48 m seam between two adjacent 3x3 Assemblers (ended at lx=${dogSystem.getActiveDogs()[0]?.lx.toFixed(2)}, lz=${dogSystem.getActiveDogs()[0]?.lz.toFixed(2)})`
+  );
+
+  // Subtest B: Diagonal corner-touching 2x2 Stone Furnaces at (6..7, 2..3) and (8..9, 4..5).
+  // Diagonal corner meets at (7.5 * 2.5, 3.5 * 2.5) with a 0.91 m rounded-corner squeeze gap!
+  const dogSystemB = new CapytorioSausageDogSystem();
+  dogSystemB.farLodEnabled = false;
+  dogSystemB.workerPhysicsEnabled = false;
+  const engineB = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystemB });
+  engineB.freeBuildMode = true;
+  for (let dz = 0; dz <= 6; dz++) {
+    for (let dx = 4; dx <= 11; dx++) {
+      engineB.harvestTreeAt(dx, dz);
+    }
+  }
+  assert.equal(engineB.placeMachine('furnace', 6, 0, 0).ok, true);
+  assert.equal(engineB.placeMachine('furnace', 9, 3, 0).ok, true);
+  const diagCornerX = 8.5 * CAPYTORIO_TILE_SIZE;
+  const diagCornerZ = 2.5 * CAPYTORIO_TILE_SIZE;
+
+  dogSystemB.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 7102,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: diagCornerX + 2.8,
+        ly: 0,
+        lz: diagCornerZ - 2.8,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 1,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: [],
+      },
+    ],
+    activityScore: 80,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+  engineB.setHeroRuntimeState(diagCornerX - 3.6, diagCornerZ + 3.6, 0);
+  let squeezedDiagonal = false;
+  for (let tick = 0; tick < 120; tick++) {
+    engineB.step(0.05);
+    const dog = dogSystemB.getActiveDogs()[0];
+    if (dog.lx < diagCornerX - 1.5 && dog.lz > diagCornerZ + 1.5) {
+      squeezedDiagonal = true;
+      break;
+    }
+  }
+  assert.equal(
+    squeezedDiagonal,
+    true,
+    `Sausage Dog must squeeze diagonally between corner-touching 2x2 Furnaces (ended at lx=${dogSystemB.getActiveDogs()[0]?.lx.toFixed(2)}, lz=${dogSystemB.getActiveDogs()[0]?.lz.toFixed(2)})`
+  );
+
+  // Subtest C: Solid defensive stone_wall line remains 100% impenetrable (no squeezing between adjacent stone walls!)
+  const dogSystemC = new CapytorioSausageDogSystem();
+  dogSystemC.farLodEnabled = false;
+  dogSystemC.workerPhysicsEnabled = false;
+  const engineC = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystemC });
+  engineC.freeBuildMode = true;
+  const wBaseGx = 8;
+  const wBaseGz = 3;
+  for (let wx = -3; wx <= 3; wx++) {
+    engineC.harvestTreeAt(wBaseGx + wx, wBaseGz);
+    assert.equal(engineC.placeMachine('stone_wall', wBaseGx + wx, wBaseGz, 0).ok, true);
+  }
+  dogSystemC.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 7103,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: wBaseGx * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: (wBaseGz - 1.5) * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 1,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: [],
+      },
+    ],
+    activityScore: 80,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+  engineC.setHeroRuntimeState(wBaseGx * CAPYTORIO_TILE_SIZE, (wBaseGz + 2) * CAPYTORIO_TILE_SIZE, 0);
+  const wallNorthFaceZ = (wBaseGz - 0.5) * CAPYTORIO_TILE_SIZE;
+  for (let tick = 0; tick < 50; tick++) {
+    engineC.step(0.05);
+    const dog = dogSystemC.getActiveDogs()[0];
+    assert.ok(
+      dog.lz < wallNorthFaceZ,
+      `Sausage Dog must NEVER squeeze through an intact stone_wall line (tick=${tick}, lz=${dog.lz.toFixed(2)}, wallFace=${wallNorthFaceZ.toFixed(2)})`
+    );
+  }
+});
+
+test('Rapid multi-dog Boop sweeps across all nearby Sausage Dogs instead of stalling on one already-retreating dog', () => {
+  const dogSystem = new CapytorioSausageDogSystem();
+  dogSystem.farLodEnabled = false;
+  dogSystem.workerPhysicsEnabled = false;
+  const engine = new CapytorioFactoryEngine(null, { sausageDogSystem: dogSystem });
+  engine.freeBuildMode = true;
+
+  dogSystem.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 8201,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 1.5,
+        ly: 0,
+        lz: 0,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 2,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate'],
+      },
+      {
+        id: 8202,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 3.0,
+        ly: 0,
+        lz: 0.5,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 1,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: [],
+      },
+      {
+        id: 8203,
+        kennelId: 0,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 4.5,
+        ly: 0,
+        lz: -0.5,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 2,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['copper_plate'],
+      },
+    ],
+    activityScore: 80,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  engine.setHeroRuntimeState(0, 0, 0);
+  const boopedIds = new Set<number>();
+  for (let i = 0; i < 6; i++) {
+    const res = engine.boopShooSausageDog(null);
+    assert.ok(res && res.booped && res.dogId !== null, `Boop #${i + 1} must succeed`);
+    boopedIds.add(res.dogId);
+  }
+  assert.equal(boopedIds.size, 3, 'Holding Boop must sweep across all 3 nearby Sausage Dogs');
+  for (const dog of dogSystem.getActiveDogs()) {
+    assert.equal(dog.stolenItems.length, 0, `Dog #${dog.id} must have dropped all stolen items`);
+    assert.equal(dog.state, 'retreating', `Dog #${dog.id} must be retreating after rapid Boop sweep`);
+  }
+});
