@@ -222,7 +222,7 @@ export interface StarterTutorialProductionCounts {
   stoneBrick: number;
 }
 
-export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power';
+export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power' | 'science_factory';
 
 export interface StarterTutorialCoalPowerTelemetry {
   mode: 'build_new' | 'expand_existing' | 'repair_existing' | 'already_healthy';
@@ -234,6 +234,31 @@ export interface StarterTutorialCoalPowerTelemetry {
   coalDrillsTotal: number;
   gridLinked: boolean;
   adoptedWaterNetwork: boolean;
+}
+
+export interface StarterTutorialSciencePrereqItem {
+  techId: string;
+  label: string;
+  unlocked: boolean;
+  active: boolean;
+}
+
+export interface StarterTutorialScienceTelemetry {
+  stage:
+    | 'bootstrap_starter'
+    | 'red_green_labs'
+    | 'await_military_tech'
+    | 'military_wing'
+    | 'complete';
+  adoptedStarter: boolean;
+  redInLabs: number;
+  greenInLabs: number;
+  militaryInLabs: number;
+  poweredLabs: number;
+  totalLabs: number;
+  awaitingMilitaryTech: boolean;
+  autoQueuePrereqsActive: boolean;
+  militaryPrereqs: StarterTutorialSciencePrereqItem[];
 }
 
 export interface StarterTutorialSnapshot {
@@ -256,6 +281,7 @@ export interface StarterTutorialSnapshot {
   oreHandMined: number;
   production: StarterTutorialProductionCounts;
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
+  science?: StarterTutorialScienceTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;
   nextUndoStepLabel?: string | null;
@@ -315,6 +341,7 @@ export interface CapytorioAutopilotRunner {
   canUndoStep(): boolean;
   getNextUndoStepLabel(): string | null;
   undoLastStep(): { ok: boolean; label: string; changedCount: number };
+  queueMilitaryPrereqs?(): boolean;
 }
 
 interface RawMaterialRequirement {
