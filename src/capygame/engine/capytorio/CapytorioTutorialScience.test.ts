@@ -493,3 +493,42 @@ test('Science stamp footprint helper matches CapytorioData footprints', () => {
   assert.equal(labFootprint.width, 3);
   assert.equal(labFootprint.height, 3);
 });
+
+test('Science runner queueMilitaryPrereqs adopts active prereq and disarms when player switches tech mid-research', () => {
+  const engine = createEngineForSeed(424242);
+  try {
+    // Select a Military prereq first and confirm queueMilitaryPrereqs adopts it without interrupting
+    assert.equal(engine.selectActiveTech('steel_processing'), true);
+    const runner = new CapytorioTutorialScienceRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = 0;
+        out.z = 0;
+      },
+    });
+    assert.equal(runner.queueMilitaryPrereqs(), false);
+    assert.equal(engine.getUiSnapshot().activeTechId, 'steel_processing');
+
+    // Simulate the player manually switching away to a non-Military tech mid-research
+    assert.equal(engine.selectActiveTech('automation'), true);
+    // Invoke internal gate helper via public tick after entering await_military_tech state
+    const internal = runner as unknown as {
+      status: string;
+      stage: string;
+      tryQueueNextMilitaryPrereqIfIdle: (explicit?: boolean) => boolean;
+    };
+    internal.status = 'running';
+    internal.stage = 'await_military_tech';
+    assert.equal(internal.tryQueueNextMilitaryPrereqIfIdle(false), false);
+    assert.equal(
+      engine.getUiSnapshot().activeTechId,
+      'automation',
+      'Science runner must respect manual player tech switch and not override activeTechId'
+    );
+    // Subsequent passive ticks remain disarmed even if activeTechId becomes null
+    engine.selectActiveTech(null as unknown as 'automation');
+    assert.equal(internal.tryQueueNextMilitaryPrereqIfIdle(false), false);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+

@@ -1971,3 +1971,85 @@ test('Top-down Solar System map blend transitions cleanly from orbit to planets 
     'Tapping a 3D planet in top-down Solar System view must raycast and fly to it'
   );
 });
+
+test('Regression: PerformanceProfiler preserves pipelined WebGL2 GPU queries & dedicated gpuWriteIdx, and no-timer governor classifies render-submit stalls as GPU-bound', async () => {
+  const { PerformanceProfiler } = await import('./gpu/PerformanceProfiler.ts');
+  const { classifyGovernorBottleneck } = await import('./gpu/FramePerformanceGovernor.ts');
+
+  // 1. Dedicated gpuWriteIdx averages samples accurately even when frames skip GPU query resolution
+  const profiler = new PerformanceProfiler();
+  profiler.setEnabled(true);
+  // Advance CPU writeIdx across several frames with no GPU samples
+  for (let i = 0; i < 5; i++) {
+    profiler.beginFrame();
+    profiler.endFrame();
+  }
+  const freshProfiler = new PerformanceProfiler();
+  freshProfiler.setEnabled(true);
+  // Inject mock WebGL2 context where query takes 2 frames to become available
+  let createdQueries = 0;
+  let deletedQueries = 0;
+  let queryReady = false;
+  const mockExt = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+  const mockGl = {
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+    createQuery: () => ({ id: ++createdQueries }),
+    beginQuery: () => {},
+    endQuery: () => {},
+    deleteQuery: () => {
+      deletedQueries++;
+    },
+    getQueryParameter: (_q: unknown, pname: number) =>
+      pname === 0x8867 ? queryReady : 14_500_000, // 14.5 ms
+    getParameter: () => false,
+  };
+  (freshProfiler as unknown as { glContext: unknown; timerExt: unknown; timerAvailable: boolean }).glContext = mockGl;
+  (freshProfiler as unknown as { glContext: unknown; timerExt: unknown; timerAvailable: boolean }).timerExt = mockExt;
+  (freshProfiler as unknown as { glContext: unknown; timerExt: unknown; timerAvailable: boolean }).timerAvailable = true;
+
+  // Frame 0: starts query #1, still pending (must NOT record Frame 0 CPU submit fallback or delete query #1)
+  freshProfiler.beginFrame();
+  freshProfiler.beginGpuRender();
+  freshProfiler.endGpuRender();
+  freshProfiler.endFrame();
+  assert.equal(createdQueries, 1);
+  assert.equal(deletedQueries, 0);
+  assert.equal(freshProfiler.getAvgGpuExecutionMs(), 0, 'Unresolved Frame 0 must not poison gpuHistory with CPU fallback');
+
+  // Frame 1: query #1 still pending -> must NOT create query #2 or delete query #1
+  freshProfiler.beginFrame();
+  freshProfiler.beginGpuRender();
+  freshProfiler.endGpuRender();
+  freshProfiler.endFrame();
+  assert.equal(createdQueries, 1, 'Must keep pending pipelined query alive instead of deleting it');
+  assert.equal(deletedQueries, 0);
+
+  // Frame 2: query #1 becomes available (14.5 ms) -> resolves and averages cleanly at 14.5 ms (no zero-holes)
+  queryReady = true;
+  freshProfiler.beginFrame();
+  assert.equal(deletedQueries, 1);
+  assert.equal(freshProfiler.getAvgGpuExecutionMs(), 14.5, 'Resolved hardware GPU sample must be exact with zero index holes');
+  freshProfiler.dispose();
+  profiler.dispose();
+
+  // 2. No-timer governor must classify gpu_render_submit-dominated frames as GPU-bound, not cpu_gpu_headroom
+  const submitBound = classifyGovernorBottleneck(
+    16.67, // budgetMs (60 FPS)
+    28.0, // workMs (includes 24ms render submit + 4ms logic)
+    0, // gpuTimerMs = 0 (no HW timer)
+    28.0, // cpuMs
+    30.0, // avgFrameMs
+    24.0 // gpuSubmitMs (86% of frame stalled in WebGL submission)
+  );
+  assert.equal(
+    submitBound,
+    'gpu',
+    `Expected WebGL render-submit backpressure stall to classify as 'gpu', got '${submitBound}'`
+  );
+
+  // Pure CPU-bound frame with tiny render submit still classifies as cpu_gpu_headroom
+  const pureCpu = classifyGovernorBottleneck(16.67, 26.0, 0, 26.0, 27.0, 1.5);
+  assert.equal(pureCpu, 'cpu_gpu_headroom');
+});
+

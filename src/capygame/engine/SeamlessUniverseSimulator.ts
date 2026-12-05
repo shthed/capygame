@@ -260,6 +260,13 @@ export class SeamlessUniverseSimulator {
   private readonly activeSolarPlanets: ProjectedObjectMarker[] = [];
   private readonly projectedSolarOrbitPool: SolarSystemOrbitLabel[] = [];
   private readonly activeSolarOrbitLabels: SolarSystemOrbitLabel[] = [];
+  private readonly solarMapProjectionResult: {
+    planets: ProjectedObjectMarker[];
+    orbits: SolarSystemOrbitLabel[];
+  } = {
+    planets: this.activeSolarPlanets,
+    orbits: this.activeSolarOrbitLabels,
+  };
   private readonly solarPlanetHitMeshes: THREE.Mesh[] = [];
   private solarMapBlend01: number = 0;
 
@@ -5282,6 +5289,10 @@ export class SeamlessUniverseSimulator {
         }
       }
 
+      if (layer.spec.id === 'stellar_systems') {
+        this.solarMapBlend01 = computeSolarSystemMapBlend(logScaleMeters);
+      }
+
       if (layer.tickFn) {
         layer.tickFn(dt, this.elapsed, gamma, showObjectMarkers);
       }
@@ -5330,7 +5341,6 @@ export class SeamlessUniverseSimulator {
 
       // Reroute solar system from central Sun to the currently focused CapySol planet (or smooth interplanetary transfer arc)
       if (layer.spec.id === 'stellar_systems' && this.solarEclipticGroup && this.capyEarthPlanet) {
-        this.solarMapBlend01 = computeSolarSystemMapBlend(logScaleMeters);
         if (this.solarFocusContainer) {
           // Flatten ecliptic tilt toward 0 in top-down Solar System map view so orbits read as clean concentric rings
           this.solarFocusContainer.rotation.x = 0.34 * (1 - this.solarMapBlend01);
@@ -5796,7 +5806,7 @@ export class SeamlessUniverseSimulator {
       viewportW <= 0 ||
       viewportH <= 0
     ) {
-      return { planets: this.activeSolarPlanets, orbits: this.activeSolarOrbitLabels };
+      return this.solarMapProjectionResult;
     }
 
     this.rootGroup.updateMatrixWorld(true);
@@ -5933,7 +5943,7 @@ export class SeamlessUniverseSimulator {
       oCount++;
     }
 
-    return { planets: this.activeSolarPlanets, orbits: this.activeSolarOrbitLabels };
+    return this.solarMapProjectionResult;
   }
 
   /**

@@ -1950,15 +1950,31 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const tailCar = train.cars[train.cars.length - 1];
         const oHead = other.cars[0];
         const oTail = other.cars[other.cars.length - 1];
-        const dHead = Math.min(
-          (headCar.lx - oHead.lx) ** 2 + (headCar.lz - oHead.lz) ** 2,
-          (headCar.lx - oTail.lx) ** 2 + (headCar.lz - oTail.lz) ** 2
-        );
-        const dTail = Math.min(
-          (tailCar.lx - oHead.lx) ** 2 + (tailCar.lz - oHead.lz) ** 2,
-          (tailCar.lx - oTail.lx) ** 2 + (tailCar.lz - oTail.lz) ** 2
-        );
-        if (Math.min(dHead, dTail) > 28.0 * 28.0) {
+        const tailState = this.trainTailState.get(train.id);
+        const tailNodeId = tailState ? tailState.nodeId : train.currentSegmentId;
+        const otherTailState = this.trainTailState.get(other.id);
+        const otherTailNodeId = otherTailState ? otherTailState.nodeId : other.currentSegmentId;
+        const dHeadToOHead = (headCar.lx - oHead.lx) ** 2 + (headCar.lz - oHead.lz) ** 2;
+        const dHeadToOTail = (headCar.lx - oTail.lx) ** 2 + (headCar.lz - oTail.lz) ** 2;
+        const dTailToOHead = (tailCar.lx - oHead.lx) ** 2 + (tailCar.lz - oHead.lz) ** 2;
+        const dTailToOTail = (tailCar.lx - oTail.lx) ** 2 + (tailCar.lz - oTail.lz) ** 2;
+        const dHead = Math.min(dHeadToOHead, dHeadToOTail);
+        const dTail = Math.min(dTailToOHead, dTailToOTail);
+        const targetEnd: 'head' | 'tail' = dHead < dTail ? 'head' : 'tail';
+        const fromNodeId = targetEnd === 'head' ? train.currentSegmentId : tailNodeId;
+        const toNodeId =
+          targetEnd === 'head'
+            ? dHeadToOTail <= dHeadToOHead
+              ? otherTailNodeId
+              : other.currentSegmentId
+            : dTailToOHead <= dTailToOTail
+              ? other.currentSegmentId
+              : otherTailNodeId;
+        const maxTrackDist = 28.0 + 10.0;
+        const reachable =
+          this.isNodeReachableDirected(fromNodeId, 1, toNodeId, maxTrackDist) ||
+          this.isNodeReachableDirected(fromNodeId, -1, toNodeId, maxTrackDist);
+        if (Math.min(dHead, dTail) > 28.0 * 28.0 || !reachable) {
           return {
             coupled: false,
             mergedTrainId: train.id,
@@ -1966,7 +1982,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
             message: 'Move closer on connected rails to couple',
           };
         }
-        coupleEnd = dHead < dTail ? 'head' : 'tail';
+        coupleEnd = targetEnd;
       }
     } else if (candidate) {
       other = this.trainById.get(candidate.targetTrainId) ?? null;
@@ -2018,17 +2034,27 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       } else {
         // other's head becomes the new lead car!
         const oldHeadSeg = train.currentSegmentId;
+        const oldHeadT = train.segmentT;
         train.cars.unshift(...other.cars);
         train.currentSegmentId = other.currentSegmentId;
         train.segmentT = other.segmentT;
-        const reachesOldIfFwd = this.isNodeReachableDirected(other.currentSegmentId, -1, oldHeadSeg, 48.0);
-        const reachesOldIfRev = this.isNodeReachableDirected(other.currentSegmentId, 1, oldHeadSeg, 48.0);
-        if (reachesOldIfFwd && !reachesOldIfRev) {
-          train.travelDir = 1;
-        } else if (reachesOldIfRev && !reachesOldIfFwd) {
-          train.travelDir = -1;
+        if (other.currentSegmentId === oldHeadSeg) {
+          if (Math.abs(other.segmentT - oldHeadT) > 1e-4) {
+            // New lead car must face away from oldHeadT so trailing cars walk back toward oldHeadT
+            train.travelDir = other.segmentT > oldHeadT ? 1 : -1;
+          } else {
+            train.travelDir = other.travelDir;
+          }
         } else {
-          train.travelDir = other.travelDir;
+          const reachesOldIfFwd = this.isNodeReachableDirected(other.currentSegmentId, -1, oldHeadSeg, 48.0);
+          const reachesOldIfRev = this.isNodeReachableDirected(other.currentSegmentId, 1, oldHeadSeg, 48.0);
+          if (reachesOldIfFwd && !reachesOldIfRev) {
+            train.travelDir = 1;
+          } else if (reachesOldIfRev && !reachesOldIfFwd) {
+            train.travelDir = -1;
+          } else {
+            train.travelDir = other.travelDir;
+          }
         }
       }
     }
@@ -4285,6 +4311,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const nextZ = endCar.lz + fz * stepMag;
     const minClearance = CAPYTORIO_CAR_SPACING_METERS * 0.94;
     const minClearanceSq = minClearance * minClearance;
+    // Right-hand lateral unit vector perpendicular to endCar travel heading
+    const rx = -fz;
+    const rz = fx;
+    const maxTrackCorridorLateralM = 3.2;
+    const directBodyContactSq = 4.2 * 4.2;
 
     for (let t = 0; t < this.trains.length; t++) {
       const other = this.trains[t];
@@ -4298,7 +4329,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const nextDx = oc.lx - nextX;
         const nextDz = oc.lz - nextZ;
         const nextDistSq = nextDx * nextDx + nextDz * nextDz;
-        // Stop only if moving closer AND entering bumper clearance zone
+        // Ignore trains on adjacent parallel twin tracks (lateral offset > 3.2 m and outside body contact)
+        const nextLateral = Math.abs(nextDx * rx + nextDz * rz);
+        const nextForward = nextDx * fx + nextDz * fz;
+        if (
+          nextDistSq >= directBodyContactSq &&
+          (nextLateral > maxTrackCorridorLateralM || nextForward < -2.5)
+        ) {
+          continue;
+        }
+        // Stop only if moving closer AND entering bumper clearance zone along the same corridor
         if (nextDistSq < curDistSq && nextDistSq < minClearanceSq) {
           return true;
         }

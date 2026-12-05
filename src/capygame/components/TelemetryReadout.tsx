@@ -117,6 +117,8 @@ const UfoHomeActionButton: React.FC<UfoHomeActionButtonProps> = ({
   const holdTimerRef = useRef<number | null>(null);
   const holdingRef = useRef(false);
   const suppressNextClickRef = useRef(false);
+  const onHoldEndRef = useRef(onHoldEnd);
+  onHoldEndRef.current = onHoldEnd;
   const [isHolding, setIsHolding] = useState(false);
 
   const endHoldIfActive = () => {
@@ -127,7 +129,7 @@ const UfoHomeActionButton: React.FC<UfoHomeActionButtonProps> = ({
     if (holdingRef.current) {
       holdingRef.current = false;
       setIsHolding(false);
-      onHoldEnd?.();
+      onHoldEndRef.current?.();
     }
   };
 
@@ -139,10 +141,11 @@ const UfoHomeActionButton: React.FC<UfoHomeActionButtonProps> = ({
       }
       if (holdingRef.current) {
         holdingRef.current = false;
-        onHoldEnd?.();
+        setIsHolding(false);
+        onHoldEndRef.current?.();
       }
     };
-  }, [onHoldEnd]);
+  }, []);
 
   const activeHighlight = isReturningHome || isHolding;
 

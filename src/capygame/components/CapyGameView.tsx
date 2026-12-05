@@ -1278,6 +1278,18 @@ export const CapyGameView: React.FC = () => {
   const handleTriggerDash = useCallback(() => {
     managerRef.current?.triggerDash();
   }, []);
+  const handleEnterOrbitFromUfo = useCallback(() => {
+    managerRef.current?.enterOrbitFromAirFlight();
+  }, []);
+  const handleFlyUfoHome = useCallback(() => {
+    managerRef.current?.flyAirFlightUfoHome();
+  }, []);
+  const handleHomeHoldStart = useCallback(() => {
+    managerRef.current?.setCapytorioHomeFastDive(true);
+  }, []);
+  const handleHomeHoldEnd = useCallback(() => {
+    managerRef.current?.setCapytorioHomeFastDive(false);
+  }, []);
 
   const [snakeTelemetry, setSnakeTelemetry] = useState<CapySnakeTelemetry>({
     bodySegments: 1,
@@ -7860,18 +7872,10 @@ export const CapyGameView: React.FC = () => {
                   store={telemetryStore}
                   compact={true}
                   framed={false}
-                  onEnterOrbitFromUfo={() => {
-                    managerRef.current?.enterOrbitFromAirFlight();
-                  }}
-                  onFlyUfoHome={() => {
-                    managerRef.current?.flyAirFlightUfoHome();
-                  }}
-                  onHomeHoldStart={() => {
-                    managerRef.current?.setCapytorioHomeFastDive(true);
-                  }}
-                  onHomeHoldEnd={() => {
-                    managerRef.current?.setCapytorioHomeFastDive(false);
-                  }}
+                  onEnterOrbitFromUfo={handleEnterOrbitFromUfo}
+                  onFlyUfoHome={handleFlyUfoHome}
+                  onHomeHoldStart={handleHomeHoldStart}
+                  onHomeHoldEnd={handleHomeHoldEnd}
                 />
               )}
 

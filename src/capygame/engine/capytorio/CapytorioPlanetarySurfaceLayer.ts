@@ -521,11 +521,22 @@ uniform vec3 uHazeColor;`
           if (ring.chunkBaked[slot.idx] === 1) continue;
 
           if (useWorkerForRing) {
-            const readyRgba = this.terrainWorker.getOrQueueMacroChunk(
-              cfg.scale,
-              ring.originCx + slot.sx,
-              ring.originCy + slot.sy
-            );
+            const canSyncBakeInner =
+              s < 4 &&
+              (totalChunksBakedThisFrame < 2 ||
+                typeof performance === 'undefined' ||
+                performance.now() - frameStartMs < bakeBudgetMs);
+            const readyRgba = canSyncBakeInner
+              ? this.terrainWorker.getCachedMacroChunk(
+                  cfg.scale,
+                  ring.originCx + slot.sx,
+                  ring.originCy + slot.sy
+                )
+              : this.terrainWorker.getOrQueueMacroChunk(
+                  cfg.scale,
+                  ring.originCx + slot.sx,
+                  ring.originCy + slot.sy
+                );
             if (readyRgba) {
               this.blitChunkToRing(ring, slot.sx, slot.sy, readyRgba);
               ring.chunkBaked[slot.idx] = 1;
@@ -533,13 +544,8 @@ uniform vec3 uHazeColor;`
               bakedAnyInRing = true;
               continue;
             }
-            // Inner 4 center chunks directly beneath the camera bake synchronously if not yet ready
-            if (
-              s < 4 &&
-              (totalChunksBakedThisFrame < 2 ||
-                typeof performance === 'undefined' ||
-                performance.now() - frameStartMs < bakeBudgetMs)
-            ) {
+            // Inner 4 center chunks directly beneath the camera bake synchronously if not yet cached
+            if (canSyncBakeInner) {
               const syncRgba = this.terrainWorker.bakeMacroChunkSync(
                 cfg.scale,
                 ring.originCx + slot.sx,

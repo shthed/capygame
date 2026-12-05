@@ -1013,11 +1013,13 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           const cdx = lx - camLocalX;
           const cdz = lz - camLocalZ;
           if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
-          const pitch = car.pitch ?? 0;
+          const basePitch = car.pitch ?? 0;
+          const renderYaw = car.reversed ? car.yaw + Math.PI : car.yaw;
+          const renderPitch = car.reversed ? -basePitch : basePitch;
 
           if (car.kind === 'locomotive' && locoCount < CAP_LOCOS) {
             _dummy.position.set(lx, car.ly, lz);
-            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.rotation.set(renderPitch, renderYaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
             this.locoInstanced.setMatrixAt(locoCount, _dummy.matrix);
@@ -1028,7 +1030,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             locoCount++;
           } else if (car.kind === 'cargo_wagon' && cargoCount < CAP_WAGONS) {
             _dummy.position.set(lx, car.ly, lz);
-            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.rotation.set(renderPitch, renderYaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
             this.cargoWagonInstanced.setMatrixAt(cargoCount, _dummy.matrix);
@@ -1037,7 +1039,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             cargoCount++;
           } else if (car.kind === 'fluid_wagon' && fluidCount < CAP_WAGONS) {
             _dummy.position.set(lx, car.ly, lz);
-            _dummy.rotation.set(pitch, car.yaw, 0, 'YXZ');
+            _dummy.rotation.set(renderPitch, renderYaw, 0, 'YXZ');
             _dummy.scale.set(1, 1, 1);
             _dummy.updateMatrix();
             this.fluidWagonInstanced.setMatrixAt(fluidCount, _dummy.matrix);

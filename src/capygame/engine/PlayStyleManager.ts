@@ -2885,6 +2885,9 @@ export class PlayStyleManager {
     handoffLogMeters: number,
     incomingVelLogPerSec: number = 0
   ): void {
+    this.capytorioAutoLandAirDiveActive = false;
+    this.capytorioAutoLandAirDiveElapsedSec = 0;
+    this.capytorioWalkHomeFastDiveHeld = false;
     this.ensureSurfaceReadyForMode('capytorio', 'playing');
     void this.ensureCapytorioLoaded();
 
@@ -4070,6 +4073,9 @@ export class PlayStyleManager {
     if (this.seamlessZoomActive || this.cosmicStage !== 'playing') return false;
     if (this.ufoFlightState.phase !== 'parked_on_ground') return false;
     if (this.currentMode !== this.ufoFlightState.site.id) return false;
+    this.capytorioAutoLandAirDiveActive = false;
+    this.capytorioAutoLandAirDiveElapsedSec = 0;
+    this.capytorioWalkHomeFastDiveHeld = false;
 
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
@@ -5968,6 +5974,9 @@ export class PlayStyleManager {
 
   public switchMode(mode: PlayStyle, instant: boolean = false) {
     if (this.disposed) return;
+    this.capytorioAutoLandAirDiveActive = false;
+    this.capytorioAutoLandAirDiveElapsedSec = 0;
+    this.capytorioWalkHomeFastDiveHeld = false;
     this.ensureSurfaceReadyForMode(mode, this.cosmicStage);
     if (mode !== 'sanctuary' && this.placementGhost.active) {
       this.cancelBuildingPlacementGhost();
@@ -7155,6 +7164,9 @@ export class PlayStyleManager {
     sourceMode: 'sanctuary' | 'capytorio' = 'sanctuary',
     startLogMeters?: number
   ): void {
+    this.capytorioAutoLandAirDiveActive = false;
+    this.capytorioAutoLandAirDiveElapsedSec = 0;
+    this.capytorioWalkHomeFastDiveHeld = false;
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
     }
@@ -12426,7 +12438,7 @@ export class PlayStyleManager {
         this.camera.position.set(
           THREE.MathUtils.lerp(this.camera.position.x, camWx, lerpAlpha),
           focusY + activePose.dy,
-          camWz + activePose.dz
+          THREE.MathUtils.lerp(this.camera.position.z, camWz + activePose.dz, lerpAlpha)
         );
       } else {
         _camTarget.set(camWx, focusY + targetPose.dy, camWz + targetPose.dz);
@@ -15529,8 +15541,10 @@ export class PlayStyleManager {
           } else {
             const curHemisphere = this.getCurrentPlanetHemisphere();
             if (curHemisphere === 'forest') {
-              this.engageForestLanding({ rapidFromUniverse: false });
-              return;
+              if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
+                this.engageForestLanding({ rapidFromUniverse: false });
+                return;
+              }
             } else if (this.isCapytorioOrbitAlignedForAirHandoff(nextLog)) {
               this.enterAirFlightFromOrbit(nextLog, activeVelocity);
               return;
@@ -15587,8 +15601,10 @@ export class PlayStyleManager {
           } else {
             const curHemisphere = this.getCurrentPlanetHemisphere();
             if (curHemisphere === 'forest') {
-              this.engageForestLanding({ rapidFromUniverse: false });
-              return;
+              if (nextLog <= CAPYBARA_FOREST_LOG_METERS + 0.04) {
+                this.engageForestLanding({ rapidFromUniverse: false });
+                return;
+              }
             } else if (this.isCapytorioOrbitAlignedForAirHandoff(nextLog)) {
               const glideVel = (nextLog - prevLogVal) / Math.max(0.004, dt);
               this.enterAirFlightFromOrbit(nextLog, glideVel);
@@ -16696,6 +16712,9 @@ export class PlayStyleManager {
 
   public setSeamlessLogScale(nextLogMeters: number, immediate: boolean = false) {
     if (this.disposed) return;
+    this.capytorioAutoLandAirDiveActive = false;
+    this.capytorioAutoLandAirDiveElapsedSec = 0;
+    this.capytorioWalkHomeFastDiveHeld = false;
     if (this.interplanetaryFlight.active) {
       cancelInterplanetaryTransfer(this.interplanetaryFlight);
       this.interplanetaryAutoLandOnArrival = false;
@@ -16896,6 +16915,10 @@ export class PlayStyleManager {
     if (this.seamlessZoomActive) {
       const logVal = this.currentLogScaleMeters;
       const horizonMinPitch = computeInfiniteZoomHorizonMinPitch(logVal, false);
+      const maxOrbitPitchCap =
+        computeSolarSystemMapBlend(logVal) > 0.05 || this.isCapytorioOrbitalFlightActive()
+          ? 1.54
+          : 1.18;
       const res = computeMouseLookAngles(
         this.cosmicOrbitYaw,
         this.cosmicOrbitPitch,
@@ -16904,7 +16927,7 @@ export class PlayStyleManager {
         sens,
         invertY,
         horizonMinPitch,
-        1.18
+        maxOrbitPitchCap
       );
       this.orbitalHemisphereSlewTargetYaw = null;
       this.cosmicOrbitYaw = res.yaw;
@@ -16967,10 +16990,14 @@ export class PlayStyleManager {
     this.surfaceCamPitch = res.pitch;
   }
 
-  private syncCapytorioOrbitalPyramidToGlobe(anchorWorldX: number, anchorWorldZ: number): void {
+  private syncCapytorioOrbitalPyramidToGlobe(
+    anchorWorldX: number,
+    anchorWorldZ: number,
+    planetOverride?: CapytorioPlanetId
+  ): void {
     if (!this.seamlessUniverse || !this.capytorioRenderer) return;
     const layer = this.capytorioRenderer.planetarySurfaceLayer;
-    const activePlanet = this.activeCapytorioPlanetId;
+    const activePlanet = planetOverride ?? this.activeCapytorioPlanetId;
     const bakedPlanetMap = layer.getBakedPlanetMap(activePlanet);
     if (bakedPlanetMap && this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision) {
       this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
@@ -17004,11 +17031,39 @@ export class PlayStyleManager {
     pose: typeof _capytorioAltPose
   ): void {
     if (!this.seamlessUniverse || this.seamlessZoomActive) return;
+
+    // Respect Remote View target surface: zero-gravity Space Platforms must keep deep-space void
+    // with no planetary daylight sky or tangent-locked planet globe bleeding underneath.
+    const viewedSurfaceId =
+      this.capytorioController?.isRemoteViewActive()
+        ? this.capytorioController.getViewedSurfaceId()
+        : this.activeCapytorioPlanetId;
+    if (viewedSurfaceId.startsWith('space_platform')) {
+      if (this.capytorioPlanetFadeActive) {
+        this.capytorioPlanetFadeActive = false;
+        this.seamlessUniverse.hide();
+      }
+      this.setSkyDomeAlpha(0);
+      _colorHelper.setHex(0x02040a);
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.copy(_colorHelper);
+      } else {
+        this.scene.background = _colorHelper.clone();
+      }
+      return;
+    }
+
+    const displayPlanet: CapytorioPlanetId = isCapytorioPlanetId(viewedSurfaceId)
+      ? viewedSurfaceId
+      : this.activeCapytorioPlanetId;
+    if (this.seamlessUniverse.getFocusedCapytorioPlanet() !== displayPlanet) {
+      this.seamlessUniverse.setFocusedCapytorioPlanet(displayPlanet);
+    }
     // Keep ground, regional & lower stratosphere zoom (up to 32 km altitude) 100% pure generated
     // Factorio clipmap rings + drifting patchy clouds; activate the exact 1:1 curved planetary
     // pyramid underneath Ring 5 starting at 32 km so it reaches full opacity cleanly before Ring 5 fades.
     const skyAlpha = 1.0 - smoothstep01(3.85, 4.95, pose.logAlt);
-    const pSpec = getCapytorioPlanetOrbitSpec(this.activeCapytorioPlanetId);
+    const pSpec = getCapytorioPlanetOrbitSpec(displayPlanet);
     if (pose.altitudeRadius <= CAPYTORIO_HIGH_ALT_GLOBE_ACTIVATE_M) {
       if (this.capytorioPlanetFadeActive) {
         this.capytorioPlanetFadeActive = false;
@@ -17017,15 +17072,15 @@ export class PlayStyleManager {
           this.oceanMesh.visible = this.camera.position.x < 680;
         }
       }
-      this.setSkyDomeAlpha(this.activeCapytorioPlanetId === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
-      if (this.activeCapytorioPlanetId !== 'nauvis') {
+      this.setSkyDomeAlpha(displayPlanet === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
+      if (displayPlanet !== 'nauvis') {
         _colorHelper.setHex(pSpec.skyHorizonHex);
       } else if (this.worldEnv) {
         _colorHelper.copy(this.worldEnv.currentHorizonSkyColor);
       } else {
         _colorHelper.setHex(this.activeBiome?.skyHex ?? 0x38bdf8);
       }
-      _seamlessSkyColor.setHex(this.activeCapytorioPlanetId !== 'nauvis' ? pSpec.skyTopHex : 0x0b1a36);
+      _seamlessSkyColor.setHex(displayPlanet !== 'nauvis' ? pSpec.skyTopHex : 0x0b1a36);
       _colorHelper.lerp(_seamlessSkyColor, 1.0 - skyAlpha);
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(_colorHelper);
@@ -17036,7 +17091,7 @@ export class PlayStyleManager {
     }
 
     this.capytorioPlanetFadeActive = true;
-    this.syncCapytorioOrbitalPyramidToGlobe(wx, wz);
+    this.syncCapytorioOrbitalPyramidToGlobe(wx, wz, displayPlanet);
     const effectiveGamma = this.isRealityRescalerUnlocked()
       ? (this.settings.realityScaleGamma ?? 1.0)
       : 1.0;
@@ -17066,8 +17121,10 @@ export class PlayStyleManager {
     this.seamlessUniverse.forestGroveGroup.visible = false;
     this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
 
-    this.setSkyDomeAlpha(skyAlpha);
-    if (this.worldEnv) {
+    this.setSkyDomeAlpha(displayPlanet === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
+    if (displayPlanet !== 'nauvis') {
+      _colorHelper.setHex(pSpec.skyHorizonHex);
+    } else if (this.worldEnv) {
       _colorHelper.copy(this.worldEnv.currentHorizonSkyColor);
     } else {
       _colorHelper.setHex(this.activeBiome?.skyHex ?? 0x38bdf8);
@@ -17116,7 +17173,13 @@ export class PlayStyleManager {
           this.currentMode === 'capytorio' ? allowAirUfoOrbit : true,
           SURFACE_ANATOMY_ZOOM_MIN_DIST
         );
-    if (isCapytorioOblique && allowAirUfoOrbit && delta < 0 && this.capytorioAutoLandAirDiveActive) {
+    if (
+      isCapytorioOblique &&
+      allowAirUfoOrbit &&
+      delta < 0 &&
+      this.capytorioAutoLandAirDiveActive &&
+      !this.capytorioLandingPadDeployPending
+    ) {
       this.capytorioAutoLandAirDiveActive = false;
       this.capytorioAutoLandAirDiveElapsedSec = 0;
     }

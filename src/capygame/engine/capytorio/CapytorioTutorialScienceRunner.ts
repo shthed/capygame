@@ -162,9 +162,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   // Military tech gate state (strictly opt-in: never overrides activeTechId unless player clicks Queue Prereqs)
   private autoQueuePrereqsRequested: boolean = false;
+  private lastQueuedMilitaryPrereqId: CapytorioTechId | null = null;
 
   // Walk, beacon, craft & drag state
   private readonly heroPosScratch = { x: 0, z: 0 };
+  private readonly walkTargetScratch: StarterTutorialWalkTarget = {
+    localX: 0,
+    localZ: 0,
+    arriveRadius: 1.0,
+    remainingMeters: 0,
+  };
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
   private walkGoalTile: GridCoord | null = null;
@@ -177,6 +184,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private readonly tunnelEntryMap = new Map<string, PlannedTunnelPair>();
   private readonly tunnelExitSet = new Set<string>();
   private verifyElapsed: number = 0;
+  private rawWaitElapsedSec: number = 0;
   private actionCooldown: number = 0;
   private readHoldSec: number = 0;
   private activeRawBatchTarget: {
@@ -224,6 +232,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.status = 'running';
     this.blockedReason = null;
     this.autoQueuePrereqsRequested = false;
+    this.lastQueuedMilitaryPrereqId = null;
+    this.rawWaitElapsedSec = 0;
     this.executedSteps = [];
     this.machinesCrafted = 0;
     this.machinesFromUfo = 0;
@@ -348,8 +358,22 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.prepareCurrentAction(true);
   }
 
+  private collectExistingLabAnchors(): GridCoord[] {
+    const anchors: GridCoord[] = [];
+    for (const m of this.engine.machines.values()) {
+      if (m.type === 'lab') {
+        anchors.push({ gx: m.gx, gz: m.gz });
+      }
+    }
+    return anchors;
+  }
+
   private enterMilitaryTechGateOnly(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
     this.stage = 'await_military_tech';
+    this.executedSteps = [];
     this.plan = {
       stage: 'red_green_labs',
       phases: [
@@ -381,6 +405,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private beginMilitaryStage(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
     const res = planMilitaryScienceWingForEngine(
       this.engine,
       this.labMilitaryPort,
@@ -394,6 +421,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
     this.stage = 'military_wing';
+    this.executedSteps = [];
     this.plan = res.plan;
     if (res.plan.labAnchors.length > 0) {
       this.labAnchors = res.plan.labAnchors;
@@ -410,35 +438,62 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   /**
    * Optional user-triggered convenience action from the Director Bar:
    * queues the next unresearched Military prerequisite (`stone_wall -> military -> steel_processing -> military_2`)
-   * whenever no research is active (never overrides an already-active player-selected tech).
+   * and advances automatically as each prerequisite finishes, while yielding immediately if the player
+   * manually switches to another technology mid-research.
    */
   public queueMilitaryPrereqs(): boolean {
     this.autoQueuePrereqsRequested = true;
-    const queued = this.tryQueueNextMilitaryPrereqIfIdle();
+    const queued = this.tryQueueNextMilitaryPrereqIfIdle(true);
     this.emitSnapshot();
     return queued;
   }
 
-  private tryQueueNextMilitaryPrereqIfIdle(): boolean {
+  private tryQueueNextMilitaryPrereqIfIdle(explicitUserTrigger: boolean = false): boolean {
     if (!this.autoQueuePrereqsRequested) return false;
     const uiSnap = this.engine.getUiSnapshot();
     const unlockedSet = new Set(uiSnap.unlockedTechs);
-    // If one of the Military prerequisites is already actively researching, let it finish!
     if (
       uiSnap.activeTechId !== null &&
       MILITARY_SCIENCE_PREREQ_TECHS.includes(uiSnap.activeTechId) &&
       !unlockedSet.has(uiSnap.activeTechId)
     ) {
+      // A Military prerequisite is already actively researching; adopt it and let it finish.
+      this.lastQueuedMilitaryPrereqId = uiSnap.activeTechId;
       return false;
+    }
+    if (!explicitUserTrigger) {
+      if (
+        this.lastQueuedMilitaryPrereqId &&
+        !unlockedSet.has(this.lastQueuedMilitaryPrereqId)
+      ) {
+        if (uiSnap.activeTechId !== null && !unlockedSet.has(uiSnap.activeTechId)) {
+          // Player manually switched away to a different technology mid-research; respect their choice!
+          this.autoQueuePrereqsRequested = false;
+          this.lastQueuedMilitaryPrereqId = null;
+          return false;
+        }
+      } else if (
+        uiSnap.activeTechId !== null &&
+        !unlockedSet.has(uiSnap.activeTechId) &&
+        (!this.lastQueuedMilitaryPrereqId || uiSnap.activeTechProgress > 1e-4)
+      ) {
+        // Either we never queued a prereq, or our last prereq already finished and the player
+        // has active non-Military research underway — disarm rather than overriding it.
+        this.autoQueuePrereqsRequested = false;
+        this.lastQueuedMilitaryPrereqId = null;
+        return false;
+      }
     }
     for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
       const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
       if (!unlockedSet.has(tid) && this.engine.isTechAvailable(tid)) {
         if (this.engine.selectActiveTech(tid)) {
+          this.lastQueuedMilitaryPrereqId = tid;
           return true;
         }
       }
     }
+    this.lastQueuedMilitaryPrereqId = null;
     return false;
   }
 
@@ -504,6 +559,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.activeBeltSession = null;
     this.status = 'idle';
     this.stage = 'idle';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedMilitaryPrereqId = null;
+    this.rawWaitElapsedSec = 0;
     this.clearWalk();
     this.targetBeacon = null;
     this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
@@ -589,12 +647,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       prevX = nx;
       prevZ = nz;
     }
-    return {
-      localX: gridToHeroLocalX(wp.gx),
-      localZ: gridToHeroLocalZ(wp.gz),
-      arriveRadius: isFinal ? 1.0 : 1.35,
-      remainingMeters,
-    };
+    this.walkTargetScratch.localX = gridToHeroLocalX(wp.gx);
+    this.walkTargetScratch.localZ = gridToHeroLocalZ(wp.gz);
+    this.walkTargetScratch.arriveRadius = isFinal ? 1.0 : 1.35;
+    this.walkTargetScratch.remainingMeters = remainingMeters;
+    return this.walkTargetScratch;
   }
 
   private clearWalk(): void {
@@ -869,6 +926,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       qty: number
     ):
       | { ok: true; crafted: CapytorioItemId }
+      | { ok: false; uncraftableItem: CapytorioItemId }
       | { ok: false; missingRaw: 'iron_plate' | 'copper_plate' | 'stone' | 'wood'; shortfall: number } => {
       if (
         id === 'iron_plate' ||
@@ -883,13 +941,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         };
       }
       if (visiting.has(id)) {
-        return { ok: false, missingRaw: 'iron_plate', shortfall: 1 };
+        return { ok: false, uncraftableItem: id };
       }
       visiting.add(id);
 
       const recId = findRecipeProducingItem(id);
       if (!recId) {
-        return { ok: false, missingRaw: 'iron_plate', shortfall: 1 };
+        return { ok: false, uncraftableItem: id };
       }
       const rec = RECIPE_BY_ID.get(recId)!;
       for (let i = 0; i < rec.ingredients.length; i++) {
@@ -921,11 +979,20 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     const res = tryCraft(targetItem, needCount - this.engine.getPocketItemCount(targetItem));
     if (res.ok) {
+      this.rawWaitElapsedSec = 0;
       if (res.crafted === targetItem) {
         this.machinesCrafted++;
       }
       this.actionCooldown = 0.08;
       return this.engine.getPocketItemCount(targetItem) >= needCount;
+    }
+
+    if ('uncraftableItem' in res) {
+      this.status = 'blocked';
+      this.blockedReason = `Cannot pocket-craft ${res.uncraftableItem.replace(/_/g, ' ')}; supply it to your pocket or enable Free Build Mode to continue.`;
+      this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+      this.emitSnapshot();
+      return false;
     }
 
     // 3. Acquire missing raw material (from existing furnaces/chests, tree chop, or hand-mine)
@@ -1002,6 +1069,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       for (const m of this.engine.machines.values()) {
         if (m.type === 'furnace' && (m.outputBuffer[rawItem] ?? 0) > 0) {
           this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
+          this.rawWaitElapsedSec = 0;
           if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
             this.activeRawBatchTarget = null;
             return true;
@@ -1016,6 +1084,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           if (m.beltItems[bi].item === rawItem) {
             m.beltItems.splice(bi, 1);
             this.engine.addPocketItem(rawItem, 1);
+            this.rawWaitElapsedSec = 0;
             if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
               this.activeRawBatchTarget = null;
               return true;
@@ -1023,14 +1092,30 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           }
         }
       }
-      // Wait briefly for live Starter furnaces to smelt the next plate
+      // Wait briefly for live Starter furnaces to smelt the next plate, with bounded stall detection
+      this.rawWaitElapsedSec += 1 / 60;
+      if (this.rawWaitElapsedSec >= 30) {
+        this.status = 'blocked';
+        this.blockedReason = `No ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates available from Starter smelters. Check furnace power/ore or enable Free Build Mode to resume.`;
+        this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+        this.emitSnapshot();
+        return false;
+      }
       this.actionDetail = `Waiting for Starter smelters to output ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates...`;
       return false;
     }
 
     if (rawItem === 'wood') {
       const tree = this.findNearestTreeTile();
-      if (!tree) return false;
+      if (!tree) {
+        this.status = 'blocked';
+        this.blockedReason =
+          'No reachable trees found for Wood. Supply Wood/Electric poles or enable Free Build Mode to continue.';
+        this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+        this.emitSnapshot();
+        return false;
+      }
+      this.rawWaitElapsedSec = 0;
       this.actionDetail = `Chopping tree for electric poles (${pocketHave}/${targetCount} Wood)`;
       this.targetBeacon = { gx: tree.gx, gz: tree.gz, kind: 'mine' };
       if (!this.ensureWalkNear(tree.gx, tree.gz, MINE_REACH_TILES)) return false;
@@ -1044,7 +1129,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     // Stone
     const stoneTile = this.findNearestResourceTile('stone');
-    if (!stoneTile) return false;
+    if (!stoneTile) {
+      this.status = 'blocked';
+      this.blockedReason =
+        'No reachable Stone deposit found. Supply Stone or enable Free Build Mode to continue.';
+      this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);
+      this.emitSnapshot();
+      return false;
+    }
+    this.rawWaitElapsedSec = 0;
     this.actionDetail = `Hand-mining Stone (${pocketHave}/${targetCount})`;
     this.targetBeacon = { gx: stoneTile.gx, gz: stoneTile.gz, kind: 'mine' };
     if (!this.ensureWalkNear(stoneTile.gx, stoneTile.gz, MINE_REACH_TILES)) return false;
@@ -1086,14 +1179,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true)) return;
     if (this.actionCooldown > 0) return;
 
-    // Clear trees blocking the placement footprint first
-    const fpW = act.machineType === 'assembler' || act.machineType === 'lab' || act.machineType === 'drill'
-      ? 3
-      : act.machineType === 'furnace' && toolId === 'stone_furnace'
-        ? 2
-        : 1;
+    // Clear trees blocking the exact placement footprint first
+    let fpW = 1;
+    let fpH = 1;
+    if (act.machineType === 'assembler' || act.machineType === 'lab' || act.machineType === 'drill') {
+      fpW = 3;
+      fpH = 3;
+    } else if (act.machineType === 'furnace') {
+      fpW = toolId === 'electric_furnace' ? 3 : 2;
+      fpH = fpW;
+    } else if (act.machineType === 'splitter') {
+      fpW = act.dir % 2 === 0 ? 2 : 1;
+      fpH = act.dir % 2 === 0 ? 1 : 2;
+    }
     for (let dx = 0; dx < fpW; dx++) {
-      for (let dz = 0; dz < fpW; dz++) {
+      for (let dz = 0; dz < fpH; dz++) {
         if (this.engine.hasTreeAt(act.gx + dx, act.gz + dz)) {
           this.engine.harvestTreeAt(act.gx + dx, act.gz + dz);
         }
