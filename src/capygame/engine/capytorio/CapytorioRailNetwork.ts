@@ -39,8 +39,10 @@ import type {
   CapytorioRailsSerializedData,
   CapytorioRollingStockCarState,
   CapytorioRollingStockKind,
+  CapytorioTrainCouplingCandidate,
   CapytorioTrainInterrupt,
   CapytorioTrainInterruptTriggerType,
+  CapytorioTrainJunctionPreview,
   CapytorioTrainMode,
   CapytorioTrainQuickPreset,
   CapytorioTrainSchedule,
@@ -284,6 +286,22 @@ const SCRATCH_POSE: ScratchTrackPose = {
   pitch: 0,
   elevated: false,
 };
+
+const SCRATCH_POSE_ALT: ScratchTrackPose = {
+  lx: 0,
+  ly: 0,
+  lz: 0,
+  yaw: 0,
+  pitch: 0,
+  elevated: false,
+};
+
+function normalizeSignedAngleRad(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 const SCRATCH_POSE_2D: RailPose2D = {
   lx: 0,
@@ -1386,13 +1404,68 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       car.fluidTemperatureC = 15;
     }
 
-    // Attempt auto-coupling onto an existing adjacent train on connected rails
-    const couplingTarget = this.findCouplingCandidateTrain(anchorSeg.id, SCRATCH_POSE.lx, SCRATCH_POSE.lz);
-    if (couplingTarget) {
-      couplingTarget.cars.push(car);
-      this.syncTrainCarPoses(couplingTarget);
+    // Attempt directional auto-coupling onto an existing adjacent train's head or tail on connected rails
+    const couplingMatch = this.findCouplingCandidateTrain(
+      anchorSeg.id,
+      SCRATCH_POSE.lx,
+      SCRATCH_POSE.lz
+    );
+    if (couplingMatch) {
+      const target = couplingMatch.train;
+      if (couplingMatch.end === 'head') {
+        const oldHeadSegId = target.currentSegmentId;
+        target.cars.unshift(car);
+        target.currentSegmentId = anchorSeg.id;
+        target.segmentT = 0.5;
+        // Orient travelDir so walking backward from the new lead car reaches the previous head car
+        const reachesOldHeadIfFwd = this.isNodeReachableDirected(anchorSeg.id, -1, oldHeadSegId, 32.0);
+        const reachesOldHeadIfRev = this.isNodeReachableDirected(anchorSeg.id, 1, oldHeadSegId, 32.0);
+        if (reachesOldHeadIfFwd && !reachesOldHeadIfRev) {
+          target.travelDir = 1;
+        } else if (reachesOldHeadIfRev && !reachesOldHeadIfFwd) {
+          target.travelDir = -1;
+        } else if (oldHeadSegId === anchorSeg.id) {
+          // Keep existing direction on the same segment
+        } else {
+          // Pick travelDir whose backward vector points closest toward old head car
+          const prevHead = target.cars[1];
+          this.evaluateNodePose(node, 0.5, 1, SCRATCH_POSE_ALT);
+          const toOldX = prevHead.lx - SCRATCH_POSE_ALT.lx;
+          const toOldZ = prevHead.lz - SCRATCH_POSE_ALT.lz;
+          const backFxIfFwd = Math.sin(SCRATCH_POSE_ALT.yaw);
+          const backFzIfFwd = Math.cos(SCRATCH_POSE_ALT.yaw);
+          target.travelDir = toOldX * backFxIfFwd + toOldZ * backFzIfFwd >= 0 ? 1 : -1;
+        }
+      } else {
+        // Coupling onto the tail end
+        if (target.cars.length === 1) {
+          // For a single-car consist (e.g. lone locomotive/wagon), align travelDir so the new car sits behind it
+          const headNode = this.trackNodes.get(target.currentSegmentId);
+          if (headNode && anchorSeg.id !== target.currentSegmentId) {
+            const behindCurrentDir = this.isNodeReachableDirected(
+              target.currentSegmentId,
+              target.travelDir === 1 ? -1 : 1,
+              anchorSeg.id,
+              32.0
+            );
+            const aheadCurrentDir = this.isNodeReachableDirected(
+              target.currentSegmentId,
+              target.travelDir,
+              anchorSeg.id,
+              32.0
+            );
+            if (!behindCurrentDir && aheadCurrentDir) {
+              target.travelDir = target.travelDir === 1 ? -1 : 1;
+            }
+          }
+        }
+        target.cars.push(car);
+      }
+      target.speedMps = 0;
+      target.manualThrottle = 0;
+      this.syncTrainCarPoses(target);
       this.recomputeBlockOccupancyAndSignals(null);
-      return couplingTarget;
+      return target;
     }
 
     const trainId = this.nextEntityId++;
@@ -1621,6 +1694,477 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!train || !Number.isFinite(throttle)) return false;
     train.manualThrottle = Math.max(-1, Math.min(1, throttle));
     return true;
+  }
+
+  public setTrainManualSteerBias(trainId: number, bias: -1 | 0 | 1): boolean {
+    const train = this.trainById.get(trainId);
+    if (!train) return false;
+    train.manualSteerBias = bias < 0 ? -1 : bias > 0 ? 1 : 0;
+    return true;
+  }
+
+  public canBoardTrain(
+    trainId: number,
+    heroLx: number,
+    heroLz: number,
+    maxRadiusMeters = 12.0
+  ): boolean {
+    if (!Number.isFinite(heroLx) || !Number.isFinite(heroLz)) return false;
+    const train = this.trainById.get(trainId);
+    if (!train || train.cars.length === 0) return false;
+    let hasLoco = false;
+    for (let i = 0; i < train.cars.length; i++) {
+      if (train.cars[i].kind === 'locomotive') {
+        hasLoco = true;
+        break;
+      }
+    }
+    if (!hasLoco) return false;
+    const pad = Math.max(2.0, maxRadiusMeters);
+    const padSq = pad * pad;
+    const halfLen = CAPYTORIO_CAR_LENGTH_METERS * 0.5;
+    for (let c = 0; c < train.cars.length; c++) {
+      const car = train.cars[c];
+      const dx = heroLx - car.lx;
+      const dz = heroLz - car.lz;
+      const fx = -Math.sin(car.yaw);
+      const fz = -Math.cos(car.yaw);
+      const along = Math.max(-halfLen, Math.min(halfLen, dx * fx + dz * fz));
+      const ex = dx - fx * along;
+      const ez = dz - fz * along;
+      if (ex * ex + ez * ez <= padSq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public findNearestBoardableTrain(
+    heroLx: number,
+    heroLz: number,
+    maxRadiusMeters = 12.0
+  ): CapytorioTrainState | null {
+    if (!Number.isFinite(heroLx) || !Number.isFinite(heroLz)) return null;
+    const pad = Math.max(2.0, maxRadiusMeters);
+    const padSq = pad * pad;
+    const halfLen = CAPYTORIO_CAR_LENGTH_METERS * 0.5;
+    let best: CapytorioTrainState | null = null;
+    let bestDistSq = Infinity;
+    for (let t = 0; t < this.trains.length; t++) {
+      const train = this.trains[t];
+      let hasLoco = false;
+      for (let i = 0; i < train.cars.length; i++) {
+        if (train.cars[i].kind === 'locomotive') {
+          hasLoco = true;
+          break;
+        }
+      }
+      if (!hasLoco) continue;
+      for (let c = 0; c < train.cars.length; c++) {
+        const car = train.cars[c];
+        const dx = heroLx - car.lx;
+        const dz = heroLz - car.lz;
+        const fx = -Math.sin(car.yaw);
+        const fz = -Math.cos(car.yaw);
+        const along = Math.max(-halfLen, Math.min(halfLen, dx * fx + dz * fz));
+        const ex = dx - fx * along;
+        const ez = dz - fz * along;
+        const distSq = ex * ex + ez * ez;
+        if (distSq <= padSq && distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = train;
+        }
+      }
+    }
+    return best;
+  }
+
+  public getUpcomingManualJunction(
+    trainId: number,
+    out?: CapytorioTrainJunctionPreview
+  ): CapytorioTrainJunctionPreview | null {
+    const train = this.trainById.get(trainId);
+    if (!train || train.cars.length === 0) return null;
+    this.ensureTopologyBuilt();
+    const movingReverse = train.speedMps < -0.1 || (train.manualThrottle ?? 0) < -0.05;
+    const bias: -1 | 0 | 1 = train.manualSteerBias ?? 0;
+
+    let cursorNode = this.trackNodes.get(train.currentSegmentId);
+    if (!cursorNode) return null;
+    let cursorDir: 1 | -1 = movingReverse
+      ? (train.travelDir === 1 ? -1 : 1)
+      : train.travelDir;
+    let remainingLookahead = 52.0;
+    let firstHop = true;
+    let hops = 0;
+
+    while (cursorNode && remainingLookahead > 0 && hops < 24) {
+      hops++;
+      const distInNode = firstHop
+        ? (cursorDir === 1 ? (1 - train.segmentT) : train.segmentT) * cursorNode.lengthMeters
+        : cursorNode.lengthMeters;
+      firstHop = false;
+      remainingLookahead -= distInNode;
+      if (remainingLookahead < -4.0) break;
+
+      const edges = cursorDir === 1 ? cursorNode.fwdEdges : cursorNode.revEdges;
+      if (edges.length === 0) break;
+      if (edges.length > 1) {
+        const chosen = this.pickManualJunctionEdge(cursorNode, cursorDir, edges, bias);
+        if (!chosen) break;
+        const nextNode = this.trackNodes.get(chosen.toNodeId);
+        if (!nextNode) break;
+        const sampleT = chosen.toTravelDir === 1 ? 0.35 : 0.65;
+        this.evaluateNodePose(nextNode, sampleT, chosen.toTravelDir, SCRATCH_POSE);
+        const res = out ?? {
+          lx: 0,
+          ly: 0,
+          lz: 0,
+          yaw: 0,
+          branchBias: bias,
+          optionCount: edges.length,
+        };
+        res.lx = SCRATCH_POSE.lx;
+        res.ly = SCRATCH_POSE.ly;
+        res.lz = SCRATCH_POSE.lz;
+        res.yaw = SCRATCH_POSE.yaw;
+        res.branchBias = bias;
+        res.optionCount = edges.length;
+        return res;
+      }
+      const nextEdge = edges[0];
+      cursorNode = this.trackNodes.get(nextEdge.toNodeId);
+      cursorDir = nextEdge.toTravelDir;
+    }
+    return null;
+  }
+
+  public findManualCouplingCandidate(
+    trainId: number,
+    maxDistanceMeters = 26.0
+  ): CapytorioTrainCouplingCandidate | null {
+    const train = this.trainById.get(trainId);
+    if (!train || train.cars.length === 0) return null;
+    this.ensureTopologyBuilt();
+    const maxDistSq = maxDistanceMeters * maxDistanceMeters;
+    const maxTrackDist = maxDistanceMeters + 10.0;
+    const headCar = train.cars[0];
+    const tailCar = train.cars[train.cars.length - 1];
+    const tailState = this.trainTailState.get(train.id);
+    const tailNodeId = tailState ? tailState.nodeId : train.currentSegmentId;
+    const tailBackDir: 1 | -1 = (tailState ? tailState.travelDir : train.travelDir) === 1 ? -1 : 1;
+
+    let best: CapytorioTrainCouplingCandidate | null = null;
+    for (let i = 0; i < this.trains.length; i++) {
+      const other = this.trains[i];
+      if (other.id === train.id || other.cars.length === 0) continue;
+      const otherHead = other.cars[0];
+      const otherTail = other.cars[other.cars.length - 1];
+      const otherTailState = this.trainTailState.get(other.id);
+      const otherTailNodeId = otherTailState ? otherTailState.nodeId : other.currentSegmentId;
+
+      // Check coupling at train's tail
+      const dTailToOtherHeadSq =
+        (tailCar.lx - otherHead.lx) ** 2 + (tailCar.lz - otherHead.lz) ** 2;
+      const dTailToOtherTailSq =
+        (tailCar.lx - otherTail.lx) ** 2 + (tailCar.lz - otherTail.lz) ** 2;
+      const minTailSq = Math.min(dTailToOtherHeadSq, dTailToOtherTailSq);
+      if (minTailSq <= maxDistSq) {
+        const targetNodeId =
+          dTailToOtherHeadSq <= dTailToOtherTailSq ? other.currentSegmentId : otherTailNodeId;
+        if (
+          this.isNodeReachableDirected(tailNodeId, tailBackDir, targetNodeId, maxTrackDist) ||
+          this.isNodeReachableDirected(
+            tailNodeId,
+            tailBackDir === 1 ? -1 : 1,
+            targetNodeId,
+            maxTrackDist
+          )
+        ) {
+          const dist = Math.sqrt(minTailSq);
+          if (!best || dist < best.distanceMeters) {
+            best = { targetTrainId: other.id, end: 'tail', distanceMeters: dist };
+          }
+        }
+      }
+
+      // Check coupling at train's head
+      const dHeadToOtherHeadSq =
+        (headCar.lx - otherHead.lx) ** 2 + (headCar.lz - otherHead.lz) ** 2;
+      const dHeadToOtherTailSq =
+        (headCar.lx - otherTail.lx) ** 2 + (headCar.lz - otherTail.lz) ** 2;
+      const minHeadSq = Math.min(dHeadToOtherHeadSq, dHeadToOtherTailSq);
+      if (minHeadSq <= maxDistSq) {
+        const targetNodeId =
+          dHeadToOtherTailSq <= dHeadToOtherHeadSq ? otherTailNodeId : other.currentSegmentId;
+        if (
+          this.isNodeReachableDirected(
+            train.currentSegmentId,
+            train.travelDir,
+            targetNodeId,
+            maxTrackDist
+          ) ||
+          this.isNodeReachableDirected(
+            train.currentSegmentId,
+            train.travelDir === 1 ? -1 : 1,
+            targetNodeId,
+            maxTrackDist
+          )
+        ) {
+          const dist = Math.sqrt(minHeadSq);
+          if (!best || dist < best.distanceMeters) {
+            best = { targetTrainId: other.id, end: 'head', distanceMeters: dist };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  public coupleTrain(
+    trainId: number,
+    targetTrainId?: number
+  ): { coupled: boolean; mergedTrainId: number; carCount: number; message: string } {
+    const train = this.trainById.get(trainId);
+    if (!train || train.cars.length === 0) {
+      return { coupled: false, mergedTrainId: trainId, carCount: 0, message: 'Train not found' };
+    }
+    this.ensureTopologyBuilt();
+    const candidate = this.findManualCouplingCandidate(trainId, 28.0);
+    let other: CapytorioTrainState | null = null;
+    let coupleEnd: 'head' | 'tail' = 'tail';
+    if (targetTrainId !== undefined) {
+      other = this.trainById.get(targetTrainId) ?? null;
+      if (!other || other.id === train.id || other.cars.length === 0) {
+        return {
+          coupled: false,
+          mergedTrainId: train.id,
+          carCount: train.cars.length,
+          message: 'No adjacent wagon or train in coupling reach',
+        };
+      }
+      if (candidate && candidate.targetTrainId === other.id) {
+        coupleEnd = candidate.end;
+      } else {
+        const headCar = train.cars[0];
+        const tailCar = train.cars[train.cars.length - 1];
+        const oHead = other.cars[0];
+        const oTail = other.cars[other.cars.length - 1];
+        const dHead = Math.min(
+          (headCar.lx - oHead.lx) ** 2 + (headCar.lz - oHead.lz) ** 2,
+          (headCar.lx - oTail.lx) ** 2 + (headCar.lz - oTail.lz) ** 2
+        );
+        const dTail = Math.min(
+          (tailCar.lx - oHead.lx) ** 2 + (tailCar.lz - oHead.lz) ** 2,
+          (tailCar.lx - oTail.lx) ** 2 + (tailCar.lz - oTail.lz) ** 2
+        );
+        if (Math.min(dHead, dTail) > 28.0 * 28.0) {
+          return {
+            coupled: false,
+            mergedTrainId: train.id,
+            carCount: train.cars.length,
+            message: 'Move closer on connected rails to couple',
+          };
+        }
+        coupleEnd = dHead < dTail ? 'head' : 'tail';
+      }
+    } else if (candidate) {
+      other = this.trainById.get(candidate.targetTrainId) ?? null;
+      coupleEnd = candidate.end;
+    }
+
+    if (!other || other.cars.length === 0) {
+      return {
+        coupled: false,
+        mergedTrainId: train.id,
+        carCount: train.cars.length,
+        message: 'No wagon or train within coupling distance on connected rails',
+      };
+    }
+
+    const otherHead = other.cars[0];
+    const otherTail = other.cars[other.cars.length - 1];
+    if (coupleEnd === 'tail') {
+      const tailCar = train.cars[train.cars.length - 1];
+      const dToOtherHeadSq = (tailCar.lx - otherHead.lx) ** 2 + (tailCar.lz - otherHead.lz) ** 2;
+      const dToOtherTailSq = (tailCar.lx - otherTail.lx) ** 2 + (tailCar.lz - otherTail.lz) ** 2;
+      if (dToOtherTailSq < dToOtherHeadSq && other.cars.length > 1) {
+        const reversedCars = other.cars.slice().reverse();
+        for (let i = 0; i < reversedCars.length; i++) {
+          reversedCars[i].reversed = !reversedCars[i].reversed;
+        }
+        train.cars.push(...reversedCars);
+      } else {
+        train.cars.push(...other.cars);
+      }
+    } else {
+      // Coupling at head: prepend other's cars and move lead track reference to the new front car
+      const headCar = train.cars[0];
+      const dToOtherHeadSq = (headCar.lx - otherHead.lx) ** 2 + (headCar.lz - otherHead.lz) ** 2;
+      const dToOtherTailSq = (headCar.lx - otherTail.lx) ** 2 + (headCar.lz - otherTail.lz) ** 2;
+      if (dToOtherHeadSq < dToOtherTailSq && other.cars.length > 1) {
+        // other's tail becomes the new lead car!
+        const tailPose = this.getCarTrackPose(other, other.cars.length - 1);
+        const reversedCars = other.cars.slice().reverse();
+        for (let i = 0; i < reversedCars.length; i++) {
+          reversedCars[i].reversed = !reversedCars[i].reversed;
+        }
+        train.cars.unshift(...reversedCars);
+        if (tailPose) {
+          train.currentSegmentId = tailPose.nodeId;
+          train.segmentT = tailPose.t;
+          train.travelDir = tailPose.travelDir === 1 ? -1 : 1;
+        }
+      } else {
+        // other's head becomes the new lead car!
+        const oldHeadSeg = train.currentSegmentId;
+        train.cars.unshift(...other.cars);
+        train.currentSegmentId = other.currentSegmentId;
+        train.segmentT = other.segmentT;
+        const reachesOldIfFwd = this.isNodeReachableDirected(other.currentSegmentId, -1, oldHeadSeg, 48.0);
+        const reachesOldIfRev = this.isNodeReachableDirected(other.currentSegmentId, 1, oldHeadSeg, 48.0);
+        if (reachesOldIfFwd && !reachesOldIfRev) {
+          train.travelDir = 1;
+        } else if (reachesOldIfRev && !reachesOldIfFwd) {
+          train.travelDir = -1;
+        } else {
+          train.travelDir = other.travelDir;
+        }
+      }
+    }
+
+    // Remove absorbed train cleanly
+    const otherIdx = this.trains.indexOf(other);
+    if (otherIdx >= 0) this.trains.splice(otherIdx, 1);
+    this.trainById.delete(other.id);
+    this.trainRoutes.delete(other.id);
+    this.removeBoopCooldown(other.id);
+    this.carNodeIdsByTrain.delete(other.id);
+    this.trainTailState.delete(other.id);
+
+    train.speedMps = 0;
+    train.manualThrottle = 0;
+    this.trainRoutes.delete(train.id);
+    this.syncTrainCarPoses(train);
+    this.recomputeBlockOccupancyAndSignals(null);
+
+    return {
+      coupled: true,
+      mergedTrainId: train.id,
+      carCount: train.cars.length,
+      message: `Coupled rolling stock — ${train.cars.length} cars in consist`,
+    };
+  }
+
+  public decoupleTrain(
+    trainId: number,
+    splitAfterCarIndex?: number
+  ): { decoupled: boolean; frontTrainId: number; rearTrainId: number | null; message: string } {
+    const train = this.trainById.get(trainId);
+    if (!train || train.cars.length < 2) {
+      return {
+        decoupled: false,
+        frontTrainId: trainId,
+        rearTrainId: null,
+        message: 'Need at least 2 coupled cars to decouple',
+      };
+    }
+    this.ensureTopologyBuilt();
+    this.syncTrainCarPoses(train);
+
+    const splitIdx =
+      splitAfterCarIndex !== undefined && Number.isInteger(splitAfterCarIndex)
+        ? Math.max(0, Math.min(train.cars.length - 2, splitAfterCarIndex))
+        : train.cars.length - 2;
+    const rearLeadIndex = splitIdx + 1;
+    const rearPose = this.getCarTrackPose(train, rearLeadIndex);
+
+    const rearCars = train.cars.splice(rearLeadIndex);
+    const rearTrainId = this.nextEntityId++;
+    const rearTrain: CapytorioTrainState = {
+      id: rearTrainId,
+      name: `Train ${rearTrainId}`,
+      mode: 'manual',
+      groupName: null,
+      cars: rearCars,
+      currentSegmentId: rearPose ? rearPose.nodeId : train.currentSegmentId,
+      segmentT: rearPose ? rearPose.t : train.segmentT,
+      travelDir: rearPose ? rearPose.travelDir : train.travelDir,
+      speedMps: 0,
+      manualThrottle: 0,
+      manualSteerBias: 0,
+      schedule: { stops: [], interrupts: [] },
+      currentStopIndex: 0,
+      state: 'stopped',
+      waitTimerSec: 0,
+      inactivityTimerSec: 0,
+      activeInterruptId: null,
+      resolvedWildcardStation: null,
+      parkedAtStopId: null,
+    };
+
+    this.trains.push(rearTrain);
+    this.trainById.set(rearTrain.id, rearTrain);
+    train.speedMps = 0;
+    train.manualThrottle = 0;
+    this.trainRoutes.delete(train.id);
+
+    this.syncTrainCarPoses(train);
+    this.syncTrainCarPoses(rearTrain);
+    this.recomputeBlockOccupancyAndSignals(null);
+
+    return {
+      decoupled: true,
+      frontTrainId: train.id,
+      rearTrainId: rearTrain.id,
+      message: `Decoupled ${rearCars.length} car${rearCars.length === 1 ? '' : 's'} (${train.cars.length} remaining)`,
+    };
+  }
+
+  private getCarTrackPose(
+    train: CapytorioTrainState,
+    targetCarIndex: number
+  ): { nodeId: number; t: number; travelDir: 1 | -1 } | null {
+    const leadNode = this.trackNodes.get(train.currentSegmentId);
+    if (!leadNode || targetCarIndex < 0 || targetCarIndex >= train.cars.length) return null;
+    if (targetCarIndex === 0) {
+      return { nodeId: leadNode.id, t: train.segmentT, travelDir: train.travelDir };
+    }
+    let cursorNode: TrackNodeRecord | undefined = leadNode;
+    let cursorT = train.segmentT;
+    let cursorDir: 1 | -1 = train.travelDir;
+
+    for (let c = 1; c <= targetCarIndex; c++) {
+      let backDist = CAPYTORIO_CAR_SPACING_METERS;
+      let hopGuard = 0;
+      while (backDist > 1e-4 && cursorNode && hopGuard < 16) {
+        hopGuard++;
+        const distToBack =
+          cursorDir === 1
+            ? cursorT * cursorNode.lengthMeters
+            : (1 - cursorT) * cursorNode.lengthMeters;
+        if (backDist <= distToBack) {
+          cursorT =
+            cursorDir === 1
+              ? cursorT - backDist / cursorNode.lengthMeters
+              : cursorT + backDist / cursorNode.lengthMeters;
+          backDist = 0;
+          break;
+        }
+        backDist -= distToBack;
+        const backEdges = cursorDir === 1 ? cursorNode.revEdges : cursorNode.fwdEdges;
+        if (backEdges.length === 0) {
+          cursorT = cursorDir === 1 ? 0 : 1;
+          break;
+        }
+        const prevEdge = backEdges[0];
+        cursorNode = this.trackNodes.get(prevEdge.toNodeId);
+        cursorDir = prevEdge.toTravelDir === 1 ? -1 : 1;
+        cursorT = cursorDir === 1 ? 1 : 0;
+      }
+    }
+    if (!cursorNode) return null;
+    return { nodeId: cursorNode.id, t: cursorT, travelDir: cursorDir };
   }
 
   /**
@@ -3466,7 +4010,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       train.inactivityTimerSec = 0;
       this.trainRoutes.delete(train.id);
       const throttle = train.manualThrottle ?? 0;
-      this.stepTrainKinematics(train, dt, throttle, Number.POSITIVE_INFINITY);
+      this.stepTrainKinematics(train, dt, throttle, Number.POSITIVE_INFINITY, Boolean(ctx.freeBuildMode));
       train.state = Math.abs(train.speedMps) > 0.05 ? 'moving' : 'stopped';
       return;
     }
@@ -3642,7 +4186,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     train: CapytorioTrainState,
     dt: number,
     throttle: number,
-    maxForwardMeters: number
+    maxForwardMeters: number,
+    freeBuildMode = false
   ): void {
     train.speedMps = clampTrainSpeedMps(train.speedMps);
     let totalMass = 0;
@@ -3654,7 +4199,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       const car = train.cars[i];
       totalMass += car.kind === 'locomotive' ? 2000 : 1000;
       if (car.kind === 'locomotive') {
-        const fueled = this.ensureLocomotiveFuel(car, Math.abs(throttle) > 0.01 ? dt : 0);
+        const fueled = this.ensureLocomotiveFuel(
+          car,
+          Math.abs(throttle) > 0.01 ? dt : 0,
+          freeBuildMode
+        );
         if (fueled) {
           activeLocos++;
           const bonus = getFuelBonus(car.activeFuelId);
@@ -3668,15 +4217,25 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const brakingDecel = this.computeBrakingDecel(train);
 
     if (throttle > 0.01 && activeLocos > 0) {
-      // Tractive acceleration minus aerodynamic drag
-      const tractiveForce = activeLocos * 18000 * bestAccelMult * throttle;
-      const drag = 0.0025 * train.speedMps * train.speedMps + 120;
-      const accel = (tractiveForce - drag) / Math.max(1000, totalMass);
-      train.speedMps = Math.min(topSpeed, Math.max(0, train.speedMps + accel * dt));
+      if (train.speedMps < -0.25 && train.mode === 'manual') {
+        // Braking from reverse to zero before accelerating forward
+        train.speedMps = Math.min(0, train.speedMps + brakingDecel * 1.45 * dt);
+      } else {
+        // Tractive acceleration minus aerodynamic drag
+        const tractiveForce = activeLocos * 18000 * bestAccelMult * throttle;
+        const drag = 0.0025 * train.speedMps * train.speedMps + 120;
+        const accel = (tractiveForce - drag) / Math.max(1000, totalMass);
+        train.speedMps = Math.min(topSpeed, Math.max(0, train.speedMps + accel * dt));
+      }
     } else if (throttle < -0.01 && activeLocos > 0 && train.mode === 'manual') {
-      const tractiveForce = activeLocos * 14000 * bestAccelMult * Math.abs(throttle);
-      const accel = tractiveForce / Math.max(1000, totalMass);
-      train.speedMps = Math.max(-topSpeed * 0.6, train.speedMps - accel * dt);
+      if (train.speedMps > 0.25) {
+        // Smooth brake to stop before engaging reverse
+        train.speedMps = Math.max(0, train.speedMps - brakingDecel * 1.45 * dt);
+      } else {
+        const tractiveForce = activeLocos * 14000 * bestAccelMult * Math.abs(throttle);
+        const accel = tractiveForce / Math.max(1000, totalMass);
+        train.speedMps = Math.max(-topSpeed * 0.6, train.speedMps - accel * dt);
+      }
     } else {
       // Smooth braking to stop
       if (train.speedMps > 0) {
@@ -3692,16 +4251,67 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       return;
     }
 
-    const cappedDelta =
+    let cappedDelta =
       rawDelta > 0
         ? Math.min(rawDelta, Math.max(0, maxForwardMeters))
         : rawDelta;
 
-    this.advanceTrainAlongTrack(train, cappedDelta);
+    // Anti-overlap bumper stop in manual mode: halt cleanly at coupling distance before colliding
+    if (train.mode === 'manual' && this.trains.length > 1) {
+      if (this.wouldManualStepOverlapAnotherTrain(train, cappedDelta)) {
+        cappedDelta = 0;
+        train.speedMps = 0;
+      }
+    }
+
+    if (Math.abs(cappedDelta) > 1e-6) {
+      this.advanceTrainAlongTrack(train, cappedDelta);
+    }
     this.syncTrainCarPoses(train);
   }
 
-  private ensureLocomotiveFuel(car: CapytorioRollingStockCarState, burnDt: number): boolean {
+  private wouldManualStepOverlapAnotherTrain(
+    train: CapytorioTrainState,
+    signedDelta: number
+  ): boolean {
+    if (train.cars.length === 0 || Math.abs(signedDelta) <= 1e-6) return false;
+    const movingFwd = signedDelta > 0;
+    const endCar = movingFwd ? train.cars[0] : train.cars[train.cars.length - 1];
+    const dirSign = movingFwd ? 1 : -1;
+    const fx = -Math.sin(endCar.yaw) * dirSign;
+    const fz = -Math.cos(endCar.yaw) * dirSign;
+    const stepMag = Math.abs(signedDelta);
+    const nextX = endCar.lx + fx * stepMag;
+    const nextZ = endCar.lz + fz * stepMag;
+    const minClearance = CAPYTORIO_CAR_SPACING_METERS * 0.94;
+    const minClearanceSq = minClearance * minClearance;
+
+    for (let t = 0; t < this.trains.length; t++) {
+      const other = this.trains[t];
+      if (other.id === train.id) continue;
+      for (let c = 0; c < other.cars.length; c++) {
+        const oc = other.cars[c];
+        if (oc.elevated !== endCar.elevated) continue;
+        const curDx = oc.lx - endCar.lx;
+        const curDz = oc.lz - endCar.lz;
+        const curDistSq = curDx * curDx + curDz * curDz;
+        const nextDx = oc.lx - nextX;
+        const nextDz = oc.lz - nextZ;
+        const nextDistSq = nextDx * nextDx + nextDz * nextDz;
+        // Stop only if moving closer AND entering bumper clearance zone
+        if (nextDistSq < curDistSq && nextDistSq < minClearanceSq) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private ensureLocomotiveFuel(
+    car: CapytorioRollingStockCarState,
+    burnDt: number,
+    freeBuildMode = false
+  ): boolean {
     let remaining = car.fuelEnergyRemainingMj ?? 0;
     const energyNeeded = CAPYTORIO_LOCOMOTIVE_POWER_MW * burnDt;
 
@@ -3725,7 +4335,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
     if (remaining <= 0) {
       car.fuelEnergyRemainingMj = 0;
-      return false;
+      return freeBuildMode;
     }
 
     car.fuelEnergyRemainingMj = Math.max(0, remaining - energyNeeded);
@@ -3781,8 +4391,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
       if (!nextEdge) {
         const edges = effectiveDir === 1 ? node.fwdEdges : node.revEdges;
-        if (edges.length > 0) {
+        if (edges.length === 1) {
           nextEdge = edges[0];
+        } else if (edges.length > 1) {
+          nextEdge = this.pickManualJunctionEdge(
+            node,
+            effectiveDir,
+            edges,
+            train.mode === 'manual' ? (train.manualSteerBias ?? 0) : 0
+          );
         }
       }
 
@@ -3802,6 +4419,59 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         train.segmentT = nextEdge.toTravelDir === 1 ? 0 : 1;
       }
     }
+  }
+
+  private pickManualJunctionEdge(
+    fromNode: TrackNodeRecord,
+    effectiveDir: 1 | -1,
+    edges: readonly DirectedTrackEdge[],
+    bias: -1 | 0 | 1
+  ): DirectedTrackEdge | null {
+    if (edges.length === 0) return null;
+    if (edges.length === 1) return edges[0];
+
+    const exitT = effectiveDir === 1 ? 1 : 0;
+    this.evaluateNodePose(fromNode, exitT, effectiveDir, SCRATCH_POSE);
+    const inYaw = SCRATCH_POSE.yaw;
+    const exitLx = SCRATCH_POSE.lx;
+    const exitLz = SCRATCH_POSE.lz;
+
+    let bestEdge = edges[0];
+    let bestScore = bias === 0 ? Infinity : -Infinity;
+
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i];
+      const candNode = this.trackNodes.get(edge.toNodeId);
+      if (!candNode) continue;
+      // Sample near far end of candidate segment so curved vs straight branches clearly separate
+      const farT = edge.toTravelDir === 1 ? 0.9 : 0.1;
+      this.evaluateNodePose(candNode, farT, edge.toTravelDir, SCRATCH_POSE_ALT);
+      const dx = SCRATCH_POSE_ALT.lx - exitLx;
+      const dz = SCRATCH_POSE_ALT.lz - exitLz;
+      const chordYaw = dx * dx + dz * dz > 1e-4 ? Math.atan2(-dx, -dz) : SCRATCH_POSE_ALT.yaw;
+      // Positive deltaYaw = Left turn (A), Negative deltaYaw = Right turn (D)
+      const deltaYaw = normalizeSignedAngleRad(chordYaw - inYaw);
+
+      if (bias < 0) {
+        if (deltaYaw > bestScore) {
+          bestScore = deltaYaw;
+          bestEdge = edge;
+        }
+      } else if (bias > 0) {
+        const rightness = -deltaYaw;
+        if (rightness > bestScore) {
+          bestScore = rightness;
+          bestEdge = edge;
+        }
+      } else {
+        const absDev = Math.abs(deltaYaw);
+        if (absDev < bestScore) {
+          bestScore = absDev;
+          bestEdge = edge;
+        }
+      }
+    }
+    return bestEdge;
   }
 
   private syncTrainCarPoses(train: CapytorioTrainState): void {
@@ -4722,9 +5392,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     anchorNodeId: number,
     lx: number,
     lz: number
-  ): CapytorioTrainState | null {
-    const maxCoupleDistSq = 22.0 * 22.0; // ~8.8 tiles (car spacing 17.5m + margin)
-    const maxTrackDistMeters = 25.0; // Directed non-reversing track distance from head/tail port
+  ): { train: CapytorioTrainState; end: 'head' | 'tail' } | null {
+    const maxCoupleDistSq = 24.0 * 24.0; // ~9.6 tiles (car spacing 17.5m + generous margin)
+    const maxTrackDistMeters = 28.0; // Directed non-reversing track distance from head/tail port
+    let best: { train: CapytorioTrainState; end: 'head' | 'tail' } | null = null;
+    let bestDistSq = Infinity;
+
     for (let i = 0; i < this.trains.length; i++) {
       const train = this.trains[i];
       if (train.cars.length === 0) continue;
@@ -4732,35 +5405,55 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       const tailCar = train.cars[train.cars.length - 1];
       const dHeadSq = (headCar.lx - lx) ** 2 + (headCar.lz - lz) ** 2;
       const dTailSq = (tailCar.lx - lx) ** 2 + (tailCar.lz - lz) ** 2;
-      if (dHeadSq <= maxCoupleDistSq) {
-        if (
-          this.isNodeReachableDirected(
-            train.currentSegmentId,
-            train.travelDir,
-            anchorNodeId,
-            maxTrackDistMeters
-          )
-        ) {
-          return train;
+
+      const tailState = this.trainTailState.get(train.id);
+      const tailNodeId = tailState ? tailState.nodeId : train.currentSegmentId;
+      const tailBackDir: 1 | -1 = (tailState ? tailState.travelDir : train.travelDir) === 1 ? -1 : 1;
+
+      const headReachable =
+        dHeadSq <= maxCoupleDistSq &&
+        this.isNodeReachableDirected(
+          train.currentSegmentId,
+          train.travelDir,
+          anchorNodeId,
+          maxTrackDistMeters
+        );
+      const tailReachable =
+        dTailSq <= maxCoupleDistSq &&
+        this.isNodeReachableDirected(
+          tailNodeId,
+          tailBackDir,
+          anchorNodeId,
+          maxTrackDistMeters
+        );
+
+      if (headReachable && tailReachable) {
+        if (train.cars.length === 1) {
+          // Single-car consist: decide head vs tail by dot product with its forward heading
+          const fx = -Math.sin(headCar.yaw);
+          const fz = -Math.cos(headCar.yaw);
+          const dot = (lx - headCar.lx) * fx + (lz - headCar.lz) * fz;
+          const end: 'head' | 'tail' = dot >= 0 ? 'head' : 'tail';
+          if (dHeadSq < bestDistSq) {
+            bestDistSq = dHeadSq;
+            best = { train, end };
+          }
+        } else if (dHeadSq < dTailSq && dHeadSq < bestDistSq) {
+          bestDistSq = dHeadSq;
+          best = { train, end: 'head' };
+        } else if (dTailSq < bestDistSq) {
+          bestDistSq = dTailSq;
+          best = { train, end: 'tail' };
         }
-      }
-      if (dTailSq <= maxCoupleDistSq) {
-        const tailState = this.trainTailState.get(train.id);
-        const tailNodeId = tailState ? tailState.nodeId : train.currentSegmentId;
-        const tailBackDir: 1 | -1 = (tailState ? tailState.travelDir : train.travelDir) === 1 ? -1 : 1;
-        if (
-          this.isNodeReachableDirected(
-            tailNodeId,
-            tailBackDir,
-            anchorNodeId,
-            maxTrackDistMeters
-          )
-        ) {
-          return train;
-        }
+      } else if (headReachable && dHeadSq < bestDistSq) {
+        bestDistSq = dHeadSq;
+        best = { train, end: 'head' };
+      } else if (tailReachable && dTailSq < bestDistSq) {
+        bestDistSq = dTailSq;
+        best = { train, end: 'tail' };
       }
     }
-    return null;
+    return best;
   }
 
   private isNodeReachableDirected(

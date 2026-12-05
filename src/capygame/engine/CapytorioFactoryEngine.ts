@@ -1099,13 +1099,22 @@ export interface CapytorioUiSnapshot {
   railPreviewValid: boolean;
   railPreviewIsGhost: boolean;
   railPreviewAffordable: boolean;
+  railPreviewReason: string | null;
+  railGhostLocked: boolean;
   railGhostCount: number;
   hasEnterableVehicle: boolean;
+  hasEnterableTrain: boolean;
   peacefulSausageDogs: boolean;
   railNetwork: CapytorioRailNetworkSnapshot | null;
   vehicleSystem: CapytorioVehicleSystemSnapshot | null;
   sausageDogs: CapytorioSausageDogSnapshot | null;
   embarkedVehicle: CapytorioVehicleState | null;
+  embarkedTrain: CapytorioTrainState | null;
+  embarkedTrainFuelPct: number;
+  embarkedTrainCanCouple: boolean;
+  embarkedTrainCanDecouple: boolean;
+  embarkedTrainSteerBias: -1 | 0 | 1;
+  embarkedTrainHasUpcomingJunction: boolean;
   nearestBoopDog: { dogId: number; distTiles: number; lx: number; lz: number } | null;
   allTrainStops: ReadonlyArray<{ id: number; name: string; trainLimit: number }>;
 }
@@ -1503,6 +1512,9 @@ export class CapytorioFactoryEngine {
     dir16: number;
     elevated: boolean;
   } | null = null;
+  public railGhostLocked = false;
+  public railGhostLockedTarget: { gx: number; gz: number } | null = null;
+  public embarkedTrainId: number | null = null;
   public showRailSignalBlocks = false;
   private heroLx = 0;
   private heroLy = 0;
@@ -3210,6 +3222,9 @@ export class CapytorioFactoryEngine {
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
     this.activeRailPlannerAnchor = null;
+    this.railGhostLocked = false;
+    this.railGhostLockedTarget = null;
+    this.embarkedTrainId = null;
     this.syncSausageDogMapGenConfig();
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
     this.machineListDirty = true;
@@ -3256,6 +3271,8 @@ export class CapytorioFactoryEngine {
     if (toolId === 'mine' || toolId === 'demolish') {
       this.selectedTool = toolId;
       this.activeRailPlannerPreview = null;
+      this.railGhostLocked = false;
+      this.railGhostLockedTarget = null;
       return true;
     }
     const resolved = resolveCapytorioPlaceableSpec(toolId);
@@ -3268,6 +3285,8 @@ export class CapytorioFactoryEngine {
     this.selectedTool = canonical;
     if (canonical !== 'rail') {
       this.activeRailPlannerPreview = null;
+      this.railGhostLocked = false;
+      this.railGhostLockedTarget = null;
     }
     if (promoteToRecent) {
       this.recordRecentTool(canonical, true);
@@ -5828,6 +5847,9 @@ export class CapytorioFactoryEngine {
             if (this.inspectedTrainId === train.id && !this.railNetwork.getTrainById(train.id)) {
               this.inspectedTrainId = null;
               this.inspectedTile = null;
+            }
+            if (this.embarkedTrainId === train.id && !this.getEmbarkedTrain()) {
+              this.embarkedTrainId = null;
             }
             this.addPocketItem(bestCar.kind, 1);
             this.topologyRevision++;
@@ -12546,12 +12568,14 @@ export class CapytorioFactoryEngine {
 
       // Step Milestone 2 & 3 subsystems (zero per-frame heap allocations!)
       const embarkedVeh = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
-      const heroInVehicle = embarkedVeh !== null;
+      const embarkedTrainNow = this.getEmbarkedTrain();
+      const heroInVehicle = embarkedVeh !== null || embarkedTrainNow !== null;
       if (this.railNetwork) {
         profSubStart('capy_world_rails');
         this.railStepCtx.heroLx = this.heroLx;
         this.railStepCtx.heroLz = this.heroLz;
         this.railStepCtx.heroInVehicle = heroInVehicle;
+        this.railStepCtx.freeBuildMode = this.freeBuildMode;
         this.railNetwork.step(clampedDt, this.railStepCtx);
         profSubEnd('capy_world_rails');
       }
@@ -14456,14 +14480,24 @@ export class CapytorioFactoryEngine {
       railPreviewAffordable: Boolean(
         this.activeRailPlannerPreview?.affordable ?? this.activeRailPlannerPreview?.valid ?? true
       ),
+      railPreviewReason: this.activeRailPlannerPreview?.reason ?? null,
+      railGhostLocked: this.railGhostLocked,
       railGhostCount: this.railNetwork ? this.railNetwork.getTotalGhostCount() : 0,
       hasEnterableVehicle: (() => {
-        if (!this.vehicleSystem || this.vehicleSystem.getEmbarkedVehicle() !== null) return false;
+        if (!this.vehicleSystem || this.vehicleSystem.getEmbarkedVehicle() !== null || this.getEmbarkedTrain() !== null) {
+          return false;
+        }
         const vs = this.vehicleSystem.getAllVehicles();
         for (let i = 0; i < vs.length; i++) {
           if (this.vehicleSystem.canBoard(vs[i].id, this.heroLx, this.heroLz)) return true;
         }
         return false;
+      })(),
+      hasEnterableTrain: (() => {
+        if (!this.railNetwork || this.vehicleSystem?.getEmbarkedVehicle() !== null || this.getEmbarkedTrain() !== null) {
+          return false;
+        }
+        return this.railNetwork.findNearestBoardableTrain(this.heroLx, this.heroLz, 12.0) !== null;
       })(),
       peacefulSausageDogs: this.sausageDogSystem
         ? this.sausageDogSystem.isPeacefulMode()
@@ -14472,8 +14506,25 @@ export class CapytorioFactoryEngine {
       vehicleSystem: this.vehicleSystem ? this.vehicleSystem.getSnapshot() : null,
       sausageDogs: this.sausageDogSystem ? this.sausageDogSystem.getSnapshot() : null,
       embarkedVehicle: this.vehicleSystem ? this.vehicleSystem.getEmbarkedVehicle() : null,
+      embarkedTrain: this.getEmbarkedTrain(),
+      embarkedTrainFuelPct: this.getEmbarkedTrainFuelPct(),
+      embarkedTrainCanCouple: (() => {
+        const tr = this.getEmbarkedTrain();
+        if (!tr || !this.railNetwork) return false;
+        return this.railNetwork.findManualCouplingCandidate(tr.id, 26.0) !== null;
+      })(),
+      embarkedTrainCanDecouple: (() => {
+        const tr = this.getEmbarkedTrain();
+        return Boolean(tr && tr.cars.length >= 2);
+      })(),
+      embarkedTrainSteerBias: this.getEmbarkedTrain()?.manualSteerBias ?? 0,
+      embarkedTrainHasUpcomingJunction: (() => {
+        const tr = this.getEmbarkedTrain();
+        if (!tr || !this.railNetwork) return false;
+        return this.railNetwork.getUpcomingManualJunction(tr.id) !== null;
+      })(),
       nearestBoopDog:
-        this.sausageDogSystem && !(this.vehicleSystem?.getEmbarkedVehicle())
+        this.sausageDogSystem && !this.vehicleSystem?.getEmbarkedVehicle() && !this.getEmbarkedTrain()
           ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8)
           : null,
       allTrainStops: this.railNetwork
@@ -14484,6 +14535,90 @@ export class CapytorioFactoryEngine {
           }))
         : [],
     };
+  }
+
+  public getEmbarkedTrain(): CapytorioTrainState | null {
+    if (this.embarkedTrainId === null || !this.railNetwork) return null;
+    const train = this.railNetwork.getTrainById(this.embarkedTrainId);
+    if (!train || train.cars.length === 0) {
+      this.embarkedTrainId = null;
+      return null;
+    }
+    let hasLoco = false;
+    for (let i = 0; i < train.cars.length; i++) {
+      if (train.cars[i].kind === 'locomotive') {
+        hasLoco = true;
+        break;
+      }
+    }
+    if (!hasLoco) {
+      this.embarkedTrainId = null;
+      return null;
+    }
+    return train;
+  }
+
+  public getEmbarkedTrainFuelPct(): number {
+    const train = this.getEmbarkedTrain();
+    if (!train) return 0;
+    let locoCount = 0;
+    let totalRatio = 0;
+    for (let i = 0; i < train.cars.length; i++) {
+      const car = train.cars[i];
+      if (car.kind !== 'locomotive') continue;
+      locoCount++;
+      let storedItems = 0;
+      if (car.fuelInventory) {
+        for (const k in car.fuelInventory) {
+          storedItems += car.fuelInventory[k as CapytorioItemId] ?? 0;
+        }
+      }
+      const hasBurning = (car.fuelEnergyRemainingMj ?? 0) > 0 ? 1 : 0;
+      const ratio = Math.min(1, (storedItems + hasBurning) / 50);
+      totalRatio += ratio;
+    }
+    if (locoCount === 0) return 0;
+    return Math.round((totalRatio / locoCount) * 100);
+  }
+
+  public refuelTrainFromPocket(
+    trainId: number,
+    maxItems = 10
+  ): { inserted: number; itemId: CapytorioItemId | null } {
+    const rn = this.railNetwork;
+    if (!rn) return { inserted: 0, itemId: null };
+    const train = rn.getTrainById(trainId);
+    if (!train) return { inserted: 0, itemId: null };
+    const fuelOrder: readonly CapytorioItemId[] = [
+      'coal',
+      'solid_fuel',
+      'rocket_fuel',
+      'nuclear_fuel',
+      'wood',
+    ];
+    for (let f = 0; f < fuelOrder.length; f++) {
+      const fuelId = fuelOrder[f];
+      const available = this.freeBuildMode ? maxItems : this.getPocketItemCount(fuelId);
+      if (available <= 0) continue;
+      let totalInserted = 0;
+      let remaining = Math.min(available, maxItems);
+      for (let i = 0; i < train.cars.length && remaining > 0; i++) {
+        const car = train.cars[i];
+        if (car.kind !== 'locomotive') continue;
+        const added = rn.insertFuelIntoLocomotive(train.id, car.id, fuelId, remaining);
+        if (added > 0) {
+          totalInserted += added;
+          remaining -= added;
+        }
+      }
+      if (totalInserted > 0) {
+        if (!this.freeBuildMode) {
+          this.consumePocketItem(fuelId, totalInserted);
+        }
+        return { inserted: totalInserted, itemId: fuelId };
+      }
+    }
+    return { inserted: 0, itemId: null };
   }
 
   public isRailToolSelected(): boolean {
@@ -14497,6 +14632,8 @@ export class CapytorioFactoryEngine {
   public clearSmartRailPreview(): void {
     this.activeRailPlannerPreview = null;
     this.activeRailPlannerAnchor = null;
+    this.railGhostLocked = false;
+    this.railGhostLockedTarget = null;
   }
 
   public evaluateRailPreviewAffordability(

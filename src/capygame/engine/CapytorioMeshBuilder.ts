@@ -6319,6 +6319,7 @@ export class Capytorio3DRenderer {
           _railHoverGhostScratch.hoveredArrowIndex = -1;
         }
         _railHoverGhostScratch.activeAnchor = engine.activeRailPlannerAnchor;
+        _railHoverGhostScratch.locked = engine.railGhostLocked;
       }
       this.railRenderer.sync(
         engine.railNetwork,
@@ -6331,7 +6332,8 @@ export class Capytorio3DRenderer {
         visible,
         altitudeRadius,
         showSignalBlocks,
-        isRailHoverTool ? _railHoverGhostScratch : null
+        isRailHoverTool ? _railHoverGhostScratch : null,
+        engine.embarkedTrainId
       );
     }
 

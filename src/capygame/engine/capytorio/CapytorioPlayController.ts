@@ -69,6 +69,7 @@ import type {
 import type {
   CapytorioRailPlannerContext,
   CapytorioRailPlannerPreview,
+  CapytorioRollingStockCarState,
   CapytorioTrainInterrupt,
   CapytorioTrainMode,
   CapytorioTrainQuickPreset,
@@ -189,6 +190,17 @@ export class CapytorioPlayController {
     startedOnArrow?: boolean;
     anchoredClickCommit?: boolean;
   } | null = null;
+  private lockedRailGhostOrigin: {
+    mode: 'single' | 'drag' | 'anchored';
+    startGx: number;
+    startGz: number;
+    endGx: number;
+    endGz: number;
+    forceGhost: boolean;
+    anchoredDir16?: number;
+    anchoredElevated?: boolean;
+  } | null = null;
+  private manualTrainTouchSteerBias: -1 | 0 | 1 = 0;
   private vehicleFireHeld: boolean = false;
   private boopHeld: boolean = false;
   private boopHoldTimerSec: number = 0;
@@ -685,7 +697,11 @@ export class CapytorioPlayController {
       this.host.capytorioEngine.hoveredGz = nextGz;
       this.host.capytorioEngine.autoOrientOffshorePumpForTile(nextGx, nextGz);
       this.host.capytorioEngine.autoOrientUndergroundPipeForTile(nextGx, nextGz);
-      if (this.host.capytorioEngine.selectedTool === 'rail' && this.railPlannerAnchor) {
+      if (
+        this.host.capytorioEngine.selectedTool === 'rail' &&
+        this.railPlannerAnchor &&
+        !this.host.capytorioEngine.railGhostLocked
+      ) {
         this.refreshRailPlannerPreview(nextGx, nextGz);
       }
     }
@@ -1588,84 +1604,75 @@ export class CapytorioPlayController {
       return { ok: false, message: 'Place a Spidertron first to send Remote waypoints' };
     }
 
-    // Hybrid Smart Rail Planner: commit active curved/elevated path or anchor to Factorio green build arrow
+    // Blueprint-Style Ghost Rail Planner: position, lock, rotate, and confirm via toolbar button
     if (tool === 'rail' && this.host.capytorioEngine.railNetwork && this.host.capytorioEngine.railPlanner) {
       const eng = this.host.capytorioEngine;
       const rn = eng.railNetwork;
-      if (this.railPlannerAnchor && eng.activeRailPlannerPreview?.valid) {
-        const preview = eng.activeRailPlannerPreview;
-        const shouldCommitGhost = Boolean(
-          this.railGhostModeEnabled || preview.isGhostPlan || preview.affordable === false
-        );
-        if (shouldCommitGhost) {
-          const added = rn.commitPlannerPreviewAsGhosts(preview);
-          this.chainRailPlannerAnchorFromPreview(preview);
-          eng.activeRailPlannerPreview = null;
-          if (added > 0) {
-            this.host.pauseCapytorioStarterTutorialByInput();
-            AudioService.playCapytorioPlace('chest', true);
-            eng.topologyRevision++;
-            this.host.markCapytorioDirty();
-            this.host.emitTelemetry();
-            return {
-              ok: true,
-              message: `Planned ${added} rail ghost${added === 1 ? '' : 's'} — move cursor to continue`,
-            };
-          }
-        } else {
-          const committed = this.commitActiveRailPlannerPreview();
-          if (committed.placedCount > 0) {
-            this.host.pauseCapytorioStarterTutorialByInput();
-            AudioService.playCapytorioPlace('rail', false);
-            this.host.markCapytorioDirty();
-            this.host.emitTelemetry();
-            return {
-              ok: true,
-              message: `Built ${committed.placedCount} rail piece${committed.placedCount === 1 ? '' : 's'}`,
-            };
-          }
+      const elevated = eng.railElevatedLayer && eng.isElevatedRailsUnlocked();
+
+      // Clicking an open green build arrow anchors the curved path planner at that rail port
+      if (!this.railPlannerAnchor) {
+        const arrow = rn.findNearestBuildArrowPort(gx, gz, elevated, 3.2);
+        if (arrow) {
+          eng.railGhostLocked = false;
+          eng.railGhostLockedTarget = null;
+          this.lockedRailGhostOrigin = null;
+          this.setRailPlannerAnchor({
+            gx: arrow.gx,
+            gz: arrow.gz,
+            dir16: arrow.dir16,
+            elevated: arrow.elevated,
+          });
+          eng.railDir16 = arrow.dir16;
+          eng.railElevatedLayer = arrow.elevated;
+          this.refreshRailPlannerPreview(gx, gz);
+          AudioService.playCapytorioUiClick('pipette');
+          this.host.emitCapytorioSnapshot();
+          return {
+            ok: true,
+            inspected: true,
+            message:
+              'Rail Planner anchored — click or drag target to position ghost rail ([R] Rotate, Build Rail [Enter])',
+          };
         }
       }
-      const arrow = rn.findNearestBuildArrowPort(gx, gz, eng.railElevatedLayer, 3.2);
-      if (arrow) {
-        this.setRailPlannerAnchor({
-          gx: arrow.gx,
-          gz: arrow.gz,
-          dir16: arrow.dir16,
-          elevated: arrow.elevated,
-        });
-        eng.railDir16 = arrow.dir16;
-        eng.railElevatedLayer = arrow.elevated;
-        this.refreshRailPlannerPreview(gx, gz);
-        AudioService.playCapytorioUiClick('pipette');
-        this.host.emitCapytorioSnapshot();
-        return {
-          ok: true,
-          message: 'Rail Planner anchored — move cursor and click to extend curved track (R rotates, Right-Click cancels)',
+
+      // Lock ghost rail (either anchored curved path to tapped tile, or single piece at tapped tile)
+      if (this.railPlannerAnchor) {
+        this.lockedRailGhostOrigin = {
+          mode: 'anchored',
+          startGx: this.railPlannerAnchor.gx,
+          startGz: this.railPlannerAnchor.gz,
+          endGx: gx,
+          endGz: gz,
+          forceGhost: this.railGhostModeEnabled,
+          anchoredDir16: this.railPlannerAnchor.dir16,
+          anchoredElevated: this.railPlannerAnchor.elevated,
+        };
+      } else {
+        this.lockedRailGhostOrigin = {
+          mode: 'single',
+          startGx: gx,
+          startGz: gz,
+          endGx: gx,
+          endGz: gz,
+          forceGhost: this.railGhostModeEnabled,
         };
       }
-      const existingSeg =
-        rn.getSegmentAt(gx, gz, eng.railElevatedLayer) ??
-        rn.findSegmentNear(gx, gz, eng.railElevatedLayer, 1.8) ??
-        rn.getSegmentAt(gx, gz, !eng.railElevatedLayer) ??
-        rn.findSegmentNear(gx, gz, !eng.railElevatedLayer, 1.8);
-      if (existingSeg) {
-        this.setRailPlannerAnchor({
-          gx: existingSeg.gx,
-          gz: existingSeg.gz,
-          dir16: existingSeg.curveEndDir16 ?? existingSeg.dir16,
-          elevated: existingSeg.elevated,
-        });
-        eng.railDir16 = this.railPlannerAnchor!.dir16;
-        eng.railElevatedLayer = this.railPlannerAnchor!.elevated;
-        this.refreshRailPlannerPreview(gx, gz);
-        AudioService.playCapytorioUiClick('pipette');
-        this.host.emitCapytorioSnapshot();
-        return {
-          ok: true,
-          message: 'Rail Planner anchored — move cursor and click to lay curved or elevated track',
-        };
-      }
+      eng.railGhostLocked = true;
+      eng.railGhostLockedTarget = { gx, gz };
+      this.refreshLockedRailGhostPreview();
+      AudioService.playCapytorioUiClick('pipette');
+      this.host.emitCapytorioSnapshot();
+      const previewCount = eng.activeRailPlannerPreview?.pieces.length ?? 1;
+      return {
+        ok: true,
+        inspected: true,
+        message:
+          eng.activeRailPlannerPreview && !eng.activeRailPlannerPreview.valid
+            ? eng.activeRailPlannerPreview.reason ?? 'Blocked rail position — click elsewhere or [R] Rotate'
+            : `Ghost rail positioned (${previewCount} piece${previewCount === 1 ? '' : 's'}) — [R] Rotate · Click Build Rail [Enter]`,
+      };
     }
 
     const resolvedTool = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
@@ -1843,6 +1850,9 @@ export class CapytorioPlayController {
     }
     if (tool !== 'rail') {
       this.setRailPlannerAnchor(null);
+      this.lockedRailGhostOrigin = null;
+      this.host.capytorioEngine.railGhostLocked = false;
+      this.host.capytorioEngine.railGhostLockedTarget = null;
       this.host.capytorioEngine.activeRailPlannerPreview = null;
     }
     this.host.capytorioEngine.clipboardToolState = 'off';
@@ -1875,7 +1885,9 @@ export class CapytorioPlayController {
       const delta16 = tool === 'rail_ramp' ? (ccw ? 12 : 4) : ccw ? 15 : 1;
       engine.railDir16 = (engine.railDir16 + delta16) & 15;
       engine.selectedDir = (Math.floor(engine.railDir16 / 4) & 3) as CapytorioDirection;
-      if (tool === 'rail' && this.activeSmartRailDragOrigin) {
+      if (tool === 'rail' && engine.railGhostLocked && this.lockedRailGhostOrigin) {
+        this.refreshLockedRailGhostPreview();
+      } else if (tool === 'rail' && this.activeSmartRailDragOrigin) {
         this.activeSmartRailDragOrigin.targetDir16 = engine.railDir16;
         this.refreshSmartRailDragPreview();
       } else if (tool === 'rail' && this.railPlannerAnchor) {
@@ -2658,15 +2670,27 @@ export class CapytorioPlayController {
   }
 
   public toggleCapytorioVehicleEmbark(): { embarked: boolean; label: string } {
-    const wasEmbarked = Boolean(this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle());
+    const engine = this.host.capytorioEngine;
+    const wasVehicle = Boolean(engine?.vehicleSystem?.getEmbarkedVehicle());
+    const wasTrain = Boolean(engine?.getEmbarkedTrain());
     const toggled = this.toggleVehicleEmbark();
     if (!toggled) {
-      return { embarked: wasEmbarked, label: 'Move closer to a Car, Tank, or Spidertron' };
+      return {
+        embarked: wasVehicle || wasTrain,
+        label: 'Move closer to a Locomotive, Car, Tank, or Spidertron',
+      };
     }
-    if (wasEmbarked) {
+    if (wasVehicle || wasTrain) {
       return { embarked: false, label: 'Disembarked onto dry ground' };
     }
-    const mounted = this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle();
+    const mountedTrain = engine?.getEmbarkedTrain();
+    if (mountedTrain) {
+      return {
+        embarked: true,
+        label: `Driving ${mountedTrain.name} — [W/S] Throttle · [A/D] Switch Branch · [G] Couple · [V] Decouple · [Enter] Exit`,
+      };
+    }
+    const mounted = engine?.vehicleSystem?.getEmbarkedVehicle();
     return {
       embarked: true,
       label: `Driving ${mounted?.kind ?? 'vehicle'} — WASD / Stick to drive, [Space] Fire, [Enter] Exit`,
@@ -3103,8 +3127,11 @@ export class CapytorioPlayController {
       const preview = engine.activeRailPlannerPreview;
       this.activeSmartRailDragOrigin = null;
 
-      // Factorio green-arrow single click: activate click-to-plan anchor without placing a stray rail!
+      // Factorio green-arrow single click: activate click-to-plan anchor without locking yet
       if (origin.startedOnArrow && !origin.moved && origin.anchoredDir16 !== undefined) {
+        engine.railGhostLocked = false;
+        engine.railGhostLockedTarget = null;
+        this.lockedRailGhostOrigin = null;
         this.setRailPlannerAnchor({
           gx: origin.gx,
           gz: origin.gz,
@@ -3121,7 +3148,7 @@ export class CapytorioPlayController {
           reorientedCount: 0,
           handledRail: true,
           railMessage:
-            'Rail Planner anchored — move cursor and click to extend curved track (R rotates, Right-Click cancels)',
+            'Rail Planner anchored — click or drag target to position ghost rail ([R] Rotate, Build Rail [Enter])',
         };
       }
 
@@ -3129,94 +3156,64 @@ export class CapytorioPlayController {
         if (!origin.anchoredClickCommit) {
           this.setRailPlannerAnchor(null);
         }
+        engine.railGhostLocked = false;
+        engine.railGhostLockedTarget = null;
+        this.lockedRailGhostOrigin = null;
         engine.activeRailPlannerPreview = null;
         this.host.emitCapytorioSnapshot();
         return { placedCount: 0, reorientedCount: 0, handledRail: true };
       }
 
-      if (!preview.valid) {
-        const reason = preview.reason ?? 'Blocked rail path';
-        if (!origin.anchoredClickCommit) {
-          this.setRailPlannerAnchor(null);
-          engine.activeRailPlannerPreview = null;
-        }
-        this.host.emitCapytorioSnapshot();
-        return { placedCount: 0, reorientedCount: 0, handledRail: true, railMessage: reason };
-      }
-
+      // Blueprint-style lock: keep the positioned ghost rail on-screen so player can rotate,
+      // reposition, or toggle ground/elevated before clicking Build Rail [Enter].
       const endGx = preview.endGx ?? origin.lastEndGx;
       const endGz = preview.endGz ?? origin.lastEndGz;
-      const shouldCommitGhost = Boolean(
-        origin.forceGhost ||
-          this.railGhostModeEnabled ||
-          preview.isGhostPlan ||
-          preview.affordable === false
-      );
-
-      if (shouldCommitGhost) {
-        const added = rn.commitPlannerPreviewAsGhosts(preview);
-        if (origin.anchoredClickCommit) {
-          this.chainRailPlannerAnchorFromPreview(preview);
-        } else {
-          this.setRailPlannerAnchor(null);
-        }
-        engine.activeRailPlannerPreview = null;
-        if (added > 0) {
-          this.host.pauseCapytorioStarterTutorialByInput();
-          AudioService.playCapytorioPlace('chest', true);
-          this.host.vfxEngine?.emitBurst(
-            capytorioGridToWorldX(endGx),
-            0.55,
-            capytorioGridToWorldZ(endGz),
-            'citrus_burst',
-            6,
-            0x60a5fa
-          );
-          engine.topologyRevision++;
-          this.host.markCapytorioDirty();
-          this.host.emitTelemetry();
-        }
-        this.host.emitCapytorioSnapshot();
-        return {
-          placedCount: added,
-          reorientedCount: 0,
-          handledRail: true,
-          railMessage:
-            added > 1
-              ? `Planned ${added} rail ghosts`
-              : added === 1 && origin.forceGhost
-                ? 'Planned 1 rail ghost'
-                : undefined,
+      if (origin.anchoredDir16 !== undefined && (origin.anchoredClickCommit || origin.moved)) {
+        this.lockedRailGhostOrigin = {
+          mode: 'anchored',
+          startGx: origin.gx,
+          startGz: origin.gz,
+          endGx: origin.lastEndGx,
+          endGz: origin.lastEndGz,
+          forceGhost: Boolean(origin.forceGhost || this.railGhostModeEnabled),
+          anchoredDir16: origin.anchoredDir16,
+          anchoredElevated: Boolean(origin.anchoredElevated),
+        };
+      } else if (!origin.moved || (origin.gx === origin.lastEndGx && origin.gz === origin.lastEndGz)) {
+        this.lockedRailGhostOrigin = {
+          mode: 'single',
+          startGx: origin.gx,
+          startGz: origin.gz,
+          endGx: origin.gx,
+          endGz: origin.gz,
+          forceGhost: Boolean(origin.forceGhost || this.railGhostModeEnabled),
+        };
+      } else {
+        this.lockedRailGhostOrigin = {
+          mode: 'drag',
+          startGx: origin.gx,
+          startGz: origin.gz,
+          endGx: origin.lastEndGx,
+          endGz: origin.lastEndGz,
+          forceGhost: Boolean(origin.forceGhost || this.railGhostModeEnabled),
         };
       }
-
-      const commitRes = this.commitActiveRailPlannerPreview();
-      if (!origin.anchoredClickCommit) {
-        // Keep drag-release clean: don't leave a dangling click-to-click anchor after releasing drag
-        this.setRailPlannerAnchor(null);
-      } else if (this.railPlannerAnchor) {
-        this.refreshRailPlannerPreview(engine.hoveredGx, engine.hoveredGz);
-      }
-      if (commitRes.placedCount > 0) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('chest', true);
-        this.host.vfxEngine?.emitBurst(
-          capytorioGridToWorldX(endGx),
-          0.55,
-          capytorioGridToWorldZ(endGz),
-          'citrus_burst',
-          6,
-          0x38bdf8
-        );
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-      }
+      engine.railGhostLocked = true;
+      engine.railGhostLockedTarget = { gx: endGx, gz: endGz };
+      preview.locked = true;
+      engine.activeRailPlannerPreview = preview;
+      AudioService.playCapytorioUiClick('pipette');
       this.host.emitCapytorioSnapshot();
+
+      const count = preview.pieces.length;
+      const msg = !preview.valid
+        ? preview.reason ?? 'Blocked rail path — click elsewhere or [R] Rotate'
+        : `Ghost rail ready (${count} piece${count === 1 ? '' : 's'}) — [R] Rotate · Click Build Rail [Enter]`;
       return {
-        placedCount: commitRes.placedCount,
+        placedCount: 0,
         reorientedCount: 0,
         handledRail: true,
-        railMessage: commitRes.placedCount > 1 ? `Laid ${commitRes.placedCount} rails` : undefined,
+        railMessage: msg,
       };
     }
     if (this.host.activeSmartPoleDragSession) {
@@ -3647,7 +3644,11 @@ export class CapytorioPlayController {
 
     const embarkedVehicleBeforeStep =
       this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle() ?? null;
+    const embarkedTrainBeforeStep =
+      this.host.capytorioEngine?.getEmbarkedTrain() ?? null;
     const isDrivingVehicle = embarkedVehicleBeforeStep !== null;
+    const isDrivingTrain = embarkedTrainBeforeStep !== null;
+    const isDrivingAny = isDrivingVehicle || isDrivingTrain;
 
     if (tutorialActive && !this.wasTutorialActive) {
       const curZoom = this.host.capytorioObliqueZoomDist;
@@ -3670,6 +3671,25 @@ export class CapytorioPlayController {
         this.host.moveInput.z,
         this.vehicleFireHeld
       );
+    } else if (isDrivingTrain && embarkedTrainBeforeStep && this.host.capytorioEngine?.railNetwork) {
+      this.boopHeld = false;
+      this.boopHoldTimerSec = 0;
+      this.host.heroCapy.visible = false;
+      this.host.capytorioEngine.setVehicleDriveInput(0, 0, false);
+      // W/S (moveInput.z) drives manual throttle; A/D (moveInput.x) picks left/right junction branch
+      const rawThrottle = -this.host.moveInput.z;
+      const throttle = Math.abs(rawThrottle) > 0.08 ? Math.max(-1, Math.min(1, rawThrottle)) : 0;
+      const steerBias: -1 | 0 | 1 =
+        this.host.moveInput.x < -0.25
+          ? -1
+          : this.host.moveInput.x > 0.25
+            ? 1
+            : this.manualTrainTouchSteerBias;
+      if (embarkedTrainBeforeStep.mode !== 'manual') {
+        this.host.capytorioEngine.railNetwork.setTrainMode(embarkedTrainBeforeStep.id, 'manual');
+      }
+      this.host.capytorioEngine.railNetwork.setTrainManualThrottle(embarkedTrainBeforeStep.id, throttle);
+      this.host.capytorioEngine.railNetwork.setTrainManualSteerBias(embarkedTrainBeforeStep.id, steerBias);
     } else if (this.host.capytorioEngine) {
       this.host.capytorioEngine.setVehicleDriveInput(0, 0, false);
       if (this.boopHeld) {
@@ -3681,8 +3701,8 @@ export class CapytorioPlayController {
       }
     }
 
-    if (isDrivingVehicle) {
-      // Vehicle kinematics step inside capytorioEngine.step() below; skip on-foot walk/swim
+    if (isDrivingAny) {
+      // Vehicle / Train kinematics step inside capytorioEngine.step() below; skip on-foot walk/swim
     } else if (this.host.heroTunnelTransit.active) {
       // Underground belt transit drives heroLocalPos smoothly at exact item speed below
       this.host.resetCapyLegs(this.host.heroCapy, dt);
@@ -4116,7 +4136,7 @@ export class CapytorioPlayController {
           }
         }
       }
-    } else if (!inserterPickupHandledMovement && !isDrivingVehicle) {
+    } else if (!inserterPickupHandledMovement && !isDrivingAny) {
       if (this.host.ufoFlightState.phase === 'parked_on_ground' && !this.host.heroCapy.visible) {
         this.host.heroCapy.visible = true;
       }
@@ -4634,6 +4654,24 @@ export class CapytorioPlayController {
         this.host.heroCapy.visible = false;
         this.host.capytorioEngine.setHeroRuntimeState(embarkedAfter.lx, embarkedAfter.lz, 0);
       }
+    } else if (isDrivingTrain) {
+      const trainAfter = this.host.capytorioEngine.getEmbarkedTrain();
+      if (trainAfter && trainAfter.cars.length > 0) {
+        let leadLoco = trainAfter.cars[0];
+        for (let ci = 0; ci < trainAfter.cars.length; ci++) {
+          if (trainAfter.cars[ci].kind === 'locomotive') {
+            leadLoco = trainAfter.cars[ci];
+            break;
+          }
+        }
+        this.host.heroLocalPos.set(leadLoco.lx, 0, leadLoco.lz);
+        this.host.heroYaw = leadLoco.yaw;
+        this.host.heroCapy.position.set(zone.x + leadLoco.lx, 0, zone.z + leadLoco.lz);
+        this.host.heroCapy.visible = false;
+        this.host.capytorioEngine.setHeroRuntimeState(leadLoco.lx, leadLoco.lz, 0);
+      } else {
+        this.host.heroCapy.visible = true;
+      }
     } else if (
       !this.host.heroTunnelTransit.active &&
       this.host.ufoFlightState.phase === 'parked_on_ground'
@@ -5120,11 +5158,187 @@ export class CapytorioPlayController {
     engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(planned, forceGhost);
   }
 
+  private refreshLockedRailGhostPreview(): void {
+    const engine = this.host.capytorioEngine;
+    const locked = this.lockedRailGhostOrigin;
+    if (!engine?.railPlanner || !engine.railNetwork || !locked) {
+      if (engine) {
+        engine.railGhostLocked = false;
+        engine.railGhostLockedTarget = null;
+        engine.activeRailPlannerPreview = null;
+      }
+      return;
+    }
+    const ctx = this.buildRailPlannerContext();
+    if (!ctx) {
+      engine.activeRailPlannerPreview = null;
+      return;
+    }
+    const elevated = engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
+    const forceGhost = Boolean(locked.forceGhost || this.railGhostModeEnabled);
+
+    let planned: CapytorioRailPlannerPreview;
+    if (locked.mode === 'single') {
+      planned = engine.railPlanner.planSinglePiece(
+        locked.endGx,
+        locked.endGz,
+        engine.railDir16,
+        elevated,
+        ctx
+      );
+    } else if (locked.mode === 'anchored' && locked.anchoredDir16 !== undefined) {
+      planned = engine.railPlanner.planPath(
+        {
+          gx: locked.startGx,
+          gz: locked.startGz,
+          dir16: locked.anchoredDir16,
+          elevated: Boolean(locked.anchoredElevated),
+        },
+        {
+          gx: locked.endGx,
+          gz: locked.endGz,
+          dir16: engine.railDir16,
+          elevated,
+        },
+        {
+          ...ctx,
+          autoInferStartHeading: false,
+        }
+      );
+    } else {
+      planned = engine.railPlanner.planPath(
+        {
+          gx: locked.startGx,
+          gz: locked.startGz,
+          dir16: engine.railDir16,
+          elevated,
+        },
+        {
+          gx: locked.endGx,
+          gz: locked.endGz,
+          dir16: engine.railDir16,
+          elevated,
+        },
+        {
+          ...ctx,
+          autoInferStartHeading: true,
+        }
+      );
+    }
+
+    const evaluated = engine.evaluateRailPreviewAffordability(planned, forceGhost);
+    evaluated.locked = true;
+    engine.activeRailPlannerPreview = evaluated;
+    engine.railGhostLocked = true;
+    engine.railGhostLockedTarget = {
+      gx: evaluated.endGx ?? locked.endGx,
+      gz: evaluated.endGz ?? locked.endGz,
+    };
+  }
+
+  public confirmCapytorioRailGhost(): {
+    ok: boolean;
+    placedCount: number;
+    isGhost: boolean;
+    message: string;
+  } {
+    const engine = this.host.capytorioEngine;
+    const rn = engine?.railNetwork;
+    if (!engine || !rn) {
+      return { ok: false, placedCount: 0, isGhost: false, message: 'Rail network unavailable' };
+    }
+    if (engine.railGhostLocked && this.lockedRailGhostOrigin && !engine.activeRailPlannerPreview) {
+      this.refreshLockedRailGhostPreview();
+    }
+    const preview = engine.activeRailPlannerPreview;
+    if (!preview) {
+      return { ok: false, placedCount: 0, isGhost: false, message: 'Position a ghost rail first' };
+    }
+    if (!preview.valid) {
+      AudioService.playCapytorioUiClick('alt_off');
+      return {
+        ok: false,
+        placedCount: 0,
+        isGhost: false,
+        message: preview.reason ?? 'Cannot build rail at this position',
+      };
+    }
+
+    const endGx = preview.endGx ?? engine.railGhostLockedTarget?.gx ?? engine.hoveredGx;
+    const endGz = preview.endGz ?? engine.railGhostLockedTarget?.gz ?? engine.hoveredGz;
+    const shouldCommitGhost = Boolean(
+      this.railGhostModeEnabled || preview.isGhostPlan || preview.affordable === false
+    );
+
+    engine.railGhostLocked = false;
+    engine.railGhostLockedTarget = null;
+    this.lockedRailGhostOrigin = null;
+
+    if (shouldCommitGhost) {
+      const added = rn.commitPlannerPreviewAsGhosts(preview);
+      this.chainRailPlannerAnchorFromPreview(preview);
+      engine.activeRailPlannerPreview = null;
+      if (added > 0) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace('chest', true);
+        this.host.vfxEngine?.emitBurst(
+          capytorioGridToWorldX(endGx),
+          0.55,
+          capytorioGridToWorldZ(endGz),
+          'citrus_burst',
+          6,
+          0x60a5fa
+        );
+        engine.topologyRevision++;
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+      }
+      this.host.emitCapytorioSnapshot();
+      return {
+        ok: added > 0,
+        placedCount: added,
+        isGhost: true,
+        message:
+          added > 0
+            ? `Placed ${added} rail ghost${added === 1 ? '' : 's'} for bots — click next tile or [Esc] to finish`
+            : 'Rail ghosts already present here',
+      };
+    }
+
+    const commitRes = this.commitActiveRailPlannerPreview();
+    if (commitRes.placedCount > 0) {
+      this.host.pauseCapytorioStarterTutorialByInput();
+      AudioService.playCapytorioPlace('chest', true);
+      this.host.vfxEngine?.emitBurst(
+        capytorioGridToWorldX(endGx),
+        0.55,
+        capytorioGridToWorldZ(endGz),
+        'citrus_burst',
+        6,
+        0x38bdf8
+      );
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    this.host.emitCapytorioSnapshot();
+    return {
+      ok: commitRes.placedCount > 0,
+      placedCount: commitRes.placedCount,
+      isGhost: false,
+      message:
+        commitRes.placedCount > 0
+          ? `Built ${commitRes.placedCount} rail piece${commitRes.placedCount === 1 ? '' : 's'} — click next tile or [Esc] to finish`
+          : 'Rail already exists at this position',
+    };
+  }
+
   public toggleRailElevatedLayer(): boolean {
     const engine = this.host.capytorioEngine;
     if (!engine) return false;
     engine.railElevatedLayer = !engine.railElevatedLayer;
-    if (this.activeSmartRailDragOrigin) {
+    if (engine.railGhostLocked && this.lockedRailGhostOrigin) {
+      this.refreshLockedRailGhostPreview();
+    } else if (this.activeSmartRailDragOrigin) {
       this.refreshSmartRailDragPreview();
     } else if (this.railPlannerAnchor) {
       this.refreshRailPlannerPreview(engine.hoveredGx, engine.hoveredGz);
@@ -5136,7 +5350,9 @@ export class CapytorioPlayController {
 
   public toggleCapytorioRailGhostMode(): boolean {
     this.railGhostModeEnabled = !this.railGhostModeEnabled;
-    if (this.activeSmartRailDragOrigin) {
+    if (this.host.capytorioEngine?.railGhostLocked && this.lockedRailGhostOrigin) {
+      this.refreshLockedRailGhostPreview();
+    } else if (this.activeSmartRailDragOrigin) {
       this.refreshSmartRailDragPreview();
     } else if (this.railPlannerAnchor) {
       this.refreshRailPlannerPreview(
@@ -5152,13 +5368,20 @@ export class CapytorioPlayController {
   public rotateCapytorioRailPlannerTarget(ccw: boolean = false): number | null {
     const engine = this.host.capytorioEngine;
     if (!engine) return null;
-    if (!this.activeSmartRailDragOrigin && !this.railPlannerAnchor && !engine.activeRailPlannerPreview) {
+    if (
+      !engine.railGhostLocked &&
+      !this.activeSmartRailDragOrigin &&
+      !this.railPlannerAnchor &&
+      !engine.activeRailPlannerPreview
+    ) {
       return null;
     }
     const delta16 = ccw ? 15 : 1;
     engine.railDir16 = (engine.railDir16 + delta16) & 15;
     engine.selectedDir = (Math.floor(engine.railDir16 / 4) & 3) as CapytorioDirection;
-    if (this.activeSmartRailDragOrigin) {
+    if (engine.railGhostLocked && this.lockedRailGhostOrigin) {
+      this.refreshLockedRailGhostPreview();
+    } else if (this.activeSmartRailDragOrigin) {
       this.activeSmartRailDragOrigin.targetDir16 = engine.railDir16;
       this.refreshSmartRailDragPreview();
     } else if (this.railPlannerAnchor) {
@@ -5173,13 +5396,18 @@ export class CapytorioPlayController {
     const engine = this.host.capytorioEngine;
     const wasActive = Boolean(
       this.activeSmartRailDragOrigin ||
+        this.lockedRailGhostOrigin ||
         this.railPlannerAnchor ||
+        engine?.railGhostLocked ||
         engine?.activeRailPlannerPreview ||
         engine?.activeRailPlannerAnchor
     );
     this.activeSmartRailDragOrigin = null;
+    this.lockedRailGhostOrigin = null;
     this.setRailPlannerAnchor(null);
     if (engine) {
+      engine.railGhostLocked = false;
+      engine.railGhostLockedTarget = null;
       engine.activeRailPlannerPreview = null;
       if (wasActive) {
         AudioService.playCapytorioUiClick('tool');
@@ -5287,13 +5515,260 @@ export class CapytorioPlayController {
     return true;
   }
 
+  public embarkTrain(trainId?: number): boolean {
+    const engine = this.host.capytorioEngine;
+    const rn = engine?.railNetwork;
+    if (!engine || !rn) return false;
+
+    let targetTrain = trainId !== undefined ? rn.getTrainById(trainId) : null;
+    if (!targetTrain && engine.inspectedTrainId !== null) {
+      const insp = rn.getTrainById(engine.inspectedTrainId);
+      if (
+        insp &&
+        (engine.freeBuildMode ||
+          rn.canBoardTrain(insp.id, this.host.heroLocalPos.x, this.host.heroLocalPos.z, 14.0))
+      ) {
+        targetTrain = insp;
+      }
+    }
+    if (!targetTrain) {
+      targetTrain = rn.findNearestBoardableTrain(
+        this.host.heroLocalPos.x,
+        this.host.heroLocalPos.z,
+        12.0
+      );
+    }
+    if (!targetTrain) return false;
+    const leadLoco = targetTrain.cars.find((c: CapytorioRollingStockCarState) => c.kind === 'locomotive');
+    if (!leadLoco) return false;
+
+    if (
+      trainId !== undefined &&
+      !engine.freeBuildMode &&
+      !rn.canBoardTrain(targetTrain.id, this.host.heroLocalPos.x, this.host.heroLocalPos.z, 18.0)
+    ) {
+      return false;
+    }
+
+    if (engine.vehicleSystem?.getEmbarkedVehicle()) {
+      this.disembarkVehicle();
+    }
+
+    rn.setTrainMode(targetTrain.id, 'manual');
+    rn.setTrainManualThrottle(targetTrain.id, 0);
+    rn.setTrainManualSteerBias(targetTrain.id, 0);
+    this.manualTrainTouchSteerBias = 0;
+    engine.embarkedTrainId = targetTrain.id;
+
+    this.host.pauseCapytorioStarterTutorialByInput();
+    this.host.heroCapy.visible = false;
+    this.host.heroLocalPos.set(leadLoco.lx, 0, leadLoco.lz);
+    this.host.heroYaw = leadLoco.yaw;
+    engine.setHeroRuntimeState(leadLoco.lx, leadLoco.lz);
+    engine.clearInspection();
+    AudioService.playTrainWhistle();
+    this.host.markCapytorioDirty();
+    this.host.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public disembarkTrain(): boolean {
+    const engine = this.host.capytorioEngine;
+    const rn = engine?.railNetwork;
+    if (!engine || !rn) return false;
+    const train = engine.getEmbarkedTrain();
+    if (!train) {
+      engine.embarkedTrainId = null;
+      return false;
+    }
+
+    rn.setTrainManualThrottle(train.id, 0);
+    rn.setTrainManualSteerBias(train.id, 0);
+    this.manualTrainTouchSteerBias = 0;
+    engine.embarkedTrainId = null;
+
+    const leadLoco =
+      train.cars.find((c: CapytorioRollingStockCarState) => c.kind === 'locomotive') ?? train.cars[0];
+    const baseLx = leadLoco ? leadLoco.lx : this.host.heroLocalPos.x;
+    const baseLz = leadLoco ? leadLoco.lz : this.host.heroLocalPos.z;
+    const yaw = leadLoco ? leadLoco.yaw : this.host.heroYaw;
+
+    // Find safest dry ground beside the locomotive (prefer perpendicular right/left offsets)
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    let exitLx = baseLx + rightX * 3.0;
+    let exitLz = baseLz + rightZ * 3.0;
+    let foundDry = false;
+    const radii = [2.8, 4.2, 5.8, 7.5];
+    const dirs: ReadonlyArray<[number, number]> = [
+      [rightX, rightZ],
+      [-rightX, -rightZ],
+      [fwdX, fwdZ],
+      [-fwdX, -fwdZ],
+      [rightX * 0.7 + fwdX * 0.7, rightZ * 0.7 + fwdZ * 0.7],
+      [-rightX * 0.7 + fwdX * 0.7, -rightZ * 0.7 + fwdZ * 0.7],
+    ];
+    for (let r = 0; r < radii.length && !foundDry; r++) {
+      for (let d = 0; d < dirs.length && !foundDry; d++) {
+        const candX = baseLx + dirs[d][0] * radii[r];
+        const candZ = baseLz + dirs[d][1] * radii[r];
+        const cgx = Math.round(candX / CAPYTORIO_TILE_SIZE);
+        const cgz = Math.round(candZ / CAPYTORIO_TILE_SIZE);
+        if (!engine.isTileWater(cgx, cgz) && !engine.isTileSolidForVehicles(cgx, cgz)) {
+          exitLx = candX;
+          exitLz = candZ;
+          foundDry = true;
+        }
+      }
+    }
+
+    this.host.heroLocalPos.set(exitLx, 0, exitLz);
+    this.host.heroVelocity.set(0, 0, 0);
+    this.host.heroCapy.visible = true;
+    const zone = ZONE_LOCATIONS.capytorio;
+    this.host.heroCapy.position.set(zone.x + exitLx, 0, zone.z + exitLz);
+    engine.setHeroRuntimeState(exitLx, exitLz);
+    AudioService.playCapytorioUiClick('tool');
+    this.host.markCapytorioDirty();
+    this.host.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public setCapytorioTrainSteerBias(bias: -1 | 0 | 1): void {
+    const nextBias: -1 | 0 | 1 = bias < 0 ? -1 : bias > 0 ? 1 : 0;
+    this.manualTrainTouchSteerBias = nextBias;
+    const engine = this.host.capytorioEngine;
+    const train = engine?.getEmbarkedTrain();
+    if (train && engine?.railNetwork) {
+      engine.railNetwork.setTrainManualSteerBias(train.id, nextBias);
+      this.host.emitCapytorioSnapshot();
+    }
+  }
+
+  public coupleCapytorioTrain(
+    trainId?: number,
+    targetTrainId?: number
+  ): { coupled: boolean; carCount: number; message: string } {
+    const engine = this.host.capytorioEngine;
+    const rn = engine?.railNetwork;
+    if (!engine || !rn) {
+      return { coupled: false, carCount: 0, message: 'Rail network unavailable' };
+    }
+    const resolvedId = trainId ?? engine.embarkedTrainId ?? engine.inspectedTrainId;
+    if (resolvedId === null) {
+      return { coupled: false, carCount: 0, message: 'Board or inspect a train first' };
+    }
+    const res = rn.coupleTrain(resolvedId, targetTrainId);
+    if (res.coupled) {
+      AudioService.playCapytorioPlace('chest', true);
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    } else {
+      AudioService.playCapytorioUiClick('alt_off');
+    }
+    return { coupled: res.coupled, carCount: res.carCount, message: res.message };
+  }
+
+  public decoupleCapytorioTrain(
+    trainId?: number,
+    splitAfterCarIndex?: number
+  ): { decoupled: boolean; message: string } {
+    const engine = this.host.capytorioEngine;
+    const rn = engine?.railNetwork;
+    if (!engine || !rn) {
+      return { decoupled: false, message: 'Rail network unavailable' };
+    }
+    const resolvedId = trainId ?? engine.embarkedTrainId ?? engine.inspectedTrainId;
+    if (resolvedId === null) {
+      return { decoupled: false, message: 'Board or inspect a train first' };
+    }
+    const res = rn.decoupleTrain(resolvedId, splitAfterCarIndex);
+    if (res.decoupled) {
+      // Ensure embarked train stays on the consist half that still has a locomotive
+      if (engine.embarkedTrainId === resolvedId && !engine.getEmbarkedTrain() && res.rearTrainId !== null) {
+        const rear = rn.getTrainById(res.rearTrainId);
+        if (rear && rear.cars.some((c: CapytorioRollingStockCarState) => c.kind === 'locomotive')) {
+          engine.embarkedTrainId = rear.id;
+        }
+      }
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    } else {
+      AudioService.playCapytorioUiClick('alt_off');
+    }
+    return { decoupled: res.decoupled, message: res.message };
+  }
+
+  public refuelCapytorioTrain(
+    trainId?: number
+  ): { inserted: number; itemId: CapytorioItemId | null; message: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) {
+      return { inserted: 0, itemId: null, message: 'Engine unavailable' };
+    }
+    const resolvedId = trainId ?? engine.embarkedTrainId ?? engine.inspectedTrainId;
+    if (resolvedId === null) {
+      return { inserted: 0, itemId: null, message: 'Board or inspect a train first' };
+    }
+    const res = engine.refuelTrainFromPocket(resolvedId, 10);
+    if (res.inserted > 0) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+      const label = res.itemId
+        ? (this.host.capytorioRuntime?.getCapytorioItemMeta(res.itemId)?.name ?? res.itemId)
+        : 'fuel';
+      return {
+        inserted: res.inserted,
+        itemId: res.itemId,
+        message: `Loaded +${res.inserted} ${label} into locomotive`,
+      };
+    }
+    AudioService.playCapytorioUiClick('alt_off');
+    return {
+      inserted: 0,
+      itemId: null,
+      message: 'No coal, solid fuel, rocket fuel, or wood in pocket',
+    };
+  }
+
   public toggleVehicleEmbark(): boolean {
-    const vs = this.host.capytorioEngine?.vehicleSystem;
-    if (!vs) return false;
-    if (vs.getEmbarkedVehicle()) {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return false;
+    if (engine.getEmbarkedTrain()) {
+      return this.disembarkTrain();
+    }
+    const vs = engine.vehicleSystem;
+    if (vs?.getEmbarkedVehicle()) {
       return this.disembarkVehicle();
     }
-    return this.embarkVehicle();
+    // Check whichever is closer: a Car/Tank/Spidertron or a Locomotive/Train
+    const heroX = this.host.heroLocalPos.x;
+    const heroZ = this.host.heroLocalPos.z;
+    const nearVeh = vs?.getVehicleAt(heroX, heroZ, 4.5 * CAPYTORIO_TILE_SIZE) ?? null;
+    const nearTrain = engine.railNetwork?.findNearestBoardableTrain(heroX, heroZ, 12.0) ?? null;
+    if (nearTrain && !nearVeh) {
+      return this.embarkTrain(nearTrain.id);
+    }
+    if (nearVeh && !nearTrain) {
+      return this.embarkVehicle(nearVeh.id);
+    }
+    if (nearVeh && nearTrain) {
+      const vehDistSq = (nearVeh.lx - heroX) ** 2 + (nearVeh.lz - heroZ) ** 2;
+      let trainDistSq = Infinity;
+      for (let i = 0; i < nearTrain.cars.length; i++) {
+        const c = nearTrain.cars[i];
+        const dSq = (c.lx - heroX) ** 2 + (c.lz - heroZ) ** 2;
+        if (dSq < trainDistSq) trainDistSq = dSq;
+      }
+      return trainDistSq < vehDistSq
+        ? this.embarkTrain(nearTrain.id)
+        : this.embarkVehicle(nearVeh.id);
+    }
+    return false;
   }
 
   public setBoopHeld(held: boolean): void {

@@ -34,8 +34,10 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
 } from '../CapytorioData';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import { CapytorioPlayController } from './CapytorioPlayController';
 import type {
   CapytorioRailStepContext,
+  CapytorioTrainJunctionPreview,
   CapytorioTrainState,
   CapytorioVehicleStepContext,
 } from './CapytorioRailContracts';
@@ -3848,6 +3850,360 @@ test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, m
     'Player inventory must remain intact when resetting legacy rails'
   );
 });
+
+test('19. Manual train boarding, W/S throttle + brake-before-reverse, freeBuild driving, A/D Y-junction branch steering, and anti-overlap bumper stop', () => {
+  // Build a Y-junction heading East (dir16=4):
+  // Trunk: (0,0)->(2,0)->(4,0)->(6,0)->(8,0)->(10,0)->(12,0)
+  // Straight continuation East: (14,0)->(16,0)->(18,0)->(20,0)->(22,0)
+  // Right (South-East) branch from (12,0): curved_a (4->5) to (17,1) + curved_b (5->6) to (21,4) + diagonal (6)
+  // Left (North-East) branch from (12,0): curved_a (4->3) to (17,-1) + curved_b (3->2) to (21,-4) + diagonal (2)
+  const buildJunctionNet = () => {
+    const net = new CapytorioRailNetwork();
+    for (let gx = 0; gx <= 24; gx += 2) {
+      assert.ok(net.placeRail(gx, 0, 4, false));
+    }
+    // Left branch (curving North, negative Z)
+    assert.ok(net.placeRail(12, 0, 4, false, 'curved_a', 3));
+    assert.ok(net.placeRail(17, -1, 3, false, 'curved_b', 2));
+    assert.ok(net.placeRail(21, -4, 2, false));
+    // Right branch (curving South, positive Z)
+    assert.ok(net.placeRail(12, 0, 4, false, 'curved_a', 5));
+    assert.ok(net.placeRail(17, 1, 5, false, 'curved_b', 6));
+    assert.ok(net.placeRail(21, 4, 6, false));
+    return net;
+  };
+
+  // A. Boarding proximity & locomotive requirement
+  {
+    const net = buildJunctionNet();
+    const wagonOnly = net.placeRollingStock('cargo_wagon', 2, 0, false)!;
+    assert.equal(
+      net.canBoardTrain(wagonOnly.id, wagonOnly.cars[0].lx, wagonOnly.cars[0].lz),
+      false,
+      'Must not board a wagon-only consist with no locomotive'
+    );
+    const loco = net.placeRollingStock('locomotive', 18, 0, false)!;
+    assert.equal(net.canBoardTrain(loco.id, loco.cars[0].lx + 2, loco.cars[0].lz), true);
+    assert.equal(net.canBoardTrain(loco.id, loco.cars[0].lx + 50, loco.cars[0].lz), false);
+    assert.equal(net.findNearestBoardableTrain(loco.cars[0].lx + 2, loco.cars[0].lz)?.id, loco.id);
+    assert.equal(net.findNearestBoardableTrain(loco.cars[0].lx + 50, loco.cars[0].lz), null);
+  }
+
+  // B. Smooth W/S throttle, brake-to-zero before reversing, and freeBuildMode driving without fuel
+  {
+    const net = buildJunctionNet();
+    const train = net.placeRollingStock('locomotive', 4, 0, false)!;
+    train.manualThrottle = 1;
+    // Without coal & without freeBuildMode -> cannot accelerate
+    for (let i = 0; i < 6; i++) net.step(0.1, defaultRailStepCtx({ freeBuildMode: false }));
+    assert.equal(train.speedMps, 0, 'Unfueled train in survival mode must not accelerate');
+
+    // In freeBuildMode -> accelerates cleanly even with empty fuel inventory
+    for (let i = 0; i < 12; i++) net.step(0.1, defaultRailStepCtx({ freeBuildMode: true }));
+    assert.ok(train.speedMps > 2.5, 'Free-build train must accelerate smoothly without fuel');
+
+    // Pressing S while moving forward brakes smoothly rather than snapping straight into reverse
+    const speedBeforeBrake = train.speedMps;
+    train.manualThrottle = -1;
+    net.step(0.05, defaultRailStepCtx({ freeBuildMode: true }));
+    assert.ok(train.speedMps < speedBeforeBrake && train.speedMps >= 0, 'S brakes smoothly before reversing');
+
+    // Continuing to hold S transitions smoothly into reverse
+    for (let i = 0; i < 30; i++) net.step(0.1, defaultRailStepCtx({ freeBuildMode: true }));
+    assert.ok(train.speedMps < -1.0, 'Holding S after braking must reverse the train');
+  }
+
+  // C. A/D Y-junction branch selection (Left = -1 -> Z < 0, Straight = 0 -> Z == 0, Right = +1 -> Z > 0)
+  for (const [bias, label] of [
+    [-1, 'left'],
+    [0, 'straight'],
+    [1, 'right'],
+  ] as const) {
+    const net = buildJunctionNet();
+    const train = net.placeRollingStock('locomotive', 4, 0, false)!;
+    train.cars[0].fuelInventory = { coal: 20 };
+    train.manualThrottle = 1;
+    assert.equal(net.setTrainManualSteerBias(train.id, bias), true);
+
+    const previewScratch: CapytorioTrainJunctionPreview = {
+      lx: 0,
+      ly: 0,
+      lz: 0,
+      yaw: 0,
+      branchBias: 0,
+      optionCount: 0,
+    };
+    let sawUpcomingJunction = false;
+    for (let i = 0; i < 90; i++) {
+      const upcoming = net.getUpcomingManualJunction(train.id, previewScratch);
+      if (upcoming && upcoming.optionCount >= 2) {
+        sawUpcomingJunction = true;
+        assert.equal(upcoming.branchBias, bias);
+      }
+      net.step(0.05, defaultRailStepCtx());
+    }
+    assert.equal(sawUpcomingJunction, true, `Must detect upcoming Y-junction while steering ${label}`);
+    const leadLz = train.cars[0].lz;
+    if (bias === -1) {
+      assert.ok(leadLz < -2.0, `Steer Left (A) must route onto North branch (got lz=${leadLz})`);
+    } else if (bias === 1) {
+      assert.ok(leadLz > 2.0, `Steer Right (D) must route onto South branch (got lz=${leadLz})`);
+    } else {
+      assert.ok(Math.abs(leadLz) < 0.5, `Steer Straight must stay on East trunk (got lz=${leadLz})`);
+    }
+  }
+
+  // D. Bumper anti-overlap stop when driving manually into a parked wagon on the same track
+  {
+    const net = new CapytorioRailNetwork();
+    for (let gx = 0; gx <= 32; gx += 2) assert.ok(net.placeRail(gx, 0, 4, false));
+    const loco = net.placeRollingStock('locomotive', 4, 0, false)!;
+    loco.cars[0].fuelInventory = { coal: 20 };
+    const parkedWagon = net.placeRollingStock('cargo_wagon', 20, 0, false)!;
+    assert.notEqual(loco.id, parkedWagon.id, 'Distant wagon must remain a separate consist');
+
+    loco.manualThrottle = 1;
+    for (let i = 0; i < 140; i++) {
+      net.step(0.05, defaultRailStepCtx());
+    }
+    const dx = parkedWagon.cars[0].lx - loco.cars[0].lx;
+    const dz = parkedWagon.cars[0].lz - loco.cars[0].lz;
+    const centerDist = Math.hypot(dx, dz);
+    assert.ok(
+      centerDist >= 10.0,
+      `Manual train must halt at bumper clearance instead of clipping through parked wagon (dist=${centerDist.toFixed(2)}m)`
+    );
+    assert.equal(loco.speedMps, 0, 'Manual train must zero speed upon bumper stop');
+  }
+});
+
+test('20. Directional head & tail auto-coupling, explicit coupleTrain merge, and decoupleTrain split preserving cargo & rail pose', () => {
+  const net = new CapytorioRailNetwork();
+  for (let gx = 0; gx <= 40; gx += 2) assert.ok(net.placeRail(gx, 0, 4, false));
+
+  // Place Locomotive at gx=16 (heading East: +X), then Cargo Wagon behind it at gx=10 -> tail auto-couple
+  const train = net.placeRollingStock('locomotive', 16, 0, false)!;
+  assert.ok(train);
+  train.cars[0].fuelInventory = { coal: 15 };
+  const afterTail = net.placeRollingStock('cargo_wagon', 10, 0, false)!;
+  assert.equal(afterTail.id, train.id, 'Cargo wagon behind locomotive must auto-couple onto tail');
+  assert.equal(train.cars.length, 2);
+  assert.equal(train.cars[0].kind, 'locomotive');
+  assert.equal(train.cars[1].kind, 'cargo_wagon');
+
+  // Load cargo items into the Cargo Wagon so we can verify preservation across decouple & re-couple
+  assert.equal(net.insertIntoCargoWagon(train.id, train.cars[1].id, 'iron_plate', 40), 40);
+
+  // Place a second Locomotive AHEAD of the head at gx=22 -> head auto-couple prepends it!
+  const afterHead = net.placeRollingStock('locomotive', 22, 0, false)!;
+  assert.equal(afterHead.id, train.id, 'Locomotive ahead of lead car must auto-couple onto head');
+  assert.equal(train.cars.length, 3);
+  assert.equal(train.cars[0].kind, 'locomotive');
+  assert.equal(train.cars[1].kind, 'locomotive');
+  assert.equal(train.cars[2].kind, 'cargo_wagon');
+
+  const wagonPosBeforeSplit = { lx: train.cars[2].lx, lz: train.cars[2].lz };
+
+  // Decouple right before the Cargo Wagon (splitAfterCarIndex = 1)
+  const split = net.decoupleTrain(train.id, 1);
+  assert.equal(split.decoupled, true, split.message);
+  assert.ok(split.rearTrainId !== null);
+  assert.equal(train.cars.length, 2, 'Front consist retains 2 locomotives');
+  const detached = net.getTrainById(split.rearTrainId!)!;
+  assert.ok(detached);
+  assert.equal(detached.cars.length, 1);
+  assert.equal(detached.cars[0].kind, 'cargo_wagon');
+  assert.equal(
+    detached.cars[0].cargoInventory?.iron_plate,
+    40,
+    'Decoupled cargo wagon must preserve its cargo inventory'
+  );
+  assert.ok(
+    Math.hypot(detached.cars[0].lx - wagonPosBeforeSplit.lx, detached.cars[0].lz - wagonPosBeforeSplit.lz) < 2.0,
+    'Decoupled wagon must remain at its rail position'
+  );
+
+  // Explicit coupling candidate lookup & coupleTrain re-merges the detached wagon cleanly
+  const cand = net.findManualCouplingCandidate(train.id);
+  assert.ok(cand && cand.targetTrainId === detached.id, 'Must detect detached nearby wagon as coupling candidate');
+  const merged = net.coupleTrain(train.id);
+  assert.equal(merged.coupled, true, merged.message);
+  assert.equal(merged.carCount, 3);
+  const reMergedTrain = net.getTrainById(merged.mergedTrainId)!;
+  assert.ok(reMergedTrain);
+  assert.equal(
+    reMergedTrain.cars.find((c) => c.kind === 'cargo_wagon')?.cargoInventory?.iron_plate,
+    40,
+    'Re-coupled consist must retain cargo inventory'
+  );
+  assert.equal(net.getAllTrains().length, 1, 'Merged consist must remove the secondary train entry');
+});
+
+test('21. Blueprint-style ghost rail lock/reposition/rotate/layer/confirm/cancel & CapytorioPlayController train embark/drive/couple/decouple + renderer sync', () => {
+  const railNetwork = new CapytorioRailNetwork();
+  const railPlanner = new CapytorioRailPlanner();
+  const vehicleSystem = new CapytorioVehicleSystem();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork,
+    railPlanner,
+    vehicleSystem,
+  });
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = false;
+  engine.addPocketItem('rail', 40);
+  engine.addPocketItem('rail_support', 6);
+  engine.addPocketItem('rail_ramp', 2);
+  engine.addPocketItem('coal', 15);
+  (engine as unknown as { unlockedTechs: Set<string> }).unlockedTechs.add('elevated_rail');
+
+  const heroCapy = new THREE.Group();
+  const mockHost = {
+    capytorioEngine: engine,
+    capytorioRuntime: {
+      getCapytorioItemMeta: (id: string) => ({ name: id }),
+    },
+    capytorioRenderer: null,
+    currentMode: 'capytorio',
+    cosmicStage: 'playing',
+    ufoFlightState: { phase: 'none' },
+    isUfoAirFlightActive: () => false,
+    raycastCapytorioGridFloat: (gx: number, gz: number) => ({
+      gx: Math.round(gx),
+      gz: Math.round(gz),
+      gxFloat: gx,
+      gzFloat: gz,
+    }),
+    updateCapytorioHoverFromNdc: (gx: number, gz: number) => {
+      engine.hoveredGx = Math.round(gx);
+      engine.hoveredGz = Math.round(gz);
+    },
+    heroLocalPos: new THREE.Vector3(0, 0, 0),
+    heroVelocity: new THREE.Vector3(0, 0, 0),
+    heroYaw: 0,
+    heroCapy,
+    moveInput: { x: 0, z: 0 },
+    capytorioWalkHomeActive: false,
+    smartDragFollowActive: false,
+    smartDragPointerNdcX: 0,
+    smartDragPointerNdcY: 0,
+    emitCapytorioSnapshot: () => {},
+    emitTelemetry: () => {},
+    markCapytorioDirty: () => {},
+    scheduleIdleCapytorioAutosave: () => {},
+    flushCapytorioAutosave: () => {},
+    pauseCapytorioStarterTutorialByInput: () => {},
+    isCapytorioSmartDragLocalBlocked: () => false,
+    popHeroSafelyToCapytorioSurface: () => {},
+    settings: { capytorioPeacefulSausageDogs: false },
+  };
+  const controller = new CapytorioPlayController(mockHost as never);
+
+  // A. Blueprint-style rail placement: click locks ghost rail WITHOUT immediately placing segments
+  engine.equipPlaceableTool('rail');
+  engine.railDir16 = 4;
+  const clickRes = controller.handleCapytorioPrimaryClick(10, 10);
+  assert.equal(clickRes.ok, true);
+  assert.equal(engine.railGhostLocked, true, 'Clicking with rail tool must lock ghost rail in place');
+  assert.equal(railNetwork.getAllSegments().length, 0, 'Locking ghost rail must NOT build immediately');
+  assert.ok(engine.activeRailPlannerPreview?.locked === true);
+
+  // Rotate locked ghost rail in place via [R]
+  const dirBefore = engine.railDir16;
+  const dirAfter = controller.rotateCapytorioRailPlannerTarget(false);
+  assert.ok(typeof dirAfter === 'number' && dirAfter !== dirBefore);
+  assert.equal(engine.railGhostLocked, true, 'Rotating must keep ghost rail locked in place');
+
+  // Toggle Ground -> Elevated layer while locked
+  const nowElev = controller.toggleRailElevatedLayer();
+  assert.equal(nowElev, true);
+  assert.equal(engine.activeRailPlannerPreview?.pieces[0]?.elevated, true);
+  // Toggle back to Ground and confirm via toolbar button (confirmCapytorioRailGhost)
+  assert.equal(controller.toggleRailElevatedLayer(), false);
+  const confirmRes = controller.confirmCapytorioRailGhost();
+  assert.equal(confirmRes.ok, true, confirmRes.message);
+  assert.ok(confirmRes.placedCount >= 1, confirmRes.message);
+  assert.equal(engine.railGhostLocked, false, 'Confirming ghost rail unlocks preview');
+  assert.ok(railNetwork.getAllSegments().length >= 1, 'Confirming ghost rail builds real rail segment(s)');
+
+  // Dragging to plan a multi-segment curve also locks ghost rail instead of immediately building
+  const segCountBeforeDrag = railNetwork.getAllSegments().length;
+  assert.equal(controller.beginCapytorioSmartBeltDrag(20, 20), true);
+  controller.stepCapytorioSmartBeltDrag(28, 20);
+  controller.endCapytorioSmartBeltDrag();
+  assert.equal(engine.railGhostLocked, true, 'Releasing rail drag must lock the planned ghost rail');
+  assert.equal(
+    railNetwork.getAllSegments().length,
+    segCountBeforeDrag,
+    'Drag release must wait for explicit toolbar/Enter confirm'
+  );
+
+  // Cancelling clears locked ghost rail without building
+  assert.equal(controller.cancelCapytorioRailGhostPlanner(), true);
+  assert.equal(engine.railGhostLocked, false);
+  assert.equal(railNetwork.getAllSegments().length, segCountBeforeDrag);
+
+  // B. Controller embark/refuel/steer/couple/decouple/disembark + Renderer sync with coupler & junction chevron
+  for (let gx = -10; gx <= 24; gx += 2) railNetwork.placeRail(gx, 0, 4, false);
+  railNetwork.placeRail(10, 0, 4, false, 'curved_a', 5);
+  const loco = railNetwork.placeRollingStock('locomotive', 2, 0, false)!;
+  const wagon = railNetwork.placeRollingStock('cargo_wagon', -4, 0, false)!;
+  assert.equal(wagon.id, loco.id, 'Wagon behind loco auto-couples');
+
+  // Position hero next to locomotive & board
+  mockHost.heroLocalPos.set(loco.cars[0].lx, 0, loco.cars[0].lz + 2.0);
+  assert.equal(controller.embarkTrain(), true, 'Must board nearby locomotive');
+  assert.equal(engine.embarkedTrainId, loco.id);
+  assert.equal(heroCapy.visible, false, 'Hero mesh hides while seated inside locomotive');
+
+  // Refuel from pocket coal
+  const refuelRes = controller.refuelCapytorioTrain();
+  assert.equal(refuelRes.inserted > 0, true, refuelRes.message);
+
+  // Set junction steer bias & check snapshot fields
+  controller.setCapytorioTrainSteerBias(1);
+  const snapWhileDriving = engine.getUiSnapshot();
+  assert.equal(snapWhileDriving.embarkedTrain?.id, loco.id);
+  assert.equal(snapWhileDriving.embarkedTrainCanDecouple, true);
+  assert.equal(snapWhileDriving.embarkedTrainSteerBias, 1);
+
+  // Decouple & re-couple via controller
+  const decRes = controller.decoupleCapytorioTrain();
+  assert.equal(decRes.decoupled, true, decRes.message);
+  assert.equal(engine.getUiSnapshot().embarkedTrainCanCouple, true);
+  const cplRes = controller.coupleCapytorioTrain();
+  assert.equal(cplRes.coupled, true, cplRes.message);
+
+  // Headless 3D renderer sync with coupled consist + embarked train junction chevron + locked ghost preview
+  const renderer = new CapytorioRailRenderer();
+  controller.handleCapytorioPrimaryClick(14, 14);
+  renderer.sync(
+    railNetwork,
+    vehicleSystem,
+    engine.activeRailPlannerPreview,
+    CAPYTORIO_WORLD_ORIGIN_X + loco.cars[0].lx,
+    CAPYTORIO_WORLD_ORIGIN_Z + loco.cars[0].lz,
+    0.016,
+    1.5,
+    true,
+    40,
+    false,
+    {
+      gx: 14,
+      gz: 14,
+      dir16: 4,
+      elevated: false,
+      locked: true,
+    },
+    loco.id
+  );
+  renderer.dispose();
+
+  // Disembark cleanly onto dry ground
+  assert.equal(controller.disembarkTrain(), true);
+  assert.equal(engine.embarkedTrainId, null);
+  assert.equal(heroCapy.visible, true);
+});
+
 
 
 

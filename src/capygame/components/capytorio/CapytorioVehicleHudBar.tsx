@@ -1,16 +1,30 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Check,
   Crosshair,
   Flame,
+  Fuel,
   Gauge,
   Layers,
+  Link2,
   LogIn,
   LogOut,
   Navigation,
+  RotateCw,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
+  TrainFront,
+  Unlink2,
+  X,
 } from 'lucide-react';
-import type { CapytorioVehicleState } from '../../engine/capytorio/CapytorioRailContracts';
+import type {
+  CapytorioTrainState,
+  CapytorioVehicleState,
+} from '../../engine/capytorio/CapytorioRailContracts';
 
 const BAR_FRAME =
   'rounded-[3px] bg-[#1b1e24]/95 border border-[#4a4f5b] border-b-[#0e1014] border-r-[#0e1014] shadow-[0_8px_24px_rgba(0,0,0,0.65)]';
@@ -21,22 +35,72 @@ const BTN_IDLE =
 const BTN_ACTIVE =
   'bg-[#e58926] hover:bg-[#ef9837] border border-[#f8c173] border-b-[#8b4f0f] border-r-[#8b4f0f] text-[#151618] font-bold';
 
+const BTN_CONFIRM =
+  'bg-[#1f5c2d] hover:bg-[#277338] border border-[#4ade80] border-b-[#0f2e17] border-r-[#0f2e17] text-[#dcfce7] font-bold';
+
+const BTN_GHOST_CONFIRM =
+  'bg-[#163a5c] hover:bg-[#1e4c78] border border-[#60a5fa] border-b-[#0c2136] border-r-[#0c2136] text-[#dbeafe] font-bold';
+
+const BTN_DISABLED =
+  'bg-[#20232a] border border-[#323640] text-[#5e6573] cursor-not-allowed';
+
+const RAIL_DIR16_LABELS: readonly string[] = [
+  'N',
+  'NNE',
+  'NE',
+  'ENE',
+  'E',
+  'ESE',
+  'SE',
+  'SSE',
+  'S',
+  'SSW',
+  'SW',
+  'WSW',
+  'W',
+  'WNW',
+  'NW',
+  'NNW',
+];
+
 export interface CapytorioVehicleHudBarProps {
   isRailToolActive: boolean;
+  isRailTrackTool: boolean;
+  railDir16: number;
   railElevatedLayer: boolean;
   railElevatedUnlocked: boolean;
+  railGhostLocked: boolean;
   railPreviewSegments: number;
   railPreviewRamps: number;
   railPreviewSupports: number;
   railPreviewValid: boolean;
   railPreviewIsGhost: boolean;
   railPreviewAffordable: boolean;
+  railPreviewReason: string | null;
+  freeBuildMode: boolean;
   hasEnterableVehicle: boolean;
+  hasEnterableTrain: boolean;
   embarkedVehicle: CapytorioVehicleState | null;
   embarkedFuelPct: number;
+  embarkedTrain: CapytorioTrainState | null;
+  embarkedTrainFuelPct: number;
+  embarkedTrainCanCouple: boolean;
+  embarkedTrainCanDecouple: boolean;
+  embarkedTrainSteerBias: -1 | 0 | 1;
+  embarkedTrainHasUpcomingJunction: boolean;
   nearestBoopDog: { dogId: number; distTiles: number; lx: number; lz: number } | null;
   onToggleRailElevatedLayer: () => void;
+  onConfirmRailGhost: () => void;
+  onRotateRailGhost: () => void;
+  onCancelRailGhost: () => void;
   onEmbarkVehicle: () => void;
+  onEmbarkTrain: () => void;
+  onDisembarkTrain: () => void;
+  onCoupleTrain: () => void;
+  onDecoupleTrain: () => void;
+  onRefuelTrain: () => void;
+  onSetTrainSteerBias: (bias: -1 | 0 | 1) => void;
+  onInspectEmbarkedTrain: () => void;
   onSetVehicleAutoFire: (vehicleId: number, enabled: boolean) => void;
   onFireVehicleManual: () => void;
   onDisembarkVehicle: () => void;
@@ -53,29 +117,53 @@ const VEHICLE_LABELS: Record<CapytorioVehicleState['kind'], string> = {
 export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = React.memo(
   ({
     isRailToolActive,
+    isRailTrackTool,
+    railDir16,
     railElevatedLayer,
     railElevatedUnlocked,
+    railGhostLocked,
     railPreviewSegments,
     railPreviewRamps,
     railPreviewSupports,
     railPreviewValid,
     railPreviewIsGhost,
     railPreviewAffordable,
+    railPreviewReason,
+    freeBuildMode,
     hasEnterableVehicle,
+    hasEnterableTrain,
     embarkedVehicle,
     embarkedFuelPct,
+    embarkedTrain,
+    embarkedTrainFuelPct,
+    embarkedTrainCanCouple,
+    embarkedTrainCanDecouple,
+    embarkedTrainSteerBias,
+    embarkedTrainHasUpcomingJunction,
     nearestBoopDog,
     onToggleRailElevatedLayer,
+    onConfirmRailGhost,
+    onRotateRailGhost,
+    onCancelRailGhost,
     onEmbarkVehicle,
+    onEmbarkTrain,
+    onDisembarkTrain,
+    onCoupleTrain,
+    onDecoupleTrain,
+    onRefuelTrain,
+    onSetTrainSteerBias,
+    onInspectEmbarkedTrain,
     onSetVehicleAutoFire,
     onFireVehicleManual,
     onDisembarkVehicle,
     onClearSpidertronWaypoints,
     onBoopShooDog,
   }) => {
-    const showBoop = !embarkedVehicle && nearestBoopDog !== null;
-    const showEnterVehicle = !embarkedVehicle && hasEnterableVehicle;
-    const showPreviewReadout = railPreviewSegments > 1;
+    const isDriving = embarkedVehicle !== null || embarkedTrain !== null;
+    const showBoop = !isDriving && nearestBoopDog !== null;
+    const showEnterTrain = !isDriving && hasEnterableTrain;
+    const showEnterVehicle = !isDriving && hasEnterableVehicle;
+    const showPreviewReadout = railPreviewSegments > 0 && (railGhostLocked || railPreviewSegments > 1);
     const [isHoldingBoop, setIsHoldingBoop] = useState(false);
     const boopIntervalRef = useRef<number | null>(null);
     const onBoopRef = useRef(onBoopShooDog);
@@ -121,63 +209,150 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
 
     if (
       !isRailToolActive &&
+      !railGhostLocked &&
       !showPreviewReadout &&
+      !showEnterTrain &&
       !showEnterVehicle &&
       !embarkedVehicle &&
+      !embarkedTrain &&
       !showBoop
     ) {
       return null;
     }
 
     const safeFuelPct = Math.max(0, Math.min(100, Math.round(embarkedFuelPct)));
+    const safeTrainFuelPct = Math.max(0, Math.min(100, Math.round(embarkedTrainFuelPct)));
+    const dirHeading = RAIL_DIR16_LABELS[((railDir16 % 16) + 16) % 16] ?? 'N';
+    const isGhostPlacement = railPreviewIsGhost || (!freeBuildMode && !railPreviewAffordable);
+    const trainSpeedKmh = embarkedTrain ? Math.round(Math.abs(embarkedTrain.speedMps) * 3.6) : 0;
+    const isTrainReversing = embarkedTrain ? embarkedTrain.speedMps < -0.15 : false;
 
     return (
       <div
         data-testid="capytorio-vehicle-hud-bar"
-        aria-label="Rail, Vehicle and Boop Controls"
+        aria-label="Rail, Train, Vehicle and Boop Controls"
         className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 max-w-[calc(100vw-60px)] z-30 pointer-events-auto"
       >
         <div
           className={`${BAR_FRAME} px-2 py-1.5 flex flex-wrap items-center gap-1.5 min-w-0 text-[#e6e8ec] font-mono text-[10px]`}
         >
-          {/* Minimal Zero-Clutter Rail Layer Toggle + Compact Drag Readout (PR #69) */}
-          {isRailToolActive && (
-            <button
-              type="button"
-              data-testid="capytorio-rail-layer-toggle"
-              aria-pressed={railElevatedLayer}
-              onClick={onToggleRailElevatedLayer}
-              title={
-                railElevatedUnlocked
-                  ? 'Switch rail placement between Ground and Elevated layer [G]'
-                  : 'Toggle Ground / Elevated rail preview layer [G]'
-              }
-              className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-                railElevatedLayer ? BTN_ACTIVE : BTN_IDLE
-              }`}
-            >
-              <Layers className="w-3 h-3 shrink-0" />
-              <span>{railElevatedLayer ? 'Elevated [G]' : 'Ground [G]'}</span>
-            </button>
+          {/* Blueprint-Style Ghost Rail Planner Bar */}
+          {(isRailToolActive || railGhostLocked) && !isDriving && (
+            <>
+              {railGhostLocked && (
+                <button
+                  type="button"
+                  data-testid="capytorio-rail-ghost-confirm-btn"
+                  disabled={!railPreviewValid}
+                  onClick={onConfirmRailGhost}
+                  title={
+                    !railPreviewValid
+                      ? railPreviewReason ?? 'Ghost rail path is blocked'
+                      : isGhostPlacement
+                        ? 'Place blueprint rail ghosts for construction bots [Enter]'
+                        : 'Build positioned ghost rail [Enter]'
+                  }
+                  className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                    !railPreviewValid
+                      ? BTN_DISABLED
+                      : isGhostPlacement
+                        ? `${BTN_GHOST_CONFIRM} cursor-pointer`
+                        : `${BTN_CONFIRM} cursor-pointer`
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isGhostPlacement ? 'Place Ghosts [Enter]' : 'Build Rail [Enter]'}</span>
+                </button>
+              )}
+
+              {(isRailTrackTool || railGhostLocked) && (
+                <button
+                  type="button"
+                  data-testid="capytorio-rail-rotate-btn"
+                  onClick={onRotateRailGhost}
+                  title="Rotate rail heading [R] / [Shift+R]"
+                  className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
+                >
+                  <RotateCw className="w-3 h-3 shrink-0 text-[#38bdf8]" />
+                  <span>Rotate {dirHeading} [R]</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="capytorio-rail-layer-toggle"
+                aria-pressed={railElevatedLayer}
+                onClick={onToggleRailElevatedLayer}
+                title={
+                  railElevatedUnlocked
+                    ? 'Switch rail placement between Ground and Elevated layer [G]'
+                    : 'Toggle Ground / Elevated rail preview layer [G]'
+                }
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                  railElevatedLayer ? BTN_ACTIVE : BTN_IDLE
+                }`}
+              >
+                <Layers className="w-3 h-3 shrink-0" />
+                <span>{railElevatedLayer ? 'Elevated [G]' : 'Ground [G]'}</span>
+              </button>
+
+              {railGhostLocked && (
+                <button
+                  type="button"
+                  data-testid="capytorio-rail-ghost-cancel-btn"
+                  onClick={onCancelRailGhost}
+                  title="Cancel positioned ghost rail [Esc]"
+                  className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
+                >
+                  <X className="w-3 h-3 shrink-0 text-[#f87171]" />
+                  <span>Cancel</span>
+                </button>
+              )}
+
+              {showPreviewReadout ? (
+                <span
+                  data-testid="capytorio-rail-preview-readout"
+                  className={`text-[10px] font-mono tabular-nums px-1 whitespace-nowrap shrink-0 ${
+                    !railPreviewValid
+                      ? 'text-[#f87171]'
+                      : isGhostPlacement
+                        ? railPreviewAffordable
+                          ? 'text-[#60a5fa]'
+                          : 'text-[#fbbf24]'
+                        : railGhostLocked
+                          ? 'text-[#86ef92]'
+                          : 'text-[#38bdf8]'
+                  }`}
+                >
+                  {!railPreviewValid && railPreviewReason
+                    ? railPreviewReason
+                    : `${railPreviewSegments} rail${railPreviewSegments === 1 ? '' : 's'}${
+                        railPreviewRamps > 0 ? ` · ${railPreviewRamps} ramp` : ''
+                      }${railPreviewSupports > 0 ? ` · ${railPreviewSupports} pier` : ''}`}
+                </span>
+              ) : (
+                isRailTrackTool &&
+                !railGhostLocked && (
+                  <span className="text-[10px] text-[#9aa0ac] px-1 whitespace-nowrap shrink-0 hidden sm:inline">
+                    Click/drag to position ghost rail
+                  </span>
+                )
+              )}
+            </>
           )}
 
-          {showPreviewReadout && (
-            <span
-              data-testid="capytorio-rail-preview-readout"
-              className={`text-[10px] font-mono tabular-nums px-1 whitespace-nowrap shrink-0 ${
-                !railPreviewValid
-                  ? 'text-[#f87171]'
-                  : railPreviewIsGhost
-                    ? railPreviewAffordable
-                      ? 'text-[#60a5fa]'
-                      : 'text-[#fbbf24]'
-                    : 'text-[#38bdf8]'
-              }`}
+          {/* Compact Board Train Chip (when standing near a locomotive) */}
+          {showEnterTrain && (
+            <button
+              type="button"
+              data-testid="capytorio-train-enter-btn"
+              onClick={onEmbarkTrain}
+              title="Board nearby locomotive [Enter]"
+              className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_ACTIVE}`}
             >
-              {railPreviewSegments} rails
-              {railPreviewRamps > 0 ? ` · ${railPreviewRamps} ramp` : ''}
-              {railPreviewSupports > 0 ? ` · ${railPreviewSupports} pier` : ''}
-            </span>
+              <TrainFront className="w-3.5 h-3.5 shrink-0" />
+              <span>Board Train [Enter]</span>
+            </button>
           )}
 
           {/* Compact Enter Vehicle Chip (when standing near a parked vehicle) */}
@@ -192,6 +367,160 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
               <LogIn className="w-3 h-3 shrink-0 text-[#f4b054]" />
               <span>Enter Vehicle [Enter]</span>
             </button>
+          )}
+
+          {/* Active Manual Train Driving HUD */}
+          {embarkedTrain && (
+            <div
+              data-testid="capytorio-train-driving-bar"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
+            >
+              <span className="px-1.5 py-0.5 rounded-[2px] bg-[#2a1f19] border border-[#e58926]/70 text-[#f4b054] font-bold uppercase tracking-wide inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                <TrainFront className="w-3 h-3 shrink-0" />
+                <span>
+                  {embarkedTrain.name} · {embarkedTrain.cars.length}c
+                </span>
+              </span>
+
+              <span
+                data-testid="capytorio-train-speed-readout"
+                className="inline-flex items-center gap-1 text-[#cbd5e1] tabular-nums whitespace-nowrap shrink-0"
+              >
+                <Gauge className="w-3 h-3 text-[#38bdf8] shrink-0" />
+                <span>
+                  {isTrainReversing ? 'REV ' : ''}
+                  {trainSpeedKmh} km/h
+                </span>
+              </span>
+
+              <span className="inline-flex items-center gap-1 text-[#cbd5e1] tabular-nums whitespace-nowrap shrink-0">
+                <Flame
+                  className={`w-3 h-3 shrink-0 ${
+                    !freeBuildMode && safeTrainFuelPct < 15 ? 'text-[#f87171]' : 'text-[#f59e0b]'
+                  }`}
+                />
+                <span>{freeBuildMode ? 'Free' : `${safeTrainFuelPct}%`}</span>
+              </span>
+
+              {!freeBuildMode && safeTrainFuelPct < 80 && (
+                <button
+                  type="button"
+                  data-testid="capytorio-train-refuel-btn"
+                  onClick={onRefuelTrain}
+                  title="Load burnable fuel from pocket into locomotive"
+                  className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
+                >
+                  <Fuel className="w-3 h-3 shrink-0 text-[#f59e0b]" />
+                  <span>Refuel</span>
+                </button>
+              )}
+
+              {/* Junction Branch Selector (A = Left, Straight, D = Right) */}
+              <div
+                data-testid="capytorio-train-junction-controls"
+                className={`inline-flex items-center rounded-[2px] border p-0.5 gap-0.5 shrink-0 ${
+                  embarkedTrainHasUpcomingJunction
+                    ? 'border-[#facc15] bg-[#262316]'
+                    : 'border-[#3a3f4a] bg-[#14171d]'
+                }`}
+                title="Select upcoming rail switch branch [A] Left / Straight / [D] Right"
+              >
+                <button
+                  type="button"
+                  data-testid="capytorio-train-steer-left"
+                  aria-pressed={embarkedTrainSteerBias === -1}
+                  onClick={() => onSetTrainSteerBias(embarkedTrainSteerBias === -1 ? 0 : -1)}
+                  className={`h-6 px-1.5 rounded-[2px] flex items-center gap-0.5 cursor-pointer ${
+                    embarkedTrainSteerBias === -1 ? BTN_ACTIVE : BTN_IDLE
+                  }`}
+                >
+                  <ArrowLeft className="w-3 h-3 shrink-0" />
+                  <span>A</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-train-steer-straight"
+                  aria-pressed={embarkedTrainSteerBias === 0}
+                  onClick={() => onSetTrainSteerBias(0)}
+                  title="Go Straight at upcoming junction"
+                  className={`h-6 px-1.5 rounded-[2px] flex items-center justify-center cursor-pointer ${
+                    embarkedTrainSteerBias === 0 ? BTN_CONFIRM : BTN_IDLE
+                  }`}
+                >
+                  <ArrowUp className="w-3 h-3 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-train-steer-right"
+                  aria-pressed={embarkedTrainSteerBias === 1}
+                  onClick={() => onSetTrainSteerBias(embarkedTrainSteerBias === 1 ? 0 : 1)}
+                  className={`h-6 px-1.5 rounded-[2px] flex items-center gap-0.5 cursor-pointer ${
+                    embarkedTrainSteerBias === 1 ? BTN_ACTIVE : BTN_IDLE
+                  }`}
+                >
+                  <span>D</span>
+                  <ArrowRight className="w-3 h-3 shrink-0" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                data-testid="capytorio-train-couple-btn"
+                disabled={!embarkedTrainCanCouple}
+                onClick={onCoupleTrain}
+                title={
+                  embarkedTrainCanCouple
+                    ? 'Couple nearby wagon or locomotive to this train [G]'
+                    : 'Move close to a wagon or locomotive on connected track to couple [G]'
+                }
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  embarkedTrainCanCouple ? `${BTN_CONFIRM} cursor-pointer` : BTN_DISABLED
+                }`}
+              >
+                <Link2 className="w-3 h-3 shrink-0" />
+                <span>Couple [G]</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="capytorio-train-decouple-btn"
+                disabled={!embarkedTrainCanDecouple}
+                onClick={onDecoupleTrain}
+                title={
+                  embarkedTrainCanDecouple
+                    ? 'Decouple rear wagon from this train [V]'
+                    : 'Attach a wagon first to decouple [V]'
+                }
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  embarkedTrainCanDecouple ? `${BTN_IDLE} cursor-pointer` : BTN_DISABLED
+                }`}
+              >
+                <Unlink2 className="w-3 h-3 shrink-0 text-[#f87171]" />
+                <span>Decouple [V]</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="capytorio-train-inspect-btn"
+                onClick={onInspectEmbarkedTrain}
+                title="Open Train Schedule & Consist Inspector"
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0 text-[#93c5fd]" />
+                <span>Inspect</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="capytorio-train-exit-btn"
+                onClick={onDisembarkTrain}
+                title="Exit locomotive onto dry ground [Enter]"
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
+              >
+                <LogOut className="w-3 h-3 shrink-0 text-[#f4b054]" />
+                <span>Exit [Enter]</span>
+              </button>
+            </div>
           )}
 
           {/* Active Driving Vehicle HUD */}

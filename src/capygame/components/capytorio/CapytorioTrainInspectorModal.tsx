@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   Fuel,
+  Link2,
   Play,
   Plus,
   Route,
   SlidersHorizontal,
   Square,
+  TrainFront,
   Trash2,
+  Unlink2,
   X,
   Zap,
 } from 'lucide-react';
@@ -132,6 +135,12 @@ export interface CapytorioTrainInspectorModalProps {
   onAddTrainInterrupt: (trainId: number, interrupt: CapytorioTrainInterrupt) => void;
   onRemoveTrainInterrupt: (trainId: number, interruptId: string) => void;
   onSetCargoWagonSlotLimit?: (trainId: number, carId: number, limit: number | null) => void;
+  isEmbarked?: boolean;
+  onEmbarkTrain?: (trainId: number) => void;
+  onDisembarkTrain?: () => void;
+  onCoupleTrain?: (trainId: number) => void;
+  onDecoupleTrain?: (trainId: number, splitAfterCarIndex: number) => void;
+  onRefuelTrain?: (trainId: number) => void;
 }
 
 export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModalProps> = ({
@@ -145,6 +154,12 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
   onAddTrainInterrupt,
   onRemoveTrainInterrupt,
   onSetCargoWagonSlotLimit,
+  isEmbarked = false,
+  onEmbarkTrain,
+  onDisembarkTrain,
+  onCoupleTrain,
+  onDecoupleTrain,
+  onRefuelTrain,
 }) => {
   const [groupDraft, setGroupDraft] = useState<string>(train.groupName ?? '');
   const [newStopName, setNewStopName] = useState<string>(allTrainStops[0]?.name ?? '');
@@ -331,6 +346,27 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {locoCount > 0 && (onEmbarkTrain || onDisembarkTrain) && (
+            <button
+              type="button"
+              data-testid="capytorio-train-inspector-board-btn"
+              onClick={() => {
+                if (isEmbarked) {
+                  onDisembarkTrain?.();
+                } else {
+                  onEmbarkTrain?.(train.id);
+                  onClose();
+                }
+              }}
+              className={`h-7 px-2.5 rounded-[2px] text-[10.5px] font-mono flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                isEmbarked ? BTN_IDLE : BTN_ACTIVE
+              }`}
+            >
+              <TrainFront className="w-3 h-3 shrink-0" />
+              <span>{isEmbarked ? 'Exit Train' : 'Board & Drive'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="capytorio-train-mode-toggle"
@@ -339,7 +375,7 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
             className={`h-7 px-2.5 rounded-[2px] text-[10.5px] font-mono flex items-center gap-1 cursor-pointer whitespace-nowrap ${
               isAuto
                 ? 'bg-[#204225] hover:bg-[#28542e] border border-[#45b649] text-[#86ef92] font-bold'
-                : BTN_ACTIVE
+                : BTN_IDLE
             }`}
           >
             {isAuto ? (
@@ -651,15 +687,45 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
           </div>
         </div>
 
-        {/* Rolling Stock Summary */}
+        {/* Rolling Stock Summary & Coupler Controls */}
         <div className={`${WELL} p-2 space-y-1.5`}>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#c4c9d4]">
-            <SlidersHorizontal className="w-3 h-3 text-[#f4b054]" />
-            <span>Rolling Stock ({train.cars.length})</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#c4c9d4]">
+              <SlidersHorizontal className="w-3 h-3 text-[#f4b054]" />
+              <span>Rolling Stock ({train.cars.length})</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {locoCount > 0 && onRefuelTrain && (
+                <button
+                  type="button"
+                  data-testid="capytorio-train-inspector-refuel-btn"
+                  onClick={() => onRefuelTrain(train.id)}
+                  className={`h-6 px-2 rounded-[2px] text-[9.5px] font-mono flex items-center gap-1 cursor-pointer ${BTN_IDLE}`}
+                >
+                  <Fuel className="w-3 h-3 text-[#f59e0b]" />
+                  <span>Refuel</span>
+                </button>
+              )}
+              {onCoupleTrain && (
+                <button
+                  type="button"
+                  data-testid="capytorio-train-inspector-couple-btn"
+                  onClick={() => onCoupleTrain(train.id)}
+                  title="Couple nearby wagon or locomotive on connected track"
+                  className={`h-6 px-2 rounded-[2px] text-[9.5px] font-mono flex items-center gap-1 cursor-pointer ${BTN_IDLE}`}
+                >
+                  <Link2 className="w-3 h-3 text-[#86ef92]" />
+                  <span>Couple Nearby</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {train.cars.map((car, idx) => {
+              const showDecoupleAfter =
+                Boolean(onDecoupleTrain) && idx < train.cars.length - 1;
+              let carCard: React.ReactNode;
               if (car.kind === 'locomotive') {
                 const fuelEntries = Object.entries(car.fuelInventory ?? {}).filter(
                   ([, qty]) => (qty ?? 0) > 0
@@ -669,11 +735,8 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
                   0,
                   Math.min(100, Math.round(((car.fuelEnergyRemainingMj ?? 0) / 8) * 100))
                 );
-                return (
-                  <div
-                    key={car.id}
-                    className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1"
-                  >
+                carCard = (
+                  <div className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[#fcd34d] font-semibold">
                         #{idx + 1} Locomotive
@@ -690,19 +753,14 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
                     </div>
                   </div>
                 );
-              }
-
-              if (car.kind === 'cargo_wagon') {
+              } else if (car.kind === 'cargo_wagon') {
                 const cargoEntries = Object.entries(car.cargoInventory ?? {}).filter(
                   ([, qty]) => (qty ?? 0) > 0
                 );
                 const totalItems = cargoEntries.reduce((s, [, qty]) => s + (qty ?? 0), 0);
                 const slotLimit = car.cargoSlotLimit ?? 40;
-                return (
-                  <div
-                    key={car.id}
-                    className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1"
-                  >
+                carCard = (
+                  <div className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="text-[#e6e8ec] font-semibold">
                         #{idx + 1} Cargo Wagon ({totalItems} items)
@@ -743,30 +801,46 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
                     </div>
                   </div>
                 );
+              } else {
+                const fluidAmt = Math.round(car.fluidAmount ?? 0);
+                const fluidPct = Math.max(0, Math.min(100, Math.round((fluidAmt / 50000) * 100)));
+                carCard = (
+                  <div className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#7dd3fc] font-semibold">
+                        #{idx + 1} Fluid Wagon ({car.fluidId ?? 'Empty'})
+                      </span>
+                      <span className="text-[#9aa0ac] tabular-nums">
+                        {fluidAmt.toLocaleString()} / 50,000
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-[1px] bg-[#0b0d10] overflow-hidden">
+                      <div
+                        className="h-full bg-[#38bdf8]"
+                        style={{ width: `${fluidPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
               }
 
-              const fluidAmt = Math.round(car.fluidAmount ?? 0);
-              const fluidPct = Math.max(0, Math.min(100, Math.round((fluidAmt / 50000) * 100)));
               return (
-                <div
-                  key={car.id}
-                  className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#7dd3fc] font-semibold">
-                      #{idx + 1} Fluid Wagon ({car.fluidId ?? 'Empty'})
-                    </span>
-                    <span className="text-[#9aa0ac] tabular-nums">
-                      {fluidAmt.toLocaleString()} / 50,000
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-[1px] bg-[#0b0d10] overflow-hidden">
-                    <div
-                      className="h-full bg-[#38bdf8]"
-                      style={{ width: `${fluidPct}%` }}
-                    />
-                  </div>
-                </div>
+                <React.Fragment key={car.id}>
+                  {carCard}
+                  {showDecoupleAfter && (
+                    <div className="flex items-center justify-center py-0.5">
+                      <button
+                        type="button"
+                        data-testid={`capytorio-train-decouple-after-${idx}`}
+                        onClick={() => onDecoupleTrain?.(train.id, idx)}
+                        className="h-5 px-2 rounded-[2px] text-[9px] font-mono inline-flex items-center gap-1 cursor-pointer bg-[#2a1a1c] hover:bg-[#412327] border border-[#7f363c] text-[#fca5a5]"
+                      >
+                        <Unlink2 className="w-2.5 h-2.5 shrink-0" />
+                        <span>Decouple between #{idx + 1} &amp; #{idx + 2}</span>
+                      </button>
+                    </div>
+                  )}
+                </React.Fragment>
               );
             })}
           </div>

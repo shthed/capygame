@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.65.0] - 2026-12-05
+
+- Added full manual train driving in Capytorio: press `Enter` (or click **Board Train** / **Board & Drive**) to board and exit locomotives onto dry ground, use `W`/`S` to accelerate, brake, and reverse, and steer upcoming rail Y-junctions with `A`/`D` (with a live 3D switch chevron and HUD driving bar). *(Est. ~2d by hand / ~40m AI)*
+- Added directional head-and-tail wagon auto-coupling when placing rolling stock on connected tracks plus explicit **Couple (`G`)** and **Decouple (`V` or Train Inspector car-split dividers)** controls with visible 3D steel coupler drawbars between cars. *(Est. ~1.5d by hand / ~30m AI)*
+- Upgraded the Rail Planner to a blueprint-style lock-and-confirm workflow so clicking or dragging locks a translucent ghost rail in place where you can reposition it, rotate all 16 headings (`R`/`Shift+R`), or toggle Ground/Elevated layers (`G`) before confirming via the **Build Rail** toolbar button (`Enter`). *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.64.0] - 2026-12-05
 
 - Added the **Science & Labs Autopilot Tutorial** in Capytorio, which adopts an existing Starter Factory (or auto-bootstraps Starter first on a fresh map) to build a powered 4-Lab dual-corridor array and automate Red, Green, and Military science packs across any Nauvis seed. *(Est. ~3d by hand / ~1h AI)*

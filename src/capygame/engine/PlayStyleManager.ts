@@ -8554,6 +8554,17 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.cancelCapytorioRailGhostPlanner() : false;
   }
 
+  public confirmCapytorioRailGhost(): {
+    ok: boolean;
+    placedCount: number;
+    isGhost: boolean;
+    message: string;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.confirmCapytorioRailGhost()
+      : { ok: false, placedCount: 0, isGhost: false, message: 'Rail planner unavailable' };
+  }
+
   public buildCapytorioRailGhosts(): { built: number; remaining: number } {
     return this.capytorioController
       ? this.capytorioController.buildCapytorioRailGhosts()
@@ -8568,6 +8579,44 @@ export class PlayStyleManager {
     return this.capytorioController
       ? this.capytorioController.toggleCapytorioVehicleEmbark()
       : { embarked: false, label: 'No vehicle nearby' };
+  }
+
+  public embarkCapytorioTrain(trainId?: number): boolean {
+    return this.capytorioController ? this.capytorioController.embarkTrain(trainId) : false;
+  }
+
+  public disembarkCapytorioTrain(): boolean {
+    return this.capytorioController ? this.capytorioController.disembarkTrain() : false;
+  }
+
+  public coupleCapytorioTrain(
+    trainId?: number,
+    targetTrainId?: number
+  ): { coupled: boolean; carCount: number; message: string } {
+    return this.capytorioController
+      ? this.capytorioController.coupleCapytorioTrain(trainId, targetTrainId)
+      : { coupled: false, carCount: 0, message: 'Rail network unavailable' };
+  }
+
+  public decoupleCapytorioTrain(
+    trainId?: number,
+    splitAfterCarIndex?: number
+  ): { decoupled: boolean; message: string } {
+    return this.capytorioController
+      ? this.capytorioController.decoupleCapytorioTrain(trainId, splitAfterCarIndex)
+      : { decoupled: false, message: 'Rail network unavailable' };
+  }
+
+  public refuelCapytorioTrain(
+    trainId?: number
+  ): { inserted: number; itemId: string | null; message: string } {
+    return this.capytorioController
+      ? this.capytorioController.refuelCapytorioTrain(trainId)
+      : { inserted: 0, itemId: null, message: 'Rail network unavailable' };
+  }
+
+  public setCapytorioTrainSteerBias(bias: -1 | 0 | 1): void {
+    this.capytorioController?.setCapytorioTrainSteerBias(bias);
   }
 
   public flushCapytorioFluidAt(gx: number, gz: number, boxIndex?: number): boolean {

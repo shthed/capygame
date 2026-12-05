@@ -29,6 +29,7 @@ import {
   CAPYTORIO_MODULE_IDS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_TILE_SIZE,
   buildChestStorageSlots,
   canMachineCraftRecipe,
   computeEffectiveFuelInventoryCapacity,
@@ -272,6 +273,8 @@ export interface CapytorioHudProps {
   activePlanetId?: CapytorioPlanetId;
   onFlyToPlanet?: (planetId: CapytorioPlanetId, autoLand?: boolean) => void;
   onToggleRailElevatedLayer?: () => void;
+  onConfirmRailGhost?: () => void;
+  onRotateRailGhost?: () => void;
   onCancelRailPlanner?: () => void;
   onSetTrainMode?: (trainId: number, mode: CapytorioTrainMode) => void;
   onSetTrainGroup?: (trainId: number, groupName: string | null) => void;
@@ -287,6 +290,12 @@ export interface CapytorioHudProps {
   onRenameTrainStop?: (stopId: number, name: string) => void;
   onSetTrainStopLimit?: (stopId: number, limit: number) => void;
   onSetCargoWagonSlotLimit?: (trainId: number, carId: number, limit: number | null) => void;
+  onEmbarkTrain?: (trainId?: number) => void;
+  onDisembarkTrain?: () => void;
+  onCoupleTrain?: (trainId?: number) => void;
+  onDecoupleTrain?: (trainId?: number, splitAfterCarIndex?: number) => void;
+  onRefuelTrain?: (trainId?: number) => void;
+  onSetTrainSteerBias?: (bias: -1 | 0 | 1) => void;
   onEmbarkVehicle?: (vehicleId?: number) => void;
   onDisembarkVehicle?: () => void;
   onSetVehicleAutoFire?: (vehicleId: number, enabled: boolean) => void;
@@ -530,6 +539,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   activePlanetId = 'nauvis',
   onFlyToPlanet,
   onToggleRailElevatedLayer,
+  onConfirmRailGhost,
+  onRotateRailGhost,
   onCancelRailPlanner,
   onSetTrainMode,
   onSetTrainGroup,
@@ -540,6 +551,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onRenameTrainStop,
   onSetTrainStopLimit,
   onSetCargoWagonSlotLimit,
+  onEmbarkTrain,
+  onDisembarkTrain,
+  onCoupleTrain,
+  onDecoupleTrain,
+  onRefuelTrain,
+  onSetTrainSteerBias,
   onEmbarkVehicle,
   onDisembarkVehicle,
   onSetVehicleAutoFire,
@@ -722,9 +739,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     snap.selectedTool === 'rail_chain_signal';
   const showVehicleHudBar =
     isRailToolSelected ||
+    snap.railGhostLocked ||
     snap.railPreviewSegments > 1 ||
     snap.hasEnterableVehicle ||
+    snap.hasEnterableTrain ||
     Boolean(snap.embarkedVehicle) ||
+    Boolean(snap.embarkedTrain) ||
     Boolean(snap.nearestBoopDog);
   const activeInfoTarget =
     inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
@@ -1009,6 +1029,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                   onRemoveTrainInterrupt?.(trainId, interruptId)
                 }
                 onSetCargoWagonSlotLimit={onSetCargoWagonSlotLimit}
+                isEmbarked={snap.embarkedTrain?.id === inspectedTile.train.id}
+                onEmbarkTrain={(trainId) => onEmbarkTrain?.(trainId)}
+                onDisembarkTrain={() => onDisembarkTrain?.()}
+                onCoupleTrain={(trainId) => onCoupleTrain?.(trainId)}
+                onDecoupleTrain={(trainId, splitIdx) => onDecoupleTrain?.(trainId, splitIdx)}
+                onRefuelTrain={(trainId) => onRefuelTrain?.(trainId)}
               />
             </Suspense>
           )}
@@ -3720,20 +3746,49 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         <Suspense fallback={null}>
           <LazyCapytorioVehicleHudBar
             isRailToolActive={isRailToolSelected}
+            isRailTrackTool={snap.selectedTool === 'rail'}
+            railDir16={snap.railDir16}
             railElevatedLayer={snap.railElevatedLayer}
             railElevatedUnlocked={snap.railElevatedUnlocked}
+            railGhostLocked={snap.railGhostLocked}
             railPreviewSegments={snap.railPreviewSegments}
             railPreviewRamps={snap.railPreviewRamps}
             railPreviewSupports={snap.railPreviewSupports}
             railPreviewValid={snap.railPreviewValid}
             railPreviewIsGhost={snap.railPreviewIsGhost}
             railPreviewAffordable={snap.railPreviewAffordable}
+            railPreviewReason={snap.railPreviewReason}
+            freeBuildMode={snap.freeBuildMode}
             hasEnterableVehicle={snap.hasEnterableVehicle}
+            hasEnterableTrain={snap.hasEnterableTrain}
             embarkedVehicle={snap.embarkedVehicle}
             embarkedFuelPct={snap.vehicleSystem?.embarkedFuelPct ?? 0}
+            embarkedTrain={snap.embarkedTrain}
+            embarkedTrainFuelPct={snap.embarkedTrainFuelPct}
+            embarkedTrainCanCouple={snap.embarkedTrainCanCouple}
+            embarkedTrainCanDecouple={snap.embarkedTrainCanDecouple}
+            embarkedTrainSteerBias={snap.embarkedTrainSteerBias}
+            embarkedTrainHasUpcomingJunction={snap.embarkedTrainHasUpcomingJunction}
             nearestBoopDog={snap.nearestBoopDog}
             onToggleRailElevatedLayer={() => onToggleRailElevatedLayer?.()}
+            onConfirmRailGhost={() => onConfirmRailGhost?.()}
+            onRotateRailGhost={() => onRotateRailGhost?.()}
+            onCancelRailGhost={() => onCancelRailPlanner?.()}
             onEmbarkVehicle={() => onEmbarkVehicle?.()}
+            onEmbarkTrain={() => onEmbarkTrain?.()}
+            onDisembarkTrain={() => onDisembarkTrain?.()}
+            onCoupleTrain={() => onCoupleTrain?.()}
+            onDecoupleTrain={() => onDecoupleTrain?.()}
+            onRefuelTrain={() => onRefuelTrain?.()}
+            onSetTrainSteerBias={(bias) => onSetTrainSteerBias?.(bias)}
+            onInspectEmbarkedTrain={() => {
+              const lead = snap.embarkedTrain?.cars[0];
+              if (!lead) return;
+              const gx = Math.round(lead.lx / CAPYTORIO_TILE_SIZE);
+              const gz = Math.round(lead.lz / CAPYTORIO_TILE_SIZE);
+              onInspectTileAt(gx, gz);
+              setDrawerTab('inspect');
+            }}
             onSetVehicleAutoFire={(vehicleId, enabled) =>
               onSetVehicleAutoFire?.(vehicleId, enabled)
             }

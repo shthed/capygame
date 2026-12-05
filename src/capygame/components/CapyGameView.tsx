@@ -1427,6 +1427,8 @@ export const CapyGameView: React.FC = () => {
     | 'onRepairMachine'
     | 'onApplyMapGen'
     | 'onToggleRailElevatedLayer'
+    | 'onConfirmRailGhost'
+    | 'onRotateRailGhost'
     | 'onCancelRailPlanner'
     | 'onSetTrainMode'
     | 'onSetTrainGroup'
@@ -1437,6 +1439,12 @@ export const CapyGameView: React.FC = () => {
     | 'onRenameTrainStop'
     | 'onSetTrainStopLimit'
     | 'onSetCargoWagonSlotLimit'
+    | 'onEmbarkTrain'
+    | 'onDisembarkTrain'
+    | 'onCoupleTrain'
+    | 'onDecoupleTrain'
+    | 'onRefuelTrain'
+    | 'onSetTrainSteerBias'
     | 'onEmbarkVehicle'
     | 'onDisembarkVehicle'
     | 'onSetVehicleAutoFire'
@@ -1925,8 +1933,55 @@ export const CapyGameView: React.FC = () => {
           managerRef.current?.getCapytorioController()?.toggleRailElevatedLayer() ?? false;
         showToast(elevated ? 'Rail Layer: Elevated' : 'Rail Layer: Ground');
       },
+      onConfirmRailGhost: () => {
+        const res = managerRef.current?.confirmCapytorioRailGhost();
+        if (res?.message) {
+          showToast(res.message);
+        }
+      },
+      onRotateRailGhost: () => {
+        const snapBefore = managerRef.current?.getCapytorioSnapshot();
+        if (
+          snapBefore &&
+          (snapBefore.railGhostLocked ||
+            snapBefore.hasRailPlannerPreview ||
+            snapBefore.railPreviewSegments > 0)
+        ) {
+          const dir16 = managerRef.current?.rotateCapytorioRailPlannerTarget(false);
+          if (typeof dir16 === 'number') {
+            const labels = [
+              'N',
+              'NNE',
+              'NE',
+              'ENE',
+              'E',
+              'ESE',
+              'SE',
+              'SSE',
+              'S',
+              'SSW',
+              'SW',
+              'WSW',
+              'W',
+              'WNW',
+              'NW',
+              'NNW',
+            ];
+            showToast(`Rail heading: ${labels[((dir16 % 16) + 16) % 16]}`);
+            return;
+          }
+        }
+        managerRef.current?.rotateCapytorioDirection(false);
+        const snapAfter = managerRef.current?.getCapytorioSnapshot();
+        if (snapAfter) {
+          showToast(`Rail Heading ${snapAfter.railDir16}/16`);
+        }
+      },
       onCancelRailPlanner: () => {
-        managerRef.current?.getCapytorioController()?.cancelRailPlanner();
+        const cancelled = managerRef.current?.cancelCapytorioRailGhostPlanner();
+        if (cancelled) {
+          showToast('Rail preview cancelled');
+        }
       },
       onSetTrainMode: (trainId, mode) => {
         const ok = managerRef.current?.getCapytorioController()?.setTrainMode(trainId, mode);
@@ -1979,6 +2034,50 @@ export const CapyGameView: React.FC = () => {
         managerRef.current
           ?.getCapytorioController()
           ?.setCargoWagonSlotLimit(trainId, carId, limit);
+      },
+      onEmbarkTrain: (trainId) => {
+        const ok = managerRef.current?.embarkCapytorioTrain(trainId) ?? false;
+        if (ok) {
+          if (
+            typeof document !== 'undefined' &&
+            typeof HTMLButtonElement !== 'undefined' &&
+            document.activeElement instanceof HTMLButtonElement
+          ) {
+            document.activeElement.blur();
+          }
+          showToast(
+            'Boarded train — W/S Throttle · A/D Switch · [G] Couple · [V] Decouple · [Enter] Exit'
+          );
+        } else {
+          showToast('Move closer to a locomotive to board');
+        }
+      },
+      onDisembarkTrain: () => {
+        const ok = managerRef.current?.disembarkCapytorioTrain() ?? false;
+        if (ok) {
+          showToast('Exited train onto dry ground');
+        }
+      },
+      onCoupleTrain: (trainId) => {
+        const res = managerRef.current?.coupleCapytorioTrain(trainId);
+        if (res?.message) {
+          showToast(res.message);
+        }
+      },
+      onDecoupleTrain: (trainId, splitAfterCarIndex) => {
+        const res = managerRef.current?.decoupleCapytorioTrain(trainId, splitAfterCarIndex);
+        if (res?.message) {
+          showToast(res.message);
+        }
+      },
+      onRefuelTrain: (trainId) => {
+        const res = managerRef.current?.refuelCapytorioTrain(trainId);
+        if (res?.message) {
+          showToast(res.message);
+        }
+      },
+      onSetTrainSteerBias: (bias) => {
+        managerRef.current?.setCapytorioTrainSteerBias(bias);
       },
       onEmbarkVehicle: (vehicleId) => {
         const ok = managerRef.current?.getCapytorioController()?.embarkVehicle(vehicleId);
@@ -3006,6 +3105,12 @@ export const CapyGameView: React.FC = () => {
               if (res.message) showToast(res.message);
               return;
             }
+            if (curCapytorioSnap?.railGhostLocked) {
+              e.preventDefault();
+              const res = managerRef.current.confirmCapytorioRailGhost();
+              if (res.message) showToast(res.message);
+              return;
+            }
             const tag = (target as HTMLElement | null)?.tagName;
             if (
               tag === 'BUTTON' ||
@@ -3017,20 +3122,31 @@ export const CapyGameView: React.FC = () => {
             ) {
               return;
             }
-            const wasEmbarked = Boolean(curCapytorioSnap?.embarkedVehicle);
+            const wasEmbarked = Boolean(
+              curCapytorioSnap?.embarkedVehicle || curCapytorioSnap?.embarkedTrain
+            );
             const toggled =
               managerRef.current.getCapytorioController()?.toggleVehicleEmbark() ?? false;
             if (toggled) {
               e.preventDefault();
+              const afterSnap = managerRef.current.getCapytorioSnapshot();
               showToast(
                 wasEmbarked
                   ? 'Disembarked onto dry ground'
-                  : 'Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit'
+                  : afterSnap?.embarkedTrain
+                    ? 'Boarded train — W/S Throttle · A/D Switch · [G] Couple · [V] Decouple · [Enter] Exit'
+                    : 'Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit'
               );
               return;
             }
           }
           if (key === 'g' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+            if (curCapytorioSnap?.embarkedTrain) {
+              e.preventDefault();
+              const res = managerRef.current.coupleCapytorioTrain();
+              if (res.message) showToast(res.message);
+              return;
+            }
             const tool = curCapytorioSnap?.selectedTool;
             if (
               tool === 'rail' ||
@@ -3081,7 +3197,12 @@ export const CapyGameView: React.FC = () => {
             }
           } else if (key === 'r' && !e.repeat) {
             const snapBefore = curCapytorioSnap;
-            if (snapBefore && (snapBefore.hasRailPlannerPreview || snapBefore.railPreviewSegments > 0)) {
+            if (
+              snapBefore &&
+              (snapBefore.railGhostLocked ||
+                snapBefore.hasRailPlannerPreview ||
+                snapBefore.railPreviewSegments > 0)
+            ) {
               const dir16 = managerRef.current.rotateCapytorioRailPlannerTarget(e.shiftKey);
               if (typeof dir16 === 'number') {
                 const labels = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -3198,6 +3319,12 @@ export const CapyGameView: React.FC = () => {
           } else if (key === 'i' && !e.repeat) {
             setCapytorioDrawerTab((prev) => (prev === 'inventory' ? 'none' : 'inventory'));
           } else if (key === 'v' && !e.repeat) {
+            if (curCapytorioSnap?.embarkedTrain) {
+              e.preventDefault();
+              const res = managerRef.current.decoupleCapytorioTrain();
+              if (res.message) showToast(res.message);
+              return;
+            }
             const curClip = curCapytorioSnap?.clipboard;
             if (curClip?.toolState === 'paste') {
               if (managerRef.current.flipCapytorioBlueprintVertical()) {

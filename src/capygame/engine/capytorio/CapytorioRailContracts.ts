@@ -165,6 +165,7 @@ export interface CapytorioTrainState {
   travelDir: 1 | -1;
   speedMps: number;
   manualThrottle?: number; // -1..1
+  manualSteerBias?: -1 | 0 | 1; // -1 = Left (A), 0 = Straight, +1 = Right (D)
   // Schedule & pathing state
   schedule: CapytorioTrainSchedule;
   currentStopIndex: number;
@@ -268,6 +269,7 @@ export interface CapytorioRailPlannerPreview {
   isGhostPlan?: boolean;
   affordable?: boolean;
   missingSummary?: string;
+  locked?: boolean;
 }
 
 export interface CapytorioRailBuildArrow {
@@ -304,6 +306,7 @@ export interface CapytorioRailHoverGhost {
     dir16: number;
     elevated: boolean;
   } | null;
+  locked?: boolean;
 }
 
 export interface CapytorioRailPlannerContext {
@@ -325,6 +328,7 @@ export interface CapytorioRailStepContext {
   onTrainWhistle?: (lx: number, lz: number) => void;
   getCircuitSignalsForStop?: (stopId: number) => Readonly<Record<string, number>> | null;
   getCircuitSignalsForSignal?: (signalId: number) => Readonly<Record<string, number>> | null;
+  freeBuildMode?: boolean;
 }
 
 export interface CapytorioVehicleStepContext {
@@ -397,6 +401,21 @@ export interface CapytorioFluidTransferResult {
   fluidId: CapytorioFluidId | null;
   transferred: number;
   temperatureC: number;
+}
+
+export interface CapytorioTrainCouplingCandidate {
+  targetTrainId: number;
+  end: 'head' | 'tail';
+  distanceMeters: number;
+}
+
+export interface CapytorioTrainJunctionPreview {
+  lx: number;
+  ly: number;
+  lz: number;
+  yaw: number;
+  branchBias: -1 | 0 | 1;
+  optionCount: number;
 }
 
 export interface CapytorioRailNetworkHandle {
@@ -541,6 +560,34 @@ export interface CapytorioRailNetworkHandle {
     itemId: CapytorioItemId | null
   ): boolean;
   setTrainManualThrottle(trainId: number, throttle: number): boolean;
+  setTrainManualSteerBias(trainId: number, bias: -1 | 0 | 1): boolean;
+  getUpcomingManualJunction(
+    trainId: number,
+    out?: CapytorioTrainJunctionPreview
+  ): CapytorioTrainJunctionPreview | null;
+  findManualCouplingCandidate(
+    trainId: number,
+    maxDistanceMeters?: number
+  ): CapytorioTrainCouplingCandidate | null;
+  coupleTrain(
+    trainId: number,
+    targetTrainId?: number
+  ): { coupled: boolean; mergedTrainId: number; carCount: number; message: string };
+  decoupleTrain(
+    trainId: number,
+    splitAfterCarIndex?: number
+  ): { decoupled: boolean; frontTrainId: number; rearTrainId: number | null; message: string };
+  canBoardTrain(
+    trainId: number,
+    heroLx: number,
+    heroLz: number,
+    maxRadiusMeters?: number
+  ): boolean;
+  findNearestBoardableTrain(
+    heroLx: number,
+    heroLz: number,
+    maxRadiusMeters?: number
+  ): CapytorioTrainState | null;
   setTrainMode(trainId: number, mode: CapytorioTrainMode): boolean;
   setTrainGroup(trainId: number, groupName: string | null): boolean;
   applyQuickPreset(trainId: number, preset: CapytorioTrainQuickPreset, stationA?: string, stationB?: string): boolean;
@@ -653,7 +700,8 @@ export interface CapytorioRailRendererHandle {
     visible: boolean,
     altitudeRadius: number,
     showSignalBlocks: boolean,
-    hoverGhost?: CapytorioRailHoverGhost | null
+    hoverGhost?: CapytorioRailHoverGhost | null,
+    embarkedTrainId?: number | null
   ): void;
   dispose(): void;
 }

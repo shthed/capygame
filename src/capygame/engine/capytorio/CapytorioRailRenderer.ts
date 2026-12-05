@@ -23,6 +23,7 @@ import type {
   CapytorioRailPlannerPreview,
   CapytorioRailRendererHandle,
   CapytorioRailSignalColor,
+  CapytorioTrainJunctionPreview,
   CapytorioVehicleSystemHandle,
 } from './CapytorioRailContracts';
 import {
@@ -54,6 +55,14 @@ const _vecC = new THREE.Vector3();
 const _dirVec = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
+const _junctionScratch: CapytorioTrainJunctionPreview = {
+  lx: 0,
+  ly: 0,
+  lz: 0,
+  yaw: 0,
+  branchBias: 0,
+  optionCount: 0,
+};
 
 // 8 hip mount offsets in Spidertron local space (4 right, 4 left)
 const SPIDER_HIP_ANGLES: readonly number[] = [
@@ -219,6 +228,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly fluidWagonInstanced: THREE.InstancedMesh;
   private readonly fluidTankInstanced: THREE.InstancedMesh;
   private readonly fluidTrimInstanced: THREE.InstancedMesh;
+  private readonly couplerInstanced: THREE.InstancedMesh;
 
   // Drivable vehicle multi-layer pools
   private readonly carInstanced: THREE.InstancedMesh;
@@ -540,6 +550,13 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.fluidWagonInstanced = this.createPool(fluidGeos.frame, darkSteelMat, CAP_WAGONS, true, true);
     this.fluidTankInstanced = this.createPool(fluidGeos.tanks, fluidTankMat, CAP_WAGONS, true, true);
     this.fluidTrimInstanced = this.createPool(fluidGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+    this.couplerInstanced = this.createPool(
+      new THREE.BoxGeometry(0.46, 0.28, 1.0),
+      darkSteelMat,
+      CAP_WAGONS,
+      true,
+      true
+    );
 
     // --- Drivable Vehicle Multi-Part Factorio-Style InstancedMeshes ---
     const carGeos = buildCarGeometries();
@@ -710,7 +727,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     visible: boolean,
     altitudeRadius: number,
     showSignalBlocks: boolean,
-    hoverGhost: CapytorioRailHoverGhost | null = null
+    hoverGhost: CapytorioRailHoverGhost | null = null,
+    embarkedTrainId: number | null = null
   ): void {
     if (this.disposed) return;
 
@@ -726,7 +744,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.syncRailNetwork(railNetwork, camLocalX, camLocalZ, showSignalBlocks);
     this.syncPersistentGhosts(railNetwork);
     this.syncVehicles(vehicleSystem, camLocalX, camLocalZ);
-    this.syncPlannerPreview(plannerPreview, hoverGhost, _timeSec);
+    this.syncPlannerPreview(plannerPreview, hoverGhost, _timeSec, railNetwork, embarkedTrainId);
   }
 
   public dispose(): void {
@@ -811,6 +829,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     let locoCount = 0;
     let cargoCount = 0;
     let fluidCount = 0;
+    let couplerCount = 0;
     let blockLineCount = 0;
 
     if (railNetwork) {
@@ -1032,6 +1051,31 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             this.fluidTankInstanced.setColorAt(fluidCount, _color);
             fluidCount++;
           }
+
+          // Visible dark-steel coupler drawbar linking adjacent cars in multi-car consists
+          if (c > 0 && couplerCount < CAP_WAGONS) {
+            const prevCar = cars[c - 1];
+            const dx = prevCar.lx - lx;
+            const dy = prevCar.ly - car.ly;
+            const dz = prevCar.lz - lz;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 0.25 && distSq < 256) {
+              const dist = Math.sqrt(distSq);
+              const couplerLen = Math.max(0.8, Math.min(3.4, dist - 5.2));
+              const yaw = Math.atan2(-dx, -dz);
+              const horiz = Math.sqrt(dx * dx + dz * dz);
+              const couplerPitch = horiz > 1e-4 ? Math.atan2(dy, horiz) : 0;
+              _dummy.position.set(
+                (prevCar.lx + lx) * 0.5,
+                (prevCar.ly + car.ly) * 0.5 + 0.72,
+                (prevCar.lz + lz) * 0.5
+              );
+              _dummy.rotation.set(couplerPitch, yaw, 0, 'YXZ');
+              _dummy.scale.set(1, 1, couplerLen);
+              _dummy.updateMatrix();
+              this.couplerInstanced.setMatrixAt(couplerCount++, _dummy.matrix);
+            }
+          }
         }
       }
     }
@@ -1056,6 +1100,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.fluidWagonInstanced, fluidCount);
     this.commitInstancedCount(this.fluidTankInstanced, fluidCount, true);
     this.commitInstancedCount(this.fluidTrimInstanced, fluidCount);
+    this.commitInstancedCount(this.couplerInstanced, couplerCount);
 
     // Update Signal Block debug overlay
     if (showSignalBlocks && blockLineCount > 0) {
@@ -1400,7 +1445,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private syncPlannerPreview(
     preview: CapytorioRailPlannerPreview | null,
     hoverGhost: CapytorioRailHoverGhost | null,
-    timeSec: number
+    timeSec: number,
+    railNetwork: CapytorioRailNetworkHandle | null,
+    embarkedTrainId: number | null
   ): void {
     const counts = this.previewCountsScratch;
     counts.tie = 0;
@@ -1417,7 +1464,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           ? preview.affordable === false
             ? 0xf59e0b
             : 0x60a5fa
-          : 0x38bdf8;
+          : preview.locked
+            ? 0x4ade80
+            : 0x38bdf8;
 
       if (preview.pieces.length > 0) {
         for (let i = 0; i < preview.pieces.length && counts.tie < CAP_PREVIEW_TIES; i++) {
@@ -1508,9 +1557,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
 
     // Factorio-style pulsing emerald green build arrows on open rail ends & active planner anchor
-    if (hoverGhost) {
-      const pulse = 1.0 + 0.08 * Math.sin(timeSec * 5.2);
-      const bob = 0.08 * Math.sin(timeSec * 5.2);
+    const pulse = 1.0 + 0.08 * Math.sin(timeSec * 5.2);
+    const bob = 0.08 * Math.sin(timeSec * 5.2);
+    if (hoverGhost && !hoverGhost.locked) {
       const arrows = hoverGhost.buildArrows;
       const hoveredIdx = hoverGhost.hoveredArrowIndex ?? -1;
       if (arrows && arrows.length > 0 && !hoverGhost.activeAnchor) {
@@ -1552,6 +1601,22 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         _dummy.updateMatrix();
         this.buildArrowInstanced.setMatrixAt(arrowCount, _dummy.matrix);
         _color.setHex(0x4ade80);
+        this.buildArrowInstanced.setColorAt(arrowCount, _color);
+        arrowCount++;
+      }
+    }
+
+    // Upcoming manual Y-junction branch indicator chevron when driving a locomotive
+    if (embarkedTrainId !== null && railNetwork && arrowCount < CAP_BUILD_ARROWS) {
+      const junction = railNetwork.getUpcomingManualJunction(embarkedTrainId, _junctionScratch);
+      if (junction && junction.optionCount > 1) {
+        const scale = 1.35 * pulse;
+        _dummy.position.set(junction.lx, junction.ly + 0.58 + bob, junction.lz);
+        _dummy.rotation.set(0, junction.yaw, 0);
+        _dummy.scale.set(scale, 1, scale);
+        _dummy.updateMatrix();
+        this.buildArrowInstanced.setMatrixAt(arrowCount, _dummy.matrix);
+        _color.setHex(junction.branchBias === 0 ? 0xfacc15 : 0x4ade80);
         this.buildArrowInstanced.setColorAt(arrowCount, _color);
         arrowCount++;
       }
