@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.68.3] - 2026-12-05
+## [1.68.3] - 2026-12-05 ([#89](https://github.com/shthed/capygame/pull/89))
 
 - Fixed Capytorio orbital navigation, Remote View, and UFO flight controls: stopped parent re-renders from canceling Hold-Home fast dives or sticking button highlights, kept Space Platforms in deep-space void and remote planets on their own sky/globe in Remote View, prevented Forest hemisphere orbit zooms from triggering forced landing too early, aligned mouse-look pitch limits across Solar System and orbital views, cleared stale flight-assist flags on mode/orbit transitions, fixed world-space near-surface daylight shading, and eliminated inner-4 macro terrain double-baking and overview cache wipes on planet switches. *(Est. ~1.5d by hand / ~25m AI)*
 - Fixed WebGL2 GPU timer query ring-buffer desync and no-timer render-submit backpressure classification in the Auto GPU Optimizer, allowed manual trains on parallel twin tracks to pass without bumper dead-stops while blocking disconnected cross-track coupling and rotating reversed locomotives 180 degrees, and hardened the Science & Labs autopilot tutorial (respecting manual player research switches, fixing cross-stage Undo and re-run Lab anchors, and adding bounded raw-resource stall guards). *(Est. ~1.5d by hand / ~25m AI)*
