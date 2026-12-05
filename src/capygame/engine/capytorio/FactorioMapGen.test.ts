@@ -746,34 +746,27 @@ test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fad
   assert.ok(lod.hazeStrength > 0.005 && lod.hazeStrength < 0.25);
   assert.equal(lod.planetGlobeActive, false);
 
-  // Regional & walking altitudes stay completely cloud-free (< 2,100 m)
-  const regionalClear = evaluateCapytorioAltitudeLod(1_800, createCapytorioAltitudeLodState());
-  assert.equal(regionalClear.cloudLayer1Opacity, 0, 'Regional altitudes below 2.1 km must have zero cloud obscuration');
-  assert.equal(regionalClear.cloudLayer2Opacity, 0, 'Upper clouds must stay clear below 5.8 km');
-
-  // Cloud deck lens proximity dip right at lower cloud altitude (3.2 km) vs above it (6.5 km)
-  const atCloud = evaluateCapytorioAltitudeLod(CAPYTORIO_CLOUD_LOWER_Y / 0.96, createCapytorioAltitudeLodState());
-  const aboveCloud = evaluateCapytorioAltitudeLod(6_500, createCapytorioAltitudeLodState());
-  assert.ok(
-    atCloud.cloudLayer1Opacity < aboveCloud.cloudLayer1Opacity,
-    `Lower cloud stratum must fade near camera lens (${atCloud.cloudLayer1Opacity} < ${aboveCloud.cloudLayer1Opacity})`
-  );
-  assert.ok(aboveCloud.cloudLayer1Opacity > 0.4, 'Patchy lower clouds visible above 3.2 km cloud deck');
-
-  const atUpperCloud = evaluateCapytorioAltitudeLod(CAPYTORIO_CLOUD_UPPER_Y / 0.96, createCapytorioAltitudeLodState());
-  const aboveUpperCloud = evaluateCapytorioAltitudeLod(18_000, createCapytorioAltitudeLodState());
-  assert.ok(
-    atUpperCloud.cloudLayer2Opacity < aboveUpperCloud.cloudLayer2Opacity,
-    'Upper cloud stratum must fade softly near camera lens'
-  );
-  assert.ok(aboveUpperCloud.cloudLayer2Opacity > 0.3, 'Upper wispy clouds visible from stratosphere');
+  // Clouds remain disabled across all ground, regional, stratospheric, and orbital altitudes
+  for (const clearAlt of [
+    1_800,
+    CAPYTORIO_CLOUD_LOWER_Y / 0.96,
+    6_500,
+    CAPYTORIO_CLOUD_UPPER_Y / 0.96,
+    18_000,
+    100_000,
+    260_000,
+  ]) {
+    const clearLod = evaluateCapytorioAltitudeLod(clearAlt, createCapytorioAltitudeLodState());
+    assert.equal(clearLod.cloudLayer1Opacity, 0, `Lower clouds must remain disabled at ${clearAlt} m`);
+    assert.equal(clearLod.cloudLayer2Opacity, 0, `Upper clouds must remain disabled at ${clearAlt} m`);
+  }
 
   // High orbit (32 km -> 220 km): planet globe activates at 32 km underneath Ring 5 while clipmap dissolves smoothly
   assert.equal(CAPYTORIO_PLANET_GLOBE_ACTIVATE_M, 32_000);
   evaluateCapytorioAltitudeLod(CAPYTORIO_PLANET_GLOBE_ACTIVATE_M + 2_000, lod);
   assert.equal(lod.planetGlobeActive, true);
   assert.ok(lod.clipmapOpacity > 0.85, 'Clipmap remains crisp past 34 km before orbital dissolve');
-  assert.ok(lod.hazeStrength > 0.15 && lod.hazeStrength <= 0.36, 'Calibrated Rayleigh haze matches orbital globe');
+  assert.ok(lod.hazeStrength > 0.08 && lod.hazeStrength <= 0.22, 'Calibrated gentle Rayleigh haze keeps high-altitude land crisp');
 
   // Continuous non-zero clipmap ring coverage at every sampled altitude from 12 m to 200 km
   const testAltitudes = [12, 48, 180, 420, 1_200, 3_500, 12_000, 35_000, 90_000, 180_000];
@@ -1691,6 +1684,24 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       assert.equal(capyState.hasRegionalPyramid, true);
       assert.equal(capyState.hasContinentalPyramid, true);
       assert.equal(capyState.detailSpanTiles, 131_072);
+      assert.equal(capyState.planetCloudsVisible, false, 'Orbital planet cloud layers must stay hidden');
+
+      // High-altitude Capytorio surface zoom (260 km, logAlt ~5.415) with forceSurfaceTangentLock=true
+      // must keep the globe strictly tangent at y = 0 (blend === 1.0) so the camera never goes underground
+      // inside the backface-culled sphere, with zero clouds and zero additive blue Rayleigh washout!
+      sim.updateForLogScale(5.415, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
+      const lockedState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(lockedState.planetSurfaceFocusBlend, 1.0, 'High-altitude surface zoom must keep planet surface tangent-locked at blend=1.0');
+      assert.equal(lockedState.planetCloudsVisible, false, 'High-altitude planet globe must have zero clouds');
+      assert.equal(lockedState.planetRayleighVisible, false, 'Additive Rayleigh shell must be suppressed below 630 km while looking down');
+
+      // Continuing smoothly out to full low-orbit globe view (~12,610 km, logAlt 7.10) keeps tangent lock
+      // at blend === 1.0, zero clouds, and fades in the sapphire Rayleigh atmospheric limb around the curved horizon
+      sim.updateForLogScale(7.10, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
+      const lowOrbitState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(lowOrbitState.planetSurfaceFocusBlend, 1.0, 'Low-orbit on-foot view must keep planet surface tangent-locked');
+      assert.equal(lowOrbitState.planetCloudsVisible, false, 'Low-orbit globe must remain cloud-free');
+      assert.equal(lowOrbitState.planetRayleighVisible, true, 'Curved low-orbit horizon should show sapphire Rayleigh limb glow');
       dummyDetailTex.dispose();
 
       // Forest hemisphere: uNauvisBlend switches cleanly to 0.0 so Sanctuary stays untouched

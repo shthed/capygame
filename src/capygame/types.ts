@@ -266,6 +266,7 @@ export interface LiveModeTelemetry {
   ufoCanEnterOrbit?: boolean;
   ufoFlyingHome?: boolean;
   ufoAltitudeMeters?: number;
+  viewAltitudeMeters?: number;
   anatomyLayerLabel?: string;
   anatomyHeartBpm?: number;
   pawMaxTempC?: number;

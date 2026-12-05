@@ -452,11 +452,14 @@ uniform vec3 uHazeColor;`
     const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 14.0 : fpsHealthy ? 7.5 : 2.5;
     let totalChunksBakedThisFrame = 0;
     const workerAvailable = this.terrainWorker.isWorkerActive();
+    // Never dissolve outer clipmap rings into a transparent void before the baked planet globe map is ready!
+    const activePlanetMapReady = this.terrainWorker.getBakedPlanetMap(curPlanetId) !== null;
+    const effectiveClipmapOpacity = activePlanetMapReady ? lod.clipmapOpacity : 1.0;
 
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i];
       const cfg = ring.config;
-      const ringAlpha = evaluateClipmapRingAlpha(cfg, altitudeRadius, lod.clipmapOpacity);
+      const ringAlpha = evaluateClipmapRingAlpha(cfg, altitudeRadius, effectiveClipmapOpacity);
       const isVisible = ringAlpha > 0.004;
       ring.mesh.visible = isVisible;
       if (!isVisible) continue;
@@ -506,8 +509,10 @@ uniform vec3 uHazeColor;`
         CAPYTORIO_WORLD_ORIGIN_Z + centerTileZ * CAPYTORIO_TILE_SIZE
       );
 
-      // Incrementally bake dirty 32x32 chunks outward from ring center within frame budget
-      // (coarse rings scale >= 64 stream asynchronously off-thread when Web Workers are available)
+      // Incrementally bake dirty 32x32 chunks outward from ring center within frame budget.
+      // Coarse rings (scale >= 64) synchronously bake their inner 4 center chunks immediately
+      // (~2.5 ms each) if the worker hasn't delivered them yet so zooming out never reveals a blue void,
+      // while outer perimeter chunks stream asynchronously off-thread.
       let bakedAnyInRing = false;
       if (ring.dirtyChunkCount > 0) {
         const useWorkerForRing = workerAvailable && cfg.scale >= MACRO_WORKER_MIN_SCALE;
@@ -521,11 +526,33 @@ uniform vec3 uHazeColor;`
               ring.originCx + slot.sx,
               ring.originCy + slot.sy
             );
-            if (!readyRgba) continue;
-            this.blitChunkToRing(ring, slot.sx, slot.sy, readyRgba);
-            ring.chunkBaked[slot.idx] = 1;
-            ring.dirtyChunkCount--;
-            bakedAnyInRing = true;
+            if (readyRgba) {
+              this.blitChunkToRing(ring, slot.sx, slot.sy, readyRgba);
+              ring.chunkBaked[slot.idx] = 1;
+              ring.dirtyChunkCount--;
+              bakedAnyInRing = true;
+              continue;
+            }
+            // Inner 4 center chunks directly beneath the camera bake synchronously if not yet ready
+            if (
+              s < 4 &&
+              (totalChunksBakedThisFrame < 2 ||
+                typeof performance === 'undefined' ||
+                performance.now() - frameStartMs < bakeBudgetMs)
+            ) {
+              const syncRgba = this.terrainWorker.bakeMacroChunkSync(
+                cfg.scale,
+                ring.originCx + slot.sx,
+                ring.originCy + slot.sy
+              );
+              if (syncRgba) {
+                this.blitChunkToRing(ring, slot.sx, slot.sy, syncRgba);
+                ring.chunkBaked[slot.idx] = 1;
+                ring.dirtyChunkCount--;
+                bakedAnyInRing = true;
+                totalChunksBakedThisFrame++;
+              }
+            }
             continue;
           }
 
@@ -561,30 +588,9 @@ uniform vec3 uHazeColor;`
       this.hasCompletedInitialWarmup = true;
     }
 
-    // Sync dual drifting patchy cloud strata
-    const showLowerClouds = lod.cloudLayer1Opacity > 0.005;
-    this.cloudLowerMesh.visible = showLowerClouds;
-    if (showLowerClouds) {
-      const span = Math.max(24_000, Math.min(260_000, altitudeRadius * 6.5));
-      this.cloudLowerMesh.scale.set(span, 1, span);
-      this.cloudLowerMesh.position.set(camX, CAPYTORIO_CLOUD_LOWER_Y, camZ);
-      this.cloudLowerMat.uniforms.uTime.value = timeSec;
-      this.cloudLowerMat.uniforms.uOpacity.value = lod.cloudLayer1Opacity;
-      this.cloudLowerMat.uniforms.uPlaneSpan.value = span;
-      this.cloudLowerMat.uniforms.uCenterXZ.value.set(camX, camZ);
-    }
-
-    const showUpperClouds = lod.cloudLayer2Opacity > 0.005;
-    this.cloudUpperMesh.visible = showUpperClouds;
-    if (showUpperClouds) {
-      const span = Math.max(48_000, Math.min(360_000, altitudeRadius * 7.2));
-      this.cloudUpperMesh.scale.set(span, 1, span);
-      this.cloudUpperMesh.position.set(camX, CAPYTORIO_CLOUD_UPPER_Y, camZ);
-      this.cloudUpperMat.uniforms.uTime.value = timeSec;
-      this.cloudUpperMat.uniforms.uOpacity.value = lod.cloudLayer2Opacity;
-      this.cloudUpperMat.uniforms.uPlaneSpan.value = span;
-      this.cloudUpperMat.uniforms.uCenterXZ.value.set(camX, camZ);
-    }
+    // Cloud strata are disabled so land stays clearly visible from all high altitudes
+    this.cloudLowerMesh.visible = false;
+    this.cloudUpperMesh.visible = false;
   }
 
   /**
@@ -787,6 +793,13 @@ uniform vec3 uHazeColor;`
       includePyramid,
       allowSyncFallback
     );
+  }
+
+  /** Queues background equirectangular overview maps for the other CapySol planets when entering orbit. */
+  public requestSolarSystemOverviewPlanetMaps(): void {
+    const rev = getCapytorioMapGenRevision();
+    this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false, getActiveCapytorioPlanet());
+    this.terrainWorker.requestSolarSystemOverviewPlanetMaps();
   }
 
   /**

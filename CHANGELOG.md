@@ -2,6 +2,28 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.67.5] - 2026-12-05
+
+- Updated the **Land in Capytorio** (and **Land on <Planet>**) button to use the new cloud-free low-orbit zoom-in landing sequence: orbital descent smoothly aligns overhead at ~11,180 km, hands off seamlessly into high-altitude `air_flight` over the Landing Pad, zooms smoothly down through the unified globe and clipmap renderer to ground level, and completes physical UFO touchdown and disembark automatically. *(Est. ~4h by hand / ~10m AI)*
+
+## [1.67.4] - 2026-12-05
+
+- Fixed the sharp camera-angle and UFO flip jump cut when transitioning above 10,000 km between high-altitude surface flight and orbital spaceflight: removed the 1.18 rad Capytorio orbital pitch clamp cap, smoothly aligned angled orbital descents overhead before handing off into high-altitude flight, blended UFO saucer attitude smoothly between level flight and spaceflight chase orientation, and matched the high-altitude planet focal center across the handoff boundary. *(Est. ~1d by hand / ~15m AI)*
+
+## [1.67.3] - 2026-12-05
+
+- Unified Capytorio UFO ground-to-orbit zoom and orbital descent with the new cloud-free low-orbit globe zoom (~11,180 km), keeping the tangent-locked planet globe, sapphire Rayleigh limb glow, scaled Milky Way stars, overhead framing, and crisp log-space altitude damping seamless all the way from ground takeoff into orbital spaceflight, Solar System view, and back down to landing. *(Est. ~1d by hand / ~20m AI)*
+
+## [1.67.2] - 2026-12-05
+
+- Expanded Capytorio on-foot zoom smoothly past 259 km all the way to full low-orbit globe framing (~12,610 km) without auto-entering orbital UFO flight, complete with log-space altitude camera smoothing, depth-occluded curved planetary globe, sapphire Rayleigh horizon limb glow above 630 km, properly scaled Milky Way stars, thousands-formatted km altitude readouts, and an accelerated Hold-Home fast dive back to the UFO. *(Est. ~1d by hand / ~20m AI)*
+
+## [1.67.1] - 2026-12-05
+
+- Fixed the high-altitude zoom-out blue screen bug by locking the curved planetary globe tangent to ground level across 32 km--260 km+ surface views, suppressing additive Rayleigh washout when looking down, preventing background off-planet map bakes from starving coarse macro clipmap rings, and synchronously baking center macro chunks directly under the camera on frame 1. *(Est. ~1.5d by hand / ~25m AI)*
+- Removed cloud strata across Capytorio clipmaps, planetary globes, and world skies so planetary land stays unobstructed and sharp from high altitudes. *(Est. ~3h by hand / ~10m AI)*
+- Added live camera view altitude inline next to the map coordinates in Capytorio's top-right info window so altitude reads out continuously while zooming on foot, in Remote View, or flying the UFO. *(Est. ~2h by hand / ~10m AI)*
+
 ## [1.67.0] - 2026-12-05
 
 - Calibrated the orbit-to-surface planet shader and clipmap ring handoff (removing double tonemapping, matching linear Rayleigh haze and daylight exposure, unifying the 32 km globe activation altitude, and fixing world-space orbital pyramid anchor alignment) so planetary surface textures stay seamless from ground level to orbit and back. *(Est. ~2d by hand / ~35m AI)*

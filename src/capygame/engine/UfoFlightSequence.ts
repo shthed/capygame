@@ -747,10 +747,11 @@ export function formatUfoAltitudeMeters(altitudeMeters: number): string {
   if (km < 99.95) {
     return `${km.toFixed(1)} km`;
   }
-  return `${Math.round(km)} km`;
+  const roundedKm = Math.round(km);
+  return `${roundedKm >= 1000 ? roundedKm.toLocaleString('en-US') : roundedKm} km`;
 }
 
-export const UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = 5.38;
+export const UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG = Math.log10(26.0 * 430_000);
 
 /**
  * Inverts Capytorio's orbital surface camera radius curve so entering orbit from any
@@ -785,7 +786,7 @@ export function computeCapytorioAirFlightDistForOrbitLog(
   maxSurfaceLog: number = UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG,
   baseRadiusM: number = 26.0,
   minDist: number = 0.45,
-  maxDist: number = 9000 * 0.97
+  maxDist: number = 430_000 * 0.97
 ): number {
   const safeLog = Number.isFinite(orbitLogMeters) ? orbitLogMeters : maxSurfaceLog;
   let altitudeRadiusM: number;
@@ -1011,7 +1012,7 @@ export function stepAirFlightKinematics(
     const targetRelY = Math.max(4.0, targetWorldY - groundY);
     const curLog = Math.log10(curRelY);
     const targetLog = Math.log10(targetRelY);
-    const altBlend = 1 - Math.exp(-7.2 * safeDt);
+    const altBlend = 1 - Math.exp(-10.0 * safeDt);
     const nextLog = curLog + (targetLog - curLog) * altBlend;
     state.airPosY = groundY + Math.pow(10, nextLog);
   }

@@ -4884,22 +4884,23 @@ export class Capytorio3DRenderer {
     altitudeRadius: number = 26,
     cameraQuat?: THREE.Quaternion
   ): void {
+    const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
     const lod = evaluateCapytorioAltitudeLod(altitudeRadius, this.altitudeLod);
+    const needsClipmapFallback =
+      !isSpacePlatform && this.planetarySurfaceLayer.getBakedPlanetMap() === null;
     const effectiveVisible =
       visible &&
-      (lod.clipmapOpacity > 0.004 ||
-        lod.groundDeckAlpha > 0.004 ||
-        lod.cloudLayer1Opacity > 0.004 ||
-        lod.cloudLayer2Opacity > 0.004);
+      (isSpacePlatform ||
+        needsClipmapFallback ||
+        lod.clipmapOpacity > 0.004 ||
+        lod.groundDeckAlpha > 0.004);
     this.root.visible = effectiveVisible;
     if (!effectiveVisible) return;
 
     // 1. FPS-driven adaptive view distance & foliage quality governor (only throttles when FPS drops)
     stepCapytorioAdaptiveLod(this.adaptiveLod, dt);
 
-    const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
-
-    // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory) + drifting clouds
+    // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory)
     this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
     if (!isSpacePlatform) {
       profSubStart('capy_sync_surface');

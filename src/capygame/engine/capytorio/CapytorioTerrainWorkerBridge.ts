@@ -48,6 +48,7 @@ export interface WorldGenPreviewResult {
 
 const MAX_WORKER_CACHED_CHUNKS = 384;
 const MAX_INFLIGHT_CHUNKS = 32;
+const MAX_INFLIGHT_CHUNKS_PER_SCALE = 8;
 const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 12;
 const GAMEPLAY_CHUNK_SIZE = 32;
 export const DEFAULT_NAUVIS_PLANET_MAP_WIDTH = 512;
@@ -101,6 +102,7 @@ export class CapytorioTerrainWorkerBridge {
 
   private readonly cachedChunks = new Map<string, Uint8Array>();
   private readonly inFlightChunkKeys = new Set<string>();
+  private readonly inFlightCountByScale = new Map<number, number>();
   private readonly inFlightGameplayChunkKeys = new Set<string>();
 
   // Velocity-aware gameplay chunk prefetch tracking (zero allocations per frame)
@@ -214,7 +216,14 @@ export class CapytorioTerrainWorkerBridge {
 
     if (msg.type === 'chunk_ready') {
       const key = `${msg.planetId}:${msg.scale}:${msg.cx},${msg.cy}`;
-      this.inFlightChunkKeys.delete(key);
+      if (this.inFlightChunkKeys.delete(key)) {
+        const prevCount = this.inFlightCountByScale.get(msg.scale) ?? 0;
+        if (prevCount <= 1) {
+          this.inFlightCountByScale.delete(msg.scale);
+        } else {
+          this.inFlightCountByScale.set(msg.scale, prevCount - 1);
+        }
+      }
       this.storeCachedChunk(key, msg.rgba);
       return;
     }
@@ -280,6 +289,7 @@ export class CapytorioTerrainWorkerBridge {
     this.activeConfig = config;
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
+    this.inFlightCountByScale.clear();
     this.inFlightGameplayChunkKeys.clear();
     this.requestedPlanetMapKeys.clear();
     this.lastPrefetchCx = Number.NaN;
@@ -299,6 +309,8 @@ export class CapytorioTerrainWorkerBridge {
       };
       worker.postMessage(msg);
       if (autoBakePlanetMap) {
+        // Only bake the active planet immediately so off-planet Space Age maps (Vulcanus/Gleba/Aquilo)
+        // never clog the single worker for seconds and starve high-altitude macro clipmap chunks!
         this.requestPlanetMapForPlanet(
           planetId,
           DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
@@ -306,21 +318,27 @@ export class CapytorioTerrainWorkerBridge {
           true,
           false
         );
-        // Queue background equirectangular maps for the other 4 CapySol planets so the solar system is 100% live
-        for (let i = 0; i < CAPYTORIO_PLANET_IDS.length; i++) {
-          const otherId = CAPYTORIO_PLANET_IDS[i];
-          if (otherId === planetId) continue;
-          const existing = this.planetMapsByPlanet.get(otherId);
-          if (existing && !revisionChanged) continue;
-          this.requestPlanetMapForPlanet(
-            otherId,
-            SOLAR_PLANET_OVERVIEW_WIDTH,
-            SOLAR_PLANET_OVERVIEW_HEIGHT,
-            false,
-            false
-          );
-        }
       }
+    }
+  }
+
+  /** Queues off-thread overview globes for all non-active CapySol planets when entering orbit/Solar Map. */
+  public requestSolarSystemOverviewPlanetMaps(): void {
+    if (!this.activeConfig) return;
+    const worker = this.ensureWorker();
+    if (!worker) return;
+    for (let i = 0; i < CAPYTORIO_PLANET_IDS.length; i++) {
+      const otherId = CAPYTORIO_PLANET_IDS[i];
+      if (otherId === this.syncedPlanetId) continue;
+      const existing = this.planetMapsByPlanet.get(otherId);
+      if (existing && existing.revision === this.syncedRevision) continue;
+      this.requestPlanetMapForPlanet(
+        otherId,
+        SOLAR_PLANET_OVERVIEW_WIDTH,
+        SOLAR_PLANET_OVERVIEW_HEIGHT,
+        false,
+        false
+      );
     }
   }
 
@@ -479,11 +497,14 @@ export class CapytorioTerrainWorkerBridge {
       return null;
     }
 
+    const scaleInFlight = this.inFlightCountByScale.get(safeScale) ?? 0;
     if (
       !this.inFlightChunkKeys.has(key) &&
-      this.inFlightChunkKeys.size < MAX_INFLIGHT_CHUNKS
+      this.inFlightChunkKeys.size < MAX_INFLIGHT_CHUNKS &&
+      scaleInFlight < MAX_INFLIGHT_CHUNKS_PER_SCALE
     ) {
       this.inFlightChunkKeys.add(key);
+      this.inFlightCountByScale.set(safeScale, scaleInFlight + 1);
       const msg: CapytorioTerrainWorkerInboundMessage = {
         type: 'bake_chunk',
         revision: this.syncedRevision,

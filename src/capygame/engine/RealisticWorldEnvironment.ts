@@ -2850,11 +2850,8 @@ export class RealisticWorldEnvironment {
       }
     }
 
-    // Hide transparent low-altitude cloud cluster meshes in PERF mode to eliminate fill-rate overdraw
-    this.cloudGroup.visible = !perfMode;
-    if (!perfMode) {
-      this.cloudGroup.rotation.y += dt * (this.activeWeather === 'storm' ? 0.028 : 0.007);
-    }
+    // Low-altitude cloud clusters disabled so land stays clearly visible from all altitudes
+    this.cloudGroup.visible = false;
 
     // Update GPU Instanced Rain / Snow precipitation around player focus (reduced cap in PERF)
     const isRain = this.activeWeather === 'rain' || this.activeWeather === 'storm';

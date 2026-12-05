@@ -178,8 +178,8 @@ export const CAPYTORIO_OBLIQUE_BASE_RADIUS_M = 26.0;
 export const CAPYTORIO_ZOOM_MIN_DIST = 0.45;
 /** Deep continuous anatomy inspection zoom floor while walking in Capytorio (26 * 0.011 = 0.286 m). */
 export const CAPYTORIO_ANATOMY_ZOOM_MIN_DIST = 0.011;
-export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 10_000; // ~260 km Low Earth Orbit ceiling while walking on foot (never auto-enters orbit)
-export const CAPYTORIO_ORBIT_HANDOFF_DIST = 9000;
+export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 430_000; // ~11,180 km full low-orbit globe view (log 7.048, cleanly below orbital target 7.10)
+export const CAPYTORIO_ORBIT_HANDOFF_DIST = CAPYTORIO_WALK_MAX_ZOOM_DIST; // ~11,180 km unified low-orbit handoff matching on-foot globe zoom
 export const CAPYTORIO_ORBIT_HANDOFF_LOG_METERS = Math.log10(
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M * CAPYTORIO_ORBIT_HANDOFF_DIST
 );
@@ -339,10 +339,10 @@ export function computeSurfaceZoomStep(
 
 /**
  * Computes proportional overhead zoom distance for Capytorio mode.
- * When `allowOrbitLaunch` is true (flying UFO), allows zooming all the way up to ~234 km
- * before handing off seamlessly into orbital spaceflight. When false (walking on foot),
- * clamps cleanly at `CAPYTORIO_WALK_MAX_ZOOM_DIST` (~1,352 m) where generated terrain
- * remains clearly visible and never jumps into orbit.
+ * Both flying UFO (`allowOrbitLaunch = true`) and walking on foot (`allowOrbitLaunch = false`)
+ * share the exact same smooth zoom range up to ~12,610 km full low-orbit globe view; continuing
+ * to zoom out past `CAPYTORIO_ORBIT_HANDOFF_DIST` in the UFO hands off seamlessly into orbital
+ * spaceflight, Solar System view, Galaxy, and Multiverse.
  */
 export function computeCapytorioZoomStep(
   currentDist: number,
@@ -363,7 +363,7 @@ export function computeCapytorioZoomStep(
     return {
       nextDistance: CAPYTORIO_ORBIT_HANDOFF_DIST,
       launchToOrbit: true,
-      launchTargetLogMeters: CAPYTORIO_ORBIT_HANDOFF_LOG_METERS + Math.max(0.32, Math.abs(delta) * 0.8),
+      launchTargetLogMeters: CAPYTORIO_ORBIT_HANDOFF_LOG_METERS + Math.max(0.18, Math.abs(delta) * 0.6),
     };
   }
 
@@ -416,9 +416,9 @@ export function computeContinuousSurfaceZoomRate(
   const safeDist = Number.isFinite(currentDist) && currentDist > 0 ? currentDist : 1.0;
 
   if (direction === -1) {
-    // Outward climb: gentle initial ramp for framing, accelerating smoothly to reach orbit handoff
+    // Outward climb: gentle initial ramp for framing, accelerating smoothly to reach low-orbit handoff
     const ramp = smoothRamp01(safeHold / 0.85);
-    const highAltBoost = safeDist > 12 ? 1.25 : 1.0;
+    const highAltBoost = safeDist > 2500 ? 1.55 : safeDist > 12 ? 1.25 : 1.0;
     return (1.45 + 3.85 * ramp) * highAltBoost;
   }
 
@@ -428,6 +428,9 @@ export function computeContinuousSurfaceZoomRate(
     return -(1.15 + 0.65 * groundRamp);
   }
   const diveRamp = 0.55 + 0.45 * smoothRamp01(safeHold / 0.14);
+  if (safeDist > 4000) {
+    return -13.2 * diveRamp;
+  }
   if (safeDist > 40) {
     return -10.8 * diveRamp;
   }

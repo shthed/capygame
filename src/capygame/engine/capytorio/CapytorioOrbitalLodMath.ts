@@ -197,25 +197,14 @@ export function evaluateCapytorioAltitudeLod(
   // the exact 1:1 aligned curved planetary pyramid through ~290 km (logAlt 5.46)
   out.clipmapOpacity = 1.0 - smoothstep(4.80, 5.46, logAlt);
 
-  // Soft Rayleigh daylight haze: rises gently from 420 m to ~25 km, never obscures factory completely
+  // Soft Rayleigh daylight haze: rises gently from 420 m to ~25 km, keeping high-altitude land crisp & vivid
   const hazeRise = smoothstep(2.62, 4.18, logAlt);
   const hazeSpaceFade = 1.0 - smoothstep(4.68, 5.36, logAlt);
-  out.hazeStrength = hazeRise * (0.32 * hazeSpaceFade + 0.10 * (1 - hazeSpaceFade));
+  out.hazeStrength = hazeRise * (0.18 * hazeSpaceFade + 0.06 * (1 - hazeSpaceFade));
 
-  // Estimate vertical camera height (~sin(78 deg) * alt at high altitude) for cloud-pass lens fade
-  const approxCamY = alt * 0.96;
-
-  // Lower patchy cumulus stratum (~3,200 m — stays clear across all regional/walking views)
-  const lowerFadeIn = smoothstep(2_100, 3_600, alt);
-  const lowerLensGap = smoothstep(220, 900, Math.abs(approxCamY - CAPYTORIO_CLOUD_LOWER_Y));
-  const lowerOrbitFade = 1.0 - smoothstep(4.74, 5.34, logAlt);
-  out.cloudLayer1Opacity = lowerFadeIn * (0.18 + 0.82 * lowerLensGap) * lowerOrbitFade * 0.50;
-
-  // Upper wispy stratocumulus stratum (~9,500 m)
-  const upperFadeIn = smoothstep(5_800, 10_200, alt);
-  const upperLensGap = smoothstep(450, 1_800, Math.abs(approxCamY - CAPYTORIO_CLOUD_UPPER_Y));
-  const upperOrbitFade = 1.0 - smoothstep(4.88, 5.44, logAlt);
-  out.cloudLayer2Opacity = upperFadeIn * (0.20 + 0.80 * upperLensGap) * upperOrbitFade * 0.42;
+  // Cloud strata intentionally disabled so planetary land stays unobstructed from high altitudes
+  out.cloudLayer1Opacity = 0;
+  out.cloudLayer2Opacity = 0;
 
   // Daylight sky dome deepens smoothly from troposphere (~7 km) into high orbit (~115 km)
   out.skyDomeAlpha = 1.0 - smoothstep(3.85, 5.06, logAlt);

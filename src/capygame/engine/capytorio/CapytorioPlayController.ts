@@ -4144,7 +4144,7 @@ export class CapytorioPlayController {
     ) {
       const curDist = this.host.capytorioObliqueZoomDist;
       if (curDist > 1.005) {
-        const diveRate = curDist > 18 ? 6.2 : 4.8;
+        const diveRate = curDist > 500 ? 7.6 : curDist > 18 ? 6.2 : 4.8;
         const nextDist = curDist * Math.exp(-diveRate * dt);
         if (nextDist <= 1.015) {
           this.host.capytorioObliqueZoomDist = 1.0;

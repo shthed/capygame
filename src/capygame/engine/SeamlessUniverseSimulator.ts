@@ -338,6 +338,8 @@ export class SeamlessUniverseSimulator {
   private planetLodMats: THREE.ShaderMaterial[] = [];
   private planetCloudPatchMeshes: THREE.Mesh[] = [];
   private planetCloudPatchMats: THREE.ShaderMaterial[] = [];
+  private lastPlanetSurfaceFocusBlend: number = 0;
+  private backdropScaleApplied: number = 1.0;
   private capytorioPlanetBundles = new Map<
     CapytorioPlanetId,
     {
@@ -739,6 +741,7 @@ export class SeamlessUniverseSimulator {
     });
     const stars = new THREE.Points(geo, psfMat);
     stars.frustumCulled = false;
+    stars.renderOrder = -40;
     this.celestialStarPoints = stars;
     this.celestialStarMat = psfMat;
     this.celestialBackdropGroup.add(stars);
@@ -782,6 +785,7 @@ export class SeamlessUniverseSimulator {
     });
     const qPoints = new THREE.Points(qGeo, qMat);
     qPoints.frustumCulled = false;
+    qPoints.renderOrder = -40;
     qPoints.visible = false;
     this.quantumFieldPoints = qPoints;
     this.quantumFieldMat = qMat;
@@ -4922,11 +4926,18 @@ export class SeamlessUniverseSimulator {
     astrophysicsPalette: AstrophysicsPaletteMode = 'natural',
     suppressGladeForSurfaceLanding: boolean = false,
     suppressWoodlandSurfaceLayers: boolean = false,
-    targetHemisphere: 'capytorio' | 'forest' = 'capytorio'
+    targetHemisphere: 'capytorio' | 'forest' = 'capytorio',
+    forceSurfaceTangentLock: boolean | number = false
   ): UniverseScaleBandSpec {
     this.ensureLayersBuilt();
     this.elapsed += dt;
 
+    const tangentLockWeight =
+      typeof forceSurfaceTangentLock === 'number'
+        ? THREE.MathUtils.clamp(forceSurfaceTangentLock, 0, 1)
+        : forceSurfaceTangentLock
+          ? 1.0
+          : 0.0;
     const gamma = THREE.MathUtils.clamp(realityScaleGamma, 0.28, 1.0);
     const hubbleMix = astrophysicsPalette === 'hubble' ? 0.92 : 0.18;
 
@@ -4943,6 +4954,9 @@ export class SeamlessUniverseSimulator {
       this.celestialBackdropGroup.visible = true;
       this.celestialBackdropGroup.matrixWorldAutoUpdate = true;
       this.celestialBackdropGroup.position.copy(focalWorldPos);
+      if (tangentLockWeight <= 0.001 && this.backdropScaleApplied !== 1.0) {
+        this.resetCelestialBackdropScale();
+      }
       if (this.celestialStarPoints && this.celestialStarMat) {
         this.celestialStarPoints.visible = starSkyAlpha > 0.01;
         this.celestialStarMat.opacity = starSkyAlpha;
@@ -5443,11 +5457,15 @@ export class SeamlessUniverseSimulator {
           isForestHemisphere ? FOREST_FAR_HEMISPHERE_LAT_DEG : SANCTUARY_SURFACE_LAT_DEG,
           isForestHemisphere ? FOREST_FAR_HEMISPHERE_LON_DEG : SANCTUARY_SURFACE_LON_DEG
         );
-        const blend = planetFocus.surfaceFocusBlend;
+        // When anchored to Capytorio's surface camera (32 km..12,610 km) or handing off across the
+        // low-orbit boundary, keep the planet globe tangent at y = 0 directly beneath the focal point
+        // so the sphere never rises above the camera or snaps orientation on handoff!
+        const blend = Math.max(planetFocus.surfaceFocusBlend, tangentLockWeight);
+        this.lastPlanetSurfaceFocusBlend = blend;
         this.planetGlobeContainer.position.set(
-          planetFocus.planetOffsetX,
-          planetFocus.planetOffsetY,
-          planetFocus.planetOffsetZ
+          -planetFocus.surfaceTargetX * blend || 0,
+          -planetFocus.surfaceTargetY * blend || 0,
+          -planetFocus.surfaceTargetZ * blend || 0
         );
         if (this.planetSurfaceAnchorGroup) {
           this.planetSurfaceAnchorGroup.rotation.y = isForestHemisphere ? Math.PI : 0;
@@ -5468,7 +5486,8 @@ export class SeamlessUniverseSimulator {
         const cloudClear = smoothstep01(4.75, 3.55, logScaleMeters);
 
         const compositeUnderCapytorioClipmap =
-          suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45;
+          (tangentLockWeight > 0.5 && logScaleMeters <= 5.52) ||
+          (tangentLockWeight <= 0.5 && suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45);
 
         const desiredNauvisBlend =
           this.hasNauvisPlanetMap && !isForestHemisphere ? 1.0 : 0.0;
@@ -5479,7 +5498,7 @@ export class SeamlessUniverseSimulator {
         const hazeSpaceFade = 1.0 - smoothstep01(4.68, 5.36, logScaleMeters);
         const hazeHighOrbitFade = 1.0 - smoothstep01(5.45, 6.25, logScaleMeters);
         const planetHazeStrength = suppressWoodlandSurfaceLayers
-          ? hazeRise * (0.32 * hazeSpaceFade + 0.10 * (1.0 - hazeSpaceFade)) * hazeHighOrbitFade
+          ? hazeRise * (0.18 * hazeSpaceFade + 0.06 * (1.0 - hazeSpaceFade)) * hazeHighOrbitFade
           : 0.0;
         const focusedSpec = getCapytorioPlanetOrbitSpec(this.focusedCapytorioPlanetId);
         _scratchColorA.setHex(focusedSpec.skyHorizonHex);
@@ -5504,7 +5523,7 @@ export class SeamlessUniverseSimulator {
         const globeOpacity = alpha * smoothstep01(globeFadeLow, globeFadeHigh, logScaleMeters);
         if (this.planetGlobeMesh && this.planetGlobeMat) {
           this.planetGlobeMesh.visible = globeOpacity > 0.01;
-          this.planetGlobeMesh.renderOrder = compositeUnderCapytorioClipmap ? -25 : 0;
+          this.planetGlobeMesh.renderOrder = compositeUnderCapytorioClipmap ? -25 : -10;
           const gU = this.planetGlobeMat.uniforms;
           if (gU?.uOpacity) {
             gU.uOpacity.value = globeOpacity;
@@ -5529,30 +5548,24 @@ export class SeamlessUniverseSimulator {
             : globeOpacity > 0.18 && logScaleMeters > 1.85;
         }
 
-        // 2. Full globe cloud sphere (hands off cleanly before camera passes cloud-top altitude)
-        const cloudFadeLow = this.isSoftwareGl ? 4.10 : 4.75;
-        const cloudFadeHigh = this.isSoftwareGl ? 4.75 : 5.25;
-        const cloudSphereOpacity =
-          Math.min(1.0, 0.86 * densityMod * alpha * smoothstep01(cloudFadeLow, cloudFadeHigh, logScaleMeters));
+        // 2. Full globe cloud sphere (disabled so planetary terrain stays clearly visible from all altitudes)
         if (this.planetCloudMesh && this.planetCloudSphereMat) {
-          this.planetCloudMesh.visible = cloudSphereOpacity > 0.01;
-          this.planetCloudMesh.renderOrder = compositeUnderCapytorioClipmap ? -21 : 0;
+          this.planetCloudMesh.visible = false;
           if (this.planetCloudSphereMat.uniforms?.uOpacity) {
-            this.planetCloudSphereMat.uniforms.uOpacity.value = cloudSphereOpacity;
-          }
-          if (this.planetCloudSphereMat.uniforms?.uDetailScale) {
-            this.planetCloudSphereMat.uniforms.uDetailScale.value = this.isSoftwareGl ? 0.0 : detailScale;
-          }
-          if (this.planetCloudSphereMat.uniforms?.uCloudClear) {
-            this.planetCloudSphereMat.uniforms.uCloudClear.value = cloudClear;
+            this.planetCloudSphereMat.uniforms.uOpacity.value = 0;
           }
         }
 
-        // 3. Rayleigh atmospheric scattering limb shell (fades cleanly BEFORE camera crosses limb radius so UFO never washes out)
-        const rayleighOpacity = alpha * smoothstep01(4.65, 5.45, logScaleMeters);
+        // 3. Rayleigh atmospheric scattering limb shell:
+        //    Suppressed below ~630 km (logAlt <= 5.80) in Capytorio so looking straight down never
+        //    washes blue, then fades smoothly in as the curved orbital horizon enters view!
+        const rayleighOpacity =
+          tangentLockWeight > 0.05 || suppressWoodlandSurfaceLayers
+            ? alpha * smoothstep01(5.80, 6.45, logScaleMeters)
+            : alpha * smoothstep01(4.65, 5.45, logScaleMeters);
         if (this.planetRayleighMesh && this.planetRayleighMat) {
           this.planetRayleighMesh.visible = rayleighOpacity > 0.01;
-          this.planetRayleighMesh.renderOrder = compositeUnderCapytorioClipmap ? -18 : 0;
+          this.planetRayleighMesh.renderOrder = compositeUnderCapytorioClipmap ? -18 : -9;
           if (this.planetRayleighMat.uniforms?.uOpacity) {
             this.planetRayleighMat.uniforms.uOpacity.value = rayleighOpacity;
           }
@@ -5635,30 +5648,14 @@ export class SeamlessUniverseSimulator {
             : lod3Op > 0.18 && logScaleMeters > 2.85;
         }
 
-        // 7. Curved Troposphere / Stratosphere Cloud Deck Patches (skip in software WebGL; clear cleanly before UFO approach)
-        const cloudPatchFade = this.isSoftwareGl
-          ? 0
-          : Math.min(
-              1.0,
-              0.78 *
-                densityMod *
-                alpha *
-                smoothstep01(5.05, 4.55, logScaleMeters) *
-                smoothstep01(3.65, 4.20, logScaleMeters)
-            );
+        // 7. Curved Troposphere / Stratosphere Cloud Deck Patches (disabled so land stays clear from high altitudes)
+        void cloudClear;
         for (let c = 0; c < this.planetCloudPatchMeshes.length; c++) {
           const cMesh = this.planetCloudPatchMeshes[c];
           const cMat = this.planetCloudPatchMats[c];
-          cMesh.visible = cloudPatchFade > 0.01;
-          cMesh.renderOrder = compositeUnderCapytorioClipmap ? -20 + c : 3 + c;
+          cMesh.visible = false;
           if (cMat?.uniforms?.uOpacity) {
-            cMat.uniforms.uOpacity.value = cloudPatchFade * (c === 0 ? 1.0 : 0.68);
-          }
-          if (cMat?.uniforms?.uDetailScale) {
-            cMat.uniforms.uDetailScale.value = detailScale;
-          }
-          if (cMat?.uniforms?.uCloudClear) {
-            cMat.uniforms.uCloudClear.value = cloudClear;
+            cMat.uniforms.uOpacity.value = 0;
           }
         }
       }
@@ -5963,11 +5960,36 @@ export class SeamlessUniverseSimulator {
     };
   }
 
+  public resetCelestialBackdropScale(): void {
+    this.backdropScaleApplied = 1.0;
+    this.celestialBackdropGroup.scale.setScalar(1.0);
+    if (this.celestialStarMat?.uniforms?.uBaseSize) {
+      this.celestialStarMat.uniforms.uBaseSize.value = 66.0;
+    }
+  }
+
+  /**
+   * Scales and centers the deep-sky starfield around the high-altitude surface camera so
+   * pinpoint Milky Way stars sit cleanly behind the curved planet globe in low orbit.
+   */
+  public setCelestialBackdropTransform(scale: number, worldPos: THREE.Vector3): void {
+    const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+    this.backdropScaleApplied = safeScale;
+    this.celestialBackdropGroup.position.copy(worldPos);
+    this.celestialBackdropGroup.scale.setScalar(safeScale);
+    if (this.celestialStarMat?.uniforms?.uBaseSize) {
+      this.celestialStarMat.uniforms.uBaseSize.value = 66.0 * safeScale;
+    }
+  }
+
   public hide() {
     this.rootGroup.visible = false;
     this.rootGroup.matrixWorldAutoUpdate = false;
     this.celestialBackdropGroup.visible = false;
     this.celestialBackdropGroup.matrixWorldAutoUpdate = false;
+    if (this.backdropScaleApplied !== 1.0) {
+      this.resetCelestialBackdropScale();
+    }
   }
 
   public setOrbitTimeScale(scaleId: OrbitTimeScaleId) {
@@ -6373,7 +6395,14 @@ export class SeamlessUniverseSimulator {
     hasRegionalPyramid: boolean;
     hasContinentalPyramid: boolean;
     detailSpanTiles: number;
+    planetSurfaceFocusBlend: number;
+    planetCloudsVisible: boolean;
+    planetRayleighVisible: boolean;
   } {
+    let anyCloudVisible = Boolean(this.planetCloudMesh?.visible);
+    for (let i = 0; i < this.planetCloudPatchMeshes.length; i++) {
+      if (this.planetCloudPatchMeshes[i]?.visible) anyCloudVisible = true;
+    }
     return {
       focusedPlanetId: this.focusedCapytorioPlanetId,
       bakedPlanetCount: this.capytorioPlanetBundles.size,
@@ -6386,6 +6415,9 @@ export class SeamlessUniverseSimulator {
       hasContinentalPyramid:
         this.nauvisContinentalTex !== null && this.nauvisContinentalSpanTiles > 0,
       detailSpanTiles: this.nauvisDetailSpanTiles,
+      planetSurfaceFocusBlend: this.lastPlanetSurfaceFocusBlend,
+      planetCloudsVisible: anyCloudVisible,
+      planetRayleighVisible: Boolean(this.planetRayleighMesh?.visible),
     };
   }
 

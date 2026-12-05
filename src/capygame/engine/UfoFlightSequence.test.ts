@@ -833,6 +833,7 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
   assert.equal(formatUfoAltitudeMeters(1_850), '1.9 km');
   assert.equal(formatUfoAltitudeMeters(14_520), '14.5 km');
   assert.equal(formatUfoAltitudeMeters(185_400), '185 km');
+  assert.equal(formatUfoAltitudeMeters(12_610_000), '12,610 km');
 
   // 2. Camera pose derived directly from LIVE UFO height moves UFO smoothly from center (ground) to lower-center (-18.12 deg, matching space) at high altitude
   const baseObliquePitchRad = (68 * Math.PI) / 180;
@@ -905,6 +906,8 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
     'utf8'
   );
   assert.match(infoPanelSrc, /data-testid="ufo-altitude-readout"/);
+  assert.match(infoPanelSrc, /data-testid="capytorio-view-altitude-readout"/);
+  assert.match(infoPanelSrc, /viewAltitudeMeters/);
   assert.match(infoPanelSrc, /formatUfoAltitudeMeters/);
   const telemetrySrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
@@ -929,7 +932,7 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
 test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and flying in from orbit hands off seamlessly into high-altitude air_flight without jumping to ground', () => {
   // 1. Exact round-trip symmetry between outgoing (air_flight -> orbit) and incoming (orbit -> air_flight) altitude math
   const chaseBaseDist = 11.4;
-  for (const radiusM of [1_800, 7_200, 35_000, 120_000, 210_000]) {
+  for (const radiusM of [1_800, 7_200, 35_000, 210_000, 1_500_000, 10_500_000]) {
     const orbitLog = computeCapytorioOrbitHandoffLogForRadius(
       radiusM,
       chaseBaseDist,
@@ -950,12 +953,35 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
     );
   }
 
-  // Descending across the 234 km orbital boundary hands off into high-altitude air_flight (~227 km), NEVER ground (~26 m)
-  const boundaryDist = computeCapytorioAirFlightDistForOrbitLog(5.369);
+  // Descending across the unified ~11,180 km orbital boundary hands off into high-altitude low-orbit air_flight (~10,840 km), NEVER ground (~26 m)
+  assert.ok(
+    UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG < UFO_ORBIT_TARGET_LOG_METERS,
+    'Low-orbit handoff ceiling must sit cleanly below orbital parking target (7.10) so planet transfers stay in orbit'
+  );
+  const boundaryDist = computeCapytorioAirFlightDistForOrbitLog(UFO_CAPYTORIO_ORBITAL_SURFACE_MAX_LOG - 0.002);
   const boundaryAltM = boundaryDist * 26.0;
   assert.ok(
-    boundaryAltM >= 210_000 && boundaryAltM <= 234_000,
-    `Orbit entry handoff must begin in high-altitude air_flight (~220..234 km), got ${boundaryAltM.toFixed(1)}m`
+    boundaryAltM >= 10_200_000 && boundaryAltM <= 11_200_000,
+    `Orbit entry handoff must begin in high-altitude low-orbit air_flight (~10,200..11,200 km), got ${boundaryAltM.toFixed(1)}m`
+  );
+
+  // Foreground UFO remains strictly locked ahead of lens at orbital chase framing even at 11,180 km low orbit
+  const highOrbitPose = computeCameraPoseForUfoAltitude(
+    11_180_000,
+    0.72,
+    createAirFlightCameraPoseScratch()
+  );
+  assert.ok(
+    highOrbitPose.camGap >= 21.8 && highOrbitPose.camGap <= 22.4,
+    `Expected foreground UFO ~22m ahead of lens in low orbit, got ${highOrbitPose.camGap}`
+  );
+  assert.ok(
+    highOrbitPose.ufoScreenDrop <= -7.1 && highOrbitPose.ufoScreenDrop >= -7.3,
+    `Expected foreground UFO drop -7.2m in low orbit, got ${highOrbitPose.ufoScreenDrop}`
+  );
+  assert.ok(
+    Math.abs(highOrbitPose.pitchRad - 1.54) < 0.005,
+    `Expected overhead 1.54 rad pitch in low orbit, got ${highOrbitPose.pitchRad}`
   );
 
   // 2. beginAirFlightFromOrbit preserves high altitude and horizontal anchor without resetting to ground
@@ -990,7 +1016,8 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
     'utf8'
   );
   assert.match(simSrc, /compositeUnderCapytorioClipmap/);
-  assert.match(simSrc, /planetGlobeMesh\.renderOrder\s*=\s*compositeUnderCapytorioClipmap\s*\?\s*-25\s*:\s*0/);
+  assert.match(simSrc, /stars\.renderOrder\s*=\s*-40/);
+  assert.match(simSrc, /planetGlobeMesh\.renderOrder\s*=\s*compositeUnderCapytorioClipmap\s*\?\s*-25\s*:\s*-10/);
 
   const vesselSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/engine/ChronoVesselRig.ts'),
@@ -1004,6 +1031,11 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
     path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
     'utf8'
   );
+  assert.match(managerSrc, /private isCapytorioOrbitAlignedForAirHandoff\(/);
+  assert.match(managerSrc, /const maxOrbitPitchCap =\s*solarMapBlend > 0\.05 \|\| isCapytorioSurfaceFlight\s*\?\s*1\.54\s*:\s*1\.18/);
+  assert.match(managerSrc, /const capytorioSaucerLevelBlend =/);
+  assert.match(managerSrc, /const planetFocalZ = state\.airPosZ \+ liveCamPose\.lookTargetOffsetZ \* orbitFocalBlend/);
+  assert.match(managerSrc, /this\.capytorioAutoLandAirDiveActive = true/);
   assert.match(managerSrc, /private enterAirFlightFromOrbit\(/);
   assert.match(managerSrc, /this\.enterAirFlightFromOrbit\(nextLog,\s*activeVelocity\)/);
   assert.match(managerSrc, /this\.enterAirFlightFromOrbit\(nextLog,\s*glideVel\)/);
@@ -1068,10 +1100,10 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   assert.ok(speedMid > speedGround * 3.0, `Mid zoom walk speed should be >3x ground, got ${speedMid.toFixed(1)}`);
   assert.ok(speedHigh > speedMid * 1.8, `High zoom walk speed should be faster than mid zoom, got ${speedHigh.toFixed(1)}`);
 
-  // 4. Walking zoom-out reaches Low Earth Orbit (~260 km) cleanly and NEVER jumps to orbit
+  // 4. Walking zoom-out reaches full low-orbit globe view (~12,610 km) cleanly and NEVER jumps to orbit
   assert.ok(
-    CAPYTORIO_WALK_MAX_ZOOM_DIST >= 9_000,
-    `On-foot Capytorio zoom ceiling must reach Low Earth Orbit (>= 9000), got ${CAPYTORIO_WALK_MAX_ZOOM_DIST}`
+    CAPYTORIO_WALK_MAX_ZOOM_DIST >= 400_000,
+    `On-foot Capytorio zoom ceiling must reach full low-orbit globe framing (>= 400,000), got ${CAPYTORIO_WALK_MAX_ZOOM_DIST}`
   );
   let walkDist = 1.0;
   for (let i = 0; i < 40; i++) {

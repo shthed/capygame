@@ -45,13 +45,26 @@ import { useLiveTelemetry, type LiveTelemetryStore } from './TelemetryReadout';
 
 const UfoInlineAltitudeLive: React.FC<{ store: LiveTelemetryStore }> = React.memo(({ store }) => {
   const telemetry = useLiveTelemetry(store);
-  if (telemetry.ufoFlightPhase !== 'air_flight') return null;
+  if (telemetry.ufoFlightPhase === 'air_flight') {
+    return (
+      <span
+        data-testid="ufo-altitude-readout"
+        className="text-[#7dd3fc] font-semibold shrink-0 whitespace-nowrap"
+      >
+        · {formatUfoAltitudeMeters(telemetry.ufoAltitudeMeters ?? 0)}
+      </span>
+    );
+  }
+  if (typeof telemetry.viewAltitudeMeters !== 'number' || !Number.isFinite(telemetry.viewAltitudeMeters)) {
+    return null;
+  }
   return (
     <span
-      data-testid="ufo-altitude-readout"
-      className="text-[#7dd3fc] font-semibold shrink-0 whitespace-nowrap"
+      data-testid="capytorio-view-altitude-readout"
+      className="text-[#94a3b8] font-medium shrink-0 whitespace-nowrap"
+      title="Current camera view altitude"
     >
-      · {formatUfoAltitudeMeters(telemetry.ufoAltitudeMeters ?? 0)}
+      · {formatUfoAltitudeMeters(telemetry.viewAltitudeMeters)}
     </span>
   );
 });
