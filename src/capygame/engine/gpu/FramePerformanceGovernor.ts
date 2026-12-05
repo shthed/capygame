@@ -981,6 +981,15 @@ export class PerformanceLogTracker {
   public maxFpsLimit = 60;
   public activeGovernorTier = 0;
   public disabledFeatures: string[] = [];
+  private simUpsActive = false;
+  private liveUps = 60;
+  private avgUps = 60;
+  private targetUps = 60;
+  private avgSimTickMs = 0;
+  private upsBudgetThrottled = false;
+  private sleepingMachinesPct = 0;
+  private activeBeltLines = 0;
+  private backgroundPlanetsOffThread = 0;
   private readonly frameRecordResult = { isLagDrop: false, shouldReduceLoad: false };
 
   constructor(startTimeMs: number = Date.now()) {
@@ -988,6 +997,28 @@ export class PerformanceLogTracker {
     this.fpsHistory.fill(60);
     this.msHistory.fill(16.67);
     this.workMsHistory.fill(4.0);
+  }
+
+  public setSimulationUpsTelemetry(
+    active: boolean,
+    liveUps: number = 60,
+    avgUps: number = 60,
+    targetUps: number = 60,
+    avgSimTickMs: number = 0,
+    budgetThrottled: boolean = false,
+    sleepingMachinesPct: number = 0,
+    activeBeltLines: number = 0,
+    backgroundPlanetsOffThread: number = 0
+  ): void {
+    this.simUpsActive = active;
+    this.liveUps = Math.max(0, Math.round(liveUps));
+    this.avgUps = Math.max(0, Math.round(avgUps));
+    this.targetUps = Math.max(15, Math.round(targetUps));
+    this.avgSimTickMs = Math.max(0, Math.round(avgSimTickMs * 100) / 100);
+    this.upsBudgetThrottled = budgetThrottled;
+    this.sleepingMachinesPct = Math.max(0, Math.min(100, Math.round(sleepingMachinesPct)));
+    this.activeBeltLines = Math.max(0, Math.round(activeBeltLines));
+    this.backgroundPlanetsOffThread = Math.max(0, Math.round(backgroundPlanetsOffThread));
   }
 
   public getEffectiveTargetFps(): number {
@@ -1266,6 +1297,15 @@ export class PerformanceLogTracker {
       activeGovernorTier: this.activeGovernorTier,
       disabledFeatures: this.disabledFeatures.slice(),
       entries: this.entries.slice(),
+      simUpsActive: this.simUpsActive,
+      liveUps: this.liveUps,
+      avgUps: this.avgUps,
+      targetUps: this.targetUps,
+      avgSimTickMs: this.avgSimTickMs,
+      upsBudgetThrottled: this.upsBudgetThrottled,
+      sleepingMachinesPct: this.sleepingMachinesPct,
+      activeBeltLines: this.activeBeltLines,
+      backgroundPlanetsOffThread: this.backgroundPlanetsOffThread,
     };
   }
 }

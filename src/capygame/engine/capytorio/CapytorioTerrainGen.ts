@@ -547,6 +547,8 @@ const CHUNK_TILES = CHUNK_SIZE * CHUNK_SIZE;
 const MAX_CACHED_FULL_CHUNKS = 384;
 const MAX_CACHED_OVERVIEW_CHUNKS = 128;
 
+const EMPTY_SPAWNER_COORDS = new Int16Array(0);
+
 interface CachedNauvisChunk {
   cx: number;
   cy: number;
@@ -556,6 +558,8 @@ interface CachedNauvisChunk {
   treeStyle: Uint8Array;
   treeOffX: Int8Array;
   treeOffZ: Int8Array;
+  /** Packed [gx0, gz0, gx1, gz1, ...] of authentic Factorio biter/spitter spawners in this chunk. */
+  spawnerCoords: Int16Array;
 }
 
 interface CompiledWorldKernel {
@@ -631,8 +635,12 @@ function buildFactorioMgsFromConfig(
         size: cfg.resources.uranium_ore.size,
         richness: cfg.resources.uranium_ore.richness,
       },
-      // Peaceful Capytorio frontier: keep Nauvis biters/rocks/cliffs off while preserving authentic Nauvis terrain, ores, and trees
-      'enemy-base': { frequency: 1, size: 0 },
+      // Authentic Factorio Nauvis enemy-base autoplace drives Meadow Sausage Dog Kennel placement
+      // strictly outside the Factorio starting area; keep decorative rocks & cliffs off.
+      'enemy-base': {
+        frequency: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? (cfg.sausageDogKennelFrequency ?? 1) : 1,
+        size: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? 1 : 0,
+      },
       rocks: { frequency: 1, size: 0 },
       nauvis_cliff: { frequency: 1, size: 0 },
     },
@@ -666,6 +674,7 @@ function serializeCapytorioMapGenKey(
     quantizeMapGenFloat(cfg.auxBias),
     quantizeMapGenFloat(cfg.treesFrequency),
     quantizeMapGenFloat(cfg.treesSize),
+    quantizeMapGenFloat(cfg.sausageDogKennelFrequency ?? 1),
   ];
   for (let i = 0; i < FACTORIO_RESOURCE_IDS.length; i++) {
     const ctrl = cfg.resources[FACTORIO_RESOURCE_IDS[i]];
@@ -877,6 +886,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   }
 
   const placed = sampled.placed;
+  let spawnerCoordsTemp: number[] | null = null;
 
   for (let i = 0; i < placed.length; i++) {
     const entry = placed[i];
@@ -917,6 +927,14 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
         treeOffX[idx] = Math.round(ox * 128);
         treeOffZ[idx] = Math.round(oz * 128);
       }
+    } else if (
+      ent.kind === 'enemy' &&
+      (ent.name === 'biter-spawner' || ent.name === 'spitter-spawner')
+    ) {
+      if (tx >= -32760 && tx <= 32760 && ty >= -32760 && ty <= 32760) {
+        if (!spawnerCoordsTemp) spawnerCoordsTemp = [];
+        spawnerCoordsTemp.push(tx, ty);
+      }
     }
   }
 
@@ -929,6 +947,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     treeStyle,
     treeOffX,
     treeOffZ,
+    spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
   };
 
   k.fullChunks.set(key, chunk);
@@ -952,6 +971,20 @@ export interface CapytorioGameplayChunkPayload {
   readonly treeStyle: Uint8Array;
   readonly treeOffX: Int8Array;
   readonly treeOffZ: Int8Array;
+  readonly spawnerCoords?: Int16Array;
+}
+
+/**
+ * Returns packed `[gx0, gz0, gx1, gz1, ...]` coordinates of authentic Factorio `enemy-base`
+ * (`biter-spawner` / `spitter-spawner`) nests in chunk `(cx, cy)` on Nauvis.
+ * Zero-allocation: returns the chunk's cached `Int16Array` directly.
+ */
+export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int16Array {
+  const k = activeKernel;
+  if (k.planetId !== 'nauvis' || (k.config.sausageDogKennelFrequency ?? 1) <= 0) {
+    return EMPTY_SPAWNER_COORDS;
+  }
+  return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).spawnerCoords;
 }
 
 /**
@@ -1005,6 +1038,7 @@ export function injectPrebakedCapytorioGameplayChunk(
     treeStyle: payload.treeStyle,
     treeOffX: payload.treeOffX,
     treeOffZ: payload.treeOffZ,
+    spawnerCoords: payload.spawnerCoords ?? EMPTY_SPAWNER_COORDS,
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -1036,6 +1070,7 @@ export function bakeCapytorioGameplayChunkForWorker(
     treeStyle: new Uint8Array(chunk.treeStyle),
     treeOffX: new Int8Array(chunk.treeOffX),
     treeOffZ: new Int8Array(chunk.treeOffZ),
+    spawnerCoords: new Int16Array(chunk.spawnerCoords),
   };
 }
 

@@ -4431,8 +4431,15 @@ export class CapytorioPlayController {
       ) <= 4.5;
     profSubEnd('capy_hero_camera');
     if (this.host.capytorioUniverse) {
-      // UniverseManager records capy_sim_active / capy_sim_background itself
-      this.host.capytorioUniverse.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
+      // Decoupled fixed-60-UPS time-budgeted simulation (smoothly lowers UPS under heavy load to protect 60 FPS)
+      this.host.capytorioUniverse.upsScheduler.setDisplayFpsTarget(
+        this.host.performanceLog.getEffectiveTargetFps()
+      );
+      this.host.capytorioUniverse.stepFixedUps(
+        dt,
+        activeTutorialSimSpeed,
+        this.host.capytorioStepCallbacks
+      );
     } else {
       profSubStart('capy_sim_active');
       this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
@@ -4562,13 +4569,14 @@ export class CapytorioPlayController {
       }
 
       for (let pass = 0; pass < 3; pass++) {
+        let anyPush = false;
         if (engine) {
           const heroGx = worldToCapytorioGridX(wx);
           const heroGz = worldToCapytorioGridZ(wz);
           this.host.nearbySolidMachinesScratch.length = 0;
 
-          for (let dx = -3; dx <= 3; dx++) {
-            for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let dz = -2; dz <= 2; dz++) {
               const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
               if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
               if (engine.isGateOpen(m)) continue;
@@ -4607,6 +4615,7 @@ export class CapytorioPlayController {
               ) {
                 wx = this.host.collisionPushScratch.x;
                 wz = this.host.collisionPushScratch.z;
+                anyPush = true;
               }
             }
           }
@@ -4621,10 +4630,12 @@ export class CapytorioPlayController {
           if (engine.resolveStandingTreePush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
             lx = this.host.collisionPushScratch.x;
             lz = this.host.collisionPushScratch.z;
+            anyPush = true;
           }
           if (engine.resolveKennelPush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
             lx = this.host.collisionPushScratch.x;
             lz = this.host.collisionPushScratch.z;
+            anyPush = true;
           }
           if (
             engine.resolveSausageDogPush(
@@ -4639,6 +4650,7 @@ export class CapytorioPlayController {
           ) {
             lx = this.host.collisionPushScratch.x;
             lz = this.host.collisionPushScratch.z;
+            anyPush = true;
           }
           if (
             engine.resolveFallenTreePush(
@@ -4652,6 +4664,7 @@ export class CapytorioPlayController {
           ) {
             lx = this.host.collisionPushScratch.x;
             lz = this.host.collisionPushScratch.z;
+            anyPush = true;
           }
           wx = originX + lx;
           wz = originZ + lz;
@@ -4671,8 +4684,10 @@ export class CapytorioPlayController {
           ) {
             wx = this.host.collisionPushScratch.x;
             wz = this.host.collisionPushScratch.z;
+            anyPush = true;
           }
         }
+        if (!anyPush) break;
       }
     }
 

@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.63.0] - 2026-12-04
+
+- Decoupled Capytorio factory simulation (fixed 60 UPS with an adaptive frame-yield scheduler and off-thread background planet worker) from 60 FPS rendering so megabases stay visually smooth while reporting live FPS, UPS, tick time, sleeping entity share, and belt transport lines in the HUD and Performance Log. *(Est. ~3d by hand / ~50m AI)*
+- Accelerated factory and physics simulation with Factorio-style entity sleep/wake activation, contiguous zero-splice belt transport lines, packed numeric tile occupancy lookups, `SpatialHashGrid2D` broadphases for spilled items, Sausage Dogs, Kennels, and Forest static circle/OBB colliders, and early-exit hero collision passes. *(Est. ~2.5d by hand / ~45m AI)*
+- Updated Meadow Sausage Dog Kennels to spawn strictly at authentic Factorio Nauvis `enemy-base` (`biter-spawner` / `spitter-spawner`) nest locations outside the starting area and gated raids behind an expanding active-factory pollution cloud so passive early layouts stay peaceful until real industrial emissions reach a Kennel. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.62.0] - 2026-12-04
 
 - Offloaded four major CPU-heavy main-thread workloads to Web Workers with zero-copy transferable buffers and automatic synchronous fallbacks: Capytorio gameplay `32x32` chunk prefetch and WorldGen Drawer previews on the existing WASM SIMD terrain worker, procedural PBR normal/ORM/albedo baking with instant placeholder textures and in-place GPU uploads, periodic factory autosave JSON serialization and IndexedDB staging (`capy_game_factory_idb_v1`) while preserving multi-tab ownership and synchronous unload durability, and double-buffered Sausage Dog PBD spine and dog-vs-dog collision physics during busy raids. *(Est. ~3d by hand / ~45m AI)*

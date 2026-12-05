@@ -6539,6 +6539,21 @@ export const CapyGameView: React.FC = () => {
                 {perfLog.liveFps}
                 <span className="hidden sm:inline"> FPS</span>
               </span>
+              {perfLog.simUpsActive && (
+                <span
+                  data-testid="hud-live-ups"
+                  className={`pl-1 border-l border-white/15 ${
+                    (perfLog.liveUps ?? 60) >= 55
+                      ? 'text-cyan-300'
+                      : (perfLog.liveUps ?? 60) >= 35
+                        ? 'text-amber-300'
+                        : 'text-rose-300'
+                  }`}
+                >
+                  {perfLog.liveUps ?? 60}
+                  <span className="hidden sm:inline"> UPS</span>
+                </span>
+              )}
               {perfLog.alertCount > 0 && (
                 <span
                   data-testid="fps-alert-count-badge"

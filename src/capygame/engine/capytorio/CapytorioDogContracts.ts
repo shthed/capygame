@@ -126,6 +126,12 @@ export interface CapytorioDogStepContext {
   heroRadius?: number;
   heroInVehicle: boolean;
   factoryActivityScore: number;
+  /** Net cumulative active factory pollution/emission units (0 when only passive belts/chests exist). */
+  pollutionUnits?: number;
+  /** Current radial pollution/scent reach in tiles from (0, 0). */
+  pollutionRadiusTiles?: number;
+  /** Returns packed `[gx0, gz0, ...]` Factorio `enemy-base` spawner tile coordinates inside 32x32 chunk `(cx, cy)`. */
+  sampleFactorioBiterSpawnersInChunk?: (cx: number, cy: number) => Int16Array;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidForDogs: (gx: number, gz: number) => boolean;
   resolveSolidMachinePush?: (lx: number, lz: number, radius: number, out: CirclePushScratch) => boolean;

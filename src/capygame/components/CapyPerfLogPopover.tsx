@@ -102,6 +102,40 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
       </div>
     </div>
 
+    {perfLog.simUpsActive && (
+      <div
+        data-testid="perf-ups-summary"
+        className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums bg-zinc-900/90 p-2 rounded-lg border border-cyan-400/20"
+      >
+        <div>
+          <span className="text-zinc-500 block">SIM UPS</span>
+          <span
+            className={
+              (perfLog.liveUps ?? 60) >= 55
+                ? 'text-emerald-300 font-semibold'
+                : (perfLog.liveUps ?? 60) >= 35
+                  ? 'text-amber-300 font-semibold'
+                  : 'text-rose-300 font-semibold'
+            }
+          >
+            {perfLog.liveUps ?? 60} / {perfLog.avgUps ?? 60}
+          </span>
+        </div>
+        <div>
+          <span className="text-zinc-500 block">TICK / SLEEP</span>
+          <span className="text-cyan-200">
+            {(perfLog.avgSimTickMs ?? 0).toFixed(1)}ms · {perfLog.sleepingMachinesPct ?? 0}%
+          </span>
+        </div>
+        <div>
+          <span className="text-zinc-500 block">LINES / BG</span>
+          <span className="text-zinc-200">
+            {perfLog.activeBeltLines ?? 0}L · {perfLog.backgroundPlanetsOffThread ?? 0}W
+          </span>
+        </div>
+      </div>
+    )}
+
     {perfLog.disabledFeatures.length > 0 && (
       <div className="px-2 py-1 rounded-lg bg-amber-950/50 border border-amber-400/35 text-amber-200 text-[10px] font-mono">
         Auto-Opt Tier {perfLog.activeGovernorTier} ({perfLog.fpsTarget} FPS target):{' '}

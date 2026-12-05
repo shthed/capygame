@@ -21,6 +21,7 @@ import {
   resolveCircleRotatedBox2D,
   type RotatedBoxCollisionResult,
 } from './ColliderMath';
+import { SpatialHashGrid2D } from '../SpatialHashGrid2D';
 
 // Reusable zero-allocation result structs for character CCD stepping
 const _charStepOut: CharacterStepResult = {
@@ -67,6 +68,10 @@ export class PhysicsWorldBridge {
 
   private staticCircles: StaticCircleColliderSpec[] = [];
   private staticBoxes: StaticBoxColliderSpec[] = [];
+  private readonly staticCircleGrid = new SpatialHashGrid2D(8.0);
+  private readonly staticBoxGrid = new SpatialHashGrid2D(8.0);
+  private readonly queryCircleIdsScratch: number[] = [];
+  private readonly queryBoxIdsScratch: number[] = [];
 
   public readonly fluidSolver = new ShallowWaterFluidSolver();
   public readonly softBodySolver = new XpbdSoftBodySolver();
@@ -220,6 +225,27 @@ export class PhysicsWorldBridge {
   ): void {
     this.staticCircles = circles;
     this.staticBoxes = boxes;
+    this.staticCircleGrid.clear();
+    for (let i = 0; i < circles.length; i++) {
+      const c = circles[i];
+      this.staticCircleGrid.insertAabb(
+        i,
+        c.wx - c.radius,
+        c.wz - c.radius,
+        c.wx + c.radius,
+        c.wz + c.radius
+      );
+    }
+    this.staticBoxGrid.clear();
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const rotY = b.rotY ?? 0;
+      const absCos = Math.abs(Math.cos(rotY));
+      const absSin = Math.abs(Math.sin(rotY));
+      const ax = b.halfX * absCos + b.halfZ * absSin;
+      const az = b.halfX * absSin + b.halfZ * absCos;
+      this.staticBoxGrid.insertAabb(i, b.wx - ax, b.wz - az, b.wx + ax, b.wz + az);
+    }
     this.softBodySolver.syncPads(softPads);
     this.staticColliderCount = circles.length + boxes.length + CONTIGUOUS_BRIDGES.length + 1;
 
@@ -399,57 +425,76 @@ export class PhysicsWorldBridge {
       );
     }
 
+    const qPad = input.radius + 0.5;
     for (let sub = 0; sub < ccdSubsteps; sub++) {
       wx += (input.desiredMoveVx + vx) * subDt;
       wz += (input.desiredMoveVz + vz) * subDt;
 
-      // Exact Analytic Circle & Yaw-Rotated OBB Non-Clipping Projection
-      for (let i = 0; i < this.staticCircles.length; i++) {
-        const ob = this.staticCircles[i];
-        const rx = wx - ob.wx;
-        const rz = wz - ob.wz;
-        const dist = Math.hypot(rx, rz);
-        const minSep = input.radius + ob.radius;
-        if (dist < minSep) {
-          const safeDist = dist > 1e-4 ? dist : 1.0;
-          const nx = dist > 1e-4 ? rx / safeDist : 1.0;
-          const nz = dist > 1e-4 ? rz / safeDist : 0.0;
-          wx = ob.wx + nx * minSep;
-          wz = ob.wz + nz * minSep;
-          const vDot = vx * nx + vz * nz;
-          if (vDot < 0) {
-            vx -= vDot * nx;
-            vz -= vDot * nz;
-          }
-          if (ob.kind === 'tree' && !_charStepOut.hitTreeId) {
-            _charStepOut.hitTreeId = ob.id;
-            _charStepOut.hitNormalX = -nx;
-            _charStepOut.hitNormalZ = -nz;
+      // Exact Analytic Circle & Yaw-Rotated OBB Non-Clipping Projection via SpatialHashGrid2D broadphase
+      if (this.staticCircles.length > 0) {
+        const hitCount = this.staticCircleGrid.queryRectInto(
+          wx - qPad,
+          wz - qPad,
+          wx + qPad,
+          wz + qPad,
+          this.queryCircleIdsScratch
+        );
+        for (let ci = 0; ci < hitCount; ci++) {
+          const ob = this.staticCircles[this.queryCircleIdsScratch[ci]];
+          const rx = wx - ob.wx;
+          const rz = wz - ob.wz;
+          const dist = Math.hypot(rx, rz);
+          const minSep = input.radius + ob.radius;
+          if (dist < minSep) {
+            const safeDist = dist > 1e-4 ? dist : 1.0;
+            const nx = dist > 1e-4 ? rx / safeDist : 1.0;
+            const nz = dist > 1e-4 ? rz / safeDist : 0.0;
+            wx = ob.wx + nx * minSep;
+            wz = ob.wz + nz * minSep;
+            const vDot = vx * nx + vz * nz;
+            if (vDot < 0) {
+              vx -= vDot * nx;
+              vz -= vDot * nz;
+            }
+            if (ob.kind === 'tree' && !_charStepOut.hitTreeId) {
+              _charStepOut.hitTreeId = ob.id;
+              _charStepOut.hitNormalX = -nx;
+              _charStepOut.hitNormalZ = -nz;
+            }
           }
         }
       }
 
-      for (let i = 0; i < this.staticBoxes.length; i++) {
-        const bx = this.staticBoxes[i];
-        if (wy > bx.wy + bx.halfY + 0.15) continue;
-        const hit = resolveCircleRotatedBox2D(
-          wx,
-          wz,
-          input.radius,
-          bx.wx,
-          bx.wz,
-          bx.halfX,
-          bx.halfZ,
-          bx.rotY ?? 0,
-          _obbScratch
+      if (this.staticBoxes.length > 0) {
+        const boxCount = this.staticBoxGrid.queryRectInto(
+          wx - qPad,
+          wz - qPad,
+          wx + qPad,
+          wz + qPad,
+          this.queryBoxIdsScratch
         );
-        if (hit.collided) {
-          wx = hit.wx;
-          wz = hit.wz;
-          const vDot = vx * hit.nx + vz * hit.nz;
-          if (vDot < 0) {
-            vx -= vDot * hit.nx;
-            vz -= vDot * hit.nz;
+        for (let bi = 0; bi < boxCount; bi++) {
+          const bx = this.staticBoxes[this.queryBoxIdsScratch[bi]];
+          if (wy > bx.wy + bx.halfY + 0.15) continue;
+          const hit = resolveCircleRotatedBox2D(
+            wx,
+            wz,
+            input.radius,
+            bx.wx,
+            bx.wz,
+            bx.halfX,
+            bx.halfZ,
+            bx.rotY ?? 0,
+            _obbScratch
+          );
+          if (hit.collided) {
+            wx = hit.wx;
+            wz = hit.wz;
+            const vDot = vx * hit.nx + vz * hit.nz;
+            if (vDot < 0) {
+              vx -= vDot * hit.nx;
+              vz -= vDot * hit.nz;
+            }
           }
         }
       }

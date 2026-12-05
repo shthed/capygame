@@ -1134,15 +1134,49 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     if (this.actionCooldown > 0) return false;
 
-    // Place temporary furnace near hero on clear 2x2 dry ground
+    // Place temporary furnace near hero on clear dry ground without overlapping planned Coal Power tiles
+    const fw = furnaceTool === 'electric_furnace' ? 3 : 2;
+    const overlapsPlan = (tx: number, tz: number): boolean => {
+      if (!this.plan) return false;
+      for (let pi = this.phaseIndex; pi < this.plan.phases.length; pi++) {
+        const actions = this.plan.phases[pi].actions;
+        const startAi = pi === this.phaseIndex ? this.actionIndex : 0;
+        for (let ai = startAi; ai < actions.length; ai++) {
+          const act = actions[ai];
+          if (act.kind === 'place_machine') {
+            if (tx < act.gx + 3 && tx + fw > act.gx && tz < act.gz + 3 && tz + fw > act.gz) {
+              return true;
+            }
+          } else if (act.kind === 'drag_pipe_line' || act.kind === 'drag_belt_line') {
+            for (let k = 0; k < act.path.length; k++) {
+              const pt = act.path[k];
+              if (tx <= pt.gx && pt.gx < tx + fw && tz <= pt.gz && pt.gz < tz + fw) {
+                return true;
+              }
+            }
+          } else if (act.kind === 'place_pole_relay') {
+            for (let k = 0; k < act.poles.length; k++) {
+              const pt = act.poles[k];
+              if (tx <= pt.gx && pt.gx < tx + fw && tz <= pt.gz && pt.gz < tz + fw) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    };
     const hero = this.getHeroGridTile();
     let placed: GridCoord | null = null;
-    for (let r = 1; r <= 8 && !placed; r++) {
+    for (let r = 1; r <= 10 && !placed; r++) {
       for (let dx = -r; dx <= r && !placed; dx++) {
         for (let dz = -r; dz <= r && !placed; dz++) {
           const gx = hero.gx + dx;
           const gz = hero.gz + dz;
-          if (this.engine.canFootprintFit(gx, gz, 2, 2, undefined, false, false)) {
+          if (
+            !overlapsPlan(gx, gz) &&
+            this.engine.canFootprintFit(gx, gz, fw, fw, undefined, false, false)
+          ) {
             const res = this.engine.placeMachine(furnaceTool, gx, gz, 0);
             if (res.ok) {
               placed = { gx, gz };

@@ -201,6 +201,16 @@ export interface PerformanceLogSnapshot {
   activeGovernorTier: number;
   disabledFeatures: string[];
   entries: PerformanceLogEntry[];
+  /** True when Capytorio fixed-60-UPS simulation clock is active. */
+  simUpsActive?: boolean;
+  liveUps?: number;
+  avgUps?: number;
+  targetUps?: number;
+  avgSimTickMs?: number;
+  upsBudgetThrottled?: boolean;
+  sleepingMachinesPct?: number;
+  activeBeltLines?: number;
+  backgroundPlanetsOffThread?: number;
 }
 
 export interface GpuEngineTelemetry {

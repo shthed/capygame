@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.62.0';
+      : '1.63.0';
   } catch {
-    return '1.62.0';
+    return '1.63.0';
   }
 })();
 
@@ -101,6 +101,28 @@ export default defineConfig(({ command }) => {
   plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin()],
   worker: {
     format: 'es',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (
+            norm.includes('/src/capygame/engine/capytorio/spaceAgeNoiseData') ||
+            norm.includes('/src/capygame/engine/capytorio/FactorioPreview') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioTerrainGen') ||
+            norm.includes('/src/capygame/engine/capytorio/FactorioMapExchangeCodec')
+          ) {
+            return 'worker-capytorio-mapgen';
+          }
+          if (
+            norm.includes('/src/capygame/engine/CapytorioData') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioLuaCatalog')
+          ) {
+            return 'worker-capytorio-catalog';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   build: {
     rollupOptions: {
@@ -134,6 +156,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/config/ProceduralGameConfig.ts') ||
             norm.includes('/src/capygame/config/appVersion.ts') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath.ts') ||
+            norm.includes('/src/capygame/engine/SpatialHashGrid2D.ts') ||
             norm.includes('/src/capygame/engine/UfoFlightSequence.ts') ||
             norm.includes('/src/capygame/engine/OrbitalFlightPhysics.ts') ||
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
@@ -243,7 +266,11 @@ export default defineConfig(({ command }) => {
             ) {
               return 'feature-capytorio-tutorial';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioPlayController.ts')) {
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioPlayController.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioUpsScheduler.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioBackgroundSimBridge.ts')
+            ) {
               return 'feature-capytorio-controller';
             }
             if (

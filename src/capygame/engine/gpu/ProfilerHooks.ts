@@ -64,8 +64,13 @@ export type ProfilerCounterId = (typeof PROFILER_COUNTER_DEFS)[number]['id'];
 
 export const PROFILER_GAUGE_DEFS = [
   { id: 'machines', label: 'Machines' },
+  { id: 'awake_machines', label: 'Awake Machines' },
+  { id: 'sleeping_machines', label: 'Sleeping Machines' },
+  { id: 'belt_lines', label: 'Belt Transport Lines' },
   { id: 'belt_items_drawn', label: 'Belt Items Drawn' },
   { id: 'surfaces', label: 'Surfaces' },
+  { id: 'ups', label: 'Live UPS' },
+  { id: 'pollution_radius', label: 'Pollution Reach (tiles)' },
 ] as const;
 
 export type ProfilerGaugeId = (typeof PROFILER_GAUGE_DEFS)[number]['id'];

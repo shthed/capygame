@@ -3910,7 +3910,7 @@ export class PlayStyleManager {
         }
         this.syncCapytorioConfigMultipliers();
         if (this.capytorioUniverse) {
-          this.capytorioUniverse.step(dt, this.capytorioStepCallbacks);
+          this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
         } else {
           this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
         }
@@ -4849,7 +4849,7 @@ export class PlayStyleManager {
       if (this.capytorioEngine) {
         this.syncCapytorioConfigMultipliers();
         if (this.capytorioUniverse) {
-          this.capytorioUniverse.step(dt, this.capytorioStepCallbacks);
+          this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
         } else {
           this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
         }
@@ -7741,6 +7741,11 @@ export class PlayStyleManager {
     lines.push('--- PERFORMANCE SUMMARY ---');
     lines.push(`Target: ${perf.fpsTarget} FPS | Max Cap: ${capLabel} | Auto GPU Optimizer: ${perf.autoOptimizerEnabled ? `ON Tier ${perf.activeGovernorTier}` : 'OFF'}`);
     lines.push(`FPS: Live ${perf.liveFps} | Avg ${perf.avgFps} | Min ${perf.minFps} | Dropped Frames ${perf.droppedFramesCount}`);
+    if (perf.simUpsActive) {
+      lines.push(
+        `Sim UPS: Live ${perf.liveUps ?? 60} | Avg ${perf.avgUps ?? 60} / Target ${perf.targetUps ?? 60} | Avg Tick ${(perf.avgSimTickMs ?? 0).toFixed(2)}ms${perf.upsBudgetThrottled ? ' [BUDGET THROTTLED]' : ''} | Sleeping ${perf.sleepingMachinesPct ?? 0}% | Belt Lines ${perf.activeBeltLines ?? 0} | Off-Thread Planets ${perf.backgroundPlanetsOffThread ?? 0}`
+      );
+    }
     lines.push(`Frame Time: Avg ${perf.avgFrameMs}ms | P95 ${perf.p95FrameMs}ms | Max Spike ${perf.maxFrameMs}ms`);
     lines.push(`Active GPU Reductions: ${disabledStr}`);
     lines.push(`Alerts: ${perf.alertCount} | Last: ${perf.lastAlertSummary ?? 'None'}`);
@@ -11126,6 +11131,23 @@ export class PlayStyleManager {
           : 'Monitoring Only';
 
     this.profiler.startPhase('telemetry_hud');
+    if (this.currentMode === 'capytorio' && this.capytorioUniverse && this.capytorioEngine) {
+      const upsTel = this.capytorioUniverse.getUpsTelemetry();
+      const effStats = this.capytorioEngine.getSimulationEfficiencyStats();
+      this.performanceLog.setSimulationUpsTelemetry(
+        true,
+        upsTel.liveUps,
+        upsTel.avgUps,
+        upsTel.targetUps,
+        upsTel.avgTickMs,
+        upsTel.budgetThrottled,
+        effStats.sleepingPct,
+        effStats.awakeBeltLines,
+        this.capytorioUniverse.getOffThreadBackgroundSurfaceCount()
+      );
+    } else {
+      this.performanceLog.setSimulationUpsTelemetry(false, 60, 60, 60, 0, false, 0, 0, 0);
+    }
     const res = this.performanceLog.recordFrame(
       workMs,
       intervalMs,
@@ -16700,6 +16722,7 @@ export class PlayStyleManager {
     ProgressionService.flushPendingSave();
     AudioService.dispose();
     this.physicsBridge?.dispose();
+    this.capytorioUniverse?.dispose();
     this.cosmicBuilder?.dispose();
     this.seamlessUniverse?.dispose();
     this.chronoVessel?.dispose();

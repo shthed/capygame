@@ -42,6 +42,7 @@ import {
   resolveCircleObbPush,
   type CirclePushScratch,
 } from '../SurfaceCollisionMath';
+import { SpatialHashGrid2D } from '../SpatialHashGrid2D';
 import { profSubEnd, profSubStart } from '../gpu/ProfilerHooks';
 import {
   CAPYTORIO_TURRET_PROFILES,
@@ -188,9 +189,14 @@ export function kennelCenterLocal(g: number): number {
 }
 
 const CHUNK_SIZE_TILES = 16;
+const FACTORIO_CHUNK_SIZE_TILES = 32;
 const MIN_KENNEL_SPACING_TILES = 22;
 const KENNEL_WAKE_ACTIVITY_THRESHOLD = 15;
+const KENNEL_POLLUTION_WAKE_UNITS = 24;
+const KENNEL_HERO_PROVOKE_RADIUS_TILES = 24;
+const AUTHENTIC_STARTING_AREA_BASE_TILES = 135;
 const KENNEL_ARRIVAL_DIST_METERS = 2.6 * DOG_TILE_SIZE;
+const KENNEL_NUDGE_OFFSETS = [0, 0, 1, 0, -1, 0, 0, 1, 0, -1, 1, 1, -1, -1];
 
 export interface CapytorioDogSpineView {
   readonly x: Float32Array;
@@ -462,6 +468,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private initialRingDiscovered = false;
   private lastDiscoveryChunkX = 0x7fffffff;
   private lastDiscoveryChunkZ = 0x7fffffff;
+  private readonly scannedFactorioChunks = new Set<number>();
+  private readonly pendingFactorioChunks: number[] = [];
+  private pendingFactorioChunkCursor = 0;
+
+  // Spatial hashing broadphase for O(1) dog & kennel queries (zero per-frame allocs)
+  private readonly kennelSpatialGrid = new SpatialHashGrid2D(16.0);
+  private kennelSpatialGridDirty = true;
+  private readonly dogSpatialGrid = new SpatialHashGrid2D(12.0);
+  private dogSpatialGridDirty = true;
+  private readonly queryKennelIdsScratch: number[] = [];
+  private readonly queryDogIdsScratch: number[] = [];
 
   private peacefulMode = false;
   private autopilotPaused = false;
@@ -579,6 +596,47 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     return this.beltJamPacked.has(packCoords(Math.floor(gx), Math.floor(gz)));
   }
 
+  private ensureKennelSpatialGrid(): void {
+    if (!this.kennelSpatialGridDirty) return;
+    this.kennelSpatialGridDirty = false;
+    this.kennelSpatialGrid.clear();
+    const reach = Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D) + 0.5;
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      const klx = kennelCenterLocal(k.gx);
+      const klz = kennelCenterLocal(k.gz);
+      this.kennelSpatialGrid.insertAabb(i, klx - reach, klz - reach, klx + reach, klz + reach);
+    }
+  }
+
+  private ensureDogSpatialGrid(): void {
+    if (!this.dogSpatialGridDirty) return;
+    this.dogSpatialGridDirty = false;
+    this.dogSpatialGrid.clear();
+    const pad = SAUSAGE_DOG_HEAD_RADIUS_M + 0.5;
+    for (let di = 0; di < this.dogs.length; di++) {
+      const dog = this.dogs[di];
+      if (dog.state === 'sleeping' || dog.state === 'underground') continue;
+      const slot = this.dogSlotById.get(dog.id);
+      if (slot === undefined) continue;
+      const view = this.slotSpineViews[slot];
+      const nodeCount = Math.min(MAX_SPINE_NODES, Math.max(2, view.nodeCount));
+      let minX = dog.lx;
+      let maxX = dog.lx;
+      let minZ = dog.lz;
+      let maxZ = dog.lz;
+      for (let n = 0; n < nodeCount; n++) {
+        const vx = view.x[n];
+        const vz = view.z[n];
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vz < minZ) minZ = vz;
+        if (vz > maxZ) maxZ = vz;
+      }
+      this.dogSpatialGrid.insertAabb(di, minX - pad, minZ - pad, maxX + pad, maxZ + pad);
+    }
+  }
+
   public findBestTurretTarget(
     turretLx: number,
     turretLz: number,
@@ -591,11 +649,21 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const profile = CAPYTORIO_TURRET_PROFILES[turretKind];
     if (!profile) return null;
 
+    this.ensureDogSpatialGrid();
+    const rangeM = profile.rangeTiles * DOG_TILE_SIZE + 1.0;
+    const hitCount = this.dogSpatialGrid.queryRectInto(
+      turretLx - rangeM,
+      turretLz - rangeM,
+      turretLx + rangeM,
+      turretLz + rangeM,
+      this.queryDogIdsScratch
+    );
+
     let bestDog: CapytorioSausageDogState | null = null;
     let bestDistSq = Infinity;
-    for (let i = 0; i < this.dogs.length; i++) {
-      const dog = this.dogs[i];
-      if (dog.state === 'sleeping' || dog.state === 'underground' || dog.state === 'retreating') {
+    for (let qi = 0; qi < hitCount; qi++) {
+      const dog = this.dogs[this.queryDogIdsScratch[qi]];
+      if (!dog || dog.state === 'sleeping' || dog.state === 'underground' || dog.state === 'retreating') {
         continue;
       }
       if (
@@ -688,6 +756,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     if (terrainChanged) {
       this.clearRuntimeEntities();
       this.scannedChunks.clear();
+      this.scannedFactorioChunks.clear();
+      this.pendingFactorioChunks.length = 0;
+      this.pendingFactorioChunkCursor = 0;
       this.initialRingDiscovered = false;
       this.lastDiscoveryChunkX = 0x7fffffff;
       this.lastDiscoveryChunkZ = 0x7fffffff;
@@ -724,19 +795,109 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   }
 
   /**
-   * Deterministically discovers dry-land 4x4 Kennels outside the safe starter radius
-   * (`>= 90` tiles, scaled by `startingArea`). Safe to invoke repeatedly; chunks are cached.
+   * Deterministically discovers dry-land 4x4 Kennels outside the Factorio starting area.
+   * When `sampleFactorioBiterSpawnersInChunk` is provided (standard Nauvis gameplay), Kennels
+   * spawn strictly at genuine Factorio `enemy-base` (`biter-spawner` / `spitter-spawner`)
+   * locations outside the starting area — never inside the starting area and never synthetically.
    */
   public discoverKennelsAround(
     centerGx: number,
     centerGz: number,
-    isTileWater: (gx: number, gz: number) => boolean
+    isTileWater: (gx: number, gz: number) => boolean,
+    sampleFactorioBiterSpawnersInChunk?: (cx: number, cy: number) => Int16Array,
+    maxChunksPerCall: number = Infinity
   ): number {
     if (this.kennelFrequency <= 0 || this.kennels.length >= MAX_SAUSAGE_DOG_KENNELS) {
       return 0;
     }
     const safeRadius = this.getEffectiveSafeRadiusTiles();
     let spawned = 0;
+
+    if (sampleFactorioBiterSpawnersInChunk) {
+      const safeStartingArea = Number.isFinite(this.startingArea) ? Math.max(0.5, this.startingArea) : 1.0;
+      const authenticSafeRadius = Math.max(
+        safeRadius,
+        Math.round(AUTHENTIC_STARTING_AREA_BASE_TILES * safeStartingArea)
+      );
+
+      if (!this.initialRingDiscovered) {
+        this.initialRingDiscovered = true;
+        const maxRingTiles = Math.min(384, Math.round(authenticSafeRadius + 160));
+        const maxC = Math.ceil(maxRingTiles / FACTORIO_CHUNK_SIZE_TILES);
+        const candidates: Array<{ cx: number; cy: number; dSq: number }> = [];
+        for (let cy = -maxC; cy <= maxC; cy++) {
+          for (let cx = -maxC; cx <= maxC; cx++) {
+            const cCenterX = (cx + 0.5) * FACTORIO_CHUNK_SIZE_TILES;
+            const cCenterZ = (cy + 0.5) * FACTORIO_CHUNK_SIZE_TILES;
+            const dist = Math.hypot(cCenterX, cCenterZ);
+            if (dist + FACTORIO_CHUNK_SIZE_TILES * 0.8 < authenticSafeRadius) continue;
+            if (dist - FACTORIO_CHUNK_SIZE_TILES > maxRingTiles) continue;
+            const cKey = packCoords(cx, cy);
+            if (this.scannedFactorioChunks.has(cKey)) continue;
+            this.scannedFactorioChunks.add(cKey);
+            const dxHero = cCenterX - centerGx;
+            const dzHero = cCenterZ - centerGz;
+            candidates.push({ cx, cy, dSq: dxHero * dxHero + dzHero * dzHero });
+          }
+        }
+        candidates.sort((a, b) => a.dSq - b.dSq);
+        for (let i = 0; i < candidates.length; i++) {
+          this.pendingFactorioChunks.push(candidates[i].cx, candidates[i].cy);
+        }
+      }
+
+      const heroFcX = Math.floor(centerGx / FACTORIO_CHUNK_SIZE_TILES);
+      const heroFcZ = Math.floor(centerGz / FACTORIO_CHUNK_SIZE_TILES);
+      if (
+        Math.abs(heroFcX - this.lastDiscoveryChunkX) >= 2 ||
+        Math.abs(heroFcZ - this.lastDiscoveryChunkZ) >= 2
+      ) {
+        this.lastDiscoveryChunkX = heroFcX;
+        this.lastDiscoveryChunkZ = heroFcZ;
+        const scanR = 4;
+        for (let dz = -scanR; dz <= scanR; dz++) {
+          for (let dx = -scanR; dx <= scanR; dx++) {
+            const cx = heroFcX + dx;
+            const cy = heroFcZ + dz;
+            const cCenterX = (cx + 0.5) * FACTORIO_CHUNK_SIZE_TILES;
+            const cCenterZ = (cy + 0.5) * FACTORIO_CHUNK_SIZE_TILES;
+            if (Math.hypot(cCenterX, cCenterZ) + FACTORIO_CHUNK_SIZE_TILES * 0.8 < authenticSafeRadius) {
+              continue;
+            }
+            const cKey = packCoords(cx, cy);
+            if (this.scannedFactorioChunks.has(cKey)) continue;
+            this.scannedFactorioChunks.add(cKey);
+            this.pendingFactorioChunks.push(cx, cy);
+          }
+        }
+      }
+
+      let chunksScanned = 0;
+      const limit = Number.isFinite(maxChunksPerCall) ? Math.max(1, Math.floor(maxChunksPerCall)) : Infinity;
+      const bootstrapLimit = Number.isFinite(limit) ? Math.max(limit, 96) : Infinity;
+      while (
+        this.pendingFactorioChunkCursor + 1 < this.pendingFactorioChunks.length &&
+        this.kennels.length < MAX_SAUSAGE_DOG_KENNELS &&
+        (chunksScanned < limit || (this.kennels.length === 0 && chunksScanned < bootstrapLimit))
+      ) {
+        const cx = this.pendingFactorioChunks[this.pendingFactorioChunkCursor++];
+        const cy = this.pendingFactorioChunks[this.pendingFactorioChunkCursor++];
+        spawned += this.trySeedKennelsFromFactorioSpawnersInChunk(
+          cx,
+          cy,
+          authenticSafeRadius,
+          isTileWater,
+          sampleFactorioBiterSpawnersInChunk
+        );
+        chunksScanned++;
+      }
+      if (this.pendingFactorioChunkCursor >= this.pendingFactorioChunks.length) {
+        this.pendingFactorioChunks.length = 0;
+        this.pendingFactorioChunkCursor = 0;
+      }
+
+      return spawned;
+    }
 
     if (!this.initialRingDiscovered) {
       this.initialRingDiscovered = true;
@@ -769,6 +930,80 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     return spawned;
+  }
+
+  private trySeedKennelsFromFactorioSpawnersInChunk(
+    cx: number,
+    cy: number,
+    authenticSafeRadius: number,
+    isTileWater: (gx: number, gz: number) => boolean,
+    sampleFactorioBiterSpawnersInChunk: (cx: number, cy: number) => Int16Array
+  ): number {
+    const spawners = sampleFactorioBiterSpawnersInChunk(cx, cy);
+    if (!spawners || spawners.length < 2) return 0;
+
+    let added = 0;
+    for (let si = 0; si + 1 < spawners.length && this.kennels.length < MAX_SAUSAGE_DOG_KENNELS; si += 2) {
+      const spGx = spawners[si];
+      const spGz = spawners[si + 1];
+      if (Math.hypot(spGx, spGz) < authenticSafeRadius) continue;
+
+      let placedGx = 0;
+      let placedGz = 0;
+      let validSpot = false;
+      for (let ni = 0; ni < KENNEL_NUDGE_OFFSETS.length; ni += 2) {
+        const candGx = spGx - 2 + KENNEL_NUDGE_OFFSETS[ni];
+        const candGz = spGz - 2 + KENNEL_NUDGE_OFFSETS[ni + 1];
+        const cGx = kennelCenterTile(candGx);
+        const cGz = kennelCenterTile(candGz);
+        if (Math.hypot(cGx, cGz) < authenticSafeRadius) continue;
+
+        let dryAndSafe = true;
+        for (let oz = 0; oz < SAUSAGE_DOG_KENNEL_FOOTPRINT && dryAndSafe; oz++) {
+          for (let ox = 0; ox < SAUSAGE_DOG_KENNEL_FOOTPRINT; ox++) {
+            const tx = candGx + ox;
+            const tz = candGz + oz;
+            if (Math.hypot(tx, tz) < authenticSafeRadius || isTileWater(tx, tz)) {
+              dryAndSafe = false;
+              break;
+            }
+          }
+        }
+        if (!dryAndSafe) continue;
+
+        let tooClose = false;
+        for (let i = 0; i < this.kennels.length; i++) {
+          const other = this.kennels[i];
+          if (Math.hypot(other.gx - candGx, other.gz - candGz) < MIN_KENNEL_SPACING_TILES) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) {
+          validSpot = false;
+          break;
+        }
+        placedGx = candGx;
+        placedGz = candGz;
+        validSpot = true;
+        break;
+      }
+
+      if (!validSpot) continue;
+
+      this.kennels.push({
+        id: this.nextKennelId++,
+        gx: placedGx,
+        gz: placedGz,
+        factionId: 'nauvis-meadow',
+        cooldownSec: 0,
+        activeDogIds: [],
+        sleeping: true,
+      });
+      this.kennelSpatialGridDirty = true;
+      added++;
+    }
+    return added;
   }
 
   private trySeedKennelInChunk(
@@ -829,6 +1064,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       activeDogIds: [],
       sleeping: paused || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD,
     });
+    this.kennelSpatialGridDirty = true;
     return 1;
   }
 
@@ -930,16 +1166,26 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
     }
 
-    // Discover frontier Kennels outside >= 90-tile safe radius
+    // Discover frontier Kennels outside the authentic Factorio starting area (batched per tick to prevent stalls)
     profSubStart('capy_dogs_kennels');
     const heroGx = Math.round(safeHeroLx / DOG_TILE_SIZE);
     const heroGz = Math.round(safeHeroLz / DOG_TILE_SIZE);
-    this.discoverKennelsAround(heroGx, heroGz, ctx.isTileWater);
+    this.discoverKennelsAround(
+      heroGx,
+      heroGz,
+      ctx.isTileWater,
+      ctx.sampleFactorioBiterSpawnersInChunk,
+      8
+    );
 
     const paused = this.peacefulMode || this.autopilotPaused;
     const tierStats = getEvolutionTierStats(this.evolutionTier);
+    const hasPollutionGating =
+      typeof ctx.pollutionUnits === 'number' && typeof ctx.pollutionRadiusTiles === 'number';
+    const pollutionUnits = hasPollutionGating ? (ctx.pollutionUnits as number) : 0;
+    const pollutionRadiusTiles = hasPollutionGating ? (ctx.pollutionRadiusTiles as number) : 0;
 
-    // Update Kennels & gentle activity-gated raid waves
+    // Update Kennels & emission-gated raid waves (passive belts/chests never trigger early raids)
     for (let ki = 0; ki < this.kennels.length; ki++) {
       const k = this.kennels[ki];
       // Prune inactive dog IDs in-place (zero allocations)
@@ -958,7 +1204,22 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         continue;
       }
 
-      if (k.cooldownSec > 0 || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD) {
+      const kennelCenterLx = kennelCenterLocal(k.gx);
+      const kennelCenterLz = kennelCenterLocal(k.gz);
+      const distToHeroTiles =
+        Math.hypot(kennelCenterLx - safeHeroLx, kennelCenterLz - safeHeroLz) / DOG_TILE_SIZE;
+      const distToOriginTiles = Math.hypot(kennelCenterLx, kennelCenterLz) / DOG_TILE_SIZE;
+
+      if (hasPollutionGating) {
+        const pollutionReached =
+          pollutionUnits >= KENNEL_POLLUTION_WAKE_UNITS &&
+          distToOriginTiles <= pollutionRadiusTiles;
+        const heroProvoked = distToHeroTiles <= KENNEL_HERO_PROVOKE_RADIUS_TILES;
+        if (k.cooldownSec > 0 || (!pollutionReached && !heroProvoked)) {
+          k.sleeping = true;
+          continue;
+        }
+      } else if (k.cooldownSec > 0 || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD) {
         k.sleeping = true;
         continue;
       }
@@ -968,11 +1229,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         k.activeDogIds.length < tierStats.maxDogsPerKennel &&
         this.dogs.length < MAX_SAUSAGE_DOGS
       ) {
-        const kennelCenterLx = kennelCenterLocal(k.gx);
-        const kennelCenterLz = kennelCenterLocal(k.gz);
-        const distToHeroTiles = Math.hypot(kennelCenterLx - safeHeroLx, kennelCenterLz - safeHeroLz) / DOG_TILE_SIZE;
-        const distToOriginTiles = Math.hypot(kennelCenterLx, kennelCenterLz) / DOG_TILE_SIZE;
-        if (distToHeroTiles <= 260 || distToOriginTiles <= 220) {
+        if (distToHeroTiles <= 260 || distToOriginTiles <= 360) {
           const spawnGx = Math.round(kennelCenterTile(k.gx));
           const spawnGz = k.gz + SAUSAGE_DOG_KENNEL_FOOTPRINT;
           if (
@@ -1122,6 +1379,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     // Strict 3D solid-body separation pass (PR #67): dog-vs-dog, self-collision, kennels, trees, felled logs & UFO
     profSubStart('capy_dogs_collisions');
     this.resolveSolidBodyCollisions(ctx, appliedWorkerPairSep);
+    this.dogSpatialGridDirty = true;
     profSubEnd('capy_dogs_collisions');
 
     // Dispatch next ping-pong buffer to the Sausage Dog PBD physics worker when busy
@@ -1268,17 +1526,33 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     radius: number,
     out: CirclePushScratch
   ): boolean {
+    if (this.kennels.length === 0) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
     let cx = lx;
     let cz = lz;
     let hitAny = false;
     let lastNx = 0;
     let lastNz = 0;
-    // Same bounding-circle reach resolveCircleObbPush rejects with; the axis test below only skips
-    // kennels that call would reject anyway (rejection leaves cx/cz/hit untouched), so results are identical.
     const kennelReach =
       radius + Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D);
-    for (let i = 0; i < this.kennels.length; i++) {
-      const k = this.kennels[i];
+    this.ensureKennelSpatialGrid();
+    const qPad = radius + 0.5;
+    const hitCount = this.kennelSpatialGrid.queryRectInto(
+      cx - qPad,
+      cz - qPad,
+      cx + qPad,
+      cz + qPad,
+      this.queryKennelIdsScratch
+    );
+    for (let qi = 0; qi < hitCount; qi++) {
+      const k = this.kennels[this.queryKennelIdsScratch[qi]];
+      if (!k) continue;
       const klx = kennelCenterLocal(k.gx);
       const klz = kennelCenterLocal(k.gz);
       const kdx = cx - klx;
@@ -1324,7 +1598,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     out: CirclePushScratch,
     allowDogYield: boolean = true
   ): boolean {
-    if (maxY < 0 || minY > SAUSAGE_DOG_HEIGHT_M) {
+    if (this.dogs.length === 0 || maxY < 0 || minY > SAUSAGE_DOG_HEIGHT_M) {
       out.x = lx;
       out.z = lz;
       out.hit = false;
@@ -1337,9 +1611,19 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     let hitAny = false;
     let lastNx = 0;
     let lastNz = 0;
-    for (let di = 0; di < this.dogs.length; di++) {
-      const dog = this.dogs[di];
+    this.ensureDogSpatialGrid();
+    const qPad = radius + 0.5;
+    const hitCount = this.dogSpatialGrid.queryRectInto(
+      cx - qPad,
+      cz - qPad,
+      cx + qPad,
+      cz + qPad,
+      this.queryDogIdsScratch
+    );
+    for (let qi = 0; qi < hitCount; qi++) {
+      const dog = this.dogs[this.queryDogIdsScratch[qi]];
       if (
+        !dog ||
         dog.state === 'sleeping' ||
         dog.state === 'underground' ||
         dog.state === 'splitter'
@@ -1363,6 +1647,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             cz += pushDz * 0.65;
             view.x[n] -= pushDx * 0.35;
             view.z[n] -= pushDz * 0.35;
+            this.dogSpatialGridDirty = true;
             if (n === 0) {
               dog.lx = view.x[0];
               dog.lz = view.z[0];
@@ -3281,6 +3566,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       if (this.kennels.length > 0) {
         this.initialRingDiscovered = true;
       }
+      this.kennelSpatialGridDirty = true;
     }
 
     let maxDogId = 0;
@@ -3544,6 +3830,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     if (this.peacefulMode || this.autopilotPaused) {
       this.pauseKennelsAndRecallAllDogs();
     }
+    this.dogSpatialGridDirty = true;
+    this.kennelSpatialGridDirty = true;
   }
 
   public reset(): void {
@@ -3553,6 +3841,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.clearRuntimeEntities();
     this.autopilotPaused = false;
     this.scannedChunks.clear();
+    this.scannedFactorioChunks.clear();
+    this.pendingFactorioChunks.length = 0;
+    this.pendingFactorioChunkCursor = 0;
     this.initialRingDiscovered = false;
     this.lastDiscoveryChunkX = 0x7fffffff;
     this.lastDiscoveryChunkZ = 0x7fffffff;
@@ -3603,6 +3894,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.beltJamPacked.clear();
     this.dogSlotById.clear();
     this.slotUsed.fill(0);
+    this.kennelSpatialGridDirty = true;
+    this.dogSpatialGridDirty = true;
     for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
       this.vfxPool[i].active = false;
     }
@@ -3765,6 +4058,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     this.initializeStraightSpine(slot, safeLx, safeLz, safeYaw, this.getDogNodeCount(dog));
+    this.dogSpatialGridDirty = true;
     return dog;
   }
 
@@ -3776,6 +4070,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       this.dogSlotById.delete(dog.id);
     }
     swapPopAt(this.dogs, dogIndex);
+    this.dogSpatialGridDirty = true;
   }
 
   private getDogNodeCount(dog: CapytorioSausageDogState): number {
