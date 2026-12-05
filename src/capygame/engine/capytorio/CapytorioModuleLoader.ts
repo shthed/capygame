@@ -1,6 +1,12 @@
 import type { CapytorioFactoryExtensions } from '../CapytorioFactoryEngine';
 import type { CapytorioRailRendererHandle } from './CapytorioRailContracts';
 import type { CapytorioSausageDogRendererHandle } from './CapytorioDogContracts';
+import type {
+  CapytorioOrbitalLogisticsHandle,
+  CapytorioSpacePlatformEngineHandle,
+  CapytorioSpacePlatformRendererHandle,
+  CapytorioTriggerTechsHandle,
+} from './CapytorioSpaceContracts';
 
 export interface CapytorioRuntimeBundle {
   CapytorioFactoryEngine: typeof import('../CapytorioFactoryEngine').CapytorioFactoryEngine;
@@ -32,9 +38,15 @@ export interface CapytorioRuntimeBundle {
   renderCapytorioPlanetPreviewRgbaAsync: typeof import('./CapytorioTerrainWorkerBridge').renderCapytorioPlanetPreviewRgbaAsync;
   CapytorioUniverseManager: typeof import('./CapytorioUniverseManager').CapytorioUniverseManager;
   CapytorioPlayController: typeof import('./CapytorioPlayController').CapytorioPlayController;
-  createFactoryExtensions: () => CapytorioFactoryExtensions;
+  createFactoryExtensions: (
+    sharedSpacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null
+  ) => CapytorioFactoryExtensions;
   createRailRenderer: () => CapytorioRailRendererHandle;
   createSausageDogRenderer: () => CapytorioSausageDogRendererHandle;
+  createSpacePlatformEngine: () => CapytorioSpacePlatformEngineHandle;
+  createSpacePlatformRenderer: () => CapytorioSpacePlatformRendererHandle;
+  createOrbitalLogistics: () => CapytorioOrbitalLogisticsHandle;
+  createTriggerTechs: () => CapytorioTriggerTechsHandle;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
@@ -64,6 +76,10 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./CapytorioSausageDogSystem'),
       import('./CapytorioSausageDogRenderer'),
       import('./CapytorioTerrainWorkerBridge'),
+      import('./CapytorioSpacePlatformEngine'),
+      import('./CapytorioOrbitalLogistics'),
+      import('./CapytorioTriggerTechs'),
+      import('./CapytorioSpacePlatformRenderer'),
     ])
       .then(
         async ([
@@ -81,6 +97,10 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           dogSysMod,
           dogRendererMod,
           terrainBridgeMod,
+          spaceEngineMod,
+          orbitalLogisticsMod,
+          triggerTechsMod,
+          spaceRendererMod,
         ]) => {
           await dataMod.ensureCapytorioCatalogLoaded();
           loadedBundle = {
@@ -113,14 +133,23 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             renderCapytorioPlanetPreviewRgbaAsync: terrainBridgeMod.renderCapytorioPlanetPreviewRgbaAsync,
             CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
             CapytorioPlayController: controllerMod.CapytorioPlayController,
-            createFactoryExtensions: () => ({
+            createFactoryExtensions: (sharedSpacePlatformEngine) => ({
               railNetwork: new railNetMod.CapytorioRailNetwork(),
               railPlanner: new railPlannerMod.CapytorioRailPlanner(),
               vehicleSystem: new vehicleMod.CapytorioVehicleSystem(),
               sausageDogSystem: new dogSysMod.CapytorioSausageDogSystem(),
+              spacePlatformEngine:
+                sharedSpacePlatformEngine ?? new spaceEngineMod.CapytorioSpacePlatformEngine(),
+              orbitalLogistics: new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
+              triggerTechs: new triggerTechsMod.CapytorioTriggerTechs(),
             }),
             createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
             createSausageDogRenderer: () => new dogRendererMod.CapytorioSausageDogRenderer(),
+            createSpacePlatformEngine: () => new spaceEngineMod.CapytorioSpacePlatformEngine(),
+            createSpacePlatformRenderer: () =>
+              new spaceRendererMod.CapytorioSpacePlatformRenderer(),
+            createOrbitalLogistics: () => new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
+            createTriggerTechs: () => new triggerTechsMod.CapytorioTriggerTechs(),
           };
           return loadedBundle;
         }

@@ -94,9 +94,9 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 168, `expected 168 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 47, `expected 47 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 80);
+  assert.equal(CAPYTORIO_RECIPES.length, 183, `expected 183 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 52, `expected 52 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 87);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
@@ -2890,6 +2890,7 @@ test('100% of CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE entries (including steam_turbi
   const recipeResults = new Set(CAPYTORIO_RECIPES.map((r) => r.result));
   const missing: string[] = [];
   for (const itemId of Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE)) {
+    if (itemId === 'space_platform_hub') continue; // Deployed via space_platform_starter_pack
     if (!recipeResults.has(itemId)) {
       missing.push(itemId);
     }
@@ -3083,8 +3084,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 53 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 53);
+    // 1. All 60 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 60);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];

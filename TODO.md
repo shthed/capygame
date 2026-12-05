@@ -1,6 +1,6 @@
 # CapyGame -- Active Roadmap & Production TODO
 
-This document tracks all remaining Capytorio expansion milestones (`Milestones 3--8`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
+This document tracks all remaining Capytorio expansion milestones (`Milestones 4--8`), Android packaging, Play Console submission, cloud auth domain setup, physical-device QA, and release engineering tasks for **CapyGame** (`https://capyboop.com/`, `com.capyboop.capygame`).
 
 > [!NOTE]
 > **Task Hygiene Rule**: Do not leave completed items in `TODO.md`. When a task or milestone is finished, remove it immediately rather than checking it off. Never use emojis or ASCII art in documentation files.
@@ -17,9 +17,9 @@ For subsystem references, see:
 
 ---
 
-## Capytorio Expansion Roadmap (Milestones 3--8)
+## Capytorio Expansion Roadmap (Milestones 4--8)
 
-**Verified Baseline (`v1.60.0`, 30 unit suites)**: All canonical Factorio 2.1.26 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping with global search, intelligent browse sorting, official reference links, clickable version/PR badges, lazy Project Docs & Changelog, and an in-game PR Preview & Human Testing guide, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the multi-surface spine, `v7` saves with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`) are active, Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode) and **Milestone 2** (16-direction & elevated railways, Smart Rail Dragging with 3-sleeper ghosts, block/chain signal reservation, Train Inspector Modal with Factorio 2.0 Train Groups, Interrupts & 1-tap Quick Presets, drivable Car/Tank/8-leg IK Spidertron with explicit boarding & dual firing, persistent rolling felled trees, smooth C1 Hermite tubular non-lethal Meadow Sausage Dogs & Kennels with strict 3D solid-body collisions, pollution-scaled waves, belt jamming, underground/splitter suction, Walls/Gates/Gun/Laser/Flamethrower turret counterplay, on-foot Boop/Shoo, `isProtectedRecovery`, Peaceful toggle & Map Exchange controls, Free Build Spawn Raid) are complete, alongside biomechanical 2-bone Capybara skeletal IK & 3D internal biology explorer, `53` dedicated 3D models (`80` live placeables), shared modular tutorial spatial core & Recipe DAG bottleneck solver, 5-planet Space Age WASM mapgen (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) with live CapySol orbits & interplanetary UFO orbital flight, privacy-first Cloudflare & cookieless GA4 analytics, and `capyboop.com` SEO metadata.
+**Verified Baseline (`v1.61.0`, 31 unit suites)**: All canonical Factorio 2.1.26 + Space Age + Quality + Elevated Rails + Sausage Dog prototypes live in `public/data/capytorio/*.lua`, Capypedia 2.0 is self-bootstrapping with global search, intelligent browse sorting, official reference links, clickable version/PR badges, lazy Project Docs & Changelog, and an in-game PR Preview & Human Testing guide, `CapytorioPlayController.ts` is lazily split, `CapytorioUniverseManager` + `CapytorioSurfaceState` provide the full multi-surface `v7` save spine with two-phase IndexedDB overflow (`capy_game_factory_idb_v1`), Milestone 1 (Heat/Nuclear, 5-tier Quality/Recycler, Circuits/Combinators, Roboport Bots, Planners, Personal Equipment Grid, Free Build Mode), Milestone 2 (16-direction & elevated railways, Smart Rail Dragging, Train Inspector Modal with Groups & Interrupts, drivable Car/Tank/8-leg IK Spidertron, persistent rolling felled trees, non-lethal Meadow Sausage Dogs & turret counterplay), and **Milestone 3** (`9x9` Rocket Silo with `50`-part assembly & `1,000 kg` payload cap, `8x8` Cargo landing pad + chained `4x4` Cargo bays & `4x5`/`5x4` Unloading bays + orbital drop-pods, zero-gravity Space Platforms in lazy `feature-capytorio-space` with `space_platform_foundation`, `8x8` Hub, `3x3` Asteroid collector, `2x3` Crusher, `surface_conditions`, daisy-chainable dual-propellant `4x5` Thrusters & continuous solar scaling, all 6 Factorio 2.1 `research_trigger` tech types, pooled CapySol orbital platform markers, and Instant Remote View `[M]` via lazy `CapytorioRemoteViewBar.tsx`) are complete, alongside biomechanical 2-bone Capybara skeletal IK & 3D internal biology explorer, `60` dedicated 3D models (`87` live placeables, `183` live recipes, `52` live techs), shared modular tutorial spatial core & Recipe DAG bottleneck solver, 5-planet Space Age WASM mapgen (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) with live CapySol orbits & interplanetary UFO orbital flight, privacy-first Cloudflare & cookieless GA4 analytics, and `capyboop.com` SEO metadata.
 
 Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all non-vendor bundles (keep all new milestone orchestrators lazily split behind dynamic `import()`), zero cold-boot preloads, zero per-frame allocations in hot paths, and green CI (`lint`, `test:unit`, `build:vite`, `verify:playstore`, clean-room mirror dry-run).
 
@@ -27,24 +27,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 
 - **Space Age Progression with UFO Personal Synergy**: Space Platforms handle automated orbital science and bulk interplanetary freight; planets unlock for instant **Remote View (`M`)** once their planet-discovery technology is researched and first reached; the Capybara UFO can fly freely to any unlocked CapySol planet carrying personal pocket items while automated freight stays on Space Platforms.
 
-### Milestone 3 (`v1.61.0` | `P1` | Next Up) -- `9x9` Rocket Silo, Space Platforms, Orbital Logistics, Trigger Techs & Remote View
-
-**Target Lazy Chunk**: `feature-capytorio-space` (`<= 500 KB`). 5-planet Space Age WASM mapgen, parameterized `capytorioTerrain.worker.ts`, live 5-planet CapySol 3D orbits, and interplanetary UFO orbital flight shipped in `v1.50.0` (PR #53); build Space Platforms, the `9x9` Rocket Silo, trigger techs, and Remote View (`M`) directly on top of that spine.
-
-- **`9x9` Rocket Silo & Orbital Logistics**:
-  - Upgrade `Rocket silo` to Space Age `9x9` footprint (`50` `Rocket part`s per launch, `1,000 kg` rocket payload capacity computed from `items.lua` weights, automatic orbital request fulfillment).
-  - Implement `Cargo landing pad` (`8x8` hub), attachable `Cargo bay` (`4x4` storage/drop-pod expansion), and Factorio 2.1 `Landing pad unloading bay` (`4x5` / `5x4` direct belt/inserter unloading).
-- **Space Platforms & Orbital Science**:
-  - Build `src/capygame/engine/capytorio/CapytorioSpacePlatformEngine.ts`: `Space platform starter pack` deployment creating `space_platform_*` surfaces inside `CapytorioUniverseManager.ts` (`gravity = 0`, `Space platform foundation` placement, `Space platform hub`, `Asteroid collector`, `Crusher` crafting `1 carbon + 1 ice + 2 iron-plate -> 5 Space science pack`, `Thruster` burning `Thruster fuel` + `Thruster oxidizer`, orbital velocity & asteroid chunk encounters between CapySol planets).
-- **Trigger Tech Progression & Notifications**:
-  - Wire Factorio 2.1 `research_trigger` progression (`mine-entity`, `craft-item`, `build-entity`, `capture-spawner`, `create-space-platform`) into `CapytorioFactoryEngine.ts`, HUD research banner, and unlock toast notifications.
-- **Dual CapySol 3D Flight + Instant Remote View (`M`)**:
-  - Bind active Space Platforms alongside the live 5 CapySol planetary orbits shipped in PR #53 inside `SeamlessUniverseSimulator.ts` and `PlayStyleManager.ts`.
-  - Add instant **Remote View (`M`)** switcher modal/rail (`CapytorioRemoteViewBar.tsx`) listing unlocked planets & platforms with live power/alert badges; unlock planets for Remote View once their discovery tech is researched and first reached, while UFO shuttle flight carries personal pocket items.
-  - Extend `capytorioTerrain.worker.ts` (already parameterized across all 5 planets) if needed for Space Platform orbital backdrops.
-- **Verification**: Add `CapytorioSpaceAndRemoteView.test.ts`, plus `npm run test:game` and `npm run test:pwa`.
-
-### Milestone 4 (`v1.62.0` | `P1`) -- Space Age Planets Gameplay (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
+### Milestone 4 (`v1.62.0` | `P1` | Next Up) -- Space Age Planets Gameplay (Vulcanus, Fulgora, Gleba, Aquilo) & Promethium Endgame
 
 **Target Lazy Chunks**: Dynamically import per-planet simulation & mechanic kernels (`feature-capytorio-planet-vulcanus`, `feature-capytorio-planet-fulgora`, `feature-capytorio-planet-gleba`, `feature-capytorio-planet-aquilo`), each strictly `<= 500 KB` (building directly on the 5-planet Space Age WASM terrain/resource mapgen shipped in `v1.50.0`, PR #53).
 

@@ -128,6 +128,30 @@ export function resolveCapytorioSurfaceProperties(
   return fallback;
 }
 
+export function resolveSpacePlatformOrbitSolarPct(planetId: string): number {
+  return DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[planetId]?.solarPowerInSpacePct ?? 300;
+}
+
+export function createSpacePlatformSurfaceProperties(
+  surfaceId: CapytorioSurfaceId,
+  name: string,
+  solarPowerPct: number
+): CapytorioSurfaceProperties {
+  const clampedSolar = Number.isFinite(solarPowerPct) ? Math.max(10, Math.min(1000, solarPowerPct)) : 300;
+  return {
+    surfaceId,
+    name,
+    gravityMps2: 0,
+    pressureHpa: 0,
+    magneticFieldPct: 0,
+    solarPowerInSpacePct: clampedSolar,
+    solarPowerOnSurfacePct: clampedSolar,
+    dayNightCycleSec: 0,
+    ambientTempC: -270,
+    enemyFaction: null,
+  };
+}
+
 export interface CapytorioSurfaceSummary {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;

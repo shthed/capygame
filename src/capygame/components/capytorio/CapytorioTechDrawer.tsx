@@ -4,8 +4,33 @@ import {
   CAPYTORIO_TECHS,
   TECH_BY_ID,
   getCapytorioItemMeta,
+  type CapytorioResearchTrigger,
   type CapytorioTechId,
 } from '../../engine/CapytorioData';
+
+function describeResearchTrigger(trigger: CapytorioResearchTrigger): string {
+  const count = Math.max(1, Math.floor(trigger.count ?? 1));
+  const label = (raw?: string) =>
+    raw ? raw.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : 'target';
+  switch (trigger.type) {
+    case 'craft-item':
+      return `Craft ${count} ${label(trigger.item)}`;
+    case 'build-entity':
+      return count > 1 ? `Build ${count} ${label(trigger.entity)}` : `Build ${label(trigger.entity)}`;
+    case 'mine-entity':
+      return `Mine ${count} ${label(trigger.entity)}`;
+    case 'craft-fluid':
+      return `Craft ${count} ${label(trigger.fluid)}`;
+    case 'capture-spawner':
+      return `Capture ${label(trigger.entity || 'spawner')}`;
+    case 'send-item-to-orbit':
+      return `Send ${count} ${label(trigger.item)} to orbit`;
+    case 'create-space-platform':
+      return 'Launch Space platform starter pack';
+    default:
+      return `${label(trigger.type)} (${count})`;
+  }
+}
 import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
 import {
   FACTORIO_BTN_ACTIVE,
@@ -129,15 +154,24 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
         {CAPYTORIO_TECHS.filter((t) => {
           const q = techSearchQuery.trim().toLowerCase();
           if (!q) return true;
+          const trigStr = t.researchTrigger ? describeResearchTrigger(t.researchTrigger).toLowerCase() : '';
           return (
             t.name.toLowerCase().includes(q) ||
             t.id.toLowerCase().includes(q) ||
-            t.effectSummary.toLowerCase().includes(q)
+            t.effectSummary.toLowerCase().includes(q) ||
+            trigStr.includes(q)
           );
         }).map((tech) => {
           const completed = snap.unlockedTechs.includes(tech.id);
           const isActive = snap.activeTechId === tech.id;
           const prereqsMet = tech.prerequisites.every((p) => snap.unlockedTechs.includes(p));
+          const trigger = tech.researchTrigger;
+          const triggerTarget = trigger ? Math.max(1, Math.floor(trigger.count ?? 1)) : 0;
+          const triggerCurrent = trigger
+            ? completed
+              ? triggerTarget
+              : Math.min(triggerTarget, snap.triggerProgress?.[tech.id] ?? 0)
+            : 0;
           const costStr = Object.entries(tech.cost)
             .map(([id, amt]) => `${amt} ${getCapytorioItemMeta(id).shortName}`)
             .join(' · ');
@@ -173,22 +207,44 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                       ? 'bg-[#e58926] text-[#151618]'
                       : completed && !tech.repeatable
                         ? 'bg-[#214226] text-[#86ef92]'
-                        : prereqsMet
-                          ? 'bg-[#2b2e35] text-[#d4d7de]'
-                          : 'bg-[#1a1c21] text-[#6d7380]'
+                        : prereqsMet && trigger
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : prereqsMet
+                            ? 'bg-[#2b2e35] text-[#d4d7de]'
+                            : 'bg-[#1a1c21] text-[#6d7380]'
                   }`}
                 >
                   {isActive
-                    ? 'Active'
+                    ? trigger
+                      ? 'Tracking'
+                      : 'Active'
                     : completed && !tech.repeatable
                       ? 'Done'
                       : prereqsMet
-                        ? 'Start'
+                        ? trigger
+                          ? 'Trigger'
+                          : 'Start'
                         : 'Locked'}
                 </span>
               </div>
               <div className="text-[10px] text-[#a3aab7] truncate mt-1">{tech.effectSummary}</div>
-              <div className="text-[9px] font-mono text-[#f4b054] mt-1 truncate">{costStr}</div>
+              {trigger ? (
+                <div className="mt-1 space-y-1">
+                  <div className="text-[9px] font-mono text-sky-300 truncate">
+                    Trigger: {describeResearchTrigger(trigger)} ({triggerCurrent}/{triggerTarget})
+                  </div>
+                  {!completed && triggerCurrent > 0 && (
+                    <div className="w-full h-1 bg-[#121317] rounded-[1px] overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400"
+                        style={{ width: `${Math.round((triggerCurrent / triggerTarget) * 100)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[9px] font-mono text-[#f4b054] mt-1 truncate">{costStr}</div>
+              )}
             </button>
           );
         })}

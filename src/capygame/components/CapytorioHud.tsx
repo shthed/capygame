@@ -99,6 +99,11 @@ const LazyCapytorioVehicleHudBar = React.lazy(() =>
     default: m.CapytorioVehicleHudBar,
   }))
 );
+const LazyCapytorioRemoteViewBar = React.lazy(() =>
+  import('./capytorio/CapytorioRemoteViewBar').then((m) => ({
+    default: m.CapytorioRemoteViewBar,
+  }))
+);
 import type {
   CapytorioTrainInterrupt,
   CapytorioTrainMode,
@@ -309,6 +314,15 @@ export interface CapytorioHudProps {
   ) => void;
   onRemoveVehicleEquipment?: (vehicleId: number, idx: number) => void;
   onBoopShooNearestDog?: (targetDogId?: number) => void;
+  onToggleRemoteView?: () => void;
+  onOpenRemoteViewSurface?: (surfaceId: string) => void;
+  onExitRemoteView?: () => void;
+  onLoadRocketSiloCargo?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  onLaunchRocketSilo?: (gx: number, gz: number) => void;
+  onSetRocketSiloAutoFulfill?: (gx: number, gz: number, enabled: boolean) => void;
+  onSetRocketSiloTargetPlatform?: (gx: number, gz: number, platformId: string | null) => void;
+  onSetOrbitalRequest?: (gx: number, gz: number, itemId: CapytorioItemId, minCount: number) => void;
+  onSetSpacePlatformDestination?: (surfaceId: string, planetId: CapytorioPlanetId | null) => void;
   showToast: (msg: string) => void;
 }
 
@@ -565,6 +579,15 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onAddVehicleEquipment,
   onRemoveVehicleEquipment,
   onBoopShooNearestDog,
+  onToggleRemoteView,
+  onOpenRemoteViewSurface,
+  onExitRemoteView,
+  onLoadRocketSiloCargo,
+  onLaunchRocketSilo,
+  onSetRocketSiloAutoFulfill,
+  onSetRocketSiloTargetPlatform,
+  onSetOrbitalRequest,
+  onSetSpacePlatformDestination,
   showToast,
 }) => {
   const filterableItems = useMemo(() => {
@@ -926,8 +949,42 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               <span className="text-[#7dd3fc] hidden sm:inline">· Orbit</span>
             </button>
           )}
+
+          {onToggleRemoteView && (
+            <button
+              type="button"
+              data-testid="capytorio-remote-view-btn"
+              onClick={onToggleRemoteView}
+              title="Toggle Instant Remote View [M] across CapySol planets & Space Platforms"
+              aria-label="Toggle Remote View"
+              className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${
+                snap.remoteView?.active ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+              }`}
+            >
+              <span className="truncate max-w-[56px]">
+                {snap.remoteView?.isViewingSpacePlatform
+                  ? snap.remoteView.viewedSurfaceName
+                  : 'Remote'}
+              </span>
+              <span className="hidden sm:inline opacity-80">[M]</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* LAZY INSTANT REMOTE VIEW SURFACE RAIL (Mounted ONLY while Remote View [M] is active) */}
+      {snap.remoteView?.active && onOpenRemoteViewSurface && onExitRemoteView && (
+        <Suspense fallback={null}>
+          <LazyCapytorioRemoteViewBar
+            snap={snap}
+            onSelectSurface={(sid) => onOpenRemoteViewSurface(sid)}
+            onExitRemoteView={onExitRemoteView}
+            onFlyUfoToPlanet={
+              onFlyToPlanet ? (pid) => onFlyToPlanet(pid, false) : undefined
+            }
+          />
+        </Suspense>
+      )}
 
       {/* NON-OBSTRUCTIVE DOCKED FACTORIO WORLD GENERATOR DRAWER (Live 3D terrain remains visible!) */}
       {drawerTab === 'worldgen' && onApplyMapGen && (
@@ -3734,6 +3791,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onInspectTileAt(gx, gz);
               setDrawerTab('inspect');
             }}
+            spacePlatforms={snap.spacePlatforms}
+            onLoadRocketSiloCargo={onLoadRocketSiloCargo}
+            onLaunchRocketSilo={onLaunchRocketSilo}
+            onSetRocketSiloAutoFulfill={onSetRocketSiloAutoFulfill}
+            onSetRocketSiloTargetPlatform={onSetRocketSiloTargetPlatform}
+            onSetOrbitalRequest={onSetOrbitalRequest}
+            onSetSpacePlatformDestination={onSetSpacePlatformDestination}
           />
         </Suspense>
       )}

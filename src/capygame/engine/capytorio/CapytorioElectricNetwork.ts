@@ -604,7 +604,7 @@ export class CapytorioElectricNetwork {
     if (this.dirty) {
       this.rebuild(machines);
     }
-    const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, Math.min(1, solarOutput01)) : 1;
+    const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, Math.min(10, solarOutput01)) : 1;
     this.lastSolarOutput01 = safeSolar;
     const safeDt = Math.max(0, Math.min(0.5, dt));
 

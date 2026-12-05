@@ -34,6 +34,11 @@ export interface CapytorioCraftingQueueHost {
   consumePocketItem(item: CapytorioItemId, count: number): boolean;
   recordRecentTool(toolId: string): void;
   getCraftSpeedMultiplier(): number;
+  onCraftItemCompleted?: (
+    itemId: CapytorioItemId,
+    count: number,
+    callbacks?: CapytorioStepCallbacks
+  ) => void;
 }
 
 export function findPocketRecipeForItem(
@@ -414,6 +419,7 @@ export function stepCraftingQueue(
     }
     host.totalProduced += head.resultCountPerBatch;
     host.score += 5 * head.resultCountPerBatch;
+    host.onCraftItemCompleted?.(head.resultId, head.resultCountPerBatch, callbacks);
     callbacks?.onCraftQueueCompleted?.(head.resultId, head.resultCountPerBatch);
 
     // Safety net: if root finished with any leftover held intermediates (e.g. unconsumed surplus), return to pocket

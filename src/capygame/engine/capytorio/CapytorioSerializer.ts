@@ -61,13 +61,38 @@ import type {
   CapytorioVehiclesSerializedData,
 } from './CapytorioRailContracts';
 import type { CapytorioSausageDogsSerializedData } from './CapytorioDogContracts';
+import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
+import type {
+  CapytorioOrbitalRequest,
+  CapytorioRocketSiloPhase,
+  CapytorioRocketSiloState,
+} from './CapytorioSpaceContracts';
+import type { CapytorioSurfaceId } from './CapytorioSurfaceState';
 import {
   deserializeFallenTrees,
   serializeFallenTrees,
   type CapytorioFallenTree,
 } from './CapytorioFallenTreeSystem';
 
+const VALID_SILO_PHASES: ReadonlySet<string> = new Set<CapytorioRocketSiloPhase>([
+  'building',
+  'ready',
+  'launching',
+  'resetting',
+]);
+
+const VALID_PLANET_IDS_SERIALIZER: ReadonlySet<string> = new Set<CapytorioPlanetId>([
+  'nauvis',
+  'vulcanus',
+  'gleba',
+  'fulgora',
+  'aquilo',
+]);
+
 export interface CapytorioSerializerHost {
+  surfaceId?: CapytorioSurfaceId;
+  triggerProgress?: Record<string, number>;
+  visitedPlanets?: Set<CapytorioPlanetId>;
   machines: Map<string, CapytorioMachine>;
   occupancyGrid: Map<string, CapytorioMachine>;
   spilledItems: CapytorioSpilledItem[];
@@ -201,6 +226,27 @@ export function serializeCapytorioEngineState(
               temperature: +Math.max(15, Math.min(1000, fb.temperature)).toFixed(1),
             }))
           : undefined,
+      siloState:
+        m.variantItemId === 'rocket_silo' && m.siloState
+          ? {
+              rocketPartsBuilt: Math.max(0, Math.min(50, Math.floor(m.siloState.rocketPartsBuilt))),
+              phase: VALID_SILO_PHASES.has(m.siloState.phase) ? m.siloState.phase : 'building',
+              ...(typeof m.siloState.launchAnimTimer === 'number' &&
+              Number.isFinite(m.siloState.launchAnimTimer) &&
+              m.siloState.launchAnimTimer > 0
+                ? { launchAnimTimer: +m.siloState.launchAnimTimer.toFixed(2) }
+                : {}),
+              autoFulfillRequests: Boolean(m.siloState.autoFulfillRequests),
+              cargoInventory: { ...m.siloState.cargoInventory },
+              ...(m.siloState.targetPlatformId
+                ? { targetPlatformId: m.siloState.targetPlatformId }
+                : {}),
+            }
+          : undefined,
+      orbitalRequests:
+        m.orbitalRequests && m.orbitalRequests.length > 0
+          ? m.orbitalRequests.map((r) => ({ ...r }))
+          : undefined,
       inputBuffer: { ...m.inputBuffer },
       outputBuffer: { ...m.outputBuffer },
       beltItems: m.beltItems.map((bi) => ({
@@ -286,9 +332,22 @@ export function serializeCapytorioEngineState(
   const railsOut = host.serializeRails?.();
   const vehiclesOut = host.serializeVehicles?.();
   const sausageDogsOut = host.serializeSausageDogs?.();
+  const triggerProgressEntries = host.triggerProgress
+    ? Object.entries(host.triggerProgress).filter(
+        ([, val]) => typeof val === 'number' && Number.isFinite(val) && val > 0
+      )
+    : [];
+  const triggerProgressOut =
+    triggerProgressEntries.length > 0
+      ? Object.fromEntries(triggerProgressEntries.map(([k, v]) => [k, Math.floor(v)]))
+      : undefined;
+  const visitedPlanetsOut =
+    host.visitedPlanets && host.visitedPlanets.size > 0
+      ? Array.from(host.visitedPlanets)
+      : undefined;
   return {
     version: 7,
-    activeSurfaceId: 'nauvis',
+    activeSurfaceId: host.surfaceId ?? 'nauvis',
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
     circuitWires: circuitWiresOut,
@@ -306,6 +365,8 @@ export function serializeCapytorioEngineState(
     unlockedTechs: Array.from(host.unlockedTechs),
     activeTechId: host.activeTechId,
     techDelivered: { ...host.techDelivered },
+    triggerProgress: triggerProgressOut,
+    visitedPlanets: visitedPlanetsOut,
     completedMilestones: Array.from(host.completedMilestones),
     blueprintLibrary: blueprintsOut,
     altModeEnabled: host.altModeEnabled,
@@ -428,6 +489,7 @@ export function hydrateCapytorioEngineState(
   if (!activeTechId) {
     for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
       const candidate = CAPYTORIO_TECHS[i];
+      if (candidate.researchTrigger || Object.keys(candidate.cost).length === 0) continue;
       if (candidate.repeatable || !host.unlockedTechs.has(candidate.id)) {
         activeTechId = candidate.id;
         break;
@@ -440,6 +502,30 @@ export function hydrateCapytorioEngineState(
     for (const [k, v] of Object.entries(raw.techDelivered) as Array<[CapytorioItemId, number]>) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
         host.techDelivered[k] = Math.round(v);
+      }
+    }
+  }
+  if (host.triggerProgress) {
+    for (const key of Object.keys(host.triggerProgress)) {
+      delete host.triggerProgress[key];
+    }
+    if (raw.triggerProgress && typeof raw.triggerProgress === 'object') {
+      for (const [k, v] of Object.entries(raw.triggerProgress)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          host.triggerProgress[k] = Math.floor(v);
+        }
+      }
+    }
+  }
+  if (host.visitedPlanets) {
+    host.visitedPlanets.clear();
+    host.visitedPlanets.add('nauvis');
+    if (Array.isArray(raw.visitedPlanets)) {
+      for (let i = 0; i < raw.visitedPlanets.length; i++) {
+        const pid = raw.visitedPlanets[i];
+        if (VALID_PLANET_IDS_SERIALIZER.has(pid)) {
+          host.visitedPlanets.add(pid);
+        }
       }
     }
   }
@@ -727,6 +813,66 @@ export function hydrateCapytorioEngineState(
               return { fluidId: amt > 1e-4 ? validFluid : null, amount: amt, temperature: temp };
             })
           : undefined,
+        siloState:
+          cleanVariant === 'rocket_silo' && sm.siloState && typeof sm.siloState === 'object'
+            ? ({
+                rocketPartsBuilt:
+                  typeof sm.siloState.rocketPartsBuilt === 'number' &&
+                  Number.isFinite(sm.siloState.rocketPartsBuilt)
+                    ? Math.max(0, Math.min(50, Math.floor(sm.siloState.rocketPartsBuilt)))
+                    : 0,
+                phase: VALID_SILO_PHASES.has(sm.siloState.phase)
+                  ? sm.siloState.phase
+                  : 'building',
+                launchAnimTimer:
+                  typeof sm.siloState.launchAnimTimer === 'number' &&
+                  Number.isFinite(sm.siloState.launchAnimTimer) &&
+                  sm.siloState.launchAnimTimer > 0
+                    ? Math.min(30, sm.siloState.launchAnimTimer)
+                    : 0,
+                autoFulfillRequests: sm.siloState.autoFulfillRequests !== false,
+                cargoInventory: sanitizeItemBuffer(sm.siloState.cargoInventory),
+                targetPlatformId:
+                  typeof sm.siloState.targetPlatformId === 'string' &&
+                  sm.siloState.targetPlatformId.trim().length > 0
+                    ? sm.siloState.targetPlatformId.trim().slice(0, 64)
+                    : null,
+              } satisfies CapytorioRocketSiloState)
+            : cleanVariant === 'rocket_silo'
+              ? {
+                  rocketPartsBuilt: 0,
+                  phase: 'building',
+                  launchAnimTimer: 0,
+                  autoFulfillRequests: true,
+                  cargoInventory: {},
+                  targetPlatformId: null,
+                }
+              : undefined,
+        orbitalRequests: Array.isArray(sm.orbitalRequests)
+          ? sm.orbitalRequests
+              .filter(
+                (r): r is CapytorioOrbitalRequest =>
+                  Boolean(r) &&
+                  typeof r.itemId === 'string' &&
+                  r.itemId.length > 0 &&
+                  typeof r.minCount === 'number' &&
+                  Number.isFinite(r.minCount) &&
+                  r.minCount > 0
+              )
+              .slice(0, 32)
+              .map((r) => ({
+                itemId: r.itemId,
+                minCount: Math.max(1, Math.floor(r.minCount)),
+                ...(typeof r.maxCount === 'number' &&
+                Number.isFinite(r.maxCount) &&
+                r.maxCount >= r.minCount
+                  ? { maxCount: Math.floor(r.maxCount) }
+                  : {}),
+                ...(r.importFromPlanet && VALID_PLANET_IDS_SERIALIZER.has(r.importFromPlanet)
+                  ? { importFromPlanet: r.importFromPlanet }
+                  : {}),
+              }))
+          : undefined,
         inputBuffer: sanitizeItemBuffer(sm.inputBuffer),
         outputBuffer: sanitizeItemBuffer(sm.outputBuffer),
         beltItems: cleanBeltItems,
@@ -948,5 +1094,46 @@ export function sanitizeCapytorioSerializedState(
     return undefined;
   }
   const eng = createEngine(candidate);
-  return eng.serialize();
+  const cleaned = eng.serialize();
+  if (typeof candidate.activeSurfaceId === 'string' && candidate.activeSurfaceId.trim().length > 0) {
+    cleaned.activeSurfaceId = candidate.activeSurfaceId.trim();
+  }
+  if (
+    typeof candidate.physicalSurfaceId === 'string' &&
+    VALID_PLANET_IDS_SERIALIZER.has(candidate.physicalSurfaceId)
+  ) {
+    cleaned.physicalSurfaceId = candidate.physicalSurfaceId;
+  }
+  if (typeof candidate.viewedSurfaceId === 'string' && candidate.viewedSurfaceId.trim().length > 0) {
+    cleaned.viewedSurfaceId = candidate.viewedSurfaceId.trim();
+  }
+  if (candidate.remoteViewActive === true) {
+    cleaned.remoteViewActive = true;
+  }
+  if (Array.isArray(candidate.spacePlatforms) && candidate.spacePlatforms.length > 0) {
+    cleaned.spacePlatforms = structuredClone(candidate.spacePlatforms);
+  }
+  if (candidate.otherSurfaces && typeof candidate.otherSurfaces === 'object') {
+    const cleanOthers: Record<string, CapytorioSerializedState> = {};
+    let hasOther = false;
+    for (const [sid, sub] of Object.entries(candidate.otherSurfaces)) {
+      if (sub && typeof sub === 'object' && sub.version === 7 && sub.mapGen && typeof sub.mapGen === 'object') {
+        const subEng = createEngine({ ...sub, activeSurfaceId: sid });
+        const cleanSub = subEng.serialize();
+        cleanSub.activeSurfaceId = sid;
+        delete cleanSub.otherSurfaces;
+        delete cleanSub.spacePlatforms;
+        delete cleanSub.visitedPlanets;
+        delete cleanSub.physicalSurfaceId;
+        delete cleanSub.viewedSurfaceId;
+        delete cleanSub.remoteViewActive;
+        cleanOthers[sid] = cleanSub;
+        hasOther = true;
+      }
+    }
+    if (hasOther) {
+      cleaned.otherSurfaces = cleanOthers;
+    }
+  }
+  return cleaned;
 }

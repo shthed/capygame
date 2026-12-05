@@ -138,8 +138,8 @@ export const CAPYTORIO_FLUID_SPECS: Record<CapytorioFluidId, CapytorioFluidSpec>
   petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x9333ea, cssColor: '#9333ea', autoBarrel: true, status: 'live' },
   lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x16a34a, cssColor: '#16a34a', autoBarrel: true, status: 'live' },
   sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
-  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'upcoming' },
-  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'upcoming' },
+  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'live' },
+  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'live' },
   lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'upcoming' },
   molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
   molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'upcoming' },
@@ -262,6 +262,14 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   spidertron: { baseType: 'chest', tierMult: 3.0, tintHex: 0xa855f7 },
   // Robotics
   roboport: { baseType: 'chest', tierMult: 2.0, tintHex: 0x3b82f6 },
+  // Space Platforms & Orbital Logistics
+  cargo_landing_pad: { baseType: 'chest', tierMult: 2.0, tintHex: 0x38bdf8 },
+  cargo_bay: { baseType: 'chest', tierMult: 1.5, tintHex: 0x64748b },
+  landing_pad_unloading_bay: { baseType: 'chest', tierMult: 1.5, tintHex: 0x0ea5e9 },
+  space_platform_hub: { baseType: 'chest', tierMult: 2.5, tintHex: 0xe2e8f0 },
+  asteroid_collector: { baseType: 'chest', tierMult: 1.5, tintHex: 0xf59e0b },
+  crusher: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x94a3b8 },
+  thruster: { baseType: 'chest', tierMult: 2.0, tintHex: 0xef4444 },
 };
 
 export interface CapytorioFootprint {
@@ -285,6 +293,11 @@ export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> 
   car: 80,
   tank: 80,
   spidertron: 80,
+  cargo_landing_pad: 80,
+  cargo_bay: 20,
+  landing_pad_unloading_bay: 20,
+  space_platform_hub: 59,
+  asteroid_collector: 39,
 };
 
 /** Default fallback slot count (wooden_chest = 16). Prefer `getCapytorioChestSlotCount(variantItemId)`. */
@@ -423,6 +436,20 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   lab: 10,
   beacon: 20,
   rocket_silo: 1,
+  cargo_landing_pad: 1,
+  cargo_bay: 10,
+  landing_pad_unloading_bay: 10,
+  space_platform_hub: 1,
+  asteroid_collector: 10,
+  crusher: 10,
+  thruster: 10,
+  space_platform_foundation: 100,
+  space_platform_starter_pack: 1,
+  ice: 50,
+  carbon: 50,
+  metallic_asteroid_chunk: 1,
+  carbonic_asteroid_chunk: 1,
+  oxide_asteroid_chunk: 1,
   repair_pack: 100,
 
   // Modules
@@ -496,11 +523,11 @@ export function getCapytorioItemStackSize(itemId: CapytorioItemId): number {
 export const CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS = 1_000_000;
 
 /**
- * Returns the authentic Factorio 2.1.26 rocket launch capacity (`floor(1_000_000 / weightGrams)`)
- * for `itemId`. Returns `0` for fluids, virtual/non-catalog signals, or overweight items (`> 1,000 kg`).
- * Solid catalog items/entities without an explicit `weightGrams` default to 1 stack per rocket.
+ * Returns the authentic Factorio 2.1.26 per-unit rocket weight in grams for `itemId`.
+ * Returns `0` for empty IDs, virtual signals, or fluids. Solid items/entities without
+ * an explicit `weightGrams` default to `ceil(1_000_000 / stackSize)`.
  */
-export function getCapytorioItemRocketCapacity(itemId: CapytorioItemId): number {
+export function getCapytorioItemWeightGrams(itemId: CapytorioItemId): number {
   if (!itemId) return 0;
   const atIdx = itemId.indexOf('@');
   const baseId = atIdx > 0 ? itemId.slice(0, atIdx) : itemId;
@@ -510,12 +537,23 @@ export function getCapytorioItemRocketCapacity(itemId: CapytorioItemId): number 
   if (!hasItem && !hasEntity) return 0;
   const meta = hasItem ? CAPYTORIO_ITEM_CATALOG[baseId] : undefined;
   if (typeof meta?.weightGrams === 'number' && Number.isFinite(meta.weightGrams)) {
-    if (meta.weightGrams <= 0 || meta.weightGrams > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
-      return 0;
-    }
-    return Math.floor(CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS / meta.weightGrams);
+    return meta.weightGrams > 0 ? meta.weightGrams : 0;
   }
-  return getCapytorioItemStackSize(baseId);
+  const stackSize = Math.max(1, getCapytorioItemStackSize(baseId));
+  return Math.ceil(CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS / stackSize);
+}
+
+/**
+ * Returns the authentic Factorio 2.1.26 rocket launch capacity (`floor(1_000_000 / weightGrams)`)
+ * for `itemId`. Returns `0` for fluids, virtual/non-catalog signals, or overweight items (`> 1,000 kg`).
+ * Solid catalog items/entities without an explicit `weightGrams` default to 1 stack per rocket.
+ */
+export function getCapytorioItemRocketCapacity(itemId: CapytorioItemId): number {
+  const weightGrams = getCapytorioItemWeightGrams(itemId);
+  if (weightGrams <= 0 || weightGrams > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
+    return 0;
+  }
+  return Math.floor(CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS / weightGrams);
 }
 
 /**
@@ -1179,6 +1217,11 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'offshore_pump',
   'gun_turret',
   'flamethrower_turret',
+  'cargo_landing_pad',
+  'cargo_bay',
+  'landing_pad_unloading_bay',
+  'space_platform_hub',
+  'thruster',
 ]);
 
 const FLUID_ENTITY_VARIANTS = new Set<string>([
@@ -1199,6 +1242,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'assembling_machine_2',
   'assembling_machine_3',
   'flamethrower_turret',
+  'thruster',
 ]);
 
 export function isCapytorioRailToolId(toolOrVariant: string | null | undefined): boolean {
@@ -1387,6 +1431,8 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'chemical_plant') return 0.21;
   if (v === 'centrifuge') return 0.35;
   if (v === 'rocket_silo') return 4.0;
+  if (v === 'asteroid_collector') return 0.06;
+  if (v === 'crusher') return 0.54;
   if (v === 'fast_inserter') return 0.0593;
   if (v === 'bulk_inserter') return 0.169;
   if (v === 'long_handed_inserter') return 0.0214;
@@ -1427,7 +1473,7 @@ export function getCapytorioMachinePowerSupplyMw(
     return 0;
   }
   if (v === 'solar_panel') {
-    return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(1, solarOutput01)) * genBonus;
+    return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(10, solarOutput01)) * genBonus;
   }
   if (v === 'accumulator') {
     // Accumulators buffer surplus and discharge dynamically via CapytorioElectricNetwork (300 kW max)
@@ -1478,6 +1524,7 @@ const FP_5X4: CapytorioFootprint = Object.freeze({ width: 5, height: 4 });
 const FP_4X16: CapytorioFootprint = Object.freeze({ width: 4, height: 16 });
 const FP_16X4: CapytorioFootprint = Object.freeze({ width: 16, height: 4 });
 const FP_5X5: CapytorioFootprint = Object.freeze({ width: 5, height: 5 });
+const FP_8X8: CapytorioFootprint = Object.freeze({ width: 8, height: 8 });
 const FP_9X9: CapytorioFootprint = Object.freeze({ width: 9, height: 9 });
 
 /**
@@ -1525,7 +1572,7 @@ export function getCapytorioBaseFootprint(
   ) {
     return FP_2X2;
   }
-  if (variantItemId === 'tank' || variantItemId === 'flamethrower_turret') {
+  if (variantItemId === 'tank' || variantItemId === 'flamethrower_turret' || variantItemId === 'crusher') {
     return FP_2X3;
   }
   if (variantItemId === 'recycler') {
@@ -1544,14 +1591,20 @@ export function getCapytorioBaseFootprint(
   if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
     return FP_3X5;
   }
-  if (variantItemId === 'roboport') {
+  if (variantItemId === 'roboport' || variantItemId === 'cargo_bay') {
     return FP_4X4;
+  }
+  if (variantItemId === 'landing_pad_unloading_bay' || variantItemId === 'thruster') {
+    return FP_4X5;
   }
   if (variantItemId === 'rail_ramp') {
     return FP_4X16;
   }
   if (variantItemId === 'oil_refinery' || variantItemId === 'nuclear_reactor') {
     return FP_5X5;
+  }
+  if (variantItemId === 'cargo_landing_pad' || variantItemId === 'space_platform_hub') {
+    return FP_8X8;
   }
   if (variantItemId === 'rocket_silo') {
     return FP_9X9;
@@ -1565,7 +1618,8 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'pumpjack' ||
     variantItemId === 'rail_support' ||
     variantItemId === 'spidertron' ||
-    variantItemId === 'radar'
+    variantItemId === 'radar' ||
+    variantItemId === 'asteroid_collector'
   ) {
     return FP_3X3;
   }
@@ -1619,7 +1673,7 @@ export function getCapytorioFootprint(
   return base;
 }
 
-export { FP_4X4, FP_9X9, FP_2X6, FP_6X2, FP_4X16, FP_16X4 };
+export { FP_4X4, FP_8X8, FP_9X9, FP_2X6, FP_6X2, FP_4X16, FP_16X4 };
 
 /**
  * Returns pickup/drop tile reach for an inserter variant (2 tiles for Long-handed inserter, 1 otherwise).
@@ -1927,6 +1981,34 @@ export function canMachineCraftRecipe(
     return false;
   }
   return recipe.station === 'assembler';
+}
+
+/**
+ * Evaluates Factorio Space Age `surface_conditions` (`gravity`, `pressure`, `magnetic-field`)
+ * against a surface's physical properties. Returns `true` when all conditions are satisfied.
+ */
+export function doesRecipeMeetSurfaceConditions(
+  recipe: Pick<CapytorioRecipeSpec, 'surfaceConditions'>,
+  surfaceProps: { gravityMps2: number; pressureHpa: number; magneticFieldPct: number }
+): boolean {
+  const conds = recipe.surfaceConditions;
+  if (!conds || conds.length === 0) return true;
+  for (let i = 0; i < conds.length; i++) {
+    const c = conds[i];
+    let val: number;
+    if (c.property === 'gravity') {
+      val = surfaceProps.gravityMps2;
+    } else if (c.property === 'pressure') {
+      val = surfaceProps.pressureHpa;
+    } else if (c.property === 'magnetic-field') {
+      val = surfaceProps.magneticFieldPct;
+    } else {
+      continue;
+    }
+    if (typeof c.min === 'number' && val < c.min) return false;
+    if (typeof c.max === 'number' && val > c.max) return false;
+  }
+  return true;
 }
 
 export interface CapytorioResearchTrigger {

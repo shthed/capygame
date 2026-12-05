@@ -19,7 +19,9 @@ import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_MODULE_EFFECTS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
+  CAPYTORIO_PLANET_CATALOG,
   CAPYTORIO_RECIPES,
+  CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS,
   CAPYTORIO_STARTER_POCKET_BUILDINGS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
@@ -36,6 +38,7 @@ import {
   computeEffectiveFuelInventoryCapacity,
   doesBeaconCoverMachine,
   doesCapytorioMachineRequireElectricPower,
+  doesRecipeMeetSurfaceConditions,
   formatCapytorioPowerMw,
   getCapytorioBurnerFuelDurationSec,
   getCapytorioBurntInventoryMaxCount,
@@ -48,6 +51,7 @@ import {
   getCapytorioInserterReach,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
+  getCapytorioItemWeightGrams,
   getCapytorioLegacyGeneratorFuelDurationSec,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachinePowerSupplyMw,
@@ -77,6 +81,7 @@ import {
   type CapytorioRecipeId,
   type CapytorioRecipeSpec,
   type CapytorioTechId,
+  type CapytorioTechSpec,
 } from './CapytorioData';
 import {
   CAPYTORIO_LANDING_PAD_NODE_ID,
@@ -146,6 +151,29 @@ import type {
   CapytorioSausageDogSystemHandle,
   CapytorioSausageDogsSerializedData,
 } from './capytorio/CapytorioDogContracts';
+import { isCapytorioPlanetId, type CapytorioPlanetId } from './OrbitalFlightPhysics';
+import {
+  DEFAULT_CAPYTORIO_SURFACE_PROPERTIES,
+  resolveCapytorioSurfaceProperties,
+  type CapytorioSurfaceId,
+  type CapytorioSurfaceProperties,
+} from './capytorio/CapytorioSurfaceState';
+import type {
+  CapytorioCargoPadClusterInfo,
+  CapytorioOrbitalLogisticsHandle,
+  CapytorioOrbitalRequest,
+  CapytorioRemoteViewUiSnapshot,
+  CapytorioRocketSiloState,
+  CapytorioSpacePlatformEngineHandle,
+  CapytorioSpacePlatformSerialized,
+  CapytorioSpacePlatformSnapshot,
+  CapytorioSurfaceEngineFactoryFn,
+  CapytorioTriggerEvent,
+  CapytorioTriggerEventType,
+  CapytorioTriggerTechsHandle,
+  CapytorioTriggerUnlockResult,
+  CapytorioUniverseHostLike,
+} from './capytorio/CapytorioSpaceContracts';
 import {
   CapytorioBotNetwork,
   canPlaceEquipmentInGrid,
@@ -224,6 +252,7 @@ import {
 } from './capytorio/CapytorioFallenTreeSystem';
 import {
   cloneCapytorioMapGenConfig,
+  sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
 } from './capytorio/FactorioMapExchangeCodec';
 import {
@@ -294,6 +323,18 @@ export const MAX_RECENT_CAPYTORIO_TOOLS = 10;
 export const MAX_CAPYTORIO_BLUEPRINT_LIBRARY = 100;
 export const MAX_CAPYTORIO_UNDO_HISTORY = 100;
 export const CAPYTORIO_DRILL_OUTPUT_CAP = 4;
+
+const EMPTY_TRIGGER_UNLOCKS: CapytorioTriggerUnlockResult[] = [];
+
+function hasTechScienceCost(tech: CapytorioTechSpec): boolean {
+  const cost = tech.cost;
+  for (const k in cost) {
+    if (Object.prototype.hasOwnProperty.call(cost, k) && (cost[k as CapytorioItemId] ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export interface SmartBeltDragSession {
   toolId: string;
@@ -453,6 +494,9 @@ export interface CapytorioFactoryExtensions {
   railPlanner?: CapytorioRailPlannerHandle;
   vehicleSystem?: CapytorioVehicleSystemHandle;
   sausageDogSystem?: CapytorioSausageDogSystemHandle;
+  spacePlatformEngine?: CapytorioSpacePlatformEngineHandle;
+  orbitalLogistics?: CapytorioOrbitalLogisticsHandle;
+  triggerTechs?: CapytorioTriggerTechsHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -559,6 +603,8 @@ export interface CapytorioMachine {
   turretTargetDogId?: number | null;
   turretShooCount?: number;
   turretMagShotsLeft?: number;
+  siloState?: CapytorioRocketSiloState;
+  orbitalRequests?: CapytorioOrbitalRequest[];
   tileKeyCached?: string;
   // Runtime-only topology caches (never serialized; invalidated when topologyRevision changes)
   _simTopoRev?: number;
@@ -634,6 +680,9 @@ export interface CapytorioMilestoneStatus {
 export interface CapytorioSerializedState {
   version: 7;
   activeSurfaceId?: string;
+  physicalSurfaceId?: CapytorioPlanetId;
+  viewedSurfaceId?: CapytorioSurfaceId;
+  remoteViewActive?: boolean;
   mapGen: CapytorioMapGenConfig;
   machines: Array<{
     id?: number;
@@ -667,6 +716,8 @@ export interface CapytorioSerializedState {
     circuitBehavior?: EntityCircuitBehavior;
     logisticConfig?: LogisticChestConfig;
     fluidBoxes?: CapytorioFluidBoxState[];
+    siloState?: CapytorioRocketSiloState;
+    orbitalRequests?: CapytorioOrbitalRequest[];
     inputBuffer?: Partial<Record<CapytorioItemId, number>>;
     outputBuffer?: Partial<Record<CapytorioItemId, number>>;
     beltItems?: Array<{
@@ -692,6 +743,10 @@ export interface CapytorioSerializedState {
   rails?: CapytorioRailsSerializedData;
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
+  otherSurfaces?: Record<string, CapytorioSerializedState>;
+  spacePlatforms?: CapytorioSpacePlatformSerialized[];
+  visitedPlanets?: CapytorioPlanetId[];
+  triggerProgress?: Record<string, number>;
   depletions: Array<[string, number]>;
   harvestedTrees?: string[];
   recentTools?: string[];
@@ -799,6 +854,10 @@ export interface CapytorioInspectedMachineDetail {
   circuitBehavior?: EntityCircuitBehavior;
   logisticConfig?: LogisticChestConfig;
   circuitSignals?: Record<string, number>;
+  siloState?: CapytorioRocketSiloState & { payloadWeightGrams: number };
+  orbitalRequests?: CapytorioOrbitalRequest[];
+  cargoCluster?: CapytorioCargoPadClusterInfo | null;
+  spacePlatformSnapshot?: CapytorioSpacePlatformSnapshot | null;
 }
 
 export type CapytorioTileInspectionKind =
@@ -1030,9 +1089,16 @@ export interface CapytorioUiSnapshot {
   activeTechId: CapytorioTechId | null;
   activeTechName: string;
   activeTechProgress: number;
+  activeTechIsTrigger?: boolean;
+  activeTechTriggerLabel?: string;
+  triggerProgress?: Record<string, number>;
   unlockedTechs: CapytorioTechId[];
   unlockedRecipes: CapytorioRecipeId[];
   rocketLaunches: number;
+  hasReadyRocketSilo?: boolean;
+  spacePlatforms?: CapytorioSpacePlatformSnapshot[];
+  remoteView?: CapytorioRemoteViewUiSnapshot;
+  surfaceId?: CapytorioSurfaceId;
   totalProduced: number;
   score: number;
   craftSpeedBonus: number;
@@ -1144,6 +1210,12 @@ export interface CapytorioStepCallbacks {
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
   onTreeGroundImpact?: (tree: CapytorioFallenTree) => void;
+  onSpacePlatformCreated?: (
+    surfaceId: string,
+    name: string,
+    originPlanetId: CapytorioPlanetId
+  ) => void;
+  onSpacePlatformArrived?: (surfaceId: string, planetId: CapytorioPlanetId) => void;
 }
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
@@ -1424,7 +1496,7 @@ export class CapytorioFactoryEngine {
   private readonly harvestedTrees = new Set<string>();
   private readonly pocketItems: Partial<Record<CapytorioItemId, number>> = {};
   public readonly landingPadStorage: Partial<Record<CapytorioItemId, number>> = {};
-  private readonly unlockedTechs = new Set<CapytorioTechId>();
+  public readonly unlockedTechs = new Set<CapytorioTechId>();
   private readonly completedMilestones = new Set<string>();
   private activeTechId: CapytorioTechId | null = getDefaultTechId();
   private techDelivered: Partial<Record<CapytorioItemId, number>> = {};
@@ -1498,11 +1570,19 @@ export class CapytorioFactoryEngine {
   public readonly heatNetwork = new CapytorioHeatNetwork();
   public readonly circuitNetwork = new CapytorioCircuitNetwork();
   public readonly botNetwork = new CapytorioBotNetwork();
-  // Lazy-injected Milestone 2 subsystems (decoupled via type-only contracts to keep feature-capytorio-sim <= 500 KB)
+  // Lazy-injected Milestone 2 & 3 subsystems (decoupled via type-only contracts to keep feature-capytorio-sim <= 500 KB)
   public railNetwork: CapytorioRailNetworkHandle | null = null;
   public railPlanner: CapytorioRailPlannerHandle | null = null;
   public vehicleSystem: CapytorioVehicleSystemHandle | null = null;
   public sausageDogSystem: CapytorioSausageDogSystemHandle | null = null;
+  public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
+  public orbitalLogistics: CapytorioOrbitalLogisticsHandle | null = null;
+  public triggerTechs: CapytorioTriggerTechsHandle | null = null;
+  public surfaceId: CapytorioSurfaceId = 'nauvis';
+  public surfaceProperties: CapytorioSurfaceProperties =
+    DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis;
+  public readonly triggerProgress: Record<string, number> = {};
+  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
   public railDir16 = 4;
   public railElevatedLayer = false;
   public activeRailPlannerPreview: CapytorioRailPlannerPreview | null = null;
@@ -1821,6 +1901,11 @@ export class CapytorioFactoryEngine {
   private readonly spilledSpatialGrid = new SpatialHashGrid2D(5.0, 512, 128, 256);
   private readonly spilledQueryScratch: number[] = [];
   private spilledSpatialGridDirty = true;
+  private readonly triggerEventScratch: CapytorioTriggerEvent = {
+    type: 'craft-item',
+    targetId: '',
+    count: 1,
+  };
   /** Monotonic revision incremented on machine placement/demolish/rotate, tree harvest, ore depletion, reset, or hydrate */
   public topologyRevision = 1;
   /** Active Factorio procedural world generation config */
@@ -1919,6 +2004,9 @@ export class CapytorioFactoryEngine {
       this.railPlanner = extensions.railPlanner ?? null;
       this.vehicleSystem = extensions.vehicleSystem ?? null;
       this.sausageDogSystem = extensions.sausageDogSystem ?? null;
+      this.spacePlatformEngine = extensions.spacePlatformEngine ?? null;
+      this.orbitalLogistics = extensions.orbitalLogistics ?? null;
+      this.triggerTechs = extensions.triggerTechs ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -1942,6 +2030,9 @@ export class CapytorioFactoryEngine {
       consumePocketItem: (item, count) => this.consumePocketItem(item, count),
       recordRecentTool: (toolId) => this.recordRecentTool(toolId),
       getCraftSpeedMultiplier: () => this.getCraftSpeedMultiplier(),
+      onCraftItemCompleted: (itemId, count, callbacks) => {
+        this.emitTriggerEvent({ type: 'craft-item', targetId: itemId, count }, callbacks);
+      },
     };
 
     this.blueprintHost = {
@@ -2006,6 +2097,11 @@ export class CapytorioFactoryEngine {
     };
 
     this.serializerHost = {
+      get surfaceId() {
+        return self.surfaceId;
+      },
+      triggerProgress: this.triggerProgress,
+      visitedPlanets: this.visitedPlanets,
       machines: this.machines,
       occupancyGrid: this.occupancyGrid,
       spilledItems: this.spilledItems,
@@ -2127,7 +2223,14 @@ export class CapytorioFactoryEngine {
       registerMachineOccupancy: (m) => this.registerMachineOccupancy(m),
       getMapGenConfig: () => this.getMapGenConfig(),
       setMapGenConfig: (cfg) => {
-        this.mapGenConfig = setActiveCapytorioMapGen(cfg);
+        if (this.surfaceId.startsWith('space_platform')) {
+          this.mapGenConfig = sanitizeCapytorioMapGenConfig(cfg);
+        } else {
+          const targetPlanet: CapytorioPlanetId = isCapytorioPlanetId(this.surfaceId)
+            ? this.surfaceId
+            : 'nauvis';
+          this.mapGenConfig = setActiveCapytorioMapGen(cfg, targetPlanet);
+        }
         this.syncSausageDogMapGenConfig();
       },
       serializeRails: () =>
@@ -2370,10 +2473,27 @@ export class CapytorioFactoryEngine {
     };
 
     if (initialState && initialState.version === 7) {
+      this.applySurfaceContextFromSerialized(initialState);
       this.hydrate(initialState);
     } else {
       this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
       this.resetToBlankStarterField();
+    }
+  }
+
+  private applySurfaceContextFromSerialized(raw: CapytorioSerializedState): void {
+    const rawSid =
+      typeof raw.activeSurfaceId === 'string' && raw.activeSurfaceId.trim().length > 0
+        ? raw.activeSurfaceId.trim()
+        : null;
+    if (!rawSid || rawSid === this.surfaceId) return;
+    this.surfaceId = rawSid;
+    this.surfaceProperties = resolveCapytorioSurfaceProperties(rawSid, CAPYTORIO_PLANET_CATALOG);
+    if (rawSid.startsWith('space_platform')) {
+      this.sausageDogsEnabled = false;
+      this.solarOutput01 = this.surfaceProperties.solarPowerInSpacePct / 100;
+    } else {
+      this.sausageDogsEnabled = rawSid === 'nauvis';
     }
   }
 
@@ -2873,6 +2993,80 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  public attachSpaceModules(
+    spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null,
+    orbitalLogistics: CapytorioOrbitalLogisticsHandle | null,
+    triggerTechs: CapytorioTriggerTechsHandle | null
+  ): void {
+    this.spacePlatformEngine = spacePlatformEngine;
+    this.orbitalLogistics = orbitalLogistics;
+    this.triggerTechs = triggerTechs;
+  }
+
+  public getMachinePowerSatisfaction(m: CapytorioMachine): number {
+    if (!doesCapytorioMachineRequireElectricPower(m)) return 1.0;
+    return m.powerSatisfaction01 ?? 0;
+  }
+
+  public emitTriggerEvent(
+    event: CapytorioTriggerEvent,
+    callbacks?: CapytorioStepCallbacks
+  ): CapytorioTriggerUnlockResult[] {
+    if (!this.triggerTechs) return EMPTY_TRIGGER_UNLOCKS;
+    const unlocked = this.triggerTechs.recordTriggerEvent(
+      event,
+      this.unlockedTechs,
+      this.triggerProgress,
+      callbacks
+    );
+    if (unlocked.length > 0) {
+      this.score += 150 * unlocked.length;
+      if (this.activeTechId && this.unlockedTechs.has(this.activeTechId)) {
+        const cur = TECH_BY_ID.get(this.activeTechId);
+        if (cur && !cur.repeatable) {
+          this.activeTechId = this.findNextLabResearchableTechId();
+        }
+      }
+    }
+    return unlocked;
+  }
+
+  private emitTriggerEventFast(
+    type: CapytorioTriggerEventType,
+    targetId: string,
+    count: number,
+    callbacks?: CapytorioStepCallbacks
+  ): void {
+    if (!this.triggerTechs) return;
+    this.triggerEventScratch.type = type;
+    this.triggerEventScratch.targetId = targetId;
+    this.triggerEventScratch.count = count;
+    this.emitTriggerEvent(this.triggerEventScratch, callbacks);
+  }
+
+  public recordCaptureSpawnerTrigger(
+    spawnerId: string = 'sausage_dog_kennel',
+    callbacks?: CapytorioStepCallbacks
+  ): CapytorioTriggerUnlockResult[] {
+    return this.emitTriggerEvent({ type: 'capture-spawner', targetId: spawnerId, count: 1 }, callbacks);
+  }
+
+  public recordOrbitalRocketLaunch(): void {
+    this.rocketLaunches += 1;
+    this.score += 500;
+  }
+
+  private findNextLabResearchableTechId(): CapytorioTechId | null {
+    for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
+      const cand = CAPYTORIO_TECHS[i];
+      if (cand.researchTrigger || !hasTechScienceCost(cand)) continue;
+      if (this.isTechAvailable(cand.id)) {
+        return cand.id;
+      }
+    }
+    return null;
+  }
+
   public getMapGenConfig(): CapytorioMapGenConfig {
     return cloneCapytorioMapGenConfig(this.mapGenConfig);
   }
@@ -3006,6 +3200,14 @@ export class CapytorioFactoryEngine {
     allowReplaceBelts: boolean = false,
     allowReplacePipes: boolean = false
   ): boolean {
+    const isSpacePlatform = this.surfaceId.startsWith('space_platform');
+    if (
+      isSpacePlatform &&
+      this.spacePlatformEngine &&
+      !this.spacePlatformEngine.hasFoundationAt(this.surfaceId, gx, gz, width, height)
+    ) {
+      return false;
+    }
     for (let dx = 0; dx < width; dx++) {
       for (let dz = 0; dz < height; dz++) {
         const tx = gx + dx;
@@ -3018,11 +3220,13 @@ export class CapytorioFactoryEngine {
             return false;
           }
         }
-        if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
-          return false;
-        }
-        if (this.sausageDogSystem && this.sausageDogSystem.getKennelAt(tx, tz) !== null) {
-          return false;
+        if (!isSpacePlatform) {
+          if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
+            return false;
+          }
+          if (this.sausageDogSystem && this.sausageDogSystem.getKennelAt(tx, tz) !== null) {
+            return false;
+          }
         }
       }
     }
@@ -3905,6 +4109,20 @@ export class CapytorioFactoryEngine {
     this.pocketItems[id] = (this.pocketItems[id] ?? 0) + count;
   }
 
+  public copyPocketItemsFrom(source: CapytorioFactoryEngine): void {
+    if (source === this) return;
+    for (const k of Object.keys(this.pocketItems) as CapytorioItemId[]) {
+      delete this.pocketItems[k];
+    }
+    for (const [itemId, qty] of Object.entries(source.pocketItems) as Array<
+      [CapytorioItemId, number]
+    >) {
+      if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+        this.pocketItems[itemId] = Math.floor(qty);
+      }
+    }
+  }
+
   private consumePocketItem(id: CapytorioItemId, count: number): boolean {
     const cur = this.pocketItems[id] ?? 0;
     if (cur < count) return false;
@@ -4044,12 +4262,14 @@ export class CapytorioFactoryEngine {
       const totalOut = Math.max(1, rec.resultCount) * safeBatches;
       this.addPocketItem(rec.result, totalOut);
       this.totalProduced += totalOut;
+      this.emitTriggerEvent({ type: 'craft-item', targetId: rec.result, count: totalOut }, this.activeStepCallbacks);
       if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
         this.recordRecentTool(rec.result);
       }
       return true;
     }
     let craftedAny = false;
+    let totalCrafted = 0;
     for (let b = 0; b < batches; b++) {
       if (!this.canAffordPocketRecipe(recipeId)) break;
       for (let i = 0; i < rec.ingredients.length; i++) {
@@ -4058,7 +4278,11 @@ export class CapytorioFactoryEngine {
       this.addPocketItem(rec.result, rec.resultCount);
       this.totalProduced += rec.resultCount;
       this.score += 5 * rec.resultCount;
+      totalCrafted += rec.resultCount;
       craftedAny = true;
+    }
+    if (totalCrafted > 0) {
+      this.emitTriggerEvent({ type: 'craft-item', targetId: rec.result, count: totalCrafted }, this.activeStepCallbacks);
     }
     if (craftedAny && CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
       this.recordRecentTool(rec.result);
@@ -4108,9 +4332,11 @@ export class CapytorioFactoryEngine {
     if (res) {
       this.addPocketItem(res, yieldCount);
       this.score += 2 * yieldCount;
+      this.emitTriggerEvent({ type: 'mine-entity', targetId: res, count: yieldCount }, this.activeStepCallbacks);
       return res;
     }
     if (this.harvestTreeAt(gx, gz, pushFromLocalX, pushFromLocalZ)) {
+      this.emitTriggerEvent({ type: 'mine-entity', targetId: 'wood', count: 1 }, this.activeStepCallbacks);
       return 'wood';
     }
     return null;
@@ -4124,12 +4350,61 @@ export class CapytorioFactoryEngine {
     recipeId?: CapytorioRecipeId,
     flipped?: boolean
   ): { ok: boolean; reason?: string; machine?: CapytorioMachine } {
+    // Intercept Space platform foundation tile placement on space_platform_* surfaces
+    if (toolOrType === 'space_platform_foundation') {
+      if (!this.surfaceId.startsWith('space_platform') || !this.spacePlatformEngine) {
+        return {
+          ok: false,
+          reason: 'Space platform foundation can only be placed on a Space platform',
+        };
+      }
+      if (!this.freeBuildMode && this.getPocketItemCount('space_platform_foundation') < 1) {
+        return { ok: false, reason: 'Need 1 Space platform foundation' };
+      }
+      const placedTile = this.spacePlatformEngine.placeFoundationTile(this.surfaceId, gx, gz);
+      if (!placedTile) {
+        return {
+          ok: false,
+          reason: 'Space platform foundation must be orthogonally adjacent to existing foundation',
+        };
+      }
+      if (!this.freeBuildMode) {
+        this.consumePocketItem('space_platform_foundation', 1);
+      }
+      this.topologyRevision++;
+      this.emitTriggerEvent(
+        { type: 'build-entity', targetId: 'space_platform_foundation', count: 1 },
+        this.activeStepCallbacks
+      );
+      return { ok: true };
+    }
+
     const resolved = resolveCapytorioPlaceableSpec(toolOrType);
     if (!resolved) {
       return { ok: false, reason: `Unknown building: ${toolOrType}` };
     }
     const baseType = resolved.baseType;
     const variantItemId = resolved.id;
+
+    // Enforce zero-gravity / vacuum Space Platform build rules
+    if (this.surfaceId.startsWith('space_platform')) {
+      const check = this.spacePlatformEngine?.canBuildVariantOnSpacePlatform(variantItemId);
+      if (check && !check.ok) {
+        return { ok: false, reason: check.reason };
+      }
+    }
+
+    // Enforce max 1 Cargo landing pad per planetary surface (and never on Space platforms)
+    if (variantItemId === 'cargo_landing_pad') {
+      if (this.surfaceId.startsWith('space_platform')) {
+        return { ok: false, reason: 'Cargo landing pad cannot be built on a Space platform' };
+      }
+      for (const existing of this.machines.values()) {
+        if (existing.variantItemId === 'cargo_landing_pad') {
+          return { ok: false, reason: 'Only one Cargo landing pad is allowed per planetary surface' };
+        }
+      }
+    }
 
     // Intercept Milestone 2 Rail Structures, Rolling Stock, and Drivable Vehicles when subsystems are attached
     if (
@@ -4357,28 +4632,39 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // Resolve default recipe for specialized craft buildings honoring craftingCategories
+    // Resolve default recipe for specialized craft buildings honoring craftingCategories & surfaceConditions
     let resolvedRecipeId = baseType === 'assembler' ? recipeId ?? this.selectedRecipeId : undefined;
     if (baseType === 'assembler') {
       if (recipeId) {
         const explicitRec = RECIPE_BY_ID.get(recipeId);
-        if (explicitRec && !canMachineCraftRecipe(variantItemId, explicitRec)) {
+        if (
+          explicitRec &&
+          (!canMachineCraftRecipe(variantItemId, explicitRec) ||
+            !doesRecipeMeetSurfaceConditions(explicitRec, this.surfaceProperties))
+        ) {
           resolvedRecipeId = undefined;
         }
       } else {
         const curRec = RECIPE_BY_ID.get(this.selectedRecipeId);
-        if (curRec && canMachineCraftRecipe(variantItemId, curRec)) {
+        if (
+          curRec &&
+          canMachineCraftRecipe(variantItemId, curRec) &&
+          doesRecipeMeetSurfaceConditions(curRec, this.surfaceProperties)
+        ) {
           resolvedRecipeId = this.selectedRecipeId;
         } else if (variantItemId === 'oil_refinery') {
           resolvedRecipeId = 'basic_oil_processing';
         } else if (variantItemId === 'chemical_plant') {
-          resolvedRecipeId = 'plastic_bar';
+          resolvedRecipeId = this.surfaceId.startsWith('space_platform')
+            ? 'ice_melting'
+            : 'plastic_bar';
         } else {
           const firstMatch = CAPYTORIO_RECIPES.find(
             (r) =>
               r.station === 'assembler' &&
               this.isRecipeUnlocked(r.id) &&
-              canMachineCraftRecipe(variantItemId, r)
+              canMachineCraftRecipe(variantItemId, r) &&
+              doesRecipeMeetSurfaceConditions(r, this.surfaceProperties)
           );
           resolvedRecipeId = firstMatch?.id;
         }
@@ -4544,6 +4830,19 @@ export class CapytorioFactoryEngine {
       inserterStackLimit: null,
       chestSlotLimit: baseType === 'chest' ? null : undefined,
       recipeQuality: baseType === 'assembler' ? this.selectedRecipeQuality : undefined,
+      siloState:
+        variantItemId === 'rocket_silo'
+          ? {
+              rocketPartsBuilt: 0,
+              phase: 'building',
+              launchAnimTimer: 0,
+              autoFulfillRequests: true,
+              cargoInventory: {},
+              targetPlatformId: null,
+            }
+          : undefined,
+      orbitalRequests:
+        variantItemId === 'cargo_landing_pad' ? [] : undefined,
       inputBuffer: {},
       outputBuffer: {},
       beltItems: [],
@@ -4560,6 +4859,7 @@ export class CapytorioFactoryEngine {
     this.recordRecentTool(resolved.id);
     this.ensureFluidNetworkSynced();
     this.recomputePowerMetrics();
+    this.emitTriggerEvent({ type: 'build-entity', targetId: variantItemId, count: 1 }, this.activeStepCallbacks);
     this.recordHistoryDelta(
       `Place ${resolved.shortName}`,
       gx,
@@ -4651,6 +4951,7 @@ export class CapytorioFactoryEngine {
     const m = this.getMachineAt(gx, gz);
     if (m && m.type === 'assembler') {
       if (!canMachineCraftRecipe(m.variantItemId, rec)) return false;
+      if (!doesRecipeMeetSurfaceConditions(rec, this.surfaceProperties)) return false;
       this.selectedRecipeId = recipeId;
       if (m.recipeId !== recipeId) {
         this.ensureFluidNetworkSynced();
@@ -5066,7 +5367,8 @@ export class CapytorioFactoryEngine {
         v === 'electric_furnace' ||
         v === 'centrifuge' ||
         v === 'pumpjack' ||
-        v === 'lab'
+        v === 'lab' ||
+        v === 'crusher'
       ) {
         return 2;
       }
@@ -9433,11 +9735,64 @@ export class CapytorioFactoryEngine {
    * Launches an Orbital Yuzu Rocket using a crafted Rocket Launch Core (`rocket_part`)
    * from pocket or inspected Assembler output, granting +15% permanent factory productivity.
    */
-  public launchRocketManual(callbacks?: CapytorioStepCallbacks): {
+  public launchRocketManual(
+    callbacks?: CapytorioStepCallbacks,
+    universeHost: CapytorioUniverseHostLike | null = null,
+    createSurfaceEngine: CapytorioSurfaceEngineFactoryFn | null = null
+  ): {
     ok: boolean;
     reason?: string;
     rocketLaunches: number;
+    foundedPlatformId?: string;
+    deliveredCount?: number;
   } {
+    // Prefer an authentic 9x9 ready Rocket silo when orbitalLogistics is attached
+    if (this.orbitalLogistics) {
+      this.ensureMachineList();
+      let foundReadySilo = false;
+      let lastSiloReason: string | undefined;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        if (m.variantItemId !== 'rocket_silo') continue;
+        const silo = this.orbitalLogistics.ensureSiloState(m);
+        if (silo.rocketPartsBuilt >= 50 && silo.phase === 'ready') {
+          foundReadySilo = true;
+          const res = this.orbitalLogistics.launchSilo(
+            this,
+            m,
+            this.spacePlatformEngine,
+            universeHost,
+            createSurfaceEngine,
+            callbacks
+          );
+          if (res.ok) {
+            this.evaluateMilestones(callbacks);
+            callbacks?.onTechCompleted?.(
+              'rocket_part_productivity',
+              'Orbital Yuzu Rocket Launch',
+              15,
+              0,
+              true
+            );
+            return {
+              ok: true,
+              rocketLaunches: this.rocketLaunches,
+              foundedPlatformId: res.foundedPlatformId,
+              deliveredCount: res.deliveredCount,
+            };
+          }
+          lastSiloReason = res.reason ?? lastSiloReason;
+        }
+      }
+      if (foundReadySilo) {
+        return {
+          ok: false,
+          reason: lastSiloReason ?? 'Rocket silo could not launch',
+          rocketLaunches: this.rocketLaunches,
+        };
+      }
+    }
+
     let consumedPart = this.consumePocketItem('rocket_part', 1);
     if (!consumedPart) {
       this.ensureMachineList();
@@ -10552,6 +10907,11 @@ export class CapytorioFactoryEngine {
     return { awakeBeltTiles, awakeLines };
   }
 
+  public getMachineListReadonly(): readonly CapytorioMachine[] {
+    this.ensureMachineList();
+    return this.machineStepList;
+  }
+
   public ensureFluidNetworkSynced(): void {
     this.ensureMachineList();
     if (
@@ -10591,6 +10951,43 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    if (this.surfaceId.startsWith('space_platform')) {
+      // Factorio 2.0 authentic Space Platform conductive hull: unified platform-wide electric grid (no poles needed)
+      let supplyMw = 0;
+      let demandMw = 0;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        if (m.type === 'generator') {
+          supplyMw += getCapytorioMachinePowerSupplyMw(m, genBonus, this.solarOutput01);
+        }
+        const baseDemand = getCapytorioMachineBasePowerDemandMw(m);
+        if (baseDemand > 0) {
+          demandMw += baseDemand * this.getMachinePowerDemandMult(m);
+        }
+      }
+      const sat = demandMw <= 1e-6 ? (supplyMw > 0 ? 1 : 0) : Math.min(1, supplyMw / demandMw);
+      let unpowered = 0;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        m.powerNetworkId = 1;
+        if (doesCapytorioMachineRequireElectricPower(m)) {
+          m.powerSatisfaction01 = sat;
+          if (sat < 0.05) unpowered++;
+        } else {
+          m.powerSatisfaction01 = 1;
+        }
+      }
+      this.powerSupplyMw = Math.round(supplyMw * 1000) / 1000;
+      this.powerDemandMw = Math.round(demandMw * 1000) / 1000;
+      this.powerEfficiency = Math.round(sat * 1000) / 1000;
+      this.unpoweredMachineCount = unpowered;
+      this.lastPowerTopologyRevision = this.topologyRevision;
+      this.lastPowerBiofluxUnlocked = biofluxUnlocked;
+      this.lastActiveGeneratorCount = activeGenerators;
+      this.powerDirty = false;
+      return;
+    }
+
     this.electricNetwork.step(
       dt,
       this.machineStepList,
@@ -10600,8 +10997,8 @@ export class CapytorioFactoryEngine {
       this.ufoDockedOnLandingPad
     );
 
-    this.powerSupplyMw = Math.round(this.electricNetwork.summarySupplyMw * 100) / 100;
-    this.powerDemandMw = Math.round(this.electricNetwork.summaryDemandMw * 100) / 100;
+    this.powerSupplyMw = Math.round(this.electricNetwork.summarySupplyMw * 1000) / 1000;
+    this.powerDemandMw = Math.round(this.electricNetwork.summaryDemandMw * 1000) / 1000;
     this.powerEfficiency = Math.round(this.electricNetwork.summarySatisfaction01 * 1000) / 1000;
     this.unpoweredMachineCount = this.electricNetwork.unpoweredMachineCount;
     this.lastPowerTopologyRevision = this.topologyRevision;
@@ -10842,6 +11239,16 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
+    if (target.variantItemId === 'space_platform_hub') {
+      const cluster = this.orbitalLogistics?.resolveCargoClusterForMachine(this, target);
+      const maxSlots = cluster?.totalSlots ?? getCapytorioChestSlotCount('space_platform_hub');
+      if (!canChestAcceptItem(target.outputBuffer, item, 1, null, maxSlots)) {
+        return false;
+      }
+      target.outputBuffer[item] = (target.outputBuffer[item] ?? 0) + 1;
+      return true;
+    }
+
     if (target.type === 'furnace') {
       if (target.variantItemId === 'recycler') {
         const baseId = decodeQualityItemKey(item, _decodeKeyScratch).itemId;
@@ -10879,11 +11286,17 @@ export class CapytorioFactoryEngine {
           break;
         }
       }
-      if (!needed) return false;
-      const cur = target.inputBuffer[item] ?? 0;
-      if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
-      target.inputBuffer[item] = cur + 1;
-      return true;
+      if (needed) {
+        const cur = target.inputBuffer[item] ?? 0;
+        if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
+        target.inputBuffer[item] = cur + 1;
+        return true;
+      }
+      // Allow inserters to load rocket cargo into a Rocket silo respecting 1,000 kg payload cap
+      if (target.variantItemId === 'rocket_silo' && this.orbitalLogistics) {
+        return this.orbitalLogistics.tryInsertSiloCargoItem(target, item, 1);
+      }
+      return false;
     }
 
     if (target.variantItemId === 'nuclear_reactor') {
@@ -10955,6 +11368,8 @@ export class CapytorioFactoryEngine {
     if (!this.activeTechId) return;
     const tech = TECH_BY_ID.get(this.activeTechId);
     if (!tech) return;
+    // CRITICAL: Trigger techs have empty `cost: {}` and must NEVER auto-complete via lab checks
+    if (tech.researchTrigger || !hasTechScienceCost(tech)) return;
 
     for (const itemId in tech.cost) {
       if (!Object.prototype.hasOwnProperty.call(tech.cost, itemId)) continue;
@@ -10987,15 +11402,8 @@ export class CapytorioFactoryEngine {
     );
 
     if (!tech.repeatable) {
-      // Auto-select next available tech for zero-friction flow
-      let nextTech: CapytorioTechId | null = null;
-      for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
-        if (this.isTechAvailable(CAPYTORIO_TECHS[i].id)) {
-          nextTech = CAPYTORIO_TECHS[i].id;
-          break;
-        }
-      }
-      this.activeTechId = nextTech;
+      // Auto-select next available science-pack tech (skipping trigger-only techs)
+      this.activeTechId = this.findNextLabResearchableTechId();
     }
   }
 
@@ -11324,6 +11732,7 @@ export class CapytorioFactoryEngine {
                   m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
                   this.totalProduced += 1;
                   this.score += 1;
+                  this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
                   m.productivityProgress += miningProdBonus + mods.prodBonus;
                   if (m.productivityProgress >= 1.0) {
                     if (this.countMapValues(m.outputBuffer) + 1 <= CAPYTORIO_DRILL_OUTPUT_CAP) {
@@ -11335,6 +11744,7 @@ export class CapytorioFactoryEngine {
                       const prodKey = encodeQualityItemKey(mined, prodQuality);
                       m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + 1;
                       this.totalProduced += 1;
+                      this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
                     } else {
                       m.productivityProgress = Math.min(m.productivityProgress, 1.0);
                     }
@@ -11451,6 +11861,7 @@ export class CapytorioFactoryEngine {
                 m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + resultCount;
                 this.totalProduced += resultCount;
                 this.score += 3 * resultCount;
+                this.emitTriggerEventFast('craft-item', smeltSpec.result, resultCount, callbacks);
                 m.productivityProgress += prodBonus + mods.prodBonus;
                 if (m.productivityProgress >= 1.0) {
                   if (this.countMapValues(m.outputBuffer) + resultCount <= furnaceOutCap) {
@@ -11462,6 +11873,7 @@ export class CapytorioFactoryEngine {
                     const prodKey = encodeQualityItemKey(smeltSpec.result, prodQuality);
                     m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + resultCount;
                     this.totalProduced += resultCount;
+                    this.emitTriggerEventFast('craft-item', smeltSpec.result, resultCount, callbacks);
                   } else {
                     m.productivityProgress = Math.min(m.productivityProgress, 1.0);
                   }
@@ -11513,7 +11925,21 @@ export class CapytorioFactoryEngine {
       } else if (m.type === 'assembler') {
         const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
         const circuitOk = m.circuitEnabled !== false;
-        if (rec && circuitOk) {
+        const surfaceCondOk = rec ? doesRecipeMeetSurfaceConditions(rec, this.surfaceProperties) : false;
+        const isManagedSilo =
+          m.variantItemId === 'rocket_silo' &&
+          rec?.id === 'rocket_part' &&
+          this.orbitalLogistics !== null;
+        const managedSiloState = isManagedSilo
+          ? this.orbitalLogistics!.ensureSiloState(m)
+          : null;
+        const siloCanBuildPart =
+          !isManagedSilo ||
+          (managedSiloState !== null &&
+            managedSiloState.phase === 'building' &&
+            managedSiloState.rocketPartsBuilt < 50);
+
+        if (rec && circuitOk && surfaceCondOk && siloCanBuildPart) {
           const reqQuality = m.recipeQuality ?? 'normal';
           let hasAll = true;
           for (let j = 0; j < rec.ingredients.length; j++) {
@@ -11529,7 +11955,8 @@ export class CapytorioFactoryEngine {
           }
 
           const hasSolidResult =
-            (rec.solidResults && rec.solidResults.length > 0) || !isCapytorioFluidId(rec.result);
+            !isManagedSilo &&
+            ((rec.solidResults && rec.solidResults.length > 0) || !isCapytorioFluidId(rec.result));
           const solidRoomOk = !hasSolidResult || this.hasAssemblerSolidOutputRoom(m, rec);
           const fluidRoomOk =
             !rec.fluidResults ||
@@ -11560,6 +11987,14 @@ export class CapytorioFactoryEngine {
                 }
 
                 const emitSolidOutputs = (isBonus: boolean): number => {
+                  if (isManagedSilo && this.orbitalLogistics) {
+                    this.orbitalLogistics.onSiloRocketPartCrafted(m, rec.resultCount);
+                    if (!isBonus) {
+                      callbacks?.onMilestoneItem?.('rocket_part', rec.resultCount);
+                    }
+                    this.emitTriggerEventFast('craft-item', 'rocket_part', rec.resultCount, callbacks);
+                    return rec.resultCount;
+                  }
                   let emitted = 0;
                   if (rec.solidResults && rec.solidResults.length > 0) {
                     const sharedRoll = Math.random();
@@ -11586,6 +12021,7 @@ export class CapytorioFactoryEngine {
                       if (!isBonus) {
                         callbacks?.onMilestoneItem?.(res.item, res.count);
                       }
+                      this.emitTriggerEventFast('craft-item', res.item, res.count, callbacks);
                     }
                   } else if (!isCapytorioFluidId(rec.result)) {
                     const outQ =
@@ -11598,6 +12034,7 @@ export class CapytorioFactoryEngine {
                     if (!isBonus) {
                       callbacks?.onMilestoneItem?.(rec.result, rec.resultCount);
                     }
+                    this.emitTriggerEventFast('craft-item', rec.result, rec.resultCount, callbacks);
                   }
                   return emitted;
                 };
@@ -11605,6 +12042,14 @@ export class CapytorioFactoryEngine {
                 const emittedCount = emitSolidOutputs(false);
                 if (rec.fluidResults && rec.fluidResults.length > 0) {
                   this.fluidNetwork.emitMachineFluidResults(m.id, rec.fluidResults);
+                  for (let fr = 0; fr < rec.fluidResults.length; fr++) {
+                    this.emitTriggerEventFast(
+                      'craft-fluid',
+                      rec.fluidResults[fr].fluid,
+                      rec.fluidResults[fr].amount,
+                      callbacks
+                    );
+                  }
                 }
                 const counted = emittedCount > 0 ? emittedCount : rec.resultCount;
                 this.totalProduced += counted;
@@ -11617,11 +12062,21 @@ export class CapytorioFactoryEngine {
                     !rec.fluidResults ||
                     rec.fluidResults.length === 0 ||
                     this.fluidNetwork.hasMachineFluidOutputRoom(m.id, rec.fluidResults);
-                  if (bonusSolidOk && bonusFluidOk) {
+                  const bonusSiloOk =
+                    !isManagedSilo || (managedSiloState !== null && managedSiloState.rocketPartsBuilt < 50);
+                  if (bonusSolidOk && bonusFluidOk && bonusSiloOk) {
                     m.productivityProgress -= 1.0;
                     const bonusEmitted = emitSolidOutputs(true);
                     if (rec.fluidResults && rec.fluidResults.length > 0) {
                       this.fluidNetwork.emitMachineFluidResults(m.id, rec.fluidResults);
+                      for (let fr = 0; fr < rec.fluidResults.length; fr++) {
+                        this.emitTriggerEventFast(
+                          'craft-fluid',
+                          rec.fluidResults[fr].fluid,
+                          rec.fluidResults[fr].amount,
+                          callbacks
+                        );
+                      }
                     }
                     this.totalProduced += bonusEmitted > 0 ? bonusEmitted : rec.resultCount;
                   } else {
@@ -11634,7 +12089,12 @@ export class CapytorioFactoryEngine {
                   !rec.fluidResults ||
                   rec.fluidResults.length === 0 ||
                   this.fluidNetwork.hasMachineFluidOutputRoom(m.id, rec.fluidResults);
-                if (!nextSolidRoomOk || !nextFluidRoomOk || !stillHasAll) {
+                const nextSiloOk =
+                  !isManagedSilo ||
+                  (managedSiloState !== null &&
+                    managedSiloState.phase === 'building' &&
+                    managedSiloState.rocketPartsBuilt < 50);
+                if (!nextSolidRoomOk || !nextFluidRoomOk || !stillHasAll || !nextSiloOk) {
                   m.craftProgress = 0;
                 }
               }
@@ -11651,7 +12111,7 @@ export class CapytorioFactoryEngine {
       } else if (m.type === 'lab') {
         if (mPower > 0 && this.activeTechId && isCapytorioResearchLab(m)) {
           const tech = TECH_BY_ID.get(this.activeTechId);
-          if (tech) {
+          if (tech && !tech.researchTrigger && hasTechScienceCost(tech)) {
             let consumedPack = false;
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             for (const sciId in tech.cost) {
@@ -11927,30 +12387,40 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
                 srcM.variantItemId === 'nuclear_reactor' ||
+                srcM.variantItemId === 'asteroid_collector' ||
+                srcM.variantItemId === 'cargo_landing_pad' ||
+                srcM.variantItemId === 'space_platform_hub' ||
+                srcM.variantItemId === 'landing_pad_unloading_bay' ||
                 isCapytorioStorageChest(srcM)
               ) {
-                for (const k in srcM.outputBuffer) {
-                  const cand = k as CapytorioItemId;
-                  if (
-                    (srcM.outputBuffer[cand] ?? 0) > 0 &&
-                    this.doesInserterAllowItem(m, cand) &&
-                    this.canInserterAcceptTargetItem(
-                      dstTarget,
-                      dstIsLandingPad,
-                      dstCargoWagon,
-                      dstLoco,
-                      cand,
-                      dropFromGx,
-                      dropFromGz
-                    )
-                  ) {
-                    m.targetBeltUid = undefined;
-                    m.pickupLane = 0;
-                    m.pickupLocalX = 0;
-                    m.pickupLocalZ = defaultReachDist;
-                    m.inserterPhase = 'reaching';
-                    m.armExtend = 0.05;
-                    break;
+                const storageSrc =
+                  srcM.variantItemId === 'landing_pad_unloading_bay'
+                    ? (this.orbitalLogistics?.resolveLinkedStorageAnchor(this, srcM) ?? null)
+                    : srcM;
+                if (storageSrc) {
+                  for (const k in storageSrc.outputBuffer) {
+                    const cand = k as CapytorioItemId;
+                    if (
+                      (storageSrc.outputBuffer[cand] ?? 0) > 0 &&
+                      this.doesInserterAllowItem(m, cand) &&
+                      this.canInserterAcceptTargetItem(
+                        dstTarget,
+                        dstIsLandingPad,
+                        dstCargoWagon,
+                        dstLoco,
+                        cand,
+                        dropFromGx,
+                        dropFromGz
+                      )
+                    ) {
+                      m.targetBeltUid = undefined;
+                      m.pickupLane = 0;
+                      m.pickupLocalX = 0;
+                      m.pickupLocalZ = defaultReachDist;
+                      m.inserterPhase = 'reaching';
+                      m.armExtend = 0.05;
+                      break;
+                    }
                   }
                 }
               }
@@ -12128,32 +12598,42 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'furnace' ||
                 srcM.type === 'assembler' ||
                 srcM.variantItemId === 'nuclear_reactor' ||
+                srcM.variantItemId === 'asteroid_collector' ||
+                srcM.variantItemId === 'cargo_landing_pad' ||
+                srcM.variantItemId === 'space_platform_hub' ||
+                srcM.variantItemId === 'landing_pad_unloading_bay' ||
                 isCapytorioStorageChest(srcM)
               ) {
+                const storageSrc =
+                  srcM.variantItemId === 'landing_pad_unloading_bay'
+                    ? (this.orbitalLogistics?.resolveLinkedStorageAnchor(this, srcM) ?? null)
+                    : srcM;
                 m.pickupLocalX = 0;
                 m.pickupLocalZ = defaultReachDist;
-                for (const k in srcM.outputBuffer) {
-                  const cand = k as CapytorioItemId;
-                  if (
-                    (srcM.outputBuffer[cand] ?? 0) > 0 &&
-                    this.doesInserterAllowItem(m, cand) &&
-                    this.canInserterAcceptTargetItem(
-                      dstTarget,
-                      dstIsLandingPad,
-                      dstCargoWagon,
-                      dstLoco,
-                      cand,
-                      dropFromGx,
-                      dropFromGz
-                    )
-                  ) {
-                    targetReady = true;
-                    if (shouldGrabNow) {
-                      grabbedItem = cand;
-                      srcM.outputBuffer[cand] = (srcM.outputBuffer[cand] ?? 1) - 1;
-                      if (srcM.outputBuffer[cand]! <= 0) delete srcM.outputBuffer[cand];
+                if (storageSrc) {
+                  for (const k in storageSrc.outputBuffer) {
+                    const cand = k as CapytorioItemId;
+                    if (
+                      (storageSrc.outputBuffer[cand] ?? 0) > 0 &&
+                      this.doesInserterAllowItem(m, cand) &&
+                      this.canInserterAcceptTargetItem(
+                        dstTarget,
+                        dstIsLandingPad,
+                        dstCargoWagon,
+                        dstLoco,
+                        cand,
+                        dropFromGx,
+                        dropFromGz
+                      )
+                    ) {
+                      targetReady = true;
+                      if (shouldGrabNow) {
+                        grabbedItem = cand;
+                        storageSrc.outputBuffer[cand] = (storageSrc.outputBuffer[cand] ?? 1) - 1;
+                        if (storageSrc.outputBuffer[cand]! <= 0) delete storageSrc.outputBuffer[cand];
+                      }
+                      break;
                     }
-                    break;
                   }
                 }
               }
@@ -12611,6 +13091,7 @@ export class CapytorioFactoryEngine {
           this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
         }
       }
+      this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);
       profSubEnd('capy_world_spills');
@@ -13344,6 +13825,11 @@ export class CapytorioFactoryEngine {
         getCapytorioChestSlotCount(target.variantItemId)
       );
     }
+    if (target.variantItemId === 'space_platform_hub') {
+      const cluster = this.orbitalLogistics?.resolveCargoClusterForMachine(this, target);
+      const maxSlots = cluster?.totalSlots ?? getCapytorioChestSlotCount('space_platform_hub');
+      return canChestAcceptItem(target.outputBuffer, item, 1, null, maxSlots);
+    }
     if (target.type === 'furnace') {
       if (target.variantItemId === 'recycler') {
         const baseId = decodeQualityItemKey(item, _decodeKeyScratch).itemId;
@@ -13368,6 +13854,13 @@ export class CapytorioFactoryEngine {
         if (encodeQualityItemKey(rec.ingredients[i].item, reqQuality) === item) {
           return (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item);
         }
+      }
+      if (target.variantItemId === 'rocket_silo' && this.orbitalLogistics) {
+        const addWeight = getCapytorioItemWeightGrams(item);
+        if (addWeight <= 0) return false;
+        const silo = this.orbitalLogistics.ensureSiloState(target);
+        const curWeight = this.orbitalLogistics.computePayloadWeightGrams(silo.cargoInventory);
+        return curWeight + addWeight <= CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS;
       }
       return false;
     }
@@ -13839,6 +14332,33 @@ export class CapytorioFactoryEngine {
           const sigs = this.circuitNetwork.getSignalsForMachine(machine.id);
           return sigs.size > 0 ? Object.fromEntries(sigs.entries()) : undefined;
         })(),
+        siloState:
+          machine.variantItemId === 'rocket_silo' && this.orbitalLogistics
+            ? (() => {
+                const s = this.orbitalLogistics.ensureSiloState(machine);
+                return {
+                  ...s,
+                  cargoInventory: { ...s.cargoInventory },
+                  payloadWeightGrams: this.orbitalLogistics.computePayloadWeightGrams(
+                    s.cargoInventory
+                  ),
+                };
+              })()
+            : undefined,
+        orbitalRequests: machine.orbitalRequests
+          ? machine.orbitalRequests.map((r) => ({ ...r }))
+          : undefined,
+        cargoCluster:
+          machine.variantItemId === 'cargo_landing_pad' ||
+          machine.variantItemId === 'cargo_bay' ||
+          machine.variantItemId === 'landing_pad_unloading_bay' ||
+          machine.variantItemId === 'space_platform_hub'
+            ? (this.orbitalLogistics?.resolveCargoClusterForMachine(this, machine) ?? null)
+            : undefined,
+        spacePlatformSnapshot:
+          machine.variantItemId === 'space_platform_hub' && this.spacePlatformEngine
+            ? this.spacePlatformEngine.getPlatform(this.surfaceId)
+            : undefined,
       };
     }
 
@@ -14316,14 +14836,39 @@ export class CapytorioFactoryEngine {
     }
 
     let techFrac = 0;
+    let activeTechIsTrigger = false;
+    let activeTechTriggerLabel: string | undefined;
     if (activeTech) {
-      let totalReq = 0;
-      let totalDeliv = 0;
-      for (const [k, req] of Object.entries(activeTech.cost) as Array<[CapytorioItemId, number]>) {
-        totalReq += req;
-        totalDeliv += Math.min(req, this.techDelivered[k] ?? 0);
+      if (activeTech.researchTrigger) {
+        activeTechIsTrigger = true;
+        const trigInfo = this.triggerTechs?.getTriggerProgress(activeTech.id, this.triggerProgress);
+        const req = Math.max(1, activeTech.researchTrigger.count ?? 1);
+        const cur = trigInfo ? trigInfo.current : Math.min(req, this.triggerProgress[activeTech.id] ?? 0);
+        techFrac = cur / req;
+        activeTechTriggerLabel =
+          trigInfo?.description ??
+          `${activeTech.researchTrigger.type} (${cur}/${req})`;
+      } else {
+        let totalReq = 0;
+        let totalDeliv = 0;
+        for (const [k, req] of Object.entries(activeTech.cost) as Array<[CapytorioItemId, number]>) {
+          totalReq += req;
+          totalDeliv += Math.min(req, this.techDelivered[k] ?? 0);
+        }
+        techFrac = totalReq > 0 ? totalDeliv / totalReq : 0;
       }
-      techFrac = totalReq > 0 ? totalDeliv / totalReq : 0;
+    }
+    let hasReadyRocketSilo = false;
+    for (const m of this.machines.values()) {
+      if (
+        m.variantItemId === 'rocket_silo' &&
+        m.siloState &&
+        m.siloState.rocketPartsBuilt >= 50 &&
+        m.siloState.phase === 'ready'
+      ) {
+        hasReadyRocketSilo = true;
+        break;
+      }
     }
 
     const unlockedRecipes: CapytorioRecipeId[] = [];
@@ -14398,9 +14943,15 @@ export class CapytorioFactoryEngine {
       activeTechId: this.activeTechId,
       activeTechName: activeTech ? activeTech.name : 'All Initial Techs Complete',
       activeTechProgress: +techFrac.toFixed(2),
+      activeTechIsTrigger,
+      activeTechTriggerLabel,
+      triggerProgress: { ...this.triggerProgress },
       unlockedTechs: Array.from(this.unlockedTechs),
       unlockedRecipes,
       rocketLaunches: this.rocketLaunches,
+      hasReadyRocketSilo,
+      spacePlatforms: this.spacePlatformEngine ? this.spacePlatformEngine.listPlatforms() : undefined,
+      surfaceId: this.surfaceId,
       totalProduced: this.totalProduced,
       score: this.score,
       craftSpeedBonus: +this.getCraftSpeedMultiplier().toFixed(2),
@@ -14731,6 +15282,7 @@ export class CapytorioFactoryEngine {
   }
 
   public hydrate(raw: CapytorioSerializedState): void {
+    this.applySurfaceContextFromSerialized(raw);
     this.sausageDogSystem?.reset();
     this.occupancyGridByNum.clear();
     this.beltLinesTopoRev = -1;
@@ -14748,5 +15300,14 @@ export class CapytorioFactoryEngine {
 }
 
 export function sanitizeCapytorioState(raw: unknown): CapytorioSerializedState | undefined {
-  return sanitizeCapytorioSerializedState(raw, (candidate) => new CapytorioFactoryEngine(candidate));
+  const prevPlanet = getActiveCapytorioPlanet();
+  const prevMapGen = getActiveCapytorioMapGen();
+  try {
+    return sanitizeCapytorioSerializedState(
+      raw,
+      (candidate) => new CapytorioFactoryEngine(candidate)
+    );
+  } finally {
+    setActiveCapytorioMapGen(prevMapGen, prevPlanet);
+  }
 }

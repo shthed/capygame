@@ -4079,6 +4079,9 @@ export class PlayStyleManager {
     });
 
     if (!this.seamlessZoomActive) {
+      if (this.capytorioController?.isRemoteViewActive()) {
+        this.capytorioController.exitRemoteView();
+      }
       this.launchIntoCosmos(UFO_ORBIT_TARGET_LOG_METERS, 'capytorio');
     }
 
@@ -4191,6 +4194,22 @@ export class PlayStyleManager {
     }
   }
 
+  private serializeCapytorioUniverse(): CapytorioSerializedState {
+    if (this.capytorioUniverse) {
+      const ctrl = this.capytorioController;
+      return this.capytorioUniverse.serializeUniverse(
+        ctrl
+          ? {
+              physicalSurfaceId: ctrl.getPhysicalSurfaceId(),
+              viewedSurfaceId: ctrl.getViewedSurfaceId(),
+              remoteViewActive: ctrl.isRemoteViewActive(),
+            }
+          : undefined
+      );
+    }
+    return this.capytorioEngine!.serialize();
+  }
+
   private scheduleIdleCapytorioAutosave(): void {
     if (
       this.disposed ||
@@ -4217,7 +4236,8 @@ export class PlayStyleManager {
       this.capytorioAutoSaveTimer = 0;
       this.capytorioSimDirty = false;
       this.capytorioSimSaveTimer = 0;
-      this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), false);
+      const serialized = this.serializeCapytorioUniverse();
+      this.callbacks.onCapytorioFactorySaved?.(serialized, false);
     };
     const win = typeof window !== 'undefined' ? window : null;
     const reqIdle =
@@ -4258,13 +4278,14 @@ export class PlayStyleManager {
     this.capytorioAutoSaveTimer = 0;
     this.capytorioSimDirty = false;
     this.capytorioSimSaveTimer = 0;
-    this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), true);
+    const serialized = this.serializeCapytorioUniverse();
+    this.callbacks.onCapytorioFactorySaved?.(serialized, true);
     return true;
   }
 
   public serializeCapytorioStateIfLoaded(): PlayerStats['capytorioFactory'] {
     if (!this.capytorioEngine) return undefined;
-    return this.capytorioEngine.serialize();
+    return this.serializeCapytorioUniverse();
   }
 
   public clearCapytorioDirtyFlag(): void {
@@ -6474,7 +6495,10 @@ export class PlayStyleManager {
 
     this.selectableCapyGroup.visible = stage === 'capy_selection';
     this.selectableCapyGroup.matrixWorldAutoUpdate = stage === 'capy_selection';
-    const showHeroForStage = stage === 'playing' && !this.isUfoSequenceActive();
+    const showHeroForStage =
+      stage === 'playing' &&
+      !this.isUfoSequenceActive() &&
+      !(this.currentMode === 'capytorio' && this.capytorioController?.isHeroHiddenByRemoteView());
     this.heroCapy.visible = showHeroForStage;
     this.heroCapy.matrixWorldAutoUpdate = showHeroForStage;
     this.syncDachshundVisibility();
@@ -7925,9 +7949,13 @@ export class PlayStyleManager {
           if (!this.capytorioEngine) {
             const initialFactory =
               hydratedOverflow?.capytorioFactory ?? this.stats.capytorioFactory ?? null;
+            const sharedSpaceEngine = runtime.createSpacePlatformEngine();
+            if (initialFactory?.spacePlatforms) {
+              sharedSpaceEngine.hydrate(initialFactory.spacePlatforms);
+            }
             this.capytorioEngine = new runtime.CapytorioFactoryEngine(
-              initialFactory,
-              runtime.createFactoryExtensions()
+              null,
+              runtime.createFactoryExtensions(sharedSpaceEngine)
             );
             this.capytorioEngine.beltEndSpillEnabled = Boolean(
               this.settings.capytorioBeltEndSpill
@@ -7940,8 +7968,25 @@ export class PlayStyleManager {
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
-              initialFactory?.activeSurfaceId ?? 'nauvis'
+              initialFactory?.activeSurfaceId ?? 'nauvis',
+              sharedSpaceEngine
             );
+            if (initialFactory) {
+              this.capytorioUniverse.hydrateUniverse(initialFactory, (sid, props, init) => {
+                const eng = new runtime.CapytorioFactoryEngine(
+                  init ?? null,
+                  runtime.createFactoryExtensions(sharedSpaceEngine)
+                );
+                eng.surfaceId = sid;
+                eng.surfaceProperties = props;
+                eng.beltEndSpillEnabled = Boolean(this.settings.capytorioBeltEndSpill);
+                eng.freeBuildMode = Boolean(this.settings.capytorioFreeBuildMode);
+                eng.setPeacefulSausageDogs(Boolean(this.settings.capytorioPeacefulSausageDogs));
+                return eng;
+              });
+              this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
+              this.capytorioController?.syncAfterUniverseHydrate();
+            }
             runtime.ensureLiveCapytorioLuaSync();
             this.unsubscribeCapytorioLua?.();
             this.unsubscribeCapytorioLua = runtime.subscribeCapytorioLuaChanges(() => {
@@ -7954,10 +7999,16 @@ export class PlayStyleManager {
             (this.autoLandAtForestPending && this.autoLandTargetMode === 'capytorio');
           if (capytorioActiveOrDescending) {
             const initPose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
+            const focusLocalX = this.capytorioController?.isRemoteViewActive()
+              ? this.capytorioController.getRemoteCamLocalX()
+              : this.heroLocalPos.x;
+            const focusLocalZ = this.capytorioController?.isRemoteViewActive()
+              ? this.capytorioController.getRemoteCamLocalZ()
+              : this.heroLocalPos.z;
             this.ensureCapytorioRenderer()?.sync(
               this.capytorioEngine,
-              CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x,
-              CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z,
+              CAPYTORIO_WORLD_ORIGIN_X + focusLocalX,
+              CAPYTORIO_WORLD_ORIGIN_Z + focusLocalZ,
               0.016,
               this.worldEnv?.elapsedSeconds ?? 0,
               this.capytorioGroup.visible,
@@ -8008,14 +8059,39 @@ export class PlayStyleManager {
     this.stats = nextStats;
     if (!this.capytorioEngine) return;
     this.stopCapytorioStarterTutorial(false);
+    const hydrateSaved = (saved: NonNullable<PlayerStats['capytorioFactory']>) => {
+      const rt = this.capytorioRuntime;
+      if (this.capytorioUniverse && rt) {
+        const sharedSpace = this.capytorioUniverse.spacePlatformEngine;
+        this.capytorioUniverse.hydrateUniverse(saved, (sid, props, init) => {
+          const eng = new rt.CapytorioFactoryEngine(
+            init ?? null,
+            rt.createFactoryExtensions(sharedSpace)
+          );
+          eng.surfaceId = sid;
+          eng.surfaceProperties = props;
+          eng.beltEndSpillEnabled = Boolean(this.settings.capytorioBeltEndSpill);
+          eng.freeBuildMode = Boolean(this.settings.capytorioFreeBuildMode);
+          eng.setPeacefulSausageDogs(Boolean(this.settings.capytorioPeacefulSausageDogs));
+          return eng;
+        });
+        this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
+        this.capytorioController?.syncAfterUniverseHydrate();
+      } else {
+        this.capytorioEngine?.hydrate(saved);
+      }
+    };
     if (nextStats.capytorioFactory) {
-      this.capytorioEngine.hydrate(nextStats.capytorioFactory);
+      hydrateSaved(nextStats.capytorioFactory);
     } else if (nextStats.capytorioFactoryOverflow) {
       void ProgressionService.hydrateOverflowFactoryAsync(nextStats).then((hydratedStats) => {
         if (this.disposed || !this.capytorioEngine || this.stats !== nextStats) return;
         if (hydratedStats.capytorioFactory) {
-          this.capytorioEngine.hydrate(hydratedStats.capytorioFactory);
+          hydrateSaved(hydratedStats.capytorioFactory);
         } else {
+          if (this.capytorioController?.isRemoteViewActive()) {
+            this.capytorioController.exitRemoteView();
+          }
           this.capytorioEngine.resetToBlankStarterField();
         }
         if (options?.markDirty === false) {
@@ -8027,6 +8103,9 @@ export class PlayStyleManager {
       });
       return;
     } else {
+      if (this.capytorioController?.isRemoteViewActive()) {
+        this.capytorioController.exitRemoteView();
+      }
       this.capytorioEngine.resetToBlankStarterField();
     }
     if (options?.markDirty === false) {
@@ -8698,8 +8777,96 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.takeOutputsCapytorioMachine(gx, gz) : 0;
   }
 
-  public launchCapytorioRocket(): { ok: boolean; reason?: string; rocketLaunches: number } {
-    return this.capytorioController ? this.capytorioController.launchCapytorioRocket() : { ok: false, reason: 'Capytorio loading', rocketLaunches: 0 };
+  public launchCapytorioRocket(): {
+    ok: boolean;
+    reason?: string;
+    rocketLaunches: number;
+    foundedPlatformId?: string;
+    deliveredCount?: number;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.launchCapytorioRocket()
+      : { ok: false, reason: 'Capytorio loading', rocketLaunches: 0 };
+  }
+
+  public isCapytorioRemoteViewActive(): boolean {
+    return this.capytorioController ? this.capytorioController.isRemoteViewActive() : false;
+  }
+
+  public toggleCapytorioRemoteView(): boolean {
+    return this.capytorioController ? this.capytorioController.toggleRemoteView() : false;
+  }
+
+  public openCapytorioRemoteViewSurface(surfaceId: string): { ok: boolean; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.openRemoteViewSurface(surfaceId)
+      : { ok: false, reason: 'Capytorio loading' };
+  }
+
+  public exitCapytorioRemoteView(): boolean {
+    return this.capytorioController ? this.capytorioController.exitRemoteView() : false;
+  }
+
+  public loadCapytorioRocketSiloCargo(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count: number = 1
+  ): { ok: boolean; loaded: number; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.loadRocketSiloCargo(gx, gz, itemId, count)
+      : { ok: false, loaded: 0, reason: 'Capytorio loading' };
+  }
+
+  public launchCapytorioRocketSiloAt(
+    gx: number,
+    gz: number
+  ): { ok: boolean; reason?: string; foundedPlatformId?: string; deliveredCount?: number } {
+    return this.capytorioController
+      ? this.capytorioController.launchRocketSiloAt(gx, gz)
+      : { ok: false, reason: 'Capytorio loading' };
+  }
+
+  public setCapytorioRocketSiloAutoFulfill(gx: number, gz: number, enabled: boolean): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setRocketSiloAutoFulfill(gx, gz, enabled)
+      : false;
+  }
+
+  public setCapytorioRocketSiloTargetPlatform(
+    gx: number,
+    gz: number,
+    platformId: string | null
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setRocketSiloTargetPlatform(gx, gz, platformId)
+      : false;
+  }
+
+  public setCapytorioOrbitalRequestAt(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    minCount: number
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setOrbitalRequestAt(gx, gz, itemId, minCount)
+      : false;
+  }
+
+  public setCapytorioSpacePlatformDestination(
+    surfaceId: string,
+    destinationPlanetId: CapytorioPlanetId | null
+  ): { ok: boolean; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.setSpacePlatformDestination(surfaceId, destinationPlanetId)
+      : { ok: false, reason: 'Capytorio loading' };
+  }
+
+  public renameCapytorioSpacePlatform(surfaceId: string, name: string): boolean {
+    return this.capytorioController
+      ? this.capytorioController.renameSpacePlatform(surfaceId, name)
+      : false;
   }
 
   public toggleCapytorioAltMode(): boolean {
@@ -12048,8 +12215,17 @@ export class PlayStyleManager {
       const pose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
       this.surfaceCamYaw = Math.PI;
       this.surfaceCamPitch = pose.pitchRad;
-      const camWx = this.smartDragFollowActive ? zone.x + this.smartDragCamAnchorX : wx;
-      const camWz = this.smartDragFollowActive ? zone.z + this.smartDragCamAnchorZ : wz;
+      const remoteViewOn = Boolean(this.capytorioController?.isRemoteViewActive());
+      const camWx = remoteViewOn
+        ? zone.x + (this.capytorioController?.getRemoteCamLocalX() ?? 0)
+        : this.smartDragFollowActive
+          ? zone.x + this.smartDragCamAnchorX
+          : wx;
+      const camWz = remoteViewOn
+        ? zone.z + (this.capytorioController?.getRemoteCamLocalZ() ?? 0)
+        : this.smartDragFollowActive
+          ? zone.z + this.smartDragCamAnchorZ
+          : wz;
       const anatomyFocusBlend = 1.0 - THREE.MathUtils.smoothstep(pose.altitudeRadius, 1.4, 6.0);
       const focusY = wy + THREE.MathUtils.lerp(0.15, 0.78, anatomyFocusBlend);
       _camTarget.set(camWx, focusY + pose.dy, camWz + pose.dz);
@@ -14927,6 +15103,7 @@ export class PlayStyleManager {
       }
       if (this.interplanetaryFlight.justArrivedInOrbit) {
         const arrivedId = this.interplanetaryFlight.toPlanet;
+        this.capytorioUniverse?.markPlanetVisited(arrivedId);
         const arrivedSpec = getCapytorioPlanetOrbitSpec(arrivedId);
         this.seamlessUniverse.setInterplanetarySolarFocus(arrivedId, arrivedId, 1.0, false);
         this.seamlessUniverse.setFocusedCapytorioPlanet(arrivedId);

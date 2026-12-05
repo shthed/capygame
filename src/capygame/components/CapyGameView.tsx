@@ -1703,7 +1703,13 @@ export const CapyGameView: React.FC = () => {
       onLaunchRocket: () => {
         const res = managerRef.current?.launchCapytorioRocket();
         if (res?.ok) {
-          showToast(`ORBITAL YUZU ROCKET #${res.rocketLaunches} LAUNCHED!`);
+          if (res.foundedPlatformId) {
+            showToast(`Space platform founded (${res.foundedPlatformId})! Press M for Remote View.`);
+          } else if ((res.deliveredCount ?? 0) > 0) {
+            showToast(`Rocket #${res.rocketLaunches} launched (${res.deliveredCount} items sent to orbit)!`);
+          } else {
+            showToast(`ORBITAL YUZU ROCKET #${res.rocketLaunches} LAUNCHED!`);
+          }
         } else if (res?.reason) {
           showToast(res.reason);
         }
@@ -3078,6 +3084,16 @@ export const CapyGameView: React.FC = () => {
           !menuOpenRef.current &&
           !firstRunSetupOpenRef.current
         ) {
+          if (inCapytorioActive) {
+            e.preventDefault();
+            const active = managerRef.current.toggleCapytorioRemoteView();
+            showToast(
+              active
+                ? 'Remote View Active · Press M or Esc to return'
+                : 'Returned to Capybara'
+            );
+            return;
+          }
           setFreeMouselookActive(!isFreeMouselookRef.current);
         }
         if (inCapytorioActive) {
@@ -3358,6 +3374,21 @@ export const CapyGameView: React.FC = () => {
         }
         if (key === '-' || key === '_' || key === '[') {
           managerRef.current.adjustZoom(-0.18);
+        }
+        if (
+          key === 'escape' &&
+          inCapytorioActive &&
+          !modalOpenRef.current &&
+          !menuOpenRef.current &&
+          !isTopBarVisibleRef.current &&
+          capytorioDrawerTabRef.current === 'none' &&
+          !isOrgansMenuOpenRef.current &&
+          !managerRef.current.isAnatomyExplorerActive() &&
+          managerRef.current.exitCapytorioRemoteView()
+        ) {
+          e.preventDefault();
+          showToast('Returned to Capybara');
+          return;
         }
         if (key === 'escape') {
           if (
@@ -6699,7 +6730,11 @@ export const CapyGameView: React.FC = () => {
               <button
                 type="button"
                 data-testid="capytorio-drawer-tech-btn"
-                title="Technology Research"
+                title={
+                  capytorioSnap.activeTechIsTrigger && capytorioSnap.activeTechTriggerLabel
+                    ? `Trigger Tech: ${capytorioSnap.activeTechTriggerLabel}`
+                    : 'Technology Research'
+                }
                 onClick={() => {
                   AudioService.playCapytorioUiClick('tool');
                   setIsTopBarVisible(false);
@@ -6708,10 +6743,12 @@ export const CapyGameView: React.FC = () => {
                 className={`h-7 px-2 rounded-md border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
                   capytorioDrawerTab === 'tech'
                     ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+                    : capytorioSnap.activeTechIsTrigger
+                      ? 'bg-sky-950/90 hover:bg-sky-900 border-sky-400/50 text-sky-100'
+                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
                 }`}
               >
-                <span>Tech</span>
+                <span>{capytorioSnap.activeTechIsTrigger ? 'Trigger' : 'Tech'}</span>
                 <span className="opacity-80 tabular-nums">
                   {Math.round(capytorioSnap.activeTechProgress * 100)}%
                 </span>
@@ -7897,6 +7934,67 @@ export const CapyGameView: React.FC = () => {
               onFlyToPlanet={(planetId: CapytorioPlanetId, autoLand?: boolean) => {
                 setCapytorioDrawerTab('none');
                 managerRef.current?.flyToCapytorioPlanet(planetId, { autoLand });
+              }}
+              onToggleRemoteView={() => {
+                const active = managerRef.current?.toggleCapytorioRemoteView();
+                showToast(
+                  active
+                    ? 'Remote View Active · Press M or Esc to return'
+                    : 'Returned to Capybara'
+                );
+              }}
+              onOpenRemoteViewSurface={(surfaceId: string) => {
+                const res = managerRef.current?.openCapytorioRemoteViewSurface(surfaceId);
+                if (res && !res.ok && res.reason) {
+                  showToast(res.reason);
+                }
+              }}
+              onExitRemoteView={() => {
+                managerRef.current?.exitCapytorioRemoteView();
+                showToast('Returned to Capybara');
+              }}
+              onLoadRocketSiloCargo={(gx, gz, itemId, count) => {
+                const res = managerRef.current?.loadCapytorioRocketSiloCargo(gx, gz, itemId, count);
+                if (res && !res.ok && res.reason) {
+                  showToast(res.reason);
+                } else if (res?.ok) {
+                  showToast(`Loaded ${res.loaded} ${itemId.replace(/_/g, ' ')} into Rocket silo`);
+                }
+              }}
+              onLaunchRocketSilo={(gx, gz) => {
+                const res = managerRef.current?.launchCapytorioRocketSiloAt(gx, gz);
+                if (!res) return;
+                if (!res.ok) {
+                  showToast(res.reason ?? 'Rocket silo not ready');
+                } else if (res.foundedPlatformId) {
+                  showToast(`Space platform founded (${res.foundedPlatformId})! Press M for Remote View.`);
+                } else {
+                  showToast(`Rocket launched (${res.deliveredCount ?? 0} items sent to orbit)!`);
+                }
+              }}
+              onSetRocketSiloAutoFulfill={(gx, gz, enabled) => {
+                managerRef.current?.setCapytorioRocketSiloAutoFulfill(gx, gz, enabled);
+              }}
+              onSetRocketSiloTargetPlatform={(gx, gz, platformId) => {
+                managerRef.current?.setCapytorioRocketSiloTargetPlatform(gx, gz, platformId);
+              }}
+              onSetOrbitalRequest={(gx, gz, itemId, minCount) => {
+                managerRef.current?.setCapytorioOrbitalRequestAt(gx, gz, itemId, minCount);
+              }}
+              onSetSpacePlatformDestination={(surfaceId, planetId) => {
+                const res = managerRef.current?.setCapytorioSpacePlatformDestination(
+                  surfaceId,
+                  planetId
+                );
+                if (res && !res.ok && res.reason) {
+                  showToast(res.reason);
+                } else if (res?.ok) {
+                  showToast(
+                    planetId
+                      ? `Course plotted to ${planetId}`
+                      : 'Space platform travel paused'
+                  );
+                }
               }}
               showToast={showToast}
               {...capytorioHudActions}

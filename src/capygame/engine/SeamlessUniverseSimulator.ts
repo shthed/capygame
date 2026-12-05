@@ -282,6 +282,8 @@ export class SeamlessUniverseSimulator {
   private solarBeltBaseAu: Float32Array | null = null;
   private solarOortPoints: THREE.Points | null = null;
   private orbitTimeScaleId: OrbitTimeScaleId = '1_orbit_min';
+  private spacePlatformInstanced: THREE.InstancedMesh | null = null;
+  private readonly spacePlatformDummyScratch = new THREE.Object3D();
 
   // Multiverse & subatomic per-layer dynamic shader/sprite references
   private multiverseHomeBubbleMesh: THREE.Mesh | null = null;
@@ -6091,6 +6093,104 @@ export class SeamlessUniverseSimulator {
     };
   }
 
+  /**
+   * Zero-allocation pooled 3D orbital markers for Capytorio Space Platforms inside CapySol.
+   * Orbits parked platforms around their host planet and interpolates in-transit platforms along transfer arcs.
+   */
+  public syncSpacePlatformMarkers(
+    snapshots: ReadonlyArray<{
+      locationPlanetId: CapytorioPlanetId;
+      destinationPlanetId: CapytorioPlanetId | null;
+      inTransit: boolean;
+      transitProgress01: number;
+      orbitPhaseRad?: number;
+    }>,
+    elapsedSec: number
+  ): void {
+    if (!this.solarEclipticGroup) return;
+    if (snapshots.length === 0) {
+      if (this.spacePlatformInstanced) {
+        this.spacePlatformInstanced.count = 0;
+        this.spacePlatformInstanced.visible = false;
+      }
+      return;
+    }
+
+    if (!this.spacePlatformInstanced) {
+      const craftGeo = new THREE.OctahedronGeometry(1.0, 0);
+      craftGeo.scale(1.6, 0.42, 1.0);
+      const craftMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+      });
+      this.spacePlatformInstanced = new THREE.InstancedMesh(craftGeo, craftMat, 16);
+      this.spacePlatformInstanced.name = 'CapytorioSpacePlatformMarkers';
+      this.spacePlatformInstanced.frustumCulled = false;
+      this.spacePlatformInstanced.count = 0;
+      this.solarEclipticGroup.add(this.spacePlatformInstanced);
+    }
+
+    const count = Math.min(16, snapshots.length);
+    const dummy = this.spacePlatformDummyScratch;
+    let placed = 0;
+
+    for (let i = 0; i < count; i++) {
+      const s = snapshots[i];
+      const origin = this.solarPlanetsByCapytorioId.get(s.locationPlanetId) ?? this.capyEarthPlanet;
+      if (!origin) continue;
+      const oAng = origin.pivot.rotation.y;
+      const oCos = Math.cos(oAng);
+      const oSin = Math.sin(oAng);
+      const ox = origin.bodyMesh.position.x * oCos + origin.bodyMesh.position.z * oSin;
+      const oy = origin.bodyMesh.position.y;
+      const oz = -origin.bodyMesh.position.x * oSin + origin.bodyMesh.position.z * oCos;
+
+      let px = ox;
+      let py = oy + 0.018;
+      let pz = oz;
+      let yaw = elapsedSec * 1.1 + i * 0.9;
+
+      if (s.inTransit && s.destinationPlanetId) {
+        const dest = this.solarPlanetsByCapytorioId.get(s.destinationPlanetId) ?? origin;
+        const dAng = dest.pivot.rotation.y;
+        const dCos = Math.cos(dAng);
+        const dSin = Math.sin(dAng);
+        const dx = dest.bodyMesh.position.x * dCos + dest.bodyMesh.position.z * dSin;
+        const dy = dest.bodyMesh.position.y;
+        const dz = -dest.bodyMesh.position.x * dSin + dest.bodyMesh.position.z * dCos;
+        const t = Math.max(0, Math.min(1, s.transitProgress01));
+        const vx = dx - ox;
+        const vz = dz - oz;
+        const dist = Math.hypot(vx, vz) || 1;
+        const bow = Math.sin(t * Math.PI) * 0.12 * dist;
+        const perpX = -vz / dist;
+        const perpZ = vx / dist;
+        px = ox + vx * t + perpX * bow;
+        py = oy + (dy - oy) * t + 0.03;
+        pz = oz + vz * t + perpZ * bow;
+        yaw = Math.atan2(vx, vz);
+      } else {
+        const parkR = Math.max(0.055, origin.bodyMesh.scale.x * 2.15 + (i % 4) * 0.014);
+        const phase = elapsedSec * 0.85 + (s.orbitPhaseRad ?? i * 1.37);
+        px = ox + Math.cos(phase) * parkR;
+        pz = oz + Math.sin(phase) * parkR;
+        yaw = -phase;
+      }
+
+      const sc = Math.max(0.025, origin.bodyMesh.scale.x * 0.45);
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      this.spacePlatformInstanced.setMatrixAt(placed++, dummy.matrix);
+    }
+
+    this.spacePlatformInstanced.count = placed;
+    this.spacePlatformInstanced.visible = placed > 0;
+    if (placed > 0) {
+      this.spacePlatformInstanced.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   public dispose() {
     this.markerAnchors.length = 0;
     this.activeProjectedMarkers.length = 0;
@@ -6098,6 +6198,7 @@ export class SeamlessUniverseSimulator {
     this.solarPlanets.length = 0;
     this.solarPlanetsByCapytorioId.clear();
     this.solarPlanetMatsByCapytorioId.clear();
+    this.spacePlatformInstanced = null;
     this.planetLodMats.length = 0;
     this.planetCloudPatchMeshes.length = 0;
     this.planetCloudPatchMats.length = 0;
