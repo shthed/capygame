@@ -167,6 +167,7 @@ export class ProgressionService {
   private static saveTimerId: ReturnType<typeof setTimeout> | null = null;
   private static pendingFlush = false;
   private static lifecycleHooked = false;
+  private static localWriteEpoch = 0;
 
   // Multi-tab optimistic revision & cross-tab sync state
   private static tabId: string = ProgressionService.generateTabId();
@@ -207,6 +208,87 @@ export class ProgressionService {
 
   public static isAutosavePaused(): boolean {
     return this.autosavePaused;
+  }
+
+  /**
+   * Returns true only when this tab currently holds uncontested write ownership
+   * against both local pause state and the latest `capy_game_save_meta_v1` record.
+   */
+  public static hasActiveWriteOwnership(): boolean {
+    this.ensureLifecycleHooks();
+    if (this.autosavePaused) return false;
+    const storedMeta = this.readStoredSaveMeta();
+    if (this.isStoredMetaConflicting(storedMeta)) {
+      this.raiseConflict(
+        storedMeta,
+        storedMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+      );
+      return false;
+    }
+    return true;
+  }
+
+  public static async waitForPendingFactorySaves(): Promise<void> {
+    let guard = 0;
+    while (guard < 8 && (this.pendingIdbCommitPromise || this.offThreadFactorySaveInFlight)) {
+      guard++;
+      const pending = this.pendingIdbCommitPromise;
+      if (!pending) break;
+      try {
+        await pending;
+      } catch {
+        // Ignore commit errors while draining in-flight writes
+      }
+      if (this.pendingIdbCommitPromise === pending && !this.offThreadFactorySaveInFlight) {
+        break;
+      }
+    }
+  }
+
+  /**
+   * Commits a compacted SAVE_KEY JSON string through the multi-tab revision guard and
+   * updates cachedStats + BroadcastChannel so subsequent autosaves do not overwrite
+   * the compacted payload with stale uncompacted state.
+   */
+  public static commitCompactedStatsSave(
+    rawJson: string,
+    options?: {
+      compactedFactory?: PlayerStats['capytorioFactory'];
+      updatedOverflow?: CapytorioFactoryOverflowPointer;
+      forceNextRev?: number;
+    }
+  ): boolean {
+    this.ensureLifecycleHooks();
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+    if (this.autosavePaused) return false;
+    const storedMeta = this.readStoredSaveMeta();
+    if (this.isStoredMetaConflicting(storedMeta)) {
+      this.raiseConflict(
+        storedMeta,
+        storedMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+      );
+      return false;
+    }
+    try {
+      const nowMs = Date.now();
+      localStorage.setItem(SAVE_KEY, rawJson);
+      this.localWriteEpoch++;
+      this.recordLocalSaveTimestampMs(nowMs);
+      this.writeSaveMeta('save', nowMs, options?.forceNextRev);
+      if (this.cachedStats) {
+        const nextCached: PlayerStats = { ...this.cachedStats };
+        if (options?.compactedFactory !== undefined) {
+          nextCached.capytorioFactory = options.compactedFactory;
+        }
+        if (options?.updatedOverflow !== undefined) {
+          nextCached.capytorioFactoryOverflow = options.updatedOverflow;
+        }
+        this.cachedStats = nextCached;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public static hasLocalUnsavedChanges(): boolean {
@@ -543,6 +625,7 @@ export class ProgressionService {
     this.cachedStats = null;
     this.cachedSettings = null;
     this.pendingFlush = false;
+    this.localWriteEpoch = 0;
     this.tabId = options?.tabId ?? this.generateTabId();
     this.lastKnownRev = 0;
     this.lastKnownOwnerTabId = null;
@@ -1282,6 +1365,8 @@ export class ProgressionService {
     this.autosavePaused = false;
     this.pendingExternalMeta = null;
     this.conflictState = null;
+    this.queuedOffThreadFactorySave = null;
+    this.localWriteEpoch++;
 
     const importedClean: PlayerStats = {
       ...res.stats,
@@ -1348,6 +1433,7 @@ export class ProgressionService {
     factoryJson: string,
     timestampMs: number
   ): Promise<boolean> {
+    const capturedEpoch = this.localWriteEpoch;
     const storedMeta = this.readStoredSaveMeta();
     const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
     const machineCount = stats.capytorioFactory?.machines?.length ?? 0;
@@ -1365,8 +1451,8 @@ export class ProgressionService {
       });
       if (!staged) return false;
 
-      // Phase 2: Re-verify multi-tab ownership before committing pointer + revision
-      if (this.autosavePaused) return false;
+      // Phase 2: Re-verify same-tab write epoch and multi-tab ownership before committing pointer + revision
+      if (this.autosavePaused || capturedEpoch !== this.localWriteEpoch) return false;
       const latestMeta = this.readStoredSaveMeta();
       if (this.isStoredMetaConflicting(latestMeta)) return false;
 
@@ -1391,6 +1477,7 @@ export class ProgressionService {
       try {
         if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+          this.localWriteEpoch++;
           this.recordLocalSaveTimestampMs(timestampMs);
           this.writeSaveMeta('save', timestampMs);
         }
@@ -1407,8 +1494,8 @@ export class ProgressionService {
 
   /**
    * Offloads factory JSON.stringify() and IndexedDB overflow staging to the Save Worker
-   * during non-teardown periodic autosaves. Re-verifies multi-tab ownership right before
-   * committing compact localStorage metadata.
+   * during non-teardown periodic autosaves. Re-verifies same-tab write epoch and multi-tab
+   * ownership right before committing compact localStorage metadata.
    */
   public static startOffThreadFactorySave(
     stats: PlayerStats,
@@ -1428,6 +1515,7 @@ export class ProgressionService {
         while (current) {
           const item = current;
           current = null;
+          const capturedEpoch = this.localWriteEpoch;
 
           if (!item.stats.capytorioFactory) {
             lastOk = this.persistStatsToStorageRaw(item.stats, item.timestampMs, false, false);
@@ -1446,8 +1534,8 @@ export class ProgressionService {
               factorySnapshot: item.stats.capytorioFactory,
             });
 
-            // Re-verify multi-tab ownership before touching localStorage
-            if (!staged.ok || this.autosavePaused) {
+            // Re-verify same-tab write epoch and multi-tab ownership before touching localStorage
+            if (!staged.ok || this.autosavePaused || capturedEpoch !== this.localWriteEpoch) {
               lastOk = false;
             } else {
               const latestMeta = this.readStoredSaveMeta();
@@ -1483,6 +1571,7 @@ export class ProgressionService {
                 try {
                   if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
                     localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+                    this.localWriteEpoch++;
                     this.recordLocalSaveTimestampMs(item.timestampMs);
                     this.writeSaveMeta('save', item.timestampMs);
                     this.hasUnsavedLocalChanges = false;
@@ -1506,6 +1595,7 @@ export class ProgressionService {
                 try {
                   if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
                     localStorage.setItem(SAVE_KEY, combinedJson);
+                    this.localWriteEpoch++;
                     this.recordLocalSaveTimestampMs(item.timestampMs);
                     this.writeSaveMeta('save', item.timestampMs);
                     this.hasUnsavedLocalChanges = false;
@@ -1532,7 +1622,11 @@ export class ProgressionService {
                       factorySnapshot: item.stats.capytorioFactory,
                       forceIdb: true,
                     });
-                    if (forced.ok && !this.autosavePaused) {
+                    if (
+                      forced.ok &&
+                      !this.autosavePaused &&
+                      capturedEpoch === this.localWriteEpoch
+                    ) {
                       const postQuotaMeta = this.readStoredSaveMeta();
                       if (!this.isStoredMetaConflicting(postQuotaMeta)) {
                         const pointer: CapytorioFactoryOverflowPointer = {
@@ -1559,6 +1653,7 @@ export class ProgressionService {
                         try {
                           if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
                             localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+                            this.localWriteEpoch++;
                             this.recordLocalSaveTimestampMs(item.timestampMs);
                             this.writeSaveMeta('save', item.timestampMs);
                             this.hasUnsavedLocalChanges = false;
@@ -1628,6 +1723,7 @@ export class ProgressionService {
       let wroteCore = false;
       try {
         localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+        this.localWriteEpoch++;
         this.recordLocalSaveTimestampMs(timestampMs);
         wroteCore = true;
       } catch (e) {
@@ -1645,6 +1741,7 @@ export class ProgressionService {
         ? { ...stats, capytorioFactoryOverflow: undefined }
         : stats;
       localStorage.setItem(SAVE_KEY, JSON.stringify(inlineStats));
+      this.localWriteEpoch++;
       this.recordLocalSaveTimestampMs(timestampMs);
       if (hadOverflowPointer && !isPageTeardown) {
         if (this.cachedStats?.capytorioFactoryOverflow) {
@@ -1669,6 +1766,7 @@ export class ProgressionService {
             capytorioFactoryOverflow: stats.capytorioFactoryOverflow,
           };
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+          this.localWriteEpoch++;
           this.recordLocalSaveTimestampMs(timestampMs);
           if (!isPageTeardown && factoryJson) {
             void this.startTwoPhaseFactoryIdbCommit(stats, factoryJson, timestampMs);
@@ -1838,6 +1936,7 @@ export class ProgressionService {
       this.saveTimerId = null;
       this.flushPendingSave(false, true);
     }, delayMs);
+    (this.saveTimerId as unknown as { unref?: () => void }).unref?.();
   }
 
   public static saveStats(stats: PlayerStats): boolean {
@@ -1858,6 +1957,8 @@ export class ProgressionService {
     this.autosavePaused = false;
     this.pendingExternalMeta = null;
     this.conflictState = null;
+    this.queuedOffThreadFactorySave = null;
+    this.localWriteEpoch++;
 
     clearPersistedLocationRoute();
     clearPersistedGameWindowState();

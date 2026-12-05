@@ -42,6 +42,10 @@ interface PendingPbrTextureTargets {
   normal: THREE.DataTexture;
   orm: THREE.DataTexture | null;
   albedo: THREE.DataTexture | null;
+  generation?: number;
+  fallback?:
+    | { type: 'surface'; kind: PbrSurfaceMaterialKind; size: number }
+    | { type: 'special'; kind: PbrSpecialTextureKind; size: number };
 }
 
 /**
@@ -225,8 +229,25 @@ export class PbrTextureSynthesizer {
       };
       worker.onerror = () => {
         this.workerBroken = true;
+        const pendingEntries = Array.from(this.pendingJobs.values());
         this.pendingJobs.clear();
         this.shutdownWorkerNow();
+        for (let i = 0; i < pendingEntries.length; i++) {
+          const entry = pendingEntries[i];
+          if (!entry.fallback) continue;
+          if (entry.generation !== undefined && entry.generation !== this.cacheGeneration) {
+            continue;
+          }
+          try {
+            const baked =
+              entry.fallback.type === 'surface'
+                ? bakePbrSurfacePixels(entry.fallback.kind, entry.fallback.size)
+                : bakePbrSpecialPixels(entry.fallback.kind, entry.fallback.size);
+            this.applyBakedPixelsInPlace(entry, baked);
+          } catch {
+            // Keep placeholder if synchronous fallback fails
+          }
+        }
       };
       this.worker = worker;
       return worker;
@@ -341,6 +362,8 @@ export class PbrTextureSynthesizer {
         normal: maps.normal,
         orm: maps.orm,
         albedo: maps.albedoData,
+        generation: this.cacheGeneration,
+        fallback: { type: 'surface', kind, size: mapSize },
       });
       const msg: PbrBakerWorkerInboundMessage = {
         type: 'bake_surface',
@@ -386,6 +409,8 @@ export class PbrTextureSynthesizer {
         normal: normalTex,
         orm: null,
         albedo: null,
+        generation: this.cacheGeneration,
+        fallback: { type: 'special', kind, size },
       });
       const msg: PbrBakerWorkerInboundMessage = {
         type: 'bake_special',

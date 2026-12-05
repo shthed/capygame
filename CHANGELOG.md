@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.68.2] - 2026-12-05 ([#88](https://github.com/shthed/capygame/pull/88))
+
+- Hardened Capytorio multi-planet saves and Settings storage compaction: fixed circuit-wire machine ID preservation during compaction, preserved blueprints, equipment grids, active research progress, and quickbar pins across planet switches and background-worker recalls, persisted turning Alt Mode off across reloads, added inline confirmation plus IndexedDB megabase compaction and multi-tab revision synchronization to the Storage Space Analysis panel, and guarded async saves against overwriting newer resets or imports. *(Est. ~1.5d by hand / ~25m AI)*
+- Fixed pre-load planet switching on fresh saves, added synchronous texture fallback on PBR worker errors, cleaned up background/dog physics worker lifecycles, split Space Platform modules into the lazy `feature-capytorio-space` chunk, and updated privacy policy storage disclosures and unit test counts. *(Est. ~6h by hand / ~15m AI)*
+
 ## [1.68.1] - 2026-12-05
 
 - Added a maintainer workflow for replying to public community feedback issues, with an automatic privacy scan on every reply before it is posted. *(Est. ~2h by hand / ~10m AI)*

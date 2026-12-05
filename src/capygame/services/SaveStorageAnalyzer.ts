@@ -1,8 +1,8 @@
 /**
  * Lightweight browser save-storage analyzer and non-destructive storage compactor.
  *
- * Strictly zero imports from `three` or `feature-capytorio-*` so it remains in
- * `capy-shared-core` and never enlarges the cold-boot chunk graph.
+ * Strictly zero imports from `three` or `feature-capytorio-*` so it stays isolated
+ * inside the lazy `CapySettingsModal` chunk and never enlarges the cold-boot graph.
  */
 
 import {
@@ -10,9 +10,12 @@ import {
   FACTORY_IDB_DB_NAME,
   pruneFactoryRevisionsInIdb,
   readAllFactoryRevisionsFromIdb,
+  readFactoryRevisionFromIdb,
+  writeFactoryRevisionToIdb,
   type FactoryIdbRevisionRecord,
 } from './FactoryIndexedDbStore';
 import { ProgressionService, SAVE_META_KEY } from './ProgressionService';
+import type { CapytorioFactoryOverflowPointer, PlayerStats } from '../types';
 
 export const LOCAL_STORAGE_BUDGET_BYTES = 5 * 1024 * 1024; // 5 MiB standard browser localStorage quota
 
@@ -208,8 +211,11 @@ function compactCapytorioSurfaceObject(
     const wiredIds = new Set<number>();
     for (let i = 0; i < wires.length; i++) {
       const w = wires[i] as Record<string, unknown> | null;
-      if (w && typeof w.fromMachineId === 'number') wiredIds.add(w.fromMachineId);
-      if (w && typeof w.toMachineId === 'number') wiredIds.add(w.toMachineId);
+      if (!w) continue;
+      if (typeof w.machineIdA === 'number') wiredIds.add(w.machineIdA);
+      if (typeof w.machineIdB === 'number') wiredIds.add(w.machineIdB);
+      if (typeof w.fromMachineId === 'number') wiredIds.add(w.fromMachineId);
+      if (typeof w.toMachineId === 'number') wiredIds.add(w.toMachineId);
     }
 
     const nextMachines = surface.machines.map((rawM) => {
@@ -297,7 +303,7 @@ function compactCapytorioSurfaceObject(
     delete out.landingPadStorage;
     changed = true;
   }
-  if (out.altModeEnabled === false) {
+  if (out.altModeEnabled === true) {
     delete out.altModeEnabled;
     changed = true;
   }
@@ -1030,6 +1036,9 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
   let bytesReclaimed = 0;
   const actions: string[] = [];
 
+  // Wait for any in-flight two-phase IDB or worker factory save so we never prune a newly staged revision
+  await ProgressionService.waitForPendingFactorySaves();
+
   // 1. Remove obsolete legacy save keys when v3 is valid
   const rawSaveV3 = safeReadStorageItem(local, SAVE_V3_KEY);
   let parsedSaveV3: Record<string, unknown> | null = null;
@@ -1077,46 +1086,52 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     }
   }
 
-  // 3. Prune stale IndexedDB revisions
-  try {
-    const idbRecords = await readAllFactoryRevisionsFromIdb();
-    if (idbRecords.length > 0) {
-      const overflowPtr =
-        parsedSaveV3?.capytorioFactoryOverflow &&
-        typeof parsedSaveV3.capytorioFactoryOverflow === 'object'
-          ? (parsedSaveV3.capytorioFactoryOverflow as { rev?: number })
-          : null;
-      const activeRev =
-        overflowPtr && typeof overflowPtr.rev === 'number' ? overflowPtr.rev : null;
-      let staleBytes = 0;
-      let staleCount = 0;
-      for (const rec of idbRecords) {
-        if (activeRev === null || rec.rev !== activeRev) {
-          staleBytes += measureUtf8Bytes(rec.factoryJson);
-          staleCount++;
+  const canMutateActiveSave = ProgressionService.hasActiveWriteOwnership();
+  const overflowPtr =
+    parsedSaveV3?.capytorioFactoryOverflow &&
+    typeof parsedSaveV3.capytorioFactoryOverflow === 'object'
+      ? (parsedSaveV3.capytorioFactoryOverflow as Partial<CapytorioFactoryOverflowPointer>)
+      : null;
+  const activeRev =
+    overflowPtr && typeof overflowPtr.rev === 'number' && Number.isFinite(overflowPtr.rev)
+      ? overflowPtr.rev
+      : null;
+
+  // 3. Prune stale IndexedDB revisions (only when this tab owns writes and no save is in flight)
+  if (canMutateActiveSave) {
+    try {
+      const idbRecords = await readAllFactoryRevisionsFromIdb();
+      if (idbRecords.length > 0) {
+        let staleBytes = 0;
+        let staleCount = 0;
+        for (const rec of idbRecords) {
+          if (activeRev === null || rec.rev !== activeRev) {
+            staleBytes += measureUtf8Bytes(rec.factoryJson);
+            staleCount++;
+          }
+        }
+        if (staleCount > 0 && ProgressionService.hasActiveWriteOwnership()) {
+          if (activeRev !== null) {
+            await pruneFactoryRevisionsInIdb(activeRev);
+          } else {
+            await clearAllFactoryRevisionsInIdb();
+          }
+          bytesReclaimed += staleBytes;
+          actions.push(
+            `Pruned ${staleCount} stale IndexedDB revision${staleCount === 1 ? '' : 's'} (${formatStorageBytes(staleBytes)})`
+          );
         }
       }
-      if (staleCount > 0) {
-        if (activeRev !== null) {
-          await pruneFactoryRevisionsInIdb(activeRev);
-        } else {
-          await clearAllFactoryRevisionsInIdb();
-        }
-        bytesReclaimed += staleBytes;
-        actions.push(
-          `Pruned ${staleCount} stale IndexedDB revision${staleCount === 1 ? '' : 's'} (${formatStorageBytes(staleBytes)})`
-        );
-      }
+    } catch {
+      // Ignore IDB errors
     }
-  } catch {
-    // Ignore IDB errors
   }
 
-  // 4. Compact verbose legacy defaults in inline Capytorio v7 save (when tab holds write ownership)
+  // 4a. Compact verbose legacy defaults in inline Capytorio v7 save via multi-tab guarded commit
   if (
     local &&
     parsedSaveV3 &&
-    !ProgressionService.isAutosavePaused() &&
+    canMutateActiveSave &&
     parsedSaveV3.capytorioFactory &&
     typeof parsedSaveV3.capytorioFactory === 'object' &&
     !Array.isArray(parsedSaveV3.capytorioFactory)
@@ -1131,14 +1146,90 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
         const nextJson = JSON.stringify(nextSave);
         const before = measureUtf8Bytes(rawSaveV3 ?? '');
         const after = measureUtf8Bytes(nextJson);
-        if (after < before) {
-          local.setItem(SAVE_V3_KEY, nextJson);
+        if (
+          after < before &&
+          ProgressionService.commitCompactedStatsSave(nextJson, {
+            compactedFactory: res.compacted as unknown as PlayerStats['capytorioFactory'],
+          })
+        ) {
           bytesReclaimed += before - after;
           actions.push(`Compacted Capytorio v7 defaults (${formatStorageBytes(before - after)})`);
         }
       } catch {
         // Ignore quota errors
       }
+    }
+  } else if (local && parsedSaveV3 && canMutateActiveSave && activeRev !== null) {
+    // 4b. Compact verbose legacy defaults in IndexedDB-overflow Capytorio v7 megabase save
+    try {
+      const activeRec = await readFactoryRevisionFromIdb(activeRev);
+      if (
+        activeRec &&
+        typeof activeRec.factoryJson === 'string' &&
+        ProgressionService.hasActiveWriteOwnership()
+      ) {
+        const parsedFactory = JSON.parse(activeRec.factoryJson);
+        if (parsedFactory && typeof parsedFactory === 'object' && !Array.isArray(parsedFactory)) {
+          const res = compactCapytorioSurfaceObject(
+            parsedFactory as Record<string, unknown>,
+            false
+          );
+          if (res.changed) {
+            const nextFactoryJson = JSON.stringify(res.compacted);
+            const before = measureUtf8Bytes(activeRec.factoryJson);
+            const after = measureUtf8Bytes(nextFactoryJson);
+            if (after < before && ProgressionService.hasActiveWriteOwnership()) {
+              const nowMs = Date.now();
+              const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+              const nextRev =
+                Math.max(activeRev, ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
+              const machineCount = Array.isArray((res.compacted as { machines?: unknown }).machines)
+                ? (res.compacted as { machines: unknown[] }).machines.length
+                : activeRec.machineCount;
+              const staged = await writeFactoryRevisionToIdb({
+                rev: nextRev,
+                tabId: ProgressionService.getTabId(),
+                updatedAtMs: nowMs,
+                bytes: nextFactoryJson.length,
+                machineCount,
+                factoryJson: nextFactoryJson,
+              });
+              if (staged) {
+                const nextPointer: CapytorioFactoryOverflowPointer = {
+                  store: FACTORY_IDB_DB_NAME,
+                  rev: nextRev,
+                  bytes: nextFactoryJson.length,
+                  machineCount,
+                  updatedAtMs: nowMs,
+                };
+                const nextSave = {
+                  ...parsedSaveV3,
+                  capytorioFactory: undefined,
+                  capytorioFactoryOverflow: nextPointer,
+                };
+                const nextSaveJson = JSON.stringify(nextSave);
+                if (
+                  ProgressionService.commitCompactedStatsSave(nextSaveJson, {
+                    compactedFactory: res.compacted as unknown as PlayerStats['capytorioFactory'],
+                    updatedOverflow: nextPointer,
+                    forceNextRev: nextRev,
+                  })
+                ) {
+                  await pruneFactoryRevisionsInIdb(nextRev);
+                  bytesReclaimed += before - after;
+                  actions.push(
+                    `Compacted IndexedDB Capytorio v7 defaults (${formatStorageBytes(before - after)})`
+                  );
+                }
+                // Note: If commit failed (e.g. another tab concurrently advanced save meta),
+                // never prune other revisions so the winning tab's authoritative IDB rev stays intact.
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed IDB JSON or IDB errors
     }
   }
 

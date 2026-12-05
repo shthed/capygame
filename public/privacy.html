@@ -144,14 +144,17 @@
           and Free Build Mode).
         </li>
         <li>
-          <strong>Procedural World &amp; Setup Preferences:</strong> Saved locally under
-          <code>capy_game_procedural_config_v1</code> and <code>capy_game_onboarding_v1</code> (custom simulation
-          parameters, seed presets, and first-run setup state).
+          <strong>Procedural World, Custom Catalog &amp; Setup Preferences:</strong> Saved locally under
+          <code>capy_game_procedural_config_v1</code>, <code>capy_game_onboarding_v1</code>, and
+          <code>capy_capytorio_custom_lua_v1</code> (custom simulation parameters, seed presets,
+          first-run setup state, and optional user-edited Capytorio Lua prototype overrides).
         </li>
         <li>
           <strong>Last Visited Mode, Location &amp; Open Menus:</strong> Saved strictly on-device under
           <code>capy_game_last_route_v1</code> and <code>capy_game_window_state_v1</code>
-          (<code>localStorage</code> and <code>sessionStorage</code>) and a functional first-party cookie
+          (<code>localStorage</code> and <code>sessionStorage</code>), a transient
+          <code>sessionStorage</code> flag <code>capy_return_to_surface</code> (used when transitioning
+          from the cosmic view back to a planetary surface), and a functional first-party cookie
           named <code>capy_last_route</code> so reloading the page returns you to your exact mode,
           coordinates, and open menu, drawer, or Capypedia page (never used for advertising or
           cross-site tracking).
@@ -169,9 +172,9 @@
         </li>
         <li>
           <strong>Offline App Cache &amp; Update Recovery:</strong> Stored locally in Service Worker Cache
-          Storage so CapyGame runs offline, plus a transient <code>sessionStorage</code> timestamp under
-          <code>capy_chunk_reload_guard_v1</code> used solely to prevent reload loops if a new web build
-          replaces cached script chunks while a tab is open.
+          Storage so CapyGame runs offline, plus transient <code>sessionStorage</code> guards under
+          <code>capy_chunk_reload_guard_v1</code> and <code>__capy_cold_boot_retry</code> used solely
+          to prevent reload loops if a new web build replaces cached script chunks while a tab is open.
         </li>
       </ul>
 

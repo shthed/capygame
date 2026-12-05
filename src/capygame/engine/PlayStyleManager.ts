@@ -8144,15 +8144,19 @@ export class PlayStyleManager {
               this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
               this.capytorioController?.syncAfterUniverseHydrate();
             }
-            if (
-              this.pendingCapytorioPlanetSurface &&
-              this.pendingCapytorioPlanetSurface !== this.activeCapytorioPlanetId
-            ) {
+            if (this.pendingCapytorioPlanetSurface) {
               const targetPlanet = this.pendingCapytorioPlanetSurface;
               this.pendingCapytorioPlanetSurface = null;
-              this.capytorioController?.switchCapytorioPlanetSurface(targetPlanet);
-            } else {
-              this.pendingCapytorioPlanetSurface = null;
+              const currentPhysical = this.capytorioUniverse?.getPhysicalSurfaceId();
+              const currentActive = this.capytorioUniverse?.getActiveSurfaceId();
+              const remoteActive = this.capytorioController?.isRemoteViewActive() ?? false;
+              if (
+                currentPhysical !== targetPlanet ||
+                currentActive !== targetPlanet ||
+                remoteActive
+              ) {
+                this.capytorioController?.switchCapytorioPlanetSurface(targetPlanet);
+              }
             }
             runtime.ensureLiveCapytorioLuaSync();
             this.unsubscribeCapytorioLua?.();

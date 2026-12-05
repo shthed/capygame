@@ -439,7 +439,7 @@ export function serializeCapytorioEngineState(
       ? { completedMilestones: Array.from(host.completedMilestones) }
       : {}),
     ...(blueprintsOut ? { blueprintLibrary: blueprintsOut } : {}),
-    ...(host.altModeEnabled ? { altModeEnabled: true } : {}),
+    ...(host.altModeEnabled ? {} : { altModeEnabled: false }),
     rocketLaunches: host.rocketLaunches,
     totalProduced: host.totalProduced,
     score: host.score,

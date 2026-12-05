@@ -1462,3 +1462,107 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   setActiveCapytorioPlanet('nauvis');
 });
 
+test('Regression: multi-planet save reload & switch preserves blueprints, equipmentGrid, activeTechId, techDelivered, recentTools & altModeEnabled=false', () => {
+  const { nauvis, universe, createSurfaceEngine, spaceEngine, orbitalLogistics, triggerTechs } =
+    createSpaceHarness();
+
+  nauvis.altModeEnabled = false;
+  nauvis.unlockedTechs.add('automation');
+  nauvis.blueprintLibrary = [
+    {
+      id: 'bp_smelter_1',
+      label: 'Iron Smelter Row',
+      sourceMode: 'copy',
+      createdAt: 1000,
+      width: 3,
+      height: 3,
+      entries: [{ toolId: 'stone_furnace', baseType: 'furnace', dx: 0, dz: 0, dir: 0 }],
+    },
+  ];
+  nauvis.equipmentGrid.armorId = 'power_armor';
+  nauvis.equipmentGrid.modules = [{ id: 'exoskeleton_equipment', x: 0, y: 0 }];
+  nauvis.equipmentGrid.storedEnergyMj = 14.5;
+  nauvis.selectActiveTech('logistics');
+  // Seed partial tech delivery & custom quickbar pin
+  nauvis.hydrate({
+    ...nauvis.serialize(),
+    techDelivered: { automation_science_pack: 7 },
+    recentTools: ['fast_transport_belt', 'inserter', 'stone_furnace'],
+  });
+  nauvis.addCompletedMilestones(['milestone_custom_test']);
+
+  // Register visited Vulcanus surface and serialize compact multi-planet universe
+  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
+  vulcanus.resetToBlankStarterField();
+  universe.registerSurface('vulcanus', vulcanus, false);
+
+  const saved = JSON.parse(JSON.stringify(universe.serializeUniverse()));
+  assert.equal(saved.altModeEnabled, false, 'Explicit altModeEnabled=false must be persisted');
+  assert.equal(saved.otherSurfaces?.vulcanus?.blueprintLibrary, undefined, 'Secondary surface deduplicates blueprintLibrary');
+
+  // Hydrate into a fresh universe and verify altModeEnabled=false and shared state on BOTH planets
+  const h2 = createSpaceHarness();
+  h2.universe.hydrateUniverse(saved, h2.createSurfaceEngine);
+  const rNauvis = h2.universe.getSurfaceEngine('nauvis')!;
+  const rVulc = h2.universe.getSurfaceEngine('vulcanus')!;
+
+  assert.equal(rNauvis.altModeEnabled, false, 'altModeEnabled=false must survive reload');
+  assert.equal(rVulc.blueprintLibrary.length, 1, 'Vulcanus must receive blueprintLibrary on hydrate');
+  assert.equal(rVulc.blueprintLibrary[0].label, 'Iron Smelter Row');
+  assert.equal(rVulc.equipmentGrid.armorId, 'power_armor', 'Vulcanus must receive equipmentGrid armor on hydrate');
+  assert.equal(rVulc.equipmentGrid.modules.length, 1);
+  assert.equal(rVulc.getUiSnapshot().activeTechId, 'logistics', 'Vulcanus must receive activeTechId on hydrate');
+  assert.equal(rVulc.serialize().techDelivered.automation_science_pack, 7);
+  assert.equal(rVulc.getUiSnapshot().recentTools[0], 'fast_transport_belt');
+  assert.ok(rVulc.getCompletedMilestones().has('milestone_custom_test'));
+
+  // Now switch physical surface to Vulcanus via CapytorioPlayController, re-serialize, and verify nothing was wiped
+  const host = {
+    capytorioEngine: rNauvis,
+    capytorioUniverse: h2.universe,
+    capytorioRuntime: {
+      CapytorioFactoryEngine,
+      setActiveCapytorioPlanet,
+      createFactoryExtensions: (se: CapytorioSpacePlatformEngine | null) => ({
+        spacePlatformEngine: se ?? spaceEngine,
+        orbitalLogistics,
+        triggerTechs,
+      }),
+    },
+    capytorioRenderer: {
+      planetarySurfaceLayer: {
+        requestPlanetMapForPlanet: () => {},
+        getBakedPlanetMap: () => null,
+      },
+      sync: () => {},
+    },
+    capytorioGroup: { visible: true },
+    capytorioStepCallbacks: undefined,
+    activeCapytorioPlanetId: 'nauvis' as const,
+    heroLocalPos: { x: 0, z: 0 },
+    heroCapy: { visible: true },
+    ufoFlightState: { phase: 'parked_on_ground' },
+    settings: { capytorioPeacefulSausageDogs: false },
+    callbacks: {},
+    seamlessUniverse: { setFocusedCapytorioPlanet: () => {} },
+    ensureCapytorioRenderer: () => null,
+    emitCapytorioSnapshot: () => {},
+    markCapytorioDirty: () => {},
+    emitTelemetry: () => {},
+    addCameraTrauma: () => {},
+    vfxEngine: null,
+  };
+  const controller = new CapytorioPlayController(host);
+  controller.switchCapytorioPlanetSurface('vulcanus');
+
+  const savedOnVulcanus = JSON.parse(JSON.stringify(h2.universe.serializeUniverse()));
+  assert.equal(savedOnVulcanus.activeSurfaceId, 'vulcanus');
+  assert.equal(savedOnVulcanus.blueprintLibrary?.length, 1, 'Blueprints must survive switching to Vulcanus and resaving');
+  assert.equal(savedOnVulcanus.equipmentGrid?.armorId, 'power_armor');
+  assert.equal(savedOnVulcanus.activeTechId, 'logistics');
+  assert.equal(savedOnVulcanus.techDelivered?.automation_science_pack, 7);
+  assert.equal(savedOnVulcanus.recentTools?.[0], 'fast_transport_belt');
+  setActiveCapytorioPlanet('nauvis');
+});
+
+

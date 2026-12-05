@@ -24,6 +24,7 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
   const [report, setReport] = useState<StorageAnalysisReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [compacting, setCompacting] = useState(false);
+  const [confirmCompact, setConfirmCompact] = useState(false);
   const [compactFeedback, setCompactFeedback] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({
     capytorio_factory: true,
@@ -48,6 +49,7 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
   };
 
   const handleCompactStorage = async () => {
+    setConfirmCompact(false);
     setCompacting(true);
     setCompactFeedback(null);
     AudioService.playUiClick('tap');
@@ -89,12 +91,15 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {reclaimableBytes >= 64 && (
+          {reclaimableBytes >= 64 && !confirmCompact && (
             <button
               type="button"
               data-testid="storage-compact-btn"
               disabled={compacting}
-              onClick={() => void handleCompactStorage()}
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                setConfirmCompact(true);
+              }}
               className="min-h-8 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/35 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -104,6 +109,32 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
                   : `Compact (~${formatStorageBytes(reclaimableBytes)})`}
               </span>
             </button>
+          )}
+          {reclaimableBytes >= 64 && confirmCompact && (
+            <>
+              <button
+                type="button"
+                data-testid="storage-compact-confirm-btn"
+                disabled={compacting}
+                onClick={() => void handleCompactStorage()}
+                className="min-h-8 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Confirm Compact</span>
+              </button>
+              <button
+                type="button"
+                data-testid="storage-compact-cancel-btn"
+                disabled={compacting}
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setConfirmCompact(false);
+                }}
+                className="min-h-8 inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+              >
+                Cancel
+              </button>
+            </>
           )}
           <button
             type="button"

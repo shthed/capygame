@@ -89,7 +89,7 @@ export class CapytorioDogPhysicsBridge {
     if (!this.worker || this.inFlight) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (!this.inFlight && !this.completedBuffer) {
+      if (!this.inFlight) {
         this.terminateWorkerOnly();
       }
     }, IDLE_SHUTDOWN_MS);

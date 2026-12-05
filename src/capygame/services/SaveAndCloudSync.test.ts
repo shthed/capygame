@@ -1206,5 +1206,337 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
   }
 });
 
+test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B), altModeEnabled=false, compacts IDB overflow, and updates save meta', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const rev of Array.from(idbRecords.keys())) {
+        if (rev !== keepRev) idbRecords.delete(rev);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_compact_regression' });
+
+    // 1. Inline save with circuit wires using canonical machineIdA/machineIdB and altModeEnabled: false
+    const inlineFactory = {
+      version: 7,
+      activeSurfaceId: 'nauvis',
+      mapGen: { seed: 42 },
+      altModeEnabled: false,
+      machines: [
+        { id: 101, type: 'chest', gx: 0, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+        { id: 202, type: 'inserter', gx: 1, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+        { id: 303, type: 'belt', gx: 2, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+      ],
+      circuitWires: [{ color: 'red', machineIdA: 101, machineIdB: 202 }],
+      depletions: [],
+      harvestedTrees: [],
+      pocketItems: {},
+      unlockedTechs: [],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    };
+
+    const statsInline = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      capytorioFactory: inlineFactory,
+    };
+    env.store.set('capy_game_save_v3', JSON.stringify(statsInline));
+    const revBefore = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+
+    const inlineCompact = await compactBrowserSaveStorageAsync();
+    assert.ok(inlineCompact.bytesReclaimed > 0);
+    const savedInlineAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
+    const machinesAfter = savedInlineAfter.capytorioFactory.machines as Array<Record<string, unknown>>;
+    assert.equal(machinesAfter[0].id, 101, 'Circuit-wired machineIdA must keep its numeric id');
+    assert.equal(machinesAfter[1].id, 202, 'Circuit-wired machineIdB must keep its numeric id');
+    assert.equal(machinesAfter[2].id, undefined, 'Unwired machine id should be stripped');
+    assert.equal(
+      savedInlineAfter.capytorioFactory.altModeEnabled,
+      false,
+      'Explicit altModeEnabled=false must never be stripped during compaction'
+    );
+    const revAfter = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+    assert.ok(revAfter > revBefore, 'Compaction must advance capy_game_save_meta_v1 revision');
+
+    // 2. IndexedDB-overflow megabase compaction compacts IDB payload and atomically advances overflow rev
+    const verboseIdbFactory = {
+      ...inlineFactory,
+      altModeEnabled: true,
+      machines: Array.from({ length: 20 }, (_, i) => ({
+        id: i + 1,
+        type: 'belt',
+        gx: i,
+        gz: 2,
+        dir: 1,
+        inputBuffer: {},
+        outputBuffer: {},
+        beltItems: [],
+      })),
+      circuitWires: [{ color: 'green', machineIdA: 3, machineIdB: 4 }],
+    };
+    const verboseIdbJson = JSON.stringify(verboseIdbFactory);
+    idbRecords.set(5, {
+      rev: 5,
+      tabId: 'tab_compact_regression',
+      updatedAtMs: 5000,
+      bytes: verboseIdbJson.length,
+      machineCount: 20,
+      factoryJson: verboseIdbJson,
+    });
+    const statsOverflow = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      capytorioFactory: undefined,
+      capytorioFactoryOverflow: {
+        store: FACTORY_IDB_DB_NAME,
+        rev: 5,
+        bytes: verboseIdbJson.length,
+        machineCount: 20,
+        updatedAtMs: 5000,
+      },
+    };
+    env.store.set('capy_game_save_v3', JSON.stringify(statsOverflow));
+
+    const idbCompact = await compactBrowserSaveStorageAsync();
+    assert.ok(idbCompact.bytesReclaimed > 0, 'IndexedDB overflow megabase must reclaim bytes on compact');
+    const savedOverflowAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
+    const newRev = savedOverflowAfter.capytorioFactoryOverflow.rev as number;
+    assert.ok(newRev > 5, 'Compacted IDB save must advance overflow revision pointer');
+    assert.equal(idbRecords.size, 1, 'Old IDB revision must be pruned after committing compacted rev');
+    const compactedIdbRec = idbRecords.get(newRev)!;
+    const compactedIdbObj = JSON.parse(compactedIdbRec.factoryJson);
+    assert.equal(compactedIdbObj.altModeEnabled, undefined, 'Default altModeEnabled=true should be omitted');
+    assert.equal(compactedIdbObj.machines[2].id, 3, 'IDB compaction preserves machineIdA');
+    assert.equal(compactedIdbObj.machines[3].id, 4, 'IDB compaction preserves machineIdB');
+    assert.equal(compactedIdbObj.machines[0].id, undefined, 'IDB compaction strips unwired machine id');
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('Regression: same-tab resetStats invalidates in-flight async IDB save so deleted save is never resurrected', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      await writeGate;
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const rev of Array.from(idbRecords.keys())) {
+        if (rev !== keepRev) idbRecords.delete(rev);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_epoch_guard' });
+    ProgressionService.setFactoryOverflowThresholdForTest(256);
+
+    const hugeFactory = {
+      version: 7 as const,
+      mapGen: { seed: 99 },
+      machines: Array.from({ length: 15 }, (_, i) => ({
+        id: i + 1,
+        type: 'belt' as const,
+        gx: i,
+        gz: 0,
+        dir: 1 as const,
+      })),
+      depletions: [],
+      pocketItems: { iron_plate: 999 },
+      unlockedTechs: [],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    ProgressionService.saveStats({
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 50000,
+      capytorioFactory: hugeFactory,
+    });
+
+    // While IDB staging is still awaiting writeGate, the user resets all save data
+    ProgressionService.resetStats();
+
+    // Now unblock the stale in-flight IDB write and wait for it to settle
+    releaseWrite();
+    await ProgressionService.waitForPendingFactorySaves();
+
+    const storedAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(storedAfter.coins, INITIAL_PLAYER_STATS.coins, 'Stale async save must not resurrect coins after resetStats');
+    assert.equal(
+      storedAfter.capytorioFactoryOverflow,
+      undefined,
+      'Stale async save must not attach an overflow pointer after resetStats'
+    );
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('Regression: concurrent other-tab IDB save during compaction is never overwritten or pruned', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  let simulateOtherTabMidStage = false;
+
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      if (simulateOtherTabMidStage) {
+        simulateOtherTabMidStage = false;
+        // Tab B concurrently writes authoritative rev 7 to IDB and advances save meta before Tab A commits
+        const tabBJson = JSON.stringify({ version: 7, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] });
+        idbRecords.set(7, {
+          rev: 7,
+          tabId: 'tab_B_winner',
+          updatedAtMs: 9000,
+          bytes: tabBJson.length,
+          machineCount: 1,
+          factoryJson: tabBJson,
+        });
+        env.store.set(
+          SAVE_META_KEY,
+          JSON.stringify({ rev: 7, tabId: 'tab_B_winner', updatedAtMs: 9000, kind: 'save' })
+        );
+      }
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const rev of Array.from(idbRecords.keys())) {
+        if (rev !== keepRev) idbRecords.delete(rev);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
+
+    const verboseFactory = {
+      version: 7,
+      activeSurfaceId: 'nauvis',
+      mapGen: { seed: 7 },
+      machines: Array.from({ length: 15 }, (_, i) => ({
+        id: i + 1,
+        type: 'belt',
+        gx: i,
+        gz: 0,
+        dir: 1,
+        inputBuffer: {},
+        outputBuffer: {},
+        beltItems: [],
+      })),
+      depletions: [],
+      pocketItems: {},
+      unlockedTechs: [],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    };
+    const verboseJson = JSON.stringify(verboseFactory);
+
+    // Case 1: Tab B already advanced meta to rev 6 before Tab A starts compacting rev 5
+    idbRecords.set(5, {
+      rev: 5,
+      tabId: 'tab_A_compactor',
+      updatedAtMs: 5000,
+      bytes: verboseJson.length,
+      machineCount: 15,
+      factoryJson: verboseJson,
+    });
+    idbRecords.set(6, {
+      rev: 6,
+      tabId: 'tab_B_winner',
+      updatedAtMs: 6000,
+      bytes: 120,
+      machineCount: 2,
+      factoryJson: JSON.stringify({ version: 7, machines: [], tabB: true }),
+    });
+    env.store.set(
+      'capy_game_save_v3',
+      JSON.stringify({
+        ...structuredClone(INITIAL_PLAYER_STATS),
+        capytorioFactoryOverflow: {
+          store: FACTORY_IDB_DB_NAME,
+          rev: 5,
+          bytes: verboseJson.length,
+          machineCount: 15,
+          updatedAtMs: 5000,
+        },
+      })
+    );
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 6, tabId: 'tab_B_winner', updatedAtMs: 6000, kind: 'save' })
+    );
+
+    const resBefore = await compactBrowserSaveStorageAsync();
+    assert.equal(resBefore.bytesReclaimed, 0, 'Conflicting tab must not compact or prune IDB');
+    assert.ok(idbRecords.has(6), 'Tab B rev 6 must remain untouched in IDB');
+    assert.equal(idbRecords.get(6)!.tabId, 'tab_B_winner', 'Tab B rev 6 must not be overwritten');
+
+    // Case 2: Tab A holds ownership at start, then Tab B writes rev 7 mid-staging before Tab A commits
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
+    idbRecords.delete(6);
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 5, tabId: 'tab_A_compactor', updatedAtMs: 5000, kind: 'save' })
+    );
+    ProgressionService.loadStats(true);
+    simulateOtherTabMidStage = true;
+
+    const resMid = await compactBrowserSaveStorageAsync();
+    assert.equal(resMid.bytesReclaimed, 0, 'Mid-flight conflict must abort compaction commit');
+    assert.ok(idbRecords.has(7), 'Tab B authoritative rev 7 must NEVER be pruned on rollback');
+    assert.equal(idbRecords.get(7)!.tabId, 'tab_B_winner');
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+
+
 
 
