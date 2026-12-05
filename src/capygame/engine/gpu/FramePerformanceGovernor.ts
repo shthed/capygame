@@ -1650,8 +1650,18 @@ export function classifyGovernorBottleneck(
 
   // No hardware GPU timer: inspect rolling main-thread work against both frame budget and wall time.
   const effectiveCpuMs = cpuMs > 0 ? Math.max(workMs, cpuMs) : workMs;
+  // If WebGL render-submit backpressure itself dominates main-thread work and exceeds the GPU
+  // bound threshold, the frame is GPU-stalled rather than CPU-bound.
+  if (
+    gpuSubmitMs > 0 &&
+    gpuSubmitMs >= budgetMs * GOVERNOR_GPU_BOUND_BUDGET_FRACTION &&
+    gpuSubmitMs >= effectiveCpuMs * 0.65
+  ) {
+    return 'gpu';
+  }
   const cpuFillsBudget = effectiveCpuMs >= budgetMs * GOVERNOR_CPU_BOUND_WORK_FRACTION;
-  const cpuDominatesWall = avgFrameMs > 0 && effectiveCpuMs >= avgFrameMs * GOVERNOR_CPU_DOMINANCE_WALL_FRACTION;
+  const cpuDominatesWall =
+    avgFrameMs > 0 && effectiveCpuMs >= avgFrameMs * GOVERNOR_CPU_DOMINANCE_WALL_FRACTION;
   const profilerSaysCpu =
     cpuMs > 0 &&
     gpuSubmitMs > 0 &&
@@ -1660,7 +1670,7 @@ export function classifyGovernorBottleneck(
 
   if (cpuFillsBudget || cpuDominatesWall || profilerSaysCpu) {
     // Clear GPU headroom on a no-timer device: either main-thread CPU consumes nearly the entire
-    // wall frame (minimal GPU wait), or profiler render-submit is small while CPU work dominates.
+    // wall frame (minimal GPU wait) without heavy render-submit, or render-submit is small while CPU dominates.
     const lowRenderSubmit =
       gpuSubmitMs > 0 &&
       gpuSubmitMs <= budgetMs * GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION &&
@@ -1668,7 +1678,8 @@ export function classifyGovernorBottleneck(
     const cpuOwnsWallFrame =
       avgFrameMs > 0 &&
       effectiveCpuMs >= avgFrameMs * GOVERNOR_CPU_UNWIND_WALL_FRACTION &&
-      effectiveCpuMs >= budgetMs * GOVERNOR_CPU_UNWIND_BUDGET_FRACTION;
+      effectiveCpuMs >= budgetMs * GOVERNOR_CPU_UNWIND_BUDGET_FRACTION &&
+      (gpuSubmitMs <= 0 || gpuSubmitMs <= budgetMs * GOVERNOR_GPU_HEADROOM_BUDGET_FRACTION);
     return lowRenderSubmit || cpuOwnsWallFrame ? 'cpu_gpu_headroom' : 'cpu';
   }
 

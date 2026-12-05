@@ -4204,6 +4204,45 @@ test('21. Blueprint-style ghost rail lock/reposition/rotate/layer/confirm/cancel
   assert.equal(heroCapy.visible, true);
 });
 
+test('Regression: manual trains pass freely on parallel twin tracks (4 tiles apart) and cannot couple across disconnected tracks', () => {
+  const net = new CapytorioRailNetwork();
+  // Build two disconnected parallel east-west tracks spaced 4 tiles (10 m < 16.45 m car spacing) apart
+  for (let gx = 0; gx <= 40; gx += 2) {
+    assert.ok(net.placeRail(gx, 0, 4, false));
+    assert.ok(net.placeRail(gx, 4, 4, false));
+  }
+
+  const locoA = net.placeRollingStock('locomotive', 10, 0, false)!;
+  const locoB = net.placeRollingStock('locomotive', 20, 4, false)!;
+  assert.ok(locoA && locoB);
+  assert.notEqual(locoA.id, locoB.id);
+
+  // Fuel locomotive A and drive manually past locomotive B on the adjacent parallel track
+  locoA.cars[0].fuelInventory = { coal: 20 };
+  locoA.mode = 'manual';
+  const startX = locoA.cars[0].lx;
+  const ctx = defaultRailStepCtx();
+  for (let i = 0; i < 120; i++) {
+    net.setTrainManualThrottle(locoA.id, 1);
+    net.step(1 / 30, ctx);
+  }
+  assert.ok(
+    locoA.cars[0].lx > locoB.cars[0].lx + 4.0,
+    `Expected manual train A (x=${locoA.cars[0].lx.toFixed(1)}, start=${startX.toFixed(1)}) to pass parallel train B (x=${locoB.cars[0].lx.toFixed(1)}) without bumper dead-stopping`
+  );
+
+  // Attempting to explicitly couple across disconnected parallel tracks must fail cleanly
+  const locoC = net.placeRollingStock('locomotive', 20, 0, false)!;
+  assert.ok(locoC);
+  const crossCouple = net.coupleTrain(locoC.id, locoB.id);
+  assert.equal(
+    crossCouple.coupled,
+    false,
+    'coupleTrain with explicit targetTrainId must reject trains on disconnected parallel tracks'
+  );
+});
+
+
 
 
 

@@ -98,6 +98,7 @@ export class CapytorioTerrainWorkerBridge {
   private workerBroken = false;
   private syncedRevision = -1;
   private syncedPlanetId: CapytorioPlanetId = 'nauvis';
+  private syncedConfigSignature = '';
   private activeConfig: CapytorioMapGenConfig | null = null;
 
   private readonly cachedChunks = new Map<string, Uint8Array>();
@@ -147,6 +148,7 @@ export class CapytorioTerrainWorkerBridge {
       worker.onerror = () => {
         this.workerBroken = true;
         this.inFlightChunkKeys.clear();
+        this.inFlightCountByScale.clear();
         this.inFlightGameplayChunkKeys.clear();
         this.rejectPendingPreviewsWithFallback();
         if (this.worker) {
@@ -283,9 +285,11 @@ export class CapytorioTerrainWorkerBridge {
     ) {
       return;
     }
-    const revisionChanged = !this.activeConfig || this.syncedRevision !== revision;
+    const nextConfigSignature = JSON.stringify(config);
+    const configChanged = !this.activeConfig || this.syncedConfigSignature !== nextConfigSignature;
     this.syncedRevision = revision;
     this.syncedPlanetId = planetId;
+    this.syncedConfigSignature = nextConfigSignature;
     this.activeConfig = config;
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
@@ -294,7 +298,7 @@ export class CapytorioTerrainWorkerBridge {
     this.requestedPlanetMapKeys.clear();
     this.lastPrefetchCx = Number.NaN;
     this.lastPrefetchCy = Number.NaN;
-    if (revisionChanged) {
+    if (configChanged) {
       this.planetMapsByPlanet.clear();
     }
     this.planetMap = this.planetMapsByPlanet.get(planetId) ?? null;
@@ -331,7 +335,7 @@ export class CapytorioTerrainWorkerBridge {
       const otherId = CAPYTORIO_PLANET_IDS[i];
       if (otherId === this.syncedPlanetId) continue;
       const existing = this.planetMapsByPlanet.get(otherId);
-      if (existing && existing.revision === this.syncedRevision) continue;
+      if (existing) continue;
       this.requestPlanetMapForPlanet(
         otherId,
         SOLAR_PLANET_OVERVIEW_WIDTH,
@@ -478,6 +482,22 @@ export class CapytorioTerrainWorkerBridge {
     });
   }
 
+  public getCachedMacroChunk(
+    scale: number,
+    cx: number,
+    cy: number
+  ): Uint8Array | null {
+    const safeScale = Math.max(1, Math.round(scale));
+    const key = `${this.syncedPlanetId}:${safeScale}:${cx},${cy}`;
+    const existing = this.cachedChunks.get(key);
+    if (existing) {
+      this.cachedChunks.delete(key);
+      this.cachedChunks.set(key, existing);
+      return existing;
+    }
+    return null;
+  }
+
   public getOrQueueMacroChunk(
     scale: number,
     cx: number,
@@ -551,7 +571,7 @@ export class CapytorioTerrainWorkerBridge {
     const existing = this.planetMapsByPlanet.get(planetId);
     const needsPyramidUpgrade =
       includeOrbitalPyramid && existing && !existing.regionalRgba;
-    if (existing && existing.revision === this.syncedRevision && !needsPyramidUpgrade) {
+    if (existing && !needsPyramidUpgrade) {
       return existing;
     }
     if (!this.activeConfig) return null;
@@ -657,6 +677,7 @@ export class CapytorioTerrainWorkerBridge {
     }
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
+    this.inFlightCountByScale.clear();
     this.inFlightGameplayChunkKeys.clear();
     this.rejectPendingPreviewsWithFallback();
     this.requestedPlanetMapKeys.clear();

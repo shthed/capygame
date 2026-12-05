@@ -78,6 +78,7 @@ export class PerformanceProfiler {
   private totalCpuMs = 0;
   private gpuExecutionMs = 0;
   private readonly gpuHistory = new Float32Array(HISTORY_LEN);
+  private gpuWriteIdx = 0;
   private gpuSampleCount = 0;
 
   // WebGL2 Disjoint Timer Query state (non-blocking)
@@ -203,7 +204,9 @@ export class PerformanceProfiler {
   public beginGpuRender(): void {
     if (!this.enabled) return;
     this.startPhase('gpu_render_submit');
-    if (this.glContext && this.timerExt && !this.queryActive) {
+    // Skip starting a new timer query while a pipelined query is still awaiting GPU completion
+    // so multi-frame pipelined GPUs resolve real samples instead of deleting queries every frame.
+    if (this.glContext && this.timerExt && !this.queryActive && !this.queryPending) {
       try {
         const q = this.glContext.createQuery();
         if (q) {
@@ -222,10 +225,6 @@ export class PerformanceProfiler {
     if (this.glContext && this.timerExt && this.queryActive) {
       try {
         this.glContext.endQuery(this.timerExt.TIME_ELAPSED_EXT);
-        // If there's an older pending query, dispose it to avoid leaks
-        if (this.queryPending) {
-          this.glContext.deleteQuery(this.queryPending);
-        }
         this.queryPending = this.queryActive;
         this.queryActive = null;
       } catch {
@@ -261,7 +260,8 @@ export class PerformanceProfiler {
 
   public recordGpuSample(ms: number): void {
     this.gpuExecutionMs = Math.round(ms * 100) / 100;
-    this.gpuHistory[this.writeIdx] = this.gpuExecutionMs;
+    this.gpuHistory[this.gpuWriteIdx] = this.gpuExecutionMs;
+    this.gpuWriteIdx = (this.gpuWriteIdx + 1) % HISTORY_LEN;
     if (this.gpuSampleCount < HISTORY_LEN) this.gpuSampleCount++;
   }
 
@@ -285,8 +285,8 @@ export class PerformanceProfiler {
     }
     this.frameEndTimes[this.writeIdx] = performance.now();
 
-    // Fall back to render submit time if GPU query is unsupported
-    if (!this.timerAvailable || this.gpuExecutionMs === 0) {
+    // Fall back to render submit time ONLY when hardware GPU timer queries are unavailable
+    if (!this.timerAvailable) {
       this.recordGpuSample(this.curFrameMs[GPU_RENDER_SUBMIT_IDX]);
     }
 

@@ -942,15 +942,18 @@ export function createHabitablePlanetMaterial(
     toneMapped: true,
     vertexShader: /* glsl */ `
       ${opts?.useSphereDirAttr ? 'attribute vec3 aSphereDir;' : ''}
+      uniform vec3 uSanctuaryDir;
       varying vec3 vObjPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+      varying vec3 vWorldSanctuaryDir;
 
       void main() {
         vObjPos = ${opts?.useSphereDirAttr ? 'normalize(aSphereDir)' : 'normalize(position)'};
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldPos = worldPos.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vWorldSanctuaryDir = normalize(mat3(modelMatrix) * uSanctuaryDir);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -959,6 +962,7 @@ export function createHabitablePlanetMaterial(
       varying vec3 vObjPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+      varying vec3 vWorldSanctuaryDir;
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform float uOpacity;
@@ -1187,7 +1191,8 @@ export function createHabitablePlanetMaterial(
 
         // Near-surface daylight calibration matches CapytorioPlanetarySurfaceLayer's MeshStandardMaterial
         // (same linear albedo, daylight exposure, and Rayleigh atmospheric aerial haze) for an invisible seam!
-        float surfaceNdl = mix(0.84, 1.04, clamp(dot(baseN, normalize(sDir * 0.75 + L * 0.25)), 0.0, 1.0));
+        vec3 worldSDir = normalize(vWorldSanctuaryDir);
+        float surfaceNdl = mix(0.84, 1.04, clamp(dot(baseN, normalize(worldSDir * 0.75 + L * 0.25)), 0.0, 1.0));
         vec3 surfaceLit = albedo * (uSurfaceDaylightGain * surfaceNdl) + lavaEmissive * 0.45;
         float matchWeight = handoffBlend * nauvisWeight;
         vec3 lit = mix(orbitalLit, surfaceLit, matchWeight);
