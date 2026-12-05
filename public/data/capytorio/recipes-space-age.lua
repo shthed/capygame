@@ -174,7 +174,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 20 },
       { type = "item", name = "copper-cable", amount = 20 },
@@ -190,7 +190,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "space-platform-foundation", amount = 60 },
       { type = "item", name = "steel-plate", amount = 20 },
@@ -207,7 +207,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "concrete", amount = 200 },
       { type = "item", name = "steel-plate", amount = 25 },
@@ -224,7 +224,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 20 },
       { type = "item", name = "low-density-structure", amount = 20 },
@@ -241,7 +241,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "cargo-bay", amount = 1 },
       { type = "item", name = "steel-chest", amount = 4 },
@@ -259,7 +259,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "low-density-structure", amount = 20 },
       { type = "item", name = "electric-engine-unit", amount = 8 },
@@ -276,7 +276,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "low-density-structure", amount = 20 },
       { type = "item", name = "steel-plate", amount = 10 },
@@ -293,7 +293,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 10 },
       { type = "item", name = "processing-unit", amount = 10 },
@@ -311,7 +311,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "metallic-asteroid-chunk", amount = 1 } },
     results = {
       { type = "item", name = "iron-ore", amount = 20 },
@@ -328,7 +328,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "carbonic-asteroid-chunk", amount = 1 } },
     results = {
       { type = "item", name = "carbon", amount = 10 },
@@ -345,7 +345,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "oxide-asteroid-chunk", amount = 1 } },
     results = {
       { type = "item", name = "ice", amount = 5 },
@@ -362,7 +362,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 1,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "ice", amount = 1 } },
     results = { { type = "fluid", name = "water", amount = 20 } },
   },
@@ -377,7 +377,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "carbon", amount = 2 },
       { type = "fluid", name = "water", amount = 10 },
@@ -395,7 +395,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "iron-ore", amount = 2 },
       { type = "fluid", name = "water", amount = 10 },
@@ -412,7 +412,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 15,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     surface_conditions = { { property = "gravity", min = 0, max = 0 } },
     ingredients = {
       { type = "item", name = "carbon", amount = 1 },

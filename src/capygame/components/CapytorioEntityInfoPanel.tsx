@@ -164,6 +164,26 @@ export interface CapytorioEntityInfoPanelProps {
   onCraftBuilding?: () => void;
   onEmbarkVehicle?: (vehicleId: number) => void;
   onOpenTrainInspector?: (trainId: number, gx: number, gz: number) => void;
+  spacePlatforms?: ReadonlyArray<{
+    surfaceId: string;
+    name: string;
+    locationPlanetId: string;
+    destinationPlanetId: string | null;
+    inTransit: boolean;
+    transitProgress01: number;
+    velocityKmPerSec: number;
+    solarPowerPct: number;
+    foundationCount: number;
+  }>;
+  onLoadRocketSiloCargo?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
+  onLaunchRocketSilo?: (gx: number, gz: number) => void;
+  onSetRocketSiloAutoFulfill?: (gx: number, gz: number, enabled: boolean) => void;
+  onSetRocketSiloTargetPlatform?: (gx: number, gz: number, platformId: string | null) => void;
+  onSetOrbitalRequest?: (gx: number, gz: number, itemId: CapytorioItemId, minCount: number) => void;
+  onSetSpacePlatformDestination?: (
+    surfaceId: string,
+    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo' | null
+  ) => void;
 }
 
 export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> = React.memo(({
@@ -203,6 +223,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onCraftBuilding,
   onEmbarkVehicle,
   onOpenTrainInspector,
+  spacePlatforms = [],
+  onLoadRocketSiloCargo,
+  onLaunchRocketSilo,
+  onSetRocketSiloAutoFulfill,
+  onSetRocketSiloTargetPlatform,
+  onSetOrbitalRequest,
+  onSetSpacePlatformDestination,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [chestPocketOpen, setChestPocketOpen] = useState<boolean>(false);
@@ -1892,6 +1919,178 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       </div>
                     );
                   })()
+                )}
+
+                {m.variantItemId === 'rocket_silo' && m.siloState && (
+                  <div
+                    data-testid="capytorio-silo-inspector"
+                    className="rounded-[2px] border border-[#3a3f4a] bg-[#161920] p-1.5 space-y-1.5 text-[9.5px]"
+                  >
+                    <div className="flex items-center justify-between gap-1 font-mono">
+                      <span className="text-amber-300 font-semibold">
+                        Rocket: {m.siloState.rocketPartsBuilt}/50 parts
+                      </span>
+                      <span className="uppercase px-1 py-0.5 rounded bg-[#272b34] text-sky-300">
+                        {m.siloState.phase}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-[#0f1116] rounded-[1px] overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.min(100, Math.round((m.siloState.rocketPartsBuilt / 50) * 100))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-[9px] text-slate-300">
+                      <span>Payload:</span>
+                      <span>
+                        {(m.siloState.payloadWeightGrams / 1000).toFixed(1)} / 1,000 kg
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {onLoadRocketSiloCargo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onLoadRocketSiloCargo(m.gx, m.gz, 'space_platform_starter_pack', 1)
+                          }
+                          className="px-1.5 py-0.5 rounded-[2px] border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 cursor-pointer text-[9px]"
+                        >
+                          + Starter Pack
+                        </button>
+                      )}
+                      {onSetRocketSiloAutoFulfill && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetRocketSiloAutoFulfill(
+                              m.gx,
+                              m.gz,
+                              !m.siloState!.autoFulfillRequests
+                            )
+                          }
+                          className={`px-1.5 py-0.5 rounded-[2px] border text-[9px] cursor-pointer ${
+                            m.siloState.autoFulfillRequests
+                              ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                              : 'border-[#3a3f4a] bg-[#22262f] text-slate-400'
+                          }`}
+                        >
+                          Auto-Fulfill: {m.siloState.autoFulfillRequests ? 'ON' : 'OFF'}
+                        </button>
+                      )}
+                      {onSetRocketSiloTargetPlatform && spacePlatforms.length > 0 && (
+                        <select
+                          aria-label="Target Space platform"
+                          value={m.siloState.targetPlatformId ?? ''}
+                          onChange={(e) =>
+                            onSetRocketSiloTargetPlatform(
+                              m.gx,
+                              m.gz,
+                              e.target.value || null
+                            )
+                          }
+                          className="h-5 px-1 rounded-[2px] bg-[#101216] border border-[#3a3f4a] text-[9px] text-slate-200"
+                        >
+                          <option value="">Auto Platform</option>
+                          {spacePlatforms.map((p) => (
+                            <option key={p.surfaceId} value={p.surfaceId}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    {onLaunchRocketSilo && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-silo-launch-btn"
+                        disabled={m.siloState.rocketPartsBuilt < 50 || m.siloState.phase !== 'ready'}
+                        onClick={() => onLaunchRocketSilo(m.gx, m.gz)}
+                        className={`w-full py-1 rounded-[2px] font-bold uppercase tracking-wider text-[10px] ${
+                          m.siloState.rocketPartsBuilt >= 50 && m.siloState.phase === 'ready'
+                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 cursor-pointer'
+                            : 'bg-[#262a33] text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {(m.siloState.cargoInventory.space_platform_starter_pack ?? 0) > 0
+                          ? 'Launch Starter Pack'
+                          : 'Launch to Orbit'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(m.variantItemId === 'cargo_landing_pad' ||
+                  m.variantItemId === 'cargo_bay' ||
+                  m.variantItemId === 'landing_pad_unloading_bay') && (
+                  <div className="rounded-[2px] border border-[#3a3f4a] bg-[#161920] p-1.5 space-y-1 text-[9.5px] font-mono">
+                    {m.cargoCluster ? (
+                      <>
+                        <div className="text-sky-300 font-semibold">
+                          Cluster: {m.cargoCluster.totalSlots} slots · {m.cargoCluster.maxDropPods} drop pods
+                        </div>
+                        <div className="text-[9px] text-slate-400">
+                          Linked bays: {m.cargoCluster.attachedCargoBayCount} Cargo ·{' '}
+                          {m.cargoCluster.attachedUnloadingBayCount} Unloading
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-amber-300 text-[9px]">
+                        Unlinked — place orthogonally adjacent to Cargo landing pad or Space platform hub
+                      </div>
+                    )}
+                    {m.variantItemId === 'cargo_landing_pad' && onSetOrbitalRequest && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSetOrbitalRequest(m.gx, m.gz, 'space_science_pack', 200)
+                        }
+                        className="px-1.5 py-0.5 rounded-[2px] border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 cursor-pointer text-[9px]"
+                      >
+                        Request 200 Space science
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {m.variantItemId === 'space_platform_hub' && m.spacePlatformSnapshot && (
+                  <div className="rounded-[2px] border border-sky-500/40 bg-[#161920] p-1.5 space-y-1.5 text-[9.5px] font-mono">
+                    <div className="flex items-center justify-between text-sky-300 font-semibold">
+                      <span className="truncate">{m.spacePlatformSnapshot.name}</span>
+                      <span>{Math.round(m.spacePlatformSnapshot.solarPowerPct)}% solar</span>
+                    </div>
+                    <div className="text-[9px] text-slate-300">
+                      {m.spacePlatformSnapshot.inTransit && m.spacePlatformSnapshot.destinationPlanetId
+                        ? `Transit: ${m.spacePlatformSnapshot.locationPlanetId} -> ${m.spacePlatformSnapshot.destinationPlanetId} (${Math.round(m.spacePlatformSnapshot.transitProgress01 * 100)}% · ${Math.round(m.spacePlatformSnapshot.velocityKmPerSec)} km/s)`
+                        : `Orbiting ${m.spacePlatformSnapshot.locationPlanetId} · ${m.spacePlatformSnapshot.foundationCount} tiles · ${m.spacePlatformSnapshot.hubSlotCount} slots`}
+                    </div>
+                    {onSetSpacePlatformDestination && (
+                      <div className="flex flex-wrap gap-1">
+                        {(['nauvis', 'vulcanus', 'gleba', 'fulgora', 'aquilo'] as const).map(
+                          (pid) => (
+                            <button
+                              key={pid}
+                              type="button"
+                              onClick={() =>
+                                onSetSpacePlatformDestination(
+                                  m.spacePlatformSnapshot!.surfaceId,
+                                  pid
+                                )
+                              }
+                              className="px-1.5 py-0.5 rounded-[2px] border border-[#3f4654] bg-[#242934] hover:border-sky-400 text-[9px] capitalize text-slate-200 cursor-pointer"
+                            >
+                              {pid}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {m.variantItemId === 'asteroid_collector' && (
+                  <div className="rounded-[2px] border border-[#3a3f4a] bg-[#161920] p-1.5 text-[9px] font-mono text-amber-200">
+                    Asteroid collector · 60 kW · 10-tile sweep radius · 39 slots
+                  </div>
                 )}
 
                 {m.type !== 'chest' &&

@@ -1,4 +1,5 @@
 import { CAPYTORIO_PLANET_CATALOG } from '../CapytorioData';
+import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
 import { profGauge, profResume, profSubEnd, profSubStart, profSuspend } from '../gpu/ProfilerHooks';
 import type {
   CapytorioFactoryEngine,
@@ -6,11 +7,22 @@ import type {
   CapytorioStepCallbacks,
 } from '../CapytorioFactoryEngine';
 import {
+  createSpacePlatformSurfaceProperties,
   resolveCapytorioSurfaceProperties,
   type CapytorioSurfaceId,
   type CapytorioSurfaceProperties,
   type CapytorioSurfaceSummary,
 } from './CapytorioSurfaceState';
+import {
+  getActiveCapytorioMapGen,
+  getActiveCapytorioPlanet,
+  setActiveCapytorioMapGen,
+} from './CapytorioTerrainGen';
+import type {
+  CapytorioSpacePlatformEngineHandle,
+  CapytorioSurfaceEngineFactoryFn,
+  CapytorioUniverseHostLike,
+} from './CapytorioSpaceContracts';
 import {
   CAPYTORIO_FIXED_UPS_TARGET,
   CapytorioUpsScheduler,
@@ -22,6 +34,14 @@ import { CapytorioBackgroundSimBridge } from './CapytorioBackgroundSimBridge';
 export const CAPYTORIO_BACKGROUND_SURFACE_STEP_HZ = 5;
 export const CAPYTORIO_BACKGROUND_SURFACE_QUANTUM_SEC = 1 / CAPYTORIO_BACKGROUND_SURFACE_STEP_HZ;
 
+const VALID_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
+  'nauvis',
+  'vulcanus',
+  'gleba',
+  'fulgora',
+  'aquilo',
+]);
+
 interface SurfaceEntry {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;
@@ -32,60 +52,206 @@ interface SurfaceEntry {
 
 /**
  * Coordinates Capytorio's active surface (fixed 60 UPS time-budgeted scheduler)
- * alongside any registered inactive planetary or orbital platform surfaces
- * (off-thread Web Worker at 5 Hz when available, deterministic 5 Hz fallback otherwise).
+ * alongside any registered inactive planetary or orbital Space Platform surfaces
+ * (off-thread Web Worker at 5 Hz for eligible planets, deterministic 5 Hz main-thread
+ * catch-up otherwise), providing a single architectural spine for multi-surface
+ * gameplay and backward-compatible v7 saves.
  */
-export class CapytorioUniverseManager {
+export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private readonly surfaces = new Map<CapytorioSurfaceId, SurfaceEntry>();
+  private readonly surfaceList: SurfaceEntry[] = [];
   private activeSurfaceId: CapytorioSurfaceId = 'nauvis';
+  private physicalSurfaceId: CapytorioPlanetId = 'nauvis';
+  private hydratedViewedSurfaceId: CapytorioSurfaceId = 'nauvis';
+  private hydratedRemoteViewActive = false;
   private universeSimSec = 0;
+  public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
+  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
   private workerBgAccumSec = 0;
   public readonly upsScheduler = new CapytorioUpsScheduler(CAPYTORIO_FIXED_UPS_TARGET);
   private readonly bgWorkerBridge = new CapytorioBackgroundSimBridge();
 
-  public constructor(primaryEngine: CapytorioFactoryEngine, primarySurfaceId: CapytorioSurfaceId = 'nauvis') {
+  public constructor(
+    primaryEngine: CapytorioFactoryEngine,
+    primarySurfaceId: CapytorioSurfaceId = 'nauvis',
+    spacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null
+  ) {
+    this.spacePlatformEngine = spacePlatformEngine ?? primaryEngine.spacePlatformEngine ?? null;
+    if (VALID_PLANET_IDS.has(primarySurfaceId)) {
+      this.physicalSurfaceId = primarySurfaceId as CapytorioPlanetId;
+      this.hydratedViewedSurfaceId = primarySurfaceId;
+      this.visitedPlanets.add(primarySurfaceId as CapytorioPlanetId);
+    }
     this.registerSurface(primarySurfaceId, primaryEngine, true);
+  }
+
+  public getPhysicalSurfaceId(): CapytorioPlanetId {
+    return this.physicalSurfaceId;
+  }
+
+  public setPhysicalSurfaceId(planetId: CapytorioPlanetId): void {
+    if (VALID_PLANET_IDS.has(planetId)) {
+      this.physicalSurfaceId = planetId;
+    }
+  }
+
+  public getHydratedViewedSurfaceId(): CapytorioSurfaceId {
+    return this.hydratedViewedSurfaceId;
+  }
+
+  public wasHydratedInRemoteView(): boolean {
+    return this.hydratedRemoteViewActive;
+  }
+
+  public attachSpacePlatformEngine(
+    spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null
+  ): void {
+    this.spacePlatformEngine = spacePlatformEngine;
+    for (let i = 0; i < this.surfaceList.length; i++) {
+      this.surfaceList[i].engine.spacePlatformEngine = spacePlatformEngine;
+    }
   }
 
   public registerSurface(
     surfaceId: CapytorioSurfaceId,
     engine: CapytorioFactoryEngine,
-    makeActive = false
+    makeActive = false,
+    propertiesOverride?: CapytorioSurfaceProperties
   ): void {
-    const properties = resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
-    const prevActiveId = this.activeSurfaceId;
-    this.surfaces.set(surfaceId, {
+    const properties =
+      propertiesOverride ?? resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
+    engine.surfaceId = surfaceId;
+    engine.surfaceProperties = properties;
+    if (this.spacePlatformEngine && !engine.spacePlatformEngine) {
+      engine.spacePlatformEngine = this.spacePlatformEngine;
+    }
+    if (surfaceId.startsWith('space_platform')) {
+      engine.sausageDogsEnabled = false;
+      engine.solarOutput01 = properties.solarPowerInSpacePct / 100;
+    } else {
+      engine.sausageDogsEnabled = surfaceId === 'nauvis';
+      if (engine.solarOutput01 > 1.0) {
+        engine.solarOutput01 = 1.0;
+      }
+    }
+    const prevEntry = this.surfaces.get(surfaceId);
+    const nextEntry: SurfaceEntry = {
       surfaceId,
       properties,
       engine,
       backgroundAccumSec: 0,
       lastSteppedSimSec: this.universeSimSec,
-    });
+    };
+    this.surfaces.set(surfaceId, nextEntry);
+    if (prevEntry) {
+      const idx = this.surfaceList.indexOf(prevEntry);
+      if (idx >= 0) this.surfaceList[idx] = nextEntry;
+      else this.surfaceList.push(nextEntry);
+    } else {
+      this.surfaceList.push(nextEntry);
+    }
+    const prevActiveId = this.activeSurfaceId;
     if (makeActive) {
       this.activeSurfaceId = surfaceId;
       if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
         this.bgWorkerBridge.unregisterBackgroundSurface(surfaceId);
       }
-      // Hand off the outgoing previously active surface to the background worker if present
+      // Hand off the outgoing previously active surface to the background worker if eligible
       if (prevActiveId !== surfaceId) {
-        const prevEntry = this.surfaces.get(prevActiveId);
-        if (prevEntry && this.bgWorkerBridge.isAvailable()) {
-          this.bgWorkerBridge.registerBackgroundSurface(
-            prevActiveId,
-            prevEntry.engine.serialize(),
-            prevEntry.engine.solarOutput01,
-            prevEntry.lastSteppedSimSec
-          );
+        const prevActiveEntry = this.surfaces.get(prevActiveId);
+        if (prevActiveEntry) {
+          this.tryOffloadSurfaceToWorker(prevActiveEntry, prevActiveEntry.lastSteppedSimSec);
         }
       }
-    } else if (surfaceId !== this.activeSurfaceId && this.bgWorkerBridge.isAvailable()) {
-      this.bgWorkerBridge.registerBackgroundSurface(
-        surfaceId,
-        engine.serialize(),
-        engine.solarOutput01,
-        this.universeSimSec
-      );
+    } else if (surfaceId !== this.activeSurfaceId) {
+      if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+        this.bgWorkerBridge.unregisterBackgroundSurface(surfaceId);
+      }
+      this.tryOffloadSurfaceToWorker(nextEntry, this.universeSimSec);
     }
+  }
+
+  /**
+   * Off-thread background stepping only covers plain planetary factory simulation. Space
+   * Platform propulsion/asteroids and cross-surface orbital logistics (silo requests, cargo
+   * pods) must run on the main thread with authoritative engines, so worker offload is
+   * limited to planet surfaces while no Space Platforms exist.
+   */
+  private canOffloadSurfaceToWorker(surfaceId: CapytorioSurfaceId): boolean {
+    if (!this.bgWorkerBridge.isAvailable()) return false;
+    if (!VALID_PLANET_IDS.has(surfaceId)) return false;
+    const platformCount = this.spacePlatformEngine?.getPlatformCount() ?? 0;
+    return platformCount === 0;
+  }
+
+  private tryOffloadSurfaceToWorker(entry: SurfaceEntry, simSec: number): void {
+    if (entry.surfaceId === this.activeSurfaceId) return;
+    if (!this.canOffloadSurfaceToWorker(entry.surfaceId)) return;
+    this.bgWorkerBridge.registerBackgroundSurface(
+      entry.surfaceId,
+      entry.engine.serialize(),
+      entry.engine.solarOutput01,
+      simSec
+    );
+  }
+
+  /** Pulls every worker-hosted surface back onto its authoritative main-thread engine. */
+  private recallOffloadedSurfaces(): void {
+    for (let i = 0; i < this.surfaceList.length; i++) {
+      const entry = this.surfaceList[i];
+      if (!this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) continue;
+      const surfaceId = entry.surfaceId;
+      void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
+        if (workerState && this.surfaces.get(surfaceId) === entry) {
+          entry.engine.hydrate(workerState);
+        }
+      });
+    }
+  }
+
+  /** Releases every worker-hosted surface (used before a full universe rehydrate). */
+  private releaseAllOffloadedSurfaces(): void {
+    for (const entry of this.surfaceList) {
+      if (this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) {
+        this.bgWorkerBridge.unregisterBackgroundSurface(entry.surfaceId);
+      }
+    }
+  }
+
+  public unregisterSurface(surfaceId: CapytorioSurfaceId): boolean {
+    const existing = this.surfaces.get(surfaceId);
+    if (!existing) return false;
+    if (this.surfaces.size <= 1) return false;
+    if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+      this.bgWorkerBridge.unregisterBackgroundSurface(surfaceId);
+    }
+    this.surfaces.delete(surfaceId);
+    const idx = this.surfaceList.indexOf(existing);
+    if (idx >= 0) {
+      this.surfaceList.splice(idx, 1);
+    }
+    if (this.activeSurfaceId === surfaceId) {
+      const next = this.surfaceList[0]?.surfaceId;
+      if (next) this.activeSurfaceId = next;
+    }
+    if (this.physicalSurfaceId === surfaceId) {
+      if (this.surfaces.has('nauvis')) {
+        this.physicalSurfaceId = 'nauvis';
+      } else {
+        for (let i = 0; i < this.surfaceList.length; i++) {
+          const sid = this.surfaceList[i].surfaceId;
+          if (VALID_PLANET_IDS.has(sid)) {
+            this.physicalSurfaceId = sid as CapytorioPlanetId;
+            break;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  public listSurfaces(): CapytorioSurfaceId[] {
+    return Array.from(this.surfaces.keys());
   }
 
   public getActiveSurfaceId(): CapytorioSurfaceId {
@@ -107,10 +273,92 @@ export class CapytorioUniverseManager {
     return this.surfaces.get(surfaceId)?.engine ?? null;
   }
 
-  public getSurfaceProperties(surfaceId: CapytorioSurfaceId = this.activeSurfaceId): CapytorioSurfaceProperties {
+  public getSurfaceProperties(
+    surfaceId: CapytorioSurfaceId = this.activeSurfaceId
+  ): CapytorioSurfaceProperties {
     const existing = this.surfaces.get(surfaceId);
     if (existing) return existing.properties;
     return resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
+  }
+
+  public updateSurfaceProperties(
+    surfaceId: CapytorioSurfaceId,
+    patch: Partial<CapytorioSurfaceProperties>
+  ): void {
+    const entry = this.surfaces.get(surfaceId);
+    if (!entry) return;
+    entry.properties = { ...entry.properties, ...patch };
+    entry.engine.surfaceProperties = entry.properties;
+    if (surfaceId.startsWith('space_platform')) {
+      entry.engine.solarOutput01 = entry.properties.solarPowerInSpacePct / 100;
+    }
+  }
+
+  public setSurfaceSolarPowerPct(
+    surfaceId: CapytorioSurfaceId,
+    solarPowerPct: number
+  ): void {
+    const entry = this.surfaces.get(surfaceId);
+    if (!entry) return;
+    const clamped = Number.isFinite(solarPowerPct)
+      ? Math.max(10, Math.min(1000, solarPowerPct))
+      : 300;
+    if (
+      Math.abs(entry.properties.solarPowerInSpacePct - clamped) <= 1e-4 &&
+      Math.abs(entry.properties.solarPowerOnSurfacePct - clamped) <= 1e-4
+    ) {
+      if (surfaceId.startsWith('space_platform')) {
+        entry.engine.solarOutput01 = clamped / 100;
+      }
+      return;
+    }
+    if (Object.isFrozen(entry.properties)) {
+      entry.properties = { ...entry.properties };
+    }
+    const mutableProps = entry.properties as {
+      solarPowerInSpacePct: number;
+      solarPowerOnSurfacePct: number;
+    };
+    mutableProps.solarPowerInSpacePct = clamped;
+    mutableProps.solarPowerOnSurfacePct = clamped;
+    entry.engine.surfaceProperties = entry.properties;
+    if (surfaceId.startsWith('space_platform')) {
+      entry.engine.solarOutput01 = clamped / 100;
+    }
+  }
+
+  public markPlanetVisited(planetId: CapytorioPlanetId): void {
+    if (!VALID_PLANET_IDS.has(planetId)) return;
+    this.visitedPlanets.add(planetId);
+    for (const entry of this.surfaces.values()) {
+      entry.engine.visitedPlanets.add(planetId);
+    }
+  }
+
+  public getVisitedPlanets(): CapytorioPlanetId[] {
+    return Array.from(this.visitedPlanets);
+  }
+
+  public syncSharedResearchFrom(sourceEngine: CapytorioFactoryEngine): void {
+    for (const pid of sourceEngine.visitedPlanets) {
+      if (VALID_PLANET_IDS.has(pid)) {
+        this.visitedPlanets.add(pid);
+      }
+    }
+    for (const entry of this.surfaces.values()) {
+      const target = entry.engine;
+      if (target === sourceEngine) continue;
+      for (const techId of sourceEngine.unlockedTechs) {
+        target.unlockedTechs.add(techId);
+      }
+      for (const [k, v] of Object.entries(sourceEngine.triggerProgress)) {
+        target.triggerProgress[k] = Math.max(target.triggerProgress[k] ?? 0, v);
+      }
+      for (const pid of this.visitedPlanets) {
+        target.visitedPlanets.add(pid);
+      }
+      target.freeBuildMode = sourceEngine.freeBuildMode;
+    }
   }
 
   public switchActiveSurface(surfaceId: CapytorioSurfaceId): boolean {
@@ -121,13 +369,8 @@ export class CapytorioUniverseManager {
     const nextEntry = this.surfaces.get(surfaceId);
     this.activeSurfaceId = surfaceId;
 
-    if (prevEntry && this.bgWorkerBridge.isAvailable()) {
-      this.bgWorkerBridge.registerBackgroundSurface(
-        prevId,
-        prevEntry.engine.serialize(),
-        prevEntry.engine.solarOutput01,
-        prevEntry.lastSteppedSimSec
-      );
+    if (prevEntry) {
+      this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
@@ -153,13 +396,8 @@ export class CapytorioUniverseManager {
         nextEntry.engine.hydrate(workerState);
       }
     }
-    if (prevEntry && this.bgWorkerBridge.isAvailable()) {
-      this.bgWorkerBridge.registerBackgroundSurface(
-        prevId,
-        prevEntry.engine.serialize(),
-        prevEntry.engine.solarOutput01,
-        prevEntry.lastSteppedSimSec
-      );
+    if (prevEntry) {
+      this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
     }
     return true;
   }
@@ -216,9 +454,8 @@ export class CapytorioUniverseManager {
         (fixedDt) => {
           this.universeSimSec += fixedDt;
           profSubStart('capy_sim_active');
-          activeEntry.engine.step(fixedDt, callbacks);
+          this.stepSurfaceEntry(activeEntry, fixedDt, callbacks);
           profSubEnd('capy_sim_active');
-          activeEntry.lastSteppedSimSec = this.universeSimSec;
         },
         nowMs
       );
@@ -235,7 +472,9 @@ export class CapytorioUniverseManager {
 
   /**
    * Direct deterministic step used by unit tests and offline headless catch-up.
-   * Advances the active surface by `dt` and steps inactive surfaces at 5 Hz (0.2s).
+   * Advances the active surface by `dt` and steps inactive surfaces at a deterministic
+   * 5 Hz (0.2s) background catch-up cadence, including Space Platform propulsion/asteroids
+   * and cross-surface orbital logistics.
    */
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
     const safeDt = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
@@ -246,9 +485,8 @@ export class CapytorioUniverseManager {
     const activeEntry = this.surfaces.get(this.activeSurfaceId);
     if (activeEntry) {
       profSubStart('capy_sim_active');
-      activeEntry.engine.step(safeDt, callbacks);
+      this.stepSurfaceEntry(activeEntry, safeDt, callbacks);
       profSubEnd('capy_sim_active');
-      activeEntry.lastSteppedSimSec = this.universeSimSec;
     }
 
     this.stepInactiveSurfaces(safeDt, activeEntry?.engine.solarOutput01 ?? 1.0, callbacks);
@@ -260,6 +498,14 @@ export class CapytorioUniverseManager {
     callbacks?: CapytorioStepCallbacks
   ): void {
     if (safeDt <= 0 || this.surfaces.size <= 1) return;
+
+    // Once any Space Platform exists, every planet must run orbital logistics on the main thread
+    if (
+      this.bgWorkerBridge.getOffloadedCount() > 0 &&
+      (this.spacePlatformEngine?.getPlatformCount() ?? 0) > 0
+    ) {
+      this.recallOffloadedSurfaces();
+    }
 
     // Dispatch offloaded inactive planets to the dedicated Web Worker at 5 Hz
     if (this.bgWorkerBridge.getOffloadedCount() > 0) {
@@ -275,8 +521,9 @@ export class CapytorioUniverseManager {
       }
     }
 
-    // Synchronous fallback for any inactive surface not currently hosted in the worker
-    for (const entry of this.surfaces.values()) {
+    // Deterministic main-thread catch-up for every inactive surface not hosted in the worker
+    for (let i = 0; i < this.surfaceList.length; i++) {
+      const entry = this.surfaceList[i];
       if (entry.surfaceId === this.activeSurfaceId) continue;
       if (this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) continue;
       entry.backgroundAccumSec += safeDt;
@@ -290,20 +537,291 @@ export class CapytorioUniverseManager {
         profSubStart('capy_sim_background');
         profSuspend();
         try {
-          entry.engine.step(stepDt, callbacks);
+          this.stepSurfaceEntry(entry, stepDt, callbacks);
         } finally {
           profResume();
         }
         profSubEnd('capy_sim_background');
-        entry.lastSteppedSimSec = this.universeSimSec;
       }
     }
+  }
+
+  /** Steps one surface: Space Platform propulsion/asteroids, factory sim, then orbital logistics. */
+  private stepSurfaceEntry(
+    entry: SurfaceEntry,
+    stepDt: number,
+    callbacks?: CapytorioStepCallbacks
+  ): void {
+    if (entry.surfaceId.startsWith('space_platform')) {
+      this.spacePlatformEngine?.stepPlatform(
+        entry.surfaceId,
+        entry.engine,
+        stepDt,
+        this,
+        callbacks
+      );
+    }
+
+    entry.engine.step(stepDt, callbacks);
+
+    entry.engine.orbitalLogistics?.stepSurfaceOrbitalLogistics(
+      entry.surfaceId,
+      entry.engine,
+      this,
+      this.spacePlatformEngine,
+      stepDt,
+      callbacks
+    );
+
+    entry.lastSteppedSimSec = this.universeSimSec;
   }
 
   public serializeActiveSurface(): CapytorioSerializedState {
     const serialized = this.getActiveEngine().serialize();
     serialized.activeSurfaceId = this.activeSurfaceId;
     return serialized;
+  }
+
+  /**
+   * Full v7 multi-surface serializer preserving 100% backward compatibility with
+   * single-surface v7 readers by storing the physical planetary surface at the root
+   * and secondary surfaces / Space Platforms / Remote View state in strictly optional fields.
+   */
+  public serializeUniverse(options?: {
+    physicalSurfaceId?: CapytorioPlanetId;
+    viewedSurfaceId?: CapytorioSurfaceId;
+    remoteViewActive?: boolean;
+  }): CapytorioSerializedState {
+    // Resolve canonical physical planetary surface as root so pocketItems & factory metrics are never stranded
+    let rootSurfaceId: CapytorioSurfaceId = this.activeSurfaceId;
+    const requestedPhysical = options?.physicalSurfaceId;
+    if (
+      requestedPhysical &&
+      VALID_PLANET_IDS.has(requestedPhysical) &&
+      this.surfaces.has(requestedPhysical)
+    ) {
+      rootSurfaceId = requestedPhysical;
+    } else if (this.surfaces.has(this.physicalSurfaceId)) {
+      rootSurfaceId = this.physicalSurfaceId;
+    } else if (VALID_PLANET_IDS.has(this.activeSurfaceId) && this.surfaces.has(this.activeSurfaceId)) {
+      rootSurfaceId = this.activeSurfaceId;
+    } else if (this.surfaces.has('nauvis')) {
+      rootSurfaceId = 'nauvis';
+    } else {
+      for (let i = 0; i < this.surfaceList.length; i++) {
+        const sid = this.surfaceList[i].surfaceId;
+        if (VALID_PLANET_IDS.has(sid)) {
+          rootSurfaceId = sid;
+          break;
+        }
+      }
+    }
+
+    const rootEngine = this.surfaces.get(rootSurfaceId)?.engine ?? this.getActiveEngine();
+    const root = rootEngine.serialize();
+    root.activeSurfaceId = rootSurfaceId;
+
+    const resolvedPhysical: CapytorioPlanetId = VALID_PLANET_IDS.has(rootSurfaceId)
+      ? (rootSurfaceId as CapytorioPlanetId)
+      : this.physicalSurfaceId;
+    root.physicalSurfaceId = resolvedPhysical;
+
+    const viewedId: CapytorioSurfaceId = options?.viewedSurfaceId ?? this.activeSurfaceId;
+    const isRemote = Boolean(options?.remoteViewActive || viewedId !== rootSurfaceId);
+    if (isRemote && this.surfaces.has(viewedId)) {
+      root.viewedSurfaceId = viewedId;
+      root.remoteViewActive = true;
+    } else {
+      delete root.viewedSurfaceId;
+      delete root.remoteViewActive;
+    }
+
+    const otherSurfaces: Record<string, CapytorioSerializedState> = {};
+    let otherCount = 0;
+    for (const [surfaceId, entry] of this.surfaces.entries()) {
+      if (surfaceId === rootSurfaceId) continue;
+      const child = entry.engine.serialize();
+      child.activeSurfaceId = surfaceId;
+      delete child.otherSurfaces;
+      delete child.spacePlatforms;
+      delete child.visitedPlanets;
+      delete child.physicalSurfaceId;
+      delete child.viewedSurfaceId;
+      delete child.remoteViewActive;
+      otherSurfaces[surfaceId] = child;
+      otherCount++;
+    }
+    if (otherCount > 0) {
+      root.otherSurfaces = otherSurfaces;
+    } else {
+      delete root.otherSurfaces;
+    }
+
+    const serializedPlatforms = this.spacePlatformEngine?.serialize();
+    if (serializedPlatforms && serializedPlatforms.length > 0) {
+      root.spacePlatforms = serializedPlatforms;
+    } else {
+      delete root.spacePlatforms;
+    }
+
+    root.visitedPlanets = Array.from(this.visitedPlanets);
+    return root;
+  }
+
+  /**
+   * Hydrates a full multi-surface v7 save (or legacy single-surface v7 save).
+   * CRITICAL ORDERING: Hydrates `spacePlatforms` BEFORE hydrating any `space_platform_*`
+   * surface engines so `canFootprintFit()` sees the saved `space_platform_foundation` tiles.
+   */
+  public hydrateUniverse(
+    raw: CapytorioSerializedState,
+    createSurfaceEngine: CapytorioSurfaceEngineFactoryFn
+  ): void {
+    // 1. Hydrate visitedPlanets (defaulting to ['nauvis'] for legacy v7 saves)
+    this.visitedPlanets.clear();
+    this.visitedPlanets.add('nauvis');
+    if (Array.isArray(raw.visitedPlanets)) {
+      for (let i = 0; i < raw.visitedPlanets.length; i++) {
+        const pid = raw.visitedPlanets[i];
+        if (VALID_PLANET_IDS.has(pid)) {
+          this.visitedPlanets.add(pid);
+        }
+      }
+    }
+
+    // 2. Hydrate Space Platform metadata & foundation tile decks FIRST
+    this.spacePlatformEngine?.hydrate(raw.spacePlatforms);
+
+    // 3. Determine root surface ID & hydrate root surface into active/reused engine
+    const rootSurfaceId: CapytorioSurfaceId =
+      typeof raw.activeSurfaceId === 'string' && raw.activeSurfaceId.trim().length > 0
+        ? raw.activeSurfaceId.trim()
+        : 'nauvis';
+    if (VALID_PLANET_IDS.has(rootSurfaceId)) {
+      this.visitedPlanets.add(rootSurfaceId as CapytorioPlanetId);
+    }
+
+    const resolvePropsFor = (sid: CapytorioSurfaceId): CapytorioSurfaceProperties => {
+      if (sid.startsWith('space_platform')) {
+        const plat = this.spacePlatformEngine?.getPlatform(sid);
+        if (plat) {
+          return createSpacePlatformSurfaceProperties(sid, plat.name, plat.solarPowerPct);
+        }
+      }
+      return resolveCapytorioSurfaceProperties(sid, CAPYTORIO_PLANET_CATALOG);
+    };
+
+    const existingPrimary = this.getActiveEngine();
+    this.releaseAllOffloadedSurfaces();
+    this.surfaces.clear();
+    this.surfaceList.length = 0;
+
+    const activeProps = resolvePropsFor(rootSurfaceId);
+    existingPrimary.surfaceId = rootSurfaceId;
+    existingPrimary.surfaceProperties = activeProps;
+    if (this.spacePlatformEngine) {
+      existingPrimary.spacePlatformEngine = this.spacePlatformEngine;
+    }
+    existingPrimary.hydrate(raw);
+    for (const pid of this.visitedPlanets) {
+      existingPrimary.visitedPlanets.add(pid);
+    }
+    this.registerSurface(rootSurfaceId, existingPrimary, true, activeProps);
+
+    // 4. Hydrate all secondary surfaces (`otherSurfaces`) while restoring global terrain kernel cleanly
+    if (raw.otherSurfaces && typeof raw.otherSurfaces === 'object') {
+      const prevPlanet = getActiveCapytorioPlanet();
+      const prevMapGen = getActiveCapytorioMapGen();
+      try {
+        for (const [sid, childRaw] of Object.entries(raw.otherSurfaces)) {
+          if (!childRaw || typeof childRaw !== 'object' || sid === rootSurfaceId) continue;
+          if (childRaw.version !== 7) continue;
+          if (VALID_PLANET_IDS.has(sid)) {
+            this.visitedPlanets.add(sid as CapytorioPlanetId);
+          }
+          const props = resolvePropsFor(sid);
+          const childEngine = createSurfaceEngine(sid, props, null);
+          childEngine.surfaceId = sid;
+          childEngine.surfaceProperties = props;
+          if (this.spacePlatformEngine) {
+            childEngine.spacePlatformEngine = this.spacePlatformEngine;
+          }
+          childEngine.hydrate(childRaw);
+          this.registerSurface(sid, childEngine, false, props);
+        }
+      } finally {
+        setActiveCapytorioMapGen(prevMapGen, prevPlanet);
+      }
+    }
+
+    // 5. Ensure every hydrated Space Platform has a registered engine even if `otherSurfaces` omitted it
+    if (this.spacePlatformEngine) {
+      const plats = this.spacePlatformEngine.listPlatforms();
+      for (let i = 0; i < plats.length; i++) {
+        const plat = plats[i];
+        if (this.surfaces.has(plat.surfaceId)) continue;
+        const props = createSpacePlatformSurfaceProperties(
+          plat.surfaceId,
+          plat.name,
+          plat.solarPowerPct
+        );
+        const platEngine = createSurfaceEngine(plat.surfaceId, props, null);
+        this.registerSurface(plat.surfaceId, platEngine, false, props);
+      }
+    }
+
+    // 6. Resolve canonical physicalSurfaceId (Option A1: always planetary when available)
+    let resolvedPhysical: CapytorioPlanetId = 'nauvis';
+    if (
+      typeof raw.physicalSurfaceId === 'string' &&
+      VALID_PLANET_IDS.has(raw.physicalSurfaceId) &&
+      this.surfaces.has(raw.physicalSurfaceId)
+    ) {
+      resolvedPhysical = raw.physicalSurfaceId;
+    } else if (VALID_PLANET_IDS.has(rootSurfaceId)) {
+      resolvedPhysical = rootSurfaceId as CapytorioPlanetId;
+    } else if (this.surfaces.has('nauvis')) {
+      resolvedPhysical = 'nauvis';
+    } else {
+      for (let i = 0; i < this.surfaceList.length; i++) {
+        const sid = this.surfaceList[i].surfaceId;
+        if (VALID_PLANET_IDS.has(sid)) {
+          resolvedPhysical = sid as CapytorioPlanetId;
+          break;
+        }
+      }
+    }
+    this.physicalSurfaceId = resolvedPhysical;
+    if (this.surfaces.has(resolvedPhysical)) {
+      this.activeSurfaceId = resolvedPhysical;
+    }
+
+    // 7. Resolve canonical hydratedViewedSurfaceId & hydratedRemoteViewActive (with pre-fix legacy save recovery)
+    let resolvedViewed: CapytorioSurfaceId = resolvedPhysical;
+    let resolvedRemote = false;
+    if (typeof raw.viewedSurfaceId === 'string' && this.surfaces.has(raw.viewedSurfaceId)) {
+      resolvedViewed = raw.viewedSurfaceId;
+      resolvedRemote = Boolean(raw.remoteViewActive || resolvedViewed !== resolvedPhysical);
+    } else if (rootSurfaceId.startsWith('space_platform') && this.surfaces.has(rootSurfaceId)) {
+      // Backward-compatible recovery for pre-fix saves saved while viewing a Space Platform
+      resolvedViewed = rootSurfaceId;
+      resolvedRemote = true;
+    } else {
+      resolvedViewed = resolvedPhysical;
+      resolvedRemote = Boolean(raw.remoteViewActive);
+    }
+    this.hydratedViewedSurfaceId = resolvedViewed;
+    this.hydratedRemoteViewActive = resolvedRemote;
+
+    // 8. Sync shared research & global planetary terrain kernel
+    this.syncSharedResearchFrom(existingPrimary);
+    const physicalEngine = this.surfaces.get(resolvedPhysical)?.engine;
+    if (physicalEngine && physicalEngine !== existingPrimary) {
+      this.syncSharedResearchFrom(physicalEngine);
+    }
+    if (physicalEngine && resolvedPhysical !== rootSurfaceId) {
+      setActiveCapytorioMapGen(physicalEngine.getMapGenConfig(), resolvedPhysical);
+    }
   }
 
   public dispose(): void {

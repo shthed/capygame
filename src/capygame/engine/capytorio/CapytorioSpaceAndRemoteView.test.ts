@@ -1,0 +1,1196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  CAPYTORIO_ALL_TECHS,
+  CAPYTORIO_ENTITY_CATALOG,
+  CAPYTORIO_FLUID_SPECS,
+  CAPYTORIO_ITEM_CATALOG,
+  CAPYTORIO_PLANET_CATALOG,
+  CAPYTORIO_RECIPES,
+  CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS,
+  CAPYTORIO_TECHS,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  RECIPE_BY_ID,
+  TECH_BY_ID,
+  doesRecipeMeetSurfaceConditions,
+  getCapytorioBaseFootprint,
+  getCapytorioFootprint,
+  getCapytorioItemRocketCapacity,
+  getCapytorioItemWeightGrams,
+  getCapytorioMachineBasePowerDemandMw,
+  getCapytorioMachinePowerSupplyMw,
+  type CapytorioTechSpec,
+} from '../CapytorioData';
+import {
+  CapytorioFactoryEngine,
+  capytorioMachineCenterWorldX,
+  capytorioMachineCenterWorldZ,
+  isCapytorioWaterTerrain,
+  sampleCapytorioTerrain,
+  sanitizeCapytorioState,
+  type CapytorioStepCallbacks,
+} from '../CapytorioFactoryEngine';
+import { CapytorioUniverseManager } from './CapytorioUniverseManager';
+import { CapytorioSpacePlatformEngine, MAX_ASTEROID_CHUNKS } from './CapytorioSpacePlatformEngine';
+import { CapytorioOrbitalLogistics, CAPYTORIO_ROCKET_PARTS_REQUIRED } from './CapytorioOrbitalLogistics';
+import { CapytorioTriggerTechs, formatCapytorioResearchTrigger } from './CapytorioTriggerTechs';
+import { CapytorioSpacePlatformRenderer } from './CapytorioSpacePlatformRenderer';
+import { CapytorioPlayController } from './CapytorioPlayController';
+import { sanitizeCapytorioStateShallow } from './CapytorioStateGuard';
+import { getActiveCapytorioPlanet, setActiveCapytorioPlanet } from './CapytorioTerrainGen';
+import type { CapytorioSurfaceId, CapytorioSurfaceProperties } from './CapytorioSurfaceState';
+
+function createSpaceHarness() {
+  const spaceEngine = new CapytorioSpacePlatformEngine();
+  const orbitalLogistics = new CapytorioOrbitalLogistics();
+  const triggerTechs = new CapytorioTriggerTechs();
+  const createSurfaceEngine = (
+    sid: CapytorioSurfaceId,
+    props: CapytorioSurfaceProperties
+  ): CapytorioFactoryEngine => {
+    const eng = new CapytorioFactoryEngine(null, {
+      spacePlatformEngine: spaceEngine,
+      orbitalLogistics,
+      triggerTechs,
+    });
+    eng.surfaceId = sid;
+    eng.surfaceProperties = props;
+    eng.freeBuildMode = true;
+    return eng;
+  };
+  const nauvis = new CapytorioFactoryEngine(null, {
+    spacePlatformEngine: spaceEngine,
+    orbitalLogistics,
+    triggerTechs,
+  });
+  nauvis.resetToBlankStarterField();
+  nauvis.freeBuildMode = true;
+  const universe = new CapytorioUniverseManager(nauvis, 'nauvis', spaceEngine);
+  return { spaceEngine, orbitalLogistics, triggerTechs, nauvis, universe, createSurfaceEngine };
+}
+
+function findDryRect(
+  engine: CapytorioFactoryEngine,
+  width: number,
+  height: number,
+  startX = 8,
+  startZ = 8
+): { gx: number; gz: number } {
+  for (let gx = startX; gx <= startX + 80; gx += 2) {
+    for (let gz = startZ; gz <= startZ + 80; gz += 2) {
+      if (engine.canFootprintFit(gx, gz, width, height)) {
+        return { gx, gz };
+      }
+    }
+  }
+  throw new Error(`Could not find dry ${width}x${height} rectangle`);
+}
+
+test('M3 Catalog Parity: promoted live entities, items, fluids, space-platform, recipes & techs', () => {
+  const liveEntities = [
+    'crusher',
+    'cargo_landing_pad',
+    'cargo_bay',
+    'landing_pad_unloading_bay',
+    'space_platform_hub',
+    'asteroid_collector',
+    'thruster',
+  ];
+  for (const id of liveEntities) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Entity ${id} must be live`);
+  }
+
+  const liveItems = [
+    'ice',
+    'carbon',
+    'metallic_asteroid_chunk',
+    'carbonic_asteroid_chunk',
+    'oxide_asteroid_chunk',
+    'space_platform_foundation',
+    'space_platform_starter_pack',
+  ];
+  for (const id of liveItems) {
+    assert.equal(CAPYTORIO_ITEM_CATALOG[id]?.status, 'live', `Item ${id} must be live`);
+  }
+
+  assert.equal(CAPYTORIO_FLUID_SPECS.thruster_fuel.status, 'live');
+  assert.equal(CAPYTORIO_FLUID_SPECS.thruster_oxidizer.status, 'live');
+  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'space_platform')?.status, 'live');
+
+  const orbitalWhiteSci = RECIPE_BY_ID.get('space_science_pack_orbital');
+  assert.ok(orbitalWhiteSci, 'space_science_pack_orbital must be live');
+  assert.equal(orbitalWhiteSci.requiredTechId, 'space_platform');
+  assert.deepEqual(orbitalWhiteSci.surfaceConditions, [{ property: 'gravity', min: 0, max: 0 }]);
+
+  // Verify footprints & power demands
+  assert.deepEqual(getCapytorioBaseFootprint('assembler', 'rocket_silo'), { width: 9, height: 9 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'cargo_landing_pad'), { width: 8, height: 8 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'cargo_bay'), { width: 4, height: 4 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'landing_pad_unloading_bay'), { width: 4, height: 5 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'landing_pad_unloading_bay', 1), { width: 5, height: 4 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'space_platform_hub'), { width: 8, height: 8 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'asteroid_collector'), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioBaseFootprint('assembler', 'crusher'), { width: 2, height: 3 });
+  assert.deepEqual(getCapytorioBaseFootprint('chest', 'thruster'), { width: 4, height: 5 });
+
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'assembler', variantItemId: 'rocket_silo' }), 4.0);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'asteroid_collector' }), 0.06);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'assembler', variantItemId: 'crusher' }), 0.54);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'thruster' }), 0);
+
+  // Verify live tech promotions (Aquilo stays upcoming due to M4 prerequisites)
+  assert.ok(TECH_BY_ID.has('space_platform'));
+  assert.ok(TECH_BY_ID.has('space_platform_thruster'));
+  assert.ok(TECH_BY_ID.has('planet_discovery_vulcanus'));
+  assert.ok(TECH_BY_ID.has('planet_discovery_fulgora'));
+  assert.ok(TECH_BY_ID.has('planet_discovery_gleba'));
+  assert.equal(TECH_BY_ID.has('planet_discovery_aquilo'), false);
+  assert.ok(CAPYTORIO_RECIPES.length >= 183);
+  assert.equal(CAPYTORIO_TECHS.length, 52);
+});
+
+test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter Pack founding & cargo launch', () => {
+  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.unlockedTechs.add('rocket_silo');
+  nauvis.unlockedTechs.add('space_science_pack');
+  nauvis.unlockedTechs.add('space_platform');
+
+  const spot = findDryRect(nauvis, 9, 9, 10, 10);
+  const placed = nauvis.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part');
+  assert.equal(placed.ok, true, `Expected 9x9 rocket_silo placement to succeed: ${placed.reason}`);
+  const silo = placed.machine!;
+  assert.equal(nauvis.getMachineModuleSlotLimit(silo), 4);
+
+  // Strict 1,000,000 g (1,000 kg) payload weight enforcement
+  assert.equal(getCapytorioItemWeightGrams('space_platform_starter_pack'), 1_000_000);
+  assert.equal(getCapytorioItemRocketCapacity('space_platform_starter_pack'), 1);
+  assert.equal(getCapytorioItemWeightGrams('water'), 0);
+
+  // Reject invalid counts & fluids
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 0).ok, false);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', -5).ok, false);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', Number.NaN).ok, false);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'water', 10).ok, false);
+
+  // Reject payload > 1,000 kg (iron_plate = 1,000 g => 1,001 plates = 1,001,000 g > 1,000,000 g)
+  const overRes = orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 1001);
+  assert.equal(overRes.ok, false, 'Must reject cargo exceeding 1,000,000 g');
+  assert.equal(orbitalLogistics.computePayloadWeightGrams(silo.siloState!.cargoInventory), 0);
+
+  // Load 1 Space platform starter pack (exactly 1,000,000 g) and reject any additional item
+  const packLoad = orbitalLogistics.loadItemIntoSiloCargo(silo, 'space_platform_starter_pack', 1);
+  assert.equal(packLoad.ok, true);
+  assert.equal(packLoad.totalWeightGrams, CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 1).ok, false);
+
+  // Cannot launch before 50 rocket parts are built
+  assert.equal(silo.siloState!.phase, 'building');
+  const earlyLaunch = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  assert.equal(earlyLaunch.ok, false);
+
+  // Assemble all 50 rocket parts via crafting completion hook
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 49);
+  assert.equal(silo.siloState!.phase, 'building');
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 5);
+  assert.equal(silo.siloState!.rocketPartsBuilt, CAPYTORIO_ROCKET_PARTS_REQUIRED);
+  assert.equal(silo.siloState!.phase, 'ready');
+
+  // Launch Starter Pack -> spawns space_platform_1 with 10x10 foundation + 8x8 hub & unlocks space_platform_thruster trigger tech!
+  const founded = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  assert.equal(founded.ok, true, `Expected starter pack launch to succeed: ${founded.reason}`);
+  assert.equal(founded.foundedPlatformId, 'space_platform_1');
+  assert.equal(silo.siloState!.phase, 'launching');
+  assert.equal(silo.siloState!.rocketPartsBuilt, 0);
+  assert.equal(nauvis.getRocketLaunches(), 1);
+  assert.ok(
+    nauvis.unlockedTechs.has('space_platform_thruster'),
+    'Founding a Space Platform must trigger build-entity on space_platform_hub and unlock space_platform_thruster'
+  );
+
+  // Advance launch -> resetting -> building cycle cleanly
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  assert.equal(silo.siloState!.phase, 'building');
+
+  // Rebuild 50 parts & test auto-fulfill orbital request delivery to orbiting space_platform_1
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
+  assert.equal(silo.siloState!.phase, 'ready');
+  spaceEngine.setPlatformOrbitalRequests('space_platform_1', [{ itemId: 'steel_plate', minCount: 50 }]);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'steel_plate', 50).ok, true);
+  silo.siloState!.autoFulfillRequests = true;
+
+  universe.step(0.1);
+  const platEngine = universe.getSurfaceEngine('space_platform_1')!;
+  const hub = platEngine.getMachineAt(-4, -4)!;
+  assert.equal(hub.variantItemId, 'space_platform_hub');
+  assert.equal(hub.outputBuffer.steel_plate, 50, 'Auto-fulfill silo launch must deliver requested steel_plate to orbiting hub');
+});
+
+test('Feature #10: Cargo landing pad (8x8), Cargo bay (4x4), Unloading bay (4x5/5x4) BFS cluster, inserter belt extraction & drop-pods', () => {
+  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+
+  // Create orbiting platform and stock its hub with space_science_pack
+  const { engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine
+  );
+  const hub = platEngine.getMachineAt(-4, -4)!;
+  hub.outputBuffer.space_science_pack = 120;
+
+  // Place 8x8 Cargo landing pad on Nauvis
+  const spot = findDryRect(nauvis, 20, 14, 12, 12);
+  const padRes = nauvis.placeMachine('cargo_landing_pad', spot.gx, spot.gz, 0);
+  assert.equal(padRes.ok, true, `Expected cargo_landing_pad placement: ${padRes.reason}`);
+  const pad = padRes.machine!;
+
+  // Bare Cargo landing pad has 3 drop-pod hatches (3 + 2*0 = 3)
+  const bareCluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, pad);
+  assert.ok(bareCluster);
+  assert.equal(bareCluster.totalSlots, 80);
+  assert.equal(bareCluster.maxDropPods, 3);
+
+  // Enforce max 1 Cargo landing pad per planetary surface
+  const secondPad = nauvis.placeMachine('cargo_landing_pad', spot.gx + 10, spot.gz, 0);
+  assert.equal(secondPad.ok, false, 'Only 1 Cargo landing pad allowed per planetary surface');
+
+  // Attach 4x4 Cargo bay orthogonally East of the 8x8 pad (gx + 8, gz) => 3 + 2*1 = 5 drop pods
+  const bayRes = nauvis.placeMachine('cargo_bay', spot.gx + 8, spot.gz, 0);
+  assert.equal(bayRes.ok, true, `Expected cargo_bay placement: ${bayRes.reason}`);
+  const bay = bayRes.machine!;
+  const oneBayCluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, pad);
+  assert.ok(oneBayCluster);
+  assert.equal(oneBayCluster.totalSlots, 100);
+  assert.equal(oneBayCluster.maxDropPods, 5);
+
+  // Chain a 4x5 Landing pad unloading bay orthogonally East of the Cargo bay (gx + 12, gz)
+  const unloadRes = nauvis.placeMachine('landing_pad_unloading_bay', spot.gx + 12, spot.gz, 0);
+  assert.equal(unloadRes.ok, true, `Expected landing_pad_unloading_bay placement: ${unloadRes.reason}`);
+  const unloadBay = unloadRes.machine!;
+
+  // Verify BFS shared cluster slot capacity (80 + 20 + 20 = 120) & drop-pod hatches (3 + 2*2 = 7)
+  const cluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, unloadBay);
+  assert.ok(cluster);
+  assert.equal(cluster.anchorMachineId, pad.id);
+  assert.equal(cluster.totalSlots, 120);
+  assert.equal(cluster.maxDropPods, 7);
+  assert.equal(cluster.attachedCargoBayCount, 1);
+  assert.equal(cluster.attachedUnloadingBayCount, 1);
+  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(nauvis, bay)?.id, pad.id);
+  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(nauvis, unloadBay)?.id, pad.id);
+
+  // Request space_science_pack on the Cargo landing pad and step universe so orbital drop-pods deliver!
+  pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 80 }];
+  for (let i = 0; i < 15; i++) {
+    universe.step(0.2);
+  }
+  assert.equal(pad.outputBuffer.space_science_pack, 80, 'Orbital drop-pods must deliver requested space_science_pack');
+  assert.equal(hub.outputBuffer.space_science_pack, 40, 'Hub stock must decrement by delivered drop-pod amount');
+
+  // Place a burner_inserter pulling from the unloading bay (gx+15, gz+1) onto an East belt (gx+17, gz+1)
+  const insRes = nauvis.placeMachine('burner_inserter', spot.gx + 16, spot.gz + 1, 1);
+  assert.equal(insRes.ok, true, `Expected inserter beside unloading bay: ${insRes.reason}`);
+  insRes.machine!.fuelTimer = 30;
+  const beltRes = nauvis.placeMachine('transport_belt', spot.gx + 17, spot.gz + 1, 1);
+  assert.equal(beltRes.ok, true);
+
+  for (let i = 0; i < 40; i++) {
+    nauvis.step(0.1);
+  }
+  assert.ok(
+    (pad.outputBuffer.space_science_pack ?? 0) < 80,
+    'Inserter adjacent to landing_pad_unloading_bay must extract directly from linked Cargo landing pad storage'
+  );
+  assert.ok(
+    beltRes.machine!.beltItems.some((b) => b.item === 'space_science_pack'),
+    'Extracted orbital science must be placed onto the factory transport belt'
+  );
+});
+
+test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% solar, SoA asteroids, Crusher, orbital white science & dual-propellant Thruster transit', () => {
+  const { spaceEngine, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.unlockedTechs.add('space_platform');
+  nauvis.unlockedTechs.add('space_platform_thruster');
+  nauvis.unlockedTechs.add('planet_discovery_vulcanus');
+
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine,
+    'Capy Orbital Express'
+  );
+  platEngine.unlockedTechs.add('space_platform');
+  platEngine.unlockedTechs.add('space_platform_thruster');
+  platEngine.unlockedTechs.add('planet_discovery_vulcanus');
+
+  // 1. Seeded 10x10 foundation + 8x8 hub + zero gravity + 300% Nauvis solar
+  assert.equal(snapshot.foundationCount, 100);
+  assert.equal(snapshot.solarPowerPct, 300);
+  assert.equal(platEngine.surfaceProperties.gravityMps2, 0);
+  assert.equal(platEngine.surfaceProperties.pressureHpa, 0);
+  assert.equal(platEngine.solarOutput01, 3.0);
+
+  // Verify 300% Nauvis orbital solar (180 kW/panel) and 600% Vulcanus orbital solar (360 kW/panel)
+  assert.ok(
+    Math.abs(getCapytorioMachinePowerSupplyMw({ type: 'generator', variantItemId: 'solar_panel' }, 1.0, 3.0) - 0.18) < 1e-6
+  );
+  assert.ok(
+    Math.abs(getCapytorioMachinePowerSupplyMw({ type: 'generator', variantItemId: 'solar_panel' }, 1.0, 6.0) - 0.36) < 1e-6
+  );
+
+  // 2. Foundation adjacency enforcement
+  assert.equal(spaceEngine.placeFoundationTile(snapshot.surfaceId, 20, 20), false, 'Disconnected foundation must fail');
+  assert.equal(spaceEngine.placeFoundationTile(snapshot.surfaceId, 5, 0), true, 'Orthogonally adjacent foundation must succeed');
+
+  // Expand foundation deck East (gx: 5..15, gz: -5..10) so we can place solar panels, collector, crusher, assembler & twin thrusters
+  for (let gx = 5; gx <= 15; gx++) {
+    for (let gz = -5; gz <= 10; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+  for (let gx = -5; gx <= 4; gx++) {
+    for (let gz = 5; gz <= 10; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+
+  // 3. Zero-gravity / vacuum forbidden building checks + foundation-required check
+  assert.equal(platEngine.placeMachine('burner_mining_drill', 6, -4).ok, false);
+  assert.equal(platEngine.placeMachine('offshore_pump', 6, -4).ok, false);
+  assert.equal(platEngine.placeMachine('rocket_silo', 6, -4).ok, false);
+  assert.equal(platEngine.placeMachine('cargo_landing_pad', 6, -4).ok, false);
+  assert.equal(platEngine.placeMachine('stone_furnace', 6, -4).ok, false);
+  assert.equal(platEngine.placeMachine('solar_panel', 40, 40).ok, false, 'Cannot build in empty space without foundation');
+
+  // 4. surfaceConditions enforcement: space_science_pack_orbital (gravity == 0)
+  const orbSci = RECIPE_BY_ID.get('space_science_pack_orbital')!;
+  assert.equal(doesRecipeMeetSurfaceConditions(orbSci, nauvis.surfaceProperties), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(orbSci, platEngine.surfaceProperties), true);
+  const nauvisAsmSpot = findDryRect(nauvis, 3, 3, 2, 2);
+  const nauvisAsm = nauvis.placeMachine('assembling_machine_2', nauvisAsmSpot.gx, nauvisAsmSpot.gz, 0);
+  assert.equal(nauvisAsm.ok, true);
+  assert.equal(
+    nauvis.setAssemblerRecipeAt(nauvisAsmSpot.gx, nauvisAsmSpot.gz, 'space_science_pack_orbital'),
+    false,
+    'Nauvis assembler must reject zero-gravity orbital white science recipe'
+  );
+
+  // Place conductive-hull solar panels (6 * 180 kW = 1.08 MW, zero poles needed!)
+  for (let i = 0; i < 6; i++) {
+    const sx = 5 + (i % 3) * 3;
+    const sz = -5 + Math.floor(i / 3) * 3;
+    assert.equal(platEngine.placeMachine('solar_panel', sx, sz, 0).ok, true);
+  }
+  const platAsm = platEngine.placeMachine('assembling_machine_2', 5, 1, 0, 'space_science_pack_orbital');
+  assert.equal(platAsm.ok, true, `Space Platform assembler must accept space_science_pack_orbital: ${platAsm.reason}`);
+  assert.equal(platAsm.machine!.recipeId, 'space_science_pack_orbital');
+  platAsm.machine!.inputBuffer = { carbon: 2, ice: 2, iron_plate: 4 };
+
+  // Place Crusher (2x3, 540 kW) & Asteroid collector (3x3, 60 kW)
+  const crusherRes = platEngine.placeMachine('crusher', 8, 1, 0, 'metallic_asteroid_crushing');
+  assert.equal(crusherRes.ok, true, `Crusher placement failed: ${crusherRes.reason}`);
+  crusherRes.machine!.inputBuffer = { metallic_asteroid_chunk: 2 };
+
+  const collectorRes = platEngine.placeMachine('asteroid_collector', 11, 1, 0);
+  assert.equal(collectorRes.ok, true, `Asteroid collector placement failed: ${collectorRes.reason}`);
+
+  // Step platform -> verify powered collector harvests drifting SoA chunks, crusher produces iron_ore, assembler produces space_science_pack
+  universe.switchActiveSurface(snapshot.surfaceId);
+  const rv = spaceEngine.getRenderView(snapshot.surfaceId)!;
+  assert.equal(rv.maxChunks, MAX_ASTEROID_CHUNKS);
+  // Seed a nearby drifting chunk directly in collector sweep range for deterministic harvest verification
+  rv.chunkActive[0] = 1;
+  rv.chunkKind[0] = 2; // oxide_asteroid_chunk
+  rv.chunkX[0] = 12.5;
+  rv.chunkZ[0] = 2.5;
+  rv.chunkVx[0] = 0;
+  rv.chunkVz[0] = 0;
+
+  for (let i = 0; i < 120; i++) {
+    universe.step(0.1);
+  }
+  assert.ok(platEngine.powerSupplyMw >= 1.0, `Expected >= 1.0 MW orbital solar power, got ${platEngine.powerSupplyMw}`);
+  assert.ok(
+    (collectorRes.machine!.outputBuffer.oxide_asteroid_chunk ?? 0) >= 1,
+    'Powered Asteroid collector must harvest drifting asteroid chunks'
+  );
+  assert.ok(
+    (crusherRes.machine!.outputBuffer.iron_ore ?? 0) >= 20,
+    'Crusher must crush metallic_asteroid_chunk into 20 iron_ore'
+  );
+  assert.ok(
+    (platAsm.machine!.outputBuffer.space_science_pack ?? 0) >= 5,
+    'Orbital assembler must craft space_science_pack in zero gravity'
+  );
+
+  // 5. Dual-propellant side-by-side Thruster bank (4x5) daisy-chain with ZERO fluid mixing + Nauvis -> Vulcanus travel!
+  const thr1 = platEngine.placeMachine('thruster', -4, 5, 0);
+  const thr2 = platEngine.placeMachine('thruster', 0, 5, 0);
+  assert.equal(thr1.ok, true, `First thruster failed: ${thr1.reason}`);
+  assert.equal(thr2.ok, true, `Adjacent daisy-chained thruster must NOT trip fluid mixing: ${thr2.reason}`);
+
+  // Verify Box 0 (thruster_fuel) and Box 1 (thruster_oxidizer) are merged across both thrusters with distinct filters
+  const fuelSeg1 = platEngine.fluidNetwork.getMachineBoxSegment(thr1.machine!.id, 0);
+  const fuelSeg2 = platEngine.fluidNetwork.getMachineBoxSegment(thr2.machine!.id, 0);
+  const oxSeg1 = platEngine.fluidNetwork.getMachineBoxSegment(thr1.machine!.id, 1);
+  const oxSeg2 = platEngine.fluidNetwork.getMachineBoxSegment(thr2.machine!.id, 1);
+  assert.ok(fuelSeg1 && fuelSeg2 && oxSeg1 && oxSeg2);
+  assert.equal(fuelSeg1.segmentId, fuelSeg2.segmentId, 'Side-by-side thrusters must daisy-chain thruster_fuel');
+  assert.equal(oxSeg1.segmentId, oxSeg2.segmentId, 'Side-by-side thrusters must daisy-chain thruster_oxidizer');
+  assert.notEqual(fuelSeg1.segmentId, oxSeg1.segmentId, 'Fuel and oxidizer segments must never mix');
+
+  // Plot route Nauvis -> Vulcanus and inject propellants during travel
+  const routeRes = spaceEngine.setPlatformDestination(
+    snapshot.surfaceId,
+    'vulcanus',
+    platEngine.unlockedTechs,
+    false
+  );
+  assert.equal(routeRes.ok, true, `Route to Vulcanus failed: ${routeRes.reason}`);
+
+  let arrivedPlanet: string | null = null;
+  const callbacks: CapytorioStepCallbacks = {
+    onSpacePlatformArrived: (_sid, planetId) => {
+      arrivedPlanet = planetId;
+    },
+  };
+
+  let peakVelocity = 0;
+  let midSolarSeen = 0;
+  for (let step = 0; step < 600; step++) {
+    // Keep propellant tanks topped up simulating live chemical plants
+    const fSeg = platEngine.fluidNetwork.getMachineBoxSegment(thr1.machine!.id, 0);
+    const oSeg = platEngine.fluidNetwork.getMachineBoxSegment(thr1.machine!.id, 1);
+    if (fSeg) platEngine.fluidNetwork.pushFluidToSegment(fSeg.segmentId, 'thruster_fuel', 250, 25);
+    if (oSeg) platEngine.fluidNetwork.pushFluidToSegment(oSeg.segmentId, 'thruster_oxidizer', 250, 25);
+    universe.step(0.25, callbacks);
+    const cur = spaceEngine.getPlatform(snapshot.surfaceId)!;
+    if (cur.velocityKmPerSec > peakVelocity) peakVelocity = cur.velocityKmPerSec;
+    if (cur.inTransit && cur.transitProgress01 > 0.25 && cur.transitProgress01 < 0.75) {
+      midSolarSeen = cur.solarPowerPct;
+    }
+    if (!cur.inTransit) break;
+  }
+
+  const finalPlat = spaceEngine.getPlatform(snapshot.surfaceId)!;
+  assert.ok(peakVelocity > 50, `Expected thrust velocity > 50 km/s, got ${peakVelocity}`);
+  assert.ok(midSolarSeen > 330 && midSolarSeen < 570, `Expected continuous mid-transit solar interpolation, got ${midSolarSeen}`);
+  assert.equal(finalPlat.inTransit, false, 'Platform must complete transit to Vulcanus');
+  assert.equal(finalPlat.locationPlanetId, 'vulcanus');
+  assert.equal(finalPlat.solarPowerPct, 600, 'Vulcanus orbit must supply 600% solar');
+  assert.equal(platEngine.solarOutput01, 6.0);
+  assert.equal(arrivedPlanet, 'vulcanus');
+  assert.ok(universe.visitedPlanets.has('vulcanus'), 'Arriving at Vulcanus must record planet in visitedPlanets');
+});
+
+test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete prevention guard', () => {
+  const { nauvis, triggerTechs } = createSpaceHarness();
+  nauvis.freeBuildMode = false;
+
+  // 1. CRITICAL GUARD: Selecting an empty-cost trigger tech must NEVER auto-complete on step() or checkAndCompleteActiveTech()
+  nauvis.unlockedTechs.add('rocket_silo');
+  assert.equal(nauvis.selectActiveTech('space_platform'), true);
+  for (let i = 0; i < 10; i++) {
+    nauvis.step(0.25);
+  }
+  assert.equal(
+    nauvis.unlockedTechs.has('space_platform'),
+    false,
+    'Empty-cost trigger tech space_platform must NEVER auto-complete without firing its trigger'
+  );
+
+  // 2. Test all 6 canonical Factorio 2.1 research_trigger types deterministically
+  const unlocked = new Set<string>([
+    'rocket_silo',
+    'space_science_pack',
+    'planet_discovery_vulcanus',
+    'foundry',
+    'planet_discovery_fulgora',
+    'recycling',
+    'planet_discovery_gleba',
+    'biochamber',
+  ]);
+  const progress: Record<string, number> = {};
+  const completedLog: string[] = [];
+  const cb: CapytorioStepCallbacks = {
+    onTechCompleted: (techId) => completedLog.push(techId),
+  };
+
+  // Custom send-item-to-orbit fixture appended to CAPYTORIO_ALL_TECHS
+  const sendToOrbitTech: CapytorioTechSpec = {
+    id: 'test_orbital_beacon_trigger',
+    name: 'Orbital Beacon Telemetry',
+    subtitle: 'Test send-item-to-orbit trigger',
+    cost: {},
+    prerequisites: ['rocket_silo'],
+    effectSummary: 'Test trigger',
+    rewardDna: 10,
+    rewardCoins: 0,
+    researchTrigger: { type: 'send-item-to-orbit', item: 'radar', count: 2 },
+  };
+  const catalog = [...CAPYTORIO_ALL_TECHS, sendToOrbitTech];
+
+  // (a) craft-item: space_platform requires craft-item rocket_silo x1
+  const r1 = triggerTechs.recordTriggerEvent({ type: 'craft-item', targetId: 'rocket_silo', count: 1 }, unlocked, progress, cb, catalog);
+  assert.ok(r1.some((u) => u.techId === 'space_platform'));
+  assert.ok(unlocked.has('space_platform'));
+
+  // (b) build-entity: space_platform_thruster requires build-entity space_platform_hub (count omitted -> defaults to 1)
+  const r2 = triggerTechs.recordTriggerEvent({ type: 'build-entity', targetId: 'space_platform_hub' }, unlocked, progress, cb, catalog);
+  assert.ok(r2.some((u) => u.techId === 'space_platform_thruster'));
+  assert.ok(unlocked.has('space_platform_thruster'));
+
+  // (c) mine-entity: big_mining_drill requires mine-entity tungsten_ore
+  const r3 = triggerTechs.recordTriggerEvent({ type: 'mine-entity', targetId: 'tungsten_ore', count: 1 }, unlocked, progress, cb, catalog);
+  assert.ok(r3.some((u) => u.techId === 'big_mining_drill'));
+
+  // (d) craft-fluid: electromagnetic_plant requires craft-fluid holmium_solution
+  const r4 = triggerTechs.recordTriggerEvent({ type: 'craft-fluid', targetId: 'holmium_solution', count: 5 }, unlocked, progress, cb, catalog);
+  assert.ok(r4.some((u) => u.techId === 'electromagnetic_plant'));
+
+  // (e) capture-spawner: captive_biter_spawner requires capture-spawner sausage_dog_kennel
+  const r5 = triggerTechs.recordTriggerEvent({ type: 'capture-spawner', targetId: 'sausage_dog_kennel', count: 1 }, unlocked, progress, cb, catalog);
+  assert.ok(r5.some((u) => u.techId === 'captive_biter_spawner'));
+
+  // (f) send-item-to-orbit: count = 2 accumulates progress before completing
+  const r6a = triggerTechs.recordTriggerEvent({ type: 'send-item-to-orbit', targetId: 'radar', count: 1 }, unlocked, progress, cb, catalog);
+  assert.equal(r6a.length, 0);
+  assert.equal(progress.test_orbital_beacon_trigger, 1);
+  const r6b = triggerTechs.recordTriggerEvent({ type: 'send-item-to-orbit', targetId: 'radar', count: 1 }, unlocked, progress, cb, catalog);
+  assert.ok(r6b.some((u) => u.techId === 'test_orbital_beacon_trigger'));
+
+  assert.equal(completedLog.length, 6, 'All 6 trigger tech completions must invoke onTechCompleted');
+  assert.ok(formatCapytorioResearchTrigger({ type: 'send-item-to-orbit', item: 'radar', count: 2 }).includes('orbit'));
+});
+
+test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibility & v6 rejection guard', () => {
+  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+
+  // Configure Nauvis silo + landing pad + trigger progress + visited planet + Space Platform
+  const siloSpot = findDryRect(nauvis, 9, 9, 10, 10);
+  const silo = nauvis.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 37);
+  orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 40);
+
+  const padSpot = findDryRect(nauvis, 8, 8, 26, 10);
+  const pad = nauvis.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
+  pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 250 }];
+
+  nauvis.triggerProgress.space_platform = 1;
+  nauvis.unlockedTechs.add('rocket_silo');
+  nauvis.unlockedTechs.add('space_platform');
+
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine,
+    'Yuzu Orbital Station'
+  );
+  // Expand deck & place a Crusher + Solar panel on the platform
+  for (let gx = 5; gx <= 9; gx++) {
+    for (let gz = -5; gz <= 4; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+  assert.equal(platEngine.placeMachine('solar_panel', 5, -4, 0).ok, true);
+  assert.equal(platEngine.placeMachine('crusher', 5, 0, 0, 'oxide_asteroid_crushing').ok, true);
+  universe.markPlanetVisited('vulcanus');
+
+  // Serialize full multi-surface universe (stays version: 7!)
+  const saved = universe.serializeUniverse();
+  assert.equal(saved.version, 7);
+  assert.equal(saved.activeSurfaceId, 'nauvis');
+  assert.ok(saved.otherSurfaces && saved.otherSurfaces[snapshot.surfaceId], 'Secondary Space Platform must serialize in otherSurfaces');
+  assert.equal(saved.spacePlatforms?.length, 1);
+  assert.equal(saved.spacePlatforms![0].name, 'Yuzu Orbital Station');
+  assert.ok(saved.visitedPlanets?.includes('vulcanus'));
+  assert.equal(saved.triggerProgress?.space_platform, 1);
+
+  // Verify v7 sanitizer accepts it AND legacy v6 rejection remains intact
+  assert.ok(sanitizeCapytorioStateShallow(saved));
+  assert.ok(sanitizeCapytorioState(saved));
+  assert.equal(sanitizeCapytorioStateShallow({ ...saved, version: 6 }), undefined);
+  assert.equal(sanitizeCapytorioState({ ...saved, version: 6 }), undefined);
+
+  // Hydrate into a brand-new universe and verify 100% fidelity across BOTH surfaces!
+  const h2 = createSpaceHarness();
+  h2.universe.hydrateUniverse(saved, h2.createSurfaceEngine);
+
+  assert.ok(h2.universe.visitedPlanets.has('nauvis'));
+  assert.ok(h2.universe.visitedPlanets.has('vulcanus'));
+  const restoredNauvis = h2.universe.getSurfaceEngine('nauvis')!;
+  const restoredSilo = restoredNauvis.getMachineAt(siloSpot.gx, siloSpot.gz)!;
+  assert.equal(restoredSilo.siloState?.rocketPartsBuilt, 37);
+  assert.equal(restoredSilo.siloState?.cargoInventory.iron_plate, 40);
+  const restoredPad = restoredNauvis.getMachineAt(padSpot.gx, padSpot.gz)!;
+  assert.equal(restoredPad.orbitalRequests?.[0]?.itemId, 'space_science_pack');
+  assert.equal(restoredPad.orbitalRequests?.[0]?.minCount, 250);
+  assert.equal(restoredNauvis.triggerProgress.space_platform, 1);
+
+  const restoredPlat = h2.spaceEngine.getPlatform(snapshot.surfaceId)!;
+  assert.equal(restoredPlat.name, 'Yuzu Orbital Station');
+  assert.equal(restoredPlat.foundationCount, 150);
+  const restoredPlatEngine = h2.universe.getSurfaceEngine(snapshot.surfaceId)!;
+  assert.equal(restoredPlatEngine.getMachineAt(-4, -4)?.variantItemId, 'space_platform_hub');
+  assert.equal(restoredPlatEngine.getMachineAt(5, -4)?.variantItemId, 'solar_panel');
+  assert.equal(restoredPlatEngine.getMachineAt(5, 0)?.variantItemId, 'crusher');
+
+  // Legacy single-surface v7 save (without optional M3 fields) still hydrates cleanly
+  const legacyV7 = { ...saved };
+  delete legacyV7.otherSurfaces;
+  delete legacyV7.spacePlatforms;
+  delete legacyV7.visitedPlanets;
+  delete legacyV7.triggerProgress;
+  const h3 = createSpaceHarness();
+  h3.universe.hydrateUniverse(legacyV7, h3.createSurfaceEngine);
+  assert.deepEqual(h3.universe.getVisitedPlanets(), ['nauvis']);
+  assert.equal(h3.spaceEngine.listPlatforms().length, 0);
+});
+
+test('Regression: >16-slot capacity for space_platform_hub (59), cargo_landing_pad (80) & asteroid_collector (39)', () => {
+  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine
+  );
+  const hub = platEngine.getMachineAt(-4, -4)!;
+
+  // 1. space_platform_hub (59 slots): prefill 58.6 stacks of iron_plate (stack size 100 -> 5860)
+  // Launching 100 iron_plate must binary-search fit the remaining 40 up to 5900 (59 stacks > 16)
+  const siloSpot = findDryRect(nauvis, 9, 9, 10, 10);
+  const silo = nauvis.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
+  hub.outputBuffer.iron_plate = 5860;
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 100).ok, true);
+
+  const launchRes = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  assert.equal(launchRes.ok, true, `Expected partial-fit cargo launch to succeed: ${launchRes.reason}`);
+  assert.equal(launchRes.deliveredCount, 40);
+  assert.equal(hub.outputBuffer.iron_plate, 5900, 'Hub must accept up to 59 full stacks (5,900 iron_plate)');
+
+  // Further delivery beyond 59 stacks must be rejected as full
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
+  const overflowLaunch = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  assert.equal(overflowLaunch.ok, false, 'Hub at 59/59 stacks must reject additional iron_plate');
+
+  // 2. cargo_landing_pad (80 slots): receive 5,000 space_science_pack (25 stacks of 200 > 16) via drop-pods
+  delete hub.outputBuffer.iron_plate;
+  hub.outputBuffer.space_science_pack = 6000;
+  const padSpot = findDryRect(nauvis, 8, 8, 26, 10);
+  const pad = nauvis.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
+  pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 5000 }];
+  for (let i = 0; i < 120; i++) {
+    universe.step(0.2);
+  }
+  assert.equal(
+    pad.outputBuffer.space_science_pack,
+    5000,
+    'Cargo landing pad must receive 5,000 space_science_pack (25 stacks > 16)'
+  );
+
+  // 3. asteroid_collector (39 slots, stack size 1): harvest 39 metallic_asteroid_chunks (> 16), cap at 39
+  for (let gx = 5; gx <= 12; gx++) {
+    for (let gz = -5; gz <= 4; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+  assert.equal(platEngine.placeMachine('solar_panel', 5, -4, 0).ok, true);
+  const col = platEngine.placeMachine('asteroid_collector', 8, -4, 0).machine!;
+  universe.switchActiveSurface(snapshot.surfaceId);
+  platEngine.step(0.1); // power collector via conductive hull
+  const rv = spaceEngine.getRenderView(snapshot.surfaceId)!;
+  for (let k = 0; k < 42; k++) {
+    rv.chunkActive[0] = 1;
+    rv.chunkKind[0] = 0; // metallic_asteroid_chunk
+    rv.chunkX[0] = col.gx + 1.0;
+    rv.chunkZ[0] = col.gz + 1.0;
+    rv.chunkVx[0] = 0;
+    rv.chunkVz[0] = 0;
+    spaceEngine.stepPlatform(snapshot.surfaceId, platEngine, 0.05, universe);
+  }
+  assert.equal(
+    col.outputBuffer.metallic_asteroid_chunk,
+    39,
+    'Asteroid collector must harvest up to its full 39-slot capacity (not clamped to 16)'
+  );
+});
+
+test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected cargo_bay, Aquilo 0.036 MW solar & zero-alloc identity', () => {
+  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine
+  );
+  for (let gx = 5; gx <= 20; gx++) {
+    for (let gz = -5; gz <= 6; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+
+  // 1. landing_pad_unloading_bay strictly forbidden on Space Platforms
+  const badUnload = platEngine.placeMachine('landing_pad_unloading_bay', 5, -4, 0);
+  assert.equal(badUnload.ok, false, 'landing_pad_unloading_bay must be forbidden on Space Platforms');
+
+  // 2. Disconnected cargo_bay must NOT inflate hubSlotCount
+  const disconnectedBay = platEngine.placeMachine('cargo_bay', 12, -4, 0).machine!;
+  assert.ok(disconnectedBay);
+  spaceEngine.stepPlatform(snapshot.surfaceId, platEngine, 0.05, universe);
+  assert.equal(spaceEngine.getPlatform(snapshot.surfaceId)?.hubSlotCount, 59);
+  assert.equal(orbitalLogistics.resolveCargoClusterForMachine(platEngine, disconnectedBay), null);
+
+  // 3. Orthogonally attached cargo_bay raises hubSlotCount to 79 & reuses cached cluster ref
+  const attachedBay = platEngine.placeMachine('cargo_bay', 4, -4, 0).machine!;
+  assert.ok(attachedBay);
+  spaceEngine.stepPlatform(snapshot.surfaceId, platEngine, 0.05, universe);
+  assert.equal(spaceEngine.getPlatform(snapshot.surfaceId)?.hubSlotCount, 79);
+  const hub = platEngine.getMachineAt(-4, -4)!;
+  const cachedRef1 = orbitalLogistics.resolveCargoClusterForMachine(platEngine, hub);
+  const cachedRef2 = orbitalLogistics.resolveCargoClusterForMachine(platEngine, hub);
+  assert.ok(cachedRef1);
+  assert.equal(cachedRef1, cachedRef2, 'Cached CapytorioCargoPadClusterInfo reference must be reused across steady-state frames');
+
+  // 4. Even if an unloading_bay were injected adjacent to a hub-connected cargo_bay, BFS and anchor lookup refuse it
+  const fakeUnload = {
+    ...attachedBay,
+    id: 999_999,
+    variantItemId: 'landing_pad_unloading_bay' as const,
+    gx: 8,
+    gz: -4,
+  };
+  platEngine.machines.set(`${fakeUnload.gx},${fakeUnload.gz}`, fakeUnload);
+  platEngine.topologyRevision++;
+  assert.equal(orbitalLogistics.resolveCargoClusterForMachine(platEngine, fakeUnload), null);
+  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(platEngine, fakeUnload), null);
+  platEngine.machines.delete(`${fakeUnload.gx},${fakeUnload.gz}`);
+  platEngine.topologyRevision++;
+
+  // 5. Removing attached cargo_bay invalidates cache and returns hubSlotCount to 59
+  assert.ok(platEngine.demolishAt(4, -4));
+  spaceEngine.stepPlatform(snapshot.surfaceId, platEngine, 0.05, universe);
+  assert.equal(spaceEngine.getPlatform(snapshot.surfaceId)?.hubSlotCount, 59);
+
+  // 6. Aquilo 60% solar reports exact 0.036 MW (3-decimal precision) & preserves surfaceProperties object identity
+  const { snapshot: aqSnap, engine: aqEngine } = spaceEngine.createPlatformFromStarterPack(
+    'aquilo',
+    universe,
+    createSurfaceEngine,
+    'Aquilo Probe'
+  );
+  for (let gx = 5; gx <= 9; gx++) {
+    for (let gz = -5; gz <= 4; gz++) {
+      spaceEngine.placeFoundationTile(aqSnap.surfaceId, gx, gz);
+    }
+  }
+  assert.equal(aqEngine.placeMachine('solar_panel', 5, -4, 0).ok, true);
+  universe.switchActiveSurface(aqSnap.surfaceId);
+  universe.step(1 / 60);
+  assert.equal(aqEngine.powerSupplyMw, 0.036, 'Single solar panel in 60% Aquilo orbit must report exact 0.036 MW');
+
+  const propsRefBefore = aqEngine.surfaceProperties;
+  for (let i = 0; i < 10; i++) {
+    universe.step(1 / 60);
+  }
+  assert.equal(
+    aqEngine.surfaceProperties,
+    propsRefBefore,
+    'Stationary Space Platform step must preserve surfaceProperties object identity (zero alloc)'
+  );
+  void nauvis;
+});
+
+test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState() preserves Space Platform machines on Nauvis water', () => {
+  const { spaceEngine, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine,
+    'Hydro Guard Station'
+  );
+
+  // 1. Configure orbitalRequests (valid + invalid entries tested)
+  spaceEngine.setPlatformOrbitalRequests(snapshot.surfaceId, [
+    { itemId: 'steel_plate', minCount: 75, importFromPlanet: 'nauvis' },
+    { itemId: 'solar_panel', minCount: 10 },
+  ]);
+
+  // 2. Dynamically find a confirmed Nauvis water tile, expand Space Platform foundation to reach it, and place a solar_panel there
+  let waterGx = 0;
+  let waterGz = 0;
+  let foundWater = false;
+  for (let r = 5; r <= 60 && !foundWater; r++) {
+    for (let gx = -r; gx <= r && !foundWater; gx++) {
+      for (let gz = -r; gz <= r && !foundWater; gz++) {
+        if (Math.abs(gx) !== r && Math.abs(gz) !== r) continue;
+        if (
+          isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)) &&
+          isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + 1, gz))
+        ) {
+          waterGx = gx;
+          waterGz = gz;
+          foundWater = true;
+        }
+      }
+    }
+  }
+  assert.equal(foundWater, true, 'Must locate a Nauvis water tile for sanitization regression check');
+
+  // Bridge orthogonally from starter deck (-5..4, -5..4) to (waterGx..waterGx+2, waterGz..waterGz+2)
+  const stepX = waterGx >= 0 ? 1 : -1;
+  for (let gx = stepX > 0 ? 5 : -6; stepX > 0 ? gx <= waterGx + 2 : gx >= waterGx; gx += stepX) {
+    spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, 0);
+  }
+  const bridgeX = waterGx;
+  const stepZ = waterGz >= 0 ? 1 : -1;
+  for (let gz = stepZ > 0 ? 1 : -1; stepZ > 0 ? gz <= waterGz + 2 : gz >= waterGz; gz += stepZ) {
+    spaceEngine.placeFoundationTile(snapshot.surfaceId, bridgeX, gz);
+  }
+  for (let dx = 0; dx < 3; dx++) {
+    for (let dz = 0; dz < 3; dz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, waterGx + dx, waterGz + dz);
+    }
+  }
+  const waterPanelRes = platEngine.placeMachine('solar_panel', waterGx, waterGz, 0);
+  assert.equal(waterPanelRes.ok, true, `Expected Space Platform solar_panel over Nauvis water coords: ${waterPanelRes.reason}`);
+
+  // Also register a Vulcanus surface so we can assert global active planet is restored after sanitizeCapytorioState
+  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
+  universe.registerSurface('vulcanus', vulcanus, false);
+
+  const saved = JSON.parse(JSON.stringify(universe.serializeUniverse()));
+  const prevPlanet = getActiveCapytorioPlanet();
+  const sanitized = sanitizeCapytorioState(saved);
+  assert.ok(sanitized);
+  assert.equal(getActiveCapytorioPlanet(), prevPlanet, 'sanitizeCapytorioState must restore global active planet');
+
+  // Verify Space Platform machine over Nauvis water survived inside otherSurfaces
+  const subPlat = sanitized.otherSurfaces?.[snapshot.surfaceId];
+  assert.ok(subPlat);
+  assert.ok(
+    subPlat.machines.some((m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz),
+    'sanitizeCapytorioState must preserve Space Platform machines overlapping Nauvis water coordinates'
+  );
+
+  // Verify standalone root activeSurfaceId: 'space_platform_1' also preserves machines over Nauvis water
+  const rootPlatSanitized = sanitizeCapytorioState({
+    ...platEngine.serialize(),
+    activeSurfaceId: snapshot.surfaceId,
+    spacePlatforms: spaceEngine.serialize(),
+  });
+  assert.ok(rootPlatSanitized);
+  assert.ok(
+    rootPlatSanitized.machines.some((m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz),
+    'Standalone root space_platform_1 sanitization must preserve machines overlapping Nauvis water'
+  );
+
+  // Hydrate into a fresh universe and verify orbitalRequests survived 100%
+  const h2 = createSpaceHarness();
+  h2.universe.hydrateUniverse(sanitized, h2.createSurfaceEngine);
+  const restoredPlat = h2.spaceEngine.getPlatform(snapshot.surfaceId)!;
+  assert.equal(restoredPlat.orbitalRequests.length, 2, 'hydrate() must preserve Space Platform orbitalRequests');
+  assert.equal(restoredPlat.orbitalRequests[0].itemId, 'steel_plate');
+  assert.equal(restoredPlat.orbitalRequests[0].minCount, 75);
+  assert.equal(restoredPlat.orbitalRequests[0].importFromPlanet, 'nauvis');
+  assert.equal(restoredPlat.orbitalRequests[1].itemId, 'solar_panel');
+  assert.equal(restoredPlat.orbitalRequests[1].minCount, 10);
+
+  // Verify malformed orbitalRequests, invalid foundationTiles, and NaN scheduleIndex do not throw
+  h2.spaceEngine.hydrate([
+    {
+      surfaceId: 'space_platform_9',
+      name: 'Corrupt Test',
+      locationPlanetId: 'nauvis',
+      destinationPlanetId: null,
+      inTransit: false,
+      transitProgress01: 0,
+      routeDistanceKm: 0,
+      velocityKmPerSec: 0,
+      solarPowerPct: 300,
+      foundationTiles: [null as unknown as [number, number]],
+      orbitalRequests: [
+        null as unknown as { itemId: string; minCount: number },
+        { itemId: 'iron_plate', minCount: 20, importFromPlanet: 'bad_planet' as 'nauvis' },
+      ],
+      schedule: [{ planetId: 'nauvis' }],
+      scheduleIndex: Number.NaN,
+    },
+  ]);
+  const recovered = h2.spaceEngine.getPlatform('space_platform_9')!;
+  assert.equal(recovered.foundationCount, 100, 'Corrupted foundationTiles must fall back to 10x10 deck');
+  assert.equal(recovered.orbitalRequests.length, 1);
+  assert.equal(recovered.orbitalRequests[0].importFromPlanet, undefined);
+  void nauvis;
+});
+
+test('Regression: Remote View pocket preservation on planet switch, Option A1 autosave-during-Remote-View parity & legacy recovery', () => {
+  const { spaceEngine, orbitalLogistics, triggerTechs, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.addPocketItem('iron_plate', 77);
+  nauvis.addPocketItem('electronic_circuit', 11);
+
+  const { snapshot } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine,
+    'Remote View Deck'
+  );
+
+  // Build lightweight CapytorioPlayController mock host
+  const makeHost = (u: CapytorioUniverseManager, eng: CapytorioFactoryEngine) => ({
+    capytorioEngine: eng,
+    capytorioUniverse: u,
+    capytorioRuntime: {
+      CapytorioFactoryEngine,
+      setActiveCapytorioPlanet,
+      createFactoryExtensions: (se: CapytorioSpacePlatformEngine | null) => ({
+        spacePlatformEngine: se ?? spaceEngine,
+        orbitalLogistics,
+        triggerTechs,
+      }),
+    },
+    capytorioRenderer: {
+      planetarySurfaceLayer: {
+        requestPlanetMapForPlanet: () => {},
+        getBakedPlanetMap: () => null,
+      },
+      sync: () => {},
+    },
+    capytorioGroup: { visible: true },
+    capytorioStepCallbacks: undefined,
+    activeCapytorioPlanetId: 'nauvis' as const,
+    heroLocalPos: { x: 3.5, z: -2.25 },
+    heroCapy: { visible: true },
+    ufoFlightState: { phase: 'parked_on_ground' },
+    settings: { capytorioPeacefulSausageDogs: false },
+    callbacks: {},
+    seamlessUniverse: { setFocusedCapytorioPlanet: () => {} },
+    ensureCapytorioRenderer: () => null,
+    emitCapytorioSnapshot: () => {},
+    markCapytorioDirty: () => {},
+    emitTelemetry: () => {},
+    addCameraTrauma: () => {},
+    vfxEngine: null,
+  });
+
+  const host = makeHost(universe, nauvis);
+  const controller = new CapytorioPlayController(host);
+
+  // 1. Open Remote View onto space_platform_1 -> heroCapy hides, Nauvis pocket untouched
+  const openRes = controller.openRemoteViewSurface(snapshot.surfaceId);
+  assert.equal(openRes.ok, true);
+  assert.equal(controller.isRemoteViewActive(), true);
+  assert.equal(controller.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(controller.getViewedSurfaceId(), snapshot.surfaceId);
+  assert.equal(host.heroCapy.visible, false);
+
+  // 2. Option A1: Serialize while viewing space_platform_1 -> root stays 'nauvis' with intact pocketItems!
+  const savedDuringRemote = universe.serializeUniverse({
+    physicalSurfaceId: controller.getPhysicalSurfaceId(),
+    viewedSurfaceId: controller.getViewedSurfaceId(),
+    remoteViewActive: controller.isRemoteViewActive(),
+  });
+  assert.equal(savedDuringRemote.activeSurfaceId, 'nauvis');
+  assert.equal(savedDuringRemote.physicalSurfaceId, 'nauvis');
+  assert.equal(savedDuringRemote.viewedSurfaceId, snapshot.surfaceId);
+  assert.equal(savedDuringRemote.remoteViewActive, true);
+  assert.equal(savedDuringRemote.pocketItems.iron_plate, 77);
+  assert.equal(savedDuringRemote.pocketItems.electronic_circuit, 11);
+
+  // Also verify zero-arg universe.serializeUniverse() still places physical 'nauvis' at root
+  const headlessSaved = universe.serializeUniverse();
+  assert.equal(headlessSaved.activeSurfaceId, 'nauvis');
+  assert.equal(headlessSaved.pocketItems.iron_plate, 77);
+  assert.equal(headlessSaved.viewedSurfaceId, snapshot.surfaceId);
+  assert.equal(headlessSaved.remoteViewActive, true);
+
+  // 3. Hydrate into fresh universe + controller and verify syncAfterUniverseHydrate restores exact Remote View state
+  const h2 = createSpaceHarness();
+  const sanitized = sanitizeCapytorioState(savedDuringRemote)!;
+  h2.universe.hydrateUniverse(sanitized, h2.createSurfaceEngine);
+  const host2 = makeHost(h2.universe, h2.universe.getActiveEngine());
+  const ctrl2 = new CapytorioPlayController(host2);
+  ctrl2.syncAfterUniverseHydrate();
+
+  assert.equal(ctrl2.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(ctrl2.getViewedSurfaceId(), snapshot.surfaceId);
+  assert.equal(ctrl2.isRemoteViewActive(), true);
+  assert.equal(host2.heroCapy.visible, false);
+
+  // Pressing M (exitRemoteView) returns to Nauvis with heroCapy visible and intact pocketItems
+  assert.equal(ctrl2.exitRemoteView(), true);
+  assert.equal(ctrl2.isRemoteViewActive(), false);
+  assert.equal(host2.heroCapy.visible, true);
+  assert.equal(host2.capytorioEngine.getPocketItemCount('iron_plate'), 77);
+  assert.equal(host2.capytorioEngine.getPocketItemCount('electronic_circuit'), 11);
+
+  // 4. Switch planet surface to Vulcanus while in Remote View on space_platform_1 -> pocket & hero preserved!
+  controller.switchCapytorioPlanetSurface('vulcanus');
+  assert.equal(controller.isRemoteViewActive(), false);
+  assert.equal(controller.getPhysicalSurfaceId(), 'vulcanus');
+  assert.equal(host.activeCapytorioPlanetId, 'vulcanus');
+  assert.equal(host.heroCapy.visible, true);
+  assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
+  assert.equal(host.capytorioEngine.getPocketItemCount('electronic_circuit'), 11);
+  // Also confirm serializerHost on Vulcanus sees the copied pocketItems (reference not detached!)
+  assert.equal(host.capytorioEngine.serialize().pocketItems.iron_plate, 77);
+
+  // Switch back to Nauvis while remotely viewing space_platform_1 -> pocket still preserved!
+  assert.equal(controller.openRemoteViewSurface(snapshot.surfaceId).ok, true);
+  controller.switchCapytorioPlanetSurface('nauvis');
+  assert.equal(controller.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
+  assert.equal(host.heroCapy.visible, true);
+
+  // 5. Legacy pre-fix save recovery (root activeSurfaceId === 'space_platform_1', otherSurfaces.nauvis)
+  const legacyPreFixSave = {
+    ...savedDuringRemote.otherSurfaces![snapshot.surfaceId],
+    activeSurfaceId: snapshot.surfaceId,
+    spacePlatforms: savedDuringRemote.spacePlatforms,
+    visitedPlanets: savedDuringRemote.visitedPlanets,
+    otherSurfaces: {
+      nauvis: { ...savedDuringRemote, otherSurfaces: undefined, spacePlatforms: undefined },
+    },
+  };
+  delete legacyPreFixSave.physicalSurfaceId;
+  delete legacyPreFixSave.viewedSurfaceId;
+  delete legacyPreFixSave.remoteViewActive;
+
+  const h3 = createSpaceHarness();
+  h3.universe.hydrateUniverse(legacyPreFixSave, h3.createSurfaceEngine);
+  assert.equal(h3.universe.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(h3.universe.getHydratedViewedSurfaceId(), snapshot.surfaceId);
+  assert.equal(h3.universe.wasHydratedInRemoteView(), true);
+  assert.equal(h3.universe.getSurfaceEngine('nauvis')?.getPocketItemCount('iron_plate'), 77);
+  setActiveCapytorioPlanet('nauvis');
+});
+
+test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation alignment, asteroids & rotated thruster plumes', () => {
+  const { spaceEngine, universe, createSurfaceEngine } = createSpaceHarness();
+  const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
+    'nauvis',
+    universe,
+    createSurfaceEngine
+  );
+  // Expand south deck for two thrusters (dir=0 North & dir=1 East)
+  for (let gx = -5; gx <= 10; gx++) {
+    for (let gz = 5; gz <= 10; gz++) {
+      spaceEngine.placeFoundationTile(snapshot.surfaceId, gx, gz);
+    }
+  }
+  const thrNorth = platEngine.placeMachine('thruster', 0, 5, 0).machine!;
+  const thrEast = platEngine.placeMachine('thruster', 5, 5, 1).machine!;
+  assert.ok(thrNorth && thrEast);
+
+  // Seed deterministic asteroid chunk and non-zero thrust in render view
+  const rv = spaceEngine.getRenderView(snapshot.surfaceId)!;
+  rv.chunkActive[0] = 1;
+  rv.chunkKind[0] = 0;
+  rv.chunkX[0] = 10;
+  rv.chunkZ[0] = -6;
+  (rv as { thrustMn: number }).thrustMn = 60;
+
+  const renderer = new CapytorioSpacePlatformRenderer();
+  renderer.sync(snapshot.surfaceId, spaceEngine, platEngine, CAPYTORIO_WORLD_ORIGIN_X, 0, 0.016, 1.0, true);
+
+  const foundationMesh = (renderer as unknown as { foundationMesh: THREE.InstancedMesh }).foundationMesh;
+  const asteroidMesh = (renderer as unknown as { asteroidMesh: THREE.InstancedMesh }).asteroidMesh;
+  const plumeMesh = (renderer as unknown as { plumeMesh: THREE.InstancedMesh }).plumeMesh;
+
+  const mat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+
+  // 1. Starter 10x10 deck [-5..4] x [-5..4] center matches 8x8 hub center at (-4,-4) => (1198.75, -1.25)
+  let sumX = 0;
+  let sumZ = 0;
+  let countStarter = 0;
+  let foundHubCornerTile = false;
+  for (let i = 0; i < foundationMesh.count; i++) {
+    foundationMesh.getMatrixAt(i, mat);
+    pos.setFromMatrixPosition(mat);
+    if (Math.abs(pos.x - 1190.0) < 1e-3 && Math.abs(pos.z - -10.0) < 1e-3) {
+      foundHubCornerTile = true;
+    }
+    if (pos.x >= 1187.4 && pos.x <= 1210.1 && pos.z >= -12.6 && pos.z <= 10.1) {
+      sumX += pos.x;
+      sumZ += pos.z;
+      countStarter++;
+    }
+  }
+  assert.equal(foundHubCornerTile, true, 'Foundation tile (-4,-4) must sit at (1190.0, -0.14, -10.0)');
+  assert.equal(countStarter, 100);
+  assert.ok(Math.abs(sumX / countStarter - capytorioMachineCenterWorldX(-4, 8)) < 1e-3);
+  assert.ok(Math.abs(sumZ / countStarter - capytorioMachineCenterWorldZ(-4, 8)) < 1e-3);
+
+  // 2. Asteroid chunk at (10, -6) renders at world (1225.0, y, -15.0) — NOT shifted 1200 m away!
+  assert.ok(asteroidMesh.count >= 1);
+  asteroidMesh.getMatrixAt(0, mat);
+  pos.setFromMatrixPosition(mat);
+  assert.ok(Math.abs(pos.x - 1225.0) < 1e-3, `Expected asteroid wx=1225.0, got ${pos.x}`);
+  assert.ok(Math.abs(pos.z - -15.0) < 1e-3, `Expected asteroid wz=-15.0, got ${pos.z}`);
+
+  // 3. Thruster plumes: dir=0 (4x5) fires aft +Z at y=1.85; dir=1 (5x4) fires aft -X at y=1.85
+  assert.equal(plumeMesh.count, 2);
+  const plumePositions: THREE.Vector3[] = [];
+  for (let i = 0; i < plumeMesh.count; i++) {
+    plumeMesh.getMatrixAt(i, mat);
+    plumePositions.push(new THREE.Vector3().setFromMatrixPosition(mat));
+  }
+  const northCx = capytorioMachineCenterWorldX(thrNorth.gx, 4);
+  const northCz = capytorioMachineCenterWorldZ(thrNorth.gz, 5);
+  const eastCx = capytorioMachineCenterWorldX(thrEast.gx, 5);
+  const eastCz = capytorioMachineCenterWorldZ(thrEast.gz, 4);
+
+  const pNorth = plumePositions.find((p) => Math.abs(p.x - northCx) < 1e-3);
+  const pEast = plumePositions.find((p) => Math.abs(p.z - eastCz) < 1e-3);
+  assert.ok(pNorth, 'North-facing thruster plume must align with thruster X center');
+  assert.ok(Math.abs(pNorth.y - 1.85) < 1e-3);
+  assert.ok(pNorth.z > northCz + 5.4, 'North-facing thruster plume must extend aft (+Z)');
+
+  assert.ok(pEast, 'East-facing thruster plume must align with thruster Z center');
+  assert.ok(Math.abs(pEast.y - 1.85) < 1e-3);
+  assert.ok(pEast.x < eastCx - 5.4, 'East-facing thruster plume must extend aft (-X)');
+
+  renderer.dispose();
+});
+
+test('Regression: Quickbar launchRocketManual() wires universeHost/createSurfaceEngine and never silently consumes pocket rocket_part', () => {
+  const { orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.unlockedTechs.add('rocket_silo');
+  nauvis.unlockedTechs.add('space_platform');
+
+  const spot = findDryRect(nauvis, 9, 9, 10, 10);
+  const silo = nauvis.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part').machine!;
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
+
+  // 1. Failing ready 9x9 silo (cargo with no orbiting platform) must NOT silently consume pocket rocket_part
+  const prevParts = nauvis.getPocketItemCount('rocket_part');
+  nauvis.addPocketItem('rocket_part', 3);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 20).ok, true);
+  const failRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  assert.equal(failRes.ok, false);
+  assert.ok(failRes.reason?.toLowerCase().includes('space platform'));
+  assert.equal(
+    nauvis.getPocketItemCount('rocket_part'),
+    prevParts + 3,
+    'Pocket rocket_part must NOT be consumed when ready 9x9 silo fails'
+  );
+
+  // 2. Unload iron_plate, load space_platform_starter_pack -> Quickbar launchRocketManual founds space_platform_1!
+  orbitalLogistics.unloadItemFromSiloCargo(silo, 'iron_plate', 20);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'space_platform_starter_pack', 1).ok, true);
+  const foundRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  assert.equal(foundRes.ok, true, `Expected Quickbar launch to found Space Platform: ${foundRes.reason}`);
+  assert.equal(foundRes.foundedPlatformId, 'space_platform_1');
+  assert.ok(universe.getSurfaceEngine('space_platform_1'));
+
+  // 3. Reset silo, load iron_plate cargo -> Quickbar launchRocketManual delivers cargo to orbiting hub!
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
+  assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 35).ok, true);
+  const cargoRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  assert.equal(cargoRes.ok, true, `Expected Quickbar launch to deliver orbital cargo: ${cargoRes.reason}`);
+  assert.equal(cargoRes.deliveredCount, 35);
+  const hub = universe.getSurfaceEngine('space_platform_1')!.getMachineAt(-4, -4)!;
+  assert.equal(hub.outputBuffer.iron_plate, 35);
+});

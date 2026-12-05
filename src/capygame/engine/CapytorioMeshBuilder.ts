@@ -65,6 +65,7 @@ import type {
   CapytorioSausageDogRendererHandle,
   CapytorioSharedItemPoolWriter,
 } from './capytorio/CapytorioDogContracts';
+import type { CapytorioSpacePlatformRendererHandle } from './capytorio/CapytorioSpaceContracts';
 import { MAX_CAPYTORIO_FALLEN_TREES } from './capytorio/CapytorioFallenTreeSystem';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
@@ -478,7 +479,15 @@ export function resolveMachineVisualScale(
     variantItemId === 'arithmetic_combinator' ||
     variantItemId === 'decider_combinator' ||
     variantItemId === 'constant_combinator' ||
-    variantItemId === 'selector_combinator'
+    variantItemId === 'selector_combinator' ||
+    variantItemId === 'rocket_silo' ||
+    variantItemId === 'cargo_landing_pad' ||
+    variantItemId === 'cargo_bay' ||
+    variantItemId === 'landing_pad_unloading_bay' ||
+    variantItemId === 'space_platform_hub' ||
+    variantItemId === 'asteroid_collector' ||
+    variantItemId === 'crusher' ||
+    variantItemId === 'thruster'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;
@@ -1894,6 +1903,7 @@ export class Capytorio3DRenderer {
   private readonly sharedItemPoolWriter: CapytorioSharedItemPoolWriter;
   private railRenderer: CapytorioRailRendererHandle | null = null;
   private sausageDogRenderer: CapytorioSausageDogRendererHandle | null = null;
+  private spacePlatformRenderer: CapytorioSpacePlatformRendererHandle | null = null;
   private treeTrunkInstanced: THREE.InstancedMesh;
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
@@ -4887,18 +4897,37 @@ export class Capytorio3DRenderer {
     // 1. FPS-driven adaptive view distance & foliage quality governor (only throttles when FPS drops)
     stepCapytorioAdaptiveLod(this.adaptiveLod, dt);
 
+    const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
+
     // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory) + drifting clouds
-    profSubStart('capy_sync_surface');
-    this.planetarySurfaceLayer.sync(
-      engine,
-      camX,
-      camZ,
-      timeSec,
-      altitudeRadius,
-      lod,
-      this.adaptiveLod.qualityTier <= 1
-    );
-    profSubEnd('capy_sync_surface');
+    this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
+    if (!isSpacePlatform) {
+      profSubStart('capy_sync_surface');
+      this.planetarySurfaceLayer.sync(
+        engine,
+        camX,
+        camZ,
+        timeSec,
+        altitudeRadius,
+        lod,
+        this.adaptiveLod.qualityTier <= 1
+      );
+      profSubEnd('capy_sync_surface');
+    }
+
+    // 1b2. Lazy Milestone 3 Space Platform orbital renderer (foundation deck, drifting asteroids, thruster plumes, starfield)
+    if (this.spacePlatformRenderer) {
+      this.spacePlatformRenderer.sync(
+        engine.surfaceId,
+        engine.spacePlatformEngine,
+        engine,
+        camX,
+        camZ,
+        dt,
+        timeSec,
+        isSpacePlatform && visible
+      );
+    }
 
     // 1c. 3D copper catenary wires, pole supply-area overlays & pulsing No-Power icons
     profSubStart('capy_sync_wires_pipes');
@@ -5008,14 +5037,14 @@ export class Capytorio3DRenderer {
     // waterDeck relies on groundDeck's depth buffer to mask tucked dry-land vertices (-8 m),
     // so waterDeck MUST fade out and hide before groundDeck disables depthWrite.
     const deckAlpha = lod.groundDeckAlpha;
-    const showGroundDeck = deckAlpha > 0.015;
+    const showGroundDeck = !isSpacePlatform && deckAlpha > 0.015;
     const deckDepthWrites = deckAlpha >= 0.985;
     const waterAlpha = deckDepthWrites ? lod.waterDeckAlpha : 0;
-    const showWaterDeck = showGroundDeck && deckDepthWrites && waterAlpha > 0.01;
+    const showWaterDeck = !isSpacePlatform && showGroundDeck && deckDepthWrites && waterAlpha > 0.01;
     this.groundDeck.visible = showGroundDeck;
     this.waterDeck.visible = showWaterDeck;
     this.groundEdgeStrip.visible = false;
-    this.applyLandingPadDeployTransform(altitudeRadius <= 1_800);
+    this.applyLandingPadDeployTransform(!isSpacePlatform && altitudeRadius <= 1_800);
     if (showGroundDeck) {
       const wantTransparent = deckAlpha < 0.995;
       if (this.deckMat.transparent !== wantTransparent) {
@@ -5080,10 +5109,10 @@ export class Capytorio3DRenderer {
 
     // 2. Progressive 3D tree & ore visibility (trunks/crystals cull cleanly at regional altitude,
     // canopies/plates stay visible mid-range, and baked clipmap rings carry forests/ores to orbit!)
-    const showAny3dProps = lod.showDetailedTrees || lod.showCanopyOnlyTrees;
-    this.treeTrunkInstanced.visible = lod.showDetailedTrees;
+    const showAny3dProps = !isSpacePlatform && (lod.showDetailedTrees || lod.showCanopyOnlyTrees);
+    this.treeTrunkInstanced.visible = !isSpacePlatform && lod.showDetailedTrees;
     this.treeCanopyInstanced.visible = showAny3dProps;
-    this.oreCrystalInstanced.visible = lod.showOreCrystals;
+    this.oreCrystalInstanced.visible = !isSpacePlatform && lod.showOreCrystals;
     this.orePlateInstanced.visible = showAny3dProps;
 
     const wantTreeShadows = this.adaptiveLod.enableTreeShadows && altitudeRadius <= 165;
@@ -5098,7 +5127,8 @@ export class Capytorio3DRenderer {
     const terrainTileRadius = showAny3dProps
       ? computeCapytorioVisibleTileRadius(altitudeRadius, this.adaptiveLod)
       : 0;
-    const showTreeFruits = this.adaptiveLod.enableTreeFruits && lod.showDetailedTrees && altitudeRadius <= 145;
+    const showTreeFruits =
+      !isSpacePlatform && this.adaptiveLod.enableTreeFruits && lod.showDetailedTrees && altitudeRadius <= 145;
     this.treeOrangeInstanced.visible = showTreeFruits;
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
@@ -6251,7 +6281,7 @@ export class Capytorio3DRenderer {
         camZ,
         dt,
         timeSec,
-        visible,
+        visible && !isSpacePlatform,
         altitudeRadius,
         dogViewRadiusM
       );
@@ -6921,6 +6951,18 @@ export class Capytorio3DRenderer {
     }
   }
 
+  public attachSpacePlatformRenderer(
+    renderer: CapytorioSpacePlatformRendererHandle | null
+  ): void {
+    if (this.spacePlatformRenderer && this.spacePlatformRenderer !== renderer) {
+      this.root.remove(this.spacePlatformRenderer.root);
+    }
+    this.spacePlatformRenderer = renderer;
+    if (renderer && renderer.root.parent !== this.root) {
+      this.root.add(renderer.root);
+    }
+  }
+
   public dispose(): void {
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
@@ -6959,6 +7001,8 @@ export class Capytorio3DRenderer {
     this.railRenderer = null;
     this.sausageDogRenderer?.dispose();
     this.sausageDogRenderer = null;
+    this.spacePlatformRenderer?.dispose();
+    this.spacePlatformRenderer = null;
     this.root.clear();
   }
 }

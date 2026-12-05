@@ -789,6 +789,44 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
+  if (v === 'thruster') {
+    const base = getCapytorioBaseFootprint(type, v); // 4x5
+    // Factorio 2.0 authentic daisy-chainable lateral ports:
+    // Row lz=1 (West & East) + North-left (1,0) carry thruster_fuel;
+    // Row lz=2 (West & East) + North-right (2,0) carry thruster_oxidizer.
+    // Side-by-side thruster banks align fuel-to-fuel and oxidizer-to-oxidizer with zero fluid mixing.
+    const fuelTop = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    const fuelWest = rotateLocalPort(0, 1, 3, base.width, base.height, dir);
+    const fuelEast = rotateLocalPort(3, 1, 1, base.width, base.height, dir);
+    const oxTop = rotateLocalPort(2, 0, 0, base.width, base.height, dir);
+    const oxWest = rotateLocalPort(0, 2, 3, base.width, base.height, dir);
+    const oxEast = rotateLocalPort(3, 2, 1, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 1000,
+        role: 'passthrough',
+        filterFluidId: 'thruster_fuel',
+        ports: [
+          { gx: gx + fuelTop.rx, gz: gz + fuelTop.rz, outDir: fuelTop.outDir, role: 'passthrough' },
+          { gx: gx + fuelWest.rx, gz: gz + fuelWest.rz, outDir: fuelWest.outDir, role: 'passthrough' },
+          { gx: gx + fuelEast.rx, gz: gz + fuelEast.rz, outDir: fuelEast.outDir, role: 'passthrough' },
+        ],
+      },
+      {
+        boxIndex: 1,
+        volume: 1000,
+        role: 'passthrough',
+        filterFluidId: 'thruster_oxidizer',
+        ports: [
+          { gx: gx + oxTop.rx, gz: gz + oxTop.rz, outDir: oxTop.outDir, role: 'passthrough' },
+          { gx: gx + oxWest.rx, gz: gz + oxWest.rz, outDir: oxWest.outDir, role: 'passthrough' },
+          { gx: gx + oxEast.rx, gz: gz + oxEast.rz, outDir: oxEast.outDir, role: 'passthrough' },
+        ],
+      },
+    ];
+  }
+
   return [];
 }
 

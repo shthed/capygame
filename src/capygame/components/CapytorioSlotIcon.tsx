@@ -434,6 +434,67 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
             <circle cx="12" cy="4" r="1.4" fill="#38bdf8" />
           </svg>
         );
+      case 'cargo_landing_pad':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <polygon points="7,3 17,3 21,7 21,17 17,21 7,21 3,17 3,7" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="5" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.3" />
+            <path d="M12 7V17M7 12H17" stroke="#facc15" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'cargo_bay':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="1.8" fill="#475569" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="8.5" cy="12" r="2.7" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
+            <circle cx="15.5" cy="12" r="2.7" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
+          </svg>
+        );
+      case 'landing_pad_unloading_bay':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="6" width="16" height="14" rx="1.6" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <rect x="6.5" y="3" width="11" height="5" rx="1" fill="#0ea5e9" stroke="#111317" strokeWidth="1.1" />
+            <path d="M12 10V4.5M9.5 7L12 4.5L14.5 7" stroke="#f8fafc" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'space_platform_hub':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <polygon points="7,3 17,3 21,7 21,17 17,21 7,21 3,17 3,7" fill="#64748b" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="4.6" fill="#38bdf8" stroke="#0f172a" strokeWidth="1.3" />
+            <circle cx="6.5" cy="6.5" r="1.2" fill="#facc15" />
+            <circle cx="17.5" cy="6.5" r="1.2" fill="#facc15" />
+            <circle cx="6.5" cy="17.5" r="1.2" fill="#facc15" />
+            <circle cx="17.5" cy="17.5" r="1.2" fill="#facc15" />
+          </svg>
+        );
+      case 'asteroid_collector':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="5" y="10" width="14" height="10" rx="1.6" fill="#475569" stroke="#111317" strokeWidth="1.4" />
+            <path d="M8 10L6 4.5L9.5 4.5M16 10L18 4.5L14.5 4.5" stroke="#f59e0b" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="12" cy="15" r="2.2" fill="#facc15" stroke="#111317" strokeWidth="1" />
+          </svg>
+        );
+      case 'crusher':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="5" y="3.5" width="14" height="17" rx="1.6" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <rect x="7.2" y="6.5" width="9.6" height="3.2" rx="1" fill="#94a3b8" stroke="#111317" strokeWidth="1" />
+            <rect x="7.2" y="13.8" width="9.6" height="3.2" rx="1" fill="#94a3b8" stroke="#111317" strokeWidth="1" />
+            <path d="M8.5 11.7H15.5" stroke="#f59e0b" strokeWidth="1.4" strokeDasharray="2 1.5" />
+          </svg>
+        );
+      case 'thruster':
+        return (
+          <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
+            <rect x="4.5" y="3.5" width="5.5" height="9" rx="1.5" fill="#dc3d24" stroke="#111317" strokeWidth="1.2" />
+            <rect x="14" y="3.5" width="5.5" height="9" rx="1.5" fill="#1e8ff0" stroke="#111317" strokeWidth="1.2" />
+            <path d="M8.5 12.5H15.5L18 20.5H6L8.5 12.5Z" fill="#64748b" stroke="#111317" strokeWidth="1.3" />
+            <path d="M9.5 20.5H14.5" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        );
       default:
         break;
     }

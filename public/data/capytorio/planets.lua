@@ -25,7 +25,7 @@ data:extend({
     type = "space-location",
     name = "space-platform",
     capytorio_label = "Space platform",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     subtitle = "Zero-Gravity Orbital Factory & Interplanetary Ship",
     distance = 15,
     orientation = 0.275,

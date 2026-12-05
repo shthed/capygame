@@ -136,6 +136,20 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
+      file.includes('CapytorioSpace') ||
+      file.includes('CapytorioOrbitalLogistics') ||
+      file.includes('CapytorioTriggerTechs') ||
+      file.includes('CapytorioRemoteView') ||
+      file.includes('CapytorioUniverseManager') ||
+      file.includes('CapytorioSurfaceState')
+    ) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (
       file.includes('CapytorioTutorial') ||
       file.includes('CapytorioRecipeDagSolver')
     ) {
@@ -169,6 +183,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
+        'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
@@ -209,6 +224,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
         'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
+        'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',
@@ -319,6 +335,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add(
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts',
+        'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
         'src/capygame/engine/UniverseAndGpuMath.test.ts',
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );

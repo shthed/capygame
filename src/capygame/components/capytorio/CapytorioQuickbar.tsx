@@ -470,7 +470,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               <Copy className="w-4 h-4" />
             </button>
 
-            {(snap.pocketItems.rocket_part ?? 0) > 0 && (
+            {((snap.pocketItems.rocket_part ?? 0) > 0 || snap.hasReadyRocketSilo) && (
               <button
                 type="button"
                 data-testid="capytorio-launch-rocket-btn"

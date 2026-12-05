@@ -149,7 +149,7 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
     CAPYTORIO_RECIPES.length >= 140,
     `Expected >= 140 live active recipes after Milestone 1 promotions, got ${CAPYTORIO_RECIPES.length}`
   );
-  assert.equal(CAPYTORIO_TECHS.length, 47, 'Live active tech count updated to 47 after Milestone 2 promotions');
+  assert.equal(CAPYTORIO_TECHS.length, 52, 'Live active tech count updated to 52 after Milestone 3 promotions');
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
 

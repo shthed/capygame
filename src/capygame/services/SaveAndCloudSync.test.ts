@@ -717,8 +717,10 @@ test('Unload save guarantee: beforeunload, pagehide, and visibilitychange synchr
       'PlayStyleManager must track passive Capytorio simulation stepping for autosave and unload flush'
     );
     assert.ok(
-      managerSrc.includes('this.callbacks.onCapytorioFactorySaved?.(this.capytorioEngine.serialize(), true)'),
-      'flushCapytorioAutosave must request immediate synchronous persistence'
+      managerSrc.includes('this.capytorioUniverse.serializeUniverse(') &&
+        managerSrc.includes('this.serializeCapytorioUniverse()') &&
+        managerSrc.includes('this.callbacks.onCapytorioFactorySaved?.(serialized, true)'),
+      'flushCapytorioAutosave must serialize the multi-surface universe and request immediate synchronous persistence'
     );
     assert.ok(
       viewSrc.includes('ProgressionService.registerBeforeUnloadFlush('),

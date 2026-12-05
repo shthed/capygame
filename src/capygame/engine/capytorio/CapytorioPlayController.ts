@@ -75,6 +75,17 @@ import type {
   CapytorioTrainQuickPreset,
   CapytorioTrainSchedule,
 } from './CapytorioRailContracts';
+import { isCapytorioPlanetId, type CapytorioPlanetId } from '../OrbitalFlightPhysics';
+import type {
+  CapytorioSurfaceId,
+  CapytorioSurfaceProperties,
+} from './CapytorioSurfaceState';
+import type {
+  CapytorioFactoryEngine,
+  CapytorioSerializedState,
+} from '../CapytorioFactoryEngine';
+import type { CapytorioSpacePlatformOrbitVisual } from './CapytorioSpaceContracts';
+import type { CapytorioUniverseManager } from './CapytorioUniverseManager';
 import type { Capytorio3DRenderer } from '../CapytorioMeshBuilder';
 import type {
   ApplyCapytorioMapGenOptions,
@@ -205,10 +216,439 @@ export class CapytorioPlayController {
   private boopHeld: boolean = false;
   private boopHoldTimerSec: number = 0;
   private readonly nearestStandingTreeScratch = { x: 0, z: 0, distSq: Infinity };
+  // Milestone 3 Instant Remote View (M): separates physical Capybara surface from remotely viewed surface
+  private physicalSurfaceId: CapytorioPlanetId = 'nauvis';
+  private viewedSurfaceId: CapytorioSurfaceId = 'nauvis';
+  private remoteViewActive: boolean = false;
+  private remoteCamLocalX: number = 0;
+  private remoteCamLocalZ: number = 0;
+  private savedPhysicalHeroX: number = 0;
+  private savedPhysicalHeroZ: number = 4.35;
+  private readonly perSurfaceRemoteCam = new Map<string, { x: number; z: number }>();
+  private readonly orbitVisualsScratch: CapytorioSpacePlatformOrbitVisual[] = [];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public constructor(host: any) {
     this.host = host;
+  }
+
+  public isRemoteViewActive(): boolean {
+    return this.remoteViewActive;
+  }
+
+  public getRemoteCamLocalX(): number {
+    return this.remoteCamLocalX;
+  }
+
+  public getRemoteCamLocalZ(): number {
+    return this.remoteCamLocalZ;
+  }
+
+  public getPhysicalSurfaceId(): CapytorioPlanetId {
+    return this.physicalSurfaceId;
+  }
+
+  public getViewedSurfaceId(): CapytorioSurfaceId {
+    return this.viewedSurfaceId;
+  }
+
+  public isHeroHiddenByRemoteView(): boolean {
+    return this.remoteViewActive && this.viewedSurfaceId !== this.physicalSurfaceId;
+  }
+
+  public canRemoteViewSurface(surfaceId: CapytorioSurfaceId): boolean {
+    if (surfaceId === 'nauvis') return true;
+    const universe = this.host.capytorioUniverse;
+    const engine = this.host.capytorioEngine;
+    if (surfaceId.startsWith('space_platform')) {
+      return Boolean(universe?.spacePlatformEngine?.getPlatform(surfaceId));
+    }
+    if (engine?.freeBuildMode) return true;
+    const discoveryTech = `planet_discovery_${surfaceId}`;
+    const hasTech = Boolean(engine?.unlockedTechs?.has(discoveryTech));
+    const hasVisited = Boolean(
+      universe?.visitedPlanets?.has(surfaceId as CapytorioPlanetId) ||
+        engine?.visitedPlanets?.has(surfaceId as CapytorioPlanetId)
+    );
+    return hasTech && hasVisited;
+  }
+
+  public toggleRemoteView(): boolean {
+    if (this.remoteViewActive) {
+      this.exitRemoteView();
+      return false;
+    }
+    this.savedPhysicalHeroX = this.host.heroLocalPos.x;
+    this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
+    this.remoteCamLocalX = this.host.heroLocalPos.x;
+    this.remoteCamLocalZ = this.host.heroLocalPos.z;
+    this.remoteViewActive = true;
+    this.viewedSurfaceId = this.physicalSurfaceId;
+    this.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public openRemoteViewSurface(
+    surfaceId: CapytorioSurfaceId
+  ): { ok: boolean; reason?: string } {
+    if (!this.canRemoteViewSurface(surfaceId)) {
+      return {
+        ok: false,
+        reason: `Unlock & visit ${surfaceId} before opening Remote View there`,
+      };
+    }
+    const universe = this.host.capytorioUniverse;
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!universe || !rt) {
+      return { ok: false, reason: 'Capytorio runtime not loaded' };
+    }
+    if (!this.remoteViewActive) {
+      this.savedPhysicalHeroX = this.host.heroLocalPos.x;
+      this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
+      this.remoteCamLocalX = this.host.heroLocalPos.x;
+      this.remoteCamLocalZ = this.host.heroLocalPos.z;
+      this.remoteViewActive = true;
+    } else {
+      this.perSurfaceRemoteCam.set(this.viewedSurfaceId, {
+        x: this.remoteCamLocalX,
+        z: this.remoteCamLocalZ,
+      });
+    }
+
+    const prevEngine = this.host.capytorioEngine;
+    let targetEngine = universe.getSurfaceEngine(surfaceId);
+    if (!targetEngine && !surfaceId.startsWith('space_platform')) {
+      rt.setActiveCapytorioPlanet(surfaceId as CapytorioPlanetId);
+      targetEngine = new rt.CapytorioFactoryEngine(
+        null,
+        rt.createFactoryExtensions(universe.spacePlatformEngine)
+      );
+      targetEngine.resetToBlankStarterField();
+      if (prevEngine) {
+        targetEngine.applyMapGenConfig(prevEngine.getMapGenConfig(), true);
+        targetEngine.freeBuildMode = prevEngine.freeBuildMode;
+        targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
+      }
+      targetEngine.sausageDogsEnabled = surfaceId === 'nauvis';
+      targetEngine.setPeacefulSausageDogs(Boolean(this.host.settings.capytorioPeacefulSausageDogs));
+      universe.registerSurface(surfaceId, targetEngine, true);
+    } else if (targetEngine) {
+      universe.switchActiveSurface(surfaceId);
+    } else {
+      return { ok: false, reason: `Surface ${surfaceId} is not available` };
+    }
+
+    if (prevEngine) {
+      universe.syncSharedResearchFrom(prevEngine);
+      prevEngine.activeRailPlannerPreview = null;
+      prevEngine.activeRailPlannerAnchor = null;
+    }
+    this.viewedSurfaceId = surfaceId;
+    this.host.capytorioEngine = universe.getActiveEngine();
+    this.host.capytorioEngine.activeRailPlannerPreview = null;
+    this.host.capytorioEngine.activeRailPlannerAnchor = null;
+    this.railPlannerAnchor = null;
+
+    const savedCam = this.perSurfaceRemoteCam.get(surfaceId);
+    if (savedCam) {
+      this.remoteCamLocalX = savedCam.x;
+      this.remoteCamLocalZ = savedCam.z;
+    } else if (surfaceId === this.physicalSurfaceId) {
+      this.remoteCamLocalX = this.savedPhysicalHeroX;
+      this.remoteCamLocalZ = this.savedPhysicalHeroZ;
+    } else {
+      this.remoteCamLocalX = 0;
+      this.remoteCamLocalZ = 0;
+    }
+
+    // Hide physical Capybara body when remotely viewing a different surface
+    if (surfaceId !== this.physicalSurfaceId) {
+      this.host.heroCapy.visible = false;
+    } else {
+      const isDriving = Boolean(this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle());
+      if (!isDriving && this.host.ufoFlightState.phase === 'parked_on_ground') {
+        this.host.heroCapy.visible = true;
+      }
+    }
+
+    const renderer = this.ensureCapytorioRenderer();
+    if (!surfaceId.startsWith('space_platform')) {
+      const planetId = surfaceId as CapytorioPlanetId;
+      rt.setActiveCapytorioPlanet(planetId);
+      renderer?.planetarySurfaceLayer.requestPlanetMapForPlanet(planetId, true, false);
+    }
+    this.emitCapytorioSnapshot();
+    return { ok: true };
+  }
+
+  public exitRemoteView(): boolean {
+    if (!this.remoteViewActive && this.viewedSurfaceId === this.physicalSurfaceId) {
+      return false;
+    }
+    this.perSurfaceRemoteCam.set(this.viewedSurfaceId, {
+      x: this.remoteCamLocalX,
+      z: this.remoteCamLocalZ,
+    });
+    const universe = this.host.capytorioUniverse;
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (universe) {
+      const curEngine = this.host.capytorioEngine;
+      if (curEngine) universe.syncSharedResearchFrom(curEngine);
+      if (universe.getSurfaceEngine(this.physicalSurfaceId)) {
+        universe.switchActiveSurface(this.physicalSurfaceId);
+      }
+      this.host.capytorioEngine = universe.getActiveEngine();
+    }
+    if (rt) {
+      rt.setActiveCapytorioPlanet(this.physicalSurfaceId);
+    }
+    this.host.heroLocalPos.x = this.savedPhysicalHeroX;
+    this.host.heroLocalPos.z = this.savedPhysicalHeroZ;
+    this.remoteViewActive = false;
+    this.viewedSurfaceId = this.physicalSurfaceId;
+    const isDriving = Boolean(this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle());
+    if (!isDriving && this.host.ufoFlightState.phase === 'parked_on_ground') {
+      this.host.heroCapy.visible = true;
+    }
+    this.ensureCapytorioRenderer()?.planetarySurfaceLayer.requestPlanetMapForPlanet(
+      this.physicalSurfaceId,
+      true,
+      false
+    );
+    this.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public syncAfterUniverseHydrate(): void {
+    const universe = this.host.capytorioUniverse;
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!universe) return;
+
+    const physicalId: CapytorioPlanetId = universe.getPhysicalSurfaceId();
+    const hydratedViewedId: CapytorioSurfaceId = universe.getHydratedViewedSurfaceId();
+    const hydratedRemoteActive = universe.wasHydratedInRemoteView();
+
+    this.physicalSurfaceId = physicalId;
+    this.host.activeCapytorioPlanetId = physicalId;
+    this.host.seamlessUniverse?.setFocusedCapytorioPlanet(physicalId);
+    this.perSurfaceRemoteCam.clear();
+    this.railPlannerAnchor = null;
+
+    const targetViewed: CapytorioSurfaceId =
+      hydratedRemoteActive && universe.getSurfaceEngine(hydratedViewedId)
+        ? hydratedViewedId
+        : physicalId;
+
+    this.viewedSurfaceId = targetViewed;
+    this.remoteViewActive = hydratedRemoteActive;
+
+    if (targetViewed !== universe.getActiveSurfaceId()) {
+      universe.switchActiveSurface(targetViewed);
+    }
+    this.host.capytorioEngine = universe.getActiveEngine();
+    if (this.host.capytorioEngine) {
+      this.host.capytorioEngine.activeRailPlannerPreview = null;
+      this.host.capytorioEngine.activeRailPlannerAnchor = null;
+    }
+
+    this.savedPhysicalHeroX = this.host.heroLocalPos.x;
+    this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
+    if (hydratedRemoteActive) {
+      if (targetViewed === physicalId) {
+        this.remoteCamLocalX = this.savedPhysicalHeroX;
+        this.remoteCamLocalZ = this.savedPhysicalHeroZ;
+      } else {
+        this.remoteCamLocalX = 0;
+        this.remoteCamLocalZ = 0;
+      }
+    }
+
+    if (this.host.heroCapy) {
+      if (this.isHeroHiddenByRemoteView()) {
+        this.host.heroCapy.visible = false;
+      } else {
+        const isDriving = Boolean(this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle());
+        if (!isDriving && this.host.ufoFlightState?.phase === 'parked_on_ground') {
+          this.host.heroCapy.visible = true;
+        }
+      }
+    }
+
+    const terrainPlanet: CapytorioPlanetId =
+      !targetViewed.startsWith('space_platform') && isCapytorioPlanetId(targetViewed)
+        ? targetViewed
+        : physicalId;
+    if (rt) {
+      rt.setActiveCapytorioPlanet(terrainPlanet);
+    }
+    this.host.capytorioRenderer?.planetarySurfaceLayer.requestPlanetMapForPlanet(
+      terrainPlanet,
+      true,
+      false
+    );
+  }
+
+  private createPlatformSurfaceEngineFactory(
+    sourceEngine: CapytorioFactoryEngine,
+    universe: CapytorioUniverseManager,
+    rt: CapytorioRuntimeBundle
+  ) {
+    return (
+      sid: CapytorioSurfaceId,
+      props: CapytorioSurfaceProperties,
+      initial?: CapytorioSerializedState | null
+    ): CapytorioFactoryEngine => {
+      const eng = new rt.CapytorioFactoryEngine(
+        initial ?? null,
+        rt.createFactoryExtensions(universe.spacePlatformEngine)
+      );
+      eng.surfaceId = sid;
+      eng.surfaceProperties = props;
+      eng.freeBuildMode = sourceEngine.freeBuildMode;
+      eng.beltEndSpillEnabled = sourceEngine.beltEndSpillEnabled;
+      sourceEngine.unlockedTechs.forEach((t: CapytorioTechId) => eng.unlockedTechs.add(t));
+      return eng;
+    };
+  }
+
+  public loadRocketSiloCargo(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    count: number = 1
+  ): { ok: boolean; loaded: number; reason?: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine || !engine.orbitalLogistics) {
+      return { ok: false, loaded: 0, reason: 'Orbital logistics not loaded' };
+    }
+    const m = engine.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'rocket_silo') {
+      return { ok: false, loaded: 0, reason: 'Rocket silo not found' };
+    }
+    const avail = engine.freeBuildMode ? count : engine.getPocketItemCount(itemId);
+    const toLoad = Math.min(Math.max(1, Math.floor(count)), avail);
+    if (toLoad <= 0) {
+      return { ok: false, loaded: 0, reason: `No ${itemId.replace(/_/g, ' ')} in pocket` };
+    }
+    const res = engine.orbitalLogistics.loadItemIntoSiloCargo(m, itemId, toLoad);
+    if (res.ok && !engine.freeBuildMode) {
+      engine.consumePocketItem(itemId, res.loaded);
+    }
+    if (res.ok) {
+      this.markCapytorioDirty();
+    }
+    return { ok: res.ok, loaded: res.loaded, reason: res.reason };
+  }
+
+  public launchRocketSiloAt(
+    gx: number,
+    gz: number
+  ): { ok: boolean; reason?: string; foundedPlatformId?: string; deliveredCount?: number } {
+    const engine = this.host.capytorioEngine;
+    const universe = this.host.capytorioUniverse;
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!engine || !engine.orbitalLogistics || !universe || !rt) {
+      return { ok: false, reason: 'Orbital logistics not loaded' };
+    }
+    const m = engine.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'rocket_silo') {
+      return { ok: false, reason: 'Rocket silo not found' };
+    }
+    const res = engine.orbitalLogistics.launchSilo(
+      engine,
+      m,
+      universe.spacePlatformEngine,
+      universe,
+      this.createPlatformSurfaceEngineFactory(engine, universe, rt),
+      this.host.capytorioStepCallbacks
+    );
+    if (res.ok) {
+      AudioService.playJump();
+      this.markCapytorioDirty();
+    }
+    return res;
+  }
+
+  public setRocketSiloAutoFulfill(gx: number, gz: number, enabled: boolean): boolean {
+    const engine = this.host.capytorioEngine;
+    if (!engine?.orbitalLogistics) return false;
+    const m = engine.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'rocket_silo') return false;
+    const silo = engine.orbitalLogistics.ensureSiloState(m);
+    silo.autoFulfillRequests = Boolean(enabled);
+    this.markCapytorioDirty();
+    return true;
+  }
+
+  public setRocketSiloTargetPlatform(gx: number, gz: number, platformId: string | null): boolean {
+    const engine = this.host.capytorioEngine;
+    if (!engine?.orbitalLogistics) return false;
+    const m = engine.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'rocket_silo') return false;
+    const silo = engine.orbitalLogistics.ensureSiloState(m);
+    silo.targetPlatformId = platformId;
+    this.markCapytorioDirty();
+    return true;
+  }
+
+  public setOrbitalRequestAt(
+    gx: number,
+    gz: number,
+    itemId: CapytorioItemId,
+    minCount: number
+  ): boolean {
+    const engine = this.host.capytorioEngine;
+    const universe = this.host.capytorioUniverse;
+    if (!engine) return false;
+    const m = engine.getMachineAt(gx, gz);
+    if (!m) return false;
+    if (m.variantItemId === 'space_platform_hub' && universe?.spacePlatformEngine) {
+      const plat = universe.spacePlatformEngine.getPlatform(engine.surfaceId);
+      if (!plat) return false;
+      const next = plat.orbitalRequests.filter((r: { itemId: CapytorioItemId }) => r.itemId !== itemId);
+      if (minCount > 0) next.push({ itemId, minCount: Math.floor(minCount) });
+      universe.spacePlatformEngine.setPlatformOrbitalRequests(engine.surfaceId, next);
+      this.markCapytorioDirty();
+      return true;
+    }
+    if (m.variantItemId === 'cargo_landing_pad') {
+      const cur = m.orbitalRequests ?? [];
+      const next = cur.filter((r: { itemId: CapytorioItemId }) => r.itemId !== itemId);
+      if (minCount > 0) next.push({ itemId, minCount: Math.floor(minCount) });
+      m.orbitalRequests = next;
+      this.markCapytorioDirty();
+      return true;
+    }
+    return false;
+  }
+
+  public setSpacePlatformDestination(
+    surfaceId: string,
+    destinationPlanetId: CapytorioPlanetId | null
+  ): { ok: boolean; reason?: string } {
+    const engine = this.host.capytorioEngine;
+    const universe = this.host.capytorioUniverse;
+    if (!engine || !universe?.spacePlatformEngine) {
+      return { ok: false, reason: 'Space platform system not loaded' };
+    }
+    const res = universe.spacePlatformEngine.setPlatformDestination(
+      surfaceId,
+      destinationPlanetId,
+      engine.unlockedTechs,
+      engine.freeBuildMode
+    );
+    if (res.ok) {
+      this.markCapytorioDirty();
+    }
+    return res;
+  }
+
+  public renameSpacePlatform(surfaceId: string, name: string): boolean {
+    const universe = this.host.capytorioUniverse;
+    if (!universe?.spacePlatformEngine) return false;
+    const ok = universe.spacePlatformEngine.renamePlatform(surfaceId, name);
+    if (ok) this.markCapytorioDirty();
+    return ok;
   }
 
   public wireM2StepCallbacks(callbacks: CapytorioStepCallbacks): void {
@@ -251,6 +691,7 @@ export class CapytorioPlayController {
       const renderer = new rt.Capytorio3DRenderer();
       renderer.attachRailRenderer(rt.createRailRenderer());
       renderer.attachSausageDogRenderer(rt.createSausageDogRenderer());
+      renderer.attachSpacePlatformRenderer(rt.createSpacePlatformRenderer());
       this.host.capytorioRenderer = renderer;
       this.host.capytorioGroup.add(renderer.root);
       const syncedPlanetKeys = new Map<string, string>();
@@ -280,50 +721,101 @@ export class CapytorioPlayController {
   ): void {
     const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
     if (!rt) return;
-    const prevEngine = this.host.capytorioEngine;
-    rt.setActiveCapytorioPlanet(planetId);
+    const prevPhysicalSurfaceId = this.physicalSurfaceId;
+    const prevViewedSurfaceId = this.viewedSurfaceId;
+    const wasRemoteViewing = this.remoteViewActive;
+    const prevViewedEngine = this.host.capytorioEngine;
     const universe = this.host.capytorioUniverse;
+    const prevPhysicalEngine =
+      universe?.getSurfaceEngine(prevPhysicalSurfaceId) ?? prevViewedEngine;
+
+    if (wasRemoteViewing) {
+      this.perSurfaceRemoteCam.set(prevViewedSurfaceId, {
+        x: this.remoteCamLocalX,
+        z: this.remoteCamLocalZ,
+      });
+      if (planetId === prevPhysicalSurfaceId) {
+        this.host.heroLocalPos.x = this.savedPhysicalHeroX;
+        this.host.heroLocalPos.z = this.savedPhysicalHeroZ;
+      }
+    }
+
+    this.physicalSurfaceId = planetId;
+    this.viewedSurfaceId = planetId;
+    this.remoteViewActive = false;
+    this.host.activeCapytorioPlanetId = planetId;
+    rt.setActiveCapytorioPlanet(planetId);
+
     if (universe) {
+      universe.markPlanetVisited(planetId);
+      universe.setPhysicalSurfaceId(planetId);
       let targetEngine = universe.getSurfaceEngine(planetId);
       const peacefulSetting = Boolean(this.host.settings.capytorioPeacefulSausageDogs);
-      prevEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
+      prevViewedEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
+      prevPhysicalEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
+
       if (!targetEngine) {
-        targetEngine = new rt.CapytorioFactoryEngine(null, rt.createFactoryExtensions());
+        targetEngine = new rt.CapytorioFactoryEngine(
+          null,
+          rt.createFactoryExtensions(universe.spacePlatformEngine)
+        );
         targetEngine.resetToBlankStarterField();
-        if (prevEngine) {
-          targetEngine.applyMapGenConfig(prevEngine.getMapGenConfig(), true);
-          // Share player pocket inventory and unlocked research seamlessly across planetary visits
-          targetEngine.pocketItems = { ...prevEngine.pocketItems };
+        if (prevPhysicalEngine) {
+          targetEngine.applyMapGenConfig(prevPhysicalEngine.getMapGenConfig(), true);
+          // ALWAYS read pocket inventory from the physical Capybara's surface, never a remote view surface
+          targetEngine.copyPocketItemsFrom(prevPhysicalEngine);
           targetEngine.unlockedTechs.clear();
-          prevEngine.unlockedTechs.forEach((t: CapytorioTechId) => targetEngine.unlockedTechs.add(t));
-          targetEngine.freeBuildMode = prevEngine.freeBuildMode;
-          targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
+          prevPhysicalEngine.unlockedTechs.forEach((t: CapytorioTechId) =>
+            targetEngine!.unlockedTechs.add(t)
+          );
+          targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
+          targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
         targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.registerSurface(planetId, targetEngine, true);
       } else {
-        if (prevEngine && prevEngine !== targetEngine) {
-          targetEngine.pocketItems = { ...prevEngine.pocketItems };
+        if (prevPhysicalEngine && prevPhysicalEngine !== targetEngine) {
+          targetEngine.copyPocketItemsFrom(prevPhysicalEngine);
           targetEngine.unlockedTechs.clear();
-          prevEngine.unlockedTechs.forEach((t: CapytorioTechId) => targetEngine.unlockedTechs.add(t));
-          targetEngine.freeBuildMode = prevEngine.freeBuildMode;
-          targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
+          prevPhysicalEngine.unlockedTechs.forEach((t: CapytorioTechId) =>
+            targetEngine!.unlockedTechs.add(t)
+          );
+          targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
+          targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
         targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.switchActiveSurface(planetId);
       }
-      if (prevEngine) {
-        prevEngine.activeRailPlannerPreview = null;
-        prevEngine.activeRailPlannerAnchor = null;
+
+      // Sync shared research & triggers from both remotely viewed and physical surfaces
+      if (prevViewedEngine) {
+        universe.syncSharedResearchFrom(prevViewedEngine);
+        prevViewedEngine.activeRailPlannerPreview = null;
+        prevViewedEngine.activeRailPlannerAnchor = null;
+      }
+      if (prevPhysicalEngine && prevPhysicalEngine !== prevViewedEngine) {
+        universe.syncSharedResearchFrom(prevPhysicalEngine);
+        prevPhysicalEngine.activeRailPlannerPreview = null;
+        prevPhysicalEngine.activeRailPlannerAnchor = null;
       }
       targetEngine.activeRailPlannerPreview = null;
       targetEngine.activeRailPlannerAnchor = null;
       this.railPlannerAnchor = null;
       this.host.capytorioEngine = universe.getActiveEngine();
+    }
+
+    // Restore Capybara visibility on arrival when parked on ground and not embarked in a vehicle
+    const isDriving = Boolean(this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle());
+    if (
+      !isDriving &&
+      this.host.ufoFlightState?.phase === 'parked_on_ground' &&
+      this.host.heroCapy
+    ) {
+      this.host.heroCapy.visible = true;
     }
     const renderer = this.ensureCapytorioRenderer();
     if (renderer) {
@@ -376,6 +868,21 @@ export class CapytorioPlayController {
         snap.history.nextUndoLabel = `Tutorial: ${tutLabel}`;
       }
     }
+    const universe = this.host.capytorioUniverse;
+    if (universe) {
+      const viewedProps = universe.getSurfaceProperties(this.viewedSurfaceId);
+      snap.remoteView = {
+        active: this.remoteViewActive,
+        physicalSurfaceId: this.physicalSurfaceId,
+        viewedSurfaceId: this.viewedSurfaceId,
+        viewedSurfaceName: viewedProps.name,
+        isViewingSpacePlatform: this.viewedSurfaceId.startsWith('space_platform'),
+        visitedPlanets: universe.getVisitedPlanets(),
+      };
+      if (universe.spacePlatformEngine) {
+        snap.spacePlatforms = universe.spacePlatformEngine.listPlatforms();
+      }
+    }
     this.host.callbacks.onCapytorioChange?.(snap);
   }
 
@@ -388,6 +895,9 @@ export class CapytorioPlayController {
 
   public resetCapytorioToBlankField(): void {
     if (!this.host.capytorioEngine) return;
+    if (this.remoteViewActive) {
+      this.exitRemoteView();
+    }
     this.host.stopCapytorioStarterTutorial(false);
     this.host.capytorioEngine.resetToBlankStarterField();
     this.host.markCapytorioDirty();
@@ -3390,10 +3900,26 @@ export class CapytorioPlayController {
     return taken;
   }
 
-  public launchCapytorioRocket(): { ok: boolean; reason?: string; rocketLaunches: number } {
-    if (!this.host.capytorioEngine) return { ok: false, reason: 'Capytorio loading', rocketLaunches: 0 };
-    const res = this.host.capytorioEngine.launchRocketManual(this.host.capytorioStepCallbacks);
+  public launchCapytorioRocket(): {
+    ok: boolean;
+    reason?: string;
+    rocketLaunches: number;
+    foundedPlatformId?: string;
+    deliveredCount?: number;
+  } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return { ok: false, reason: 'Capytorio loading', rocketLaunches: 0 };
+    const universe = this.host.capytorioUniverse ?? null;
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    const createSurfaceEngine =
+      universe && rt ? this.createPlatformSurfaceEngineFactory(engine, universe, rt) : null;
+    const res = engine.launchRocketManual(
+      this.host.capytorioStepCallbacks,
+      universe,
+      createSurfaceEngine
+    );
     if (res.ok) {
+      AudioService.playJump();
       const zone = ZONE_LOCATIONS.capytorio;
       this.host.vfxEngine?.emitBurst(zone.x, 1.5, zone.z - 6.8, 'citrus_burst', 28, 0xfacc15);
       this.host.addCameraTrauma(0.5);
@@ -3662,7 +4188,23 @@ export class CapytorioPlayController {
     }
     this.wasTutorialActive = tutorialActive;
 
-    if (isDrivingVehicle) {
+    const viewingRemoteSurface = this.isHeroHiddenByRemoteView();
+    if (this.remoteViewActive) {
+      this.boopHeld = false;
+      this.boopHoldTimerSec = 0;
+      const panSpeed = computeCapytorioWalkSpeedForAltitude(
+        this.host.getCapytorioCameraMode() === 'oblique'
+          ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
+          : 26,
+        18.0
+      );
+      this.remoteCamLocalX += this.host.moveInput.x * panSpeed * dt;
+      this.remoteCamLocalZ += this.host.moveInput.z * panSpeed * dt;
+      if (viewingRemoteSurface) {
+        this.host.heroCapy.visible = false;
+      }
+      this.host.applyPlayerMovementAndCamera(dt, 0, 11.5, 15.5);
+    } else if (isDrivingVehicle) {
       this.boopHeld = false;
       this.boopHoldTimerSec = 0;
       this.host.heroCapy.visible = false;
@@ -3701,8 +4243,8 @@ export class CapytorioPlayController {
       }
     }
 
-    if (isDrivingAny) {
-      // Vehicle / Train kinematics step inside capytorioEngine.step() below; skip on-foot walk/swim
+    if (this.remoteViewActive || isDrivingAny) {
+      // Remote View camera panning or Vehicle / Train kinematics (stepped inside capytorioEngine.step()); skip on-foot walk/swim
     } else if (this.host.heroTunnelTransit.active) {
       // Underground belt transit drives heroLocalPos smoothly at exact item speed below
       this.host.resetCapyLegs(this.host.heroCapy, dt);
@@ -4136,8 +4678,12 @@ export class CapytorioPlayController {
           }
         }
       }
-    } else if (!inserterPickupHandledMovement && !isDrivingAny) {
-      if (this.host.ufoFlightState.phase === 'parked_on_ground' && !this.host.heroCapy.visible) {
+    } else if (!inserterPickupHandledMovement && !isDrivingAny && !this.remoteViewActive) {
+      if (
+        this.host.ufoFlightState.phase === 'parked_on_ground' &&
+        !this.host.heroCapy.visible &&
+        !this.isHeroHiddenByRemoteView()
+      ) {
         this.host.heroCapy.visible = true;
       }
 
@@ -4583,33 +5129,40 @@ export class CapytorioPlayController {
       this.host.settings.capytorioPeacefulSausageDogs
     );
     this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;
-    this.host.capytorioEngine.nudgeFallenTreesFromHero(
-      this.host.heroLocalPos.x,
-      this.host.heroLocalPos.z,
-      heroMoveDx / safeDt,
-      heroMoveDz / safeDt,
-      this.host.heroLocalPos.y
-    );
-
-    if (!tutorialRunning) {
-      const pickedUp = this.host.capytorioEngine.collectFromNearbyChestsAndOutputs(
+    const heroPhysicallyPresent = !this.isHeroHiddenByRemoteView();
+    if (heroPhysicallyPresent) {
+      this.host.capytorioEngine.nudgeFallenTreesFromHero(
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z,
-        3.8,
-        this.host.settings.capytorioAutoCollectChests !== false
+        heroMoveDx / safeDt,
+        heroMoveDz / safeDt,
+        this.host.heroLocalPos.y
       );
-      if (pickedUp > 0) {
-        AudioService.playCapytorioPickup();
-        this.host.capytorioAutoSaveDirty = true;
-        ProgressionService.markLocalStateDirty();
+
+      if (!tutorialRunning) {
+        const pickedUp = this.host.capytorioEngine.collectFromNearbyChestsAndOutputs(
+          this.host.heroLocalPos.x,
+          this.host.heroLocalPos.z,
+          3.8,
+          this.host.settings.capytorioAutoCollectChests !== false
+        );
+        if (pickedUp > 0) {
+          AudioService.playCapytorioPickup();
+          this.host.capytorioAutoSaveDirty = true;
+          ProgressionService.markLocalStateDirty();
+        }
       }
     }
 
     const activeTutorialSimSpeed = this.host.capytorioStarterTutorial?.isRunning()
       ? this.host.capytorioStarterTutorial.getSpeed()
       : 1;
-    this.host.capytorioEngine.solarOutput01 = this.host.worldEnv?.getSolarOutput01() ?? 1.0;
+    // Never overwrite constant orbital solar % on space_platform_* surfaces with Nauvis day/night cycle
+    if (!this.host.capytorioEngine.surfaceId.startsWith('space_platform')) {
+      this.host.capytorioEngine.solarOutput01 = this.host.worldEnv?.getSolarOutput01() ?? 1.0;
+    }
     this.host.capytorioEngine.ufoDockedOnLandingPad =
+      !this.host.capytorioEngine.surfaceId.startsWith('space_platform') &&
       this.host.ufoFlightState.phase === 'parked_on_ground' &&
       this.host.ufoFlightState.site.id === 'capytorio' &&
       Math.hypot(
@@ -4641,7 +5194,7 @@ export class CapytorioPlayController {
       profGauge('machines', this.host.capytorioEngine.machines.size);
     }
     profSubStart('capy_hero_camera');
-    if (isDrivingVehicle) {
+    if (isDrivingVehicle && heroPhysicallyPresent) {
       const embarkedAfter = this.host.capytorioEngine.vehicleSystem?.getEmbarkedVehicle() ?? null;
       if (embarkedAfter) {
         this.host.heroLocalPos.set(embarkedAfter.lx, 0, embarkedAfter.lz);
@@ -4673,6 +5226,7 @@ export class CapytorioPlayController {
         this.host.heroCapy.visible = true;
       }
     } else if (
+      heroPhysicallyPresent &&
       !this.host.heroTunnelTransit.active &&
       this.host.ufoFlightState.phase === 'parked_on_ground'
     ) {
@@ -4697,17 +5251,29 @@ export class CapytorioPlayController {
         : 26;
     const capyElapsedSec = this.host.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
     profSubStart('capy_render_sync');
+    const renderCamLocalX = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
+    const renderCamLocalZ = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
     const capyRenderer = this.host.ensureCapytorioRenderer();
     capyRenderer?.sync(
       this.host.capytorioEngine,
-      zone.x + this.host.heroLocalPos.x,
-      zone.z + this.host.heroLocalPos.z,
+      zone.x + renderCamLocalX,
+      zone.z + renderCamLocalZ,
       dt,
       capyElapsedSec,
       true,
       activeAltitudeRadius,
       this.host.camera.quaternion
     );
+    // Zero-alloc sync of 3D Space Platform orbital craft markers in CapySol solar system
+    const spaceEngine = this.host.capytorioUniverse?.spacePlatformEngine;
+    if (spaceEngine && this.host.seamlessUniverse) {
+      const markerCount = spaceEngine.fillOrbitVisuals(this.orbitVisualsScratch);
+      this.orbitVisualsScratch.length = markerCount;
+      this.host.seamlessUniverse.syncSpacePlatformMarkers(
+        this.orbitVisualsScratch,
+        capyElapsedSec
+      );
+    }
     const tutorialBeacon = this.host.capytorioStarterTutorial?.getTargetBeacon() ?? null;
     capyRenderer?.setAutopilotTargetBeacon(
       tutorialBeacon ? tutorialBeacon.gx : null,
