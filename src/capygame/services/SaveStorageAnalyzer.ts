@@ -1086,7 +1086,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     }
   }
 
-  const canMutateActiveSave = !ProgressionService.isAutosavePaused();
+  const canMutateActiveSave = ProgressionService.hasActiveWriteOwnership();
   const overflowPtr =
     parsedSaveV3?.capytorioFactoryOverflow &&
     typeof parsedSaveV3.capytorioFactoryOverflow === 'object'
@@ -1110,7 +1110,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
             staleCount++;
           }
         }
-        if (staleCount > 0) {
+        if (staleCount > 0 && ProgressionService.hasActiveWriteOwnership()) {
           if (activeRev !== null) {
             await pruneFactoryRevisionsInIdb(activeRev);
           } else {
@@ -1163,7 +1163,11 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     // 4b. Compact verbose legacy defaults in IndexedDB-overflow Capytorio v7 megabase save
     try {
       const activeRec = await readFactoryRevisionFromIdb(activeRev);
-      if (activeRec && typeof activeRec.factoryJson === 'string') {
+      if (
+        activeRec &&
+        typeof activeRec.factoryJson === 'string' &&
+        ProgressionService.hasActiveWriteOwnership()
+      ) {
         const parsedFactory = JSON.parse(activeRec.factoryJson);
         if (parsedFactory && typeof parsedFactory === 'object' && !Array.isArray(parsedFactory)) {
           const res = compactCapytorioSurfaceObject(
@@ -1174,12 +1178,13 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
             const nextFactoryJson = JSON.stringify(res.compacted);
             const before = measureUtf8Bytes(activeRec.factoryJson);
             const after = measureUtf8Bytes(nextFactoryJson);
-            if (after < before) {
+            if (after < before && ProgressionService.hasActiveWriteOwnership()) {
               const nowMs = Date.now();
+              const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
               const nextRev =
-                Math.max(activeRev, ProgressionService.getLastKnownRevision()) + 1;
+                Math.max(activeRev, ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
               const machineCount = Array.isArray((res.compacted as { machines?: unknown }).machines)
-                ? ((res.compacted as { machines: unknown[] }).machines.length)
+                ? (res.compacted as { machines: unknown[] }).machines.length
                 : activeRec.machineCount;
               const staged = await writeFactoryRevisionToIdb({
                 rev: nextRev,
@@ -1215,9 +1220,9 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
                   actions.push(
                     `Compacted IndexedDB Capytorio v7 defaults (${formatStorageBytes(before - after)})`
                   );
-                } else {
-                  await pruneFactoryRevisionsInIdb(activeRev);
                 }
+                // Note: If commit failed (e.g. another tab concurrently advanced save meta),
+                // never prune other revisions so the winning tab's authoritative IDB rev stays intact.
               }
             }
           }

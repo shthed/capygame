@@ -1408,6 +1408,135 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
   }
 });
 
+test('Regression: concurrent other-tab IDB save during compaction is never overwritten or pruned', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  let simulateOtherTabMidStage = false;
+
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      if (simulateOtherTabMidStage) {
+        simulateOtherTabMidStage = false;
+        // Tab B concurrently writes authoritative rev 7 to IDB and advances save meta before Tab A commits
+        const tabBJson = JSON.stringify({ version: 7, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] });
+        idbRecords.set(7, {
+          rev: 7,
+          tabId: 'tab_B_winner',
+          updatedAtMs: 9000,
+          bytes: tabBJson.length,
+          machineCount: 1,
+          factoryJson: tabBJson,
+        });
+        env.store.set(
+          SAVE_META_KEY,
+          JSON.stringify({ rev: 7, tabId: 'tab_B_winner', updatedAtMs: 9000, kind: 'save' })
+        );
+      }
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const rev of Array.from(idbRecords.keys())) {
+        if (rev !== keepRev) idbRecords.delete(rev);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
+
+    const verboseFactory = {
+      version: 7,
+      activeSurfaceId: 'nauvis',
+      mapGen: { seed: 7 },
+      machines: Array.from({ length: 15 }, (_, i) => ({
+        id: i + 1,
+        type: 'belt',
+        gx: i,
+        gz: 0,
+        dir: 1,
+        inputBuffer: {},
+        outputBuffer: {},
+        beltItems: [],
+      })),
+      depletions: [],
+      pocketItems: {},
+      unlockedTechs: [],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    };
+    const verboseJson = JSON.stringify(verboseFactory);
+
+    // Case 1: Tab B already advanced meta to rev 6 before Tab A starts compacting rev 5
+    idbRecords.set(5, {
+      rev: 5,
+      tabId: 'tab_A_compactor',
+      updatedAtMs: 5000,
+      bytes: verboseJson.length,
+      machineCount: 15,
+      factoryJson: verboseJson,
+    });
+    idbRecords.set(6, {
+      rev: 6,
+      tabId: 'tab_B_winner',
+      updatedAtMs: 6000,
+      bytes: 120,
+      machineCount: 2,
+      factoryJson: JSON.stringify({ version: 7, machines: [], tabB: true }),
+    });
+    env.store.set(
+      'capy_game_save_v3',
+      JSON.stringify({
+        ...structuredClone(INITIAL_PLAYER_STATS),
+        capytorioFactoryOverflow: {
+          store: FACTORY_IDB_DB_NAME,
+          rev: 5,
+          bytes: verboseJson.length,
+          machineCount: 15,
+          updatedAtMs: 5000,
+        },
+      })
+    );
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 6, tabId: 'tab_B_winner', updatedAtMs: 6000, kind: 'save' })
+    );
+
+    const resBefore = await compactBrowserSaveStorageAsync();
+    assert.equal(resBefore.bytesReclaimed, 0, 'Conflicting tab must not compact or prune IDB');
+    assert.ok(idbRecords.has(6), 'Tab B rev 6 must remain untouched in IDB');
+    assert.equal(idbRecords.get(6)!.tabId, 'tab_B_winner', 'Tab B rev 6 must not be overwritten');
+
+    // Case 2: Tab A holds ownership at start, then Tab B writes rev 7 mid-staging before Tab A commits
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
+    idbRecords.delete(6);
+    env.store.set(
+      SAVE_META_KEY,
+      JSON.stringify({ rev: 5, tabId: 'tab_A_compactor', updatedAtMs: 5000, kind: 'save' })
+    );
+    ProgressionService.loadStats(true);
+    simulateOtherTabMidStage = true;
+
+    const resMid = await compactBrowserSaveStorageAsync();
+    assert.equal(resMid.bytesReclaimed, 0, 'Mid-flight conflict must abort compaction commit');
+    assert.ok(idbRecords.has(7), 'Tab B authoritative rev 7 must NEVER be pruned on rollback');
+    assert.equal(idbRecords.get(7)!.tabId, 'tab_B_winner');
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+
 
 
 

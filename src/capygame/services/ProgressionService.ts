@@ -210,6 +210,24 @@ export class ProgressionService {
     return this.autosavePaused;
   }
 
+  /**
+   * Returns true only when this tab currently holds uncontested write ownership
+   * against both local pause state and the latest `capy_game_save_meta_v1` record.
+   */
+  public static hasActiveWriteOwnership(): boolean {
+    this.ensureLifecycleHooks();
+    if (this.autosavePaused) return false;
+    const storedMeta = this.readStoredSaveMeta();
+    if (this.isStoredMetaConflicting(storedMeta)) {
+      this.raiseConflict(
+        storedMeta,
+        storedMeta.kind === 'reset' ? 'external_reset' : 'write_blocked'
+      );
+      return false;
+    }
+    return true;
+  }
+
   public static async waitForPendingFactorySaves(): Promise<void> {
     let guard = 0;
     while (guard < 8 && (this.pendingIdbCommitPromise || this.offThreadFactorySaveInFlight)) {
