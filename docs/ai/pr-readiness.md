@@ -13,6 +13,7 @@ All AI-performed GitHub actions (PRs, reviews, merges, and post-merge workflow d
 - **Version-Free PR Titles**: Never include version numbers (such as `(v1.59.3)`) in PR titles; bump SemVer across all 5 version files + `CHANGELOG.md` inside non-doc commits.
 - **Session Attribution**: Include `- **Session**: [Session <short-id>](https://antigravity.google.com/remote/<session-uuid>?project=ec566d37-5975-45ad-93ae-80e6e32daaa5)` in every PR body.
 - **Cross-Repo Guardrail**: Never write live `https://github.com/capyboop/capygame/issues/N` (or `/pull/N`) URLs or `capyboop/capygame#N` shorthand in private PRs, issues, comments, or commits—write plain text like `` `capyboop/capygame` public issue 3 `` instead.
+- **Public Mirror Issue Replies**: Post or edit AI replies on `capyboop/capygame` issues only via `gh workflow run comment-capyboop-issue.yml -R shthed/capygame -f issue_number=<N> -f body="..."` (add `-f comment_id=<id>` to edit in place). It posts as the `capyboop` persona using `CAPYBOOP_SYNC_TOKEN` (requires Issues: Read and write) and rejects bodies containing private-persona identifiers or session links. Never comment there as `shthed`.
 
 ---
 

@@ -46,7 +46,7 @@
     - Keep Google Drive OAuth tokens (`drive.file` via `VITE_GOOGLE_CLIENT_ID`, zero Firebase SDK/API keys) strictly in JS memory, clear on sign-out/401, and require explicit in-app confirmation before save overwrite/restore/deletion.
 11. **Clean-room mirror (`capyboop/capygame`), license & attribution hygiene**:
     - Code is **source-available for noncommercial use** (`PolyForm-Noncommercial-1.0.0`, [`LICENSE`](./LICENSE)); creative assets are `CC BY-NC-SA 4.0` ([`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)). Never mislabel as "open-source software", and preserve `frankh/factorio-mapgen` (`MIT`) and Wube non-affiliation notices in [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
-    - Wrap dev-only docs/tests referencing excluded workflows (`deploy-cloudflare.yml`, `open-pr.yml`, `pr-review-gate.yml`, `cleanup-closed-pr.yml`, `publish-capyboop.yml`) inside `<!-- capy-dev-only:start --> ... <!-- capy-dev-only:end -->` or `/* capy-dev-only:start */ ... /* capy-dev-only:end */`.
+    - Wrap dev-only docs/tests referencing excluded workflows (`deploy-cloudflare.yml`, `open-pr.yml`, `pr-review-gate.yml`, `cleanup-closed-pr.yml`, `publish-capyboop.yml`, `comment-capyboop-issue.yml`) inside `<!-- capy-dev-only:start --> ... <!-- capy-dev-only:end -->` or `/* capy-dev-only:start */ ... /* capy-dev-only:end */`.
 
 ---
 
