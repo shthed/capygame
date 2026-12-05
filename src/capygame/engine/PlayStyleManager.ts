@@ -17056,6 +17056,9 @@ export class PlayStyleManager {
     const displayPlanet: CapytorioPlanetId = isCapytorioPlanetId(viewedSurfaceId)
       ? viewedSurfaceId
       : this.activeCapytorioPlanetId;
+    if (this.seamlessUniverse.getFocusedCapytorioPlanet() !== displayPlanet) {
+      this.seamlessUniverse.setFocusedCapytorioPlanet(displayPlanet);
+    }
     // Keep ground, regional & lower stratosphere zoom (up to 32 km altitude) 100% pure generated
     // Factorio clipmap rings + drifting patchy clouds; activate the exact 1:1 curved planetary
     // pyramid underneath Ring 5 starting at 32 km so it reaches full opacity cleanly before Ring 5 fades.
@@ -17088,7 +17091,6 @@ export class PlayStyleManager {
     }
 
     this.capytorioPlanetFadeActive = true;
-    this.seamlessUniverse.setFocusedCapytorioPlanet(displayPlanet);
     this.syncCapytorioOrbitalPyramidToGlobe(wx, wz, displayPlanet);
     const effectiveGamma = this.isRealityRescalerUnlocked()
       ? (this.settings.realityScaleGamma ?? 1.0)

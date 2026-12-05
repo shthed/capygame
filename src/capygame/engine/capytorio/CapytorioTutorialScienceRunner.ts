@@ -232,6 +232,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.status = 'running';
     this.blockedReason = null;
     this.autoQueuePrereqsRequested = false;
+    this.lastQueuedMilitaryPrereqId = null;
+    this.rawWaitElapsedSec = 0;
     this.executedSteps = [];
     this.machinesCrafted = 0;
     this.machinesFromUfo = 0;
@@ -471,10 +473,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           return false;
         }
       } else if (
-        !this.lastQueuedMilitaryPrereqId &&
         uiSnap.activeTechId !== null &&
-        !unlockedSet.has(uiSnap.activeTechId)
+        !unlockedSet.has(uiSnap.activeTechId) &&
+        (!this.lastQueuedMilitaryPrereqId || uiSnap.activeTechProgress > 1e-4)
       ) {
+        // Either we never queued a prereq, or our last prereq already finished and the player
+        // has active non-Military research underway — disarm rather than overriding it.
+        this.autoQueuePrereqsRequested = false;
+        this.lastQueuedMilitaryPrereqId = null;
         return false;
       }
     }
@@ -487,6 +493,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         }
       }
     }
+    this.lastQueuedMilitaryPrereqId = null;
     return false;
   }
 
@@ -552,6 +559,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.activeBeltSession = null;
     this.status = 'idle';
     this.stage = 'idle';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedMilitaryPrereqId = null;
+    this.rawWaitElapsedSec = 0;
     this.clearWalk();
     this.targetBeacon = null;
     this.engine.sausageDogSystem?.setAutopilotTutorialActive(false);

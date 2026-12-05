@@ -1950,47 +1950,30 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const tailCar = train.cars[train.cars.length - 1];
         const oHead = other.cars[0];
         const oTail = other.cars[other.cars.length - 1];
-        const dHead = Math.min(
-          (headCar.lx - oHead.lx) ** 2 + (headCar.lz - oHead.lz) ** 2,
-          (headCar.lx - oTail.lx) ** 2 + (headCar.lz - oTail.lz) ** 2
-        );
-        const dTail = Math.min(
-          (tailCar.lx - oHead.lx) ** 2 + (tailCar.lz - oHead.lz) ** 2,
-          (tailCar.lx - oTail.lx) ** 2 + (tailCar.lz - oTail.lz) ** 2
-        );
+        const tailState = this.trainTailState.get(train.id);
+        const tailNodeId = tailState ? tailState.nodeId : train.currentSegmentId;
+        const otherTailState = this.trainTailState.get(other.id);
+        const otherTailNodeId = otherTailState ? otherTailState.nodeId : other.currentSegmentId;
+        const dHeadToOHead = (headCar.lx - oHead.lx) ** 2 + (headCar.lz - oHead.lz) ** 2;
+        const dHeadToOTail = (headCar.lx - oTail.lx) ** 2 + (headCar.lz - oTail.lz) ** 2;
+        const dTailToOHead = (tailCar.lx - oHead.lx) ** 2 + (tailCar.lz - oHead.lz) ** 2;
+        const dTailToOTail = (tailCar.lx - oTail.lx) ** 2 + (tailCar.lz - oTail.lz) ** 2;
+        const dHead = Math.min(dHeadToOHead, dHeadToOTail);
+        const dTail = Math.min(dTailToOHead, dTailToOTail);
         const targetEnd: 'head' | 'tail' = dHead < dTail ? 'head' : 'tail';
-        const reachable =
+        const fromNodeId = targetEnd === 'head' ? train.currentSegmentId : tailNodeId;
+        const toNodeId =
           targetEnd === 'head'
-            ? this.isNodeReachableDirected(
-                train.currentSegmentId,
-                train.travelDir,
-                other.currentSegmentId,
-                48.0
-              ) ||
-              this.isNodeReachableDirected(
-                other.currentSegmentId,
-                other.travelDir,
-                train.currentSegmentId,
-                48.0
-              ) ||
-              this.isNodeReachableDirected(
-                other.currentSegmentId,
-                other.travelDir === 1 ? -1 : 1,
-                train.currentSegmentId,
-                48.0
-              )
-            : this.isNodeReachableDirected(
-                train.currentSegmentId,
-                train.travelDir === 1 ? -1 : 1,
-                other.currentSegmentId,
-                48.0
-              ) ||
-              this.isNodeReachableDirected(
-                other.currentSegmentId,
-                other.travelDir,
-                train.currentSegmentId,
-                48.0
-              );
+            ? dHeadToOTail <= dHeadToOHead
+              ? otherTailNodeId
+              : other.currentSegmentId
+            : dTailToOHead <= dTailToOTail
+              ? other.currentSegmentId
+              : otherTailNodeId;
+        const maxTrackDist = 28.0 + 10.0;
+        const reachable =
+          this.isNodeReachableDirected(fromNodeId, 1, toNodeId, maxTrackDist) ||
+          this.isNodeReachableDirected(fromNodeId, -1, toNodeId, maxTrackDist);
         if (Math.min(dHead, dTail) > 28.0 * 28.0 || !reachable) {
           return {
             coupled: false,
