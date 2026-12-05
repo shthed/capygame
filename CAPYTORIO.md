@@ -136,7 +136,7 @@ Non-bundled entry shims ([`CapytorioStateGuard.ts`](./src/capygame/engine/capyto
 
 ## 5. Dedicated Capytorio Unit Tests
 
-Run `npm run test:unit` to execute all `31` CapyGame suites (or `npm run test:unit:capytorio` for these `17` Capytorio-specific suites, plus `npm run test:unit:tutorial:soak1000` for the parallel 1,000-seed tutorial soak):
+Run `npm run test:unit` to execute all `33` CapyGame suites (or `npm run test:unit:capytorio` for these `19` Capytorio-specific suites, plus `npm run test:unit:tutorial:soak1000` for the parallel 1,000-seed tutorial soak):
 
 - **[`src/capygame/engine/capytorio/CapytorioUpsAndOptimization.test.ts`](./src/capygame/engine/capytorio/CapytorioUpsAndOptimization.test.ts)**: Fixed-60-UPS scheduler adaptive frame-yield throttling & `FramePerformanceGovernor` telemetry, `CapytorioUniverseManager` `stepFixedUps` & `CapytorioBackgroundSimBridge` fallback, entity sleep/wake & curved belt transport line output parity, `SpatialHashGrid2D` & `PhysicsWorldBridge` circle/OBB broadphase parity, and authentic Factorio `enemy-base` Kennel placement & emission-gated Sausage Dog raid waves.
 - **[`src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts`](./src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts)**: Shared tutorial spatial primitives & 8-symmetry/frame transforms, unified belt/pipe/heat-pipe/hero/pole routers, declarative parametric blueprint stamp engine (`instantiateTutorialStamp`, `searchBestStampPlacements`), data-driven Recipe DAG ratio solver (`solveProductionDag`), and live factory bottleneck auditor (`auditFactoryBottlenecks`).

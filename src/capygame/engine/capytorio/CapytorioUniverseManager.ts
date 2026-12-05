@@ -225,6 +225,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       return;
     }
     const savedPocket = target.exportPocketItemsSnapshot();
+    const savedSharedPlayer = target.exportSharedPlayerStateSnapshot();
     const savedTechs = new Set(target.unlockedTechs);
     const savedTriggers: Record<string, number> = { ...target.triggerProgress };
     const savedVisited = new Set(this.visitedPlanets);
@@ -261,6 +262,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         this.visitedPlanets.add(pid);
       }
     }
+    target.applySharedPlayerStateSnapshot(savedSharedPlayer);
     target.freeBuildMode = savedFreeBuild;
     target.beltEndSpillEnabled = savedBeltSpill;
     target.setPeacefulSausageDogs(savedPeaceful);
@@ -435,8 +437,10 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       for (const pid of this.visitedPlanets) {
         target.visitedPlanets.add(pid);
       }
-      target.addCompletedMilestones(sourceEngine.getCompletedMilestones());
+      target.copySharedPlayerStateFrom(sourceEngine);
       target.freeBuildMode = sourceEngine.freeBuildMode;
+      target.beltEndSpillEnabled = sourceEngine.beltEndSpillEnabled;
+      target.setPeacefulSausageDogs(sourceEngine.peacefulSausageDogs);
     }
   }
 
@@ -548,8 +552,12 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       );
     }
 
-    const bgStepDt = safeWallDt * Math.max(0, Math.min(8, simSpeedMultiplier));
-    this.stepInactiveSurfaces(bgStepDt, activeEntry?.engine.solarOutput01 ?? 1.0, callbacks);
+    const bgStepDt = activeEntry
+      ? ticksExecuted * this.upsScheduler.getFixedStepSec()
+      : safeWallDt * Math.max(0, Math.min(8, simSpeedMultiplier));
+    if (bgStepDt > 0) {
+      this.stepInactiveSurfaces(bgStepDt, activeEntry?.engine.solarOutput01 ?? 1.0, callbacks);
+    }
 
     const upsTele = this.upsScheduler.getTelemetry();
     profGauge('surfaces', this.surfaces.size);
@@ -918,6 +926,9 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     this.physicalSurfaceId = resolvedPhysical;
     if (this.surfaces.has(resolvedPhysical)) {
       this.activeSurfaceId = resolvedPhysical;
+      if (this.bgWorkerBridge.isSurfaceOffloaded(resolvedPhysical)) {
+        this.bgWorkerBridge.unregisterBackgroundSurface(resolvedPhysical);
+      }
     }
 
     // 7. Resolve canonical hydratedViewedSurfaceId & hydratedRemoteViewActive (with pre-fix legacy save recovery)
@@ -938,10 +949,25 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     this.hydratedRemoteViewActive = resolvedRemote;
 
     // 8. Sync shared research & global planetary terrain kernel
-    this.syncSharedResearchFrom(existingPrimary);
     const physicalEngine = this.surfaces.get(resolvedPhysical)?.engine;
     if (physicalEngine && physicalEngine !== existingPrimary) {
+      // Legacy pre-fix recovery: physical planet holds authoritative pocket/blueprints/equipment;
+      // union any techs/triggers/milestones from existingPrimary without wiping physical player state.
+      for (const techId of existingPrimary.unlockedTechs) {
+        physicalEngine.unlockedTechs.add(techId);
+      }
+      for (const [k, v] of Object.entries(existingPrimary.triggerProgress)) {
+        physicalEngine.triggerProgress[k] = Math.max(physicalEngine.triggerProgress[k] ?? 0, v);
+      }
+      physicalEngine.addCompletedMilestones(existingPrimary.getCompletedMilestones());
+      const physPocketEmpty = Object.keys(physicalEngine.exportPocketItemsSnapshot()).length === 0;
+      const rootPocketNonEmpty = Object.keys(existingPrimary.exportPocketItemsSnapshot()).length > 0;
+      if (physPocketEmpty && rootPocketNonEmpty) {
+        physicalEngine.copyPocketItemsFrom(existingPrimary);
+      }
       this.syncSharedResearchFrom(physicalEngine);
+    } else {
+      this.syncSharedResearchFrom(existingPrimary);
     }
     if (physicalEngine && resolvedPhysical !== rootSurfaceId) {
       setActiveCapytorioMapGen(physicalEngine.getMapGenConfig(), resolvedPhysical);
@@ -950,5 +976,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
 
   public dispose(): void {
     this.bgWorkerBridge.dispose();
+    for (const entry of this.surfaces.values()) {
+      entry.engine.dispose();
+    }
   }
 }

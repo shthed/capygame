@@ -4153,6 +4153,84 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  public exportSharedPlayerStateSnapshot(): {
+    activeTechId: CapytorioTechId | null;
+    techDelivered: Partial<Record<CapytorioItemId, number>>;
+    completedMilestones: string[];
+    blueprintLibrary: CapytorioSavedBlueprint[];
+    recentTools: string[];
+    equipmentGrid: PersonalEquipmentGridState;
+  } {
+    const techDelivered: Partial<Record<CapytorioItemId, number>> = {};
+    for (const [k, v] of Object.entries(this.techDelivered) as Array<[CapytorioItemId, number]>) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        techDelivered[k] = Math.round(v);
+      }
+    }
+    return {
+      activeTechId: this.activeTechId,
+      techDelivered,
+      completedMilestones: Array.from(this.completedMilestones),
+      blueprintLibrary: this.blueprintLibrary.map((bp) => ({
+        ...bp,
+        entries: bp.entries.map((ent) => ({ ...ent })),
+      })),
+      recentTools: [...this.recentTools],
+      equipmentGrid: {
+        armorId: this.equipmentGrid.armorId,
+        modules: this.equipmentGrid.modules.map((mod) => ({ ...mod })),
+        storedEnergyMj: this.equipmentGrid.storedEnergyMj,
+      },
+    };
+  }
+
+  public applySharedPlayerStateSnapshot(snapshot: {
+    activeTechId: CapytorioTechId | null;
+    techDelivered: Partial<Record<CapytorioItemId, number>>;
+    completedMilestones: Iterable<string>;
+    blueprintLibrary: CapytorioSavedBlueprint[];
+    recentTools: string[];
+    equipmentGrid: PersonalEquipmentGridState;
+  }): void {
+    this.addCompletedMilestones(snapshot.completedMilestones);
+    if (snapshot.activeTechId && TECH_BY_ID.has(snapshot.activeTechId)) {
+      const tech = TECH_BY_ID.get(snapshot.activeTechId)!;
+      this.activeTechId =
+        tech.repeatable || !this.unlockedTechs.has(snapshot.activeTechId)
+          ? snapshot.activeTechId
+          : this.findNextLabResearchableTechId();
+    } else if (snapshot.activeTechId === null) {
+      this.activeTechId = null;
+    }
+    const nextDelivered: Partial<Record<CapytorioItemId, number>> = {};
+    for (const [k, v] of Object.entries(snapshot.techDelivered) as Array<[CapytorioItemId, number]>) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        nextDelivered[k] = Math.round(v);
+      }
+    }
+    this.techDelivered = nextDelivered;
+    this.blueprintLibrary = snapshot.blueprintLibrary.map((bp) => ({
+      ...bp,
+      entries: bp.entries.map((ent) => ({ ...ent })),
+    }));
+    if (snapshot.recentTools.length > 0) {
+      this.recentTools = [...snapshot.recentTools];
+    }
+    this.equipmentGrid.armorId = snapshot.equipmentGrid.armorId;
+    this.equipmentGrid.modules = snapshot.equipmentGrid.modules.map((mod) => ({ ...mod }));
+    this.equipmentGrid.storedEnergyMj = snapshot.equipmentGrid.storedEnergyMj;
+    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+  }
+
+  public copySharedPlayerStateFrom(source: CapytorioFactoryEngine): void {
+    if (source === this) return;
+    this.applySharedPlayerStateSnapshot(source.exportSharedPlayerStateSnapshot());
+  }
+
+  public dispose(): void {
+    this.sausageDogSystem?.dispose?.();
+  }
+
   private consumePocketItem(id: CapytorioItemId, count: number): boolean {
     const cur = this.pocketItems[id] ?? 0;
     if (cur < count) return false;

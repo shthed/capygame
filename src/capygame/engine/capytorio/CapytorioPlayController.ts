@@ -765,12 +765,13 @@ export class CapytorioPlayController {
         targetEngine.resetToBlankStarterField();
         if (prevPhysicalEngine) {
           targetEngine.applyMapGenConfig(prevPhysicalEngine.getMapGenConfig(), true);
-          // ALWAYS read pocket inventory from the physical Capybara's surface, never a remote view surface
+          // ALWAYS read pocket inventory and shared player state from the physical Capybara's surface, never a remote view surface
           targetEngine.copyPocketItemsFrom(prevPhysicalEngine);
           targetEngine.unlockedTechs.clear();
           prevPhysicalEngine.unlockedTechs.forEach((t: CapytorioTechId) =>
             targetEngine!.unlockedTechs.add(t)
           );
+          targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
@@ -784,6 +785,7 @@ export class CapytorioPlayController {
           prevPhysicalEngine.unlockedTechs.forEach((t: CapytorioTechId) =>
             targetEngine!.unlockedTechs.add(t)
           );
+          targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
