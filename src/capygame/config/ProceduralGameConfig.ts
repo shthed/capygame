@@ -1240,7 +1240,7 @@ export function loadSavedProceduralConfig(): ProceduralGameConfig {
 export function saveProceduralConfig(config: ProceduralGameConfig): void {
   try {
     if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-      localStorage.setItem(PROCEDURAL_CONFIG_STORAGE_KEY, JSON.stringify(config, null, 2));
+      localStorage.setItem(PROCEDURAL_CONFIG_STORAGE_KEY, JSON.stringify(config));
     }
   } catch {
     // ignore storage quota errors gracefully

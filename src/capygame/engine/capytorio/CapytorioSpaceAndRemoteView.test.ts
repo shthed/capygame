@@ -32,6 +32,14 @@ import {
   type CapytorioStepCallbacks,
 } from '../CapytorioFactoryEngine';
 import { CapytorioUniverseManager } from './CapytorioUniverseManager';
+import {
+  CapytorioBackgroundSimBridge,
+  type CapytorioBgWorkerLike,
+} from './CapytorioBackgroundSimBridge';
+import type {
+  CapytorioBgSimInboundMessage,
+  CapytorioBgSimOutboundMessage,
+} from './capytorioBackgroundSim.worker';
 import { CapytorioSpacePlatformEngine, MAX_ASTEROID_CHUNKS } from './CapytorioSpacePlatformEngine';
 import { CapytorioOrbitalLogistics, CAPYTORIO_ROCKET_PARTS_REQUIRED } from './CapytorioOrbitalLogistics';
 import { CapytorioTriggerTechs, formatCapytorioResearchTrigger } from './CapytorioTriggerTechs';
@@ -1194,3 +1202,263 @@ test('Regression: Quickbar launchRocketManual() wires universeHost/createSurface
   const hub = universe.getSurfaceEngine('space_platform_1')!.getMachineAt(-4, -4)!;
   assert.equal(hub.outputBuffer.iron_plate, 35);
 });
+
+test('Regression: Background worker checkpointing closes save gap and preserves pocket/techs on planet return', async () => {
+  // In-process deterministic worker matching capytorioBackgroundSim.worker.ts checkpoint protocol
+  const createInProcessBgWorker = (): CapytorioBgWorkerLike => {
+    const workerSurfaces = new Map<
+      CapytorioSurfaceId,
+      { engine: CapytorioFactoryEngine; lastSteppedSimSec: number; lastCheckpointSimSec: number }
+    >();
+    const worker: CapytorioBgWorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage(msg: CapytorioBgSimInboundMessage) {
+        if (msg.type === 'register_surface') {
+          const eng = new CapytorioFactoryEngine();
+          eng.surfaceId = msg.surfaceId;
+          eng.sausageDogsEnabled = msg.surfaceId === 'nauvis';
+          eng.hydrate(msg.state);
+          workerSurfaces.set(msg.surfaceId, {
+            engine: eng,
+            lastSteppedSimSec: msg.simSec ?? 0,
+            lastCheckpointSimSec: msg.simSec ?? 0,
+          });
+          return;
+        }
+        if (msg.type === 'unregister_surface') {
+          workerSurfaces.delete(msg.surfaceId);
+          return;
+        }
+        if (msg.type === 'step_tick') {
+          const summaries: Extract<CapytorioBgSimOutboundMessage, { type: 'summaries_ready' }>['summaries'] = [];
+          const checkpoints: NonNullable<
+            Extract<CapytorioBgSimOutboundMessage, { type: 'summaries_ready' }>['checkpoints']
+          > = [];
+          for (const [sid, entry] of workerSurfaces.entries()) {
+            let rem = msg.dtSec;
+            while (rem > 1e-4) {
+              const q = Math.min(0.1, rem);
+              entry.engine.step(q);
+              rem -= q;
+            }
+            entry.lastSteppedSimSec = msg.universeSimSec;
+            summaries.push({
+              surfaceId: sid,
+              machineCount: entry.engine.machines.size,
+              powerSupplyMw: entry.engine.powerSupplyMw,
+              powerDemandMw: entry.engine.powerDemandMw,
+              totalProduced: entry.engine.getTotalProduced(),
+              score: entry.engine.getScore(),
+              lastSteppedSimSec: entry.lastSteppedSimSec,
+            });
+            if (msg.includeCheckpoints || entry.lastSteppedSimSec - entry.lastCheckpointSimSec >= 4.0) {
+              entry.lastCheckpointSimSec = entry.lastSteppedSimSec;
+              const state = entry.engine.serialize();
+              state.activeSurfaceId = sid;
+              checkpoints.push({ surfaceId: sid, state, lastSteppedSimSec: entry.lastSteppedSimSec });
+            }
+          }
+          worker.onmessage?.({
+            data: {
+              type: 'summaries_ready',
+              summaries,
+              ...(checkpoints.length > 0 ? { checkpoints } : {}),
+            },
+          } as MessageEvent<CapytorioBgSimOutboundMessage>);
+          return;
+        }
+        if (msg.type === 'extract_surface') {
+          const entry = workerSurfaces.get(msg.surfaceId);
+          const state = entry ? entry.engine.serialize() : null;
+          workerSurfaces.delete(msg.surfaceId);
+          queueMicrotask(() => {
+            worker.onmessage?.({
+              data: {
+                type: 'surface_extracted',
+                requestId: msg.requestId,
+                surfaceId: msg.surfaceId,
+                state,
+                lastSteppedSimSec: entry?.lastSteppedSimSec,
+              },
+            } as MessageEvent<CapytorioBgSimOutboundMessage>);
+          });
+          return;
+        }
+        if (msg.type === 'snapshot_all') {
+          const snapshots = Array.from(workerSurfaces.entries()).map(([sid, entry]) => {
+            const state = entry.engine.serialize();
+            state.activeSurfaceId = sid;
+            return { surfaceId: sid, state, lastSteppedSimSec: entry.lastSteppedSimSec };
+          });
+          queueMicrotask(() => {
+            worker.onmessage?.({
+              data: { type: 'snapshots_ready', requestId: msg.requestId, snapshots },
+            } as MessageEvent<CapytorioBgSimOutboundMessage>);
+          });
+        }
+      },
+      terminate() {
+        workerSurfaces.clear();
+      },
+    };
+    return worker;
+  };
+
+  const bridge = new CapytorioBackgroundSimBridge(createInProcessBgWorker);
+  const nauvis = new CapytorioFactoryEngine();
+  nauvis.resetToBlankStarterField();
+  nauvis.freeBuildMode = true;
+
+  // Build a fueled stone furnace on Nauvis ready to smelt iron_ore -> iron_plate
+  const spot = findDryRect(nauvis, 3, 3, 6, 6);
+  const furnace = nauvis.placeMachine('stone_furnace', spot.gx, spot.gz, 0).machine!;
+  furnace.inputBuffer.iron_ore = 20;
+  furnace.inputBuffer.coal = 10;
+  assert.equal(furnace.outputBuffer.iron_plate ?? 0, 0);
+
+  // Zero Space Platforms -> switching to Vulcanus offloads Nauvis to the background worker
+  const universe = new CapytorioUniverseManager(nauvis, 'nauvis', null, bridge);
+  const vulcanus = new CapytorioFactoryEngine();
+  vulcanus.surfaceId = 'vulcanus';
+  vulcanus.sausageDogsEnabled = false;
+  vulcanus.resetToBlankStarterField();
+  vulcanus.freeBuildMode = true;
+  universe.registerSurface('vulcanus', vulcanus, true);
+  universe.setPhysicalSurfaceId('vulcanus');
+  assert.equal(universe.getOffThreadBackgroundSurfaceCount(), 1, 'Nauvis must offload to background worker');
+
+  // Step 5+ seconds of sim time while on Vulcanus so worker smelts plates and emits checkpoints
+  const prevCpVer = universe.getBackgroundCheckpointVersion();
+  for (let i = 0; i < 30; i++) {
+    universe.step(0.2);
+  }
+  assert.ok(
+    universe.getBackgroundCheckpointVersion() > prevCpVer,
+    'Worker checkpoints must bump backgroundCheckpointVersion so autosave triggers'
+  );
+
+  // Main-thread nauvis copy is still pre-offload (0 plates), yet serializeUniverse MUST save the worker's smelted plates!
+  assert.equal(furnace.outputBuffer.iron_plate ?? 0, 0);
+  const savedWhileOffloaded = universe.serializeUniverse({ physicalSurfaceId: 'vulcanus' });
+  const savedNauvis = savedWhileOffloaded.otherSurfaces?.nauvis;
+  assert.ok(savedNauvis, 'Nauvis must be present in otherSurfaces');
+  const savedFurnace = savedNauvis!.machines.find((m) => m.gx === spot.gx && m.gz === spot.gz);
+  assert.ok(
+    (savedFurnace?.outputBuffer?.iron_plate ?? 0) >= 1,
+    `serializeUniverse must capture background worker production (got ${savedFurnace?.outputBuffer?.iron_plate ?? 0})`
+  );
+
+  // Simulate player acquiring pocket items & unlocking a tech on Vulcanus before returning to Nauvis
+  nauvis.addPocketItem('steel_plate', 42);
+  nauvis.unlockedTechs.add('steel_processing');
+  universe.switchActiveSurface('nauvis');
+  universe.setPhysicalSurfaceId('nauvis');
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Returning to Nauvis must BOTH hydrate the worker's smelted plates AND preserve player pocket/techs!
+  const restoredFurnace = nauvis.getMachineAt(spot.gx, spot.gz)!;
+  assert.ok(
+    (restoredFurnace.outputBuffer.iron_plate ?? 0) >= 1,
+    'Returning to offloaded planet must hydrate background worker production'
+  );
+  assert.equal(
+    nauvis.getPocketItemCount('steel_plate'),
+    42,
+    'Async worker extraction must never clobber player pocketItems'
+  );
+  assert.ok(
+    nauvis.unlockedTechs.has('steel_processing'),
+    'Async worker extraction must never clobber unlockedTechs'
+  );
+
+  universe.dispose();
+  setActiveCapytorioPlanet('nauvis');
+});
+
+test('Optimization & Persistence: Compact v7 save format shrinks payload, strips secondary duplicates & preserves all planets on hydrate', () => {
+  const { nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.unlockedTechs.add('logistics');
+  nauvis.unlockedTechs.add('automation');
+  nauvis.addPocketItem('iron_plate', 50);
+
+  // Place a mix of starter belts, poles, inserter, chest, and non-starter assembler on Nauvis
+  const origin = findDryRect(nauvis, 14, 6, 4, 4);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(nauvis.placeMachine('transport_belt', origin.gx + i, origin.gz, 1).ok, true);
+  }
+  const beltWithItem = nauvis.getMachineAt(origin.gx, origin.gz)!;
+  beltWithItem.beltItems.push({ item: 'iron_plate', progress: 0.4, lane: 0 });
+  beltWithItem.beltItems.push({ item: 'copper_plate', progress: 0.7, lane: 1 });
+
+  const asm = nauvis.placeMachine('assembling_machine_2', origin.gx, origin.gz + 2, 0, 'iron_gear_wheel').machine!;
+  asm.outputBuffer.iron_gear_wheel = 12;
+
+  // Register Vulcanus with machines too (ensuring non-Nauvis sausageDogsEnabled=false never drops machines)
+  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
+  vulcanus.sausageDogsEnabled = false;
+  vulcanus.resetToBlankStarterField();
+  vulcanus.unlockedTechs.add('logistics');
+  vulcanus.unlockedTechs.add('automation');
+  vulcanus.addPocketItem('iron_plate', 50);
+  setActiveCapytorioPlanet('vulcanus');
+  const vSpot = findDryRect(vulcanus, 6, 6, 6, 6);
+  assert.equal(vulcanus.placeMachine('transport_belt', vSpot.gx, vSpot.gz, 1).ok, true);
+  assert.equal(vulcanus.placeMachine('assembling_machine_2', vSpot.gx + 2, vSpot.gz, 0, 'iron_gear_wheel').ok, true);
+  setActiveCapytorioPlanet('nauvis');
+  universe.registerSurface('vulcanus', vulcanus, false);
+
+  const compactSaved = universe.serializeUniverse();
+  const compactJson = JSON.stringify(compactSaved);
+
+  // Verify default fields are omitted on starter belts
+  const emptyBeltRaw = compactSaved.machines.find((m) => m.gx === origin.gx + 1 && m.gz === origin.gz)!;
+  assert.equal(emptyBeltRaw.variantItemId, undefined, 'Starter variantItemId omitted when default');
+  assert.equal(emptyBeltRaw.tierMult, undefined, 'Default tierMult omitted');
+  assert.equal(emptyBeltRaw.inputBuffer, undefined, 'Empty inputBuffer omitted');
+  assert.equal(emptyBeltRaw.outputBuffer, undefined, 'Empty outputBuffer omitted');
+  assert.equal(emptyBeltRaw.beltItems, undefined, 'Empty beltItems omitted');
+
+  // Verify lane-0 is omitted while lane-1 is preserved
+  const loadedBeltRaw = compactSaved.machines.find((m) => m.gx === origin.gx && m.gz === origin.gz)!;
+  assert.equal(loadedBeltRaw.beltItems?.[0].lane, undefined);
+  assert.equal(loadedBeltRaw.beltItems?.[1].lane, 1);
+
+  // Verify secondary surface deduplicated shared unlockedTechs & pocketItems
+  const vulcChild = compactSaved.otherSurfaces?.vulcanus;
+  assert.ok(vulcChild);
+  assert.equal(vulcChild!.unlockedTechs.length, 0, 'Secondary surface omits duplicated unlockedTechs');
+  assert.deepEqual(vulcChild!.pocketItems, {}, 'Secondary surface omits duplicated pocketItems');
+
+  // Compare byte size against legacy verbose v7 representation
+  const verboseCopy = structuredClone(compactSaved);
+  verboseCopy.machines = verboseCopy.machines.map((m, idx) => ({
+    id: idx + 1,
+    variantItemId: m.variantItemId ?? 'transport_belt',
+    tierMult: m.tierMult ?? 1,
+    inputBuffer: m.inputBuffer ?? {},
+    outputBuffer: m.outputBuffer ?? {},
+    beltItems: m.beltItems ?? [],
+    ...m,
+  }));
+  const verboseJson = JSON.stringify(verboseCopy);
+  assert.ok(
+    compactJson.length < verboseJson.length * 0.85,
+    `Compact v7 save (${compactJson.length} B) must be meaningfully smaller than verbose v7 (${verboseJson.length} B)`
+  );
+
+  // Hydrate compact save into fresh universe and verify 100% fidelity on BOTH planets
+  const h2 = createSpaceHarness();
+  h2.universe.hydrateUniverse(JSON.parse(compactJson), h2.createSurfaceEngine);
+  const rNauvis = h2.universe.getSurfaceEngine('nauvis')!;
+  const rVulc = h2.universe.getSurfaceEngine('vulcanus')!;
+  assert.equal(rNauvis.machines.size, nauvis.machines.size);
+  assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems.length, 2);
+  assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems[0].lane, 0);
+  assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems[1].lane, 1);
+  assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz + 2)?.outputBuffer.iron_gear_wheel, 12);
+  assert.equal(rVulc.machines.size, vulcanus.machines.size, 'Vulcanus machines must survive hydrate intact');
+  assert.ok(rVulc.unlockedTechs.has('automation'), 'Shared research must resync to Vulcanus on hydrate');
+  setActiveCapytorioPlanet('nauvis');
+});
+

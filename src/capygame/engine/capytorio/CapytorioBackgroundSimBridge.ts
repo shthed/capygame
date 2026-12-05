@@ -12,23 +12,48 @@ import type { CapytorioSurfaceId } from './CapytorioSurfaceState';
 import type {
   CapytorioBgSimInboundMessage,
   CapytorioBgSimOutboundMessage,
+  CapytorioBgSurfaceCheckpoint,
   CapytorioBgSurfaceSummary,
 } from './capytorioBackgroundSim.worker';
 
+export interface CapytorioBgWorkerLike {
+  onmessage: ((ev: MessageEvent<CapytorioBgSimOutboundMessage>) => void) | null;
+  onerror: ((ev: ErrorEvent) => void) | null;
+  postMessage(msg: CapytorioBgSimInboundMessage): void;
+  terminate(): void;
+}
+
 export class CapytorioBackgroundSimBridge {
-  private worker: Worker | null = null;
+  private worker: CapytorioBgWorkerLike | null = null;
   private workerFailed = false;
   private stepInFlight = false;
   private nextRequestId = 1;
+  private readonly workerFactory?: () => CapytorioBgWorkerLike | null;
+  private onCheckpointsUpdated: ((surfaceIds: CapytorioSurfaceId[]) => void) | null = null;
   private readonly offloadedSurfaces = new Set<CapytorioSurfaceId>();
   private readonly latestSummaries = new Map<CapytorioSurfaceId, CapytorioBgSurfaceSummary>();
+  private readonly latestSnapshots = new Map<CapytorioSurfaceId, CapytorioBgSurfaceCheckpoint>();
   private readonly pendingExtracts = new Map<
     number,
     (state: CapytorioSerializedState | null) => void
   >();
+  private readonly pendingSnapshotAlls = new Map<
+    number,
+    (snapshots: CapytorioBgSurfaceCheckpoint[]) => void
+  >();
+
+  public constructor(workerFactory?: () => CapytorioBgWorkerLike | null) {
+    this.workerFactory = workerFactory;
+  }
+
+  public setOnCheckpointsUpdated(cb: ((surfaceIds: CapytorioSurfaceId[]) => void) | null): void {
+    this.onCheckpointsUpdated = cb;
+  }
 
   public isAvailable(): boolean {
-    return !this.workerFailed && typeof Worker !== 'undefined';
+    if (this.workerFailed) return false;
+    if (this.workerFactory) return true;
+    return typeof Worker !== 'undefined';
   }
 
   public getOffloadedCount(): number {
@@ -43,14 +68,24 @@ export class CapytorioBackgroundSimBridge {
     return this.latestSummaries.get(surfaceId) ?? null;
   }
 
-  private ensureWorker(): Worker | null {
-    if (this.workerFailed || typeof Worker === 'undefined') return null;
+  public getLatestSnapshot(surfaceId: CapytorioSurfaceId): CapytorioBgSurfaceCheckpoint | null {
+    return this.latestSnapshots.get(surfaceId) ?? null;
+  }
+
+  private ensureWorker(): CapytorioBgWorkerLike | null {
+    if (this.workerFailed) return null;
+    if (!this.workerFactory && typeof Worker === 'undefined') return null;
     if (this.worker) return this.worker;
     try {
-      const worker = new Worker(
-        new URL('./capytorioBackgroundSim.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
+      const worker: CapytorioBgWorkerLike | null = this.workerFactory
+        ? this.workerFactory()
+        : new Worker(new URL('./capytorioBackgroundSim.worker.ts', import.meta.url), {
+            type: 'module',
+          });
+      if (!worker) {
+        this.workerFailed = true;
+        return null;
+      }
       worker.onmessage = (ev: MessageEvent<CapytorioBgSimOutboundMessage>) => {
         const msg = ev.data;
         if (!msg) return;
@@ -62,6 +97,19 @@ export class CapytorioBackgroundSimBridge {
               this.latestSummaries.set(s.surfaceId, s);
             }
           }
+          if (msg.checkpoints && msg.checkpoints.length > 0) {
+            const updatedIds: CapytorioSurfaceId[] = [];
+            for (let i = 0; i < msg.checkpoints.length; i++) {
+              const cp = msg.checkpoints[i];
+              if (this.offloadedSurfaces.has(cp.surfaceId)) {
+                this.latestSnapshots.set(cp.surfaceId, cp);
+                updatedIds.push(cp.surfaceId);
+              }
+            }
+            if (updatedIds.length > 0) {
+              this.onCheckpointsUpdated?.(updatedIds);
+            }
+          }
           return;
         }
         if (msg.type === 'surface_extracted') {
@@ -69,6 +117,25 @@ export class CapytorioBackgroundSimBridge {
           if (resolve) {
             this.pendingExtracts.delete(msg.requestId);
             resolve(msg.state);
+          }
+          return;
+        }
+        if (msg.type === 'snapshots_ready') {
+          const updatedIds: CapytorioSurfaceId[] = [];
+          for (let i = 0; i < msg.snapshots.length; i++) {
+            const cp = msg.snapshots[i];
+            if (this.offloadedSurfaces.has(cp.surfaceId)) {
+              this.latestSnapshots.set(cp.surfaceId, cp);
+              updatedIds.push(cp.surfaceId);
+            }
+          }
+          if (updatedIds.length > 0) {
+            this.onCheckpointsUpdated?.(updatedIds);
+          }
+          const resolve = this.pendingSnapshotAlls.get(msg.requestId);
+          if (resolve) {
+            this.pendingSnapshotAlls.delete(msg.requestId);
+            resolve(msg.snapshots);
           }
         }
       };
@@ -99,6 +166,10 @@ export class CapytorioBackgroundSimBridge {
       resolve(null);
     }
     this.pendingExtracts.clear();
+    for (const resolve of this.pendingSnapshotAlls.values()) {
+      resolve([]);
+    }
+    this.pendingSnapshotAlls.clear();
   }
 
   public registerBackgroundSurface(
@@ -110,6 +181,11 @@ export class CapytorioBackgroundSimBridge {
     const worker = this.ensureWorker();
     if (!worker) return false;
     this.offloadedSurfaces.add(surfaceId);
+    this.latestSnapshots.set(surfaceId, {
+      surfaceId,
+      state,
+      lastSteppedSimSec: simSec,
+    });
     const msg: CapytorioBgSimInboundMessage = {
       type: 'register_surface',
       surfaceId,
@@ -124,13 +200,18 @@ export class CapytorioBackgroundSimBridge {
   public unregisterBackgroundSurface(surfaceId: CapytorioSurfaceId): void {
     this.offloadedSurfaces.delete(surfaceId);
     this.latestSummaries.delete(surfaceId);
+    this.latestSnapshots.delete(surfaceId);
     if (this.worker) {
       const msg: CapytorioBgSimInboundMessage = {
         type: 'unregister_surface',
         surfaceId,
       };
       this.worker.postMessage(msg);
-      if (this.offloadedSurfaces.size === 0 && this.pendingExtracts.size === 0) {
+      if (
+        this.offloadedSurfaces.size === 0 &&
+        this.pendingExtracts.size === 0 &&
+        this.pendingSnapshotAlls.size === 0
+      ) {
         this.dispose();
       }
     }
@@ -139,7 +220,8 @@ export class CapytorioBackgroundSimBridge {
   public dispatchBackgroundStep(
     dtSec: number,
     solarOutput01: number,
-    universeSimSec: number
+    universeSimSec: number,
+    includeCheckpoints = false
   ): boolean {
     if (!this.worker || this.workerFailed || this.offloadedSurfaces.size === 0) {
       return false;
@@ -151,9 +233,25 @@ export class CapytorioBackgroundSimBridge {
       dtSec,
       solarOutput01,
       universeSimSec,
+      ...(includeCheckpoints ? { includeCheckpoints: true } : {}),
     };
     this.worker.postMessage(msg);
     return true;
+  }
+
+  public requestAllSnapshotsAsync(): Promise<CapytorioBgSurfaceCheckpoint[]> {
+    if (!this.worker || this.workerFailed || this.offloadedSurfaces.size === 0) {
+      return Promise.resolve([]);
+    }
+    const requestId = this.nextRequestId++;
+    return new Promise((resolve) => {
+      this.pendingSnapshotAlls.set(requestId, resolve);
+      const msg: CapytorioBgSimInboundMessage = {
+        type: 'snapshot_all',
+        requestId,
+      };
+      this.worker!.postMessage(msg);
+    });
   }
 
   public extractSurfaceAsync(
@@ -164,6 +262,7 @@ export class CapytorioBackgroundSimBridge {
     }
     this.offloadedSurfaces.delete(surfaceId);
     this.latestSummaries.delete(surfaceId);
+    this.latestSnapshots.delete(surfaceId);
     const requestId = this.nextRequestId++;
     return new Promise((resolve) => {
       this.pendingExtracts.set(requestId, resolve);
@@ -180,10 +279,15 @@ export class CapytorioBackgroundSimBridge {
     this.stepInFlight = false;
     this.offloadedSurfaces.clear();
     this.latestSummaries.clear();
+    this.latestSnapshots.clear();
     for (const resolve of this.pendingExtracts.values()) {
       resolve(null);
     }
     this.pendingExtracts.clear();
+    for (const resolve of this.pendingSnapshotAlls.values()) {
+      resolve([]);
+    }
+    this.pendingSnapshotAlls.clear();
     if (this.worker) {
       try {
         this.worker.terminate();

@@ -3075,7 +3075,15 @@ export class CapytorioFactoryEngine {
     config: CapytorioMapGenConfig,
     resetFactory: boolean = true
   ): CapytorioMapGenConfig {
-    this.mapGenConfig = setActiveCapytorioMapGen(config);
+    const planetArg: CapytorioPlanetId | undefined =
+      this.surfaceId === 'nauvis' ||
+      this.surfaceId === 'vulcanus' ||
+      this.surfaceId === 'gleba' ||
+      this.surfaceId === 'fulgora' ||
+      this.surfaceId === 'aquilo'
+        ? (this.surfaceId as CapytorioPlanetId)
+        : undefined;
+    this.mapGenConfig = setActiveCapytorioMapGen(config, planetArg);
     if (resetFactory) {
       this.resetToBlankStarterField();
     } else {
@@ -3224,7 +3232,11 @@ export class CapytorioFactoryEngine {
           if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
             return false;
           }
-          if (this.sausageDogSystem && this.sausageDogSystem.getKennelAt(tx, tz) !== null) {
+          if (
+            this.sausageDogsEnabled &&
+            this.sausageDogSystem &&
+            this.sausageDogSystem.getKennelAt(tx, tz) !== null
+          ) {
             return false;
           }
         }
@@ -4111,14 +4123,32 @@ export class CapytorioFactoryEngine {
 
   public copyPocketItemsFrom(source: CapytorioFactoryEngine): void {
     if (source === this) return;
+    this.replacePocketItems(source.pocketItems);
+  }
+
+  public exportPocketItemsSnapshot(): Partial<Record<CapytorioItemId, number>> {
+    return { ...this.pocketItems };
+  }
+
+  public replacePocketItems(items: Partial<Record<CapytorioItemId, number>>): void {
     for (const k of Object.keys(this.pocketItems) as CapytorioItemId[]) {
       delete this.pocketItems[k];
     }
-    for (const [itemId, qty] of Object.entries(source.pocketItems) as Array<
-      [CapytorioItemId, number]
-    >) {
+    for (const [itemId, qty] of Object.entries(items) as Array<[CapytorioItemId, number]>) {
       if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
         this.pocketItems[itemId] = Math.floor(qty);
+      }
+    }
+  }
+
+  public getCompletedMilestones(): ReadonlySet<string> {
+    return this.completedMilestones;
+  }
+
+  public addCompletedMilestones(milestones: Iterable<string>): void {
+    for (const ms of milestones) {
+      if (typeof ms === 'string' && ms.length > 0) {
+        this.completedMilestones.add(ms);
       }
     }
   }

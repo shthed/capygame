@@ -2547,6 +2547,7 @@ export const CapyGameView: React.FC = () => {
           } else {
             ProgressionService.scheduleSaveStats(next);
           }
+          managerRef.current?.updateStats(next);
           setStats(next);
         },
         onCapytorioStarterTutorialUpdate: (snap) => {

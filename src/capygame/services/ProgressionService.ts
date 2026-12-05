@@ -1466,12 +1466,15 @@ export class ProgressionService {
                   machineCount: staged.machineCount,
                   updatedAtMs: staged.updatedAtMs,
                 };
-                if (this.cachedStats) {
-                  this.cachedStats = {
-                    ...this.cachedStats,
-                    capytorioFactoryOverflow: pointer,
-                  };
-                }
+                this.cachedStats = this.cachedStats
+                  ? {
+                      ...this.cachedStats,
+                      capytorioFactoryOverflow: pointer,
+                    }
+                  : {
+                      ...item.stats,
+                      capytorioFactoryOverflow: pointer,
+                    };
                 const compactStats: PlayerStats = {
                   ...item.stats,
                   capytorioFactory: undefined,
@@ -1507,6 +1510,13 @@ export class ProgressionService {
                     this.writeSaveMeta('save', item.timestampMs);
                     this.hasUnsavedLocalChanges = false;
                   }
+                  if (this.cachedStats?.capytorioFactoryOverflow) {
+                    this.cachedStats = {
+                      ...this.cachedStats,
+                      capytorioFactoryOverflow: undefined,
+                    };
+                    void clearAllFactoryRevisionsInIdb();
+                  }
                   lastOk = true;
                 } catch (e) {
                   const isQuotaError =
@@ -1532,12 +1542,15 @@ export class ProgressionService {
                           machineCount: forced.machineCount,
                           updatedAtMs: forced.updatedAtMs,
                         };
-                        if (this.cachedStats) {
-                          this.cachedStats = {
-                            ...this.cachedStats,
-                            capytorioFactoryOverflow: pointer,
-                          };
-                        }
+                        this.cachedStats = this.cachedStats
+                          ? {
+                              ...this.cachedStats,
+                              capytorioFactoryOverflow: pointer,
+                            }
+                          : {
+                              ...item.stats,
+                              capytorioFactoryOverflow: pointer,
+                            };
                         const compactStats: PlayerStats = {
                           ...item.stats,
                           capytorioFactory: undefined,
@@ -1627,12 +1640,21 @@ export class ProgressionService {
     }
 
     try {
-      const inlineStats: PlayerStats =
-        stats.capytorioFactory && stats.capytorioFactoryOverflow
-          ? { ...stats, capytorioFactoryOverflow: undefined }
-          : stats;
+      const hadOverflowPointer = Boolean(stats.capytorioFactory && stats.capytorioFactoryOverflow);
+      const inlineStats: PlayerStats = hadOverflowPointer
+        ? { ...stats, capytorioFactoryOverflow: undefined }
+        : stats;
       localStorage.setItem(SAVE_KEY, JSON.stringify(inlineStats));
       this.recordLocalSaveTimestampMs(timestampMs);
+      if (hadOverflowPointer && !isPageTeardown) {
+        if (this.cachedStats?.capytorioFactoryOverflow) {
+          this.cachedStats = {
+            ...this.cachedStats,
+            capytorioFactoryOverflow: undefined,
+          };
+        }
+        void clearAllFactoryRevisionsInIdb();
+      }
       return true;
     } catch (e) {
       // On QuotaExceededError, preserve existing IDB pointer (and stage to IDB if not tearing down)
@@ -1725,9 +1747,71 @@ export class ProgressionService {
     return ok;
   }
 
+  /**
+   * Prevents non-factory callers holding an older React `stats` snapshot (e.g., mode switch,
+   * orbit transition, or coin update) from accidentally wiping an active `capytorioFactory`
+   * or replacing a newer IndexedDB `capytorioFactoryOverflow` pointer with a pruned revision.
+   */
+  private static readStoredFactoryFieldsFallback(): {
+    capytorioFactory?: PlayerStats['capytorioFactory'];
+    capytorioFactoryOverflow?: CapytorioFactoryOverflowPointer;
+  } | null {
+    try {
+      if (typeof window === 'undefined' || typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PlayerStats> | null;
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (!parsed.capytorioFactory && !parsed.capytorioFactoryOverflow) return null;
+      return {
+        capytorioFactory: parsed.capytorioFactory,
+        capytorioFactoryOverflow: parsed.capytorioFactoryOverflow,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private static mergePreservedFactoryFields(incoming: PlayerStats): PlayerStats {
+    const prev = this.cachedStats ?? this.readStoredFactoryFieldsFallback();
+    if (!prev) return incoming;
+    if (incoming.capytorioFactory) {
+      // Caller supplied a fresh factory snapshot; keep latest overflow pointer metadata if present
+      if (
+        prev.capytorioFactoryOverflow &&
+        (!incoming.capytorioFactoryOverflow ||
+          prev.capytorioFactoryOverflow.rev > incoming.capytorioFactoryOverflow.rev)
+      ) {
+        return {
+          ...incoming,
+          capytorioFactoryOverflow: prev.capytorioFactoryOverflow,
+        };
+      }
+      return incoming;
+    }
+    const preserveFactory = prev.capytorioFactory;
+    const preserveOverflow =
+      prev.capytorioFactoryOverflow &&
+      (!incoming.capytorioFactoryOverflow ||
+        prev.capytorioFactoryOverflow.rev > incoming.capytorioFactoryOverflow.rev)
+        ? prev.capytorioFactoryOverflow
+        : incoming.capytorioFactoryOverflow;
+    if (
+      preserveFactory !== incoming.capytorioFactory ||
+      preserveOverflow !== incoming.capytorioFactoryOverflow
+    ) {
+      return {
+        ...incoming,
+        ...(preserveFactory ? { capytorioFactory: preserveFactory } : {}),
+        ...(preserveOverflow ? { capytorioFactoryOverflow: preserveOverflow } : {}),
+      };
+    }
+    return incoming;
+  }
+
   public static scheduleSaveStats(stats: PlayerStats, delayMs: number = 250): void {
     this.ensureLifecycleHooks();
-    this.cachedStats = stats;
+    this.cachedStats = this.mergePreservedFactoryFields(stats);
     this.hasUnsavedLocalChanges = true;
     if (this.autosavePaused) {
       if (this.saveTimerId !== null) {
@@ -1758,7 +1842,7 @@ export class ProgressionService {
 
   public static saveStats(stats: PlayerStats): boolean {
     this.ensureLifecycleHooks();
-    this.cachedStats = stats;
+    this.cachedStats = this.mergePreservedFactoryFields(stats);
     this.hasUnsavedLocalChanges = true;
     this.pendingFlush = true;
     return this.flushPendingSave();

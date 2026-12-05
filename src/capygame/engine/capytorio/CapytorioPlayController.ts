@@ -760,6 +760,8 @@ export class CapytorioPlayController {
           null,
           rt.createFactoryExtensions(universe.spacePlatformEngine)
         );
+        targetEngine.surfaceId = planetId;
+        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         targetEngine.resetToBlankStarterField();
         if (prevPhysicalEngine) {
           targetEngine.applyMapGenConfig(prevPhysicalEngine.getMapGenConfig(), true);
@@ -772,7 +774,6 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
-        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.registerSurface(planetId, targetEngine, true);
@@ -807,6 +808,9 @@ export class CapytorioPlayController {
       targetEngine.activeRailPlannerAnchor = null;
       this.railPlannerAnchor = null;
       this.host.capytorioEngine = universe.getActiveEngine();
+      if (prevPhysicalSurfaceId !== planetId) {
+        this.host.markCapytorioDirty();
+      }
     }
 
     // Restore Capybara visibility on arrival when parked on ground and not embarked in a vehicle

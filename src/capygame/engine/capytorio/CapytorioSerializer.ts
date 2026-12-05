@@ -149,86 +149,151 @@ export interface CapytorioSerializerHost {
   markHydratedAndRecomputePower(): void;
 }
 
+function compactItemBufferForSave(
+  buf: Partial<Record<CapytorioItemId, number>> | undefined
+): Partial<Record<CapytorioItemId, number>> | undefined {
+  if (!buf) return undefined;
+  let out: Partial<Record<CapytorioItemId, number>> | undefined;
+  for (const [k, v] of Object.entries(buf) as Array<[CapytorioItemId, number]>) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      if (!out) out = {};
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function serializeCapytorioEngineState(
   host: CapytorioSerializerHost
 ): CapytorioSerializedState {
+  const circuitWiresOut =
+    host.circuitNetwork && host.circuitNetwork.wires.length > 0
+      ? host.circuitNetwork.wires.map((w) => ({ ...w }))
+      : undefined;
+  const circuitReferencedIds = circuitWiresOut ? new Set<number>() : null;
+  if (circuitWiresOut && circuitReferencedIds) {
+    for (let i = 0; i < circuitWiresOut.length; i++) {
+      const w = circuitWiresOut[i];
+      circuitReferencedIds.add(w.machineIdA);
+      circuitReferencedIds.add(w.machineIdB);
+    }
+  }
+
   const machinesOut: CapytorioSerializedState['machines'] = [];
   for (const m of host.machines.values()) {
+    const starterVariant = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
+    const resolvedVariant = m.variantItemId ?? starterVariant;
+    const defaultTierMult = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[resolvedVariant]?.tierMult ?? 1.0;
+    const machineTierMult = m.tierMult ?? defaultTierMult;
+    const compactIn = compactItemBufferForSave(m.inputBuffer);
+    const compactOut = compactItemBufferForSave(m.outputBuffer);
+    const compactBeltItems =
+      m.beltItems.length > 0
+        ? m.beltItems.map((bi) => ({
+            item: bi.item,
+            ...(bi.quality && bi.quality !== 'normal' ? { quality: bi.quality } : {}),
+            progress: +bi.progress.toFixed(2),
+            ...(bi.lane === 1 ? { lane: 1 as const } : {}),
+            ...(bi.squish ? { squish: +bi.squish.toFixed(2) } : {}),
+            ...(bi.edgeProgress ? { edgeProgress: +bi.edgeProgress.toFixed(2) } : {}),
+          }))
+        : undefined;
+
     machinesOut.push({
-      id: m.id,
+      ...(circuitReferencedIds?.has(m.id) ? { id: m.id } : {}),
       type: m.type,
-      variantItemId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
-      tierMult: m.tierMult,
+      ...(resolvedVariant !== starterVariant ? { variantItemId: resolvedVariant } : {}),
+      ...(Math.abs(machineTierMult - defaultTierMult) > 1e-4 ? { tierMult: machineTierMult } : {}),
       gx: m.gx,
       gz: m.gz,
       dir: m.dir,
-      flipped: m.flipped ? true : undefined,
-      recipeId: m.recipeId,
-      recipeQuality: m.recipeQuality && m.recipeQuality !== 'normal' ? m.recipeQuality : undefined,
-      quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
-      splitterInputPriority: m.splitterInputPriority,
-      splitterOutputPriority: m.splitterOutputPriority,
-      splitterFilterItem: m.splitterFilterItem,
-      inserterFilterMode: m.inserterFilterMode,
-      inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
-      inserterStackLimit: m.inserterStackLimit,
-      chestSlotLimit: m.chestSlotLimit,
-      manualDepositHold: m.manualDepositHold ? true : undefined,
-      modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
-      integrity: typeof m.integrity === 'number' && m.integrity < 100 ? m.integrity : undefined,
-      accumulatorEnergyMj:
-        m.variantItemId === 'accumulator' && typeof m.accumulatorEnergyMj === 'number' && m.accumulatorEnergyMj > 0
-          ? +m.accumulatorEnergyMj.toFixed(3)
-          : undefined,
-      fuelTimer:
-        typeof m.fuelTimer === 'number' && Number.isFinite(m.fuelTimer) && m.fuelTimer > 0.01
-          ? +m.fuelTimer.toFixed(2)
-          : undefined,
-      temperatureC:
-        typeof m.temperatureC === 'number' && Number.isFinite(m.temperatureC) && m.temperatureC > 15.1
-          ? +Math.min(1000, m.temperatureC).toFixed(1)
-          : undefined,
-      constantConfig: m.constantConfig
+      ...(m.flipped ? { flipped: true } : {}),
+      ...(m.recipeId ? { recipeId: m.recipeId } : {}),
+      ...(m.recipeQuality && m.recipeQuality !== 'normal' ? { recipeQuality: m.recipeQuality } : {}),
+      ...(m.quality && m.quality !== 'normal' ? { quality: m.quality } : {}),
+      ...(m.splitterInputPriority && m.splitterInputPriority !== 'none'
+        ? { splitterInputPriority: m.splitterInputPriority }
+        : {}),
+      ...(m.splitterOutputPriority && m.splitterOutputPriority !== 'none'
+        ? { splitterOutputPriority: m.splitterOutputPriority }
+        : {}),
+      ...(m.splitterFilterItem ? { splitterFilterItem: m.splitterFilterItem } : {}),
+      ...(m.inserterFilterMode && m.inserterFilterMode !== 'whitelist'
+        ? { inserterFilterMode: m.inserterFilterMode }
+        : {}),
+      ...(m.inserterFilters && m.inserterFilters.length > 0
+        ? { inserterFilters: [...m.inserterFilters] }
+        : {}),
+      ...(typeof m.inserterStackLimit === 'number'
+        ? { inserterStackLimit: m.inserterStackLimit }
+        : {}),
+      ...(typeof m.chestSlotLimit === 'number' ? { chestSlotLimit: m.chestSlotLimit } : {}),
+      ...(m.manualDepositHold ? { manualDepositHold: true } : {}),
+      ...(m.modules && m.modules.length > 0 ? { modules: [...m.modules] } : {}),
+      ...(typeof m.integrity === 'number' && m.integrity < 100 ? { integrity: m.integrity } : {}),
+      ...(m.variantItemId === 'accumulator' &&
+      typeof m.accumulatorEnergyMj === 'number' &&
+      m.accumulatorEnergyMj > 0
+        ? { accumulatorEnergyMj: +m.accumulatorEnergyMj.toFixed(3) }
+        : {}),
+      ...(typeof m.fuelTimer === 'number' && Number.isFinite(m.fuelTimer) && m.fuelTimer > 0.01
+        ? { fuelTimer: +m.fuelTimer.toFixed(2) }
+        : {}),
+      ...(typeof m.temperatureC === 'number' &&
+      Number.isFinite(m.temperatureC) &&
+      m.temperatureC > 15.1
+        ? { temperatureC: +Math.min(1000, m.temperatureC).toFixed(1) }
+        : {}),
+      ...(m.constantConfig
         ? {
-            enabled: m.constantConfig.enabled,
-            signals: m.constantConfig.signals.map((s) => ({ ...s })),
+            constantConfig: {
+              enabled: m.constantConfig.enabled,
+              signals: m.constantConfig.signals.map((s) => ({ ...s })),
+            },
           }
-        : undefined,
-      arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
-      deciderConfig: m.deciderConfig
+        : {}),
+      ...(m.arithmeticConfig ? { arithmeticConfig: { ...m.arithmeticConfig } } : {}),
+      ...(m.deciderConfig
         ? {
-            conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
-            outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+            deciderConfig: {
+              conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
+              outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+            },
           }
-        : undefined,
-      selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
-      circuitBehavior: m.circuitBehavior
+        : {}),
+      ...(m.selectorConfig ? { selectorConfig: { ...m.selectorConfig } } : {}),
+      ...(m.circuitBehavior
         ? {
-            ...m.circuitBehavior,
-            condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+            circuitBehavior: {
+              ...m.circuitBehavior,
+              condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+            },
           }
-        : undefined,
-      logisticConfig: m.logisticConfig
+        : {}),
+      ...(m.logisticConfig
         ? {
-            requests: m.logisticConfig.requests
-              ? m.logisticConfig.requests.map((r) => ({ ...r }))
-              : undefined,
-            requestFromBuffers: m.logisticConfig.requestFromBuffers,
-            trashUnrequested: m.logisticConfig.trashUnrequested,
-            storageFilter: m.logisticConfig.storageFilter,
+            logisticConfig: {
+              requests: m.logisticConfig.requests
+                ? m.logisticConfig.requests.map((r) => ({ ...r }))
+                : undefined,
+              requestFromBuffers: m.logisticConfig.requestFromBuffers,
+              trashUnrequested: m.logisticConfig.trashUnrequested,
+              storageFilter: m.logisticConfig.storageFilter,
+            },
           }
-        : undefined,
-      fluidBoxes:
-        m.fluidBoxes && m.fluidBoxes.some((fb) => fb.fluidId && fb.amount > 1e-4)
-          ? m.fluidBoxes.map((fb) => ({
+        : {}),
+      ...(m.fluidBoxes && m.fluidBoxes.some((fb) => fb.fluidId && fb.amount > 1e-4)
+        ? {
+            fluidBoxes: m.fluidBoxes.map((fb) => ({
               fluidId: fb.fluidId,
               amount: +Math.max(0, fb.amount).toFixed(2),
               temperature: +Math.max(15, Math.min(1000, fb.temperature)).toFixed(1),
-            }))
-          : undefined,
-      siloState:
-        m.variantItemId === 'rocket_silo' && m.siloState
-          ? {
+            })),
+          }
+        : {}),
+      ...(m.variantItemId === 'rocket_silo' && m.siloState
+        ? {
+            siloState: {
               rocketPartsBuilt: Math.max(0, Math.min(50, Math.floor(m.siloState.rocketPartsBuilt))),
               phase: VALID_SILO_PHASES.has(m.siloState.phase) ? m.siloState.phase : 'building',
               ...(typeof m.siloState.launchAnimTimer === 'number' &&
@@ -241,22 +306,15 @@ export function serializeCapytorioEngineState(
               ...(m.siloState.targetPlatformId
                 ? { targetPlatformId: m.siloState.targetPlatformId }
                 : {}),
-            }
-          : undefined,
-      orbitalRequests:
-        m.orbitalRequests && m.orbitalRequests.length > 0
-          ? m.orbitalRequests.map((r) => ({ ...r }))
-          : undefined,
-      inputBuffer: { ...m.inputBuffer },
-      outputBuffer: { ...m.outputBuffer },
-      beltItems: m.beltItems.map((bi) => ({
-        item: bi.item,
-        quality: bi.quality && bi.quality !== 'normal' ? bi.quality : undefined,
-        progress: +bi.progress.toFixed(2),
-        lane: bi.lane === 1 ? 1 : 0,
-        squish: bi.squish ? +bi.squish.toFixed(2) : undefined,
-        edgeProgress: bi.edgeProgress ? +bi.edgeProgress.toFixed(2) : undefined,
-      })),
+            },
+          }
+        : {}),
+      ...(m.orbitalRequests && m.orbitalRequests.length > 0
+        ? { orbitalRequests: m.orbitalRequests.map((r) => ({ ...r })) }
+        : {}),
+      ...(compactIn ? { inputBuffer: compactIn } : {}),
+      ...(compactOut ? { outputBuffer: compactOut } : {}),
+      ...(compactBeltItems ? { beltItems: compactBeltItems } : {}),
     });
   }
   let spilledOut: CapytorioSerializedState['spilledItems'];
@@ -305,21 +363,27 @@ export function serializeCapytorioEngineState(
             toolId: e.toolId,
             baseType: e.baseType,
             dir: e.dir,
-            flipped: e.flipped ? true : undefined,
-            recipeId: e.recipeId,
-            splitterInputPriority: e.splitterInputPriority,
-            splitterOutputPriority: e.splitterOutputPriority,
-            splitterFilterItem: e.splitterFilterItem,
-            inserterFilterMode: e.inserterFilterMode,
-            inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-            inserterStackLimit: e.inserterStackLimit,
-            chestSlotLimit: e.chestSlotLimit,
+            ...(e.flipped ? { flipped: true } : {}),
+            ...(e.recipeId ? { recipeId: e.recipeId } : {}),
+            ...(e.splitterInputPriority && e.splitterInputPriority !== 'none'
+              ? { splitterInputPriority: e.splitterInputPriority }
+              : {}),
+            ...(e.splitterOutputPriority && e.splitterOutputPriority !== 'none'
+              ? { splitterOutputPriority: e.splitterOutputPriority }
+              : {}),
+            ...(e.splitterFilterItem ? { splitterFilterItem: e.splitterFilterItem } : {}),
+            ...(e.inserterFilterMode && e.inserterFilterMode !== 'whitelist'
+              ? { inserterFilterMode: e.inserterFilterMode }
+              : {}),
+            ...(e.inserterFilters && e.inserterFilters.length > 0
+              ? { inserterFilters: [...e.inserterFilters] }
+              : {}),
+            ...(typeof e.inserterStackLimit === 'number'
+              ? { inserterStackLimit: e.inserterStackLimit }
+              : {}),
+            ...(typeof e.chestSlotLimit === 'number' ? { chestSlotLimit: e.chestSlotLimit } : {}),
           })),
         }))
-      : undefined;
-  const circuitWiresOut =
-    host.circuitNetwork && host.circuitNetwork.wires.length > 0
-      ? host.circuitNetwork.wires.map((w) => ({ ...w }))
       : undefined;
   const equipmentGridOut =
     host.equipmentGrid && host.equipmentGrid.armorId
@@ -345,31 +409,37 @@ export function serializeCapytorioEngineState(
     host.visitedPlanets && host.visitedPlanets.size > 0
       ? Array.from(host.visitedPlanets)
       : undefined;
+  const recentToolsOut = host.getRecentTools();
+  const landingPadOut = compactItemBufferForSave(host.landingPadStorage);
+  const pocketOut = compactItemBufferForSave(host.pocketItems) ?? {};
+  const techDeliveredOut = compactItemBufferForSave(host.techDelivered) ?? {};
   return {
     version: 7,
     activeSurfaceId: host.surfaceId ?? 'nauvis',
     mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()),
     machines: machinesOut,
-    circuitWires: circuitWiresOut,
-    equipmentGrid: equipmentGridOut,
-    spilledItems: spilledOut,
-    fallenTrees: host.fallenTrees.length > 0 ? serializeFallenTrees(host.fallenTrees) : undefined,
-    rails: railsOut,
-    vehicles: vehiclesOut,
-    sausageDogs: sausageDogsOut,
+    ...(circuitWiresOut ? { circuitWires: circuitWiresOut } : {}),
+    ...(equipmentGridOut ? { equipmentGrid: equipmentGridOut } : {}),
+    ...(spilledOut ? { spilledItems: spilledOut } : {}),
+    ...(host.fallenTrees.length > 0 ? { fallenTrees: serializeFallenTrees(host.fallenTrees) } : {}),
+    ...(railsOut ? { rails: railsOut } : {}),
+    ...(vehiclesOut ? { vehicles: vehiclesOut } : {}),
+    ...(sausageDogsOut ? { sausageDogs: sausageDogsOut } : {}),
     depletions: Array.from(host.oreRemainingOverrides.entries()),
-    harvestedTrees: Array.from(host.harvestedTrees.values()),
-    recentTools: host.getRecentTools(),
-    pocketItems: { ...host.pocketItems },
-    landingPadStorage: { ...host.landingPadStorage },
+    ...(host.harvestedTrees.size > 0 ? { harvestedTrees: Array.from(host.harvestedTrees.values()) } : {}),
+    ...(recentToolsOut.length > 0 ? { recentTools: recentToolsOut } : {}),
+    pocketItems: pocketOut,
+    ...(landingPadOut ? { landingPadStorage: landingPadOut } : {}),
     unlockedTechs: Array.from(host.unlockedTechs),
     activeTechId: host.activeTechId,
-    techDelivered: { ...host.techDelivered },
-    triggerProgress: triggerProgressOut,
-    visitedPlanets: visitedPlanetsOut,
-    completedMilestones: Array.from(host.completedMilestones),
-    blueprintLibrary: blueprintsOut,
-    altModeEnabled: host.altModeEnabled,
+    techDelivered: techDeliveredOut,
+    ...(triggerProgressOut ? { triggerProgress: triggerProgressOut } : {}),
+    ...(visitedPlanetsOut ? { visitedPlanets: visitedPlanetsOut } : {}),
+    ...(host.completedMilestones.size > 0
+      ? { completedMilestones: Array.from(host.completedMilestones) }
+      : {}),
+    ...(blueprintsOut ? { blueprintLibrary: blueprintsOut } : {}),
+    ...(host.altModeEnabled ? { altModeEnabled: true } : {}),
     rocketLaunches: host.rocketLaunches,
     totalProduced: host.totalProduced,
     score: host.score,
@@ -555,6 +625,10 @@ export function hydrateCapytorioEngineState(
     }
     return out;
   };
+
+  // Hydrate sausage dog kennels BEFORE validating machine footprints so machines built on
+  // previously cleared kennel tiles are never rejected as colliding with phantom kennels.
+  host.hydrateSausageDogs?.(raw.sausageDogs);
 
   const serializedMachineIdMap = new Map<number, number>();
   if (Array.isArray(raw.machines)) {
@@ -1079,7 +1153,6 @@ export function hydrateCapytorioEngineState(
 
   host.hydrateRails?.(raw.rails);
   host.hydrateVehicles?.(raw.vehicles);
-  host.hydrateSausageDogs?.(raw.sausageDogs);
 
   host.markHydratedAndRecomputePower();
 }

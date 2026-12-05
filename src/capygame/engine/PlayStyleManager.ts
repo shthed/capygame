@@ -931,6 +931,7 @@ export class PlayStyleManager {
   private launchedFromSurfaceOrbit: boolean = false;
   private lastPublishedPlanetHemisphere: PlanetHemisphereId = 'capytorio';
   public activeCapytorioPlanetId: CapytorioPlanetId = 'nauvis';
+  private pendingCapytorioPlanetSurface: CapytorioPlanetId | null = null;
   private interplanetaryFlight: InterplanetaryFlightState = createInterplanetaryFlightState();
   private interplanetaryAutoLandOnArrival: boolean = false;
   private lastPublishedInterplanetaryPct: number = -1;
@@ -1224,6 +1225,7 @@ export class PlayStyleManager {
   private capytorioAutoSaveTimer: number = 0;
   private capytorioSimDirty: boolean = false;
   private capytorioSimSaveTimer: number = 0;
+  private lastSeenBgCheckpointVersion: number = 0;
   private capytorioIdleSaveCancel: (() => void) | null = null;
   private pendingLandingPlayStyle: PlayStyle = 'sanctuary';
   private readonly capytorioStepCallbacks: CapytorioStepCallbacks;
@@ -4158,11 +4160,12 @@ export class PlayStyleManager {
     this.lastSyncedNauvisPlanetRev = -1;
     this.seamlessUniverse?.setFocusedCapytorioPlanet(safePlanet);
     if (this.capytorioController) {
+      this.pendingCapytorioPlanetSurface = null;
       this.capytorioController.switchCapytorioPlanetSurface(safePlanet);
     } else {
+      this.pendingCapytorioPlanetSurface = safePlanet;
       void this.ensureCapytorioLoaded().then(() => {
         if (!this.disposed && this.activeCapytorioPlanetId === safePlanet) {
-          this.capytorioController?.switchCapytorioPlanetSurface(safePlanet);
           this.syncCapytorioOrbitalPyramidToGlobe(
             CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x,
             CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z
@@ -4306,7 +4309,16 @@ export class PlayStyleManager {
 
   private noteCapytorioSimulationStepped(dt: number): void {
     if (!this.capytorioEngine) return;
-    if (this.capytorioEngine.machines.size > 0 || this.capytorioEngine.craftingQueue.length > 0) {
+    const bgCheckpointVer = this.capytorioUniverse?.getBackgroundCheckpointVersion() ?? 0;
+    const bgAdvanced = bgCheckpointVer !== this.lastSeenBgCheckpointVersion;
+    if (bgAdvanced) {
+      this.lastSeenBgCheckpointVersion = bgCheckpointVer;
+    }
+    if (
+      bgAdvanced ||
+      this.capytorioEngine.machines.size > 0 ||
+      this.capytorioEngine.craftingQueue.length > 0
+    ) {
       this.capytorioSimDirty = true;
       this.capytorioSimSaveTimer += dt;
     }
@@ -8075,9 +8087,11 @@ export class PlayStyleManager {
     if (this.capytorioEngine) return this.capytorioEngine;
     if (this.disposed) return null;
     if (!this.capytorioLoadPromise) {
+      const latestStats = ProgressionService.loadStats();
+      this.stats = latestStats;
       this.capytorioLoadPromise = Promise.all([
         loadCapytorioRuntime(),
-        ProgressionService.hydrateOverflowFactoryAsync(this.stats),
+        ProgressionService.hydrateOverflowFactoryAsync(latestStats),
       ])
         .then(([runtime, hydratedOverflow]) => {
           if (this.disposed) return null;
@@ -8088,7 +8102,10 @@ export class PlayStyleManager {
           }
           if (!this.capytorioEngine) {
             const initialFactory =
-              hydratedOverflow?.capytorioFactory ?? this.stats.capytorioFactory ?? null;
+              hydratedOverflow?.capytorioFactory ??
+              latestStats.capytorioFactory ??
+              this.stats.capytorioFactory ??
+              null;
             const sharedSpaceEngine = runtime.createSpacePlatformEngine();
             if (initialFactory?.spacePlatforms) {
               sharedSpaceEngine.hydrate(initialFactory.spacePlatforms);
@@ -8126,6 +8143,16 @@ export class PlayStyleManager {
               });
               this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
               this.capytorioController?.syncAfterUniverseHydrate();
+            }
+            if (
+              this.pendingCapytorioPlanetSurface &&
+              this.pendingCapytorioPlanetSurface !== this.activeCapytorioPlanetId
+            ) {
+              const targetPlanet = this.pendingCapytorioPlanetSurface;
+              this.pendingCapytorioPlanetSurface = null;
+              this.capytorioController?.switchCapytorioPlanetSurface(targetPlanet);
+            } else {
+              this.pendingCapytorioPlanetSurface = null;
             }
             runtime.ensureLiveCapytorioLuaSync();
             this.unsubscribeCapytorioLua?.();

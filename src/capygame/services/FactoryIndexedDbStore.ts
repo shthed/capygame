@@ -14,6 +14,7 @@ export interface FactoryIdbRevisionRecord {
 export interface FactoryIdbAdapter {
   writeRevision(record: FactoryIdbRevisionRecord): Promise<boolean>;
   readRevision(rev: number): Promise<FactoryIdbRevisionRecord | null>;
+  listAllRevisions?(): Promise<FactoryIdbRevisionRecord[]>;
   pruneExcept(keepRev: number): Promise<void>;
   clearAll(): Promise<void>;
 }
@@ -321,6 +322,53 @@ export async function readFactoryRevisionFromIdb(
     } catch {
       db.close();
       resolve(null);
+    }
+  });
+}
+
+export async function readAllFactoryRevisionsFromIdb(): Promise<FactoryIdbRevisionRecord[]> {
+  if (testAdapterOverride) {
+    if (typeof testAdapterOverride.listAllRevisions === 'function') {
+      return testAdapterOverride.listAllRevisions();
+    }
+    return [];
+  }
+  if (typeof indexedDB === 'undefined') return [];
+  try {
+    const idbWithList = indexedDB as IDBFactory & {
+      databases?: () => Promise<Array<{ name?: string }>>;
+    };
+    if (typeof idbWithList.databases === 'function') {
+      const dbs = await idbWithList.databases();
+      if (Array.isArray(dbs) && !dbs.some((d) => d?.name === FACTORY_IDB_DB_NAME)) {
+        return [];
+      }
+    }
+  } catch {
+    // Fall through to openFactoryIdb if databases() is unavailable or restricted
+  }
+  const db = await openFactoryIdb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(FACTORY_IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(FACTORY_IDB_STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result)
+          ? (req.result as FactoryIdbRevisionRecord[]).filter(
+              (r) => r && typeof r.rev === 'number' && typeof r.factoryJson === 'string'
+            )
+          : [];
+        db.close();
+        resolve(rows);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+    } catch {
+      db.close();
+      resolve([]);
     }
   });
 }

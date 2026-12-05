@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.68.0] - 2026-12-05
+
+- Closed the Capytorio multi-planet background worker save gap and orbit/landing persistence bugs: offloaded planets now isolate per-planet terrain kernels and stream periodic checkpoints so synchronous and unload saves always include background worker progress, returning to an offloaded planet preserves player pocket inventory and unlocked research, non-Nauvis and cleared-kennel machines survive hydration intact, and non-factory stats saves can no longer clobber active factories or newer IndexedDB overflow pointers. *(Est. ~2d by hand / ~35m AI)*
+- Compacted Capytorio v7 saves (omitting empty buffers/belts, default variants/tiers/lanes, and duplicated secondary-surface shared research/blueprints/pockets) and minified procedural world config storage to significantly shrink browser storage usage while keeping 100% backward compatibility with existing v7 saves. *(Est. ~1d by hand / ~20m AI)*
+- Added a **Storage Space Analysis** panel to **Settings -> Saves & App** showing exact total save storage across `localStorage`, `IndexedDB`, and `sessionStorage`, itemized per-category and per-planet Capytorio breakdowns, and a one-click safe **Compact** button to reclaim legacy keys, stale IndexedDB revisions, and verbose defaults. *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.67.5] - 2026-12-05
 
 - Updated the **Land in Capytorio** (and **Land on <Planet>**) button to use the new cloud-free low-orbit zoom-in landing sequence: orbital descent smoothly aligns overhead at ~11,180 km, hands off seamlessly into high-altitude `air_flight` over the Landing Pad, zooms smoothly down through the unified globe and clipmap renderer to ground level, and completes physical UFO touchdown and disembark automatically. *(Est. ~4h by hand / ~10m AI)*

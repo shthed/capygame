@@ -26,6 +26,11 @@ import {
   formatGhostTimeSec,
 } from './SaveSyncMath';
 import {
+  analyzeBrowserSaveStorageAsync,
+  compactBrowserSaveStorageAsync,
+  formatStorageBytes,
+} from './SaveStorageAnalyzer';
+import {
   CloudAuthExpiredError,
   CloudSyncService,
   DRIVE_SAVE_FILE_NAME,
@@ -983,5 +988,223 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     }
   }
 });
+
+test('Regression: non-factory saveStats preserves active capytorioFactory & newer IndexedDB overflow pointer (orbit/mode switch safety)', async () => {
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const env = installMockMultiTabBrowserEnv();
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const k of Array.from(idbRecords.keys())) {
+        if (k !== keepRev) idbRecords.delete(k);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_orbit_safe' });
+    ProgressionService.setFactoryOverflowThresholdForTest(120);
+
+    // 1. Overflow a Capytorio megabase snapshot into IndexedDB
+    const bigFactory = {
+      version: 7,
+      mapGen: { seed: 42 },
+      machines: Array.from({ length: 14 }, (_, i) => ({
+        type: 'belt',
+        gx: i,
+        gz: 0,
+        dir: 1,
+      })),
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    const baseStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 500,
+      capytorioFactory: bigFactory,
+    };
+    const committed = await ProgressionService.startOffThreadFactorySave(baseStats, 10_000);
+    assert.equal(committed, true);
+    const storedAfterOverflow = JSON.parse(env.store.get('capy_game_save_v3')!);
+    const activeRev = storedAfterOverflow.capytorioFactoryOverflow.rev;
+    assert.ok(activeRev >= 1);
+
+    // 2. Simulate a stale React state caller (e.g. orbit/mode switch) saving stats WITHOUT factory/pointer
+    const staleOrbitStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 550,
+      capytorioFactory: undefined,
+      capytorioFactoryOverflow: undefined,
+    };
+    assert.equal(ProgressionService.saveStats(staleOrbitStats), true);
+
+    // localStorage MUST still retain the newer IndexedDB overflow pointer instead of starting clean!
+    const storedAfterOrbit = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(storedAfterOrbit.coins, 550);
+    assert.equal(
+      storedAfterOrbit.capytorioFactoryOverflow?.rev,
+      activeRev,
+      'Non-factory saveStats must preserve the newer IndexedDB overflow pointer'
+    );
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    setFactoryIdbAdapterForTest(null);
+    env.cleanup();
+  }
+});
+
+test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts redundant browser storage', async () => {
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const env = installMockMultiTabBrowserEnv();
+  const prevSessionStorage = (globalThis as Record<string, unknown>).sessionStorage;
+  const sessionMap = new Map<string, string>();
+  const mockSessionStorage = {
+    getItem: (k: string) => sessionMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      sessionMap.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      sessionMap.delete(k);
+    },
+    clear: () => {
+      sessionMap.clear();
+    },
+    get length() {
+      return sessionMap.size;
+    },
+    key: (i: number) => Array.from(sessionMap.keys())[i] ?? null,
+  };
+
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const k of Array.from(idbRecords.keys())) {
+        if (k !== keepRev) idbRecords.delete(k);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    (globalThis as Record<string, unknown>).sessionStorage = mockSessionStorage;
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_storage_analyzer' });
+
+    // Seed verbose multi-surface Capytorio v7 save, legacy v2 save, pretty-printed procedural config, settings, ghost & stale IDB record
+    const verboseFactory = {
+      version: 7,
+      activeSurfaceId: 'nauvis',
+      mapGen: { seed: 12345 },
+      machines: Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        type: 'belt',
+        gx: i,
+        gz: 0,
+        dir: 1,
+        inputBuffer: {},
+        outputBuffer: {},
+        beltItems: [],
+      })),
+      otherSurfaces: {
+        vulcanus: {
+          version: 7,
+          activeSurfaceId: 'vulcanus',
+          mapGen: { seed: 12345 },
+          machines: [{ id: 1, type: 'belt', gx: 1, gz: 1, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] }],
+          unlockedTechs: ['logistics', 'automation'],
+          pocketItems: { iron_plate: 50 },
+        },
+      },
+      depletions: [],
+      harvestedTrees: [],
+      pocketItems: { iron_plate: 50 },
+      unlockedTechs: ['logistics', 'automation'],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    };
+
+    const statsWithFactory = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 1200,
+      capytorioFactory: verboseFactory,
+    };
+    env.store.set('capy_game_save_v3', JSON.stringify(statsWithFactory));
+    env.store.set('capy_game_save_v2', JSON.stringify({ coins: 50, legacy: true }));
+    env.store.set(
+      'capy_game_procedural_config_v1',
+      JSON.stringify(DEFAULT_PROCEDURAL_GAME_CONFIG, null, 2)
+    );
+    env.store.set('capy_game_settings_v1', JSON.stringify(DEFAULT_CAPY_SETTINGS));
+    env.store.set(
+      'capy_game_yuzu_ghost_v1',
+      JSON.stringify({ version: 1, durationMs: 12340, frameCount: 2, sampleDtMs: 50, recordedAtIso: '2026-12-05T00:00:00Z', data: [0, 0, 0, 0, 0, 0] })
+    );
+    sessionMap.set('capy_game_last_route_v1', '#factory,10,10');
+    idbRecords.set(99, {
+      rev: 99,
+      tabId: 'old_tab',
+      updatedAtMs: 1000,
+      bytes: 200,
+      machineCount: 1,
+      factoryJson: JSON.stringify({ version: 7, machines: [], stale: 'x'.repeat(160) }),
+    });
+
+    const before = await analyzeBrowserSaveStorageAsync();
+    assert.ok(before.totalBytes > 0);
+    assert.equal(before.capytorioBreakdown.present, true);
+    assert.equal(before.capytorioBreakdown.storageMode, 'inline');
+    assert.equal(before.capytorioBreakdown.surfaceCount, 2);
+    assert.equal(before.capytorioBreakdown.totalMachines, 13);
+    assert.ok(before.categories.some((c) => c.id === 'capytorio_factory'));
+    assert.ok(before.categories.some((c) => c.id === 'core_profile'));
+    assert.ok(before.categories.some((c) => c.id === 'procedural_config'));
+    assert.ok(before.categories.some((c) => c.id === 'game_settings'));
+    assert.ok(before.categories.some((c) => c.id === 'yuzu_ghost'));
+    assert.ok(before.categories.some((c) => c.id === 'reclaimable_legacy'));
+    assert.equal(before.optimizationHints.hasLegacySaveKeys, true);
+    assert.equal(before.optimizationHints.hasPrettyProceduralConfig, true);
+    assert.equal(before.optimizationHints.staleIdbRevisionCount, 1);
+    assert.equal(before.optimizationHints.hasCompactableFactoryDefaults, true);
+    assert.ok(before.optimizationHints.totalReclaimableBytes > 500);
+    assert.equal(formatStorageBytes(1536), '1.5 KB');
+
+    // Run non-destructive storage compaction
+    const compacted = await compactBrowserSaveStorageAsync();
+    assert.ok(compacted.bytesReclaimed > 500, `Expected >500 B reclaimed, got ${compacted.bytesReclaimed}`);
+    assert.equal(env.store.has('capy_game_save_v2'), false, 'Legacy v2 save should be removed when v3 exists');
+    assert.equal(idbRecords.size, 0, 'Stale IndexedDB revision should be pruned');
+    assert.equal(env.store.get('capy_game_procedural_config_v1')!.includes('\n'), false, 'Procedural config must be minified');
+
+    const after = await analyzeBrowserSaveStorageAsync();
+    assert.ok(after.totalBytes < before.totalBytes, 'Total storage bytes must decrease after compaction');
+    assert.equal(after.optimizationHints.totalReclaimableBytes, 0);
+    assert.equal(after.capytorioBreakdown.totalMachines, 13, 'Compaction must preserve all machines');
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    if (prevSessionStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).sessionStorage;
+    } else {
+      (globalThis as Record<string, unknown>).sessionStorage = prevSessionStorage;
+    }
+    env.cleanup();
+  }
+});
+
 
 

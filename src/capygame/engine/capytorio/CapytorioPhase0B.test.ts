@@ -106,14 +106,19 @@ test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy
   // Legacy generator+boiler record inside a v6 payload normalizes cleanly to type: 'boiler'
   const serialized = engine.serialize();
   const mutated = structuredClone(serialized);
-  const bRec = mutated.machines.find((m) => m.variantItemId === 'boiler');
+  const bRec = mutated.machines.find((m) => m.type === 'boiler' || m.variantItemId === 'boiler');
   assert.ok(bRec);
-  (bRec as { type: string }).type = 'generator';
+  (bRec as { type: string; variantItemId?: string }).type = 'generator';
+  (bRec as { type: string; variantItemId?: string }).variantItemId = 'boiler';
   const cleaned = sanitizeCapytorioState(mutated);
   assert.ok(cleaned);
-  const fixed = cleaned.machines.find((m: { variantItemId?: string }) => m.variantItemId === 'boiler');
+  const fixed = cleaned.machines.find((m) => m.gx === 6 && m.gz === 4);
   assert.ok(fixed);
   assert.equal(fixed.type, 'boiler', 'Serializer must migrate legacy generator/boiler to boiler archetype');
+  assert.ok(
+    fixed.variantItemId === undefined || fixed.variantItemId === 'boiler',
+    'Migrated boiler should omit default variantItemId or keep boiler'
+  );
 });
 
 test('Phase 0B: CapytorioSurfaceState & CapytorioUniverseManager step active 60 Hz and inactive 5 Hz', () => {

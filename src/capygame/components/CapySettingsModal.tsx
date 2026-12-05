@@ -45,6 +45,7 @@ import { CAPYGAME_BUG_REPORT_URL } from '../engine/TutorialCatalog';
 import { AudioService } from '../services/AudioService';
 import { PwaService } from '../../services/PwaService';
 import { CapySaveSyncPanel } from './CapySaveSyncPanel';
+import { CapyStorageAnalysisPanel } from './CapyStorageAnalysisPanel';
 
 export type SettingsTabId = 'gameplay' | 'capytorio' | 'graphics' | 'world' | 'audio' | 'saves';
 
@@ -1550,6 +1551,8 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
         onChangeSaveJsonDraft={onChangeSaveJsonDraft}
         onApplyImportedSaveBundle={onApplyImportedSaveBundle}
       />
+
+      <CapyStorageAnalysisPanel stats={stats} />
 
       {(isAdvancedMode || pwaStatus.installable || pwaStatus.updateAvailable) && (
         <div

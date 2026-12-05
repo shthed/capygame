@@ -68,14 +68,20 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
   public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
   private workerBgAccumSec = 0;
+  private backgroundCheckpointVersion = 0;
   public readonly upsScheduler = new CapytorioUpsScheduler(CAPYTORIO_FIXED_UPS_TARGET);
-  private readonly bgWorkerBridge = new CapytorioBackgroundSimBridge();
+  private readonly bgWorkerBridge: CapytorioBackgroundSimBridge;
 
   public constructor(
     primaryEngine: CapytorioFactoryEngine,
     primarySurfaceId: CapytorioSurfaceId = 'nauvis',
-    spacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null
+    spacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null,
+    bgWorkerBridge?: CapytorioBackgroundSimBridge
   ) {
+    this.bgWorkerBridge = bgWorkerBridge ?? new CapytorioBackgroundSimBridge();
+    this.bgWorkerBridge.setOnCheckpointsUpdated(() => {
+      this.backgroundCheckpointVersion++;
+    });
     this.spacePlatformEngine = spacePlatformEngine ?? primaryEngine.spacePlatformEngine ?? null;
     if (VALID_PLANET_IDS.has(primarySurfaceId)) {
       this.physicalSurfaceId = primarySurfaceId as CapytorioPlanetId;
@@ -83,6 +89,15 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       this.visitedPlanets.add(primarySurfaceId as CapytorioPlanetId);
     }
     this.registerSurface(primarySurfaceId, primaryEngine, true);
+  }
+
+  public getBackgroundCheckpointVersion(): number {
+    return this.backgroundCheckpointVersion;
+  }
+
+  public async flushWorkerCheckpointsAsync(): Promise<void> {
+    if (this.bgWorkerBridge.getOffloadedCount() <= 0) return;
+    await this.bgWorkerBridge.requestAllSnapshotsAsync();
   }
 
   public getPhysicalSurfaceId(): CapytorioPlanetId {
@@ -195,15 +210,78 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     );
   }
 
+  /**
+   * Hydrates a worker-produced snapshot back onto a main-thread engine while preserving
+   * player-shared state (pocket inventory, unlocked techs, triggers, visited planets,
+   * sandbox flags) and guarding against overwriting edits made after switching back.
+   */
+  private applyWorkerStatePreservingSharedPlayerState(
+    entry: SurfaceEntry,
+    workerState: CapytorioSerializedState,
+    expectedTopologyRev?: number
+  ): void {
+    const target = entry.engine;
+    if (expectedTopologyRev !== undefined && target.topologyRevision !== expectedTopologyRev) {
+      return;
+    }
+    const savedPocket = target.exportPocketItemsSnapshot();
+    const savedTechs = new Set(target.unlockedTechs);
+    const savedTriggers: Record<string, number> = { ...target.triggerProgress };
+    const savedVisited = new Set(this.visitedPlanets);
+    for (const pid of target.visitedPlanets) savedVisited.add(pid);
+    const savedFreeBuild = target.freeBuildMode;
+    const savedBeltSpill = target.beltEndSpillEnabled;
+    const savedPeaceful = target.peacefulSausageDogs;
+
+    const prevPlanet = getActiveCapytorioPlanet();
+    const prevMapGen = getActiveCapytorioMapGen();
+    const switchedKernel = VALID_PLANET_IDS.has(entry.surfaceId);
+    try {
+      if (switchedKernel) {
+        setActiveCapytorioMapGen(workerState.mapGen, entry.surfaceId as CapytorioPlanetId);
+      }
+      target.hydrate(workerState);
+    } finally {
+      if (switchedKernel && entry.surfaceId !== this.activeSurfaceId) {
+        setActiveCapytorioMapGen(prevMapGen, prevPlanet);
+      }
+    }
+
+    // Restore player-owned pocket inventory & union shared research/progress
+    target.replacePocketItems(savedPocket);
+    for (const techId of savedTechs) {
+      target.unlockedTechs.add(techId);
+    }
+    for (const [k, v] of Object.entries(savedTriggers)) {
+      target.triggerProgress[k] = Math.max(target.triggerProgress[k] ?? 0, v);
+    }
+    for (const pid of savedVisited) {
+      if (VALID_PLANET_IDS.has(pid)) {
+        target.visitedPlanets.add(pid);
+        this.visitedPlanets.add(pid);
+      }
+    }
+    target.freeBuildMode = savedFreeBuild;
+    target.beltEndSpillEnabled = savedBeltSpill;
+    target.setPeacefulSausageDogs(savedPeaceful);
+  }
+
   /** Pulls every worker-hosted surface back onto its authoritative main-thread engine. */
   private recallOffloadedSurfaces(): void {
     for (let i = 0; i < this.surfaceList.length; i++) {
       const entry = this.surfaceList[i];
       if (!this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) continue;
       const surfaceId = entry.surfaceId;
+      const cached = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
+      if (cached && cached.lastSteppedSimSec >= entry.lastSteppedSimSec) {
+        this.applyWorkerStatePreservingSharedPlayerState(entry, cached.state);
+        entry.lastSteppedSimSec = cached.lastSteppedSimSec;
+      }
+      const revAfterSync = entry.engine.topologyRevision;
       void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
         if (workerState && this.surfaces.get(surfaceId) === entry) {
-          entry.engine.hydrate(workerState);
+          this.applyWorkerStatePreservingSharedPlayerState(entry, workerState, revAfterSync);
+          entry.lastSteppedSimSec = Math.max(entry.lastSteppedSimSec, this.universeSimSec);
         }
       });
     }
@@ -357,6 +435,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       for (const pid of this.visitedPlanets) {
         target.visitedPlanets.add(pid);
       }
+      target.addCompletedMilestones(sourceEngine.getCompletedMilestones());
       target.freeBuildMode = sourceEngine.freeBuildMode;
     }
   }
@@ -373,9 +452,16 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+      const cached = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
+      if (cached && cached.lastSteppedSimSec >= nextEntry.lastSteppedSimSec) {
+        this.applyWorkerStatePreservingSharedPlayerState(nextEntry, cached.state);
+        nextEntry.lastSteppedSimSec = cached.lastSteppedSimSec;
+      }
+      const revAfterSync = nextEntry.engine.topologyRevision;
       void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
         if (workerState && this.surfaces.get(surfaceId) === nextEntry) {
-          nextEntry.engine.hydrate(workerState);
+          this.applyWorkerStatePreservingSharedPlayerState(nextEntry, workerState, revAfterSync);
+          nextEntry.lastSteppedSimSec = Math.max(nextEntry.lastSteppedSimSec, this.universeSimSec);
         }
       });
     }
@@ -393,7 +479,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       const workerState = await this.bgWorkerBridge.extractSurfaceAsync(surfaceId);
       if (workerState && this.surfaces.get(surfaceId) === nextEntry) {
-        nextEntry.engine.hydrate(workerState);
+        this.applyWorkerStatePreservingSharedPlayerState(nextEntry, workerState);
+        nextEntry.lastSteppedSimSec = Math.max(nextEntry.lastSteppedSimSec, this.universeSimSec);
       }
     }
     if (prevEntry) {
@@ -617,9 +704,36 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
     }
 
-    const rootEngine = this.surfaces.get(rootSurfaceId)?.engine ?? this.getActiveEngine();
-    const root = rootEngine.serialize();
+    const serializeEntryPreferringWorker = (
+      surfaceId: CapytorioSurfaceId,
+      entry: SurfaceEntry | undefined
+    ): CapytorioSerializedState => {
+      if (entry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+        const cp = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
+        if (cp && cp.lastSteppedSimSec >= entry.lastSteppedSimSec) {
+          return { ...cp.state, activeSurfaceId: surfaceId };
+        }
+      }
+      return (entry?.engine ?? this.getActiveEngine()).serialize();
+    };
+
+    const rootEntry = this.surfaces.get(rootSurfaceId);
+    const rootEngine = rootEntry?.engine ?? this.getActiveEngine();
+    const root = serializeEntryPreferringWorker(rootSurfaceId, rootEntry);
     root.activeSurfaceId = rootSurfaceId;
+    // Always preserve authoritative player pocket & shared research from the main-thread physical engine
+    if (rootEntry && this.bgWorkerBridge.isSurfaceOffloaded(rootSurfaceId)) {
+      const mainRootSnap = rootEngine.serialize();
+      root.pocketItems = mainRootSnap.pocketItems;
+      root.unlockedTechs = mainRootSnap.unlockedTechs;
+      root.triggerProgress = mainRootSnap.triggerProgress;
+      root.techDelivered = mainRootSnap.techDelivered;
+      root.activeTechId = mainRootSnap.activeTechId;
+      root.completedMilestones = mainRootSnap.completedMilestones;
+      root.blueprintLibrary = mainRootSnap.blueprintLibrary;
+      root.recentTools = mainRootSnap.recentTools;
+      root.equipmentGrid = mainRootSnap.equipmentGrid;
+    }
 
     const resolvedPhysical: CapytorioPlanetId = VALID_PLANET_IDS.has(rootSurfaceId)
       ? (rootSurfaceId as CapytorioPlanetId)
@@ -640,7 +754,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     let otherCount = 0;
     for (const [surfaceId, entry] of this.surfaces.entries()) {
       if (surfaceId === rootSurfaceId) continue;
-      const child = entry.engine.serialize();
+      const child = serializeEntryPreferringWorker(surfaceId, entry);
       child.activeSurfaceId = surfaceId;
       delete child.otherSurfaces;
       delete child.spacePlatforms;
@@ -648,6 +762,16 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       delete child.physicalSurfaceId;
       delete child.viewedSurfaceId;
       delete child.remoteViewActive;
+      // Deduplicate player-global state owned by the physical root surface (synced on hydrate)
+      child.unlockedTechs = [];
+      child.pocketItems = {};
+      child.techDelivered = {};
+      child.activeTechId = null;
+      delete child.completedMilestones;
+      delete child.blueprintLibrary;
+      delete child.recentTools;
+      delete child.equipmentGrid;
+      delete child.triggerProgress;
       otherSurfaces[surfaceId] = child;
       otherCount++;
     }
