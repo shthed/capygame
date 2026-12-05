@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="assets/icon-512.png" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Capytorio" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Capytorio</title>
+    <link rel="canonical" href="https://capyboop.com/" />
+    <meta name="robots" content="index, follow" />
+    <meta
+      name="description"
+      content="Play Capytorio free in your browser: build 3D conveyor factories, automate trains and power grids, explore a capybara island, and zoom across 65 cosmic scales."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Capytorio" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Capytorio" />
+    <meta
+      property="og:description"
+      content="Play Capytorio free in your browser: build 3D conveyor factories, automate trains and power grids, explore a capybara island, and zoom across 65 cosmic scales."
+    />
+    <meta property="og:url" content="https://capyboop.com/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Capytorio" />
+    <meta
+      name="twitter:description"
+      content="Play Capytorio free in your browser: build 3D conveyor factories, automate trains and power grids, explore a capybara island, and zoom across 65 cosmic scales."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://capyboop.com/#organization",
+            "name": "CapyBoop Games",
+            "url": "https://capyboop.com/",
+            "sameAs": [
+              "https://capyboop.com/",
+              "https://capypaint.com/",
+              "https://github.com/capyboop/capygame",
+              "https://github.com/capyboop/paint"
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://capyboop.com/#website",
+            "name": "Capytorio",
+            "alternateName": "CapyGame",
+            "url": "https://capyboop.com/",
+            "inLanguage": "en",
+            "publisher": {
+              "@id": "https://capyboop.com/#organization"
+            }
+          },
+          {
+            "@type": ["VideoGame", "WebApplication"],
+            "@id": "https://capyboop.com/#app",
+            "name": "Capytorio",
+            "alternateName": "CapyGame",
+            "url": "https://capyboop.com/",
+            "description": "Play Capytorio free in your browser: build 3D conveyor factories, automate trains and power grids, explore a capybara island, and zoom across 65 cosmic scales.",
+            "applicationCategory": "GameApplication",
+            "genre": ["Factory Automation", "Simulation", "Sandbox", "Casual"],
+            "operatingSystem": "Web, Android",
+            "browserRequirements": "Requires JavaScript and WebGL2",
+            "inLanguage": "en",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "publisher": {
+              "@id": "https://capyboop.com/#organization"
+            }
+          }
+        ]
+      }
+    </script>
+    <script type="module" crossorigin src="./assets/index-Cc_Ax1tw.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/vendor-react-B46pHuAb.js">
+    <link rel="modulepreload" crossorigin href="./assets/capy-shared-core-BJRh6mf7.js">
+    <link rel="modulepreload" crossorigin href="./assets/capy-focus-guard-BjbjaN9e.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-BG3vIaAe.css">
+  </head>
+  <body class="bg-black text-slate-100 overflow-hidden select-none">
+    <div id="root"></div>
+    <noscript>
+      <main style="max-width:680px;margin:0 auto;padding:2rem 1.25rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#e2e8f0;background:#020617;">
+        <h1 style="color:#fbbf24;margin-top:0;">Capytorio — Free 3D Browser Factory Automation &amp; Capybara Sandbox</h1>
+        <p>
+          Capytorio by CapyBoop Games is a free, ad-free 3D browser and Android game featuring three standalone modes:
+          Capytorio 3D conveyor factory automation, Forest Games on a capybara sanctuary island, and
+          Infinite Zoom across 65 orders of cosmic-to-quantum scale. Enable JavaScript and WebGL2 to play.
+        </p>
+        <p>
+          <a href="./privacy.html" style="color:#38bdf8;">Privacy Policy</a>
+          &bull;
+          <a href="./terms.html" style="color:#38bdf8;">Terms of Service</a>
+          &bull;
+          <a href="https://capypaint.com/" style="color:#38bdf8;">Play Capy Paint</a>
+        </p>
+      </main>
+    </noscript>
+    <script>
+      (function () {
+        try {
+          sessionStorage.removeItem('warmup_start_time');
+          sessionStorage.removeItem('warmup_last_reload_time');
+          sessionStorage.removeItem('warmup_failed_sent');
+        } catch (err) {}
+        var bootBeaconSent = false;
+        function reportAnonymousBootError(kind) {
+          if (bootBeaconSent) return;
+          bootBeaconSent = true;
+          try {
+            var host = (window.location && window.location.hostname || '').toLowerCase();
+            if (host !== 'capyboop.com' && host !== 'www.capyboop.com') return;
+            if (navigator.webdriver || navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return;
+            var rawSettings = localStorage.getItem('capy_game_settings_v1');
+            if (rawSettings && JSON.parse(rawSettings).anonymousAnalyticsEnabled === false) return;
+            if (typeof navigator.sendBeacon !== 'function') return;
+            var payload = JSON.stringify({
+              appVersion: 'boot',
+              platform: 'web',
+              sessionNonce: '00000000boot',
+              viewportBucket: window.innerWidth <= 640 ? 'mobile_portrait' : 'desktop',
+              events: [{ name: 'boot_error', contextPrimary: String(kind || 'boot_fail').slice(0, 32) }],
+            });
+            navigator.sendBeacon('/api/analytics', new Blob([payload], { type: 'text/plain' }));
+          } catch (err) {}
+        }
+        function renderBootError(title, detail) {
+          if (window.__capyBooted) return;
+          reportAnonymousBootError(title === 'Startup Promise Rejected' ? 'unhandled_rejection' : 'script_error');
+          var root = document.getElementById('root');
+          if (!root) return;
+          while (root.firstChild) {
+            root.removeChild(root.firstChild);
+          }
+
+          var overlay = document.createElement('div');
+          overlay.setAttribute('data-testid', 'boot-error-fallback');
+          overlay.setAttribute('role', 'alert');
+          overlay.style.cssText =
+            'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#020617;color:#f8fafc;padding:16px;font-family:system-ui,-apple-system,sans-serif;z-index:9999;user-select:text;-webkit-user-select:text;';
+
+          var card = document.createElement('div');
+          card.style.cssText =
+            'max-width:420px;width:100%;background:#0f172a;border:1px solid rgba(244,63,94,0.4);border-radius:20px;padding:24px;box-shadow:0 20px 40px rgba(0,0,0,0.6);';
+
+          var kicker = document.createElement('div');
+          kicker.style.cssText =
+            'font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#fb7185;margin-bottom:4px;';
+          kicker.textContent = 'Startup Diagnostic';
+
+          var heading = document.createElement('h1');
+          heading.style.cssText = 'font-size:18px;font-weight:900;margin:0 0 10px 0;color:#ffffff;';
+          heading.textContent = String(title || 'Application Failed to Start');
+
+          var body = document.createElement('p');
+          body.style.cssText = 'font-size:13px;line-height:1.5;color:#cbd5e1;margin:0 0 14px 0;';
+          body.textContent =
+            'CapyGame encountered an error while loading application scripts on your device. Try reloading or clearing cached offline data.';
+
+          var detailText = String(detail || 'Unknown startup error');
+          var pre = document.createElement('pre');
+          pre.style.cssText =
+            'font-size:11px;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:10px;color:#fda4af;white-space:pre-wrap;word-break:break-word;max-height:140px;overflow:auto;margin:0 0 16px 0;user-select:text;-webkit-user-select:text;cursor:text;';
+          pre.textContent = detailText;
+
+          var actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+
+          var copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.setAttribute('data-testid', 'boot-error-copy-btn');
+          copyBtn.style.cssText =
+            'padding:10px 16px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-weight:700;font-size:12px;cursor:pointer;';
+          copyBtn.textContent = 'Copy Error Details';
+          copyBtn.addEventListener('click', function () {
+            var fullText = heading.textContent + '\n\n' + detailText;
+            var markCopied = function () {
+              copyBtn.textContent = 'Copied Error Details';
+              setTimeout(function () {
+                copyBtn.textContent = 'Copy Error Details';
+              }, 2000);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(fullText).then(markCopied).catch(function () {
+                try {
+                  var ta = document.createElement('textarea');
+                  ta.value = fullText;
+                  ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;';
+                  document.body.appendChild(ta);
+                  ta.focus();
+                  ta.select();
+                  document.execCommand('copy');
+                  document.body.removeChild(ta);
+                  markCopied();
+                } catch (err) {}
+              });
+            } else {
+              try {
+                var ta = document.createElement('textarea');
+                ta.value = fullText;
+                ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                markCopied();
+              } catch (err) {}
+            }
+          });
+
+          var reloadBtn = document.createElement('button');
+          reloadBtn.type = 'button';
+          reloadBtn.style.cssText =
+            'padding:11px 16px;border-radius:12px;border:none;background:#10b981;color:#020617;font-weight:800;font-size:13px;cursor:pointer;';
+          reloadBtn.textContent = 'Reload Application';
+          reloadBtn.addEventListener('click', function () {
+            window.location.reload();
+          });
+
+          actions.appendChild(copyBtn);
+          actions.appendChild(reloadBtn);
+          card.appendChild(kicker);
+          card.appendChild(heading);
+          card.appendChild(body);
+          card.appendChild(pre);
+          card.appendChild(actions);
+          overlay.appendChild(card);
+          root.appendChild(overlay);
+        }
+        function shouldAutoRetryBoot(msg) {
+          if (!msg) return false;
+          var lower = String(msg).toLowerCase();
+          if (
+            lower.indexOf('dynamically imported module') !== -1 ||
+            lower.indexOf('module script failed') !== -1 ||
+            lower.indexOf('outdated optimize dep') !== -1 ||
+            lower.indexOf('failed to fetch') !== -1
+          ) {
+            try {
+              if (!sessionStorage.getItem('__capy_cold_boot_retry')) {
+                sessionStorage.setItem('__capy_cold_boot_retry', '1');
+                setTimeout(function () {
+                  window.location.reload();
+                }, 400);
+                return true;
+              }
+            } catch (err) {}
+          }
+          return false;
+        }
+        window.addEventListener('error', function (e) {
+          if (!window.__capyBooted && e && e.message) {
+            if (shouldAutoRetryBoot(e.message)) return;
+            renderBootError('Application Failed to Start', e.message);
+          }
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          if (!window.__capyBooted && e && e.reason) {
+            var msg = e.reason.message || String(e.reason);
+            if (shouldAutoRetryBoot(msg)) return;
+            renderBootError('Startup Promise Rejected', msg);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
+

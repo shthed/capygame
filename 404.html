@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'sha256-aYuwZ9uubF8VRepghm513cB5tnXzwnbz4SO1N2Gcf9c='; script-src-attr 'none'; style-src 'unsafe-inline'; base-uri 'self'; form-action 'none'; object-src 'none';"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, follow" />
+  <title>CapyGame — Preview Redirect</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #020617;
+      --card: #0f172a;
+      --text: #f1f5f9;
+      --muted: #cbd5e1;
+      --accent: #10b981;
+      --accent-hover: #34d399;
+      --accent-text: #020617;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --warn-border: rgba(251, 191, 36, 0.42);
+      --warn-text: #fcd34d;
+      --border: rgba(148, 163, 184, 0.22);
+      --btn-bg: #1e293b;
+      --btn-hover: #334155;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.25rem;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      box-sizing: border-box;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--warn-border);
+      border-radius: 24px;
+      padding: 1.75rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      text-align: left;
+    }
+    .eyebrow-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.5rem;
+    }
+    .eyebrow {
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--warn-text);
+    }
+    .badge {
+      display: none;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+      font-size: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+    .badge.visible {
+      display: inline-block;
+    }
+    h1 {
+      margin: 0 0 0.65rem;
+      font-size: 1.3rem;
+      line-height: 1.25;
+      color: #ffffff;
+    }
+    p {
+      margin: 0 0 1.25rem;
+      font-size: 0.92rem;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .links {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    a.btn {
+      display: block;
+      text-align: center;
+      padding: 0.8rem 1rem;
+      border-radius: 12px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.9rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--btn-bg);
+    }
+    a.btn:hover {
+      background: var(--btn-hover);
+    }
+    a.btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+      font-weight: 800;
+    }
+    a.btn.primary:hover {
+      background: var(--accent-hover);
+    }
+  </style>
+</head>
+<body>
+  <main class="card" id="content" role="alert">
+    <div class="eyebrow-row">
+      <span class="eyebrow" id="eyebrow">CapyGame Navigation</span>
+      <span class="badge" id="pr-badge"></span>
+    </div>
+    <h1 id="heading">404 — Page Not Found</h1>
+    <p id="message">This CapyGame preview or page could not be found.</p>
+    <div class="links">
+      <a class="btn primary" id="main-link" href="./">Go to CapyGame (Main Release)</a>
+      <a class="btn" id="beta-link" href="./beta/">Open Beta Channel</a>
+    </div>
+  </main>
+  <script>
+    (function () {
+      var pathname = window.location.pathname || '/';
+      var hash = window.location.hash || '';
+      var match = pathname.match(/^(.*)\/(pull|alpha|PR)(?:\/+([^/]+)(?:\/.*)?)?\/?$/i);
+
+      var basePath = '/';
+      if (match) {
+        basePath = (match[1] || '') + '/';
+      } else {
+        var repoMatch = pathname.match(/^(\/capygame)(?:\/|$)/i);
+        basePath = repoMatch ? repoMatch[1] + '/' : '/';
+      }
+
+      var mainLink = document.getElementById('main-link');
+      var betaLink = document.getElementById('beta-link');
+      var eyebrow = document.getElementById('eyebrow');
+      var badge = document.getElementById('pr-badge');
+      var heading = document.getElementById('heading');
+      var msg = document.getElementById('message');
+
+      if (betaLink) {
+        betaLink.setAttribute('href', basePath + 'beta/' + hash);
+      }
+
+      if (match) {
+        var rawId = match[3] ? match[3].trim() : '';
+        var isNumericPr = /^\d+$/.test(rawId);
+        var label = isNumericPr ? 'PR #' + rawId : rawId ? 'Preview ' + rawId : 'Preview';
+        var target =
+          basePath +
+          (rawId ? '?merged_preview=' + encodeURIComponent(rawId) : '') +
+          hash;
+
+        if (eyebrow) eyebrow.textContent = 'Preview Ended';
+        if (badge) {
+          badge.textContent = isNumericPr ? 'PR #' + rawId : 'PREVIEW';
+          badge.className = 'badge visible';
+        }
+        if (heading) {
+          heading.textContent = label + ' Merged or Closed';
+        }
+        if (mainLink) {
+          mainLink.textContent = 'Go to Main Release Now';
+          mainLink.setAttribute('href', target);
+        }
+
+        var remainingSec = 3;
+        var updateCountdown = function () {
+          if (!msg) return;
+          msg.textContent =
+            label +
+            ' preview is no longer deployed (it was likely merged into main). Redirecting you back to the main release in ' +
+            remainingSec +
+            's...';
+        };
+        updateCountdown();
+
+        var tickTimer = window.setInterval(function () {
+          remainingSec -= 1;
+          if (remainingSec <= 0) {
+            window.clearInterval(tickTimer);
+            if (msg) {
+              msg.textContent =
+                label + ' preview is no longer deployed. Redirecting to the main release...';
+            }
+            window.location.replace(target);
+          } else {
+            updateCountdown();
+          }
+        }, 1000);
+      } else if (mainLink) {
+        mainLink.setAttribute('href', basePath + hash);
+      }
+    })();
+  </script>
+</body>
+</html>
