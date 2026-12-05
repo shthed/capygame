@@ -193,6 +193,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private machinesPlaced: number = 0;
   private oreHandMined: number = 0;
   private snapshotEmitTimer: number = 0;
+  private observedRedDelivered: boolean = false;
+  private observedGreenDelivered: boolean = false;
+  private observedMilitaryDelivered: boolean = false;
+  private lastVerifyUnlockedCount: number = 0;
+  private lastVerifyTechProgress: number = 0;
 
   // Step undo stack
   private executedSteps: ExecutedStepRecord[] = [];
@@ -231,6 +236,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.actionIndex = 0;
     this.labAnchors = [];
     this.labMilitaryPort = null;
+    this.observedRedDelivered = false;
+    this.observedGreenDelivered = false;
+    this.observedMilitaryDelivered = false;
+    const initUi = this.engine.getUiSnapshot();
+    this.lastVerifyUnlockedCount = initUi.unlockedTechs.length;
+    this.lastVerifyTechProgress = initUi.activeTechProgress;
     this.clearWalk();
 
     this.engine.sausageDogSystem?.setAutopilotTutorialActive(true);
@@ -410,10 +421,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private tryQueueNextMilitaryPrereqIfIdle(): boolean {
     if (!this.autoQueuePrereqsRequested) return false;
-    if (this.engine.activeTechId !== null) return false;
+    const uiSnap = this.engine.getUiSnapshot();
+    const unlockedSet = new Set(uiSnap.unlockedTechs);
+    // If one of the Military prerequisites is already actively researching, let it finish!
+    if (
+      uiSnap.activeTechId !== null &&
+      MILITARY_SCIENCE_PREREQ_TECHS.includes(uiSnap.activeTechId) &&
+      !unlockedSet.has(uiSnap.activeTechId)
+    ) {
+      return false;
+    }
     for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
       const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
-      if (!this.engine.unlockedTechs.has(tid) && this.engine.isTechAvailable(tid)) {
+      if (!unlockedSet.has(tid) && this.engine.isTechAvailable(tid)) {
         if (this.engine.selectActiveTech(tid)) {
           return true;
         }
@@ -536,8 +556,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.activeBeltSession = null;
     let changed = 0;
     while (this.engine.getUndoCount() > rec.historyCountBefore) {
-      const res = this.engine.undo();
-      if (!res) break;
+      const res = this.engine.undoLastAction();
+      if (!res || !res.ok) break;
       changed++;
     }
     this.phaseIndex = rec.phaseIndex;
@@ -640,17 +660,17 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     const heroTile = this.getHeroGridTile();
     const stand =
-      findNearestWalkableHeroTile(this.engine, { gx: targetGx, gz: targetGz }, 8) ?? {
+      findNearestWalkableHeroTile(this.engine, targetGx, targetGz, 0, 0, 8) ?? {
         gx: targetGx,
         gz: targetGz,
       };
-    if (hasClearHeroLineOfSight(this.engine, heroTile, stand)) {
+    if (hasClearHeroLineOfSight(this.engine, heroTile.gx, heroTile.gz, stand.gx, stand.gz, 0.42)) {
       this.walkWaypoints = [stand];
       this.walkWaypointIdx = 0;
       this.walkGoalTile = stand;
       return false;
     }
-    const path = routeWalkableHeroPath(this.engine, heroTile, stand, 1800);
+    const path = routeWalkableHeroPath(this.engine, heroTile, stand, 1, 1800);
     this.walkWaypoints = path && path.length > 0 ? path : [stand];
     this.walkWaypointIdx = 0;
     this.walkGoalTile = stand;
@@ -685,7 +705,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.actionThought;
 
     const isComplexStep =
-      act.kind === 'belt_drag' ||
+      act.kind === 'drag_belt_line' ||
       (act.kind === 'place_machine' &&
         (isComplexTutorialMachineType(act.machineType) ||
           (act.toolId !== undefined && isComplexTutorialMachineType(act.toolId))));
@@ -698,10 +718,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       }
     }
 
-    if (act.kind === 'belt_drag') {
+    if (act.kind === 'drag_belt_line') {
       this.engine.beginHistoryBatch(`Tutorial: ${act.label}`);
-      for (let i = 0; i < act.tunnels.length; i++) {
-        const t = act.tunnels[i];
+      const tunnels = act.tunnels ?? [];
+      for (let i = 0; i < tunnels.length; i++) {
+        const t = tunnels[i];
         this.tunnelEntryMap.set(tileKey(t.entry.gx, t.entry.gz), t);
         this.tunnelExitSet.add(tileKey(t.exit.gx, t.exit.gz));
       }
@@ -711,7 +732,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     } else if (act.kind === 'place_machine') {
       this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
     } else if (act.kind === 'adopt_existing') {
-      this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'view' };
+      this.targetBeacon = { gx: act.targetTile.gx, gz: act.targetTile.gz, kind: 'view' };
     } else if (act.kind === 'verify_science_labs') {
       const lab = act.labAnchors[0];
       if (lab) this.targetBeacon = { gx: lab.gx, gz: lab.gz, kind: 'view' };
@@ -730,7 +751,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const finished = this.currentAction();
     if (
       finished &&
-      (finished.kind === 'place_machine' || finished.kind === 'belt_drag') &&
+      (finished.kind === 'place_machine' || finished.kind === 'drag_belt_line') &&
       this.engine.getUndoCount() > this.currentActionHistoryStart
     ) {
       this.executedSteps.push({
@@ -802,19 +823,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.machinesFromUfo += taken;
       }
     }
-    // Also draw finished supplies from existing Starter Factory chests (leaving at least a small buffer)
-    const machines = this.engine.getMachines();
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
-      if (!isCapytorioStorageChest(m.type, m.variantItemId)) continue;
+    // Also draw surplus supplies from existing Starter Factory chests (leaving a small buffer so the Starter Mall keeps running)
+    for (const m of this.engine.machines.values()) {
+      if (!isCapytorioStorageChest(m)) continue;
       for (let j = 0; j < priorityItems.length; j++) {
         const id = priorityItems[j];
         const avail = m.outputBuffer[id] ?? 0;
-        if (avail > 0 && this.engine.getPocketItemCount(id) < 40) {
-          const take = Math.min(avail, 20);
+        const keepBuffer =
+          id === 'iron_gear_wheel' || id === 'transport_belt' || id === 'inserter' ? 4 : 2;
+        if (avail > keepBuffer && this.engine.getPocketItemCount(id) < 32) {
+          const take = Math.min(avail - keepBuffer, 16);
           m.outputBuffer[id] = avail - take;
           if (m.outputBuffer[id]! <= 0) delete m.outputBuffer[id];
-          this.engine.addPocketItems(id, take);
+          this.engine.addPocketItem(id, take);
           gained += take;
         }
       }
@@ -908,7 +929,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
 
     // 3. Acquire missing raw material (from existing furnaces/chests, tree chop, or hand-mine)
-    return this.stepAcquireRaw(res.missingRaw, res.shortfall);
+    this.stepAcquireRaw(res.missingRaw, res.shortfall);
+    return this.engine.getPocketItemCount(targetItem) >= needCount;
   }
 
   private findNearestResourceTile(resource: StarterResourceType, maxRadius: number = 140): GridCoord | null {
@@ -986,13 +1008,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           }
         }
       }
-      // Pull from any belt carrying plates if chests/furnaces are mid-cycle
+      // Pull at most excess items from belts so Starter Mall lanes never run completely dry
       for (const m of this.engine.machines.values()) {
         if (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel') continue;
-        for (let bi = m.beltItems.length - 1; bi >= 0; bi--) {
+        if (m.beltItems.length <= 1) continue;
+        for (let bi = m.beltItems.length - 1; bi >= 1; bi--) {
           if (m.beltItems[bi].item === rawItem) {
             m.beltItems.splice(bi, 1);
-            this.engine.addPocketItems(rawItem, 1);
+            this.engine.addPocketItem(rawItem, 1);
             if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
               this.activeRawBatchTarget = null;
               return true;
@@ -1051,7 +1074,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       existing.gz === act.gz
     ) {
       if (act.recipeId && existing.type === 'assembler' && existing.recipeId !== act.recipeId) {
-        this.engine.setMachineRecipe(act.gx, act.gz, act.recipeId);
+        this.engine.setAssemblerRecipeAt(act.gx, act.gz, act.recipeId);
       }
       this.advanceAction();
       return;
@@ -1078,20 +1101,17 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
 
     const placed = this.engine.placeMachine(
-      act.machineType,
+      toolId,
       act.gx,
       act.gz,
       act.dir,
-      toolId,
-      {
-        recipeId: act.recipeId,
-        flipped: act.flipped,
-      }
+      act.recipeId,
+      act.flipped
     );
 
-    if (placed) {
-      if (act.recipeId && placed.type === 'assembler') {
-        this.engine.setMachineRecipe(act.gx, act.gz, act.recipeId);
+    if (placed.ok) {
+      if (act.recipeId && placed.machine?.type === 'assembler') {
+        this.engine.setAssemblerRecipeAt(act.gx, act.gz, act.recipeId);
       }
       this.machinesPlaced++;
       this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
@@ -1100,17 +1120,18 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    // If placement failed due to an unexpected obstacle, skip cleanly rather than stalling forever
+    // If pocket item ran out mid-step, retry crafting rather than skipping the machine
+    if (!this.engine.freeBuildMode && this.engine.getPocketItemCount(toolId) < 1) {
+      return;
+    }
+    // If placement failed due to an unexpected terrain/machine obstacle, skip cleanly rather than stalling forever
     this.advanceAction();
   }
 
   private tickDragBeltLine(act: PlannedBeltDrag): void {
     const path = act.path;
     if (this.dragCursorIdx >= path.length) {
-      if (this.activeBeltSession) {
-        this.engine.endSmartBeltDrag(this.activeBeltSession);
-        this.activeBeltSession = null;
-      }
+      this.activeBeltSession = null;
       this.advanceAction();
       return;
     }
@@ -1126,10 +1147,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       if (!this.ensureWalkNear(tunnelPair.entry.gx, tunnelPair.entry.gz, PLACE_REACH_TILES)) return;
       if (this.actionCooldown > 0) return;
 
-      if (this.activeBeltSession) {
-        this.engine.endSmartBeltDrag(this.activeBeltSession);
-        this.activeBeltSession = null;
-      }
+      this.activeBeltSession = null;
       if (this.engine.hasTreeAt(tunnelPair.entry.gx, tunnelPair.entry.gz)) {
         this.engine.harvestTreeAt(tunnelPair.entry.gx, tunnelPair.entry.gz);
       }
@@ -1137,26 +1155,22 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.engine.harvestTreeAt(tunnelPair.exit.gx, tunnelPair.exit.gz);
       }
       const pEntry = this.engine.placeMachine(
-        'tunnel',
+        'underground_belt',
         tunnelPair.entry.gx,
         tunnelPair.entry.gz,
-        tunnelPair.dir,
-        'underground_belt',
-        { tunnelRole: 'entry' }
+        tunnelPair.dir
       );
       const pExit = this.engine.placeMachine(
-        'tunnel',
+        'underground_belt',
         tunnelPair.exit.gx,
         tunnelPair.exit.gz,
-        tunnelPair.dir,
-        'underground_belt',
-        { tunnelRole: 'exit' }
+        tunnelPair.dir
       );
-      if (pEntry) {
+      if (pEntry.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(tunnelPair.entry.gx, tunnelPair.entry.gz, 'tunnel');
       }
-      if (pExit) {
+      if (pExit.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(tunnelPair.exit.gx, tunnelPair.exit.gz, 'tunnel');
       }
@@ -1197,7 +1211,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.engine.harvestTreeAt(cur.gx, cur.gz);
     }
 
-    let tileDir: CapytorioDirection = act.finalDir;
+    let tileDir: CapytorioDirection = act.finalDirOverride ?? 1;
     if (this.dragCursorIdx + 1 < path.length) {
       const nxt = path[this.dragCursorIdx + 1];
       const dx = nxt.gx - cur.gx;
@@ -1213,13 +1227,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       existing.dir = tileDir;
     } else if (!existing) {
       const placed = this.engine.placeMachine(
-        'belt',
+        'transport_belt',
         cur.gx,
         cur.gz,
-        tileDir,
-        'transport_belt'
+        tileDir
       );
-      if (placed) {
+      if (placed.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(cur.gx, cur.gz, 'belt');
       } else if (this.dragCursorIdx + 1 < path.length) {
@@ -1230,11 +1243,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           cur,
           goal,
           new Set<string>(),
-          { maxExpansions: 2500, searchPadding: 18, allowTunnelUnderBlocked: true }
+          true,
+          2500,
+          4
         );
         if (rerouted && rerouted.path.length > 0) {
           act.path = [...path.slice(0, this.dragCursorIdx), ...rerouted.path];
-          act.tunnels = [...act.tunnels, ...rerouted.tunnels];
+          act.tunnels = [...(act.tunnels ?? []), ...rerouted.tunnels];
           for (let ti = 0; ti < rerouted.tunnels.length; ti++) {
             const tp = rerouted.tunnels[ti];
             this.tunnelEntryMap.set(tileKey(tp.entry.gx, tp.entry.gz), tp);
@@ -1253,22 +1268,40 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.verifyElapsed += effDt;
     const tel = this.computeScienceTelemetry();
 
+    // Active research consumes Red (and Green/Military) packs immediately upon arrival in powered Labs:
+    // detect both buffered packs AND active research consumption so Labs never look "empty" while working!
+    const uiSnap = this.engine.getUiSnapshot();
+    const researchAdvanced =
+      tel.poweredLabs > 0 &&
+      (uiSnap.unlockedTechs.length > this.lastVerifyUnlockedCount ||
+        uiSnap.activeTechProgress > this.lastVerifyTechProgress + 1e-4);
+    this.lastVerifyUnlockedCount = uiSnap.unlockedTechs.length;
+    this.lastVerifyTechProgress = uiSnap.activeTechProgress;
+
+    if (tel.redInLabs > 0 || researchAdvanced) this.observedRedDelivered = true;
+    if (tel.greenInLabs > 0) this.observedGreenDelivered = true;
+    if (tel.militaryInLabs > 0) this.observedMilitaryDelivered = true;
+
+    const redOk = tel.redInLabs > 0 || this.observedRedDelivered;
+    const greenOk = tel.greenInLabs > 0 || this.observedGreenDelivered;
+    const milOk = tel.militaryInLabs > 0 || this.observedMilitaryDelivered;
+
     const allReady =
       act.stage === 'red_green'
-        ? tel.redInLabs > 0 && tel.greenInLabs > 0
-        : tel.redInLabs > 0 && tel.greenInLabs > 0 && tel.militaryInLabs > 0;
+        ? redOk && greenOk
+        : redOk && greenOk && milOk;
 
     if (allReady) {
       this.actionDetail =
         act.stage === 'red_green'
-          ? `Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) Science flowing into ${tel.poweredLabs} Labs!`
-          : `All 3 Science Packs online in ${tel.poweredLabs} Labs (Red ${tel.redInLabs} · Green ${tel.greenInLabs} · Military ${tel.militaryInLabs})!`;
+          ? `Red & Green Science flowing into ${tel.poweredLabs} powered Labs!`
+          : `All 3 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Military)!`;
       this.advanceAction();
       return;
     }
 
-    // Timeout safety so slow starter supply never locks the tutorial indefinitely
-    if (this.verifyElapsed >= 45) {
+    // Generous safety timeout (220 sim-sec) so slow starter ramp-up still delivers full packs cleanly
+    if (this.verifyElapsed >= 220) {
       this.advanceAction();
       return;
     }
@@ -1293,9 +1326,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
+    const uiSnap = this.engine.getUiSnapshot();
     const remaining = readiness.missingMilitaryTechs.length;
     this.actionDetail =
-      this.engine.activeTechId
+      uiSnap.activeTechId
         ? `Researching (${remaining} Military prereq${remaining === 1 ? '' : 's'} remaining) — Military wing builds automatically once Military 2 unlocks`
         : `Choose research in Tech (T) — ${remaining} prereq${remaining === 1 ? '' : 's'} left before Military Science wing builds`;
   }
@@ -1307,8 +1341,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     // Stage 0: Composed Starter Factory auto-bootstrap
     if (this.stage === 'bootstrap_starter' && this.starterBootstrapRunner) {
-      const subSnap = this.starterBootstrapRunner.tick(dtSeconds);
-      if (subSnap && subSnap.status === 'blocked') {
+      this.starterBootstrapRunner.tick(dtSeconds);
+      const subSnap = this.starterBootstrapRunner.getSnapshot();
+      if (subSnap.status === 'blocked') {
         this.status = 'blocked';
         this.blockedReason =
           subSnap.blockedReason ?? 'Starter Factory bootstrap blocked on this map.';
@@ -1317,7 +1352,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.emitSnapshot();
       }
       if (
-        (subSnap && subSnap.status === 'completed') ||
+        subSnap.status === 'completed' ||
         this.starterBootstrapRunner.getStatus() === 'completed'
       ) {
         this.starterBootstrapRunner = null;
@@ -1359,7 +1394,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     switch (act.kind) {
       case 'adopt_existing': {
         this.verifyElapsed += effDt;
-        this.ensureWalkNear(act.gx, act.gz, 18);
+        this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
         if (this.verifyElapsed >= 0.35 && this.actionCooldown <= 0) {
           this.advanceAction();
         }
@@ -1369,7 +1404,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.tickPlaceMachine(act);
         break;
       }
-      case 'belt_drag': {
+      case 'drag_belt_line': {
         this.tickDragBeltLine(act);
         break;
       }
@@ -1406,9 +1441,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     let poweredLabs = 0;
     let totalLabs = 0;
 
-    const machines = this.engine.getMachines();
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
+    for (const m of this.engine.machines.values()) {
       if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
         totalLabs++;
         if ((m.powerSatisfaction01 ?? 0) > 0.01) poweredLabs++;
@@ -1418,19 +1451,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       }
     }
 
-    // Also include packs currently delivered toward active tech or riding into the Lab belts
-    redInLabs += this.engine.techDelivered.automation_science_pack ?? 0;
-    greenInLabs += this.engine.techDelivered.logistic_science_pack ?? 0;
-    militaryInLabs += this.engine.techDelivered.military_science_pack ?? 0;
-
+    const uiSnap = this.engine.getUiSnapshot();
+    const unlockedSet = new Set(uiSnap.unlockedTechs);
     const militaryPrereqs: StarterTutorialSciencePrereqItem[] = [];
     for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
       const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
       militaryPrereqs.push({
         techId: tid,
         label: MILITARY_PREREQ_LABELS[tid] ?? tid,
-        unlocked: this.engine.unlockedTechs.has(tid),
-        active: this.engine.activeTechId === tid,
+        unlocked: unlockedSet.has(tid),
+        active: uiSnap.activeTechId === tid,
       });
     }
 

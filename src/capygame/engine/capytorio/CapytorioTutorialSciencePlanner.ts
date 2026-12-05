@@ -4,6 +4,7 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test across any Nauvis map seed.
 
 import {
+  CAPYTORIO_ELECTRIC_POLE_SPECS,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
@@ -18,6 +19,11 @@ import {
 } from '../CapytorioData';
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../CapytorioFactoryEngine';
 import {
+  computePoleSupplyBounds,
+  doesFootprintOverlapSupplyBounds,
+  type PoleSupplyBounds,
+} from './CapytorioElectricNetwork';
+import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
   computeMachineFrontEjectTile,
@@ -25,9 +31,11 @@ import {
 import { sampleCapytorioBaseResource } from './CapytorioTerrainGen';
 import {
   createTutorialPoleBudget,
+  getTutorialPoleFootprint,
   planMultiTierPoleBridge,
   reservePoleFootprint,
   type PlannedPowerNode,
+  type TutorialElectricPoleId,
 } from './CapytorioTutorialPowerRouter';
 import {
   computeMachineSizeForDir,
@@ -190,21 +198,21 @@ export const SCIENCE_LAB_ARRAY_STAMP: TutorialStampSpec = {
     // North Red (long-handed reach 2: z=0 -> z=4) & Green (reach 1: z=1 -> z=3) inserters
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Lab #1 Red Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Lab #1 Green Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Lab Array North Pole W' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Lab Array North Pole W' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Lab #2 Red Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Lab #2 Green Inserter' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 2, dir: 2, label: 'Lab #3 Red Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 2, dir: 2, label: 'Lab #3 Green Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 8, lz: 2, dir: 0, label: 'Lab Array North Pole E' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 2, dir: 0, label: 'Lab Array North Pole E' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 2, dir: 2, label: 'Lab #4 Red Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 10, lz: 2, dir: 2, label: 'Lab #4 Green Inserter' },
     // South Military inserters (reach 1: z=7 -> z=5) & poles
     ...buildBeltRowEntries(0, 11, 7, 1, 'Military Science Lab Belt'),
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 0, label: 'Lab #1 Military Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Lab Array South Pole W' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Lab Array South Pole W' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 0, label: 'Lab #2 Military Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 6, dir: 0, label: 'Lab #3 Military Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 8, lz: 6, dir: 0, label: 'Lab Array South Pole E' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 6, dir: 0, label: 'Lab Array South Pole E' },
     { machineType: 'inserter', toolId: 'inserter', lx: 10, lz: 6, dir: 0, label: 'Lab #4 Military Inserter' },
   ],
   ports: [
@@ -253,11 +261,11 @@ export const RED_SCIENCE_WING_STAMP: TutorialStampSpec = {
     },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Red #1 Copper Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Red #1 Gear Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Red Wing North Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Red Wing North Pole' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Red #2 Copper Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Red #2 Gear Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Red #1 Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Red Wing South Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Red Wing South Pole' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Red #2 Output Inserter' },
     ...buildBeltRowEntries(0, 5, 7, 1, 'Red Science Output Belt'),
   ],
@@ -306,11 +314,11 @@ export const GREEN_SCIENCE_WING_STAMP: TutorialStampSpec = {
     },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Green #1 Belt Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Green #1 Ins Input' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Green Wing North Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Green Wing North Pole' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Green #2 Belt Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Green #2 Ins Input' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Green #1 Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Green Wing South Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Green Wing South Pole' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Green #2 Output Inserter' },
     ...buildBeltRowEntries(0, 5, 7, 1, 'Green Science Output Belt'),
   ],
@@ -324,12 +332,13 @@ export const GREEN_SCIENCE_WING_STAMP: TutorialStampSpec = {
 
 /**
  * 10x9 Direct-Insertion Steel + Firearm -> Piercing Rounds Cell:
- * - Row 0 (lx 0..9): Iron Plate Belt -> Steel Furnace (0,3) + Firearm Assembler (7,3)
- * - Row 1 (lx 0..2): Coal Belt -> fuels Steel Furnace (0,3)
- * - Steel Furnace (0,3) -> direct inserter (2,3) -> Piercing Assembler (3,3)
- * - Firearm Assembler (7,3) -> direct inserter (6,3) -> Piercing Assembler (3,3)
- * - Row 8 (lx 0..5): Copper Plate Belt -> long-handed inserter (3,6) -> Piercing Assembler (3,3)
- * - Row 7 (lx 4..9): Piercing Rounds Output Belt (exits East at (9,7))
+ * - Row 0 (lx 0..9, dir=3 West): Iron Plate Belt enters East (9,0) -> feeds slow Steel Furnace (8,3) FIRST,
+ *   then flows West to Firearm Assembler (0,3) so Firearm Magazine can never starve Steel smelting!
+ * - Row 1 (lx 0..9, dir=1 East): Coal Belt enters West (0,1) on the opposite end -> fuels Steel Furnace (8,3)
+ * - Steel Furnace (8,3) -> direct inserter (7,3) -> Piercing Assembler (4,3)
+ * - Firearm Assembler (0,3) -> direct inserter (3,3) -> Piercing Assembler (4,3)
+ * - Row 8 (lx 0..6, dir=1 East): Copper Plate Belt -> long-handed inserter (4,6) -> Piercing Assembler (4,3)
+ * - Row 7 (lx 5..9, dir=1 East): Piercing Rounds Output Belt (exits East at (9,7))
  */
 export const MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
   id: 'science_military_steel_ammo',
@@ -338,50 +347,50 @@ export const MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
   height: 9,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 9, 0, 1, 'Ammo Iron Plate Belt'),
-    ...buildBeltRowEntries(0, 2, 1, 1, 'Steel Furnace Coal Belt'),
+    ...buildBeltRowEntries(0, 9, 0, 3, 'Ammo Iron Plate Belt'),
+    ...buildBeltRowEntries(0, 9, 1, 1, 'Steel Furnace Coal Belt'),
     {
-      machineType: 'furnace',
-      toolId: 'stone_furnace',
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
       lx: 0,
       lz: 3,
       dir: 0,
-      label: 'Steel Smelting Furnace',
-      thought: 'Smelting Iron Plates a second time produces Steel Plates — direct-inserting them straight into Piercing Rounds saves belt clutter.',
+      label: 'Firearm Magazine Assembler',
+      recipeId: 'firearm_magazine',
     },
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
-      lx: 3,
+      lx: 4,
       lz: 3,
       dir: 0,
       label: 'Piercing Rounds Assembler',
       recipeId: 'piercing_rounds_magazine',
     },
     {
-      machineType: 'assembler',
-      toolId: 'assembling_machine_1',
-      lx: 7,
+      machineType: 'furnace',
+      toolId: 'stone_furnace',
+      lx: 8,
       lz: 3,
       dir: 0,
-      label: 'Firearm Magazine Assembler',
-      recipeId: 'firearm_magazine',
+      label: 'Steel Smelting Furnace',
+      thought: 'Smelting Iron Plates a second time produces Steel Plates — direct-inserting them straight into Piercing Rounds saves belt clutter.',
     },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Steel Furnace Iron Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Steel Furnace Coal Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Ammo Cell Pole W' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Ammo Cell Pole E' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 8, lz: 2, dir: 2, label: 'Firearm Iron Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 2, lz: 3, dir: 1, label: 'Steel -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 6, lz: 3, dir: 3, label: 'Firearm -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 6, dir: 0, label: 'Piercing Copper Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Piercing Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 5, lz: 6, dir: 0, label: 'Ammo Cell Pole S' },
-    ...buildBeltRowEntries(4, 9, 7, 1, 'Piercing Rounds Output Belt'),
-    ...buildBeltRowEntries(0, 5, 8, 1, 'Piercing Copper Input Belt'),
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 2, dir: 2, label: 'Firearm Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Ammo Cell Pole W' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Ammo Cell Pole E' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 8, lz: 2, dir: 2, label: 'Steel Furnace Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 2, dir: 2, label: 'Steel Furnace Iron Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 3, dir: 1, label: 'Firearm -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 3, dir: 3, label: 'Steel -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 6, dir: 0, label: 'Piercing Copper Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Piercing Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Ammo Cell Pole S' },
+    ...buildBeltRowEntries(5, 9, 7, 1, 'Piercing Rounds Output Belt'),
+    ...buildBeltRowEntries(0, 6, 8, 1, 'Piercing Copper Input Belt'),
   ],
   ports: [
-    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 9, lz: 0, dir: 3, resourceTag: 'iron_plate' },
     { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'coal' },
     { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'copper_plate' },
     { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 9, lz: 7, dir: 1, resourceTag: 'piercing_rounds_magazine' },
@@ -428,13 +437,13 @@ export const MILITARY_GRENADE_WALL_STAMP: TutorialStampSpec = {
     },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Grenade Coal Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Grenade Iron Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Grenade Cell Pole N' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Grenade Cell Pole N' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 5, lz: 2, dir: 2, label: 'Wall Brick Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 6, lz: 2, dir: 0, label: 'Wall Cell Pole N' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 2, dir: 0, label: 'Wall Cell Pole N' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Grenade Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Grenade Cell Pole S' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Grenade Cell Pole S' },
     { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Wall Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Wall Cell Pole S' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Wall Cell Pole S' },
     ...buildBeltRowEntries(0, 2, 7, 3, 'Grenade Output Belt'),
     ...buildBeltRowEntries(4, 6, 7, 1, 'Wall Output Belt'),
   ],
@@ -464,7 +473,7 @@ export const MILITARY_SCIENCE_PACK_STAMP: TutorialStampSpec = {
   height: 9,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 5, 0, 1, 'Military Piercing Input Belt'),
+    ...buildBeltRowEntries(0, 5, 0, 3, 'Military Piercing Input Belt'),
     ...buildBeltRowEntries(0, 5, 1, 1, 'Military Grenade Input Belt'),
     {
       machineType: 'assembler',
@@ -487,19 +496,19 @@ export const MILITARY_SCIENCE_PACK_STAMP: TutorialStampSpec = {
     },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Mil #1 Piercing Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Mil #1 Grenade Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Military Wing Pole N' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Military Wing Pole N' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Mil #2 Piercing Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Mil #2 Grenade Inserter' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 6, dir: 0, label: 'Mil #1 Wall Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Mil #1 Output Inserter' },
-    { machineType: 'pole', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Military Wing Pole S' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Military Wing Pole S' },
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 6, dir: 0, label: 'Mil #2 Wall Inserter' },
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Mil #2 Output Inserter' },
     ...buildBeltRowEntries(0, 5, 7, 1, 'Military Science Output Belt'),
     ...buildBeltRowEntries(0, 5, 8, 1, 'Military Wall Input Belt'),
   ],
   ports: [
-    { id: 'piercing_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'piercing_rounds_magazine' },
+    { id: 'piercing_in', kind: 'belt', flow: 'input', lx: 5, lz: 0, dir: 3, resourceTag: 'piercing_rounds_magazine' },
     { id: 'grenade_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'grenade' },
     { id: 'wall_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'stone_wall' },
     { id: 'military_out', kind: 'belt', flow: 'output', lx: 5, lz: 7, dir: 1, resourceTag: 'military_science_pack' },
@@ -520,13 +529,12 @@ function getPort(inst: InstantiatedTutorialStamp, portId: string): ResolvedStamp
 }
 
 function getMachineFootprintRect(m: CapytorioMachine): { gx: number; gz: number; w: number; h: number } {
-  const fp = getCapytorioFootprint(m.type, m.variantItemId);
-  const swap = m.dir === 1 || m.dir === 3;
+  const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
   return {
     gx: m.gx,
     gz: m.gz,
-    w: swap ? fp.d : fp.w,
-    h: swap ? fp.w : fp.d,
+    w: fp.width,
+    h: fp.height,
   };
 }
 
@@ -537,7 +545,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
     for (let dx = 0; dx < fp.w; dx++) {
       for (let dz = 0; dz < fp.h; dz++) {
         const res = sampleCapytorioBaseResource(fp.gx + dx, fp.gz + dz);
-        if (res === itemId) return true;
+        if (res?.resource === itemId) return true;
       }
     }
     if ((m.outputBuffer[itemId] ?? 0) > 0) return true;
@@ -568,7 +576,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
       }
     }
   }
-  if (isCapytorioStorageChest(m.type, m.variantItemId)) {
+  if (isCapytorioStorageChest(m)) {
     if ((m.outputBuffer[itemId] ?? 0) > 0) return true;
     // Check if an adjacent inserter deposits from a producer of itemId into this chest
     for (let dir = 0; dir < 4; dir++) {
@@ -599,7 +607,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
 }
 
 export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): ScienceFactoryReadiness {
-  const machines = engine.getMachines();
+  const machines = Array.from(engine.machines.values());
   let hasIronPlates = false;
   let hasCopperPlates = false;
   let hasStoneBricks = false;
@@ -640,7 +648,7 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
       sumZ += m.gz;
       countCenter++;
     }
-    if (isCapytorioStorageChest(m.type, m.variantItemId)) {
+    if (isCapytorioStorageChest(m)) {
       if (doesMachineProduceItem(engine, m, 'iron_plate')) hasIronPlates = true;
       if (doesMachineProduceItem(engine, m, 'copper_plate')) hasCopperPlates = true;
       if (doesMachineProduceItem(engine, m, 'stone_brick')) hasStoneBricks = true;
@@ -668,10 +676,11 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
     }
   }
 
+  const unlockedSet = new Set(engine.getUiSnapshot().unlockedTechs);
   const missingMilitaryTechs: CapytorioTechId[] = [];
   for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
     const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
-    if (!engine.unlockedTechs.has(tid)) {
+    if (!unlockedSet.has(tid)) {
       missingMilitaryTechs.push(tid);
     }
   }
@@ -718,43 +727,107 @@ interface ProducerTapCandidate {
   inserterGx: number;
   inserterGz: number;
   inserterDir: CapytorioDirection;
+  inserterToolId: 'inserter' | 'long_handed_inserter';
   beltStartGx: number;
   beltStartGz: number;
   score: number;
 }
 
 /**
- * Finds the cleanest open perimeter tap (1 Inserter pulling out onto 1 Belt start tile)
- * on an existing chest, assembler, or furnace producing `itemId`.
+ * Finds the cleanest open perimeter taps (1 Inserter or reach-2 Long-handed Inserter pulling out
+ * onto 1 Belt start tile) on an existing chest, assembler, furnace, drill, or belt producing `itemId`.
  */
-function findTapOnExistingProducer(
+function findTapCandidatesOnExistingProducer(
   engine: CapytorioFactoryEngine,
   itemId: CapytorioItemId,
   targetPort: GridCoord,
   reserved: ReadonlySet<string>,
-  preferChestsFirst: boolean = true
-): ProducerTapCandidate | null {
-  const machines = engine.getMachines();
-  let best: ProducerTapCandidate | null = null;
+  preferChestsFirst: boolean = true,
+  maxCandidates: number = 12,
+  tappedSources?: ReadonlySet<string>
+): ProducerTapCandidate[] {
+  const machines = Array.from(engine.machines.values());
+  const candidates: ProducerTapCandidate[] = [];
 
   for (let i = 0; i < machines.length; i++) {
     const m = machines[i];
-    const isChest = isCapytorioStorageChest(m.type, m.variantItemId);
+    const isChest = isCapytorioStorageChest(m);
+    const isBelt = m.type === 'belt';
     const isProducer =
-      isChest || m.type === 'assembler' || m.type === 'furnace' || m.type === 'drill';
+      isChest || m.type === 'assembler' || m.type === 'furnace' || m.type === 'drill' || isBelt;
     if (!isProducer) continue;
-    if (!doesMachineProduceItem(engine, m, itemId)) continue;
+    if (isBelt) {
+      if (m.beltItems.length === 0) continue;
+      let allMatch = true;
+      for (let bi = 0; bi < m.beltItems.length; bi++) {
+        if (m.beltItems[bi].item !== itemId) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (!allMatch) continue;
+      // Also check immediate upstream belt tile so we never tap a sushi/mixed belt that momentarily holds one itemId
+      const prevM = engine.getMachineAt(
+        m.gx - CAPYTORIO_DIR_DX[m.dir],
+        m.gz - CAPYTORIO_DIR_DZ[m.dir]
+      );
+      if (prevM && prevM.type === 'belt' && prevM.beltItems.length > 0) {
+        let prevPure = true;
+        for (let bi = 0; bi < prevM.beltItems.length; bi++) {
+          if (prevM.beltItems[bi].item !== itemId) {
+            prevPure = false;
+            break;
+          }
+        }
+        if (!prevPure) continue;
+      }
+    } else {
+      if (!doesMachineProduceItem(engine, m, itemId)) continue;
+      if (isChest) {
+        // Never tap a mixed storage chest (e.g. a Starter mall chest holding multiple item types) with an unfiltered inserter
+        let chestPure = true;
+        for (const k in m.outputBuffer) {
+          if ((m.outputBuffer[k as CapytorioItemId] ?? 0) > 0 && k !== itemId) {
+            chestPure = false;
+            break;
+          }
+        }
+        if (!chestPure) continue;
+      }
+    }
 
     const fp = getMachineFootprintRect(m);
-    const basePriority = isChest
-      ? preferChestsFirst
-        ? -40
-        : -10
-      : m.type === 'assembler'
-        ? -20
-        : m.type === 'furnace'
-          ? -15
-          : -5;
+    const sourceKey = tileKey(m.gx, m.gz);
+    const alreadyTappedInPlan = tappedSources?.has(sourceKey) ?? false;
+    // Detect if a storage chest already has an existing output inserter pulling from it in the live world,
+    // because adding a faster long_handed_inserter (1.4x) onto the same 1-item chest starves slower inserters (1.0x).
+    let chestHasExistingOutTap = false;
+    if (isChest) {
+      for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+        const adj = engine.getMachineAt(m.gx + CAPYTORIO_DIR_DX[d], m.gz + CAPYTORIO_DIR_DZ[d]);
+        if (adj && adj.type === 'inserter' && adj.dir === d) {
+          chestHasExistingOutTap = true;
+          break;
+        }
+      }
+    }
+    const furnaceHasActivity =
+      m.type === 'furnace' &&
+      ((m.outputBuffer[itemId] ?? 0) > 0 || Object.keys(m.inputBuffer).length > 0);
+    const basePriority =
+      (isChest
+        ? preferChestsFirst
+          ? -100
+          : -40
+        : isBelt
+          ? -60
+          : m.type === 'assembler'
+            ? -50
+            : m.type === 'furnace'
+              ? furnaceHasActivity
+                ? -20
+                : 60
+              : -10) + (alreadyTappedInPlan ? (isChest ? 220 : 90) : 0);
 
     for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
       const dx = CAPYTORIO_DIR_DX[dir];
@@ -771,166 +844,333 @@ function findTapOnExistingProducer(
         for (let z = fp.gz; z < fp.gz + fp.h; z++) faceTiles.push({ gx: fp.gx - 1, gz: z });
       }
 
+      const depthAlongDir = dir === 0 || dir === 2 ? fp.h : fp.w;
+
       for (let f = 0; f < faceTiles.length; f++) {
         const ins = faceTiles[f];
+        // 1. Standard reach-1 inserter right on the face
         const bStartGx = ins.gx + dx;
         const bStartGz = ins.gz + dz;
-        if (!isTileAvailable(engine, ins.gx, ins.gz, reserved)) continue;
-        if (!isTileAvailable(engine, bStartGx, bStartGz, reserved)) continue;
-        const dist = manhattan({ gx: bStartGx, gz: bStartGz }, targetPort);
-        const sc = basePriority + dist;
-        if (!best || sc < best.score) {
-          best = {
+        if (
+          isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
+          isTileAvailable(engine, reserved, bStartGx, bStartGz)
+        ) {
+          const dist = manhattan({ gx: bStartGx, gz: bStartGz }, targetPort);
+          candidates.push({
             sourceMachine: m,
             inserterGx: ins.gx,
             inserterGz: ins.gz,
             inserterDir: dir,
+            inserterToolId: 'inserter',
             beltStartGx: bStartGx,
             beltStartGz: bStartGz,
-            score: sc,
-          };
+            score: basePriority + dist,
+          });
+        }
+
+        // 2. Reach-2 long_handed_inserter on the face (for 2x2+ / 3x3+ buildings) jumping over a 1-tile perimeter belt
+        if (depthAlongDir >= 2) {
+          const longDropGx = ins.gx + dx * 2;
+          const longDropGz = ins.gz + dz * 2;
+          if (
+            isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
+            isTileAvailable(engine, reserved, longDropGx, longDropGz)
+          ) {
+            const dist = manhattan({ gx: longDropGx, gz: longDropGz }, targetPort);
+            candidates.push({
+              sourceMachine: m,
+              inserterGx: ins.gx,
+              inserterGz: ins.gz,
+              inserterDir: dir,
+              inserterToolId: 'long_handed_inserter',
+              beltStartGx: longDropGx,
+              beltStartGz: longDropGz,
+              score: basePriority + 8 + dist,
+            });
+          }
+        }
+
+        // 3. Reach-2 long_handed_inserter standing 2 tiles out from the face (works even on 1x1 chests!)
+        const farInsGx = ins.gx + dx;
+        const farInsGz = ins.gz + dz;
+        const farDropGx = farInsGx + dx * 2;
+        const farDropGz = farInsGz + dz * 2;
+        if (
+          isTileAvailable(engine, reserved, farInsGx, farInsGz) &&
+          isTileAvailable(engine, reserved, farDropGx, farDropGz)
+        ) {
+          const dist = manhattan({ gx: farDropGx, gz: farDropGz }, targetPort);
+          const longChestPenalty = isChest && (chestHasExistingOutTap || alreadyTappedInPlan) ? 140 : 0;
+          candidates.push({
+            sourceMachine: m,
+            inserterGx: farInsGx,
+            inserterGz: farInsGz,
+            inserterDir: dir,
+            inserterToolId: 'long_handed_inserter',
+            beltStartGx: farDropGx,
+            beltStartGz: farDropGz,
+            score: basePriority + 12 + longChestPenalty + dist,
+          });
         }
       }
     }
   }
 
-  return best;
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates.slice(0, maxCandidates);
 }
 
-interface CoalOutpostPlan {
-  machines: PlannedMachineBuild[];
-  beltStart: GridCoord;
-  beltStartDir: CapytorioDirection;
-  powerAnchor: GridCoord;
+interface CoalDrillCandidate {
+  gx: number;
+  gz: number;
+  dir: CapytorioDirection;
+  ejectGx: number;
+  ejectGz: number;
+  poleGx: number;
+  poleGz: number;
+  score: number;
 }
 
 /**
  * Fallback coal extractor if no existing Coal mine/chest tap is found on the map:
- * places 1 Electric Mining Drill on the nearest open Coal ore patch + 1 Small Electric Pole.
+ * ranks open Electric Mining Drill placements on Coal patches near `nearTarget` and returns
+ * the first candidate whose Coal belt actually routes cleanly to `targetPort`.
  */
-function planFallbackCoalDrill(
+function planFallbackCoalDrillAndBelt(
   engine: CapytorioFactoryEngine,
-  nearTarget: GridCoord,
-  reserved: Set<string>
-): CoalOutpostPlan | null {
-  const searchRadius = 72;
-  let bestDrill: {
-    gx: number;
-    gz: number;
-    dir: CapytorioDirection;
-    ejectGx: number;
-    ejectGz: number;
-    poleGx: number;
-    poleGz: number;
-    score: number;
-  } | null = null;
+  targetPort: ResolvedStampPort,
+  reserved: Set<string>,
+  powerNodes: PlannedPowerNode[],
+  poleLabelPrefix: string,
+  beltLabel: string,
+  beltThought: string
+): { ok: true; actions: ScienceTutorialAction[] } | { ok: false; reason: string } {
+  const candidates: CoalDrillCandidate[] = [];
+  const nearTarget: GridCoord = { gx: targetPort.gx, gz: targetPort.gz };
 
-  for (let dz = -searchRadius; dz <= searchRadius; dz += 2) {
-    for (let dx = -searchRadius; dx <= searchRadius; dx += 2) {
-      const gx = CAPYTORIO_LANDING_PAD_GX + dx;
-      const gz = CAPYTORIO_LANDING_PAD_GZ + dz;
-      if (sampleCapytorioBaseResource(gx + 1, gz + 1) !== 'coal') continue;
-      if (!isRectAvailable(engine, gx, gz, 3, 3, reserved)) continue;
-      let coalCount = 0;
-      for (let ox = 0; ox < 3; ox++) {
-        for (let oz = 0; oz < 3; oz++) {
-          if (sampleCapytorioBaseResource(gx + ox, gz + oz) === 'coal') coalCount++;
+  const tryDrillAt = (gx: number, gz: number): void => {
+    let coalCount = 0;
+    for (let ox = 0; ox < 3; ox++) {
+      for (let oz = 0; oz < 3; oz++) {
+        if (sampleCapytorioBaseResource(gx + ox, gz + oz)?.resource === 'coal') coalCount++;
+      }
+    }
+    if (coalCount < 1) return;
+    if (!isRectAvailable(engine, reserved, gx, gz, 3, 3)) return;
+
+    for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
+      const eject = computeMachineFrontEjectTile(gx, gz, 3, 3, dir);
+      if (!isTileAvailable(engine, reserved, eject.targetGx, eject.targetGz)) continue;
+      let poleSpot: GridCoord | null = null;
+      const candPoles: GridCoord[] = [
+        { gx: gx - 1, gz: gz + 1 },
+        { gx: gx + 3, gz: gz + 1 },
+        { gx: gx + 1, gz: gz - 1 },
+        { gx: gx + 1, gz: gz + 3 },
+        { gx: gx - 1, gz: gz },
+        { gx: gx + 3, gz: gz + 2 },
+      ];
+      for (let p = 0; p < candPoles.length; p++) {
+        const cp = candPoles[p];
+        if (cp.gx === eject.targetGx && cp.gz === eject.targetGz) continue;
+        if (isTileAvailable(engine, reserved, cp.gx, cp.gz)) {
+          poleSpot = cp;
+          break;
         }
       }
-      if (coalCount < 2) continue;
+      if (!poleSpot) continue;
 
-      for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
-        const eject = computeMachineFrontEjectTile(gx, gz, 3, 3, dir);
-        if (!isTileAvailable(engine, eject.targetGx, eject.targetGz, reserved)) continue;
-        // Find an adjacent pole spot next to the drill
-        let poleSpot: GridCoord | null = null;
-        const candPoles: GridCoord[] = [
-          { gx: gx - 1, gz: gz + 1 },
-          { gx: gx + 3, gz: gz + 1 },
-          { gx: gx + 1, gz: gz - 1 },
-          { gx: gx + 1, gz: gz + 3 },
-        ];
-        for (let p = 0; p < candPoles.length; p++) {
-          const cp = candPoles[p];
-          if (cp.gx === eject.targetGx && cp.gz === eject.targetGz) continue;
-          if (isTileAvailable(engine, cp.gx, cp.gz, reserved)) {
-            poleSpot = cp;
-            break;
-          }
-        }
-        if (!poleSpot) continue;
+      const score = manhattan({ gx: eject.targetGx, gz: eject.targetGz }, nearTarget) - coalCount * 2;
+      candidates.push({
+        gx,
+        gz,
+        dir,
+        ejectGx: eject.targetGx,
+        ejectGz: eject.targetGz,
+        poleGx: poleSpot.gx,
+        poleGz: poleSpot.gz,
+        score,
+      });
+    }
+  };
 
-        const score = manhattan({ gx: eject.targetGx, gz: eject.targetGz }, nearTarget) - coalCount * 2;
-        if (!bestDrill || score < bestDrill.score) {
-          bestDrill = {
-            gx,
-            gz,
-            dir,
-            ejectGx: eject.targetGx,
-            ejectGz: eject.targetGz,
-            poleGx: poleSpot.gx,
-            poleGz: poleSpot.gz,
-            score,
-          };
-        }
+  // Search around nearTarget first (coarse stride up to 110 tiles)
+  const searchRadius = 110;
+  for (let dz = -searchRadius; dz <= searchRadius; dz += 2) {
+    for (let dx = -searchRadius; dx <= searchRadius; dx += 2) {
+      tryDrillAt(nearTarget.gx + dx, nearTarget.gz + dz);
+    }
+  }
+  if (candidates.length < 4) {
+    for (let dz = -48; dz <= 48; dz++) {
+      for (let dx = -48; dx <= 48; dx++) {
+        tryDrillAt(nearTarget.gx + dx, nearTarget.gz + dz);
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    for (let dz = -120; dz <= 120; dz += 2) {
+      for (let dx = -120; dx <= 120; dx += 2) {
+        tryDrillAt(CAPYTORIO_LANDING_PAD_GX + dx, CAPYTORIO_LANDING_PAD_GZ + dz);
       }
     }
   }
 
-  if (!bestDrill) return null;
+  if (candidates.length === 0) {
+    return { ok: false, reason: 'Could not find an open Coal ore patch for a mining drill.' };
+  }
 
-  reserveRect(reserved, bestDrill.gx, bestDrill.gz, 3, 3);
-  reserved.add(tileKey(bestDrill.poleGx, bestDrill.poleGz));
-  reserved.add(tileKey(bestDrill.ejectGx, bestDrill.ejectGz));
+  candidates.sort((a, b) => a.score - b.score);
 
-  return {
-    machines: [
+  // Try up to 24 spatially diverse candidates until belt routing succeeds cleanly
+  const triedEjects = new Set<string>();
+  const triedDrillCenters: GridCoord[] = [];
+  let attempts = 0;
+  for (let i = 0; i < candidates.length && attempts < 24; i++) {
+    const c = candidates[i];
+    const ejKey = tileKey(c.ejectGx, c.ejectGz);
+    if (triedEjects.has(ejKey)) continue;
+    // After first 6 closest attempts, require >= 4 tiles spacing from previously failed drill positions so we explore opposite sides of the patch
+    if (attempts >= 6) {
+      let tooClose = false;
+      for (let t = 0; t < triedDrillCenters.length; t++) {
+        if (Math.abs(c.gx - triedDrillCenters[t].gx) + Math.abs(c.gz - triedDrillCenters[t].gz) < 4) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+    }
+    triedEjects.add(ejKey);
+    triedDrillCenters.push({ gx: c.gx, gz: c.gz });
+    attempts++;
+
+    const trialReserved = new Set(reserved);
+    reserveRect(trialReserved, c.gx, c.gz, 3, 3);
+    trialReserved.add(tileKey(c.poleGx, c.poleGz));
+    trialReserved.add(ejKey);
+
+    const drillBelt = buildBeltDragAction(
+      engine,
+      { gx: c.ejectGx, gz: c.ejectGz },
+      { gx: targetPort.gx, gz: targetPort.gz },
+      targetPort.dir,
+      trialReserved,
+      beltLabel,
+      beltThought
+    );
+    if (!drillBelt) continue;
+
+    // Commit winning drill + pole + power link + belt to the real reserved & powerNodes
+    for (const k of trialReserved) reserved.add(k);
+    const drillPow = planPowerLink(
+      engine,
+      powerNodes,
+      { gx: c.poleGx, gz: c.poleGz },
+      reserved,
+      poleLabelPrefix
+    );
+    powerNodes.push(
+      makePlannedPowerNode(c.poleGx, c.poleGz, 'small_electric_pole', false)
+    );
+    const actions: ScienceTutorialAction[] = [
       {
         kind: 'place_machine',
         label: 'Military Coal Mining Drill',
         machineType: 'drill',
         toolId: 'electric_mining_drill',
-        gx: bestDrill.gx,
-        gz: bestDrill.gz,
-        dir: bestDrill.dir,
-        thought: 'A dedicated Electric Mining Drill on Coal supplies both Grenade assembly and our Steel smelting furnace.',
+        gx: c.gx,
+        gz: c.gz,
+        dir: c.dir,
+        thought: 'A dedicated Electric Mining Drill on Coal supplies Grenade assembly and our Steel smelting furnace.',
       },
       {
         kind: 'place_machine',
         label: 'Military Coal Drill Pole',
-        machineType: 'pole',
+        machineType: 'chest',
         toolId: 'small_electric_pole',
-        gx: bestDrill.poleGx,
-        gz: bestDrill.poleGz,
+        gx: c.poleGx,
+        gz: c.poleGz,
         dir: 0,
       },
-    ],
-    beltStart: { gx: bestDrill.ejectGx, gz: bestDrill.ejectGz },
-    beltStartDir: bestDrill.dir,
-    powerAnchor: { gx: bestDrill.poleGx, gz: bestDrill.poleGz },
+      ...drillPow,
+      drillBelt,
+    ];
+    return { ok: true, actions };
+  }
+
+  return { ok: false, reason: `Could not route ${beltLabel}.` };
+}
+
+const _sciencePoleBoundsScratch: PoleSupplyBounds = {
+  minGx: 0,
+  maxGx: 0,
+  minGz: 0,
+  maxGz: 0,
+  cx: 0,
+  cz: 0,
+};
+
+function makePlannedPowerNode(
+  gx: number,
+  gz: number,
+  toolId: TutorialElectricPoleId,
+  isHub: boolean = false
+): PlannedPowerNode {
+  if (isHub) {
+    const b = computePoleSupplyBounds(gx - 1, gz - 1, 3, 3, 9.5, _sciencePoleBoundsScratch);
+    return {
+      cx: b.cx,
+      cz: b.cz,
+      minGx: b.minGx,
+      maxGx: b.maxGx,
+      minGz: b.minGz,
+      maxGz: b.maxGz,
+      wireReach: 18.0,
+      isHub: true,
+    };
+  }
+  const spec = CAPYTORIO_ELECTRIC_POLE_SPECS[toolId];
+  const fp = getTutorialPoleFootprint(toolId);
+  const b = computePoleSupplyBounds(
+    gx,
+    gz,
+    fp.width,
+    fp.height,
+    spec.supplyAreaDistance,
+    _sciencePoleBoundsScratch
+  );
+  return {
+    cx: b.cx,
+    cz: b.cz,
+    minGx: b.minGx,
+    maxGx: b.maxGx,
+    minGz: b.minGz,
+    maxGz: b.maxGz,
+    wireReach: spec.maxWireDistance,
+    isHub: false,
+    toolId,
   };
 }
 
 function collectExistingPowerNodes(engine: CapytorioFactoryEngine): PlannedPowerNode[] {
   const nodes: PlannedPowerNode[] = [
-    {
-      gx: CAPYTORIO_LANDING_PAD_GX,
-      gz: CAPYTORIO_LANDING_PAD_GZ,
-      poleId: 'small_electric_pole',
-      isLandingPad: true,
-    },
+    makePlannedPowerNode(
+      CAPYTORIO_LANDING_PAD_GX,
+      CAPYTORIO_LANDING_PAD_GZ,
+      'small_electric_pole',
+      true
+    ),
   ];
-  const machines = engine.getMachines();
-  for (let i = 0; i < machines.length; i++) {
-    const m = machines[i];
+  for (const m of engine.machines.values()) {
     if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
-    const poleId =
+    const poleId: TutorialElectricPoleId =
       m.variantItemId === 'substation' ||
       m.variantItemId === 'big_electric_pole' ||
       m.variantItemId === 'medium_electric_pole'
         ? m.variantItemId
         : 'small_electric_pole';
-    nodes.push({ gx: m.gx, gz: m.gz, poleId });
+    nodes.push(makePlannedPowerNode(m.gx, m.gz, poleId, false));
   }
   return nodes;
 }
@@ -941,30 +1181,16 @@ function appendStampPowerNodes(
 ): void {
   for (let i = 0; i < inst.machines.length; i++) {
     const m = inst.machines[i];
-    if (m.machineType === 'pole') {
-      powerNodes.push({
-        gx: m.gx,
-        gz: m.gz,
-        poleId: 'small_electric_pole',
-      });
+    if (isCapytorioElectricPoleVariant(m.toolId)) {
+      const poleId: TutorialElectricPoleId =
+        m.toolId === 'substation' ||
+        m.toolId === 'big_electric_pole' ||
+        m.toolId === 'medium_electric_pole'
+          ? m.toolId
+          : 'small_electric_pole';
+      powerNodes.push(makePlannedPowerNode(m.gx, m.gz, poleId, false));
     }
   }
-}
-
-function findNearestPowerNode(
-  nodes: readonly PlannedPowerNode[],
-  target: GridCoord
-): PlannedPowerNode {
-  let best = nodes[0];
-  let bestD = Infinity;
-  for (let i = 0; i < nodes.length; i++) {
-    const d = Math.hypot(nodes[i].gx - target.gx, nodes[i].gz - target.gz);
-    if (d < bestD) {
-      bestD = d;
-      best = nodes[i];
-    }
-  }
-  return best;
 }
 
 function planPowerLink(
@@ -974,28 +1200,198 @@ function planPowerLink(
   reserved: Set<string>,
   labelPrefix: string
 ): PlannedMachineBuild[] {
-  const anchor = findNearestPowerNode(powerNodes, target);
-  if (Math.hypot(anchor.gx - target.gx, anchor.gz - target.gz) <= 7.2) {
-    return [];
-  }
   const budget = createTutorialPoleBudget(engine);
+  const smallWireReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
   const bridge = planMultiTierPoleBridge(
     engine,
-    anchor,
-    target,
+    powerNodes,
+    target.gx,
+    target.gz,
+    smallWireReach,
     reserved,
     budget,
-    labelPrefix
+    false
   );
-  if (bridge.ok && bridge.poles.length > 0) {
-    for (let i = 0; i < bridge.poles.length; i++) {
-      const p = bridge.poles[i];
-      reservePoleFootprint(reserved, p.gx, p.gz, p.poleId);
-      powerNodes.push({ gx: p.gx, gz: p.gz, poleId: p.poleId });
+  if (bridge && bridge.length > 0) {
+    const actions: PlannedMachineBuild[] = [];
+    for (let i = 0; i < bridge.length; i++) {
+      const p = bridge[i];
+      reservePoleFootprint(reserved, p.gx, p.gz, p.toolId);
+      powerNodes.push(makePlannedPowerNode(p.gx, p.gz, p.toolId, false));
+      actions.push({
+        kind: 'place_machine',
+        label: `${labelPrefix} ${i + 1}`,
+        machineType: 'chest',
+        toolId: p.toolId,
+        gx: p.gx,
+        gz: p.gz,
+        dir: 0,
+        thought: 'Extending electric poles links this Science wing cleanly to the factory power grid.',
+      });
     }
-    return bridge.actions;
+    return actions;
   }
   return [];
+}
+
+function reserveStampPortAprons(
+  reserved: Set<string>,
+  inst: InstantiatedTutorialStamp
+): void {
+  const outputBeltKeys = new Set<string>();
+  const stampBeltKeys = new Set<string>();
+  for (let i = 0; i < inst.ports.length; i++) {
+    const p = inst.ports[i];
+    if (p.kind !== 'belt') continue;
+    if (p.flow === 'input') {
+      const gx = p.gx - CAPYTORIO_DIR_DX[p.dir];
+      const gz = p.gz - CAPYTORIO_DIR_DZ[p.dir];
+      reserved.add(tileKey(gx, gz));
+    } else if (p.flow === 'output') {
+      outputBeltKeys.add(tileKey(p.gx, p.gz));
+      const gx = p.gx + CAPYTORIO_DIR_DX[p.dir];
+      const gz = p.gz + CAPYTORIO_DIR_DZ[p.dir];
+      reserved.add(tileKey(gx, gz));
+    }
+  }
+  for (let i = 0; i < inst.machines.length; i++) {
+    const m = inst.machines[i];
+    if (m.machineType === 'belt') {
+      stampBeltKeys.add(tileKey(m.gx, m.gz));
+    }
+  }
+  // Reserve the tile immediately ahead of any dead-end internal belt tip so no other routed belt
+  // can pass directly in front of it and accidentally receive spilled items.
+  for (let i = 0; i < inst.machines.length; i++) {
+    const m = inst.machines[i];
+    if (m.machineType !== 'belt') continue;
+    const mk = tileKey(m.gx, m.gz);
+    if (outputBeltKeys.has(mk)) continue;
+    const fwdGx = m.gx + CAPYTORIO_DIR_DX[m.dir];
+    const fwdGz = m.gz + CAPYTORIO_DIR_DZ[m.dir];
+    const fwdKey = tileKey(fwdGx, fwdGz);
+    if (!stampBeltKeys.has(fwdKey)) {
+      reserved.add(fwdKey);
+    }
+  }
+}
+
+/**
+ * Verifies that belt ports on `inst` open into clear, non-dead-end dry tiles
+ * (never into an existing machine/pole, already-reserved tile, or 1-tile walled pocket).
+ */
+function areStampBeltPortApronsOpen(
+  engine: CapytorioFactoryEngine,
+  inst: InstantiatedTutorialStamp,
+  existingReserved: ReadonlySet<string>,
+  minReachable: number = 6,
+  outputOnly: boolean = false
+): boolean {
+  const stampTiles = new Set<string>();
+  for (let i = 0; i < inst.machines.length; i++) {
+    const m = inst.machines[i];
+    const fp = computeMachineSizeForDir(m.machineType, m.dir, m.toolId);
+    for (let dx = 0; dx < fp.w; dx++) {
+      for (let dz = 0; dz < fp.h; dz++) {
+        stampTiles.add(tileKey(m.gx + dx, m.gz + dz));
+      }
+    }
+  }
+
+  const hasOpenCorridor = (startGx: number, startGz: number): boolean => {
+    const startKey = tileKey(startGx, startGz);
+    if (stampTiles.has(startKey) || !isTileAvailable(engine, existingReserved, startGx, startGz)) {
+      return false;
+    }
+    const visited = new Set<string>([startKey]);
+    const queue: GridCoord[] = [{ gx: startGx, gz: startGz }];
+    for (let head = 0; head < queue.length && visited.size < minReachable; head++) {
+      const cur = queue[head];
+      for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+        const nx = cur.gx + CAPYTORIO_DIR_DX[d];
+        const nz = cur.gz + CAPYTORIO_DIR_DZ[d];
+        const nk = tileKey(nx, nz);
+        if (visited.has(nk) || stampTiles.has(nk)) continue;
+        if (!isTileAvailable(engine, existingReserved, nx, nz)) continue;
+        visited.add(nk);
+        queue.push({ gx: nx, gz: nz });
+      }
+    }
+    return visited.size >= minReachable;
+  };
+
+  for (let i = 0; i < inst.ports.length; i++) {
+    const p = inst.ports[i];
+    if (p.kind !== 'belt') continue;
+    if (p.flow === 'output') {
+      const gx = p.gx + CAPYTORIO_DIR_DX[p.dir];
+      const gz = p.gz + CAPYTORIO_DIR_DZ[p.dir];
+      if (!hasOpenCorridor(gx, gz)) return false;
+    } else if (!outputOnly && p.flow === 'input') {
+      const inlineGx = p.gx - CAPYTORIO_DIR_DX[p.dir];
+      const inlineGz = p.gz - CAPYTORIO_DIR_DZ[p.dir];
+      if (!hasOpenCorridor(inlineGx, inlineGz)) return false;
+    }
+  }
+  return true;
+}
+
+function isTilePoweredByNodes(
+  powerNodes: readonly PlannedPowerNode[],
+  gx: number,
+  gz: number
+): boolean {
+  for (let i = 0; i < powerNodes.length; i++) {
+    const n = powerNodes[i];
+    if (doesFootprintOverlapSupplyBounds(gx, gz, 1, 1, n.minGx, n.maxGx, n.minGz, n.maxGz)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureTilePowered(
+  engine: CapytorioFactoryEngine,
+  powerNodes: PlannedPowerNode[],
+  gx: number,
+  gz: number,
+  reserved: Set<string>,
+  labelPrefix: string
+): PlannedMachineBuild[] {
+  if (isTilePoweredByNodes(powerNodes, gx, gz)) return [];
+  // Find an open tile within small_electric_pole 5x5 supply range (|dx|<=2, |dz|<=2)
+  let poleTile: GridCoord | null = null;
+  let bestScore = Infinity;
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dz === 0) continue;
+      const px = gx + dx;
+      const pz = gz + dz;
+      if (!isTileAvailable(engine, reserved, px, pz)) continue;
+      const d = Math.abs(dx) + Math.abs(dz);
+      if (d < bestScore) {
+        bestScore = d;
+        poleTile = { gx: px, gz: pz };
+      }
+    }
+  }
+  if (!poleTile) return [];
+  reservePoleFootprint(reserved, poleTile.gx, poleTile.gz, 'small_electric_pole');
+  const bridge = planPowerLink(engine, powerNodes, poleTile, reserved, `${labelPrefix} Relay`);
+  powerNodes.push(makePlannedPowerNode(poleTile.gx, poleTile.gz, 'small_electric_pole', false));
+  return [
+    ...bridge,
+    {
+      kind: 'place_machine',
+      label: labelPrefix,
+      machineType: 'chest',
+      toolId: 'small_electric_pole',
+      gx: poleTile.gx,
+      gz: poleTile.gz,
+      dir: 0,
+      thought: 'Adding a local electric pole ensures this tap inserter stays powered.',
+    },
+  ];
 }
 
 function buildBeltDragAction(
@@ -1008,25 +1404,55 @@ function buildBeltDragAction(
   thought: string,
   allowGoalOccupied: boolean = true
 ): PlannedBeltDrag | null {
-  // Approach the tile immediately behind `goal` along `goalEntryDir` so we feed straight into the stamp port belt
-  const preGoal: GridCoord = allowGoalOccupied
-    ? {
-        gx: goal.gx - CAPYTORIO_DIR_DX[goalEntryDir],
-        gz: goal.gz - CAPYTORIO_DIR_DZ[goalEntryDir],
-      }
-    : goal;
+  // Approach candidates: prefer inline preGoal (`goal - dir`), then orthogonal side-loading neighbors of `goal`
+  const approachCandidates: GridCoord[] = [];
+  if (allowGoalOccupied) {
+    approachCandidates.push({
+      gx: goal.gx - CAPYTORIO_DIR_DX[goalEntryDir],
+      gz: goal.gz - CAPYTORIO_DIR_DZ[goalEntryDir],
+    });
+    const leftDir = ((goalEntryDir + 3) & 3) as CapytorioDirection;
+    const rightDir = ((goalEntryDir + 1) & 3) as CapytorioDirection;
+    approachCandidates.push({
+      gx: goal.gx + CAPYTORIO_DIR_DX[leftDir],
+      gz: goal.gz + CAPYTORIO_DIR_DZ[leftDir],
+    });
+    approachCandidates.push({
+      gx: goal.gx + CAPYTORIO_DIR_DX[rightDir],
+      gz: goal.gz + CAPYTORIO_DIR_DZ[rightDir],
+    });
+  } else {
+    approachCandidates.push(goal);
+  }
 
-  const routeTarget = isDryTile(preGoal.gx, preGoal.gz) ? preGoal : goal;
-  const routed = routeBeltWithTunnels(engine, start, routeTarget, reserved, {
-    maxExpansions: 5600,
-    searchPadding: 28,
-    allowTunnelUnderBlocked: true,
-    allowStartOccupied: true,
-  });
+  let routed: { path: GridCoord[]; tunnels: Array<{ entry: GridCoord; exit: GridCoord; dir: CapytorioDirection }> } | null = null;
+  if (!isDryTile(start.gx, start.gz) || engine.getMachineAt(start.gx, start.gz)) return null;
+  const startKey = tileKey(start.gx, start.gz);
+
+  for (let c = 0; c < approachCandidates.length; c++) {
+    const cand = approachCandidates[c];
+    if (!isDryTile(cand.gx, cand.gz)) continue;
+    if (engine.getMachineAt(cand.gx, cand.gz)) continue;
+    const candKey = tileKey(cand.gx, cand.gz);
+    // Side-loading approach tiles (c > 0) MUST NOT overwrite any already-reserved stamp tile or parallel port!
+    if (c > 0 && reserved.has(candKey)) continue;
+    // Temporarily release only `start` and the port's own inline apron (`c === 0`) from the blocked set
+    const blocked = new Set(reserved);
+    blocked.delete(startKey);
+    if (c === 0) {
+      blocked.delete(candKey);
+    }
+    const distBudget = manhattan(start, cand) > 40 ? 48000 : 24000;
+    const res = routeBeltWithTunnels(engine, start, cand, blocked, true, distBudget, 4);
+    if (res) {
+      routed = res;
+      break;
+    }
+  }
   if (!routed) return null;
 
   const fullPath: GridCoord[] = [...routed.path];
-  // Do NOT overwrite the stamp's port belt itself if it's already placed by the stamp — stop at preGoal
+  // Do NOT overwrite the stamp's port belt itself if it's already placed by the stamp — stop at approach tile
   // and point the final tile directly into `goal`!
   const finalTail = fullPath[fullPath.length - 1];
   let finalDir: CapytorioDirection = goalEntryDir;
@@ -1051,11 +1477,11 @@ function buildBeltDragAction(
   }
 
   return {
-    kind: 'belt_drag',
+    kind: 'drag_belt_line',
     label,
     path: fullPath,
     tunnels: routed.tunnels,
-    finalDir,
+    finalDirOverride: finalDir,
     thought,
   };
 }
@@ -1066,53 +1492,72 @@ function buildTapAndBeltActions(
   itemDisplayName: string,
   destPort: ResolvedStampPort,
   reserved: Set<string>,
-  powerNodes: PlannedPowerNode[]
+  powerNodes: PlannedPowerNode[],
+  tappedSources?: Set<string>
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
-  const actions: ScienceTutorialAction[] = [];
+  const tapCands = findTapCandidatesOnExistingProducer(
+    engine,
+    itemId,
+    destPort,
+    reserved,
+    true,
+    16,
+    tappedSources
+  );
+  for (let tIdx = 0; tIdx < tapCands.length; tIdx++) {
+    const tap = tapCands[tIdx];
+    const tryReserved = new Set(reserved);
+    const tryPower = [...powerNodes];
+    tryReserved.add(tileKey(tap.inserterGx, tap.inserterGz));
+    tryReserved.add(tileKey(tap.beltStartGx, tap.beltStartGz));
 
-  const tap = findTapOnExistingProducer(engine, itemId, destPort, reserved, true);
-  if (!tap) {
-    return { actions, ok: false };
+    const insPow = ensureTilePowered(
+      engine,
+      tryPower,
+      tap.inserterGx,
+      tap.inserterGz,
+      tryReserved,
+      `${itemDisplayName} Tap Pole`
+    );
+
+    const drag = buildBeltDragAction(
+      engine,
+      { gx: tap.beltStartGx, gz: tap.beltStartGz },
+      { gx: destPort.gx, gz: destPort.gz },
+      destPort.dir,
+      tryReserved,
+      `Route ${itemDisplayName} Belt`,
+      `Belting ${itemDisplayName} straight into the Science wing with automatic underground tunnels around obstacles.`
+    );
+    if (!drag) continue;
+
+    // Commit winning tap & belt into caller's reserved/powerNodes/tappedSources
+    reserved.clear();
+    for (const k of tryReserved) reserved.add(k);
+    powerNodes.length = 0;
+    for (let p = 0; p < tryPower.length; p++) powerNodes.push(tryPower[p]);
+    tappedSources?.add(tileKey(tap.sourceMachine.gx, tap.sourceMachine.gz));
+
+    return {
+      ok: true,
+      actions: [
+        {
+          kind: 'place_machine',
+          label: `Tap ${itemDisplayName} Inserter`,
+          machineType: 'inserter',
+          toolId: tap.inserterToolId,
+          gx: tap.inserterGx,
+          gz: tap.inserterGz,
+          dir: tap.inserterDir,
+          thought: `Pulling ${itemDisplayName} directly from the existing Starter Factory avoids rebuilding smelters or mall assemblers.`,
+        },
+        ...insPow,
+        drag,
+      ],
+    };
   }
 
-  reserved.add(tileKey(tap.inserterGx, tap.inserterGz));
-  reserved.add(tileKey(tap.beltStartGx, tap.beltStartGz));
-
-  actions.push({
-    kind: 'place_machine',
-    label: `Tap ${itemDisplayName} Inserter`,
-    machineType: 'inserter',
-    toolId: 'inserter',
-    gx: tap.inserterGx,
-    gz: tap.inserterGz,
-    dir: tap.inserterDir,
-    thought: `Pulling ${itemDisplayName} directly from the existing Starter Factory avoids rebuilding smelters or mall assemblers.`,
-  });
-
-  // Ensure the tap inserter is powered
-  const insPow = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: tap.inserterGx, gz: tap.inserterGz },
-    reserved,
-    `${itemDisplayName} Tap Pole`
-  );
-  actions.push(...insPow);
-
-  const drag = buildBeltDragAction(
-    engine,
-    { gx: tap.beltStartGx, gz: tap.beltStartGz },
-    { gx: destPort.gx, gz: destPort.gz },
-    destPort.dir,
-    reserved,
-    `Route ${itemDisplayName} Belt`,
-    `Belting ${itemDisplayName} straight into the Science wing with automatic underground tunnels around obstacles.`
-  );
-  if (!drag) {
-    return { actions: [], ok: false };
-  }
-  actions.push(drag);
-  return { actions, ok: true };
+  return { actions: [], ok: false };
 }
 
 function stampBeltMachinesFirstThenBuildings(
@@ -1125,7 +1570,7 @@ function stampBeltMachinesFirstThenBuildings(
   for (let i = 0; i < inst.machines.length; i++) {
     const m = inst.machines[i];
     if (m.machineType === 'belt') belts.push(m);
-    else if (m.machineType === 'pole') poles.push(m);
+    else if (isCapytorioElectricPoleVariant(m.toolId)) poles.push(m);
     else if (m.machineType === 'inserter') inserters.push(m);
     else buildings.push(m);
   }
@@ -1178,8 +1623,7 @@ export function planRedGreenScienceForEngine(
       {
         kind: 'adopt_existing',
         label: 'Adopted Starter Factory producers for Science expansion',
-        gx: readiness.factoryCenter.gx,
-        gz: readiness.factoryCenter.gz,
+        targetTile: { gx: readiness.factoryCenter.gx, gz: readiness.factoryCenter.gz },
         thought: 'Reusing your Starter Iron, Copper, Brick, Gear, Belt, and Inserter lines lets us expand cleanly into Science.',
       },
     ],
@@ -1200,9 +1644,9 @@ export function planRedGreenScienceForEngine(
     engine,
     SCIENCE_LAB_ARRAY_STAMP,
     searchCenter,
-    46,
+    56,
     reserved,
-    { stride: 2, anchors: labAnchorsInput, maxResults: 4 }
+    { stride: 2, anchors: labAnchorsInput, maxResults: 24 }
   );
   if (labCands.length === 0) {
     return {
@@ -1212,8 +1656,11 @@ export function planRedGreenScienceForEngine(
         'Could not find open dry ground near the Starter Factory for the 4-Lab research array.',
     };
   }
-  const labInst = labCands[0].instance;
+  const chosenLabCand =
+    labCands.find((c) => areStampBeltPortApronsOpen(engine, c.instance, reserved)) ?? labCands[0];
+  const labInst = chosenLabCand.instance;
   reserveInstantiatedStamp(reserved, labInst, false);
+  reserveStampPortAprons(reserved, labInst);
   const labRedPort = getPort(labInst, 'red_in');
   const labGreenPort = getPort(labInst, 'green_in');
   const labMilitaryPort = getPort(labInst, 'military_in');
@@ -1252,7 +1699,7 @@ export function planRedGreenScienceForEngine(
         { portId: 'red_out', target: labRedPort, weight: 1.8 },
         { target: readiness.factoryCenter, weight: 1.0 },
       ],
-      maxResults: 4,
+      maxResults: 6,
     }
   );
   if (redCands.length === 0) {
@@ -1263,58 +1710,84 @@ export function planRedGreenScienceForEngine(
         'Could not find open dry ground for the Automation (Red) Science assembly wing.',
     };
   }
-  const redInst = redCands[0].instance;
-  reserveInstantiatedStamp(reserved, redInst, false);
-  const redCopperPort = getPort(redInst, 'copper_in');
-  const redGearPort = getPort(redInst, 'gear_in');
-  const redOutPort = getPort(redInst, 'red_out');
-  const redPowerPort = getPort(redInst, 'power_in');
+  let redActions: ScienceTutorialAction[] | null = null;
+  let redFailDetail = '';
+  for (let ci = 0; ci < redCands.length; ci++) {
+    const candInst = redCands[ci].instance;
+    if (!areStampBeltPortApronsOpen(engine, candInst, reserved)) continue;
+    const tryRes = new Set(reserved);
+    const tryPow = [...powerNodes];
+    reserveInstantiatedStamp(tryRes, candInst, false);
+    reserveStampPortAprons(tryRes, candInst);
+    const redCopperPort = getPort(candInst, 'copper_in');
+    const redGearPort = getPort(candInst, 'gear_in');
+    const redOutPort = getPort(candInst, 'red_out');
+    const redPowerPort = getPort(candInst, 'power_in');
 
-  const redPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: redPowerPort.gx, gz: redPowerPort.gz },
-    reserved,
-    'Red Science Pole'
-  );
-  appendStampPowerNodes(powerNodes, redInst);
+    const redPowerBridge = planPowerLink(
+      engine,
+      tryPow,
+      { gx: redPowerPort.gx, gz: redPowerPort.gz },
+      tryRes,
+      'Red Science Pole'
+    );
+    appendStampPowerNodes(tryPow, candInst);
 
-  const redCopperTap = buildTapAndBeltActions(
-    engine,
-    'copper_plate',
-    'Copper Plate',
-    redCopperPort,
-    reserved,
-    powerNodes
-  );
-  const redGearTap = buildTapAndBeltActions(
-    engine,
-    'iron_gear_wheel',
-    'Iron Gear',
-    redGearPort,
-    reserved,
-    powerNodes
-  );
+    const redCopperTap = buildTapAndBeltActions(
+      engine,
+      'copper_plate',
+      'Copper Plate',
+      redCopperPort,
+      tryRes,
+      tryPow
+    );
+    const redGearTap = buildTapAndBeltActions(
+      engine,
+      'iron_gear_wheel',
+      'Iron Gear',
+      redGearPort,
+      tryRes,
+      tryPow
+    );
 
-  const redStartTile: GridCoord = {
-    gx: redOutPort.gx + CAPYTORIO_DIR_DX[redOutPort.dir],
-    gz: redOutPort.gz + CAPYTORIO_DIR_DZ[redOutPort.dir],
-  };
-  const redToLabs = buildBeltDragAction(
-    engine,
-    redStartTile,
-    { gx: labRedPort.gx, gz: labRedPort.gz },
-    labRedPort.dir,
-    reserved,
-    'Belt Red Science to Labs',
-    'Connecting Automation (Red) Science directly to the Labs’ dedicated outer north belt.'
-  );
-  if (!redCopperTap.ok || !redGearTap.ok || !redToLabs) {
+    const redStartTile: GridCoord = {
+      gx: redOutPort.gx + CAPYTORIO_DIR_DX[redOutPort.dir],
+      gz: redOutPort.gz + CAPYTORIO_DIR_DZ[redOutPort.dir],
+    };
+    const redAdjacentAlready =
+      redStartTile.gx === labRedPort.gx && redStartTile.gz === labRedPort.gz;
+    const redToLabs = redAdjacentAlready
+      ? null
+      : buildBeltDragAction(
+          engine,
+          redStartTile,
+          { gx: labRedPort.gx, gz: labRedPort.gz },
+          labRedPort.dir,
+          tryRes,
+          'Belt Red Science to Labs',
+          'Connecting Automation (Red) Science directly to the Labs’ dedicated outer north belt.'
+        );
+    if (redCopperTap.ok && redGearTap.ok && (redAdjacentAlready || redToLabs)) {
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+      redActions = [
+        ...stampBeltMachinesFirstThenBuildings(candInst),
+        ...redPowerBridge,
+        ...redCopperTap.actions,
+        ...redGearTap.actions,
+        ...(redToLabs ? [redToLabs] : []),
+      ];
+      break;
+    }
+    redFailDetail = `copper=${redCopperTap.ok}, gear=${redGearTap.ok}, toLabs=${redAdjacentAlready || Boolean(redToLabs)}`;
+  }
+  if (!redActions) {
     return {
       ok: false,
       plan: null,
-      blockedReason:
-        'Could not route Copper Plates, Iron Gears, and Red Science belts cleanly to the Labs.',
+      blockedReason: `Could not route Copper Plates, Iron Gears, and Red Science belts cleanly to the Labs (${redFailDetail}).`,
     };
   }
 
@@ -1322,13 +1795,7 @@ export function planRedGreenScienceForEngine(
     id: 'science_red_wing',
     title: 'Automate Red Science',
     summary: 'Tap Copper Plates and Iron Gears into 2 Automation Science assemblers and belt packs straight into the Labs.',
-    actions: [
-      ...stampBeltMachinesFirstThenBuildings(redInst),
-      ...redPowerBridge,
-      ...redCopperTap.actions,
-      ...redGearTap.actions,
-      redToLabs,
-    ],
+    actions: redActions,
   });
 
   // Phase 4: Green Science Wing (Logistic science pack)
@@ -1344,7 +1811,7 @@ export function planRedGreenScienceForEngine(
         { portId: 'green_out', target: labGreenPort, weight: 1.8 },
         { target: readiness.factoryCenter, weight: 1.0 },
       ],
-      maxResults: 4,
+      maxResults: 6,
     }
   );
   if (greenCands.length === 0) {
@@ -1355,58 +1822,84 @@ export function planRedGreenScienceForEngine(
         'Could not find open dry ground for the Logistic (Green) Science assembly wing.',
     };
   }
-  const greenInst = greenCands[0].instance;
-  reserveInstantiatedStamp(reserved, greenInst, false);
-  const greenBeltPort = getPort(greenInst, 'belt_in');
-  const greenInsPort = getPort(greenInst, 'inserter_in');
-  const greenOutPort = getPort(greenInst, 'green_out');
-  const greenPowerPort = getPort(greenInst, 'power_in');
+  let greenActions: ScienceTutorialAction[] | null = null;
+  let greenFailDetail = '';
+  for (let ci = 0; ci < greenCands.length; ci++) {
+    const candInst = greenCands[ci].instance;
+    if (!areStampBeltPortApronsOpen(engine, candInst, reserved)) continue;
+    const tryRes = new Set(reserved);
+    const tryPow = [...powerNodes];
+    reserveInstantiatedStamp(tryRes, candInst, false);
+    reserveStampPortAprons(tryRes, candInst);
+    const greenBeltPort = getPort(candInst, 'belt_in');
+    const greenInsPort = getPort(candInst, 'inserter_in');
+    const greenOutPort = getPort(candInst, 'green_out');
+    const greenPowerPort = getPort(candInst, 'power_in');
 
-  const greenPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: greenPowerPort.gx, gz: greenPowerPort.gz },
-    reserved,
-    'Green Science Pole'
-  );
-  appendStampPowerNodes(powerNodes, greenInst);
+    const greenPowerBridge = planPowerLink(
+      engine,
+      tryPow,
+      { gx: greenPowerPort.gx, gz: greenPowerPort.gz },
+      tryRes,
+      'Green Science Pole'
+    );
+    appendStampPowerNodes(tryPow, candInst);
 
-  const greenBeltTap = buildTapAndBeltActions(
-    engine,
-    'transport_belt',
-    'Transport Belt',
-    greenBeltPort,
-    reserved,
-    powerNodes
-  );
-  const greenInsTap = buildTapAndBeltActions(
-    engine,
-    'inserter',
-    'Inserter',
-    greenInsPort,
-    reserved,
-    powerNodes
-  );
+    const greenBeltTap = buildTapAndBeltActions(
+      engine,
+      'transport_belt',
+      'Transport Belt',
+      greenBeltPort,
+      tryRes,
+      tryPow
+    );
+    const greenInsTap = buildTapAndBeltActions(
+      engine,
+      'inserter',
+      'Inserter',
+      greenInsPort,
+      tryRes,
+      tryPow
+    );
 
-  const greenStartTile: GridCoord = {
-    gx: greenOutPort.gx + CAPYTORIO_DIR_DX[greenOutPort.dir],
-    gz: greenOutPort.gz + CAPYTORIO_DIR_DZ[greenOutPort.dir],
-  };
-  const greenToLabs = buildBeltDragAction(
-    engine,
-    greenStartTile,
-    { gx: labGreenPort.gx, gz: labGreenPort.gz },
-    labGreenPort.dir,
-    reserved,
-    'Belt Green Science to Labs',
-    'Routing Logistic (Green) Science onto its own dedicated north belt so Red and Green never block each other.'
-  );
-  if (!greenBeltTap.ok || !greenInsTap.ok || !greenToLabs) {
+    const greenStartTile: GridCoord = {
+      gx: greenOutPort.gx + CAPYTORIO_DIR_DX[greenOutPort.dir],
+      gz: greenOutPort.gz + CAPYTORIO_DIR_DZ[greenOutPort.dir],
+    };
+    const greenAdjacentAlready =
+      greenStartTile.gx === labGreenPort.gx && greenStartTile.gz === labGreenPort.gz;
+    const greenToLabs = greenAdjacentAlready
+      ? null
+      : buildBeltDragAction(
+          engine,
+          greenStartTile,
+          { gx: labGreenPort.gx, gz: labGreenPort.gz },
+          labGreenPort.dir,
+          tryRes,
+          'Belt Green Science to Labs',
+          'Routing Logistic (Green) Science onto its own dedicated north belt so Red and Green never block each other.'
+        );
+    if (greenBeltTap.ok && greenInsTap.ok && (greenAdjacentAlready || greenToLabs)) {
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+      greenActions = [
+        ...stampBeltMachinesFirstThenBuildings(candInst),
+        ...greenPowerBridge,
+        ...greenBeltTap.actions,
+        ...greenInsTap.actions,
+        ...(greenToLabs ? [greenToLabs] : []),
+      ];
+      break;
+    }
+    greenFailDetail = `belt=${greenBeltTap.ok}, inserter=${greenInsTap.ok}, toLabs=${greenAdjacentAlready || Boolean(greenToLabs)}`;
+  }
+  if (!greenActions) {
     return {
       ok: false,
       plan: null,
-      blockedReason:
-        'Could not route Transport Belts, Inserters, and Green Science belts cleanly to the Labs.',
+      blockedReason: `Could not route Transport Belts, Inserters, and Green Science belts cleanly to the Labs (${greenFailDetail}).`,
     };
   }
 
@@ -1415,11 +1908,7 @@ export function planRedGreenScienceForEngine(
     title: 'Automate Green Science',
     summary: 'Tap Transport Belts and Inserters from the Starter Mall into 2 Logistic Science assemblers feeding all 4 Labs.',
     actions: [
-      ...stampBeltMachinesFirstThenBuildings(greenInst),
-      ...greenPowerBridge,
-      ...greenBeltTap.actions,
-      ...greenInsTap.actions,
-      greenToLabs,
+      ...greenActions,
       {
         kind: 'verify_science_labs',
         label: 'Verify Red & Green Science buffered in Labs',
@@ -1481,9 +1970,7 @@ export function planMilitaryScienceWingForEngine(
   let labMilitaryPort = labMilitaryPortOverride;
   let labAnchors: GridCoord[] = labAnchorsOverride ? [...labAnchorsOverride] : [];
   if (labAnchors.length === 0) {
-    const machines = engine.getMachines();
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
+    for (const m of engine.machines.values()) {
       if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
         labAnchors.push({ gx: m.gx, gz: m.gz });
       }
@@ -1492,14 +1979,12 @@ export function planMilitaryScienceWingForEngine(
   if (!labMilitaryPort && labAnchors.length > 0) {
     // Fallback: pick an open belt tile adjacent to the first Lab so we can feed it with an inserter
     const firstLab = labAnchors[0];
-    const beltsNearLab = engine
-      .getMachines()
-      .filter(
-        (m) =>
-          m.type === 'belt' &&
-          Math.abs(m.gx - firstLab.gx) <= 6 &&
-          Math.abs(m.gz - firstLab.gz) <= 6
-      );
+    const beltsNearLab = Array.from(engine.machines.values()).filter(
+      (m) =>
+        m.type === 'belt' &&
+        Math.abs(m.gx - firstLab.gx) <= 6 &&
+        Math.abs(m.gz - firstLab.gz) <= 6
+    );
     if (beltsNearLab.length > 0) {
       // Prefer the belt farthest on the south side of the first Lab
       beltsNearLab.sort((a, b) => b.gz - a.gz);
@@ -1524,13 +2009,14 @@ export function planMilitaryScienceWingForEngine(
   }
 
   const phases: ScienceTutorialPhase[] = [];
+  const tappedSources = new Set<string>();
 
-  // 1) Place Military Science Pack Wing near the Lab Military input belt
+  // 1) Place Military Science Pack Wing near the Lab Military input belt (with transactional belt check)
   const milPackCands = searchBestStampPlacements(
     engine,
     MILITARY_SCIENCE_PACK_STAMP,
     { gx: labMilitaryPort.gx, gz: labMilitaryPort.gz },
-    48,
+    56,
     reserved,
     {
       stride: 2,
@@ -1538,7 +2024,7 @@ export function planMilitaryScienceWingForEngine(
         { portId: 'military_out', target: labMilitaryPort, weight: 2.0 },
         { target: readiness.factoryCenter, weight: 0.8 },
       ],
-      maxResults: 4,
+      maxResults: 24,
     }
   );
   if (milPackCands.length === 0) {
@@ -1548,36 +2034,117 @@ export function planMilitaryScienceWingForEngine(
       blockedReason: 'Could not find open dry ground for the Military Science assembly wing.',
     };
   }
-  const milPackInst = milPackCands[0].instance;
-  reserveInstantiatedStamp(reserved, milPackInst, false);
-  const milPiercingPort = getPort(milPackInst, 'piercing_in');
-  const milGrenadePort = getPort(milPackInst, 'grenade_in');
-  const milWallPort = getPort(milPackInst, 'wall_in');
-  const milOutPort = getPort(milPackInst, 'military_out');
-  const milPowerPort = getPort(milPackInst, 'power_in');
-  const milPackPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: milPowerPort.gx, gz: milPowerPort.gz },
-    reserved,
-    'Military Wing Pole'
-  );
-  appendStampPowerNodes(powerNodes, milPackInst);
 
-  // 2) Place Steel & Piercing Rounds Cell near the Military Pack Wing
+  let chosenMilPack: {
+    inst: InstantiatedTutorialStamp;
+    powerBridge: PlannedMachineBuild[];
+    toLabsBelt: PlannedBeltDrag | null;
+    piercingPort: ResolvedStampPort;
+    grenadePort: ResolvedStampPort;
+    wallPort: ResolvedStampPort;
+  } | null = null;
+
+  const labMilitaryTargets: ResolvedStampPort[] = [labMilitaryPort];
+  // Also allow side-loading into downstream belt tiles along the Lab Military belt if the intake end is tight
+  for (let step = 1; step <= 9; step++) {
+    const nx = labMilitaryPort.gx + CAPYTORIO_DIR_DX[labMilitaryPort.dir] * step;
+    const nz = labMilitaryPort.gz + CAPYTORIO_DIR_DZ[labMilitaryPort.dir] * step;
+    const m = engine.getMachineAt(nx, nz);
+    if (m && m.type === 'belt') {
+      labMilitaryTargets.push({ ...labMilitaryPort, gx: nx, gz: nz, dir: m.dir });
+    }
+  }
+
+  for (let pass = 0; pass < 2 && !chosenMilPack; pass++) {
+    const outputOnlyCheck = pass === 1;
+    for (let ci = 0; ci < milPackCands.length; ci++) {
+      const candInst = milPackCands[ci].instance;
+      if (!areStampBeltPortApronsOpen(engine, candInst, reserved, 6, outputOnlyCheck)) continue;
+      const tryRes = new Set(reserved);
+      const tryPow = [...powerNodes];
+      reserveInstantiatedStamp(tryRes, candInst, false);
+      reserveStampPortAprons(tryRes, candInst);
+      const milPiercingPort = getPort(candInst, 'piercing_in');
+      const milGrenadePort = getPort(candInst, 'grenade_in');
+      const milWallPort = getPort(candInst, 'wall_in');
+      const milOutPort = getPort(candInst, 'military_out');
+      const milPowerPort = getPort(candInst, 'power_in');
+
+      // Route output belt to the Labs BEFORE placing power relay poles so poles never block the Lab approach!
+      const milStart: GridCoord = {
+        gx: milOutPort.gx + CAPYTORIO_DIR_DX[milOutPort.dir],
+        gz: milOutPort.gz + CAPYTORIO_DIR_DZ[milOutPort.dir],
+      };
+      let adjacentAlready = false;
+      let milToLabsBelt: PlannedBeltDrag | null = null;
+      for (let ti = 0; ti < labMilitaryTargets.length; ti++) {
+        const targetPort = labMilitaryTargets[ti];
+        if (milStart.gx === targetPort.gx && milStart.gz === targetPort.gz) {
+          adjacentAlready = true;
+          break;
+        }
+        const belt = buildBeltDragAction(
+          engine,
+          milStart,
+          { gx: targetPort.gx, gz: targetPort.gz },
+          targetPort.dir,
+          tryRes,
+          'Belt Military Science to Labs',
+          'Delivering Military Science Packs along the Labs’ south belt so Red, Green, and Military all research in parallel.'
+        );
+        if (belt) {
+          milToLabsBelt = belt;
+          break;
+        }
+      }
+      if (!adjacentAlready && !milToLabsBelt) continue;
+
+      const milPackPowerBridge = planPowerLink(
+        engine,
+        tryPow,
+        { gx: milPowerPort.gx, gz: milPowerPort.gz },
+        tryRes,
+        'Military Wing Pole'
+      );
+      appendStampPowerNodes(tryPow, candInst);
+
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+      chosenMilPack = {
+        inst: candInst,
+        powerBridge: milPackPowerBridge,
+        toLabsBelt: milToLabsBelt,
+        piercingPort: milPiercingPort,
+        grenadePort: milGrenadePort,
+        wallPort: milWallPort,
+      };
+      break;
+    }
+  }
+  if (!chosenMilPack) {
+    return {
+      ok: false,
+      plan: null,
+      blockedReason: 'Could not route Military Science output belt to the Labs.',
+    };
+  }
+
+  // 2) Place Steel & Piercing Rounds Cell near the Military Pack Wing (transactional taps + piercing belt)
   const ammoCands = searchBestStampPlacements(
     engine,
     MILITARY_STEEL_AMMO_STAMP,
-    { gx: milPiercingPort.gx, gz: milPiercingPort.gz },
-    52,
+    { gx: chosenMilPack.piercingPort.gx, gz: chosenMilPack.piercingPort.gz },
+    60,
     reserved,
     {
       stride: 2,
       anchors: [
-        { portId: 'piercing_out', target: milPiercingPort, weight: 1.6 },
+        { portId: 'piercing_out', target: chosenMilPack.piercingPort, weight: 1.6 },
         { target: readiness.factoryCenter, weight: 1.0 },
       ],
-      maxResults: 4,
+      maxResults: 24,
     }
   );
   if (ammoCands.length === 0) {
@@ -1587,37 +2154,165 @@ export function planMilitaryScienceWingForEngine(
       blockedReason: 'Could not find open dry ground for the Steel & Piercing Rounds cell.',
     };
   }
-  const ammoInst = ammoCands[0].instance;
-  reserveInstantiatedStamp(reserved, ammoInst, false);
-  const ammoIronPort = getPort(ammoInst, 'iron_in');
-  const ammoCoalPort = getPort(ammoInst, 'coal_in');
-  const ammoCopperPort = getPort(ammoInst, 'copper_in');
-  const ammoOutPort = getPort(ammoInst, 'piercing_out');
-  const ammoPowerPort = getPort(ammoInst, 'power_in');
-  const ammoPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: ammoPowerPort.gx, gz: ammoPowerPort.gz },
-    reserved,
-    'Ammo Cell Pole'
-  );
-  appendStampPowerNodes(powerNodes, ammoInst);
 
-  // 3) Place Grenade & Wall Cell near the Military Pack Wing
+  let chosenAmmo: {
+    actions: ScienceTutorialAction[];
+    piercingBelt: PlannedBeltDrag | null;
+  } | null = null;
+  let ammoFailReason = 'Could not route Steel & Piercing Rounds cell inputs and output.';
+
+  for (let pass = 0; pass < 2 && !chosenAmmo; pass++) {
+    const outputOnlyCheck = pass === 1;
+    for (let ci = 0; ci < ammoCands.length; ci++) {
+      const candInst = ammoCands[ci].instance;
+      if (!areStampBeltPortApronsOpen(engine, candInst, reserved, 6, outputOnlyCheck)) continue;
+      const tryRes = new Set(reserved);
+      const tryPow = [...powerNodes];
+      const tryTapped = new Set(tappedSources);
+      reserveInstantiatedStamp(tryRes, candInst, false);
+      reserveStampPortAprons(tryRes, candInst);
+      const ammoIronPort = getPort(candInst, 'iron_in');
+      const ammoCoalPort = getPort(candInst, 'coal_in');
+      const ammoCopperPort = getPort(candInst, 'copper_in');
+      const ammoOutPort = getPort(candInst, 'piercing_out');
+      const ammoPowerPort = getPort(candInst, 'power_in');
+
+      const ammoIronTap = buildTapAndBeltActions(
+        engine,
+        'iron_plate',
+        'Iron Plate (Ammo)',
+        ammoIronPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (!ammoIronTap.ok) {
+        ammoFailReason = 'Could not tap Iron Plates for the Steel & Piercing Rounds cell.';
+        continue;
+      }
+      const ammoCopperTap = buildTapAndBeltActions(
+        engine,
+        'copper_plate',
+        'Copper Plate (Ammo)',
+        ammoCopperPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (!ammoCopperTap.ok) {
+        ammoFailReason = 'Could not tap Copper Plates for the Steel & Piercing Rounds cell.';
+        continue;
+      }
+      let ammoCoalActions: ScienceTutorialAction[] = [];
+      const ammoCoalTap = buildTapAndBeltActions(
+        engine,
+        'coal',
+        'Coal (Steel Furnace)',
+        ammoCoalPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (ammoCoalTap.ok) {
+        ammoCoalActions = ammoCoalTap.actions;
+      } else {
+        const drillRes = planFallbackCoalDrillAndBelt(
+          engine,
+          ammoCoalPort,
+          tryRes,
+          tryPow,
+          'Coal Drill Grid Pole',
+          'Belt Coal to Steel Furnace',
+          'Feeding Coal directly from a fresh Electric Mining Drill into our Steel Furnace.'
+        );
+        if (!drillRes.ok) {
+          ammoFailReason = drillRes.reason;
+          continue;
+        }
+        ammoCoalActions = drillRes.actions;
+      }
+
+      const piercingStart: GridCoord = {
+        gx: ammoOutPort.gx + CAPYTORIO_DIR_DX[ammoOutPort.dir],
+        gz: ammoOutPort.gz + CAPYTORIO_DIR_DZ[ammoOutPort.dir],
+      };
+      const piercingAdjacent =
+        piercingStart.gx === chosenMilPack.piercingPort.gx &&
+        piercingStart.gz === chosenMilPack.piercingPort.gz;
+      const piercingBelt = piercingAdjacent
+        ? null
+        : buildBeltDragAction(
+            engine,
+            piercingStart,
+            { gx: chosenMilPack.piercingPort.gx, gz: chosenMilPack.piercingPort.gz },
+            chosenMilPack.piercingPort.dir,
+            tryRes,
+            'Belt Piercing Rounds to Military Science',
+            'Feeding Piercing Rounds Magazines onto Military Science’s top input belt.'
+          );
+      if (!piercingAdjacent && !piercingBelt) {
+        ammoFailReason = 'Could not route Piercing Rounds belt to Military Science.';
+        continue;
+      }
+
+      const ammoPowerBridge = planPowerLink(
+        engine,
+        tryPow,
+        { gx: ammoPowerPort.gx, gz: ammoPowerPort.gz },
+        tryRes,
+        'Ammo Cell Pole'
+      );
+      appendStampPowerNodes(tryPow, candInst);
+
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+      tappedSources.clear();
+      for (const k of tryTapped) tappedSources.add(k);
+      chosenAmmo = {
+        actions: [
+          ...stampBeltMachinesFirstThenBuildings(candInst),
+          ...ammoPowerBridge,
+          ...ammoIronTap.actions,
+          ...ammoCopperTap.actions,
+          ...ammoCoalActions,
+        ],
+        piercingBelt,
+      };
+      break;
+    }
+  }
+  if (!chosenAmmo) {
+    return {
+      ok: false,
+      plan: null,
+      blockedReason: ammoFailReason,
+    };
+  }
+
+  phases.push({
+    id: 'science_military_ammo',
+    title: 'Build Steel & Piercing Rounds Cell',
+    summary: 'Smelt Steel Plates and assemble Firearm -> Piercing Rounds Magazines with direct insertion.',
+    actions: chosenAmmo.actions,
+  });
+
+  // 3) Place Grenade & Wall Cell near the Military Pack Wing (transactional taps + grenade & wall belts)
   const gwCands = searchBestStampPlacements(
     engine,
     MILITARY_GRENADE_WALL_STAMP,
-    { gx: milGrenadePort.gx, gz: milGrenadePort.gz },
-    52,
+    { gx: chosenMilPack.grenadePort.gx, gz: chosenMilPack.grenadePort.gz },
+    64,
     reserved,
     {
       stride: 2,
       anchors: [
-        { portId: 'grenade_out', target: milGrenadePort, weight: 1.4 },
-        { portId: 'wall_out', target: milWallPort, weight: 1.4 },
+        { portId: 'grenade_out', target: chosenMilPack.grenadePort, weight: 1.4 },
+        { portId: 'wall_out', target: chosenMilPack.wallPort, weight: 1.4 },
         { target: readiness.factoryCenter, weight: 0.9 },
       ],
-      maxResults: 4,
+      maxResults: 24,
     }
   );
   if (gwCands.length === 0) {
@@ -1627,185 +2322,167 @@ export function planMilitaryScienceWingForEngine(
       blockedReason: 'Could not find open dry ground for the Grenade & Stone Wall cell.',
     };
   }
-  const gwInst = gwCands[0].instance;
-  reserveInstantiatedStamp(reserved, gwInst, false);
-  const gwCoalPort = getPort(gwInst, 'coal_in');
-  const gwIronPort = getPort(gwInst, 'iron_in');
-  const gwBrickPort = getPort(gwInst, 'brick_in');
-  const gwGrenadeOutPort = getPort(gwInst, 'grenade_out');
-  const gwWallOutPort = getPort(gwInst, 'wall_out');
-  const gwPowerPort = getPort(gwInst, 'power_in');
-  const gwPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: gwPowerPort.gx, gz: gwPowerPort.gz },
-    reserved,
-    'Grenade & Wall Pole'
-  );
-  appendStampPowerNodes(powerNodes, gwInst);
 
-  // 4) Tap inputs for Steel & Piercing Rounds Cell (Iron, Copper, Coal)
-  const ammoIronTap = buildTapAndBeltActions(
-    engine,
-    'iron_plate',
-    'Iron Plate (Ammo)',
-    ammoIronPort,
-    reserved,
-    powerNodes
-  );
-  const ammoCopperTap = buildTapAndBeltActions(
-    engine,
-    'copper_plate',
-    'Copper Plate (Ammo)',
-    ammoCopperPort,
-    reserved,
-    powerNodes
-  );
-  let ammoCoalActions: ScienceTutorialAction[] = [];
-  const ammoCoalTap = buildTapAndBeltActions(
-    engine,
-    'coal',
-    'Coal (Steel Furnace)',
-    ammoCoalPort,
-    reserved,
-    powerNodes
-  );
-  if (ammoCoalTap.ok) {
-    ammoCoalActions = ammoCoalTap.actions;
-  } else {
-    const drillPlan = planFallbackCoalDrill(engine, ammoCoalPort, reserved);
-    if (!drillPlan) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: 'Could not find a Coal supply for the Steel smelting furnace.',
+  let chosenGw: {
+    actions: ScienceTutorialAction[];
+    grenadeBelt: PlannedBeltDrag | null;
+    wallBelt: PlannedBeltDrag | null;
+  } | null = null;
+  let gwFailReason = 'Could not route Grenade & Stone Wall cell inputs and outputs.';
+
+  for (let pass = 0; pass < 2 && !chosenGw; pass++) {
+    const outputOnlyCheck = pass === 1;
+    for (let ci = 0; ci < gwCands.length; ci++) {
+      const candInst = gwCands[ci].instance;
+      if (!areStampBeltPortApronsOpen(engine, candInst, reserved, 6, outputOnlyCheck)) continue;
+      const tryRes = new Set(reserved);
+      const tryPow = [...powerNodes];
+      const tryTapped = new Set(tappedSources);
+      reserveInstantiatedStamp(tryRes, candInst, false);
+      reserveStampPortAprons(tryRes, candInst);
+      const gwCoalPort = getPort(candInst, 'coal_in');
+      const gwIronPort = getPort(candInst, 'iron_in');
+      const gwBrickPort = getPort(candInst, 'brick_in');
+      const gwGrenadeOutPort = getPort(candInst, 'grenade_out');
+      const gwWallOutPort = getPort(candInst, 'wall_out');
+      const gwPowerPort = getPort(candInst, 'power_in');
+
+      // Route Coal FIRST (rarest/longest belt) before Iron so adjacent (0,0)/(0,1) ports never pinch Coal!
+      let gwCoalActions: ScienceTutorialAction[] = [];
+      const gwCoalTap = buildTapAndBeltActions(
+        engine,
+        'coal',
+        'Coal (Grenade)',
+        gwCoalPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (gwCoalTap.ok) {
+        gwCoalActions = gwCoalTap.actions;
+      } else {
+        const drillRes = planFallbackCoalDrillAndBelt(
+          engine,
+          gwCoalPort,
+          tryRes,
+          tryPow,
+          'Grenade Coal Pole',
+          'Belt Coal to Grenade Assembler',
+          'Supplying Coal straight into the Grenade assembler for Military Science.'
+        );
+        if (!drillRes.ok) {
+          gwFailReason = drillRes.reason;
+          continue;
+        }
+        gwCoalActions = drillRes.actions;
+      }
+      const gwIronTap = buildTapAndBeltActions(
+        engine,
+        'iron_plate',
+        'Iron Plate (Grenade)',
+        gwIronPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (!gwIronTap.ok) {
+        gwFailReason = 'Could not tap Iron Plates for Grenades.';
+        continue;
+      }
+      const gwBrickTap = buildTapAndBeltActions(
+        engine,
+        'stone_brick',
+        'Stone Brick (Wall)',
+        gwBrickPort,
+        tryRes,
+        tryPow,
+        tryTapped
+      );
+      if (!gwBrickTap.ok) {
+        gwFailReason = 'Could not tap Stone Bricks for Stone Walls.';
+        continue;
+      }
+
+      const grenadeStart: GridCoord = {
+        gx: gwGrenadeOutPort.gx + CAPYTORIO_DIR_DX[gwGrenadeOutPort.dir],
+        gz: gwGrenadeOutPort.gz + CAPYTORIO_DIR_DZ[gwGrenadeOutPort.dir],
       };
-    }
-    const drillPow = planPowerLink(
-      engine,
-      powerNodes,
-      drillPlan.powerAnchor,
-      reserved,
-      'Coal Drill Grid Pole'
-    );
-    powerNodes.push({
-      gx: drillPlan.powerAnchor.gx,
-      gz: drillPlan.powerAnchor.gz,
-      poleId: 'small_electric_pole',
-    });
-    const drillBelt = buildBeltDragAction(
-      engine,
-      drillPlan.beltStart,
-      { gx: ammoCoalPort.gx, gz: ammoCoalPort.gz },
-      ammoCoalPort.dir,
-      reserved,
-      'Belt Coal to Steel Furnace',
-      'Feeding Coal directly from a fresh Electric Mining Drill into our Steel Furnace.'
-    );
-    if (!drillBelt) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: 'Could not route Coal belt from the Coal patch to the Steel Furnace.',
+      const grenadeAdjacent =
+        grenadeStart.gx === chosenMilPack.grenadePort.gx &&
+        grenadeStart.gz === chosenMilPack.grenadePort.gz;
+      const grenadeBelt = grenadeAdjacent
+        ? null
+        : buildBeltDragAction(
+            engine,
+            grenadeStart,
+            { gx: chosenMilPack.grenadePort.gx, gz: chosenMilPack.grenadePort.gz },
+            chosenMilPack.grenadePort.dir,
+            tryRes,
+            'Belt Grenades to Military Science',
+            'Feeding Grenades onto Military Science’s inner north input belt.'
+          );
+      if (!grenadeAdjacent && !grenadeBelt) {
+        gwFailReason = 'Could not route Grenade belt to Military Science.';
+        continue;
+      }
+
+      const wallStart: GridCoord = {
+        gx: gwWallOutPort.gx + CAPYTORIO_DIR_DX[gwWallOutPort.dir],
+        gz: gwWallOutPort.gz + CAPYTORIO_DIR_DZ[gwWallOutPort.dir],
       };
+      const wallAdjacent =
+        wallStart.gx === chosenMilPack.wallPort.gx &&
+        wallStart.gz === chosenMilPack.wallPort.gz;
+      const wallBelt = wallAdjacent
+        ? null
+        : buildBeltDragAction(
+            engine,
+            wallStart,
+            { gx: chosenMilPack.wallPort.gx, gz: chosenMilPack.wallPort.gz },
+            chosenMilPack.wallPort.dir,
+            tryRes,
+            'Belt Stone Walls to Military Science',
+            'Feeding Stone Walls onto Military Science’s outer south input belt.'
+          );
+      if (!wallAdjacent && !wallBelt) {
+        gwFailReason = 'Could not route Stone Wall belt to Military Science.';
+        continue;
+      }
+
+      const gwPowerBridge = planPowerLink(
+        engine,
+        tryPow,
+        { gx: gwPowerPort.gx, gz: gwPowerPort.gz },
+        tryRes,
+        'Grenade & Wall Pole'
+      );
+      appendStampPowerNodes(tryPow, candInst);
+
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+      tappedSources.clear();
+      for (const k of tryTapped) tappedSources.add(k);
+      chosenGw = {
+        actions: [
+          ...stampBeltMachinesFirstThenBuildings(candInst),
+          ...gwPowerBridge,
+          ...gwIronTap.actions,
+          ...gwBrickTap.actions,
+          ...gwCoalActions,
+        ],
+        grenadeBelt,
+        wallBelt,
+      };
+      break;
     }
-    ammoCoalActions = [...drillPlan.machines, ...drillPow, drillBelt];
   }
-
-  if (!ammoIronTap.ok || !ammoCopperTap.ok) {
+  if (!chosenGw) {
     return {
       ok: false,
       plan: null,
-      blockedReason: 'Could not tap Iron and Copper plates for the Steel & Piercing Rounds cell.',
-    };
-  }
-
-  phases.push({
-    id: 'science_military_ammo',
-    title: 'Build Steel & Piercing Rounds Cell',
-    summary: 'Smelt Steel Plates and assemble Firearm -> Piercing Rounds Magazines with direct insertion.',
-    actions: [
-      ...stampBeltMachinesFirstThenBuildings(ammoInst),
-      ...ammoPowerBridge,
-      ...ammoIronTap.actions,
-      ...ammoCopperTap.actions,
-      ...ammoCoalActions,
-    ],
-  });
-
-  // 5) Tap inputs for Grenade & Stone Wall Cell (Coal, Iron, Stone Brick)
-  const gwIronTap = buildTapAndBeltActions(
-    engine,
-    'iron_plate',
-    'Iron Plate (Grenade)',
-    gwIronPort,
-    reserved,
-    powerNodes
-  );
-  const gwBrickTap = buildTapAndBeltActions(
-    engine,
-    'stone_brick',
-    'Stone Brick (Wall)',
-    gwBrickPort,
-    reserved,
-    powerNodes
-  );
-  let gwCoalActions: ScienceTutorialAction[] = [];
-  const gwCoalTap = buildTapAndBeltActions(
-    engine,
-    'coal',
-    'Coal (Grenade)',
-    gwCoalPort,
-    reserved,
-    powerNodes
-  );
-  if (gwCoalTap.ok) {
-    gwCoalActions = gwCoalTap.actions;
-  } else {
-    const drillPlan = planFallbackCoalDrill(engine, gwCoalPort, reserved);
-    if (!drillPlan) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: 'Could not find a Coal supply for the Grenade assembler.',
-      };
-    }
-    const drillPow = planPowerLink(
-      engine,
-      powerNodes,
-      drillPlan.powerAnchor,
-      reserved,
-      'Grenade Coal Pole'
-    );
-    powerNodes.push({
-      gx: drillPlan.powerAnchor.gx,
-      gz: drillPlan.powerAnchor.gz,
-      poleId: 'small_electric_pole',
-    });
-    const drillBelt = buildBeltDragAction(
-      engine,
-      drillPlan.beltStart,
-      { gx: gwCoalPort.gx, gz: gwCoalPort.gz },
-      gwCoalPort.dir,
-      reserved,
-      'Belt Coal to Grenade Assembler',
-      'Supplying Coal straight into the Grenade assembler for Military Science.'
-    );
-    if (!drillBelt) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: 'Could not route Coal belt to the Grenade assembler.',
-      };
-    }
-    gwCoalActions = [...drillPlan.machines, ...drillPow, drillBelt];
-  }
-
-  if (!gwIronTap.ok || !gwBrickTap.ok) {
-    return {
-      ok: false,
-      plan: null,
-      blockedReason: 'Could not tap Iron Plates and Stone Bricks for Grenades and Walls.',
+      blockedReason: gwFailReason,
     };
   }
 
@@ -1813,90 +2490,20 @@ export function planMilitaryScienceWingForEngine(
     id: 'science_military_grenade_wall',
     title: 'Build Grenade & Stone Wall Cell',
     summary: 'Combine Coal + Iron Plates into Grenades and Starter Stone Bricks into Stone Walls.',
-    actions: [
-      ...stampBeltMachinesFirstThenBuildings(gwInst),
-      ...gwPowerBridge,
-      ...gwIronTap.actions,
-      ...gwBrickTap.actions,
-      ...gwCoalActions,
-    ],
+    actions: chosenGw.actions,
   });
-
-  // 6) Connect Piercing Rounds, Grenades, and Walls into Military Science Wing -> Labs Belt 2
-  const piercingStart: GridCoord = {
-    gx: ammoOutPort.gx + CAPYTORIO_DIR_DX[ammoOutPort.dir],
-    gz: ammoOutPort.gz + CAPYTORIO_DIR_DZ[ammoOutPort.dir],
-  };
-  const grenadeStart: GridCoord = {
-    gx: gwGrenadeOutPort.gx + CAPYTORIO_DIR_DX[gwGrenadeOutPort.dir],
-    gz: gwGrenadeOutPort.gz + CAPYTORIO_DIR_DZ[gwGrenadeOutPort.dir],
-  };
-  const wallStart: GridCoord = {
-    gx: gwWallOutPort.gx + CAPYTORIO_DIR_DX[gwWallOutPort.dir],
-    gz: gwWallOutPort.gz + CAPYTORIO_DIR_DZ[gwWallOutPort.dir],
-  };
-  const milStart: GridCoord = {
-    gx: milOutPort.gx + CAPYTORIO_DIR_DX[milOutPort.dir],
-    gz: milOutPort.gz + CAPYTORIO_DIR_DZ[milOutPort.dir],
-  };
-
-  const piercingBelt = buildBeltDragAction(
-    engine,
-    piercingStart,
-    { gx: milPiercingPort.gx, gz: milPiercingPort.gz },
-    milPiercingPort.dir,
-    reserved,
-    'Belt Piercing Rounds to Military Science',
-    'Feeding Piercing Rounds Magazines onto Military Science’s top input belt.'
-  );
-  const grenadeBelt = buildBeltDragAction(
-    engine,
-    grenadeStart,
-    { gx: milGrenadePort.gx, gz: milGrenadePort.gz },
-    milGrenadePort.dir,
-    reserved,
-    'Belt Grenades to Military Science',
-    'Feeding Grenades onto Military Science’s inner north input belt.'
-  );
-  const wallBelt = buildBeltDragAction(
-    engine,
-    wallStart,
-    { gx: milWallPort.gx, gz: milWallPort.gz },
-    milWallPort.dir,
-    reserved,
-    'Belt Stone Walls to Military Science',
-    'Feeding Stone Walls onto Military Science’s outer south input belt.'
-  );
-  const milToLabsBelt = buildBeltDragAction(
-    engine,
-    milStart,
-    { gx: labMilitaryPort.gx, gz: labMilitaryPort.gz },
-    labMilitaryPort.dir,
-    reserved,
-    'Belt Military Science to Labs',
-    'Delivering Military Science Packs along the Labs’ south belt so Red, Green, and Military all research in parallel.'
-  );
-
-  if (!piercingBelt || !grenadeBelt || !wallBelt || !milToLabsBelt) {
-    return {
-      ok: false,
-      plan: null,
-      blockedReason:
-        'Could not route Piercing Rounds, Grenades, Walls, and Military Science belts to the Labs.',
-    };
-  }
 
   phases.push({
     id: 'science_military_pack_wing',
     title: 'Automate Military Science & Link Labs',
     summary: 'Assemble Military Science Packs from Piercing Rounds, Grenades, and Walls and feed all 4 Labs.',
     actions: [
-      ...stampBeltMachinesFirstThenBuildings(milPackInst),
-      ...milPackPowerBridge,
-      piercingBelt,
-      grenadeBelt,
-      wallBelt,
-      milToLabsBelt,
+      ...stampBeltMachinesFirstThenBuildings(chosenMilPack.inst),
+      ...chosenMilPack.powerBridge,
+      ...(chosenAmmo.piercingBelt ? [chosenAmmo.piercingBelt] : []),
+      ...(chosenGw.grenadeBelt ? [chosenGw.grenadeBelt] : []),
+      ...(chosenGw.wallBelt ? [chosenGw.wallBelt] : []),
+      ...(chosenMilPack.toLabsBelt ? [chosenMilPack.toLabsBelt] : []),
       {
         kind: 'verify_science_labs',
         label: 'Verify Red, Green & Military Science in Labs',

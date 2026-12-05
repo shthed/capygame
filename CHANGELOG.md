@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.64.0] - 2026-12-05
+
+- Added the **Science & Labs Autopilot Tutorial** in Capytorio, which adopts an existing Starter Factory (or auto-bootstraps Starter first on a fresh map) to build a powered 4-Lab dual-corridor array and automate Red, Green, and Military science packs across any Nauvis seed. *(Est. ~3d by hand / ~1h AI)*
+- Kept player research choice completely intact with an inline Military Tech unlock gate (`stone_wall`, `military`, `steel_processing`, `military_2`) offering direct **Open Tech (T)** and optional **Queue Prereqs** controls before automatically expanding into Steel smelting, Piercing Rounds, Grenades, Stone Walls, and Military Science. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.63.2] - 2026-12-04
 
 - Fixed Capytorio player pathfinding and dense-forest weaving with neighbor-aware trunk squeezing, tangential trunk gliding, and tree-aware A* routing so the capybara never gets stuck in thick groves. *(Est. ~4h by hand / ~15m AI)*

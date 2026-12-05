@@ -3995,16 +3995,21 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     );
   }
 
-  // LPT bin-packing isolates the heaviest tutorial suite on its own worker on 2-core runners
+  // LPT bin-packing separates the two heaviest tutorial suites across distinct workers on 2-core runners
   const twoCoreBatches = partitionSuitesForWorkers(ALL_UNIT_SUITES, 2);
   assert.equal(twoCoreBatches.length, 2);
   assert.equal(
     twoCoreBatches.reduce((sum, b) => sum + b.length, 0),
     ALL_UNIT_SUITES.length
   );
-  assert.deepEqual(twoCoreBatches[0], [
-    'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
-  ]);
+  assert.equal(
+    twoCoreBatches[0][0],
+    'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts'
+  );
+  assert.equal(
+    twoCoreBatches[1][0],
+    'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts'
+  );
 
   // Audio-only change runs only AudioSynthesisMath.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
@@ -4019,6 +4024,19 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   );
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'], {
+      ci: true,
+    }).suites,
+    ['src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts']
+  );
+
+  // Science tutorial change runs CapytorioTutorialScience.test.ts locally, but defers to fast PlannerCore in --ci mode
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner.ts'])
+      .suites,
+    ['src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner.ts'], {
       ci: true,
     }).suites,
     ['src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts']

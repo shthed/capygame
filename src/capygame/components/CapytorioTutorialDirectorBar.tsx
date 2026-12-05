@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  FlaskConical,
   Globe,
   Hand,
   Lightbulb,
@@ -29,6 +30,8 @@ export interface CapytorioTutorialDirectorBarProps {
   onTakeOver: () => void;
   onRetry?: () => void;
   onOpenWorldGen?: () => void;
+  onOpenTechDrawer?: () => void;
+  onQueueMilitaryPrereqs?: () => void;
 }
 
 export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBarProps> = ({
@@ -40,6 +43,8 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onTakeOver,
   onRetry,
   onOpenWorldGen,
+  onOpenTechDrawer,
+  onQueueMilitaryPrereqs,
 }) => {
   const [showPhases, setShowPhases] = useState(false);
   const [showNotes, setShowNotes] = useState(true);
@@ -69,7 +74,9 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             : 'Autopilot';
 
   const isCoalPower = snapshot.tutorialId === 'coal_power';
+  const isScience = snapshot.tutorialId === 'science_factory';
   const coalTel = snapshot.coalPower ?? null;
+  const sciTel = snapshot.science ?? null;
   const totalOutputs =
     snapshot.production.ironGear +
     snapshot.production.transportBelt +
@@ -78,8 +85,10 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const showOutputStrip =
     !isBlocked &&
     !isCoalPower &&
+    !isScience &&
     (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
   const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
+  const showScienceTelemetry = !isBlocked && isScience && sciTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
   const actionThought = (snapshot.actionThought ?? '').trim();
   const phaseSummary = (snapshot.phaseSummary ?? '').trim();
@@ -92,7 +101,9 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
       aria-label={
         isCoalPower
           ? 'Coal Power Plant Tutorial Autopilot'
-          : 'Smart Starter Factory Tutorial Autopilot'
+          : isScience
+            ? 'Science & Labs Tutorial Autopilot'
+            : 'Smart Starter Factory Tutorial Autopilot'
       }
       className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:right-auto sm:w-[356px] sm:max-w-[calc(100vw-1rem)] z-30 pointer-events-auto rounded-lg bg-zinc-950/88 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
@@ -186,7 +197,11 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 onTakeOver();
               }}
               aria-label={
-                isCoalPower ? 'Close Coal Power Tutorial' : 'Close Starter Factory Tutorial'
+                isCoalPower
+                  ? 'Close Coal Power Tutorial'
+                  : isScience
+                    ? 'Close Science & Labs Tutorial'
+                    : 'Close Starter Factory Tutorial'
               }
               className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
             >
@@ -274,6 +289,28 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 </span>
               </>
             )}
+            {showScienceTelemetry && sciTel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="autopilot-science-strip"
+                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                >
+                  <span className={sciTel.redInLabs > 0 ? 'text-rose-300' : 'text-zinc-500'}>
+                    Red {sciTel.redInLabs}
+                  </span>
+                  <span className={sciTel.greenInLabs > 0 ? 'text-emerald-300' : 'text-zinc-500'}>
+                    Green {sciTel.greenInLabs}
+                  </span>
+                  <span className={sciTel.militaryInLabs > 0 ? 'text-slate-200' : 'text-zinc-500'}>
+                    Mil {sciTel.militaryInLabs}
+                  </span>
+                  <span className={sciTel.poweredLabs > 0 ? 'text-cyan-300' : 'text-zinc-500'}>
+                    Labs {sciTel.poweredLabs}/{Math.max(4, sciTel.totalLabs)}
+                  </span>
+                </span>
+              </>
+            )}
             {showOutputStrip && (
               <>
                 <span aria-hidden="true">·</span>
@@ -313,6 +350,61 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
               </>
             )}
           </div>
+          {showScienceTelemetry && sciTel && sciTel.awaitingMilitaryTech && (
+            <div
+              data-testid="autopilot-science-tech-gate"
+              className="rounded-md bg-cyan-500/10 border border-cyan-400/25 px-2 py-1.5 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                {sciTel.militaryPrereqs.map((req) => (
+                  <span
+                    key={req.techId}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      req.unlocked
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : req.active
+                          ? 'bg-amber-400/20 border-amber-400/45 text-amber-200'
+                          : 'bg-zinc-900/70 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {req.unlocked ? '✓ ' : req.active ? '▶ ' : ''}
+                    {req.label}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenTechDrawer && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-open-tech-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onOpenTechDrawer();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3 h-3 text-cyan-300" />
+                    <span>Open Tech (T)</span>
+                  </button>
+                )}
+                {onQueueMilitaryPrereqs && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-queue-prereqs-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onQueueMilitaryPrereqs();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      {sciTel.autoQueuePrereqsActive ? 'Queuing Military Prereqs...' : 'Queue Prereqs'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Row 3: Compact playback speed dropdown (0.1x–4x), Step Undo, Pause/Resume & Take Over */}

@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 export const HEAVY_TUTORIAL_SUITES = [
   'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
   'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
+  'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts',
 ];
 
 export const SUITE_GROUPS = {
@@ -84,6 +85,7 @@ export const CI_SMOKE_SUITES = [
  */
 const SUITE_WEIGHT_HINT = {
   'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts': 45,
+  'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts': 35,
   'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts': 20,
   'src/capygame/engine/capytorio/FactorioMapGen.test.ts': 6.5,
   'src/capygame/engine/CapytorioFactoryEngine.test.ts': 4.0,

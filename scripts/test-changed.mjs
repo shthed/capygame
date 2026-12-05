@@ -131,6 +131,10 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       }
       continue;
     }
+    if (file.includes('CapytorioTutorialScience')) {
+      add('src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts');
+      continue;
+    }
     if (
       file.includes('CapytorioTutorial') ||
       file.includes('CapytorioRecipeDagSolver')
@@ -138,7 +142,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add(
         'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
         'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts',
-        'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
+        'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts',
+        'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts'
       );
       continue;
     }

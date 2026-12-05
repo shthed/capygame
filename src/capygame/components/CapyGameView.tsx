@@ -525,6 +525,8 @@ export const CapyGameView: React.FC = () => {
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
   const [starterTutorialSnap, setStarterTutorialSnap] =
     useState<StarterTutorialSnapshot | null>(null);
+  const autoQueueScienceMilPrereqsRef = useRef<boolean>(false);
+  const lastAutoQueuedScienceMilTechRef = useRef<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(
     () => initialWindowState?.isSettingsOpen ?? false
   );
@@ -4784,7 +4786,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleStartCapytorioStarterAutopilot = (
-    tutorialKind: 'starter_factory' | 'coal_power' = 'starter_factory'
+    tutorialKind: 'starter_factory' | 'coal_power' | 'science_factory' = 'starter_factory'
   ) => {
     closeAllTopBarDrawers();
     setCapytorioDrawerTab('none');
@@ -4810,8 +4812,13 @@ export const CapyGameView: React.FC = () => {
     }
 
     const isCoalPower = tutorialKind === 'coal_power';
+    const isScience = tutorialKind === 'science_factory';
     showToast(
-      isCoalPower ? 'Coal Power Plant Autopilot starting...' : 'Starter Factory Autopilot starting...'
+      isCoalPower
+        ? 'Coal Power Plant Autopilot starting...'
+        : isScience
+          ? 'Science & Labs Autopilot starting...'
+          : 'Starter Factory Autopilot starting...'
     );
     void mgr
       .startCapytorioStarterTutorial(tutorialKind)
@@ -4862,8 +4869,12 @@ export const CapyGameView: React.FC = () => {
     ) {
       return;
     }
+    const allowTechDrawerDuringScienceGate =
+      starterTutorialSnap?.tutorialId === 'science_factory' &&
+      starterTutorialSnap?.science?.awaitingMilitaryTech === true &&
+      capytorioDrawerTab === 'tech';
     if (
-      capytorioDrawerTab !== 'none' ||
+      (capytorioDrawerTab !== 'none' && !allowTechDrawerDuringScienceGate) ||
       isPediaOpen ||
       isSettingsOpen ||
       isMenuOpen ||
@@ -4873,11 +4884,58 @@ export const CapyGameView: React.FC = () => {
     }
   }, [
     starterTutorialSnap?.status,
+    starterTutorialSnap?.tutorialId,
+    starterTutorialSnap?.science?.awaitingMilitaryTech,
     capytorioDrawerTab,
     isPediaOpen,
     isSettingsOpen,
     isMenuOpen,
     isGamePaused,
+  ]);
+
+  useEffect(() => {
+    const science = starterTutorialSnap?.science;
+    if (
+      starterTutorialSnap?.tutorialId !== 'science_factory' ||
+      !science?.awaitingMilitaryTech
+    ) {
+      autoQueueScienceMilPrereqsRef.current = false;
+      lastAutoQueuedScienceMilTechRef.current = null;
+      return;
+    }
+    if (!autoQueueScienceMilPrereqsRef.current) return;
+    const activeTechId = capytorioSnap?.activeTechId ?? null;
+    if (activeTechId) {
+      const isLockedPrereqActive = science.militaryPrereqs.some(
+        (r) => r.techId === activeTechId && !r.unlocked
+      );
+      if (isLockedPrereqActive) {
+        lastAutoQueuedScienceMilTechRef.current = activeTechId;
+        return;
+      }
+      // If our previously auto-queued prereq is STILL locked, the user manually switched to a different tech: respect their choice!
+      const prevQueuedId = lastAutoQueuedScienceMilTechRef.current;
+      const prevStillLocked =
+        prevQueuedId !== null &&
+        science.militaryPrereqs.some((r) => r.techId === prevQueuedId && !r.unlocked);
+      if (prevStillLocked) {
+        autoQueueScienceMilPrereqsRef.current = false;
+        lastAutoQueuedScienceMilTechRef.current = null;
+        return;
+      }
+    }
+    const nextReq = science.militaryPrereqs.find((r) => !r.unlocked);
+    if (!nextReq) {
+      autoQueueScienceMilPrereqsRef.current = false;
+      lastAutoQueuedScienceMilTechRef.current = null;
+      return;
+    }
+    lastAutoQueuedScienceMilTechRef.current = nextReq.techId;
+    managerRef.current?.selectCapytorioTech(nextReq.techId);
+  }, [
+    starterTutorialSnap?.tutorialId,
+    starterTutorialSnap?.science,
+    capytorioSnap?.activeTechId,
   ]);
 
   const handleStartTutorial = (tutorial: CapyTutorial) => {
@@ -4887,6 +4945,10 @@ export const CapyGameView: React.FC = () => {
 
     if (tutorial.launchTarget === 'capytorio_autopilot') {
       handleStartCapytorioStarterAutopilot('starter_factory');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('science_factory');
       return;
     }
     if (tutorial.launchTarget === 'capytorio_coal_power_autopilot') {
@@ -8425,6 +8487,20 @@ export const CapyGameView: React.FC = () => {
                 managerRef.current?.stopCapytorioStarterTutorial(false);
                 setStarterTutorialSnap(null);
                 setCapytorioDrawerTab('worldgen');
+              }}
+              onOpenTechDrawer={() => {
+                setCapytorioDrawerTab('tech');
+              }}
+              onQueueMilitaryPrereqs={() => {
+                const reqs = starterTutorialSnap.science?.militaryPrereqs ?? [];
+                const nextReq = reqs.find((r) => !r.unlocked);
+                if (nextReq && managerRef.current?.selectCapytorioTech(nextReq.techId)) {
+                  autoQueueScienceMilPrereqsRef.current = true;
+                  lastAutoQueuedScienceMilTechRef.current = nextReq.techId;
+                  showToast(`Queued Military prereqs: ${nextReq.label}`);
+                } else {
+                  setCapytorioDrawerTab('tech');
+                }
               }}
               onTakeOver={() => {
                 managerRef.current?.stopCapytorioStarterTutorial(

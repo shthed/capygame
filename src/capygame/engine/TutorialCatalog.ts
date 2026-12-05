@@ -3,6 +3,7 @@ export type TutorialLaunchTarget =
   | 'sanctuary'
   | 'capytorio'
   | 'capytorio_autopilot'
+  | 'capytorio_science_autopilot'
   | 'capytorio_coal_power_autopilot'
   | 'genesis_setup';
 
@@ -85,6 +86,31 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         instruction:
           'Watch automated drills, Electric furnaces, UFO power, and assembling machines come online — then take over and keep expanding the live factory.',
         controlHint: 'WASD Pauses · Free Zoom · Keep Live Factory',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_science_autopilot',
+    title: 'Science & Labs (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Expand your Starter Factory (or bootstrap one automatically) to automate Red (Automation), Green (Logistic), and Military science packs feeding a powered 4-Lab research array while you freely choose what to research.',
+    durationLabel: '8 phases · Interactive',
+    launchTarget: 'capytorio_science_autopilot',
+    steps: [
+      {
+        id: 'science_red_green_labs',
+        title: 'Adopt Starter Factory, Build 4 Labs & Red/Green Wings',
+        instruction:
+          'Adopts your Starter smelting and mall outputs (or bootstraps them on a fresh map), places a 4-Lab dual-corridor array, and routes dedicated Red and Green science belts directly into every Lab.',
+        controlHint: 'Pick Any Tech (T) · Inspect Active · Free Walk & Zoom',
+      },
+      {
+        id: 'science_military_wing',
+        title: 'Unlock Military 2 & Automate Military Science',
+        instruction:
+          'Pauses respectfully until Military 2 is researched (or tap Queue Prereqs), then builds direct-insertion Steel & Piercing Rounds, Grenade & Stone Wall cells, and belts Military Science into all 4 Labs.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
       },
     ],
   },
@@ -247,6 +273,7 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
   return (
     tutorial.launchTarget === 'capytorio' ||
     tutorial.launchTarget === 'capytorio_autopilot' ||
+    tutorial.launchTarget === 'capytorio_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_coal_power_autopilot'
   );
 }

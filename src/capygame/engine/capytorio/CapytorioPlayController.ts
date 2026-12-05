@@ -434,6 +434,7 @@ export class CapytorioPlayController {
     if (this.host.disposed) return null;
     const seq = ++this.host.capytorioStarterTutorialStartSeq;
     const isCoalPower = tutorialKind === 'coal_power';
+    const isScience = tutorialKind === 'science_factory';
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
@@ -502,7 +503,9 @@ export class CapytorioPlayController {
         this.host.callbacks.onModeNotification?.(
           isCoalPower
             ? snap.actionDetail || 'Coal Power Plant Online — 3.6 MW Steam power linked!'
-            : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
+            : isScience
+              ? snap.actionDetail || 'Science & Labs Online — Red, Green & Military packs feeding Labs!'
+              : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
     };
@@ -512,10 +515,15 @@ export class CapytorioPlayController {
           this.host.ensureCapytorioLoaded(),
           import('./CapytorioCoalPowerTutorialRunner'),
         ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioCoalPowerTutorialRunner(eng, host) : null] as const)
-      : await Promise.all([
-          this.host.ensureCapytorioLoaded(),
-          import('./CapytorioStarterTutorialRunner'),
-        ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
+      : isScience
+        ? await Promise.all([
+            this.host.ensureCapytorioLoaded(),
+            import('./CapytorioTutorialScienceRunner'),
+          ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioTutorialScienceRunner(eng, host) : null] as const)
+        : await Promise.all([
+            this.host.ensureCapytorioLoaded(),
+            import('./CapytorioStarterTutorialRunner'),
+          ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
 
     if (this.host.disposed || !engine || !runner || seq !== this.host.capytorioStarterTutorialStartSeq) {
       return null;
