@@ -1911,10 +1911,63 @@ test('PbrTextureBakeKernel: pure worker kernel bakes all 8 surfaces + 4 specials
   PbrTextureSynthesizer.clearSurfaceCache();
 });
 
+test('Top-down Solar System map blend transitions cleanly from orbit to planets and onward to Galaxy/Multiverse, with orbital Solar & planet menu', async () => {
+  const {
+    computeSolarSystemMapBlend,
+    SOLAR_MAP_ENTER_START_LOG,
+    SOLAR_MAP_ENTER_FULL_LOG,
+    SOLAR_MAP_EXIT_START_LOG,
+    SOLAR_MAP_EXIT_END_LOG,
+    SOLAR_MAP_VIEW_TARGET_LOG_METERS,
+  } = await import('./UniverseScaleMath.ts');
 
+  // 1. Blend curve: 0 in planet orbit, ramps smoothly to 1 across Solar System, eases back to 0 for Galaxy/Multiverse
+  assert.equal(computeSolarSystemMapBlend(7.1), 0, 'Planet orbit must not activate Solar System map');
+  assert.equal(computeSolarSystemMapBlend(SOLAR_MAP_ENTER_START_LOG), 0);
+  const midEnter = computeSolarSystemMapBlend((SOLAR_MAP_ENTER_START_LOG + SOLAR_MAP_ENTER_FULL_LOG) * 0.5);
+  assert.ok(midEnter > 0.45 && midEnter < 0.55, `Expected smooth midpoint ramp, got ${midEnter}`);
+  assert.equal(computeSolarSystemMapBlend(SOLAR_MAP_VIEW_TARGET_LOG_METERS), 1, 'Solar button target must be 100% top-down map');
+  assert.equal(computeSolarSystemMapBlend(11.8), 1, 'Solar System center must be 100% top-down map');
+  assert.equal(computeSolarSystemMapBlend(13.2), 1, 'Outer planets must remain 100% top-down map');
+  const midExit = computeSolarSystemMapBlend((SOLAR_MAP_EXIT_START_LOG + SOLAR_MAP_EXIT_END_LOG) * 0.5);
+  assert.ok(midExit > 0.45 && midExit < 0.55, `Expected smooth exit toward Galaxy, got ${midExit}`);
+  assert.equal(computeSolarSystemMapBlend(15.5), 0, 'Galaxy/Interstellar zoom must ease back to 3D');
+  assert.equal(computeSolarSystemMapBlend(26.0), 0, 'Multiverse zoom must remain 3D');
 
+  // 2. CapyGameView renders both the top-down Solar System overlay and orbital Solar + planet selector bar
+  const viewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /data-testid="solar-system-map-overlay"/);
+  assert.match(viewSrc, /data-testid=\{`solar-planet-label-\$\{p\.id\}`\}/);
+  assert.match(viewSrc, /data-testid=\{`solar-orbit-label-\$\{orb\.id\}`\}/);
+  assert.match(viewSrc, /data-testid="capysol-planet-flight-bar"/);
+  assert.match(viewSrc, /data-testid="fly-solar-map-btn"/);
 
-
-
-
-
+  // 3. Seamless globe pyramid sync uses world-space anchor coords, walking zoom never auto-launches orbit, and flyToSolarSystemMap exists
+  const managerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    managerSrc,
+    /syncCapytorioOrbitalPyramidToGlobe\(\s*this\.heroLocalPos\.x\s*,\s*this\.heroLocalPos\.z\s*\)/,
+    'syncCapytorioOrbitalPyramidToGlobe must always receive world-space coordinates (CAPYTORIO_WORLD_ORIGIN + heroLocalPos)'
+  );
+  assert.match(
+    managerSrc,
+    /computeCapytorioZoomStep\(curDist,\s*delta,\s*allowAirUfoOrbit,\s*capytorioMinZoom\)/,
+    'Capytorio walking zoom must gate orbital handoff strictly behind allowAirUfoOrbit'
+  );
+  assert.match(
+    managerSrc,
+    /public flyToSolarSystemMap\(\): boolean/,
+    'PlayStyleManager must expose flyToSolarSystemMap() for the Solar orbital menu button'
+  );
+  assert.match(
+    managerSrc,
+    /raycastSolarSystemPlanet\(_raycaster\)/,
+    'Tapping a 3D planet in top-down Solar System view must raycast and fly to it'
+  );
+});

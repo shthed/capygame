@@ -84,8 +84,8 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
     yOffset: -0.48,
     renderOrder: -16,
-    minAltitudeM: 16_000,
-    maxAltitudeM: 650_000,
+    minAltitudeM: 8_000,
+    maxAltitudeM: 760_000,
   },
 ];
 
@@ -93,8 +93,8 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
 export const CAPYTORIO_CLOUD_LOWER_Y = 3_200;
 export const CAPYTORIO_CLOUD_UPPER_Y = 9_500;
 
-/** Altitude radius (m) above which the orbital Capy-Earth planet globe activates underneath Ring 4 */
-export const CAPYTORIO_PLANET_GLOBE_ACTIVATE_M = 42_000;
+/** Altitude radius (m) above which the orbital planetary globe activates underneath Ring 5 */
+export const CAPYTORIO_PLANET_GLOBE_ACTIVATE_M = 32_000;
 
 export interface CapytorioAltitudeLodState {
   logAlt: number;
@@ -116,7 +116,7 @@ export interface CapytorioAltitudeLodState {
   showCanopyOnlyTrees: boolean;
   /** True while 3D ore crystal shards should render (plates remain visible longer) */
   showOreCrystals: boolean;
-  /** Master clipmap opacity (1.0 from ground to ~35 km, then smoothly dissolves into orbital globe by ~225 km) */
+  /** Master clipmap opacity (1.0 from ground to ~60 km, then smoothly dissolves into orbital globe by ~290 km) */
   clipmapOpacity: number;
   /** Soft Rayleigh daylight aerial perspective haze (0 near ground -> peaks ~0.34 at 18-35 km -> yields to space) */
   hazeStrength: number;
@@ -124,7 +124,7 @@ export interface CapytorioAltitudeLodState {
   cloudLayer1Opacity: number;
   /** Upper wispy stratocumulus stratum opacity (includes smooth lens-proximity fade) */
   cloudLayer2Opacity: number;
-  /** Daylight sky dome alpha (1.0 through troposphere, deepens smoothly to orbital space 7 km..95 km) */
+  /** Daylight sky dome alpha (1.0 through troposphere, deepens smoothly to orbital space 7 km..115 km) */
   skyDomeAlpha: number;
   /** True when Capytorio orbital globe handoff should activate in PlayStyleManager */
   planetGlobeActive: boolean;
@@ -192,14 +192,15 @@ export function evaluateCapytorioAltitudeLod(
   out.showCanopyOnlyTrees = alt > 290 && alt <= 1_450;
   out.showOreCrystals = alt <= 340;
 
-  // Nested planetary clipmap stays 100% crisp up to ~52 km (logAlt 4.72), then dissolves seamlessly
-  // onto the exact 1:1 aligned curved Nauvis planet pyramid through ~240 km (logAlt 5.38)
-  out.clipmapOpacity = 1.0 - smoothstep(4.72, 5.38, logAlt);
+  // Nested planetary clipmap stays 100% crisp up to ~63 km (logAlt 4.80), ensuring the curved planet
+  // globe underneath reaches full opacity (logAlt 4.46..4.74) before Ring 5 dissolves seamlessly into
+  // the exact 1:1 aligned curved planetary pyramid through ~290 km (logAlt 5.46)
+  out.clipmapOpacity = 1.0 - smoothstep(4.80, 5.46, logAlt);
 
   // Soft Rayleigh daylight haze: rises gently from 420 m to ~25 km, never obscures factory completely
   const hazeRise = smoothstep(2.62, 4.18, logAlt);
-  const hazeSpaceFade = 1.0 - smoothstep(4.62, 5.28, logAlt);
-  out.hazeStrength = hazeRise * (0.34 * hazeSpaceFade + 0.14 * (1 - hazeSpaceFade));
+  const hazeSpaceFade = 1.0 - smoothstep(4.68, 5.36, logAlt);
+  out.hazeStrength = hazeRise * (0.32 * hazeSpaceFade + 0.10 * (1 - hazeSpaceFade));
 
   // Estimate vertical camera height (~sin(78 deg) * alt at high altitude) for cloud-pass lens fade
   const approxCamY = alt * 0.96;
@@ -207,19 +208,19 @@ export function evaluateCapytorioAltitudeLod(
   // Lower patchy cumulus stratum (~3,200 m — stays clear across all regional/walking views)
   const lowerFadeIn = smoothstep(2_100, 3_600, alt);
   const lowerLensGap = smoothstep(220, 900, Math.abs(approxCamY - CAPYTORIO_CLOUD_LOWER_Y));
-  const lowerOrbitFade = 1.0 - smoothstep(4.68, 5.26, logAlt);
+  const lowerOrbitFade = 1.0 - smoothstep(4.74, 5.34, logAlt);
   out.cloudLayer1Opacity = lowerFadeIn * (0.18 + 0.82 * lowerLensGap) * lowerOrbitFade * 0.50;
 
   // Upper wispy stratocumulus stratum (~9,500 m)
   const upperFadeIn = smoothstep(5_800, 10_200, alt);
   const upperLensGap = smoothstep(450, 1_800, Math.abs(approxCamY - CAPYTORIO_CLOUD_UPPER_Y));
-  const upperOrbitFade = 1.0 - smoothstep(4.82, 5.36, logAlt);
+  const upperOrbitFade = 1.0 - smoothstep(4.88, 5.44, logAlt);
   out.cloudLayer2Opacity = upperFadeIn * (0.20 + 0.80 * upperLensGap) * upperOrbitFade * 0.42;
 
-  // Daylight sky dome deepens smoothly from troposphere (~7 km) into high orbit (~90 km)
-  out.skyDomeAlpha = 1.0 - smoothstep(3.85, 4.95, logAlt);
+  // Daylight sky dome deepens smoothly from troposphere (~7 km) into high orbit (~115 km)
+  out.skyDomeAlpha = 1.0 - smoothstep(3.85, 5.06, logAlt);
 
-  // Keep seamlessUniverse orbital globe dormant until high altitude so Nauvis clipmaps own 10 m..35 km
+  // Keep seamlessUniverse orbital globe dormant until high altitude so Nauvis clipmaps own 10 m..32 km
   out.planetGlobeActive = alt > CAPYTORIO_PLANET_GLOBE_ACTIVATE_M;
 
   // Smooth proxy scale taper before handing off solely to stamped clipmap pixels

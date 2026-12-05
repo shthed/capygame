@@ -5,6 +5,7 @@ import {
   GalaxyMorphology,
   ProjectedObjectMarker,
   QuantumFocusMode,
+  SolarSystemOrbitLabel,
   UNIVERSE_SCALE_BANDS,
   UniverseScaleBandId,
   UniverseScaleBandSpec,
@@ -55,6 +56,7 @@ import {
 } from './forestMicroSpecimens';
 import {
   CHROMATIN_BRIDGE_LOG_METERS,
+  computeSolarSystemMapBlend,
   evaluateCellNucleusOpacity,
   evaluateChromatinBridgeAlpha,
   evaluateInfiniteZoomBandAlpha,
@@ -106,23 +108,29 @@ interface WorldMarkerAnchor {
 }
 
 interface SolarPlanetEntry {
+  id: string;
+  capytorioPlanetId?: CapytorioPlanetId;
   name: string;
+  shortName: string;
   semiMajorAu: number;
   radiusAu: number;
   eccentricity: number;
   inclinationRad: number;
   angularSpeed: number;
+  orbitPlane: THREE.Group;
   pivot: THREE.Group;
   bodyMesh: THREE.Mesh;
+  hitProxyMesh: THREE.Mesh;
   glintPoint: THREE.Points;
   orbitLine: THREE.Line;
   baseOrbitPoints: Float32Array;
+  currentOrbitWorldR: number;
   targetLogMeters: number;
   colorCss: string;
 }
 
-
 const MAX_PROJECTED_MARKERS = 12;
+const MAX_SOLAR_MAP_ITEMS = 16;
 
 // Unified Single Continuous Planet Constants (1:1 Physical Proportions)
 export const PLANET_CANON_LOG = 7.10;
@@ -248,6 +256,12 @@ export class SeamlessUniverseSimulator {
   private readonly markerAnchors: WorldMarkerAnchor[] = [];
   private readonly projectedMarkerPool: ProjectedObjectMarker[] = [];
   private activeProjectedMarkers: ProjectedObjectMarker[] = [];
+  private readonly projectedSolarPlanetPool: ProjectedObjectMarker[] = [];
+  private readonly activeSolarPlanets: ProjectedObjectMarker[] = [];
+  private readonly projectedSolarOrbitPool: SolarSystemOrbitLabel[] = [];
+  private readonly activeSolarOrbitLabels: SolarSystemOrbitLabel[] = [];
+  private readonly solarPlanetHitMeshes: THREE.Mesh[] = [];
+  private solarMapBlend01: number = 0;
 
   private celestialBackdropMats: TrackedMaterialEntry[] = [];
   private glowWarmTex: THREE.CanvasTexture | null = null;
@@ -507,6 +521,27 @@ export class SeamlessUniverseSimulator {
         colorCss: '#38bdf8',
         targetLogMeters: 0,
         isSubPixel: false,
+      });
+    }
+    for (let i = 0; i < MAX_SOLAR_MAP_ITEMS; i++) {
+      this.projectedSolarPlanetPool.push({
+        id: '',
+        label: '',
+        sublabel: '',
+        screenX: 0,
+        screenY: 0,
+        colorCss: '#38bdf8',
+        targetLogMeters: 0,
+        isSubPixel: false,
+      });
+      this.projectedSolarOrbitPool.push({
+        id: '',
+        label: '',
+        auLabel: '',
+        screenX: 0,
+        screenY: 0,
+        colorCss: '#94a3b8',
+        isCapytorioPlanet: false,
       });
     }
   }
@@ -2392,17 +2427,21 @@ export class SeamlessUniverseSimulator {
     ];
 
     this.solarPlanets = [];
+    this.solarPlanetHitMeshes.length = 0;
     this.solarPlanetsByCapytorioId.clear();
     this.solarPlanetMatsByCapytorioId.clear();
+    const sharedHitGeo = new THREE.SphereGeometry(1.0, 10, 8);
+    const sharedHitMat = new THREE.MeshBasicMaterial({ visible: false });
     for (let i = 0; i < planetDefs.length; i++) {
       const def = planetDefs[i];
       const orbitPlane = new THREE.Group();
       orbitPlane.rotation.z = THREE.MathUtils.degToRad(def.incDeg);
       ecliptic.add(orbitPlane);
 
-      const orbitLineHex = def.capytorioPlanetId ? def.colorHex : 0x475569;
+      const orbitLineHex = def.capytorioPlanetId ? def.colorHex : 0x64748b;
+      const initialOrbitR = 22.0 * (def.aAu / 30.07);
       const { line, unitCoords } = this.createOrbitHairline(
-        22.0 * (def.aAu / 30.07),
+        initialOrbitR,
         def.ecc,
         orbitLineHex
       );
@@ -2482,18 +2521,40 @@ export class SeamlessUniverseSimulator {
       bodyMesh.add(glintPoint);
       pivot.add(bodyMesh);
 
+      const hitProxyMesh = new THREE.Mesh(sharedHitGeo, sharedHitMat);
+      hitProxyMesh.userData.solarPlanetId = def.id;
+      hitProxyMesh.userData.capytorioPlanetId = def.capytorioPlanetId;
+      hitProxyMesh.userData.targetLogMeters = def.targetLog;
+      pivot.add(hitProxyMesh);
+      this.solarPlanetHitMeshes.push(hitProxyMesh);
+
+      const shortName =
+        def.id === 'capy_earth'
+          ? 'Nauvis'
+          : def.id === 'uranus'
+            ? 'Uranus'
+            : def.id === 'saturn'
+              ? 'Kronos'
+              : def.name;
+
       const planetEntry: SolarPlanetEntry = {
+        id: def.id,
+        capytorioPlanetId: def.capytorioPlanetId,
         name: def.name,
+        shortName,
         semiMajorAu: def.aAu,
         radiusAu: def.rAu,
         eccentricity: def.ecc,
         inclinationRad: THREE.MathUtils.degToRad(def.incDeg),
         angularSpeed: def.speed,
+        orbitPlane,
         pivot,
         bodyMesh,
+        hitProxyMesh,
         glintPoint,
         orbitLine: line,
         baseOrbitPoints: unitCoords,
+        currentOrbitWorldR: initialOrbitR,
         targetLogMeters: def.targetLog,
         colorCss: def.colorCss,
       };
@@ -2678,7 +2739,14 @@ export class SeamlessUniverseSimulator {
         const semiMajor = Math.max(0.2, p.semiMajorAu || 1.0);
         const keplerOmega = baseEarthRadSec * Math.pow(semiMajor, -1.5);
         p.pivot.rotation.y += keplerOmega * dt;
-        p.orbitLine.visible = showMarkers || gamma < 0.92;
+        const mapActive = this.solarMapBlend01 > 0.04;
+        p.orbitLine.visible = showMarkers || gamma < 0.92 || mapActive;
+        const lineMat = p.orbitLine.material as THREE.LineBasicMaterial;
+        if (lineMat && mapActive) {
+          const isCurrent = p.capytorioPlanetId === this.focusedCapytorioPlanetId;
+          const targetOp = p.capytorioPlanetId ? (isCurrent ? 0.85 : 0.56) : 0.30;
+          lineMat.opacity = Math.max(lineMat.opacity, targetOp * this.solarMapBlend01);
+        }
       }
 
       if (this.solarBeltPoints) {
@@ -2734,8 +2802,10 @@ export class SeamlessUniverseSimulator {
           ? canonOuterUnits * bodyRatio
           : canonOuterUnits * Math.pow(bodyRatio, gamma) * 0.44;
 
+      p.currentOrbitWorldR = orbitR;
       p.bodyMesh.position.set(orbitR * (1 - p.eccentricity), 0, 0);
       p.bodyMesh.scale.setScalar(Math.max(1e-5, bodyR));
+      p.hitProxyMesh.position.copy(p.bodyMesh.position);
 
       // Update orbit hairline vertices in-place (zero allocations)
       const posAttr = p.orbitLine.geometry.attributes.position as THREE.BufferAttribute;
@@ -5246,6 +5316,11 @@ export class SeamlessUniverseSimulator {
 
       // Reroute solar system from central Sun to the currently focused CapySol planet (or smooth interplanetary transfer arc)
       if (layer.spec.id === 'stellar_systems' && this.solarEclipticGroup && this.capyEarthPlanet) {
+        this.solarMapBlend01 = computeSolarSystemMapBlend(logScaleMeters);
+        if (this.solarFocusContainer) {
+          // Flatten ecliptic tilt toward 0 in top-down Solar System map view so orbits read as clean concentric rings
+          this.solarFocusContainer.rotation.x = 0.34 * (1 - this.solarMapBlend01);
+        }
         let focusBlend = 0;
         const primaryPlanet =
           this.solarPlanetsByCapytorioId.get(this.focusedCapytorioPlanetId) ?? this.capyEarthPlanet;
@@ -5326,9 +5401,16 @@ export class SeamlessUniverseSimulator {
         }
 
         // Suppress unresolved Pale-Blue-Dot glints & giant solar corona billboard once zoomed near planets
-        const showPointGlints = focusBlend < 0.25 && logScaleMeters >= 11.2;
+        const showPointGlints = (focusBlend < 0.25 && logScaleMeters >= 11.2) || this.solarMapBlend01 > 0.15;
         for (let pIdx = 0; pIdx < this.solarPlanets.length; pIdx++) {
-          this.solarPlanets[pIdx].glintPoint.visible = showPointGlints;
+          const sp = this.solarPlanets[pIdx];
+          sp.glintPoint.visible = showPointGlints;
+          const hitScale = Math.max(
+            sp.bodyMesh.scale.x * 1.8,
+            sp.currentOrbitWorldR * 0.095,
+            0.22
+          );
+          sp.hitProxyMesh.scale.setScalar(hitScale);
         }
         const sunGlareFade =
           (1.0 - smoothstep01(1.4, 3.6, scaledDelta)) * (1.0 - focusBlend * 0.9);
@@ -5390,32 +5472,57 @@ export class SeamlessUniverseSimulator {
 
         const desiredNauvisBlend =
           this.hasNauvisPlanetMap && !isForestHemisphere ? 1.0 : 0.0;
+        const surfaceHandoffBlend = suppressWoodlandSurfaceLayers
+          ? smoothstep01(5.78, 4.92, logScaleMeters)
+          : 0.0;
+        const hazeRise = smoothstep01(2.62, 4.18, logScaleMeters);
+        const hazeSpaceFade = 1.0 - smoothstep01(4.68, 5.36, logScaleMeters);
+        const hazeHighOrbitFade = 1.0 - smoothstep01(5.45, 6.25, logScaleMeters);
+        const planetHazeStrength = suppressWoodlandSurfaceLayers
+          ? hazeRise * (0.32 * hazeSpaceFade + 0.10 * (1.0 - hazeSpaceFade)) * hazeHighOrbitFade
+          : 0.0;
+        const focusedSpec = getCapytorioPlanetOrbitSpec(this.focusedCapytorioPlanetId);
+        _scratchColorA.setHex(focusedSpec.skyHorizonHex);
         if (this.capyEarthBodyMat?.uniforms?.uNauvisBlend) {
           this.capyEarthBodyMat.uniforms.uNauvisBlend.value =
             this.capytorioPlanetBundles.has('nauvis') ? 1.0 : 0.0;
         }
         for (let lm = 0; lm < this.planetLodMats.length; lm++) {
-          const lodU = this.planetLodMats[lm]?.uniforms?.uNauvisBlend;
-          if (lodU) lodU.value = desiredNauvisBlend;
+          const u = this.planetLodMats[lm]?.uniforms;
+          if (!u) continue;
+          if (u.uNauvisBlend) u.uNauvisBlend.value = desiredNauvisBlend;
+          if (u.uSurfaceHandoffBlend) u.uSurfaceHandoffBlend.value = surfaceHandoffBlend;
+          if (u.uHazeStrength) u.uHazeStrength.value = planetHazeStrength;
+          if (u.uHazeColor?.value?.copy) u.uHazeColor.value.copy(_scratchColorA);
         }
 
         // 1. Full globe sphere (visible from Planetary System 8.85 down to atmosphere/valley handoff)
         const useNauvisPyramidOnGlobe =
           this.hasNauvisPlanetMap && desiredNauvisBlend > 0.5 && suppressWoodlandSurfaceLayers;
-        const globeFadeLow = useNauvisPyramidOnGlobe ? 4.48 : this.isSoftwareGl ? 3.65 : 4.70;
-        const globeFadeHigh = useNauvisPyramidOnGlobe ? 4.72 : this.isSoftwareGl ? 4.30 : 5.20;
+        const globeFadeLow = useNauvisPyramidOnGlobe ? 4.46 : this.isSoftwareGl ? 3.65 : 4.70;
+        const globeFadeHigh = useNauvisPyramidOnGlobe ? 4.74 : this.isSoftwareGl ? 4.30 : 5.20;
         const globeOpacity = alpha * smoothstep01(globeFadeLow, globeFadeHigh, logScaleMeters);
         if (this.planetGlobeMesh && this.planetGlobeMat) {
           this.planetGlobeMesh.visible = globeOpacity > 0.01;
           this.planetGlobeMesh.renderOrder = compositeUnderCapytorioClipmap ? -25 : 0;
-          if (this.planetGlobeMat.uniforms?.uOpacity) {
-            this.planetGlobeMat.uniforms.uOpacity.value = globeOpacity;
+          const gU = this.planetGlobeMat.uniforms;
+          if (gU?.uOpacity) {
+            gU.uOpacity.value = globeOpacity;
           }
-          if (this.planetGlobeMat.uniforms?.uDetailScale) {
-            this.planetGlobeMat.uniforms.uDetailScale.value = this.isSoftwareGl ? 0.0 : detailScale;
+          if (gU?.uDetailScale) {
+            gU.uDetailScale.value = this.isSoftwareGl ? 0.0 : detailScale;
           }
-          if (this.planetGlobeMat.uniforms?.uNauvisBlend) {
-            this.planetGlobeMat.uniforms.uNauvisBlend.value = desiredNauvisBlend;
+          if (gU?.uNauvisBlend) {
+            gU.uNauvisBlend.value = desiredNauvisBlend;
+          }
+          if (gU?.uSurfaceHandoffBlend) {
+            gU.uSurfaceHandoffBlend.value = surfaceHandoffBlend;
+          }
+          if (gU?.uHazeStrength) {
+            gU.uHazeStrength.value = planetHazeStrength;
+          }
+          if (gU?.uHazeColor?.value?.copy) {
+            gU.uHazeColor.value.copy(_scratchColorA);
           }
           this.planetGlobeMat.depthWrite = compositeUnderCapytorioClipmap
             ? false
@@ -5665,6 +5772,195 @@ export class SeamlessUniverseSimulator {
     }
 
     return this.activeProjectedMarkers;
+  }
+
+  /**
+   * Zero-Allocation Top-Down Solar System Map Projection.
+   * Projects all visible Solar System planets (prioritizing Capytorio worlds with vertical
+   * de-overlap nudging) plus labeled orbital-ring AU markers placed away from each planet's live phase.
+   */
+  public projectSolarSystemMap(
+    camera: THREE.PerspectiveCamera,
+    viewportW: number,
+    viewportH: number,
+    logScaleMeters: number,
+    activePlanetId: CapytorioPlanetId
+  ): {
+    planets: ProjectedObjectMarker[];
+    orbits: SolarSystemOrbitLabel[];
+  } {
+    this.activeSolarPlanets.length = 0;
+    this.activeSolarOrbitLabels.length = 0;
+    const blend = computeSolarSystemMapBlend(logScaleMeters);
+    if (
+      blend <= 0.12 ||
+      !this.rootGroup.visible ||
+      !this.solarEclipticGroup ||
+      viewportW <= 0 ||
+      viewportH <= 0
+    ) {
+      return { planets: this.activeSolarPlanets, orbits: this.activeSolarOrbitLabels };
+    }
+
+    this.rootGroup.updateMatrixWorld(true);
+    camera.updateMatrixWorld();
+
+    // Pass 1: Project planets (Capytorio worlds first so they always win readability priority)
+    let pCount = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const wantCapy = pass === 0;
+      for (let i = 0; i < this.solarPlanets.length && pCount < MAX_SOLAR_MAP_ITEMS; i++) {
+        const p = this.solarPlanets[i];
+        const isCapy = Boolean(p.capytorioPlanetId);
+        if (isCapy !== wantCapy) continue;
+
+        p.bodyMesh.getWorldPosition(_projWorldPos);
+        _projNdcPos.copy(_projWorldPos).project(camera);
+        if (
+          _projNdcPos.z < -1 ||
+          _projNdcPos.z > 1 ||
+          _projNdcPos.x < -0.94 ||
+          _projNdcPos.x > 0.94 ||
+          _projNdcPos.y < -0.88 ||
+          _projNdcPos.y > 0.84
+        ) {
+          continue;
+        }
+
+        const sx = (_projNdcPos.x * 0.5 + 0.5) * viewportW;
+        let sy = (-_projNdcPos.y * 0.5 + 0.5) * viewportH;
+
+        // De-overlap vertically for Capytorio worlds; drop secondary outer labels if crowded
+        let crowdedNonCapy = false;
+        for (let prev = 0; prev < pCount; prev++) {
+          const pm = this.projectedSolarPlanetPool[prev];
+          if (Math.abs(pm.screenX - sx) < 92 && Math.abs(pm.screenY - sy) < 28) {
+            if (isCapy) {
+              sy = sy <= pm.screenY ? pm.screenY - 30 : pm.screenY + 30;
+            } else {
+              crowdedNonCapy = true;
+              break;
+            }
+          }
+        }
+        if (crowdedNonCapy) continue;
+        sy = THREE.MathUtils.clamp(sy, 56, viewportH - 96);
+
+        const auText = p.semiMajorAu >= 10 ? `${p.semiMajorAu.toFixed(1)} AU` : `${p.semiMajorAu.toFixed(2)} AU`;
+        const slot = this.projectedSolarPlanetPool[pCount];
+        slot.id = p.id;
+        slot.label = p.shortName;
+        slot.sublabel = auText;
+        slot.screenX = Math.round(sx);
+        slot.screenY = Math.round(sy);
+        slot.colorCss = p.colorCss;
+        slot.targetLogMeters = p.targetLogMeters;
+        slot.isSubPixel = false;
+        slot.capytorioPlanetId = p.capytorioPlanetId;
+        slot.isCurrentPlanet = Boolean(p.capytorioPlanetId && p.capytorioPlanetId === activePlanetId);
+        this.activeSolarPlanets.push(slot);
+        pCount++;
+      }
+    }
+
+    // Pass 2: Project orbital ring AU labels directly along each planet's ellipse away from its body
+    this.solarEclipticGroup.getWorldPosition(_projWorldPos);
+    _projNdcPos.copy(_projWorldPos).project(camera);
+    const sunSx = (_projNdcPos.x * 0.5 + 0.5) * viewportW;
+    const sunSy = (-_projNdcPos.y * 0.5 + 0.5) * viewportH;
+
+    let oCount = 0;
+    for (let i = 0; i < this.solarPlanets.length && oCount < MAX_SOLAR_MAP_ITEMS; i++) {
+      const p = this.solarPlanets[i];
+      const orbitR = p.currentOrbitWorldR;
+      if (orbitR <= 0) continue;
+
+      // Pick a clean angle on the orbital ellipse offset from the planet's live phase so labels never collide
+      const labelAngle = p.pivot.rotation.y + Math.PI * 0.65 + (i % 3) * 0.28;
+      const cosA = Math.cos(labelAngle);
+      const sinA = Math.sin(labelAngle);
+      const bScale = Math.sqrt(Math.max(0.05, 1 - p.eccentricity * p.eccentricity));
+      _projWorldPos.set(
+        (cosA - p.eccentricity) * orbitR,
+        0,
+        sinA * bScale * orbitR
+      );
+      p.orbitPlane.localToWorld(_projWorldPos);
+      _projNdcPos.copy(_projWorldPos).project(camera);
+      if (
+        _projNdcPos.z < -1 ||
+        _projNdcPos.z > 1 ||
+        _projNdcPos.x < -0.92 ||
+        _projNdcPos.x > 0.92 ||
+        _projNdcPos.y < -0.86 ||
+        _projNdcPos.y > 0.82
+      ) {
+        continue;
+      }
+
+      const sx = (_projNdcPos.x * 0.5 + 0.5) * viewportW;
+      const sy = (-_projNdcPos.y * 0.5 + 0.5) * viewportH;
+      const screenRadius = Math.hypot(sx - sunSx, sy - sunSy);
+      // Only label orbits that are large enough on screen to read distinctly (> 36px from Sun)
+      if (screenRadius < 36) continue;
+
+      let overlaps = false;
+      for (let pi = 0; pi < pCount; pi++) {
+        const pm = this.projectedSolarPlanetPool[pi];
+        if (Math.abs(pm.screenX - sx) < 88 && Math.abs(pm.screenY - sy) < 28) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        for (let oi = 0; oi < oCount; oi++) {
+          const om = this.projectedSolarOrbitPool[oi];
+          if (Math.abs(om.screenX - sx) < 92 && Math.abs(om.screenY - sy) < 24) {
+            overlaps = true;
+            break;
+          }
+        }
+      }
+      if (overlaps) continue;
+
+      const auLabel = p.semiMajorAu >= 10 ? `${p.semiMajorAu.toFixed(1)} AU` : `${p.semiMajorAu.toFixed(2)} AU`;
+      const oSlot = this.projectedSolarOrbitPool[oCount];
+      oSlot.id = `orbit_${p.id}`;
+      oSlot.label = `${p.shortName} Orbit`;
+      oSlot.auLabel = auLabel;
+      oSlot.screenX = Math.round(sx);
+      oSlot.screenY = Math.round(sy);
+      oSlot.colorCss = p.colorCss;
+      oSlot.isCapytorioPlanet = Boolean(p.capytorioPlanetId);
+      this.activeSolarOrbitLabels.push(oSlot);
+      oCount++;
+    }
+
+    return { planets: this.activeSolarPlanets, orbits: this.activeSolarOrbitLabels };
+  }
+
+  /**
+   * Raycasts against the 3D Solar System planet hit-proxies so tapping directly on any planet
+   * in the top-down Solar System view flies to it.
+   */
+  public raycastSolarSystemPlanet(raycaster: THREE.Raycaster): {
+    id: string;
+    capytorioPlanetId?: CapytorioPlanetId;
+    targetLogMeters: number;
+  } | null {
+    if (!this.rootGroup.visible || this.solarMapBlend01 <= 0.1 || this.solarPlanetHitMeshes.length === 0) {
+      return null;
+    }
+    this.rootGroup.updateMatrixWorld(true);
+    const hits = raycaster.intersectObjects(this.solarPlanetHitMeshes, false);
+    if (hits.length === 0) return null;
+    const ud = hits[0].object.userData;
+    if (!ud?.solarPlanetId) return null;
+    return {
+      id: String(ud.solarPlanetId),
+      capytorioPlanetId: ud.capytorioPlanetId as CapytorioPlanetId | undefined,
+      targetLogMeters: typeof ud.targetLogMeters === 'number' ? ud.targetLogMeters : 7.11,
+    };
   }
 
   public hide() {
@@ -6194,6 +6490,9 @@ export class SeamlessUniverseSimulator {
   public dispose() {
     this.markerAnchors.length = 0;
     this.activeProjectedMarkers.length = 0;
+    this.activeSolarPlanets.length = 0;
+    this.activeSolarOrbitLabels.length = 0;
+    this.solarPlanetHitMeshes.length = 0;
     this.woodlandCapys.length = 0;
     this.solarPlanets.length = 0;
     this.solarPlanetsByCapytorioId.clear();

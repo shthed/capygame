@@ -229,6 +229,7 @@ import {
   Maximize2,
   Minimize2,
   Orbit,
+  Sun,
   MoveRight,
   HelpCircle,
   BookOpen,
@@ -6286,6 +6287,119 @@ export const CapyGameView: React.FC = () => {
       )}
 
       {/* =====================================================================
+          TOP-DOWN SOLAR SYSTEM CHART OVERLAY
+          Always labels all visible planets and their orbital rings when zoomed
+          out from planet orbit into the Solar System. Tapping any planet flies
+          directly to its orbit (replacing the old bottom-bar planet buttons).
+         ===================================================================== */}
+      {universeScale.active &&
+        universeScale.solarMapActive &&
+        ((universeScale.solarPlanets?.length ?? 0) > 0 ||
+          (universeScale.solarOrbitLabels?.length ?? 0) > 0) && (
+          <div
+            data-testid="solar-system-map-overlay"
+            aria-label="Solar System Map"
+            className="fixed inset-0 z-20 pointer-events-none overflow-hidden select-none"
+          >
+            {(universeScale.solarOrbitLabels ?? []).map((orb) => (
+              <div
+                key={orb.id}
+                data-testid={`solar-orbit-label-${orb.id}`}
+                style={{
+                  transform: `translate3d(${orb.screenX}px, ${orb.screenY}px, 0)`,
+                }}
+                className="absolute top-0 left-0 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap"
+              >
+                <span
+                  style={{ color: orb.isCapytorioPlanet ? orb.colorCss : '#94a3b8' }}
+                  className={`font-mono text-[9.5px] tracking-wide uppercase [text-shadow:0_1px_4px_rgba(0,0,0,0.95)] ${
+                    orb.isCapytorioPlanet ? 'opacity-85 font-medium' : 'opacity-55'
+                  }`}
+                >
+                  {orb.label} · {orb.auLabel}
+                </span>
+              </div>
+            ))}
+            {(universeScale.solarPlanets ?? []).map((p) => {
+              const canFlyToOrbit = Boolean(p.capytorioPlanetId);
+              const isCurrent = Boolean(p.isCurrentPlanet);
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    transform: `translate3d(${p.screenX}px, ${p.screenY}px, 0)`,
+                  }}
+                  className="absolute top-0 left-0"
+                >
+                  <button
+                    type="button"
+                    data-testid={`solar-planet-label-${p.id}`}
+                    data-capytorio-planet={p.capytorioPlanetId ?? ''}
+                    data-current-planet={isCurrent ? 'true' : 'false'}
+                    disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                    onClick={() => {
+                      if (p.capytorioPlanetId) {
+                        managerRef.current?.flyToCapytorioPlanet(p.capytorioPlanetId, {
+                          autoLand: false,
+                        });
+                      } else {
+                        AudioService.playCosmicWarp(1.06);
+                        managerRef.current?.setSeamlessLogScale(p.targetLogMeters, false);
+                      }
+                    }}
+                    title={
+                      canFlyToOrbit
+                        ? `Tap to fly to ${p.label} orbit (${p.sublabel})`
+                        : `Tap to focus ${p.label} (${p.sublabel})`
+                    }
+                    aria-label={
+                      canFlyToOrbit
+                        ? `Fly to ${p.label} orbit (${p.sublabel})`
+                        : `Focus ${p.label} (${p.sublabel})`
+                    }
+                    className="pointer-events-auto group -translate-y-1/2 -translate-x-2 min-h-[40px] pl-1 pr-2 py-1 flex items-center gap-1.5 text-left whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 transition-opacity hover:opacity-100"
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{ borderColor: p.colorCss }}
+                      className={`w-2.5 h-2.5 rotate-45 border shrink-0 transition-transform group-hover:scale-125 ${
+                        isCurrent ? 'bg-white/25 border-2' : 'bg-zinc-950/60'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      style={{ backgroundColor: p.colorCss }}
+                      className="w-3 h-px opacity-75 shrink-0"
+                    />
+                    <span className="flex flex-col leading-tight [text-shadow:0_1px_5px_rgba(0,0,0,0.96)]">
+                      <span
+                        style={{ color: p.colorCss }}
+                        className={`font-mono tracking-tight ${
+                          canFlyToOrbit
+                            ? 'text-[12px] font-bold group-hover:underline'
+                            : 'text-[10.5px] font-semibold opacity-80'
+                        }`}
+                      >
+                        {p.label}
+                        {isCurrent && (
+                          <span className="ml-1 text-[9.5px] font-normal text-cyan-200 uppercase">
+                            · Here
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-mono text-[9.5px] tabular-nums text-zinc-300/90">
+                        {p.sublabel}
+                        {canFlyToOrbit && !isCurrent ? ' · Fly' : ''}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+      {/* =====================================================================
           UNLOCKABLE 1:1 OBJECT FINDER MARKERS (Screen-Space Reticles & Callouts)
           Projects crisp HUD diamond brackets onto sub-pixel planets, moons,
           stellar cores, and atomic nuclei so tiny 1:1 objects can be located
@@ -6298,46 +6412,48 @@ export const CapyGameView: React.FC = () => {
             data-testid="object-finder-markers-layer"
             className="fixed inset-0 z-20 pointer-events-none overflow-hidden"
           >
-            {universeScale.markers.map((m) => (
-              <div
-                key={m.id}
-                style={{
-                  transform: `translate3d(${m.screenX}px, ${m.screenY}px, 0)`,
-                }}
-                className="absolute top-0 left-0"
-              >
+            {universeScale.markers
+              .filter((m) => !(universeScale.solarMapActive && m.id.startsWith('marker_planet_')))
+              .map((m) => (
                 <div
-                  aria-hidden="true"
-                  style={{ borderColor: m.colorCss }}
-                  className="w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border bg-zinc-950/30"
-                />
-                <button
-                  type="button"
-                  data-testid={`object-marker-${m.id}`}
-                  onClick={() => {
-                    const targetPlanet = resolveCapytorioPlanetFromMarkerId(m.id);
-                    if (targetPlanet) {
-                      managerRef.current?.flyToCapytorioPlanet(targetPlanet);
-                    } else {
-                      AudioService.playCosmicWarp(1.06);
-                      managerRef.current?.setSeamlessLogScale(m.targetLogMeters, false);
-                    }
+                  key={m.id}
+                  style={{
+                    transform: `translate3d(${m.screenX}px, ${m.screenY}px, 0)`,
                   }}
-                  title={`Focus ${m.label} (${m.sublabel})`}
-                  className="pointer-events-auto absolute left-3 -top-2.5 px-1.5 py-0.5 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-left whitespace-nowrap cursor-pointer transition-colors"
+                  className="absolute top-0 left-0"
                 >
                   <div
-                    style={{ color: m.colorCss }}
-                    className="text-[10px] font-mono font-semibold leading-tight"
+                    aria-hidden="true"
+                    style={{ borderColor: m.colorCss }}
+                    className="w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border bg-zinc-950/30"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`object-marker-${m.id}`}
+                    onClick={() => {
+                      const targetPlanet = resolveCapytorioPlanetFromMarkerId(m.id);
+                      if (targetPlanet) {
+                        managerRef.current?.flyToCapytorioPlanet(targetPlanet, { autoLand: false });
+                      } else {
+                        AudioService.playCosmicWarp(1.06);
+                        managerRef.current?.setSeamlessLogScale(m.targetLogMeters, false);
+                      }
+                    }}
+                    title={`Focus ${m.label} (${m.sublabel})`}
+                    className="pointer-events-auto absolute left-3 -top-2.5 px-1.5 py-0.5 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 text-left whitespace-nowrap cursor-pointer transition-colors"
                   >
-                    {m.label}
-                  </div>
-                  <div className="text-[9px] font-mono text-zinc-400 tabular-nums leading-tight">
-                    {m.sublabel}
-                  </div>
-                </button>
-              </div>
-            ))}
+                    <div
+                      style={{ color: m.colorCss }}
+                      className="text-[10px] font-mono font-semibold leading-tight"
+                    >
+                      {m.label}
+                    </div>
+                    <div className="text-[9px] font-mono text-zinc-400 tabular-nums leading-tight">
+                      {m.sublabel}
+                    </div>
+                  </button>
+                </div>
+              ))}
           </div>
         )}
 
@@ -7749,6 +7865,12 @@ export const CapyGameView: React.FC = () => {
                   onFlyUfoHome={() => {
                     managerRef.current?.flyAirFlightUfoHome();
                   }}
+                  onHomeHoldStart={() => {
+                    managerRef.current?.setCapytorioHomeFastDive(true);
+                  }}
+                  onHomeHoldEnd={() => {
+                    managerRef.current?.setCapytorioHomeFastDive(false);
+                  }}
                 />
               )}
 
@@ -8324,9 +8446,11 @@ export const CapyGameView: React.FC = () => {
             : fullZoomName;
           const showCapySolPlanetBar =
             isPlanetaryUfoOrbit ||
+            Boolean(universeScale.solarMapActive) ||
             universeScale.bandId === 'stellar_systems' ||
             universeScale.bandId === 'planetary_system' ||
             universeScale.bandId === 'planet';
+          const isSolarMapSelected = Boolean(universeScale.solarMapActive) && !isTransferActive;
 
           return (
             <div
@@ -8336,24 +8460,39 @@ export const CapyGameView: React.FC = () => {
               {showCapySolPlanetBar && (
                 <div
                   data-testid="capysol-planet-flight-bar"
-                  aria-label="CapySol Space Age Planets"
+                  aria-label="CapySol Orbital Navigation"
                   className="flex items-center gap-1 overflow-x-auto pb-0.5 border-b border-white/10"
                 >
-                  <span className="text-[9.5px] font-mono uppercase tracking-wider text-zinc-400 shrink-0 pr-1 hidden sm:inline">
-                    Fly &amp; Orbit
-                  </span>
+                  <button
+                    type="button"
+                    data-testid="fly-solar-map-btn"
+                    disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                    onClick={() => managerRef.current?.flyToSolarSystemMap()}
+                    title="Zoom out to top-down Solar System view"
+                    className={`h-6 px-2 rounded-md text-[10.5px] font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                      isSolarMapSelected
+                        ? 'bg-amber-500/25 text-amber-100 border-amber-400/75'
+                        : 'bg-zinc-900/90 hover:bg-zinc-800 text-amber-200/90 border-white/10'
+                    }`}
+                  >
+                    <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span>Solar</span>
+                  </button>
+                  <span aria-hidden="true" className="w-px h-3.5 bg-white/15 shrink-0 mx-0.5" />
                   {CAPYTORIO_PLANET_IDS.map((pid) => {
                     const pSpec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
                     const isSelected = isTransferActive
                       ? universeScale.interplanetaryToPlanetId === pid
-                      : orbitedPlanetId === pid;
+                      : !isSolarMapSelected && orbitedPlanetId === pid;
                     return (
                       <button
                         key={pid}
                         type="button"
                         data-testid={`fly-planet-btn-${pid}`}
                         disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
-                        onClick={() => managerRef.current?.flyToCapytorioPlanet(pid)}
+                        onClick={() =>
+                          managerRef.current?.flyToCapytorioPlanet(pid, { autoLand: false })
+                        }
                         title={`Fly to and orbit ${pSpec.name} (${pSpec.subtitle})`}
                         className={`h-6 px-2 rounded-md text-[10.5px] font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                           isSelected
@@ -8363,8 +8502,10 @@ export const CapyGameView: React.FC = () => {
                       >
                         <span
                           aria-hidden="true"
-                          style={{ backgroundColor: pSpec.colorCss }}
-                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ borderColor: pSpec.colorCss }}
+                          className={`w-2 h-2 rotate-45 border shrink-0 ${
+                            isSelected ? 'bg-white/30' : 'bg-transparent'
+                          }`}
                         />
                         <span>{pSpec.shortLabel}</span>
                       </button>

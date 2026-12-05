@@ -768,11 +768,12 @@ test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fad
   );
   assert.ok(aboveUpperCloud.cloudLayer2Opacity > 0.3, 'Upper wispy clouds visible from stratosphere');
 
-  // High orbit (35 km -> 220 km): planet globe activates above 16 km while clipmap dissolves smoothly
+  // High orbit (32 km -> 220 km): planet globe activates at 32 km underneath Ring 5 while clipmap dissolves smoothly
+  assert.equal(CAPYTORIO_PLANET_GLOBE_ACTIVATE_M, 32_000);
   evaluateCapytorioAltitudeLod(CAPYTORIO_PLANET_GLOBE_ACTIVATE_M + 2_000, lod);
   assert.equal(lod.planetGlobeActive, true);
-  assert.ok(lod.clipmapOpacity > 0.85, 'Clipmap remains crisp past 18 km before orbital dissolve');
-  assert.ok(lod.hazeStrength > 0.15 && lod.hazeStrength <= 0.36, 'Soft Rayleigh haze never obscures terrain completely');
+  assert.ok(lod.clipmapOpacity > 0.85, 'Clipmap remains crisp past 34 km before orbital dissolve');
+  assert.ok(lod.hazeStrength > 0.15 && lod.hazeStrength <= 0.36, 'Calibrated Rayleigh haze matches orbital globe');
 
   // Continuous non-zero clipmap ring coverage at every sampled altitude from 12 m to 200 km
   const testAltitudes = [12, 48, 180, 420, 1_200, 3_500, 12_000, 35_000, 90_000, 180_000];

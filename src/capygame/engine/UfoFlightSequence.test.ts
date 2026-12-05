@@ -1068,7 +1068,11 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   assert.ok(speedMid > speedGround * 3.0, `Mid zoom walk speed should be >3x ground, got ${speedMid.toFixed(1)}`);
   assert.ok(speedHigh > speedMid * 1.8, `High zoom walk speed should be faster than mid zoom, got ${speedHigh.toFixed(1)}`);
 
-  // 4. Walking zoom-out clamps cleanly at CAPYTORIO_WALK_MAX_ZOOM_DIST and NEVER jumps to orbit
+  // 4. Walking zoom-out reaches Low Earth Orbit (~260 km) cleanly and NEVER jumps to orbit
+  assert.ok(
+    CAPYTORIO_WALK_MAX_ZOOM_DIST >= 9_000,
+    `On-foot Capytorio zoom ceiling must reach Low Earth Orbit (>= 9000), got ${CAPYTORIO_WALK_MAX_ZOOM_DIST}`
+  );
   let walkDist = 1.0;
   for (let i = 0; i < 40; i++) {
     const step = computeCapytorioZoomStep(walkDist, -0.45, false);
@@ -1304,23 +1308,24 @@ test('on-foot Home walks back to wherever the UFO is landed while in-flight Home
   assert.ok(Math.abs(scratch.disembarkLocalZ - -50) < 0.001);
   assert.equal(scratch.isOnLandingPad, false, 'Field-landed UFO must not be classified as Landing Pad');
 
-  // 3. Stop radius sits cleanly outside saucer hull collision and inside boarding proximity
+  // 3. Stop radius sits flush outside saucer hull collision (2.73 m) and strictly inside touch boarding range (3.35 m)
   const hullContactRadius = HERO_COLLISION_RADIUS + UFO_HULL_COLLISION_RADIUS;
   assert.ok(
-    CAPYTORIO_WALK_HOME_STOP_RADIUS > hullContactRadius + 1.0,
-    'Stop radius must stay comfortably outside UFO hull collision radius'
+    CAPYTORIO_WALK_HOME_STOP_RADIUS > hullContactRadius,
+    'Stop radius must stay outside solid UFO hull collision radius'
   );
   assert.ok(
-    CAPYTORIO_WALK_HOME_STOP_RADIUS < UFO_BOARDING_PROXIMITY_RADIUS,
-    'Stop radius must land inside UFO boarding proximity so Board UFO appears'
+    CAPYTORIO_WALK_HOME_STOP_RADIUS < UFO_TOUCH_BOARDING_RADIUS,
+    'Stop radius must land flush inside UFO touch-boarding radius so Board UFO is immediately pressable'
   );
   assert.ok(
     CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS >= CAPYTORIO_WALK_HOME_STOP_RADIUS &&
+      CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS < UFO_TOUCH_BOARDING_RADIUS &&
       CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS < UFO_BOARDING_PROXIMITY_RADIUS,
-    'Already-at radius must avoid jittering when freshly disembarked'
+    'Already-at radius must sit strictly inside UFO touch-boarding range'
   );
 
-  // 4. PlayStyleManager uses resolveCapytorioWalkHomeTarget on foot and keeps Landing Pad target in air_flight
+  // 4. PlayStyleManager uses resolveCapytorioWalkHomeTarget on foot, supports Hold-Home fast dive, and keeps Landing Pad target in air_flight
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const managerSrc =
     fs.readFileSync(
@@ -1336,6 +1341,11 @@ test('on-foot Home walks back to wherever the UFO is landed while in-flight Home
     managerSrc,
     /if \(this\.ufoFlightState\.phase === 'air_flight'\) \{\s*const isCapytorio = this\.ufoFlightState\.site\.id === 'capytorio';\s*this\.ufoAirFlightTargetX = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_X : CHRONO_PAD_X;\s*this\.ufoAirFlightTargetZ = isCapytorio \? CAPYTORIO_WORLD_ORIGIN_Z : CHRONO_PAD_Z;/,
     'Flying-UFO Home autopilot must still fly back to the Landing Pad (0, 0)'
+  );
+  assert.match(
+    managerSrc,
+    /public setCapytorioHomeFastDive\(active:\s*boolean\)/,
+    'PlayStyleManager must expose setCapytorioHomeFastDive for Hold-Home rapid descent'
   );
   const resolveCalls = managerSrc.match(/resolveCapytorioWalkHomeTarget\(/g) ?? [];
   assert.ok(

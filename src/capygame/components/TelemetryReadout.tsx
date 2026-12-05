@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Home, Orbit, Rocket, Zap } from 'lucide-react';
 import type { LiveModeTelemetry, PlayStyle } from '../types';
 
@@ -79,6 +79,8 @@ export type TelemetryReadoutProps =
       framed?: boolean;
       onEnterOrbitFromUfo?: () => void;
       onFlyUfoHome?: () => void;
+      onHomeHoldStart?: () => void;
+      onHomeHoldEnd?: () => void;
     }
   | {
       variant: 'anatomy';
@@ -88,6 +90,137 @@ export type TelemetryReadoutProps =
       organsMenuOpen?: boolean;
       onToggleOrgansMenu?: () => void;
     };
+
+const HOME_HOLD_THRESHOLD_MS = 180;
+
+interface UfoHomeActionButtonProps {
+  compact: boolean;
+  isAirFlight: boolean;
+  isReturningHome: boolean;
+  btnSize: string;
+  iconSize: string;
+  onTapHome: () => void;
+  onHoldStart?: () => void;
+  onHoldEnd?: () => void;
+}
+
+const UfoHomeActionButton: React.FC<UfoHomeActionButtonProps> = ({
+  compact,
+  isAirFlight,
+  isReturningHome,
+  btnSize,
+  iconSize,
+  onTapHome,
+  onHoldStart,
+  onHoldEnd,
+}) => {
+  const holdTimerRef = useRef<number | null>(null);
+  const holdingRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+  const [isHolding, setIsHolding] = useState(false);
+
+  const endHoldIfActive = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdingRef.current) {
+      holdingRef.current = false;
+      setIsHolding(false);
+      onHoldEnd?.();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      if (holdingRef.current) {
+        holdingRef.current = false;
+        onHoldEnd?.();
+      }
+    };
+  }, [onHoldEnd]);
+
+  const activeHighlight = isReturningHome || isHolding;
+
+  return (
+    <button
+      type="button"
+      data-testid="ufo-fly-home-btn"
+      data-home-diving={isHolding ? 'true' : 'false'}
+      onPointerDown={(e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        suppressNextClickRef.current = false;
+        if (!isAirFlight && onHoldStart) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Pointer capture may fail in synthetic test events
+          }
+          if (holdTimerRef.current !== null) {
+            window.clearTimeout(holdTimerRef.current);
+          }
+          holdTimerRef.current = window.setTimeout(() => {
+            holdTimerRef.current = null;
+            holdingRef.current = true;
+            suppressNextClickRef.current = true;
+            setIsHolding(true);
+            onHoldStart();
+          }, HOME_HOLD_THRESHOLD_MS);
+        }
+      }}
+      onPointerUp={(e) => {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore synthetic pointer release issues
+        }
+        endHoldIfActive();
+      }}
+      onPointerCancel={() => {
+        endHoldIfActive();
+      }}
+      onLostPointerCapture={() => {
+        endHoldIfActive();
+      }}
+      onClick={() => {
+        if (suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          return;
+        }
+        onTapHome();
+      }}
+      title={
+        isAirFlight
+          ? isReturningHome
+            ? 'Flying Home…'
+            : 'Fly UFO back to Home Pad'
+          : isHolding
+            ? 'Diving down fast to UFO…'
+            : isReturningHome
+              ? 'Running to UFO… (Hold to dive camera fast)'
+              : 'Tap: Run to UFO · Hold: Dive down fast to UFO'
+      }
+      aria-label="Home"
+      className={`${btnSize} flex items-center justify-center cursor-pointer transition-colors touch-none ${
+        activeHighlight
+          ? compact
+            ? 'bg-[#463116] hover:bg-[#593e1c] border border-[#f4b054] border-b-[#1a1208] border-r-[#1a1208] text-[#fde68a]'
+            : 'bg-amber-950/90 hover:bg-amber-900 border border-amber-400/75 text-amber-200'
+          : compact
+            ? 'bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#7dd3fc]'
+            : 'bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-sky-300'
+      }`}
+    >
+      <Home className={iconSize} />
+    </button>
+  );
+};
 
 export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((props) => {
   const telemetry = useLiveTelemetry(props.store);
@@ -231,25 +364,17 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
             <Orbit className={iconSize} />
           </button>
         )}
-        {hasHomeBtn && (
-          <button
-            type="button"
-            data-testid="ufo-fly-home-btn"
-            onClick={props.onFlyUfoHome}
-            title={isReturningHome ? (isAirFlight ? 'Flying Home…' : 'Running Home…') : 'Home'}
-            aria-label="Home"
-            className={`${btnSize} flex items-center justify-center cursor-pointer transition-colors ${
-              isReturningHome
-                ? props.compact
-                  ? 'bg-[#463116] hover:bg-[#593e1c] border border-[#f4b054] border-b-[#1a1208] border-r-[#1a1208] text-[#fde68a]'
-                  : 'bg-amber-950/90 hover:bg-amber-900 border border-amber-400/75 text-amber-200'
-                : props.compact
-                  ? 'bg-[#2b2e35] hover:bg-[#393d46] active:bg-[#e58926] active:text-[#151618] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#7dd3fc]'
-                  : 'bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-sky-300'
-            }`}
-          >
-            <Home className={iconSize} />
-          </button>
+        {hasHomeBtn && props.onFlyUfoHome && (
+          <UfoHomeActionButton
+            compact={props.compact}
+            isAirFlight={isAirFlight}
+            isReturningHome={isReturningHome}
+            btnSize={btnSize}
+            iconSize={iconSize}
+            onTapHome={props.onFlyUfoHome}
+            onHoldStart={props.onHomeHoldStart}
+            onHoldEnd={props.onHomeHoldEnd}
+          />
         )}
       </>
     );

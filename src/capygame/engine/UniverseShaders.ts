@@ -934,7 +934,12 @@ export function createHabitablePlanetMaterial(
       uForestKeepStrength: { value: 1.0 },
       uPolarIceStrength: { value: 1.0 },
       uLavaEmissiveStrength: { value: 0.0 },
+      uSurfaceHandoffBlend: { value: 0.0 },
+      uHazeStrength: { value: 0.0 },
+      uHazeColor: { value: new THREE.Color(0x88c9f2) },
+      uSurfaceDaylightGain: { value: 1.08 },
     },
+    toneMapped: true,
     vertexShader: /* glsl */ `
       ${opts?.useSphereDirAttr ? 'attribute vec3 aSphereDir;' : ''}
       varying vec3 vObjPos;
@@ -976,6 +981,10 @@ export function createHabitablePlanetMaterial(
       uniform float uForestKeepStrength;
       uniform float uPolarIceStrength;
       uniform float uLavaEmissiveStrength;
+      uniform float uSurfaceHandoffBlend;
+      uniform float uHazeStrength;
+      uniform vec3 uHazeColor;
+      uniform float uSurfaceDaylightGain;
 
       void main() {
         vec3 p = normalize(vObjPos);
@@ -1083,8 +1092,8 @@ export function createHabitablePlanetMaterial(
             }
           }
 
-          // Subtle micro-detail grain when viewing full globe from far orbit (zero grain distortion on Ring 5)
-          float farOrbitGrain = 0.96 + 0.08 * detail * (1.0 - smoothstep(0.0, 0.12, 0.12 - theta));
+          // Keep pyramid colors 100% faithful across Detail/Regional/Continental tiers; subtle grain only at far limb
+          float farOrbitGrain = 1.0 + (0.04 * (detail - 0.5)) * smoothstep(0.35, 0.85, theta) * (1.0 - clamp(uSurfaceHandoffBlend, 0.0, 1.0));
           nauvisAlbedo = pyramidCol * farOrbitGrain;
           nauvisLand = pyramidLand;
 
@@ -1096,20 +1105,21 @@ export function createHabitablePlanetMaterial(
         }
 
         // Single-pass hardware derivatives compute crisp terrain normal shading without screen-space sparkle
-        float reliefVal = mix(cont + mountain * 0.28, nauvisLand * 0.42 + detail * 0.10, nauvisWeight);
+        float reliefVal = mix(cont + mountain * 0.28, nauvisLand * 0.36 + detail * 0.06, nauvisWeight);
         vec3 dPosX = dFdx(vWorldPos);
         vec3 dPosY = dFdy(vWorldPos);
         vec3 gradSurf = vec3(dFdx(reliefVal), dFdy(reliefVal), 0.0);
-        float bumpStrength = mix(10.0, 16.0, detailWeight) * isLand * (1.0 - nauvisWeight * 0.45);
+        float handoffBlend = clamp(uSurfaceHandoffBlend, 0.0, 1.0);
+        float bumpStrength = mix(10.0, 15.0, detailWeight) * isLand * (1.0 - nauvisWeight * (0.55 + 0.38 * handoffBlend));
         vec3 baseN = normalize(vWorldNormal);
         vec3 tangPerturb = normalize(dPosX + vec3(1e-6)) * (-gradSurf.x * bumpStrength)
                          + normalize(dPosY + vec3(1e-6)) * (-gradSurf.y * bumpStrength);
-        vec3 N = normalize(baseN + clamp(tangPerturb, -0.38, 0.38));
+        vec3 N = normalize(baseN + clamp(tangPerturb, -0.35, 0.35));
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float lat = abs(p.y);
-        float polarIce = smoothstep(mix(0.76, 0.90, nauvisWeight) - detail * 0.06, mix(0.86, 0.96, nauvisWeight), lat + mountain * 0.14 * (1.0 - nauvisWeight * 0.6)) * clamp(uPolarIceStrength, 0.0, 1.0);
+        float polarIce = smoothstep(mix(0.76, 0.90, nauvisWeight) - detail * 0.06, mix(0.86, 0.96, nauvisWeight), lat + mountain * 0.14 * (1.0 - nauvisWeight * 0.6)) * clamp(uPolarIceStrength, 0.0, 1.0) * (1.0 - handoffBlend * 0.85);
 
         // Bathymetric ocean colors (deep sapphire ocean -> turquoise coral reefs)
         float shelf = smoothstep(seaLevel - 0.085, seaLevel, cont);
@@ -1154,27 +1164,41 @@ export function createHabitablePlanetMaterial(
         float ndl = dot(N, L);
         float dayFactor = smoothstep(-0.08, 0.12, ndl);
         float diffuse = max(0.0, ndl);
-        float twilight = exp(-pow((ndl + 0.01) * 9.5, 2.0)) * 0.35;
+        float twilight = exp(-pow((ndl + 0.01) * 9.5, 2.0)) * 0.32;
 
         vec3 H = normalize(L + V);
         float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
         float spec = pow(max(0.0, dot(N, H)), 96.0) * (1.0 - isLand) * (1.0 - polarIce) * dayFactor;
-        vec3 glint = vec3(1.0, 0.90, 0.72) * spec * (0.65 + 0.85 * fresnel);
+        vec3 glint = vec3(1.0, 0.90, 0.72) * spec * (0.55 + 0.75 * fresnel) * (1.0 - handoffBlend * 0.75);
 
         float nightMask = smoothstep(0.02, -0.18, ndl) * isLand * (1.0 - polarIce);
         float coastal = (1.0 - smoothstep(0.0, 0.16, elev));
         float cityClusters = pow(smoothstep(0.60, 0.82, detail), 2.5) * mix(coastal, 0.65, nauvisWeight);
-        vec3 nightLights = vec3(1.0, 0.72, 0.32) * cityClusters * nightMask * 0.55 * clamp(uForestKeepStrength, 0.0, 1.0);
+        vec3 nightLights = vec3(1.0, 0.72, 0.32) * cityClusters * nightMask * 0.48 * clamp(uForestKeepStrength, 0.0, 1.0) * (1.0 - handoffBlend);
 
         // Volcanic molten lava emissive radiance (Vulcanus glowing calderas visible even on night side)
         float lavaMask = clamp(uLavaEmissiveStrength, 0.0, 1.0) * (1.0 - isLand) * smoothstep(0.22, 0.65, albedo.r);
-        vec3 lavaEmissive = albedo * lavaMask * (1.65 + 0.35 * (1.0 - dayFactor));
+        vec3 lavaEmissive = albedo * lavaMask * (1.35 + 0.30 * (1.0 - dayFactor));
 
-        vec3 ambientNight = albedo * mix(0.025, 0.10, detailWeight);
-        vec3 sunsetTint = vec3(0.92, 0.36, 0.14) * twilight * albedo * 1.4;
-        vec3 lit = albedo * (diffuse * 1.35) + sunsetTint + glint + nightLights + lavaEmissive + ambientNight;
+        // Linear daylight radiance calibrated for Three.js single-pass tonemapping & sRGB encoding
+        vec3 ambientNight = albedo * mix(0.03, 0.14, detailWeight);
+        vec3 sunsetTint = vec3(0.92, 0.36, 0.14) * twilight * albedo * 1.15 * (1.0 - handoffBlend * 0.8);
+        vec3 orbitalLit = albedo * (diffuse * 1.24 + 0.06 * dayFactor) + sunsetTint + glint + nightLights + lavaEmissive + ambientNight;
 
-        gl_FragColor = vec4(acesToneMap(lit), uOpacity);
+        // Near-surface daylight calibration matches CapytorioPlanetarySurfaceLayer's MeshStandardMaterial
+        // (same linear albedo, daylight exposure, and Rayleigh atmospheric aerial haze) for an invisible seam!
+        float surfaceNdl = mix(0.84, 1.04, clamp(dot(baseN, normalize(sDir * 0.75 + L * 0.25)), 0.0, 1.0));
+        vec3 surfaceLit = albedo * (uSurfaceDaylightGain * surfaceNdl) + lavaEmissive * 0.45;
+        float matchWeight = handoffBlend * nauvisWeight;
+        vec3 lit = mix(orbitalLit, surfaceLit, matchWeight);
+
+        // Apply matching Rayleigh daylight aerial haze during atmospheric crossfade (linear-space mix)
+        float hazeAmt = clamp(uHazeStrength * matchWeight, 0.0, 0.72);
+        lit = mix(lit, uHazeColor, hazeAmt);
+
+        gl_FragColor = vec4(max(lit, vec3(0.0)), uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

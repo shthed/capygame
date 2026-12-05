@@ -121,9 +121,10 @@ const _capytorioAltPose = {
 };
 
 function evaluateCapytorioAltitudePose(distScale: number) {
+  const maxDist = Math.max(CAPYTORIO_ORBIT_HANDOFF_DIST, CAPYTORIO_WALK_MAX_ZOOM_DIST);
   const safeDist =
     Number.isFinite(distScale) && distScale > 0
-      ? Math.max(CAPYTORIO_ANATOMY_ZOOM_MIN_DIST, Math.min(CAPYTORIO_ORBIT_HANDOFF_DIST, distScale))
+      ? Math.max(CAPYTORIO_ANATOMY_ZOOM_MIN_DIST, Math.min(maxDist, distScale))
       : 1.0;
   const altitudeRadius = CAPYTORIO_OBLIQUE_BASE_RADIUS_M * safeDist;
   const logAlt = Math.log10(Math.max(0.1, altitudeRadius));
@@ -4127,17 +4128,41 @@ export class CapytorioPlayController {
     const prevSmartDragCamX = this.host.smartDragCamAnchorX;
     const prevSmartDragCamZ = this.host.smartDragCamAnchorZ;
 
-    // Allow walking camera zoom to climb smoothly all the way to orbital handoff (~234 km),
+    // Allow walking camera zoom to climb smoothly up to Low Earth Orbit (~260 km) without entering orbit,
     // while keeping on-foot walking speed comfortably bounded at the regional altitude ceiling.
-    if (this.host.capytorioObliqueZoomDist > CAPYTORIO_ORBIT_HANDOFF_DIST) {
-      this.host.capytorioObliqueZoomDist = CAPYTORIO_ORBIT_HANDOFF_DIST;
+    const maxCapytorioWalkZoom = Math.max(CAPYTORIO_ORBIT_HANDOFF_DIST, CAPYTORIO_WALK_MAX_ZOOM_DIST);
+    if (this.host.capytorioObliqueZoomDist > maxCapytorioWalkZoom) {
+      this.host.capytorioObliqueZoomDist = maxCapytorioWalkZoom;
+    }
+
+    // Holding Home on foot rapidly dives the camera back down to ground level (1.0x)
+    // while the capybara sprints back up to touching the UFO.
+    if (
+      this.host.capytorioWalkHomeFastDiveHeld &&
+      this.host.ufoFlightState.phase === 'parked_on_ground' &&
+      this.host.getCapytorioCameraMode() === 'oblique'
+    ) {
+      const curDist = this.host.capytorioObliqueZoomDist;
+      if (curDist > 1.005) {
+        const diveRate = curDist > 18 ? 6.2 : 4.8;
+        const nextDist = curDist * Math.exp(-diveRate * dt);
+        if (nextDist <= 1.015) {
+          this.host.capytorioObliqueZoomDist = 1.0;
+          this.host.settings.cameraDistance = 1.0;
+        } else {
+          this.host.capytorioObliqueZoomDist = nextDist;
+          if (nextDist <= 2.2) {
+            this.host.settings.cameraDistance = Math.round(nextDist * 100) / 100;
+          }
+        }
+      }
     }
 
     const walkAltitudeRadius =
       this.host.getCapytorioCameraMode() === 'oblique'
         ? Math.min(
             evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius,
-            CAPYTORIO_WALK_MAX_ZOOM_DIST * CAPYTORIO_OBLIQUE_BASE_RADIUS_M
+            52 * CAPYTORIO_OBLIQUE_BASE_RADIUS_M
           )
         : 26;
     const capySwimSpeedMult = this.host.heroWaterSwimState.phase === 'swimming' ? 0.82 : 1.0;
@@ -4379,21 +4404,20 @@ export class CapytorioPlayController {
         const dx = target.targetLocalX - this.host.heroLocalPos.x;
         const dz = target.targetLocalZ - this.host.heroLocalPos.z;
         const distToUfo = Math.hypot(dx, dz);
-        const distToDisembark = Math.hypot(
-          target.disembarkLocalX - this.host.heroLocalPos.x,
-          target.disembarkLocalZ - this.host.heroLocalPos.z
-        );
-        if (distToUfo <= CAPYTORIO_WALK_HOME_STOP_RADIUS || distToDisembark <= 1.2) {
+        if (distToUfo <= CAPYTORIO_WALK_HOME_STOP_RADIUS) {
           this.host.capytorioWalkHomeActive = false;
           this.host.resetCapyLegs(this.host.heroCapy, dt);
           this.host.syncUfoDomDataset();
           this.host.emitTelemetry();
           this.host.callbacks.onModeNotification?.(
-            target.isOnLandingPad ? 'Arrived at Home Landing Pad.' : 'Arrived at landed UFO.'
+            target.isOnLandingPad
+              ? 'Arrived at Home UFO — press Board.'
+              : 'Arrived at landed UFO — press Board.'
           );
         } else {
-          const runHomeSpeed = Math.max(moveSpeed * 1.9, 26.0);
-          const remainingToRim = Math.max(0.05, distToUfo - 4.35);
+          const runHomeSpeed = Math.max(moveSpeed * 2.1, 28.0);
+          // Step flush up to the UFO hull (2.82 m — just outside 2.73 m solid contact and well inside 3.35 m Board range)
+          const remainingToRim = Math.max(0.05, distToUfo - 2.82);
           const stepDist = Math.min(remainingToRim, runHomeSpeed * dt);
           this.host.heroLocalPos.x += (dx / distToUfo) * stepDist;
           this.host.heroLocalPos.z += (dz / distToUfo) * stepDist;

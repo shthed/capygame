@@ -284,13 +284,13 @@ uniform float uHazeStrength;
 uniform vec3 uHazeColor;`
           )
           .replace(
-            '#include <dithering_fragment>',
-            `#include <dithering_fragment>
-  float capyEdgeDist = length((vMapUv - vec2(0.5)) * 2.0);
+            '#include <tonemapping_fragment>',
+            `  float capyEdgeDist = length((vMapUv - vec2(0.5)) * 2.0);
   float capyFeather = 1.0 - smoothstep(uFeatherInner, uFeatherOuter, capyEdgeDist);
-  float capyHaze = clamp(uHazeStrength * (0.75 + 0.45 * capyEdgeDist), 0.0, 0.72);
+  float capyHaze = clamp(uHazeStrength * (0.78 + 0.40 * capyEdgeDist), 0.0, 0.72);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, capyHaze);
-  gl_FragColor.a *= uRingAlpha * capyFeather;`
+  gl_FragColor.a *= uRingAlpha * capyFeather;
+#include <tonemapping_fragment>`
           );
       };
 

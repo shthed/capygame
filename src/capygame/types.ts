@@ -1848,6 +1848,18 @@ export interface ProjectedObjectMarker {
   colorCss: string;
   targetLogMeters: number;
   isSubPixel: boolean;
+  capytorioPlanetId?: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  isCurrentPlanet?: boolean;
+}
+
+export interface SolarSystemOrbitLabel {
+  id: string;
+  label: string;
+  auLabel: string;
+  screenX: number;
+  screenY: number;
+  colorCss: string;
+  isCapytorioPlanet: boolean;
 }
 
 export interface UniverseScaleTelemetry {
@@ -1867,6 +1879,10 @@ export interface UniverseScaleTelemetry {
   realityScaleGamma: number;
   showObjectMarkers: boolean;
   markers: ProjectedObjectMarker[];
+  solarMapActive?: boolean;
+  solarMapBlend01?: number;
+  solarPlanets?: ProjectedObjectMarker[];
+  solarOrbitLabels?: SolarSystemOrbitLabel[];
   cosmicAgeGyr: number;
   cruiseVelocityLogPerSec: number;
   vesselMode: ChronoVesselViewMode;

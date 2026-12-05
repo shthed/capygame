@@ -333,8 +333,8 @@ export function isNearParkedUfo(
   return dx * dx + dz * dz <= maxRadius * maxRadius;
 }
 
-export const CAPYTORIO_WALK_HOME_STOP_RADIUS = 4.5;
-export const CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS = 4.85;
+export const CAPYTORIO_WALK_HOME_STOP_RADIUS = 2.95;
+export const CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS = 3.15;
 
 export interface CapytorioWalkHomeTargetScratch {
   targetLocalX: number;

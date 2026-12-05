@@ -178,11 +178,48 @@ export const CAPYTORIO_OBLIQUE_BASE_RADIUS_M = 26.0;
 export const CAPYTORIO_ZOOM_MIN_DIST = 0.45;
 /** Deep continuous anatomy inspection zoom floor while walking in Capytorio (26 * 0.011 = 0.286 m). */
 export const CAPYTORIO_ANATOMY_ZOOM_MIN_DIST = 0.011;
-export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 52; // ~1,352 m regional ceiling while walking (terrain clearly visible, no orbit jump)
+export const CAPYTORIO_WALK_MAX_ZOOM_DIST = 10_000; // ~260 km Low Earth Orbit ceiling while walking on foot (never auto-enters orbit)
 export const CAPYTORIO_ORBIT_HANDOFF_DIST = 9000;
 export const CAPYTORIO_ORBIT_HANDOFF_LOG_METERS = Math.log10(
   CAPYTORIO_OBLIQUE_BASE_RADIUS_M * CAPYTORIO_ORBIT_HANDOFF_DIST
 );
+
+export const SOLAR_MAP_ENTER_START_LOG = 9.2;
+export const SOLAR_MAP_ENTER_FULL_LOG = 10.4;
+export const SOLAR_MAP_EXIT_START_LOG = 13.7;
+export const SOLAR_MAP_EXIT_END_LOG = 14.9;
+export const SOLAR_MAP_TOP_DOWN_PITCH_RAD = 1.44;
+export const SOLAR_MAP_VIEW_TARGET_LOG_METERS = 12.55;
+
+/**
+ * Smooth [0..1] weight for the top-down Solar System orbital chart view:
+ * ramps smoothly from 0 -> 1 as the player zooms out from planet orbit into
+ * the Solar System (`9.2..10.4`), stays 1.0 across the full planetary orbits
+ * (`10.4..13.7`), and eases cleanly back to 0 (`13.7..14.9`) as zoom continues
+ * onward to Galaxy, Cosmic Web, and Multiverse.
+ */
+export function computeSolarSystemMapBlend(logScaleMeters: number): number {
+  if (!Number.isFinite(logScaleMeters)) return 0;
+  const enterT = Math.max(
+    0,
+    Math.min(
+      1,
+      (logScaleMeters - SOLAR_MAP_ENTER_START_LOG) /
+        (SOLAR_MAP_ENTER_FULL_LOG - SOLAR_MAP_ENTER_START_LOG)
+    )
+  );
+  const enterSmooth = enterT * enterT * (3 - 2 * enterT);
+  const exitT = Math.max(
+    0,
+    Math.min(
+      1,
+      (logScaleMeters - SOLAR_MAP_EXIT_START_LOG) /
+        (SOLAR_MAP_EXIT_END_LOG - SOLAR_MAP_EXIT_START_LOG)
+    )
+  );
+  const exitSmooth = exitT * exitT * (3 - 2 * exitT);
+  return enterSmooth * (1 - exitSmooth);
+}
 
 export interface SurfaceZoomStepResult {
   nextDistance: number;
