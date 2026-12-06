@@ -99,6 +99,7 @@ import { NativeBridge } from '../../services/NativeBridge';
 import { AaaWorldVfxEngine } from './gpu/AaaWorldVfxEngine';
 import { HardwareGpuEngine } from './gpu/HardwareGpuEngine';
 import {
+  collectUniqueProgramRenderables,
   compileSingleObjectSafe,
   scheduleSafeAsyncShaderCompile,
 } from './gpu/SafeShaderCompile';
@@ -917,7 +918,10 @@ export class PlayStyleManager {
   // Dynamic Scale-Band Thumbnail Snapshot State (reusable 256x160 offscreen canvas, zero per-frame allocs)
   private thumbCanvas: HTMLCanvasElement | null = null;
   private thumbCtx: CanvasRenderingContext2D | null = null;
+  private thumbCaptureInFlight: boolean = false;
   private thumbStyleEpoch: number = 1;
+  private readonly occMatSingleScratch: THREE.Material[] = [];
+  private readonly origMatSingleScratch: THREE.Material[] = [];
   private thumbBandVersion: Partial<Record<UniverseScaleBandId, number>> = {};
   private thumbSettledBandId: UniverseScaleBandId | null = null;
   private thumbSettledAccumSec: number = 0;
@@ -1867,6 +1871,7 @@ export class PlayStyleManager {
       camera: this.camera,
       targetScene: this.scene,
       isDisposed: () => this.disposed,
+      dedupeByProgram: true,
       onComplete: () => {
         if (cancelHandle) {
           this.activeCompileCancels.delete(cancelHandle);
@@ -2051,6 +2056,14 @@ export class PlayStyleManager {
     this.ensureHeroCapyBuilt();
     this.worldEnv.ensureCoreTexturesReady();
     this.buildSharedArchipelagoBase();
+    // Archipelago base terrain/trails/decks are static once constructed; freeze local matrix recomputation
+    this.archipelagoStructuresGroup.updateMatrixWorld(true);
+    this.archipelagoStructuresGroup.traverse((obj) => {
+      if (obj !== this.archipelagoStructuresGroup) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
     this.archipelagoBaseBuilt = true;
   }
 
@@ -2313,13 +2326,17 @@ export class PlayStyleManager {
     const showSanctuaryBuddies = isForestPlaying && mode === 'sanctuary';
     const desiredBuddies = showSanctuaryBuddies ? this.getDesiredBuddyCount() : 0;
     for (let i = 0; i < this.sanctuaryCapys.length; i++) {
-      this.sanctuaryCapys[i].capy.visible = i < desiredBuddies;
+      const vis = i < desiredBuddies;
+      this.sanctuaryCapys[i].capy.visible = vis;
+      this.sanctuaryCapys[i].capy.matrixWorldAutoUpdate = vis;
     }
 
     const showSporeCritters = isForestPlaying && mode === 'spore';
     for (let i = 0; i < this.sporeCritters.length; i++) {
       const c = this.sporeCritters[i];
-      c.mesh.visible = showSporeCritters && c.active;
+      const vis = showSporeCritters && c.active;
+      c.mesh.visible = vis;
+      c.mesh.matrixWorldAutoUpdate = vis;
     }
 
     const showRunnerHerd = isForestPlaying && mode === 'runner';
@@ -2327,7 +2344,9 @@ export class PlayStyleManager {
       ? Math.min(MAX_RUNNER_HERD, Math.max(0, this.runnerCapyCount - 1))
       : 0;
     for (let i = 0; i < this.runnerHerdMeshes.length; i++) {
-      this.runnerHerdMeshes[i].visible = i < desiredRunnerHerd;
+      const vis = i < desiredRunnerHerd;
+      this.runnerHerdMeshes[i].visible = vis;
+      this.runnerHerdMeshes[i].matrixWorldAutoUpdate = vis;
     }
 
     const showFallGuysRivals = isForestPlaying && mode === 'fallguys';
@@ -2335,10 +2354,13 @@ export class PlayStyleManager {
       ? this.proceduralConfig.districts.fallguys.rivalCount
       : 0;
     for (let i = 0; i < this.fallGuysRivals.length; i++) {
-      this.fallGuysRivals[i].capy.visible = i < rivalCount;
+      const vis = i < rivalCount;
+      this.fallGuysRivals[i].capy.visible = vis;
+      this.fallGuysRivals[i].capy.matrixWorldAutoUpdate = vis;
     }
     if (this.fallGuysGhostCapy && !showFallGuysRivals) {
       this.fallGuysGhostCapy.visible = false;
+      this.fallGuysGhostCapy.matrixWorldAutoUpdate = false;
     }
   }
 
@@ -2416,6 +2438,10 @@ export class PlayStyleManager {
   }
 
   private scheduleIdlePipelineWarmup(): void {
+    // Cancel any previously scheduled warmup loop so overlapping runs cannot leak timers or double-compile
+    this.idleWarmupCancel?.();
+    this.idleWarmupCancel = null;
+
     if (typeof window === 'undefined' || this.isSoftwareGl || this.disposed) {
       this.gpuEngine?.markIdleWarmupComplete(true);
       return;
@@ -2432,47 +2458,22 @@ export class PlayStyleManager {
       return Promise.resolve();
     };
 
-    // Collect one representative renderable per distinct Material so each idle tick compiles
-    // only 1 unique shader program (~2-15ms) instead of stalling 15s compiling an entire subtree at once.
-    const seenMatIds = new Set<string>();
-    const queue: THREE.Object3D[] = [];
-    const enqueueUniqueFrom = (root: THREE.Object3D | null | undefined) => {
-      if (!root) return;
-      root.traverse((obj) => {
-        const rend = obj as THREE.Mesh;
-        if (!rend.isMesh && !(obj as THREE.Points).isPoints && !(obj as THREE.Line).isLine && !(obj as THREE.Sprite).isSprite) {
-          return;
-        }
-        const mat = rend.material;
-        if (!mat) return;
-        const mats = Array.isArray(mat) ? mat : [mat];
-        let hasNewMat = false;
-        for (let i = 0; i < mats.length; i++) {
-          const m = mats[i];
-          if (m && !seenMatIds.has(m.uuid)) {
-            seenMatIds.add(m.uuid);
-            hasNewMat = true;
-          }
-        }
-        if (hasNewMat) {
-          queue.push(obj);
-        }
-      });
-    };
-
-    enqueueUniqueFrom(this.chronoVessel?.root);
-    enqueueUniqueFrom(this.seamlessUniverse.celestialBackdropGroup);
-    enqueueUniqueFrom(this.heroCapy);
-    enqueueUniqueFrom(this.sanctuaryGroup);
-    enqueueUniqueFrom(this.worldBaseGroup);
-    enqueueUniqueFrom(this.vfxEngine.rootGroup);
-    enqueueUniqueFrom(this.worldEnv?.weatherMesh);
-    enqueueUniqueFrom(this.worldEnv?.cloudGroup);
-    enqueueUniqueFrom(this.chronoPad?.group);
-    enqueueUniqueFrom(this.sporeWaterMesh);
-    for (let i = 0; i < this.seamlessUniverse.rootGroup.children.length; i++) {
-      enqueueUniqueFrom(this.seamlessUniverse.rootGroup.children[i]);
-    }
+    // Deduplicate by structural shader program signature so differently colored MeshStandardMaterials
+    // compile once instead of stalling the main thread on dozens of redundant renderer.compile() calls.
+    const warmupRoots: (THREE.Object3D | null | undefined)[] = [
+      this.chronoVessel?.root,
+      this.seamlessUniverse.celestialBackdropGroup,
+      this.heroCapy,
+      this.sanctuaryGroup,
+      this.worldBaseGroup,
+      this.vfxEngine.rootGroup,
+      this.worldEnv?.weatherMesh,
+      this.worldEnv?.cloudGroup,
+      this.chronoPad?.group,
+      this.sporeWaterMesh,
+      ...this.seamlessUniverse.rootGroup.children,
+    ];
+    const queue = collectUniqueProgramRenderables(warmupRoots);
 
     if (queue.length === 0) {
       this.gpuEngine?.markIdleWarmupComplete(true);
@@ -6397,6 +6398,17 @@ export class PlayStyleManager {
       if (mesh.isMesh) {
         mesh.castShadow = false;
         mesh.receiveShadow = false;
+        // Dispose any unshared original materials replaced by the translucent ghost material
+        const origMat = mesh.material;
+        if (Array.isArray(origMat)) {
+          for (let i = 0; i < origMat.length; i++) {
+            if (origMat[i] && !origMat[i].userData?.sharedAsset) {
+              origMat[i].dispose();
+            }
+          }
+        } else if (origMat && !origMat.userData?.sharedAsset) {
+          origMat.dispose();
+        }
         const ghostMat = new THREE.MeshStandardMaterial({
           color: 0x10b981,
           emissive: 0x059669,
@@ -6450,6 +6462,7 @@ export class PlayStyleManager {
   public cancelBuildingPlacementGhost(silent: boolean = false) {
     if (this.placementGhost.group) {
       this.sanctuaryGroup.remove(this.placementGhost.group);
+      disposeObject3DTree(this.placementGhost.group);
       this.placementGhost.ghostMats.forEach((m) => m.dispose());
       this.placementGhost.ringMat?.dispose();
     }
@@ -7414,7 +7427,9 @@ export class PlayStyleManager {
     // Update companion buddy count visibility immediately
     const desiredBuddies = this.getDesiredBuddyCount();
     for (let i = 0; i < this.sanctuaryCapys.length; i++) {
-      this.sanctuaryCapys[i].capy.visible = i < desiredBuddies;
+      const vis = i < desiredBuddies;
+      this.sanctuaryCapys[i].capy.visible = vis;
+      this.sanctuaryCapys[i].capy.matrixWorldAutoUpdate = vis;
     }
 
     // Seed starting snake length if greater than current and reset starting conditions on regenerate
@@ -7777,7 +7792,9 @@ export class PlayStyleManager {
 
     const desiredBuddies = this.getDesiredBuddyCount();
     for (let i = 0; i < this.sanctuaryCapys.length; i++) {
-      this.sanctuaryCapys[i].capy.visible = i < desiredBuddies;
+      const vis = i < desiredBuddies;
+      this.sanctuaryCapys[i].capy.visible = vis;
+      this.sanctuaryCapys[i].capy.matrixWorldAutoUpdate = vis;
     }
     const trampSum = Math.max(1, this.getBuildingLevelSum('trampoline_pad'));
     this.physicsBridge?.setPhysicsTuning({
@@ -8270,6 +8287,7 @@ export class PlayStyleManager {
       if (i < targetCritters) {
         critter.active = true;
         critter.mesh.visible = true;
+        critter.mesh.matrixWorldAutoUpdate = true;
         const angle = (i / targetCritters) * Math.PI * 2 + this.proceduralPrng() * 0.4;
         const rad = 8 + this.proceduralPrng() * 18;
         critter.mesh.position.set(Math.cos(angle) * rad, 0, Math.sin(angle) * rad);
@@ -8282,6 +8300,7 @@ export class PlayStyleManager {
       } else {
         critter.active = false;
         critter.mesh.visible = false;
+        critter.mesh.matrixWorldAutoUpdate = false;
       }
     }
   }
@@ -9391,7 +9410,9 @@ export class PlayStyleManager {
       Math.max(0, this.runnerCapyCount - 1)
     );
     for (let i = 0; i < this.runnerHerdMeshes.length; i++) {
-      this.runnerHerdMeshes[i].visible = i < desiredVisualCount;
+      const vis = i < desiredVisualCount;
+      this.runnerHerdMeshes[i].visible = vis;
+      this.runnerHerdMeshes[i].matrixWorldAutoUpdate = vis;
     }
   }
 
@@ -9434,7 +9455,9 @@ export class PlayStyleManager {
       const rival = this.fallGuysRivals[i];
       rival.capy.position.set(rival.laneOffset, 0.6, 1.5);
       rival.speed = 5.8 + this.proceduralPrng() * 2.4;
-      rival.capy.visible = i < fCfg.rivalCount;
+      const rivalVis = i < fCfg.rivalCount;
+      rival.capy.visible = rivalVis;
+      rival.capy.matrixWorldAutoUpdate = rivalVis;
     }
     this.yuzuGhostRunActive = false;
     this.yuzuGhostRunElapsedSec = 0;
@@ -9457,8 +9480,10 @@ export class PlayStyleManager {
       this.fallGuysGhostCapy.rotation.set(0, this.yuzuGhostPoseScratch.yaw, 0);
       this.resetCapyLegs(this.fallGuysGhostCapy, 0.016);
       this.fallGuysGhostCapy.visible = true;
+      this.fallGuysGhostCapy.matrixWorldAutoUpdate = true;
     } else {
       this.fallGuysGhostCapy.visible = false;
+      this.fallGuysGhostCapy.matrixWorldAutoUpdate = false;
     }
   }
 
@@ -10628,8 +10653,22 @@ export class PlayStyleManager {
     const occMatProp = mesh.userData.__occMaterial;
     if (!occMatProp) return true;
     const origMatProp = mesh.userData.__origMaterial;
-    const mats = Array.isArray(occMatProp) ? occMatProp : [occMatProp];
-    const origMats = Array.isArray(origMatProp) ? origMatProp : [origMatProp];
+    let mats: THREE.Material[];
+    if (Array.isArray(occMatProp)) {
+      mats = occMatProp;
+    } else {
+      this.occMatSingleScratch.length = 1;
+      this.occMatSingleScratch[0] = occMatProp;
+      mats = this.occMatSingleScratch;
+    }
+    let origMats: THREE.Material[];
+    if (Array.isArray(origMatProp)) {
+      origMats = origMatProp;
+    } else {
+      this.origMatSingleScratch.length = 1;
+      this.origMatSingleScratch[0] = origMatProp;
+      origMats = this.origMatSingleScratch;
+    }
     let allRestored = true;
 
     for (let i = 0; i < mats.length; i++) {
@@ -10667,7 +10706,7 @@ export class PlayStyleManager {
         mat.depthWrite = origTransparent
           ? shouldEnableOccluderDepthWrite(snapped, origDepthWrite)
           : origDepthWrite;
-        const vis = +THREE.MathUtils.lerp(origOpacity, 0.25, snapped).toFixed(4);
+        const vis = Math.round(THREE.MathUtils.lerp(origOpacity, 0.25, snapped) * 10000) * 0.0001;
         mat.userData.__occBlend = snapped;
         mat.userData.__centerScreenOpacity = vis;
         mat.userData.__edgeOutlineMaxOpacity = vis;
@@ -10686,7 +10725,7 @@ export class PlayStyleManager {
         mat.depthWrite = origTransparent
           ? shouldEnableOccluderDepthWrite(nextBlend, origDepthWrite)
           : origDepthWrite;
-        const vis = +THREE.MathUtils.lerp(origOpacity, 0.25, nextBlend).toFixed(4);
+        const vis = Math.round(THREE.MathUtils.lerp(origOpacity, 0.25, nextBlend) * 10000) * 0.0001;
         mat.userData.__occBlend = nextBlend;
         mat.userData.__centerScreenOpacity = vis;
         mat.userData.__edgeOutlineMaxOpacity = vis;
@@ -15479,6 +15518,7 @@ export class PlayStyleManager {
         )
       ) {
         this.fallGuysGhostCapy.visible = true;
+        this.fallGuysGhostCapy.matrixWorldAutoUpdate = true;
         this.fallGuysGhostCapy.position.set(
           this.yuzuGhostPoseScratch.x,
           this.yuzuGhostPoseScratch.y,
@@ -16844,15 +16884,50 @@ export class PlayStyleManager {
     }
 
     try {
+      if (this.thumbCaptureInFlight) return;
       this.thumbCtx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, dstW, dstH);
-      const dataUrl = this.thumbCanvas.toDataURL('image/jpeg', 0.8);
-      if (dataUrl && dataUrl.startsWith('data:image/')) {
-        this.thumbBandVersion[bandId] = this.thumbStyleEpoch;
-        this.callbacks.onZoomThumbnailUpdated(bandId, dataUrl);
+      const captureEpoch = this.thumbStyleEpoch;
+      if (typeof this.thumbCanvas.toBlob === 'function' && typeof FileReader !== 'undefined') {
+        this.thumbCaptureInFlight = true;
+        this.thumbCanvas.toBlob(
+          (blob) => {
+            if (!blob || this.disposed) {
+              this.thumbCaptureInFlight = false;
+              return;
+            }
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              this.thumbCaptureInFlight = false;
+              if (this.disposed || this.thumbStyleEpoch !== captureEpoch) return;
+              const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+              if (dataUrl && dataUrl.startsWith('data:image/')) {
+                this.thumbBandVersion[bandId] = captureEpoch;
+                this.callbacks.onZoomThumbnailUpdated?.(bandId, dataUrl);
+              }
+            };
+            reader.onerror = () => {
+              this.thumbCaptureInFlight = false;
+            };
+            reader.readAsDataURL(blob);
+          },
+          'image/jpeg',
+          0.8
+        );
+      } else {
+        const dataUrl = this.thumbCanvas.toDataURL('image/jpeg', 0.8);
+        if (dataUrl && dataUrl.startsWith('data:image/')) {
+          this.thumbBandVersion[bandId] = captureEpoch;
+          this.callbacks.onZoomThumbnailUpdated(bandId, dataUrl);
+        }
       }
     } catch {
+      this.thumbCaptureInFlight = false;
       // Ignore tainted-canvas or software fallback read errors cleanly
     }
+  }
+
+  public isSeamlessZoomActive(): boolean {
+    return this.seamlessZoomActive;
   }
 
   public getUniverseScaleTelemetry(): UniverseScaleTelemetry {

@@ -267,6 +267,14 @@ export class PbrTextureSynthesizer {
   ): void {
     const updateTex = (tex: THREE.DataTexture | null, bytes: Uint8Array | null) => {
       if (!tex || !bytes) return;
+      const prevW = tex.image?.width ?? 0;
+      const prevH = tex.image?.height ?? 0;
+      if (prevW !== baked.size || prevH !== baked.size) {
+        // WebGL2 allocates immutable texStorage2D using the initial placeholder size (e.g. 2x2).
+        // Disposing releases the 2x2 GPU storage while keeping the DataTexture handle intact so
+        // Three.js reallocates full baked.size x baked.size storage without GL_INVALID_VALUE.
+        tex.dispose();
+      }
       tex.image = { data: bytes, width: baked.size, height: baked.size };
       tex.needsUpdate = true;
     };

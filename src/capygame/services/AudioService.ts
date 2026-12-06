@@ -88,6 +88,7 @@ class CapyAudioService {
   private reentryGain: GainNode | null = null;
 
   private lifecycleHooked: boolean = false;
+  private visibilityChangeHandler: (() => void) | null = null;
   private isGamePaused: boolean = false;
   private wasMusicPlayingBeforePause: boolean = false;
 
@@ -107,7 +108,7 @@ class CapyAudioService {
   private ensureLifecycleHooks(): void {
     if (this.lifecycleHooked || typeof document === 'undefined') return;
     this.lifecycleHooked = true;
-    document.addEventListener('visibilitychange', () => {
+    this.visibilityChangeHandler = () => {
       if (document.visibilityState === 'hidden') {
         try {
           window.speechSynthesis?.cancel();
@@ -125,7 +126,8 @@ class CapyAudioService {
       ) {
         this.ctx.resume().catch(() => {});
       }
-    });
+    };
+    document.addEventListener('visibilitychange', this.visibilityChangeHandler);
   }
 
   private initContext(): void {
@@ -167,6 +169,9 @@ class CapyAudioService {
     this.cosmicDroneOscB = null;
     this.cosmicDroneFilter = null;
     this.cosmicDroneGain = null;
+    this.reentryNoiseSource = null;
+    this.reentryFilter = null;
+    this.reentryGain = null;
   }
 
   private setupStudioMasterBus(ctx: AudioContext): void {
@@ -2694,6 +2699,11 @@ class CapyAudioService {
   public dispose(): void {
     this.isGamePaused = false;
     this.wasMusicPlayingBeforePause = false;
+    if (this.visibilityChangeHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityChangeHandler);
+      this.visibilityChangeHandler = null;
+      this.lifecycleHooked = false;
+    }
     this.stopAmbientMusic();
     this.stopAllContinuousDrones();
     if (this.ctx) {

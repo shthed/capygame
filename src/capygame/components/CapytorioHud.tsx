@@ -738,24 +738,38 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   }, [searchFocusNonce, drawerTab]);
 
   const effPct = Math.round(snap.powerEfficiency * 100);
-  const totalSciInPocket = Object.entries(snap.pocketItems).reduce<number>(
-    (sum, [id, qty]) =>
-      qty && qty > 0 && getCapytorioItemMeta(id).category === 'science' ? sum + qty : sum,
-    0
+  const totalSciInPocket = useMemo(
+    () =>
+      Object.entries(snap.pocketItems).reduce<number>(
+        (sum, [id, qty]) =>
+          qty && qty > 0 && getCapytorioItemMeta(id).category === 'science' ? sum + qty : sum,
+        0
+      ),
+    [snap.pocketItems]
   );
-  const pocketCraftableRecipes = CAPYTORIO_RECIPES.filter((r) =>
-    snap.freeBuildMode
-      ? !isCapytorioFluidId(r.result)
-      : r.pocketCraftable && snap.unlockedRecipes.includes(r.id)
+  const unlockedRecipeSet = useMemo(() => new Set(snap.unlockedRecipes), [snap.unlockedRecipes]);
+  const pocketCraftableRecipes = useMemo(
+    () =>
+      CAPYTORIO_RECIPES.filter((r) =>
+        snap.freeBuildMode
+          ? !isCapytorioFluidId(r.result)
+          : r.pocketCraftable && unlockedRecipeSet.has(r.id)
+      ),
+    [snap.freeBuildMode, unlockedRecipeSet, luaCatalogInfo]
   );
   const inspected = snap.inspectedMachine;
+  const inspectedType = inspected?.type;
   const inspectedVariant = inspected?.variantItemId;
-  const assemblerRecipes = CAPYTORIO_RECIPES.filter((r) => {
-    if (r.station !== 'assembler' || (!snap.freeBuildMode && !snap.unlockedRecipes.includes(r.id)))
-      return false;
-    if (!inspected || inspected.type !== 'assembler') return true;
-    return canMachineCraftRecipe(inspectedVariant, r);
-  });
+  const assemblerRecipes = useMemo(
+    () =>
+      CAPYTORIO_RECIPES.filter((r) => {
+        if (r.station !== 'assembler' || (!snap.freeBuildMode && !unlockedRecipeSet.has(r.id)))
+          return false;
+        if (!inspectedType || inspectedType !== 'assembler') return true;
+        return canMachineCraftRecipe(inspectedVariant, r);
+      }),
+    [snap.freeBuildMode, unlockedRecipeSet, inspectedType, inspectedVariant, luaCatalogInfo]
+  );
   const inspectedSpec = inspected
     ? resolveCapytorioPlaceableSpec(inspected.variantItemId ?? inspected.type)
     : null;
@@ -855,10 +869,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
   const activeAssemblerRecipeId =
     inspected?.type === 'assembler' ? inspected.recipeId : snap.selectedRecipeId;
-  const assemblerGroupTabs = CAPYTORIO_CRAFT_GROUP_TABS.filter(
-    (tab): tab is { id: CapytorioRecipeGroup; label: string } =>
-      tab.id !== 'lua' &&
-      assemblerRecipes.some((r) => r.group === tab.id)
+  const assemblerGroupTabs = useMemo(
+    () =>
+      CAPYTORIO_CRAFT_GROUP_TABS.filter(
+        (tab): tab is { id: CapytorioRecipeGroup; label: string } =>
+          tab.id !== 'lua' && assemblerRecipes.some((r) => r.group === tab.id)
+      ),
+    [assemblerRecipes]
   );
   const inspectedKey = inspected ? `${inspected.gx},${inspected.gz}` : null;
   useEffect(() => {

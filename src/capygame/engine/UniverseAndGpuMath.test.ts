@@ -16,6 +16,7 @@ import {
 } from './gpu/WebGl2PostProcessing';
 import {
   collectUniqueMaterialRenderables,
+  collectUniqueProgramRenderables,
   compileSingleObjectSafe,
   scheduleSafeAsyncShaderCompile,
 } from './gpu/SafeShaderCompile';
@@ -2125,5 +2126,66 @@ test('Regression: PerformanceProfiler preserves pipelined WebGL2 GPU queries & d
   // Pure CPU-bound frame with tiny render submit still classifies as cpu_gpu_headroom
   const pureCpu = classifyGovernorBottleneck(16.67, 26.0, 0, 26.0, 27.0, 1.5);
   assert.equal(pureCpu, 'cpu_gpu_headroom');
+});
+
+test('Chrome GPU & memory optimization invariants: WebGL2 DataTexture resize disposes 2x2 storage, RectAreaLight stays ultra-only, and program deduplication collapses uniform-only variants', () => {
+  // 1. PbrTextureSynthesizer.applyBakedPixelsInPlace must dispose 2x2 placeholder storage before resizing to avoid GL_INVALID_VALUE
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2, THREE.RGBAFormat);
+  let disposeCount = 0;
+  const origDispose = tex.dispose.bind(tex);
+  tex.dispose = () => {
+    disposeCount++;
+    origDispose();
+  };
+  PbrTextureSynthesizer.applyBakedPixelsInPlace(
+    { normal: tex, orm: null, albedo: null },
+    {
+      size: 64,
+      normalBytes: new Uint8Array(64 * 64 * 4),
+      ormBytes: null,
+      albedoBytes: null,
+    }
+  );
+  assert.equal(disposeCount, 1, 'Resizing DataTexture from 2x2 to 64x64 must dispose old immutable WebGL2 storage');
+  assert.equal(tex.image.width, 64);
+  assert.equal(tex.image.height, 64);
+
+  // Same-size update should NOT dispose again
+  PbrTextureSynthesizer.applyBakedPixelsInPlace(
+    { normal: tex, orm: null, albedo: null },
+    {
+      size: 64,
+      normalBytes: new Uint8Array(64 * 64 * 4),
+      ormBytes: null,
+      albedoBytes: null,
+    }
+  );
+  assert.equal(disposeCount, 1, 'Same-size DataTexture update should reuse existing GPU storage');
+  tex.dispose();
+
+  // 2. collectUniqueProgramRenderables collapses color-only MeshStandardMaterial variants into 1 compile call
+  const matRed = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.4 });
+  const matBlue = new THREE.MeshStandardMaterial({ color: 0x0000ff, roughness: 0.9 });
+  const matTrans = new THREE.MeshStandardMaterial({ color: 0x00ff00, transparent: true, opacity: 0.5 });
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const grp = new THREE.Group();
+  grp.add(new THREE.Mesh(geo, matRed), new THREE.Mesh(geo, matBlue), new THREE.Mesh(geo, matTrans));
+  const byProg = collectUniqueProgramRenderables([grp]);
+  assert.equal(byProg.length, 2, 'Color/roughness-only variants must collapse to 1 program while transparent stays distinct');
+  geo.dispose();
+  matRed.dispose();
+  matBlue.dispose();
+  matTrans.dispose();
+
+  // 3. HardwareGpuEngine reserves RectAreaLight for ultra preset only (avoids high-preset D3D11 LTC compile storms)
+  const hwSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/gpu/HardwareGpuEngine.ts'),
+    'utf8'
+  );
+  assert.match(
+    hwSrc,
+    /shouldEnableStudioAreaLight[\s\S]{0,450}return preset === 'ultra';/,
+    'RectAreaLight must be restricted to ultra preset only'
+  );
 });
 

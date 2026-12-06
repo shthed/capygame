@@ -63,11 +63,41 @@ const _prefetchOrderScore = new Float32Array(25);
 
 let activeSharedTerrainBridge: CapytorioTerrainWorkerBridge | null = null;
 let fallbackPreviewBridge: CapytorioTerrainWorkerBridge | null = null;
+let fallbackPreviewIdleTimer: ReturnType<typeof setTimeout> | null = null;
+const FALLBACK_PREVIEW_IDLE_SHUTDOWN_MS = 30_000;
+
+export function disposeFallbackCapytorioPreviewBridge(): void {
+  if (fallbackPreviewIdleTimer !== null) {
+    clearTimeout(fallbackPreviewIdleTimer);
+    fallbackPreviewIdleTimer = null;
+  }
+  if (fallbackPreviewBridge) {
+    fallbackPreviewBridge.dispose();
+    fallbackPreviewBridge = null;
+  }
+}
+
+function scheduleFallbackPreviewIdleShutdown(): void {
+  if (fallbackPreviewIdleTimer !== null) {
+    clearTimeout(fallbackPreviewIdleTimer);
+  }
+  fallbackPreviewIdleTimer = setTimeout(() => {
+    fallbackPreviewIdleTimer = null;
+    if (fallbackPreviewBridge) {
+      fallbackPreviewBridge.dispose();
+      fallbackPreviewBridge = null;
+    }
+  }, FALLBACK_PREVIEW_IDLE_SHUTDOWN_MS);
+  (fallbackPreviewIdleTimer as { unref?: () => void }).unref?.();
+}
 
 export function registerSharedCapytorioTerrainBridge(
   bridge: CapytorioTerrainWorkerBridge | null
 ): void {
   activeSharedTerrainBridge = bridge;
+  if (bridge && fallbackPreviewBridge && fallbackPreviewBridge !== bridge) {
+    disposeFallbackCapytorioPreviewBridge();
+  }
 }
 
 /**
@@ -80,9 +110,10 @@ export function renderCapytorioPlanetPreviewRgbaAsync(
   scale: number = 4,
   chunksPerAxis: number = 4
 ): Promise<WorldGenPreviewResult> {
+  const usingFallback = !activeSharedTerrainBridge && typeof Worker !== 'undefined';
   const bridge =
     activeSharedTerrainBridge ??
-    (typeof Worker !== 'undefined'
+    (usingFallback
       ? (fallbackPreviewBridge ?? (fallbackPreviewBridge = new CapytorioTerrainWorkerBridge()))
       : null);
   if (!bridge) {
@@ -90,7 +121,14 @@ export function renderCapytorioPlanetPreviewRgbaAsync(
       renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis)
     );
   }
-  return bridge.renderWorldGenPreviewAsync(planetId, config, scale, chunksPerAxis);
+  if (usingFallback) {
+    scheduleFallbackPreviewIdleShutdown();
+  }
+  return bridge.renderWorldGenPreviewAsync(planetId, config, scale, chunksPerAxis).finally(() => {
+    if (usingFallback && fallbackPreviewBridge === bridge) {
+      scheduleFallbackPreviewIdleShutdown();
+    }
+  });
 }
 
 export class CapytorioTerrainWorkerBridge {

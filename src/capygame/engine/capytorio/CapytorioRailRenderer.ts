@@ -200,6 +200,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   public readonly root: THREE.Group;
 
   private disposed = false;
+  private lastStaticRailNetworkRef: CapytorioRailNetworkHandle | null = null;
+  private lastStaticTopologyRevision = -1;
+  private lastStaticShowSignalBlocks = false;
   private lastGhostRevision = -1;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
@@ -821,161 +824,197 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     camLocalZ: number,
     showSignalBlocks: boolean
   ): void {
-    let tieCount = 0;
-    let railBarCount = 0;
-    let viaductCount = 0;
-    let rampCount = 0;
-    let supportCount = 0;
-    let stopCount = 0;
+    const topoRev = railNetwork?.topologyRevision ?? -1;
+    const staticDirty =
+      railNetwork !== this.lastStaticRailNetworkRef ||
+      topoRev === -1 ||
+      topoRev !== this.lastStaticTopologyRevision ||
+      showSignalBlocks !== this.lastStaticShowSignalBlocks;
+
+    if (staticDirty) {
+      this.lastStaticRailNetworkRef = railNetwork;
+      this.lastStaticTopologyRevision = topoRev;
+      this.lastStaticShowSignalBlocks = showSignalBlocks;
+
+      let tieCount = 0;
+      let railBarCount = 0;
+      let viaductCount = 0;
+      let rampCount = 0;
+      let supportCount = 0;
+      let stopCount = 0;
+      let blockLineCount = 0;
+
+      if (railNetwork) {
+        // 1. Rail segments (ground & elevated, straight + Factorio 2.1 radius-13 multi-slice curves)
+        const segments = railNetwork.getAllSegments();
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i];
+          const tpl = getRailPieceTemplate(seg.dir16, seg.curveEndDir16);
+          const y = seg.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
+          const slices = tpl.slices;
+          const isCurve = slices.length > 1;
+
+          for (let si = 0; si < slices.length; si++) {
+            const sl = slices[si];
+            const len = sl.lenTiles * CAPYTORIO_TILE_SIZE;
+            if (len < 0.01) continue;
+
+            const yaw = sl.yaw;
+            const midX = (seg.gx + sl.midRx) * CAPYTORIO_TILE_SIZE;
+            const midZ = (seg.gz + sl.midRz) * CAPYTORIO_TILE_SIZE;
+
+            // Parallel steel rails (left & right gauge offset = 0.85 m, slight overlap closes curve miters)
+            const rightX = Math.cos(yaw) * 0.85;
+            const rightZ = -Math.sin(yaw) * 0.85;
+            const railLen = isCurve ? len + 0.24 : len + 0.06;
+
+            if (railBarCount + 2 <= CAP_RAILS) {
+              _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
+              _dummy.rotation.set(0, yaw, 0);
+              _dummy.scale.set(1, 1, railLen);
+              _dummy.updateMatrix();
+              this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+
+              _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
+              _dummy.updateMatrix();
+              this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
+            }
+
+            // Radial 3-sleeper tie clusters spaced smoothly along straight and curved arcs
+            if (tieCount < CAP_TIES) {
+              const tieScaleZ = isCurve
+                ? Math.max(0.68, len / 2.65)
+                : Math.max(0.9, len / 2.5);
+              _dummy.position.set(midX, y, midZ);
+              _dummy.rotation.set(0, yaw, 0);
+              _dummy.scale.set(1.35, 1, tieScaleZ);
+              _dummy.updateMatrix();
+              this.tieInstanced.setMatrixAt(tieCount++, _dummy.matrix);
+            }
+
+            // Continuous curved concrete viaduct deck beneath elevated segments
+            if (seg.elevated && viaductCount < CAP_VIADUCTS) {
+              _dummy.position.set(midX, y - 0.34, midZ);
+              _dummy.rotation.set(0, yaw, 0);
+              _dummy.scale.set(1, 1, isCurve ? len + 0.72 : len + 0.6);
+              _dummy.updateMatrix();
+              this.viaductInstanced.setMatrixAt(viaductCount++, _dummy.matrix);
+            }
+          }
+
+          // Signal block color debug overlay line (follows exact curved polyline)
+          if (showSignalBlocks) {
+            const poly = tpl.polyRel;
+            const segCountPoly = tpl.samplePointCount - 1;
+            const bid = Number.isFinite(seg.blockId) ? Math.trunc(seg.blockId!) : 0;
+            const colorLen = BLOCK_DEBUG_COLORS.length;
+            _color.setHex(BLOCK_DEBUG_COLORS[((bid % colorLen) + colorLen) % colorLen]);
+            for (let pi = 0; pi < segCountPoly && blockLineCount < MAX_BLOCK_LINE_SEGMENTS; pi++) {
+              const ax = poly[pi * 2];
+              const az = poly[pi * 2 + 1];
+              const bx = poly[(pi + 1) * 2];
+              const bz = poly[(pi + 1) * 2 + 1];
+              const base = blockLineCount * 6;
+              this.blockLinePositions[base] = (seg.gx + ax) * CAPYTORIO_TILE_SIZE;
+              this.blockLinePositions[base + 1] = y + 0.45;
+              this.blockLinePositions[base + 2] = (seg.gz + az) * CAPYTORIO_TILE_SIZE;
+              this.blockLinePositions[base + 3] = (seg.gx + bx) * CAPYTORIO_TILE_SIZE;
+              this.blockLinePositions[base + 4] = y + 0.45;
+              this.blockLinePositions[base + 5] = (seg.gz + bz) * CAPYTORIO_TILE_SIZE;
+
+              this.blockLineColors[base] = _color.r;
+              this.blockLineColors[base + 1] = _color.g;
+              this.blockLineColors[base + 2] = _color.b;
+              this.blockLineColors[base + 3] = _color.r;
+              this.blockLineColors[base + 4] = _color.g;
+              this.blockLineColors[base + 5] = _color.b;
+              blockLineCount++;
+            }
+          }
+        }
+
+        // 2. 4x16 Rail Ramps
+        const ramps = railNetwork.getAllRamps();
+        const rampLenMeters = CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE;
+        const rampSlopePitch = Math.atan2(CAPYTORIO_ELEVATED_RAIL_Y, rampLenMeters);
+        for (let i = 0; i < ramps.length && rampCount < CAP_RAMPS; i++) {
+          const ramp = ramps[i];
+          const d = normalizeDir16(ramp.dir16);
+          const ux = d === 4 ? 1 : d === 12 ? -1 : 0;
+          const uz = d === 8 ? 1 : d === 0 ? -1 : 0;
+          const topGx = ramp.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+          const topGz = ramp.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+          const x0 = ramp.gx * CAPYTORIO_TILE_SIZE;
+          const z0 = ramp.gz * CAPYTORIO_TILE_SIZE;
+          const x1 = topGx * CAPYTORIO_TILE_SIZE;
+          const z1 = topGz * CAPYTORIO_TILE_SIZE;
+          const yaw = Math.atan2(-(x1 - x0), -(z1 - z0));
+
+          _dummy.position.set((x0 + x1) * 0.5, CAPYTORIO_ELEVATED_RAIL_Y * 0.5, (z0 + z1) * 0.5);
+          _dummy.rotation.set(rampSlopePitch, yaw, 0, 'YXZ');
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.rampInstanced.setMatrixAt(rampCount++, _dummy.matrix);
+        }
+
+        // 3. 3x3 Rail Supports
+        const supports = railNetwork.getAllSupports();
+        for (let i = 0; i < supports.length && supportCount < CAP_SUPPORTS; i++) {
+          const sup = supports[i];
+          const lx = sup.gx * CAPYTORIO_TILE_SIZE;
+          const lz = sup.gz * CAPYTORIO_TILE_SIZE;
+          _dummy.position.set(lx, CAPYTORIO_ELEVATED_RAIL_Y * 0.5 - 0.25, lz);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.supportInstanced.setMatrixAt(supportCount++, _dummy.matrix);
+        }
+
+        // 4. Train Stops
+        const stops = railNetwork.getAllTrainStops();
+        for (let i = 0; i < stops.length && stopCount < CAP_STOPS; i++) {
+          const st = stops[i];
+          const lx = st.gx * CAPYTORIO_TILE_SIZE;
+          const lz = st.gz * CAPYTORIO_TILE_SIZE;
+          const yaw = -st.dir16 * (Math.PI / 8);
+          _dummy.position.set(lx, 0, lz);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.stopInstanced.setMatrixAt(stopCount, _dummy.matrix);
+          this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
+          stopCount++;
+        }
+      }
+
+      this.commitInstancedCount(this.tieInstanced, tieCount);
+      this.commitInstancedCount(this.railBarInstanced, railBarCount);
+      this.commitInstancedCount(this.viaductInstanced, viaductCount);
+      this.commitInstancedCount(this.rampInstanced, rampCount);
+      this.commitInstancedCount(this.supportInstanced, supportCount);
+      this.commitInstancedCount(this.stopInstanced, stopCount);
+      this.commitInstancedCount(this.stopFrameInstanced, stopCount);
+
+      if (showSignalBlocks && blockLineCount > 0) {
+        this.blockLineGeometry.setDrawRange(0, blockLineCount * 2);
+        const posAttr = this.blockLineGeometry.getAttribute('position') as THREE.BufferAttribute;
+        const colAttr = this.blockLineGeometry.getAttribute('color') as THREE.BufferAttribute;
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        this.blockLines.visible = true;
+      } else {
+        this.blockLineGeometry.setDrawRange(0, 0);
+        this.blockLines.visible = false;
+      }
+    }
+
     let signalCount = 0;
     let locoCount = 0;
     let cargoCount = 0;
     let fluidCount = 0;
     let couplerCount = 0;
-    let blockLineCount = 0;
 
     if (railNetwork) {
-      // 1. Rail segments (ground & elevated, straight + Factorio 2.1 radius-13 multi-slice curves)
-      const segments = railNetwork.getAllSegments();
-      for (let i = 0; i < segments.length; i++) {
-        const seg = segments[i];
-        const tpl = getRailPieceTemplate(seg.dir16, seg.curveEndDir16);
-        const y = seg.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
-        const slices = tpl.slices;
-        const isCurve = slices.length > 1;
-
-        for (let si = 0; si < slices.length; si++) {
-          const sl = slices[si];
-          const len = sl.lenTiles * CAPYTORIO_TILE_SIZE;
-          if (len < 0.01) continue;
-
-          const yaw = sl.yaw;
-          const midX = (seg.gx + sl.midRx) * CAPYTORIO_TILE_SIZE;
-          const midZ = (seg.gz + sl.midRz) * CAPYTORIO_TILE_SIZE;
-
-          // Parallel steel rails (left & right gauge offset = 0.85 m, slight overlap closes curve miters)
-          const rightX = Math.cos(yaw) * 0.85;
-          const rightZ = -Math.sin(yaw) * 0.85;
-          const railLen = isCurve ? len + 0.24 : len + 0.06;
-
-          if (railBarCount + 2 <= CAP_RAILS) {
-            _dummy.position.set(midX - rightX, y + 0.08, midZ - rightZ);
-            _dummy.rotation.set(0, yaw, 0);
-            _dummy.scale.set(1, 1, railLen);
-            _dummy.updateMatrix();
-            this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
-
-            _dummy.position.set(midX + rightX, y + 0.08, midZ + rightZ);
-            _dummy.updateMatrix();
-            this.railBarInstanced.setMatrixAt(railBarCount++, _dummy.matrix);
-          }
-
-          // Radial 3-sleeper tie clusters spaced smoothly along straight and curved arcs
-          if (tieCount < CAP_TIES) {
-            const tieScaleZ = isCurve
-              ? Math.max(0.68, len / 2.65)
-              : Math.max(0.9, len / 2.5);
-            _dummy.position.set(midX, y, midZ);
-            _dummy.rotation.set(0, yaw, 0);
-            _dummy.scale.set(1.35, 1, tieScaleZ);
-            _dummy.updateMatrix();
-            this.tieInstanced.setMatrixAt(tieCount++, _dummy.matrix);
-          }
-
-          // Continuous curved concrete viaduct deck beneath elevated segments
-          if (seg.elevated && viaductCount < CAP_VIADUCTS) {
-            _dummy.position.set(midX, y - 0.34, midZ);
-            _dummy.rotation.set(0, yaw, 0);
-            _dummy.scale.set(1, 1, isCurve ? len + 0.72 : len + 0.6);
-            _dummy.updateMatrix();
-            this.viaductInstanced.setMatrixAt(viaductCount++, _dummy.matrix);
-          }
-        }
-
-        // Signal block color debug overlay line (follows exact curved polyline)
-        if (showSignalBlocks) {
-          const poly = tpl.polyRel;
-          const segCountPoly = tpl.samplePointCount - 1;
-          const bid = Number.isFinite(seg.blockId) ? Math.trunc(seg.blockId!) : 0;
-          const colorLen = BLOCK_DEBUG_COLORS.length;
-          _color.setHex(BLOCK_DEBUG_COLORS[((bid % colorLen) + colorLen) % colorLen]);
-          for (let pi = 0; pi < segCountPoly && blockLineCount < MAX_BLOCK_LINE_SEGMENTS; pi++) {
-            const ax = poly[pi * 2];
-            const az = poly[pi * 2 + 1];
-            const bx = poly[(pi + 1) * 2];
-            const bz = poly[(pi + 1) * 2 + 1];
-            const base = blockLineCount * 6;
-            this.blockLinePositions[base] = (seg.gx + ax) * CAPYTORIO_TILE_SIZE;
-            this.blockLinePositions[base + 1] = y + 0.45;
-            this.blockLinePositions[base + 2] = (seg.gz + az) * CAPYTORIO_TILE_SIZE;
-            this.blockLinePositions[base + 3] = (seg.gx + bx) * CAPYTORIO_TILE_SIZE;
-            this.blockLinePositions[base + 4] = y + 0.45;
-            this.blockLinePositions[base + 5] = (seg.gz + bz) * CAPYTORIO_TILE_SIZE;
-
-            this.blockLineColors[base] = _color.r;
-            this.blockLineColors[base + 1] = _color.g;
-            this.blockLineColors[base + 2] = _color.b;
-            this.blockLineColors[base + 3] = _color.r;
-            this.blockLineColors[base + 4] = _color.g;
-            this.blockLineColors[base + 5] = _color.b;
-            blockLineCount++;
-          }
-        }
-      }
-
-      // 2. 4x16 Rail Ramps
-      const ramps = railNetwork.getAllRamps();
-      const rampLenMeters = CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE;
-      const rampSlopePitch = Math.atan2(CAPYTORIO_ELEVATED_RAIL_Y, rampLenMeters);
-      for (let i = 0; i < ramps.length && rampCount < CAP_RAMPS; i++) {
-        const ramp = ramps[i];
-        const d = normalizeDir16(ramp.dir16);
-        const ux = d === 4 ? 1 : d === 12 ? -1 : 0;
-        const uz = d === 8 ? 1 : d === 0 ? -1 : 0;
-        const topGx = ramp.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        const topGz = ramp.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        const x0 = ramp.gx * CAPYTORIO_TILE_SIZE;
-        const z0 = ramp.gz * CAPYTORIO_TILE_SIZE;
-        const x1 = topGx * CAPYTORIO_TILE_SIZE;
-        const z1 = topGz * CAPYTORIO_TILE_SIZE;
-        const yaw = Math.atan2(-(x1 - x0), -(z1 - z0));
-
-        _dummy.position.set((x0 + x1) * 0.5, CAPYTORIO_ELEVATED_RAIL_Y * 0.5, (z0 + z1) * 0.5);
-        _dummy.rotation.set(rampSlopePitch, yaw, 0, 'YXZ');
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        this.rampInstanced.setMatrixAt(rampCount++, _dummy.matrix);
-      }
-
-      // 3. 3x3 Rail Supports
-      const supports = railNetwork.getAllSupports();
-      for (let i = 0; i < supports.length && supportCount < CAP_SUPPORTS; i++) {
-        const sup = supports[i];
-        const lx = sup.gx * CAPYTORIO_TILE_SIZE;
-        const lz = sup.gz * CAPYTORIO_TILE_SIZE;
-        _dummy.position.set(lx, CAPYTORIO_ELEVATED_RAIL_Y * 0.5 - 0.25, lz);
-        _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        this.supportInstanced.setMatrixAt(supportCount++, _dummy.matrix);
-      }
-
-      // 4. Train Stops
-      const stops = railNetwork.getAllTrainStops();
-      for (let i = 0; i < stops.length && stopCount < CAP_STOPS; i++) {
-        const st = stops[i];
-        const lx = st.gx * CAPYTORIO_TILE_SIZE;
-        const lz = st.gz * CAPYTORIO_TILE_SIZE;
-        const yaw = -st.dir16 * (Math.PI / 8);
-        _dummy.position.set(lx, 0, lz);
-        _dummy.rotation.set(0, yaw, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        this.stopInstanced.setMatrixAt(stopCount, _dummy.matrix);
-        this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
-        stopCount++;
-      }
-
       // 5. Rail Signals & Chain Signals (camera-local culled, emissive lamp color)
       const signals = railNetwork.getAllSignals();
       for (let i = 0; i < signals.length && signalCount < CAP_SIGNALS; i++) {
@@ -1087,13 +1126,6 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       }
     }
 
-    this.commitInstancedCount(this.tieInstanced, tieCount);
-    this.commitInstancedCount(this.railBarInstanced, railBarCount);
-    this.commitInstancedCount(this.viaductInstanced, viaductCount);
-    this.commitInstancedCount(this.rampInstanced, rampCount);
-    this.commitInstancedCount(this.supportInstanced, supportCount);
-    this.commitInstancedCount(this.stopInstanced, stopCount);
-    this.commitInstancedCount(this.stopFrameInstanced, stopCount);
     this.commitInstancedCount(this.signalPostInstanced, signalCount);
     this.commitInstancedCount(this.signalLampInstanced, signalCount, true);
     this.commitInstancedCount(this.locoInstanced, locoCount);
@@ -1108,19 +1140,6 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.fluidTankInstanced, fluidCount, true);
     this.commitInstancedCount(this.fluidTrimInstanced, fluidCount);
     this.commitInstancedCount(this.couplerInstanced, couplerCount);
-
-    // Update Signal Block debug overlay
-    if (showSignalBlocks && blockLineCount > 0) {
-      this.blockLineGeometry.setDrawRange(0, blockLineCount * 2);
-      const posAttr = this.blockLineGeometry.getAttribute('position') as THREE.BufferAttribute;
-      const colAttr = this.blockLineGeometry.getAttribute('color') as THREE.BufferAttribute;
-      posAttr.needsUpdate = true;
-      colAttr.needsUpdate = true;
-      this.blockLines.visible = true;
-    } else {
-      this.blockLineGeometry.setDrawRange(0, 0);
-      this.blockLines.visible = false;
-    }
   }
 
   private lastGhostNetworkRef: CapytorioRailNetworkHandle | null = null;

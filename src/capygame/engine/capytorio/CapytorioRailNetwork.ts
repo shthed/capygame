@@ -638,7 +638,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private trainGroups: Map<string, CapytorioTrainSchedule> = new Map();
 
   private nextEntityId = 1;
-  private topologyRevision = 0;
+  public topologyRevision = 0;
   public ghostRevision = 1;
   private graphBuiltRevision = -1;
   private blockCount = 0;

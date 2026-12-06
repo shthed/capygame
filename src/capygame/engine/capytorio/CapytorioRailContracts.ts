@@ -619,6 +619,7 @@ export interface CapytorioRailNetworkHandle {
   setSignalCircuitClosed(signalId: number, closed: boolean): void;
 
   // Persistent blueprint rail ghosts (PR #69)
+  readonly topologyRevision?: number;
   readonly ghostRevision: number;
   commitPlannerPreviewAsGhosts(preview: CapytorioRailPlannerPreview): number;
   removeGhostRailAt(gx: number, gz: number): boolean;

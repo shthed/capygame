@@ -240,6 +240,7 @@ export class CapytorioCircuitNetwork {
     }
   };
   private topologyDirty = true;
+  private needsEmptyCircuitReset = true;
   private tickCounter = 0;
   private readonly speakerPrevActive = new Map<number, boolean>();
   private readonly speakerEvents: SpeakerAlertEvent[] = [];
@@ -541,8 +542,28 @@ export class CapytorioCircuitNetwork {
    *    into `combinatorNextOutput` (taking effect on the NEXT tick -> authentic 1-tick delay).
    * 3. Updates entity `circuitEnabled` flags and `small_lamp` signal colors.
    */
+  private resetUnwiredMachineState(m: CircuitMachineRef): void {
+    m.circuitEnabled = true;
+    if (m.variantItemId === 'power_switch') {
+      const prevCirc = this.powerSwitchPrevClosed.get(m.id);
+      if (prevCirc === false) {
+        this.powerSwitchStateChanged = true;
+      }
+      this.powerSwitchPrevClosed.set(m.id, true);
+    } else if (m.variantItemId === 'programmable_speaker') {
+      m.speakerActive = false;
+      this.speakerPrevActive.set(m.id, false);
+    } else if (m.variantItemId === 'display_panel') {
+      m.activeDisplayIcon = m.displayPanelConfig?.iconItemId;
+      m.activeDisplayLabel = m.displayPanelConfig?.label;
+    }
+  }
+
   public stepTick(machines: ReadonlyArray<CircuitMachineRef>): void {
     this.tickCounter++;
+    if (this.wires.length === 0 && !this.topologyDirty && !this.needsEmptyCircuitReset) {
+      return;
+    }
     if (this.topologyDirty) {
       this.rebuildTopology(machines);
     }
@@ -550,6 +571,17 @@ export class CapytorioCircuitNetwork {
     // Clear write buffers while reusing inner maps
     for (const m of this.writeRed.values()) m.clear();
     for (const m of this.writeGreen.values()) m.clear();
+
+    if (this.wires.length === 0) {
+      for (const m of this.readRed.values()) m.clear();
+      for (const m of this.readGreen.values()) m.clear();
+      for (let i = 0; i < machines.length; i++) {
+        this.resetUnwiredMachineState(machines[i]);
+      }
+      this.needsEmptyCircuitReset = false;
+      return;
+    }
+    this.needsEmptyCircuitReset = true;
 
     // 1. Publish sources onto write buffers
     for (let i = 0; i < machines.length; i++) {
@@ -616,20 +648,7 @@ export class CapytorioCircuitNetwork {
       const hasWire =
         this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
       if (!hasWire) {
-        m.circuitEnabled = true;
-        if (m.variantItemId === 'power_switch') {
-          const prevCirc = this.powerSwitchPrevClosed.get(m.id);
-          if (prevCirc === false) {
-            this.powerSwitchStateChanged = true;
-          }
-          this.powerSwitchPrevClosed.set(m.id, true);
-        } else if (m.variantItemId === 'programmable_speaker') {
-          m.speakerActive = false;
-          this.speakerPrevActive.set(m.id, false);
-        } else if (m.variantItemId === 'display_panel') {
-          m.activeDisplayIcon = m.displayPanelConfig?.iconItemId;
-          m.activeDisplayLabel = m.displayPanelConfig?.label;
-        }
+        this.resetUnwiredMachineState(m);
         continue;
       }
 
