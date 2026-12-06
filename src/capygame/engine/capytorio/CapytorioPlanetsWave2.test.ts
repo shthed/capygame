@@ -1337,4 +1337,183 @@ test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoo
   }
 });
 
+// ============================================================================
+// 15. Regression: All 5 planets world-gen tile types, inspection labels & badges
+// ============================================================================
+test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulcanus Lava, Fulgora Oil Ocean, Gleba Wetlands, Aquilo Ammonia)', async () => {
+  const { sampleCapytorioTerrainDetail, describeCapytorioTerrainSample } = await import(
+    './CapytorioTerrainGen'
+  );
+  const { resolvePediaIdFromTileInspection } = await import('../CapytorioPedia');
+  const { SPACE_AGE_NOISE_DATA } = await import('./factorioMapgen/spaceAgeNoiseData.js');
+
+  try {
+    const planetChecks: Array<{
+      planet: 'nauvis' | 'vulcanus' | 'fulgora' | 'gleba' | 'aquilo';
+      expectedLiquidKind: 'water' | 'lava' | 'heavy_oil' | 'marsh' | 'ammonia';
+      expectedBadge: string;
+      expectedPediaId: string;
+      forbidTitles: string[];
+      expectTitleMatch: RegExp;
+    }> = [
+      {
+        planet: 'vulcanus',
+        expectedLiquidKind: 'lava',
+        expectedBadge: 'Lava',
+        expectedPediaId: 'lava',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /^Lava/,
+      },
+      {
+        planet: 'fulgora',
+        expectedLiquidKind: 'heavy_oil',
+        expectedBadge: 'Oil Ocean',
+        expectedPediaId: 'heavy_oil',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /Oil Ocean/,
+      },
+      {
+        planet: 'gleba',
+        expectedLiquidKind: 'marsh',
+        expectedBadge: 'Marsh',
+        expectedPediaId: 'water',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake'],
+        expectTitleMatch: /Wetland|Gleba Deep Lake/,
+      },
+      {
+        planet: 'aquilo',
+        expectedLiquidKind: 'ammonia',
+        expectedBadge: 'Ammonia Ocean',
+        expectedPediaId: 'ammoniacal_solution',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /Ammoniacal Ocean|Brash Ice/,
+      },
+      {
+        planet: 'nauvis',
+        expectedLiquidKind: 'water',
+        expectedBadge: 'Water',
+        expectedPediaId: 'water',
+        forbidTitles: ['Lava', 'Oil Ocean', 'Ammoniacal Ocean'],
+        expectTitleMatch: /Freshwater Lake|Deep Ocean|Coastal Shallows|Water/,
+      },
+    ];
+
+    for (const check of planetChecks) {
+      setActiveCapytorioPlanet(check.planet);
+      const engine = new CapytorioFactoryEngine();
+      engine.surfaceId = check.planet;
+      engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[check.planet];
+
+      let foundLiquid: { gx: number; gz: number } | null = null;
+      let foundLand: { gx: number; gz: number } | null = null;
+      for (let r = 8; r <= 180 && (!foundLiquid || !foundLand); r += 4) {
+        for (let a = 0; a < 16 && (!foundLiquid || !foundLand); a++) {
+          const gx = Math.round(Math.cos((a * Math.PI) / 8) * r);
+          const gz = Math.round(Math.sin((a * Math.PI) / 8) * r);
+          const sample = sampleCapytorioTerrainDetail(gx, gz);
+          if (!foundLiquid && sample.isWater) {
+            foundLiquid = { gx, gz };
+          } else if (!foundLand && !sample.isWater) {
+            foundLand = { gx, gz };
+          }
+        }
+      }
+      assert.ok(foundLiquid, `${check.planet} must generate liquid tiles within radius 180`);
+      assert.ok(foundLand, `${check.planet} must generate dry land tiles within radius 180`);
+
+      const liqSnap = engine.inspectTileSnapshot(foundLiquid!.gx, foundLiquid!.gz);
+      assert.equal(
+        liqSnap.liquidKind,
+        check.expectedLiquidKind,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) must have liquidKind=${check.expectedLiquidKind}`
+      );
+      assert.equal(
+        liqSnap.terrainBadge,
+        check.expectedBadge,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) must show badge ${check.expectedBadge} (got ${liqSnap.terrainBadge})`
+      );
+      assert.match(
+        liqSnap.terrainName,
+        check.expectTitleMatch,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) had wrong terrainName: ${liqSnap.terrainName}`
+      );
+      for (const forbidden of check.forbidTitles) {
+        assert.notEqual(
+          liqSnap.terrainName,
+          forbidden,
+          `${check.planet} liquid tile must never be labeled ${forbidden}`
+        );
+      }
+      assert.equal(
+        resolvePediaIdFromTileInspection(liqSnap),
+        check.expectedPediaId,
+        `${check.planet} liquid tile should link to Capypedia ${check.expectedPediaId}`
+      );
+
+      const landSnap = engine.inspectTileSnapshot(foundLand!.gx, foundLand!.gz);
+      assert.equal(landSnap.liquidKind, undefined, `${check.planet} dry land must not have liquidKind`);
+      assert.ok(
+        landSnap.terrainBadge === 'Buildable' || landSnap.terrainBadge === 'Fertile Soil',
+        `${check.planet} dry land (${landSnap.factorioTileName}) badge must be Buildable/Fertile Soil (got ${landSnap.terrainBadge})`
+      );
+    }
+
+    const allTileNames = Object.keys((SPACE_AGE_NOISE_DATA as { tile: Record<string, unknown> }).tile);
+    assert.equal(allTileNames.length, 102);
+    for (const tileName of allTileNames) {
+      const isLava = tileName === 'lava' || tileName === 'lava-hot';
+      const isOil = tileName === 'oil-ocean-shallow' || tileName === 'oil-ocean-deep';
+      const isAmmonia =
+        tileName === 'ammoniacal-ocean' || tileName === 'ammoniacal-ocean-2' || tileName === 'brash-ice';
+      const isMarsh = tileName === 'gleba-deep-lake' || tileName.startsWith('wetland-');
+      const isWaterTile = tileName === 'water' || tileName === 'deepwater';
+      const isSpace = tileName === 'empty-space';
+      const isLiquid = isLava || isOil || isAmmonia || isMarsh || isWaterTile;
+      const desc = describeCapytorioTerrainSample({
+        type: isLiquid || isSpace ? 'ocean' : 'grass',
+        isWater: isLiquid || isSpace,
+        liquidKind: isLava
+          ? 'lava'
+          : isOil
+            ? 'heavy_oil'
+            : isAmmonia
+              ? 'ammonia'
+              : isMarsh
+                ? 'marsh'
+                : isWaterTile
+                  ? 'water'
+                  : undefined,
+        elevationY: isLiquid ? -0.5 : -0.02,
+        waterDepth: isLiquid ? 0.5 : 0,
+        sandBlend: 0,
+        moisture: 0.5,
+        aux: 0.5,
+        factorioTileName: tileName,
+      });
+      if (isLava) {
+        assert.equal(desc.badge, 'Lava', `Tile ${tileName} must have badge Lava`);
+        assert.match(desc.name, /^Lava/, `Tile ${tileName} must be named Lava*`);
+      } else if (isOil) {
+        assert.equal(desc.badge, 'Oil Ocean', `Tile ${tileName} must have badge Oil Ocean`);
+        assert.match(desc.name, /Oil Ocean/, `Tile ${tileName} must be named *Oil Ocean*`);
+      } else if (isAmmonia) {
+        assert.equal(desc.badge, 'Ammonia Ocean', `Tile ${tileName} must have badge Ammonia Ocean`);
+      } else if (isMarsh) {
+        assert.equal(desc.badge, 'Marsh', `Tile ${tileName} must have badge Marsh`);
+      } else if (isWaterTile) {
+        assert.equal(desc.badge, 'Water', `Tile ${tileName} must have badge Water`);
+      } else if (isSpace) {
+        assert.equal(desc.badge, 'Space', `Tile ${tileName} must have badge Space`);
+      } else {
+        assert.ok(
+          desc.badge === 'Buildable' || desc.badge === 'Fertile Soil',
+          `Dry tile ${tileName} must be Buildable or Fertile Soil (got ${desc.badge})`
+        );
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
 

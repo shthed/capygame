@@ -226,12 +226,14 @@ import {
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
+  describeCapytorioTerrainSample,
   sampleCapytorioTreeDetail,
   setActiveCapytorioMapGen,
   type CapytorioTerrainSample,
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from './capytorio/CapytorioTerrainGen';
+import type { CapytorioLiquidKind } from './OrbitalFlightPhysics';
 
 const EMPTY_BITER_SPAWNERS_INT16 = new Int16Array(0);
 import {
@@ -947,6 +949,9 @@ export interface CapytorioTileInspection {
   } | null;
   electricNetwork?: ElectricNetworkInfoSnapshot | null;
   terrainName: string;
+  terrainBadge?: string;
+  liquidKind?: CapytorioLiquidKind;
+  factorioTileName?: string;
   actionHint: string;
 }
 
@@ -4934,9 +4939,19 @@ export class CapytorioFactoryEngine {
     if (variantItemId === 'offshore_pump') {
       const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileWaterFn);
       if (autoDir === null) {
+        const shorelineLiquid =
+          this.surfaceId === 'vulcanus'
+            ? 'a Lava shoreline'
+            : this.surfaceId === 'fulgora'
+              ? 'an Oil Ocean shoreline'
+              : this.surfaceId === 'aquilo'
+                ? 'an Ammoniacal Ocean shoreline'
+                : this.surfaceId === 'gleba'
+                  ? 'a Marsh/Water shoreline'
+                  : 'a Water shoreline';
         return {
           ok: false,
-          reason: 'Offshore pump must sit on dry shoreline directly beside a water tile',
+          reason: `Offshore pump must sit on dry ground directly beside ${shorelineLiquid}`,
         };
       }
       placeDir = autoDir;
@@ -5111,7 +5126,16 @@ export class CapytorioFactoryEngine {
           }
         }
       }
-      let waterReason = 'Cannot build on water — place on solid ground or tunnel under rivers';
+      let waterReason =
+        this.surfaceId === 'vulcanus'
+          ? 'Cannot build on Lava — place on volcanic ground or pave with Foundation'
+          : this.surfaceId === 'fulgora'
+            ? 'Cannot build on Oil Ocean — build on plateaus, bridge with Elevated rail supports, or pave with Foundation'
+            : this.surfaceId === 'aquilo'
+              ? 'Cannot build on Ammoniacal Ocean — pave with Ice platform + Concrete or Foundation'
+              : this.surfaceId === 'gleba'
+                ? 'Cannot build on Marsh/Wetland — build on solid ground or lay Artificial soil'
+                : 'Cannot build on water — place on solid ground or tunnel under rivers';
       if (hasWater && this.aquiloKernel) {
         const oceanCheck = this.aquiloKernel.canPlaceOnOceanOverlay(
           this.surfaceId,
@@ -15302,58 +15326,25 @@ export class CapytorioFactoryEngine {
         }
       : null;
 
-    const terrainType = sampleCapytorioTerrain(gx, gz);
-    const terrainLabels: Record<
-      CapytorioTerrainType,
-      { name: string; subtitle: string; hint: string }
-    > = {
-      lush_grass: {
-        name: 'Lush Meadow',
-        subtitle: 'Fertile Buildable Terrain',
-        hint: 'Rich emerald biome — select a building from quickbar to place',
-      },
-      grass: {
-        name: 'Meadow Grass',
-        subtitle: 'Buildable Terrain',
-        hint: 'Select a building from quickbar to place',
-      },
-      dirt: {
-        name: 'Dry Dirt',
-        subtitle: 'Arid Buildable Plains',
-        hint: 'Solid dry ground ideal for wide factory layouts',
-      },
-      sand: {
-        name: 'Golden Sand',
-        subtitle: 'Buildable Desert & Shore',
-        hint: 'Build along dunes or place an Offshore pump by the shore',
-      },
-      red_desert: {
-        name: 'Red Desert',
-        subtitle: 'Terracotta Mesa · Buildable',
-        hint: 'Warm arid plateau — great for solar fields and rail hubs',
-      },
-      shallow_water: {
-        name: 'Coastal Shallows',
-        subtitle: 'Shallow Shoreline Water',
-        hint: 'Place an Offshore pump here or route underground belts beneath',
-      },
-      river: {
-        name: 'Flowing River',
-        subtitle: 'Meandering Waterway · Unbuildable',
-        hint: 'Use Underground belts to cross rivers or place an Offshore pump',
-      },
-      lake: {
-        name: 'Freshwater Lake',
-        subtitle: 'Inland Lake · Water Source',
-        hint: 'Place an Offshore pump along the lake shore',
-      },
-      ocean: {
-        name: 'Deep Ocean',
-        subtitle: 'Open Sea · Unbuildable Water',
-        hint: 'Natural coastal frontier — build factories inland',
-      },
-    };
-    const terrainInfo = terrainLabels[terrainType];
+    const terrainDetail = sampleCapytorioTerrainDetail(gx, gz);
+    const tileOverlayKind =
+      this.aquiloKernel?.getTileOverlay(gx, gz) ??
+      this.glebaKernel?.getTileOverlay(gx, gz) ??
+      null;
+    const isSpacePlatformSurface = this.surfaceId.startsWith('space_platform');
+    const hasSpaceFoundation = isSpacePlatformSurface
+      ? Boolean(this.spacePlatformEngine?.hasFoundationAt(this.surfaceId, gx, gz, 1, 1))
+      : false;
+    const terrainInfo = describeCapytorioTerrainSample(
+      terrainDetail,
+      tileOverlayKind,
+      isSpacePlatformSurface,
+      hasSpaceFoundation
+    );
+    const inspectedLiquidKind =
+      !tileOverlayKind && !isSpacePlatformSurface && terrainDetail.isWater
+        ? (terrainDetail.liquidKind ?? 'water')
+        : undefined;
 
     let primaryKind: CapytorioTileInspectionKind = 'terrain';
     let title = terrainInfo.name;
@@ -15667,6 +15658,9 @@ export class CapytorioFactoryEngine {
       landingPad: landingPadDetail,
       electricNetwork: electricNetworkSnapshot,
       terrainName: isBeacon ? 'Landing Pad' : terrainInfo.name,
+      terrainBadge: isBeacon ? 'Landing Pad' : terrainInfo.badge,
+      liquidKind: inspectedLiquidKind,
+      factorioTileName: terrainDetail.factorioTileName,
       actionHint,
     };
   }

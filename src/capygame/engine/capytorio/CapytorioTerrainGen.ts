@@ -116,6 +116,7 @@ const FACTORIO_TILE_META_BY_NAME: Readonly<Record<string, FactorioTileMeta>> = {
   deepwater: {
     terrainType: 'ocean',
     isWater: true,
+    liquidKind: 'water',
     waterDepth: 0.92,
     elevationY: -0.82,
     sandBlend: 0,
@@ -128,6 +129,7 @@ const FACTORIO_TILE_META_BY_NAME: Readonly<Record<string, FactorioTileMeta>> = {
   water: {
     terrainType: 'lake',
     isWater: true,
+    liquidKind: 'water',
     waterDepth: 0.42,
     elevationY: -0.46,
     sandBlend: 0,
@@ -477,16 +479,7 @@ function buildTileMetaForFactorioTile(
       b: isBrash ? 0.34 : 0.11,
     };
   }
-  if (
-    name === 'gleba-deep-lake' ||
-    name === 'wetland-blue-slime' ||
-    name === 'wetland-green-slime' ||
-    name === 'wetland-light-green-slime' ||
-    name === 'wetland-dead-skin' ||
-    name === 'wetland-light-dead-skin' ||
-    name === 'wetland-red-tentacle' ||
-    name === 'wetland-pink-tentacle'
-  ) {
+  if (name === 'gleba-deep-lake' || name.startsWith('wetland-')) {
     const isDeep = name === 'gleba-deep-lake';
     return {
       terrainType: isDeep ? 'ocean' : 'shallow_water',
@@ -500,6 +493,20 @@ function buildTileMetaForFactorioTile(
       r: isDeep ? 0.04 : Math.min(0.6, lr),
       g: isDeep ? 0.14 : Math.min(0.65, lg),
       b: isDeep ? 0.22 : Math.min(0.65, lb),
+    };
+  }
+  if (name === 'empty-space') {
+    return {
+      terrainType: 'ocean',
+      isWater: true,
+      waterDepth: 1.0,
+      elevationY: -1.0,
+      sandBlend: 0,
+      moisture: 0,
+      aux: 0,
+      r: 0.01,
+      g: 0.01,
+      b: 0.02,
     };
   }
 
@@ -518,6 +525,271 @@ function buildTileMetaForFactorioTile(
     r: isSnowOrIce ? Math.min(0.92, srgbByteToLinear(rByte) * 1.15 + 0.08) : lr,
     g: isSnowOrIce ? Math.min(0.95, srgbByteToLinear(gByte) * 1.15 + 0.09) : lg,
     b: isSnowOrIce ? Math.min(0.98, srgbByteToLinear(bByte) * 1.12 + 0.10) : lb,
+  };
+}
+
+export interface CapytorioTerrainDescription {
+  name: string;
+  subtitle: string;
+  hint: string;
+  badge: string;
+}
+
+function formatFactorioTileTitle(rawName: string): string {
+  return rawName
+    .replace(/-\d+$/, '')
+    .split('-')
+    .filter((p) => p.length > 0)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(' ');
+}
+
+/**
+ * Resolves authentic Factorio 2.0 / Space Age tile names, subtitles, badges, and hints for every
+ * tile across Nauvis, Vulcanus, Fulgora, Gleba, Aquilo, Space Platforms, and player tile overlays.
+ */
+export function describeCapytorioTerrainSample(
+  sample: CapytorioTerrainSample,
+  overlayKind?: string | null,
+  isSpacePlatform?: boolean,
+  hasSpaceFoundation?: boolean
+): CapytorioTerrainDescription {
+  if (overlayKind === 'ice_platform') {
+    return {
+      name: 'Ice Platform',
+      subtitle: 'Unpaved Ice Platform · Needs Concrete',
+      hint: 'Lay Concrete or Refined concrete on top before building on Aquilo',
+      badge: 'Ice Platform',
+    };
+  }
+  if (overlayKind === 'concrete' || overlayKind === 'refined_concrete') {
+    const refined = overlayKind === 'refined_concrete';
+    return {
+      name: refined ? 'Refined Concrete' : 'Concrete',
+      subtitle: refined ? 'Paved Refined Concrete · Buildable' : 'Paved Concrete · Buildable',
+      hint: 'Solid concrete paving — select a building from quickbar to place',
+      badge: 'Buildable',
+    };
+  }
+  if (overlayKind === 'foundation') {
+    return {
+      name: 'Foundation',
+      subtitle: 'Heavy Foundation · Buildable',
+      hint: 'Paved heavy foundation over planetary liquid — ready for factories',
+      badge: 'Buildable',
+    };
+  }
+  if (overlayKind === 'artificial_yumako_soil' || overlayKind === 'artificial_jellynut_soil') {
+    const isYumako = overlayKind === 'artificial_yumako_soil';
+    return {
+      name: isYumako ? 'Artificial Yumako Soil' : 'Artificial Jellynut Soil',
+      subtitle: isYumako ? 'Cultivated Yumako Soil · Buildable' : 'Cultivated Jellynut Soil · Buildable',
+      hint: `Plant ${isYumako ? 'Yumako' : 'Jellynut'} trees with an Agricultural tower or build here`,
+      badge: 'Fertile Soil',
+    };
+  }
+
+  if (isSpacePlatform) {
+    return hasSpaceFoundation
+      ? {
+          name: 'Space Platform Foundation',
+          subtitle: 'Conductive Orbital Deck · Buildable',
+          hint: 'Zero-gravity deck powers buildings directly without electric poles',
+          badge: 'Platform',
+        }
+      : {
+          name: 'Empty Space',
+          subtitle: 'Zero-Gravity Vacuum · Unbuildable',
+          hint: 'Expand your deck with Space platform foundation',
+          badge: 'Space',
+        };
+  }
+
+  const raw = sample.factorioTileName ?? '';
+  if (raw === 'empty-space') {
+    return {
+      name: 'Empty Space',
+      subtitle: 'Zero-Gravity Vacuum · Unbuildable',
+      hint: 'Expand your deck with Space platform foundation',
+      badge: 'Space',
+    };
+  }
+
+  // Planetary liquid tiles (Vulcanus Lava, Fulgora Oil Ocean, Aquilo Ammoniacal Ocean, Gleba Marsh, Nauvis Water)
+  if (raw === 'lava' || raw === 'lava-hot' || sample.liquidKind === 'lava') {
+    const isHot = raw === 'lava-hot';
+    return {
+      name: isHot ? 'Lava (Hot)' : 'Lava',
+      subtitle: isHot ? 'Deep Molten Lava · 1,500 °C' : 'Molten Lava · 1,500 °C',
+      hint: 'Place an Offshore pump on the shoreline for 1,500 °C Lava, or pave with Foundation',
+      badge: 'Lava',
+    };
+  }
+  if (raw === 'oil-ocean-shallow' || raw === 'oil-ocean-deep' || sample.liquidKind === 'heavy_oil') {
+    const isDeep = raw === 'oil-ocean-deep';
+    return {
+      name: isDeep ? 'Deep Oil Ocean' : 'Oil Ocean',
+      subtitle: isDeep ? 'Deep Oil Ocean · Heavy Oil' : 'Shallow Oil Ocean · Heavy Oil',
+      hint: 'Pump Heavy oil at plateau shores, bridge with Elevated rail supports, or hover in Mech armor',
+      badge: 'Oil Ocean',
+    };
+  }
+  if (
+    raw === 'ammoniacal-ocean' ||
+    raw === 'ammoniacal-ocean-2' ||
+    raw === 'brash-ice' ||
+    sample.liquidKind === 'ammonia'
+  ) {
+    const isBrash = raw === 'brash-ice';
+    return {
+      name: isBrash ? 'Brash Ice' : 'Ammoniacal Ocean',
+      subtitle: isBrash ? 'Frozen Ammonia Shallows · -100 °C' : 'Ammoniacal Ocean · -100 °C',
+      hint: 'Pave with Ice platform + Concrete (or Foundation), or pump Ammoniacal solution at the shore',
+      badge: 'Ammonia Ocean',
+    };
+  }
+  if (raw === 'gleba-deep-lake' || raw.startsWith('wetland-') || sample.liquidKind === 'marsh') {
+    if (raw === 'gleba-deep-lake') {
+      return {
+        name: 'Gleba Deep Lake',
+        subtitle: 'Deep Marsh Lake · Water Source',
+        hint: 'Place an Offshore pump along the marsh shore for Water',
+        badge: 'Marsh',
+      };
+    }
+    if (raw === 'wetland-yumako' || raw === 'wetland-jellynut') {
+      const isYumako = raw === 'wetland-yumako';
+      return {
+        name: isYumako ? 'Yumako Wetland' : 'Jellynut Wetland',
+        subtitle: 'Shallow Marsh Wetland · Needs Soil',
+        hint: `Cover with Artificial ${isYumako ? 'yumako' : 'jellynut'} soil for farming or pump Water along the edge`,
+        badge: 'Marsh',
+      };
+    }
+    return {
+      name: raw ? formatFactorioTileTitle(raw) : 'Gleba Wetland',
+      subtitle: 'Gleba Marsh Wetland · Water Source',
+      hint: 'Pump Water along the marsh edge or route underground belts beneath',
+      badge: 'Marsh',
+    };
+  }
+  if (sample.isWater) {
+    if (raw === 'deepwater' || sample.type === 'ocean') {
+      return {
+        name: 'Deep Ocean',
+        subtitle: 'Open Sea · Unbuildable Water',
+        hint: 'Natural coastal frontier — place an Offshore pump along the shore',
+        badge: 'Water',
+      };
+    }
+    if (sample.type === 'shallow_water') {
+      return {
+        name: 'Coastal Shallows',
+        subtitle: 'Shallow Shoreline Water',
+        hint: 'Place an Offshore pump along the shore or route underground belts beneath',
+        badge: 'Water',
+      };
+    }
+    return {
+      name: 'Freshwater Lake',
+      subtitle: 'Inland Lake · Water Source',
+      hint: 'Place an Offshore pump along the lake shore',
+      badge: 'Water',
+    };
+  }
+
+  // Space Age solid / buildable tiles
+  if (raw === 'natural-yumako-soil' || raw === 'natural-jellynut-soil') {
+    const isYumako = raw === 'natural-yumako-soil';
+    return {
+      name: isYumako ? 'Natural Yumako Soil' : 'Natural Jellynut Soil',
+      subtitle: isYumako ? 'Fertile Yumako Soil · Buildable' : 'Fertile Jellynut Soil · Buildable',
+      hint: `Ideal for Agricultural towers growing ${isYumako ? 'Yumako' : 'Jellynut'} trees`,
+      badge: 'Fertile Soil',
+    };
+  }
+  if (raw.startsWith('volcanic-')) {
+    return {
+      name: formatFactorioTileTitle(raw),
+      subtitle: 'Vulcanus Volcanic Ground · Buildable',
+      hint: 'Solid volcanic terrain — select a building from quickbar to place',
+      badge: 'Buildable',
+    };
+  }
+  if (raw.startsWith('fulgoran-')) {
+    return {
+      name: formatFactorioTileTitle(raw),
+      subtitle: 'Fulgoran Plateau · Buildable',
+      hint: 'Elevated scrap plateau — protect machines with Lightning rods or collectors',
+      badge: 'Buildable',
+    };
+  }
+  if (raw.startsWith('ice-') || raw.startsWith('snow-')) {
+    const title =
+      raw === 'ice-smooth'
+        ? 'Smooth Ice'
+        : raw === 'ice-rough'
+          ? 'Rough Ice'
+          : formatFactorioTileTitle(raw);
+    return {
+      name: title,
+      subtitle: 'Frozen Aquilo Surface · Buildable',
+      hint: 'Place heated Heat pipes (>= 30 °C) beside buildings to prevent freezing',
+      badge: 'Buildable',
+    };
+  }
+  if (
+    raw.startsWith('highland-') ||
+    raw.startsWith('midland-') ||
+    raw.startsWith('lowland-') ||
+    raw === 'pit-rock'
+  ) {
+    return {
+      name: formatFactorioTileTitle(raw),
+      subtitle: 'Gleba Terrain · Buildable',
+      hint: 'Solid Gleba ground — select a building from quickbar to place',
+      badge: 'Buildable',
+    };
+  }
+
+  // Nauvis solid biomes
+  if (sample.type === 'lush_grass') {
+    return {
+      name: 'Lush Meadow',
+      subtitle: 'Fertile Buildable Terrain',
+      hint: 'Rich emerald biome — select a building from quickbar to place',
+      badge: 'Buildable',
+    };
+  }
+  if (sample.type === 'dirt') {
+    return {
+      name: 'Dry Dirt',
+      subtitle: 'Arid Buildable Plains',
+      hint: 'Solid dry ground ideal for wide factory layouts',
+      badge: 'Buildable',
+    };
+  }
+  if (sample.type === 'sand') {
+    return {
+      name: 'Golden Sand',
+      subtitle: 'Buildable Desert & Shore',
+      hint: 'Build along dunes or place an Offshore pump by the shore',
+      badge: 'Buildable',
+    };
+  }
+  if (sample.type === 'red_desert') {
+    return {
+      name: 'Red Desert',
+      subtitle: 'Terracotta Mesa · Buildable',
+      hint: 'Warm arid plateau — great for solar fields and rail hubs',
+      badge: 'Buildable',
+    };
+  }
+  return {
+    name: 'Meadow Grass',
+    subtitle: 'Buildable Terrain',
+    hint: 'Select a building from quickbar to place',
+    badge: 'Buildable',
   };
 }
 

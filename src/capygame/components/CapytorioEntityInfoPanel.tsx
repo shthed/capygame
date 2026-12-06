@@ -329,6 +329,34 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
     if (info.isBeacon) {
       return <CapytorioWorldIcon kind="beacon" size={size} className="shrink-0" />;
     }
+    if (info.liquidKind) {
+      const liquidColor =
+        info.liquidKind === 'lava'
+          ? '#ff5a1f'
+          : info.liquidKind === 'heavy_oil'
+            ? '#9a3b68'
+            : info.liquidKind === 'ammonia'
+              ? '#2b6cb0'
+              : info.liquidKind === 'marsh'
+                ? '#2d9d78'
+                : '#38bdf8';
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          className="shrink-0"
+        >
+          <path
+            d="M8 1.6C8 1.6 3.1 7.1 3.1 10.3a4.9 4.9 0 0 0 9.8 0C12.9 7.1 8 1.6 8 1.6Z"
+            fill={liquidColor}
+            stroke="#151820"
+            strokeWidth="1.2"
+          />
+        </svg>
+      );
+    }
     return <CapytorioWorldIcon kind="terrain" size={size} className="shrink-0" />;
   };
 
@@ -824,6 +852,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     const isWaterTile =
       info.subtitle.includes('Water') || info.subtitle.includes('Unbuildable');
+    const bareTerrainBadge = info.isBeacon
+      ? 'Landing Pad'
+      : (info.terrainBadge ?? (isWaterTile ? 'Water' : 'Buildable'));
     return (
       <div className="flex items-center justify-between gap-1 px-2 py-1 border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] text-[#9aa0ac] leading-tight">
         <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -832,8 +863,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           </span>
           <UfoInlineAltitude store={telemetryStore} />
         </span>
-        <span className="truncate text-right">
-          {info.isBeacon ? 'Landing Pad' : isWaterTile ? 'Water' : 'Buildable'}
+        <span data-testid="capytorio-info-terrain-badge" className="truncate text-right">
+          {bareTerrainBadge}
         </span>
       </div>
     );

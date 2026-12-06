@@ -645,6 +645,10 @@ export function resolvePediaIdFromTileInspection(info: CapytorioTileInspection):
   if (info.isBeacon) {
     return 'world:beacon';
   }
+  if (info.liquidKind === 'lava') return 'lava';
+  if (info.liquidKind === 'heavy_oil') return 'heavy_oil';
+  if (info.liquidKind === 'ammonia') return 'ammoniacal_solution';
+  if (info.liquidKind === 'water' || info.liquidKind === 'marsh') return 'water';
   return 'world:terrain';
 }
 
