@@ -1,6 +1,7 @@
 /**
  * Zero-Three.js Factorio 2.1 Trigger Technology progression engine (`research_trigger`).
- * Isolated inside the lazy `feature-capytorio-space` Rollup chunk.
+ * Bundled in `feature-capytorio-catalog` / `worker-capytorio-catalog` so Nauvis trigger
+ * technologies (`steam_power`, `electronics`, `oil_gathering`) work from tick 1.
  *
  * Supports all 6 canonical Factorio 2.1 `research_trigger` types:
  * - `craft-item`
@@ -111,10 +112,21 @@ function doesTriggerMatchEvent(
       const trigItem = normalizeTriggerTargetId(trigger.item);
       return !trigItem || trigItem === evTarget;
     }
-    case 'build-entity':
-    case 'mine-entity': {
+    case 'build-entity': {
       const trigEntity = normalizeTriggerTargetId(trigger.entity);
       return !trigEntity || trigEntity === evTarget;
+    }
+    case 'mine-entity': {
+      const trigEntity = normalizeTriggerTargetId(trigger.entity);
+      if (!trigEntity || trigEntity === evTarget) return true;
+      // Match Factorio 2.1.26 rock/tree/iceberg entity names with Capytorio planet resource IDs
+      if (trigEntity === 'big_volcanic_rock') return evTarget === 'tungsten_ore' || evTarget === 'tungsten';
+      if (trigEntity === 'yumako_tree') return evTarget === 'yumako' || evTarget === 'yumako_mash';
+      if (trigEntity === 'jellystem') return evTarget === 'jellynut' || evTarget === 'jelly';
+      if (trigEntity === 'lithium_iceberg_big') return evTarget === 'lithium_brine' || evTarget === 'lithium' || evTarget === 'ice';
+      if (trigEntity === 'iron_stromatolite') return evTarget === 'iron_ore' || evTarget === 'iron_bacteria';
+      if (trigEntity === 'copper_stromatolite') return evTarget === 'copper_ore' || evTarget === 'copper_bacteria';
+      return false;
     }
     case 'craft-fluid': {
       const trigFluid = normalizeTriggerTargetId(trigger.fluid);

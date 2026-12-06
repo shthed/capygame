@@ -1,6 +1,6 @@
 # CapyGame & Capytorio -- Working AI Studio Implementation Plan
 
-**Current Verified Release Baseline**: `v1.73.0` (Milestone 4 Complete: Vulcanus, Fulgora, Gleba, Aquilo & Shattered Planet Promethium Endgame across 4 lazy planet chunks, `81` dedicated 3D models, `108` live placeables, `244` live recipes, `68` live techs, `version: 7` multi-surface saves, `appVersionCode: 316`, `35` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
+**Current Verified Release Baseline**: `v1.85.0` (Factorio `2.1.26` 100% Parity Complete: Blueprint 2.0 parity in `feature-capytorio-blueprints`, all `12` Surface Tile Overlays & Procedural Cliffs, Unified Equipment Grids + Land mines + all `8` handheld weapons & `7` non-lethal throwable capsules, all `275/275` live technologies + `25` repeatable/infinite modifier families + tick-1 Nauvis triggers + interactive Visual DAG Tech Tree & 7-Slot Research Queue in `feature-capytorio-dag-graphs`, `112` live placeables, `317` live recipes, `version: 7` multi-surface saves, `appVersionCode: 331`, `40` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `PolyForm-Noncommercial-1.0.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
 
 > [!NOTE]
 > All remaining milestones below are synchronized with [`TODO.md`](../../TODO.md). PRs prepared here use `gh workflow run open-pr.yml` as `github-actions[bot]` with version-free titles, a clickable top **Live Preview** link (`/capygame/pull/<N>/`), clickable links to all modified files, a `## Human Testing` section, and independent AI review (`pr-review-gate.yml`).
@@ -10,7 +10,7 @@
 
 ## Master Execution Plan: Faithful Space Age Tribute to Shattered Planet
 
-This plan structures all remaining Capytorio work from `v1.73.0` through **Visual DAG Tech Tree & Graphs**, **on-the-fly procedural generation from `wube/factorio-data`**, **Factorio 2.0 Blueprint parity**, **Intelligent End-to-End Tutorial & Factory-Optimizer Agent**, and **Factorio Save / Official-Server Bridge**.
+This plan structures all remaining Capytorio work from `v1.85.0` through **Power/Production Graphs & Full E2E**, **on-the-fly procedural generation from `wube/factorio-data`**, **Intelligent End-to-End Tutorial & Factory-Optimizer Agent**, and **Factorio Save / Official-Server Bridge**.
 
 ### Estimated Remaining Burn & Swarm Sizing (Recommended Complete Build)
 
@@ -29,9 +29,9 @@ This plan structures all remaining Capytorio work from `v1.73.0` through **Visua
 ## Prioritized Execution Order
 
 1. **Tutorial Planner Core Refactor -- Phase 2 (`P1` | Phase 1 Shipped in PR #66)**: Migrate Starter, Coal Power, and upcoming stage tutorials onto reusable `TutorialStampSpec` templates, a unified stage runner base, and an optional **Optimize Factory** bottleneck advisor backed by `auditFactoryBottlenecks()` inside lazy `feature-capytorio-tutorial`.
-2. **Milestone 5 (`P1` | Next Up)**: Interactive Visual DAG Tech Tree, 7-Slot Research Queue, `5s`--`1h` Power/Production Graphs & Full Desktop/Mobile E2E (`feature-capytorio-dag-graphs`).
+2. **Milestone 5 Remaining (`P1` | Next Up)**: `5s`--`1h` Power/Production Graphs (`CapytorioStatsHistory.ts`, `CapytorioGraphsModal.tsx` in `feature-capytorio-dag-graphs`) & Full Desktop/Mobile E2E.
 3. **Milestone 6 (`P1` -- Procedural `wube/factorio-data` Runtime)**: Embedded Lua 5.2 WASM VM executing upstream `wube/factorio-data` 3-stage lifecycle (`data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`), dynamic noise-expression mapgen compilation, and prototype-driven procedural 3D mesh & icon synthesis (`feature-capytorio-lua-vm`).
-4. **Milestone 7 (`P1` -- Blueprint 2.0 Parity & Intelligent End-to-End Tutorial/Optimizer Agent)**: Full Factorio 2.0 blueprint string import/export (rails, elevated rails, space platforms, parameterized blueprints, 2.0 combinators, train schedules/interrupts, quality tags) + composable guided-tour & factory-optimizer autopilot covering Oil -> Science -> Bots -> Trains -> Nuclear -> Space Platforms -> Vulcanus/Fulgora/Gleba/Aquilo -> Shattered Planet (`feature-capytorio-tutorial-*`).
+4. **Milestone 7 (`P1` -- Intelligent End-to-End Tutorial/Optimizer Agent)**: Composable guided-tour & factory-optimizer autopilot covering Oil -> Science -> Bots -> Trains -> Nuclear -> Space Platforms -> Vulcanus/Fulgora/Gleba/Aquilo -> Shattered Planet (`feature-capytorio-tutorial-*`).
 5. **Milestone 8 (`P2` -- Factorio Save & Official-Server Interoperability Bridge)**: Thin companion Factorio Lua mod bridge for version-proof `.zip` save import/export + RCON/WebSocket live co-op bridge to official Factorio headless servers (avoiding brittle closed-source C++ `level.dat0` binary dumps and bit-for-bit lockstep UDP CRC desync walls), plus P2 polish (Home Landing Pad `(0, 0)` overwrite protection & `CapySettingsModal` keyboard tab focus / `?mode=` shortcuts).
 
 ---
@@ -48,14 +48,13 @@ Build on the shared tutorial planner core (`CapytorioTutorialSpatialCore.ts`, `C
 3. Verify zero regressions across `npm run test:unit:capytorio` and `npm run test:unit:tutorial:soak:fast` (100-seed parallel soak).
 ```
 
-### Milestone 5 (`P1` | Next Up | `~0.15B--0.3B` tokens) -- Visual DAG Tech Tree, 7-Slot Queue, Power/Production Graphs & Full E2E
+### Milestone 5 Remaining (`P1` | Next Up | `~0.1B--0.2B` tokens) -- Power/Production Graphs & Full E2E
 
 ```text
-Implement Capytorio Milestone 5 in lazy chunk `feature-capytorio-dag-graphs` (<= 500 KB):
+Complete remaining Capytorio Milestone 5 deliverables inside lazy chunk `feature-capytorio-dag-graphs` (<= 500 KB; Visual 275-Node DAG Tech Tree & 7-Slot Research Queue shipped in v1.85.0):
 
-1. `CapytorioTechTreeDag.tsx`: interactive pan/zoom topological DAG tech tree across all Base + Space Age technologies with prerequisite edges, `research_trigger` badges, planet colors, search filter, and Factorio 2.0 7-slot Research Queue persisted in `v7` save.
-2. `CapytorioStatsHistory.ts` & `CapytorioGraphsModal.tsx`: zero-allocation `Float32Array` ring buffers across 5s, 1m, 10m, and 1h windows rendering per-surface MW Production/Consumption and Items/min + Fluids/min graphs.
-3. Expand `scripts/test-capygame.mjs` (desktop + 390px mobile E2E), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all repo docs.
+1. `CapytorioStatsHistory.ts` & `CapytorioGraphsModal.tsx`: zero-allocation `Float32Array` ring buffers across 5s, 1m, 10m, and 1h windows rendering per-surface MW Production/Consumption and Items/min + Fluids/min graphs.
+2. Expand `scripts/test-capygame.mjs` (desktop + 390px mobile E2E), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all repo docs.
 ```
 
 ### Milestone 6 (`P1` | `~0.8B--1.8B` tokens) -- On-the-Fly Procedural Generation from Raw `wube/factorio-data`

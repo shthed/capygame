@@ -1452,6 +1452,8 @@ export const CapyGameView: React.FC = () => {
     | 'onCraftRecipe'
     | 'onCancelCraftQueueItem'
     | 'onSelectTech'
+    | 'onEnqueueTech'
+    | 'onRemoveQueuedTech'
     | 'onFuelGenerator'
     | 'onInsertInputs'
     | 'onTakeOutputs'
@@ -1970,6 +1972,24 @@ export const CapyGameView: React.FC = () => {
           showToast(`${tech.name} already researched`);
         } else {
           showToast('Unlock prerequisite research first');
+        }
+      },
+      onEnqueueTech: (techId) => {
+        const rt = getLoadedCapytorioRuntime();
+        const tech = rt?.TECH_BY_ID.get(techId);
+        const res = managerRef.current?.enqueueCapytorioTech(techId);
+        if (res?.ok && tech) {
+          showToast(`Queued research: ${tech.name}`);
+        } else {
+          showToast(res?.reason ?? 'Could not add technology to research queue');
+        }
+      },
+      onRemoveQueuedTech: (techId) => {
+        const rt = getLoadedCapytorioRuntime();
+        const tech = rt?.TECH_BY_ID.get(techId);
+        const ok = managerRef.current?.removeQueuedCapytorioTech(techId) ?? false;
+        if (ok && tech) {
+          showToast(`Removed from queue: ${tech.name}`);
         }
       },
       onFuelGenerator: (gx, gz) => {

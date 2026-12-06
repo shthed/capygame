@@ -151,8 +151,8 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   );
   assert.equal(
     CAPYTORIO_TECHS.length,
-    74,
-    'All 74 Factorio 2.1.26 Base + Space Age technologies are live (100% live Capypedia)'
+    275,
+    'All 275 Factorio 2.1.26 Base + Space Age technologies are live (100% live Capypedia)'
   );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
@@ -245,13 +245,13 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   assert.equal(meadowDog?.sucksThroughUndergroundBelts, true);
   assert.equal(meadowDog?.squeezesThroughSplitters, true);
 
-  // 2.1.26 Trigger Technologies
+  // 2.1.26 Trigger Technologies (canonical wube/factorio-data 2.1.26 trigger types)
   assert.equal(ALL_TECH_BY_ID.get('recycling')?.researchTrigger?.type, 'mine-entity');
-  assert.equal(ALL_TECH_BY_ID.get('space_platform')?.researchTrigger?.type, 'craft-item');
-  assert.equal(ALL_TECH_BY_ID.get('electromagnetic_plant')?.researchTrigger?.type, 'craft-fluid');
-  assert.equal(ALL_TECH_BY_ID.get('space_platform_thruster')?.researchTrigger?.type, 'build-entity');
-  assert.equal(ALL_TECH_BY_ID.get('captive_biter_spawner')?.researchTrigger?.type, 'capture-spawner');
-  assert.equal(ALL_TECH_BY_ID.get('promethium_science_pack')?.researchTrigger?.type, 'send-item-to-orbit');
+  assert.equal(ALL_TECH_BY_ID.get('space_platform')?.researchTrigger?.type, 'create-space-platform');
+  assert.equal(ALL_TECH_BY_ID.get('electromagnetic_plant')?.researchTrigger?.type, 'craft-item');
+  assert.equal(ALL_TECH_BY_ID.get('steam_power')?.researchTrigger?.type, 'craft-item');
+  assert.equal(ALL_TECH_BY_ID.get('biter_egg_handling')?.researchTrigger?.type, 'capture-spawner');
+  assert.equal(ALL_TECH_BY_ID.get('space_science_pack')?.researchTrigger?.type, 'send-item-to-orbit');
 });
 
 test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert limits, fluid caps, and canonical IDs', () => {
@@ -449,7 +449,7 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
   );
   assert.equal(
     autoTech?.externalLinks?.factorioDataUrl,
-    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/technology.lua#L1914'
+    'https://github.com/wube/factorio-data/blob/2.1.26/base/prototypes/technology.lua#L1913'
   );
 
   const recyclingTech = getCapytorioPediaEntry('tech:recycling', catalog);
@@ -631,7 +631,8 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   for (const id of [
     'automated_rail_transportation',
     'automobilism',
-    'power_armor_equipment',
+    'power_armor',
+    'power_armor_mk2',
     'flamethrower',
     'spidertron',
     'elevated_rail',
@@ -652,7 +653,7 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   assert.equal(getCapytorioPediaEntry('faction:nauvis_meadow_sausage_dog', catalog)?.status, 'live');
 });
 
-test('100% Live Capypedia: zero remaining UPCOMING entries across all 379 entries, 111 placeables, 249 recipes, and 74 technologies', () => {
+test('100% Live Capypedia: zero remaining UPCOMING entries across all 112 placeables, 317 recipes, and 275 technologies', () => {
   const catalog = buildCapytorioPediaCatalog();
   const upcomingEntries = catalog.filter((e) => e.status === 'upcoming');
   assert.deepEqual(
@@ -672,6 +673,7 @@ test('100% Live Capypedia: zero remaining UPCOMING entries across all 379 entrie
     CAPYTORIO_ALL_TECHS.filter((t) => t.status === 'upcoming').map((t) => t.id),
     []
   );
+  assert.equal(CAPYTORIO_TECHS.length, 275);
   assert.equal(CAPYTORIO_TECHS.length, CAPYTORIO_ALL_TECHS.length);
 
   // All 11 promoted/implemented entries are live in Capypedia & Lua catalogs
@@ -690,19 +692,21 @@ test('100% Live Capypedia: zero remaining UPCOMING entries across all 379 entrie
     'quality_module',
     'nuclear_power',
     'kovarex_enrichment_process',
-    'modules_2',
+    'speed_module_2',
+    'efficiency_module_2',
+    'productivity_module_2',
     'logistic_system',
   ]) {
     assert.equal(ALL_TECH_BY_ID.get(techId)?.status, 'live', `Technology ${techId} must be live`);
     assert.equal(getCapytorioPediaEntry(`tech:${techId}`, catalog)?.status, 'live', `Capypedia tech:${techId} must be live`);
   }
 
-  // Portable fusion reactor recipe unlocked by fusion_reactor technology
+  // Portable fusion reactor recipe unlocked by fusion_reactor_equipment technology
   const fusionRecipe = ALL_RECIPE_BY_ID.get('fusion_reactor_equipment');
   assert.equal(
     fusionRecipe?.requiredTechId,
-    'fusion_reactor',
-    'fusion_reactor technology must unlock fusion_reactor_equipment recipe'
+    'fusion_reactor_equipment',
+    'fusion_reactor_equipment technology must unlock fusion_reactor_equipment recipe'
   );
 });
 

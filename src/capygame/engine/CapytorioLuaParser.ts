@@ -1529,13 +1529,26 @@ export function parseCapytorioLuaPackBundle(
             const q = getString(ev, 'quality');
             if (q) unlocksQualities.push(normalizeFactorioId(q));
           } else if (evType) {
-            const modVal = getNumber(ev, 'modifier') ?? getNumber(ev, 'change');
-            if (typeof modVal === 'number' && Number.isFinite(modVal)) {
+            const numMod = getNumber(ev, 'modifier') ?? getNumber(ev, 'change');
+            const boolMod = getBoolean(ev, 'modifier');
+            const modVal =
+              typeof numMod === 'number' && Number.isFinite(numMod)
+                ? numMod
+                : boolMod !== undefined
+                  ? boolMod
+                    ? 1
+                    : 0
+                  : undefined;
+            if (modVal !== undefined) {
               const modRecipe = getString(ev, 'recipe');
+              const modAmmoCat = getString(ev, 'ammo_category');
+              const modTurretId = getString(ev, 'turret_id');
               modifiers.push({
                 type: evType,
                 modifier: modVal,
                 ...(modRecipe ? { recipe: normalizeFactorioId(modRecipe) } : {}),
+                ...(modAmmoCat ? { ammoCategory: normalizeFactorioId(modAmmoCat) } : {}),
+                ...(modTurretId ? { turretId: normalizeFactorioId(modTurretId) } : {}),
               });
             }
           }
@@ -1576,11 +1589,16 @@ export function parseCapytorioLuaPackBundle(
         }
       }
 
-      const maxLevel = protoVal.map['max_level'];
+      const rawMaxLevel = protoVal.map['max_level'];
+      const maxLevel: number | 'infinite' | undefined =
+        rawMaxLevel === 'infinite'
+          ? 'infinite'
+          : typeof rawMaxLevel === 'number' && Number.isFinite(rawMaxLevel) && rawMaxLevel > 1
+            ? Math.floor(rawMaxLevel)
+            : undefined;
+      const isUpgrade = getBoolean(protoVal, 'upgrade') === true;
       const repeatable =
-        getBoolean(protoVal, 'upgrade') === true ||
-        maxLevel === 'infinite' ||
-        (typeof maxLevel === 'number' && maxLevel > 1);
+        maxLevel === 'infinite' || (typeof maxLevel === 'number' && maxLevel > 1);
 
       const label = getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id);
       const subtitle =
@@ -1602,6 +1620,8 @@ export function parseCapytorioLuaPackBundle(
         prerequisites,
         effectSummary,
         repeatable: repeatable || undefined,
+        ...(isUpgrade ? { upgrade: true } : {}),
+        ...(maxLevel !== undefined ? { maxLevel } : {}),
         rewardDna: Math.max(1, Math.round(getNumber(protoVal, 'reward_dna') ?? (repeatable ? 15 : 4 + allTechs.length))),
         rewardCoins: Math.max(0, Math.round(getNumber(protoVal, 'reward_coins') ?? 0)),
         status,

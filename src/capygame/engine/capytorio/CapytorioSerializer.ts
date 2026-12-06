@@ -65,6 +65,11 @@ import type {
   CapytorioHeroWeaponLoadoutState,
   CapytorioSausageDogsSerializedData,
 } from './CapytorioDogContracts';
+import {
+  MAX_RESEARCH_QUEUE_SLOTS,
+  isTechMaxedOut,
+  migrateAndExpandUnlockedTechs,
+} from './CapytorioTechModifiers';
 import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
 import type {
   CapytorioOrbitalRequest,
@@ -119,6 +124,9 @@ export interface CapytorioSerializerHost {
   altModeEnabled: boolean;
   rocketLaunches: number;
   researchProductivityLevel?: number;
+  repeatableTechLevels?: Record<string, number>;
+  researchQueue?: CapytorioTechId[];
+  refreshTechModifiers?: () => void;
   totalProduced: number;
   score: number;
   lastReportedScore: number;
@@ -570,6 +578,18 @@ export function serializeCapytorioEngineState(
     ...(typeof host.researchProductivityLevel === 'number' && host.researchProductivityLevel > 0
       ? { researchProductivityLevel: Math.floor(host.researchProductivityLevel) }
       : {}),
+    ...(host.repeatableTechLevels && Object.keys(host.repeatableTechLevels).length > 0
+      ? {
+          repeatableTechLevels: Object.fromEntries(
+            Object.entries(host.repeatableTechLevels).filter(
+              ([k, v]) => TECH_BY_ID.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0
+            )
+          ),
+        }
+      : {}),
+    ...(host.researchQueue && host.researchQueue.length > 0
+      ? { researchQueue: host.researchQueue.slice(0, MAX_RESEARCH_QUEUE_SLOTS) }
+      : {}),
     totalProduced: host.totalProduced,
     score: host.score,
   };
@@ -683,10 +703,9 @@ export function hydrateCapytorioEngineState(
   }
   host.unlockedTechs.clear();
   if (Array.isArray(raw.unlockedTechs)) {
-    for (let i = 0; i < raw.unlockedTechs.length; i++) {
-      if (TECH_BY_ID.has(raw.unlockedTechs[i])) {
-        host.unlockedTechs.add(raw.unlockedTechs[i]);
-      }
+    const migrated = migrateAndExpandUnlockedTechs(raw.unlockedTechs);
+    for (const techId of migrated) {
+      host.unlockedTechs.add(techId);
     }
   }
   host.completedMilestones.clear();
@@ -756,6 +775,43 @@ export function hydrateCapytorioEngineState(
     Number.isFinite(raw.researchProductivityLevel)
       ? Math.max(0, Math.floor(raw.researchProductivityLevel))
       : 0;
+  if (host.repeatableTechLevels) {
+    for (const k of Object.keys(host.repeatableTechLevels)) {
+      delete host.repeatableTechLevels[k];
+    }
+    if (raw.repeatableTechLevels && typeof raw.repeatableTechLevels === 'object') {
+      for (const [k, v] of Object.entries(raw.repeatableTechLevels)) {
+        if (TECH_BY_ID.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          host.repeatableTechLevels[k] = Math.floor(v);
+        }
+      }
+    }
+    if (
+      host.researchProductivityLevel > 0 &&
+      (host.repeatableTechLevels.research_productivity ?? 0) < host.researchProductivityLevel
+    ) {
+      host.repeatableTechLevels.research_productivity = host.researchProductivityLevel;
+    } else if ((host.repeatableTechLevels.research_productivity ?? 0) > host.researchProductivityLevel) {
+      host.researchProductivityLevel = host.repeatableTechLevels.research_productivity;
+    }
+  }
+  if (host.researchQueue) {
+    host.researchQueue.length = 0;
+    if (Array.isArray(raw.researchQueue)) {
+      for (let i = 0; i < raw.researchQueue.length && host.researchQueue.length < MAX_RESEARCH_QUEUE_SLOTS; i++) {
+        const tid = raw.researchQueue[i];
+        const tSpec = typeof tid === 'string' ? TECH_BY_ID.get(tid) : undefined;
+        if (
+          tSpec &&
+          !host.researchQueue.includes(tid) &&
+          !isTechMaxedOut(tSpec, host.unlockedTechs, host.repeatableTechLevels)
+        ) {
+          host.researchQueue.push(tid);
+        }
+      }
+    }
+  }
+  host.refreshTechModifiers?.();
   host.totalProduced =
     typeof raw.totalProduced === 'number' && Number.isFinite(raw.totalProduced)
       ? Math.max(0, Math.round(raw.totalProduced))

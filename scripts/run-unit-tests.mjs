@@ -60,6 +60,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/FactorioBlueprint20Parity.test.ts',
     'src/capygame/engine/capytorio/CapytorioTilesAndCliffs.test.ts',
     'src/capygame/engine/capytorio/CapytorioEquipmentAndArsenal.test.ts',
+    'src/capygame/engine/capytorio/CapytorioTechTree275.test.ts',
     ...HEAVY_TUTORIAL_SUITES,
   ],
 };

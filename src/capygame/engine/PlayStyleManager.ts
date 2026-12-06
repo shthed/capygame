@@ -9028,6 +9028,16 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.selectCapytorioTech(techId) : false;
   }
 
+  public enqueueCapytorioTech(techId: CapytorioTechId): { ok: boolean; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.enqueueCapytorioTech(techId)
+      : { ok: false, reason: 'Factory engine unavailable' };
+  }
+
+  public removeQueuedCapytorioTech(techId: CapytorioTechId): boolean {
+    return this.capytorioController ? this.capytorioController.removeQueuedCapytorioTech(techId) : false;
+  }
+
   private tryPickupBeltOrFloorTileWithFx(gx: number, gz: number): {
     total: number;
     source: 'belt' | 'floor' | null;

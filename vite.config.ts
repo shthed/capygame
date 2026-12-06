@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.84.0';
+      : '1.85.0';
   } catch {
-    return '1.84.0';
+    return '1.85.0';
   }
 })();
 
@@ -121,7 +121,9 @@ export default defineConfig(({ command }) => {
           }
           if (
             norm.includes('/src/capygame/engine/CapytorioData') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioLuaCatalog')
+            norm.includes('/src/capygame/engine/capytorio/CapytorioLuaCatalog') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioTechModifiers')
           ) {
             return 'worker-capytorio-catalog';
           }
@@ -235,9 +237,17 @@ export default defineConfig(({ command }) => {
           ) {
             if (
               norm.includes('/src/capygame/engine/CapytorioData.ts') ||
-              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts')
+              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTechModifiers.ts')
             ) {
               return 'feature-capytorio-catalog';
+            }
+            if (
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTechDagLayout.ts') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioTechTreeDag.tsx')
+            ) {
+              return 'feature-capytorio-dag-graphs';
             }
             if (
               norm.includes('/src/capygame/components/CapytorioSlotIcon.tsx') ||
@@ -322,8 +332,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioSpaceContracts.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioSpacePlatformEngine.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioSpacePlatformRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLogistics.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs.ts')
+              norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLogistics.ts')
             ) {
               return 'feature-capytorio-space';
             }

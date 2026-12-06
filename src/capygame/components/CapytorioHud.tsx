@@ -263,6 +263,8 @@ export interface CapytorioHudProps {
   onGrantFreeItem?: (itemId: CapytorioItemId, count?: number) => void;
   onCancelCraftQueueItem: (uid: number) => void;
   onSelectTech: (techId: CapytorioTechId) => void;
+  onEnqueueTech?: (techId: CapytorioTechId) => void;
+  onRemoveQueuedTech?: (techId: CapytorioTechId) => void;
   onFuelGenerator: (gx: number, gz: number) => void;
   onInsertInputs: (gx: number, gz: number) => void;
   onTakeOutputs: (gx: number, gz: number) => void;
@@ -593,6 +595,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onGrantFreeItem,
   onCancelCraftQueueItem,
   onSelectTech,
+  onEnqueueTech,
+  onRemoveQueuedTech,
   onFuelGenerator,
   onInsertInputs,
   onTakeOutputs,
@@ -1301,6 +1305,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               techSearchInputRef={techSearchInputRef}
               onFeedScience={onFeedScience}
               onSelectTech={onSelectTech}
+              onEnqueueTech={onEnqueueTech}
+              onRemoveQueuedTech={onRemoveQueuedTech}
               onOpenPedia={(entryId) => onOpenPedia(entryId)}
               onClose={() => setDrawerTab('none')}
             />

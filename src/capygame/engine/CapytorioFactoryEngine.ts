@@ -206,6 +206,17 @@ import type {
   CapytorioSausageDogSystemHandle,
   CapytorioSausageDogsSerializedData,
 } from './capytorio/CapytorioDogContracts';
+import { CapytorioTriggerTechs } from './capytorio/CapytorioTriggerTechs';
+import {
+  MAX_RECIPE_PRODUCTIVITY_BONUS,
+  MAX_RESEARCH_QUEUE_SLOTS,
+  createEmptyTechModifierSummary,
+  evaluateRepeatableTechCostMultiplier,
+  getUnlockedBeltStackHeight,
+  isTechMaxedOut,
+  recomputeTechModifiers,
+  type CapytorioTechModifierSummary,
+} from './capytorio/CapytorioTechModifiers';
 import { isCapytorioPlanetId, type CapytorioPlanetId } from './OrbitalFlightPhysics';
 import {
   DEFAULT_CAPYTORIO_SURFACE_PROPERTIES,
@@ -863,6 +874,8 @@ export interface CapytorioSerializedState {
   altModeEnabled?: boolean;
   rocketLaunches: number;
   researchProductivityLevel?: number;
+  repeatableTechLevels?: Record<string, number>;
+  researchQueue?: CapytorioTechId[];
   totalProduced: number;
   score: number;
 }
@@ -1264,6 +1277,8 @@ export interface CapytorioUiSnapshot {
   unlockedRecipes: CapytorioRecipeId[];
   rocketLaunches: number;
   researchProductivityLevel?: number;
+  repeatableTechLevels?: Record<string, number>;
+  researchQueue?: CapytorioTechId[];
   hasReadyRocketSilo?: boolean;
   spacePlatforms?: CapytorioSpacePlatformSnapshot[];
   remoteView?: CapytorioRemoteViewUiSnapshot;
@@ -1577,6 +1592,14 @@ export function evalBeltItemLocalPose(
 // and are re-exported above to preserve 100% backwards-compatible imports.
 
 function getDefaultTechId(): CapytorioTechId | null {
+  const auto = TECH_BY_ID.get('automation');
+  if (auto && !auto.researchTrigger && auto.prerequisites.length === 0) {
+    return auto.id;
+  }
+  for (let i = 0; i < CAPYTORIO_TECHS.length; i++) {
+    const t = CAPYTORIO_TECHS[i];
+    if (!t.researchTrigger && t.prerequisites.length === 0) return t.id;
+  }
   return CAPYTORIO_TECHS[0]?.id ?? null;
 }
 
@@ -1765,12 +1788,15 @@ export class CapytorioFactoryEngine {
   public sausageDogSystem: CapytorioSausageDogSystemHandle | null = null;
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
   public orbitalLogistics: CapytorioOrbitalLogisticsHandle | null = null;
-  public triggerTechs: CapytorioTriggerTechsHandle | null = null;
+  public triggerTechs: CapytorioTriggerTechsHandle | null = new CapytorioTriggerTechs();
   public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
   public fulgoraKernel: CapytorioFulgoraKernelHandle | null = null;
   public glebaKernel: CapytorioGlebaKernelHandle | null = null;
   public aquiloKernel: CapytorioAquiloKernelHandle | null = null;
   public researchProductivityLevel = 0;
+  public readonly repeatableTechLevels: Record<string, number> = {};
+  public readonly researchQueue: CapytorioTechId[] = [];
+  public readonly techModifiers: CapytorioTechModifierSummary = createEmptyTechModifierSummary();
   private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
   public surfaceId: CapytorioSurfaceId = 'nauvis';
   public surfaceProperties: CapytorioSurfaceProperties =
@@ -2288,7 +2314,7 @@ export class CapytorioFactoryEngine {
       this.sausageDogSystem = extensions.sausageDogSystem ?? null;
       this.spacePlatformEngine = extensions.spacePlatformEngine ?? null;
       this.orbitalLogistics = extensions.orbitalLogistics ?? null;
-      this.triggerTechs = extensions.triggerTechs ?? null;
+      this.triggerTechs = extensions.triggerTechs ?? this.triggerTechs ?? new CapytorioTriggerTechs();
       this.vulcanusKernel = extensions.vulcanusKernel ?? null;
       this.fulgoraKernel = extensions.fulgoraKernel ?? null;
       this.glebaKernel = extensions.glebaKernel ?? null;
@@ -2660,6 +2686,11 @@ export class CapytorioFactoryEngine {
       },
       set researchProductivityLevel(v) {
         self.researchProductivityLevel = v ?? 0;
+      },
+      repeatableTechLevels: this.repeatableTechLevels,
+      researchQueue: this.researchQueue,
+      refreshTechModifiers: () => {
+        this.refreshTechModifiers();
       },
       get totalProduced() {
         return self.totalProduced;
@@ -3804,10 +3835,15 @@ export class CapytorioFactoryEngine {
     );
     if (unlocked.length > 0) {
       this.score += 150 * unlocked.length;
+      for (let i = 0; i < unlocked.length; i++) {
+        const qIdx = this.researchQueue.indexOf(unlocked[i].techId);
+        if (qIdx >= 0) this.researchQueue.splice(qIdx, 1);
+      }
+      this.refreshTechModifiers();
       if (this.activeTechId && this.unlockedTechs.has(this.activeTechId)) {
         const cur = TECH_BY_ID.get(this.activeTechId);
         if (cur && !cur.repeatable) {
-          this.activeTechId = this.findNextLabResearchableTechId();
+          this.activeTechId = this.advanceResearchQueueOrFallback();
         }
       }
     }
@@ -4369,6 +4405,11 @@ export class CapytorioFactoryEngine {
     this.glebaKernel?.reset();
     this.aquiloKernel?.reset();
     this.researchProductivityLevel = 0;
+    for (const k of Object.keys(this.repeatableTechLevels)) {
+      delete this.repeatableTechLevels[k];
+    }
+    this.researchQueue.length = 0;
+    this.refreshTechModifiers();
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -5398,6 +5439,8 @@ export class CapytorioFactoryEngine {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
     researchProductivityLevel?: number;
+    repeatableTechLevels?: Record<string, number>;
+    researchQueue?: CapytorioTechId[];
     completedMilestones: string[];
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
@@ -5413,6 +5456,8 @@ export class CapytorioFactoryEngine {
       activeTechId: this.activeTechId,
       techDelivered,
       researchProductivityLevel: this.researchProductivityLevel,
+      repeatableTechLevels: { ...this.repeatableTechLevels },
+      researchQueue: [...this.researchQueue],
       completedMilestones: Array.from(this.completedMilestones),
       blueprintLibrary: this.blueprintLibrary.map((bp) => ({
         ...bp,
@@ -5431,12 +5476,24 @@ export class CapytorioFactoryEngine {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
     researchProductivityLevel?: number;
+    repeatableTechLevels?: Record<string, number>;
+    researchQueue?: CapytorioTechId[];
     completedMilestones: Iterable<string>;
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
     equipmentGrid: PersonalEquipmentGridState;
   }): void {
     this.addCompletedMilestones(snapshot.completedMilestones);
+    if (snapshot.repeatableTechLevels) {
+      for (const [techId, level] of Object.entries(snapshot.repeatableTechLevels)) {
+        if (typeof level === 'number' && Number.isFinite(level) && level > 0 && TECH_BY_ID.has(techId)) {
+          this.repeatableTechLevels[techId] = Math.max(
+            this.repeatableTechLevels[techId] ?? 0,
+            Math.floor(level)
+          );
+        }
+      }
+    }
     if (
       typeof snapshot.researchProductivityLevel === 'number' &&
       Number.isFinite(snapshot.researchProductivityLevel)
@@ -5445,13 +5502,33 @@ export class CapytorioFactoryEngine {
         this.researchProductivityLevel,
         Math.floor(snapshot.researchProductivityLevel)
       );
+      if (this.researchProductivityLevel > 0) {
+        this.repeatableTechLevels.research_productivity = Math.max(
+          this.repeatableTechLevels.research_productivity ?? 0,
+          this.researchProductivityLevel
+        );
+      }
     }
+    if (Array.isArray(snapshot.researchQueue)) {
+      this.researchQueue.length = 0;
+      for (let i = 0; i < snapshot.researchQueue.length && this.researchQueue.length < MAX_RESEARCH_QUEUE_SLOTS; i++) {
+        const id = snapshot.researchQueue[i];
+        const tSpec = TECH_BY_ID.get(id);
+        if (
+          tSpec &&
+          !this.researchQueue.includes(id) &&
+          !isTechMaxedOut(tSpec, this.unlockedTechs, this.repeatableTechLevels)
+        ) {
+          this.researchQueue.push(id);
+        }
+      }
+    }
+    this.refreshTechModifiers();
     if (snapshot.activeTechId && TECH_BY_ID.has(snapshot.activeTechId)) {
       const tech = TECH_BY_ID.get(snapshot.activeTechId)!;
-      this.activeTechId =
-        tech.repeatable || !this.unlockedTechs.has(snapshot.activeTechId)
-          ? snapshot.activeTechId
-          : this.findNextLabResearchableTechId();
+      this.activeTechId = !isTechMaxedOut(tech, this.unlockedTechs, this.repeatableTechLevels)
+        ? snapshot.activeTechId
+        : this.advanceResearchQueueOrFallback();
     } else if (snapshot.activeTechId === null) {
       this.activeTechId = null;
     }
@@ -5520,7 +5597,13 @@ export class CapytorioFactoryEngine {
   public isTechAvailable(techId: CapytorioTechId): boolean {
     const tech = TECH_BY_ID.get(techId);
     if (!tech) return false;
-    if (!tech.repeatable && this.unlockedTechs.has(techId)) return false;
+    if (tech.repeatable) {
+      if (typeof tech.maxLevel === 'number' && (this.repeatableTechLevels[techId] ?? 0) >= tech.maxLevel) {
+        return false;
+      }
+    } else if (this.unlockedTechs.has(techId)) {
+      return false;
+    }
     for (let i = 0; i < tech.prerequisites.length; i++) {
       if (!this.unlockedTechs.has(tech.prerequisites[i])) return false;
     }
@@ -5533,7 +5616,162 @@ export class CapytorioFactoryEngine {
       this.activeTechId = techId;
       this.techDelivered = {};
     }
+    const qIdx = this.researchQueue.indexOf(techId);
+    if (qIdx >= 0) {
+      this.researchQueue.splice(qIdx, 1);
+    }
     return true;
+  }
+
+  /** Recomputes all 25 Factorio 2.1.26 modifier families in-place (zero allocations) and syncs follower cap. */
+  public refreshTechModifiers(): void {
+    recomputeTechModifiers(this.unlockedTechs, this.repeatableTechLevels, this.techModifiers);
+    const pool = this.sausageDogSystem?.getCombatPool?.();
+    if (pool) {
+      pool.setFollowerRobotCap(this.techModifiers.followerRobotCap);
+    }
+    const repResearch = this.repeatableTechLevels.research_productivity ?? 0;
+    if (repResearch > this.researchProductivityLevel) {
+      this.researchProductivityLevel = repResearch;
+    }
+  }
+
+  /**
+   * Enqueues `techId` into Factorio 2.0's 7-slot Research Queue, automatically queueing any
+   * unmet science-pack ancestor prerequisites in topological order first.
+   */
+  public enqueueResearch(
+    techId: CapytorioTechId
+  ): { ok: boolean; queue: CapytorioTechId[]; reason?: string } {
+    const spec = TECH_BY_ID.get(techId);
+    if (!spec) return { ok: false, queue: [...this.researchQueue], reason: 'Unknown technology' };
+    if (spec.researchTrigger) {
+      return {
+        ok: false,
+        queue: [...this.researchQueue],
+        reason: 'Trigger technologies unlock automatically via gameplay action',
+      };
+    }
+    if (
+      spec.repeatable &&
+      typeof spec.maxLevel === 'number' &&
+      (this.repeatableTechLevels[techId] ?? 0) >= spec.maxLevel
+    ) {
+      return { ok: false, queue: [...this.researchQueue], reason: 'Maximum level already reached' };
+    }
+    if (!spec.repeatable && this.unlockedTechs.has(techId)) {
+      return { ok: false, queue: [...this.researchQueue], reason: 'Already researched' };
+    }
+    if (this.activeTechId === techId || this.researchQueue.includes(techId)) {
+      return { ok: true, queue: [...this.researchQueue] };
+    }
+
+    // Collect unmet ancestors in topological order (parents before children)
+    const toAdd: CapytorioTechId[] = [];
+    const visited = new Set<CapytorioTechId>();
+    const visit = (id: CapytorioTechId): boolean => {
+      if (visited.has(id)) return true;
+      visited.add(id);
+      const t = TECH_BY_ID.get(id);
+      if (!t) return false;
+      if (id !== techId && this.unlockedTechs.has(id)) return true;
+      if (!t.repeatable && this.unlockedTechs.has(id)) return true;
+      if (t.researchTrigger) return false; // Cannot queue past an unmet gameplay trigger
+      for (let i = 0; i < t.prerequisites.length; i++) {
+        if (!visit(t.prerequisites[i])) return false;
+      }
+      if (id !== this.activeTechId && !this.researchQueue.includes(id)) {
+        toAdd.push(id);
+      }
+      return true;
+    };
+
+    if (!visit(techId)) {
+      return {
+        ok: false,
+        queue: [...this.researchQueue],
+        reason: 'Complete prerequisite trigger technology first',
+      };
+    }
+
+    if (this.researchQueue.length + toAdd.length > MAX_RESEARCH_QUEUE_SLOTS) {
+      return {
+        ok: false,
+        queue: [...this.researchQueue],
+        reason: `Research queue full (max ${MAX_RESEARCH_QUEUE_SLOTS} slots)`,
+      };
+    }
+
+    for (let i = 0; i < toAdd.length; i++) {
+      this.researchQueue.push(toAdd[i]);
+    }
+
+    // If no active tech is set, immediately promote queue head if available
+    if (!this.activeTechId && this.researchQueue.length > 0 && this.isTechAvailable(this.researchQueue[0])) {
+      this.activeTechId = this.researchQueue.shift()!;
+      this.techDelivered = {};
+    }
+    return { ok: true, queue: [...this.researchQueue] };
+  }
+
+  public removeFromResearchQueue(techId: CapytorioTechId): boolean {
+    const idx = this.researchQueue.indexOf(techId);
+    if (idx < 0) return false;
+    this.researchQueue.splice(idx, 1);
+    // Also remove any later queued tech that depended on the removed tech
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = this.researchQueue.length - 1; i >= 0; i--) {
+        const t = TECH_BY_ID.get(this.researchQueue[i]);
+        if (!t) continue;
+        const missingDep = t.prerequisites.some(
+          (p) => !this.unlockedTechs.has(p) && p !== this.activeTechId && !this.researchQueue.includes(p)
+        );
+        if (missingDep) {
+          this.researchQueue.splice(i, 1);
+          changed = true;
+        }
+      }
+    }
+    return true;
+  }
+
+  private advanceResearchQueueOrFallback(): CapytorioTechId | null {
+    while (this.researchQueue.length > 0) {
+      const next = this.researchQueue.shift()!;
+      if (this.isTechAvailable(next)) {
+        return next;
+      }
+    }
+    return this.findNextLabResearchableTechId();
+  }
+
+  /**
+   * Zero-allocation scalar multiplier for repeatable technology costs (used directly in `step()`
+   * and `checkAndCompleteActiveTech()` so researching repeatable techs never allocates per frame).
+   */
+  public getEffectiveTechCostMultiplier(tech: CapytorioTechSpec): number {
+    if (!tech.repeatable) return 1;
+    const completed = this.repeatableTechLevels[tech.id] ?? 0;
+    return completed > 0 ? evaluateRepeatableTechCostMultiplier(tech, completed) : 1;
+  }
+
+  /** Returns scaled science pack requirements for `techId` (for UI/tests/pocket feed; never call inside `step()`). */
+  public getEffectiveTechCost(techId: CapytorioTechId): Partial<Record<CapytorioItemId, number>> {
+    const tech = TECH_BY_ID.get(techId);
+    if (!tech) return {};
+    const mult = this.getEffectiveTechCostMultiplier(tech);
+    if (mult <= 1) return tech.cost;
+    const scaled: Partial<Record<CapytorioItemId, number>> = {};
+    for (const itemId in tech.cost) {
+      if (!Object.prototype.hasOwnProperty.call(tech.cost, itemId)) continue;
+      const base = tech.cost[itemId as CapytorioItemId] ?? 0;
+      if (base > 0) {
+        scaled[itemId as CapytorioItemId] = Math.max(1, Math.round(base * mult));
+      }
+    }
+    return scaled;
   }
 
   /**
@@ -5543,11 +5781,15 @@ export class CapytorioFactoryEngine {
   public sumUnlockedTechModifier(modifierType: string): number {
     let sum = 0;
     for (const techId of this.unlockedTechs) {
-      const mods = TECH_BY_ID.get(techId)?.modifiers;
+      const tech = TECH_BY_ID.get(techId);
+      const mods = tech?.modifiers;
       if (!mods) continue;
+      const stacks = tech.repeatable
+        ? Math.max(1, Math.floor(this.repeatableTechLevels[techId] ?? 1))
+        : 1;
       for (let i = 0; i < mods.length; i++) {
         if (mods[i].type === modifierType) {
-          sum += mods[i].modifier;
+          sum += mods[i].modifier * stacks;
         }
       }
     }
@@ -5579,8 +5821,21 @@ export class CapytorioFactoryEngine {
     return 1.65 * this.configBeltSpeedMult * this.multiplyUnlockedTechModifier('belt-speed-modifier');
   }
 
-  public getInserterStackSize(): number {
-    return Math.max(1, Math.round(1 + this.sumUnlockedTechModifier('inserter-stack-size-bonus')));
+  public getInserterStackSize(isBulkOrStack = false): number {
+    const base = 1 + this.techModifiers.inserterStackBonus;
+    const bulkExtra = isBulkOrStack ? this.techModifiers.bulkInserterBonus : 0;
+    return Math.max(1, Math.round(base + bulkExtra));
+  }
+
+  public getBeltStackHeight(): 1 | 2 | 4 {
+    return getUnlockedBeltStackHeight(this.techModifiers);
+  }
+
+  public getRecipeProductivityBonus(recipeId: string): number {
+    return Math.min(
+      MAX_RECIPE_PRODUCTIVITY_BONUS,
+      this.techModifiers.recipeProductivityBonus.get(recipeId) ?? 0
+    );
   }
 
   public getProductivityBonusFraction(): number {
@@ -5589,14 +5844,52 @@ export class CapytorioFactoryEngine {
   }
 
   public getMiningProductivityBonusFraction(): number {
-    return (
-      this.getProductivityBonusFraction() +
-      this.sumUnlockedTechModifier('mining-drill-productivity-bonus')
-    );
+    return this.getProductivityBonusFraction() + this.techModifiers.miningProductivityBonus;
   }
 
   public getLabSpeedMultiplier(): number {
-    return 1 + this.sumUnlockedTechModifier('laboratory-speed');
+    return this.techModifiers.labSpeedMult;
+  }
+
+  public getLabProductivityBonusFraction(): number {
+    return Math.max(
+      this.techModifiers.labProductivityBonus,
+      0.1 * this.researchProductivityLevel
+    );
+  }
+
+  public getManualMiningSpeedMultiplier(): number {
+    return this.techModifiers.manualMiningSpeedMult;
+  }
+
+  public getToolbeltBonusSlots(): number {
+    return this.techModifiers.toolbeltBonusSlots + (this.equipmentEffects.toolbeltBonusSlots ?? 0);
+  }
+
+  public getWorkerRobotSpeedMultiplier(): number {
+    return this.techModifiers.workerRobotSpeedMult;
+  }
+
+  public getWorkerRobotStorageBonus(): number {
+    return this.techModifiers.workerRobotStorageBonus;
+  }
+
+  public getTrainBrakingForceMultiplier(): number {
+    return this.techModifiers.trainBrakingForceMult;
+  }
+
+  public getArtilleryRangeMultiplier(): number {
+    return this.techModifiers.artilleryRangeMult;
+  }
+
+  public getWeaponDamageMultiplier(ammoCategory: string, turretId?: string): number {
+    const ammoMult = this.techModifiers.ammoDamageMultByCategory.get(ammoCategory) ?? 1;
+    const turretMult = turretId ? (this.techModifiers.turretAttackMultById.get(turretId) ?? 1) : 1;
+    return ammoMult * turretMult;
+  }
+
+  public getWeaponSpeedMultiplier(ammoCategory: string): number {
+    return this.techModifiers.gunSpeedMultByCategory.get(ammoCategory) ?? 1;
   }
 
   public getGeneratorPowerBonusMultiplier(): number {
@@ -13209,9 +13502,10 @@ export class CapytorioFactoryEngine {
   public feedPocketScienceToLabs(callbacks?: CapytorioStepCallbacks): number {
     if (!this.activeTechId) return 0;
     const tech = TECH_BY_ID.get(this.activeTechId);
-    if (!tech) return 0;
+    if (!tech || tech.researchTrigger) return 0;
+    const effectiveCost = this.getEffectiveTechCost(tech.id);
     let fed = 0;
-    for (const [itemId, reqCount] of Object.entries(tech.cost) as Array<[CapytorioItemId, number]>) {
+    for (const [itemId, reqCount] of Object.entries(effectiveCost) as Array<[CapytorioItemId, number]>) {
       const delivered = this.techDelivered[itemId] ?? 0;
       const needed = Math.max(0, reqCount - delivered);
       if (needed <= 0) continue;
@@ -14725,9 +15019,12 @@ export class CapytorioFactoryEngine {
     // CRITICAL: Trigger techs have empty `cost: {}` and must NEVER auto-complete via lab checks
     if (tech.researchTrigger || !hasTechScienceCost(tech)) return;
 
+    const costMult = this.getEffectiveTechCostMultiplier(tech);
     for (const itemId in tech.cost) {
       if (!Object.prototype.hasOwnProperty.call(tech.cost, itemId)) continue;
-      const reqCount = tech.cost[itemId] ?? 0;
+      const baseReq = tech.cost[itemId as CapytorioItemId] ?? 0;
+      if (baseReq <= 0) continue;
+      const reqCount = costMult > 1 ? Math.max(1, Math.round(baseReq * costMult)) : baseReq;
       if ((this.techDelivered[itemId] ?? 0) < reqCount) {
         return;
       }
@@ -14739,6 +15036,10 @@ export class CapytorioFactoryEngine {
     this.score += 150;
     let isRocketLaunch = false;
 
+    if (tech.repeatable) {
+      this.repeatableTechLevels[tech.id] = (this.repeatableTechLevels[tech.id] ?? 0) + 1;
+    }
+
     if (tech.id === 'automation') {
       this.addPocketItem('electric_mining_drill', 2);
       this.addPocketItem('transport_belt', 8);
@@ -14746,8 +15047,13 @@ export class CapytorioFactoryEngine {
       this.rocketLaunches += 1;
       isRocketLaunch = true;
     } else if (tech.id === 'research_productivity') {
-      this.researchProductivityLevel += 1;
+      this.researchProductivityLevel = Math.max(
+        this.researchProductivityLevel + 1,
+        this.repeatableTechLevels.research_productivity ?? 1
+      );
     }
+
+    this.refreshTechModifiers();
 
     callbacks?.onTechCompleted?.(
       tech.id,
@@ -14757,9 +15063,12 @@ export class CapytorioFactoryEngine {
       isRocketLaunch
     );
 
-    if (!tech.repeatable) {
-      // Auto-select next available science-pack tech (skipping trigger-only techs)
-      this.activeTechId = this.findNextLabResearchableTechId();
+    const reachedFiniteMax =
+      typeof tech.maxLevel === 'number' &&
+      (this.repeatableTechLevels[tech.id] ?? 0) >= tech.maxLevel;
+    if (!tech.repeatable || reachedFiniteMax || this.researchQueue.length > 0) {
+      // Auto-advance from 7-slot Research Queue (or next available lab tech)
+      this.activeTechId = this.advanceResearchQueueOrFallback();
     }
   }
 
@@ -15468,7 +15777,12 @@ export class CapytorioFactoryEngine {
                 this.score += 6 * counted;
 
                 const machineBaseProd = getCapytorioMachineBaseProductivity(m.variantItemId);
-                m.productivityProgress += prodBonus + mods.prodBonus + machineBaseProd;
+                const recipeTechProd = this.getRecipeProductivityBonus(rec.id);
+                const totalRecipeProd = Math.min(
+                  MAX_RECIPE_PRODUCTIVITY_BONUS,
+                  prodBonus + mods.prodBonus + machineBaseProd + recipeTechProd
+                );
+                m.productivityProgress += totalRecipeProd;
                 if (m.productivityProgress >= 1.0) {
                   const bonusSolidOk = !hasSolidResult || this.hasAssemblerSolidOutputRoom(m, rec);
                   const bonusFluidOk =
@@ -15530,16 +15844,19 @@ export class CapytorioFactoryEngine {
             const isBiolab = m.variantItemId === 'biolab';
             const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
             const packDrainRate = isBiolab ? 0.5 : 1.0;
+            const labCostMult = this.getEffectiveTechCostMultiplier(tech);
             for (const sciId in tech.cost) {
               if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;
-              const reqCount = tech.cost[sciId] ?? 0;
+              const baseReq = tech.cost[sciId as CapytorioItemId] ?? 0;
+              if (baseReq <= 0) continue;
+              const reqCount = labCostMult > 1 ? Math.max(1, Math.round(baseReq * labCostMult)) : baseReq;
               const deliv = this.techDelivered[sciId] ?? 0;
               if (deliv < reqCount && (m.inputBuffer[sciId] ?? 0) > 0) {
                 const freshnessMult =
                   sciId === 'agricultural_science_pack' && this.glebaKernel
                     ? this.glebaKernel.getAgriculturalPackFreshness01(m.id)
                     : 1.0;
-                const researchProdMult = 1 + 0.1 * this.researchProductivityLevel;
+                const researchProdMult = 1 + this.getLabProductivityBonusFraction();
                 m.craftProgress +=
                   (clampedDt *
                     craftRate *
@@ -18729,7 +19046,8 @@ export class CapytorioFactoryEngine {
       } else {
         let totalReq = 0;
         let totalDeliv = 0;
-        for (const [k, req] of Object.entries(activeTech.cost) as Array<[CapytorioItemId, number]>) {
+        const effectiveCost = this.getEffectiveTechCost(activeTech.id);
+        for (const [k, req] of Object.entries(effectiveCost) as Array<[CapytorioItemId, number]>) {
           totalReq += req;
           totalDeliv += Math.min(req, this.techDelivered[k] ?? 0);
         }
@@ -18828,6 +19146,8 @@ export class CapytorioFactoryEngine {
       unlockedRecipes,
       rocketLaunches: this.rocketLaunches,
       researchProductivityLevel: this.researchProductivityLevel,
+      repeatableTechLevels: { ...this.repeatableTechLevels },
+      researchQueue: [...this.researchQueue],
       hasReadyRocketSilo,
       spacePlatforms: this.spacePlatformEngine ? this.spacePlatformEngine.listPlatforms() : undefined,
       surfaceId: this.surfaceId,

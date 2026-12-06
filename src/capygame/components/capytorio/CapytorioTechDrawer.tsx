@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Search, X } from 'lucide-react';
+import React, { Suspense, useState } from 'react';
+import { GitBranch, List, Plus, Search, X } from 'lucide-react';
 import {
   CAPYTORIO_TECHS,
   TECH_BY_ID,
@@ -7,6 +7,18 @@ import {
   type CapytorioResearchTrigger,
   type CapytorioTechId,
 } from '../../engine/CapytorioData';
+import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
+import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../../engine/capytorio/CapytorioTechModifiers';
+import {
+  FACTORIO_BTN_ACTIVE,
+  FACTORIO_BTN_IDLE,
+  FACTORIO_HEADER_BAR,
+  FACTORIO_PANEL_FRAME,
+} from './CapytorioTooltip';
+
+const LazyCapytorioTechTreeDag = React.lazy(() =>
+  import('./CapytorioTechTreeDag').then((m) => ({ default: m.CapytorioTechTreeDag }))
+);
 
 function describeResearchTrigger(trigger: CapytorioResearchTrigger): string {
   const count = Math.max(1, Math.floor(trigger.count ?? 1));
@@ -31,13 +43,6 @@ function describeResearchTrigger(trigger: CapytorioResearchTrigger): string {
       return `${label(trigger.type)} (${count})`;
   }
 }
-import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
-import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
-} from './CapytorioTooltip';
 
 export interface CapytorioTechDrawerProps {
   snap: CapytorioUiSnapshot;
@@ -46,6 +51,8 @@ export interface CapytorioTechDrawerProps {
   techSearchInputRef: React.RefObject<HTMLInputElement | null>;
   onFeedScience: () => void;
   onSelectTech: (techId: CapytorioTechId) => void;
+  onEnqueueTech?: (techId: CapytorioTechId) => void;
+  onRemoveQueuedTech?: (techId: CapytorioTechId) => void;
   onOpenPedia: (entryId: string) => void;
   onClose: () => void;
 }
@@ -57,11 +64,16 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
   techSearchInputRef,
   onFeedScience,
   onSelectTech,
+  onEnqueueTech,
+  onRemoveQueuedTech,
   onOpenPedia,
   onClose,
 }) => {
   const [techSearchQuery, setTechSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'dag'>('list');
   const activeTech = snap.activeTechId ? TECH_BY_ID.get(snap.activeTechId) : null;
+  const researchQueue = snap.researchQueue ?? [];
+  const repeatableLevels = snap.repeatableTechLevels ?? {};
 
   return (
     <div
@@ -69,19 +81,24 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
       role="dialog"
       aria-label="Factorio Technology Research"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[820px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
+      className={`${FACTORIO_PANEL_FRAME} w-full ${
+        viewMode === 'dag' ? 'max-w-[1100px] h-[82vh]' : 'max-w-[860px]'
+      } max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
       <div className={FACTORIO_HEADER_BAR}>
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054]">
             Technology
           </span>
+          <span className="text-[10px] font-mono tabular-nums text-[#9da4b2]">
+            {snap.unlockedTechs.length}/{CAPYTORIO_TECHS.length}
+          </span>
           {activeTech && (
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[11px] font-medium text-[#e4e6eb] truncate">
                 {activeTech.name}
               </span>
-              <div className="w-24 h-2.5 rounded-[1px] bg-[#121317] border border-[#3a3e48] overflow-hidden shrink-0">
+              <div className="w-20 sm:w-24 h-2.5 rounded-[1px] bg-[#121317] border border-[#3a3e48] overflow-hidden shrink-0">
                 <div
                   className="h-full bg-[#45b649]"
                   style={{ width: `${Math.round(snap.activeTechProgress * 100)}%` }}
@@ -93,7 +110,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             </div>
           )}
           <span
-            className={`hidden sm:inline text-[10px] font-mono tabular-nums font-semibold whitespace-nowrap ${
+            className={`hidden md:inline text-[10px] font-mono tabular-nums font-semibold whitespace-nowrap ${
               effPct >= 95
                 ? 'text-[#5cd660]'
                 : effPct >= 60
@@ -106,7 +123,37 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="relative w-32 sm:w-44">
+          <div className="flex items-center rounded-[2px] border border-[#2f333d] bg-[#101216] p-0.5">
+            <button
+              type="button"
+              data-testid="capytorio-tech-view-list"
+              onClick={() => setViewMode('list')}
+              title="List view"
+              className={`h-5 px-1.5 rounded-[1px] text-[10px] font-semibold flex items-center gap-1 cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-[#e58926] text-[#151618]'
+                  : 'text-[#9da4b2] hover:text-[#eef1f5]'
+              }`}
+            >
+              <List className="w-3 h-3" />
+              <span className="hidden sm:inline">List</span>
+            </button>
+            <button
+              type="button"
+              data-testid="capytorio-tech-view-dag"
+              onClick={() => setViewMode('dag')}
+              title="Visual Technology DAG Tree (275 nodes)"
+              className={`h-5 px-1.5 rounded-[1px] text-[10px] font-semibold flex items-center gap-1 cursor-pointer ${
+                viewMode === 'dag'
+                  ? 'bg-[#e58926] text-[#151618]'
+                  : 'text-[#9da4b2] hover:text-[#eef1f5]'
+              }`}
+            >
+              <GitBranch className="w-3 h-3" />
+              <span className="hidden sm:inline">DAG Tree</span>
+            </button>
+          </div>
+          <div className="relative w-28 sm:w-40">
             <Search className="w-3 h-3 text-[#8e95a2] absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={techSearchInputRef}
@@ -150,105 +197,193 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
         </div>
       </div>
 
-      <div className="p-2.5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-        {CAPYTORIO_TECHS.filter((t) => {
-          const q = techSearchQuery.trim().toLowerCase();
-          if (!q) return true;
-          const trigStr = t.researchTrigger ? describeResearchTrigger(t.researchTrigger).toLowerCase() : '';
-          return (
-            t.name.toLowerCase().includes(q) ||
-            t.id.toLowerCase().includes(q) ||
-            t.effectSummary.toLowerCase().includes(q) ||
-            trigStr.includes(q)
-          );
-        }).map((tech) => {
-          const completed = snap.unlockedTechs.includes(tech.id);
-          const isActive = snap.activeTechId === tech.id;
-          const prereqsMet = tech.prerequisites.every((p) => snap.unlockedTechs.includes(p));
-          const trigger = tech.researchTrigger;
-          const triggerTarget = trigger ? Math.max(1, Math.floor(trigger.count ?? 1)) : 0;
-          const triggerCurrent = trigger
-            ? completed
-              ? triggerTarget
-              : Math.min(triggerTarget, snap.triggerProgress?.[tech.id] ?? 0)
-            : 0;
-          const costStr = Object.entries(tech.cost)
-            .map(([id, amt]) => `${amt} ${getCapytorioItemMeta(id).shortName}`)
-            .join(' · ');
-          return (
-            <button
-              key={tech.id}
-              type="button"
-              data-testid={`capytorio-tech-${tech.id}`}
-              title={`${tech.name} — Click research · Alt+Click Pedia`}
-              onClick={(e) => {
-                if (e.altKey) {
-                  e.preventDefault();
-                  onOpenPedia(`tech:${tech.id}`);
-                  return;
-                }
-                onSelectTech(tech.id);
-              }}
-              className={`p-2.5 rounded-[2px] border text-left cursor-pointer transition-colors ${
-                isActive
-                  ? 'bg-[#3b2913] border-[#e58926] text-[#ffe4b5]'
-                  : completed
-                    ? 'bg-[#17281a] border-[#45b649]/70 text-[#9df2a5]'
-                    : prereqsMet
-                      ? 'bg-[#16181c] hover:bg-[#23262d] border-[#3d414b] text-[#e4e6eb]'
-                      : 'bg-[#121417] border-[#262930] text-[#7c8391]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold truncate">{tech.name}</span>
-                <span
-                  className={`text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-[2px] shrink-0 ${
-                    isActive
-                      ? 'bg-[#e58926] text-[#151618]'
-                      : completed && !tech.repeatable
-                        ? 'bg-[#214226] text-[#86ef92]'
-                        : prereqsMet && trigger
-                          ? 'bg-sky-500/25 text-sky-300'
-                          : prereqsMet
-                            ? 'bg-[#2b2e35] text-[#d4d7de]'
-                            : 'bg-[#1a1c21] text-[#6d7380]'
-                  }`}
-                >
-                  {isActive
-                    ? trigger
-                      ? 'Tracking'
-                      : 'Active'
-                    : completed && !tech.repeatable
-                      ? 'Done'
-                      : prereqsMet
+      {viewMode === 'list' && researchQueue.length > 0 && (
+        <div className="px-2.5 py-1.5 border-b border-[#2b2e35] bg-[#14161b] flex items-center gap-1.5 flex-wrap">
+          <span className="text-[10px] font-mono uppercase text-[#9da4b2] shrink-0">
+            Queue ({researchQueue.length}/{MAX_RESEARCH_QUEUE_SLOTS}):
+          </span>
+          {researchQueue.map((qId, idx) => {
+            const qTech = TECH_BY_ID.get(qId);
+            return (
+              <span
+                key={`${qId}-${idx}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#2a2216] border border-[#e58926]/50 text-[10px] text-[#fde0a6]"
+              >
+                <span className="font-mono text-[9px] text-[#f4b054]">#{idx + 1}</span>
+                <span>{qTech?.name ?? qId}</span>
+                {onRemoveQueuedTech && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQueuedTech(qId)}
+                    aria-label={`Remove ${qTech?.name ?? qId} from research queue`}
+                    className="text-[#c8ccd6] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {viewMode === 'dag' ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-8 text-xs text-[#9da4b2]">
+              Loading 275-node Technology DAG...
+            </div>
+          }
+        >
+          <LazyCapytorioTechTreeDag
+            snap={snap}
+            searchQuery={techSearchQuery}
+            onSelectTech={onSelectTech}
+            onEnqueueTech={onEnqueueTech}
+            onRemoveQueuedTech={onRemoveQueuedTech}
+            onOpenPedia={onOpenPedia}
+          />
+        </Suspense>
+      ) : (
+        <div className="p-2.5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {CAPYTORIO_TECHS.filter((t) => {
+            const q = techSearchQuery.trim().toLowerCase();
+            if (!q) return true;
+            const trigStr = t.researchTrigger ? describeResearchTrigger(t.researchTrigger).toLowerCase() : '';
+            return (
+              t.name.toLowerCase().includes(q) ||
+              t.id.toLowerCase().includes(q) ||
+              t.effectSummary.toLowerCase().includes(q) ||
+              trigStr.includes(q)
+            );
+          }).map((tech) => {
+            const completed = snap.unlockedTechs.includes(tech.id);
+            const isMaxed = isTechMaxedOut(tech, snap.unlockedTechs, repeatableLevels);
+            const isActive = snap.activeTechId === tech.id;
+            const queueIdx = researchQueue.indexOf(tech.id);
+            const isQueued = queueIdx >= 0;
+            const repLevel = repeatableLevels[tech.id] ?? (completed && tech.repeatable ? 1 : 0);
+            const prereqsMet = tech.prerequisites.every((p) => snap.unlockedTechs.includes(p));
+            const trigger = tech.researchTrigger;
+            const triggerTarget = trigger ? Math.max(1, Math.floor(trigger.count ?? 1)) : 0;
+            const triggerCurrent = trigger
+              ? completed
+                ? triggerTarget
+                : Math.min(triggerTarget, snap.triggerProgress?.[tech.id] ?? 0)
+              : 0;
+            const costStr = Object.entries(tech.cost)
+              .map(([id, amt]) => `${amt} ${getCapytorioItemMeta(id).shortName}`)
+              .join(' · ');
+            return (
+              <div
+                key={tech.id}
+                data-testid={`capytorio-tech-${tech.id}`}
+                title={`${tech.name} — Click research · Alt+Click Pedia`}
+                onClick={(e) => {
+                  if (e.altKey) {
+                    e.preventDefault();
+                    onOpenPedia(`tech:${tech.id}`);
+                    return;
+                  }
+                  onSelectTech(tech.id);
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectTech(tech.id);
+                  }
+                }}
+                className={`p-2.5 rounded-[2px] border text-left cursor-pointer transition-colors ${
+                  isActive
+                    ? 'bg-[#3b2913] border-[#e58926] text-[#ffe4b5]'
+                    : isQueued
+                      ? 'bg-[#2a2216] border-[#d69e2e]/80 text-[#fde0a6]'
+                      : isMaxed
+                        ? 'bg-[#17281a] border-[#45b649]/70 text-[#9df2a5]'
+                        : prereqsMet
+                          ? 'bg-[#16181c] hover:bg-[#23262d] border-[#3d414b] text-[#e4e6eb]'
+                          : 'bg-[#121417] border-[#262930] text-[#7c8391]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold truncate">{tech.name}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {tech.repeatable && (
+                      <span className="text-[9px] font-mono px-1 py-0.5 rounded-[2px] bg-[#2a233b] text-[#d6bcfa]">
+                        {typeof tech.maxLevel === 'number' ? `Lv ${repLevel}/${tech.maxLevel}` : `Lv ${repLevel}`}
+                      </span>
+                    )}
+                    {onEnqueueTech && !isActive && !isQueued && !isMaxed && !trigger && (
+                      <button
+                        type="button"
+                        data-testid={`capytorio-tech-queue-${tech.id}`}
+                        title="Add to 7-slot research queue (auto-queues unmet prerequisites)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEnqueueTech(tech.id);
+                        }}
+                        className="h-4 px-1 rounded-[2px] bg-[#252830] hover:bg-[#3a3e48] text-[#f4b054] text-[9px] font-mono inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Plus className="w-2.5 h-2.5" />Q
+                      </button>
+                    )}
+                    <span
+                      className={`text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-[2px] shrink-0 ${
+                        isActive
+                          ? 'bg-[#e58926] text-[#151618]'
+                          : isQueued
+                            ? 'bg-[#d69e2e] text-[#151618]'
+                            : isMaxed
+                              ? 'bg-[#214226] text-[#86ef92]'
+                              : prereqsMet && trigger
+                                ? 'bg-sky-500/25 text-sky-300'
+                                : prereqsMet
+                                  ? 'bg-[#2b2e35] text-[#d4d7de]'
+                                  : 'bg-[#1a1c21] text-[#6d7380]'
+                      }`}
+                    >
+                      {isActive
                         ? trigger
-                          ? 'Trigger'
-                          : 'Start'
-                        : 'Locked'}
-                </span>
-              </div>
-              <div className="text-[10px] text-[#a3aab7] truncate mt-1">{tech.effectSummary}</div>
-              {trigger ? (
-                <div className="mt-1 space-y-1">
-                  <div className="text-[9px] font-mono text-sky-300 truncate">
-                    Trigger: {describeResearchTrigger(trigger)} ({triggerCurrent}/{triggerTarget})
+                          ? 'Tracking'
+                          : 'Active'
+                        : isQueued
+                          ? `Q#${queueIdx + 1}`
+                          : isMaxed
+                            ? 'Done'
+                            : prereqsMet
+                              ? trigger
+                                ? 'Trigger'
+                                : 'Start'
+                              : 'Locked'}
+                    </span>
                   </div>
-                  {!completed && triggerCurrent > 0 && (
-                    <div className="w-full h-1 bg-[#121317] rounded-[1px] overflow-hidden">
-                      <div
-                        className="h-full bg-sky-400"
-                        style={{ width: `${Math.round((triggerCurrent / triggerTarget) * 100)}%` }}
-                      />
-                    </div>
-                  )}
                 </div>
-              ) : (
-                <div className="text-[9px] font-mono text-[#f4b054] mt-1 truncate">{costStr}</div>
-              )}
-            </button>
-          );
-        })}
-      </div>
+                <div className="text-[10px] text-[#a3aab7] truncate mt-1">{tech.effectSummary}</div>
+                {trigger ? (
+                  <div className="mt-1 space-y-1">
+                    <div className="text-[9px] font-mono text-sky-300 truncate">
+                      Trigger: {describeResearchTrigger(trigger)} ({triggerCurrent}/{triggerTarget})
+                    </div>
+                    {!completed && triggerCurrent > 0 && (
+                      <div className="w-full h-1 bg-[#121317] rounded-[1px] overflow-hidden">
+                        <div
+                          className="h-full bg-sky-400"
+                          style={{ width: `${Math.round((triggerCurrent / triggerTarget) * 100)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-[9px] font-mono text-[#f4b054] mt-1 truncate">{costStr}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 });
+

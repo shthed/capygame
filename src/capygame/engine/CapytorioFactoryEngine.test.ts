@@ -97,11 +97,11 @@ import {
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
   assert.equal(CAPYTORIO_RECIPES.length, 317, `expected 317 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 74, `expected 74 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 275, `expected 275 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
   assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 112);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
-  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'foundry');
-  assert.equal(RECIPE_BY_ID.get('electromagnetic_science_pack')?.requiredTechId, 'electromagnetic_plant');
+  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'metallurgic_science_pack');
+  assert.equal(RECIPE_BY_ID.get('electromagnetic_science_pack')?.requiredTechId, 'electromagnetic_science_pack');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
   assert.equal(RECIPE_BY_ID.get('rocket_part')?.requiredTechId, 'rocket_silo');
   assert.equal(TECH_BY_ID.get('rocket_part_productivity')?.repeatable, true);
@@ -2907,8 +2907,8 @@ test('100% of CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE entries (including steam_turbi
   assert.ok(turbineRec, 'steam_turbine recipe is loaded from recipe.lua');
   assert.equal(
     turbineRec.requiredTechId,
-    'production_science_pack',
-    'production_science_pack unlocks steam_turbine'
+    'nuclear_power',
+    'nuclear_power unlocks steam_turbine'
   );
 });
 

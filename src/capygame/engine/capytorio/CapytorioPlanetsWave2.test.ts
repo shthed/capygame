@@ -180,18 +180,18 @@ test('Gleba catalog prototypes, authentic Agricultural science surface condition
   assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'assembler', variantItemId: 'biochamber' }), 0);
   assert.equal(getCapytorioMachineBaseProductivity('biochamber'), 0.5);
 
-  // Non-circular progression: planet_discovery_gleba unlocks starter nutrient recipes before biochamber's trigger
+  // Non-circular progression: agriculture unlocks starter nutrient recipes before biochamber's trigger
   const nutrSpoil = RECIPE_BY_ID.get('nutrients_from_spoilage');
   const nutrMash = RECIPE_BY_ID.get('nutrients_from_yumako_mash');
   assert.ok(nutrSpoil && nutrSpoil.status === 'live');
   assert.ok(nutrMash && nutrMash.status === 'live');
-  assert.equal(nutrSpoil.requiredTechId, 'planet_discovery_gleba');
-  assert.equal(nutrMash.requiredTechId, 'planet_discovery_gleba');
+  assert.equal(nutrSpoil.requiredTechId, 'agriculture');
+  assert.equal(nutrMash.requiredTechId, 'biochamber');
 
-  // Authentic Factorio 2.1.26 Agricultural science pack (pressure = 2000, organic, unlocked by biochamber)
+  // Authentic Factorio 2.1.26 Agricultural science pack (pressure = 2000, organic, unlocked by agricultural_science_pack)
   const agSci = RECIPE_BY_ID.get('agricultural_science_pack');
   assert.ok(agSci && agSci.status === 'live');
-  assert.equal(agSci.requiredTechId, 'biochamber');
+  assert.equal(agSci.requiredTechId, 'agricultural_science_pack');
   assert.equal(canMachineCraftRecipe('biochamber', agSci), true);
   assert.equal(canMachineCraftRecipe('assembling_machine_3', agSci), false);
   assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.gleba), true);
@@ -328,6 +328,7 @@ test('Gleba 5x5 Captive kennel capture-spawner trigger & Bioflux-fed Biter egg p
   const { engine, gleba, dogSystem } = createGlebaEngine('nauvis');
   try {
     engine.unlockedTechs.add('biochamber');
+    engine.unlockedTechs.add('captivity');
     const kennel = dogSystem.getKennels()[0] ?? (() => {
       dogSystem.hydrate({
         kennels: [{ id: 1, gx: 10, gz: 10, factionId: 'nauvis', cooldownSec: 0, activeDogIds: [], sleeping: false }],
@@ -346,9 +347,9 @@ test('Gleba 5x5 Captive kennel capture-spawner trigger & Bioflux-fed Biter egg p
     assert.equal(capRes.ok, true, `Capture should succeed: ${capRes.reason}`);
     assert.equal(engine.getPocketItemCount('capture_robot_rocket'), 0, 'Must consume 1 capture_robot_rocket');
     assert.equal(
-      engine.unlockedTechs.has('captive_biter_spawner'),
+      engine.unlockedTechs.has('biter_egg_handling'),
       true,
-      'Capturing wild kennel must complete captive_biter_spawner trigger tech'
+      'Capturing wild kennel must complete biter_egg_handling capture-spawner trigger tech'
     );
 
     const captive = capRes.machine!;
@@ -398,9 +399,9 @@ test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5
     }
     const biolab = engine.placeMachine('biolab', 14, 14, 0).machine!;
     assert.equal(engine.getMachineModuleSlotLimit(biolab), 4);
-    engine.unlockedTechs.add('quality_module');
+    engine.unlockedTechs.add('agricultural_science_pack');
     engine.unlockedTechs.add('biochamber');
-    assert.equal(engine.selectActiveTech('epic_quality'), true, 'Should select epic_quality research');
+    assert.equal(engine.selectActiveTech('carbon_fiber'), true, 'Should select carbon_fiber research (consumes agricultural_science_pack)');
     biolab.inputBuffer.agricultural_science_pack = 2;
 
     // Freshness = 1.0 -> measure progress vs stale freshness = 0.2
@@ -750,9 +751,9 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
     assert.ok(RECIPE_BY_ID.has(rid), `Aquilo/Endgame recipe ${rid} must be live`);
   }
 
-  // Non-circular survival progression: planet_discovery_aquilo unlocks lithium, lithium_plate, solid_fuel_from_ammonia
-  assert.equal(RECIPE_BY_ID.get('lithium')?.requiredTechId, 'planet_discovery_aquilo');
-  assert.equal(RECIPE_BY_ID.get('lithium_plate')?.requiredTechId, 'planet_discovery_aquilo');
+  // Non-circular survival progression: lithium_processing unlocks lithium & lithium_plate; planet_discovery_aquilo unlocks solid_fuel_from_ammonia
+  assert.equal(RECIPE_BY_ID.get('lithium')?.requiredTechId, 'lithium_processing');
+  assert.equal(RECIPE_BY_ID.get('lithium_plate')?.requiredTechId, 'lithium_processing');
   assert.equal(RECIPE_BY_ID.get('solid_fuel_from_ammonia')?.requiredTechId, 'planet_discovery_aquilo');
   assert.equal(getCapytorioSmeltSpec('lithium')?.result, 'lithium_plate');
   assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('lithium')!), true);
