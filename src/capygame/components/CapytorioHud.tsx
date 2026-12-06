@@ -160,6 +160,12 @@ import { CapytorioTechDrawer } from './capytorio/CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './capytorio/CapytorioBlueprintLibraryDrawer';
 import type { LiveTelemetryStore } from './TelemetryReadout';
 
+const LazyCapytorioBlueprintParamModal = React.lazy(() =>
+  import('./capytorio/CapytorioBlueprintParamModal').then((m) => ({
+    default: m.CapytorioBlueprintParamModal,
+  }))
+);
+
 export type CapytorioDrawerTab =
   | 'none'
   | 'inventory'
@@ -203,6 +209,7 @@ export interface CapytorioHudProps {
   onFlipBlueprintV: () => void;
   onActivateLastBlueprint: () => void;
   onSelectBlueprint: (id: string) => void;
+  onApplyBlueprintParameters?: (values: Record<string, string>) => void;
   onDeleteBlueprint: (id: string) => void;
   onClearBlueprintLibrary: () => void;
   onBuildSampleStarterMall: () => void;
@@ -549,6 +556,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onFlipBlueprintV,
   onActivateLastBlueprint,
   onSelectBlueprint,
+  onApplyBlueprintParameters,
   onDeleteBlueprint,
   onClearBlueprintLibrary,
   onBuildSampleStarterMall,
@@ -4887,6 +4895,21 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         showSlotTooltip={showSlotTooltip}
         hideSlotTooltip={hideSlotTooltip}
       />
+
+      {/* FACTORIO 2.0 PARAMETERIZED BLUEPRINT MODAL (lazy chunk feature-capytorio-blueprints) */}
+      {snap.clipboard.toolState === 'paste' &&
+        snap.clipboard.pendingParameters &&
+        snap.clipboard.pendingParameters.length > 0 &&
+        onApplyBlueprintParameters && (
+          <Suspense fallback={null}>
+            <LazyCapytorioBlueprintParamModal
+              blueprintLabel={snap.clipboard.activeBlueprintLabel ?? 'Parameterized Blueprint'}
+              parameters={snap.clipboard.pendingParameters}
+              onApply={(vals) => onApplyBlueprintParameters(vals)}
+              onCancel={() => onApplyBlueprintParameters({})}
+            />
+          </Suspense>
+        )}
 
       {/* FLOATING FACTORIO-STYLE ITEM / RECIPE HOVER TOOLTIP */}
       <CapytorioTooltip hoverTooltip={hoverTooltip} />

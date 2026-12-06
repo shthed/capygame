@@ -170,6 +170,29 @@ export const CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN: Readonly<Record<string, number
   turbo_underground_belt: 11,
 };
 
+/**
+ * Bidirectional prototype alias table for Capytorio-themed renames of upstream Factorio entities/items.
+ * Technologies keep canonical upstream slugs (e.g. `captive_biter_spawner`), so only entity/item
+ * lookups should pass through `resolveCapytorioEntityAlias`.
+ */
+export const CAPYTORIO_ENTITY_ALIAS_MAP: Readonly<Record<string, string>> = {
+  captive_biter_spawner: 'captive_sausage_dog_kennel',
+  'captive-biter-spawner': 'captive_sausage_dog_kennel',
+};
+
+export const CAPYTORIO_TO_FACTORIO_ENTITY_ALIAS_MAP: Readonly<Record<string, string>> = {
+  captive_sausage_dog_kennel: 'captive-biter-spawner',
+};
+
+export function resolveCapytorioEntityAlias(rawId: string): string {
+  const key = rawId.trim().toLowerCase();
+  if (!key) return rawId;
+  const direct = CAPYTORIO_ENTITY_ALIAS_MAP[key];
+  if (direct) return direct;
+  const underscored = key.replace(/[\s-]+/g, '_');
+  return CAPYTORIO_ENTITY_ALIAS_MAP[underscored] ?? rawId;
+}
+
 export interface CapytorioPlaceableMapping {
   baseType: CapytorioMachineType;
   tierMult: number;

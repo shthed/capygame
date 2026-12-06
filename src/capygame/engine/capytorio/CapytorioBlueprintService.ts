@@ -8,11 +8,25 @@ import {
   type CapytorioRecipeId,
 } from '../CapytorioData';
 import {
+  applyBlueprintParameters,
   decodeFactorioBlueprintString,
   encodeFactorioBlueprintBookString,
   encodeFactorioBlueprintString,
   type FactorioBlueprintImportResult,
 } from '../FactorioBlueprintCodec';
+import type {
+  CircuitWireColor,
+  CircuitWireLink,
+  FactorioWireConnectorId,
+} from './CapytorioCircuitNetwork';
+import type { CapytorioTrainSchedule } from './CapytorioRailContracts';
+import type {
+  CapytorioBlueprintRailEntry,
+  CapytorioBlueprintScheduleEntry,
+  CapytorioBlueprintTileEntry,
+  CapytorioBlueprintWireEntry,
+  FactorioRgbaColor,
+} from './CapytorioBlueprintContracts';
 import {
   MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
   getCapytorioToolFootprint,
@@ -76,6 +90,7 @@ export interface CapytorioBlueprintHost {
     src: Pick<
       CapytorioBlueprintEntry,
       | 'flipped'
+      | 'quality'
       | 'recipeId'
       | 'recipeQuality'
       | 'splitterInputPriority'
@@ -92,12 +107,46 @@ export interface CapytorioBlueprintHost {
       | 'selectorConfig'
       | 'circuitBehavior'
       | 'logisticConfig'
+      | 'speakerConfig'
+      | 'displayPanelConfig'
+      | 'powerSwitchClosed'
     >
   ): void;
   reinstallModulesFromPocket?(
     m: CapytorioMachine,
     modules?: ReadonlyArray<CapytorioItemId>
   ): number;
+  connectBlueprintWire?(
+    machineIdA: number,
+    machineIdB: number,
+    color: CircuitWireColor,
+    connectorA?: FactorioWireConnectorId,
+    connectorB?: FactorioWireConnectorId
+  ): boolean;
+  getAllCircuitWires?(): ReadonlyArray<CircuitWireLink>;
+  placeBlueprintRails?(
+    originGx: number,
+    originGz: number,
+    rails: ReadonlyArray<CapytorioBlueprintRailEntry>
+  ): number;
+  getFactoryBlueprintRails?(minGx: number, minGz: number): CapytorioBlueprintRailEntry[];
+  placeBlueprintTile?(gx: number, gz: number, tileName: string): boolean;
+  applyBlueprintTrainSchedule?(
+    locoGx: number,
+    locoGz: number,
+    schedule: CapytorioTrainSchedule,
+    groupName?: string | null
+  ): boolean;
+  configureTrainStopAt?(
+    gx: number,
+    gz: number,
+    stationName?: string,
+    stationLimit?: number,
+    stationColor?: FactorioRgbaColor
+  ): boolean;
+  getFactoryBlueprintSchedules?(
+    entryIndexByMachineId: ReadonlyMap<number, number>
+  ): CapytorioBlueprintScheduleEntry[];
 }
 
 export function buildBlueprintLabel(entries: ReadonlyArray<CapytorioBlueprintEntry>): string {
@@ -129,11 +178,17 @@ export function buildBlueprintLabel(entries: ReadonlyArray<CapytorioBlueprintEnt
   return ranked.length > 2 ? `${topTwo} +${ranked.length - 2}` : topTwo;
 }
 
-export function computeBlueprintBounds(entries: ReadonlyArray<CapytorioBlueprintEntry>): {
+export function computeBlueprintBounds(
+  entries: ReadonlyArray<CapytorioBlueprintEntry>,
+  rails?: ReadonlyArray<CapytorioBlueprintRailEntry>,
+  tiles?: ReadonlyArray<CapytorioBlueprintTileEntry>
+): {
   width: number;
   height: number;
 } {
-  if (entries.length === 0) return { width: 0, height: 0 };
+  if (entries.length === 0 && (!rails || rails.length === 0) && (!tiles || tiles.length === 0)) {
+    return { width: 0, height: 0 };
+  }
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -146,17 +201,39 @@ export function computeBlueprintBounds(entries: ReadonlyArray<CapytorioBlueprint
     if (e.dz < minZ) minZ = e.dz;
     if (e.dz + fp.height - 1 > maxZ) maxZ = e.dz + fp.height - 1;
   }
+  if (rails) {
+    for (let i = 0; i < rails.length; i++) {
+      const r = rails[i];
+      const w = r.kind === 'rail_support' ? 3 : r.kind === 'rail_ramp' ? (r.dir16 === 4 || r.dir16 === 12 ? 16 : 4) : 2;
+      const h = r.kind === 'rail_support' ? 3 : r.kind === 'rail_ramp' ? (r.dir16 === 4 || r.dir16 === 12 ? 4 : 16) : 2;
+      if (r.dx < minX) minX = r.dx;
+      if (r.dx + w - 1 > maxX) maxX = r.dx + w - 1;
+      if (r.dz < minZ) minZ = r.dz;
+      if (r.dz + h - 1 > maxZ) maxZ = r.dz + h - 1;
+    }
+  }
+  if (tiles) {
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      if (t.dx < minX) minX = t.dx;
+      if (t.dx > maxX) maxX = t.dx;
+      if (t.dz < minZ) minZ = t.dz;
+      if (t.dz > maxZ) maxZ = t.dz;
+    }
+  }
   return {
-    width: maxX - minX + 1,
-    height: maxZ - minZ + 1,
+    width: Math.max(1, maxX - minX + 1),
+    height: Math.max(1, maxZ - minZ + 1),
   };
 }
 
-function cloneBlueprintEntry(e: CapytorioBlueprintEntry): CapytorioBlueprintEntry {
+export function cloneBlueprintEntry(e: CapytorioBlueprintEntry): CapytorioBlueprintEntry {
   return {
     ...e,
     inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
+    inserterFilterQualities: e.inserterFilterQualities ? [...e.inserterFilterQualities] : undefined,
     modules: e.modules ? [...e.modules] : undefined,
+    moduleQualities: e.moduleQualities ? [...e.moduleQualities] : undefined,
     constantConfig: e.constantConfig
       ? {
           enabled: e.constantConfig.enabled,
@@ -187,6 +264,40 @@ function cloneBlueprintEntry(e: CapytorioBlueprintEntry): CapytorioBlueprintEntr
             : undefined,
         }
       : undefined,
+    speakerConfig: e.speakerConfig ? { ...e.speakerConfig } : undefined,
+    displayPanelConfig: e.displayPanelConfig
+      ? {
+          ...e.displayPanelConfig,
+          rules: e.displayPanelConfig.rules
+            ? e.displayPanelConfig.rules.map((r) => ({
+                ...r,
+                condition: { ...r.condition },
+              }))
+            : undefined,
+        }
+      : undefined,
+    stationColor: e.stationColor ? { ...e.stationColor } : undefined,
+    logisticSectionsMeta: e.logisticSectionsMeta
+      ? e.logisticSectionsMeta.map((m) => ({ ...m }))
+      : undefined,
+  };
+}
+
+function cloneScheduleEntry(s: CapytorioBlueprintScheduleEntry): CapytorioBlueprintScheduleEntry {
+  return {
+    locomotiveIndices: [...s.locomotiveIndices],
+    schedule: {
+      stops: s.schedule.stops.map((st) => ({
+        ...st,
+        waitConditions: st.waitConditions.map((wc) => ({ ...wc })),
+      })),
+      interrupts: s.schedule.interrupts.map((ir) => ({
+        ...ir,
+        waitConditions: ir.waitConditions.map((wc) => ({ ...wc })),
+      })),
+    },
+    ...(s.groupName !== undefined ? { groupName: s.groupName } : {}),
+    ...(s.color ? { color: { ...s.color } } : {}),
   };
 }
 
@@ -222,13 +333,26 @@ export function selectBlueprintFromLibrary(
     host.blueprintLibrary.find((bp) => bp.id === id) ??
     host.presetBlueprints.find((bp) => bp.id === id) ??
     null;
-  if (!found || found.entries.length === 0) return null;
+  if (
+    !found ||
+    (found.entries.length === 0 &&
+      (!found.rails || found.rails.length === 0) &&
+      (!found.tiles || found.tiles.length === 0))
+  ) {
+    return null;
+  }
   host.clipboard = {
     mode: 'copy',
     entries: found.entries.map(cloneBlueprintEntry),
     canUndoCut: false,
     blueprintId: found.id,
     label: found.label,
+    ...(found.rails ? { rails: found.rails.map((r) => ({ ...r })) } : {}),
+    ...(found.wires ? { wires: found.wires.map((w) => ({ ...w })) } : {}),
+    ...(found.tiles ? { tiles: found.tiles.map((t) => ({ ...t })) } : {}),
+    ...(found.schedules ? { schedules: found.schedules.map(cloneScheduleEntry) } : {}),
+    ...(found.snapToGrid ? { snapToGrid: { ...found.snapToGrid } } : {}),
+    ...(found.parameters ? { parameters: found.parameters.map((p) => ({ ...p })) } : {}),
   };
   host.activeBlueprintId = found.id;
   host.clipboardToolState = 'paste';
@@ -236,6 +360,19 @@ export function selectBlueprintFromLibrary(
   host.previewSelectedKeys.clear();
   host.undoCutSnapshot.length = 0;
   return found;
+}
+
+export function applyBlueprintParametersToClipboardInHost(
+  host: CapytorioBlueprintHost,
+  values: Readonly<Record<string, string>>
+): boolean {
+  if (!host.clipboard) return false;
+  const substituted = applyBlueprintParameters(host.clipboard, values);
+  host.clipboard = {
+    ...substituted,
+    parameters: undefined,
+  };
+  return true;
 }
 
 export function deleteBlueprintFromLibrary(host: CapytorioBlueprintHost, id: string): boolean {
@@ -264,12 +401,10 @@ export function rotateBlueprintEntries90(
     let ncx: number;
     let ncz: number;
     if (ccw) {
-      // 90 deg CCW in Capytorio (+X East, +Z South): (cx, cz) -> (cz, -cx)
       ncx = cz;
       ncz = -cx;
       e.dir = ((e.dir + 3) & 3) as CapytorioDirection;
     } else {
-      // 90 deg CW in Capytorio (+X East, +Z South): (cx, cz) -> (-cz, cx)
       ncx = -cz;
       ncz = cx;
       e.dir = ((e.dir + 1) & 3) as CapytorioDirection;
@@ -509,25 +644,83 @@ export function evaluateBlueprintPlacementAt(
   return results;
 }
 
+function wireColorForConnector(conn: FactorioWireConnectorId): CircuitWireColor {
+  if (conn === 5 || conn === 6) return 'copper';
+  if (conn === 2 || conn === 4) return 'green';
+  return 'red';
+}
+
 export function pasteBlueprintAt(
   host: CapytorioBlueprintHost,
-  originGx: number,
-  originGz: number
+  rawOriginGx: number,
+  rawOriginGz: number
 ): { placedCount: number; skippedCount: number; updatedRecipesCount: number } {
-  if (!host.clipboard || host.clipboard.entries.length === 0) {
+  const clip = host.clipboard;
+  if (
+    !clip ||
+    (clip.entries.length === 0 &&
+      (!clip.rails || clip.rails.length === 0) &&
+      (!clip.tiles || clip.tiles.length === 0))
+  ) {
     return { placedCount: 0, skippedCount: 0, updatedRecipesCount: 0 };
   }
-  const entries = host.clipboard.entries;
-  const wasCut = host.clipboard.mode === 'cut';
+
+  // Honor absolute grid snapping when configured on the blueprint
+  let originGx = rawOriginGx;
+  let originGz = rawOriginGz;
+  if (clip.snapToGrid && clip.snapToGrid.absolute && clip.snapToGrid.x > 0 && clip.snapToGrid.y > 0) {
+    const ox = clip.snapToGrid.offsetX ?? 0;
+    const oz = clip.snapToGrid.offsetY ?? 0;
+    originGx = Math.round((rawOriginGx - ox) / clip.snapToGrid.x) * clip.snapToGrid.x + ox;
+    originGz = Math.round((rawOriginGz - oz) / clip.snapToGrid.y) * clip.snapToGrid.y + oz;
+  }
+
+  const entries = clip.entries;
+  const wasCut = clip.mode === 'cut';
   let placedCount = 0;
   let skippedCount = 0;
   let updatedRecipesCount = 0;
   const remainingEntries: CapytorioBlueprintEntry[] = [];
   const remainingCutSnapshots: CapytorioMachineUndoSnapshot[] = [];
+  const placedMachineByEntryIndex = new Map<number, CapytorioMachine>();
 
   host.beginHistoryBatch('Paste blueprint');
+
+  // 1. Place foundation/surface tiles first so buildings placed above them succeed
+  if (clip.tiles && clip.tiles.length > 0 && host.placeBlueprintTile) {
+    for (let ti = 0; ti < clip.tiles.length; ti++) {
+      const t = clip.tiles[ti];
+      if (host.placeBlueprintTile(originGx + t.dx, originGz + t.dz, t.name)) {
+        placedCount++;
+      }
+    }
+  }
+
+  // 2. Commit 16-direction & elevated rail entries into CapytorioRailNetwork ghosts
+  const railManagedKeys = new Set<string>();
+  if (clip.rails && clip.rails.length > 0 && host.placeBlueprintRails) {
+    const addedRails = host.placeBlueprintRails(originGx, originGz, clip.rails);
+    placedCount += addedRails;
+    for (let ri = 0; ri < clip.rails.length; ri++) {
+      const r = clip.rails[ri];
+      const toolId = r.kind === 'rail_ramp' ? 'rail_ramp' : r.kind === 'rail_support' ? 'rail_support' : 'rail';
+      if (!r.elevated) {
+        railManagedKeys.add(`${toolId}:${r.dx},${r.dz}`);
+      }
+    }
+  }
+
+  // 3. Place buildings, apply full configs & modules, and record placed machine references
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
+    if (
+      railManagedKeys.size > 0 &&
+      (entry.toolId === 'rail' || entry.toolId === 'rail_ramp' || entry.toolId === 'rail_support') &&
+      railManagedKeys.has(`${entry.toolId}:${entry.dx},${entry.dz}`)
+    ) {
+      continue;
+    }
+
     const gx = originGx + entry.dx;
     const gz = originGz + entry.dz;
     const key = tileKey(gx, gz);
@@ -538,6 +731,7 @@ export function pasteBlueprintAt(
       existing && host.canFastReplaceChestAt?.(gx, gz, entry.toolId)
     );
     if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
+      placedMachineByEntryIndex.set(i, existing);
       if (
         !wasCut &&
         existing.type === 'assembler' &&
@@ -572,12 +766,16 @@ export function pasteBlueprintAt(
     );
     if (placed.ok && placed.machine) {
       placedCount++;
+      placedMachineByEntryIndex.set(i, placed.machine);
       if (entry.baseType === 'assembler' && entry.recipeId) {
         host.setAssemblerRecipeAt(gx, gz, entry.recipeId);
       }
       host.applyConfigSnapshotToMachine(placed.machine, entry);
       if (entry.modules && entry.modules.length > 0) {
         host.reinstallModulesFromPocket?.(placed.machine, entry.modules);
+      }
+      if (entry.toolId === 'train_stop' && (entry.stationName || entry.stationLimit !== undefined || entry.stationColor)) {
+        host.configureTrainStopAt?.(gx, gz, entry.stationName, entry.stationLimit, entry.stationColor);
       }
     } else {
       skippedCount++;
@@ -589,6 +787,36 @@ export function pasteBlueprintAt(
       }
     }
   }
+
+  // 4. Restore red, green, and copper wire topology (`blueprint.wires`)
+  if (clip.wires && clip.wires.length > 0 && host.connectBlueprintWire) {
+    for (let wi = 0; wi < clip.wires.length; wi++) {
+      const w = clip.wires[wi];
+      const mA = placedMachineByEntryIndex.get(w.fromIndex);
+      const mB = placedMachineByEntryIndex.get(w.toIndex);
+      if (!mA || !mB) continue;
+      const color = wireColorForConnector(w.fromConnector);
+      host.connectBlueprintWire(mA.id, mB.id, color, w.fromConnector, w.toConnector);
+    }
+  }
+
+  // 5. Restore train schedules & groups (`blueprint.schedules`)
+  if (clip.schedules && clip.schedules.length > 0 && host.applyBlueprintTrainSchedule) {
+    for (let si = 0; si < clip.schedules.length; si++) {
+      const sch = clip.schedules[si];
+      for (let li = 0; li < sch.locomotiveIndices.length; li++) {
+        const entry = entries[sch.locomotiveIndices[li]];
+        if (!entry) continue;
+        host.applyBlueprintTrainSchedule(
+          originGx + entry.dx,
+          originGz + entry.dz,
+          sch.schedule,
+          sch.groupName
+        );
+      }
+    }
+  }
+
   const totalApplied = placedCount + updatedRecipesCount;
   host.commitHistoryBatch(`Paste ${totalApplied} building${totalApplied === 1 ? '' : 's'}`);
 
@@ -604,7 +832,7 @@ export function pasteBlueprintAt(
       host.undoCutSnapshot.length = 0;
     } else if (totalApplied > 0 && remainingEntries.length > 0) {
       host.clipboard = {
-        ...host.clipboard,
+        ...clip,
         entries: remainingEntries,
         canUndoCut: remainingCutSnapshots.length > 0,
       };
@@ -636,15 +864,18 @@ export async function importFactorioBlueprintStringIntoHost(
       createdAt: now + i,
       width: bp.width,
       height: bp.height,
-      entries: bp.entries.map((e) => ({
-        ...e,
-        inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-      })),
+      entries: bp.entries.map(cloneBlueprintEntry),
+      ...(bp.rails ? { rails: bp.rails.map((r) => ({ ...r })) } : {}),
+      ...(bp.wires ? { wires: bp.wires.map((w) => ({ ...w })) } : {}),
+      ...(bp.tiles ? { tiles: bp.tiles.map((t) => ({ ...t })) } : {}),
+      ...(bp.schedules ? { schedules: bp.schedules.map(cloneScheduleEntry) } : {}),
+      ...(bp.snapToGrid ? { snapToGrid: { ...bp.snapToGrid } } : {}),
+      ...(bp.parameters ? { parameters: bp.parameters.map((p) => ({ ...p })) } : {}),
+      ...(bp.bookPath ? { bookPath: [...bp.bookPath] } : {}),
     };
     added.push(saved);
   }
 
-  // Prepend imported blueprints in book order so index 0 appears first in library
   host.blueprintLibrary.unshift(...added);
   if (host.blueprintLibrary.length > MAX_CAPYTORIO_BLUEPRINT_LIBRARY) {
     host.blueprintLibrary.length = MAX_CAPYTORIO_BLUEPRINT_LIBRARY;
@@ -675,7 +906,12 @@ export async function exportBlueprintToFactorioStringFromHost(
     host.blueprintLibrary.find((b) => b.id === id) ??
     host.presetBlueprints.find((b) => b.id === id) ??
     null;
-  if (!bp || bp.entries.length === 0) {
+  if (
+    !bp ||
+    (bp.entries.length === 0 &&
+      (!bp.rails || bp.rails.length === 0) &&
+      (!bp.tiles || bp.tiles.length === 0))
+  ) {
     return {
       ok: false,
       label: '',
@@ -687,12 +923,19 @@ export async function exportBlueprintToFactorioStringFromHost(
   const encoded = await encodeFactorioBlueprintString({
     label: bp.label,
     entries: bp.entries,
+    rails: bp.rails,
+    wires: bp.wires,
+    tiles: bp.tiles,
+    schedules: bp.schedules,
+    snapToGrid: bp.snapToGrid,
+    parameters: bp.parameters,
+    bookPath: bp.bookPath,
   });
   return {
     ok: true,
     label: bp.label,
     encoded,
-    entityCount: bp.entries.length,
+    entityCount: bp.entries.length + (bp.rails?.length ?? 0),
   };
 }
 
@@ -707,7 +950,8 @@ export async function exportFactoryToFactorioStringFromHost(
   error?: string;
 }> {
   const allMachines = Array.from(host.machines.values());
-  if (allMachines.length === 0) {
+  const rawRailsProbe = host.getFactoryBlueprintRails?.(0, 0) ?? [];
+  if (allMachines.length === 0 && rawRailsProbe.length === 0) {
     return {
       ok: false,
       label,
@@ -717,36 +961,117 @@ export async function exportFactoryToFactorioStringFromHost(
     };
   }
 
-  let minGx = allMachines[0].gx;
-  let minGz = allMachines[0].gz;
-  for (let i = 1; i < allMachines.length; i++) {
+  let minGx = Infinity;
+  let minGz = Infinity;
+  for (let i = 0; i < allMachines.length; i++) {
     if (allMachines[i].gx < minGx) minGx = allMachines[i].gx;
     if (allMachines[i].gz < minGz) minGz = allMachines[i].gz;
   }
+  for (let i = 0; i < rawRailsProbe.length; i++) {
+    if (rawRailsProbe[i].dx < minGx) minGx = rawRailsProbe[i].dx;
+    if (rawRailsProbe[i].dz < minGz) minGz = rawRailsProbe[i].dz;
+  }
+  if (!Number.isFinite(minGx)) minGx = 0;
+  if (!Number.isFinite(minGz)) minGz = 0;
 
-  const entries: CapytorioBlueprintEntry[] = allMachines.map((m) => ({
-    dx: m.gx - minGx,
-    dz: m.gz - minGz,
-    toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
-    baseType: m.type,
-    dir: m.dir,
-    flipped: m.flipped ? true : undefined,
-    recipeId: m.recipeId,
-    splitterInputPriority: m.splitterInputPriority,
-    splitterOutputPriority: m.splitterOutputPriority,
-    splitterFilterItem: m.splitterFilterItem,
-    inserterFilterMode: m.inserterFilterMode,
-    inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
-    inserterStackLimit: m.inserterStackLimit,
-    chestSlotLimit: m.chestSlotLimit,
-  }));
+  const entryIndexByMachineId = new Map<number, number>();
+  const entries: CapytorioBlueprintEntry[] = allMachines.map((m, idx) => {
+    entryIndexByMachineId.set(m.id, idx);
+    return {
+      dx: m.gx - minGx,
+      dz: m.gz - minGz,
+      toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
+      baseType: m.type,
+      dir: m.dir,
+      flipped: m.flipped ? true : undefined,
+      quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
+      recipeId: m.recipeId,
+      recipeQuality: m.recipeQuality && m.recipeQuality !== 'normal' ? m.recipeQuality : undefined,
+      splitterInputPriority: m.splitterInputPriority,
+      splitterOutputPriority: m.splitterOutputPriority,
+      splitterFilterItem: m.splitterFilterItem,
+      inserterFilterMode: m.inserterFilterMode,
+      inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
+      inserterStackLimit: m.inserterStackLimit,
+      chestSlotLimit: m.chestSlotLimit,
+      modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
+      constantConfig: m.constantConfig
+        ? {
+            enabled: m.constantConfig.enabled,
+            signals: m.constantConfig.signals.map((s) => ({ ...s })),
+          }
+        : undefined,
+      arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
+      deciderConfig: m.deciderConfig
+        ? {
+            conditions: m.deciderConfig.conditions.map((c) => ({ ...c })),
+            outputs: m.deciderConfig.outputs.map((o) => ({ ...o })),
+          }
+        : undefined,
+      selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
+      circuitBehavior: m.circuitBehavior
+        ? {
+            ...m.circuitBehavior,
+            condition: m.circuitBehavior.condition ? { ...m.circuitBehavior.condition } : undefined,
+          }
+        : undefined,
+      logisticConfig: m.logisticConfig
+        ? {
+            ...m.logisticConfig,
+            requests: m.logisticConfig.requests
+              ? m.logisticConfig.requests.map((r) => ({ ...r }))
+              : undefined,
+          }
+        : undefined,
+      speakerConfig: m.speakerConfig ? { ...m.speakerConfig } : undefined,
+      displayPanelConfig: m.displayPanelConfig
+        ? {
+            ...m.displayPanelConfig,
+            rules: m.displayPanelConfig.rules
+              ? m.displayPanelConfig.rules.map((r) => ({
+                  ...r,
+                  condition: { ...r.condition },
+                }))
+              : undefined,
+          }
+        : undefined,
+      powerSwitchClosed: m.variantItemId === 'power_switch' ? m.powerSwitchClosed : undefined,
+    };
+  });
 
-  const encoded = await encodeFactorioBlueprintString({ label, entries });
+  // Export live circuit & copper wire links
+  const wires: CapytorioBlueprintWireEntry[] = [];
+  const rawWires = host.getAllCircuitWires?.() ?? [];
+  for (let i = 0; i < rawWires.length; i++) {
+    const w = rawWires[i];
+    const fromIndex = entryIndexByMachineId.get(w.machineIdA);
+    const toIndex = entryIndexByMachineId.get(w.machineIdB);
+    if (fromIndex === undefined || toIndex === undefined) continue;
+    const defaultConn: FactorioWireConnectorId =
+      w.color === 'copper' ? 5 : w.color === 'green' ? 2 : 1;
+    wires.push({
+      fromIndex,
+      fromConnector: w.connectorA ?? defaultConn,
+      toIndex,
+      toConnector: w.connectorB ?? defaultConn,
+    });
+  }
+
+  const rails = host.getFactoryBlueprintRails?.(minGx, minGz) ?? [];
+  const schedules = host.getFactoryBlueprintSchedules?.(entryIndexByMachineId) ?? [];
+
+  const encoded = await encodeFactorioBlueprintString({
+    label,
+    entries,
+    ...(rails.length > 0 ? { rails } : {}),
+    ...(wires.length > 0 ? { wires } : {}),
+    ...(schedules.length > 0 ? { schedules } : {}),
+  });
   return {
     ok: true,
     label,
     encoded,
-    entityCount: entries.length,
+    entityCount: entries.length + rails.length,
   };
 }
 
@@ -774,7 +1099,7 @@ export async function exportBlueprintLibraryAsFactorioBookStringFromHost(
     };
   }
   const encoded = await encodeFactorioBlueprintBookString(source, bookLabel);
-  const entityCount = source.reduce((acc, bp) => acc + bp.entries.length, 0);
+  const entityCount = source.reduce((acc, bp) => acc + bp.entries.length + (bp.rails?.length ?? 0), 0);
   return {
     ok: true,
     label: bookLabel,

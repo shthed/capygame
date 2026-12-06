@@ -1431,6 +1431,7 @@ export const CapyGameView: React.FC = () => {
     | 'onFlipBlueprintV'
     | 'onActivateLastBlueprint'
     | 'onSelectBlueprint'
+    | 'onApplyBlueprintParameters'
     | 'onDeleteBlueprint'
     | 'onClearBlueprintLibrary'
     | 'onBuildSampleStarterMall'
@@ -1766,6 +1767,11 @@ export const CapyGameView: React.FC = () => {
         const picked = managerRef.current?.selectCapytorioBlueprint(id);
         if (picked) {
           showToast(`Loaded "${picked.label}" (${picked.entries.length}) — click to place`);
+        }
+      },
+      onApplyBlueprintParameters: (values) => {
+        if (managerRef.current?.applyCapytorioBlueprintParameters(values)) {
+          showToast('Applied blueprint parameters — click to place');
         }
       },
       onDeleteBlueprint: (id) => {

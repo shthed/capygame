@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.80.0';
+      : '1.81.0';
   } catch {
-    return '1.80.0';
+    return '1.81.0';
   }
 })();
 
@@ -114,10 +114,22 @@ export default defineConfig(({ command }) => {
             return 'worker-capytorio-mapgen';
           }
           if (
+            norm.includes('/src/capygame/engine/FactorioBlueprintCodec') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioBlueprintService')
+          ) {
+            return 'worker-capytorio-blueprints';
+          }
+          if (
             norm.includes('/src/capygame/engine/CapytorioData') ||
             norm.includes('/src/capygame/engine/capytorio/CapytorioLuaCatalog')
           ) {
             return 'worker-capytorio-catalog';
+          }
+          if (
+            norm.includes('/src/capygame/engine/CapytorioFactoryEngine') ||
+            norm.includes('/src/capygame/engine/capytorio/CapytorioSerializer')
+          ) {
+            return 'worker-capytorio-sim';
           }
           return undefined;
         },
@@ -326,8 +338,14 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-planet-aquilo';
             }
             if (
-              norm.includes('/src/capygame/engine/Capytorio') ||
               norm.includes('/src/capygame/engine/FactorioBlueprintCodec.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioBlueprintService.ts') ||
+              norm.includes('/src/capygame/components/capytorio/CapytorioBlueprintParamModal.tsx')
+            ) {
+              return 'feature-capytorio-blueprints';
+            }
+            if (
+              norm.includes('/src/capygame/engine/Capytorio') ||
               norm.includes('/src/capygame/engine/capytorio/')
             ) {
               return 'feature-capytorio-sim';

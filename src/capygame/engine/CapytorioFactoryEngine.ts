@@ -32,6 +32,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
   TECH_BY_ID,
+  resolveCapytorioEntityAlias,
   canChestAcceptItem,
   canMachineCraftRecipe,
   computeEffectiveChestItemCapacity,
@@ -126,10 +127,33 @@ import {
   type DeciderCombinatorConfig,
   type DisplayPanelConfig,
   type EntityCircuitBehavior,
+  type FactorioWireConnectorId,
   type SelectorCombinatorConfig,
   type SpeakerAlertEvent,
   type SpeakerConfig,
 } from './capytorio/CapytorioCircuitNetwork';
+import type {
+  CapytorioBlueprintBookTreeNode,
+  CapytorioBlueprintLogisticSectionMeta,
+  CapytorioBlueprintParameterSpec,
+  CapytorioBlueprintRailEntry,
+  CapytorioBlueprintScheduleEntry,
+  CapytorioBlueprintSnapToGrid,
+  CapytorioBlueprintTileEntry,
+  CapytorioBlueprintWireEntry,
+  FactorioRgbaColor,
+} from './capytorio/CapytorioBlueprintContracts';
+export type {
+  CapytorioBlueprintBookTreeNode,
+  CapytorioBlueprintLogisticSectionMeta,
+  CapytorioBlueprintParameterSpec,
+  CapytorioBlueprintRailEntry,
+  CapytorioBlueprintScheduleEntry,
+  CapytorioBlueprintSnapToGrid,
+  CapytorioBlueprintTileEntry,
+  CapytorioBlueprintWireEntry,
+  FactorioRgbaColor,
+};
 import type {
   CapytorioCargoExtractResult,
   CapytorioFluidTransferResult,
@@ -304,6 +328,7 @@ import {
 } from './capytorio/CapytorioLogisticsMath';
 export { canCapytorioToolFlip };
 import {
+  applyBlueprintParametersToClipboardInHost,
   buildBlueprintLabel as buildBlueprintLabelPure,
   computeBlueprintBounds as computeBlueprintBoundsPure,
   deleteBlueprintFromLibrary as deleteBlueprintFromLibraryInHost,
@@ -433,13 +458,14 @@ export interface CapytorioPlaceableSpec {
 }
 
 export function resolveCapytorioPlaceableSpec(toolId: string): CapytorioPlaceableSpec | null {
+  const aliasedToolId = resolveCapytorioEntityAlias(toolId);
   const canonicalId = Object.prototype.hasOwnProperty.call(
     CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
-    toolId
+    aliasedToolId
   )
-    ? toolId
-    : Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, toolId)
-      ? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[toolId as CapytorioMachineType]
+    ? aliasedToolId
+    : Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, aliasedToolId)
+      ? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[aliasedToolId as CapytorioMachineType]
       : null;
   if (!canonicalId) return null;
   const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[canonicalId];
@@ -1022,23 +1048,36 @@ export interface CapytorioBlueprintEntry {
   baseType: CapytorioMachineType;
   dir: CapytorioDirection;
   flipped?: boolean;
+  quality?: CapytorioQualityId;
+  tunnelType?: 'input' | 'output';
   recipeId?: CapytorioRecipeId;
   recipeQuality?: CapytorioQualityId;
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
+  filterQuality?: CapytorioQualityId;
   inserterFilterMode?: CapytorioInserterFilterMode;
   inserterFilters?: CapytorioItemId[];
+  inserterFilterQualities?: Array<CapytorioQualityId | undefined>;
   inserterStackLimit?: number | null;
   chestSlotLimit?: number | null;
   manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
+  moduleQualities?: Array<CapytorioQualityId | undefined>;
   constantConfig?: ConstantCombinatorConfig;
   arithmeticConfig?: ArithmeticCombinatorConfig;
   deciderConfig?: DeciderCombinatorConfig;
   selectorConfig?: SelectorCombinatorConfig;
   circuitBehavior?: EntityCircuitBehavior;
   logisticConfig?: LogisticChestConfig;
+  speakerConfig?: SpeakerConfig;
+  displayPanelConfig?: DisplayPanelConfig;
+  powerSwitchClosed?: boolean;
+  lampColorMode?: number;
+  stationName?: string;
+  stationLimit?: number;
+  stationColor?: FactorioRgbaColor;
+  logisticSectionsMeta?: CapytorioBlueprintLogisticSectionMeta[];
 }
 
 export interface CapytorioSavedBlueprint {
@@ -1049,6 +1088,14 @@ export interface CapytorioSavedBlueprint {
   width: number;
   height: number;
   entries: CapytorioBlueprintEntry[];
+  rails?: CapytorioBlueprintRailEntry[];
+  wires?: CapytorioBlueprintWireEntry[];
+  tiles?: CapytorioBlueprintTileEntry[];
+  schedules?: CapytorioBlueprintScheduleEntry[];
+  snapToGrid?: CapytorioBlueprintSnapToGrid;
+  parameters?: CapytorioBlueprintParameterSpec[];
+  /** Preserves nested `blueprint_book` folder path segments on import/export round-trip. */
+  bookPath?: string[];
 }
 
 export interface CapytorioBlueprintClipboard {
@@ -1057,6 +1104,12 @@ export interface CapytorioBlueprintClipboard {
   canUndoCut: boolean;
   blueprintId?: string | null;
   label?: string;
+  rails?: CapytorioBlueprintRailEntry[];
+  wires?: CapytorioBlueprintWireEntry[];
+  tiles?: CapytorioBlueprintTileEntry[];
+  schedules?: CapytorioBlueprintScheduleEntry[];
+  snapToGrid?: CapytorioBlueprintSnapToGrid;
+  parameters?: CapytorioBlueprintParameterSpec[];
 }
 
 export interface CapytorioBlueprintPlacementCheck {
@@ -1210,6 +1263,7 @@ export interface CapytorioUiSnapshot {
     hasRememberedSelection: boolean;
     pasteAnchor: { gx: number; gz: number } | null;
     deconstructFilters: CapytorioDeconstructFilters;
+    pendingParameters?: CapytorioBlueprintParameterSpec[];
   };
   history: {
     canUndo: boolean;
@@ -2218,6 +2272,206 @@ export class CapytorioFactoryEngine {
       setAssemblerRecipeAt: (gx, gz, recipeId) => this.setAssemblerRecipeAt(gx, gz, recipeId),
       applyConfigSnapshotToMachine: (m, src) => this.applyConfigSnapshotToMachine(m, src),
       reinstallModulesFromPocket: (m, modules) => this.reinstallModulesFromPocket(m, modules),
+      connectBlueprintWire: (idA, idB, color, connA, connB) => {
+        const ok = this.circuitNetwork.connectWire(idA, idB, color, connA, connB);
+        if (ok) {
+          this.topologyRevision++;
+          if (color === 'copper') {
+            this.electricNetwork.markDirty();
+          }
+        }
+        return ok;
+      },
+      getAllCircuitWires: () => this.circuitNetwork.wires,
+      placeBlueprintRails: (originGx, originGz, rails) => {
+        if (!this.railNetwork || rails.length === 0) return 0;
+        const pieces: Array<{
+          gx: number;
+          gz: number;
+          dir16: number;
+          elevated: boolean;
+          kind: CapytorioRailSegmentKind;
+          curveEndDir16?: number;
+          railCost: number;
+        }> = [];
+        const ramps: Array<{ gx: number; gz: number; dir16: number }> = [];
+        const supports: Array<{ gx: number; gz: number }> = [];
+        for (let i = 0; i < rails.length; i++) {
+          const r = rails[i];
+          const gx = originGx + r.dx;
+          const gz = originGz + r.dz;
+          if (r.kind === 'rail_ramp') {
+            ramps.push({ gx, gz, dir16: r.dir16 });
+          } else if (r.kind === 'rail_support') {
+            supports.push({ gx, gz });
+          } else {
+            const kind = r.railKind ?? 'straight';
+            pieces.push({
+              gx,
+              gz,
+              dir16: r.dir16,
+              elevated: Boolean(r.elevated),
+              kind,
+              ...(r.curveEndDir16 !== undefined ? { curveEndDir16: r.curveEndDir16 } : {}),
+              railCost: this.railNetwork.getRailItemCostForKind(kind),
+            });
+          }
+        }
+        const added = this.railNetwork.commitPlannerPreviewAsGhosts({
+          valid: true,
+          pieces,
+          ramps,
+          supports,
+          missingItems: {},
+          requiredRails: pieces.reduce((acc, p) => acc + p.railCost, 0),
+          requiredRamps: ramps.length,
+          requiredSupports: supports.length,
+        });
+        if (added > 0) this.topologyRevision++;
+        return added;
+      },
+      getFactoryBlueprintRails: (minGx, minGz) => {
+        if (!this.railNetwork) return [];
+        const out: CapytorioBlueprintRailEntry[] = [];
+        const segs = this.railNetwork.getAllSegments();
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          out.push({
+            kind: 'rail',
+            dx: s.gx - minGx,
+            dz: s.gz - minGz,
+            dir16: s.dir16,
+            elevated: s.elevated || undefined,
+            railKind: s.kind,
+            ...(s.curveEndDir16 !== undefined ? { curveEndDir16: s.curveEndDir16 } : {}),
+          });
+        }
+        const ghostSegs = this.railNetwork.getAllGhostRails();
+        for (let i = 0; i < ghostSegs.length; i++) {
+          const g = ghostSegs[i];
+          out.push({
+            kind: 'rail',
+            dx: g.gx - minGx,
+            dz: g.gz - minGz,
+            dir16: g.dir16,
+            elevated: g.elevated || undefined,
+            railKind: g.kind,
+            ...(g.curveEndDir16 !== undefined ? { curveEndDir16: g.curveEndDir16 } : {}),
+          });
+        }
+        const ramps = this.railNetwork.getAllRamps();
+        for (let i = 0; i < ramps.length; i++) {
+          const r = ramps[i];
+          out.push({ kind: 'rail_ramp', dx: r.gx - minGx, dz: r.gz - minGz, dir16: r.dir16 });
+        }
+        const ghostRamps = this.railNetwork.getAllGhostRamps();
+        for (let i = 0; i < ghostRamps.length; i++) {
+          const r = ghostRamps[i];
+          out.push({ kind: 'rail_ramp', dx: r.gx - minGx, dz: r.gz - minGz, dir16: r.dir16 });
+        }
+        const supports = this.railNetwork.getAllSupports();
+        for (let i = 0; i < supports.length; i++) {
+          const s = supports[i];
+          out.push({ kind: 'rail_support', dx: s.gx - minGx, dz: s.gz - minGz, dir16: s.dir16 ?? 0 });
+        }
+        const ghostSupports = this.railNetwork.getAllGhostSupports();
+        for (let i = 0; i < ghostSupports.length; i++) {
+          const s = ghostSupports[i];
+          out.push({ kind: 'rail_support', dx: s.gx - minGx, dz: s.gz - minGz, dir16: 0 });
+        }
+        return out;
+      },
+      placeBlueprintTile: (gx, gz, tileName) => {
+        const normalized = tileName.trim().toLowerCase().replace(/-/g, '_');
+        if (normalized === 'space_platform_foundation' && this.surfaceId.startsWith('space_platform')) {
+          return this.placeMachine('space_platform_foundation', gx, gz, 0).ok;
+        }
+        if (
+          this.aquiloKernel &&
+          (normalized === 'ice_platform' ||
+            normalized === 'concrete' ||
+            normalized === 'refined_concrete' ||
+            normalized === 'foundation')
+        ) {
+          return this.placeMachine(normalized, gx, gz, 0).ok;
+        }
+        if (
+          this.glebaKernel &&
+          (normalized === 'artificial_yumako_soil' || normalized === 'artificial_jellynut_soil')
+        ) {
+          this.glebaKernel.setTileOverlay(gx, gz, normalized);
+          return true;
+        }
+        return false;
+      },
+      applyBlueprintTrainSchedule: (locoGx, locoGz, schedule, groupName) => {
+        if (!this.railNetwork) return false;
+        const train = this.railNetwork.findTrainAt(
+          locoGx * CAPYTORIO_TILE_SIZE,
+          locoGz * CAPYTORIO_TILE_SIZE,
+          4.5
+        );
+        if (!train) return false;
+        if (groupName) {
+          this.railNetwork.setTrainGroup(train.id, groupName);
+          this.railNetwork.updateGroupSchedule(groupName, schedule);
+        } else {
+          this.railNetwork.updateTrainSchedule(train.id, schedule);
+        }
+        return true;
+      },
+      configureTrainStopAt: (gx, gz, stationName, stationLimit, stationColor) => {
+        if (!this.railNetwork) return false;
+        const stop = this.railNetwork.getTrainStopAt(gx, gz);
+        if (!stop) return false;
+        let colorHex: number | undefined;
+        if (stationColor) {
+          const r = Math.max(0, Math.min(255, Math.round(stationColor.r <= 1 ? stationColor.r * 255 : stationColor.r)));
+          const g = Math.max(0, Math.min(255, Math.round(stationColor.g <= 1 ? stationColor.g * 255 : stationColor.g)));
+          const b = Math.max(0, Math.min(255, Math.round(stationColor.b <= 1 ? stationColor.b * 255 : stationColor.b)));
+          colorHex = (r << 16) | (g << 8) | b;
+        }
+        return this.railNetwork.setTrainStopConfig(stop.id, {
+          ...(stationName ? { name: stationName } : {}),
+          ...(typeof stationLimit === 'number' ? { trainLimit: stationLimit } : {}),
+          ...(colorHex !== undefined ? { colorHex } : {}),
+        });
+      },
+      getFactoryBlueprintSchedules: (entryIndexByMachineId) => {
+        if (!this.railNetwork) return [];
+        const out: CapytorioBlueprintScheduleEntry[] = [];
+        const trains = this.railNetwork.getAllTrains();
+        for (let i = 0; i < trains.length; i++) {
+          const t = trains[i];
+          if (t.schedule.stops.length === 0 && t.schedule.interrupts.length === 0 && !t.groupName) {
+            continue;
+          }
+          const locoIndices: number[] = [];
+          for (let c = 0; c < t.cars.length; c++) {
+            const car = t.cars[c];
+            if (car.kind !== 'locomotive') continue;
+            const idx = entryIndexByMachineId.get(car.id);
+            if (idx !== undefined) locoIndices.push(idx);
+          }
+          if (locoIndices.length === 0) continue;
+          out.push({
+            locomotiveIndices: locoIndices,
+            schedule: {
+              stops: t.schedule.stops.map((s) => ({
+                stationName: s.stationName,
+                waitConditions: s.waitConditions.map((wc) => ({ ...wc })),
+                ...(s.temporary ? { temporary: true } : {}),
+              })),
+              interrupts: t.schedule.interrupts.map((ir) => ({
+                ...ir,
+                waitConditions: ir.waitConditions.map((wc) => ({ ...wc })),
+              })),
+            },
+            ...(t.groupName ? { groupName: t.groupName } : {}),
+          });
+        }
+        return out;
+      },
     };
 
     this.serializerHost = {
@@ -6299,15 +6553,25 @@ export class CapytorioFactoryEngine {
     gzA: number,
     gxB: number,
     gzB: number,
-    color: CircuitWireColor
+    color: CircuitWireColor,
+    connectorA?: FactorioWireConnectorId,
+    connectorB?: FactorioWireConnectorId
   ): boolean {
     const a = this.getMachineAt(gxA, gzA);
     const b = this.getMachineAt(gxB, gzB);
-    if (!a || !b || a.id === b.id) return false;
+    if (!a || !b) return false;
+    if (a.id === b.id && (connectorA === undefined || connectorB === undefined || connectorA === connectorB)) {
+      return false;
+    }
     const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
     if (dist > 32) return false;
-    const ok = this.circuitNetwork.connectWire(a.id, b.id, color);
-    if (ok) this.topologyRevision++;
+    const ok = this.circuitNetwork.connectWire(a.id, b.id, color, connectorA, connectorB);
+    if (ok) {
+      this.topologyRevision++;
+      if (color === 'copper') {
+        this.electricNetwork.markDirty();
+      }
+    }
     return ok;
   }
 
@@ -6316,13 +6580,20 @@ export class CapytorioFactoryEngine {
     gzA: number,
     gxB: number,
     gzB: number,
-    color: CircuitWireColor
+    color: CircuitWireColor,
+    connectorA?: FactorioWireConnectorId,
+    connectorB?: FactorioWireConnectorId
   ): boolean {
     const a = this.getMachineAt(gxA, gzA);
     const b = this.getMachineAt(gxB, gzB);
     if (!a || !b) return false;
-    const ok = this.circuitNetwork.disconnectWire(a.id, b.id, color);
-    if (ok) this.topologyRevision++;
+    const ok = this.circuitNetwork.disconnectWire(a.id, b.id, color, connectorA, connectorB);
+    if (ok) {
+      this.topologyRevision++;
+      if (color === 'copper') {
+        this.electricNetwork.markDirty();
+      }
+    }
     return ok;
   }
 
@@ -8997,8 +9268,9 @@ export class CapytorioFactoryEngine {
   private applyConfigSnapshotToMachine(
     m: CapytorioMachine,
     snap: Pick<
-      CapytorioMachineUndoSnapshot,
+      CapytorioBlueprintEntry,
       | 'flipped'
+      | 'quality'
       | 'recipeId'
       | 'recipeQuality'
       | 'splitterInputPriority'
@@ -9015,17 +9287,23 @@ export class CapytorioFactoryEngine {
       | 'selectorConfig'
       | 'circuitBehavior'
       | 'logisticConfig'
+      | 'speakerConfig'
+      | 'displayPanelConfig'
+      | 'powerSwitchClosed'
     >
   ): void {
     const mToolId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     if (canCapytorioToolFlip(mToolId)) {
       m.flipped = snap.flipped ? true : undefined;
     }
+    if (snap.quality !== undefined) {
+      m.quality = normalizeCapytorioQuality(snap.quality);
+    }
     if (m.type === 'assembler' && snap.recipeId) {
       m.recipeId = snap.recipeId;
     }
     if (snap.recipeQuality !== undefined) {
-      m.recipeQuality = snap.recipeQuality;
+      m.recipeQuality = normalizeCapytorioQuality(snap.recipeQuality);
     }
     if (m.type === 'splitter') {
       m.splitterInputPriority = snap.splitterInputPriority ?? 'none';
@@ -9079,6 +9357,29 @@ export class CapytorioFactoryEngine {
         ...snap.circuitBehavior,
         condition: snap.circuitBehavior.condition ? { ...snap.circuitBehavior.condition } : undefined,
       };
+      circuitTouched = true;
+    }
+    if (snap.speakerConfig) {
+      m.speakerConfig = { ...snap.speakerConfig };
+      circuitTouched = true;
+    }
+    if (snap.displayPanelConfig) {
+      m.displayPanelConfig = {
+        ...snap.displayPanelConfig,
+        rules: snap.displayPanelConfig.rules
+          ? snap.displayPanelConfig.rules.map((r) => ({
+              ...r,
+              condition: { ...r.condition },
+            }))
+          : undefined,
+      };
+      m.activeDisplayIcon = snap.displayPanelConfig.iconItemId;
+      m.activeDisplayLabel = snap.displayPanelConfig.label;
+      circuitTouched = true;
+    }
+    if (snap.powerSwitchClosed !== undefined) {
+      m.powerSwitchClosed = snap.powerSwitchClosed;
+      this.electricNetwork.markDirty();
       circuitTouched = true;
     }
     if (circuitTouched) {
@@ -9612,6 +9913,10 @@ export class CapytorioFactoryEngine {
 
   public selectBlueprintFromLibrary(id: string): CapytorioSavedBlueprint | null {
     return selectBlueprintFromLibraryInHost(this.blueprintHost, id);
+  }
+
+  public applyClipboardBlueprintParameters(values: Readonly<Record<string, string>>): boolean {
+    return applyBlueprintParametersToClipboardInHost(this.blueprintHost, values);
   }
 
   public deleteBlueprintFromLibrary(id: string): boolean {
@@ -12336,7 +12641,8 @@ export class CapytorioFactoryEngine {
       genBonus,
       this.solarOutput01,
       this.getMachinePowerDemandMult,
-      this.ufoDockedOnLandingPad
+      this.ufoDockedOnLandingPad,
+      this.circuitNetwork.getCopperWireLinks()
     );
 
     this.powerSupplyMw = Math.round(this.electricNetwork.summarySupplyMw * 1000) / 1000;
@@ -16906,6 +17212,9 @@ export class CapytorioFactoryEngine {
           this.blueprintLibrary.length > 0,
         pasteAnchor: this.pasteAnchor ? { gx: this.pasteAnchor.gx, gz: this.pasteAnchor.gz } : null,
         deconstructFilters: { ...this.deconstructFilters },
+        ...(this.clipboard?.parameters && this.clipboard.parameters.length > 0
+          ? { pendingParameters: this.clipboard.parameters.map((p) => ({ ...p })) }
+          : {}),
       },
       history: {
         canUndo: this.undoStack.length > 0,

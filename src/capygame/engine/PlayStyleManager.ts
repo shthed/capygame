@@ -8729,6 +8729,12 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.selectCapytorioBlueprint(id) : null;
   }
 
+  public applyCapytorioBlueprintParameters(values: Record<string, string>): boolean {
+    return this.capytorioController
+      ? this.capytorioController.applyCapytorioBlueprintParameters(values)
+      : false;
+  }
+
   public deleteCapytorioBlueprint(id: string): boolean {
     return this.capytorioController ? this.capytorioController.deleteCapytorioBlueprint(id) : false;
   }

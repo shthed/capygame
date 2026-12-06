@@ -12,12 +12,25 @@ import {
   type CapytorioQualityId,
 } from './CapytorioQualitySystem';
 
-export type CircuitWireColor = 'red' | 'green';
+export type CircuitWireColor = 'red' | 'green' | 'copper';
+
+/**
+ * Factorio 2.0 `defines.wire_connector_id`:
+ * - 1: circuit_red (or combinator_input_red)
+ * - 2: circuit_green (or combinator_input_green)
+ * - 3: combinator_output_red
+ * - 4: combinator_output_green
+ * - 5: pole_copper / power_switch_left_copper
+ * - 6: power_switch_right_copper
+ */
+export type FactorioWireConnectorId = 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface CircuitWireLink {
   machineIdA: number;
   machineIdB: number;
   color: CircuitWireColor;
+  connectorA?: FactorioWireConnectorId;
+  connectorB?: FactorioWireConnectorId;
 }
 
 export type CircuitComparator = '=' | '!=' | '<' | '>' | '<=' | '>=';
@@ -209,6 +222,9 @@ export class CapytorioCircuitNetwork {
   public readonly wires: CircuitWireLink[] = [];
   private readonly redNetworkByMachine = new Map<number, number>();
   private readonly greenNetworkByMachine = new Map<number, number>();
+  private readonly redOutputNetworkByMachine = new Map<number, number>();
+  private readonly greenOutputNetworkByMachine = new Map<number, number>();
+  private readonly copperWireLinksScratch: CircuitWireLink[] = [];
 
   // Double-buffered per-network Int32 signal maps (networkId -> signalId -> int32)
   private readRed = new Map<number, Map<string, number>>();
@@ -286,21 +302,61 @@ export class CapytorioCircuitNetwork {
     };
   }
 
+  public getCopperWireLinks(): readonly CircuitWireLink[] {
+    this.copperWireLinksScratch.length = 0;
+    for (let i = 0; i < this.wires.length; i++) {
+      const w = this.wires[i];
+      if (w.color === 'copper') {
+        this.copperWireLinksScratch.push(w);
+      }
+    }
+    return this.copperWireLinksScratch;
+  }
+
   public connectWire(
     machineIdA: number,
     machineIdB: number,
-    color: CircuitWireColor
+    color: CircuitWireColor,
+    connectorA?: FactorioWireConnectorId,
+    connectorB?: FactorioWireConnectorId
   ): boolean {
-    if (machineIdA === machineIdB) return false;
-    const lo = Math.min(machineIdA, machineIdB);
-    const hi = Math.max(machineIdA, machineIdB);
-    for (let i = 0; i < this.wires.length; i++) {
-      const w = this.wires[i];
-      if (w.machineIdA === lo && w.machineIdB === hi && w.color === color) {
+    if (machineIdA === machineIdB) {
+      // Allow self-wiring ONLY across distinct combinator input/output terminals (e.g. 1-tick clock loop 3 -> 1)
+      if (
+        color === 'copper' ||
+        connectorA === undefined ||
+        connectorB === undefined ||
+        connectorA === connectorB
+      ) {
         return false;
       }
     }
-    this.wires.push({ machineIdA: lo, machineIdB: hi, color });
+    let lo = machineIdA;
+    let hi = machineIdB;
+    let connLo = connectorA;
+    let connHi = connectorB;
+    if (machineIdA > machineIdB || (machineIdA === machineIdB && (connectorA ?? 0) > (connectorB ?? 0))) {
+      lo = machineIdB;
+      hi = machineIdA;
+      connLo = connectorB;
+      connHi = connectorA;
+    }
+    for (let i = 0; i < this.wires.length; i++) {
+      const w = this.wires[i];
+      if (
+        w.machineIdA === lo &&
+        w.machineIdB === hi &&
+        w.color === color &&
+        w.connectorA === connLo &&
+        w.connectorB === connHi
+      ) {
+        return false;
+      }
+    }
+    const link: CircuitWireLink = { machineIdA: lo, machineIdB: hi, color };
+    if (connLo !== undefined) link.connectorA = connLo;
+    if (connHi !== undefined) link.connectorB = connHi;
+    this.wires.push(link);
     this.topologyDirty = true;
     return true;
   }
@@ -308,13 +364,27 @@ export class CapytorioCircuitNetwork {
   public disconnectWire(
     machineIdA: number,
     machineIdB: number,
-    color: CircuitWireColor
+    color: CircuitWireColor,
+    connectorA?: FactorioWireConnectorId,
+    connectorB?: FactorioWireConnectorId
   ): boolean {
-    const lo = Math.min(machineIdA, machineIdB);
-    const hi = Math.max(machineIdA, machineIdB);
+    let lo = machineIdA;
+    let hi = machineIdB;
+    let connLo = connectorA;
+    let connHi = connectorB;
+    if (machineIdA > machineIdB || (machineIdA === machineIdB && (connectorA ?? 0) > (connectorB ?? 0))) {
+      lo = machineIdB;
+      hi = machineIdA;
+      connLo = connectorB;
+      connHi = connectorA;
+    }
     for (let i = 0; i < this.wires.length; i++) {
       const w = this.wires[i];
-      if (w.machineIdA === lo && w.machineIdB === hi && w.color === color) {
+      const matchConn =
+        connectorA === undefined && connectorB === undefined
+          ? true
+          : w.connectorA === connLo && w.connectorB === connHi;
+      if (w.machineIdA === lo && w.machineIdB === hi && w.color === color && matchConn) {
         this.wires.splice(i, 1);
         this.topologyDirty = true;
         return true;
@@ -344,6 +414,8 @@ export class CapytorioCircuitNetwork {
     this.wires.length = 0;
     this.redNetworkByMachine.clear();
     this.greenNetworkByMachine.clear();
+    this.redOutputNetworkByMachine.clear();
+    this.greenOutputNetworkByMachine.clear();
     this.readRed.clear();
     this.writeRed.clear();
     this.readGreen.clear();
@@ -359,7 +431,14 @@ export class CapytorioCircuitNetwork {
   }
 
   public getNetworkIdForMachine(machineId: number, color: CircuitWireColor): number {
+    if (color === 'copper') return 0;
     return (color === 'red' ? this.redNetworkByMachine : this.greenNetworkByMachine).get(machineId) ?? 0;
+  }
+
+  public getOutputNetworkIdForMachine(machineId: number, color: 'red' | 'green'): number {
+    const outMap = color === 'red' ? this.redOutputNetworkByMachine : this.greenOutputNetworkByMachine;
+    const inMap = color === 'red' ? this.redNetworkByMachine : this.greenNetworkByMachine;
+    return outMap.get(machineId) ?? inMap.get(machineId) ?? 0;
   }
 
   public getSignalsForMachine(
@@ -409,7 +488,7 @@ export class CapytorioCircuitNetwork {
     outRecord: Record<string, number>,
     activeKeys: string[]
   ): void {
-    if (networkId <= 0) return;
+    if (networkId <= 0 || color === 'copper') return;
     const netMap = (color === 'red' ? this.readRed : this.readGreen).get(networkId);
     if (!netMap || netMap.size === 0) return;
     this.accumOutRecord = outRecord;
@@ -422,8 +501,35 @@ export class CapytorioCircuitNetwork {
   private rebuildTopology(machines: ReadonlyArray<CircuitMachineRef>): void {
     this.redNetworkByMachine.clear();
     this.greenNetworkByMachine.clear();
+    this.redOutputNetworkByMachine.clear();
+    this.greenOutputNetworkByMachine.clear();
 
-    const buildColor = (color: CircuitWireColor, outMap: Map<number, number>) => {
+    // Track which active combinators use explicit Factorio 2.0 input (1/2) vs output (3/4) terminals.
+    // Legacy connector-less links keep unified input/output terminals for 100% backward compatibility.
+    const splitTerminals = new Set<number>();
+    const activeCombinatorIds = new Set<number>();
+    for (let i = 0; i < machines.length; i++) {
+      const v = machines[i].variantItemId;
+      if (v === 'arithmetic_combinator' || v === 'decider_combinator' || v === 'selector_combinator') {
+        activeCombinatorIds.add(machines[i].id);
+      }
+    }
+    for (let i = 0; i < this.wires.length; i++) {
+      const w = this.wires[i];
+      if (w.color === 'copper') continue;
+      if ((w.connectorA === 3 || w.connectorA === 4) && activeCombinatorIds.has(w.machineIdA)) {
+        splitTerminals.add(w.machineIdA);
+      }
+      if ((w.connectorB === 3 || w.connectorB === 4) && activeCombinatorIds.has(w.machineIdB)) {
+        splitTerminals.add(w.machineIdB);
+      }
+    }
+
+    const buildColor = (
+      color: 'red' | 'green',
+      inMap: Map<number, number>,
+      outMap: Map<number, number>
+    ) => {
       const parent = new Map<number, number>();
       const find = (x: number): number => {
         let r = x;
@@ -445,23 +551,29 @@ export class CapytorioCircuitNetwork {
         const rb = find(b);
         if (ra !== rb) parent.set(rb, ra);
       };
+      // Encode node key: machineId * 2 + (isOutputTerminal ? 1 : 0)
+      const endpointKey = (machineId: number, connector: FactorioWireConnectorId | undefined): number => {
+        const isOut = splitTerminals.has(machineId) && (connector === 3 || connector === 4);
+        return machineId * 2 + (isOut ? 1 : 0);
+      };
 
       for (let i = 0; i < this.wires.length; i++) {
         const w = this.wires[i];
         if (w.color !== color) continue;
-        union(w.machineIdA, w.machineIdB);
+        union(endpointKey(w.machineIdA, w.connectorA), endpointKey(w.machineIdB, w.connectorB));
       }
 
       // Wireless Radar per-surface channel: connect all powered radars on the surface
-      let firstRadarId = -1;
+      let firstRadarKey = -1;
       for (let i = 0; i < machines.length; i++) {
         const m = machines[i];
         if (m.variantItemId === 'radar' && (m.powerSatisfaction01 ?? 1) > 0) {
-          if (firstRadarId < 0) {
-            firstRadarId = m.id;
-            if (!parent.has(m.id)) parent.set(m.id, m.id);
+          const rk = m.id * 2;
+          if (firstRadarKey < 0) {
+            firstRadarKey = rk;
+            if (!parent.has(rk)) parent.set(rk, rk);
           } else {
-            union(firstRadarId, m.id);
+            union(firstRadarKey, rk);
           }
         }
       }
@@ -469,19 +581,28 @@ export class CapytorioCircuitNetwork {
       // Assign dense network IDs (1..K)
       const rootToNetId = new Map<number, number>();
       let nextNetId = 1;
-      for (const id of parent.keys()) {
-        const r = find(id);
+      for (const nodeKey of parent.keys()) {
+        const r = find(nodeKey);
         let netId = rootToNetId.get(r);
         if (netId === undefined) {
           netId = nextNetId++;
           rootToNetId.set(r, netId);
         }
-        outMap.set(id, netId);
+        const isOut = (nodeKey & 1) === 1;
+        const machineId = Math.floor(nodeKey / 2);
+        if (isOut) {
+          outMap.set(machineId, netId);
+        } else {
+          inMap.set(machineId, netId);
+          if (!splitTerminals.has(machineId)) {
+            outMap.set(machineId, netId);
+          }
+        }
       }
     };
 
-    buildColor('red', this.redNetworkByMachine);
-    buildColor('green', this.greenNetworkByMachine);
+    buildColor('red', this.redNetworkByMachine, this.redOutputNetworkByMachine);
+    buildColor('green', this.greenNetworkByMachine, this.greenOutputNetworkByMachine);
     this.topologyDirty = false;
   }
 
@@ -503,10 +624,19 @@ export class CapytorioCircuitNetwork {
     else sigs.set(signalId, next);
   }
 
-  private emitFromMachine(machineId: number, signalId: string, count: number): void {
-    const redNet = this.redNetworkByMachine.get(machineId);
+  private emitFromMachine(
+    machineId: number,
+    signalId: string,
+    count: number,
+    useOutputTerminal: boolean = false
+  ): void {
+    const redNet = useOutputTerminal
+      ? this.redOutputNetworkByMachine.get(machineId)
+      : this.redNetworkByMachine.get(machineId);
     if (redNet) this.addSignalToNet(this.writeRed, redNet, signalId, count);
-    const greenNet = this.greenNetworkByMachine.get(machineId);
+    const greenNet = useOutputTerminal
+      ? this.greenOutputNetworkByMachine.get(machineId)
+      : this.greenNetworkByMachine.get(machineId);
     if (greenNet) this.addSignalToNet(this.writeGreen, greenNet, signalId, count);
   }
 
@@ -586,9 +716,11 @@ export class CapytorioCircuitNetwork {
     // 1. Publish sources onto write buffers
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      const hasWire =
+      const hasInputWire =
         this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
-      if (!hasWire) continue;
+      const hasOutputWire =
+        this.redOutputNetworkByMachine.has(m.id) || this.greenOutputNetworkByMachine.has(m.id);
+      if (!hasInputWire && !hasOutputWire) continue;
 
       if (m.variantItemId === 'constant_combinator') {
         const cfg = m.constantConfig;
@@ -596,16 +728,16 @@ export class CapytorioCircuitNetwork {
           for (let s = 0; s < cfg.signals.length; s++) {
             const sig = cfg.signals[s];
             if (sig.signal && sig.count !== 0) {
-              this.emitFromMachine(m.id, sig.signal, sig.count);
+              this.emitFromMachine(m.id, sig.signal, sig.count, false);
             }
           }
         }
       } else if (isCombinatorVariant(m.variantItemId)) {
-        // Emit previous tick's computed combinator output (1-tick latency)
+        // Emit previous tick's computed combinator output onto output terminals (1-tick latency)
         const lastOut = this.combinatorLastOutput.get(m.id);
         if (lastOut) {
           for (const [sigId, val] of lastOut) {
-            this.emitFromMachine(m.id, sigId, val);
+            this.emitFromMachine(m.id, sigId, val, true);
           }
         }
       }
@@ -645,9 +777,11 @@ export class CapytorioCircuitNetwork {
     // 2. Evaluate active combinators for next tick + entity control behaviors
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      const hasWire =
+      const hasInputWire =
         this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
-      if (!hasWire) {
+      const hasOutputWire =
+        this.redOutputNetworkByMachine.has(m.id) || this.greenOutputNetworkByMachine.has(m.id);
+      if (!hasInputWire && !(isCombinatorVariant(m.variantItemId) && hasOutputWire)) {
         this.resetUnwiredMachineState(m);
         continue;
       }

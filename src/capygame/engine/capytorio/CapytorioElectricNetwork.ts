@@ -322,9 +322,18 @@ export class CapytorioElectricNetwork {
 
   /**
    * Rebuilds electric pole nodes, copper wire edges, connected components, and machine coverage
-   * whenever poles or machines are added/removed.
+   * whenever poles or machines are added/removed. Honors explicit blueprint/manual copper wires
+   * (e.g., Factorio 2.0 connector 5/6 on Power switches) while keeping spatial auto-reach fallback.
    */
-  public rebuild(machines: readonly ElectricMachineRef[]): void {
+  public rebuild(
+    machines: readonly ElectricMachineRef[],
+    explicitCopperWires?: ReadonlyArray<{
+      machineIdA: number;
+      machineIdB: number;
+      connectorA?: number;
+      connectorB?: number;
+    }>
+  ): void {
     profCount('electric_rebuilds');
     this.dirty = false;
     this.revision++;
@@ -432,8 +441,10 @@ export class CapytorioElectricNetwork {
     const n = this.nodes.length;
     this.ufParent.length = n;
     this.wireAdj.length = n;
+    const nodeIdxById = new Map<number, number>();
     for (let i = 0; i < n; i++) {
       this.ufParent[i] = i;
+      nodeIdxById.set(this.nodes[i].nodeId, i);
       if (!this.wireAdj[i]) {
         this.wireAdj[i] = [];
       } else {
@@ -441,13 +452,52 @@ export class CapytorioElectricNetwork {
       }
     }
 
+    // 2b. Apply explicit Factorio 2.0 copper wires (connector 5/6 on poles and power switches)
+    const explicitSwitchNodes = new Set<number>();
+    if (explicitCopperWires && explicitCopperWires.length > 0) {
+      for (let w = 0; w < explicitCopperWires.length; w++) {
+        const link = explicitCopperWires[w];
+        const idxA = nodeIdxById.get(link.machineIdA);
+        const idxB = nodeIdxById.get(link.machineIdB);
+        if (idxA === undefined || idxB === undefined || idxA === idxB) continue;
+        const a = this.nodes[idxA];
+        const b = this.nodes[idxB];
+        if (a.isPowerSwitch) explicitSwitchNodes.add(idxA);
+        if (b.isPowerSwitch) explicitSwitchNodes.add(idxB);
+        const adjA = this.wireAdj[idxA];
+        const adjB = this.wireAdj[idxB];
+        if (adjA.includes(idxB)) continue;
+        adjA.push(idxB);
+        adjB.push(idxA);
+        const edgeConductive =
+          (!a.isPowerSwitch || a.powerSwitchClosed !== false) &&
+          (!b.isPowerSwitch || b.powerSwitchClosed !== false);
+        if (edgeConductive) {
+          this.ufUnion(idxA, idxB);
+        }
+        this.wires.push({
+          nodeAId: a.nodeId,
+          nodeBId: b.nodeId,
+          ax: a.cx,
+          az: a.cz,
+          ay: a.wireAnchorY,
+          bx: b.cx,
+          bz: b.cz,
+          by: b.wireAnchorY,
+          networkId: 0,
+        });
+      }
+    }
+
     // 3. Build clean Factorio-style copper wire edges (closest up to 5 wires, Gabriel triangle pruning)
     for (let i = 0; i < n; i++) {
       const a = this.nodes[i];
+      if (a.isPowerSwitch && explicitSwitchNodes.has(i)) continue;
       this.candidatesScratch.length = 0;
       for (let j = 0; j < n; j++) {
         if (i === j) continue;
         const b = this.nodes[j];
+        if (b.isPowerSwitch && explicitSwitchNodes.has(j)) continue;
         const maxReach =
           a.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
             ? a.maxWireDistance
@@ -471,6 +521,7 @@ export class CapytorioElectricNetwork {
         const b = this.nodes[j];
         const adjA = this.wireAdj[i];
         const adjB = this.wireAdj[j];
+        if (adjA.includes(j)) continue;
         const edgeConductive =
           (!a.isPowerSwitch || a.powerSwitchClosed !== false) &&
           (!b.isPowerSwitch || b.powerSwitchClosed !== false);
@@ -638,10 +689,16 @@ export class CapytorioElectricNetwork {
     genBonus: number = 1.0,
     solarOutput01: number = 1.0,
     machineDemandMultFn?: (m: ElectricMachineRef) => number,
-    ufoDockedOnLandingPad: boolean = true
+    ufoDockedOnLandingPad: boolean = true,
+    explicitCopperWires?: ReadonlyArray<{
+      machineIdA: number;
+      machineIdB: number;
+      connectorA?: number;
+      connectorB?: number;
+    }>
   ): void {
     if (this.dirty) {
-      this.rebuild(machines);
+      this.rebuild(machines, explicitCopperWires);
     }
     const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, Math.min(10, solarOutput01)) : 1;
     this.lastSolarOutput01 = safeSolar;

@@ -48,12 +48,10 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
   - Execute upstream `wube/factorio-data` (`core`, `base`, `elevated-rails`, `quality`, `space-age`) through Factorio's 3-stage prototype lifecycle (`data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`) with shims for `data:extend`, `require`, `defines`, `mods`, `util`, `table.deepcopy`, and `.cfg` locale parsing, keeping offline `public/data/capytorio/*.lua` packs as a zero-network fallback.
   - Compile `data.raw` noise expressions dynamically for live multi-planet mapgen and derive procedural 3D machine silhouettes, fluid/heat ports, and SVG icons directly from prototype metadata.
 
-### Milestone 7 (`P1`) -- Factorio 2.0 Blueprint Parity & Shattered Planet Intelligent Tutorial / Optimizer Agent
+### Milestone 7 (`P1`) -- Shattered Planet Intelligent Tutorial & Factory-Optimizer Agent
 
-**Target Lazy Chunks**: `FactorioBlueprintCodec.ts` and modular lazy stage chunks `feature-capytorio-tutorial-*` (each `<= 500 KB`).
+**Target Lazy Chunks**: Modular lazy stage chunks `feature-capytorio-tutorial-*` (each `<= 500 KB`).
 
-- **Full Factorio 2.0 Blueprint Import/Export**:
-  - Support Blueprint Books, 16-direction & elevated rails, ramps/supports, Space Platform foundations/hubs, parameterized blueprints, 2.0 multi-condition combinators, train schedules & interrupts, logistic request sections, modules, quality tags, and tile grids with lossless round-trip verification.
 - **Intelligent End-to-End Tutorial & Factory-Optimizer Agent**:
   - Compose data-driven stage planners on `CapytorioRecipeDagSolver.ts`, `CapytorioTutorialStampEngine.ts`, and `CapytorioTutorialRouters.ts` covering Oil/Blue/Purple/Yellow Science, Bots, Rail Outposts, Nuclear Power, Space Platforms, Vulcanus, Fulgora, Gleba, Aquilo, and the Promethium / Shattered Planet endgame, plus live bottleneck detection and automated factory upgrades.
 
