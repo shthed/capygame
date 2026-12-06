@@ -606,7 +606,7 @@ test('Fulgora catalog prototypes, authentic Electromagnetic science surface cond
   const emSci = RECIPE_BY_ID.get('electromagnetic_science_pack');
   assert.ok(emSci, 'electromagnetic_science_pack recipe must exist');
   assert.equal(emSci.status, 'live');
-  assert.equal(emSci.requiredTechId, 'electromagnetic_plant');
+  assert.equal(emSci.requiredTechId, 'electromagnetic_science_pack');
   assert.equal(canMachineCraftRecipe('electromagnetic_plant', emSci), true);
   assert.equal(canMachineCraftRecipe('assembling_machine_3', emSci), false);
   assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.fulgora), true);
@@ -616,15 +616,15 @@ test('Fulgora catalog prototypes, authentic Electromagnetic science surface cond
   assert.equal(TECH_BY_ID.get('recycling')?.status, 'live');
   assert.equal(TECH_BY_ID.get('electromagnetic_plant')?.status, 'live');
 
-  // Verify non-circular survival progression: recycling unlocks holmium_solution/holmium_plate
-  // before electromagnetic_plant's craft-fluid(holmium-solution) trigger, and teslagun/tesla_ammo
+  // Verify non-circular survival progression: holmium_processing unlocks holmium_solution/holmium_plate
+  // before electromagnetic_plant's craft-item(holmium-plate) trigger, and teslagun/tesla_ammo
   // plus Tier-1 modules are craftable in electromagnetic_plant!
   const holmiumSol = RECIPE_BY_ID.get('holmium_solution');
   assert.ok(holmiumSol && holmiumSol.status === 'live', 'holmium_solution must be live');
   assert.equal(
     holmiumSol.requiredTechId,
-    'recycling',
-    'holmium_solution must unlock under recycling so electromagnetic_plant trigger is never circular'
+    'holmium_processing',
+    'holmium_solution must unlock under holmium_processing so electromagnetic_plant trigger is never circular'
   );
   const teslaGun = RECIPE_BY_ID.get('teslagun');
   const teslaAmmo = RECIPE_BY_ID.get('tesla_ammo');

@@ -212,8 +212,8 @@ test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter P
   assert.equal(silo.siloState!.rocketPartsBuilt, 0);
   assert.equal(nauvis.getRocketLaunches(), 1);
   assert.ok(
-    nauvis.unlockedTechs.has('space_platform_thruster'),
-    'Founding a Space Platform must trigger build-entity on space_platform_hub and unlock space_platform_thruster'
+    nauvis.unlockedTechs.has('space_platform'),
+    'Founding a Space Platform must trigger create-space-platform on space_platform_hub and unlock space_platform'
   );
 
   // Advance launch -> resetting -> building cycle cleanly
@@ -507,16 +507,19 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
     'Empty-cost trigger tech space_platform must NEVER auto-complete without firing its trigger'
   );
 
-  // 2. Test all 6 canonical Factorio 2.1 research_trigger types deterministically
+  // 2. Test all 6 canonical Factorio 2.1.26 research_trigger types deterministically
   const unlocked = new Set<string>([
     'rocket_silo',
     'space_science_pack',
     'planet_discovery_vulcanus',
+    'electric_mining_drill',
     'foundry',
     'planet_discovery_fulgora',
     'recycling',
+    'holmium_processing',
     'planet_discovery_gleba',
     'biochamber',
+    'captivity',
   ]);
   const progress: Record<string, number> = {};
   const completedLog: string[] = [];
@@ -524,7 +527,18 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
     onTechCompleted: (techId) => completedLog.push(techId),
   };
 
-  // Custom send-item-to-orbit fixture appended to CAPYTORIO_ALL_TECHS
+  // Custom craft-fluid & send-item-to-orbit fixtures appended to CAPYTORIO_ALL_TECHS
+  const craftFluidTech: CapytorioTechSpec = {
+    id: 'test_craft_fluid_trigger',
+    name: 'Holmium Fluid Catalyst',
+    subtitle: 'Test craft-fluid trigger',
+    cost: {},
+    prerequisites: ['holmium_processing'],
+    effectSummary: 'Test craft-fluid trigger',
+    rewardDna: 10,
+    rewardCoins: 0,
+    researchTrigger: { type: 'craft-fluid', fluid: 'holmium_solution', count: 5 },
+  };
   const sendToOrbitTech: CapytorioTechSpec = {
     id: 'test_orbital_beacon_trigger',
     name: 'Orbital Beacon Telemetry',
@@ -536,29 +550,29 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
     rewardCoins: 0,
     researchTrigger: { type: 'send-item-to-orbit', item: 'radar', count: 2 },
   };
-  const catalog = [...CAPYTORIO_ALL_TECHS, sendToOrbitTech];
+  const catalog = [...CAPYTORIO_ALL_TECHS, craftFluidTech, sendToOrbitTech];
 
-  // (a) craft-item: space_platform requires craft-item rocket_silo x1
-  const r1 = triggerTechs.recordTriggerEvent({ type: 'craft-item', targetId: 'rocket_silo', count: 1 }, unlocked, progress, cb, catalog);
-  assert.ok(r1.some((u) => u.techId === 'space_platform'));
+  // (a) craft-item: big_mining_drill requires craft-item foundry x1
+  const r1 = triggerTechs.recordTriggerEvent({ type: 'craft-item', targetId: 'foundry', count: 1 }, unlocked, progress, cb, catalog);
+  assert.ok(r1.some((u) => u.techId === 'big_mining_drill'));
+  assert.ok(unlocked.has('big_mining_drill'));
+
+  // (b) build-entity / create-space-platform: space_platform unlocks via build-entity space_platform_hub
+  const r2 = triggerTechs.recordTriggerEvent({ type: 'build-entity', targetId: 'space_platform_hub' }, unlocked, progress, cb, catalog);
+  assert.ok(r2.some((u) => u.techId === 'space_platform'));
   assert.ok(unlocked.has('space_platform'));
 
-  // (b) build-entity: space_platform_thruster requires build-entity space_platform_hub (count omitted -> defaults to 1)
-  const r2 = triggerTechs.recordTriggerEvent({ type: 'build-entity', targetId: 'space_platform_hub' }, unlocked, progress, cb, catalog);
-  assert.ok(r2.some((u) => u.techId === 'space_platform_thruster'));
-  assert.ok(unlocked.has('space_platform_thruster'));
-
-  // (c) mine-entity: big_mining_drill requires mine-entity tungsten_ore
+  // (c) mine-entity: tungsten_carbide requires mine-entity big_volcanic_rock (aliased to tungsten_ore)
   const r3 = triggerTechs.recordTriggerEvent({ type: 'mine-entity', targetId: 'tungsten_ore', count: 1 }, unlocked, progress, cb, catalog);
-  assert.ok(r3.some((u) => u.techId === 'big_mining_drill'));
+  assert.ok(r3.some((u) => u.techId === 'tungsten_carbide'));
 
-  // (d) craft-fluid: electromagnetic_plant requires craft-fluid holmium_solution
+  // (d) craft-fluid: craft-fluid holmium_solution x5
   const r4 = triggerTechs.recordTriggerEvent({ type: 'craft-fluid', targetId: 'holmium_solution', count: 5 }, unlocked, progress, cb, catalog);
-  assert.ok(r4.some((u) => u.techId === 'electromagnetic_plant'));
+  assert.ok(r4.some((u) => u.techId === 'test_craft_fluid_trigger'));
 
-  // (e) capture-spawner: captive_biter_spawner requires capture-spawner sausage_dog_kennel
+  // (e) capture-spawner: biter_egg_handling requires capture-spawner (captivity prereq met)
   const r5 = triggerTechs.recordTriggerEvent({ type: 'capture-spawner', targetId: 'sausage_dog_kennel', count: 1 }, unlocked, progress, cb, catalog);
-  assert.ok(r5.some((u) => u.techId === 'captive_biter_spawner'));
+  assert.ok(r5.some((u) => u.techId === 'biter_egg_handling'));
 
   // (f) send-item-to-orbit: count = 2 accumulates progress before completing
   const r6a = triggerTechs.recordTriggerEvent({ type: 'send-item-to-orbit', targetId: 'radar', count: 1 }, unlocked, progress, cb, catalog);

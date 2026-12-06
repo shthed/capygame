@@ -2911,6 +2911,25 @@ export class CapytorioPlayController {
     return ok;
   }
 
+  public enqueueCapytorioTech(techId: CapytorioTechId): { ok: boolean; reason?: string } {
+    if (!this.host.capytorioEngine) return { ok: false, reason: 'Factory engine unavailable' };
+    const res = this.host.capytorioEngine.enqueueResearch(techId);
+    if (res.ok) {
+      AudioService.playCapytorioScienceFeed();
+      this.host.markCapytorioDirty();
+    }
+    return res;
+  }
+
+  public removeQueuedCapytorioTech(techId: CapytorioTechId): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.removeFromResearchQueue(techId);
+    if (ok) {
+      this.host.markCapytorioDirty();
+    }
+    return ok;
+  }
+
   public tryPickupBeltOrFloorTileWithFx(gx: number, gz: number): {
     total: number;
     source: 'belt' | 'floor' | null;

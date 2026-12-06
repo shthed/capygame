@@ -143,6 +143,21 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
+      file.includes('CapytorioTechModifiers') ||
+      file.includes('CapytorioTechDagLayout') ||
+      file.includes('CapytorioTechTreeDag') ||
+      file.includes('CapytorioTechDrawer') ||
+      file.includes('technologies-base.lua') ||
+      file.includes('technologies-space-age.lua')
+    ) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioTechTree275.test.ts',
+        'src/capygame/engine/capytorio/CapytorioCatalogSchema.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (
       file.includes('CapytorioSpace') ||
       file.includes('CapytorioOrbitalLogistics') ||
       file.includes('CapytorioTriggerTechs') ||
@@ -152,6 +167,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
+        'src/capygame/engine/capytorio/CapytorioTechTree275.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;

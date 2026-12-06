@@ -2245,6 +2245,8 @@ export interface CapytorioTechModifier {
   type: string;
   modifier: number;
   recipe?: CapytorioRecipeId;
+  ammoCategory?: string;
+  turretId?: string;
 }
 
 export interface CapytorioTechSpec {
@@ -2255,6 +2257,8 @@ export interface CapytorioTechSpec {
   prerequisites: CapytorioTechId[];
   effectSummary: string;
   repeatable?: boolean;
+  upgrade?: boolean;
+  maxLevel?: number | 'infinite';
   rewardDna: number;
   rewardCoins: number;
   status?: CapytorioCatalogStatus;

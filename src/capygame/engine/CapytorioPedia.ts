@@ -323,16 +323,11 @@ const CAPYTORIO_ORIGINAL_ENTRY_IDS = new Set<string>([
 
 const WIKI_TITLE_OVERRIDES: Record<string, string> = {
   fusion_plasma: 'Plasma',
-  'tech:modules_2': 'Module',
-  'tech:power_armor_equipment': 'Power armor (research)',
   'tech:captive_biter_spawner': 'Captive biter spawner (research)',
   'world:tree': 'Tree',
 };
 
-const FACTORIOPEDIA_TECH_SLUG_OVERRIDES: Record<string, string> = {
-  'tech:modules_2': 'speed-module-2',
-  'tech:power_armor_equipment': 'power-armor',
-};
+const FACTORIOPEDIA_TECH_SLUG_OVERRIDES: Record<string, string> = {};
 
 // Prototypes introduced in Factorio 2.1 that are absent from Factoriopedia Online's 2.0 data dump.
 const FACTORIOPEDIA_OMIT_IDS = new Set<string>(['landing_pad_unloading_bay']);
