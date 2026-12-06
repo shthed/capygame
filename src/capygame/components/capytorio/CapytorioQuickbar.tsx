@@ -121,6 +121,17 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
     if (clip.toolState === 'paste') {
       statusName = `Blueprint Paste (${clip.count})`;
       statusMeta = 'Position ghost · [Enter] Place · [R] Rotate';
+    } else if (clip.toolState === 'select_deconstruct') {
+      const f = clip.deconstructFilters;
+      const targets: string[] = [];
+      if (f?.buildings) targets.push('Buildings');
+      if (f?.trees) targets.push('Trees');
+      if (f?.groundItems) targets.push('Ground items');
+      statusName = 'Deconstruct Selection Tool';
+      statusMeta =
+        targets.length > 0
+          ? `Drag box or lasso to remove: ${targets.join(', ')}`
+          : 'Enable Buildings, Trees, or Ground items to deconstruct';
     } else if (clip.toolState === 'select_cut') {
       statusName = 'Cut Selection Tool';
       statusMeta = 'Drag box or lasso to cut buildings';
@@ -162,6 +173,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             {isClipboardActive ? (
               clip.toolState === 'paste' ? (
                 <ClipboardPaste className="w-3 h-3 shrink-0 text-[#7ce680]" />
+              ) : clip.toolState === 'select_deconstruct' ? (
+                <Trash2 className="w-3 h-3 shrink-0 text-[#f87171]" />
               ) : clip.toolState === 'select_cut' ? (
                 <Scissors className="w-3 h-3 shrink-0 text-[#f4b054]" />
               ) : (

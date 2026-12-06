@@ -17,6 +17,8 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Trash2,
+  Trees,
   Undo2,
   Wrench,
   X,
@@ -54,6 +56,7 @@ import {
   CAPYTORIO_DRILL_OUTPUT_CAP,
   resolveCapytorioPlaceableSpec,
   type CapytorioClipboardToolState,
+  type CapytorioDeconstructFilters,
   type CapytorioInserterFilterMode,
   type CapytorioSelectionShape,
   type CapytorioSplitterPriority,
@@ -104,11 +107,23 @@ const LazyCapytorioRemoteViewBar = React.lazy(() =>
     default: m.CapytorioRemoteViewBar,
   }))
 );
+const LazyCapytorioMapSearchPanel = React.lazy(() =>
+  import('./capytorio/CapytorioMapSearchPanel').then((m) => ({
+    default: m.CapytorioMapSearchPanel,
+  }))
+);
 const LazyCapytorioVictoryBanner = React.lazy(() =>
   import('./capytorio/CapytorioVictoryBanner').then((m) => ({
     default: m.CapytorioVictoryBanner,
   }))
 );
+import type {
+  CapytorioMapSearchCategory,
+  CapytorioMapSearchHighlight,
+  CapytorioMapSearchPin,
+  CapytorioMapSearchResponse,
+  CapytorioMapSearchResult,
+} from '../engine/capytorio/CapytorioMapSearch';
 import type {
   CapytorioTrainInterrupt,
   CapytorioTrainMode,
@@ -217,6 +232,7 @@ export interface CapytorioHudProps {
     error?: string;
   }>;
   onSetClipboardMode: (mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape) => void;
+  onSetDeconstructFilters?: (patch: Partial<CapytorioDeconstructFilters>) => void;
   onClearClipboard: () => void;
   onPlaceBlueprint: () => void;
   clipboardMoveMode?: boolean;
@@ -324,6 +340,20 @@ export interface CapytorioHudProps {
   onToggleRemoteView?: () => void;
   onOpenRemoteViewSurface?: (surfaceId: string) => void;
   onExitRemoteView?: () => void;
+  mapSearchOpen?: boolean;
+  onToggleMapSearch?: () => void;
+  onCloseMapSearch?: () => void;
+  onSearchMap?: (
+    query: string,
+    options?: {
+      category?: CapytorioMapSearchCategory;
+      scanRadiusTiles?: number;
+      maxResults?: number;
+    }
+  ) => CapytorioMapSearchResponse | null;
+  onFocusMapTile?: (gx: number, gz: number) => void;
+  onRefreshMapPins?: (pins: ReadonlyArray<CapytorioMapSearchPin>) => CapytorioMapSearchPin[];
+  onSetMapSearchHighlights?: (highlights: ReadonlyArray<CapytorioMapSearchHighlight>) => void;
   onLoadRocketSiloCargo?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onLaunchRocketSilo?: (gx: number, gz: number) => void;
   onSetRocketSiloAutoFulfill?: (gx: number, gz: number, enabled: boolean) => void;
@@ -526,6 +556,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onExportFactoryString,
   onExportBlueprintBookString,
   onSetClipboardMode,
+  onSetDeconstructFilters,
   onClearClipboard,
   onPlaceBlueprint,
   clipboardMoveMode = false,
@@ -598,6 +629,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onToggleRemoteView,
   onOpenRemoteViewSurface,
   onExitRemoteView,
+  mapSearchOpen = false,
+  onToggleMapSearch,
+  onCloseMapSearch,
+  onSearchMap,
+  onFocusMapTile,
+  onRefreshMapPins,
+  onSetMapSearchHighlights,
   onLoadRocketSiloCargo,
   onLaunchRocketSilo,
   onSetRocketSiloAutoFulfill,
@@ -606,6 +644,71 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetSpacePlatformDestination,
   showToast,
 }) => {
+  const activeSearchSurfaceId = snap.remoteView?.viewedSurfaceId ?? snap.surfaceId ?? 'nauvis';
+  const [mapPinsBySurface, setMapPinsBySurface] = useState<Record<string, CapytorioMapSearchPin[]>>({});
+  const activeSurfacePins = mapPinsBySurface[activeSearchSurfaceId] ?? [];
+  const activeSurfacePinCount = activeSurfacePins.length;
+
+  const handleToggleMapPin = (res: CapytorioMapSearchResult) => {
+    setMapPinsBySurface((prev) => {
+      const list = prev[activeSearchSurfaceId] ?? [];
+      const exists = list.some((p) => p.id === res.id);
+      const nextList = exists
+        ? list.filter((p) => p.id !== res.id)
+        : [
+            ...list.slice(-11),
+            {
+              id: res.id,
+              kind: res.kind,
+              title: res.title,
+              subtitle: res.subtitle,
+              itemId: res.itemId,
+              recipeId: res.recipeId,
+              resourceId: res.resourceId,
+              machineId: res.machineId,
+              gx: res.gx,
+              gz: res.gz,
+              radiusTiles: res.radiusTiles,
+              colorHex: res.colorHex,
+              remainingAmount: res.remainingAmount,
+              tileCount: res.tileCount,
+              minGx: res.minGx,
+              maxGx: res.maxGx,
+              minGz: res.minGz,
+              maxGz: res.maxGz,
+            },
+          ];
+      return { ...prev, [activeSearchSurfaceId]: nextList };
+    });
+  };
+
+  const handleRemoveMapPin = (pinId: string) => {
+    setMapPinsBySurface((prev) => {
+      const list = prev[activeSearchSurfaceId] ?? [];
+      return { ...prev, [activeSearchSurfaceId]: list.filter((p) => p.id !== pinId) };
+    });
+  };
+
+  // Live-update pinned resource counts (FFF-426) every 1.2s while any pin is active on this surface
+  useEffect(() => {
+    if (!onRefreshMapPins || activeSurfacePinCount === 0) return;
+    const timer = window.setInterval(() => {
+      setMapPinsBySurface((prev) => {
+        const list = prev[activeSearchSurfaceId];
+        if (!list || list.length === 0) return prev;
+        const refreshed = onRefreshMapPins(list);
+        return { ...prev, [activeSearchSurfaceId]: refreshed };
+      });
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [activeSearchSurfaceId, activeSurfacePinCount, onRefreshMapPins]);
+
+  // Clear 3D search highlights whenever neither search nor pins are active
+  useEffect(() => {
+    if (!mapSearchOpen && activeSurfacePinCount === 0) {
+      onSetMapSearchHighlights?.([]);
+    }
+  }, [mapSearchOpen, activeSurfacePinCount, activeSearchSurfaceId, onSetMapSearchHighlights]);
   const filterableItems = useMemo(() => {
     const order: Record<string, number> = {
       raw: 0,
@@ -1003,6 +1106,23 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               <span className="hidden sm:inline opacity-80">[M]</span>
             </button>
           )}
+
+          {onToggleMapSearch && (
+            <button
+              type="button"
+              data-testid="capytorio-map-search-btn"
+              aria-pressed={mapSearchOpen}
+              onClick={onToggleMapSearch}
+              title="Map Resource & Factory Search — find ore patches, oil, buildings, and active recipes [Ctrl+F]"
+              aria-label="Map Search"
+              className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${
+                mapSearchOpen ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+              }`}
+            >
+              <Search className="w-3 h-3 shrink-0 text-[#38bdf8]" aria-hidden="true" />
+              <span className="hidden sm:inline">Find</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1013,12 +1133,35 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             snap={snap}
             onSelectSurface={(sid) => onOpenRemoteViewSurface(sid)}
             onExitRemoteView={onExitRemoteView}
+            onOpenMapSearch={onToggleMapSearch}
             onFlyUfoToPlanet={
               onFlyToPlanet ? (pid) => onFlyToPlanet(pid, false) : undefined
             }
           />
         </Suspense>
       )}
+
+      {/* LAZY MAP RESOURCE & FACTORY SEARCH PANEL + LIVE PIN WATCHLIST (FFF-426) */}
+      {(mapSearchOpen || activeSurfacePinCount > 0) &&
+        onSearchMap &&
+        onFocusMapTile &&
+        onCloseMapSearch &&
+        onSetMapSearchHighlights && (
+          <Suspense fallback={null}>
+            <LazyCapytorioMapSearchPanel
+              open={mapSearchOpen}
+              surfaceId={activeSearchSurfaceId}
+              remoteViewActive={Boolean(snap.remoteView?.active)}
+              pins={activeSurfacePins}
+              onClose={onCloseMapSearch}
+              onSearchMap={onSearchMap}
+              onFocusTile={onFocusMapTile}
+              onTogglePin={handleToggleMapPin}
+              onRemovePin={handleRemoveMapPin}
+              onSyncHighlights={onSetMapSearchHighlights}
+            />
+          </Suspense>
+        )}
 
       {/* CELEBRATORY NON-BLOCKING SPACE AGE VICTORY BANNER (Solar System Edge -> Shattered Planet) */}
       {!victoryBannerDismissed &&
@@ -4429,6 +4572,20 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {!clipboardIconOnly && <span>Cut</span>}
                   </button>
 
+                  <button
+                    type="button"
+                    data-testid="capytorio-clip-deconstruct-btn"
+                    onClick={() => onSetClipboardMode('select_deconstruct', clip.selectionShape)}
+                    title="Select area to deconstruct buildings, trees, or ground items [Alt+D]"
+                    aria-label="Deconstruct"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0 text-[#f87171]" />
+                    {!clipboardIconOnly && <span>Deconstruct</span>}
+                  </button>
+
                   {clip.canUndoCut && (
                     <button
                       type="button"
@@ -4447,7 +4604,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 </>
               ) : (
                 <>
-                  {/* Copy vs Cut toggle */}
+                  {/* Copy vs Cut vs Deconstruct toggle */}
                   <button
                     type="button"
                     data-testid="capytorio-clip-copy-btn"
@@ -4481,6 +4638,88 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     <Scissors className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>Cut</span>}
                   </button>
+
+                  <button
+                    type="button"
+                    data-testid="capytorio-clip-deconstruct-btn"
+                    onClick={() => onSetClipboardMode('select_deconstruct', clip.selectionShape)}
+                    title="Deconstruct buildings, trees, or ground items [Alt+D]"
+                    aria-label="Deconstruct"
+                    className={`h-6 ${
+                      clipboardIconOnly ? 'px-1.5' : 'px-2'
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      clip.toolState === 'select_deconstruct'
+                        ? 'bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] border-b-[#450a0a] border-r-[#450a0a] text-[#fef2f2] font-bold'
+                        : FACTORIO_BTN_IDLE
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    {!clipboardIconOnly && <span>Deconstruct</span>}
+                  </button>
+
+                  {clip.toolState === 'select_deconstruct' && onSetDeconstructFilters && (
+                    <>
+                      {!clipboardIconOnly && (
+                        <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <button
+                        type="button"
+                        data-testid="capytorio-deconstruct-buildings-toggle"
+                        aria-pressed={clip.deconstructFilters.buildings}
+                        onClick={() =>
+                          onSetDeconstructFilters({ buildings: !clip.deconstructFilters.buildings })
+                        }
+                        title="Toggle deconstructing buildings (100% refunded)"
+                        aria-label="Deconstruct buildings"
+                        className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                          clip.deconstructFilters.buildings
+                            ? 'bg-[#7f1d1d] border border-[#f87171] text-[#fee2e2]'
+                            : FACTORIO_BTN_IDLE
+                        }`}
+                      >
+                        <Hammer className="w-3 h-3 shrink-0" />
+                        <span>Bldgs</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="capytorio-deconstruct-trees-toggle"
+                        aria-pressed={clip.deconstructFilters.trees}
+                        onClick={() =>
+                          onSetDeconstructFilters({ trees: !clip.deconstructFilters.trees })
+                        }
+                        title="Toggle mass chopping standing trees"
+                        aria-label="Deconstruct trees"
+                        className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                          clip.deconstructFilters.trees
+                            ? 'bg-[#14532d] border border-[#4ade80] text-[#dcfce7]'
+                            : FACTORIO_BTN_IDLE
+                        }`}
+                      >
+                        <Trees className="w-3 h-3 shrink-0" />
+                        <span>Trees</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="capytorio-deconstruct-ground-items-toggle"
+                        aria-pressed={clip.deconstructFilters.groundItems}
+                        onClick={() =>
+                          onSetDeconstructFilters({
+                            groundItems: !clip.deconstructFilters.groundItems,
+                          })
+                        }
+                        title="Toggle collecting fallen ground items (never takes items from belts)"
+                        aria-label="Collect ground items"
+                        className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                          clip.deconstructFilters.groundItems
+                            ? 'bg-[#713f12] border border-[#facc15] text-[#fef9c3]'
+                            : FACTORIO_BTN_IDLE
+                        }`}
+                      >
+                        <Package className="w-3 h-3 shrink-0" />
+                        <span>Ground</span>
+                      </button>
+                    </>
+                  )}
 
                   {!clipboardIconOnly && (
                     <div className="w-[1px] h-4 bg-[#3b3f4a] mx-0.5 shrink-0" aria-hidden="true" />

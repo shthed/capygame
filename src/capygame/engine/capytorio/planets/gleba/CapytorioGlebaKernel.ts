@@ -927,15 +927,18 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       let targetKind: 'marsh' | 'nauvis' | 'lava' = 'marsh';
       let targetLx = 0;
       let targetLz = 0;
+      let bestAssigned = Infinity;
       let bestDistSq = rangeSq;
 
       if (hasMarsh) {
         for (let d = 0; d < this.marshHounds.length; d++) {
           const st = this.marshHounds[d].state;
+          if (st.state === 'retreating') continue;
           const dx = st.lx - tLx;
           const dz = st.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+            bestAssigned = 0;
             bestDistSq = dSq;
             targetId = st.id;
             targetKind = 'marsh';
@@ -947,10 +950,21 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if (hasNauvis && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length; d++) {
           const dog = nauvisDogs[d];
+          if (
+            dog.state === 'retreating' ||
+            dog.state === 'sleeping' ||
+            dog.state === 'underground' ||
+            dog.state === 'entering_kennel'
+          ) {
+            continue;
+          }
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq > rangeSq) continue;
+          const assigned = engine.getAssignedTurretTargetCount(dog.id);
+          if (assigned < bestAssigned || (assigned === bestAssigned && dSq < bestDistSq)) {
+            bestAssigned = assigned;
             bestDistSq = dSq;
             targetId = dog.id;
             targetKind = 'nauvis';
@@ -962,10 +976,12 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if (hasLava && lavaDogs) {
         for (let d = 0; d < lavaDogs.length; d++) {
           const dog = lavaDogs[d];
+          if (dog.state === 'retreating') continue;
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+            bestAssigned = 0;
             bestDistSq = dSq;
             targetId = dog.id;
             targetKind = 'lava';
@@ -976,6 +992,9 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       }
 
       if (targetId < 0) continue;
+      if (targetKind === 'nauvis') {
+        engine.recordAssignedTurretTarget(targetId);
+      }
 
       if (!freeBuild) {
         if (rockets <= 1) delete turret.inputBuffer.rocket;
@@ -991,7 +1010,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if (targetKind === 'marsh') {
         for (let d = 0; d < this.marshHounds.length; d++) {
           const other = this.marshHounds[d].state;
-          if (other.id === targetId) continue;
+          if (other.id === targetId || other.state === 'retreating') continue;
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
           if (dx * dx + dz * dz <= splashSq) _splashIdsScratch.push(other.id);
@@ -1005,7 +1024,15 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       } else if (targetKind === 'nauvis' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length; d++) {
           const other = nauvisDogs[d];
-          if (other.id === targetId) continue;
+          if (
+            other.id === targetId ||
+            other.state === 'retreating' ||
+            other.state === 'sleeping' ||
+            other.state === 'underground' ||
+            other.state === 'entering_kennel'
+          ) {
+            continue;
+          }
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
           if (dx * dx + dz * dz <= splashSq) _splashIdsScratch.push(other.id);

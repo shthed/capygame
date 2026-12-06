@@ -56,6 +56,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
     'src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts',
     'src/capygame/engine/capytorio/CapytorioUpsAndOptimization.test.ts',
+    'src/capygame/engine/capytorio/CapytorioQolImprovements.test.ts',
     ...HEAVY_TUTORIAL_SUITES,
   ],
 };

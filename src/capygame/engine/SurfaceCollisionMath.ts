@@ -1211,15 +1211,43 @@ export function beginUndergroundBeltTransit(
 }
 
 /**
+ * Minimum idle duration (seconds) the Capybara must sit passively on a moving belt/entry hood
+ * with zero movement input before being dragged into an underground belt.
+ */
+export const CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC = 0.08;
+
+/**
+ * Returns true only when the Capybara is grounded, sitting idle (no walk/dash/jump input),
+ * not belt-immune, and actively being dragged by a belt into an underground belt entrance.
+ */
+export function shouldHeroEnterUndergroundBelt(
+  isGrounded: boolean,
+  hasActiveMoveInput: boolean,
+  isBeltImmune: boolean,
+  beltDragSpeedMps: number,
+  idleBeltDragSec: number
+): boolean {
+  if (!isGrounded || hasActiveMoveInput || isBeltImmune) return false;
+  if (!Number.isFinite(beltDragSpeedMps) || beltDragSpeedMps <= 0.05) return false;
+  if (!Number.isFinite(idleBeltDragSec) || idleBeltDragSec < CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Advances underground belt transit at exact belt item speed.
  * Immediately aborts cleanly to surface (`justAborted = true`) if `exitStillValid` becomes false
- * (e.g. exit tunnel was deconstructed or rotated), `forceEject` is requested, or the hard timeout trips.
+ * (e.g. exit tunnel was deconstructed or rotated) or `forceEject` is requested.
+ * When `exitImmediately` is true (e.g. player attempts to move while underground) and `exitStillValid`
+ * is true, immediately emerges the player from the exit belt (`justExited = true` at `(endX, endZ)`).
  */
 export function stepUndergroundBeltTransit(
   state: UndergroundBeltTransitState,
   dt: number,
   exitStillValid: boolean,
-  forceEject: boolean = false
+  forceEject: boolean = false,
+  exitImmediately: boolean = false
 ): UndergroundBeltTransitState {
   state.justExited = false;
   state.justAborted = false;
@@ -1236,6 +1264,18 @@ export function stepUndergroundBeltTransit(
     state.pitchRad = 0;
     state.hiddenUnderground = false;
     state.justAborted = true;
+    return state;
+  }
+
+  if (exitImmediately) {
+    state.traveledM = state.totalDistM;
+    state.localX = state.endX;
+    state.localZ = state.endZ;
+    state.active = false;
+    state.offsetY = 0;
+    state.pitchRad = 0;
+    state.hiddenUnderground = false;
+    state.justExited = true;
     return state;
   }
 

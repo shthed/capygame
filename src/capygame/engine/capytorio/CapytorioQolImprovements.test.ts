@@ -1,0 +1,606 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CAPYTORIO_TILE_SIZE,
+  applyCapytorioLuaPackBundle,
+  readAllCanonicalLuaPacksFromNodeDisk,
+  type CapytorioItemId,
+} from '../CapytorioData';
+import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import { CapytorioSausageDogSystem } from './CapytorioSausageDogSystem';
+import { NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE } from './CapytorioTurretCombatMath';
+import { resolveCapytorioClipboardPointerAction } from './CapytorioStateGuard';
+import {
+  CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC,
+  beginUndergroundBeltTransit,
+  createUndergroundBeltTransitState,
+  shouldHeroEnterUndergroundBelt,
+  stepUndergroundBeltTransit,
+} from '../SurfaceCollisionMath';
+import type { CapytorioMapSearchPin } from './CapytorioMapSearch';
+import { scanCapytorioResourceTilesInRadius } from './CapytorioTerrainGen';
+import { CapytorioFulgoraKernel } from './planets/fulgora/CapytorioFulgoraKernel';
+import { CapytorioGlebaKernel } from './planets/gleba/CapytorioGlebaKernel';
+
+// Hydrate canonical Lua catalog synchronously once for Node unit tests
+const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+if (diskPacks) {
+  applyCapytorioLuaPackBundle(diskPacks, 'bundled');
+}
+
+function makeTestDog(
+  id: number,
+  tileX: number,
+  tileZ: number,
+  stolenItems: CapytorioItemId[],
+  state: 'raiding' | 'retreating' = 'raiding'
+) {
+  return {
+    id,
+    kennelId: 0,
+    prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+    tier: 'small' as const,
+    state,
+    lx: tileX * CAPYTORIO_TILE_SIZE,
+    ly: 0,
+    lz: tileZ * CAPYTORIO_TILE_SIZE,
+    yaw: 0,
+    gaitPhase: 0,
+    naturalSegments: 1,
+    maxSegments: 24,
+    bodySegments: 1 + stolenItems.length,
+    segmentHp: 35,
+    damageAccum: 0,
+    stolenItems: [...stolenItems],
+  };
+}
+
+function attachPoweredTurretEngine(): {
+  engine: CapytorioFactoryEngine;
+  dogSys: CapytorioSausageDogSystem;
+} {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  const dogSys = new CapytorioSausageDogSystem();
+  engine.attachSausageDogModule(dogSys);
+  return { engine, dogSys };
+}
+
+test('1. Laser turret fires continuously, rapidly pops all stolen items, and stops immediately on retreat', () => {
+  const { engine, dogSys } = attachPoweredTurretEngine();
+  const placed = engine.placeMachine('laser_turret', 10, 10, 0);
+  assert.equal(placed.ok, true);
+  const turret = placed.machine!;
+
+  // Hydrate 1 dog in range carrying 4 stolen items
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [makeTestDog(101, 14, 10, ['iron_plate', 'copper_plate', 'coal', 'orange'])],
+    activityScore: 50,
+    evolutionFactor: 0.05,
+    peacefulMode: false,
+  });
+  const dog = dogSys.getActiveDogs()[0];
+  assert.equal(dog.stolenItems.length, 4);
+  assert.equal(dog.state, 'raiding');
+
+  // Step continuously in 0.05s increments — beam stays continuously active every tick until retreat
+  let activeBeamTicks = 0;
+  let retreatTick = -1;
+  for (let tick = 0; tick < 80; tick++) {
+    engine.step(0.05);
+    const activeLasers = dogSys
+      .getVfxPool()
+      .filter((ev) => ev.active && ev.kind === 'laser' && ev.sourceId === turret.id);
+    const curState: string = dog.state;
+    if (curState !== 'retreating') {
+      assert.equal(
+        activeLasers.length,
+        1,
+        `expected continuous uninterrupted laser beam while dog is active at tick ${tick}`
+      );
+      activeBeamTicks++;
+    } else if (retreatTick === -1) {
+      retreatTick = tick;
+      assert.equal(dog.stolenItems.length, 0, 'all stolen items must drop before dog retreats');
+      assert.equal(turret.turretTargetDogId, null, 'turret must drop target immediately on retreat');
+      assert.equal(activeLasers.length, 0, 'laser beam VFX must extinguish immediately on retreat');
+      break;
+    }
+  }
+
+  assert.ok(activeBeamTicks >= 10, `expected sustained rapid laser fire ticks, got ${activeBeamTicks}`);
+  assert.ok(retreatTick > 0, 'dog must transition into retreating after dropping all items');
+
+  // Further ticks must NOT fire on the retreating dog
+  let firedAudioCount = 0;
+  for (let i = 0; i < 15; i++) {
+    engine.step(0.05, {
+      onTurretFire: () => {
+        firedAudioCount++;
+      },
+    });
+  }
+  assert.equal(firedAudioCount, 0, 'turret must not fire while dog is retreating');
+  assert.equal(turret.turretTargetDogId, null);
+  const lingeringLasers = dogSys
+    .getVfxPool()
+    .filter((ev) => ev.active && ev.kind === 'laser' && ev.sourceId === turret.id);
+  assert.equal(lingeringLasers.length, 0);
+});
+
+test('2. Multiple turrets (lasers and gun turrets) intelligently choose separate targets and ignore retreating dogs', () => {
+  const { engine, dogSys } = attachPoweredTurretEngine();
+  const l1 = engine.placeMachine('laser_turret', 10, 10, 0).machine!;
+  const l2 = engine.placeMachine('laser_turret', 12, 10, 0).machine!;
+  const g1 = engine.placeMachine('gun_turret', 14, 10, 0).machine!;
+
+  // 3 active threat dogs in range + 1 already retreating dog closest to the turrets
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [
+      makeTestDog(200, 11, 13, [], 'retreating'),
+      makeTestDog(201, 11, 15, ['iron_ore', 'iron_ore']),
+      makeTestDog(202, 12, 15, ['copper_ore', 'copper_ore']),
+      makeTestDog(203, 13, 15, ['coal', 'coal']),
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.05,
+    peacefulMode: false,
+  });
+
+  engine.step(0.05);
+
+  const chosen = [l1.turretTargetDogId, l2.turretTargetDogId, g1.turretTargetDogId];
+  assert.ok(
+    chosen.every((id) => id !== null && id !== 200),
+    `no turret may target null or the retreating dog: ${JSON.stringify(chosen)}`
+  );
+  const uniqueTargets = new Set(chosen);
+  assert.equal(
+    uniqueTargets.size,
+    3,
+    `3 weapons in range of 3 active threats must choose 3 separate targets, got ${JSON.stringify(chosen)}`
+  );
+  assert.ok(uniqueTargets.has(201) && uniqueTargets.has(202) && uniqueTargets.has(203));
+});
+
+test('3. Deconstruct tool supports Buildings, Trees, and Ground Items toggles independently without touching belt items', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Verify pointer routing supports select_deconstruct
+  assert.equal(
+    resolveCapytorioClipboardPointerAction({
+      clipState: 'select_deconstruct',
+      selectionShape: 'box',
+      button: 0,
+      clipboardMoveMode: false,
+      isSpaceHeld: false,
+      hitInsideBlueprintGhost: false,
+    }),
+    'select_box'
+  );
+
+  // Place a belt with an iron_plate ON the belt, plus an assembler
+  const belt = engine.placeMachine('transport_belt', 20, 20, 1).machine!;
+  belt.beltItems.push({
+    uid: 99991,
+    item: 'iron_plate',
+    progress: 0.4,
+    lane: 0,
+    squish: 0,
+    edgeProgress: 0,
+  });
+  const asm = engine.placeMachine('assembling_machine_1', 23, 20, 0).machine!;
+  assert.ok(asm);
+
+  // Spawn fallen ground items on an empty tile nearby (NOT on the belt)
+  engine.spawnFallenOrange(21 * CAPYTORIO_TILE_SIZE, 0.05, 22 * CAPYTORIO_TILE_SIZE, 0, 0, 0, 0);
+  engine.spawnProtectedRecoveryItem('copper_plate', 22 * CAPYTORIO_TILE_SIZE, 22 * CAPYTORIO_TILE_SIZE);
+  assert.equal(engine.spilledItems.length, 2);
+
+  // Find a region containing at least 2 standing trees on Nauvis
+  let treeMinGx = 0;
+  let treeMinGz = 0;
+  let foundTrees = 0;
+  outer: for (let r = 10; r <= 90; r += 10) {
+    for (let gz = -r; gz <= r; gz += 8) {
+      for (let gx = -r; gx <= r; gx += 8) {
+        let count = 0;
+        for (let dz = 0; dz < 8; dz++) {
+          for (let dx = 0; dx < 8; dx++) {
+            if (engine.hasTreeAt(gx + dx, gz + dz)) count++;
+          }
+        }
+        if (count >= 2) {
+          treeMinGx = gx;
+          treeMinGz = gz;
+          foundTrees = count;
+          break outer;
+        }
+      }
+    }
+  }
+  assert.ok(foundTrees >= 2, 'should find a grove with >= 2 standing trees on Nauvis');
+
+  // 3A. Ground-items-only mode collects fallen ground items WITHOUT removing buildings or items on belts
+  engine.setClipboardToolMode('select_deconstruct', 'box');
+  engine.setDeconstructFilters({ buildings: false, trees: false, groundItems: true });
+  const prevCopper = engine.getPocketItemCount('copper_plate');
+  const prevOrange = engine.getPocketItemCount('orange');
+  const prevIron = engine.getPocketItemCount('iron_plate');
+  const groundRes = engine.deconstructInBox(19, 19, 26, 24);
+  assert.equal(groundRes.collectedGroundItems, 2);
+  assert.equal(groundRes.demolishedBuildings, 0);
+  assert.equal(engine.spilledItems.length, 0);
+  assert.equal(engine.getPocketItemCount('copper_plate'), prevCopper + 1);
+  assert.equal(engine.getPocketItemCount('orange'), prevOrange + 1);
+  assert.equal(engine.getPocketItemCount('iron_plate'), prevIron, 'must NOT pick up items from belts');
+  assert.equal(belt.beltItems.length, 1, 'belt item must stay untouched on belt');
+  assert.ok(engine.getMachineAt(20, 20), 'belt building must remain');
+  assert.ok(engine.getMachineAt(23, 20), 'assembler building must remain');
+
+  // 3B. Trees-only mode mass-chops trees (+3 Wood each) without removing buildings
+  engine.setDeconstructFilters({ buildings: false, trees: true, groundItems: false });
+  const woodBefore = engine.getPocketItemCount('wood');
+  const treeRes = engine.deconstructInBox(treeMinGx, treeMinGz, treeMinGx + 7, treeMinGz + 7);
+  assert.equal(treeRes.choppedTrees, foundTrees);
+  assert.equal(treeRes.demolishedBuildings, 0);
+  assert.equal(engine.getPocketItemCount('wood'), woodBefore + foundTrees * 3);
+
+  // 3C. Buildings-only mode demolishes buildings cleanly without switching to paste mode or adding to blueprint library
+  engine.setDeconstructFilters({ buildings: true, trees: false, groundItems: false });
+  const bpCountBefore = engine.blueprintLibrary.length;
+  const bldgRes = engine.deconstructInBox(19, 19, 26, 24);
+  assert.equal(bldgRes.demolishedBuildings, 2);
+  assert.equal(engine.getMachineAt(20, 20), undefined);
+  assert.equal(engine.getMachineAt(23, 20), undefined);
+  assert.equal(engine.clipboardToolState, 'select_deconstruct', 'stays in deconstruct mode after drag');
+  assert.equal(engine.blueprintLibrary.length, bpCountBefore, 'deconstruct must not clutter blueprint library');
+});
+
+test('4. Dropped items and fruit falling from chopped trees onto a belt are picked up and carried by the belt', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Build a 3-tile eastbound transport belt line
+  const b0 = engine.placeMachine('transport_belt', 10, 10, 1).machine!;
+  const b1 = engine.placeMachine('transport_belt', 11, 10, 1).machine!;
+  const b2 = engine.placeMachine('transport_belt', 12, 10, 1).machine!;
+  assert.ok(b0 && b1 && b2);
+
+  // Drop a Fresh orange (simulating fruit falling from a chopped tree) above belt b0
+  engine.spawnFallenOrange(
+    10 * CAPYTORIO_TILE_SIZE,
+    1.1,
+    10 * CAPYTORIO_TILE_SIZE + 0.35,
+    0,
+    -0.5,
+    0,
+    0.5
+  );
+  assert.equal(engine.spilledItems.length, 1);
+
+  // Step until the orange falls onto belt b0 and rides downstream to b1/b2
+  for (let i = 0; i < 45; i++) {
+    engine.step(0.05);
+  }
+
+  assert.equal(engine.spilledItems.length, 0, 'falling fruit must be picked up off the ground by the belt');
+  const totalOrangesOnBelts =
+    b0.beltItems.filter((it) => it.item === 'orange').length +
+    b1.beltItems.filter((it) => it.item === 'orange').length +
+    b2.beltItems.filter((it) => it.item === 'orange').length;
+  assert.equal(totalOrangesOnBelts, 1, 'belt line must carry the fallen fruit just like an inserter-placed item');
+  assert.ok(
+    b1.beltItems.some((it) => it.item === 'orange') || b2.beltItems.some((it) => it.item === 'orange'),
+    'fallen fruit must advance downstream along the belt'
+  );
+});
+
+test('5. Underground belt player suction only triggers when idle and dragged by belt, and moving inside exits from exit belt immediately', () => {
+  // Entry predicate checks
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(true, true, false, 3.0, 0.5),
+    false,
+    'walking/moving across an underground belt must NEVER suck the player in'
+  );
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(true, false, true, 3.0, 0.5),
+    false,
+    'belt immunity must prevent underground belt suction'
+  );
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(false, false, false, 3.0, 0.5),
+    false,
+    'airborne/jumping player must not enter underground belt'
+  );
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(true, false, false, 0, 0.5),
+    false,
+    'zero belt drag speed must not enter underground belt'
+  );
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(true, false, false, 3.0, CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC * 0.5),
+    false,
+    'must be sitting idle briefly while dragged by belt before entering'
+  );
+  assert.equal(
+    shouldHeroEnterUndergroundBelt(true, false, false, 3.0, CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC),
+    true,
+    'grounded idle player being dragged by belt enters underground belt cleanly'
+  );
+
+  // Immediate exit from the exit belt when attempting to move inside an underground belt
+  const transit = createUndergroundBeltTransitState();
+  const started = beginUndergroundBeltTransit(
+    transit,
+    101,
+    102,
+    10,
+    10,
+    14,
+    10,
+    24.0,
+    25.0,
+    36.8,
+    25.0,
+    1,
+    3.75
+  );
+  assert.equal(started, true);
+
+  // Advance partway underground
+  stepUndergroundBeltTransit(transit, 0.35, true, false, false);
+  assert.equal(transit.active, true);
+  assert.ok(transit.localX < 30, 'player should still be mid-tunnel');
+
+  // Attempt to move -> must immediately emerge at the EXIT belt (endX, endZ)
+  stepUndergroundBeltTransit(transit, 0.016, true, false, true);
+  assert.equal(transit.active, false);
+  assert.equal(transit.justExited, true);
+  assert.equal(transit.justAborted, false);
+  assert.equal(transit.hiddenUnderground, false);
+  assert.equal(transit.localX, 36.8);
+  assert.equal(transit.localZ, 25.0);
+});
+
+test('6. Map resource search finds ore patches, oil fields, buildings, assemblers by active recipe, chest items, and updates pinned ore live', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Place buildings, active-recipe assemblers, and a chest holding electronic circuits
+  const asmGear = engine.placeMachine('assembling_machine_2', 12, 10, 0, 'iron_gear_wheel').machine!;
+  const asmCircuit = engine.placeMachine('assembling_machine_2', 16, 10, 0, 'electronic_circuit').machine!;
+  const laser = engine.placeMachine('laser_turret', 20, 10, 0).machine!;
+  const chest = engine.placeMachine('steel_chest', 24, 10, 0).machine!;
+  chest.outputBuffer.electronic_circuit = 150;
+  assert.ok(asmGear && asmCircuit && laser && chest);
+
+  // Deterministic synthetic resource tiles for rock-solid patch clustering + depletion tests
+  const overrideTiles = [
+    // Iron ore patch around (30, 30)
+    { gx: 30, gz: 30, resource: 'iron_ore' as const, baseAmount: 1000 },
+    { gx: 31, gz: 30, resource: 'iron_ore' as const, baseAmount: 1200 },
+    { gx: 30, gz: 31, resource: 'iron_ore' as const, baseAmount: 800 },
+    // Spaced Crude oil field around (-20, 15)
+    { gx: -20, gz: 15, resource: 'crude_oil' as const, baseAmount: 5000 },
+    { gx: -16, gz: 17, resource: 'crude_oil' as const, baseAmount: 7000 },
+  ];
+  // Seed demo ore overrides so engine.getResourceAt returns exact known richness on those tiles
+  const oreMap = (engine as unknown as {
+    demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    oreRemainingOverrides: Map<string, number>;
+  });
+  for (const t of overrideTiles) {
+    oreMap.demoOreOverrides.set(`${t.gx},${t.gz}`, {
+      resource: t.resource,
+      initialAmount: t.baseAmount,
+    });
+    oreMap.oreRemainingOverrides.set(`${t.gx},${t.gz}`, t.baseAmount);
+  }
+
+  // 6A. Search Iron ore patch
+  const ironRes = engine.searchMap('iron ore', {
+    category: 'resource',
+    overrideScannedTiles: overrideTiles,
+  });
+  assert.ok(ironRes.results.length >= 1);
+  const ironPatch = ironRes.results.find((r) => r.resourceId === 'iron_ore')!;
+  assert.ok(ironPatch, 'should find clustered Iron ore patch');
+  assert.equal(ironPatch.tileCount, 3);
+  assert.equal(ironPatch.remainingAmount, 3000);
+
+  // 6B. Search Oil field
+  const oilRes = engine.searchMap('oil', {
+    category: 'resource',
+    overrideScannedTiles: overrideTiles,
+  });
+  const oilPatch = oilRes.results.find((r) => r.resourceId === 'crude_oil')!;
+  assert.ok(oilPatch, 'should find clustered Crude oil field');
+  assert.equal(oilPatch.tileCount, 2);
+  assert.equal(oilPatch.remainingAmount, 12000);
+
+  // 6C. Search assembler with active recipe ("electronic circuit")
+  const recipeRes = engine.searchMap('electronic circuit', {
+    category: 'recipe',
+    overrideScannedTiles: overrideTiles,
+  });
+  assert.ok(
+    recipeRes.results.some((r) => r.kind === 'recipe' && r.machineId === asmCircuit.id),
+    'must find assembler actively crafting Electronic circuit'
+  );
+  assert.ok(
+    !recipeRes.results.some((r) => r.machineId === asmGear.id),
+    'must not match Iron gear assembler when searching Electronic circuit'
+  );
+
+  // 6D. Search building ("laser turret") and chest contents ("electronic circuit")
+  const turretRes = engine.searchMap('laser turret', {
+    category: 'building',
+    overrideScannedTiles: overrideTiles,
+  });
+  assert.ok(turretRes.results.some((r) => r.kind === 'building' && r.machineId === laser.id));
+
+  const chestRes = engine.searchMap('electronic circuit', {
+    category: 'building',
+    overrideScannedTiles: overrideTiles,
+  });
+  assert.ok(chestRes.results.some((r) => r.kind === 'chest_item' && r.machineId === chest.id));
+
+  // 6E. Live-updating FFF-426 resource pin tracks remaining ore as patch is mined
+  const pin: CapytorioMapSearchPin = {
+    id: ironPatch.id,
+    kind: 'resource',
+    title: ironPatch.title,
+    subtitle: ironPatch.subtitle,
+    resourceId: 'iron_ore',
+    gx: ironPatch.gx,
+    gz: ironPatch.gz,
+    radiusTiles: ironPatch.radiusTiles,
+    colorHex: ironPatch.colorHex,
+    remainingAmount: ironPatch.remainingAmount,
+    tileCount: ironPatch.tileCount,
+    minGx: ironPatch.minGx,
+    maxGx: ironPatch.maxGx,
+    minGz: ironPatch.minGz,
+    maxGz: ironPatch.maxGz,
+  };
+
+  // Mine 1,000 ore from tile (30,30) -> live pin drops from 3,000 to 2,000
+  oreMap.oreRemainingOverrides.set('30,30', 0);
+  const refreshed = engine.refreshMapPin(pin);
+  assert.equal(refreshed.remainingAmount, 2000);
+  assert.equal(refreshed.tileCount, 2);
+  assert.equal(refreshed.depleted, false);
+
+  // Deplete all remaining tiles -> live pin reports Depleted
+  oreMap.oreRemainingOverrides.set('31,30', 0);
+  oreMap.oreRemainingOverrides.set('30,31', 0);
+  const depletedPin = engine.refreshMapPin(refreshed);
+  assert.equal(depletedPin.remainingAmount, 0);
+  assert.equal(depletedPin.depleted, true);
+  assert.equal(depletedPin.subtitle, 'Depleted');
+
+  // 6F. Live-updating chest_item pin reflects current item count and preserves chest subtitle
+  const chestHit = chestRes.results.find((r) => r.kind === 'chest_item' && r.machineId === chest.id)!;
+  const chestPin: CapytorioMapSearchPin = {
+    id: chestHit.id,
+    kind: 'chest_item',
+    title: chestHit.title,
+    subtitle: chestHit.subtitle,
+    itemId: chestHit.itemId,
+    machineId: chestHit.machineId,
+    gx: chestHit.gx,
+    gz: chestHit.gz,
+    radiusTiles: chestHit.radiusTiles,
+    colorHex: chestHit.colorHex,
+    remainingAmount: chestHit.remainingAmount,
+  };
+  chest.outputBuffer.electronic_circuit = 42;
+  const refreshedChestPin = engine.refreshMapPin(chestPin);
+  assert.equal(refreshedChestPin.remainingAmount, 42);
+  assert.equal(refreshedChestPin.depleted, false);
+  assert.ok(refreshedChestPin.title.includes('42'));
+  assert.equal(refreshedChestPin.subtitle, chestHit.subtitle);
+
+  // 6G. Idle recipe pin refresh is idempotent (never grows "(idle) (idle)...")
+  const recipeHit = recipeRes.results.find((r) => r.kind === 'recipe' && r.machineId === asmCircuit.id)!;
+  asmCircuit.recipeId = undefined;
+  let recipePin: CapytorioMapSearchPin = {
+    id: recipeHit.id,
+    kind: 'recipe',
+    title: recipeHit.title,
+    subtitle: recipeHit.subtitle,
+    recipeId: recipeHit.recipeId,
+    machineId: recipeHit.machineId,
+    gx: recipeHit.gx,
+    gz: recipeHit.gz,
+    radiusTiles: recipeHit.radiusTiles,
+    colorHex: recipeHit.colorHex,
+  };
+  for (let i = 0; i < 5; i++) {
+    recipePin = engine.refreshMapPin(recipePin);
+  }
+  assert.equal(recipePin.title, recipeHit.title);
+  assert.equal(recipePin.subtitle, 'Idle');
+});
+
+test('7. Cross-weapon target spreading (Laser + Tesla) picks separate threats and Rocket turrets skip retreating dogs', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  const fulgoraKernel = new CapytorioFulgoraKernel();
+  const glebaKernel = new CapytorioGlebaKernel();
+  engine.attachFulgoraModule(fulgoraKernel);
+  engine.attachGlebaModule(glebaKernel);
+
+  const dogSys = new CapytorioSausageDogSystem();
+  engine.attachSausageDogModule(dogSys);
+
+  // Place a Laser turret and a Tesla turret side by side, plus a Rocket turret
+  const laser = engine.placeMachine('laser_turret', 0, 0, 0).machine!;
+  const tesla = engine.placeMachine('tesla_turret', 3, 0, 0).machine!;
+  const rocket = engine.placeMachine('rocket_turret', -4, 0, 0).machine!;
+  assert.ok(laser && tesla && rocket);
+
+  // Two active raiding dogs in range (dog 401 closer to laser, dog 402 slightly farther)
+  dogSys.hydrate({
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+    kennels: [],
+    dogs: [
+      makeTestDog(401, 4, 0, ['iron_plate', 'iron_plate', 'copper_plate', 'copper_plate'], 'raiding'),
+      makeTestDog(402, 5, 1, ['iron_plate', 'iron_plate', 'copper_plate', 'copper_plate'], 'raiding'),
+    ],
+  });
+
+  engine.step(0.1);
+
+  // Laser picks closest dog (401); Tesla shares engine's per-tick target assignment table and picks 402
+  const teslaEvents = fulgoraKernel.drainRecentTeslaZaps();
+  assert.ok(teslaEvents.length >= 1, 'Tesla turret should fire');
+  assert.equal(laser.turretTargetDogId, 401, 'Laser turret should engage closest threat 401');
+  assert.equal(
+    teslaEvents[teslaEvents.length - 1].primaryTargetDogId,
+    402,
+    'Tesla turret must split onto unassigned threat 402 instead of piling onto 401'
+  );
+
+  // Now switch all dogs to retreating -> Rocket turret must NOT fire any rockets
+  const rocketsBefore = glebaKernel.getTelemetry().totalRocketsFired;
+  dogSys.hydrate({
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+    kennels: [],
+    dogs: [
+      makeTestDog(403, -2, 0, [], 'retreating'),
+      makeTestDog(404, -1, 1, [], 'retreating'),
+    ],
+  });
+  engine.step(1.5);
+  assert.equal(
+    glebaKernel.getTelemetry().totalRocketsFired,
+    rocketsBefore,
+    'Rocket turret must never fire on retreating Sausage Dogs'
+  );
+});
+
+test('8. scanCapytorioResourceTilesInRadius deduplicates cached chunks without double-scanning tiles', () => {
+  const tiles = scanCapytorioResourceTilesInRadius(0, 0, 48, true);
+  const seen = new Set<string>();
+  for (let i = 0; i < tiles.length; i++) {
+    const key = `${tiles[i].gx},${tiles[i].gz}`;
+    assert.equal(seen.has(key), false, `duplicate scanned resource tile at ${key}`);
+    seen.add(key);
+  }
+});
+

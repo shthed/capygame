@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.79.0] - 2026-12-06 ([#102](https://github.com/shthed/capygame/pull/102))
+
+- Upgraded Capytorio turret defense so Laser turrets emit continuous, rapid-fire 3D beams that pop all stolen items off Sausage Dogs and immediately extinguish when a dog retreats, while Gun, Laser, Flamethrower, Tesla, Rocket, and Railgun turrets intelligently split targets across separate enemies in range and never fire on retreating dogs. *(Est. ~1d by hand / ~12m AI)*
+- Added a **Deconstruct** mode (`[Alt+D]`) to the Copy/Cut/Paste toolbar with independent **Buildings**, **Trees** (mass chopping), and **Ground Items** (collecting fallen items without touching belt items) toggles, and enabled dropped items and fruit falling from chopped trees to land directly onto transport belts and ride downstream like inserter-placed items. *(Est. ~1.5d by hand / ~18m AI)*
+- Refined Capybara underground belt suction so players only enter an underground belt when sitting idle and dragged in by a moving belt, and attempting to move while inside immediately exits from the exit belt; added an FFF-426-inspired **Map Search** tool (`[Ctrl+F]` or Remote View **Find**) to search ore patches, oil fields, buildings, assemblers by active recipe, train stops, and chests with 3D highlight beacons and live-updating pinned resource counts. *(Est. ~2d by hand / ~25m AI)*
+
 ## [1.78.0] - 2026-12-06 ([#103](https://github.com/shthed/capygame/pull/103))
 
 - Cleanly split **Earth** (`1.00 AU`, Forest Games home world with Moon and procedural blue-marble globe) and **Nauvis** (`1.24 AU`, Capytorio starting planet rendered 100% with Factorio mapgen and zero Forest hemisphere), replacing the legacy opposite-hemisphere toggle with a 6-planet CapySol orbital navigation bar (`Vulcanus`, `Earth`, `Nauvis`, `Gleba`, `Fulgora`, `Aquilo`) and full 3-phase interplanetary UFO transfers between Nauvis (or any Space Age world) and Earth. *(Est. ~1.5d by hand / ~25m AI)*

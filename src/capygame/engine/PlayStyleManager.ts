@@ -8791,11 +8791,62 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.previewCapytorioSelectionLasso(points) : 0;
   }
 
-  public commitCapytorioSelectionBox(gxA: number, gzA: number, gxB: number, gzB: number): { count: number; mode: 'copy' | 'cut' } {
+  public setCapytorioDeconstructFilters(patch: {
+    buildings?: boolean;
+    trees?: boolean;
+    groundItems?: boolean;
+  }): void {
+    this.capytorioController?.setCapytorioDeconstructFilters(patch);
+  }
+
+  public focusCapytorioMapTile(
+    gx: number,
+    gz: number,
+    options?: { openRemoteView?: boolean }
+  ): boolean {
+    return this.capytorioController ? this.capytorioController.focusMapTile(gx, gz, options) : false;
+  }
+
+  public searchCapytorioMap(
+    query: string,
+    options?: {
+      category?: 'all' | 'resource' | 'building' | 'recipe';
+      scanRadiusTiles?: number;
+      maxResults?: number;
+    }
+  ): import('./capytorio/CapytorioMapSearch').CapytorioMapSearchResponse | null {
+    return this.capytorioController ? this.capytorioController.searchMap(query, options) : null;
+  }
+
+  public refreshCapytorioMapPins(
+    pins: ReadonlyArray<import('./capytorio/CapytorioMapSearch').CapytorioMapSearchPin>
+  ): import('./capytorio/CapytorioMapSearch').CapytorioMapSearchPin[] {
+    return this.capytorioController ? this.capytorioController.refreshMapPins(pins) : [...pins];
+  }
+
+  public setCapytorioMapSearchHighlights(
+    highlights: ReadonlyArray<import('./capytorio/CapytorioMapSearch').CapytorioMapSearchHighlight>
+  ): void {
+    this.capytorioController?.setMapSearchHighlights(highlights);
+  }
+
+  public commitCapytorioSelectionBox(gxA: number, gzA: number, gxB: number, gzB: number): {
+    count: number;
+    mode: 'copy' | 'cut' | 'deconstruct';
+    demolishedBuildings?: number;
+    choppedTrees?: number;
+    collectedGroundItems?: number;
+  } {
     return this.capytorioController ? this.capytorioController.commitCapytorioSelectionBox(gxA, gzA, gxB, gzB) : { count: 0, mode: 'copy' };
   }
 
-  public commitCapytorioSelectionLasso(points: ReadonlyArray<{ gx: number; gz: number }>): { count: number; mode: 'copy' | 'cut' } {
+  public commitCapytorioSelectionLasso(points: ReadonlyArray<{ gx: number; gz: number }>): {
+    count: number;
+    mode: 'copy' | 'cut' | 'deconstruct';
+    demolishedBuildings?: number;
+    choppedTrees?: number;
+    collectedGroundItems?: number;
+  } {
     return this.capytorioController ? this.capytorioController.commitCapytorioSelectionLasso(points) : { count: 0, mode: 'copy' };
   }
 
