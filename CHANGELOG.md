@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.72.0] - 2026-12-05
+## [1.72.0] - 2026-12-05 ([#94](https://github.com/shthed/capygame/pull/94))
 
 - Upgraded Capytorio zoom-out Level of Detail to keep full 3D factory models, curved belts, belt and spilled items, Sausage Dogs, rails/trains, wires/pipes, and 3D terrain detail rendered until they become visually sub-pixel on screen (adapting automatically to viewport resolution and camera FOV) instead of cutting off early at `260-420 m`, with expanded horizontal draw distances and belt/item/tree/ore instance budgets. *(Est. ~1.5d by hand / ~20m AI)*
 - Added a 6-tier progressive FPS governor (60 FPS default, plus `30/45/60/90/120/144 Hz` and `requestAnimationFrame` display refresh-rate auto-detection) that steps down least-noticeable details first only when sustained FPS dips below target and restores full detail when headroom returns, configurable in **Settings -> Capytorio** with Detail Distance presets (`Auto (Full)`, `High`, `Balanced`, `Classic`), Dynamic FPS toggle, Target FPS selector, Advanced per-category max LOD height sliders, and a live LOD status badge. *(Est. ~1d by hand / ~15m AI)*
