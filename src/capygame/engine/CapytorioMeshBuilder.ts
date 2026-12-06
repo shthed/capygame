@@ -515,7 +515,11 @@ export function resolveMachineVisualScale(
     variantItemId === 'turbo_underground_belt' ||
     variantItemId === 'turbo_splitter' ||
     variantItemId === 'artillery_turret' ||
-    variantItemId === 'artillery_wagon'
+    variantItemId === 'artillery_wagon' ||
+    variantItemId === 'lightning_rod' ||
+    variantItemId === 'lightning_collector' ||
+    variantItemId === 'electromagnetic_plant' ||
+    variantItemId === 'tesla_turret'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;

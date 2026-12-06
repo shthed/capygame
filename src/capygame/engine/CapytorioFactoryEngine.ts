@@ -86,6 +86,7 @@ import {
 } from './CapytorioData';
 import type {
   CapytorioArtilleryShotEvent,
+  CapytorioFulgoraKernelHandle,
   CapytorioPlanetSerializedExtensions,
   CapytorioVulcanusKernelHandle,
 } from './capytorio/CapytorioPlanetContracts';
@@ -504,6 +505,7 @@ export interface CapytorioFactoryExtensions {
   orbitalLogistics?: CapytorioOrbitalLogisticsHandle;
   triggerTechs?: CapytorioTriggerTechsHandle;
   vulcanusKernel?: CapytorioVulcanusKernelHandle;
+  fulgoraKernel?: CapytorioFulgoraKernelHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -1587,6 +1589,7 @@ export class CapytorioFactoryEngine {
   public orbitalLogistics: CapytorioOrbitalLogisticsHandle | null = null;
   public triggerTechs: CapytorioTriggerTechsHandle | null = null;
   public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
+  public fulgoraKernel: CapytorioFulgoraKernelHandle | null = null;
   private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
   public surfaceId: CapytorioSurfaceId = 'nauvis';
   public surfaceProperties: CapytorioSurfaceProperties =
@@ -2018,6 +2021,7 @@ export class CapytorioFactoryEngine {
       this.orbitalLogistics = extensions.orbitalLogistics ?? null;
       this.triggerTechs = extensions.triggerTechs ?? null;
       this.vulcanusKernel = extensions.vulcanusKernel ?? null;
+      this.fulgoraKernel = extensions.fulgoraKernel ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -2263,11 +2267,21 @@ export class CapytorioFactoryEngine {
           ((vulcData!.claimedTerritoryIds?.length ?? 0) > 0 ||
             (vulcData!.activeTerritoryDogs?.length ?? 0) > 0 ||
             (vulcData!.totalShellsFired ?? 0) > 0);
-        if (!hasVulc && !this.stashedPlanetExtensions?.tileOverlays?.length) {
+        const fulgData = this.fulgoraKernel
+          ? this.fulgoraKernel.serialize()
+          : this.stashedPlanetExtensions?.fulgora;
+        const hasFulg =
+          Boolean(fulgData) &&
+          ((fulgData!.stormTimeSec ?? 0) > 0 ||
+            (fulgData!.totalStrikesHarvested ?? 0) > 0 ||
+            (fulgData!.totalUnprotectedStuns ?? 0) > 0 ||
+            (fulgData!.totalTeslaZaps ?? 0) > 0);
+        if (!hasVulc && !hasFulg && !this.stashedPlanetExtensions?.tileOverlays?.length) {
           return undefined;
         }
         return {
           ...(hasVulc && vulcData ? { vulcanus: vulcData } : {}),
+          ...(hasFulg && fulgData ? { fulgora: fulgData } : {}),
           ...(this.stashedPlanetExtensions?.tileOverlays?.length
             ? { tileOverlays: this.stashedPlanetExtensions.tileOverlays }
             : {}),
@@ -2300,6 +2314,9 @@ export class CapytorioFactoryEngine {
       hydratePlanetExtensions: (data) => {
         if (this.vulcanusKernel) {
           this.vulcanusKernel.hydrate(data?.vulcanus);
+        }
+        if (this.fulgoraKernel) {
+          this.fulgoraKernel.hydrate(data?.fulgora);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -3050,6 +3067,17 @@ export class CapytorioFactoryEngine {
     return this.vulcanusKernel;
   }
 
+  public attachFulgoraModule(fulgoraKernel: CapytorioFulgoraKernelHandle | null): void {
+    this.fulgoraKernel = fulgoraKernel;
+    if (this.fulgoraKernel && this.stashedPlanetExtensions?.fulgora) {
+      this.fulgoraKernel.hydrate(this.stashedPlanetExtensions.fulgora);
+    }
+  }
+
+  public getFulgoraKernel(): CapytorioFulgoraKernelHandle | null {
+    return this.fulgoraKernel;
+  }
+
   public getRailNetwork(): CapytorioRailNetworkHandle | null {
     return this.railNetwork;
   }
@@ -3068,6 +3096,7 @@ export class CapytorioFactoryEngine {
       orbitalLogistics: this.orbitalLogistics ?? undefined,
       triggerTechs: this.triggerTechs ?? undefined,
       vulcanusKernel: this.vulcanusKernel ?? undefined,
+      fulgoraKernel: this.fulgoraKernel ?? undefined,
     };
   }
 
@@ -3577,6 +3606,7 @@ export class CapytorioFactoryEngine {
     this.vehicleSystem?.reset();
     this.sausageDogSystem?.reset();
     this.vulcanusKernel?.reset();
+    this.fulgoraKernel?.reset();
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -5633,6 +5663,9 @@ export class CapytorioFactoryEngine {
       if (typeof catalogSlots === 'number' && Number.isFinite(catalogSlots)) {
         return Math.max(0, Math.floor(catalogSlots));
       }
+      if (v === 'electromagnetic_plant') {
+        return 5;
+      }
       if (
         v === 'rocket_silo' ||
         v === 'recycler' ||
@@ -6005,6 +6038,10 @@ export class CapytorioFactoryEngine {
 
   public isHeroBeltImmune(): boolean {
     return this.equipmentEffects.beltImmunityActive;
+  }
+
+  public isHeroJetpackHoverActive(): boolean {
+    return Boolean(this.equipmentEffects.jetpackHoverActive);
   }
 
   public damageMachineAt(gx: number, gz: number, amount: number): number {
@@ -11967,6 +12004,11 @@ export class CapytorioFactoryEngine {
       const craftRate = baseCraftRate * mPower;
       const mTierMult = m.tierMult ?? 1.0;
 
+      // Non-destructive Fulgora lightning overload stun pauses machine work (~2.5s) without deleting buildings
+      if (this.fulgoraKernel && this.fulgoraKernel.isMachineStunned(m.id)) {
+        continue;
+      }
+
       if (m.type === 'drill') {
         if (m.variantItemId === 'offshore_pump' || m.variantItemId === 'pumpjack') {
           // Offshore pumps (Water) and Pumpjacks (Crude oil) output directly into their connected fluid segments
@@ -13377,7 +13419,7 @@ export class CapytorioFactoryEngine {
         profSubEnd('capy_world_vehicles');
       }
       if (this.sausageDogSystem) {
-        if (!this.sausageDogsEnabled) {
+        if (!this.sausageDogsEnabled || this.surfaceId === 'fulgora') {
           if (
             this.sausageDogSystem.getActiveDogs().length > 0 ||
             this.sausageDogSystem.getKennels().length > 0
@@ -13400,6 +13442,7 @@ export class CapytorioFactoryEngine {
         }
       }
       this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.fulgoraKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);

@@ -393,6 +393,9 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     const st = dog.state;
     const effective = applyLavaDogResistance(rawDamage, damageType);
     st.damageAccum += effective;
+    if (damageType === 'electric') {
+      st.electricSlowSec = Math.max(st.electricSlowSec ?? 0, 2.0);
+    }
 
     let poppedCount = 0;
     const gx = Math.round(st.lx / CAPYTORIO_TILE_SIZE);
@@ -719,12 +722,16 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
           }
         }
 
-        dog.patrolAngleRad = (dog.patrolAngleRad + safeDt * 0.22) % (Math.PI * 2);
+        if ((st.electricSlowSec ?? 0) > 0) {
+          st.electricSlowSec = Math.max(0, (st.electricSlowSec ?? 0) - safeDt);
+        }
+        const electricSlowMult = (st.electricSlowSec ?? 0) > 0 ? 0.5 : 1.0;
+        dog.patrolAngleRad = (dog.patrolAngleRad + safeDt * 0.22 * electricSlowMult) % (Math.PI * 2);
         const dx = targetLx - st.lx;
         const dz = targetLz - st.lz;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.2) {
-          const stepM = Math.min(dist, VULCANUS_LAVA_DOG_MOVE_SPEED * safeDt);
+          const stepM = Math.min(dist, VULCANUS_LAVA_DOG_MOVE_SPEED * electricSlowMult * safeDt);
           st.lx += (dx / dist) * stepM;
           st.lz += (dz / dist) * stepM;
           st.yaw = Math.atan2(dx, dz);

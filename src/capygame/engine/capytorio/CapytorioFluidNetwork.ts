@@ -632,16 +632,18 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
-  if (v === 'foundry') {
-    const base = getCapytorioBaseFootprint(type, v); // 5x5
+  if (v === 'foundry' || v === 'electromagnetic_plant') {
+    const base = getCapytorioBaseFootprint(type, v); // 5x5 or 4x4
     const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
     const fIns = rec?.fluidIngredients ?? [];
     const fOuts = rec?.fluidResults ?? [];
 
-    const in0 = rotateLocalPort(1, 4, 2, base.width, base.height, dir);
-    const in1 = rotateLocalPort(3, 4, 2, base.width, base.height, dir);
+    const maxX = base.width - 1;
+    const maxZ = base.height - 1;
+    const in0 = rotateLocalPort(1, maxZ, 2, base.width, base.height, dir);
+    const in1 = rotateLocalPort(Math.max(1, maxX - 1), maxZ, 2, base.width, base.height, dir);
     const out0 = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
-    const out1 = rotateLocalPort(3, 0, 0, base.width, base.height, dir);
+    const out1 = rotateLocalPort(Math.max(1, maxX - 1), 0, 0, base.width, base.height, dir);
 
     const boxes: FluidBoxTemplate[] = [];
     if (fIns.length === 1) {

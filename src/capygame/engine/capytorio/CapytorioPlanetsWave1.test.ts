@@ -36,6 +36,20 @@ import {
   buildVulcanusVariantModel,
   createVulcanusModelRegistry,
 } from './planets/vulcanus/CapytorioVulcanusModels';
+import {
+  CapytorioFulgoraKernel,
+  FULGORA_STORM_CYCLE_SEC,
+  FULGORA_STORM_START_SEC,
+  LIGHTNING_COLLECTOR_RADIUS_TILES,
+  LIGHTNING_ROD_RADIUS_TILES,
+} from './planets/fulgora/CapytorioFulgoraKernel';
+import {
+  FULGORA_DEDICATED_MODEL_IDS,
+  buildFulgoraVariantModel,
+  createFulgoraModelRegistry,
+} from './planets/fulgora/CapytorioFulgoraModels';
+import { computeRecyclerSalvageOutputs } from './CapytorioQualitySystem';
+import { CapytorioSausageDogSystem } from './CapytorioSausageDogSystem';
 import type { CapytorioVariantMaterials } from './CapytorioVariantModels';
 
 await ensureCapytorioCatalogLoaded();
@@ -532,6 +546,375 @@ test('Vulcanus inserter artillery shell loading, multi-wagon/multi-dog targeting
     assert.equal(vulcanus.listActiveLavaDogs().length, 0);
   } finally {
     setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+// ============================================================================
+// FULGORA TESTS (Milestone 4 Wave 1 — PR 2)
+// ============================================================================
+
+function createFulgoraEngine(): {
+  engine: CapytorioFactoryEngine;
+  fulgora: CapytorioFulgoraKernel;
+  railNetwork: CapytorioRailNetwork;
+  triggerTechs: CapytorioTriggerTechs;
+  dogSystem: CapytorioSausageDogSystem;
+} {
+  setActiveCapytorioPlanet('fulgora');
+  const fulgora = new CapytorioFulgoraKernel();
+  const railNetwork = new CapytorioRailNetwork();
+  const triggerTechs = new CapytorioTriggerTechs();
+  const dogSystem = new CapytorioSausageDogSystem();
+  const engine = new CapytorioFactoryEngine(undefined, {
+    fulgoraKernel: fulgora,
+    railNetwork,
+    triggerTechs,
+    sausageDogSystem: dogSystem,
+  });
+  engine.surfaceId = 'fulgora';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.fulgora;
+  engine.freeBuildMode = true;
+  return { engine, fulgora, railNetwork, triggerTechs, dogSystem };
+}
+
+test('Fulgora catalog prototypes, authentic Electromagnetic science surface conditions & tech triggers', () => {
+  const fulgoraPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'fulgora');
+  assert.ok(fulgoraPlanet, 'fulgora planet prototype must exist');
+  assert.equal(fulgoraPlanet.status, 'live');
+  assert.equal(fulgoraPlanet.magneticField, 99);
+  assert.equal(fulgoraPlanet.enemyFactionId ?? null, null);
+
+  assert.equal(CAPYTORIO_FLUID_SPECS.holmium_solution.status, 'live');
+  assert.equal(CAPYTORIO_FLUID_SPECS.electrolyte.status, 'live');
+
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.lightning_rod?.status, 'live');
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.lightning_collector?.status, 'live');
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.electromagnetic_plant?.status, 'live');
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.tesla_turret?.status, 'live');
+
+  assert.deepEqual(getCapytorioFootprint('chest', 'lightning_rod', 0), { width: 1, height: 1 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'lightning_collector', 0), { width: 2, height: 2 });
+  assert.deepEqual(getCapytorioFootprint('assembler', 'electromagnetic_plant', 0), { width: 4, height: 4 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'tesla_turret', 0), { width: 4, height: 4 });
+
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'assembler', variantItemId: 'electromagnetic_plant' }), 2.0);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'tesla_turret' }), 1.0);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'lightning_rod' }), 0);
+  assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'lightning_collector' }), 0);
+  assert.equal(getCapytorioMachineBaseProductivity('electromagnetic_plant'), 0.5);
+
+  const emSci = RECIPE_BY_ID.get('electromagnetic_science_pack');
+  assert.ok(emSci, 'electromagnetic_science_pack recipe must exist');
+  assert.equal(emSci.status, 'live');
+  assert.equal(emSci.requiredTechId, 'electromagnetic_plant');
+  assert.equal(canMachineCraftRecipe('electromagnetic_plant', emSci), true);
+  assert.equal(canMachineCraftRecipe('assembling_machine_3', emSci), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.fulgora), true);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus), false);
+
+  assert.equal(TECH_BY_ID.get('recycling')?.status, 'live');
+  assert.equal(TECH_BY_ID.get('electromagnetic_plant')?.status, 'live');
+
+  // Verify non-circular survival progression: recycling unlocks holmium_solution/holmium_plate
+  // before electromagnetic_plant's craft-fluid(holmium-solution) trigger, and teslagun/tesla_ammo
+  // plus Tier-1 modules are craftable in electromagnetic_plant!
+  const holmiumSol = RECIPE_BY_ID.get('holmium_solution');
+  assert.ok(holmiumSol && holmiumSol.status === 'live', 'holmium_solution must be live');
+  assert.equal(
+    holmiumSol.requiredTechId,
+    'recycling',
+    'holmium_solution must unlock under recycling so electromagnetic_plant trigger is never circular'
+  );
+  const teslaGun = RECIPE_BY_ID.get('teslagun');
+  const teslaAmmo = RECIPE_BY_ID.get('tesla_ammo');
+  assert.ok(teslaGun && teslaGun.status === 'live', 'teslagun recipe must be live for tesla_turret crafting');
+  assert.ok(teslaAmmo && teslaAmmo.status === 'live', 'tesla_ammo recipe must be live');
+  assert.equal(canMachineCraftRecipe('electromagnetic_plant', teslaGun), true);
+  assert.equal(canMachineCraftRecipe('electromagnetic_plant', teslaAmmo), true);
+  for (const modId of ['speed_module', 'efficiency_module', 'productivity_module'] as const) {
+    const modRec = RECIPE_BY_ID.get(modId);
+    assert.ok(modRec, `${modId} recipe must exist`);
+    assert.equal(
+      canMachineCraftRecipe('electromagnetic_plant', modRec),
+      true,
+      `Electromagnetic plant must be able to craft Tier-1 ${modId}`
+    );
+  }
+});
+
+test('Fulgora 12-output scrap-recycling rolls authentic Factorio 2.1 shared_probability intervals', () => {
+  const scrapRec = RECIPE_BY_ID.get('scrap_recycling');
+  assert.ok(scrapRec, 'scrap_recycling recipe must exist');
+  assert.equal(scrapRec.status, 'live');
+  assert.equal(scrapRec.solidResults?.length, 12);
+
+  // Sample exact midpoints of all 12 shared_probability intervals plus the 40% empty roll
+  const sampleRolls: Array<[number, string | null]> = [
+    [0.05, 'iron_gear_wheel'],
+    [0.23, 'solid_fuel'],
+    [0.30, 'concrete'],
+    [0.35, 'ice'],
+    [0.40, 'steel_plate'],
+    [0.44, 'battery'],
+    [0.48, 'stone'],
+    [0.51, 'advanced_circuit'],
+    [0.54, 'copper_cable'],
+    [0.57, 'processing_unit'],
+    [0.585, 'low_density_structure'],
+    [0.595, 'holmium_ore'],
+    [0.75, null],
+  ];
+  for (const [roll, expectedItem] of sampleRolls) {
+    const out = computeRecyclerSalvageOutputs('scrap', 'normal', 0, 'legendary', () => roll);
+    if (expectedItem === null) {
+      assert.equal(out.length, 0, `Roll ${roll} (>= 0.60) must yield empty scrap salvage`);
+    } else {
+      assert.equal(out.length, 1, `Roll ${roll} must pick exactly 1 mutually exclusive scrap output`);
+      assert.equal(out[0].item, expectedItem, `Roll ${roll} must yield ${expectedItem}`);
+    }
+  }
+});
+
+test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors and non-destructively stun unprotected machines', () => {
+  const { engine, fulgora } = createFulgoraEngine();
+  try {
+    // 1. Verify 180s day/storm cycle phase boundaries
+    fulgora.setStormTimeSec(45);
+    assert.equal(fulgora.isStormActive(), false);
+    fulgora.setStormTimeSec(FULGORA_STORM_START_SEC + 10);
+    assert.equal(fulgora.isStormActive(), true);
+    fulgora.setStormTimeSec(FULGORA_STORM_CYCLE_SEC + 5);
+    assert.equal(fulgora.isStormActive(), false);
+
+    // 2. Place Lightning rod (15t, 20%) and Lightning collector (25t, 40%) BEFORE placing Accumulators:
+    //    striking a protected zone with 0 Accumulators must still protect the zone while reporting 0 MJ stored.
+    const rodRes = engine.placeMachine('lightning_rod', 6, 2, 0);
+    assert.equal(rodRes.ok, true);
+    const colRes = engine.placeMachine('lightning_collector', 12, 12, 0);
+    assert.equal(colRes.ok, true);
+
+    const noAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    assert.equal(noAccEvt.protectorVariant, 'lightning_collector');
+    assert.equal(noAccEvt.harvestedMj, 0, 'With 0 accumulators, stored harvestedMj must be 0 (never inflated)');
+    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 0);
+
+    // Now place 2 empty Accumulators (10 MJ total room) and verify exact stored energy + 0 MJ once full
+    const acc1 = engine.placeMachine('accumulator', 4, 2, 0);
+    const acc2 = engine.placeMachine('accumulator', 8, 2, 0);
+    assert.equal(acc1.ok && acc2.ok, true);
+    acc1.machine!.accumulatorEnergyMj = 0;
+    acc2.machine!.accumulatorEnergyMj = 0;
+
+    assert.equal(fulgora.isTileLightningProtected(engine, 6 + LIGHTNING_ROD_RADIUS_TILES - 1, 2), true);
+    assert.equal(fulgora.isTileLightningProtected(engine, 12 + LIGHTNING_COLLECTOR_RADIUS_TILES - 1, 12), true);
+    assert.equal(fulgora.isTileLightningProtected(engine, -14, -14), false);
+
+    // Protected strike inside Collector radius stores exactly 10 MJ into the 2 empty 5 MJ Accumulators
+    const harvestedEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    assert.equal(harvestedEvt.protectorVariant, 'lightning_collector');
+    assert.equal(harvestedEvt.harvestedMj, 10, 'Collector must report exact 10 MJ stored across 2 empty accumulators');
+    assert.equal(acc1.machine!.accumulatorEnergyMj, 5.0, 'First accumulator charged to 5 MJ cap');
+    assert.equal(acc2.machine!.accumulatorEnergyMj, 5.0, 'Second accumulator charged to 5 MJ cap');
+
+    // Subsequent strike when both Accumulators are full must store 0 MJ
+    const fullAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    assert.equal(fullAccEvt.protectorVariant, 'lightning_collector');
+    assert.equal(fullAccEvt.harvestedMj, 0, 'Full accumulator bank must report 0 additional harvestedMj');
+    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 10);
+
+    // 3. Unprotected strike applies ~2.5s non-destructive overload stun & hero static-fur hop (zero building deletion!)
+    const asmRes = engine.placeMachine('assembling_machine_2', -14, -14, 0, 'iron_gear_wheel');
+    assert.equal(asmRes.ok, true);
+    const asm = asmRes.machine!;
+    asm.inputBuffer.iron_plate = 20;
+    const machineCountBefore = engine.machines.size;
+    const hitEvt = fulgora.triggerLightningStrikeAt(
+      engine,
+      -14,
+      -14,
+      -13 * CAPYTORIO_TILE_SIZE,
+      -14 * CAPYTORIO_TILE_SIZE
+    );
+    assert.equal(hitEvt.protectedByMachineId, null);
+    assert.equal(hitEvt.stunnedMachineId, asm.id);
+    assert.equal(hitEvt.triggeredHeroHop, true);
+    assert.equal(fulgora.isMachineStunned(asm.id), true);
+    assert.ok(fulgora.getHeroStaticHopSec() > 0.5, 'Hero must do a playful static-fur hop');
+    assert.equal(engine.machines.size, machineCountBefore, 'Lightning must NEVER destroy or delete buildings');
+
+    // While stunned, assembler craftProgress stays paused; after 2.6s it clears cleanly
+    const progressBefore = asm.craftProgress;
+    engine.step(0.1);
+    assert.equal(asm.craftProgress, progressBefore, 'Stunned machine must pause production');
+    for (let i = 0; i < 30; i++) engine.step(0.1);
+    assert.equal(fulgora.isMachineStunned(asm.id), false, 'Overload stun must recover after ~2.5s');
+    assert.equal(fulgora.getHeroStaticHopSec(), 0, 'Hero static-fur hop timer must settle back to 0');
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Fulgora 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil pumping & elevated Rail supports over Heavy oil', () => {
+  const { engine, railNetwork } = createFulgoraEngine();
+  try {
+    // 1. 4x4 Electromagnetic plant with 5 module slots & +50% built-in productivity
+    const empRes = engine.placeMachine('electromagnetic_plant', 4, 4, 0, 'electronic_circuit');
+    assert.equal(empRes.ok, true);
+    const emp = empRes.machine!;
+    assert.equal(engine.getMachineModuleSlotLimit(emp), 5, 'Electromagnetic plant must have 5 module slots');
+    emp.inputBuffer.iron_plate = 20;
+    emp.inputBuffer.copper_cable = 60;
+    for (let i = 0; i < 160; i++) engine.step(0.1);
+    const produced = emp.outputBuffer.electronic_circuit ?? 0;
+    assert.ok(produced >= 6, `Expected built-in +50% productivity bonus circuits, got ${produced}`);
+
+    // 2. Fulgora Offshore pump draws heavy_oil from Heavy oil oceans
+    const opMachine = {
+      id: 801,
+      type: 'drill' as const,
+      variantItemId: 'offshore_pump',
+      gx: 12,
+      gz: 12,
+      dir: 2 as const,
+      fuelTimer: 0,
+    };
+    engine.fluidNetwork.setSurfacePlanetId('fulgora');
+    engine.fluidNetwork.rebuild([opMachine]);
+    engine.fluidNetwork.step(
+      0.5,
+      [opMachine],
+      undefined,
+      () => 1.0,
+      undefined,
+      () => ({ fluidId: 'heavy_oil', temperatureC: 25 })
+    );
+    const oilSeg = engine.fluidNetwork.getMachineBoxSegment(801, 0);
+    assert.ok(oilSeg && oilSeg.fluidId === 'heavy_oil' && oilSeg.amount > 0, 'Offshore pump on Fulgora must pump heavy_oil');
+
+    // 3. Elevated Rail supports can be placed directly over Fulgora Heavy oil oceans
+    engine.unlockedTechs.add('elevated_rail');
+    const sup = railNetwork.placeSupport(60, 60);
+    assert.ok(sup, '3x3 Rail support must place cleanly to bridge Fulgora elevated rail plateaus');
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, enemy-free Fulgora & v7 round-trip', () => {
+  const { engine, fulgora, dogSystem } = createFulgoraEngine();
+  try {
+    // 1. Fulgora has zero wild Sausage Dogs (enemyFaction = null)
+    engine.step(0.1);
+    assert.equal(dogSystem.getActiveDogs().length, 0);
+    assert.equal(dogSystem.getKennels().length, 0);
+
+    // 2. Mech armor equips a 10x12 grid and activates jetpack hover + belt immunity
+    assert.equal(engine.isHeroJetpackHoverActive(), false);
+    const equipped = engine.equipArmor('mech_armor');
+    assert.equal(equipped, true);
+    assert.equal(engine.equipmentEffects.gridWidth, 10);
+    assert.equal(engine.equipmentEffects.gridHeight, 12);
+    assert.equal(engine.isHeroJetpackHoverActive(), true, 'Mech armor must activate jetpack hover');
+    assert.equal(engine.isHeroBeltImmune(), true, 'Mech armor flight thruster must confer belt immunity');
+
+    // 3. 4x4 Tesla turret chains non-lethal electric zaps AND applies electric slow onto active Lava Dogs
+    const vulcanus = new CapytorioVulcanusKernel();
+    engine.attachVulcanusModule(vulcanus);
+    const teslaRes = engine.placeMachine('tesla_turret', 6, 6, 0);
+    assert.equal(teslaRes.ok, true);
+    const dog1 = vulcanus.spawnTestLavaMegaDog(engine, 14, 6);
+    const dog2 = vulcanus.spawnTestLavaMegaDog(engine, 18, 6);
+    const seg1Before = dog1.bodySegments;
+    const seg2Before = dog2.bodySegments;
+    engine.step(0.1);
+    const zaps = fulgora.drainRecentTeslaZaps();
+    assert.equal(zaps.length, 1, 'Tesla turret must zap within 30-tile range');
+    assert.equal(zaps[0].fromGx, 7.5, '4x4 Tesla turret center X must be gx + 1.5');
+    assert.equal(zaps[0].fromGz, 7.5, '4x4 Tesla turret center Z must be gz + 1.5');
+    assert.ok(zaps[0].chainedCount >= 2, `Tesla turret must chain across nearby targets (chained=${zaps[0].chainedCount})`);
+    assert.ok(dog1.bodySegments <= seg1Before && dog2.bodySegments <= seg2Before);
+    assert.ok((dog1.electricSlowSec ?? 0) > 1.5, 'Primary Tesla target must receive electric slow debuff');
+    assert.ok((dog2.electricSlowSec ?? 0) > 1.5, 'Chained Tesla target must receive electric slow debuff');
+
+    // Verify electric slow also triggers on Nauvis Meadow Sausage Dogs via applyTurretDamage
+    const spawnedCount = dogSystem.spawnTestRaid(0, 0, {
+      isTileWater: () => false,
+      isTileSolidForDogs: () => false,
+    });
+    assert.ok(spawnedCount >= 1, 'Nauvis test Sausage Dog raid must spawn');
+    const nauvisDog = dogSystem.getActiveDogs()[0];
+    assert.ok(nauvisDog, 'Nauvis test Sausage Dog must be active');
+    dogSystem.applyTurretDamage(nauvisDog.id, 10, 'electric', {
+      spawnProtectedRecoveryItem: () => true,
+    });
+    assert.ok((nauvisDog.electricSlowSec ?? 0) >= 1.9, 'Nauvis Sausage Dog must receive 2.0s electric slow debuff');
+
+    // 4. v7 serialization round-trip preserves Fulgora storm clock & telemetry
+    fulgora.setStormTimeSec(123.5);
+    fulgora.triggerLightningStrikeAt(engine, -50, -50);
+    const saved = engine.serialize();
+    assert.ok(saved.planetExtensions?.fulgora, 'v7 save must include planetExtensions.fulgora');
+    const restoredFulgora = new CapytorioFulgoraKernel();
+    const restored = new CapytorioFactoryEngine(saved, { fulgoraKernel: restoredFulgora });
+    assert.ok(Math.abs(restoredFulgora.getStormTimeSec() - 123.5) < 0.05);
+    assert.equal(restoredFulgora.getTelemetry().totalTeslaZaps, 1);
+
+    // 5. resetToBlankStarterField clears Fulgora kernel state cleanly
+    restored.resetToBlankStarterField();
+    assert.equal(restoredFulgora.getStormTimeSec(), 0);
+    assert.equal(restoredFulgora.getTelemetry().totalTeslaZaps, 0);
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Fulgora 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Box3 footprints', () => {
+  const registry = createFulgoraModelRegistry();
+  const mats = makeDummyVariantMaterials();
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xc026d3 });
+  const geoCache = new Map<string, THREE.BufferGeometry>();
+
+  const expectedFootprints: Record<string, [number, number]> = {
+    lightning_rod: [1, 1],
+    lightning_collector: [2, 2],
+    electromagnetic_plant: [4, 4],
+    tesla_turret: [4, 4],
+  };
+
+  for (const variantId of FULGORA_DEDICATED_MODEL_IDS) {
+    assert.equal(registry.hasDedicatedModel(variantId), true);
+    assert.equal(registry.skipsDefaultPlinth(variantId), true);
+    const accentMeshes: THREE.Mesh[] = [];
+    const group = buildFulgoraVariantModel(
+      variantId,
+      {
+        getCachedGeo: (key: string, builder: () => THREE.BufferGeometry) => {
+          let g = geoCache.get(key);
+          if (!g) {
+            g = builder();
+            geoCache.set(key, g);
+          }
+          return g;
+        },
+        chamferedBox: (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d),
+        mergeGeos: (geos: THREE.BufferGeometry[]) => geos[0],
+        mats,
+        accentMat,
+        accentMeshes,
+      },
+      'assembler'
+    );
+    assert.ok(group, `Expected 3D group for ${variantId}`);
+    const box = new THREE.Box3().setFromObject(group);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const [tilesW, tilesH] = expectedFootprints[variantId];
+    const maxW = tilesW * CAPYTORIO_TILE_SIZE + 0.15;
+    const maxD = tilesH * CAPYTORIO_TILE_SIZE + 0.15;
+    assert.ok(size.x > 0.5 && size.x <= maxW, `${variantId} width ${size.x} exceeded ${maxW}`);
+    assert.ok(size.z > 0.5 && size.z <= maxD, `${variantId} depth ${size.z} exceeded ${maxD}`);
+    assert.ok(box.min.y >= -0.05, `${variantId} minY ${box.min.y} sank below ground`);
   }
 });
 

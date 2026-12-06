@@ -151,8 +151,8 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   );
   assert.equal(
     CAPYTORIO_TECHS.length,
-    56,
-    'Live active tech count updated to 56 after Milestone 4 PR 1 (Vulcanus) promotions'
+    58,
+    'Live active tech count updated to 58 after Milestone 4 PR 2 (Fulgora) promotions'
   );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
@@ -578,11 +578,11 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
 
   // Remaining Space Age combat entities & alien creatures stay upcoming until their planet PRs land
-  for (const id of ['rocket_turret', 'tesla_turret', 'railgun_turret']) {
+  for (const id of ['rocket_turret', 'railgun_turret']) {
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'upcoming', `Space Age entity ${id} must stay upcoming`);
   }
-  for (const id of ['artillery_wagon', 'artillery_turret']) {
-    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Vulcanus entity ${id} must be live in Milestone 4 PR 1`);
+  for (const id of ['artillery_wagon', 'artillery_turret', 'tesla_turret']) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Wave 1 Space Age entity ${id} must be live`);
   }
   assert.equal(
     CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog')?.status,

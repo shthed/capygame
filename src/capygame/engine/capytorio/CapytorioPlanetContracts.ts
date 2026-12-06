@@ -59,8 +59,36 @@ export interface CapytorioVulcanusSerializedData {
   totalTerritoriesClaimed?: number;
 }
 
+export interface CapytorioLightningStrikeEvent {
+  readonly gx: number;
+  readonly gz: number;
+  readonly protectedByMachineId: number | null;
+  readonly protectorVariant: 'lightning_rod' | 'lightning_collector' | null;
+  readonly harvestedMj: number;
+  readonly stunnedMachineId: number | null;
+  readonly triggeredHeroHop: boolean;
+}
+
+export interface CapytorioTeslaZapEvent {
+  readonly turretMachineId: number;
+  readonly fromGx: number;
+  readonly fromGz: number;
+  readonly primaryTargetDogId: number;
+  readonly chainedCount: number;
+  readonly damageDealt: number;
+}
+
+export interface CapytorioFulgoraSerializedData {
+  stormTimeSec?: number;
+  totalStrikesHarvested?: number;
+  totalEnergyHarvestedMj?: number;
+  totalUnprotectedStuns?: number;
+  totalTeslaZaps?: number;
+}
+
 export interface CapytorioPlanetSerializedExtensions {
   vulcanus?: CapytorioVulcanusSerializedData;
+  fulgora?: CapytorioFulgoraSerializedData;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
 }
 
@@ -120,8 +148,56 @@ export interface CapytorioVulcanusKernelHandle {
   reset(): void;
 }
 
+export interface CapytorioFulgoraKernelHandle {
+  readonly planetId: 'fulgora';
+  /** True during the nocturnal lightning storm phase (`90s..180s` of the `180s` Fulgora cycle). */
+  isStormActive(): boolean;
+  /** Returns `[0, 180)` seconds inside Fulgora's day/storm cycle. */
+  getStormTimeSec(): number;
+  /** Sets the storm clock directly (useful for testing and HUD previews). */
+  setStormTimeSec(sec: number): void;
+  /** Returns remaining non-destructive overload stun duration (seconds) on a machine, or `0` if healthy. */
+  getMachineOverloadStunSec(machineId: number): number;
+  /** True while a machine is momentarily stunned by an unprotected lightning strike (`~2.5s`, zero destruction). */
+  isMachineStunned(machineId: number): boolean;
+  /** Remaining playful static-fur hop timer (seconds) on the Capybara hero after an unprotected nearby bolt. */
+  getHeroStaticHopSec(): number;
+  /** Evaluates whether `(gx, gz)` is covered by any placed Lightning rod (15t) or Lightning collector (25t). */
+  isTileLightningProtected(engine: CapytorioFactoryEngine, gx: number, gz: number): boolean;
+  /** Triggers a single Fulgora lightning bolt at `(gx, gz)` — harvesting into Accumulators if covered or applying non-destructive stun/hop if uncovered. */
+  triggerLightningStrikeAt(
+    engine: CapytorioFactoryEngine,
+    gx: number,
+    gz: number,
+    heroLx?: number,
+    heroLz?: number
+  ): CapytorioLightningStrikeEvent;
+  /** Steps Fulgora's nocturnal lightning cycle, overload stun recovery, and 4x4 Tesla turret chain-lightning slow. */
+  step(
+    engine: CapytorioFactoryEngine,
+    dt: number,
+    heroLx: number,
+    heroLz: number,
+    callbacks?: CapytorioStepCallbacks
+  ): void;
+  drainRecentLightningStrikes(): CapytorioLightningStrikeEvent[];
+  drainRecentTeslaZaps(): CapytorioTeslaZapEvent[];
+  getTelemetry(): {
+    stormTimeSec: number;
+    stormActive: boolean;
+    totalStrikesHarvested: number;
+    totalEnergyHarvestedMj: number;
+    totalUnprotectedStuns: number;
+    totalTeslaZaps: number;
+  };
+  serialize(): CapytorioFulgoraSerializedData;
+  hydrate(data: CapytorioFulgoraSerializedData | null | undefined): void;
+  reset(): void;
+}
+
 export interface CapytorioPlanetKernelBundle {
   vulcanus?: CapytorioVulcanusKernelHandle;
+  fulgora?: CapytorioFulgoraKernelHandle;
   models?: CapytorioPlanetModelRegistry;
 }
 

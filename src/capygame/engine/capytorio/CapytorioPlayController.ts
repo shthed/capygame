@@ -179,6 +179,7 @@ export class CapytorioPlayController {
   private wasTutorialActive: boolean = false;
   /** Last engine topology revision seen by the profiler (counts rebuild-triggering bumps per frame). */
   private lastProfiledTopologyRevision = -1;
+  private heroJetpackBobPhase = 0;
   private tutorialBuildZoomDist: number = 1.15;
   private readonly tutorialTravelZoomScratch: TutorialTravelZoomResult = {
     nextZoomDist: 1.15,
@@ -5028,18 +5029,31 @@ export class CapytorioPlayController {
       this.host.heroPoleWeaveOffsetZ += (targetWeaveZ - this.host.heroPoleWeaveOffsetZ) * weaveBlend;
       this.host.heroPoleWeaveRoll += (targetWeaveRoll - this.host.heroPoleWeaveRoll) * weaveBlend;
 
+      const jetpackHoverActive = this.host.capytorioEngine.isHeroJetpackHoverActive();
+      if (jetpackHoverActive) {
+        this.heroJetpackBobPhase = (this.heroJetpackBobPhase + dt * 5.0) % (Math.PI * 2);
+      }
+      const jetpackHoverY = jetpackHoverActive ? 0.92 + Math.sin(this.heroJetpackBobPhase) * 0.08 : 0;
+      const staticHopSec = this.host.capytorioEngine.getFulgoraKernel()?.getHeroStaticHopSec() ?? 0;
+      const staticHopY = staticHopSec > 0 ? Math.sin((staticHopSec / 0.85) * Math.PI) * 0.55 : 0;
+
       this.host.heroCapy.position.x += this.host.heroPoleWeaveOffsetX;
-      this.host.heroCapy.position.y += hopY;
+      this.host.heroCapy.position.y += hopY + jetpackHoverY + staticHopY;
       this.host.heroCapy.position.z += this.host.heroPoleWeaveOffsetZ;
       this.host.heroCapy.rotation.x = hopPitch;
       this.host.heroCapy.rotation.z = this.host.heroPoleWeaveRoll;
 
       const heroOnGroundInCapytorio = this.host.ufoFlightState.phase === 'parked_on_ground';
-      const heroInWaterNow = heroOnGroundInCapytorio && this.host.capytorioEngine.isTileWater(heroGx, heroGz);
+      const heroInWaterNow =
+        heroOnGroundInCapytorio &&
+        !jetpackHoverActive &&
+        this.host.capytorioEngine.isTileWater(heroGx, heroGz);
       const heroAirborneNow =
         !heroOnGroundInCapytorio ||
+        jetpackHoverActive ||
         !this.host.isGrounded ||
-        hopY > 0.04;
+        hopY > 0.04 ||
+        staticHopY > 0.04;
       const heroWalkIntentNow =
         movedSq > 0.00025 ||
         Math.abs(this.host.moveInput.x) > 0.04 ||
@@ -5358,6 +5372,7 @@ export class CapytorioPlayController {
     let wz = substeps > 1 ? startWz : targetWz;
 
     const engine = this.host.capytorioEngine;
+    const jetpackHoverActive = Boolean(engine?.isHeroJetpackHoverActive());
     const ufoParkedHere =
       this.host.ufoFlightState.phase === 'parked_on_ground' &&
       this.host.ufoFlightState.site.id === 'capytorio';
@@ -5376,47 +5391,49 @@ export class CapytorioPlayController {
           const heroGz = worldToCapytorioGridZ(wz);
           this.host.nearbySolidMachinesScratch.length = 0;
 
-          for (let dx = -2; dx <= 2; dx++) {
-            for (let dz = -2; dz <= 2; dz++) {
-              const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
-              if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
-              if (engine.isGateOpen(m)) continue;
-              let seen = false;
-              for (let k = 0; k < this.host.nearbySolidMachinesScratch.length; k++) {
-                if (this.host.nearbySolidMachinesScratch[k] === m) {
-                  seen = true;
-                  break;
+          if (!jetpackHoverActive) {
+            for (let dx = -2; dx <= 2; dx++) {
+              for (let dz = -2; dz <= 2; dz++) {
+                const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
+                if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
+                if (engine.isGateOpen(m)) continue;
+                let seen = false;
+                for (let k = 0; k < this.host.nearbySolidMachinesScratch.length; k++) {
+                  if (this.host.nearbySolidMachinesScratch[k] === m) {
+                    seen = true;
+                    break;
+                  }
                 }
-              }
-              if (seen) continue;
-              this.host.nearbySolidMachinesScratch.push(m);
+                if (seen) continue;
+                this.host.nearbySolidMachinesScratch.push(m);
 
-              const fp = engine.getMachineFootprint(m);
-              computeCapytorioMachineWorldAabb(
-                originX,
-                originZ,
-                m.gx,
-                m.gz,
-                fp.width,
-                fp.height,
-                this.host.buildingAabbScratch
-              );
-              if (
-                resolveCircleRoundedAabbPush(
-                  wx,
-                  wz,
-                  HERO_BUILDING_SQUEEZE_RADIUS,
-                  this.host.buildingAabbScratch.minX,
-                  this.host.buildingAabbScratch.minZ,
-                  this.host.buildingAabbScratch.maxX,
-                  this.host.buildingAabbScratch.maxZ,
-                  CAPYTORIO_BUILDING_CORNER_RADIUS,
-                  this.host.collisionPushScratch
-                )
-              ) {
-                wx = this.host.collisionPushScratch.x;
-                wz = this.host.collisionPushScratch.z;
-                anyPush = true;
+                const fp = engine.getMachineFootprint(m);
+                computeCapytorioMachineWorldAabb(
+                  originX,
+                  originZ,
+                  m.gx,
+                  m.gz,
+                  fp.width,
+                  fp.height,
+                  this.host.buildingAabbScratch
+                );
+                if (
+                  resolveCircleRoundedAabbPush(
+                    wx,
+                    wz,
+                    HERO_BUILDING_SQUEEZE_RADIUS,
+                    this.host.buildingAabbScratch.minX,
+                    this.host.buildingAabbScratch.minZ,
+                    this.host.buildingAabbScratch.maxX,
+                    this.host.buildingAabbScratch.maxZ,
+                    CAPYTORIO_BUILDING_CORNER_RADIUS,
+                    this.host.collisionPushScratch
+                  )
+                ) {
+                  wx = this.host.collisionPushScratch.x;
+                  wz = this.host.collisionPushScratch.z;
+                  anyPush = true;
+                }
               }
             }
           }
