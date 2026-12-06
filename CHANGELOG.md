@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.73.1] - 2026-12-05 ([#95](https://github.com/shthed/capygame/pull/95))
+
+- Fixed zoomed-out belt and thin-geometry aliasing by keeping real WebGL2 hardware MSAA active (`4x` on High/Ultra, `2x` on Balanced) even when SSAO depth capture is enabled (via WebGL2 `resolveDepthBuffer` on `sceneCaptureTarget`), suppressing CAS sharpening amplification on harsh 1px high-contrast edges before FXAA, and enabling full trilinear mipmapping with `16x` anisotropic filtering on both Capytorio belt albedo and ribbed bump textures. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.73.0] - 2026-12-05 ([#93](https://github.com/shthed/capygame/pull/93))
 
 - Completed Capytorio Milestone 4 with full **Aquilo & Shattered Planet Endgame** gameplay in a new lazy `feature-capytorio-planet-aquilo` chunk: 2-step Ammonia Ocean layering (`Ice platform` + `Concrete`/`Refined concrete`) and 1-step `Foundation`, `< 30 C` entity freezing and orthogonal 1-tile `>= 30 C` `Heat pipe` / `Heating tower` thermal thaw grids drawing pinned Factorio heating kW, `5x5` `Cryogenic plant` (`8` module slots, `2.0x` speed, `Fluoroketone` hot/cold closed cooling loops, Aquilo-locked `Cryogenic science pack`), direct-coupled `6x6` `Fusion reactor` (`10 MW` startup draw, proportional `40 GJ` `Fusion power cell` burn, `+100%` neighbor bonus) -> `3x5` `Fusion generator` (`50 MW` + `Fluoroketone (hot)` exhaust), `3x5` `Railgun turret` (`40`-tile range, `1,000` piercing damage), `Solar System Edge` (`100,000 km`, `1%` solar, non-blocking Space Age Victory Banner) -> `Shattered Planet` (`4,000,000 km`, `Promethium asteroid chunk` shattering & zero-gravity `Promethium science pack`, reversible `25%`-floor wear restored by Repair packs/bots, and infinite `Research productivity`), plus `4` new dedicated `THREE.Box3`-verified 3D silhouettes (`81` total) and `v7` persistence. *(Est. ~2.5w by hand / ~35m AI)*
