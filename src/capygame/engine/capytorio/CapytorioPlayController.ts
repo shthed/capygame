@@ -4818,6 +4818,7 @@ export class CapytorioPlayController {
       !this.remoteViewActive &&
       !isDrivingAny &&
       !tutorialInteractive &&
+      !this.host.capytorioEngine.isHeroJetpackHoverActive() &&
       this.host.capytorioEngine.isCliffBlockedWorldLocal(
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z
@@ -5419,7 +5420,7 @@ export class CapytorioPlayController {
       const heroInWaterNow =
         heroOnGroundInCapytorio &&
         !jetpackHoverActive &&
-        this.host.capytorioEngine.isTileWater(heroGx, heroGz);
+        this.host.capytorioEngine.isTileOpenWater(heroGx, heroGz);
       const heroAirborneNow =
         !heroOnGroundInCapytorio ||
         jetpackHoverActive ||
@@ -5938,8 +5939,10 @@ export class CapytorioPlayController {
       elevatedRailUnlocked: engine.freeBuildMode || engine.unlockedTechs.has('elevated_rail'),
       freeBuildMode: engine.freeBuildMode,
       isTileBlockedGround: (gx: number, gz: number) =>
-        Boolean(engine.getMachineAt(gx, gz)) || engine.isTileWater(gx, gz),
-      isTileWater: (gx: number, gz: number) => engine.isTileWater(gx, gz),
+        Boolean(engine.getMachineAt(gx, gz)) ||
+        engine.isTileWaterBlockedForPlacement(gx, gz, 'rail') ||
+        engine.hasCliffAt(gx, gz),
+      isTileWater: (gx: number, gz: number) => engine.isTileWaterBlockedForPlacement(gx, gz, 'rail'),
       getPocketItemCount: (itemId: CapytorioItemId) => engine.getPocketItemCount(itemId),
     };
   }

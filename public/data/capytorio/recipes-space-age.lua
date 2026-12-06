@@ -2158,7 +2158,7 @@ data:extend({
     categories = { "crushing" },
     subgroup = "intermediate",
     enabled = false,
-    energy_required = 1,
+    energy_required = 2,
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "oxide-asteroid-chunk", amount = 1 } },

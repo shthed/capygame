@@ -3619,6 +3619,9 @@ export class CapytorioFactoryEngine {
     if (this.glebaKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
       this.glebaKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
     }
+    if (this.glebaKernel && this.surfaceTileOverlays.size > 0) {
+      this.glebaKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
+    }
   }
 
   public getGlebaKernel(): CapytorioGlebaKernelHandle | null {
@@ -3632,6 +3635,9 @@ export class CapytorioFactoryEngine {
     }
     if (this.aquiloKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
       this.aquiloKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    }
+    if (this.aquiloKernel && this.surfaceTileOverlays.size > 0) {
+      this.aquiloKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
     }
   }
 
@@ -3838,6 +3844,43 @@ export class CapytorioFactoryEngine {
 
   public isTileWater(gx: number, gz: number): boolean {
     return isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
+  }
+
+  /**
+   * Zero-allocation check for whether `(gx, gz)` is open, unbridged water for on-foot walking/swimming.
+   * Returns `false` when Landfill, Foundation, Ice platform, or pavement over reclaimed water is present.
+   */
+  public isTileOpenWater(gx: number, gz: number): boolean {
+    if (!this.isTileWater(gx, gz)) return false;
+    const ov = this.getTileOverlayAt(gx, gz);
+    if (!ov) return true;
+    if (ov === 'ice_platform') return false;
+    return !doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, ov);
+  }
+
+  /**
+   * Zero-allocation check for whether `(gx, gz)` is blocked by water for ground rail/vehicle/building placement,
+   * respecting Landfill, Foundation, Gleba soil, and Aquilo ocean-overlay placement rules.
+   */
+  public isTileWaterBlockedForPlacement(
+    gx: number,
+    gz: number,
+    variantItemId?: string
+  ): boolean {
+    if (!this.isTileWater(gx, gz)) return false;
+    if (this.surfaceId === 'aquilo' && this.aquiloKernel) {
+      return !this.aquiloKernel.canPlaceOnOceanOverlay(
+        this.surfaceId,
+        variantItemId ?? 'rail',
+        gx,
+        gz,
+        1,
+        1,
+        this.isTileWaterFn
+      ).ok;
+    }
+    const ov = this.getTileOverlayAt(gx, gz);
+    return !doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, ov);
   }
 
   private registerMachineOccupancy(m: CapytorioMachine): void {
@@ -4374,6 +4417,9 @@ export class CapytorioFactoryEngine {
     }
 
     const existing = this.getTileOverlayAt(ix, iz);
+    if (this.hasCliffAt(ix, iz)) {
+      return { ok: false, reason: 'Clear cliff with Cliff explosives before paving here' };
+    }
     const isWater = this.isTileWaterFn(ix, iz);
     const check = validateSurfaceTileOverlayPlacement(this.surfaceId, kind, isWater, existing);
     if (!check.ok) {
@@ -4427,8 +4473,8 @@ export class CapytorioFactoryEngine {
     if (this.surfaceId === 'aquilo' || this.surfaceId.startsWith('space_platform')) {
       return false;
     }
-    const ix = Math.floor(gx);
-    const iz = Math.floor(gz);
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
     if (this.clearedCliffsByNum.size > 0 && this.clearedCliffsByNum.has(packNumericTileKey(ix, iz))) {
       return false;
     }
@@ -4455,8 +4501,8 @@ export class CapytorioFactoryEngine {
   }
 
   public clearCliffAt(gx: number, gz: number): boolean {
-    const ix = Math.floor(gx);
-    const iz = Math.floor(gz);
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
     if (!this.hasCliffAt(ix, iz)) return false;
     this.clearedCliffs.add(tileKey(ix, iz));
     this.clearedCliffsByNum.add(packNumericTileKey(ix, iz));
@@ -4516,8 +4562,8 @@ export class CapytorioFactoryEngine {
   }
 
   public markCliffForDeconstruction(gx: number, gz: number): boolean {
-    const ix = Math.floor(gx);
-    const iz = Math.floor(gz);
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
     if (!this.hasCliffAt(ix, iz)) return false;
     this.markedCliffDeconstructions.add(packSurfaceTileKey(ix, iz));
     return true;
@@ -7291,8 +7337,11 @@ export class CapytorioFactoryEngine {
       if (!this.vehicleSystem) {
         return { ok: false, reason: 'Vehicle system is still loading' };
       }
-      if (variantItemId !== 'spidertron' && this.isTileWater(gx, gz)) {
+      if (variantItemId !== 'spidertron' && this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Place ground vehicles on dry land' };
+      }
+      if (variantItemId !== 'spidertron' && this.hasCliffAt(gx, gz)) {
+        return { ok: false, reason: 'Cannot place ground vehicles on a cliff — clear with Cliff explosives first' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
         return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
@@ -7348,7 +7397,7 @@ export class CapytorioFactoryEngine {
       if (!elevatedUnlocked) {
         return { ok: false, reason: 'Research Elevated rail technology first' };
       }
-      if (this.isTileWater(gx, gz)) {
+      if (this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Rail ramps require dry ground at their base' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
@@ -7400,8 +7449,11 @@ export class CapytorioFactoryEngine {
     }
 
     if (variantItemId === 'train_stop') {
-      if (this.isTileWater(gx, gz)) {
+      if (this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Train stops require dry land' };
+      }
+      if (this.hasCliffAt(gx, gz)) {
+        return { ok: false, reason: 'Train stops cannot be placed on cliffs' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
         return { ok: false, reason: 'Craft Train stop first' };
@@ -7448,8 +7500,11 @@ export class CapytorioFactoryEngine {
     if (elevated && !elevatedUnlocked) {
       return { ok: false, reason: 'Research Elevated rail technology first' };
     }
-    if (!elevated && this.isTileWater(gx, gz)) {
-      return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails' };
+    if (!elevated && this.isTileWaterBlockedForPlacement(gx, gz, 'rail')) {
+      return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails or place Landfill' };
+    }
+    if (!elevated && this.hasCliffAt(gx, gz)) {
+      return { ok: false, reason: 'Ground rails cannot cross cliffs — clear with Cliff explosives or use Elevated rails' };
     }
     const snapped = this.railPlanner
       ? this.railPlanner.snapSinglePiece(gx, gz, this.railDir16, elevated, this.railNetwork)

@@ -45,6 +45,7 @@ import {
   CapytorioGlebaKernel,
 } from './planets/gleba/CapytorioGlebaKernel';
 import { CapytorioVehicleSystem } from './CapytorioVehicleSystem';
+import { CapytorioRailNetwork } from './CapytorioRailNetwork';
 import type { CapytorioVehicleStepContext } from './CapytorioRailContracts';
 
 await ensureCapytorioCatalogLoaded();
@@ -202,6 +203,7 @@ test('PR 2 Catalog: all 13 new items & 44 industrial recipes are live, unlockabl
     advMetalCrush?.solidResults?.some((r) => typeof r.probability === 'number' && r.probability < 1),
     'advanced_metallic_asteroid_crushing should parse probabilistic solidResults'
   );
+  assert.equal(RECIPE_BY_ID.get('oxide_asteroid_reprocessing')?.craftTimeSec, 2);
 });
 
 test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, landfill buildability, walk/vehicle speed & v7/blueprint persistence', async () => {
@@ -318,12 +320,40 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
       `Expected Car on refined concrete (${pavedSpeed.toFixed(2)}) to beat bare ground (${bareSpeed.toFixed(2)})`
     );
 
-    // Landfill makes a Nauvis water tile buildable
+    // Landfill makes a Nauvis water tile buildable, non-swimming, and rail/vehicle-placeable
     const waterTile = findFirstWaterTile(160);
     assert.ok(waterTile, 'Expected at least one Nauvis water tile within 160 tiles');
+    assert.equal(engine.isTileOpenWater(waterTile.gx, waterTile.gz), true);
+    assert.equal(engine.isTileWaterBlockedForPlacement(waterTile.gx, waterTile.gz, 'rail'), true);
     assert.equal(engine.canFootprintFit(waterTile.gx, waterTile.gz, 1, 1), false);
     assert.equal(engine.placeTileOverlay('landfill', waterTile.gx, waterTile.gz).ok, true);
+    assert.equal(engine.isTileOpenWater(waterTile.gx, waterTile.gz), false);
+    assert.equal(engine.isTileWaterBlockedForPlacement(waterTile.gx, waterTile.gz, 'rail'), false);
     assert.equal(engine.canFootprintFit(waterTile.gx, waterTile.gz, 1, 1), true);
+
+    // Paving refined_concrete over Landfill keeps tile dry with 1.5x walk speed
+    assert.equal(engine.placeTileOverlay('refined_concrete', waterTile.gx, waterTile.gz).ok, true);
+    assert.equal(engine.isTileOpenWater(waterTile.gx, waterTile.gz), false);
+    assert.equal(
+      engine.getTileWalkSpeedMultiplierAt(
+        waterTile.gx * CAPYTORIO_TILE_SIZE,
+        waterTile.gz * CAPYTORIO_TILE_SIZE
+      ),
+      1.5
+    );
+    // Restore landfill on waterTile for serialization check below
+    assert.equal(engine.placeTileOverlay('landfill', waterTile.gx, waterTile.gz, { freeBuild: true }).ok, false);
+    engine.surfaceTileOverlays.set(waterTile.gx, waterTile.gz, 'landfill');
+
+    // Ground rail & car placement succeed on reclaimed water tile (and fail on bare water)
+    const railWaterEngine = new CapytorioFactoryEngine();
+    railWaterEngine.freeBuildMode = true;
+    railWaterEngine.attachRailModules(new CapytorioRailNetwork(), null, new CapytorioVehicleSystem());
+    assert.equal(railWaterEngine.placeMachine('car', waterTile.gx, waterTile.gz, 0).ok, false);
+    assert.equal(railWaterEngine.placeMachine('rail', waterTile.gx, waterTile.gz, 0).ok, false);
+    assert.equal(railWaterEngine.placeTileOverlay('landfill', waterTile.gx, waterTile.gz, { freeBuild: true }).ok, true);
+    assert.equal(railWaterEngine.placeMachine('rail', waterTile.gx, waterTile.gz, 0).ok, true);
+    assert.equal(railWaterEngine.placeMachine('car', waterTile.gx, waterTile.gz, 0).ok, true);
 
     // Inspect reports painted tile overlay
     const tileInfo = engine.inspectTileAt(5, 2);
@@ -513,6 +543,19 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       engine.canFootprintFit(cliff.gx, cliff.gz, 1, 1, undefined, false, false, false, 'rail_support'),
       true
     );
+    // Tile paving, ground vehicles, train stops, and ground rails are blocked on active cliffs
+    assert.equal(
+      engine.placeTileOverlay('concrete', cliff.gx, cliff.gz, { freeBuild: true }).ok,
+      false
+    );
+    engine.attachRailModules(new CapytorioRailNetwork(), null, new CapytorioVehicleSystem());
+    engine.freeBuildMode = true;
+    assert.equal(engine.placeMachine('car', cliff.gx, cliff.gz, 0).ok, false);
+    assert.equal(engine.placeMachine('train_stop', cliff.gx, cliff.gz, 0).ok, false);
+    assert.equal(engine.placeMachine('rail', cliff.gx, cliff.gz, 0).ok, false);
+    assert.equal(engine.placeMachine('rail_support', cliff.gx, cliff.gz, 0).ok, true);
+    assert.equal(engine.placeMachine('spidertron', cliff.gx, cliff.gz, 0).ok, true);
+    engine.freeBuildMode = false;
 
     // Cannot throw cliff explosives without ammo in pocket
     const failThrow = engine.throwCliffExplosivesAt(cliff.gx, cliff.gz);

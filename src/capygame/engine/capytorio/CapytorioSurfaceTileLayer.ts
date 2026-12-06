@@ -306,8 +306,8 @@ export function validateSurfaceTileOverlayPlacement(
         reason: `Landfill cannot bridge ${surfaceId === 'vulcanus' ? 'lava' : surfaceId === 'fulgora' ? 'oil ocean' : 'ammoniacal ocean'} — use Foundation`,
       };
     }
-    if (!isWaterTile || existingOverlay === 'landfill' || existingOverlay === 'foundation') {
-      return { ok: false, reason: 'Landfill must be placed on water or wetland tiles' };
+    if (!isWaterTile || doesSurfaceTileOverlayMakeWaterBuildable(surfaceId, existingOverlay)) {
+      return { ok: false, reason: 'Landfill must be placed on open water or wetland tiles' };
     }
     return { ok: true };
   }
