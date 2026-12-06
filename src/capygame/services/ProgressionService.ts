@@ -970,6 +970,45 @@ export class ProgressionService {
 
     const flightTrajectoryUserSelected = Boolean(parsed.flightTrajectoryUserSelected);
 
+    const rawLod =
+      parsed.capytorioLod && typeof parsed.capytorioLod === 'object'
+        ? (parsed.capytorioLod as Partial<CapyGameSettings['capytorioLod']>)
+        : {};
+    const lodPreset: CapyGameSettings['capytorioLod']['preset'] =
+      rawLod.preset === 'auto' ||
+      rawLod.preset === 'high' ||
+      rawLod.preset === 'balanced' ||
+      rawLod.preset === 'classic' ||
+      rawLod.preset === 'custom'
+        ? rawLod.preset
+        : DEFAULT_CAPY_SETTINGS.capytorioLod.preset;
+    const lodTargetFps: CapyGameSettings['capytorioLod']['targetFps'] =
+      rawLod.targetFps === 'auto' ||
+      rawLod.targetFps === 30 ||
+      rawLod.targetFps === 45 ||
+      rawLod.targetFps === 60 ||
+      rawLod.targetFps === 90 ||
+      rawLod.targetFps === 120 ||
+      rawLod.targetFps === 144
+        ? rawLod.targetFps
+        : DEFAULT_CAPY_SETTINGS.capytorioLod.targetFps;
+    const cleanNullableAlt = (val: unknown, min: number, max: number): number | null =>
+      typeof val === 'number' && Number.isFinite(val)
+        ? Math.max(min, Math.min(max, Math.round(val)))
+        : null;
+    const capytorioLod: CapyGameSettings['capytorioLod'] = {
+      preset: lodPreset,
+      dynamicFpsScaling:
+        typeof rawLod.dynamicFpsScaling === 'boolean'
+          ? rawLod.dynamicFpsScaling
+          : DEFAULT_CAPY_SETTINGS.capytorioLod.dynamicFpsScaling,
+      targetFps: lodTargetFps,
+      maxFactoryAltitudeM: cleanNullableAlt(rawLod.maxFactoryAltitudeM, 280, 4000),
+      maxBeltsItemsAltitudeM: cleanNullableAlt(rawLod.maxBeltsItemsAltitudeM, 260, 3000),
+      maxSausageDogsAltitudeM: cleanNullableAlt(rawLod.maxSausageDogsAltitudeM, 420, 4000),
+      maxTerrainAltitudeM: cleanNullableAlt(rawLod.maxTerrainAltitudeM, 300, 2500),
+    };
+
     return {
       advancedMode: Boolean(parsed.advancedMode),
       cameraFollowBehind: cleanBool(parsed.cameraFollowBehind, DEFAULT_CAPY_SETTINGS.cameraFollowBehind),
@@ -978,6 +1017,7 @@ export class ProgressionService {
       capytorioFreeBuildMode: Boolean(parsed.capytorioFreeBuildMode),
       capytorioAutoCollectChests: parsed.capytorioAutoCollectChests !== false,
       capytorioPeacefulSausageDogs: parsed.capytorioPeacefulSausageDogs === true,
+      capytorioLod,
       mouselookEnabled: cleanBool(parsed.mouselookEnabled, DEFAULT_CAPY_SETTINGS.mouselookEnabled),
       mouselookSensitivity:
         typeof parsed.mouselookSensitivity === 'number' &&

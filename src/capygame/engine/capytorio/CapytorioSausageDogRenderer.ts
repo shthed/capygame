@@ -47,8 +47,7 @@ const MAX_EAR_INSTANCES = MAX_SAUSAGE_DOGS * 2;
 const MAX_LEG_INSTANCES = MAX_SAUSAGE_DOGS * 4;
 const MAX_SEGMENT_LEGS = MAX_SAUSAGE_DOGS * MAX_SPINE_NODES * 2;
 const MAX_ZZZ_INSTANCES = MAX_SAUSAGE_DOG_KENNELS * 3;
-const MAX_CULL_DIST_METERS = 340;
-const MAX_CULL_DIST_SQ = MAX_CULL_DIST_METERS * MAX_CULL_DIST_METERS;
+const MAX_CULL_DIST_METERS = 1800;
 const SUBMERGED_Y_THRESHOLD = -0.35;
 
 /** Local unscaled torso tube radius matching the concentric chest and rump spheres for C1 seamless joins. */
@@ -868,11 +867,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     timeSec: number,
     visible: boolean,
     altitudeRadius: number,
-    maxViewRadiusMeters?: number
+    maxViewRadiusMeters?: number,
+    showDogsOverride?: boolean,
+    renderItemsOverride?: boolean,
+    showIntermediatePaws: boolean = true
   ): void {
     if (this.disposed) return;
 
-    const showRoot = visible && altitudeRadius <= 420 && dogSystem !== null;
+    const dogsVisibleAtAlt = showDogsOverride ?? altitudeRadius <= 420;
+    const showRoot = visible && dogsVisibleAtAlt && dogSystem !== null;
     this.root.visible = showRoot;
     if (!showRoot || !dogSystem) {
       this.zeroAllCounts();
@@ -882,13 +885,15 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     const sys = dogSystem as DogSystemWithInternals;
     const camLx = camX - DOG_WORLD_ORIGIN_X;
     const camLz = camZ - DOG_WORLD_ORIGIN_Z;
-    const renderItemsAtScale = altitudeRadius <= 260;
+    const renderItemsAtScale = renderItemsOverride ?? altitudeRadius <= 260;
     const effectiveCullDist =
       maxViewRadiusMeters !== undefined && Number.isFinite(maxViewRadiusMeters)
         ? Math.min(MAX_CULL_DIST_METERS, Math.max(55, maxViewRadiusMeters))
         : MAX_CULL_DIST_METERS;
     const effectiveCullDistSq = effectiveCullDist * effectiveCullDist;
-    const segLegMaxDistSq = 75 * 75; // 30 tiles: sub-pixel intermediate paws skipped cleanly
+    // Scale intermediate paw visibility generously when FPS is healthy, and trim back to 75 m under load
+    const segLegMaxDist = showIntermediatePaws ? Math.min(240, effectiveCullDist * 0.55) : 75;
+    const segLegMaxDistSq = segLegMaxDist * segLegMaxDist;
 
     let headCount = 0;
     let snoutCount = 0;

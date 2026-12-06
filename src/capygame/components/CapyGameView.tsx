@@ -8284,6 +8284,10 @@ export const CapyGameView: React.FC = () => {
                   : 'Peaceful Sausage Dogs OFF — wild Kennels active outside safe zone'
               );
             }}
+            onSetCapytorioLodSettings={(nextLod) => {
+              updateGameSettings({ capytorioLod: nextLod });
+              managerRef.current?.setCapytorioLodSettings(nextLod);
+            }}
             onSpawnCapytorioTestRaid={() => {
               const count =
                 managerRef.current?.getCapytorioController()?.spawnTestSausageDogRaid() ?? 0;

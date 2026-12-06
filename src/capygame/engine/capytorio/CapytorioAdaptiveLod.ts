@@ -1,36 +1,217 @@
 /**
- * FPS-driven adaptive render distance and foliage quality governor for Capytorio.
+ * FPS-driven adaptive level-of-detail, render distance, and display refresh-rate governor for Capytorio.
  *
- * Defaults to full unrestricted view distance (up to 112 tiles / 225x225 span, 8192 trees,
- * 8192 ore tiles, full shadows and citrus fruits). Only reduces foliage quality or view
- * distance when sustained frame rate drops below target FPS, and automatically recovers
- * once frame rate stabilizes. Zero heap allocations per frame.
+ * Defaults to full screen-pixel-driven view distance (up to 168 tiles / 337x337 span, 12288 trees,
+ * 12288 ore tiles, full shadows, citrus fruits, and high-altitude factory/belt/item/dog detail).
+ * Only reduces detail progressively (least-noticeable first) when sustained frame rate drops below
+ * the configured target FPS, and automatically recovers once frame rate stabilizes. Zero heap
+ * allocations per frame.
  */
 
-export const CAPYTORIO_MAX_VIEW_RADIUS_TILES = 112;
+import type { CapytorioLodPreset, CapytorioLodTargetFps } from '../../types';
+
+export const CAPYTORIO_MAX_VIEW_RADIUS_TILES = 168;
 export const CAPYTORIO_MIN_VIEW_RADIUS_TILES = 36;
-export const CAPYTORIO_MAX_TREE_BUDGET = 8192;
-export const CAPYTORIO_MAX_ORE_BUDGET = 8192;
-export const CAPYTORIO_MAX_ORANGE_BUDGET = 3072;
+export const CAPYTORIO_MAX_TREE_BUDGET = 12288;
+export const CAPYTORIO_MAX_ORE_BUDGET = 12288;
+export const CAPYTORIO_MAX_ORANGE_BUDGET = 4096;
+
+export const CAPYTORIO_LOD_MAX_TIER = 6;
 
 export interface CapytorioAdaptiveLodState {
   smoothedFps: number;
   lowFpsSeconds: number;
   highFpsSeconds: number;
-  /** 0 = full quality & max view distance, 1 = foliage fruits off, 2 = foliage shadows off, 3..5 = progressive distance trim */
+  /**
+   * 0 = Full Detail (100%)
+   * 1 = Foliage fruits/shadows & dog intermediate paws trimmed
+   * 2 = Ore crystals, tree trunks & 3D terrain deck trimmed
+   * 3 = Power/circuit wires, fluid pipes & alt-mode trimmed
+   * 4 = Belt/spilled items & curved belt rails trimmed to proxies sooner
+   * 5 = Detailed 3D machines handed off to 3D proxies sooner
+   * 6 = Max Relief (sausage dogs, rails/bots & draw radius trimmed)
+   */
   qualityTier: number;
+  tierLabel: string;
+  effectiveTargetFps: number;
   viewDistanceScale: number;
+  terrainDetailScale: number;
+  wiresPipesScale: number;
+  beltsItemsScale: number;
+  machinesScale: number;
+  dogsRailsScale: number;
   enableTreeFruits: boolean;
   enableTreeShadows: boolean;
+  enableDogIntermediatePaws: boolean;
   maxTreeBudget: number;
   maxOreBudget: number;
   warmupFrames: number;
 }
 
-const TIER_VIEW_SCALES: readonly number[] = [1.0, 1.0, 1.0, 0.82, 0.64, 0.48];
-const TIER_TREE_BUDGETS: readonly number[] = [8192, 8192, 8192, 5600, 3600, 2200];
-const TIER_ORE_BUDGETS: readonly number[] = [8192, 8192, 8192, 6144, 4096, 2560];
-const MAX_QUALITY_TIER = TIER_VIEW_SCALES.length - 1;
+export interface CapytorioAdaptiveLodStepOptions {
+  measuredFpsOverride?: number;
+  dynamicFpsScaling?: boolean;
+  targetFps?: CapytorioLodTargetFps;
+  detectedRefreshHz?: number;
+}
+
+export interface CapytorioLodPresetMultipliers {
+  readonly factory: number;
+  readonly beltsItems: number;
+  readonly dogsRails: number;
+  readonly terrain: number;
+}
+
+const PRESET_MULTIPLIERS: Record<CapytorioLodPreset, CapytorioLodPresetMultipliers> = {
+  auto: { factory: 1.0, beltsItems: 1.0, dogsRails: 1.0, terrain: 1.0 },
+  high: { factory: 0.72, beltsItems: 0.75, dogsRails: 0.72, terrain: 0.75 },
+  balanced: { factory: 0.45, beltsItems: 0.5, dogsRails: 0.45, terrain: 0.52 },
+  classic: { factory: 0.14, beltsItems: 0.26, dogsRails: 0.16, terrain: 0.34 },
+  custom: { factory: 1.0, beltsItems: 1.0, dogsRails: 1.0, terrain: 1.0 },
+};
+
+export function getCapytorioLodPresetMultipliers(
+  preset: CapytorioLodPreset | undefined
+): CapytorioLodPresetMultipliers {
+  if (preset && preset in PRESET_MULTIPLIERS) {
+    return PRESET_MULTIPLIERS[preset];
+  }
+  return PRESET_MULTIPLIERS.auto;
+}
+
+const TIER_LABELS: readonly string[] = [
+  'Full Detail',
+  'Foliage & Paws Trim',
+  'Terrain Props Trim',
+  'Wires & Pipes Trim',
+  'Belts & Items Trim',
+  'Factory Proxies Trim',
+  'Max Relief',
+];
+const TIER_VIEW_SCALES: readonly number[] = [1.0, 1.0, 0.8, 0.68, 0.6, 0.52, 0.42];
+const TIER_TERRAIN_SCALES: readonly number[] = [1.0, 1.0, 0.55, 0.48, 0.42, 0.36, 0.28];
+const TIER_WIRES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 0.45, 0.38, 0.32, 0.25];
+const TIER_BELTS_ITEMS_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 0.38, 0.3, 0.22];
+const TIER_MACHINES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 0.3, 0.2];
+const TIER_DOGS_RAILS_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.25];
+const TIER_TREE_BUDGETS: readonly number[] = [12288, 10240, 7680, 5600, 4400, 3200, 2200];
+const TIER_ORE_BUDGETS: readonly number[] = [12288, 10240, 8192, 6144, 4800, 3600, 2560];
+
+const STANDARD_REFRESH_BUCKETS: readonly number[] = [30, 48, 60, 75, 90, 120, 144, 165, 240];
+
+/**
+ * Snaps a raw measured rAF frequency (Hz) to the nearest common display refresh rate bucket.
+ */
+export function snapDisplayRefreshRateHz(rawHz: number): number {
+  if (!Number.isFinite(rawHz) || rawHz < 24) return 60;
+  let best = 60;
+  let bestDiff = Infinity;
+  for (let i = 0; i < STANDARD_REFRESH_BUCKETS.length; i++) {
+    const candidate = STANDARD_REFRESH_BUCKETS[i];
+    const diff = Math.abs(rawHz - candidate);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolves the numeric target FPS from user setting (`'auto'` or explicit number) and detected Hz.
+ */
+export function resolveCapytorioTargetFps(
+  targetFps: CapytorioLodTargetFps | undefined,
+  detectedRefreshHz: number = 60
+): number {
+  if (typeof targetFps === 'number' && Number.isFinite(targetFps) && targetFps >= 24) {
+    return Math.max(24, Math.min(240, Math.round(targetFps)));
+  }
+  if (targetFps === 'auto') {
+    return Math.max(30, Math.min(240, snapDisplayRefreshRateHz(detectedRefreshHz)));
+  }
+  return 60;
+}
+
+// Lightweight, one-shot rAF display refresh-rate probe (browser-only, zero leaks in Node.js)
+let _detectedRefreshHz = 60;
+let _refreshProbeState: 'idle' | 'running' | 'done' = 'idle';
+let _refreshProbeRafId: number | null = null;
+const _refreshProbeDeltas: number[] = [];
+
+export function getDetectedDisplayRefreshHz(): number {
+  return _detectedRefreshHz;
+}
+
+/**
+ * Starts a non-blocking ~24-frame `requestAnimationFrame` probe to auto-detect monitor refresh rate
+ * (e.g., 60 Hz, 90 Hz, 120 Hz, 144 Hz, 165 Hz, 240 Hz). Safe no-op in headless/Node environments.
+ */
+export function startDisplayRefreshRateProbe(onDetected?: (hz: number) => void): void {
+  if (_refreshProbeState === 'done') {
+    onDetected?.(_detectedRefreshHz);
+    return;
+  }
+  if (_refreshProbeState === 'running') return;
+  if (
+    typeof window === 'undefined' ||
+    typeof window.requestAnimationFrame !== 'function' ||
+    typeof window.cancelAnimationFrame !== 'function'
+  ) {
+    _refreshProbeState = 'done';
+    onDetected?.(_detectedRefreshHz);
+    return;
+  }
+
+  _refreshProbeState = 'running';
+  _refreshProbeDeltas.length = 0;
+  let prevTs = -1;
+  let totalCallbacks = 0;
+
+  const step = (ts: number): void => {
+    totalCallbacks++;
+    if (prevTs > 0) {
+      const dtMs = ts - prevTs;
+      // Ignore tab-background spikes (> 80 ms) and duplicate timestamps (< 2 ms)
+      if (dtMs >= 2.0 && dtMs <= 80.0) {
+        _refreshProbeDeltas.push(dtMs);
+      }
+    }
+    prevTs = ts;
+
+    if (_refreshProbeDeltas.length >= 24 || totalCallbacks >= 40) {
+      _refreshProbeRafId = null;
+      _refreshProbeState = 'done';
+      if (_refreshProbeDeltas.length >= 6) {
+        _refreshProbeDeltas.sort((a, b) => a - b);
+        const medianMs = _refreshProbeDeltas[_refreshProbeDeltas.length >> 1];
+        if (medianMs > 0) {
+          _detectedRefreshHz = snapDisplayRefreshRateHz(1000 / medianMs);
+        }
+      }
+      onDetected?.(_detectedRefreshHz);
+      return;
+    }
+
+    _refreshProbeRafId = window.requestAnimationFrame(step);
+  };
+
+  _refreshProbeRafId = window.requestAnimationFrame(step);
+}
+
+export function stopDisplayRefreshRateProbe(): void {
+  if (
+    _refreshProbeRafId !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelAnimationFrame === 'function'
+  ) {
+    window.cancelAnimationFrame(_refreshProbeRafId);
+  }
+  _refreshProbeRafId = null;
+  if (_refreshProbeState === 'running') {
+    _refreshProbeState = 'idle';
+  }
+}
 
 export function createCapytorioAdaptiveLodState(): CapytorioAdaptiveLodState {
   return {
@@ -38,9 +219,17 @@ export function createCapytorioAdaptiveLodState(): CapytorioAdaptiveLodState {
     lowFpsSeconds: 0,
     highFpsSeconds: 0,
     qualityTier: 0,
+    tierLabel: TIER_LABELS[0],
+    effectiveTargetFps: 60,
     viewDistanceScale: 1.0,
+    terrainDetailScale: 1.0,
+    wiresPipesScale: 1.0,
+    beltsItemsScale: 1.0,
+    machinesScale: 1.0,
+    dogsRailsScale: 1.0,
     enableTreeFruits: true,
     enableTreeShadows: true,
+    enableDogIntermediatePaws: true,
     maxTreeBudget: CAPYTORIO_MAX_TREE_BUDGET,
     maxOreBudget: CAPYTORIO_MAX_ORE_BUDGET,
     warmupFrames: 12,
@@ -48,11 +237,18 @@ export function createCapytorioAdaptiveLodState(): CapytorioAdaptiveLodState {
 }
 
 function applyQualityTier(state: CapytorioAdaptiveLodState, tier: number): void {
-  const clamped = Math.max(0, Math.min(MAX_QUALITY_TIER, tier | 0));
+  const clamped = Math.max(0, Math.min(CAPYTORIO_LOD_MAX_TIER, tier | 0));
   state.qualityTier = clamped;
+  state.tierLabel = TIER_LABELS[clamped];
   state.viewDistanceScale = TIER_VIEW_SCALES[clamped];
+  state.terrainDetailScale = TIER_TERRAIN_SCALES[clamped];
+  state.wiresPipesScale = TIER_WIRES_SCALES[clamped];
+  state.beltsItemsScale = TIER_BELTS_ITEMS_SCALES[clamped];
+  state.machinesScale = TIER_MACHINES_SCALES[clamped];
+  state.dogsRailsScale = TIER_DOGS_RAILS_SCALES[clamped];
   state.enableTreeFruits = clamped === 0;
-  state.enableTreeShadows = clamped <= 1;
+  state.enableTreeShadows = clamped === 0;
+  state.enableDogIntermediatePaws = clamped === 0;
   state.maxTreeBudget = TIER_TREE_BUDGETS[clamped];
   state.maxOreBudget = TIER_ORE_BUDGETS[clamped];
 }
@@ -64,35 +260,77 @@ function applyQualityTier(state: CapytorioAdaptiveLodState, tier: number): void 
 export function stepCapytorioAdaptiveLod(
   state: CapytorioAdaptiveLodState,
   dtSec: number,
-  measuredFpsOverride?: number
+  measuredFpsOrOptions?: number | CapytorioAdaptiveLodStepOptions
 ): boolean {
   if (!Number.isFinite(dtSec) || dtSec <= 0.0005 || dtSec > 0.35) {
     return false;
   }
-  if (state.warmupFrames > 0) {
-    state.warmupFrames--;
-    return false;
+
+  let measuredFpsOverride: number | undefined;
+  let dynamicFpsScaling = true;
+  let targetFpsSetting: CapytorioLodTargetFps = 60;
+  let detectedHz = _detectedRefreshHz;
+
+  if (typeof measuredFpsOrOptions === 'number') {
+    measuredFpsOverride = measuredFpsOrOptions;
+  } else if (measuredFpsOrOptions) {
+    measuredFpsOverride = measuredFpsOrOptions.measuredFpsOverride;
+    if (typeof measuredFpsOrOptions.dynamicFpsScaling === 'boolean') {
+      dynamicFpsScaling = measuredFpsOrOptions.dynamicFpsScaling;
+    }
+    if (measuredFpsOrOptions.targetFps !== undefined) {
+      targetFpsSetting = measuredFpsOrOptions.targetFps;
+    }
+    if (
+      typeof measuredFpsOrOptions.detectedRefreshHz === 'number' &&
+      Number.isFinite(measuredFpsOrOptions.detectedRefreshHz)
+    ) {
+      detectedHz = measuredFpsOrOptions.detectedRefreshHz;
+    }
   }
 
+  const targetFps = resolveCapytorioTargetFps(targetFpsSetting, detectedHz);
+  state.effectiveTargetFps = targetFps;
+
   const instantFps =
-    typeof measuredFpsOverride === 'number' && Number.isFinite(measuredFpsOverride) && measuredFpsOverride > 0
+    typeof measuredFpsOverride === 'number' &&
+    Number.isFinite(measuredFpsOverride) &&
+    measuredFpsOverride > 0
       ? Math.max(5, Math.min(240, measuredFpsOverride))
       : Math.max(5, Math.min(240, 1 / dtSec));
 
   state.smoothedFps = state.smoothedFps * 0.88 + instantFps * 0.12;
 
   const prevTier = state.qualityTier;
-  // Degrade quality ONLY when sustained FPS impacts smoothness (< 38 FPS for tier 0..2, < 34 FPS for distance trim)
-  const degradeThreshold = state.qualityTier < 2 ? 38 : 34;
+  if (!dynamicFpsScaling) {
+    state.lowFpsSeconds = 0;
+    state.highFpsSeconds = 0;
+    if (state.qualityTier !== 0) {
+      applyQualityTier(state, 0);
+      return true;
+    }
+    return false;
+  }
+
+  if (state.warmupFrames > 0) {
+    state.warmupFrames--;
+    return false;
+  }
+
+  // Degrade quality ONLY when sustained FPS drops below target headroom; recover once smoothly above target
+  const degradeThreshold = Math.max(20, targetFps * (state.qualityTier < 2 ? 0.88 : 0.82));
+  const severeThreshold = Math.max(15, targetFps * 0.55);
+  const recoverThreshold = Math.max(24, targetFps * 0.94);
+
   if (state.smoothedFps < degradeThreshold) {
     state.lowFpsSeconds += dtSec;
     state.highFpsSeconds = 0;
-    const holdNeeded = state.smoothedFps < 22 ? 0.45 : 0.85;
-    if (state.lowFpsSeconds >= holdNeeded && state.qualityTier < MAX_QUALITY_TIER) {
+    const holdNeeded = state.smoothedFps < severeThreshold ? 0.4 : 0.8;
+    if (state.lowFpsSeconds >= holdNeeded && state.qualityTier < CAPYTORIO_LOD_MAX_TIER) {
       applyQualityTier(state, state.qualityTier + 1);
       state.lowFpsSeconds = 0;
     }
-  } else if (state.smoothedFps >= 48) {
+  } else if (state.smoothedFps >= recoverThreshold) {
     state.highFpsSeconds += dtSec;
     state.lowFpsSeconds = 0;
     if (state.highFpsSeconds >= 1.35 && state.qualityTier > 0) {
@@ -100,7 +338,7 @@ export function stepCapytorioAdaptiveLod(
       state.highFpsSeconds = 0;
     }
   } else {
-    // Hysteresis deadband (38..48 FPS): gently decay counters to prevent oscillation
+    // Hysteresis deadband: gently decay counters to prevent oscillation
     state.lowFpsSeconds = Math.max(0, state.lowFpsSeconds - dtSec * 0.5);
     state.highFpsSeconds = Math.max(0, state.highFpsSeconds - dtSec * 0.5);
   }
@@ -115,16 +353,17 @@ export function stepCapytorioAdaptiveLod(
  */
 export function computeCapytorioVisibleTileRadius(
   altitudeRadius: number,
-  state: CapytorioAdaptiveLodState
+  state: CapytorioAdaptiveLodState,
+  maxTerrainAltitudeM: number = 2400
 ): number {
-  if (altitudeRadius > 1400) return 0;
+  if (altitudeRadius > maxTerrainAltitudeM) return 0;
   // Match perspective frustum footprint generously so forests never cut off on-screen
   const desired = Math.min(
     CAPYTORIO_MAX_VIEW_RADIUS_TILES,
-    Math.max(CAPYTORIO_MIN_VIEW_RADIUS_TILES, Math.round(altitudeRadius * 0.62 + 16))
+    Math.max(CAPYTORIO_MIN_VIEW_RADIUS_TILES, Math.round(altitudeRadius * 0.68 + 18))
   );
   const scaled = Math.round(desired * state.viewDistanceScale);
-  // Quantize upward to 8-tile bands so smooth camera zooming never churns 50k-tile prop scans every frame
+  // Quantize upward to 8-tile bands so smooth camera zooming never churns prop scans every frame
   const quantized = Math.ceil(Math.max(24, scaled) / 8) * 8;
   return Math.max(24, Math.min(CAPYTORIO_MAX_VIEW_RADIUS_TILES, quantized));
 }

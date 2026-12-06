@@ -87,6 +87,8 @@ import {
   findNearestScaleBandIndex,
   formatPhysicalScaleMeters,
   isForestGameMode,
+  CapytorioLodSettings,
+  CapytorioLodTelemetrySnapshot,
   OrbitTelemetry,
   OrbitTimeScaleId,
   ORBIT_TIME_SCALES,
@@ -5639,6 +5641,9 @@ export class PlayStyleManager {
         this.emitCapytorioSnapshot();
       }
     }
+    if (this.capytorioRenderer && newSettings.capytorioLod) {
+      this.capytorioRenderer.setLodSettings(newSettings.capytorioLod);
+    }
     this.performanceLog.lock60FpsEnabled = newSettings.lock60FpsGovernor !== false;
     this.performanceLog.fpsTarget = newSettings.fpsTarget ?? 60;
     this.performanceLog.maxFpsLimit = newSettings.maxFpsLimit ?? 60;
@@ -8628,6 +8633,11 @@ export class PlayStyleManager {
     AudioService.playCapytorioUiClick(next ? 'alt_on' : 'alt_off');
   }
 
+  public setCapytorioLodSettings(next: CapytorioLodSettings): void {
+    this.settings.capytorioLod = next;
+    this.capytorioRenderer?.setLodSettings(next);
+  }
+
   public setCapytorioAssemblerRecipe(recipeId: CapytorioRecipeId): boolean {
     return this.capytorioController ? this.capytorioController.setCapytorioAssemblerRecipe(recipeId) : false;
   }
@@ -9356,6 +9366,17 @@ export class PlayStyleManager {
       isWalkingBackward: this.isWalkingBackward,
       isStuckNoFooting: this.isStuckNoFooting,
       occludedObjectsFaded: this.occludedObjectsFadedCount,
+      capytorioLod: this.capytorioRenderer
+        ? this.capytorioRenderer.fillLodTelemetry({
+            smoothedFps: Math.round(this.rollingFps),
+            effectiveTargetFps: 60,
+            detectedRefreshHz: 60,
+            qualityTier: 0,
+            tierLabel: 'Full Detail',
+            viewDistanceScale: 1,
+            dynamicFpsScaling: this.settings.capytorioLod?.dynamicFpsScaling !== false,
+          } as CapytorioLodTelemetrySnapshot)
+        : undefined,
     };
   }
 

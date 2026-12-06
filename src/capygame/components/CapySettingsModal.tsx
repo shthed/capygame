@@ -27,6 +27,10 @@ import {
   CapyGameSettings,
   CapyLodTier,
   CapySnakeTelemetry,
+  CapytorioLodPreset,
+  CapytorioLodSettings,
+  CapytorioLodTargetFps,
+  DEFAULT_CAPYTORIO_LOD_SETTINGS,
   GPU_VISUAL_FILTER_PROFILES,
   GpuAntiAliasingMode,
   GpuEngineTelemetry,
@@ -92,6 +96,7 @@ export interface CapySettingsModalProps {
   onSetCapytorioBeltEndSpill: (enabled: boolean) => void;
   onSetCapytorioFreeBuildMode?: (enabled: boolean) => void;
   onSetCapytorioPeacefulSausageDogs?: (enabled: boolean) => void;
+  onSetCapytorioLodSettings?: (next: CapytorioLodSettings) => void;
   onSpawnCapytorioTestRaid?: () => void;
   onSetCapytorioAutoCollectChests?: (enabled: boolean) => void;
   onToggleCapytorioAltMode?: () => void;
@@ -139,6 +144,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onSetCapytorioBeltEndSpill,
   onSetCapytorioFreeBuildMode,
   onSetCapytorioPeacefulSausageDogs,
+  onSetCapytorioLodSettings,
   onSpawnCapytorioTestRaid,
   onSetCapytorioAutoCollectChests,
   onToggleCapytorioAltMode,
@@ -2074,6 +2080,270 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {(() => {
+                const lodCfg: CapytorioLodSettings =
+                  gameSettings.capytorioLod ?? DEFAULT_CAPYTORIO_LOD_SETTINGS;
+                const lodLive = snakeTelemetry.capytorioLod;
+                const detectedHz = lodLive?.detectedRefreshHz ?? 60;
+                const applyLod = (patch: Partial<CapytorioLodSettings>) => {
+                  const next: CapytorioLodSettings = { ...lodCfg, ...patch };
+                  if (onSetCapytorioLodSettings) {
+                    onSetCapytorioLodSettings(next);
+                  } else {
+                    onUpdateGameSettings({ capytorioLod: next });
+                  }
+                };
+                const presets: Array<{ id: CapytorioLodPreset; label: string; hint: string }> = [
+                  { id: 'auto', label: 'Auto (Full)', hint: 'Full 3D until sub-pixel' },
+                  { id: 'high', label: 'High', hint: 'Generous macro zoom' },
+                  { id: 'balanced', label: 'Balanced', hint: 'Mid-range proxies' },
+                  { id: 'classic', label: 'Classic', hint: 'Legacy 260-420 m' },
+                ];
+                const fpsOptions: Array<{ value: CapytorioLodTargetFps; label: string }> = [
+                  { value: 'auto', label: `Auto (${detectedHz}Hz)` },
+                  { value: 30, label: '30' },
+                  { value: 45, label: '45' },
+                  { value: 60, label: '60' },
+                  { value: 90, label: '90' },
+                  { value: 120, label: '120' },
+                  { value: 144, label: '144' },
+                ];
+                const categorySliders: Array<{
+                  key:
+                    | 'maxFactoryAltitudeM'
+                    | 'maxBeltsItemsAltitudeM'
+                    | 'maxSausageDogsAltitudeM'
+                    | 'maxTerrainAltitudeM';
+                  label: string;
+                  min: number;
+                  max: number;
+                  step: number;
+                  testId: string;
+                }> = [
+                  {
+                    key: 'maxFactoryAltitudeM',
+                    label: 'Factory Models Max Height',
+                    min: 280,
+                    max: 4000,
+                    step: 40,
+                    testId: 'settings-capytorio-lod-factory',
+                  },
+                  {
+                    key: 'maxBeltsItemsAltitudeM',
+                    label: 'Belts & Items Max Height',
+                    min: 260,
+                    max: 3000,
+                    step: 40,
+                    testId: 'settings-capytorio-lod-belts-items',
+                  },
+                  {
+                    key: 'maxSausageDogsAltitudeM',
+                    label: 'Sausage Dogs & Rails Max Height',
+                    min: 420,
+                    max: 4000,
+                    step: 40,
+                    testId: 'settings-capytorio-lod-dogs',
+                  },
+                  {
+                    key: 'maxTerrainAltitudeM',
+                    label: 'Terrain & Foliage Max Height',
+                    min: 300,
+                    max: 2500,
+                    step: 40,
+                    testId: 'settings-capytorio-lod-terrain',
+                  },
+                ];
+                const scalePct = Math.round((lodLive?.viewDistanceScale ?? 1) * 100);
+                return (
+                  <div className="rounded-lg bg-zinc-950/80 border border-white/10 divide-y divide-white/8">
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-zinc-100">
+                            Zoom-Out Level of Detail
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-0.5">
+                            Keep full 3D factory models, belts, items, sausage dogs, and terrain
+                            detailed when zooming out until sub-pixel or FPS dips
+                          </p>
+                        </div>
+                        {lodLive && (
+                          <span
+                            data-testid="settings-capytorio-lod-status"
+                            className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold border whitespace-nowrap ${
+                              !lodLive.dynamicFpsScaling
+                                ? 'bg-zinc-900 text-zinc-300 border-white/15'
+                                : lodLive.qualityTier === 0
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                  : 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+                            }`}
+                          >
+                            {lodLive.smoothedFps} FPS ·{' '}
+                            {!lodLive.dynamicFpsScaling
+                              ? 'Dynamic OFF'
+                              : lodLive.qualityTier === 0
+                                ? `Full (${scalePct}%)`
+                                : `T${lodLive.qualityTier} ${lodLive.tierLabel} (${scalePct}%)`}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {presets.map((p) => {
+                          const active = lodCfg.preset === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              data-testid={`settings-capytorio-lod-preset-${p.id}`}
+                              onClick={() =>
+                                applyLod({
+                                  preset: p.id,
+                                  maxFactoryAltitudeM: null,
+                                  maxBeltsItemsAltitudeM: null,
+                                  maxSausageDogsAltitudeM: null,
+                                  maxTerrainAltitudeM: null,
+                                })
+                              }
+                              className={`px-2.5 py-2 rounded-lg text-left border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/45'
+                                  : 'bg-zinc-900/90 text-zinc-300 border-white/10 hover:text-zinc-100 hover:bg-zinc-800/80'
+                              }`}
+                            >
+                              <div className="text-[11px] font-semibold leading-tight">
+                                {p.label}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 mt-0.5 leading-tight">
+                                {p.hint}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {lodCfg.preset === 'custom' && (
+                        <div className="text-[10px] text-amber-300 font-mono">
+                          Custom per-category ceilings active (select a preset above to reset)
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-zinc-100">
+                          Dynamic FPS Scaling
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Automatically step down least-noticeable details when sustained FPS drops
+                          below target, and restore full detail when headroom returns
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-lod-dynamic-fps"
+                        aria-pressed={lodCfg.dynamicFpsScaling}
+                        onClick={() =>
+                          applyLod({ dynamicFpsScaling: !lodCfg.dynamicFpsScaling })
+                        }
+                        className={`min-h-9 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 border whitespace-nowrap transition-colors ${
+                          lodCfg.dynamicFpsScaling
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                            : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                        }`}
+                      >
+                        {lodCfg.dynamicFpsScaling ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+
+                    {lodCfg.dynamicFpsScaling && (
+                      <div className="p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold text-zinc-100">
+                            Dynamic Target FPS
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-400">
+                            Display: ~{detectedHz} Hz
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {fpsOptions.map((opt) => {
+                            const active = lodCfg.targetFps === opt.value;
+                            return (
+                              <button
+                                key={String(opt.value)}
+                                type="button"
+                                data-testid={`settings-capytorio-lod-fps-${opt.value}`}
+                                onClick={() => applyLod({ targetFps: opt.value })}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-amber-500/20 text-amber-200 border-amber-400/45'
+                                    : 'bg-zinc-900 text-zinc-300 border-white/10 hover:text-zinc-100'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {isAdvancedMode && (
+                      <div className="p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold text-zinc-100">
+                            Advanced Per-Category Max LOD Height
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-400">
+                            Auto = Sub-Pixel
+                          </span>
+                        </div>
+                        {categorySliders.map((cat) => {
+                          const currentVal = lodCfg[cat.key];
+                          const isAuto = currentVal === null;
+                          return (
+                            <div key={cat.key} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="text-zinc-200 font-medium">{cat.label}</span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-amber-200">
+                                    {isAuto ? 'Auto' : `${currentVal} m`}
+                                  </span>
+                                  {!isAuto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => applyLod({ [cat.key]: null })}
+                                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300 border border-white/10 cursor-pointer"
+                                    >
+                                      Auto
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid={cat.testId}
+                                min={cat.min}
+                                max={cat.max}
+                                step={cat.step}
+                                value={currentVal ?? cat.max}
+                                onChange={(e) =>
+                                  applyLod({
+                                    preset: 'custom',
+                                    [cat.key]: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-amber-400 cursor-pointer"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
           {activeTab === 'graphics' && renderGraphicsTab()}

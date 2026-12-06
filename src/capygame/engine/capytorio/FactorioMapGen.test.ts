@@ -53,13 +53,17 @@ import {
   evaluateClipmapRingAlpha,
   getCapytorioMachineProxyColorHex,
   getCapytorioMachineProxyHeight,
+  computeProjectionPixelsPerMeterAt1m,
 } from './CapytorioOrbitalLodMath';
 import {
   CAPYTORIO_MAX_VIEW_RADIUS_TILES,
   computeCapytorioVisibleTileRadius,
   createCapytorioAdaptiveLodState,
+  resolveCapytorioTargetFps,
+  snapDisplayRefreshRateHz,
   stepCapytorioAdaptiveLod,
 } from './CapytorioAdaptiveLod';
+import { DEFAULT_CAPYTORIO_LOD_SETTINGS } from '../../types';
 import {
   bakeCapytorioMacroClipmapChunkRGBA,
   bakeNauvisOrbitalPyramidLevel,
@@ -382,14 +386,24 @@ test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island 
   }
 });
 
-test('CapytorioAdaptiveLod: full unrestricted view distance at healthy FPS, throttles only on sustained FPS drops, and recovers cleanly', () => {
+test('CapytorioAdaptiveLod: full unrestricted view distance at healthy FPS, 6-tier progressive shedding on low FPS, high-refresh targets, and clean recovery', () => {
   const lod = createCapytorioAdaptiveLodState();
-  // Default: unrestricted max distance (112 tiles at zoomed-out view), full shadows & fruits
+  // Default: unrestricted max distance (168 tiles at zoomed-out view), full shadows, fruits & dog paws
   assert.equal(lod.qualityTier, 0);
   assert.equal(lod.viewDistanceScale, 1.0);
   assert.equal(lod.enableTreeFruits, true);
   assert.equal(lod.enableTreeShadows, true);
-  assert.equal(computeCapytorioVisibleTileRadius(160, lod), CAPYTORIO_MAX_VIEW_RADIUS_TILES);
+  assert.equal(lod.enableDogIntermediatePaws, true);
+  assert.equal(computeCapytorioVisibleTileRadius(240, lod), CAPYTORIO_MAX_VIEW_RADIUS_TILES);
+
+  // Refresh-rate bucket snapping and target FPS resolution
+  assert.equal(snapDisplayRefreshRateHz(59.94), 60);
+  assert.equal(snapDisplayRefreshRateHz(119.8), 120);
+  assert.equal(snapDisplayRefreshRateHz(143.9), 144);
+  assert.equal(snapDisplayRefreshRateHz(165.2), 165);
+  assert.equal(resolveCapytorioTargetFps('auto', 143.8), 144);
+  assert.equal(resolveCapytorioTargetFps(120, 60), 120);
+  assert.equal(resolveCapytorioTargetFps(undefined, 60), 60);
 
   // Healthy 60 FPS for 3 seconds must NEVER reduce quality or view distance
   for (let i = 0; i < 180; i++) {
@@ -398,24 +412,65 @@ test('CapytorioAdaptiveLod: full unrestricted view distance at healthy FPS, thro
   assert.equal(lod.qualityTier, 0, 'Healthy 60 FPS never degrades quality');
   assert.equal(lod.viewDistanceScale, 1.0);
 
-  // Sustained low FPS (20 FPS for 3 seconds) steps down fruits -> shadows -> view distance
-  for (let i = 0; i < 65; i++) {
+  // Sustained low FPS (20 FPS) steps down progressively: fruits/shadows/paws -> terrain -> wires -> belts/items -> machines -> dogs/rails
+  let sawTier1 = false;
+  let sawTier3 = false;
+  for (let i = 0; i < 120; i++) {
     stepCapytorioAdaptiveLod(lod, 1 / 20);
+    const tier: number = lod.qualityTier;
+    if (tier === 1) {
+      sawTier1 = true;
+      assert.equal(lod.enableTreeFruits, false);
+      assert.equal(lod.enableTreeShadows, false);
+      assert.equal(lod.enableDogIntermediatePaws, false);
+      assert.equal(lod.machinesScale, 1.0, 'Tier 1 keeps factory models at 100%');
+      assert.equal(lod.dogsRailsScale, 1.0, 'Tier 1 keeps sausage dogs at 100%');
+    }
+    if (tier === 3) {
+      sawTier3 = true;
+      assert.ok(lod.wiresPipesScale < 1.0, 'Tier 3 trims wires/pipes');
+      assert.equal(lod.beltsItemsScale, 1.0, 'Tier 3 still keeps belt items at 100%');
+    }
   }
-  assert.ok(lod.qualityTier >= 3, `Sustained 20 FPS degrades to distance throttling (tier ${lod.qualityTier})`);
-  assert.equal(lod.enableTreeFruits, false);
-  assert.equal(lod.enableTreeShadows, false);
+  assert.ok(sawTier1, 'Progressive governor must pass through Tier 1 first');
+  assert.ok(sawTier3, 'Progressive governor must pass through Tier 3 before trimming belts/machines');
+  assert.ok(lod.qualityTier >= 5, `Sustained 20 FPS degrades to deep relief (tier ${lod.qualityTier})`);
   assert.ok(lod.viewDistanceScale < 1.0);
-  assert.ok(computeCapytorioVisibleTileRadius(160, lod) < CAPYTORIO_MAX_VIEW_RADIUS_TILES);
+  assert.ok(computeCapytorioVisibleTileRadius(240, lod) < CAPYTORIO_MAX_VIEW_RADIUS_TILES);
+
+  // Disabling dynamicFpsScaling immediately restores and locks Tier 0 even at 20 FPS
+  stepCapytorioAdaptiveLod(lod, 1 / 20, { dynamicFpsScaling: false, targetFps: 60 });
+  assert.equal(lod.qualityTier, 0, 'Disabling dynamicFpsScaling restores Tier 0 immediately');
+  for (let i = 0; i < 60; i++) {
+    stepCapytorioAdaptiveLod(lod, 1 / 20, { dynamicFpsScaling: false, targetFps: 60 });
+  }
+  assert.equal(lod.qualityTier, 0, 'Dynamic FPS OFF keeps Tier 0 locked under low FPS');
+
+  // Re-enabling dynamicFpsScaling at 120 Hz target degrades when running at 80 FPS
+  const hiRefreshLod = createCapytorioAdaptiveLodState();
+  for (let i = 0; i < 200; i++) {
+    stepCapytorioAdaptiveLod(hiRefreshLod, 1 / 80, {
+      dynamicFpsScaling: true,
+      targetFps: 'auto',
+      detectedRefreshHz: 120,
+    });
+  }
+  assert.equal(hiRefreshLod.effectiveTargetFps, 120);
+  assert.ok(hiRefreshLod.qualityTier >= 1, '80 FPS under 120 Hz auto target triggers adaptive shedding');
 
   // Sustained recovery at 60 FPS brings quality & view distance all the way back to full tier 0
-  for (let i = 0; i < 600; i++) {
-    stepCapytorioAdaptiveLod(lod, 1 / 60);
+  for (let i = 0; i < 120; i++) {
+    stepCapytorioAdaptiveLod(lod, 1 / 20, { dynamicFpsScaling: true, targetFps: 60 });
+  }
+  assert.ok(lod.qualityTier >= 3);
+  for (let i = 0; i < 700; i++) {
+    stepCapytorioAdaptiveLod(lod, 1 / 60, { dynamicFpsScaling: true, targetFps: 60 });
   }
   assert.equal(lod.qualityTier, 0, 'Sustained 60 FPS recovers full quality tier 0');
   assert.equal(lod.viewDistanceScale, 1.0);
   assert.equal(lod.enableTreeFruits, true);
   assert.equal(lod.enableTreeShadows, true);
+  assert.equal(lod.enableDogIntermediatePaws, true);
 });
 
 test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fuels, v3 mapGen persistence, and legacy v1 save removal', async () => {
@@ -704,7 +759,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
   }
 });
 
-test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fade, Rayleigh haze & proxy palette', () => {
+test('CapytorioOrbitalLodMath: screen-pixel ceilings, Auto vs Classic presets, custom caps, continuous coverage 10 m - 234 km & waterDeck depth invariant', () => {
   const lod = createCapytorioAltitudeLodState();
 
   // Ground tier (26 m)
@@ -715,25 +770,84 @@ test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fad
   assert.equal(lod.useProxyMachines, false);
   assert.equal(lod.useDetailedBelts, true);
   assert.equal(lod.useProxyBelts, false);
+  assert.equal(lod.renderBeltItems, true);
+  assert.equal(lod.showSausageDogs, true);
   assert.equal(lod.showDetailedTrees, true);
   assert.equal(lod.showOreCrystals, true);
   assert.equal(lod.clipmapOpacity, 1);
   assert.equal(lod.cloudLayer1Opacity, 0);
   assert.equal(lod.planetGlobeActive, false);
 
-  // Critical mid-zoom crossfade band (185 m..340 m): waterDeck must ALREADY be completely hidden
-  // before groundDeck disables depthWrite so tucked dry-land water vertices never paint the ground blue
-  for (const crossAlt of [185, 220, 260, 300, 335]) {
-    evaluateCapytorioAltitudeLod(crossAlt, lod);
-    assert.equal(
-      lod.waterDeckAlpha,
-      0,
-      `waterDeckAlpha must be 0 at ${crossAlt} m while groundDeck crossfades (groundDeckAlpha=${lod.groundDeckAlpha})`
-    );
+  // Default Auto (Full) at 600 m (1080p, 58 deg FOV, healthy FPS):
+  // Factory models, belts, belt items, sausage dogs, and trees STAY in full 3D!
+  evaluateCapytorioAltitudeLod(600, lod, {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  assert.equal(lod.useDetailedMachines, true, 'Auto preset keeps detailed machines at 600 m');
+  assert.equal(lod.useDetailedBelts, true, 'Auto preset keeps detailed belts at 600 m');
+  assert.equal(lod.renderBeltItems, true, 'Auto preset keeps belt items visible at 600 m');
+  assert.equal(lod.showSausageDogs, true, 'Auto preset keeps sausage dogs visible at 600 m');
+  assert.ok(lod.maxDogCullDistM > 800, `Expanded dog horizontal draw distance at 600 m (${lod.maxDogCullDistM} m)`);
+
+  // Higher resolution (4K) extends screen-pixel ceilings even further than 1080p
+  assert.ok(
+    computeProjectionPixelsPerMeterAt1m(58, 2160) > computeProjectionPixelsPerMeterAt1m(58, 1080) * 1.9
+  );
+  const lod1080 = evaluateCapytorioAltitudeLod(1_400, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  const lod4k = evaluateCapytorioAltitudeLod(1_400, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 2160,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  assert.equal(lod1080.renderBeltItems, false, '1080p belt items become sub-pixel by 1,400 m');
+  assert.equal(lod4k.renderBeltItems, true, '4K belt items remain visible at 1,400 m');
+
+  // Custom Advanced per-category altitude caps override Auto cleanly
+  const lodCustom = evaluateCapytorioAltitudeLod(500, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: {
+      ...DEFAULT_CAPYTORIO_LOD_SETTINGS,
+      preset: 'custom',
+      maxFactoryAltitudeM: 400,
+      maxSausageDogsAltitudeM: 2_000,
+    },
+  });
+  assert.equal(lodCustom.useDetailedMachines, false, 'Custom 400 m factory cap hands off at 500 m');
+  assert.equal(lodCustom.useProxyMachines, true);
+  assert.equal(lodCustom.showSausageDogs, true, 'Custom 2,000 m dog cap stays visible at 500 m');
+
+  // Critical mid-zoom crossfade invariant across ALL presets:
+  // waterDeck MUST be completely hidden (0) before groundDeck disables depthWrite (groundDeckAlpha < 1)
+  for (const preset of ['auto', 'high', 'balanced', 'classic'] as const) {
+    for (let alt = 120; alt <= 1_450; alt += 15) {
+      evaluateCapytorioAltitudeLod(alt, lod, {
+        fovDeg: 58,
+        viewportHeightPx: 1080,
+        lodSettings: { ...DEFAULT_CAPYTORIO_LOD_SETTINGS, preset },
+      });
+      if (lod.groundDeckAlpha < 0.999) {
+        assert.equal(
+          lod.waterDeckAlpha,
+          0,
+          `waterDeckAlpha must be 0 at ${alt} m (preset=${preset}, groundDeckAlpha=${lod.groundDeckAlpha})`
+        );
+      }
+    }
   }
 
-  // Regional tier (600 m): groundDeck handed off to Ring 0..2, simplified 3D proxies active
-  evaluateCapytorioAltitudeLod(600, lod);
+  // Classic preset at 600 m: groundDeck handed off to Ring 0..2, simplified 3D proxies active
+  evaluateCapytorioAltitudeLod(600, lod, {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: { ...DEFAULT_CAPYTORIO_LOD_SETTINGS, preset: 'classic' },
+  });
   assert.equal(lod.groundDeckAlpha, 0);
   assert.equal(lod.waterDeckAlpha, 0);
   assert.equal(lod.useDetailedMachines, false);
@@ -745,6 +859,17 @@ test('CapytorioOrbitalLodMath: continuous coverage 10 m - 234 km, cloud lens-fad
   assert.equal(lod.clipmapOpacity, 1);
   assert.ok(lod.hazeStrength > 0.005 && lod.hazeStrength < 0.25);
   assert.equal(lod.planetGlobeActive, false);
+
+  // High regional altitude (3,000 m) under Auto preset also hands off cleanly to proxies
+  evaluateCapytorioAltitudeLod(3_000, lod, {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  assert.equal(lod.useDetailedMachines, false);
+  assert.equal(lod.useProxyMachines, true);
+  assert.equal(lod.useDetailedBelts, false);
+  assert.equal(lod.useProxyBelts, true);
 
   // Clouds remain disabled across all ground, regional, stratospheric, and orbital altitudes
   for (const clearAlt of [

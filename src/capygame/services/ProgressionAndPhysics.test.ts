@@ -1624,6 +1624,46 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
     ProgressionService.sanitizeGameSettings({ capytorioBeltEndSpill: false }).capytorioBeltEndSpill,
     false
   );
+
+  // Capytorio dynamic zoom-out LOD settings sanitization
+  const defaultLod = ProgressionService.sanitizeGameSettings({}).capytorioLod;
+  assert.equal(defaultLod.preset, 'auto');
+  assert.equal(defaultLod.dynamicFpsScaling, true);
+  assert.equal(defaultLod.targetFps, 60);
+  assert.equal(defaultLod.maxFactoryAltitudeM, null);
+  const customLod = ProgressionService.sanitizeGameSettings({
+    capytorioLod: {
+      preset: 'custom',
+      dynamicFpsScaling: false,
+      targetFps: 144,
+      maxFactoryAltitudeM: 2200,
+      maxBeltsItemsAltitudeM: 1800,
+      maxSausageDogsAltitudeM: 3200,
+      maxTerrainAltitudeM: 1200,
+    },
+  }).capytorioLod;
+  assert.equal(customLod.preset, 'custom');
+  assert.equal(customLod.dynamicFpsScaling, false);
+  assert.equal(customLod.targetFps, 144);
+  assert.equal(customLod.maxFactoryAltitudeM, 2200);
+  assert.equal(customLod.maxSausageDogsAltitudeM, 3200);
+  const autoTargetLod = ProgressionService.sanitizeGameSettings({
+    capytorioLod: {
+      preset: 'invalid_preset' as unknown as 'auto',
+      dynamicFpsScaling: 'yes' as unknown as boolean,
+      targetFps: 'auto',
+      maxFactoryAltitudeM: 999999,
+      maxBeltsItemsAltitudeM: -50,
+      maxSausageDogsAltitudeM: Number.NaN,
+      maxTerrainAltitudeM: null,
+    },
+  }).capytorioLod;
+  assert.equal(autoTargetLod.preset, 'auto');
+  assert.equal(autoTargetLod.dynamicFpsScaling, true);
+  assert.equal(autoTargetLod.targetFps, 'auto');
+  assert.equal(autoTargetLod.maxFactoryAltitudeM, 4000);
+  assert.equal(autoTargetLod.maxBeltsItemsAltitudeM, 260);
+  assert.equal(autoTargetLod.maxSausageDogsAltitudeM, null);
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioAutoCollectChests, true);
   assert.equal(ProgressionService.sanitizeGameSettings({}).capytorioAutoCollectChests, true);
   assert.equal(
