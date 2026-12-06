@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.70.0] - 2026-12-05
+
+- Launched full **Fulgora** Space Age planet gameplay in a new lazy `feature-capytorio-planet-fulgora` chunk: elevated plateaus surrounded by Heavy oil oceans bridged by `3x3` elevated Rail supports, authentic 12-output `shared_probability` Scrap recycling in the `2x4` Recycler, nocturnal `180s` lightning storms harvested into Accumulator banks by `1x1` Lightning rods (`15`-tile radius, `20%`) and `2x2` Lightning collectors (`25`-tile radius, `40%`), and non-destructive `2.5s` machine overload stuns plus playful Capybara static-fur hops outside storm cover. *(Est. ~1.5w by hand / ~25m AI)*
+- Added the `4x4` Electromagnetic plant (`+50%` built-in productivity, `5` module slots, Fulgora-locked Electromagnetic science pack & upgraded electronics circuit crafting), `4x4` chain-lightning Tesla turret, Mech armor jetpack hover over liquids and buildings (`10x12` grid), enemy-free Fulgora suppression, compact `v7` `planetExtensions.fulgora` persistence, and `4` new dedicated `THREE.Box3`-verified 3D silhouettes. *(Est. ~1w by hand / ~20m AI)*
+
 ## [1.69.0] - 2026-12-05 ([#90](https://github.com/shthed/capygame/pull/90))
 
 - Launched full **Vulcanus** Space Age planet gameplay in a new lazy `feature-capytorio-planet-vulcanus` chunk: Offshore pumps draw `1,500 C` Lava from volcanic shorelines, Pumpjacks extract Sulfuric acid geysers, `5x5` Big mining drills mine hard Tungsten ore with `50%` resource drain, `5x5` Foundries cast Molten iron, Molten copper, Steel, Tungsten plates, and authentic Vulcanus-locked Metallurgic science packs with `+50%` built-in productivity, and `60 items/s` Turbo transport belts, `11`-tile Turbo underground belts, and Turbo splitters accelerate megabase logistics. *(Est. ~1.5w by hand / ~25m AI)*

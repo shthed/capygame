@@ -246,6 +246,7 @@ export interface PersonalEquipmentGridEffects {
   storedEnergyMj: number;
   walkSpeedMultiplier: number;
   beltImmunityActive: boolean;
+  jetpackHoverActive?: boolean;
   personalRoboportBots: number;
   personalRoboportRadius: number;
 }
@@ -288,6 +289,7 @@ export function stepPersonalEquipmentGrid(
   out.batteryCapacityMj = 0;
   out.walkSpeedMultiplier = 1.0;
   out.beltImmunityActive = false;
+  out.jetpackHoverActive = state.armorId === 'mech_armor';
   out.personalRoboportBots = 0;
   out.personalRoboportRadius = 0;
 
@@ -298,7 +300,7 @@ export function stepPersonalEquipmentGrid(
   }
 
   let rawWalkBonus = 0;
-  let wantsBeltImmunity = false;
+  let wantsBeltImmunity = state.armorId === 'mech_armor';
   let maxRoboRadius = 0;
 
   for (let i = 0; i < state.modules.length; i++) {
@@ -337,6 +339,9 @@ export function stepPersonalEquipmentGrid(
     out.walkSpeedMultiplier = 1.0 + rawWalkBonus;
     out.beltImmunityActive = wantsBeltImmunity;
     out.personalRoboportRadius = maxRoboRadius;
+  } else if (state.armorId === 'mech_armor') {
+    // Built-in Mech armor flight thruster stays active even with an empty equipment grid
+    out.beltImmunityActive = true;
   }
   return out;
 }

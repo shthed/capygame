@@ -81,7 +81,7 @@ data:extend({
     type = "planet",
     name = "fulgora",
     capytorio_label = "Fulgora",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     subtitle = "Neon Lightning Ruins · Scrap Islands · Heavy Oil Seas",
     distance = 25,
     orientation = 0.325,

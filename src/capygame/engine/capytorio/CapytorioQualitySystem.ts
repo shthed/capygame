@@ -248,8 +248,25 @@ export function computeRecyclerSalvageOutputs(
   const recRecipe: CapytorioRecipeSpec | undefined = RECIPE_BY_ID.get(`${inputItem}_recycling`);
 
   if (recRecipe && recRecipe.solidResults && recRecipe.solidResults.length > 0) {
+    let sharedRoll: number | null = null;
     for (let i = 0; i < recRecipe.solidResults.length; i++) {
       const outSpec = recRecipe.solidResults[i];
+      if (
+        typeof outSpec.sharedProbabilityMin === 'number' &&
+        typeof outSpec.sharedProbabilityMax === 'number'
+      ) {
+        if (sharedRoll === null) sharedRoll = rand();
+        if (sharedRoll >= outSpec.sharedProbabilityMin && sharedRoll < outSpec.sharedProbabilityMax) {
+          const outQ = rollCapytorioQualityUpgrade(
+            inputQuality,
+            qualityBonus01,
+            maxUnlockedQuality,
+            rand
+          );
+          outputs.push({ item: outSpec.item, count: Math.max(1, outSpec.count), quality: outQ });
+        }
+        continue;
+      }
       const prob = typeof outSpec.probability === 'number' ? outSpec.probability : 1;
       const expected = outSpec.count * prob;
       const whole = Math.floor(expected);

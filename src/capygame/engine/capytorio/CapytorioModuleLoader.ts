@@ -8,6 +8,7 @@ import type {
   CapytorioTriggerTechsHandle,
 } from './CapytorioSpaceContracts';
 import type {
+  CapytorioFulgoraKernelHandle,
   CapytorioPlanetModelRegistry,
   CapytorioVulcanusKernelHandle,
 } from './CapytorioPlanetContracts';
@@ -53,6 +54,8 @@ export interface CapytorioRuntimeBundle {
   createTriggerTechs: () => CapytorioTriggerTechsHandle;
   createVulcanusKernel: () => CapytorioVulcanusKernelHandle;
   createVulcanusModelRegistry: () => CapytorioPlanetModelRegistry;
+  createFulgoraKernel: () => CapytorioFulgoraKernelHandle;
+  createFulgoraModelRegistry: () => CapytorioPlanetModelRegistry;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
@@ -88,6 +91,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./CapytorioSpacePlatformRenderer'),
       import('./planets/vulcanus/CapytorioVulcanusKernel'),
       import('./planets/vulcanus/CapytorioVulcanusModels'),
+      import('./planets/fulgora/CapytorioFulgoraKernel'),
+      import('./planets/fulgora/CapytorioFulgoraModels'),
     ])
       .then(
         async ([
@@ -111,10 +116,15 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           spaceRendererMod,
           vulcanusKernelMod,
           vulcanusModelsMod,
+          fulgoraKernelMod,
+          fulgoraModelsMod,
         ]) => {
           await dataMod.ensureCapytorioCatalogLoaded();
           meshMod.registerCapytorioPlanetModelRegistry(
             vulcanusModelsMod.createVulcanusModelRegistry()
+          );
+          meshMod.registerCapytorioPlanetModelRegistry(
+            fulgoraModelsMod.createFulgoraModelRegistry()
           );
           loadedBundle = {
             CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
@@ -156,6 +166,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
               orbitalLogistics: new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
               triggerTechs: new triggerTechsMod.CapytorioTriggerTechs(),
               vulcanusKernel: new vulcanusKernelMod.CapytorioVulcanusKernel(),
+              fulgoraKernel: new fulgoraKernelMod.CapytorioFulgoraKernel(),
             }),
             createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
             createSausageDogRenderer: () => new dogRendererMod.CapytorioSausageDogRenderer(),
@@ -166,6 +177,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             createTriggerTechs: () => new triggerTechsMod.CapytorioTriggerTechs(),
             createVulcanusKernel: () => new vulcanusKernelMod.CapytorioVulcanusKernel(),
             createVulcanusModelRegistry: () => vulcanusModelsMod.createVulcanusModelRegistry(),
+            createFulgoraKernel: () => new fulgoraKernelMod.CapytorioFulgoraKernel(),
+            createFulgoraModelRegistry: () => fulgoraModelsMod.createFulgoraModelRegistry(),
           };
           return loadedBundle;
         }

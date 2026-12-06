@@ -215,10 +215,13 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
   foundry: { baseType: 'assembler', tierMult: 4.0, tintHex: 0xf97316 },
+  electromagnetic_plant: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xc026d3 },
   boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
   heat_exchanger: { baseType: 'boiler', tierMult: 5.55, tintHex: 0xea580c },
   heating_tower: { baseType: 'boiler', tierMult: 22.2, tintHex: 0xdc2626 },
   heat_pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0xd97706 },
+  lightning_rod: { baseType: 'chest', tierMult: 1.0, tintHex: 0x38bdf8 },
+  lightning_collector: { baseType: 'chest', tierMult: 2.0, tintHex: 0xe879f9 },
   steam_engine: { baseType: 'generator', tierMult: 1.0, tintHex: 0xef4444 },
   steam_turbine: { baseType: 'generator', tierMult: 2.0, tintHex: 0xf59e0b },
   solar_panel: { baseType: 'generator', tierMult: 1.25, tintHex: 0x1d4ed8 },
@@ -242,6 +245,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   gun_turret: { baseType: 'inserter', tierMult: 1.5, tintHex: 0xf97316 },
   laser_turret: { baseType: 'inserter', tierMult: 2.0, tintHex: 0xef4444 },
   flamethrower_turret: { baseType: 'chest', tierMult: 2.2, tintHex: 0xf97316 },
+  tesla_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0x38bdf8 },
   artillery_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0xdc2626 },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
   // Fluids & Chemical Processing
@@ -1157,6 +1161,7 @@ const TURRET_VARIANTS = new Set<string>([
   'gun_turret',
   'laser_turret',
   'flamethrower_turret',
+  'tesla_turret',
   'artillery_turret',
 ]);
 const RAIL_STRUCTURE_VARIANTS = new Set<string>([
@@ -1212,6 +1217,8 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'heat_exchanger',
   'heating_tower',
   'nuclear_reactor',
+  'lightning_rod',
+  'lightning_collector',
   'constant_combinator',
   'active_provider_chest',
   'passive_provider_chest',
@@ -1260,6 +1267,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'oil_refinery',
   'chemical_plant',
   'foundry',
+  'electromagnetic_plant',
   'assembling_machine_2',
   'assembling_machine_3',
   'flamethrower_turret',
@@ -1449,6 +1457,9 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'assembling_machine_2') return 0.15;
   if (v === 'assembling_machine_3') return 0.375;
   if (v === 'foundry') return 2.5;
+  if (v === 'electromagnetic_plant') return 2.0;
+  if (v === 'tesla_turret') return 1.0;
+  if (v === 'lightning_rod' || v === 'lightning_collector') return 0;
   if (v === 'big_mining_drill') return 0.3;
   if (v === 'artillery_turret' || v === 'artillery_wagon') return 0;
   if (v === 'oil_refinery') return 0.42;
@@ -1564,6 +1575,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
     variantItemId === 'heat_pipe' ||
+    variantItemId === 'lightning_rod' ||
     variantItemId === 'constant_combinator' ||
     variantItemId === 'small_lamp' ||
     variantItemId === 'stone_wall' ||
@@ -1584,6 +1596,7 @@ export function getCapytorioBaseFootprint(
   if (
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'accumulator' ||
+    variantItemId === 'lightning_collector' ||
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||
@@ -1616,7 +1629,12 @@ export function getCapytorioBaseFootprint(
   if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
     return FP_3X5;
   }
-  if (variantItemId === 'roboport' || variantItemId === 'cargo_bay') {
+  if (
+    variantItemId === 'roboport' ||
+    variantItemId === 'cargo_bay' ||
+    variantItemId === 'electromagnetic_plant' ||
+    variantItemId === 'tesla_turret'
+  ) {
     return FP_4X4;
   }
   if (variantItemId === 'landing_pad_unloading_bay' || variantItemId === 'thruster') {
@@ -2011,7 +2029,15 @@ export function canMachineCraftRecipe(
     }
     if (
       (variant === 'assembling_machine_2' || variant === 'assembling_machine_3') &&
-      (recCat === 'metallurgy-or-assembling' || recCat === 'crafting-with-fluid-or-metallurgy')
+      (recCat === 'metallurgy-or-assembling' ||
+        recCat === 'crafting-with-fluid-or-metallurgy' ||
+        recCat === 'electronics-with-fluid')
+    ) {
+      return true;
+    }
+    if (
+      variant === 'electromagnetic_plant' &&
+      (recCat === 'electronics-or-assembling' || recCat === 'electronics-with-fluid')
     ) {
       return true;
     }
