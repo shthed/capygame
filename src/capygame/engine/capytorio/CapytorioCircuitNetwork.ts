@@ -87,7 +87,7 @@ export interface CircuitMachineRef {
   powerSatisfaction01?: number;
   inputBuffer?: Partial<Record<CapytorioItemId, number>>;
   outputBuffer?: Partial<Record<CapytorioItemId, number>>;
-  beltItems?: ReadonlyArray<{ item: CapytorioItemId; quality?: CapytorioQualityId }>;
+  beltItems?: ReadonlyArray<{ item: CapytorioItemId; quality?: CapytorioQualityId; stackCount?: number }>;
   constantConfig?: ConstantCombinatorConfig;
   arithmeticConfig?: ArithmeticCombinatorConfig;
   deciderConfig?: DeciderCombinatorConfig;
@@ -519,7 +519,7 @@ export class CapytorioCircuitNetwork {
           for (let b = 0; b < m.beltItems.length; b++) {
             const bi = m.beltItems[b];
             const key = encodeQualityItemKey(bi.item, bi.quality);
-            this.emitFromMachine(m.id, key, 1);
+            this.emitFromMachine(m.id, key, bi.stackCount ?? 1);
           }
         }
       }

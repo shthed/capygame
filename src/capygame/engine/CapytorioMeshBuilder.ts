@@ -519,7 +519,13 @@ export function resolveMachineVisualScale(
     variantItemId === 'lightning_rod' ||
     variantItemId === 'lightning_collector' ||
     variantItemId === 'electromagnetic_plant' ||
-    variantItemId === 'tesla_turret'
+    variantItemId === 'tesla_turret' ||
+    variantItemId === 'agricultural_tower' ||
+    variantItemId === 'biochamber' ||
+    variantItemId === 'stack_inserter' ||
+    variantItemId === 'biolab' ||
+    variantItemId === 'captive_sausage_dog_kennel' ||
+    variantItemId === 'rocket_turret'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;
@@ -6211,18 +6217,22 @@ export class Capytorio3DRenderer {
 
           const worldX = wx + rightDx * localX - fwdDx * localZ;
           const worldZ = wz + rightDz * localX - fwdDz * localZ;
-          const worldY = BELT_SURFACE_Y - edge * edge * 0.065;
-
-          _dummy.position.set(worldX, worldY, worldZ);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(-edge * 0.85, rotY + tangentYaw, 0);
-          _dummy.scale.setScalar(subPixelShrink);
-          _dummy.updateMatrix();
+          const baseWorldY = BELT_SURFACE_Y - edge * edge * 0.065;
+          const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
           const instMesh = this.itemInstancedByShape[shape];
-          instMesh.setMatrixAt(idx, _dummy.matrix);
           _color.setHex(meta.colorHex);
-          instMesh.setColorAt(idx, _color);
-          _shapeCounts[shape] = idx + 1;
+          for (let sk = 0; sk < stackH; sk++) {
+            const sIdx = _shapeCounts[shape];
+            if (sIdx >= MAX_SHAPE_ITEM_INSTANCES) break;
+            _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(-edge * 0.85, rotY + tangentYaw, 0);
+            _dummy.scale.setScalar(subPixelShrink);
+            _dummy.updateMatrix();
+            instMesh.setMatrixAt(sIdx, _dummy.matrix);
+            instMesh.setColorAt(sIdx, _color);
+            _shapeCounts[shape] = sIdx + 1;
+          }
         }
       }
     }

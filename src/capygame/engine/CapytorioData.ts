@@ -199,6 +199,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   long_handed_inserter: { baseType: 'inserter', tierMult: 1.25, tintHex: 0xef4444 },
   fast_inserter: { baseType: 'inserter', tierMult: 2.0, tintHex: 0x3b82f6 },
   bulk_inserter: { baseType: 'inserter', tierMult: 3.0, tintHex: 0x22c55e },
+  stack_inserter: { baseType: 'inserter', tierMult: 4.0, tintHex: 0xf8fafc },
   wooden_chest: { baseType: 'chest', tierMult: 1.0, tintHex: 0xb45309 },
   iron_chest: { baseType: 'chest', tierMult: 1.5, tintHex: 0x94a3b8 },
   steel_chest: { baseType: 'chest', tierMult: 2.0, tintHex: 0x475569 },
@@ -216,6 +217,9 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
   foundry: { baseType: 'assembler', tierMult: 4.0, tintHex: 0xf97316 },
   electromagnetic_plant: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xc026d3 },
+  biochamber: { baseType: 'assembler', tierMult: 2.0, tintHex: 0x84cc16 },
+  agricultural_tower: { baseType: 'chest', tierMult: 1.0, tintHex: 0x65a30d },
+  captive_sausage_dog_kennel: { baseType: 'chest', tierMult: 1.0, tintHex: 0x10b981 },
   boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
   heat_exchanger: { baseType: 'boiler', tierMult: 5.55, tintHex: 0xea580c },
   heating_tower: { baseType: 'boiler', tierMult: 22.2, tintHex: 0xdc2626 },
@@ -228,6 +232,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   accumulator: { baseType: 'generator', tierMult: 1.0, tintHex: 0x0ea5e9 },
   nuclear_reactor: { baseType: 'generator', tierMult: 4.0, tintHex: 0x22c55e },
   lab: { baseType: 'lab', tierMult: 1.0, tintHex: 0xa855f7 },
+  biolab: { baseType: 'lab', tierMult: 2.0, tintHex: 0x84cc16 },
   beacon: { baseType: 'lab', tierMult: 1.5, tintHex: 0x38bdf8 },
   radar: { baseType: 'lab', tierMult: 1.0, tintHex: 0x64748b },
   // Circuits & Combinators
@@ -245,6 +250,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   gun_turret: { baseType: 'inserter', tierMult: 1.5, tintHex: 0xf97316 },
   laser_turret: { baseType: 'inserter', tierMult: 2.0, tintHex: 0xef4444 },
   flamethrower_turret: { baseType: 'chest', tierMult: 2.2, tintHex: 0xf97316 },
+  rocket_turret: { baseType: 'chest', tierMult: 2.5, tintHex: 0xf59e0b },
   tesla_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0x38bdf8 },
   artillery_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0xdc2626 },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
@@ -1028,6 +1034,9 @@ export function isCapytorioMachineFuelBufferItem(
   if (m.variantItemId === 'nuclear_reactor') {
     return itemId === 'uranium_fuel_cell';
   }
+  if (m.variantItemId === 'biochamber') {
+    return itemId === 'nutrients';
+  }
   if (isCapytorioBurnerMachine(m)) {
     return isCapytorioChemicalFuelItem(itemId);
   }
@@ -1161,6 +1170,7 @@ const TURRET_VARIANTS = new Set<string>([
   'gun_turret',
   'laser_turret',
   'flamethrower_turret',
+  'rocket_turret',
   'tesla_turret',
   'artillery_turret',
 ]);
@@ -1219,6 +1229,7 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'nuclear_reactor',
   'lightning_rod',
   'lightning_collector',
+  'captive_sausage_dog_kennel',
   'constant_combinator',
   'active_provider_chest',
   'passive_provider_chest',
@@ -1242,6 +1253,7 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'offshore_pump',
   'gun_turret',
   'flamethrower_turret',
+  'rocket_turret',
   'artillery_turret',
   'cargo_landing_pad',
   'cargo_bay',
@@ -1268,6 +1280,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'chemical_plant',
   'foundry',
   'electromagnetic_plant',
+  'biochamber',
   'assembling_machine_2',
   'assembling_machine_3',
   'flamethrower_turret',
@@ -1325,6 +1338,7 @@ const BURNER_NO_ELECTRIC_VARIANTS = new Set<string>([
   'burner_inserter',
   'boiler',
   'heating_tower',
+  'biochamber',
 ]);
 
 export interface CapytorioElectricPoleSpec {
@@ -1460,6 +1474,9 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'electromagnetic_plant') return 2.0;
   if (v === 'tesla_turret') return 1.0;
   if (v === 'lightning_rod' || v === 'lightning_collector') return 0;
+  if (v === 'agricultural_tower') return 0.1;
+  if (v === 'biolab') return 0.3;
+  if (v === 'biochamber' || v === 'captive_sausage_dog_kennel' || v === 'rocket_turret') return 0;
   if (v === 'big_mining_drill') return 0.3;
   if (v === 'artillery_turret' || v === 'artillery_wagon') return 0;
   if (v === 'oil_refinery') return 0.42;
@@ -1470,6 +1487,7 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'crusher') return 0.54;
   if (v === 'fast_inserter') return 0.0593;
   if (v === 'bulk_inserter') return 0.169;
+  if (v === 'stack_inserter') return 0.337;
   if (v === 'long_handed_inserter') return 0.0214;
   return CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
 }
@@ -1647,7 +1665,9 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'oil_refinery' ||
     variantItemId === 'nuclear_reactor' ||
     variantItemId === 'foundry' ||
-    variantItemId === 'big_mining_drill'
+    variantItemId === 'big_mining_drill' ||
+    variantItemId === 'biolab' ||
+    variantItemId === 'captive_sausage_dog_kennel'
   ) {
     return FP_5X5;
   }
@@ -1668,7 +1688,10 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'spidertron' ||
     variantItemId === 'radar' ||
     variantItemId === 'asteroid_collector' ||
-    variantItemId === 'artillery_turret'
+    variantItemId === 'artillery_turret' ||
+    variantItemId === 'agricultural_tower' ||
+    variantItemId === 'biochamber' ||
+    variantItemId === 'rocket_turret'
   ) {
     return FP_3X3;
   }
@@ -2018,12 +2041,15 @@ export function canMachineCraftRecipe(
     DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT[variant];
   if (entityCats && entityCats.length > 0) {
     if (entityCats.includes(recCat)) return true;
-    // Allow standard assembling machines to craft 'electronics' / 'pressing' base recipes
+    // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' recipes
     if (
       (variant === 'assembling_machine_1' ||
         variant === 'assembling_machine_2' ||
         variant === 'assembling_machine_3') &&
-      (recCat === 'electronics' || recCat === 'pressing' || recCat === 'electronics-or-assembling')
+      (recCat === 'electronics' ||
+        recCat === 'pressing' ||
+        recCat === 'electronics-or-assembling' ||
+        recCat === 'organic-or-assembling')
     ) {
       return true;
     }
