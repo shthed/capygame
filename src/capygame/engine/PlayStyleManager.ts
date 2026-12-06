@@ -8889,6 +8889,11 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.handleCapytorioPrimaryClick(ndcX, ndcY) : { ok: false };
   }
 
+  public hasCapytorioDemolishableAtNdc(ndcX: number, ndcY: number): boolean {
+    if (this.isAnatomyExplorerActive()) return false;
+    return this.capytorioController ? this.capytorioController.hasCapytorioDemolishableAtNdc(ndcX, ndcY) : false;
+  }
+
   public handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean {
     if (this.isAnatomyExplorerActive()) return false;
     return this.capytorioController ? this.capytorioController.handleCapytorioSecondaryClick(ndcX, ndcY) : false;

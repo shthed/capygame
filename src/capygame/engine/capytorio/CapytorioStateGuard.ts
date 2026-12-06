@@ -103,6 +103,143 @@ export function resolveCapytorioClipboardPointerAction(
   return 'none';
 }
 
+export type CapytorioCanvasPointerMode =
+  | 'cancel_rail_preview'
+  | 'demolish'
+  | 'smart_belt'
+  | 'reorient_belt'
+  | 'joystick_move'
+  | 'mouselook_orbit';
+
+export interface CapytorioCanvasPointerInput {
+  pointerType: 'mouse' | 'touch' | 'pen';
+  button: number;
+  cameraMode: 'oblique' | 'chase';
+  selectedTool: string;
+  isSmartDragTool: boolean;
+  canStartBeltReorient: boolean;
+  hasActiveRailPreview: boolean;
+  hasDemolishableAtCursor: boolean;
+  isUfoAirFlightActive: boolean;
+  isDrivingVehicleOrTrain: boolean;
+  mouselookEnabled: boolean;
+}
+
+/**
+ * Pure canvas pointer router for non-clipboard Capytorio gestures across desktop mouse and touch:
+ * - Middle-drag (button 1) ALWAYS moves via the floating virtual joystick regardless of active tool or camera.
+ * - While flying the UFO or driving a vehicle/train, primary drag moves/drives/flies smoothly like touch.
+ * - In Oblique view, left-drag in Hand/Inspect or regular placeable/item tools walks via floating joystick
+ *   (quick click still inspects/mines/places), matching mobile touch; smart-drag tools (belts, pipes, poles,
+ *   rails) still smart-drag on left-drag while right-drag on empty ground or middle-drag moves freely.
+ * - Right-click/drag on a building (or with Demolish tool) demolishes; right-drag on empty ground walks
+ *   (and a quick right-click on empty ground clears an active build tool back to Hand/Inspect).
+ * - In 3D Chase view, left-drag/middle-drag walks like touch and right-drag orbits the 3D camera.
+ */
+export function resolveCapytorioCanvasPointerMode(
+  input: CapytorioCanvasPointerInput
+): CapytorioCanvasPointerMode {
+  if (input.button === 1) {
+    return 'joystick_move';
+  }
+
+  if (input.isUfoAirFlightActive) {
+    if (
+      input.cameraMode === 'chase' &&
+      input.pointerType === 'mouse' &&
+      input.button === 2 &&
+      input.mouselookEnabled
+    ) {
+      return 'mouselook_orbit';
+    }
+    return 'joystick_move';
+  }
+
+  if (input.isDrivingVehicleOrTrain) {
+    if (
+      input.cameraMode === 'chase' &&
+      input.pointerType === 'mouse' &&
+      input.button === 2 &&
+      input.mouselookEnabled
+    ) {
+      return 'mouselook_orbit';
+    }
+    if (input.cameraMode === 'oblique' && input.pointerType === 'mouse' && input.button === 2) {
+      if (input.hasActiveRailPreview) return 'cancel_rail_preview';
+      return input.selectedTool === 'demolish' || input.hasDemolishableAtCursor
+        ? 'demolish'
+        : 'joystick_move';
+    }
+    return 'joystick_move';
+  }
+
+  if (input.cameraMode === 'chase') {
+    if (input.pointerType === 'mouse' && input.button === 2 && input.mouselookEnabled) {
+      return 'mouselook_orbit';
+    }
+    return 'joystick_move';
+  }
+
+  // Oblique (default Factorio overhead view)
+  if (input.pointerType === 'mouse' && input.button === 2) {
+    if (input.hasActiveRailPreview) {
+      return 'cancel_rail_preview';
+    }
+    if (input.selectedTool === 'demolish' || input.hasDemolishableAtCursor) {
+      return 'demolish';
+    }
+    return 'joystick_move';
+  }
+
+  if (input.button === 0) {
+    if (input.selectedTool === 'demolish') {
+      return 'demolish';
+    }
+    if (input.isSmartDragTool) {
+      return 'smart_belt';
+    }
+    if (
+      (input.selectedTool === 'mine' || input.selectedTool === 'inspect') &&
+      input.canStartBeltReorient
+    ) {
+      return 'reorient_belt';
+    }
+    return 'joystick_move';
+  }
+
+  return 'joystick_move';
+}
+
+export interface CanvasMouseDragMouselookInput {
+  pointerType: 'mouse' | 'touch' | 'pen';
+  button: number;
+  mouselookEnabled: boolean;
+  isCapytorioPlaying: boolean;
+  capytorioCameraMode: 'oblique' | 'chase';
+}
+
+/**
+ * Determines whether dragging on the canvas should orbit the camera via `applyMouseLookDelta`
+ * vs driving the floating virtual joystick (`moveInput.x / moveInput.z`).
+ * Inside Capytorio Oblique mode, mouselook orbit is disabled so mouse dragging always moves smoothly.
+ * Inside Capytorio 3D Chase mode, only right-drag orbits while left-drag and middle-drag move.
+ * Outside Capytorio (Forest Games, Cosmic/Infinite Zoom), existing mouse-drag mouselook is unchanged.
+ */
+export function shouldUseCanvasMouseDragMouselook(
+  input: CanvasMouseDragMouselookInput
+): boolean {
+  if (input.pointerType !== 'mouse' || !input.mouselookEnabled) {
+    return false;
+  }
+  if (!input.isCapytorioPlaying) {
+    return true;
+  }
+  if (input.capytorioCameraMode === 'oblique') {
+    return false;
+  }
+  return input.button === 2;
+}
+
 export const CAPYPEDIA_ABOUT_ENTRY_ID = 'about' as const;
 export const CAPYPEDIA_PR_PREVIEW_ENTRY_ID = 'pr_preview' as const;
 export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
