@@ -606,6 +606,7 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
 interface CapytorioItemIconProps {
   shape: CapytorioItemShape;
   color: string;
+  itemId?: string;
   size?: number;
   className?: string;
 }
@@ -613,9 +614,77 @@ interface CapytorioItemIconProps {
 export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
   shape,
   color,
+  itemId,
   size = 28,
   className = '',
 }) => {
+  if (itemId) {
+    switch (itemId) {
+      case 'hazard_concrete':
+      case 'refined_hazard_concrete':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="4.5" width="16" height="15" rx="1.4" fill={itemId === 'refined_hazard_concrete' ? '#4b5563' : '#6b7280'} stroke="#111317" strokeWidth="1.4" />
+            <path d="M4.5 11.5L11.5 4.5H15L4.5 15V11.5ZM10 19.5L19.5 10V13.5L13.5 19.5H10ZM4.5 18L18 4.5H19.5V6.5L6.5 19.5H4.5V18Z" fill="#eab308" />
+            <rect x="4" y="4.5" width="16" height="15" rx="1.4" stroke="#111317" strokeWidth="1.4" />
+          </svg>
+        );
+      case 'artificial_yumako_soil':
+      case 'artificial_jellynut_soil':
+      case 'overgrowth_yumako_soil':
+      case 'overgrowth_jellynut_soil': {
+        const isYumako = itemId.includes('yumako');
+        const isOvergrowth = itemId.startsWith('overgrowth');
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="5" width="16" height="14" rx="1.6" fill={isOvergrowth ? '#365314' : '#4a3b2c'} stroke="#111317" strokeWidth="1.4" />
+            <circle cx="8.5" cy="10" r="2.2" fill={isYumako ? '#f59e0b' : '#84cc16'} stroke="#111317" strokeWidth="0.9" />
+            <circle cx="15" cy="14" r="2.4" fill={isYumako ? '#fbbf24' : '#a3e635'} stroke="#111317" strokeWidth="0.9" />
+            {isOvergrowth && (
+              <path d="M7 15.5C9.5 13 13 10.5 17 8.5" stroke="#4ade80" strokeWidth="1.6" strokeLinecap="round" />
+            )}
+          </svg>
+        );
+      }
+      case 'blueprint':
+      case 'blueprint_book':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="1.6" fill="#1d4ed8" stroke="#111317" strokeWidth="1.4" />
+            {itemId === 'blueprint_book' && (
+              <rect x="4" y="4" width="3.5" height="16" rx="0.8" fill="#1e3a8a" stroke="#111317" strokeWidth="1.1" />
+            )}
+            <path d="M8.5 8.5H16.5M8.5 12H15M8.5 15.5H13.5" stroke="#bfdbfe" strokeWidth="1.4" strokeLinecap="round" />
+            <circle cx="16.5" cy="15.5" r="1.4" fill="#93c5fd" />
+          </svg>
+        );
+      case 'deconstruction_planner':
+      case 'upgrade_planner': {
+        const isDecon = itemId === 'deconstruction_planner';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="1.6" fill={isDecon ? '#b91c1c' : '#15803d'} stroke="#111317" strokeWidth="1.4" />
+            {isDecon ? (
+              <path d="M8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5" stroke="#fee2e2" strokeWidth="2.1" strokeLinecap="round" />
+            ) : (
+              <path d="M12 16V8M12 8L8.5 11.5M12 8L15.5 11.5" stroke="#dcfce7" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            )}
+          </svg>
+        );
+      }
+      case 'cliff_explosives':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="6.5" y="7" width="11" height="12.5" rx="2" fill="#dc2626" stroke="#111317" strokeWidth="1.4" />
+            <path d="M6.5 11H17.5M6.5 15.5H17.5" stroke="#facc15" strokeWidth="1.8" />
+            <path d="M12 7V4.5L15 3.5" stroke="#fde047" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="16" cy="3.8" r="1.3" fill="#fb923c" />
+          </svg>
+        );
+      default:
+        break;
+    }
+  }
   switch (shape) {
     case 'ore':
       return (
@@ -1026,7 +1095,7 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
             size={iconSize}
           />
         ) : (
-          <CapytorioItemIcon shape={itemShape} color={color} size={iconSize} />
+          <CapytorioItemIcon shape={itemShape} color={color} itemId={variantItemId} size={iconSize} />
         )}
       </div>
 

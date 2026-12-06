@@ -554,6 +554,22 @@ export function describeCapytorioTerrainSample(
   isSpacePlatform?: boolean,
   hasSpaceFoundation?: boolean
 ): CapytorioTerrainDescription {
+  if (overlayKind === 'landfill') {
+    return {
+      name: 'Landfill',
+      subtitle: 'Reclaimed Dry Land · Buildable',
+      hint: 'Solid reclaimed earth over former water — ready for factories, belts, and rails',
+      badge: 'Buildable',
+    };
+  }
+  if (overlayKind === 'stone_brick') {
+    return {
+      name: 'Stone Path',
+      subtitle: 'Paved Stone Brick · 130% Speed',
+      hint: 'Grants 130% walking and ground-vehicle speed — build or pave over anytime',
+      badge: '130% Speed',
+    };
+  }
   if (overlayKind === 'ice_platform') {
     return {
       name: 'Ice Platform',
@@ -562,28 +578,49 @@ export function describeCapytorioTerrainSample(
       badge: 'Ice Platform',
     };
   }
-  if (overlayKind === 'concrete' || overlayKind === 'refined_concrete') {
-    const refined = overlayKind === 'refined_concrete';
+  if (
+    overlayKind === 'concrete' ||
+    overlayKind === 'hazard_concrete' ||
+    overlayKind === 'refined_concrete' ||
+    overlayKind === 'refined_hazard_concrete'
+  ) {
+    const refined =
+      overlayKind === 'refined_concrete' || overlayKind === 'refined_hazard_concrete';
+    const hazard =
+      overlayKind === 'hazard_concrete' || overlayKind === 'refined_hazard_concrete';
+    const speedPct = refined ? '150%' : '140%';
     return {
-      name: refined ? 'Refined Concrete' : 'Concrete',
-      subtitle: refined ? 'Paved Refined Concrete · Buildable' : 'Paved Concrete · Buildable',
-      hint: 'Solid concrete paving — select a building from quickbar to place',
-      badge: 'Buildable',
+      name: refined
+        ? hazard
+          ? 'Refined Hazard Concrete'
+          : 'Refined Concrete'
+        : hazard
+          ? 'Hazard Concrete'
+          : 'Concrete',
+      subtitle: `Paved Concrete · ${speedPct} Speed`,
+      hint: `Grants ${speedPct} walking and ground-vehicle speed — select a building from quickbar to place`,
+      badge: `${speedPct} Speed`,
     };
   }
   if (overlayKind === 'foundation') {
     return {
       name: 'Foundation',
-      subtitle: 'Heavy Foundation · Buildable',
+      subtitle: 'Heavy Foundation · 120% Speed',
       hint: 'Paved heavy foundation over planetary liquid — ready for factories',
       badge: 'Buildable',
     };
   }
-  if (overlayKind === 'artificial_yumako_soil' || overlayKind === 'artificial_jellynut_soil') {
-    const isYumako = overlayKind === 'artificial_yumako_soil';
+  if (
+    overlayKind === 'artificial_yumako_soil' ||
+    overlayKind === 'artificial_jellynut_soil' ||
+    overlayKind === 'overgrowth_yumako_soil' ||
+    overlayKind === 'overgrowth_jellynut_soil'
+  ) {
+    const isYumako = overlayKind.includes('yumako');
+    const isOvergrowth = overlayKind.startsWith('overgrowth');
     return {
-      name: isYumako ? 'Artificial Yumako Soil' : 'Artificial Jellynut Soil',
-      subtitle: isYumako ? 'Cultivated Yumako Soil · Buildable' : 'Cultivated Jellynut Soil · Buildable',
+      name: `${isOvergrowth ? 'Overgrowth' : 'Artificial'} ${isYumako ? 'Yumako' : 'Jellynut'} Soil`,
+      subtitle: `${isOvergrowth ? 'Bio-Enriched' : 'Cultivated'} ${isYumako ? 'Yumako' : 'Jellynut'} Soil · Buildable`,
       hint: `Plant ${isYumako ? 'Yumako' : 'Jellynut'} trees with an Agricultural tower or build here`,
       badge: 'Fertile Soil',
     };
@@ -821,6 +858,13 @@ const MAX_CACHED_OVERVIEW_CHUNKS = 128;
 
 const EMPTY_SPAWNER_COORDS = new Int16Array(0);
 
+/** Guaranteed cliff-free starting sanctuary radius (tiles) around `(0, 0)` on Nauvis so starter tutorials and ore patches are never blocked. */
+export const CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS = 42;
+/** Guaranteed cliff-free landing zone radius (tiles) around `(0, 0)` on Space Age planets (Vulcanus, Gleba, Fulgora). */
+export const CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS = 24;
+
+const EMPTY_CLIFF_MASK = new Uint8Array(CHUNK_TILES);
+
 interface CachedNauvisChunk {
   cx: number;
   cy: number;
@@ -832,6 +876,8 @@ interface CachedNauvisChunk {
   treeOffZ: Int8Array;
   /** Packed [gx0, gz0, gx1, gz1, ...] of authentic Factorio biter/spitter spawners in this chunk. */
   spawnerCoords: Int16Array;
+  /** Per-tile procedural cliff code (`0` = none, `1..15` = cliff orientation/ledge style). */
+  cliffMask: Uint8Array;
 }
 
 interface CompiledWorldKernel {
@@ -855,10 +901,30 @@ function buildFactorioMgsFromConfig(
   cfg: CapytorioMapGenConfig,
   planetId: CapytorioPlanetId = 'nauvis'
 ): FactorioMapGenSettings {
+  const cliffFreq = cfg.cliffFrequency ?? 1;
+  const cliffRich = cfg.cliffRichness ?? 1;
   if (planetId !== 'nauvis') {
+    if (planetId === 'aquilo') {
+      return {
+        seed: cfg.seed >>> 0,
+        starting_area: cfg.startingArea,
+      };
+    }
+    const autoplace: Record<string, { frequency?: number; size?: number; richness?: number }> = {};
+    if (planetId === 'gleba') {
+      autoplace.gleba_cliff = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
+    } else if (planetId === 'fulgora') {
+      autoplace.fulgora_cliff = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
+    }
     return {
       seed: cfg.seed >>> 0,
       starting_area: cfg.startingArea,
+      ...(Object.keys(autoplace).length > 0 ? { autoplace_controls: autoplace } : {}),
+      ...(planetId === 'vulcanus' && cliffRich <= 0
+        ? { cliff_settings: { richness: 0 } }
+        : planetId === 'vulcanus'
+          ? { cliff_settings: { cliff_elevation_interval: 120 / Math.max(0.1667, cliffFreq), richness: cliffRich } }
+          : {}),
     };
   }
   const pen: Record<string, string | number> = {
@@ -908,13 +974,16 @@ function buildFactorioMgsFromConfig(
         richness: cfg.resources.uranium_ore.richness,
       },
       // Authentic Factorio Nauvis enemy-base autoplace drives Meadow Sausage Dog Kennel placement
-      // strictly outside the Factorio starting area; keep decorative rocks & cliffs off.
+      // strictly outside the Factorio starting area; enable procedural cliffs (guarded by r >= 42 sanctuary).
       'enemy-base': {
         frequency: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? (cfg.sausageDogKennelFrequency ?? 1) : 1,
         size: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? 1 : 0,
       },
       rocks: { frequency: 1, size: 0 },
-      nauvis_cliff: { frequency: 1, size: 0 },
+      nauvis_cliff: {
+        frequency: cliffFreq,
+        size: cliffRich > 0 ? cliffRich : 0,
+      },
     },
     property_expression_names: pen,
   };
@@ -931,7 +1000,7 @@ function serializeCapytorioMapGenKey(
   planetId: CapytorioPlanetId = 'nauvis'
 ): string {
   if (planetId !== 'nauvis') {
-    return `${planetId}|${cfg.seed}|${quantizeMapGenFloat(cfg.startingArea)}`;
+    return `${planetId}|${cfg.seed}|${quantizeMapGenFloat(cfg.startingArea)}|${quantizeMapGenFloat(cfg.cliffFrequency ?? 1)}|${quantizeMapGenFloat(cfg.cliffRichness ?? 1)}`;
   }
   const parts: Array<string | number> = [
     planetId,
@@ -947,6 +1016,8 @@ function serializeCapytorioMapGenKey(
     quantizeMapGenFloat(cfg.treesFrequency),
     quantizeMapGenFloat(cfg.treesSize),
     quantizeMapGenFloat(cfg.sausageDogKennelFrequency ?? 1),
+    quantizeMapGenFloat(cfg.cliffFrequency ?? 1),
+    quantizeMapGenFloat(cfg.cliffRichness ?? 1),
   ];
   for (let i = 0; i < FACTORIO_RESOURCE_IDS.length; i++) {
     const ctrl = cfg.resources[FACTORIO_RESOURCE_IDS[i]];
@@ -1223,6 +1294,71 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
+  const cliffMask = new Uint8Array(CHUNK_TILES);
+  const cliffRich = k.config.cliffRichness ?? 1;
+  if (k.planetId !== 'aquilo' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
+    const sanctuaryRadius =
+      k.planetId === 'nauvis'
+        ? CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS
+        : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
+    const sanctuaryRadiusSq = sanctuaryRadius * sanctuaryRadius;
+    const rawCliffs = k.fullRenderer._cliffs(cx, cy);
+    for (let ci = 0; ci < rawCliffs.length; ci++) {
+      const c = rawCliffs[ci];
+      if (!c) continue;
+      // Compute compact 1..2 tile footprint from the cliff's bounding box (or center tile)
+      let xMin = Math.floor(c.x);
+      let xMax = xMin;
+      let yMin = Math.floor(c.y);
+      let yMax = yMin;
+      if (c.box && c.box.length >= 2) {
+        let bx0 = c.box[0][0];
+        let by0 = c.box[0][1];
+        let bx1 = c.box[1][0];
+        let by1 = c.box[1][1];
+        const rot = typeof c.box[2] === 'number' ? c.box[2] : 0;
+        if (rot) {
+          const a = rot * Math.PI * 2;
+          const cosA = Math.abs(Math.cos(a));
+          const sinA = Math.abs(Math.sin(a));
+          const cxBox = (bx0 + bx1) * 0.5;
+          const cyBox = (by0 + by1) * 0.5;
+          const hw = Math.abs(bx1 - bx0) * 0.5;
+          const hh = Math.abs(by1 - by0) * 0.5;
+          const ex = hw * cosA + hh * sinA;
+          const ey = hw * sinA + hh * cosA;
+          bx0 = cxBox - ex;
+          bx1 = cxBox + ex;
+          by0 = cyBox - ey;
+          by1 = cyBox + ey;
+        }
+        xMin = Math.floor(c.x + Math.min(bx0, bx1));
+        xMax = Math.floor(c.x + Math.max(bx0, bx1) - 0.01);
+        yMin = Math.floor(c.y + Math.min(by0, by1));
+        yMax = Math.floor(c.y + Math.max(by0, by1) - 0.01);
+      }
+      const styleCode = ((Math.abs(Math.floor(c.x) * 3 + Math.floor(c.y) * 5) % 12) + 1) & 0x0f;
+      for (let tz = yMin; tz <= yMax; tz++) {
+        const ly = tz - y0;
+        if (ly < 0 || ly >= CHUNK_SIZE) continue;
+        for (let tx = xMin; tx <= xMax; tx++) {
+          const lx = tx - x0;
+          if (lx < 0 || lx >= CHUNK_SIZE) continue;
+          // Guaranteed cliff-free starting sanctuary around (0, 0)
+          if (tx * tx + tz * tz < sanctuaryRadiusSq) continue;
+          const idx = ly * CHUNK_SIZE + lx;
+          // Never cover resource ore patches or water/ocean tiles
+          if (resKind[idx] >= 0) continue;
+          const tileMeta = k.tileMetaById[tiles[idx] ?? 0];
+          if (tileMeta?.isWater) continue;
+          cliffMask[idx] = styleCode || 1;
+          // Clear overlapping tree on a cliff tile
+          treeStyle[idx] = 0;
+        }
+      }
+    }
+  }
+
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1233,6 +1369,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     treeOffX,
     treeOffZ,
     spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
+    cliffMask,
   };
 
   k.fullChunks.set(key, chunk);
@@ -1257,6 +1394,7 @@ export interface CapytorioGameplayChunkPayload {
   readonly treeOffX: Int8Array;
   readonly treeOffZ: Int8Array;
   readonly spawnerCoords?: Int16Array;
+  readonly cliffMask?: Uint8Array;
 }
 
 /**
@@ -1270,6 +1408,33 @@ export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int
     return EMPTY_SPAWNER_COORDS;
   }
   return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).spawnerCoords;
+}
+
+/**
+ * Zero-allocation procedural cliff query for integer tile `(gx, gz)` on the active planet.
+ * Returns `0` when no cliff exists (including inside the guaranteed `r >= 42` Nauvis sanctuary,
+ * on Aquilo, over water, or over resource tiles), or `1..15` representing the cliff ledge style.
+ */
+export function sampleCapytorioCliffAt(gx: number, gz: number): number {
+  const k = ensureActiveKernel();
+  if (k.planetId === 'aquilo' || (k.config.cliffRichness ?? 1) <= 0) {
+    return 0;
+  }
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const sanctuaryRadius =
+    k.planetId === 'nauvis'
+      ? CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS
+      : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
+  if (ix * ix + iz * iz < sanctuaryRadius * sanctuaryRadius) {
+    return 0;
+  }
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iz / CHUNK_SIZE);
+  const chunk = getOrGenerateFullChunk(k, cx, cy);
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iz - cy * CHUNK_SIZE;
+  return chunk.cliffMask[ly * CHUNK_SIZE + lx] ?? 0;
 }
 
 /**
@@ -1324,6 +1489,10 @@ export function injectPrebakedCapytorioGameplayChunk(
     treeOffX: payload.treeOffX,
     treeOffZ: payload.treeOffZ,
     spawnerCoords: payload.spawnerCoords ?? EMPTY_SPAWNER_COORDS,
+    cliffMask:
+      payload.cliffMask && payload.cliffMask.length === CHUNK_TILES
+        ? payload.cliffMask
+        : EMPTY_CLIFF_MASK,
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -1356,6 +1525,7 @@ export function bakeCapytorioGameplayChunkForWorker(
     treeOffX: new Int8Array(chunk.treeOffX),
     treeOffZ: new Int8Array(chunk.treeOffZ),
     spawnerCoords: new Int16Array(chunk.spawnerCoords),
+    cliffMask: new Uint8Array(chunk.cliffMask),
   };
 }
 

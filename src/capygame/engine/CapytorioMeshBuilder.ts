@@ -134,6 +134,7 @@ const MAX_SHAPE_ITEM_INSTANCES = 4096;
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
+const MAX_CLIFF_INSTANCES = 1024;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
 const MAX_ALT_MODE_SPRITES = 384;
 const MAX_VISIBLE_RADIUS_TILES = CAPYTORIO_MIN_VIEW_RADIUS_TILES;
@@ -2003,6 +2004,7 @@ export class Capytorio3DRenderer {
   private treeTrunkInstanced: THREE.InstancedMesh;
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
+  private cliffInstanced: THREE.InstancedMesh;
   private fallenTreeTrunkInstanced: THREE.InstancedMesh;
   private fallenTreeCanopyInstanced: THREE.InstancedMesh;
   private fallenTreeOrangeInstanced: THREE.InstancedMesh;
@@ -3001,6 +3003,30 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.count = 0;
     this.treeOrangeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.treeOrangeInstanced);
+
+    // Pooled 3D procedural cliff rock ledges (Nauvis limestone, Vulcanus basalt, Gleba shale, Fulgora sandstone)
+    const cliffBase = new THREE.DodecahedronGeometry(1.18, 0);
+    cliffBase.scale(1.12, 0.88, 1.08);
+    cliffBase.translate(0, 0.82, 0);
+    const cliffCap = new THREE.DodecahedronGeometry(0.86, 0);
+    cliffCap.scale(1.18, 0.72, 0.96);
+    cliffCap.translate(0.18, 1.62, -0.14);
+    const cliffGeo = mergeSimpleIndexedGeometries([cliffBase, cliffCap]);
+    const cliffMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0.05,
+      flatShading: true,
+    });
+    this.sharedGeometries.push(cliffGeo);
+    this.sharedMaterials.push(cliffMat);
+    this.cliffInstanced = new THREE.InstancedMesh(cliffGeo, cliffMat, MAX_CLIFF_INSTANCES);
+    this.cliffInstanced.frustumCulled = false;
+    this.cliffInstanced.count = 0;
+    this.cliffInstanced.castShadow = true;
+    this.cliffInstanced.receiveShadow = true;
+    this.cliffInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.cliffInstanced);
 
     // Dynamic InstancedMeshes for felled rolling trees (reusing identical trunk/canopy/orange geometry)
     this.fallenTreeTrunkInstanced = new THREE.InstancedMesh(
@@ -5371,6 +5397,7 @@ export class Capytorio3DRenderer {
     const showAny3dProps = !isSpacePlatform && (lod.showDetailedTrees || lod.showCanopyOnlyTrees);
     this.treeTrunkInstanced.visible = !isSpacePlatform && lod.showDetailedTrees;
     this.treeCanopyInstanced.visible = showAny3dProps;
+    this.cliffInstanced.visible = showAny3dProps && engine.surfaceId !== 'aquilo';
     this.oreCrystalInstanced.visible = !isSpacePlatform && lod.showOreCrystals;
     this.orePlateInstanced.visible = showAny3dProps;
 
@@ -5378,6 +5405,7 @@ export class Capytorio3DRenderer {
     if (this.treeTrunkInstanced.castShadow !== wantTreeShadows) {
       this.treeTrunkInstanced.castShadow = wantTreeShadows;
       this.treeCanopyInstanced.castShadow = wantTreeShadows;
+      this.cliffInstanced.castShadow = wantTreeShadows;
     }
 
     // Determine visible tile window around camera target & dirty-cache static ore/tree instanced buffers
@@ -5424,6 +5452,24 @@ export class Capytorio3DRenderer {
       let oreCount = 0;
       let treeCount = 0;
       let orangeCount = 0;
+      let cliffCount = 0;
+      const cliffSurface = engine.surfaceId;
+      const cliffTintBase =
+        cliffSurface === 'vulcanus'
+          ? 0x3b3536
+          : cliffSurface === 'gleba'
+            ? 0x4f5c47
+            : cliffSurface === 'fulgora'
+              ? 0x7c4a38
+              : 0x7c6f5d;
+      const cliffTintAlt =
+        cliffSurface === 'vulcanus'
+          ? 0x4d3f3c
+          : cliffSurface === 'gleba'
+            ? 0x5c694f
+            : cliffSurface === 'fulgora'
+              ? 0x8f5944
+              : 0x8f7f68;
 
       const emitTileProps = (gx: number, gz: number, ringDist: number): void => {
         const wx = capytorioGridToWorldX(gx);
@@ -5556,6 +5602,21 @@ export class Capytorio3DRenderer {
             }
           }
           treeCount++;
+          return;
+        }
+
+        if (cliffCount < MAX_CLIFF_INSTANCES && engine.hasCliffAt(gx, gz)) {
+          const sx = (0.94 + h * 0.22) * subPixelShrink;
+          const sy = (0.86 + ((h * 5) % 1) * 0.34) * subPixelShrink;
+          const sz = (0.94 + ((h * 3) % 1) * 0.22) * subPixelShrink;
+          _dummy.position.set(wx, 0, wz);
+          _dummy.rotation.set(0, Math.floor(h * 8) * (Math.PI * 0.25), 0);
+          _dummy.scale.set(sx, sy, sz);
+          _dummy.updateMatrix();
+          this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
+          _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
+          this.cliffInstanced.setColorAt(cliffCount, _color);
+          cliffCount++;
         }
       };
 
@@ -5563,7 +5624,7 @@ export class Capytorio3DRenderer {
       if (scanTileRadius > 0) {
         emitTileProps(centerGx, centerGz, 0);
         for (let ring = 1; ring <= scanTileRadius; ring++) {
-          if (oreCount >= maxOres && treeCount >= maxTrees) break;
+          if (oreCount >= maxOres && treeCount >= maxTrees && cliffCount >= MAX_CLIFF_INSTANCES) break;
           const minX = centerGx - ring;
           const maxX = centerGx + ring;
           const minZ = centerGz - ring;
@@ -5591,6 +5652,9 @@ export class Capytorio3DRenderer {
       if (this.treeCanopyInstanced.instanceColor) this.treeCanopyInstanced.instanceColor.needsUpdate = true;
       this.treeOrangeInstanced.count = orangeCount;
       this.treeOrangeInstanced.instanceMatrix.needsUpdate = true;
+      this.cliffInstanced.count = cliffCount;
+      this.cliffInstanced.instanceMatrix.needsUpdate = true;
+      if (this.cliffInstanced.instanceColor) this.cliffInstanced.instanceColor.needsUpdate = true;
     }
 
     // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
@@ -7318,6 +7382,7 @@ export class Capytorio3DRenderer {
   public dispose(): void {
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
+    this.planetarySurfaceLayer.dispose();
     this.root.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         (obj as THREE.InstancedMesh).dispose();
@@ -7354,7 +7419,6 @@ export class Capytorio3DRenderer {
     this.machineGeoCache.clear();
     this.accentMatCache.clear();
     this.heldItemMatCache.clear();
-    this.planetarySurfaceLayer.dispose();
     this.powerWireRenderer.dispose();
     this.fluidPipeRenderer.dispose();
     this.railRenderer?.dispose();

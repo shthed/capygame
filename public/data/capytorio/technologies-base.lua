@@ -382,6 +382,7 @@ data:extend({
     prerequisites = { "sulfur-processing" },
     effects = {
       { type = "unlock-recipe", recipe = "explosives" },
+      { type = "unlock-recipe", recipe = "cliff-explosives" },
     },
     unit = {
       count = 1,
@@ -397,11 +398,13 @@ data:extend({
     name = "concrete",
     capytorio_label = "Concrete",
     subtitle = "Hydrated stone-brick pavement and rocket silo foundations",
-    effect_summary = "Unlocks concrete",
+    effect_summary = "Unlocks concrete, hazard concrete, and refined hazard concrete",
     reward_dna = 5,
     prerequisites = { "automation-2", "advanced-material-processing" },
     effects = {
       { type = "unlock-recipe", recipe = "concrete" },
+      { type = "unlock-recipe", recipe = "hazard-concrete" },
+      { type = "unlock-recipe", recipe = "refined-hazard-concrete" },
     },
     unit = {
       count = 1,

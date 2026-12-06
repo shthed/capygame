@@ -482,7 +482,8 @@ function parseItemAmountEntry(
   const sharedProbTbl = getTable(entry, 'shared_probability');
   const sharedMin = sharedProbTbl ? getNumber(sharedProbTbl, 'min') : undefined;
   const sharedMax = sharedProbTbl ? getNumber(sharedProbTbl, 'max') : undefined;
-  const explicitProb = getNumber(entry, 'probability');
+  const explicitProb =
+    getNumber(entry, 'probability') ?? getNumber(entry, 'independent_probability');
   const probability =
     explicitProb !== undefined
       ? explicitProb
@@ -1631,13 +1632,25 @@ export function parseCapytorioLuaPackBundle(
         ? 'live'
         : normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
 
+      const rawCategory = getString(protoVal, 'category');
+      const rawCategoriesTbl = getTable(protoVal, 'categories');
+      let isCaptiveSpawnerProcess = rawCategory === 'captive-spawner-process';
+      if (!isCaptiveSpawnerProcess && rawCategoriesTbl) {
+        for (let ci = 0; ci < rawCategoriesTbl.array.length; ci++) {
+          const entry = rawCategoriesTbl.array[ci];
+          if (typeof entry === 'string' && entry.trim().toLowerCase() === 'captive-spawner-process') {
+            isCaptiveSpawnerProcess = true;
+            break;
+          }
+        }
+      }
       const normalTbl = getTable(protoVal, 'normal') ?? protoVal;
       const ingTbl = getTable(normalTbl, 'ingredients') ?? getTable(protoVal, 'ingredients');
-      if (!ingTbl) continue;
+      if (!ingTbl && !isCaptiveSpawnerProcess) continue;
 
       const ingredients: Array<{ item: CapytorioItemId; count: number }> = [];
       const fluidIngredients: CapytorioFluidIngredient[] = [];
-      for (const ingEntry of ingTbl.array) {
+      for (const ingEntry of ingTbl?.array ?? []) {
         const parsed = parseItemAmountEntry(ingEntry);
         if (!parsed) continue;
         ensureItem(parsed.item, status);
@@ -1650,7 +1663,13 @@ export function parseCapytorioLuaPackBundle(
           ingredients.push({ item: parsed.item, count: parsed.count });
         }
       }
-      if (ingredients.length === 0 && fluidIngredients.length === 0) continue;
+      if (
+        ingredients.length === 0 &&
+        fluidIngredients.length === 0 &&
+        !isCaptiveSpawnerProcess
+      ) {
+        continue;
+      }
 
       let result: CapytorioItemId | undefined;
       let resultCount = 1;
@@ -1791,6 +1810,7 @@ export function parseCapytorioLuaPackBundle(
         name,
         station,
         craftingCategory: primaryCategory,
+        ...(categories.length > 1 ? { craftingCategories: categories } : {}),
         group,
         ingredients,
         ...(fluidIngredients.length > 0 ? { fluidIngredients } : {}),

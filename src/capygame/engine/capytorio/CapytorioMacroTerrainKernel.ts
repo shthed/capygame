@@ -207,7 +207,10 @@ function buildMacroMgs(
       trees: { frequency: cfg.treesFrequency, size: cfg.treesSize },
       'enemy-base': { frequency: 1, size: 0 },
       rocks: { frequency: 1, size: 0 },
-      nauvis_cliff: { frequency: 1, size: 0 },
+      nauvis_cliff: {
+        frequency: cfg.cliffFrequency ?? 1,
+        size: (cfg.cliffRichness ?? 1) > 0 ? (cfg.cliffRichness ?? 1) : 0,
+      },
     },
     property_expression_names: pen,
   };

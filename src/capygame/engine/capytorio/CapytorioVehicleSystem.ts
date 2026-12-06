@@ -1113,6 +1113,11 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     const fx = -Math.sin(v.yaw);
     const fz = -Math.cos(v.yaw);
 
+    const roadSpeedMult = ctx.getGroundSpeedMultiplierAt
+      ? Math.max(0.5, Math.min(2.5, ctx.getGroundSpeedMultiplierAt(v.lx, v.lz)))
+      : 1.0;
+    const effectiveTopSpeed = profile.topSpeedMps * roadSpeedMult;
+
     if (inputMag > 0.05 && Number.isFinite(inputMag)) {
       const hasFuel = this.ensureVehicleFuel(v, profile.powerMw, dt, ctx.freeBuildMode);
       if (hasFuel) {
@@ -1124,11 +1129,11 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
 
         // Ackermann throttle: brake strongly when opposing current travel direction, then accelerate
         if (reversingIntent) {
-          const decel = v.speedMps > 0 ? profile.brakeMps2 : profile.accelMps2 * 0.7;
-          v.speedMps = Math.max(-profile.topSpeedMps * 0.45, v.speedMps - decel * dt);
+          const decel = v.speedMps > 0 ? profile.brakeMps2 : profile.accelMps2 * 0.7 * roadSpeedMult;
+          v.speedMps = Math.max(-effectiveTopSpeed * 0.45, v.speedMps - decel * dt);
         } else {
-          const accel = v.speedMps < 0 ? profile.brakeMps2 : profile.accelMps2 * Math.min(1, inputMag);
-          v.speedMps = Math.min(profile.topSpeedMps, v.speedMps + accel * dt);
+          const accel = v.speedMps < 0 ? profile.brakeMps2 : profile.accelMps2 * roadSpeedMult * Math.min(1, inputMag);
+          v.speedMps = Math.min(effectiveTopSpeed, v.speedMps + accel * dt);
         }
 
         // Ackermann steering: yaw rate is strictly proportional to linear speed (zero pivot at rest).
@@ -1181,6 +1186,10 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     dt: number,
     ctx: CapytorioVehicleStepContext
   ): void {
+    const roadSpeedMult = ctx.getGroundSpeedMultiplierAt
+      ? Math.max(0.5, Math.min(2.5, ctx.getGroundSpeedMultiplierAt(v.lx, v.lz)))
+      : 1.0;
+    const effectiveTopSpeed = profile.topSpeedMps * roadSpeedMult;
     const inputMag = Math.hypot(moveX, moveZ);
     if (inputMag > 0.05 && Number.isFinite(inputMag)) {
       const hasFuel = this.ensureVehicleFuel(v, profile.powerMw, dt, ctx.freeBuildMode);
@@ -1194,8 +1203,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
 
         const alignment = Math.max(0.25, Math.cos(yawDiff));
         v.speedMps = Math.min(
-          profile.topSpeedMps,
-          v.speedMps + profile.accelMps2 * Math.min(1, inputMag) * alignment * dt
+          effectiveTopSpeed,
+          v.speedMps + profile.accelMps2 * roadSpeedMult * Math.min(1, inputMag) * alignment * dt
         );
       } else {
         this.applyBraking(v, profile.brakeMps2 * 0.6, dt);
@@ -1438,12 +1447,13 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       return true;
     }
 
-    // Pass 1: Verify entire footprint is clear of water, solid buildings, and (for Cars) standing wild trees
+    // Pass 1: Verify entire footprint is clear of water, solid buildings, active cliffs, and (for Cars) standing wild trees
     for (let gx = minGx; gx <= maxGx; gx++) {
       for (let gz = minGz; gz <= maxGz; gz++) {
         if (
           ctx.isTileWater(gx, gz) ||
           ctx.isTileSolidBuilding(gx, gz) ||
+          (ctx.isTileCliff ? ctx.isTileCliff(gx, gz) : false) ||
           (!clearsTrees && ctx.hasTreeAt(gx, gz))
         ) {
           return true;

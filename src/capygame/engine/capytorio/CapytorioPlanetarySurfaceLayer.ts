@@ -43,11 +43,16 @@ import {
   registerSharedCapytorioTerrainBridge,
   type BakedNauvisPlanetSurfaceMap,
 } from './CapytorioTerrainWorkerBridge';
+import { CAPYTORIO_TILE_OVERLAY_SPECS } from './CapytorioSurfaceTileLayer';
 
 const CHUNK_SIZE = 32;
 const MACRO_WORKER_MIN_SCALE = 64;
 const CHUNKS_PER_AXIS = CAPYTORIO_CLIPMAP_TEX_SIZE / CHUNK_SIZE; // 8
 const TOTAL_CHUNKS_PER_RING = CHUNKS_PER_AXIS * CHUNKS_PER_AXIS; // 64
+const MAX_TILE_OVERLAY_DECALS = 4096;
+const MAX_TILE_OVERLAY_HAZARDS = 1024;
+const _tileOverlayDummy = new THREE.Object3D();
+const _tileOverlayColor = new THREE.Color();
 
 // Precomputed center-outward chunk bake order (64 entries) so tiles right under the camera bake first
 const CENTER_OUTWARD_SLOTS: readonly { sx: number; sy: number; idx: number }[] = (() => {
@@ -194,6 +199,14 @@ export class CapytorioPlanetarySurfaceLayer {
   private readonly hazeColorHigh = new THREE.Color(0x4682c8);
   private readonly hazeColorScratch = new THREE.Color();
   private readonly terrainWorker = new CapytorioTerrainWorkerBridge();
+  private readonly tileOverlayDecalGeo: THREE.PlaneGeometry;
+  private readonly tileOverlayDecalMat: THREE.MeshStandardMaterial;
+  private readonly tileOverlayDecalInstanced: THREE.InstancedMesh;
+  private readonly tileOverlayHazardGeo: THREE.PlaneGeometry;
+  private readonly tileOverlayHazardMat: THREE.MeshStandardMaterial;
+  private readonly tileOverlayHazardInstanced: THREE.InstancedMesh;
+  private lastSyncedTileOverlayRev = -1;
+  private lastSyncedTileOverlaySurface = '';
   private hasCompletedInitialWarmup = false;
 
   constructor() {
@@ -393,11 +406,124 @@ uniform vec3 uHazeColor;`
     this.cloudUpperMesh.visible = false;
     this.cloudUpperMesh.userData.ignoreCameraFade = true;
     this.root.add(this.cloudUpperMesh);
+
+    // Zero-allocation 3D painted surface tile decal layer (stone brick, concrete, hazard stripes, landfill, ice, Gleba soils)
+    this.tileOverlayDecalGeo = new THREE.PlaneGeometry(
+      CAPYTORIO_TILE_SIZE * 0.99,
+      CAPYTORIO_TILE_SIZE * 0.99
+    );
+    this.tileOverlayDecalGeo.rotateX(-Math.PI * 0.5);
+    this.tileOverlayDecalMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.tileOverlayDecalInstanced = new THREE.InstancedMesh(
+      this.tileOverlayDecalGeo,
+      this.tileOverlayDecalMat,
+      MAX_TILE_OVERLAY_DECALS
+    );
+    this.tileOverlayDecalInstanced.frustumCulled = false;
+    this.tileOverlayDecalInstanced.count = 0;
+    this.tileOverlayDecalInstanced.receiveShadow = true;
+    this.tileOverlayDecalInstanced.renderOrder = -6;
+    this.tileOverlayDecalInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.tileOverlayDecalInstanced);
+
+    this.tileOverlayHazardGeo = new THREE.PlaneGeometry(
+      CAPYTORIO_TILE_SIZE * 0.86,
+      CAPYTORIO_TILE_SIZE * 0.24
+    );
+    this.tileOverlayHazardGeo.rotateX(-Math.PI * 0.5);
+    this.tileOverlayHazardMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2229,
+      roughness: 0.82,
+      metalness: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.tileOverlayHazardInstanced = new THREE.InstancedMesh(
+      this.tileOverlayHazardGeo,
+      this.tileOverlayHazardMat,
+      MAX_TILE_OVERLAY_HAZARDS
+    );
+    this.tileOverlayHazardInstanced.frustumCulled = false;
+    this.tileOverlayHazardInstanced.count = 0;
+    this.tileOverlayHazardInstanced.receiveShadow = true;
+    this.tileOverlayHazardInstanced.renderOrder = -5;
+    this.tileOverlayHazardInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.tileOverlayHazardInstanced);
+  }
+
+  private syncTileOverlayDecals(
+    engine: CapytorioFactoryEngine,
+    altitudeRadius: number
+  ): void {
+    const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
+    const showDecals = !isSpacePlatform && altitudeRadius < 420 && engine.surfaceTileOverlays.size > 0;
+    this.tileOverlayDecalInstanced.visible = showDecals;
+    this.tileOverlayHazardInstanced.visible = showDecals;
+    if (!showDecals) return;
+
+    const rev = engine.surfaceTileOverlays.revision;
+    if (
+      rev === this.lastSyncedTileOverlayRev &&
+      engine.surfaceId === this.lastSyncedTileOverlaySurface
+    ) {
+      return;
+    }
+    this.lastSyncedTileOverlayRev = rev;
+    this.lastSyncedTileOverlaySurface = engine.surfaceId;
+
+    let decalCount = 0;
+    let hazardCount = 0;
+    engine.surfaceTileOverlays.forEachTile((gx, gz, kind) => {
+      if (decalCount >= MAX_TILE_OVERLAY_DECALS) return;
+      const spec = CAPYTORIO_TILE_OVERLAY_SPECS[kind];
+      const wx = CAPYTORIO_WORLD_ORIGIN_X + gx * CAPYTORIO_TILE_SIZE;
+      const wz = CAPYTORIO_WORLD_ORIGIN_Z + gz * CAPYTORIO_TILE_SIZE;
+      _tileOverlayDummy.position.set(wx, 0.022, wz);
+      _tileOverlayDummy.rotation.set(0, 0, 0);
+      _tileOverlayDummy.scale.set(1, 1, 1);
+      _tileOverlayDummy.updateMatrix();
+      this.tileOverlayDecalInstanced.setMatrixAt(decalCount, _tileOverlayDummy.matrix);
+      _tileOverlayColor.setHex(spec.colorHex);
+      this.tileOverlayDecalInstanced.setColorAt(decalCount, _tileOverlayColor);
+      decalCount++;
+
+      if (
+        (kind === 'hazard_concrete' || kind === 'refined_hazard_concrete') &&
+        hazardCount + 2 <= MAX_TILE_OVERLAY_HAZARDS
+      ) {
+        _tileOverlayDummy.position.set(wx - 0.32, 0.028, wz - 0.32);
+        _tileOverlayDummy.rotation.set(0, Math.PI * 0.25, 0);
+        _tileOverlayDummy.scale.set(1, 1, 1);
+        _tileOverlayDummy.updateMatrix();
+        this.tileOverlayHazardInstanced.setMatrixAt(hazardCount++, _tileOverlayDummy.matrix);
+
+        _tileOverlayDummy.position.set(wx + 0.32, 0.028, wz + 0.32);
+        _tileOverlayDummy.rotation.set(0, Math.PI * 0.25, 0);
+        _tileOverlayDummy.updateMatrix();
+        this.tileOverlayHazardInstanced.setMatrixAt(hazardCount++, _tileOverlayDummy.matrix);
+      }
+    });
+
+    this.tileOverlayDecalInstanced.count = decalCount;
+    this.tileOverlayDecalInstanced.instanceMatrix.needsUpdate = true;
+    if (this.tileOverlayDecalInstanced.instanceColor) {
+      this.tileOverlayDecalInstanced.instanceColor.needsUpdate = true;
+    }
+    this.tileOverlayHazardInstanced.count = hazardCount;
+    this.tileOverlayHazardInstanced.instanceMatrix.needsUpdate = true;
   }
 
   /**
-   * Synchronizes all 5 nested clipmap rings, live factory pixels, and drifting patchy clouds
-   * with zero per-frame heap allocations.
+   * Synchronizes all 5 nested clipmap rings, live factory pixels, 3D painted tile decals,
+   * and drifting patchy clouds with zero per-frame heap allocations.
    */
   public sync(
     engine: CapytorioFactoryEngine,
@@ -408,6 +534,7 @@ uniform vec3 uHazeColor;`
     lod: CapytorioAltitudeLodState,
     fpsHealthy: boolean = true
   ): void {
+    this.syncTileOverlayDecals(engine, altitudeRadius);
     const camTileX = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
     const camTileZ = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
     const curMapGenRev = getCapytorioMapGenRevision();
@@ -721,7 +848,7 @@ uniform vec3 uHazeColor;`
     const display = ring.displayPixels;
     display.set(ring.terrainPixels);
 
-    if (engine.machines.size === 0) return;
+    if (engine.machines.size === 0 && engine.surfaceTileOverlays.size === 0) return;
 
     const cfg = ring.config;
     const texSize = cfg.texSize;
@@ -730,6 +857,26 @@ uniform vec3 uHazeColor;`
     const originTileZ = ring.originCy * CHUNK_SIZE * scale;
     const maxTileX = originTileX + texSize * scale;
     const maxTileZ = originTileZ + texSize * scale;
+
+    // 1. Stamp painted surface tiles (landfill, concrete, hazard stripes, Gleba soils, etc.) first
+    if (engine.surfaceTileOverlays.size > 0) {
+      engine.surfaceTileOverlays.forEachTile((gx, gz, kind) => {
+        if (gx < originTileX || gx >= maxTileX || gz < originTileZ || gz >= maxTileZ) {
+          return;
+        }
+        const px = Math.floor((gx - originTileX) / scale);
+        const py = Math.floor((gz - originTileZ) / scale);
+        if (px < 0 || px >= texSize || py < 0 || py >= texSize) return;
+        const hex = CAPYTORIO_TILE_OVERLAY_SPECS[kind].colorHex;
+        const off = (py * texSize + px) * 4;
+        display[off] = (hex >> 16) & 0xff;
+        display[off + 1] = (hex >> 8) & 0xff;
+        display[off + 2] = hex & 0xff;
+        display[off + 3] = 255;
+      });
+    }
+
+    if (engine.machines.size === 0) return;
 
     for (const m of engine.machines.values()) {
       const fp = engine.getMachineFootprint(m);
@@ -896,6 +1043,12 @@ uniform vec3 uHazeColor;`
     }
     this.rings.length = 0;
     this.sharedPlaneGeo.dispose();
+    this.tileOverlayDecalInstanced.dispose();
+    this.tileOverlayDecalGeo.dispose();
+    this.tileOverlayDecalMat.dispose();
+    this.tileOverlayHazardInstanced.dispose();
+    this.tileOverlayHazardGeo.dispose();
+    this.tileOverlayHazardMat.dispose();
     this.cloudLowerMat.dispose();
     this.cloudUpperMat.dispose();
     this.cloudPlaneGeo.dispose();

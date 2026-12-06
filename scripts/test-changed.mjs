@@ -207,9 +207,15 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
-    if (file.includes('factorioMapgen') || file.includes('FactorioMapExchange') || file.includes('CapytorioTerrainGen')) {
+    if (
+      file.includes('factorioMapgen') ||
+      file.includes('FactorioMapExchange') ||
+      file.includes('CapytorioTerrainGen') ||
+      file.includes('CapytorioSurfaceTileLayer')
+    ) {
       add(
         'src/capygame/engine/capytorio/FactorioMapGen.test.ts',
+        'src/capygame/engine/capytorio/CapytorioTilesAndCliffs.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
