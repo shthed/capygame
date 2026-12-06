@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.85.0] - 2026-12-06
+## [1.85.0] - 2026-12-06 ([#109](https://github.com/shthed/capygame/pull/109))
 
 - Expanded **Capytorio**'s technology tree to all **275** canonical Factorio `2.1.26` Base + Quality + Elevated Rails + Space Age technologies (`199` in `technologies-base.lua`, `76` in `technologies-space-age.lua`, `0` upcoming, `0` cycles, `32` gameplay trigger techs, `25` repeatable/infinite upgrade families, and 100% pinned `wube/factorio-data` `2.1.26` Capypedia links) while relocating `CapytorioTriggerTechs.ts` into `feature-capytorio-catalog` so Nauvis triggers (`steam_power`, `electronics`, `oil_processing`) work from tick 1 without loading Space Age chunks. *(Est. ~2.5d by hand / ~25m AI)*
 - Added the unified 25-family technology modifier engine (`CapytorioTechModifiers.ts`) enforcing Factorio `2.1`'s strict `+300%` per-recipe productivity cap across all repeatable productivity technologies (`steel_plate_productivity`, `rocket_part_productivity`, `research_productivity`, `mining_productivity_4`, etc.), additive `v7` save migration (`modules_2`, `power_armor_equipment`, transitive ancestor auto-grant, `repeatableTechLevels`, and 7-slot `researchQueue`), and cross-planet research state sync. *(Est. ~2d by hand / ~20m AI)*
