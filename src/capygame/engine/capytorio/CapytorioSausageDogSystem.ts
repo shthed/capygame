@@ -803,6 +803,19 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     return this.kennels;
   }
 
+  public removeWildKennelById(kennelId: number): CapytorioSausageDogKennelState | null {
+    const idx = this.kennels.findIndex((k) => k.id === kennelId);
+    if (idx < 0) return null;
+    const [removed] = this.kennels.splice(idx, 1);
+    return removed ?? null;
+  }
+
+  public restoreWildKennel(kennel: CapytorioSausageDogKennelState): void {
+    if (!this.kennels.some((k) => k.id === kennel.id)) {
+      this.kennels.push(kennel);
+    }
+  }
+
   /**
    * Deterministically discovers dry-land 4x4 Kennels outside the Factorio starting area.
    * When `sampleFactorioBiterSpawnersInChunk` is provided (standard Nauvis gameplay), Kennels

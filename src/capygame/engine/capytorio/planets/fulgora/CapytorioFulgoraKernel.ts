@@ -291,11 +291,14 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
     const dogSys = engine.getSausageDogSystem();
     const vulcanus = engine.getVulcanusKernel();
+    const gleba = engine.getGlebaKernel();
     const nauvisDogs = dogSys ? dogSys.getActiveDogs() : null;
     const lavaDogs = vulcanus ? vulcanus.listActiveLavaDogs() : null;
+    const marshHounds = gleba ? gleba.listActiveMarshHounds() : null;
     const hasNauvisDogs = nauvisDogs !== null && nauvisDogs.length > 0;
     const hasLavaDogs = lavaDogs !== null && lavaDogs.length > 0;
-    if (!hasNauvisDogs && !hasLavaDogs) return;
+    const hasMarshHounds = marshHounds !== null && marshHounds.length > 0;
+    if (!hasNauvisDogs && !hasLavaDogs && !hasMarshHounds) return;
 
     const rangeM = TESLA_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
     const rangeSq = rangeM * rangeM;
@@ -312,9 +315,9 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 1.5) * CAPYTORIO_TILE_SIZE;
 
-      // Prefer nearest active surface Sausage Dog or Vulcanus Lava Mega-Sausage-Dog
+      // Prefer nearest active surface Sausage Dog, Vulcanus Lava Mega-Sausage-Dog, or Gleba Marsh Hound
       let primaryId = -1;
-      let primaryIsLava = false;
+      let primaryKind: 'nauvis' | 'lava' | 'marsh' = 'nauvis';
       let primaryLx = 0;
       let primaryLz = 0;
       let bestDistSq = rangeSq;
@@ -328,7 +331,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           if (dSq <= bestDistSq) {
             bestDistSq = dSq;
             primaryId = dog.id;
-            primaryIsLava = false;
+            primaryKind = 'nauvis';
             primaryLx = dog.lx;
             primaryLz = dog.lz;
           }
@@ -343,9 +346,24 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           if (dSq <= bestDistSq) {
             bestDistSq = dSq;
             primaryId = dog.id;
-            primaryIsLava = true;
+            primaryKind = 'lava';
             primaryLx = dog.lx;
             primaryLz = dog.lz;
+          }
+        }
+      }
+      if (hasMarshHounds && marshHounds) {
+        for (let d = 0; d < marshHounds.length; d++) {
+          const hound = marshHounds[d];
+          const dx = hound.lx - tLx;
+          const dz = hound.lz - tLz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            primaryId = hound.id;
+            primaryKind = 'marsh';
+            primaryLx = hound.lx;
+            primaryLz = hound.lz;
           }
         }
       }
@@ -359,8 +377,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       let chainedCount = 1;
       _chainIdsScratch.length = 0;
 
-      if (!primaryIsLava && dogSys && nauvisDogs) {
-        // Apply primary electric zap + collect up to 3 nearby chain targets
+      if (primaryKind === 'nauvis' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = nauvisDogs[d];
           if (other.id === primaryId) continue;
@@ -388,7 +405,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }
         this.activeRecoveryEngine = null;
-      } else if (primaryIsLava && vulcanus && lavaDogs) {
+      } else if (primaryKind === 'lava' && vulcanus && lavaDogs) {
         for (let d = 0; d < lavaDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = lavaDogs[d];
           if (other.id === primaryId) continue;
@@ -401,6 +418,22 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
         vulcanus.damageLavaDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
         for (let c = 0; c < _chainIdsScratch.length; c++) {
           vulcanus.damageLavaDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
+          chainedCount += 1;
+          totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
+        }
+      } else if (primaryKind === 'marsh' && gleba && marshHounds) {
+        for (let d = 0; d < marshHounds.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
+          const other = marshHounds[d];
+          if (other.id === primaryId) continue;
+          const dx = other.lx - primaryLx;
+          const dz = other.lz - primaryLz;
+          if (dx * dx + dz * dz <= chainRangeSq) {
+            _chainIdsScratch.push(other.id);
+          }
+        }
+        gleba.damageMarshHound(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
+        for (let c = 0; c < _chainIdsScratch.length; c++) {
+          gleba.damageMarshHound(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
           chainedCount += 1;
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }

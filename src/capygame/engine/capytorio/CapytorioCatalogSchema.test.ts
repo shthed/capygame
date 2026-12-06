@@ -151,8 +151,8 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   );
   assert.equal(
     CAPYTORIO_TECHS.length,
-    58,
-    'Live active tech count updated to 58 after Milestone 4 PR 2 (Fulgora) promotions'
+    61,
+    'Live active tech count updated to 61 after Milestone 4 PR 3 (Gleba) promotions'
   );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
@@ -577,30 +577,24 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   }
   assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
 
-  // Remaining Space Age combat entities & alien creatures stay upcoming until their planet PRs land
-  for (const id of ['rocket_turret', 'railgun_turret']) {
+  // Remaining Space Age combat entities stay upcoming until Aquilo PR 4 lands
+  for (const id of ['railgun_turret']) {
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'upcoming', `Space Age entity ${id} must stay upcoming`);
   }
-  for (const id of ['artillery_wagon', 'artillery_turret', 'tesla_turret']) {
-    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Wave 1 Space Age entity ${id} must be live`);
+  for (const id of ['artillery_wagon', 'artillery_turret', 'tesla_turret', 'rocket_turret']) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Space Age entity ${id} must be live`);
   }
-  assert.equal(
-    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog')?.status,
-    'live'
-  );
-  assert.equal(
-    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'sausage_dog_kennel')?.status,
-    'live'
-  );
-  assert.equal(
-    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'vulcanus_lava_sausage_dog')?.status,
-    'live'
-  );
-  for (const id of ['gleba_marsh_hound', 'captive_sausage_dog_kennel']) {
+  for (const id of [
+    'nauvis_meadow_sausage_dog',
+    'sausage_dog_kennel',
+    'vulcanus_lava_sausage_dog',
+    'gleba_marsh_hound',
+    'captive_sausage_dog_kennel',
+  ]) {
     assert.equal(
       CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === id)?.status,
-      'upcoming',
-      `Space Age sausage dog prototype ${id} must stay upcoming`
+      'live',
+      `Sausage dog prototype ${id} must be live`
     );
   }
 

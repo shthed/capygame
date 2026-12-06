@@ -62,7 +62,7 @@ data:extend({
     type = "planet",
     name = "gleba",
     capytorio_label = "Gleba",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     subtitle = "Bioluminescent Marsh World · Living Spoilage",
     distance = 20,
     orientation = 0.175,

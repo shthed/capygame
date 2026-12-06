@@ -307,6 +307,7 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
 const CAPYTORIO_ORIGINAL_ENTRY_IDS = new Set<string>([
   'orange',
   'yuzu_sap',
+  'captive_sausage_dog_kennel',
   'world:beacon',
   'world:terrain',
 ]);

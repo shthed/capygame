@@ -156,6 +156,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/engine/capytorio/CapytorioPlanetsWave1.test.ts',
+        'src/capygame/engine/capytorio/CapytorioPlanetsWave2.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (file.includes('planets/gleba/') || file.includes('planets/aquilo/')) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioPlanetsWave2.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
@@ -237,6 +245,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
         'src/capygame/engine/capytorio/CapytorioPlanetsWave1.test.ts',
+        'src/capygame/engine/capytorio/CapytorioPlanetsWave2.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',

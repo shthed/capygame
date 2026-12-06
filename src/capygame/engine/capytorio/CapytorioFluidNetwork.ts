@@ -632,8 +632,8 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
-  if (v === 'foundry' || v === 'electromagnetic_plant') {
-    const base = getCapytorioBaseFootprint(type, v); // 5x5 or 4x4
+  if (v === 'foundry' || v === 'electromagnetic_plant' || v === 'biochamber') {
+    const base = getCapytorioBaseFootprint(type, v); // 5x5, 4x4, or 3x3
     const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
     const fIns = rec?.fluidIngredients ?? [];
     const fOuts = rec?.fluidResults ?? [];

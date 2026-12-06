@@ -87,6 +87,7 @@ import {
 import type {
   CapytorioArtilleryShotEvent,
   CapytorioFulgoraKernelHandle,
+  CapytorioGlebaKernelHandle,
   CapytorioPlanetSerializedExtensions,
   CapytorioVulcanusKernelHandle,
 } from './capytorio/CapytorioPlanetContracts';
@@ -471,6 +472,8 @@ export interface CapytorioBeltItem {
   lane?: 0 | 1; // 0 = left track (-X local), 1 = right track (+X local)
   squish?: number; // Legacy field retained as 0 for save compatibility (items stay rigid on belts)
   edgeProgress?: number; // 0..1 overhang progress off an open belt end (when beltEndSpillEnabled)
+  stackCount?: number; // 1..4 vertical belt stack height (omitted when 1 for compact v7 saves)
+  spoilage01?: number; // 0..1 remaining freshness for spoilable Gleba items (omitted for non-spoilables)
 }
 
 export interface CapytorioSpilledItem {
@@ -506,6 +509,7 @@ export interface CapytorioFactoryExtensions {
   triggerTechs?: CapytorioTriggerTechsHandle;
   vulcanusKernel?: CapytorioVulcanusKernelHandle;
   fulgoraKernel?: CapytorioFulgoraKernelHandle;
+  glebaKernel?: CapytorioGlebaKernelHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -584,6 +588,7 @@ export interface CapytorioMachine {
   powerNetworkId?: number;
   powerSatisfaction01?: number;
   accumulatorEnergyMj?: number;
+  scienceDrainRemainder?: number;
   fluidBoxes?: CapytorioFluidBoxState[];
   fluidSegmentIds?: number[];
   steamSupplyMw?: number;
@@ -1590,6 +1595,7 @@ export class CapytorioFactoryEngine {
   public triggerTechs: CapytorioTriggerTechsHandle | null = null;
   public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
   public fulgoraKernel: CapytorioFulgoraKernelHandle | null = null;
+  public glebaKernel: CapytorioGlebaKernelHandle | null = null;
   private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
   public surfaceId: CapytorioSurfaceId = 'nauvis';
   public surfaceProperties: CapytorioSurfaceProperties =
@@ -2022,6 +2028,7 @@ export class CapytorioFactoryEngine {
       this.triggerTechs = extensions.triggerTechs ?? null;
       this.vulcanusKernel = extensions.vulcanusKernel ?? null;
       this.fulgoraKernel = extensions.fulgoraKernel ?? null;
+      this.glebaKernel = extensions.glebaKernel ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -2276,15 +2283,29 @@ export class CapytorioFactoryEngine {
             (fulgData!.totalStrikesHarvested ?? 0) > 0 ||
             (fulgData!.totalUnprotectedStuns ?? 0) > 0 ||
             (fulgData!.totalTeslaZaps ?? 0) > 0);
-        if (!hasVulc && !hasFulg && !this.stashedPlanetExtensions?.tileOverlays?.length) {
+        const glebaData = this.glebaKernel
+          ? this.glebaKernel.serialize()
+          : this.stashedPlanetExtensions?.gleba;
+        const hasGleba =
+          Boolean(glebaData) &&
+          ((glebaData!.activeMarshHounds?.length ?? 0) > 0 ||
+            (glebaData!.freshnessBuckets?.length ?? 0) > 0 ||
+            (glebaData!.totalFruitHarvested ?? 0) > 0 ||
+            (glebaData!.totalItemsSpoiled ?? 0) > 0 ||
+            (glebaData!.totalEggsHatched ?? 0) > 0 ||
+            (glebaData!.totalBiterEggsProduced ?? 0) > 0 ||
+            (glebaData!.totalRocketsFired ?? 0) > 0);
+        const tileOverlays = this.glebaKernel
+          ? this.glebaKernel.exportTileOverlays()
+          : (this.stashedPlanetExtensions?.tileOverlays ?? []);
+        if (!hasVulc && !hasFulg && !hasGleba && tileOverlays.length === 0) {
           return undefined;
         }
         return {
           ...(hasVulc && vulcData ? { vulcanus: vulcData } : {}),
           ...(hasFulg && fulgData ? { fulgora: fulgData } : {}),
-          ...(this.stashedPlanetExtensions?.tileOverlays?.length
-            ? { tileOverlays: this.stashedPlanetExtensions.tileOverlays }
-            : {}),
+          ...(hasGleba && glebaData ? { gleba: glebaData } : {}),
+          ...(tileOverlays.length > 0 ? { tileOverlays } : {}),
         };
       },
       hydrateRails: (data) => {
@@ -2317,6 +2338,10 @@ export class CapytorioFactoryEngine {
         }
         if (this.fulgoraKernel) {
           this.fulgoraKernel.hydrate(data?.fulgora);
+        }
+        if (this.glebaKernel) {
+          this.glebaKernel.hydrate(data?.gleba);
+          this.glebaKernel.importTileOverlays(data?.tileOverlays);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -3078,6 +3103,24 @@ export class CapytorioFactoryEngine {
     return this.fulgoraKernel;
   }
 
+  public attachGlebaModule(glebaKernel: CapytorioGlebaKernelHandle | null): void {
+    this.glebaKernel = glebaKernel;
+    if (this.glebaKernel && this.stashedPlanetExtensions?.gleba) {
+      this.glebaKernel.hydrate(this.stashedPlanetExtensions.gleba);
+    }
+    if (this.glebaKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
+      this.glebaKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    }
+  }
+
+  public getGlebaKernel(): CapytorioGlebaKernelHandle | null {
+    return this.glebaKernel;
+  }
+
+  public getPocketItemsRef(): Partial<Record<CapytorioItemId, number>> {
+    return this.pocketItems;
+  }
+
   public getRailNetwork(): CapytorioRailNetworkHandle | null {
     return this.railNetwork;
   }
@@ -3097,6 +3140,7 @@ export class CapytorioFactoryEngine {
       triggerTechs: this.triggerTechs ?? undefined,
       vulcanusKernel: this.vulcanusKernel ?? undefined,
       fulgoraKernel: this.fulgoraKernel ?? undefined,
+      glebaKernel: this.glebaKernel ?? undefined,
     };
   }
 
@@ -3607,6 +3651,7 @@ export class CapytorioFactoryEngine {
     this.sausageDogSystem?.reset();
     this.vulcanusKernel?.reset();
     this.fulgoraKernel?.reset();
+    this.glebaKernel?.reset();
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -4675,6 +4720,11 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    // Factorio 2.0 Biolab surface condition: Nauvis only (bypassed in Free Build Mode)
+    if (variantItemId === 'biolab' && this.surfaceId !== 'nauvis' && !this.freeBuildMode) {
+      return { ok: false, reason: 'Biolab can only be placed on Nauvis' };
+    }
+
     // Enforce max 1 Cargo landing pad per planetary surface (and never on Space platforms)
     if (variantItemId === 'cargo_landing_pad') {
       if (this.surfaceId.startsWith('space_platform')) {
@@ -5391,6 +5441,9 @@ export class CapytorioFactoryEngine {
 
   public getEffectiveInserterMaxStack(m: CapytorioMachine): number {
     const base = this.getInserterStackSize();
+    if (m.variantItemId === 'stack_inserter') {
+      return Math.max(4, base + 4);
+    }
     if (m.variantItemId === 'bulk_inserter') {
       return Math.max(4, base + 2);
     }
@@ -5671,7 +5724,9 @@ export class CapytorioFactoryEngine {
         v === 'recycler' ||
         v === 'assembling_machine_3' ||
         v === 'foundry' ||
-        v === 'big_mining_drill'
+        v === 'big_mining_drill' ||
+        v === 'biochamber' ||
+        v === 'biolab'
       ) {
         return 4;
       }
@@ -11141,7 +11196,19 @@ export class CapytorioFactoryEngine {
               if (maxAllow >= 0.999 && (rawNext >= 1.0 || bItem.progress >= 0.995)) {
                 const frontArcMeters = getBeltLaneArcMeters(frontCurve, lane);
                 const carryoverProg = Math.max(0.002, (rawNext - 1.0) * (arcMeters / frontArcMeters));
-                if (this.tryAcceptItemIntoTarget(frontTarget, bItem.item, m.gx, m.gz, lane, carryoverProg)) {
+                if (
+                  this.tryAcceptItemIntoTarget(
+                    frontTarget,
+                    bItem.item,
+                    m.gx,
+                    m.gz,
+                    lane,
+                    carryoverProg,
+                    false,
+                    bItem.stackCount,
+                    bItem.spoilage01
+                  )
+                ) {
                   const placedItem = frontTarget.beltItems[frontTarget.beltItems.length - 1];
                   const placedTailMeters = (placedItem ? placedItem.progress : carryoverProg) * frontArcMeters;
                   const afterSeamMax = Math.max(
@@ -11159,7 +11226,19 @@ export class CapytorioFactoryEngine {
                 }
               }
             } else if (rawNext >= endFlush - 0.005 || bItem.progress >= endFlush - 0.005) {
-              if (this.tryAcceptItemIntoTarget(frontTarget, bItem.item, m.gx, m.gz, lane)) {
+              if (
+                this.tryAcceptItemIntoTarget(
+                  frontTarget,
+                  bItem.item,
+                  m.gx,
+                  m.gz,
+                  lane,
+                  undefined,
+                  false,
+                  bItem.stackCount,
+                  bItem.spoilage01
+                )
+              ) {
                 tileTransferredOut = true;
                 lineActive = true;
                 continue; // Zero-splice removal
@@ -11334,7 +11413,9 @@ export class CapytorioFactoryEngine {
     fromGz: number,
     preferredLane?: 0 | 1,
     initialProgress?: number,
-    isInserterDrop: boolean = false
+    isInserterDrop: boolean = false,
+    stackCount?: number,
+    spoilage01?: number
   ): boolean {
     const accepted = this.tryAcceptItemIntoTargetCore(
       target,
@@ -11343,7 +11424,9 @@ export class CapytorioFactoryEngine {
       fromGz,
       preferredLane,
       initialProgress,
-      isInserterDrop
+      isInserterDrop,
+      stackCount,
+      spoilage01
     );
     if (accepted) {
       this.wakeMachineAndNeighbors(target);
@@ -11358,8 +11441,14 @@ export class CapytorioFactoryEngine {
     fromGz: number,
     preferredLane?: 0 | 1,
     initialProgress?: number,
-    isInserterDrop: boolean = false
+    isInserterDrop: boolean = false,
+    stackCount?: number,
+    spoilage01?: number
   ): boolean {
+    const clampedStack =
+      typeof stackCount === 'number' && stackCount > 1
+        ? Math.min(4, Math.floor(stackCount))
+        : undefined;
     if (target.type === 'splitter') {
       if (this.isMachineBeltTileJammed(target)) return false;
       const maxSplitterItems = CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2;
@@ -11391,6 +11480,8 @@ export class CapytorioFactoryEngine {
         lane: preferredLane === 1 ? 1 : 0,
         squish: 0,
         edgeProgress: 0,
+        ...(clampedStack ? { stackCount: clampedStack } : {}),
+        ...(spoilage01 !== undefined ? { spoilage01 } : {}),
       });
       return true;
     }
@@ -11475,6 +11566,8 @@ export class CapytorioFactoryEngine {
               lane,
               squish: 0,
               edgeProgress: 0,
+              ...(clampedStack ? { stackCount: clampedStack } : {}),
+              ...(spoilage01 !== undefined ? { spoilage01 } : {}),
             });
             return true;
           }
@@ -11497,6 +11590,8 @@ export class CapytorioFactoryEngine {
               lane,
               squish: 0,
               edgeProgress: 0,
+              ...(clampedStack ? { stackCount: clampedStack } : {}),
+              ...(spoilage01 !== undefined ? { spoilage01 } : {}),
             });
             return true;
           }
@@ -11536,6 +11631,8 @@ export class CapytorioFactoryEngine {
             lane,
             squish: 0,
             edgeProgress: 0,
+            ...(clampedStack ? { stackCount: clampedStack } : {}),
+            ...(spoilage01 !== undefined ? { spoilage01 } : {}),
           });
           return true;
         }
@@ -11665,6 +11762,30 @@ export class CapytorioFactoryEngine {
       const curShells = target.inputBuffer.artillery_shell ?? 0;
       if (curShells >= 15) return false;
       target.inputBuffer.artillery_shell = curShells + 1;
+      return true;
+    }
+
+    if (target.variantItemId === 'rocket_turret') {
+      if (item !== 'rocket') return false;
+      const curRockets = target.inputBuffer.rocket ?? 0;
+      if (curRockets >= 20) return false;
+      target.inputBuffer.rocket = curRockets + 1;
+      return true;
+    }
+
+    if (target.variantItemId === 'agricultural_tower') {
+      if (item !== 'yumako_seed' && item !== 'jellynut_seed' && item !== 'tree_seed') return false;
+      const curSeeds = target.inputBuffer[item] ?? 0;
+      if (curSeeds >= 20) return false;
+      target.inputBuffer[item] = curSeeds + 1;
+      return true;
+    }
+
+    if (target.variantItemId === 'captive_sausage_dog_kennel') {
+      if (item !== 'bioflux') return false;
+      const curBio = target.inputBuffer.bioflux ?? 0;
+      if (curBio >= 20) return false;
+      target.inputBuffer.bioflux = curBio + 1;
       return true;
     }
 
@@ -12313,7 +12434,23 @@ export class CapytorioFactoryEngine {
             this.fluidNetwork.hasMachineFluidOutputRoom(m.id, rec.fluidResults);
 
           if (hasAll && solidRoomOk && fluidRoomOk) {
-            if (mPower > 0) {
+            let biochamberFuelOk = true;
+            if (m.variantItemId === 'biochamber' && !this.freeBuildMode) {
+              if (m.fuelTimer <= 0) {
+                const availNutr = m.inputBuffer.nutrients ?? 0;
+                if (availNutr >= 1) {
+                  if (availNutr <= 1) delete m.inputBuffer.nutrients;
+                  else m.inputBuffer.nutrients = availNutr - 1;
+                  m.fuelTimer = 4.0; // 2 MJ nutrient / 500 kW Biochamber draw = 4.0s
+                } else {
+                  biochamberFuelOk = false;
+                }
+              }
+              if (biochamberFuelOk) {
+                m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt);
+              }
+            }
+            if (mPower > 0 && biochamberFuelOk) {
               const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
               m.craftProgress += (clampedDt * craftRate * mTierMult * mods.speedMult) / rec.craftTimeSec;
               if (m.craftProgress >= 1.0) {
@@ -12464,16 +12601,31 @@ export class CapytorioFactoryEngine {
           if (tech && !tech.researchTrigger && hasTechScienceCost(tech)) {
             let consumedPack = false;
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
+            const isBiolab = m.variantItemId === 'biolab';
+            const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
+            const packDrainRate = isBiolab ? 0.5 : 1.0;
             for (const sciId in tech.cost) {
               if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;
               const reqCount = tech.cost[sciId] ?? 0;
               const deliv = this.techDelivered[sciId] ?? 0;
               if (deliv < reqCount && (m.inputBuffer[sciId] ?? 0) > 0) {
-                m.craftProgress += (clampedDt * craftRate * labSpeedMult * mods.speedMult) / 1.4;
+                const freshnessMult =
+                  sciId === 'agricultural_science_pack' && this.glebaKernel
+                    ? this.glebaKernel.getAgriculturalPackFreshness01(m.id)
+                    : 1.0;
+                m.craftProgress +=
+                  (clampedDt * craftRate * labSpeedMult * biolabSpeedMult * mods.speedMult * freshnessMult) /
+                  1.4;
                 if (m.craftProgress >= 1.0) {
                   m.craftProgress -= 1.0;
-                  m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 1) - 1;
-                  if (m.inputBuffer[sciId]! <= 0) delete m.inputBuffer[sciId];
+                  const nextDrain = (m.scienceDrainRemainder ?? 0) + packDrainRate;
+                  if (nextDrain >= 0.999) {
+                    m.scienceDrainRemainder = Math.max(0, nextDrain - 1.0);
+                    m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 1) - 1;
+                    if (m.inputBuffer[sciId]! <= 0) delete m.inputBuffer[sciId];
+                  } else {
+                    m.scienceDrainRemainder = nextDrain;
+                  }
                   this.techDelivered[sciId] = deliv + 1;
                   this.score += 25;
                   callbacks?.onMilestoneItem?.(sciId, 1);
@@ -12525,7 +12677,20 @@ export class CapytorioFactoryEngine {
             const tgt = wantsRight ? rightOut : leftOut;
             const fromGx = wantsRight ? rightGx : leftGx;
             const fromGz = wantsRight ? rightGz : leftGz;
-            if (tgt && this.tryAcceptItemIntoTarget(tgt, candItem.item, fromGx, fromGz, candItem.lane)) {
+            if (
+              tgt &&
+              this.tryAcceptItemIntoTarget(
+                tgt,
+                candItem.item,
+                fromGx,
+                fromGz,
+                candItem.lane,
+                undefined,
+                false,
+                candItem.stackCount,
+                candItem.spoilage01
+              )
+            ) {
               m.beltItems.splice(bi, 1);
               bi--;
               dispatches++;
@@ -12544,7 +12709,20 @@ export class CapytorioFactoryEngine {
               const tgt = useRight ? rightOut : leftOut;
               const fromGx = useRight ? rightGx : leftGx;
               const fromGz = useRight ? rightGz : leftGz;
-              if (tgt && this.tryAcceptItemIntoTarget(tgt, candItem.item, fromGx, fromGz, candItem.lane)) {
+              if (
+                tgt &&
+                this.tryAcceptItemIntoTarget(
+                  tgt,
+                  candItem.item,
+                  fromGx,
+                  fromGz,
+                  candItem.lane,
+                  undefined,
+                  false,
+                  candItem.stackCount,
+                  candItem.spoilage01
+                )
+              ) {
                 m.beltItems.splice(bi, 1);
                 bi--;
                 dispatches++;
@@ -12604,13 +12782,39 @@ export class CapytorioFactoryEngine {
         const exitTunnel = m._cachedTunnelExit;
         if (exitTunnel) {
           const afterExit = m._cachedTunnelAfterExit;
-          if (afterExit && this.tryAcceptItemIntoTarget(afterExit, item, exitTunnel.gx, exitTunnel.gz, lane)) {
+          if (
+            afterExit &&
+            this.tryAcceptItemIntoTarget(
+              afterExit,
+              item,
+              exitTunnel.gx,
+              exitTunnel.gz,
+              lane,
+              undefined,
+              false,
+              bItem.stackCount,
+              bItem.spoilage01
+            )
+          ) {
             m.beltItems.shift();
           }
         } else {
           // Only eject directly ahead if this tunnel is an unpaired exit hood
           const tunnelFront = m._cachedFrontTarget;
-          if (tunnelFront && this.tryAcceptItemIntoTarget(tunnelFront, item, m.gx, m.gz, lane)) {
+          if (
+            tunnelFront &&
+            this.tryAcceptItemIntoTarget(
+              tunnelFront,
+              item,
+              m.gx,
+              m.gz,
+              lane,
+              undefined,
+              false,
+              bItem.stackCount,
+              bItem.spoilage01
+            )
+          ) {
             m.beltItems.shift();
           }
         }
@@ -12738,6 +12942,8 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'assembler' ||
                 srcM.variantItemId === 'nuclear_reactor' ||
                 srcM.variantItemId === 'asteroid_collector' ||
+                srcM.variantItemId === 'agricultural_tower' ||
+                srcM.variantItemId === 'captive_sausage_dog_kennel' ||
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
@@ -12939,7 +13145,11 @@ export class CapytorioFactoryEngine {
 
                     if (shouldGrabNow) {
                       grabbedItem = bItem.item;
-                      srcM.beltItems.splice(foundIdx, 1);
+                      if ((bItem.stackCount ?? 1) > 1) {
+                        bItem.stackCount = (bItem.stackCount ?? 2) - 1;
+                      } else {
+                        srcM.beltItems.splice(foundIdx, 1);
+                      }
                     }
                   }
                 }
@@ -12949,6 +13159,8 @@ export class CapytorioFactoryEngine {
                 srcM.type === 'assembler' ||
                 srcM.variantItemId === 'nuclear_reactor' ||
                 srcM.variantItemId === 'asteroid_collector' ||
+                srcM.variantItemId === 'agricultural_tower' ||
+                srcM.variantItemId === 'captive_sausage_dog_kennel' ||
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
@@ -13134,6 +13346,36 @@ export class CapytorioFactoryEngine {
             m.armSwing = Math.min(1.0, m.armSwing + clampedDt * swingSpeed);
             m.armExtend = 1.0;
             if (m.armSwing >= 1.0 && hasValidDst) {
+              const isBeltStackDrop =
+                m.variantItemId === 'stack_inserter' &&
+                dstTarget !== undefined &&
+                (dstTarget.type === 'belt' || dstTarget.type === 'splitter' || dstTarget.type === 'tunnel');
+              let beltStackDropCount = 1;
+              if (isBeltStackDrop && effectiveStack > 1) {
+                const maxBeltStack = Math.min(4, effectiveStack);
+                if (
+                  srcM &&
+                  (isCapytorioStorageChest(srcM) ||
+                    srcM.type === 'furnace' ||
+                    srcM.type === 'assembler' ||
+                    srcM.type === 'drill' ||
+                    srcM.variantItemId === 'nuclear_reactor' ||
+                    srcM.variantItemId === 'agricultural_tower' ||
+                    srcM.variantItemId === 'captive_sausage_dog_kennel')
+                ) {
+                  const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
+                  const extraPull = Math.min(maxBeltStack - 1, avail);
+                  if (extraPull > 0) {
+                    beltStackDropCount = 1 + extraPull;
+                  }
+                } else if (srcIsLandingPad) {
+                  const avail = this.landingPadStorage[m.holdingItem] ?? 0;
+                  const extraPull = Math.min(maxBeltStack - 1, avail);
+                  if (extraPull > 0) {
+                    beltStackDropCount = 1 + extraPull;
+                  }
+                }
+              }
               const delivered = dstTarget
                 ? this.tryAcceptItemIntoTarget(
                     dstTarget,
@@ -13142,7 +13384,8 @@ export class CapytorioFactoryEngine {
                     dropFromGz,
                     undefined,
                     undefined,
-                    true
+                    true,
+                    beltStackDropCount
                   )
                 : dstIsLandingPad
                   ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
@@ -13162,14 +13405,27 @@ export class CapytorioFactoryEngine {
                         ) > 0
                       : false;
               if (delivered) {
-                if (effectiveStack > 1) {
+                if (isBeltStackDrop && beltStackDropCount > 1) {
+                  const extraConsumed = beltStackDropCount - 1;
+                  if (srcM) {
+                    const nextAvail = (srcM.outputBuffer[m.holdingItem] ?? 0) - extraConsumed;
+                    if (nextAvail <= 0) delete srcM.outputBuffer[m.holdingItem];
+                    else srcM.outputBuffer[m.holdingItem] = nextAvail;
+                  } else if (srcIsLandingPad) {
+                    const nextAvail = (this.landingPadStorage[m.holdingItem] ?? 0) - extraConsumed;
+                    if (nextAvail <= 0) delete this.landingPadStorage[m.holdingItem];
+                    else this.landingPadStorage[m.holdingItem] = nextAvail;
+                  }
+                } else if (effectiveStack > 1) {
                   if (
                     srcM &&
                     (isCapytorioStorageChest(srcM) ||
                       srcM.type === 'furnace' ||
                       srcM.type === 'assembler' ||
                       srcM.type === 'drill' ||
-                      srcM.variantItemId === 'nuclear_reactor')
+                      srcM.variantItemId === 'nuclear_reactor' ||
+                      srcM.variantItemId === 'agricultural_tower' ||
+                      srcM.variantItemId === 'captive_sausage_dog_kennel')
                   ) {
                     for (let extra = 1; extra < effectiveStack; extra++) {
                       const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
@@ -13443,6 +13699,7 @@ export class CapytorioFactoryEngine {
       }
       this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.fulgoraKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.glebaKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);
@@ -14244,6 +14501,18 @@ export class CapytorioFactoryEngine {
     if (target.variantItemId === 'artillery_turret') {
       if (item !== 'artillery_shell') return false;
       return (target.inputBuffer.artillery_shell ?? 0) < 15;
+    }
+    if (target.variantItemId === 'rocket_turret') {
+      if (item !== 'rocket') return false;
+      return (target.inputBuffer.rocket ?? 0) < 20;
+    }
+    if (target.variantItemId === 'agricultural_tower') {
+      if (item !== 'yumako_seed' && item !== 'jellynut_seed' && item !== 'tree_seed') return false;
+      return (target.inputBuffer[item] ?? 0) < 20;
+    }
+    if (target.variantItemId === 'captive_sausage_dog_kennel') {
+      if (item !== 'bioflux') return false;
+      return (target.inputBuffer.bioflux ?? 0) < 20;
     }
     return false;
   }

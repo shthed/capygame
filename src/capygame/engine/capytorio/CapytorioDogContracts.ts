@@ -284,6 +284,8 @@ export interface CapytorioSausageDogSystemHandle {
   /** Surface dogs currently in the far distance-LOD band (diagnostics only). */
   getFarLodDogCount?(): number;
   getKennels(): readonly CapytorioSausageDogKennelState[];
+  removeWildKennelById?(kennelId: number): CapytorioSausageDogKennelState | null;
+  restoreWildKennel?(kennel: CapytorioSausageDogKennelState): void;
   resolveCircleAgainstKennels(
     lx: number,
     lz: number,

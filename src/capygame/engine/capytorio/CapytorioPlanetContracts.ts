@@ -86,9 +86,37 @@ export interface CapytorioFulgoraSerializedData {
   totalTeslaZaps?: number;
 }
 
+export interface CapytorioGlebaSpoilageEvent {
+  readonly location: 'belt' | 'machine' | 'pocket';
+  readonly machineId: number | null;
+  readonly itemId: CapytorioItemId;
+  readonly spoiledInto: CapytorioItemId | 'hatch_meadow_dog' | 'hatch_marsh_hound';
+  readonly count: number;
+}
+
+export interface CapytorioGlebaRocketShotEvent {
+  readonly turretMachineId: number;
+  readonly fromGx: number;
+  readonly fromGz: number;
+  readonly targetDogId: number;
+  readonly damageDealt: number;
+  readonly dogsAffected: number;
+}
+
+export interface CapytorioGlebaSerializedData {
+  activeMarshHounds?: CapytorioSausageDogState[];
+  freshnessBuckets?: Array<[string, number]>;
+  totalFruitHarvested?: number;
+  totalItemsSpoiled?: number;
+  totalEggsHatched?: number;
+  totalBiterEggsProduced?: number;
+  totalRocketsFired?: number;
+}
+
 export interface CapytorioPlanetSerializedExtensions {
   vulcanus?: CapytorioVulcanusSerializedData;
   fulgora?: CapytorioFulgoraSerializedData;
+  gleba?: CapytorioGlebaSerializedData;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
 }
 
@@ -195,9 +223,69 @@ export interface CapytorioFulgoraKernelHandle {
   reset(): void;
 }
 
+export interface CapytorioGlebaKernelHandle {
+  readonly planetId: 'gleba';
+  /** Steps Agricultural towers, real-time Spoilage across belts/machines/chests/pockets, Captive kennels, Rocket turrets, and Marsh Hounds. */
+  step(
+    engine: CapytorioFactoryEngine,
+    dt: number,
+    heroLx: number,
+    heroLz: number,
+    callbacks?: CapytorioStepCallbacks
+  ): void;
+  /** Returns current freshness `[0.10..1.0]` for `agricultural_science_pack` inside a Lab/Biolab (scales research progress). */
+  getAgriculturalPackFreshness01(machineId: number): number;
+  /** Reads a container freshness bucket (`0..1`), returning `1.0` if fresh/untracked. */
+  getContainerFreshness01(bucketKey: string): number;
+  /** Sets a container freshness bucket directly (useful for seeding deterministic freshness states). */
+  setContainerFreshness01(bucketKey: string, freshness01: number): void;
+  /** Converts a wild Nauvis Sausage Dog Kennel into a domesticated `5x5` Captive Kennel using a `capture_robot_rocket`. */
+  captureWildKennel(
+    engine: CapytorioFactoryEngine,
+    kennelId: number,
+    options?: { freeBuild?: boolean }
+  ): { ok: boolean; machine?: CapytorioMachine; reason?: string };
+  /** Places or inspects a soil/surface overlay tile (e.g., `artificial_yumako_soil`, `artificial_jellynut_soil`). */
+  setTileOverlay(gx: number, gz: number, kind: CapytorioTileOverlayKind): void;
+  getTileOverlay(gx: number, gz: number): CapytorioTileOverlayKind | null;
+  exportTileOverlays(): Array<[number, number, CapytorioTileOverlayKind]>;
+  importTileOverlays(
+    entries: ReadonlyArray<[number, number, CapytorioTileOverlayKind]> | null | undefined
+  ): void;
+  /** Lists active non-lethal Gleba Marsh Hounds. */
+  listActiveMarshHounds(): readonly CapytorioSausageDogState[];
+  /** Spawns a test non-lethal Gleba Marsh Hound near `(heroGx, heroGz)`. */
+  spawnTestMarshHound(
+    engine: CapytorioFactoryEngine,
+    heroGx: number,
+    heroGz: number
+  ): CapytorioSausageDogState;
+  /** Applies non-lethal turret/boop damage to a Gleba Marsh Hound (`electric` applies 0.5x slow). */
+  damageMarshHound(
+    engine: CapytorioFactoryEngine,
+    dogId: number,
+    rawDamage: number,
+    damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion'
+  ): { poppedCount: number; retreated: boolean };
+  drainRecentSpoilageEvents(): CapytorioGlebaSpoilageEvent[];
+  drainRecentRocketShots(): CapytorioGlebaRocketShotEvent[];
+  getTelemetry(): {
+    activeMarshHounds: number;
+    totalFruitHarvested: number;
+    totalItemsSpoiled: number;
+    totalEggsHatched: number;
+    totalBiterEggsProduced: number;
+    totalRocketsFired: number;
+  };
+  serialize(): CapytorioGlebaSerializedData;
+  hydrate(data: CapytorioGlebaSerializedData | null | undefined): void;
+  reset(): void;
+}
+
 export interface CapytorioPlanetKernelBundle {
   vulcanus?: CapytorioVulcanusKernelHandle;
   fulgora?: CapytorioFulgoraKernelHandle;
+  gleba?: CapytorioGlebaKernelHandle;
   models?: CapytorioPlanetModelRegistry;
 }
 

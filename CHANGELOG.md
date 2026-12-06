@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.71.0] - 2026-12-05
+
+- Launched full **Gleba** Space Age planet gameplay in a new lazy `feature-capytorio-planet-gleba` chunk: `3x3` Agricultural towers tending `7x7` Yumako, Jellynut, and timber orchard grids with soil overlays, nutrient-fueled `3x3` Biochambers (`2.0x` speed, `+50%` built-in productivity, `4` module slots, non-circular starter Nutrient & Burnt spoilage progression, and authentic Gleba-locked Agricultural science packs), and real-time Factorio 2.0 Spoilage across belts, machine buffers, chests, and player pockets with Quality `+30%/tier` scaling, freshness-scaled Lab research, and non-lethal egg hatching (suppressed to harmless spoilage in Peaceful Mode). *(Est. ~2w by hand / ~30m AI)*
+- Added the `5x5` Captive kennel (`capture-spawner` trigger via Capture bot rockets + Bioflux-fed Biter egg production), `Stack inserter` 4-high vertical belt stacking (`240 items/s` on Turbo belts with zero-extra-draw-call vertical instancing), Nauvis-only `5x5` Biolab (`2.0x` speed, `50%` science pack drain, `4` module slots), `3x3` Rocket turret (`36`-tile explosive splash), non-lethal **Gleba Marsh Hounds** (countered by Rocket & chain-slowing Tesla turrets), `6` new dedicated `THREE.Box3`-verified 3D silhouettes, and compact `v7` `planetExtensions.gleba` persistence. *(Est. ~1.5w by hand / ~25m AI)*
+
 ## [1.70.0] - 2026-12-05 ([#91](https://github.com/shthed/capygame/pull/91))
 
 - Launched full **Fulgora** Space Age planet gameplay in a new lazy `feature-capytorio-planet-fulgora` chunk: elevated plateaus surrounded by Heavy oil oceans bridged by `3x3` elevated Rail supports, authentic 12-output `shared_probability` Scrap recycling in the `2x4` Recycler, nocturnal `180s` lightning storms harvested into Accumulator banks by `1x1` Lightning rods (`15`-tile radius, `20%`) and `2x2` Lightning collectors (`25`-tile radius, `40%`), and non-destructive `2.5s` machine overload stuns plus playful Capybara static-fur hops outside storm cover. *(Est. ~1.5w by hand / ~25m AI)*
