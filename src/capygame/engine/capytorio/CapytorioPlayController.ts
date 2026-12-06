@@ -84,7 +84,10 @@ import type {
   CapytorioFactoryEngine,
   CapytorioSerializedState,
 } from '../CapytorioFactoryEngine';
-import type { CapytorioSpacePlatformOrbitVisual } from './CapytorioSpaceContracts';
+import type {
+  CapytorioSpaceLocationId,
+  CapytorioSpacePlatformOrbitVisual,
+} from './CapytorioSpaceContracts';
 import type { CapytorioUniverseManager } from './CapytorioUniverseManager';
 import type { Capytorio3DRenderer } from '../CapytorioMeshBuilder';
 import type {
@@ -626,7 +629,7 @@ export class CapytorioPlayController {
 
   public setSpacePlatformDestination(
     surfaceId: string,
-    destinationPlanetId: CapytorioPlanetId | null
+    destinationPlanetId: CapytorioSpaceLocationId | null
   ): { ok: boolean; reason?: string } {
     const engine = this.host.capytorioEngine;
     const universe = this.host.capytorioUniverse;
@@ -701,6 +704,7 @@ export class CapytorioPlayController {
       this.host.capytorioGroup.add(renderer.root);
       const syncedPlanetKeys = new Map<string, string>();
       renderer.planetarySurfaceLayer.onPlanetMapReady((planetMap) => {
+        if (!this.host.seamlessUniverse) return;
         const pId = planetMap.planetId ?? 'nauvis';
         const sig = `${planetMap.revision}:${planetMap.width}x${planetMap.height}:${planetMap.regionalRgba ? 1 : 0}`;
         if (syncedPlanetKeys.get(pId) === sig) return;
@@ -708,7 +712,7 @@ export class CapytorioPlayController {
         if (pId === this.host.activeCapytorioPlanetId) {
           this.host.lastSyncedNauvisPlanetRev = planetMap.revision;
         }
-        this.host.seamlessUniverse?.setCapytorioPlanetSurfaceMap(
+        this.host.seamlessUniverse.setCapytorioPlanetSurfaceMap(
           planetMap.rgba,
           planetMap.width,
           planetMap.height,
@@ -749,6 +753,8 @@ export class CapytorioPlayController {
     this.viewedSurfaceId = planetId;
     this.remoteViewActive = false;
     this.host.activeCapytorioPlanetId = planetId;
+    this.host.lastSyncedNauvisPlanetRev = -1;
+    this.host.seamlessUniverse?.setFocusedCapytorioPlanet(planetId);
     rt.setActiveCapytorioPlanet(planetId);
 
     if (universe) {

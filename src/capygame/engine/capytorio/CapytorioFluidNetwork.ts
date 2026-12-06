@@ -632,7 +632,62 @@ export function getMachineFluidBoxTemplates(
     ];
   }
 
-  if (v === 'foundry' || v === 'electromagnetic_plant' || v === 'biochamber') {
+  if (v === 'fusion_reactor') {
+    const base = getCapytorioBaseFootprint(type, v); // 6x6
+    const maxX = base.width - 1;
+    const maxZ = base.height - 1;
+    const in0 = rotateLocalPort(1, maxZ, 2, base.width, base.height, dir);
+    const in1 = rotateLocalPort(maxX - 1, maxZ, 2, base.width, base.height, dir);
+    const out0 = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    const out1 = rotateLocalPort(maxX - 1, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: 'fluoroketone_cold',
+        ports: [
+          { gx: gx + in0.rx, gz: gz + in0.rz, outDir: in0.outDir, role: 'input' },
+          { gx: gx + in1.rx, gz: gz + in1.rz, outDir: in1.outDir, role: 'input' },
+        ],
+      },
+      {
+        boxIndex: 1,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: 'fusion_plasma',
+        ports: [
+          { gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' },
+          { gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' },
+        ],
+      },
+    ];
+  }
+
+  if (v === 'fusion_generator') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x5
+    const maxZ = base.height - 1;
+    const pIn = rotateLocalPort(1, maxZ, 2, base.width, base.height, dir);
+    const pOut = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    return [
+      {
+        boxIndex: 0,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: 'fusion_plasma',
+        ports: [{ gx: gx + pIn.rx, gz: gz + pIn.rz, outDir: pIn.outDir, role: 'input' }],
+      },
+      {
+        boxIndex: 1,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: 'fluoroketone_hot',
+        ports: [{ gx: gx + pOut.rx, gz: gz + pOut.rz, outDir: pOut.outDir, role: 'output' }],
+      },
+    ];
+  }
+
+  if (v === 'foundry' || v === 'electromagnetic_plant' || v === 'biochamber' || v === 'cryogenic_plant') {
     const base = getCapytorioBaseFootprint(type, v); // 5x5, 4x4, or 3x3
     const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
     const fIns = rec?.fluidIngredients ?? [];

@@ -934,6 +934,8 @@ export function createHabitablePlanetMaterial(
       uForestKeepStrength: { value: 1.0 },
       uPolarIceStrength: { value: 1.0 },
       uLavaEmissiveStrength: { value: 0.0 },
+      uFallbackOceanColor: { value: new THREE.Color(0x062040) },
+      uFallbackLandColor: { value: new THREE.Color(0x2a6a32) },
       uSurfaceHandoffBlend: { value: 0.0 },
       uHazeStrength: { value: 0.0 },
       uHazeColor: { value: new THREE.Color(0x88c9f2) },
@@ -985,6 +987,8 @@ export function createHabitablePlanetMaterial(
       uniform float uForestKeepStrength;
       uniform float uPolarIceStrength;
       uniform float uLavaEmissiveStrength;
+      uniform vec3 uFallbackOceanColor;
+      uniform vec3 uFallbackLandColor;
       uniform float uSurfaceHandoffBlend;
       uniform float uHazeStrength;
       uniform vec3 uHazeColor;
@@ -1157,6 +1161,14 @@ export function createHabitablePlanetMaterial(
         // Slim sandy coral shoreline strictly along coast threshold
         float beachMask = (1.0 - smoothstep(0.0, 0.015, elev)) * isLand * detailWeight;
         landAlbedo = mix(landAlbedo, beachSand, beachMask * 0.65);
+
+        // Non-Nauvis Space Age planets (Vulcanus, Fulgora, Gleba, Aquilo) use their own planet-palette fallback
+        // instead of Earth green/blue continents if viewed before the worker equirectangular bake completes.
+        float earthFallbackMix = clamp(uForestKeepStrength, 0.0, 1.0);
+        vec3 planetOceanFallback = uFallbackOceanColor * (0.72 + 0.52 * pow(shelf, 1.6));
+        vec3 planetLandFallback = uFallbackLandColor * (0.68 + 0.58 * detail) + vec3(0.08) * mountain;
+        oceanAlbedo = mix(planetOceanFallback, oceanAlbedo, earthFallbackMix);
+        landAlbedo = mix(planetLandFallback, landAlbedo, earthFallbackMix);
 
         vec3 albedo = mix(oceanAlbedo, landAlbedo, isLand);
         if (nauvisWeight > 0.001) {

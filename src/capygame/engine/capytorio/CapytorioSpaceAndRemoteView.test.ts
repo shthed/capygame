@@ -147,13 +147,13 @@ test('M3 Catalog Parity: promoted live entities, items, fluids, space-platform, 
   assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'assembler', variantItemId: 'crusher' }), 0.54);
   assert.equal(getCapytorioMachineBasePowerDemandMw({ type: 'chest', variantItemId: 'thruster' }), 0);
 
-  // Verify live tech promotions (Aquilo stays upcoming due to M4 prerequisites)
+  // Verify live tech promotions (all 5 planets live after Milestone 4 PR 4)
   assert.ok(TECH_BY_ID.has('space_platform'));
   assert.ok(TECH_BY_ID.has('space_platform_thruster'));
   assert.ok(TECH_BY_ID.has('planet_discovery_vulcanus'));
   assert.ok(TECH_BY_ID.has('planet_discovery_fulgora'));
   assert.ok(TECH_BY_ID.has('planet_discovery_gleba'));
-  assert.equal(TECH_BY_ID.has('planet_discovery_aquilo'), false);
+  assert.equal(TECH_BY_ID.has('planet_discovery_aquilo'), true);
   assert.ok(CAPYTORIO_RECIPES.length >= 183);
   assert.ok(CAPYTORIO_TECHS.length >= 52);
 });

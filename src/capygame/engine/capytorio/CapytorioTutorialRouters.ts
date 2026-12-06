@@ -480,6 +480,8 @@ export function routePipeWithUndergrounds(
 
     for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
       if (cur.dir !== -1 && d === oppositeFluidDir(cur.dir as CapytorioDirection)) continue;
+      // An underground exit pipe_to_ground only opens on the surface along cur.dir; never turn 90 deg off an exit.
+      if (cur.tunnelFrom !== null && d !== cur.dir) continue;
       const dx = CAPYTORIO_DIR_DX[d];
       const dz = CAPYTORIO_DIR_DZ[d];
       const nx = cur.gx + dx;
@@ -508,8 +510,10 @@ export function routePipeWithUndergrounds(
         continue;
       }
 
-      // 2. Underground Pipe-to-ground jump over obstacle(s) (span 2..maxUndergroundSpan tiles)
-      if (cur.tunnelFrom !== null) continue;
+      // 2. Underground Pipe-to-ground jump over obstacle(s) (span 2..maxUndergroundSpan tiles).
+      // Entry pipe_to_ground only connects on the surface to oppositeFluidDir(d), so require straight
+      // arrival (cur.dir === d), which also guarantees start (cur.dir === -1) stays a 4-way surface pipe.
+      if (cur.tunnelFrom !== null || cur.dir !== d) continue;
       const entryMix = engine.fluidNetwork.checkFluidMixingForPlacement(
         'chest',
         'pipe_to_ground',
@@ -523,6 +527,8 @@ export function routePipeWithUndergrounds(
         const ex = cur.gx + dx * span;
         const ez = cur.gz + dz * span;
         if (ex < minGx || ex > maxGx || ez < minGz || ez > maxGz) break;
+        // Keep goal as a 4-way surface pipe so any orthogonal machine port connects reliably.
+        if (ex === goal.gx && ez === goal.gz) continue;
         if (!canPlaceSurfacePipe(ex, ez)) continue;
 
         const exitDir = oppositeFluidDir(d);

@@ -129,6 +129,7 @@ export function resolveCapytorioSurfaceProperties(
 }
 
 export function resolveSpacePlatformOrbitSolarPct(planetId: string): number {
+  if (planetId === 'solar_system_edge' || planetId === 'shattered_planet') return 1;
   return DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[planetId]?.solarPowerInSpacePct ?? 300;
 }
 
@@ -137,7 +138,7 @@ export function createSpacePlatformSurfaceProperties(
   name: string,
   solarPowerPct: number
 ): CapytorioSurfaceProperties {
-  const clampedSolar = Number.isFinite(solarPowerPct) ? Math.max(10, Math.min(1000, solarPowerPct)) : 300;
+  const clampedSolar = Number.isFinite(solarPowerPct) ? Math.max(1, Math.min(1000, solarPowerPct)) : 300;
   return {
     surfaceId,
     name,

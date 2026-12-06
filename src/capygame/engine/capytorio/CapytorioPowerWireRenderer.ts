@@ -169,6 +169,7 @@ export class CapytorioPowerWireRenderer {
   private readonly noPowerMat: THREE.MeshBasicMaterial;
   private readonly noPowerMesh: THREE.InstancedMesh;
 
+  private lastNetRef: CapytorioFactoryEngine['electricNetwork'] | null = null;
   private lastNetRevision = -1;
   private lastSupplyOverlayVisible = false;
   private lastPreviewKey = '';
@@ -242,8 +243,9 @@ export class CapytorioPowerWireRenderer {
     this.elapsedSec += dt;
     const net = engine.electricNetwork;
 
-    // 1. Rebuild static sagging copper wires & supply-area quads only when graph revision changes
-    if (net.revision !== this.lastNetRevision) {
+    // 1. Rebuild static sagging copper wires & supply-area quads when surface network or graph revision changes
+    if (net !== this.lastNetRef || net.revision !== this.lastNetRevision) {
+      this.lastNetRef = net;
       this.lastNetRevision = net.revision;
       this.lastPreviewKey = '';
 

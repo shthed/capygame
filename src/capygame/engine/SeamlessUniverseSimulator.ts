@@ -3154,6 +3154,10 @@ export class SeamlessUniverseSimulator {
     globeContainer.add(orbitalGlint);
     this.planetOrbitalGlint = orbitalGlint;
 
+    // Immediately apply the active focused Capytorio planet's baked map, atmosphere, and fallback style
+    // (critical when switching to Vulcanus/Fulgora/Gleba/Aquilo on ground before first orbital zoom-out!)
+    this.applyFocusedPlanetAtmosphereAndGlobeStyle(this.focusedCapytorioPlanetId);
+
     // 6. Dual Opposite-Hemisphere Surface Anchors & Orbital Beacons:
     //    - Near Hemisphere (22.5°N, 42.0°E): Capytorio Industrial Continent (amber beacon)
     //    - Far Hemisphere  (22.5°N, 138.0°W): Forest World · Capybara Sanctuary (emerald beacon, orbit access only)
@@ -6118,6 +6122,37 @@ export class SeamlessUniverseSimulator {
     if (pMat.uniforms.uLavaEmissiveStrength) {
       pMat.uniforms.uLavaEmissiveStrength.value = spec.lavaEmissiveStrength;
     }
+    if (pMat.uniforms.uFallbackOceanColor?.value?.setHex) {
+      const oceanHex =
+        spec.id === 'vulcanus'
+          ? 0xe84a0c
+          : spec.id === 'fulgora'
+            ? 0x1e1324
+            : spec.id === 'gleba'
+              ? 0x264e44
+              : spec.id === 'aquilo'
+                ? 0x0b2b4c
+                : 0x062040;
+      pMat.uniforms.uFallbackOceanColor.value.setHex(oceanHex);
+    }
+    if (pMat.uniforms.uFallbackLandColor?.value?.setHex) {
+      const landHex =
+        spec.id === 'vulcanus'
+          ? 0x3b2c26
+          : spec.id === 'fulgora'
+            ? 0x8b4c39
+            : spec.id === 'gleba'
+              ? 0x5c7c2e
+              : spec.id === 'aquilo'
+                ? 0xbce3f5
+                : 0x2a6a32;
+      pMat.uniforms.uFallbackLandColor.value.setHex(landHex);
+    }
+  }
+
+  public hasCapytorioPlanetSurfaceMap(planetId: CapytorioPlanetId): boolean {
+    const bundle = this.capytorioPlanetBundles.get(planetId);
+    return Boolean(bundle?.equirectTex);
   }
 
   private applyFocusedPlanetAtmosphereAndGlobeStyle(planetId: CapytorioPlanetId): void {

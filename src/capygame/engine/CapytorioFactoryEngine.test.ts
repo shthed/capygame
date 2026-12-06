@@ -94,9 +94,9 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 227, `expected 227 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 61, `expected 61 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 104);
+  assert.equal(CAPYTORIO_RECIPES.length, 244, `expected 244 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 68, `expected 68 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 108);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'foundry');
   assert.equal(RECIPE_BY_ID.get('electromagnetic_science_pack')?.requiredTechId, 'electromagnetic_plant');

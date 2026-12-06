@@ -534,7 +534,11 @@ export function resolveMachineVisualScale(
     variantItemId === 'stack_inserter' ||
     variantItemId === 'biolab' ||
     variantItemId === 'captive_sausage_dog_kennel' ||
-    variantItemId === 'rocket_turret'
+    variantItemId === 'rocket_turret' ||
+    variantItemId === 'cryogenic_plant' ||
+    variantItemId === 'fusion_reactor' ||
+    variantItemId === 'fusion_generator' ||
+    variantItemId === 'railgun_turret'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;
@@ -4977,6 +4981,8 @@ export class Capytorio3DRenderer {
     this.tutorialBeaconMat.opacity = 0.36 + 0.16 * (0.5 + 0.5 * Math.sin(elapsedSec * 5.2));
   }
 
+  private lastSyncedEngineRef: CapytorioFactoryEngine | null = null;
+
   public sync(
     engine: CapytorioFactoryEngine,
     camX: number,
@@ -4989,6 +4995,14 @@ export class Capytorio3DRenderer {
     fovDeg: number = 58,
     viewportHeightPx: number = 1080
   ): void {
+    if (engine !== this.lastSyncedEngineRef) {
+      this.lastSyncedEngineRef = engine;
+      this.lastTerrainTopoRev = -1;
+      this.lastBeltTopoRev = -1;
+      this.lastCircuitTopoRev = -1;
+      this.lastCircuitWireCount = -1;
+      this.lastProxyTopoRev = -1;
+    }
     const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
 
     // 1. FPS-driven adaptive LOD & view distance governor (only throttles when FPS drops below target)

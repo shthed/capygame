@@ -151,8 +151,8 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   );
   assert.equal(
     CAPYTORIO_TECHS.length,
-    61,
-    'Live active tech count updated to 61 after Milestone 4 PR 3 (Gleba) promotions'
+    68,
+    'Live active tech count updated to 68 after Milestone 4 PR 4 (Aquilo & Shattered Planet) promotions'
   );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
@@ -331,7 +331,7 @@ test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert lim
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {
   const catalog = buildCapytorioPediaCatalog();
-  assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'fusion_plasma' && e.status === 'upcoming'));
+  assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'fusion_plasma' && e.status === 'live'));
   assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'water' && e.status === 'live'));
   assert.ok(catalog.some((e) => e.category === 'planets' && e.id === 'planet:vulcanus'));
   assert.ok(catalog.some((e) => e.category === 'quality' && e.id === 'quality:legendary'));
@@ -577,11 +577,17 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   }
   assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
 
-  // Remaining Space Age combat entities stay upcoming until Aquilo PR 4 lands
-  for (const id of ['railgun_turret']) {
-    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'upcoming', `Space Age entity ${id} must stay upcoming`);
-  }
-  for (const id of ['artillery_wagon', 'artillery_turret', 'tesla_turret', 'rocket_turret']) {
+  // All Space Age combat & Aquilo endgame entities are live as of Milestone 4 PR 4
+  for (const id of [
+    'artillery_wagon',
+    'artillery_turret',
+    'tesla_turret',
+    'rocket_turret',
+    'railgun_turret',
+    'cryogenic_plant',
+    'fusion_reactor',
+    'fusion_generator',
+  ]) {
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Space Age entity ${id} must be live`);
   }
   for (const id of [

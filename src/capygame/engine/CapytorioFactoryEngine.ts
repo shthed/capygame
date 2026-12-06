@@ -85,6 +85,7 @@ import {
   type CapytorioTechSpec,
 } from './CapytorioData';
 import type {
+  CapytorioAquiloKernelHandle,
   CapytorioArtilleryShotEvent,
   CapytorioFulgoraKernelHandle,
   CapytorioGlebaKernelHandle,
@@ -172,6 +173,7 @@ import type {
   CapytorioOrbitalRequest,
   CapytorioRemoteViewUiSnapshot,
   CapytorioRocketSiloState,
+  CapytorioSpaceLocationId,
   CapytorioSpacePlatformEngineHandle,
   CapytorioSpacePlatformSerialized,
   CapytorioSpacePlatformSnapshot,
@@ -510,6 +512,7 @@ export interface CapytorioFactoryExtensions {
   vulcanusKernel?: CapytorioVulcanusKernelHandle;
   fulgoraKernel?: CapytorioFulgoraKernelHandle;
   glebaKernel?: CapytorioGlebaKernelHandle;
+  aquiloKernel?: CapytorioAquiloKernelHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -584,6 +587,8 @@ export interface CapytorioMachine {
   manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
   integrity?: number; // 0..100 structural condition (restored by repair_pack)
+  integrity01?: number; // 0.25..1.0 reversible Space Platform asteroid impact wear (restored by repair_pack/bots)
+  frozen?: boolean; // True on Aquilo when < 30 C without orthogonal heated Heat pipe
   overclockTimer?: number; // Seconds of +20% maintenance tune-up boost from repair_pack
   powerNetworkId?: number;
   powerSatisfaction01?: number;
@@ -720,6 +725,7 @@ export interface CapytorioSerializedState {
     manualDepositHold?: boolean;
     modules?: CapytorioItemId[];
     integrity?: number;
+    integrity01?: number;
     accumulatorEnergyMj?: number;
     fuelTimer?: number;
     temperatureC?: number;
@@ -777,6 +783,7 @@ export interface CapytorioSerializedState {
   blueprintLibrary?: CapytorioSavedBlueprint[];
   altModeEnabled?: boolean;
   rocketLaunches: number;
+  researchProductivityLevel?: number;
   totalProduced: number;
   score: number;
 }
@@ -1113,6 +1120,7 @@ export interface CapytorioUiSnapshot {
   unlockedTechs: CapytorioTechId[];
   unlockedRecipes: CapytorioRecipeId[];
   rocketLaunches: number;
+  researchProductivityLevel?: number;
   hasReadyRocketSilo?: boolean;
   spacePlatforms?: CapytorioSpacePlatformSnapshot[];
   remoteView?: CapytorioRemoteViewUiSnapshot;
@@ -1233,7 +1241,8 @@ export interface CapytorioStepCallbacks {
     name: string,
     originPlanetId: CapytorioPlanetId
   ) => void;
-  onSpacePlatformArrived?: (surfaceId: string, planetId: CapytorioPlanetId) => void;
+  onSpacePlatformArrived?: (surfaceId: string, planetId: CapytorioSpaceLocationId) => void;
+  onSpaceAgeVictoryReached?: (surfaceId: string, locationId: CapytorioSpaceLocationId) => void;
 }
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
@@ -1599,6 +1608,8 @@ export class CapytorioFactoryEngine {
   public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
   public fulgoraKernel: CapytorioFulgoraKernelHandle | null = null;
   public glebaKernel: CapytorioGlebaKernelHandle | null = null;
+  public aquiloKernel: CapytorioAquiloKernelHandle | null = null;
+  public researchProductivityLevel = 0;
   private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
   public surfaceId: CapytorioSurfaceId = 'nauvis';
   public surfaceProperties: CapytorioSurfaceProperties =
@@ -2032,6 +2043,7 @@ export class CapytorioFactoryEngine {
       this.vulcanusKernel = extensions.vulcanusKernel ?? null;
       this.fulgoraKernel = extensions.fulgoraKernel ?? null;
       this.glebaKernel = extensions.glebaKernel ?? null;
+      this.aquiloKernel = extensions.aquiloKernel ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -2182,6 +2194,12 @@ export class CapytorioFactoryEngine {
       set rocketLaunches(v) {
         self.rocketLaunches = v;
       },
+      get researchProductivityLevel() {
+        return self.researchProductivityLevel;
+      },
+      set researchProductivityLevel(v) {
+        self.researchProductivityLevel = v ?? 0;
+      },
       get totalProduced() {
         return self.totalProduced;
       },
@@ -2242,8 +2260,28 @@ export class CapytorioFactoryEngine {
       allocateFallenTreeUid: () => this.nextFallenTreeUid++,
       allocateBlueprintUid: () => this.nextBlueprintUid++,
       getRecentTools: () => this.getRecentTools(),
-      canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater) =>
-        this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater),
+      canFootprintFit: (
+        gx,
+        gz,
+        width,
+        height,
+        ignoreMachine,
+        allowWater,
+        allowReplaceBelts,
+        allowReplacePipes,
+        variantItemId
+      ) =>
+        this.canFootprintFit(
+          gx,
+          gz,
+          width,
+          height,
+          ignoreMachine,
+          allowWater,
+          allowReplaceBelts,
+          allowReplacePipes,
+          variantItemId
+        ),
       getMachineModuleSlotLimit: (m) => this.getMachineModuleSlotLimit(m),
       registerMachineOccupancy: (m) => this.registerMachineOccupancy(m),
       getMapGenConfig: () => this.getMapGenConfig(),
@@ -2298,16 +2336,48 @@ export class CapytorioFactoryEngine {
             (glebaData!.totalEggsHatched ?? 0) > 0 ||
             (glebaData!.totalBiterEggsProduced ?? 0) > 0 ||
             (glebaData!.totalRocketsFired ?? 0) > 0);
-        const tileOverlays = this.glebaKernel
-          ? this.glebaKernel.exportTileOverlays()
-          : (this.stashedPlanetExtensions?.tileOverlays ?? []);
-        if (!hasVulc && !hasFulg && !hasGleba && tileOverlays.length === 0) {
+        const aquiloData = this.aquiloKernel
+          ? this.aquiloKernel.serialize()
+          : this.stashedPlanetExtensions?.aquilo;
+        const hasAquilo =
+          Boolean(aquiloData) &&
+          ((aquiloData!.totalFusionPowerMwh ?? 0) > 0 ||
+            (aquiloData!.totalRailgunShots ?? 0) > 0 ||
+            aquiloData!.solarSystemEdgeReached === true ||
+            (aquiloData!.shatteredPlanetDistanceKm ?? 0) > 0 ||
+            (aquiloData!.totalPromethiumChunksHarvested ?? 0) > 0);
+        const mergedOverlayMap = new Map<
+          string,
+          [number, number, import('./capytorio/CapytorioPlanetContracts').CapytorioTileOverlayKind]
+        >();
+        const stashOverlays = this.stashedPlanetExtensions?.tileOverlays;
+        if (stashOverlays && (!this.glebaKernel || !this.aquiloKernel)) {
+          for (let i = 0; i < stashOverlays.length; i++) {
+            const ov = stashOverlays[i];
+            mergedOverlayMap.set(`${ov[0]},${ov[1]}`, ov);
+          }
+        }
+        if (this.glebaKernel) {
+          const gOv = this.glebaKernel.exportTileOverlays();
+          for (let i = 0; i < gOv.length; i++) {
+            mergedOverlayMap.set(`${gOv[i][0]},${gOv[i][1]}`, gOv[i]);
+          }
+        }
+        if (this.aquiloKernel) {
+          const aOv = this.aquiloKernel.exportTileOverlays();
+          for (let i = 0; i < aOv.length; i++) {
+            mergedOverlayMap.set(`${aOv[i][0]},${aOv[i][1]}`, aOv[i]);
+          }
+        }
+        const tileOverlays = Array.from(mergedOverlayMap.values());
+        if (!hasVulc && !hasFulg && !hasGleba && !hasAquilo && tileOverlays.length === 0) {
           return undefined;
         }
         return {
           ...(hasVulc && vulcData ? { vulcanus: vulcData } : {}),
           ...(hasFulg && fulgData ? { fulgora: fulgData } : {}),
           ...(hasGleba && glebaData ? { gleba: glebaData } : {}),
+          ...(hasAquilo && aquiloData ? { aquilo: aquiloData } : {}),
           ...(tileOverlays.length > 0 ? { tileOverlays } : {}),
         };
       },
@@ -2345,6 +2415,10 @@ export class CapytorioFactoryEngine {
         if (this.glebaKernel) {
           this.glebaKernel.hydrate(data?.gleba);
           this.glebaKernel.importTileOverlays(data?.tileOverlays);
+        }
+        if (this.aquiloKernel) {
+          this.aquiloKernel.hydrate(data?.aquilo);
+          this.aquiloKernel.importTileOverlays(data?.tileOverlays);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -2781,8 +2855,12 @@ export class CapytorioFactoryEngine {
         continue;
       }
 
-      if (typeof m.integrity === 'number' && m.integrity < 100) {
+      if (
+        (typeof m.integrity === 'number' && m.integrity < 100) ||
+        (typeof m.integrity01 === 'number' && m.integrity01 < 0.999)
+      ) {
         m.integrity = 100;
+        m.integrity01 = 1.0;
         opsRemaining--;
       }
     }
@@ -3127,6 +3205,24 @@ export class CapytorioFactoryEngine {
     return this.glebaKernel;
   }
 
+  public attachAquiloModule(aquiloKernel: CapytorioAquiloKernelHandle | null): void {
+    this.aquiloKernel = aquiloKernel;
+    if (this.aquiloKernel && this.stashedPlanetExtensions?.aquilo) {
+      this.aquiloKernel.hydrate(this.stashedPlanetExtensions.aquilo);
+    }
+    if (this.aquiloKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
+      this.aquiloKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    }
+  }
+
+  public getAquiloKernel(): CapytorioAquiloKernelHandle | null {
+    return this.aquiloKernel;
+  }
+
+  public markPowerDirty(): void {
+    this.powerDirty = true;
+  }
+
   public getPocketItemsRef(): Partial<Record<CapytorioItemId, number>> {
     return this.pocketItems;
   }
@@ -3151,6 +3247,7 @@ export class CapytorioFactoryEngine {
       vulcanusKernel: this.vulcanusKernel ?? undefined,
       fulgoraKernel: this.fulgoraKernel ?? undefined,
       glebaKernel: this.glebaKernel ?? undefined,
+      aquiloKernel: this.aquiloKernel ?? undefined,
     };
   }
 
@@ -3367,7 +3464,8 @@ export class CapytorioFactoryEngine {
     ignoreMachine?: CapytorioMachine,
     allowWater: boolean = false,
     allowReplaceBelts: boolean = false,
-    allowReplacePipes: boolean = false
+    allowReplacePipes: boolean = false,
+    variantItemId?: string
   ): boolean {
     const isSpacePlatform = this.surfaceId.startsWith('space_platform');
     if (
@@ -3391,7 +3489,26 @@ export class CapytorioFactoryEngine {
         }
         if (!isSpacePlatform) {
           if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
-            return false;
+            let pavedOk = false;
+            if (this.aquiloKernel) {
+              if (variantItemId) {
+                pavedOk = this.aquiloKernel.canPlaceOnOceanOverlay(
+                  this.surfaceId,
+                  variantItemId,
+                  tx,
+                  tz,
+                  1,
+                  1,
+                  this.isTileWaterFn
+                ).ok;
+              } else {
+                const ov = this.aquiloKernel.getTileOverlay(tx, tz);
+                pavedOk = ov === 'foundation' || ov === 'concrete' || ov === 'refined_concrete';
+              }
+            }
+            if (!pavedOk) {
+              return false;
+            }
           }
           if (
             this.sausageDogsEnabled &&
@@ -3662,6 +3779,8 @@ export class CapytorioFactoryEngine {
     this.vulcanusKernel?.reset();
     this.fulgoraKernel?.reset();
     this.glebaKernel?.reset();
+    this.aquiloKernel?.reset();
+    this.researchProductivityLevel = 0;
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -4391,6 +4510,7 @@ export class CapytorioFactoryEngine {
   public exportSharedPlayerStateSnapshot(): {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
+    researchProductivityLevel?: number;
     completedMilestones: string[];
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
@@ -4405,6 +4525,7 @@ export class CapytorioFactoryEngine {
     return {
       activeTechId: this.activeTechId,
       techDelivered,
+      researchProductivityLevel: this.researchProductivityLevel,
       completedMilestones: Array.from(this.completedMilestones),
       blueprintLibrary: this.blueprintLibrary.map((bp) => ({
         ...bp,
@@ -4422,12 +4543,22 @@ export class CapytorioFactoryEngine {
   public applySharedPlayerStateSnapshot(snapshot: {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
+    researchProductivityLevel?: number;
     completedMilestones: Iterable<string>;
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
     equipmentGrid: PersonalEquipmentGridState;
   }): void {
     this.addCompletedMilestones(snapshot.completedMilestones);
+    if (
+      typeof snapshot.researchProductivityLevel === 'number' &&
+      Number.isFinite(snapshot.researchProductivityLevel)
+    ) {
+      this.researchProductivityLevel = Math.max(
+        this.researchProductivityLevel,
+        Math.floor(snapshot.researchProductivityLevel)
+      );
+    }
     if (snapshot.activeTechId && TECH_BY_ID.has(snapshot.activeTechId)) {
       const tech = TECH_BY_ID.get(snapshot.activeTechId)!;
       this.activeTechId =
@@ -4741,6 +4872,17 @@ export class CapytorioFactoryEngine {
       return { ok: true };
     }
 
+    // Intercept Aquilo / multi-planet ocean paving tiles (`ice_platform`, `concrete`, `refined_concrete`, `foundation`)
+    if (
+      (toolOrType === 'ice_platform' ||
+        toolOrType === 'concrete' ||
+        toolOrType === 'refined_concrete' ||
+        toolOrType === 'foundation') &&
+      this.aquiloKernel
+    ) {
+      return this.aquiloKernel.placeOverlayTile(this, toolOrType, gx, gz);
+    }
+
     const resolved = resolveCapytorioPlaceableSpec(toolOrType);
     if (!resolved) {
       return { ok: false, reason: `Unknown building: ${toolOrType}` };
@@ -4954,7 +5096,8 @@ export class CapytorioFactoryEngine {
         undefined,
         allowWater,
         allowReplaceBelts,
-        allowReplacePipes
+        allowReplacePipes,
+        variantItemId
       )
     ) {
       let hasWater = false;
@@ -4968,10 +5111,25 @@ export class CapytorioFactoryEngine {
           }
         }
       }
+      let waterReason = 'Cannot build on water — place on solid ground or tunnel under rivers';
+      if (hasWater && this.aquiloKernel) {
+        const oceanCheck = this.aquiloKernel.canPlaceOnOceanOverlay(
+          this.surfaceId,
+          variantItemId,
+          gx,
+          gz,
+          fp.width,
+          fp.height,
+          this.isTileWaterFn
+        );
+        if (!oceanCheck.ok && oceanCheck.reason) {
+          waterReason = oceanCheck.reason;
+        }
+      }
       return {
         ok: false,
         reason: hasWater
-          ? 'Cannot build on water — place on solid ground or tunnel under rivers'
+          ? waterReason
           : `Needs clear ${fp.width}×${fp.height} footprint — Right-click or press X to clear space`,
       };
     }
@@ -5752,6 +5910,9 @@ export class CapytorioFactoryEngine {
       if (typeof catalogSlots === 'number' && Number.isFinite(catalogSlots)) {
         return Math.max(0, Math.floor(catalogSlots));
       }
+      if (v === 'cryogenic_plant') {
+        return 8;
+      }
       if (v === 'electromagnetic_plant') {
         return 5;
       }
@@ -6159,8 +6320,10 @@ export class CapytorioFactoryEngine {
       this.consumePocketItem('repair_pack', 1);
     }
     const prev = m.integrity ?? 100;
-    const restored = Math.max(0, 100 - prev);
+    const prevWearPct = typeof m.integrity01 === 'number' ? Math.round(m.integrity01 * 100) : 100;
+    const restored = Math.max(0, 100 - Math.min(prev, prevWearPct));
     m.integrity = 100;
+    m.integrity01 = 1.0;
     m.overclockTimer = 30.0;
     this.hasAnyOverclockedMachine = true;
     this.score += 10;
@@ -11769,6 +11932,14 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
+    if (target.variantItemId === 'fusion_reactor') {
+      if (item !== 'fusion_power_cell') return false;
+      const curCells = target.inputBuffer.fusion_power_cell ?? 0;
+      if (curCells >= 5) return false;
+      target.inputBuffer.fusion_power_cell = curCells + 1;
+      return true;
+    }
+
     if (isCapytorioBurnerMachine(target) || isCapytorioFuelGenerator(target)) {
       if (getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) <= 0) {
         return false;
@@ -11816,6 +11987,14 @@ export class CapytorioFactoryEngine {
       const curRockets = target.inputBuffer.rocket ?? 0;
       if (curRockets >= 20) return false;
       target.inputBuffer.rocket = curRockets + 1;
+      return true;
+    }
+
+    if (target.variantItemId === 'railgun_turret') {
+      if (item !== 'railgun_ammo') return false;
+      const curAmmo = target.inputBuffer.railgun_ammo ?? 0;
+      if (curAmmo >= 10) return false;
+      target.inputBuffer.railgun_ammo = curAmmo + 1;
       return true;
     }
 
@@ -11886,6 +12065,8 @@ export class CapytorioFactoryEngine {
     } else if (tech.id === 'rocket_part_productivity') {
       this.rocketLaunches += 1;
       isRocketLaunch = true;
+    } else if (tech.id === 'research_productivity') {
+      this.researchProductivityLevel += 1;
     }
 
     callbacks?.onTechCompleted?.(
@@ -12147,6 +12328,7 @@ export class CapytorioFactoryEngine {
         m.variantItemId === 'pumpjack' ||
         m.variantItemId === 'oil_refinery' ||
         m.variantItemId === 'chemical_plant' ||
+        m.variantItemId === 'cryogenic_plant' ||
         isCapytorioGateVariant(m.variantItemId) ||
         isCapytorioTurretVariant(m.variantItemId);
       if (
@@ -12173,11 +12355,16 @@ export class CapytorioFactoryEngine {
       const mPower = doesCapytorioMachineRequireElectricPower(m)
         ? (m.powerSatisfaction01 ?? 0)
         : 1.0;
-      const craftRate = baseCraftRate * mPower;
+      const wearMult = m.integrity01 !== undefined ? Math.max(0.25, m.integrity01) : 1.0;
+      const craftRate = baseCraftRate * mPower * wearMult;
       const mTierMult = m.tierMult ?? 1.0;
 
       // Non-destructive Fulgora lightning overload stun pauses machine work (~2.5s) without deleting buildings
       if (this.fulgoraKernel && this.fulgoraKernel.isMachineStunned(m.id)) {
+        continue;
+      }
+      // Aquilo < 30 C freezing pauses unheated buildings cleanly until thawed by an adjacent Heat pipe
+      if (m.frozen === true) {
         continue;
       }
 
@@ -12664,8 +12851,15 @@ export class CapytorioFactoryEngine {
                   sciId === 'agricultural_science_pack' && this.glebaKernel
                     ? this.glebaKernel.getAgriculturalPackFreshness01(m.id)
                     : 1.0;
+                const researchProdMult = 1 + 0.1 * this.researchProductivityLevel;
                 m.craftProgress +=
-                  (clampedDt * craftRate * labSpeedMult * biolabSpeedMult * mods.speedMult * freshnessMult) /
+                  (clampedDt *
+                    craftRate *
+                    labSpeedMult *
+                    biolabSpeedMult *
+                    mods.speedMult *
+                    freshnessMult *
+                    researchProdMult) /
                   1.4;
                 if (m.craftProgress >= 1.0) {
                   m.craftProgress -= 1.0;
@@ -13785,6 +13979,7 @@ export class CapytorioFactoryEngine {
       this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.fulgoraKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.glebaKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.aquiloKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);
@@ -14566,6 +14761,10 @@ export class CapytorioFactoryEngine {
       if (item !== 'uranium_fuel_cell') return false;
       return getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) > 0;
     }
+    if (target.variantItemId === 'fusion_reactor') {
+      if (item !== 'fusion_power_cell') return false;
+      return (target.inputBuffer.fusion_power_cell ?? 0) < 5;
+    }
     if (isCapytorioBurnerMachine(target) || isCapytorioFuelGenerator(target)) {
       return getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) > 0;
     }
@@ -14594,6 +14793,10 @@ export class CapytorioFactoryEngine {
     if (target.variantItemId === 'rocket_turret') {
       if (item !== 'rocket') return false;
       return (target.inputBuffer.rocket ?? 0) < 20;
+    }
+    if (target.variantItemId === 'railgun_turret') {
+      if (item !== 'railgun_ammo') return false;
+      return (target.inputBuffer.railgun_ammo ?? 0) < 10;
     }
     if (target.variantItemId === 'agricultural_tower') {
       if (item !== 'yumako_seed' && item !== 'jellynut_seed' && item !== 'tree_seed') return false;
@@ -15664,6 +15867,7 @@ export class CapytorioFactoryEngine {
       unlockedTechs: Array.from(this.unlockedTechs),
       unlockedRecipes,
       rocketLaunches: this.rocketLaunches,
+      researchProductivityLevel: this.researchProductivityLevel,
       hasReadyRocketSilo,
       spacePlatforms: this.spacePlatformEngine ? this.spacePlatformEngine.listPlatforms() : undefined,
       surfaceId: this.surfaceId,

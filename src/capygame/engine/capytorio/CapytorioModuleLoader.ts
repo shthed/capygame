@@ -8,6 +8,7 @@ import type {
   CapytorioTriggerTechsHandle,
 } from './CapytorioSpaceContracts';
 import type {
+  CapytorioAquiloKernelHandle,
   CapytorioFulgoraKernelHandle,
   CapytorioGlebaKernelHandle,
   CapytorioPlanetModelRegistry,
@@ -59,6 +60,8 @@ export interface CapytorioRuntimeBundle {
   createFulgoraModelRegistry: () => CapytorioPlanetModelRegistry;
   createGlebaKernel: () => CapytorioGlebaKernelHandle;
   createGlebaModelRegistry: () => CapytorioPlanetModelRegistry;
+  createAquiloKernel: () => CapytorioAquiloKernelHandle;
+  createAquiloModelRegistry: () => CapytorioPlanetModelRegistry;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
@@ -98,6 +101,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./planets/fulgora/CapytorioFulgoraModels'),
       import('./planets/gleba/CapytorioGlebaKernel'),
       import('./planets/gleba/CapytorioGlebaModels'),
+      import('./planets/aquilo/CapytorioAquiloKernel'),
+      import('./planets/aquilo/CapytorioAquiloModels'),
     ])
       .then(
         async ([
@@ -125,6 +130,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           fulgoraModelsMod,
           glebaKernelMod,
           glebaModelsMod,
+          aquiloKernelMod,
+          aquiloModelsMod,
         ]) => {
           await dataMod.ensureCapytorioCatalogLoaded();
           meshMod.registerCapytorioPlanetModelRegistry(
@@ -135,6 +142,9 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           );
           meshMod.registerCapytorioPlanetModelRegistry(
             glebaModelsMod.createGlebaModelRegistry()
+          );
+          meshMod.registerCapytorioPlanetModelRegistry(
+            aquiloModelsMod.createAquiloModelRegistry()
           );
           loadedBundle = {
             CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
@@ -178,6 +188,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
               vulcanusKernel: new vulcanusKernelMod.CapytorioVulcanusKernel(),
               fulgoraKernel: new fulgoraKernelMod.CapytorioFulgoraKernel(),
               glebaKernel: new glebaKernelMod.CapytorioGlebaKernel(),
+              aquiloKernel: new aquiloKernelMod.CapytorioAquiloKernel(),
             }),
             createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
             createSausageDogRenderer: () => new dogRendererMod.CapytorioSausageDogRenderer(),
@@ -192,6 +203,8 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             createFulgoraModelRegistry: () => fulgoraModelsMod.createFulgoraModelRegistry(),
             createGlebaKernel: () => new glebaKernelMod.CapytorioGlebaKernel(),
             createGlebaModelRegistry: () => glebaModelsMod.createGlebaModelRegistry(),
+            createAquiloKernel: () => new aquiloKernelMod.CapytorioAquiloKernel(),
+            createAquiloModelRegistry: () => aquiloModelsMod.createAquiloModelRegistry(),
           };
           return loadedBundle;
         }

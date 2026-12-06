@@ -113,10 +113,28 @@ export interface CapytorioGlebaSerializedData {
   totalRocketsFired?: number;
 }
 
+export interface CapytorioRailgunShotEvent {
+  readonly turretMachineId: number;
+  readonly fromGx: number;
+  readonly fromGz: number;
+  readonly targetKind: 'lava_dog' | 'marsh_hound' | 'meadow_dog' | 'asteroid';
+  readonly targetId: number;
+  readonly damageDealt: number;
+}
+
+export interface CapytorioAquiloSerializedData {
+  solarSystemEdgeReached?: boolean;
+  shatteredPlanetDistanceKm?: number;
+  totalPromethiumChunksHarvested?: number;
+  totalRailgunShots?: number;
+  totalFusionPowerMwh?: number;
+}
+
 export interface CapytorioPlanetSerializedExtensions {
   vulcanus?: CapytorioVulcanusSerializedData;
   fulgora?: CapytorioFulgoraSerializedData;
   gleba?: CapytorioGlebaSerializedData;
+  aquilo?: CapytorioAquiloSerializedData;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
 }
 
@@ -282,10 +300,66 @@ export interface CapytorioGlebaKernelHandle {
   reset(): void;
 }
 
+export interface CapytorioAquiloKernelHandle {
+  readonly planetId: 'aquilo';
+  /** Steps Aquilo < 30 C entity freezing/thawing, direct-coupled Fusion reactor/generator power, and 3x5 Railgun turrets. */
+  step(
+    engine: CapytorioFactoryEngine,
+    dt: number,
+    heroLx: number,
+    heroLz: number,
+    callbacks?: CapytorioStepCallbacks
+  ): void;
+  /** Places `ice_platform`, `concrete`, `refined_concrete`, or `foundation` over oceans/land with Aquilo 2-step layering. */
+  placeOverlayTile(
+    engine: CapytorioFactoryEngine,
+    kind: 'ice_platform' | 'concrete' | 'refined_concrete' | 'foundation',
+    gx: number,
+    gz: number,
+    options?: { freeBuild?: boolean }
+  ): { ok: boolean; reason?: string };
+  setTileOverlay(gx: number, gz: number, kind: CapytorioTileOverlayKind): void;
+  getTileOverlay(gx: number, gz: number): CapytorioTileOverlayKind | null;
+  exportTileOverlays(): Array<[number, number, CapytorioTileOverlayKind]>;
+  importTileOverlays(
+    entries: ReadonlyArray<[number, number, CapytorioTileOverlayKind]> | null | undefined
+  ): void;
+  /** Evaluates whether a building footprint can be placed across ocean tiles covered by `foundation`, `concrete`/`refined_concrete`, or walkable `ice_platform`. */
+  canPlaceOnOceanOverlay(
+    surfaceId: string,
+    variantItemId: string,
+    gx: number,
+    gz: number,
+    width: number,
+    height: number,
+    isWaterFn: (tx: number, tz: number) => boolean
+  ): { ok: boolean; reason?: string };
+  /** Evaluates whether a machine is currently frozen on Aquilo (`< 30 C` with `heating_energy > 0` and no orthogonal `>= 30 C` heat pipe). */
+  isMachineFrozen(machineId: number): boolean;
+  /** Marks Solar System Edge victory reached (triggered on platform arrival). */
+  markSolarSystemEdgeReached(): void;
+  isSolarSystemEdgeReached(): boolean;
+  recordPromethiumProgress(distanceKm: number, chunksHarvested?: number): void;
+  drainRecentRailgunShots(): CapytorioRailgunShotEvent[];
+  getTelemetry(): {
+    frozenMachineCount: number;
+    activeFusionReactors: number;
+    fusionOutputMw: number;
+    totalRailgunShots: number;
+    solarSystemEdgeReached: boolean;
+    shatteredPlanetDistanceKm: number;
+    totalPromethiumChunksHarvested: number;
+  };
+  serialize(): CapytorioAquiloSerializedData;
+  hydrate(data: CapytorioAquiloSerializedData | null | undefined): void;
+  reset(): void;
+}
+
 export interface CapytorioPlanetKernelBundle {
   vulcanus?: CapytorioVulcanusKernelHandle;
   fulgora?: CapytorioFulgoraKernelHandle;
   gleba?: CapytorioGlebaKernelHandle;
+  aquilo?: CapytorioAquiloKernelHandle;
   models?: CapytorioPlanetModelRegistry;
 }
 

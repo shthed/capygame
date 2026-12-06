@@ -195,7 +195,15 @@ export interface CapytorioEntityInfoPanelProps {
   onSetOrbitalRequest?: (gx: number, gz: number, itemId: CapytorioItemId, minCount: number) => void;
   onSetSpacePlatformDestination?: (
     surfaceId: string,
-    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo' | null
+    planetId:
+      | 'nauvis'
+      | 'vulcanus'
+      | 'gleba'
+      | 'fulgora'
+      | 'aquilo'
+      | 'solar_system_edge'
+      | 'shattered_planet'
+      | null
   ) => void;
 }
 
@@ -2078,23 +2086,31 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     </div>
                     {onSetSpacePlatformDestination && (
                       <div className="flex flex-wrap gap-1">
-                        {(['nauvis', 'vulcanus', 'gleba', 'fulgora', 'aquilo'] as const).map(
-                          (pid) => (
-                            <button
-                              key={pid}
-                              type="button"
-                              onClick={() =>
-                                onSetSpacePlatformDestination(
-                                  m.spacePlatformSnapshot!.surfaceId,
-                                  pid
-                                )
-                              }
-                              className="px-1.5 py-0.5 rounded-[2px] border border-[#3f4654] bg-[#242934] hover:border-sky-400 text-[9px] capitalize text-slate-200 cursor-pointer"
-                            >
-                              {pid}
-                            </button>
-                          )
-                        )}
+                        {(
+                          [
+                            'nauvis',
+                            'vulcanus',
+                            'gleba',
+                            'fulgora',
+                            'aquilo',
+                            'solar_system_edge',
+                            'shattered_planet',
+                          ] as const
+                        ).map((pid) => (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() =>
+                              onSetSpacePlatformDestination(
+                                m.spacePlatformSnapshot!.surfaceId,
+                                pid
+                              )
+                            }
+                            className="px-1.5 py-0.5 rounded-[2px] border border-[#3f4654] bg-[#242934] hover:border-sky-400 text-[9px] capitalize text-slate-200 cursor-pointer"
+                          >
+                            {pid.replace(/_/g, ' ')}
+                          </button>
+                        ))}
                       </div>
                     )}
                   </div>

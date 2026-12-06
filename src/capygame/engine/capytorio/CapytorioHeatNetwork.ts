@@ -160,6 +160,39 @@ export class CapytorioHeatNetwork {
     return this.nodes.length;
   }
 
+  public getTileTemperatureC(gx: number, gz: number): number {
+    const idx = this.tileToNodeIdx.get(tileKeyNum(Math.floor(gx), Math.floor(gz)));
+    if (idx === undefined) return this.ambientTempC;
+    const node = this.nodes[idx];
+    return node ? node.tempC : this.ambientTempC;
+  }
+
+  /**
+   * Zero-allocation Aquilo thermal thaw hook: checks whether `(gx, gz)` hosts a heat source/conduit
+   * (`heat_pipe`, `heating_tower`, or `nuclear_reactor`) at `>= minTempC` (default `30 C`), and if so
+   * deducts `(drawKw / 1000) * dt` MJ of heat down to `minTempC`.
+   */
+  public drainHeatKwAtTile(
+    gx: number,
+    gz: number,
+    drawKw: number,
+    dt: number,
+    minTempC: number = 30
+  ): boolean {
+    const idx = this.tileToNodeIdx.get(tileKeyNum(Math.floor(gx), Math.floor(gz)));
+    if (idx === undefined) return false;
+    const node = this.nodes[idx];
+    if (!node || node.kind === 'exchanger') return false;
+    if (node.tempC < minTempC) return false;
+    if (drawKw > 0 && dt > 0) {
+      const mj = (drawKw / 1000) * dt;
+      const deltaC = mj / Math.max(0.1, node.specificHeatMjPerC);
+      node.tempC = Math.max(this.ambientTempC, node.tempC - deltaC);
+      node.machine.temperatureC = node.tempC;
+    }
+    return true;
+  }
+
   public getMachineTemperatureC(machineId: number): number {
     const node = this.nodeByMachineId.get(machineId);
     return node ? node.tempC : this.ambientTempC;
