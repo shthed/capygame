@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.81.0] - 2026-12-06
+## [1.81.0] - 2026-12-06 ([#105](https://github.com/shthed/capygame/pull/105))
 
 - Upgraded **Capytorio** blueprint import and export to full **Factorio 2.0/2.1 Space Age parity** inside a new lazy `feature-capytorio-blueprints` chunk: registered all `43` previously unmapped live Capytorio buildings (`111/111` bidirectional entity parity) plus the `captive-biter-spawner` <-> `captive-sausage-dog-kennel` alias, bumped export strings to Factorio `2.0/2.1` headers with `16`-direction and elevated rail geometry (`straight`, `half-diagonal`, `curved-a/b`, `elevated-*`, ramps, supports), fixed per-tier underground belt pairing (`5/7/9/11` tiles with explicit `input`/`output` preservation), and added lossless round-trips for entity/recipe/filter `quality`, Factorio 2.0 `items` module insert plans, top-level `wires` (`1..6`), combinator/lamp/speaker/display/logistic-chest `control_behavior`, train `schedules`/`group`/`interrupts`, `tiles`, `snap-to-grid`, nested `blueprint_book` hierarchies, and `parameter-0..9` substitution with an interactive parameter modal on paste. *(Est. ~3d by hand / ~25m AI)*
 - Upgraded Capytorio's circuit and electric networks to honor Factorio 2.0 combinator input/output wire terminals (`1/2` input vs. `3/4` output, enabling 1-tick self-feedback combinator clocks) and explicit copper pole/power-switch links (`5/6`), persisted cleanly in `version: 7` saves. *(Est. ~1d by hand / ~10m AI)*
