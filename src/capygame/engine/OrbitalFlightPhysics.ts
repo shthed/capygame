@@ -64,6 +64,8 @@ export interface OrbitalNavigationState {
 
 export type CapytorioPlanetId = 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
 
+export type OrbitalPlanetId = CapytorioPlanetId | 'earth';
+
 export const CAPYTORIO_PLANET_IDS: readonly CapytorioPlanetId[] = Object.freeze([
   'vulcanus',
   'nauvis',
@@ -72,10 +74,19 @@ export const CAPYTORIO_PLANET_IDS: readonly CapytorioPlanetId[] = Object.freeze(
   'aquilo',
 ]);
 
+export const ORBITAL_PLANET_IDS: readonly OrbitalPlanetId[] = Object.freeze([
+  'vulcanus',
+  'earth',
+  'nauvis',
+  'gleba',
+  'fulgora',
+  'aquilo',
+]);
+
 export type CapytorioLiquidKind = 'water' | 'lava' | 'marsh' | 'heavy_oil' | 'ammonia';
 
-export interface CapytorioPlanetOrbitSpec {
-  readonly id: CapytorioPlanetId;
+export interface OrbitalPlanetOrbitSpec<TId extends OrbitalPlanetId = OrbitalPlanetId> {
+  readonly id: TId;
   readonly name: string;
   readonly shortLabel: string;
   readonly subtitle: string;
@@ -104,8 +115,47 @@ export interface CapytorioPlanetOrbitSpec {
   readonly lavaEmissiveStrength: number;
   readonly polarIceStrength: number;
   readonly hasForestHemisphere: boolean;
+  readonly isForestWorld: boolean;
+  readonly isCapytorioWorld: boolean;
   readonly liquidKind: CapytorioLiquidKind;
 }
+
+export type CapytorioPlanetOrbitSpec = OrbitalPlanetOrbitSpec<CapytorioPlanetId>;
+
+export const EARTH_ORBIT_SPEC: OrbitalPlanetOrbitSpec<'earth'> = Object.freeze({
+  id: 'earth',
+  name: 'Earth',
+  shortLabel: 'Earth',
+  subtitle: '1.00 AU · Blue Marble · Forest Games Home World',
+  solarPlanetId: 'earth',
+  solarMarkerId: 'marker_planet_earth',
+  semiMajorAu: 1.0,
+  radiusKm: 6371,
+  eccentricity: 0.017,
+  inclinationDeg: 0.0,
+  orbitSpeed: 0.85,
+  initialOrbitPhaseRad: 2.33,
+  gravityMps2: 9.8,
+  pressureHpa: 1013,
+  solarPowerPct: 100,
+  dayNightCycleSec: 420,
+  colorHex: 0x38bdf8,
+  colorCss: '#38bdf8',
+  atmoRayleighRgb: [0.2, 0.6, 1.0] as const,
+  cloudSunRgb: [1.0, 0.99, 0.97] as const,
+  cloudShadowRgb: [0.76, 0.84, 0.94] as const,
+  cloudDensity: 0.48,
+  hazeDayHex: 0x88c9f2,
+  hazeHighHex: 0x4682c8,
+  skyTopHex: 0x1e60a8,
+  skyHorizonHex: 0x93d4f8,
+  lavaEmissiveStrength: 0.0,
+  polarIceStrength: 1.0,
+  hasForestHemisphere: false,
+  isForestWorld: true,
+  isCapytorioWorld: false,
+  liquidKind: 'water',
+});
 
 export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
   Record<CapytorioPlanetId, CapytorioPlanetOrbitSpec>
@@ -140,38 +190,42 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     lavaEmissiveStrength: 1.0,
     polarIceStrength: 0.0,
     hasForestHemisphere: false,
+    isForestWorld: false,
+    isCapytorioWorld: true,
     liquidKind: 'lava',
   }),
   nauvis: Object.freeze({
     id: 'nauvis',
     name: 'Nauvis',
     shortLabel: 'Nauvis',
-    subtitle: '1.00 AU · Temperate Home World · Forest & Factory',
-    solarPlanetId: 'capy_earth',
-    solarMarkerId: 'marker_planet_capy_earth',
-    semiMajorAu: 1.0,
+    subtitle: '1.24 AU · Temperate Frontier · Capytorio Starting World',
+    solarPlanetId: 'nauvis',
+    solarMarkerId: 'marker_planet_nauvis',
+    semiMajorAu: 1.24,
     radiusKm: 6371,
-    eccentricity: 0.017,
-    inclinationDeg: 0.0,
-    orbitSpeed: 0.85,
-    initialOrbitPhaseRad: 2.33,
+    eccentricity: 0.022,
+    inclinationDeg: 0.8,
+    orbitSpeed: 0.72,
+    initialOrbitPhaseRad: 4.15,
     gravityMps2: 10,
     pressureHpa: 1000,
     solarPowerPct: 100,
     dayNightCycleSec: 420,
     colorHex: 0x34d399,
     colorCss: '#34d399',
-    atmoRayleighRgb: [0.2, 0.6, 1.0] as const,
-    cloudSunRgb: [1.0, 0.99, 0.97] as const,
-    cloudShadowRgb: [0.76, 0.84, 0.94] as const,
-    cloudDensity: 0.46,
+    atmoRayleighRgb: [0.22, 0.64, 0.96] as const,
+    cloudSunRgb: [1.0, 0.99, 0.96] as const,
+    cloudShadowRgb: [0.74, 0.83, 0.92] as const,
+    cloudDensity: 0.44,
     hazeDayHex: 0x88c9f2,
     hazeHighHex: 0x4682c8,
     skyTopHex: 0x1e60a8,
     skyHorizonHex: 0x93d4f8,
     lavaEmissiveStrength: 0.0,
-    polarIceStrength: 1.0,
-    hasForestHemisphere: true,
+    polarIceStrength: 0.65,
+    hasForestHemisphere: false,
+    isForestWorld: false,
+    isCapytorioWorld: true,
     liquidKind: 'water',
   }),
   gleba: Object.freeze({
@@ -204,6 +258,8 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     lavaEmissiveStrength: 0.0,
     polarIceStrength: 0.0,
     hasForestHemisphere: false,
+    isForestWorld: false,
+    isCapytorioWorld: true,
     liquidKind: 'marsh',
   }),
   fulgora: Object.freeze({
@@ -236,6 +292,8 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     lavaEmissiveStrength: 0.0,
     polarIceStrength: 0.0,
     hasForestHemisphere: false,
+    isForestWorld: false,
+    isCapytorioWorld: true,
     liquidKind: 'heavy_oil',
   }),
   aquilo: Object.freeze({
@@ -268,8 +326,17 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     lavaEmissiveStrength: 0.0,
     polarIceStrength: 0.35,
     hasForestHemisphere: false,
+    isForestWorld: false,
+    isCapytorioWorld: true,
     liquidKind: 'ammonia',
   }),
+});
+
+export const ORBITAL_PLANET_SPECS: Readonly<
+  Record<OrbitalPlanetId, OrbitalPlanetOrbitSpec>
+> = Object.freeze({
+  earth: EARTH_ORBIT_SPEC,
+  ...CAPYTORIO_SPACE_PLANET_SPECS,
 });
 
 export function isCapytorioPlanetId(value: unknown): value is CapytorioPlanetId {
@@ -282,11 +349,22 @@ export function isCapytorioPlanetId(value: unknown): value is CapytorioPlanetId 
   );
 }
 
+export function isOrbitalPlanetId(value: unknown): value is OrbitalPlanetId {
+  return value === 'earth' || isCapytorioPlanetId(value);
+}
+
 export function getCapytorioPlanetOrbitSpec(planetId: string | null | undefined): CapytorioPlanetOrbitSpec {
   if (isCapytorioPlanetId(planetId)) {
     return CAPYTORIO_SPACE_PLANET_SPECS[planetId];
   }
   return CAPYTORIO_SPACE_PLANET_SPECS.nauvis;
+}
+
+export function getOrbitalPlanetOrbitSpec(planetId: string | null | undefined): OrbitalPlanetOrbitSpec {
+  if (isOrbitalPlanetId(planetId)) {
+    return ORBITAL_PLANET_SPECS[planetId];
+  }
+  return EARTH_ORBIT_SPEC;
 }
 
 export function resolveCapytorioPlanetFromMarkerId(markerId: string): CapytorioPlanetId | null {
@@ -300,6 +378,18 @@ export function resolveCapytorioPlanetFromMarkerId(markerId: string): CapytorioP
   return null;
 }
 
+export function resolveOrbitalPlanetFromMarkerId(markerId: string): OrbitalPlanetId | null {
+  if (
+    markerId === EARTH_ORBIT_SPEC.solarMarkerId ||
+    markerId === 'marker_planet_earth' ||
+    markerId === 'marker_planet_capy_earth' ||
+    markerId === 'marker_capy_earth_globe'
+  ) {
+    return 'earth';
+  }
+  return resolveCapytorioPlanetFromMarkerId(markerId);
+}
+
 export type InterplanetaryTransferPhase =
   | 'idle'
   | 'departure_burn'
@@ -309,8 +399,8 @@ export type InterplanetaryTransferPhase =
 export interface InterplanetaryFlightState {
   active: boolean;
   phase: InterplanetaryTransferPhase;
-  fromPlanet: CapytorioPlanetId;
-  toPlanet: CapytorioPlanetId;
+  fromPlanet: OrbitalPlanetId;
+  toPlanet: OrbitalPlanetId;
   elapsedSec: number;
   durationSec: number;
   startLogScale: number;
@@ -354,15 +444,15 @@ export function createInterplanetaryFlightState(): InterplanetaryFlightState {
 
 export function startInterplanetaryTransfer(
   state: InterplanetaryFlightState,
-  fromPlanet: CapytorioPlanetId,
-  toPlanet: CapytorioPlanetId,
+  fromPlanet: OrbitalPlanetId,
+  toPlanet: OrbitalPlanetId,
   startLogScale: number,
   arrivalLogScale: number = INTERPLANETARY_ARRIVAL_ORBIT_LOG
 ): void {
-  const fromAu = CAPYTORIO_SPACE_PLANET_SPECS[fromPlanet].semiMajorAu;
-  const toAu = CAPYTORIO_SPACE_PLANET_SPECS[toPlanet].semiMajorAu;
+  const fromAu = ORBITAL_PLANET_SPECS[fromPlanet].semiMajorAu;
+  const toAu = ORBITAL_PLANET_SPECS[toPlanet].semiMajorAu;
   const deltaAu = Math.abs(toAu - fromAu);
-  // Crisp, exhilarating transfer duration scaled gently by interplanetary distance (3.6s .. 5.2s)
+  // Crisp, exhilarating transfer duration scaled gently by interplanetary distance (3.55s .. 5.25s)
   const duration = clamp(3.55 + Math.log1p(deltaAu) * 0.72, 3.55, 5.25);
   const safeStartLog = Number.isFinite(startLogScale)
     ? clamp(startLogScale, 4.5, 14.0)

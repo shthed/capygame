@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.78.0] - 2026-12-06
+
+- Cleanly split **Earth** (`1.00 AU`, Forest Games home world with Moon and procedural blue-marble globe) and **Nauvis** (`1.24 AU`, Capytorio starting planet rendered 100% with Factorio mapgen and zero Forest hemisphere), replacing the legacy opposite-hemisphere toggle with a 6-planet CapySol orbital navigation bar (`Vulcanus`, `Earth`, `Nauvis`, `Gleba`, `Fulgora`, `Aquilo`) and full 3-phase interplanetary UFO transfers between Nauvis (or any Space Age world) and Earth. *(Est. ~1.5d by hand / ~25m AI)*
+- Strictly isolated Capytorio Factory mode from Earth's Forest Games so booting or playing Capytorio never shows or loads `ForestDistrictBuilders`, the `4.24 MB` Rapier3D physics worker, Earth PBR textures, Alpine mountains, Woodland grove, or the legacy Forest ocean (`camera.position.x < 680`) unless the player explicitly flies their UFO to Earth and lands. *(Est. ~1d by hand / ~15m AI)*
+
 ## [1.77.1] - 2026-12-06 ([#101](https://github.com/shthed/capygame/pull/101))
 
 - Fixed WebGL2 `GL_INVALID_VALUE` errors during async PBR texture upgrades by disposing `2x2` placeholder storage before resizing `DataTexture`s, eliminated multi-second D3D11 shader recompile stalls by restricting `RectAreaLight` to the `ultra` preset and deduplicating shader warmup by program signature, froze static archipelago matrices and hidden Forest NPC matrix updates, and switched scale-band thumbnails to non-blocking async `toBlob`. *(Est. ~1.5d by hand / ~20m AI)*

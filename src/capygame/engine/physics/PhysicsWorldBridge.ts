@@ -106,6 +106,10 @@ export class PhysicsWorldBridge {
     }
   }
 
+  public isWorkerInitialized(): boolean {
+    return this.worker !== null;
+  }
+
   private initWorker(): void {
     if (typeof Worker === 'undefined') return;
     try {

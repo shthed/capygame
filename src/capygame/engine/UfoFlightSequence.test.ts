@@ -1135,19 +1135,14 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   assert.match(readoutSrc, /telemetry\.mode === 'capytorio' && telemetry\.ufoFlightPhase === 'parked_on_ground'/);
 });
 
-test('Forest World is completely separated from Capytorio map & physics and sits on the opposite hemisphere accessible from orbit', async () => {
+test('Earth (Forest Games) and Nauvis (Capytorio) are cleanly split into separate planets with zero Forest loading or visibility in Capytorio mode', async () => {
   const {
-    PLANET_HEMISPHERE_YAW_CAPYTORIO,
-    PLANET_HEMISPHERE_YAW_FOREST,
-    getTargetOrbitYawForHemisphere,
-    resolvePlanetHemisphereFromOrbitYaw,
-  } = await import('./UfoFlightSequence');
-  const {
-    FOREST_FAR_HEMISPHERE_LAT_DEG,
-    FOREST_FAR_HEMISPHERE_LON_DEG,
-    SANCTUARY_SURFACE_LAT_DEG,
-    SANCTUARY_SURFACE_LON_DEG,
-  } = await import('./gpu/FramePerformanceGovernor');
+    CAPYTORIO_SPACE_PLANET_SPECS,
+    EARTH_ORBIT_SPEC,
+    ORBITAL_PLANET_IDS,
+    ORBITAL_PLANET_SPECS,
+    resolveOrbitalPlanetFromMarkerId,
+  } = await import('./OrbitalFlightPhysics');
   const {
     OPEN_OCEAN_SEABED_Y,
     classifyDistrictAtWorldPos,
@@ -1155,25 +1150,24 @@ test('Forest World is completely separated from Capytorio map & physics and sits
   } = await import('./physics/ContiguousWorldTopology');
   const { PhysicsWorldBridge } = await import('./physics/PhysicsWorldBridge');
 
-  // 1. Opposite-hemisphere planet coordinates are exactly 180 degrees longitude apart
-  assert.equal(FOREST_FAR_HEMISPHERE_LAT_DEG, SANCTUARY_SURFACE_LAT_DEG);
-  assert.equal(Math.abs(SANCTUARY_SURFACE_LON_DEG - FOREST_FAR_HEMISPHERE_LON_DEG), 180);
+  // 1. Earth (1.00 AU, Forest Games) and Nauvis (1.24 AU, Capytorio start) are completely separate planets
+  assert.deepEqual([...ORBITAL_PLANET_IDS], ['vulcanus', 'earth', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
+  assert.equal(EARTH_ORBIT_SPEC.id, 'earth');
+  assert.equal(EARTH_ORBIT_SPEC.isForestWorld, true);
+  assert.equal(EARTH_ORBIT_SPEC.isCapytorioWorld, false);
+  assert.equal(EARTH_ORBIT_SPEC.semiMajorAu, 1.0);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.isForestWorld, false);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.isCapytorioWorld, true);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.hasForestHemisphere, false);
+  assert.notEqual(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.solarPlanetId, EARTH_ORBIT_SPEC.solarPlanetId);
+  assert.ok(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.semiMajorAu > EARTH_ORBIT_SPEC.semiMajorAu);
+  assert.equal(resolveOrbitalPlanetFromMarkerId('marker_planet_earth'), 'earth');
+  assert.equal(resolveOrbitalPlanetFromMarkerId('marker_planet_nauvis'), 'nauvis');
+  assert.equal(ORBITAL_PLANET_SPECS.earth.name, 'Earth');
+  assert.equal(ORBITAL_PLANET_SPECS.nauvis.name, 'Nauvis');
 
-  // 2. Orbit yaw hemisphere resolver cleanly maps near hemisphere (0 rad) to Capytorio and far hemisphere (±PI rad) to Forest
-  assert.equal(getTargetOrbitYawForHemisphere('capytorio'), PLANET_HEMISPHERE_YAW_CAPYTORIO);
-  assert.equal(getTargetOrbitYawForHemisphere('forest'), PLANET_HEMISPHERE_YAW_FOREST);
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(0), 'capytorio');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(0.8), 'capytorio');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-0.8), 'capytorio');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(Math.PI), 'forest');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-Math.PI), 'forest');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(2.4), 'forest');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(-2.4), 'forest');
-  assert.equal(resolvePlanetHemisphereFromOrbitYaw(Math.PI * 3), 'forest');
-
-  // 3. Topology & district classification strictly isolate Capytorio and Forest World (zero overland crossing!)
+  // 2. Topology & district classification strictly isolate Capytorio (Nauvis) and Forest Games (Earth)
   const poolSpec = { x: -8.8, z: 3.0, radius: 5.5, waterY: -0.05 };
-  // Exact screenshot coordinate: Capytorio grid (-482, 17) => world (-5, 42.5) right over Sanctuary!
   assert.equal(sampleContiguousGroundY(-5, 42.5, poolSpec, 0, 'capytorio'), 0.0);
   assert.equal(sampleContiguousGroundY(-8.8, 3.0, poolSpec, 0, 'capytorio'), 0.0);
   assert.equal(sampleContiguousGroundY(-110, -110, poolSpec, 0, 'capytorio'), 0.0);
@@ -1181,20 +1175,21 @@ test('Forest World is completely separated from Capytorio map & physics and sits
   assert.equal(classifyDistrictAtWorldPos(-5, 42.5, 'capytorio'), 'capytorio');
   assert.equal(classifyDistrictAtWorldPos(-110, -110, 'capytorio'), 'capytorio');
 
-  // In Forest mode, walking/flying east past wx=500 stays open ocean with no Capytorio continent
+  // In Forest mode on Earth, walking/flying east past wx=500 stays open ocean with no Capytorio continent
   assert.equal(sampleContiguousGroundY(1200, 0, poolSpec, 0, 'sanctuary'), OPEN_OCEAN_SEABED_Y);
   assert.equal(classifyDistrictAtWorldPos(1200, 0, 'sanctuary'), 'sanctuary');
 
-  // 4. PhysicsWorldBridge in Capytorio mode at (-5, 42.5) and (-8.8, 3.0) has zero Forest fluid/tree/box interference
-  const bridge = new PhysicsWorldBridge();
-  bridge.setHomePoolSpec(poolSpec);
-  bridge.syncStaticWorldColliders(
+  // 3. PhysicsWorldBridge in Capytorio mode stays deferred when constructed with deferWorkerInit=true and has zero Forest interference
+  const deferredBridge = new PhysicsWorldBridge(true);
+  assert.equal(deferredBridge.isWorkerInitialized(), false);
+  deferredBridge.setHomePoolSpec(poolSpec);
+  deferredBridge.syncStaticWorldColliders(
     [{ id: 'forest_tree_1', wx: -5, wz: 42.5, radius: 1.5, height: 4.5, restitution: 0.2, kind: 'tree' }],
     [{ id: 'forest_wall_1', wx: -5, wy: 0.5, wz: 42.5, halfX: 2, halfY: 2, halfZ: 2, restitution: 0.1, friction: 0.5, kind: 'wall' }],
     [{ id: 'yuzu_pad_1', wx: -5, wy: 0, wz: 42.5, radius: 3 }]
   );
-  bridge.setActiveDistrict('capytorio');
-  const capyStep = bridge.stepContiguousCharacterAndWorld(
+  deferredBridge.setActiveDistrict('capytorio');
+  const capyStep = deferredBridge.stepContiguousCharacterAndWorld(
     {
       wx: -5,
       wy: 0,
@@ -1220,32 +1215,43 @@ test('Forest World is completely separated from Capytorio map & physics and sits
   assert.equal(capyStep.hammerImpulseY, 0);
   assert.equal(capyStep.activeDistrict, 'capytorio');
 
-  // 5. Verify PlayStyleManager has no legacy camera.position.x >= 680 / < 450 overlap leak & wires orbital hemisphere controls
+  // 4. Verify PlayStyleManager strictly isolates Capytorio from Forest loading, ocean leaks & hemisphere hacks
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const managerSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
     'utf8'
   );
   assert.doesNotMatch(managerSrc, /this\.camera\.position\.x >= 680/);
+  assert.doesNotMatch(managerSrc, /this\.camera\.position\.x < 680/);
   assert.doesNotMatch(managerSrc, /this\.camera\.position\.x < 450/);
-  assert.match(managerSrc, /public orbitToPlanetHemisphere\(target: PlanetHemisphereId\): void/);
-  assert.match(managerSrc, /public engageForestLanding\(/);
+  assert.doesNotMatch(managerSrc, /public orbitToPlanetHemisphere\(/);
+  assert.match(managerSrc, /const bootIntoCapytorio =/);
+  assert.match(managerSrc, /new PhysicsWorldBridge\(!skipCosmic \|\| bootIntoCapytorio\)/);
+  assert.match(managerSrc, /public isForestLoaded\(\): boolean/);
+  assert.match(managerSrc, /public flyToOrbitalPlanet\(/);
+  assert.match(managerSrc, /if \(this\.activeOrbitalPlanetId !== 'earth'\)\s*\{\s*this\.flyToOrbitalPlanet\('earth', \{ autoLand: true \}\)/);
 
+  // 5. Verify SeamlessUniverseSimulator defines distinct Earth & Nauvis planets and hides Earth's Moon on non-Earth planets
   const simSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
     'utf8'
   );
-  assert.match(simSrc, /marker_capytorio_continent/);
-  assert.match(simSrc, /_forestAntipodeDir/);
-  assert.match(simSrc, /targetHemisphere:\s*'capytorio'\s*\|\s*'forest'\s*=\s*'capytorio'/);
+  assert.match(simSrc, /id: 'earth',\s*orbitalPlanetId: 'earth'/);
+  assert.match(simSrc, /id: 'nauvis',\s*orbitalPlanetId: 'nauvis'/);
+  assert.match(simSrc, /if \(isPlanetarySystem && this\.focusedOrbitalPlanetId !== 'earth'\)/);
+  assert.match(simSrc, /public setFocusedOrbitalPlanet\(planetId: OrbitalPlanetId\): void/);
+  assert.doesNotMatch(simSrc, /planetId === 'nauvis' \? this\.capyEarthBodyMat/);
 
+  // 6. Verify CapyGameView removes legacy hemisphere toggle and wires 6-planet orbital flight (including Earth)
   const viewSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/components/CapyGameView.tsx'),
     'utf8'
   );
-  assert.match(viewSrc, /data-testid="orbit-other-side-btn"/);
+  assert.doesNotMatch(viewSrc, /data-testid="orbit-other-side-btn"/);
+  assert.doesNotMatch(viewSrc, /orbitToPlanetHemisphere\(/);
+  assert.match(viewSrc, /ORBITAL_PLANET_IDS\.map\(/);
+  assert.match(viewSrc, /flyToOrbitalPlanet\(/);
   assert.match(viewSrc, /data-testid="chrono-land-forest-btn"/);
-  assert.match(viewSrc, /orbitToPlanetHemisphere\(/);
   assert.match(viewSrc, /engageForestLanding\(/);
 });
 
@@ -1917,28 +1923,39 @@ test('Orbital UFO landing into Capytorio keeps PhysicsWorldBridge activeDistrict
   );
 });
 
-test('5-planet CapySol specs, 3-phase interplanetary UFO flight transfer & pressure-scaled atmospheric re-entry', async () => {
+test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetary UFO transfers & pressure-scaled atmospheric re-entry', async () => {
   const {
     CAPYTORIO_PLANET_IDS,
     CAPYTORIO_SPACE_PLANET_SPECS,
     INTERPLANETARY_ARRIVAL_ORBIT_LOG,
+    ORBITAL_PLANET_IDS,
+    ORBITAL_PLANET_SPECS,
     createInterplanetaryFlightState,
     createOrbitalNavigationState,
     resolveCapytorioPlanetFromMarkerId,
+    resolveOrbitalPlanetFromMarkerId,
     startInterplanetaryTransfer,
     stepInterplanetaryTransfer,
     stepOrbitalAndReentryPhysics,
   } = await import('./OrbitalFlightPhysics.ts');
 
-  // 1. All 5 Space Age planets have monotonically increasing AU orbits & marker resolution
+  // 1. All 5 Space Age planets & Earth have monotonically increasing AU orbits, clean markers, and zero Forest hemisphere on Nauvis
   assert.deepEqual([...CAPYTORIO_PLANET_IDS], ['vulcanus', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
+  assert.deepEqual([...ORBITAL_PLANET_IDS], ['vulcanus', 'earth', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
   let prevAu = 0;
-  for (const pid of CAPYTORIO_PLANET_IDS) {
-    const spec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
+  for (const pid of ORBITAL_PLANET_IDS) {
+    const spec = ORBITAL_PLANET_SPECS[pid];
     assert.ok(spec.semiMajorAu > prevAu, `${pid} semiMajorAu should increase outward from sun`);
     prevAu = spec.semiMajorAu;
+    assert.equal(resolveOrbitalPlanetFromMarkerId(spec.solarMarkerId), pid);
+    assert.equal(spec.hasForestHemisphere, false);
+    assert.equal(spec.isForestWorld, pid === 'earth');
+    assert.equal(spec.isCapytorioWorld, pid !== 'earth');
+  }
+  for (const pid of CAPYTORIO_PLANET_IDS) {
+    const spec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
     assert.equal(resolveCapytorioPlanetFromMarkerId(spec.solarMarkerId), pid);
-    assert.equal(spec.hasForestHemisphere, pid === 'nauvis');
+    assert.equal(spec.hasForestHemisphere, false);
   }
   assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.lavaEmissiveStrength, 1.0);
   assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.liquidKind, 'lava');
@@ -1946,47 +1963,54 @@ test('5-planet CapySol specs, 3-phase interplanetary UFO flight transfer & press
   assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.aquilo.liquidKind, 'ammonia');
 
   // 2. Interplanetary transfer progresses departure_burn -> heliocentric_cruise (midpoint swap) -> orbital_capture -> arrived
-  const transfer = createInterplanetaryFlightState();
-  startInterplanetaryTransfer(transfer, 'nauvis', 'vulcanus', 7.1, INTERPLANETARY_ARRIVAL_ORBIT_LOG);
-  assert.equal(transfer.active, true);
-  assert.equal(transfer.phase, 'departure_burn');
-  assert.equal(transfer.fromPlanet, 'nauvis');
-  assert.equal(transfer.toPlanet, 'vulcanus');
+  //    Verify both Capytorio-to-Capytorio (nauvis -> vulcanus) AND Capytorio-to-Earth (nauvis -> earth) UFO transfers
+  for (const [fromP, toP] of [
+    ['nauvis', 'vulcanus'],
+    ['nauvis', 'earth'],
+    ['earth', 'nauvis'],
+  ] as const) {
+    const transfer = createInterplanetaryFlightState();
+    startInterplanetaryTransfer(transfer, fromP, toP, 7.1, INTERPLANETARY_ARRIVAL_ORBIT_LOG);
+    assert.equal(transfer.active, true);
+    assert.equal(transfer.phase, 'departure_burn');
+    assert.equal(transfer.fromPlanet, fromP);
+    assert.equal(transfer.toPlanet, toP);
 
-  let sawDeparture = false;
-  let sawCruise = false;
-  let sawCapture = false;
-  let swapCount = 0;
-  let peakLog = 0;
-  let arrived = false;
-  for (let i = 0; i < 400; i++) {
-    stepInterplanetaryTransfer(transfer, 0.02);
-    peakLog = Math.max(peakLog, transfer.currentLogScale);
-    const phase: string = transfer.phase;
-    if (phase === 'departure_burn') sawDeparture = true;
-    if (phase === 'heliocentric_cruise') sawCruise = true;
-    if (phase === 'orbital_capture') sawCapture = true;
-    if (transfer.justSwappedPlanet) {
-      swapCount++;
-      assert.ok(
-        transfer.currentLogScale >= 11.0,
-        `Planet globe swap must happen high in heliocentric cruise (>= 11.0), got ${transfer.currentLogScale}`
-      );
+    let sawDeparture = false;
+    let sawCruise = false;
+    let sawCapture = false;
+    let swapCount = 0;
+    let peakLog = 0;
+    let arrived = false;
+    for (let i = 0; i < 400; i++) {
+      stepInterplanetaryTransfer(transfer, 0.02);
+      peakLog = Math.max(peakLog, transfer.currentLogScale);
+      const phase: string = transfer.phase;
+      if (phase === 'departure_burn') sawDeparture = true;
+      if (phase === 'heliocentric_cruise') sawCruise = true;
+      if (phase === 'orbital_capture') sawCapture = true;
+      if (transfer.justSwappedPlanet) {
+        swapCount++;
+        assert.ok(
+          transfer.currentLogScale >= 11.0,
+          `Planet globe swap must happen high in heliocentric cruise (>= 11.0), got ${transfer.currentLogScale}`
+        );
+      }
+      if (transfer.justArrivedInOrbit) {
+        arrived = true;
+        break;
+      }
     }
-    if (transfer.justArrivedInOrbit) {
-      arrived = true;
-      break;
-    }
+    assert.equal(sawDeparture, true);
+    assert.equal(sawCruise, true);
+    assert.equal(sawCapture, true);
+    assert.equal(swapCount, 1, `Planet surface swap must fire exactly once at midpoint (${fromP} -> ${toP})`);
+    assert.equal(arrived, true, `Transfer must arrive in orbit (${fromP} -> ${toP})`);
+    assert.equal(transfer.active, false);
+    assert.equal(transfer.solarFocusT, 1.0);
+    assert.ok(peakLog >= 11.35, `Expected heliocentric cruise peak >= 11.35, got ${peakLog}`);
+    assert.ok(Math.abs(transfer.currentLogScale - INTERPLANETARY_ARRIVAL_ORBIT_LOG) < 1e-4);
   }
-  assert.equal(sawDeparture, true);
-  assert.equal(sawCruise, true);
-  assert.equal(sawCapture, true);
-  assert.equal(swapCount, 1, 'Planet surface swap must fire exactly once at midpoint');
-  assert.equal(arrived, true, 'Transfer must arrive in orbit');
-  assert.equal(transfer.active, false);
-  assert.equal(transfer.solarFocusT, 1.0);
-  assert.ok(peakLog >= 11.35, `Expected heliocentric cruise peak >= 11.35, got ${peakLog}`);
-  assert.ok(Math.abs(transfer.currentLogScale - INTERPLANETARY_ARRIVAL_ORBIT_LOG) < 1e-4);
 
   // 3. Atmospheric re-entry convective heating & aerobraking drag scale physically with planet pressure (Vulcanus 4000 hPa > Aquilo 300 hPa)
   const navVulcanus = createOrbitalNavigationState();

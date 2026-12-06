@@ -1753,7 +1753,7 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       bridge.dispose();
     }
 
-    // Verify SeamlessUniverseSimulator binds the Nauvis texture and respects hemisphere switching
+    // Verify SeamlessUniverseSimulator keeps Earth free of Nauvis mapgen and binds Nauvis on its own planet
     const prevDocument = (globalThis as unknown as { document?: unknown }).document;
     (globalThis as unknown as { document: unknown }).document = {
       createElement: () => ({
@@ -1777,7 +1777,15 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       const focal = new THREE.Vector3(0, 0, 0);
       const skyOut = new THREE.Color();
 
-      // Capytorio hemisphere at planetary orbit scale (logScale 6.5): uNauvisBlend = 1.0
+      // Default focus is Earth (Forest Games home world): Nauvis map upload must NOT stamp Earth
+      sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');
+      const earthDefaultState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(earthDefaultState.focusedPlanetId, 'earth');
+      assert.equal(earthDefaultState.hasMap, false);
+      assert.equal(earthDefaultState.globeBlend, 0.0);
+
+      // Focus Nauvis at planetary orbit scale (logScale 6.5): uNauvisBlend = 1.0
+      sim.setFocusedOrbitalPlanet('nauvis');
       const regionalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 4096, 32, 0, 0);
       const continentalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 16384, 32, 0, 0);
       assert.equal(regionalLevel.rgba.length, 32 * 32 * 4);
@@ -1801,6 +1809,7 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
 
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
       const capyState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(capyState.focusedPlanetId, 'nauvis');
       assert.equal(capyState.hasMap, true);
       assert.equal(capyState.width, 64);
       assert.equal(capyState.height, 32);
@@ -1829,9 +1838,13 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       assert.equal(lowOrbitState.planetRayleighVisible, true, 'Curved low-orbit horizon should show sapphire Rayleigh limb glow');
       dummyDetailTex.dispose();
 
-      // Forest hemisphere: uNauvisBlend switches cleanly to 0.0 so Sanctuary stays untouched
+      // Switching orbital focus to Earth (Forest Games): uNauvisBlend resets to 0.0 so Earth stays untouched
+      sim.setFocusedOrbitalPlanet('earth');
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');
-      assert.equal(sim.getNauvisPlanetSurfaceDebugState().globeBlend, 0.0);
+      const earthReturnState = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(earthReturnState.focusedPlanetId, 'earth');
+      assert.equal(earthReturnState.hasMap, false);
+      assert.equal(earthReturnState.globeBlend, 0.0);
     } finally {
       sim.dispose();
       if (prevDocument === undefined) {
