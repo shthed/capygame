@@ -2636,20 +2636,34 @@ export function applyBlueprintParameters<
   }
   if (normValues.size === 0) return source;
 
+  // Map Factorio 2.0 `type: 'number'` placeholder numeric tokens -> user-entered replacement numbers
+  const numberReplacements = new Map<number, number>();
+  if (source.parameters) {
+    for (let i = 0; i < source.parameters.length; i++) {
+      const p = source.parameters[i];
+      if (p.type !== 'number') continue;
+      const rawReplacement = values[p.id]?.trim();
+      if (!rawReplacement) continue;
+      const parsedRep = Number(rawReplacement);
+      if (!Number.isFinite(parsedRep)) continue;
+      const origRaw = p.number ?? p.id;
+      const parsedOrig = Number(origRaw);
+      if (Number.isFinite(parsedOrig)) {
+        numberReplacements.set(Math.trunc(parsedOrig), Math.trunc(parsedRep));
+      }
+    }
+  }
+
   const replaceId = (id: string | null | undefined): string | undefined => {
     if (!id) return undefined;
     const hit = normValues.get(id.toLowerCase().replace(/-/g, '_'));
     return hit ?? id;
   };
-  const replaceNumber = (num: number | undefined, paramHintId?: string): number | undefined => {
-    if (paramHintId) {
-      const raw = normValues.get(paramHintId.toLowerCase());
-      if (raw !== undefined) {
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed)) return Math.trunc(parsed);
-      }
-    }
-    return num;
+  const replaceNumber = (num: number | null | undefined): number | undefined => {
+    if (typeof num !== 'number' || !Number.isFinite(num)) return undefined;
+    const trunc = Math.trunc(num);
+    const hit = numberReplacements.get(trunc);
+    return hit !== undefined ? hit : trunc;
   };
   const replaceText = (text: string): string => {
     let out = text;
@@ -2663,6 +2677,9 @@ export function applyBlueprintParameters<
     ...cond,
     leftSignal: replaceId(cond.leftSignal) ?? cond.leftSignal,
     ...(cond.rightSignal ? { rightSignal: replaceId(cond.rightSignal) } : {}),
+    ...(typeof cond.rightConstant === 'number'
+      ? { rightConstant: replaceNumber(cond.rightConstant) ?? cond.rightConstant }
+      : {}),
   });
 
   const entries: CapytorioBlueprintEntry[] = source.entries.map((e) => {
@@ -2677,6 +2694,18 @@ export function applyBlueprintParameters<
     if (next.inserterFilters) {
       next.inserterFilters = next.inserterFilters.map((f) => (replaceId(f) as CapytorioItemId) ?? f);
     }
+    if (typeof next.inserterStackLimit === 'number') {
+      const rep = replaceNumber(next.inserterStackLimit);
+      if (rep !== undefined) next.inserterStackLimit = Math.max(1, Math.min(12, rep));
+    }
+    if (typeof next.chestSlotLimit === 'number') {
+      const rep = replaceNumber(next.chestSlotLimit);
+      if (rep !== undefined) next.chestSlotLimit = Math.max(1, rep);
+    }
+    if (typeof next.stationLimit === 'number') {
+      const rep = replaceNumber(next.stationLimit);
+      if (rep !== undefined) next.stationLimit = Math.max(0, rep);
+    }
     if (next.constantConfig) {
       next.constantConfig = {
         enabled: next.constantConfig.enabled,
@@ -2690,7 +2719,13 @@ export function applyBlueprintParameters<
       next.arithmeticConfig = {
         ...next.arithmeticConfig,
         leftSignal: next.arithmeticConfig.leftSignal ? replaceId(next.arithmeticConfig.leftSignal) ?? null : null,
+        ...(typeof next.arithmeticConfig.leftConstant === 'number'
+          ? { leftConstant: replaceNumber(next.arithmeticConfig.leftConstant) ?? next.arithmeticConfig.leftConstant }
+          : {}),
         rightSignal: next.arithmeticConfig.rightSignal ? replaceId(next.arithmeticConfig.rightSignal) ?? null : null,
+        ...(typeof next.arithmeticConfig.rightConstant === 'number'
+          ? { rightConstant: replaceNumber(next.arithmeticConfig.rightConstant) ?? next.arithmeticConfig.rightConstant }
+          : {}),
         outputSignal: replaceId(next.arithmeticConfig.outputSignal) ?? next.arithmeticConfig.outputSignal,
       };
     }
@@ -2718,6 +2753,7 @@ export function applyBlueprintParameters<
         requests: next.logisticConfig.requests?.map((r) => ({
           ...r,
           item: (replaceId(r.item) as CapytorioItemId) ?? r.item,
+          count: Math.max(1, replaceNumber(r.count) ?? r.count),
         })),
       };
     }

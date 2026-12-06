@@ -49,9 +49,13 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
     return init;
   });
 
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+    let isUnmounting = false;
     if (!dialog.open && typeof dialog.showModal === 'function') {
       dialog.showModal();
     }
@@ -59,8 +63,8 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
     const handleClose = () => {
       const val = dialog.returnValue;
       dialog.returnValue = '';
-      if (val !== 'apply') {
-        onCancel();
+      if (!isUnmounting && val !== 'apply') {
+        onCancelRef.current();
       }
     };
     dialog.addEventListener('close', handleClose);
@@ -90,13 +94,14 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
     }
 
     return () => {
+      isUnmounting = true;
       dialog.removeEventListener('close', handleClose);
       cleanupOutside?.();
       if (dialog.open) {
         dialog.close('cancel');
       }
     };
-  }, [onCancel]);
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

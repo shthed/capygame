@@ -531,12 +531,44 @@ test('Train schedules, groups, interrupts, tiles, snap-to-grid, nested blueprint
   assert.equal(rtBook.blueprints[0].tiles?.length, 2);
   assert.equal(rtBook.blueprints[0].schedules?.[0].schedule.interrupts[0].name, 'Refuel');
 
-  // Parameter substitution replaces recipe, station names, and schedule group
-  const instantiated = applyBlueprintParameters(bp, { 'parameter-0': 'iron-gear-wheel' });
+  // Parameter substitution replaces recipe, station names, schedule group, AND numeric parameters (stationLimit 2 -> 6)
+  const numericBp = {
+    ...bp,
+    parameters: [
+      { id: 'parameter-0', name: 'Ore Type', type: 'id' as const },
+      { id: '2', name: 'Train Limit', type: 'number' as const, number: '2' },
+    ],
+  };
+  const instantiated = applyBlueprintParameters(numericBp, { 'parameter-0': 'iron-gear-wheel', '2': '6' });
   assert.equal(instantiated.entries[0].stationName, 'iron-gear-wheel Pickup');
+  assert.equal(instantiated.entries[0].stationLimit, 6, 'Numeric parameter must substitute stationLimit 2 -> 6');
   assert.equal(instantiated.entries[2].recipeId, 'iron_gear_wheel');
   assert.equal(instantiated.schedules?.[0].groupName, 'iron-gear-wheel Fleet');
   assert.equal(instantiated.schedules?.[0].schedule.stops[0].stationName, 'iron-gear-wheel Pickup');
+
+  // Output-only combinator (explicit connector 3 -> lamp 1, zero input wires) still evaluates and emits signal
+  const outOnlyEngine = new CapytorioFactoryEngine();
+  outOnlyEngine.freeBuildMode = true;
+  assert.equal(outOnlyEngine.placeMachine('medium_electric_pole', 2, 2, 0).ok, true);
+  assert.equal(outOnlyEngine.placeMachine('solar_panel', 4, 2, 0).ok, true);
+  const cArith = outOnlyEngine.placeMachine('arithmetic_combinator', 0, 2, 0).machine!;
+  const cLamp = outOnlyEngine.placeMachine('small_lamp', 1, 2, 0).machine!;
+  outOnlyEngine.setMachineCircuitConfigAt(cArith.gx, cArith.gz, {
+    arithmeticConfig: { leftConstant: 5, operation: '+', rightConstant: 3, outputSignal: 'signal_A' },
+  });
+  outOnlyEngine.setMachineCircuitConfigAt(cLamp.gx, cLamp.gz, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_A', comparator: '=', rightConstant: 8 },
+    },
+  });
+  assert.equal(outOnlyEngine.connectCircuitWireAt(cArith.gx, cArith.gz, cLamp.gx, cLamp.gz, 'red', 3, 1), true);
+  outOnlyEngine.step(0.05);
+  for (let t = 0; t < 3; t++) {
+    outOnlyEngine.circuitNetwork.stepTick(Array.from(outOnlyEngine.machines.values()));
+  }
+  assert.equal(outOnlyEngine.circuitNetwork.getSignalValueForMachine(cLamp.id, 'signal_A'), 8);
+  assert.equal(cLamp.circuitEnabled, true, 'Output-only combinator must evaluate and enable downstream lamp');
 
   // v7 save round-trip preserves Factorio 2.0 blueprints & connector-tagged wires
   const engine = new CapytorioFactoryEngine();

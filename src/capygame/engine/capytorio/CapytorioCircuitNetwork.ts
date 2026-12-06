@@ -777,9 +777,11 @@ export class CapytorioCircuitNetwork {
     // 2. Evaluate active combinators for next tick + entity control behaviors
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      const hasWire =
+      const hasInputWire =
         this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
-      if (!hasWire) {
+      const hasOutputWire =
+        this.redOutputNetworkByMachine.has(m.id) || this.greenOutputNetworkByMachine.has(m.id);
+      if (!hasInputWire && !(isCombinatorVariant(m.variantItemId) && hasOutputWire)) {
         this.resetUnwiredMachineState(m);
         continue;
       }
