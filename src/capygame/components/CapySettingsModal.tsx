@@ -96,6 +96,7 @@ export interface CapySettingsModalProps {
   onSetCapytorioBeltEndSpill: (enabled: boolean) => void;
   onSetCapytorioFreeBuildMode?: (enabled: boolean) => void;
   onSetCapytorioPeacefulSausageDogs?: (enabled: boolean) => void;
+  onSetCapytorioMaxSausageDogLength?: (maxLength: number) => void;
   onSetCapytorioLodSettings?: (next: CapytorioLodSettings) => void;
   onSpawnCapytorioTestRaid?: () => void;
   onSetCapytorioAutoCollectChests?: (enabled: boolean) => void;
@@ -144,6 +145,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onSetCapytorioBeltEndSpill,
   onSetCapytorioFreeBuildMode,
   onSetCapytorioPeacefulSausageDogs,
+  onSetCapytorioMaxSausageDogLength,
   onSetCapytorioLodSettings,
   onSpawnCapytorioTestRaid,
   onSetCapytorioAutoCollectChests,
@@ -2009,6 +2011,60 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                     >
                       {gameSettings.capytorioPeacefulSausageDogs ? 'ON' : 'OFF'}
                     </button>
+                  </div>
+                )}
+
+                {onSetCapytorioMaxSausageDogLength && (
+                  <div className="space-y-2 p-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-zinc-100">
+                          Max Sausage Dog Length
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Maximum body segments a Sausage Dog can grow to before returning home to
+                          stash items in its Kennel chest
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          data-testid="settings-capytorio-max-dog-length-value"
+                          className="text-xs font-mono font-semibold text-amber-200 tabular-nums whitespace-nowrap"
+                        >
+                          {gameSettings.capytorioMaxSausageDogLength ?? 24} segs (
+                          {Math.max(1, (gameSettings.capytorioMaxSausageDogLength ?? 24) - 1)}{' '}
+                          {(gameSettings.capytorioMaxSausageDogLength ?? 24) - 1 === 1
+                            ? 'item'
+                            : 'items'}
+                          )
+                        </span>
+                        {(gameSettings.capytorioMaxSausageDogLength ?? 24) !== 24 && (
+                          <button
+                            type="button"
+                            onClick={() => onSetCapytorioMaxSausageDogLength(24)}
+                            className="px-2 py-1 rounded text-[10px] font-mono text-zinc-300 hover:text-white bg-zinc-900 border border-white/10 cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={63}
+                      step={1}
+                      aria-label="Max Sausage Dog Length"
+                      data-testid="settings-capytorio-max-dog-length"
+                      value={gameSettings.capytorioMaxSausageDogLength ?? 24}
+                      onChange={(e) => {
+                        const nextVal = Math.max(2, Math.min(63, Math.round(Number(e.target.value))));
+                        if (Number.isFinite(nextVal)) {
+                          onSetCapytorioMaxSausageDogLength(nextVal);
+                        }
+                      }}
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
                   </div>
                 )}
 

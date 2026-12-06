@@ -233,6 +233,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     const savedFreeBuild = target.freeBuildMode;
     const savedBeltSpill = target.beltEndSpillEnabled;
     const savedPeaceful = target.peacefulSausageDogs;
+    const savedMaxDogLen = target.maxSausageDogLength;
 
     const prevPlanet = getActiveCapytorioPlanet();
     const prevMapGen = getActiveCapytorioMapGen();
@@ -266,6 +267,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     target.freeBuildMode = savedFreeBuild;
     target.beltEndSpillEnabled = savedBeltSpill;
     target.setPeacefulSausageDogs(savedPeaceful);
+    target.setMaxSausageDogLength(savedMaxDogLen);
   }
 
   /** Pulls every worker-hosted surface back onto its authoritative main-thread engine. */
@@ -441,6 +443,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       target.freeBuildMode = sourceEngine.freeBuildMode;
       target.beltEndSpillEnabled = sourceEngine.beltEndSpillEnabled;
       target.setPeacefulSausageDogs(sourceEngine.peacefulSausageDogs);
+      target.setMaxSausageDogLength(sourceEngine.maxSausageDogLength);
     }
   }
 

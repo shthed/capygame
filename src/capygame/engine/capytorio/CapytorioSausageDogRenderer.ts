@@ -27,8 +27,12 @@ import {
   SANE_SEGMENT_SPACING,
 } from '../physics/QuadrupedGaitSolver';
 import {
+  computeKennelVisualScale,
   DOG_WORLD_ORIGIN_X,
   DOG_WORLD_ORIGIN_Z,
+  getKennelStoredItemTotal,
+  isKennelChestFullByCount,
+  SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT,
 } from './CapytorioTurretCombatMath';
 import {
   type CapytorioDogSpineView,
@@ -544,6 +548,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   private readonly kennelRoofMesh: THREE.InstancedMesh;
   private readonly kennelDoorMesh: THREE.InstancedMesh;
   private readonly kennelZzzMesh: THREE.InstancedMesh;
+  private readonly kennelFullRingMesh: THREE.InstancedMesh;
+  private readonly kennelFullMarkerStemMesh: THREE.InstancedMesh;
+  private readonly kennelFullMarkerDotMesh: THREE.InstancedMesh;
 
   private readonly muzzleMesh: THREE.InstancedMesh;
   private readonly flameMesh: THREE.InstancedMesh;
@@ -708,6 +715,10 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     kennelRoofGeo.rotateY(Math.PI * 0.25);
     const kennelDoorGeo = new THREE.BoxGeometry(2.1, 1.9, 0.36);
     const zzzGeo = new THREE.SphereGeometry(0.38, 8, 6);
+    const kennelFullRingGeo = new THREE.TorusGeometry(4.6, 0.24, 8, 28);
+    kennelFullRingGeo.rotateX(Math.PI * 0.5);
+    const kennelFullStemGeo = new THREE.CapsuleGeometry(0.34, 1.35, 6, 10);
+    const kennelFullDotGeo = new THREE.SphereGeometry(0.38, 10, 8);
 
     const kennelWallMat = new THREE.MeshStandardMaterial({
       color: 0x92400e,
@@ -715,9 +726,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       metalness: 0.04,
     });
     const kennelRoofMat = new THREE.MeshStandardMaterial({
-      color: 0xb45309,
-      roughness: 0.75,
-      metalness: 0.06,
+      color: 0xffffff,
+      roughness: 0.72,
+      metalness: 0.08,
     });
     const kennelDoorMat = new THREE.MeshStandardMaterial({
       color: 0x1c1917,
@@ -729,11 +740,26 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       transparent: true,
       opacity: 0.85,
     });
+    const kennelFullRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const kennelFullMarkerMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.85,
+      roughness: 0.28,
+      metalness: 0.2,
+    });
 
     this.kennelBaseMesh = this.makeInstanced(kennelBaseGeo, kennelWallMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelBases');
-    this.kennelRoofMesh = this.makeInstanced(kennelRoofGeo, kennelRoofMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelRoofs');
+    this.kennelRoofMesh = this.makeInstanced(kennelRoofGeo, kennelRoofMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelRoofs', true);
     this.kennelDoorMesh = this.makeInstanced(kennelDoorGeo, kennelDoorMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelDoors');
     this.kennelZzzMesh = this.makeInstanced(zzzGeo, zzzMat, MAX_ZZZ_INSTANCES, 'SausageDogKennelZzz');
+    this.kennelFullRingMesh = this.makeInstanced(kennelFullRingGeo, kennelFullRingMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelFullRings');
+    this.kennelFullMarkerStemMesh = this.makeInstanced(kennelFullStemGeo, kennelFullMarkerMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelFullStems');
+    this.kennelFullMarkerDotMesh = this.makeInstanced(kennelFullDotGeo, kennelFullMarkerMat, MAX_SAUSAGE_DOG_KENNELS, 'SausageDogKennelFullDots');
 
     // --- Pooled Turret & Boop VFX ---
     const muzzleGeo = new THREE.SphereGeometry(0.34, 8, 6);
@@ -787,6 +813,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       this.kennelRoofMesh,
       this.kennelDoorMesh,
       this.kennelZzzMesh,
+      this.kennelFullRingMesh,
+      this.kennelFullMarkerStemMesh,
+      this.kennelFullMarkerDotMesh,
       this.muzzleMesh,
       this.flameMesh,
       this.boopRingMesh,
@@ -809,6 +838,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       kennelRoofGeo,
       kennelDoorGeo,
       zzzGeo,
+      kennelFullRingGeo,
+      kennelFullStemGeo,
+      kennelFullDotGeo,
       muzzleGeo,
       flameGeo,
       boopRingGeo,
@@ -830,6 +862,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       kennelRoofMat,
       kennelDoorMat,
       zzzMat,
+      kennelFullRingMat,
+      kennelFullMarkerMat,
       muzzleMat,
       flameMat,
       boopMat,
@@ -1382,9 +1416,10 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       slot.bodyMesh.geometry.setDrawRange(0, 0);
     }
 
-    // --- Cozy 4x4 Sausage Dog Kennels ---
+    // --- Cozy 4x4 Sausage Dog Kennels (scale proportionally with chest fullness) ---
     let kennelCount = 0;
     let zzzCount = 0;
+    let fullBeaconCount = 0;
     const kennels = dogSystem.getKennels();
     for (let ki = 0; ki < kennels.length; ki++) {
       if (kennelCount >= MAX_SAUSAGE_DOG_KENNELS) break;
@@ -1397,36 +1432,76 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
       const kwx = DOG_WORLD_ORIGIN_X + klx;
       const kwz = DOG_WORLD_ORIGIN_Z + klz;
+      const storedTotal = getKennelStoredItemTotal(k.storage);
+      const isFull = isKennelChestFullByCount(storedTotal);
+      const fill01 = Math.max(0, Math.min(1, storedTotal / SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT));
+      const baseScale = computeKennelVisualScale(storedTotal);
+      const pulse = isFull ? 1 + Math.sin(timeSec * 3.8 + k.id * 0.7) * 0.035 : 1;
+      const kScale = baseScale * pulse;
 
-      _dummy.position.set(kwx, 1.4, kwz);
+      _dummy.position.set(kwx, 1.4 * kScale, kwz);
       _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.set(1, 1, 1);
+      _dummy.scale.set(kScale, kScale, kScale);
       _dummy.updateMatrix();
       this.kennelBaseMesh.setMatrixAt(kennelCount, _dummy.matrix);
 
-      _dummy.position.set(kwx, 4.0, kwz);
+      _dummy.position.set(kwx, 4.0 * kScale, kwz);
       _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.set(1, 1, 1);
+      _dummy.scale.set(kScale, kScale, kScale);
       _dummy.updateMatrix();
       this.kennelRoofMesh.setMatrixAt(kennelCount, _dummy.matrix);
+      // Warm terracotta roof (0xb45309) transitions smoothly to gleaming treasure gold (0xfbbf24) as chest fills
+      _color.setRGB(
+        0.706 + fill01 * (0.984 - 0.706),
+        0.325 + fill01 * (0.749 - 0.325),
+        0.035 + fill01 * (0.141 - 0.035)
+      );
+      this.kennelRoofMesh.setColorAt(kennelCount, _color);
 
-      _dummy.position.set(kwx, 0.98, kwz + 3.35);
+      _dummy.position.set(kwx, 0.98 * kScale, kwz + 3.35 * kScale);
       _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.set(1, 1, 1);
+      _dummy.scale.set(kScale, kScale, kScale);
       _dummy.updateMatrix();
       this.kennelDoorMesh.setMatrixAt(kennelCount, _dummy.matrix);
 
       kennelCount++;
 
-      // Sleepy "Zzz" floating puffs when kennel is snoozing or on cooldown
-      if (k.sleeping || k.cooldownSec > 0) {
+      if (isFull) {
+        // Prominent pulsing golden ring + floating "!" beacon indicating kennel chest is full & ready to collect
+        if (fullBeaconCount < MAX_SAUSAGE_DOG_KENNELS) {
+          const ringPulse = 1.0 + Math.sin(timeSec * 4.2 + k.id) * 0.08;
+          _dummy.position.set(kwx, 0.28, kwz);
+          _dummy.rotation.set(0, timeSec * 0.7 + k.id, 0);
+          _dummy.scale.set(baseScale * ringPulse, 1, baseScale * ringPulse);
+          _dummy.updateMatrix();
+          this.kennelFullRingMesh.setMatrixAt(fullBeaconCount, _dummy.matrix);
+
+          const bob = Math.sin(timeSec * 4.5 + k.id * 1.3) * 0.45;
+          const markerBaseY = 5.7 * kScale + bob;
+          const markerScale = Math.max(1.0, baseScale * 0.85);
+          _dummy.position.set(kwx, markerBaseY + 1.45 * markerScale, kwz);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(markerScale, markerScale, markerScale);
+          _dummy.updateMatrix();
+          this.kennelFullMarkerStemMesh.setMatrixAt(fullBeaconCount, _dummy.matrix);
+
+          _dummy.position.set(kwx, markerBaseY, kwz);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(markerScale, markerScale, markerScale);
+          _dummy.updateMatrix();
+          this.kennelFullMarkerDotMesh.setMatrixAt(fullBeaconCount, _dummy.matrix);
+
+          fullBeaconCount++;
+        }
+      } else if (k.sleeping || k.cooldownSec > 0) {
+        // Sleepy "Zzz" floating puffs when non-full kennel is snoozing or on cooldown
         for (let zi = 0; zi < 3; zi++) {
           if (zzzCount >= MAX_ZZZ_INSTANCES) break;
           const phase = (timeSec * 0.75 + zi * 0.33 + k.id * 0.19) % 1;
           const s = 0.45 + phase * 0.55;
           _dummy.position.set(
             kwx + Math.sin(phase * Math.PI * 2) * 0.55,
-            5.2 + phase * 2.4,
+            5.2 * kScale + phase * 2.4,
             kwz + 0.6
           );
           _dummy.rotation.set(0, 0, 0);
@@ -1512,9 +1587,12 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.flushMesh(this.tailMesh, tailCount, true);
 
     this.flushMesh(this.kennelBaseMesh, kennelCount, false);
-    this.flushMesh(this.kennelRoofMesh, kennelCount, false);
+    this.flushMesh(this.kennelRoofMesh, kennelCount, true);
     this.flushMesh(this.kennelDoorMesh, kennelCount, false);
     this.flushMesh(this.kennelZzzMesh, zzzCount, false);
+    this.flushMesh(this.kennelFullRingMesh, fullBeaconCount, false);
+    this.flushMesh(this.kennelFullMarkerStemMesh, fullBeaconCount, false);
+    this.flushMesh(this.kennelFullMarkerDotMesh, fullBeaconCount, false);
 
     this.flushMesh(this.muzzleMesh, muzzleCount, false);
     this.flushMesh(this.flameMesh, flameCount, false);

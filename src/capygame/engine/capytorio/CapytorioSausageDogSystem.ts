@@ -51,14 +51,22 @@ import {
   computeEvolutionFactor,
   computeEvolutionTier,
   computeFactorioAppliedDamage,
+  computeKennelMaxActiveDogs,
+  computeKennelSpawnCooldownSec,
+  computeKennelVisualScale,
   computeNonLethalSegmentOutcome,
   DOG_DIR_DX,
   DOG_DIR_DZ,
   DOG_TILE_SIZE,
   getEvolutionTierStats,
+  getKennelStoredItemTotal,
+  isKennelChestFullByCount,
   isTargetInTurretRangeAndArc,
   NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
   type NonLethalSegmentOutcome,
+  sanitizeSausageDogMaxLength,
+  SAUSAGE_DOG_DEFAULT_MAX_LENGTH,
+  SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT,
   SAUSAGE_DOG_KENNEL_PROTOTYPE,
 } from './CapytorioTurretCombatMath';
 import { CapytorioDogPhysicsBridge } from './CapytorioDogPhysicsBridge';
@@ -97,7 +105,7 @@ let _dogPairBounds = new Float64Array(64 * 4);
 let _dogPairBoundsDirty = new Uint8Array(64);
 let _dogActiveInColPass = new Uint8Array(64);
 let _dogMovedNextPass = new Uint8Array(64);
-const _nodeNearWallScratch = new Uint8Array(24);
+const _nodeNearWallScratch = new Uint8Array(64);
 const SAUSAGE_DOG_TARGET_RESCAN_SEC = 0.22;
 
 function refreshDogPairBounds(dogIdx: number, xs: Float32Array, zs: Float32Array, count: number): void {
@@ -490,6 +498,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private readonly queryDogIdsScratch: number[] = [];
 
   private peacefulMode = false;
+  private maxDogLength = SAUSAGE_DOG_DEFAULT_MAX_LENGTH;
   private autopilotPaused = false;
   private activityScore = 0;
   private evolutionFactor = 0;
@@ -609,11 +618,13 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     if (!this.kennelSpatialGridDirty) return;
     this.kennelSpatialGridDirty = false;
     this.kennelSpatialGrid.clear();
-    const reach = Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D) + 0.5;
+    const baseReach = Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D);
     for (let i = 0; i < this.kennels.length; i++) {
       const k = this.kennels[i];
       const klx = kennelCenterLocal(k.gx);
       const klz = kennelCenterLocal(k.gz);
+      const scale = computeKennelVisualScale(getKennelStoredItemTotal(k.storage));
+      const reach = baseReach * scale + 0.5;
       this.kennelSpatialGrid.insertAabb(i, klx - reach, klz - reach, klx + reach, klz + reach);
     }
   }
@@ -625,7 +636,13 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const pad = SAUSAGE_DOG_HEAD_RADIUS_M + 0.5;
     for (let di = 0; di < this.dogs.length; di++) {
       const dog = this.dogs[di];
-      if (dog.state === 'sleeping' || dog.state === 'underground') continue;
+      if (
+        dog.state === 'sleeping' ||
+        dog.state === 'underground' ||
+        dog.state === 'entering_kennel'
+      ) {
+        continue;
+      }
       const slot = this.dogSlotById.get(dog.id);
       if (slot === undefined) continue;
       const view = this.slotSpineViews[slot];
@@ -672,7 +689,13 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     let bestDistSq = Infinity;
     for (let qi = 0; qi < hitCount; qi++) {
       const dog = this.dogs[this.queryDogIdsScratch[qi]];
-      if (!dog || dog.state === 'sleeping' || dog.state === 'underground' || dog.state === 'retreating') {
+      if (
+        !dog ||
+        dog.state === 'sleeping' ||
+        dog.state === 'underground' ||
+        dog.state === 'retreating' ||
+        dog.state === 'entering_kennel'
+      ) {
         continue;
       }
       if (
@@ -724,6 +747,33 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
   public isPeacefulMode(): boolean {
     return this.peacefulMode;
+  }
+
+  public setMaxDogLength(maxLength: number): void {
+    const next = sanitizeSausageDogMaxLength(maxLength);
+    if (this.maxDogLength === next) return;
+    this.maxDogLength = next;
+    for (let i = 0; i < this.dogs.length; i++) {
+      const dog = this.dogs[i];
+      const clampedNext = Math.max(dog.naturalSegments, Math.min(MAX_SPINE_NODES - 1, next));
+      const requiredForCargo = Math.min(
+        MAX_SPINE_NODES - 1,
+        dog.naturalSegments + dog.stolenItems.length
+      );
+      // Preserve carried items across serialize()/hydrate() and boop shrink while enforcing the new cap.
+      dog.maxSegments = Math.max(clampedNext, requiredForCargo);
+      const maxStolen = Math.max(0, clampedNext - dog.naturalSegments);
+      if (
+        (dog.state === 'raiding' || dog.state === 'snacking') &&
+        dog.stolenItems.length >= maxStolen
+      ) {
+        dog.state = 'retreating';
+      }
+    }
+  }
+
+  public getMaxDogLength(): number {
+    return this.maxDogLength;
   }
 
   public setAutopilotTutorialActive(active: boolean): void {
@@ -793,6 +843,125 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
     }
     return null;
+  }
+
+  public getKennelStoredTotal(kennelId: number): number {
+    const k = this.findKennelById(kennelId);
+    if (!k) return 0;
+    return getKennelStoredItemTotal(k.storage);
+  }
+
+  public isKennelFull(kennelId: number): boolean {
+    const k = this.findKennelById(kennelId);
+    if (!k) return false;
+    return isKennelChestFullByCount(getKennelStoredItemTotal(k.storage));
+  }
+
+  /**
+   * Deposits items into a Kennel chest.
+   * Returning dogs always pass `respectSoftLimit = false` so they can overfill the kennel chest
+   * with no hard limit and zero lost items. Manual/inserter deposits may pass `respectSoftLimit = true`.
+   */
+  public depositItemIntoKennel(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    count: number = 1,
+    respectSoftLimit: boolean = false
+  ): number {
+    if (!itemId || typeof itemId !== 'string') return 0;
+    const safeCount = Number.isFinite(count) ? Math.floor(count) : 0;
+    if (safeCount <= 0) return 0;
+    const k = this.findKennelById(kennelId);
+    if (!k) return 0;
+    if (!k.storage) k.storage = {};
+
+    let move = safeCount;
+    if (respectSoftLimit) {
+      const currentTotal = getKennelStoredItemTotal(k.storage);
+      const room = Math.max(0, SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT - currentTotal);
+      move = Math.min(safeCount, room);
+      if (move <= 0) return 0;
+    }
+
+    k.storage[itemId] = Math.max(0, Math.floor(k.storage[itemId] ?? 0)) + move;
+    this.kennelSpatialGridDirty = true;
+    if (isKennelChestFullByCount(getKennelStoredItemTotal(k.storage))) {
+      k.sleeping = true;
+    }
+    return move;
+  }
+
+  /**
+   * Zero-allocation primitive withdrawal for hot-path inserter grabs.
+   * Returns the exact number of items removed from the Kennel chest.
+   */
+  public takeSingleItemFromKennel(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    maxAmount: number = 1
+  ): number {
+    if (!itemId || typeof itemId !== 'string') return 0;
+    const safeLimit = Number.isFinite(maxAmount) ? Math.floor(maxAmount) : 1;
+    if (safeLimit <= 0) return 0;
+    const k = this.findKennelById(kennelId);
+    if (!k || !k.storage) return 0;
+    const stored = Math.max(0, Math.floor(k.storage[itemId] ?? 0));
+    if (stored <= 0) return 0;
+    const take = Math.min(stored, safeLimit);
+    const remaining = stored - take;
+    if (remaining <= 0) delete k.storage[itemId];
+    else k.storage[itemId] = remaining;
+    this.kennelSpatialGridDirty = true;
+    return take;
+  }
+
+  /**
+   * Withdraws stored items from a Kennel chest (either a specific `itemId` up to `maxAmount`,
+   * or all stored items when `itemId` is omitted).
+   */
+  public withdrawItemFromKennel(
+    kennelId: number,
+    itemId?: CapytorioItemId,
+    maxAmount?: number
+  ): Array<{ item: CapytorioItemId; count: number }> {
+    const k = this.findKennelById(kennelId);
+    if (!k || !k.storage) return [];
+    const out: Array<{ item: CapytorioItemId; count: number }> = [];
+    const safeLimit =
+      typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+        ? Math.max(1, Math.floor(maxAmount))
+        : Infinity;
+
+    if (itemId) {
+      const stored = Math.max(0, Math.floor(k.storage[itemId] ?? 0));
+      if (stored <= 0) return out;
+      const take = Math.min(stored, safeLimit);
+      const remaining = stored - take;
+      if (remaining <= 0) delete k.storage[itemId];
+      else k.storage[itemId] = remaining;
+      out.push({ item: itemId, count: take });
+    } else {
+      let budget = safeLimit;
+      for (const key of Object.keys(k.storage) as CapytorioItemId[]) {
+        if (budget <= 0) break;
+        const stored = Math.max(0, Math.floor(k.storage[key] ?? 0));
+        if (stored <= 0) {
+          delete k.storage[key];
+          continue;
+        }
+        const take = Math.min(stored, budget);
+        const remaining = stored - take;
+        if (remaining <= 0) delete k.storage[key];
+        else k.storage[key] = remaining;
+        out.push({ item: key, count: take });
+        if (Number.isFinite(budget)) budget -= take;
+      }
+    }
+
+    if (out.length > 0) {
+      this.kennelSpatialGridDirty = true;
+    }
+    return out;
   }
 
   public getActiveDogs(): readonly CapytorioSausageDogState[] {
@@ -1021,6 +1190,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         cooldownSec: 0,
         activeDogIds: [],
         sleeping: true,
+        storage: {},
       });
       this.kennelSpatialGridDirty = true;
       added++;
@@ -1085,6 +1255,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       cooldownSec: 0,
       activeDogIds: [],
       sleeping: paused || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD,
+      storage: {},
     });
     this.kennelSpatialGridDirty = true;
     return 1;
@@ -1221,7 +1392,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         k.cooldownSec = Math.max(0, k.cooldownSec - safeDt);
       }
 
-      if (paused) {
+      const storedTotal = getKennelStoredItemTotal(k.storage);
+      const chestFull = isKennelChestFullByCount(storedTotal);
+
+      if (paused || chestFull) {
         k.sleeping = true;
         continue;
       }
@@ -1247,13 +1421,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
 
       k.sleeping = false;
+      const effectiveMaxDogs = computeKennelMaxActiveDogs(tierStats.maxDogsPerKennel, storedTotal);
       if (
-        k.activeDogIds.length < tierStats.maxDogsPerKennel &&
+        k.activeDogIds.length < effectiveMaxDogs &&
         this.dogs.length < MAX_SAUSAGE_DOGS
       ) {
         if (distToHeroTiles <= 260 || distToOriginTiles <= 360) {
+          const kScale = computeKennelVisualScale(storedTotal);
           const spawnGx = Math.round(kennelCenterTile(k.gx));
-          const spawnGz = k.gz + SAUSAGE_DOG_KENNEL_FOOTPRINT;
+          const spawnGz = Math.ceil(
+            kennelCenterTile(k.gz) + (SAUSAGE_DOG_KENNEL_HALF_D * kScale + 1.4) / DOG_TILE_SIZE
+          );
           if (
             this.findNearestValidDryTile(
               spawnGx,
@@ -1268,10 +1446,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             const spawnedDog = this.spawnDogInternal(k.id, lx, lz, yaw);
             if (spawnedDog) {
               k.activeDogIds.push(spawnedDog.id);
-              if (k.activeDogIds.length >= tierStats.maxDogsPerKennel) {
-                k.cooldownSec = Math.max(
-                  12,
-                  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec * (1 - 0.35 * this.evolutionFactor)
+              if (k.activeDogIds.length >= effectiveMaxDogs) {
+                k.cooldownSec = computeKennelSpawnCooldownSec(
+                  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
+                  this.evolutionFactor,
+                  storedTotal
                 );
               }
             }
@@ -1322,6 +1501,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
       if (this.slotClimbCooldown[slot] > 0) {
         this.slotClimbCooldown[slot] = Math.max(0, this.slotClimbCooldown[slot] - safeDt);
+      }
+
+      if (dog.state === 'entering_kennel') {
+        this.stepEnteringKennelDog(dog, di, slot, safeDt, ctx);
+        continue;
       }
 
       if (paused) {
@@ -1561,8 +1745,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     let hitAny = false;
     let lastNx = 0;
     let lastNz = 0;
-    const kennelReach =
-      radius + Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D);
+    const baseDiag = Math.hypot(SAUSAGE_DOG_KENNEL_HALF_W, SAUSAGE_DOG_KENNEL_HALF_D);
     this.ensureKennelSpatialGrid();
     const qPad = radius + 0.5;
     const hitCount = this.kennelSpatialGrid.queryRectInto(
@@ -1577,6 +1760,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       if (!k) continue;
       const klx = kennelCenterLocal(k.gx);
       const klz = kennelCenterLocal(k.gz);
+      const kScale = computeKennelVisualScale(getKennelStoredItemTotal(k.storage));
+      const halfW = SAUSAGE_DOG_KENNEL_HALF_W * kScale;
+      const halfD = SAUSAGE_DOG_KENNEL_HALF_D * kScale;
+      const kennelReach = radius + baseDiag * kScale;
       const kdx = cx - klx;
       const kdz = cz - klz;
       if (kdx >= kennelReach || kdx <= -kennelReach || kdz >= kennelReach || kdz <= -kennelReach) {
@@ -1590,9 +1777,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           klx,
           klz,
           0,
-          SAUSAGE_DOG_KENNEL_HALF_W,
-          SAUSAGE_DOG_KENNEL_HALF_D,
-          SAUSAGE_DOG_KENNEL_CORNER_R,
+          halfW,
+          halfD,
+          SAUSAGE_DOG_KENNEL_CORNER_R * kScale,
           _solidColScratch
         )
       ) {
@@ -1648,7 +1835,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         !dog ||
         dog.state === 'sleeping' ||
         dog.state === 'underground' ||
-        dog.state === 'splitter'
+        dog.state === 'splitter' ||
+        dog.state === 'entering_kennel'
       ) {
         continue;
       }
@@ -1972,7 +2160,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         if (
           dogA.state === 'sleeping' ||
           dogA.state === 'underground' ||
-          dogA.state === 'splitter'
+          dogA.state === 'splitter' ||
+          dogA.state === 'entering_kennel'
         ) {
           continue;
         }
@@ -1990,7 +2179,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           if (
             dogB.state === 'sleeping' ||
             dogB.state === 'underground' ||
-            dogB.state === 'splitter'
+            dogB.state === 'splitter' ||
+            dogB.state === 'entering_kennel'
           ) {
             continue;
           }
@@ -2079,7 +2269,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         if (
           dog.state === 'sleeping' ||
           dog.state === 'underground' ||
-          dog.state === 'splitter'
+          dog.state === 'splitter' ||
+          dog.state === 'entering_kennel'
         ) {
           continue;
         }
@@ -2705,6 +2896,163 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
   }
 
+  private completeKennelDeposit(
+    dog: CapytorioSausageDogState,
+    dogIndex: number,
+    homeKennel: CapytorioSausageDogKennelState,
+    ctx: Pick<CapytorioDogStepContext, 'onDogYip' | 'onKennelItemsChanged'>
+  ): void {
+    let depositedCount = 0;
+    if (dog.stolenItems.length > 0) {
+      if (!homeKennel.storage) homeKennel.storage = {};
+      for (let i = 0; i < dog.stolenItems.length; i++) {
+        const item = dog.stolenItems[i];
+        if (!item) continue;
+        homeKennel.storage[item] = Math.max(0, Math.floor(homeKennel.storage[item] ?? 0)) + 1;
+        depositedCount++;
+      }
+      dog.stolenItems.length = 0;
+      dog.bodySegments = Math.max(1, Math.min(dog.maxSegments, dog.naturalSegments));
+      this.kennelSpatialGridDirty = true;
+    }
+
+    const idx = homeKennel.activeDogIds.indexOf(dog.id);
+    if (idx >= 0) swapPopAt(homeKennel.activeDogIds, idx);
+
+    const nextStoredTotal = getKennelStoredItemTotal(homeKennel.storage);
+    if (isKennelChestFullByCount(nextStoredTotal)) {
+      homeKennel.sleeping = true;
+    } else if (homeKennel.activeDogIds.length === 0) {
+      homeKennel.cooldownSec = Math.max(
+        homeKennel.cooldownSec,
+        computeKennelSpawnCooldownSec(
+          NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
+          this.evolutionFactor,
+          nextStoredTotal
+        ) * 0.45
+      );
+      homeKennel.sleeping = true;
+    }
+
+    if (depositedCount > 0) {
+      ctx.onDogYip?.(kennelCenterLocal(homeKennel.gx), kennelCenterLocal(homeKennel.gz));
+      ctx.onKennelItemsChanged?.(homeKennel.id, homeKennel.gx, homeKennel.gz);
+    }
+
+    this.removeDogAt(dogIndex);
+  }
+
+  private stepEnteringKennelDog(
+    dog: CapytorioSausageDogState,
+    dogIndex: number,
+    slot: number,
+    dt: number,
+    ctx: CapytorioDogStepContext
+  ): boolean {
+    const homeKennel = this.findKennelById(dog.kennelId);
+    const nodeCount = this.getDogNodeCount(dog);
+    if (!homeKennel) {
+      if (dog.stolenItems.length > 0) {
+        this.enforcePostPbdSolidAndWaterPushOut(dog, slot, nodeCount, ctx);
+        this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+      }
+      this.removeDogAt(dogIndex);
+      return true;
+    }
+
+    const view = this.slotSpineViews[slot];
+    view.nodeCount = nodeCount;
+    const klx = kennelCenterLocal(homeKennel.gx);
+    const klz = kennelCenterLocal(homeKennel.gz);
+    const kScale = computeKennelVisualScale(getKennelStoredItemTotal(homeKennel.storage));
+    const halfW = SAUSAGE_DOG_KENNEL_HALF_W * kScale;
+    const halfD = SAUSAGE_DOG_KENNEL_HALF_D * kScale;
+    const doorLx = klx;
+    const doorLz = klz + 3.35 * kScale;
+
+    const tierStats = getEvolutionTierStats(dog.tier);
+    const speed = tierStats.moveSpeed * 1.35 + Math.min(4.0, nodeCount * 0.08);
+    const stepDist = speed * dt;
+    dog.kennelEntryProgress = (dog.kennelEntryProgress ?? 0) + stepDist;
+
+    // Guide head smoothly into the south doorway and straight north inside the kennel
+    if (dog.lz > doorLz - 0.1) {
+      const dx = doorLx - dog.lx;
+      const dz = doorLz - 0.35 - dog.lz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1e-4) {
+        const move = Math.min(stepDist, dist);
+        dog.lx += (dx / dist) * move;
+        dog.lz += (dz / dist) * move;
+        dog.yaw = Math.atan2(dx, dz);
+      } else {
+        dog.lx = doorLx;
+        dog.lz = doorLz - 0.35;
+        dog.yaw = Math.PI;
+      }
+    } else {
+      const alignX = doorLx - dog.lx;
+      const maxLateral = Math.min(Math.abs(alignX), stepDist * 0.6);
+      if (Math.abs(alignX) > 1e-4) {
+        dog.lx += Math.sign(alignX) * maxLateral;
+      }
+      dog.lz -= stepDist;
+      dog.yaw = Math.PI;
+    }
+
+    view.x[0] = dog.lx;
+    view.z[0] = dog.lz;
+    view.yaw[0] = dog.yaw;
+
+    solveBidirectionalSpinePass(
+      view.x,
+      view.z,
+      view.yaw,
+      nodeCount,
+      false,
+      SANE_SEGMENT_SPACING,
+      SANE_HERO_LINK_DIST,
+      SANE_CABOOSE_LINK_DIST,
+      SAUSAGE_DOG_MAX_BEND_RAD,
+      true,
+      SAUSAGE_DOG_ELASTIC_BEND_COMPLIANCE
+    );
+
+    dog.gaitPhase = advanceDisplacementCoupledGaitPhase(
+      dog.gaitPhase,
+      stepDist,
+      dt,
+      _GAIT_OPTS_WALK
+    );
+
+    const totalSpineLen = getCumulativeLinkOffset(nodeCount - 1, nodeCount);
+    const progress = dog.kennelEntryProgress ?? 0;
+    let allInside = true;
+    for (let i = 0; i < nodeCount; i++) {
+      const nx = view.x[i];
+      const nz = view.z[i];
+      const nodeOffset = getCumulativeLinkOffset(i, nodeCount);
+      const insideOrPastDoor =
+        (nz <= doorLz - 0.1 && Math.abs(nx - klx) <= halfW + 1.8) ||
+        (Math.abs(nx - klx) <= halfW + 0.25 && Math.abs(nz - klz) <= halfD + 0.25) ||
+        progress >= nodeOffset + 3.2;
+      if (insideOrPastDoor) {
+        view.y[i] = -1.2;
+      } else {
+        view.y[i] = 0;
+        allInside = false;
+      }
+    }
+    dog.ly = view.y[0];
+
+    if (allInside || progress >= totalSpineLen + 6.0) {
+      this.completeKennelDeposit(dog, dogIndex, homeKennel, ctx);
+      return true;
+    }
+
+    return false;
+  }
+
   private stepSurfaceDog(
     dog: CapytorioSausageDogState,
     dogIndex: number,
@@ -2735,33 +3083,70 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       dog.retreatTimerSec = (dog.retreatTimerSec ?? 0) + dt;
       const homeKennel = this.findKennelById(dog.kennelId);
       if (homeKennel) {
-        targetLx = kennelCenterLocal(homeKennel.gx);
-        targetLz = kennelCenterLocal(homeKennel.gz);
+        const klx = kennelCenterLocal(homeKennel.gx);
+        const klz = kennelCenterLocal(homeKennel.gz);
+        const kScale = computeKennelVisualScale(getKennelStoredItemTotal(homeKennel.storage));
+        const halfW = SAUSAGE_DOG_KENNEL_HALF_W * kScale;
+        const doorLz = klz + 3.35 * kScale;
+
+        const distCenter = Math.hypot(klx - dog.lx, klz - dog.lz);
+        const distDoor = Math.hypot(klx - dog.lx, doorLz + 0.5 - dog.lz);
+        const doorArrivalDist = Math.max(2.4, 1.9 * kScale);
+        const perimeterArrivalDist = Math.max(KENNEL_ARRIVAL_DIST_METERS, halfW + 2.4);
+
+        const arrivedAtDoor = Number.isFinite(distDoor) && distDoor <= doorArrivalDist;
+        const arrivedAtPerimeter =
+          Number.isFinite(distCenter) &&
+          distCenter <= perimeterArrivalDist &&
+          (dog.lz >= doorLz - 1.2 || distCenter <= halfW + 1.0 || (dog.retreatTimerSec ?? 0) >= 6);
+
+        if ((dog.retreatTimerSec ?? 0) >= 90) {
+          // 90s stuck-retreat failsafe: flush items safely to dry ground so zero items are ever lost
+          if (dog.stolenItems.length > 0) {
+            this.enforcePostPbdSolidAndWaterPushOut(dog, slot, this.getDogNodeCount(dog), ctx);
+            this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+          }
+          const idx = homeKennel.activeDogIds.indexOf(dog.id);
+          if (idx >= 0) swapPopAt(homeKennel.activeDogIds, idx);
+          this.removeDogAt(dogIndex);
+          return true;
+        }
+
+        if (arrivedAtDoor || arrivedAtPerimeter) {
+          if (this.slotFarLod[slot] === 1) {
+            // Far off-screen dog completes kennel entry & chest deposit immediately within its LOD stride
+            this.completeKennelDeposit(dog, dogIndex, homeKennel, ctx);
+            return true;
+          }
+          dog.state = 'entering_kennel';
+          dog.kennelEntryProgress = 0;
+          return this.stepEnteringKennelDog(dog, dogIndex, slot, dt, ctx);
+        }
+
+        // Guide retreating dog around the kennel body toward its south-facing doorway
+        if (dog.lz < doorLz + 0.4 && Math.abs(dog.lx - klx) < halfW + 2.2) {
+          const sideSign = dog.lx >= klx ? 1 : -1;
+          targetLx = klx + sideSign * (halfW + 2.6);
+          targetLz = doorLz + 1.8;
+        } else {
+          targetLx = klx;
+          targetLz = doorLz + 0.6;
+        }
       } else {
         targetLx = clampWorldCoord(this.slotHomeLx[slot], dog.lx);
         targetLz = clampWorldCoord(this.slotHomeLz[slot], dog.lz);
-      }
-
-      const distHome = Math.hypot(targetLx - dog.lx, targetLz - dog.lz);
-      if (
-        (Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
-        (dog.retreatTimerSec ?? 0) >= 90
-      ) {
-        if (dog.stolenItems.length > 0) {
-          this.enforcePostPbdSolidAndWaterPushOut(dog, slot, this.getDogNodeCount(dog), ctx);
-          this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+        const distHome = Math.hypot(targetLx - dog.lx, targetLz - dog.lz);
+        if (
+          (Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
+          (dog.retreatTimerSec ?? 0) >= 90
+        ) {
+          if (dog.stolenItems.length > 0) {
+            this.enforcePostPbdSolidAndWaterPushOut(dog, slot, this.getDogNodeCount(dog), ctx);
+            this.flushAllStolenItemsToProtectedRecovery(dog, slot, ctx);
+          }
+          this.removeDogAt(dogIndex);
+          return true;
         }
-        if (homeKennel) {
-          homeKennel.cooldownSec = Math.max(
-            homeKennel.cooldownSec,
-            NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec
-          );
-          homeKennel.sleeping = true;
-          const idx = homeKennel.activeDogIds.indexOf(dog.id);
-          if (idx >= 0) swapPopAt(homeKennel.activeDogIds, idx);
-        }
-        this.removeDogAt(dogIndex);
-        return true;
       }
     } else {
       if (this.slotTargetCooldown[slot] > 0) {
@@ -3208,7 +3593,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
 
       // 3) Belt & ground item snacking -> linear Snake-like PBD spine growth
-      const maxStolen = Math.max(0, dog.maxSegments - dog.naturalSegments);
+      const effectiveMaxSegments = Math.max(
+        dog.naturalSegments,
+        Math.min(dog.maxSegments, this.maxDogLength)
+      );
+      const maxStolen = Math.max(0, effectiveMaxSegments - dog.naturalSegments);
       if (this.slotSnackCooldown[slot] <= 0 && dog.stolenItems.length < maxStolen) {
         const stolen = ctx.tryStealBeltOrSpilledItemAt(headGx, headGz);
         if (stolen) {
@@ -3272,7 +3661,12 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ctx: Pick<CapytorioDogStepContext, 'spawnProtectedRecoveryItem' | 'onDogYip' | 'onDogBoopPop'>
   ): CapytorioDogTurretDamageResult {
     const dog = this.findDogById(dogId);
-    if (!dog || dog.state === 'underground' || dog.state === 'sleeping') {
+    if (
+      !dog ||
+      dog.state === 'underground' ||
+      dog.state === 'sleeping' ||
+      dog.state === 'entering_kennel'
+    ) {
       return {
         hit: false,
         appliedDamage: 0,
@@ -3356,7 +3750,13 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     for (let i = 0; i < this.dogs.length; i++) {
       const dog = this.dogs[i];
-      if (dog.state === 'underground' || dog.state === 'sleeping') continue;
+      if (
+        dog.state === 'underground' ||
+        dog.state === 'sleeping' ||
+        dog.state === 'entering_kennel'
+      ) {
+        continue;
+      }
       const d = this.computeMinDistToDogMeters(dog, heroLx, heroLz);
       if (d > maxMeters) continue;
       const needsBoop = dog.state !== 'retreating' || dog.stolenItems.length > 0;
@@ -3412,6 +3812,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         candidate &&
         candidate.state !== 'underground' &&
         candidate.state !== 'sleeping' &&
+        candidate.state !== 'entering_kennel' &&
         this.computeMinDistToDogMeters(candidate, heroLx, heroLz) <= maxRangeMeters
       ) {
         targetDog = candidate;
@@ -3428,7 +3829,13 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       let bestAnyDist = Infinity;
       for (let i = 0; i < this.dogs.length; i++) {
         const candidate = this.dogs[i];
-        if (candidate.state === 'underground' || candidate.state === 'sleeping') continue;
+        if (
+          candidate.state === 'underground' ||
+          candidate.state === 'sleeping' ||
+          candidate.state === 'entering_kennel'
+        ) {
+          continue;
+        }
         const dist = this.computeMinDistToDogMeters(candidate, heroLx, heroLz);
         if (dist > maxRangeMeters) continue;
         const needsBoop = candidate.state !== 'retreating' || candidate.stolenItems.length > 0;
@@ -3522,15 +3929,27 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   }
 
   public serialize(): CapytorioSausageDogsSerializedData {
-    const kennelsOut: CapytorioSausageDogKennelState[] = this.kennels.map((k) => ({
-      id: k.id,
-      gx: k.gx,
-      gz: k.gz,
-      factionId: k.factionId,
-      cooldownSec: Math.round(k.cooldownSec * 100) / 100,
-      activeDogIds: k.activeDogIds.slice(),
-      sleeping: k.sleeping,
-    }));
+    const kennelsOut: CapytorioSausageDogKennelState[] = this.kennels.map((k) => {
+      const cleanStorage: Partial<Record<CapytorioItemId, number>> = {};
+      if (k.storage) {
+        for (const key in k.storage) {
+          const qty = k.storage[key as CapytorioItemId];
+          if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+            cleanStorage[key as CapytorioItemId] = Math.floor(qty);
+          }
+        }
+      }
+      return {
+        id: k.id,
+        gx: k.gx,
+        gz: k.gz,
+        factionId: k.factionId,
+        cooldownSec: Math.round(k.cooldownSec * 100) / 100,
+        activeDogIds: k.activeDogIds.slice(),
+        sleeping: k.sleeping,
+        storage: cleanStorage,
+      };
+    });
 
     const dogsOut: CapytorioSausageDogState[] = this.dogs.map((d) => {
       const slot = this.dogSlotById.get(d.id);
@@ -3565,6 +3984,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         splitterExitTimerSec: d.splitterExitTimerSec ?? 0,
         nipCooldownSec: d.nipCooldownSec ?? 0,
         retreatTimerSec: d.retreatTimerSec ?? 0,
+        ...(d.kennelEntryProgress && d.kennelEntryProgress > 0
+          ? { kennelEntryProgress: Math.round(d.kennelEntryProgress * 1000) / 1000 }
+          : {}),
       };
     });
 
@@ -3574,6 +3996,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       activityScore: Math.round(this.activityScore * 100) / 100,
       evolutionFactor: Math.round(this.evolutionFactor * 10000) / 10000,
       peacefulMode: this.peacefulMode,
+      maxDogLength: this.maxDogLength,
       totalItemsPopped: this.totalItemsPopped,
       totalDogsShooed: this.totalDogsShooed,
       nextDogId: this.nextDogId,
@@ -3591,6 +4014,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       : computeEvolutionFactor(this.activityScore);
     this.evolutionTier = computeEvolutionTier(this.evolutionFactor);
     this.peacefulMode = Boolean(data.peacefulMode);
+    this.maxDogLength = sanitizeSausageDogMaxLength(data.maxDogLength);
     this.totalItemsPopped = Math.max(0, Math.floor(clampFinite(data.totalItemsPopped ?? 0, 0)));
     this.totalDogsShooed = Math.max(0, Math.floor(clampFinite(data.totalDogsShooed ?? 0, 0)));
 
@@ -3649,6 +4073,20 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             ? raw.activeDogIds.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
             : []
         );
+        const sanitizedStorage: Partial<Record<CapytorioItemId, number>> = {};
+        if (raw.storage && typeof raw.storage === 'object' && !Array.isArray(raw.storage)) {
+          for (const [kItem, kQty] of Object.entries(raw.storage)) {
+            if (
+              typeof kItem === 'string' &&
+              kItem.length > 0 &&
+              typeof kQty === 'number' &&
+              Number.isFinite(kQty) &&
+              kQty >= 1
+            ) {
+              sanitizedStorage[kItem as CapytorioItemId] = Math.floor(kQty);
+            }
+          }
+        }
         this.kennels.push({
           id,
           gx: clampTileCoord(raw.gx, 100),
@@ -3656,7 +4094,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           factionId: typeof raw.factionId === 'string' && raw.factionId ? raw.factionId : 'nauvis-meadow',
           cooldownSec: Math.max(0, clampFinite(raw.cooldownSec, 0)),
           activeDogIds: [],
-          sleeping: Boolean(raw.sleeping),
+          sleeping: Boolean(raw.sleeping) || isKennelChestFullByCount(getKennelStoredItemTotal(sanitizedStorage)),
+          storage: sanitizedStorage,
         });
       }
       if (this.kennels.length > 0) {
@@ -3738,7 +4177,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         );
         const maxSegments = Math.max(
           naturalSegments,
-          Math.min(MAX_SPINE_NODES - 1, Math.floor(clampFinite(raw.maxSegments, tierStats.maxSegments)))
+          Math.min(MAX_SPINE_NODES - 1, Math.floor(clampFinite(raw.maxSegments, this.maxDogLength)))
         );
         const maxStolen = Math.max(0, maxSegments - naturalSegments);
         const filteredStolen: CapytorioItemId[] = Array.isArray(raw.stolenItems)
@@ -3754,6 +4193,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           raw.state === 'underground' ||
           raw.state === 'splitter' ||
           raw.state === 'retreating' ||
+          raw.state === 'entering_kennel' ||
           raw.state === 'sleeping'
             ? raw.state
             : 'raiding';
@@ -3784,7 +4224,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         const safeLx = clampWorldCoord(raw.lx, 0);
         const safeLz = clampWorldCoord(raw.lz, 0);
         const safeLy =
-          validState === 'underground'
+          validState === 'underground' || validState === 'entering_kennel'
             ? Math.max(-2, Math.min(2, clampFinite(raw.ly, -0.9)))
             : 0;
         const safeYaw = normalizeSignedAngle(clampFinite(raw.yaw, 0));
@@ -3823,6 +4263,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           splitterExitTimerSec: 0,
           nipCooldownSec: Math.max(0, clampFinite(raw.nipCooldownSec ?? 0, 0)),
           retreatTimerSec: Math.max(0, clampFinite(raw.retreatTimerSec ?? 0, 0)),
+          kennelEntryProgress: Math.max(0, clampFinite(raw.kennelEntryProgress ?? 0, 0)),
         };
 
         this.dogs.push(dog);
@@ -3937,6 +4378,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.slotWorkerSeeded.fill(0);
     this.slotWorkerDeferredSpine.fill(0);
     this.clearRuntimeEntities();
+    this.maxDogLength = SAUSAGE_DOG_DEFAULT_MAX_LENGTH;
     this.autopilotPaused = false;
     this.scannedChunks.clear();
     this.scannedFactorioChunks.clear();
@@ -3965,8 +4407,23 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     let retreatingDogCount = 0;
     for (let i = 0; i < this.dogs.length; i++) {
       const st = this.dogs[i].state;
-      if (st === 'retreating') retreatingDogCount++;
+      if (st === 'retreating' || st === 'entering_kennel') retreatingDogCount++;
       else if (st !== 'sleeping') raidingDogCount++;
+    }
+    let fullKennelCount = 0;
+    let totalKennelStoredItems = 0;
+    let nearestFullKennelTile: { kennelId: number; gx: number; gz: number; storedTotal: number } | null =
+      null;
+    for (let i = 0; i < this.kennels.length; i++) {
+      const k = this.kennels[i];
+      const storedTotal = getKennelStoredItemTotal(k.storage);
+      totalKennelStoredItems += storedTotal;
+      if (isKennelChestFullByCount(storedTotal)) {
+        fullKennelCount++;
+        if (!nearestFullKennelTile || storedTotal > nearestFullKennelTile.storedTotal) {
+          nearestFullKennelTile = { kennelId: k.id, gx: k.gx, gz: k.gz, storedTotal };
+        }
+      }
     }
     return {
       kennelCount: this.kennels.length,
@@ -3981,6 +4438,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       activityScore: this.activityScore,
       totalItemsPopped: this.totalItemsPopped,
       totalDogsShooed: this.totalDogsShooed,
+      fullKennelCount,
+      totalKennelStoredItems,
+      maxDogLength: this.maxDogLength,
+      nearestFullKennelTile,
     };
   }
 
@@ -4006,7 +4467,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
     for (let i = 0; i < this.dogs.length; i++) {
       const dog = this.dogs[i];
-      if (dog.state === 'sleeping') continue;
+      if (dog.state === 'sleeping' || dog.state === 'entering_kennel') continue;
       // Leave 'underground' dogs in 'underground' so the next ctx-aware step() safely
       // runs ejectDogFromUnderground(dog, slot, ctx, true) with water/solid checks.
       if (dog.state === 'underground') continue;
@@ -4066,6 +4527,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private wakeKennelsIfReady(): void {
     for (let i = 0; i < this.kennels.length; i++) {
       const k = this.kennels[i];
+      if (isKennelChestFullByCount(getKennelStoredItemTotal(k.storage))) {
+        k.sleeping = true;
+        continue;
+      }
       if (k.cooldownSec <= 0 && this.activityScore >= KENNEL_WAKE_ACTIVITY_THRESHOLD) {
         k.sleeping = false;
       }
@@ -4096,6 +4561,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const safeLx = clampWorldCoord(lx, 0);
     const safeLz = clampWorldCoord(lz, 0);
     const safeYaw = normalizeSignedAngle(clampFinite(yaw, 0));
+    const maxSegments = Math.max(stats.naturalSegments, this.maxDogLength);
 
     const dog: CapytorioSausageDogState = {
       id,
@@ -4109,7 +4575,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       yaw: safeYaw,
       gaitPhase: 0,
       naturalSegments: stats.naturalSegments,
-      maxSegments: stats.maxSegments,
+      maxSegments,
       bodySegments: stats.naturalSegments,
       segmentHp: stats.segmentHp,
       damageAccum: 0,

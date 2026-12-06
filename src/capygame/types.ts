@@ -345,6 +345,11 @@ import type {
   GpuVisualFilterPreset,
 } from './engine/gpu/GpuEngineTypes';
 
+export const CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_MIN = 2;
+export const CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_DEFAULT = 24;
+export const CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_MAX = 63;
+export const CAPYTORIO_KENNEL_CHEST_SOFT_LIMIT = 200;
+
 export interface CapyGameSettings {
   advancedMode: boolean;
   cameraFollowBehind: boolean;
@@ -355,6 +360,8 @@ export interface CapyGameSettings {
   capytorioAutoCollectChests: boolean;
   /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and orange-chasing and recalls active pups home (default false). */
   capytorioPeacefulSausageDogs: boolean;
+  /** Maximum body segment length that Capytorio Meadow Sausage Dogs can grow to before returning home (2..63, default 24). */
+  capytorioMaxSausageDogLength: number;
   /** Capytorio dynamic zoom-out Level of Detail preset, FPS governor target, and advanced per-category altitude caps. */
   capytorioLod: CapytorioLodSettings;
   mouselookEnabled: boolean;
@@ -413,6 +420,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   capytorioFreeBuildMode: false,
   capytorioAutoCollectChests: true,
   capytorioPeacefulSausageDogs: false,
+  capytorioMaxSausageDogLength: CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_DEFAULT,
   capytorioLod: { ...DEFAULT_CAPYTORIO_LOD_SETTINGS },
   mouselookEnabled: true,
   mouselookSensitivity: 1.0,

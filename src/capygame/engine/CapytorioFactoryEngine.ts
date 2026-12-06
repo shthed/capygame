@@ -924,6 +924,16 @@ export interface CapytorioTileInspection {
   trainStop?: CapytorioTrainStopState | null;
   railSignal?: CapytorioRailSignalState | null;
   kennel?: CapytorioSausageDogKennelState | null;
+  kennelChest?: {
+    kennelId: number;
+    storedTotal: number;
+    softLimit: number;
+    isFull: boolean;
+    isOverfilled: boolean;
+    fillPct: number;
+    visualScale: number;
+    items: CapytorioTileItemCount[];
+  } | null;
   turret?: CapytorioInspectedTurretSummary | null;
   resource: {
     id: CapytorioItemId;
@@ -1763,6 +1773,16 @@ export class CapytorioFactoryEngine {
   }
   public set peacefulSausageDogs(value: boolean) {
     this.setPeacefulSausageDogs(Boolean(value));
+  }
+  private maxSausageDogLengthValue = 24;
+  private activeInserterDstKennel: CapytorioSausageDogKennelState | null = null;
+  public get maxSausageDogLength(): number {
+    return this.sausageDogSystem?.getMaxDogLength
+      ? this.sausageDogSystem.getMaxDogLength()
+      : this.maxSausageDogLengthValue;
+  }
+  public set maxSausageDogLength(value: number) {
+    this.setMaxSausageDogLength(value);
   }
   public get tutorialSausageDogPause(): boolean {
     return this.sausageDogSystem ? this.sausageDogSystem.isAutopilotTutorialActive() : false;
@@ -2630,6 +2650,9 @@ export class CapytorioFactoryEngine {
       onDogBoopPop: (lx, lz, poppedCount) => {
         this.activeStepCallbacks?.onDogBoopPop?.(lx, lz, poppedCount);
       },
+      onKennelItemsChanged: (_kennelId, gx, gz) => {
+        this.wakeMachinesAroundKennel(gx, gz);
+      },
     };
 
     if (initialState && initialState.version === 7) {
@@ -2683,6 +2706,26 @@ export class CapytorioFactoryEngine {
     const next = Boolean(peaceful);
     this.mapGenConfig = setActiveCapytorioMapGen({ ...this.mapGenConfig, peacefulSausageDogs: next });
     this.sausageDogSystem?.setPeacefulMode(next);
+  }
+
+  public setMaxSausageDogLength(maxLength: number): void {
+    const next =
+      typeof maxLength === 'number' && Number.isFinite(maxLength)
+        ? Math.max(2, Math.min(63, Math.round(maxLength)))
+        : 24;
+    this.maxSausageDogLengthValue = next;
+    this.sausageDogSystem?.setMaxDogLength?.(next);
+  }
+
+  private wakeMachinesAroundKennel(gx: number, gz: number): void {
+    for (let z = gz - 2; z <= gz + 5; z++) {
+      for (let x = gx - 2; x <= gx + 5; x++) {
+        const m = this.getMachineAt(x, z);
+        if (m) {
+          this.wakeMachineAndNeighbors(m);
+        }
+      }
+    }
   }
 
   private readAdjacentCircuitSignalsIntoScratch(
@@ -3155,12 +3198,18 @@ export class CapytorioFactoryEngine {
     if (this.sausageDogSystem && this.stashedSausageDogsData) {
       this.sausageDogSystem.hydrate(this.stashedSausageDogsData);
       this.stashedSausageDogsData = null;
+      if (this.sausageDogSystem.getMaxDogLength) {
+        this.maxSausageDogLengthValue = this.sausageDogSystem.getMaxDogLength();
+      }
     } else if (
       this.sausageDogSystem &&
       this.sausageDogSystem.getKennels().length === 0 &&
       this.sausageDogSystem.getActiveDogs().length === 0
     ) {
       this.syncSausageDogMapGenConfig();
+      this.sausageDogSystem.setMaxDogLength?.(this.maxSausageDogLengthValue);
+    } else if (this.sausageDogSystem) {
+      this.sausageDogSystem.setMaxDogLength?.(this.maxSausageDogLengthValue);
     }
   }
 
@@ -10220,14 +10269,139 @@ export class CapytorioFactoryEngine {
   }
 
   /**
+   * Collects stored items from a Sausage Dog Kennel chest at `(gx, gz)` into the player's pocket.
+   * When `itemId` is omitted, takes all items stored in the kennel chest.
+   */
+  public takeKennelItemsToPocket(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    const ds = this.sausageDogSystem;
+    if (!ds) return 0;
+    const kennel = ds.getKennelAt(gx, gz);
+    if (!kennel) return 0;
+    const withdrawn = ds.withdrawItemFromKennel
+      ? ds.withdrawItemFromKennel(kennel.id, itemId, maxAmount)
+      : (() => {
+          const out: Array<{ item: CapytorioItemId; count: number }> = [];
+          if (!kennel.storage) return out;
+          if (itemId) {
+            const qty = Math.max(0, Math.floor(kennel.storage[itemId] ?? 0));
+            const take = maxAmount ? Math.min(qty, Math.max(1, Math.floor(maxAmount))) : qty;
+            if (take > 0) {
+              if (qty - take <= 0) delete kennel.storage[itemId];
+              else kennel.storage[itemId] = qty - take;
+              out.push({ item: itemId, count: take });
+            }
+          } else {
+            for (const [k, v] of Object.entries(kennel.storage) as Array<[CapytorioItemId, number]>) {
+              if (v > 0) {
+                out.push({ item: k, count: Math.floor(v) });
+                delete kennel.storage[k];
+              }
+            }
+          }
+          return out;
+        })();
+
+    let taken = 0;
+    for (let i = 0; i < withdrawn.length; i++) {
+      const entry = withdrawn[i];
+      if (entry.count > 0) {
+        this.addPocketItem(entry.item, entry.count);
+        taken += entry.count;
+      }
+    }
+    if (taken > 0) {
+      this.wakeMachinesAroundKennel(kennel.gx, kennel.gz);
+      if (this.inspectedTile) {
+        const inspectedKennel = ds.getKennelAt(this.inspectedTile.gx, this.inspectedTile.gz);
+        if (inspectedKennel && inspectedKennel.id === kennel.id) {
+          this.inspectTileAt(this.inspectedTile.gx, this.inspectedTile.gz);
+        }
+      }
+    }
+    return taken;
+  }
+
+  /**
+   * Deposits pocket items into a Sausage Dog Kennel chest at `(gx, gz)`, respecting the kennel
+   * soft item limit for manual player deposits (while returning dogs can always overfill freely).
+   */
+  public depositPocketItemToKennel(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId,
+    maxAmount?: number
+  ): number {
+    const ds = this.sausageDogSystem;
+    if (!ds) return 0;
+    const kennel = ds.getKennelAt(gx, gz);
+    if (!kennel) return 0;
+
+    let deposited = 0;
+    if (itemId) {
+      if (isCapytorioFluidId(itemId)) return 0;
+      const have = this.getPocketItemCount(itemId);
+      const stackSize = getCapytorioItemStackSize(itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.max(1, Math.floor(maxAmount))
+          : stackSize;
+      const candidate = this.freeBuildMode ? requested : Math.min(have, requested);
+      if (candidate <= 0) return 0;
+      const moved = ds.depositItemIntoKennel
+        ? ds.depositItemIntoKennel(kennel.id, itemId, candidate, true)
+        : 0;
+      if (moved > 0) {
+        if (have >= moved) {
+          this.consumePocketItem(itemId, moved);
+        } else if (this.freeBuildMode && have > 0) {
+          this.consumePocketItem(itemId, have);
+        }
+        deposited = moved;
+      }
+    } else {
+      for (const [k, v] of Object.entries(this.pocketItems) as Array<[CapytorioItemId, number]>) {
+        if (v <= 0 || isCapytorioFluidId(k)) continue;
+        const moved = ds.depositItemIntoKennel
+          ? ds.depositItemIntoKennel(kennel.id, k, v, true)
+          : 0;
+        if (moved > 0) {
+          this.consumePocketItem(k, moved);
+          deposited += moved;
+        } else {
+          break;
+        }
+      }
+    }
+    if (deposited > 0) {
+      this.wakeMachinesAroundKennel(kennel.gx, kennel.gz);
+      if (this.inspectedTile) {
+        const inspectedKennel = ds.getKennelAt(this.inspectedTile.gx, this.inspectedTile.gz);
+        if (inspectedKennel && inspectedKennel.id === kennel.id) {
+          this.inspectTileAt(this.inspectedTile.gx, this.inspectedTile.gz);
+        }
+      }
+    }
+    return deposited;
+  }
+
+  /**
    * Collects all output buffer items (or belt items) from a specific inspected machine into pocket.
-   * When invoked on the Landing Pad at (0, 0) with no machine on top, collects from the Landing Pad chest.
+   * When invoked on the Landing Pad at (0, 0) or a Sausage Dog Kennel with no machine on top,
+   * collects from that chest.
    */
   public takeMachineOutputsToPocket(gx: number, gz: number): number {
     const m = this.getMachineAt(gx, gz);
     if (!m) {
       if (this.isLandingPadTile(gx, gz)) {
         return this.takeLandingPadItemsToPocket();
+      }
+      if (this.sausageDogSystem?.getKennelAt(gx, gz)) {
+        return this.takeKennelItemsToPocket(gx, gz);
       }
       return 0;
     }
@@ -10314,12 +10488,41 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    if (
-      total > 0 &&
-      (this.inspectedKey === tileKey(gx, gz) ||
-        (this.inspectedTile?.gx === gx && this.inspectedTile?.gz === gz))
-    ) {
-      this.inspectTileAt(gx, gz);
+    let pickedKennelId = -1;
+    if (!m && total === 0 && this.sausageDogSystem) {
+      const kennel = this.sausageDogSystem.getKennelAt(gx, gz);
+      if (kennel && this.sausageDogSystem.withdrawItemFromKennel) {
+        const withdrawn = this.sausageDogSystem.withdrawItemFromKennel(kennel.id);
+        for (let i = 0; i < withdrawn.length; i++) {
+          const entry = withdrawn[i];
+          if (entry.count > 0) {
+            this.addPocketItem(entry.item, entry.count);
+            counts.set(entry.item, (counts.get(entry.item) ?? 0) + entry.count);
+            total += entry.count;
+            if (!source) source = 'floor';
+          }
+        }
+        if (total > 0) {
+          pickedKennelId = kennel.id;
+          this.wakeMachinesAroundKennel(kennel.gx, kennel.gz);
+        }
+      }
+    }
+
+    if (total > 0) {
+      if (
+        this.inspectedKey === tileKey(gx, gz) ||
+        (this.inspectedTile?.gx === gx && this.inspectedTile?.gz === gz)
+      ) {
+        this.inspectTileAt(gx, gz);
+      } else if (
+        pickedKennelId >= 0 &&
+        this.inspectedTile &&
+        this.sausageDogSystem?.getKennelAt(this.inspectedTile.gx, this.inspectedTile.gz)?.id ===
+          pickedKennelId
+      ) {
+        this.inspectTileAt(this.inspectedTile.gx, this.inspectedTile.gz);
+      }
     }
 
     const items: Array<{ item: CapytorioItemId; count: number }> = [];
@@ -10622,18 +10825,42 @@ export class CapytorioFactoryEngine {
         const wx = capytorioMachineCenterLocalX(m.gx, fp.width);
         const wz = capytorioMachineCenterLocalZ(m.gz, fp.height);
         const extraRadius = (Math.max(fp.width, fp.height) - 1) * CAPYTORIO_TILE_SIZE * 0.5;
-        if (Math.hypot(wx - heroLocalX, wz - heroLocalZ) <= pickupRadiusMeters + extraRadius) {
-          for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
-            if (v > 0) {
-              this.addPocketItem(k, v);
-              collected += v;
-              delete m.outputBuffer[k];
-              this.wakeMachineAndNeighbors(m);
+          if (Math.hypot(wx - heroLocalX, wz - heroLocalZ) <= pickupRadiusMeters + extraRadius) {
+            for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
+              if (v > 0) {
+                this.addPocketItem(k, v);
+                collected += v;
+                delete m.outputBuffer[k];
+                this.wakeMachineAndNeighbors(m);
+              }
+            }
+          }
+        }
+        // Also collect from nearby Sausage Dog Kennel chests when walking right up to them
+        const ds = this.sausageDogSystem;
+        if (ds) {
+          const kennels = ds.getKennels();
+          for (let ki = 0; ki < kennels.length; ki++) {
+            const k = kennels[ki];
+            if (!k.storage) continue;
+            let kTotal = 0;
+            for (const key in k.storage) {
+              const q = k.storage[key as CapytorioItemId];
+              if (typeof q === 'number' && q > 0) kTotal += Math.floor(q);
+            }
+            if (kTotal <= 0) continue;
+            const klx = (k.gx + 1.5) * CAPYTORIO_TILE_SIZE;
+            const klz = (k.gz + 1.5) * CAPYTORIO_TILE_SIZE;
+            const fill01 = Math.min(1, kTotal / 200);
+            const overfillBonus = Math.min(0.2, Math.max(0, (kTotal - 200) / 200) * 0.15);
+            const kScale = 1.0 + fill01 * 0.55 + overfillBonus;
+            const extraRadius = 3.4 * kScale + 1.2;
+            if (Math.hypot(klx - heroLocalX, klz - heroLocalZ) <= pickupRadiusMeters + extraRadius) {
+              collected += this.takeKennelItemsToPocket(k.gx, k.gz);
             }
           }
         }
       }
-    }
     const radiusSq = pickupRadiusMeters * pickupRadiusMeters;
     const orangeWalkPickupRadius = Math.min(pickupRadiusMeters, 1.95);
     const orangeRadiusSq = orangeWalkPickupRadius * orangeWalkPickupRadius;
@@ -13159,7 +13386,18 @@ export class CapytorioFactoryEngine {
           hasRailTrains && !dstTarget && !dstIsLandingPad && !dstCargoWagon
             ? this.railNetwork!.findParkedLocomotiveAt(dstGx, dstGz, this.dstLocoScratch)
             : null;
-        const hasValidDst = Boolean(dstTarget || dstIsLandingPad || dstCargoWagon || dstLoco);
+        const srcKennel =
+          !srcM && !srcIsLandingPad && !srcCargoWagon && this.sausageDogSystem
+            ? this.sausageDogSystem.getKennelAt(srcGx, srcGz)
+            : null;
+        const dstKennel =
+          !dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && this.sausageDogSystem
+            ? this.sausageDogSystem.getKennelAt(dstGx, dstGz)
+            : null;
+        this.activeInserterDstKennel = dstKennel;
+        const hasValidDst = Boolean(
+          dstTarget || dstIsLandingPad || dstCargoWagon || dstLoco || dstKennel
+        );
         const effectiveStack = this.getEffectiveInserterStack(m);
         const swingSpeed = 2.05 * mTierMult * mPower;
         const reachSpeed = 4.6 * mTierMult * mPower;
@@ -13280,6 +13518,31 @@ export class CapytorioFactoryEngine {
                 const cand = k as CapytorioItemId;
                 if (
                   (this.landingPadStorage[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz
+                  )
+                ) {
+                  m.targetBeltUid = undefined;
+                  m.pickupLane = 0;
+                  m.pickupLocalX = 0;
+                  m.pickupLocalZ = defaultReachDist;
+                  m.inserterPhase = 'reaching';
+                  m.armExtend = 0.05;
+                  break;
+                }
+              }
+            } else if (srcKennel && srcKennel.storage) {
+              for (const k in srcKennel.storage) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (srcKennel.storage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
                   this.canInserterAcceptTargetItem(
                     dstTarget,
@@ -13530,6 +13793,36 @@ export class CapytorioFactoryEngine {
                   break;
                 }
               }
+            } else if (srcKennel && srcKennel.storage) {
+              m.pickupLocalX = 0;
+              m.pickupLocalZ = defaultReachDist;
+              for (const k in srcKennel.storage) {
+                const cand = k as CapytorioItemId;
+                if (
+                  (srcKennel.storage[cand] ?? 0) > 0 &&
+                  this.doesInserterAllowItem(m, cand) &&
+                  this.canInserterAcceptTargetItem(
+                    dstTarget,
+                    dstIsLandingPad,
+                    dstCargoWagon,
+                    dstLoco,
+                    cand,
+                    dropFromGx,
+                    dropFromGz
+                  )
+                ) {
+                  targetReady = true;
+                  if (shouldGrabNow) {
+                    const takenCount =
+                      this.sausageDogSystem?.takeSingleItemFromKennel?.(srcKennel.id, cand, 1) ?? 0;
+                    if (takenCount > 0) {
+                      grabbedItem = cand;
+                      this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
+                    }
+                  }
+                  break;
+                }
+              }
             } else if (this.spilledItems.length > 0) {
               const targetSpillUid = m.targetBeltUid !== undefined && m.targetBeltUid < 0 ? -m.targetBeltUid : -1;
               const srcCenterX = srcGx * CAPYTORIO_TILE_SIZE;
@@ -13693,8 +13986,18 @@ export class CapytorioFactoryEngine {
                           m.holdingItem,
                           1
                         ) > 0
-                      : false;
+                      : dstKennel
+                        ? (this.sausageDogSystem?.depositItemIntoKennel?.(
+                            dstKennel.id,
+                            m.holdingItem,
+                            1,
+                            true
+                          ) ?? 0) > 0
+                        : false;
               if (delivered) {
+                if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
+                  this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
+                }
                 if (isBeltStackDrop && beltStackDropCount > 1) {
                   let extraConsumed = beltStackDropCount - 1;
                   if (beltStackFromBelt && srcM) {
@@ -13824,6 +14127,7 @@ export class CapytorioFactoryEngine {
             m.inserterPhase = 'idle_pickup';
           }
         }
+        this.activeInserterDstKennel = null;
       } else if (isCapytorioGateVariant(m.variantItemId)) {
         // Gate auto-open for Capybara hero, friendly vehicles, and trains — NEVER for Sausage Dogs!
         const gateLx = m.gx * CAPYTORIO_TILE_SIZE;
@@ -14175,6 +14479,9 @@ export class CapytorioFactoryEngine {
       return this.railNetwork
         ? this.railNetwork.canLocomotiveAcceptFuel(dstLoco.trainId, dstLoco.carId, item)
         : false;
+    }
+    if (this.activeInserterDstKennel && this.sausageDogSystem) {
+      return !this.sausageDogSystem.isKennelFull?.(this.activeInserterDstKennel.id);
     }
     return false;
   }
@@ -15627,13 +15934,57 @@ export class CapytorioFactoryEngine {
       electricNetworkSnapshot = this.getElectricNetworkSnapshot(1);
     }
 
+    let kennelChestDetail: CapytorioTileInspection['kennelChest'] = null;
+    if (inspectedKennel) {
+      const kennelItems: CapytorioTileItemCount[] = [];
+      let kennelTotal = 0;
+      if (inspectedKennel.storage) {
+        for (const [itemKey, qty] of Object.entries(inspectedKennel.storage) as Array<
+          [CapytorioItemId, number]
+        >) {
+          if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+            const clean = Math.floor(qty);
+            kennelItems.push({ item: itemKey, count: clean });
+            kennelTotal += clean;
+          }
+        }
+      }
+      kennelItems.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
+      const softLimit = 200;
+      const isFull = kennelTotal >= softLimit;
+      const isOverfilled = kennelTotal > softLimit;
+      const fill01 = Math.min(1, kennelTotal / softLimit);
+      const overfillBonus = Math.min(0.2, Math.max(0, (kennelTotal - softLimit) / softLimit) * 0.15);
+      const visualScale = 1.0 + fill01 * 0.55 + overfillBonus;
+      kennelChestDetail = {
+        kennelId: inspectedKennel.id,
+        storedTotal: kennelTotal,
+        softLimit,
+        isFull,
+        isOverfilled,
+        fillPct: Math.round((kennelTotal / softLimit) * 100),
+        visualScale,
+        items: kennelItems,
+      };
+    }
+
     if (inspectedKennel && primaryKind === 'terrain') {
       primaryKind = 'kennel';
       title = 'Sausage Dog Kennel';
-      subtitle = inspectedKennel.sleeping
-        ? 'Cozy 4×4 Meadow Kennel · Sleeping'
-        : `Cozy 4×4 Meadow Kennel · ${inspectedKennel.activeDogIds.length} active pup${inspectedKennel.activeDogIds.length === 1 ? '' : 's'}`;
-      actionHint = 'Permanent cozy shelter — dogs retreat here to nap on cooldown';
+      const kStored = kennelChestDetail?.storedTotal ?? 0;
+      const kSoft = kennelChestDetail?.softLimit ?? 200;
+      if (kennelChestDetail?.isFull) {
+        subtitle = `Kennel Chest FULL (${kStored}/${kSoft}) · Spawning paused`;
+        actionHint = 'Chest full — collect your items or attach an Inserter to empty this Kennel';
+      } else {
+        subtitle = inspectedKennel.sleeping
+          ? `Cozy 4×4 Kennel · Sleeping · Chest ${kStored}/${kSoft}`
+          : `Cozy 4×4 Kennel · ${inspectedKennel.activeDogIds.length} active pup${inspectedKennel.activeDogIds.length === 1 ? '' : 's'} · Chest ${kStored}/${kSoft}`;
+        actionHint =
+          kStored > 0
+            ? 'Kennel acts as a chest — click items, press [E], walk up, or place an Inserter to collect'
+            : 'Returning Sausage Dogs enter inside and stash items in this Kennel chest';
+      }
     }
 
     return {
@@ -15649,6 +16000,7 @@ export class CapytorioFactoryEngine {
       trainStop: inspectedTrainStop,
       railSignal: inspectedRailSignal,
       kennel: inspectedKennel,
+      kennelChest: kennelChestDetail,
       turret: inspectedTurret,
       resource: resourceDetail,
       tree: treeDetail,

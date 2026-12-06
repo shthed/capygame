@@ -20,6 +20,7 @@ export type CapytorioSausageDogBehaviorState =
   | 'underground'
   | 'splitter'
   | 'retreating'
+  | 'entering_kennel'
   | 'sleeping';
 
 export type CapytorioDamageType = 'physical' | 'laser' | 'fire' | 'electric' | 'explosion';
@@ -46,6 +47,8 @@ export interface CapytorioSausageDogKennelState {
   cooldownSec: number;
   activeDogIds: number[];
   sleeping: boolean;
+  /** Stored items deposited by returning Sausage Dogs (acts as a soft-limited chest with no hard overfill cap). */
+  storage?: Partial<Record<CapytorioItemId, number>>;
 }
 
 export interface CapytorioSausageDogState {
@@ -69,11 +72,12 @@ export interface CapytorioSausageDogState {
   stolenItems: CapytorioItemId[];
   // Optional compact spine snapshot (serialized as flat [x0,z0,x1,z1,...])
   spineCoords?: number[];
-  // Active tunnel/splitter/nip timers
+  // Active tunnel/splitter/nip/kennel-entry timers
   undergroundTransit?: CapytorioSausageDogUndergroundTransitState | null;
   splitterExitTimerSec?: number;
   nipCooldownSec?: number;
   retreatTimerSec?: number;
+  kennelEntryProgress?: number;
   electricSlowSec?: number;
   walkDir?: 1 | -1;
 }
@@ -84,6 +88,7 @@ export interface CapytorioSausageDogsSerializedData {
   activityScore: number;
   evolutionFactor: number;
   peacefulMode: boolean;
+  maxDogLength?: number;
   totalItemsPopped?: number;
   totalDogsShooed?: number;
   nextDogId?: number;
@@ -190,6 +195,7 @@ export interface CapytorioDogStepContext {
   onDogYip?: (lx: number, lz: number) => void;
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+  onKennelItemsChanged?: (kennelId: number, gx: number, gz: number) => void;
 }
 
 export interface CapytorioDogBoopResult {
@@ -220,6 +226,14 @@ export interface CapytorioSausageDogSnapshot {
   activityScore: number;
   totalItemsPopped: number;
   totalDogsShooed: number;
+  /** Number of wild kennels whose chest has reached or exceeded the soft item limit. */
+  fullKennelCount?: number;
+  /** Total items currently stored across all kennel chests on this surface. */
+  totalKennelStoredItems?: number;
+  /** Configured maximum sausage dog body segment length (2..63). */
+  maxDogLength?: number;
+  /** Tile coordinates of the first full kennel (for HUD jump/inspection convenience). */
+  nearestFullKennelTile?: { kennelId: number; gx: number; gz: number; storedTotal: number } | null;
 }
 
 export type CapytorioDogVfxKind = 'muzzle' | 'laser' | 'flame' | 'boop';
@@ -271,6 +285,8 @@ export interface CapytorioSausageDogSystemHandle {
   ): number;
   setPeacefulMode(peaceful: boolean): void;
   isPeacefulMode(): boolean;
+  setMaxDogLength?(maxLength: number): void;
+  getMaxDogLength?(): number;
   setAutopilotTutorialActive(active: boolean): void;
   isAutopilotTutorialActive(): boolean;
   setMapGenConfig(
@@ -280,6 +296,25 @@ export interface CapytorioSausageDogSystemHandle {
     peaceful: boolean
   ): void;
   getKennelAt(gx: number, gz: number): CapytorioSausageDogKennelState | null;
+  getKennelStoredTotal?(kennelId: number): number;
+  isKennelFull?(kennelId: number): boolean;
+  depositItemIntoKennel?(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    count?: number,
+    respectSoftLimit?: boolean
+  ): number;
+  withdrawItemFromKennel?(
+    kennelId: number,
+    itemId?: CapytorioItemId,
+    maxAmount?: number
+  ): Array<{ item: CapytorioItemId; count: number }>;
+  /** Zero-allocation primitive withdrawal for hot-path inserter grabs. */
+  takeSingleItemFromKennel?(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number;
   getActiveDogs(): readonly CapytorioSausageDogState[];
   /** Surface dogs currently in the far distance-LOD band (diagnostics only). */
   getFarLodDogCount?(): number;

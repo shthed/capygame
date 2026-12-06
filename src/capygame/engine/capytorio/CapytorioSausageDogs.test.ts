@@ -17,6 +17,8 @@ import {
   computeEvolutionFactor,
   computeEvolutionTier,
   computeFactorioAppliedDamage,
+  computeKennelMaxActiveDogs,
+  computeKennelVisualScale,
   computeLaserTurretPowerKw,
   computeNonLethalSegmentOutcome,
   DOG_TILE_SIZE,
@@ -26,9 +28,18 @@ import {
   evaluateGateShouldOpen,
   getEvolutionTierStats,
   getGunAmmoRawDamage,
+  getKennelStoredItemTotal,
+  isKennelChestFullByCount,
   isTargetInTurretRangeAndArc,
   NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  sanitizeSausageDogMaxLength,
+  SAUSAGE_DOG_DEFAULT_MAX_LENGTH,
+  SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT,
+  SAUSAGE_DOG_MAX_MAX_LENGTH,
+  SAUSAGE_DOG_MIN_MAX_LENGTH,
 } from './CapytorioTurretCombatMath';
+import { ProgressionService } from '../../services/ProgressionService';
+import { DEFAULT_CAPY_SETTINGS } from '../../types';
 import {
   CapytorioSausageDogSystem,
   computeSausageDogSpineNodeCount,
@@ -1279,27 +1290,33 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
 
   const recoveredA: CapytorioItemId[] = [];
   let boopPopCallsA = 0;
-  sysA.step(
-    0.1,
-    createBaseStepContext({
-      spawnProtectedRecoveryItem: (item) => {
-        recoveredA.push(item);
-        return true;
-      },
-      onDogBoopPop: () => {
-        boopPopCallsA++;
-      },
-    })
-  );
+  const ctxA = createBaseStepContext({
+    spawnProtectedRecoveryItem: (item) => {
+      recoveredA.push(item);
+      return true;
+    },
+    onDogBoopPop: () => {
+      boopPopCallsA++;
+    },
+  });
+  for (let i = 0; i < 40 && sysA.getActiveDogs().length > 0; i++) {
+    sysA.step(0.1, ctxA);
+  }
 
   assert.equal(sysA.getActiveDogs().length, 0, 'both retreating dogs must despawn cleanly');
+  // Dog 1 enters its Kennel and puts all 3 carried items into the Kennel chest (no ground spill)
+  const kennel1 = sysA.getKennels()[0];
+  assert.equal(kennel1.storage?.iron_plate, 1);
+  assert.equal(kennel1.storage?.copper_plate, 1);
+  assert.equal(kennel1.storage?.steel_plate, 1);
+  // Dog 2 hits 90s stuck-retreat failsafe far away and flushes 2 items cleanly to dry recovery
   assert.deepEqual(
     recoveredA.slice().sort(),
-    ['coal', 'copper_plate', 'electronic_circuit', 'iron_plate', 'steel_plate'],
-    '100% of stolen items must be recovered on Kennel arrival and 90s timeout'
+    ['coal', 'electronic_circuit'],
+    '90s timeout dog must flush 100% of stolen items to dry recovery'
   );
-  assert.equal(sysA.getSnapshot().totalItemsPopped, 5);
-  assert.ok(boopPopCallsA >= 2);
+  assert.equal(sysA.getSnapshot().totalItemsPopped, 2);
+  assert.ok(boopPopCallsA >= 1);
 
   // Subtest B: Live Peaceful & Autopilot recall flush items immediately with zero double-drop on despawn
   const sysB = new CapytorioSausageDogSystem();
@@ -2610,7 +2627,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
     assert.equal(new Set(activeIds).size, activeIds.length, 'all spawned dog IDs after 1e30 hydrate must be strictly unique');
   }
 
-  // Subtest F: Immediate Kennel arrival flush without spineCoords next to water enforces dry recovery coordinates
+  // Subtest F: Retreat 90s timeout flush without spineCoords next to water enforces dry recovery coordinates
   {
     const sys = new CapytorioSausageDogSystem();
     sys.farLodEnabled = false; // single-step arrival flush; distance LOD is covered by test 28
@@ -2649,6 +2666,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
           segmentHp: 35,
           damageAccum: 0,
           stolenItems: ['iron_plate', 'copper_plate', 'coal', 'stone'],
+          retreatTimerSec: 89.99,
         },
       ],
       activityScore: 50,
@@ -3945,7 +3963,7 @@ test('28. Distance LOD: far dogs step on a stride but keep moving and jamming be
   hysSys.step(1 / 60, createBaseStepContext());
   assert.equal(hysSys.getFarLodDogCount(), 0, '45 tiles returns to full-rate stepping');
 
-  // e) A far retreating dog that reaches its Kennel still despawns (and flushes items) within one LOD stride.
+  // e) A far retreating dog that reaches its Kennel still despawns (and deposits items into Kennel chest) within one LOD stride.
   const arriveSys = new CapytorioSausageDogSystem();
   arriveSys.hydrate({
     kennels: [
@@ -3972,7 +3990,8 @@ test('28. Distance LOD: far dogs step on a stride but keep moving and jamming be
   });
   for (let i = 0; i < 4 && arriveSys.getActiveDogs().length > 0; i++) arriveSys.step(1 / 60, arriveCtx);
   assert.equal(arriveSys.getActiveDogs().length, 0, 'far retreating dog must despawn within one stride');
-  assert.deepEqual(recovered, ['iron_plate']);
+  assert.deepEqual(recovered, [], 'kennel arrival deposits into Kennel chest rather than spilling on ground');
+  assert.equal(arriveSys.getKennels()[0].storage?.iron_plate, 1);
 });
 
 test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel separation', () => {
@@ -4191,5 +4210,450 @@ test('CapytorioDogPhysicsKernel: exact PBD spine parity with QuadrupedGaitSolver
   bridge.invalidateGeneration();
   bridge.dispose();
 });
+
+test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap enforcement, 63-segment growth & serialization', () => {
+  // 1. Default & sanitization bounds (2..63, default 24)
+  assert.equal(DEFAULT_CAPY_SETTINGS.capytorioMaxSausageDogLength, SAUSAGE_DOG_DEFAULT_MAX_LENGTH);
+  assert.equal(sanitizeSausageDogMaxLength(undefined), 24);
+  assert.equal(sanitizeSausageDogMaxLength(NaN), 24);
+  assert.equal(sanitizeSausageDogMaxLength(-5), SAUSAGE_DOG_MIN_MAX_LENGTH);
+  assert.equal(sanitizeSausageDogMaxLength(1), SAUSAGE_DOG_MIN_MAX_LENGTH);
+  assert.equal(sanitizeSausageDogMaxLength(200), SAUSAGE_DOG_MAX_MAX_LENGTH);
+  assert.equal(sanitizeSausageDogMaxLength(12.6), 13);
+
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioMaxSausageDogLength: 8 })
+      .capytorioMaxSausageDogLength,
+    8
+  );
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioMaxSausageDogLength: 999 })
+      .capytorioMaxSausageDogLength,
+    63
+  );
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioMaxSausageDogLength: 0 })
+      .capytorioMaxSausageDogLength,
+    2
+  );
+  assert.equal(
+    ProgressionService.sanitizeGameSettings({ capytorioMaxSausageDogLength: Number.NaN })
+      .capytorioMaxSausageDogLength,
+    24
+  );
+
+  // 2. Setting maxDogLength = 4 caps newly spawned dogs to 4 segments (3 carried items)
+  //    and immediately sends already-full active dogs retreating home without dropping items
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.setMaxDogLength(4);
+  assert.equal(sys.getMaxDogLength(), 4);
+  assert.equal(sys.getSnapshot().maxDogLength, 4);
+
+  sys.hydrate({
+    kennels: [
+      { id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false, storage: {} },
+    ],
+    dogs: [
+      {
+        id: 1,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 0,
+        ly: 0,
+        lz: 0,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 6,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 40,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+    maxDogLength: 24,
+  });
+
+  // Lower limit live to 4 while dog 1 is carrying 5 items -> retreats home with all 5 items intact
+  sys.setMaxDogLength(4);
+  const dog1 = sys.getActiveDogs()[0];
+  assert.equal(dog1.maxSegments, 6, 'maxSegments preserves room for already-carried items across save/reload');
+  assert.equal(dog1.state, 'retreating', 'already-over-cap dog must retreat home immediately');
+  assert.equal(dog1.stolenItems.length, 5, 'lowering max length must not delete already-carried items');
+
+  // Newly spawned raid dog inherits maxDogLength = 4
+  const spawned = sys.spawnTestRaid(10, 10, { isTileWater: () => false, isTileSolidForDogs: () => false });
+  assert.ok(spawned >= 1);
+  const newDog = sys.getActiveDogs().find((d) => d.id !== 1)!;
+  assert.equal(newDog.maxSegments, 4);
+
+  // Serialize/hydrate preserves maxDogLength, kennel chest storage, AND all 5 carried items on over-cap dog
+  sys.depositItemIntoKennel(1, 'copper_plate', 17, false);
+  const saved = sys.serialize();
+  assert.equal(saved.maxDogLength, 4);
+  assert.equal(saved.kennels[0].storage?.copper_plate, 17);
+
+  const sys2 = new CapytorioSausageDogSystem();
+  sys2.hydrate(saved);
+  assert.equal(sys2.getMaxDogLength(), 4);
+  assert.equal(sys2.getKennelStoredTotal(1), 17);
+  const reloadedDog1 = sys2.getActiveDogs().find((d) => d.id === 1)!;
+  assert.equal(reloadedDog1.stolenItems.length, 5, 'serialize/hydrate must preserve all 5 carried items after live cap reduction');
+  assert.equal(reloadedDog1.state, 'retreating');
+  assert.equal(sys2.takeSingleItemFromKennel(1, 'copper_plate', 2), 2);
+  assert.equal(sys2.getKennelStoredTotal(1), 15);
+
+  // 3. Max length 63 supports 62 carried items / 64 spine nodes without NaN or OOB
+  sys2.setMaxDogLength(63);
+  const megaItems: CapytorioItemId[] = [];
+  for (let i = 0; i < 62; i++) megaItems.push('iron_plate');
+  sys2.hydrate({
+    kennels: [{ id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false }],
+    dogs: [
+      {
+        id: 1,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'behemoth',
+        state: 'raiding',
+        lx: 20,
+        ly: 0,
+        lz: 20,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 63,
+        bodySegments: 63,
+        segmentHp: 110,
+        damageAccum: 0,
+        stolenItems: megaItems,
+      },
+    ],
+    activityScore: 200,
+    evolutionFactor: 1,
+    peacefulMode: false,
+    maxDogLength: 63,
+  });
+  sys2.farLodEnabled = false;
+  for (let step = 0; step < 8; step++) {
+    sys2.step(1 / 60, createBaseStepContext());
+  }
+  const megaView = sys2.getDogSpineViews(1)!;
+  assert.equal(megaView.nodeCount, MAX_SPINE_NODES);
+  for (let n = 0; n < megaView.nodeCount; n++) {
+    assert.ok(Number.isFinite(megaView.x[n]) && Number.isFinite(megaView.z[n]), `node ${n} must be finite`);
+  }
+  sys.dispose();
+  sys2.dispose();
+});
+
+test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pickup/inserters, proportional scaling, fuller spawn ramp, soft limit overfill & renderer full beacon', () => {
+  // 1. Pure math: proportional scaling, fuller spawn ramp, and soft-limit stop
+  assert.equal(computeKennelVisualScale(0), 1.0);
+  const sHalf = computeKennelVisualScale(Math.floor(SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT * 0.5));
+  const sFull = computeKennelVisualScale(SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT);
+  const sOver = computeKennelVisualScale(SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT * 2);
+  assert.ok(sHalf > 1.0 && sFull > sHalf && sOver > sFull && sOver <= 1.751);
+
+  assert.equal(computeKennelMaxActiveDogs(1, 0), 1);
+  assert.equal(computeKennelMaxActiveDogs(1, 60), 2);
+  assert.equal(computeKennelMaxActiveDogs(1, 110), 3);
+  assert.equal(computeKennelMaxActiveDogs(1, 175), 4);
+  assert.equal(computeKennelMaxActiveDogs(1, SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT), 0);
+  assert.equal(computeKennelMaxActiveDogs(3, SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT + 50), 0);
+  assert.equal(isKennelChestFullByCount(SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT - 1), false);
+  assert.equal(isKennelChestFullByCount(SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT), true);
+
+  // 2. Full dog approaches kennel doorway, enters into the kennel (submerging head -> tail),
+  //    disappears inside, and puts all carried items into the kennel chest
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  const kGx = 100;
+  const kGz = 0;
+  const klx = kennelCenterLocal(kGx);
+  const klz = kennelCenterLocal(kGz);
+  sys.hydrate({
+    kennels: [
+      {
+        id: 1,
+        gx: kGx,
+        gz: kGz,
+        factionId: 'nauvis-meadow',
+        cooldownSec: 0,
+        activeDogIds: [1],
+        sleeping: false,
+        storage: {},
+      },
+    ],
+    dogs: [
+      {
+        id: 1,
+        kennelId: 1,
+        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'retreating',
+        lx: klx,
+        ly: 0,
+        lz: klz + 4.8, // Directly in front of the south kennel doorway
+        yaw: Math.PI,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 6,
+        bodySegments: 6,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'copper_plate', 'coal', 'stone'],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  let sawEnteringState = false;
+  let sawProgressiveSubmersion = false;
+  let kennelChangedCount = 0;
+  const spilledOnArrival: CapytorioItemId[] = [];
+  const stepCtx = createBaseStepContext({
+    heroLx: klx,
+    heroLz: klz + 15,
+    spawnProtectedRecoveryItem: (item) => {
+      spilledOnArrival.push(item);
+      return true;
+    },
+    onKennelItemsChanged: () => {
+      kennelChangedCount++;
+    },
+  });
+
+  const renderer = new CapytorioSausageDogRenderer();
+  const writer: CapytorioSharedItemPoolWriter = {
+    pushItemInstance: () => {},
+  };
+
+  for (let tick = 0; tick < 120 && sys.getActiveDogs().length > 0; tick++) {
+    sys.step(0.05, stepCtx);
+    renderer.sync(sys, writer, klx, klz, 0.05, tick * 0.05, true, 50);
+    const active = sys.getActiveDogs();
+    if (active.length === 1 && active[0].state === 'entering_kennel') {
+      sawEnteringState = true;
+      const view = sys.getDogSpineViews(1)!;
+      if (view.y[0] <= -0.35 && view.y[view.nodeCount - 1] > -0.35) {
+        sawProgressiveSubmersion = true;
+      }
+    }
+  }
+
+  assert.equal(sawEnteringState, true, 'returning dog must transition into entering_kennel state');
+  assert.equal(
+    sawProgressiveSubmersion,
+    true,
+    'head must disappear inside the kennel doorway before the tail finishes entering'
+  );
+  assert.equal(sys.getActiveDogs().length, 0, 'dog must disappear inside kennel upon completion');
+  assert.deepEqual(spilledOnArrival, [], 'entering kennel must not spill carried items on ground');
+  assert.equal(kennelChangedCount, 1, 'onKennelItemsChanged must fire on kennel chest deposit');
+  assert.equal(sys.getKennelStoredTotal(1), 5);
+  assert.equal(sys.getKennels()[0].storage?.iron_plate, 2);
+  assert.equal(sys.getKennels()[0].storage?.copper_plate, 1);
+  assert.equal(sys.getKennels()[0].storage?.coal, 1);
+  assert.equal(sys.getKennels()[0].storage?.stone, 1);
+
+  // 3. Fuller kennel spawns more dogs than an empty kennel until reaching soft limit,
+  //    then stops spawning new dogs while returning dogs STILL overfill past soft limit (no hard cap!)
+  const rampSys = new CapytorioSausageDogSystem();
+  rampSys.farLodEnabled = false;
+  rampSys.setMapGenConfig(1337, 1.0, 0, false);
+  rampSys.hydrate({
+    kennels: [
+      {
+        id: 1,
+        gx: 100,
+        gz: 0,
+        factionId: 'nauvis-meadow',
+        cooldownSec: 0,
+        activeDogIds: [],
+        sleeping: false,
+        storage: { iron_plate: 160 }, // 80% full -> base 1 + 3 bonus = 4 dogs!
+      },
+    ],
+    dogs: [],
+    activityScore: 100,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+  const rampCtx = createBaseStepContext({
+    heroLx: kennelCenterLocal(100),
+    heroLz: kennelCenterLocal(0) + 12,
+    factoryActivityScore: 100,
+  });
+  for (let i = 0; i < 6; i++) {
+    rampSys.step(0.1, rampCtx);
+  }
+  assert.equal(
+    rampSys.getKennels()[0].activeDogIds.length,
+    4,
+    '80%-full kennel at small tier must spawn 4 dogs (1 base + 3 fullness bonus)'
+  );
+
+  // Bring kennel to exact soft limit (200) while 1 retreating dog is still carrying 15 items
+  rampSys.depositItemIntoKennel(1, 'iron_plate', 40, false);
+  assert.equal(rampSys.getKennelStoredTotal(1), SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT);
+  assert.equal(rampSys.isKennelFull(1), true);
+  assert.equal(rampSys.getSnapshot().fullKennelCount, 1);
+
+  // Returning dog enters full kennel and overfills it to 215 (NO hard limit!)
+  const returningDog = rampSys.getActiveDogs()[0];
+  for (let i = 0; i < 15; i++) returningDog.stolenItems.push('copper_plate');
+  returningDog.bodySegments = 16;
+  returningDog.state = 'retreating';
+  returningDog.lx = kennelCenterLocal(100);
+  returningDog.lz = kennelCenterLocal(0) + 6.5;
+
+  // Despawn other active dogs cleanly by retreating empty, then step
+  const otherDogs = rampSys.getActiveDogs().slice(1);
+  for (const od of otherDogs) {
+    od.state = 'retreating';
+    od.lx = kennelCenterLocal(100);
+    od.lz = kennelCenterLocal(0) + 6.5;
+  }
+  for (let i = 0; i < 200 && rampSys.getActiveDogs().length > 0; i++) {
+    rampSys.step(0.05, rampCtx);
+  }
+  assert.equal(rampSys.getActiveDogs().length, 0);
+  assert.equal(
+    rampSys.getKennelStoredTotal(1),
+    SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT + 15,
+    'returning dog must overfill full kennel chest past soft limit with zero hard cap'
+  );
+
+  // Full kennel MUST NOT spawn any new dogs even with cooldown=0 and high activity
+  rampSys.getKennels()[0].cooldownSec = 0;
+  for (let i = 0; i < 10; i++) {
+    rampSys.step(0.2, rampCtx);
+  }
+  assert.equal(rampSys.getActiveDogs().length, 0, 'full kennel must stop spawning dogs');
+  assert.equal(rampSys.getSnapshot().fullKennelCount, 1);
+
+  // Renderer displays pulsing full-kennel visual beacon (ring + stem + dot) and suppresses Zzz
+  renderer.sync(rampSys, writer, kennelCenterLocal(100), kennelCenterLocal(0), 0.05, 1.5, true, 50);
+  const fullRingMesh = renderer.root.getObjectByName('SausageDogKennelFullRings') as THREE.InstancedMesh;
+  const fullStemMesh = renderer.root.getObjectByName('SausageDogKennelFullStems') as THREE.InstancedMesh;
+  const fullDotMesh = renderer.root.getObjectByName('SausageDogKennelFullDots') as THREE.InstancedMesh;
+  const zzzMesh = renderer.root.getObjectByName('SausageDogKennelZzz') as THREE.InstancedMesh;
+  assert.equal(fullRingMesh.count, 1, 'full kennel must display pulsing golden ground ring');
+  assert.equal(fullStemMesh.count, 1, 'full kennel must display floating exclamation stem');
+  assert.equal(fullDotMesh.count, 1, 'full kennel must display floating exclamation dot');
+  assert.equal(zzzMesh.count, 0, 'full kennel should display full beacon instead of sleepy Zzz');
+
+  // Withdrawing items below soft limit clears full state and resumes spawning
+  const withdrawn = rampSys.withdrawItemFromKennel(1, 'iron_plate', 200);
+  assert.equal(withdrawn[0]?.count, 200);
+  assert.equal(rampSys.getKennelStoredTotal(1), 15);
+  assert.equal(rampSys.isKennelFull(1), false);
+  rampSys.getKennels()[0].cooldownSec = 0;
+  rampSys.step(0.1, rampCtx);
+  assert.ok(rampSys.getActiveDogs().length >= 1, 'emptied kennel must resume spawning dogs');
+
+  // 4. Full CapytorioFactoryEngine integration: inspectTileAt, manual withdraw/deposit,
+  //    auto-pickup when walking up, and Inserter extraction from a wild Kennel chest
+  const engine = new CapytorioFactoryEngine();
+  const engDogs = new CapytorioSausageDogSystem();
+  engDogs.farLodEnabled = false;
+  engDogs.hydrate({
+    kennels: [
+      {
+        id: 1,
+        gx: 20,
+        gz: 20,
+        factionId: 'nauvis-meadow',
+        cooldownSec: 100,
+        activeDogIds: [],
+        sleeping: true,
+        storage: { iron_plate: 205, copper_plate: 10 },
+      },
+    ],
+    dogs: [],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: true,
+  });
+  engine.attachSausageDogModule(engDogs);
+
+  // Inspecting any tile of the 4x4 kennel exposes full kennelChest details
+  const inspected = engine.inspectTileAt(21, 21);
+  assert.equal(inspected.primaryKind, 'kennel');
+  assert.ok(inspected.kennelChest);
+  assert.equal(inspected.kennelChest!.storedTotal, 215);
+  assert.equal(inspected.kennelChest!.softLimit, SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT);
+  assert.equal(inspected.kennelChest!.isFull, true);
+  assert.equal(inspected.kennelChest!.isOverfilled, true);
+  assert.ok(inspected.kennelChest!.visualScale > 1.5);
+  assert.equal(inspected.kennelChest!.items[0].item, 'iron_plate');
+  assert.equal(inspected.kennelChest!.items[0].count, 205);
+
+  // Manual withdraw of a single item type moves it to player pocket
+  const pocketCopperBefore = engine.getPocketItemCount('copper_plate');
+  const tookCopper = engine.takeKennelItemsToPocket(20, 20, 'copper_plate');
+  assert.equal(tookCopper, 10);
+  assert.equal(engine.getPocketItemCount('copper_plate'), pocketCopperBefore + 10);
+  assert.equal(getKennelStoredItemTotal(engDogs.getKennels()[0].storage), 205);
+
+  // Inserter pointing away from kennel (at (19, 21) facing West -> src=(20,21) kennel, dst=(18,21) wooden_chest)
+  // extracts items directly from the kennel chest into the player chest!
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 18, 19, 0);
+  engine.placeMachine('solar_panel', 15, 19, 0);
+  engine.placeMachine('wooden_chest', 18, 21, 0);
+  engine.placeMachine('fast_inserter', 19, 21, 3); // dir 3 = West (-X): pulls from +X (20,21), drops to -X (18,21)
+  engine.solarOutput01 = 1.0;
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+  }
+  const dstChest = engine.getMachineAt(18, 21)!;
+  const extractedByInserter = dstChest.outputBuffer.iron_plate ?? 0;
+  assert.ok(
+    extractedByInserter >= 1,
+    `Inserter adjacent to Kennel must pull items out of Kennel chest, got ${extractedByInserter}`
+  );
+
+  // Walking near kennel with includeChests=false does NOT auto-collect; with includeChests=true DOES auto-collect
+  const remainingBeforeWalk = engDogs.getKennelStoredTotal(1);
+  assert.ok(remainingBeforeWalk > 0);
+  const noAuto = engine.collectFromNearbyChestsAndOutputs(
+    kennelCenterLocal(20),
+    kennelCenterLocal(20) + 6,
+    3.8,
+    false
+  );
+  assert.equal(noAuto, 0);
+  assert.equal(engDogs.getKennelStoredTotal(1), remainingBeforeWalk);
+
+  const autoCollected = engine.collectFromNearbyChestsAndOutputs(
+    kennelCenterLocal(20),
+    kennelCenterLocal(20) + 6,
+    3.8,
+    true
+  );
+  assert.equal(autoCollected, remainingBeforeWalk);
+  assert.equal(engDogs.getKennelStoredTotal(1), 0);
+
+  // Manual deposit into kennel respects soft limit
+  const deposited = engine.depositPocketItemToKennel(20, 20, 'iron_plate', 50);
+  assert.equal(deposited, 50);
+  assert.equal(engDogs.getKennelStoredTotal(1), 50);
+
+  renderer.dispose();
+  sys.dispose();
+  rampSys.dispose();
+  engDogs.dispose();
+});
+
 
 

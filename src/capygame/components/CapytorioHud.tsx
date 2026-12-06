@@ -236,6 +236,8 @@ export interface CapytorioHudProps {
   onTakeOutputs: (gx: number, gz: number) => void;
   onTakeLandingPadItems?: (itemId?: CapytorioItemId) => void;
   onDepositLandingPadItems?: (itemId?: CapytorioItemId) => void;
+  onTakeKennelItems?: (gx: number, gz: number, itemId?: CapytorioItemId) => void;
+  onDepositKennelItems?: (gx: number, gz: number, itemId?: CapytorioItemId) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
   onFlipDir?: () => void;
   onFlipMachineAt?: (gx: number, gz: number) => void;
@@ -543,6 +545,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onTakeOutputs,
   onTakeLandingPadItems,
   onDepositLandingPadItems,
+  onTakeKennelItems,
+  onDepositKennelItems,
   onRotateMachineAt,
   onFlipDir,
   onFlipMachineAt,
@@ -3342,22 +3346,101 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Cozy Permanent Sausage Dog Kennel */}
+                    {/* Cozy Permanent Sausage Dog Kennel Chest */}
                     {inspectedTile.kennel && (
-                      <div className="space-y-1 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[#f4b054] font-semibold">
-                            {inspectedTile.kennel.sleeping ? 'Cozy Sleeping Kennel' : 'Active Kennel'}
+                      <div
+                        data-testid="capytorio-kennel-chest"
+                        className="space-y-2 border-t border-[#2b2e35] pt-2 font-mono text-[10px]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`font-semibold ${
+                              inspectedTile.kennelChest?.isFull
+                                ? 'text-[#fbbf24]'
+                                : 'text-[#f4b054]'
+                            }`}
+                          >
+                            {inspectedTile.kennelChest?.isFull
+                              ? 'Kennel Chest FULL — Collect Items!'
+                              : inspectedTile.kennel.sleeping
+                                ? 'Cozy Sleeping Kennel'
+                                : 'Active Kennel'}
                           </span>
-                          <span className="text-[#7dd3fc]">
-                            {inspectedTile.kennel.activeDogIds.length} active pup
-                            {inspectedTile.kennel.activeDogIds.length === 1 ? '' : 's'}
+                          <span className="text-[#7dd3fc] tabular-nums">
+                            {inspectedTile.kennelChest?.isFull
+                              ? 'Spawning paused (full)'
+                              : `${inspectedTile.kennel.activeDogIds.length} active pup${inspectedTile.kennel.activeDogIds.length === 1 ? '' : 's'}`}
                           </span>
                         </div>
-                        <div className="text-[#9aa0ac]">
-                          Permanent cozy den (non-lethal). Cooldown:{' '}
-                          {Math.ceil(inspectedTile.kennel.cooldownSec)}s
-                        </div>
+                        {inspectedTile.kennelChest && (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] tabular-nums">
+                              <span
+                                className={
+                                  inspectedTile.kennelChest.isFull
+                                    ? 'text-[#fde047] font-bold'
+                                    : 'text-[#7ce680] font-bold'
+                                }
+                              >
+                                Chest: {inspectedTile.kennelChest.storedTotal} /{' '}
+                                {inspectedTile.kennelChest.softLimit}
+                                {inspectedTile.kennelChest.isOverfilled ? ' (Overfilled)' : ''}
+                              </span>
+                              <span className="text-[#9aa0ac]">
+                                Size: {Math.round(inspectedTile.kennelChest.visualScale * 100)}%
+                                {!inspectedTile.kennelChest.isFull &&
+                                  ` · Cooldown: ${Math.ceil(inspectedTile.kennel.cooldownSec)}s`}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-[2px] bg-[#161920] overflow-hidden border border-[#2b2e35]">
+                              <div
+                                className={`h-full transition-all ${
+                                  inspectedTile.kennelChest.isFull
+                                    ? 'bg-[#fbbf24]'
+                                    : 'bg-[#7ce680]'
+                                }`}
+                                style={{
+                                  width: `${Math.min(100, inspectedTile.kennelChest.fillPct)}%`,
+                                }}
+                              />
+                            </div>
+                            {inspectedTile.kennelChest.items.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {inspectedTile.kennelChest.items.map((entry) => {
+                                  const meta = getCapytorioItemMeta(entry.item);
+                                  const shape =
+                                    meta.shape ??
+                                    resolveCapytorioItemShape(meta.id, meta.category);
+                                  return (
+                                    <CapytorioSlotTile
+                                      key={entry.item}
+                                      compact
+                                      label={meta.shortName}
+                                      title={`Click to take ${entry.count} ${meta.name} from Kennel chest`}
+                                      count={entry.count}
+                                      itemShape={shape}
+                                      color={meta.cssColor}
+                                      onClick={() =>
+                                        onTakeKennelItems
+                                          ? onTakeKennelItems(
+                                              inspectedTile.gx,
+                                              inspectedTile.gz,
+                                              entry.item
+                                            )
+                                          : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
+                                      }
+                                    />
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <p className="text-[10px] text-[#8e95a2]">
+                                Kennel chest is empty. Returning Sausage Dogs enter inside and stash
+                                carried items here.
+                              </p>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
 
@@ -3452,6 +3535,37 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       />
                     )}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {inspectedTile.kennel &&
+                        inspectedTile.kennelChest &&
+                        inspectedTile.kennelChest.storedTotal > 0 && (
+                          <button
+                            type="button"
+                            data-testid="capytorio-kennel-take-all-btn"
+                            onClick={() =>
+                              onTakeKennelItems
+                                ? onTakeKennelItems(inspectedTile.gx, inspectedTile.gz)
+                                : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
+                            }
+                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                          >
+                            Take All ({inspectedTile.kennelChest.storedTotal})
+                          </button>
+                        )}
+                      {inspectedTile.kennel &&
+                        inspectedTile.kennelChest &&
+                        !inspectedTile.kennelChest.isFull &&
+                        onDepositKennelItems && (
+                          <button
+                            type="button"
+                            data-testid="capytorio-kennel-deposit-btn"
+                            onClick={() =>
+                              onDepositKennelItems(inspectedTile.gx, inspectedTile.gz)
+                            }
+                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                          >
+                            Store Pocket Items
+                          </button>
+                        )}
                       {inspectedTile.landingPad && inspectedTile.landingPad.storedTotal > 0 && (
                         <button
                           type="button"
@@ -3905,6 +4019,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           />
         </Suspense>
       )}
+
+      {/* FULL KENNEL CHEST ALERT PILL (Visual indicator to go collect stashed items) */}
+      {(snap.sausageDogs?.fullKennelCount ?? 0) > 0 &&
+        snap.sausageDogs?.nearestFullKennelTile &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
+          <div className="fixed top-[calc(58px+var(--sat))] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="capytorio-full-kennel-alert"
+              onClick={() => {
+                const target = snap.sausageDogs?.nearestFullKennelTile;
+                if (!target) return;
+                onInspectTileAt(target.gx, target.gz);
+                setDrawerTab('inspect');
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-950/90 hover:bg-amber-900/95 border border-amber-400/70 text-amber-200 shadow-lg text-[11px] font-mono font-semibold cursor-pointer transition-colors"
+            >
+              <span className="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+              <span>
+                {snap.sausageDogs.fullKennelCount === 1
+                  ? `Kennel Chest Full (${snap.sausageDogs.nearestFullKennelTile.storedTotal} items at ${snap.sausageDogs.nearestFullKennelTile.gx}, ${snap.sausageDogs.nearestFullKennelTile.gz}) — Collect Items`
+                  : `${snap.sausageDogs.fullKennelCount} Kennel Chests Full (${snap.sausageDogs.totalKennelStoredItems ?? 0} items) — Collect Items`}
+              </span>
+            </button>
+          </div>
+        )}
 
       {/* BOTTOM-LEFT REAL-TIME HAND-CRAFTING QUEUE STRIP (Factorio style, click to cancel & refund) */}
       {snap.craftingQueue.length > 0 && (
