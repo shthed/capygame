@@ -14,6 +14,13 @@ export interface KeyboardGuardInput extends FocusEnvironmentState {
 
 export interface BackgroundSuspendInput {
   isManuallyPaused: boolean;
+  /**
+   * When true (Capytorio interactive simulation pause), manual pause freezes factory
+   * simulation without suspending the foreground render loop so players can still look
+   * around, inspect, and build. Tab-hidden deep sleep and unfocused-iframe soft pause
+   * remain active.
+   */
+  allowInteractivePause?: boolean;
   isDocumentHidden: boolean;
   isEmbeddedIframe: boolean;
   isWindowFocused: boolean;
@@ -162,7 +169,10 @@ export type BackgroundSuspendMode = 'none' | 'soft' | 'deep';
  * - 'none': Active foreground gameplay.
  */
 export function resolveSuspensionMode(input: BackgroundSuspendInput): BackgroundSuspendMode {
-  if (input.isManuallyPaused || input.isDocumentHidden) {
+  if (input.isDocumentHidden) {
+    return 'deep';
+  }
+  if (input.isManuallyPaused && !input.allowInteractivePause) {
     return 'deep';
   }
   if (input.isEmbeddedIframe && !input.isWindowFocused && input.firstFrameRendered) {

@@ -3837,7 +3837,9 @@ export class CapytorioPlayController {
     const moved = this.host.capytorioEngine.insertPocketInputsForMachine(gx, gz, batches);
     if (moved > 0) {
       AudioService.playCapytorioPickup();
-      this.host.capytorioEngine.step(0.05, this.host.capytorioStepCallbacks);
+      if (!this.host.isCapytorioSimulationPaused?.()) {
+        this.host.capytorioEngine.step(0.05, this.host.capytorioStepCallbacks);
+      }
       this.host.markCapytorioDirty();
       this.host.emitTelemetry();
     }
@@ -4190,11 +4192,12 @@ export class CapytorioPlayController {
       capySwimSpeedMult *
       equipmentWalkMult;
 
+    const simPaused = Boolean(this.host.isCapytorioSimulationPaused?.());
     const tutorialRunner = this.host.capytorioStarterTutorial;
     const tutorialStatus = tutorialRunner ? tutorialRunner.getStatus() : 'idle';
-    const tutorialActive = tutorialRunner !== null && tutorialStatus === 'running';
+    const tutorialActive = !simPaused && tutorialRunner !== null && tutorialStatus === 'running';
     const tutorialDistancePaused =
-      tutorialRunner !== null && tutorialStatus === 'paused_by_distance';
+      !simPaused && tutorialRunner !== null && tutorialStatus === 'paused_by_distance';
     const tutorialInteractive = tutorialActive || tutorialDistancePaused;
     const tutorialSimSpeed = tutorialActive ? tutorialRunner.getSpeed() : 1;
 
@@ -4250,32 +4253,36 @@ export class CapytorioPlayController {
       this.boopHoldTimerSec = 0;
       this.host.heroCapy.visible = false;
       this.host.capytorioEngine.setVehicleDriveInput(
-        this.host.moveInput.x,
-        this.host.moveInput.z,
-        this.vehicleFireHeld
+        simPaused ? 0 : this.host.moveInput.x,
+        simPaused ? 0 : this.host.moveInput.z,
+        simPaused ? false : this.vehicleFireHeld
       );
     } else if (isDrivingTrain && embarkedTrainBeforeStep && this.host.capytorioEngine?.railNetwork) {
       this.boopHeld = false;
       this.boopHoldTimerSec = 0;
       this.host.heroCapy.visible = false;
       this.host.capytorioEngine.setVehicleDriveInput(0, 0, false);
-      // W/S (moveInput.z) drives manual throttle; A/D (moveInput.x) picks left/right junction branch
-      const rawThrottle = -this.host.moveInput.z;
-      const throttle = Math.abs(rawThrottle) > 0.08 ? Math.max(-1, Math.min(1, rawThrottle)) : 0;
-      const steerBias: -1 | 0 | 1 =
-        this.host.moveInput.x < -0.25
-          ? -1
-          : this.host.moveInput.x > 0.25
-            ? 1
-            : this.manualTrainTouchSteerBias;
-      if (embarkedTrainBeforeStep.mode !== 'manual') {
-        this.host.capytorioEngine.railNetwork.setTrainMode(embarkedTrainBeforeStep.id, 'manual');
+      if (simPaused) {
+        this.host.capytorioEngine.railNetwork.setTrainManualThrottle(embarkedTrainBeforeStep.id, 0);
+      } else {
+        // W/S (moveInput.z) drives manual throttle; A/D (moveInput.x) picks left/right junction branch
+        const rawThrottle = -this.host.moveInput.z;
+        const throttle = Math.abs(rawThrottle) > 0.08 ? Math.max(-1, Math.min(1, rawThrottle)) : 0;
+        const steerBias: -1 | 0 | 1 =
+          this.host.moveInput.x < -0.25
+            ? -1
+            : this.host.moveInput.x > 0.25
+              ? 1
+              : this.manualTrainTouchSteerBias;
+        if (embarkedTrainBeforeStep.mode !== 'manual') {
+          this.host.capytorioEngine.railNetwork.setTrainMode(embarkedTrainBeforeStep.id, 'manual');
+        }
+        this.host.capytorioEngine.railNetwork.setTrainManualThrottle(embarkedTrainBeforeStep.id, throttle);
+        this.host.capytorioEngine.railNetwork.setTrainManualSteerBias(embarkedTrainBeforeStep.id, steerBias);
       }
-      this.host.capytorioEngine.railNetwork.setTrainManualThrottle(embarkedTrainBeforeStep.id, throttle);
-      this.host.capytorioEngine.railNetwork.setTrainManualSteerBias(embarkedTrainBeforeStep.id, steerBias);
     } else if (this.host.capytorioEngine) {
       this.host.capytorioEngine.setVehicleDriveInput(0, 0, false);
-      if (this.boopHeld) {
+      if (this.boopHeld && !simPaused) {
         this.boopHoldTimerSec -= dt;
         if (this.boopHoldTimerSec <= 0) {
           this.boopShooNearestDog();
@@ -4541,6 +4548,9 @@ export class CapytorioPlayController {
 
     let inserterPickupHandledMovement = false;
     if (this.host.heroInserterPickup.active) {
+      if (simPaused) {
+        inserterPickupHandledMovement = this.host.heroInserterPickup.holdingHero;
+      } else {
       const inserterStillValid = Boolean(
         this.host.capytorioEngine &&
           this.host.ufoFlightState.phase === 'parked_on_ground' &&
@@ -4646,12 +4656,14 @@ export class CapytorioPlayController {
         this.host.animateCapyLegs(this.host.heroCapy, dt, 15, 1, 0, false, true);
         inserterPickupHandledMovement = true;
       }
+      }
     } else if (this.host.capytorioEngine?.heroPlayfulInserterPose.active) {
       this.host.capytorioEngine.heroPlayfulInserterPose.active = false;
       this.host.capytorioEngine.heroPlayfulInserterPose.inserterId = -1;
     }
 
     if (this.host.heroTunnelTransit.active) {
+      if (!simPaused) {
       const exitM = this.host.capytorioEngine?.getMachineAt(
         this.host.heroTunnelTransit.exitGx,
         this.host.heroTunnelTransit.exitGz
@@ -4718,6 +4730,7 @@ export class CapytorioPlayController {
           }
         }
       }
+      }
     } else if (!inserterPickupHandledMovement && !isDrivingAny && !this.remoteViewActive) {
       if (
         this.host.ufoFlightState.phase === 'parked_on_ground' &&
@@ -4731,7 +4744,10 @@ export class CapytorioPlayController {
       const heroWalkVx = (this.host.heroLocalPos.x - prevLx) * invDt;
       const heroWalkVz = (this.host.heroLocalPos.z - prevLz) * invDt;
       if (this.host.capytorioEngine) {
-        if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune()) {
+        if (simPaused) {
+          _beltVelScratch[0] = 0;
+          _beltVelScratch[1] = 0;
+        } else if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune()) {
           _beltVelScratch[0] = 0;
           _beltVelScratch[1] = 0;
         } else {
@@ -4796,6 +4812,7 @@ export class CapytorioPlayController {
 
       // 1. Underground belt tunnel transit: riding onto an entry tunnel glides smoothly underground at exact item speed
       if (
+        !simPaused &&
         this.host.capytorioEngine &&
         !tutorialActive &&
         this.host.ufoFlightState.phase === 'parked_on_ground' &&
@@ -4860,6 +4877,7 @@ export class CapytorioPlayController {
         this.host.heroLocalPos.z - prevLz
       );
       const heroStandingIdle =
+        !simPaused &&
         Boolean(this.host.capytorioEngine) &&
         !tutorialActive &&
         this.host.ufoFlightState.phase === 'parked_on_ground' &&
@@ -5183,7 +5201,7 @@ export class CapytorioPlayController {
     );
     this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;
     const heroPhysicallyPresent = !this.isHeroHiddenByRemoteView();
-    if (heroPhysicallyPresent) {
+    if (heroPhysicallyPresent && !simPaused) {
       this.host.capytorioEngine.nudgeFallenTreesFromHero(
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z,
@@ -5223,20 +5241,22 @@ export class CapytorioPlayController {
         this.host.ufoFlightState.site.padZ - CAPYTORIO_WORLD_ORIGIN_Z
       ) <= 4.5;
     profSubEnd('capy_hero_camera');
-    if (this.host.capytorioUniverse) {
-      // Decoupled fixed-60-UPS time-budgeted simulation (smoothly lowers UPS under heavy load to protect 60 FPS)
-      this.host.capytorioUniverse.upsScheduler.setDisplayFpsTarget(
-        this.host.performanceLog.getEffectiveTargetFps()
-      );
-      this.host.capytorioUniverse.stepFixedUps(
-        dt,
-        activeTutorialSimSpeed,
-        this.host.capytorioStepCallbacks
-      );
-    } else {
-      profSubStart('capy_sim_active');
-      this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
-      profSubEnd('capy_sim_active');
+    if (!simPaused) {
+      if (this.host.capytorioUniverse) {
+        // Decoupled fixed-60-UPS time-budgeted simulation (smoothly lowers UPS under heavy load to protect 60 FPS)
+        this.host.capytorioUniverse.upsScheduler.setDisplayFpsTarget(
+          this.host.performanceLog.getEffectiveTargetFps()
+        );
+        this.host.capytorioUniverse.stepFixedUps(
+          dt,
+          activeTutorialSimSpeed,
+          this.host.capytorioStepCallbacks
+        );
+      } else {
+        profSubStart('capy_sim_active');
+        this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
+        profSubEnd('capy_sim_active');
+      }
     }
     {
       const topoRev = this.host.capytorioEngine.topologyRevision;
@@ -5296,13 +5316,20 @@ export class CapytorioPlayController {
       this.host.heroCapy.position.x = zone.x + this.host.heroLocalPos.x;
       this.host.heroCapy.position.z = zone.z + this.host.heroLocalPos.z;
     }
-    this.host.noteCapytorioSimulationStepped(dt);
+    if (!simPaused) {
+      this.host.noteCapytorioSimulationStepped(dt);
+      this.host.advanceCapytorioSimRenderTime?.(dt);
+    }
     profSubEnd('capy_hero_camera');
     const activeAltitudeRadius =
       this.host.getCapytorioCameraMode() === 'oblique'
         ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
         : 26;
-    const capyElapsedSec = this.host.worldEnv?.elapsedSeconds ?? performance.now() * 0.001;
+    const simAnimDt = simPaused ? 0 : dt;
+    const capyElapsedSec =
+      typeof this.host.getCapytorioSimRenderTimeSec === 'function'
+        ? this.host.getCapytorioSimRenderTimeSec()
+        : (this.host.worldEnv?.elapsedSeconds ?? performance.now() * 0.001);
     profSubStart('capy_render_sync');
     const renderCamLocalX = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const renderCamLocalZ = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
@@ -5315,7 +5342,7 @@ export class CapytorioPlayController {
       this.host.capytorioEngine,
       zone.x + renderCamLocalX,
       zone.z + renderCamLocalZ,
-      dt,
+      simAnimDt,
       capyElapsedSec,
       true,
       activeAltitudeRadius,
@@ -5351,7 +5378,10 @@ export class CapytorioPlayController {
       AudioService.updateCapytorioAmbient(
         this.host.capytorioEngine.machines.size,
         this.host.capytorioEngine.powerEfficiency,
-        this.host.currentMode === 'capytorio' && !this.host.seamlessZoomActive && activeAltitudeRadius <= 120
+        !simPaused &&
+          this.host.currentMode === 'capytorio' &&
+          !this.host.seamlessZoomActive &&
+          activeAltitudeRadius <= 120
       );
     }
 

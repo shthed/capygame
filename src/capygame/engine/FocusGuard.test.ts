@@ -293,3 +293,43 @@ test('shouldExecutePointerReleaseAction only fires click/tap actions on pointeru
   assert.equal(shouldExecutePointerReleaseAction('lostpointercapture'), false);
 });
 
+test('resolveSuspensionMode keeps foreground render loop active for Capytorio interactive pause while preserving hidden-tab deep sleep and iframe soft pause', () => {
+  // Manual pause in Capytorio while tab is visible and focused -> 'none' (live camera/inspect/build)
+  assert.equal(
+    resolveSuspensionMode({
+      isManuallyPaused: true,
+      allowInteractivePause: true,
+      isDocumentHidden: false,
+      isEmbeddedIframe: false,
+      isWindowFocused: true,
+      firstFrameRendered: true,
+    }),
+    'none'
+  );
+  // Manual pause in Capytorio when tab becomes hidden -> still 'deep' hibernation
+  assert.equal(
+    resolveSuspensionMode({
+      isManuallyPaused: true,
+      allowInteractivePause: true,
+      isDocumentHidden: true,
+      isEmbeddedIframe: false,
+      isWindowFocused: false,
+      firstFrameRendered: true,
+    }),
+    'deep'
+  );
+  // Manual pause in Capytorio inside an unfocused embedded iframe -> 'soft' suspend
+  assert.equal(
+    resolveSuspensionMode({
+      isManuallyPaused: true,
+      allowInteractivePause: true,
+      isDocumentHidden: false,
+      isEmbeddedIframe: true,
+      isWindowFocused: false,
+      firstFrameRendered: true,
+    }),
+    'soft'
+  );
+});
+
+
