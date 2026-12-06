@@ -200,6 +200,10 @@ export function serializeCapytorioEngineState(
             ...(bi.lane === 1 ? { lane: 1 as const } : {}),
             ...(bi.squish ? { squish: +bi.squish.toFixed(2) } : {}),
             ...(bi.edgeProgress ? { edgeProgress: +bi.edgeProgress.toFixed(2) } : {}),
+            ...(bi.stackCount && bi.stackCount > 1 ? { stackCount: Math.min(4, Math.floor(bi.stackCount)) } : {}),
+            ...(typeof bi.spoilage01 === 'number' && bi.spoilage01 < 0.999
+              ? { spoilage01: +Math.max(0, Math.min(1, bi.spoilage01)).toFixed(3) }
+              : {}),
           }))
         : undefined;
 
@@ -215,6 +219,9 @@ export function serializeCapytorioEngineState(
       ...(m.recipeId ? { recipeId: m.recipeId } : {}),
       ...(m.recipeQuality && m.recipeQuality !== 'normal' ? { recipeQuality: m.recipeQuality } : {}),
       ...(m.quality && m.quality !== 'normal' ? { quality: m.quality } : {}),
+      ...(m.scienceDrainRemainder && m.scienceDrainRemainder > 0.001
+        ? { scienceDrainRemainder: +Math.max(0, Math.min(1, m.scienceDrainRemainder)).toFixed(3) }
+        : {}),
       ...(m.splitterInputPriority && m.splitterInputPriority !== 'none'
         ? { splitterInputPriority: m.splitterInputPriority }
         : {}),
@@ -724,6 +731,12 @@ export function hydrateCapytorioEngineState(
               typeof b.edgeProgress === 'number' && Number.isFinite(b.edgeProgress)
                 ? Math.max(0, Math.min(1, b.edgeProgress))
                 : 0,
+            ...(typeof b.stackCount === 'number' && Number.isFinite(b.stackCount) && b.stackCount > 1
+              ? { stackCount: Math.max(1, Math.min(4, Math.floor(b.stackCount))) }
+              : {}),
+            ...(typeof b.spoilage01 === 'number' && Number.isFinite(b.spoilage01) && b.spoilage01 < 1
+              ? { spoilage01: Math.max(0, Math.min(1, b.spoilage01)) }
+              : {}),
           });
         }
       }
@@ -743,6 +756,11 @@ export function hydrateCapytorioEngineState(
         gz: cleanGz,
         dir: cleanDir,
         flipped: sm.flipped ? true : undefined,
+        ...(typeof sm.scienceDrainRemainder === 'number' &&
+        Number.isFinite(sm.scienceDrainRemainder) &&
+        sm.scienceDrainRemainder > 0
+          ? { scienceDrainRemainder: Math.max(0, Math.min(1, sm.scienceDrainRemainder)) }
+          : {}),
         recipeId: cleanRecipeId,
         quality: cleanQuality,
         recipeQuality: cleanRecipeQuality,

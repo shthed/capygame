@@ -518,3 +518,130 @@ test('Gleba 3x3 Rocket turret, Tesla turret slow on Marsh Hounds, 6 dedicated 3D
     setActiveCapytorioPlanet('nauvis');
   }
 });
+
+test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutrients, stacked belt v7 round-trip & freshness pruning', () => {
+  const { engine, gleba } = createGlebaEngine('gleba');
+  try {
+    engine.freeBuildMode = false;
+
+    // 1. Survival foraging on Gleba yields starter pentapod_egg, fruit, seeds, and spoilage
+    const pockets = engine.getPocketItemsRef();
+    for (const k of Object.keys(pockets)) delete pockets[k];
+    const mined = engine.handMineAt(12, 12);
+    assert.ok(mined !== null, 'Survival hand-mining on Gleba dry land must forage starter organic resources');
+    assert.ok((pockets.pentapod_egg ?? 0) >= 1 || (pockets.yumako ?? 0) >= 4 || (pockets.jellynut ?? 0) >= 4);
+    assert.ok((pockets.spoilage ?? 0) >= 4, 'Gleba foraging must provide starter spoilage');
+
+    // Find a dry non-tree tile to verify guaranteed starter pentapod_egg marsh foraging
+    let gotEgg = (pockets.pentapod_egg ?? 0) >= 1;
+    for (let gx = 10; gx <= 24 && !gotEgg; gx++) {
+      if (!engine.hasTreeAt(gx, 12) && !engine.isTileWater(gx, 12)) {
+        engine.handMineAt(gx, 12);
+        gotEgg = (pockets.pentapod_egg ?? 0) >= 1;
+      }
+    }
+    assert.equal(gotEgg, true, 'Survival player on Gleba must obtain starter pentapod_egg without circular Biochamber lock');
+
+    // 2. Assembling machines can craft organic-or-assembling recipes (Biochamber, starter nutrients, Captive kennel)
+    assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('biochamber')!), true);
+    assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('nutrients_from_spoilage')!), true);
+    assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('captive_sausage_dog_kennel')!), true);
+
+    // 3. Inserter feeds nutrients fuel into a Biochamber crafting bioflux (freeBuildMode = false)
+    engine.freeBuildMode = true;
+    const nutChest = engine.placeMachine('steel_chest', 0, 6, 0).machine!;
+    nutChest.outputBuffer.nutrients = 10;
+    engine.placeMachine('fast_inserter', 1, 6, 1);
+    const bio = engine.placeMachine('biochamber', 2, 5, 0, 'bioflux').machine!;
+    engine.freeBuildMode = false;
+
+    for (let i = 0; i < 30; i++) engine.step(0.05);
+    assert.ok(
+      (bio.inputBuffer.nutrients ?? 0) > 0,
+      `Inserter must feed nutrients fuel into Biochamber crafting bioflux (got ${bio.inputBuffer.nutrients ?? 0})`
+    );
+
+    // 4. Stacked belt items (stackCount=4, spoilage01=0.42) & Biolab scienceDrainRemainder survive v7 serialize/hydrate
+    engine.freeBuildMode = true;
+    const beltA = engine.placeMachine('turbo_transport_belt', -4, 6, 1).machine!;
+    beltA.beltItems.push({
+      uid: 901,
+      item: 'yumako',
+      progress: 0.45,
+      lane: 0,
+      squish: 0,
+      edgeProgress: 0,
+      stackCount: 4,
+      spoilage01: 0.42,
+    });
+    const inspected = engine.inspectTileAt(-4, 6);
+    assert.equal(
+      inspected?.machine?.beltItemsByType?.find((e) => e.item === 'yumako')?.count,
+      4,
+      'inspectTileAt must count stackCount=4 on stacked belts'
+    );
+
+    engine.surfaceId = 'nauvis';
+    const biolab = engine.placeMachine('biolab', 10, -10, 0).machine!;
+    biolab.scienceDrainRemainder = 0.5;
+    biolab.inputBuffer.agricultural_science_pack = 1;
+    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.25);
+
+    const saved = engine.serialize();
+    const restoredGleba = new CapytorioGlebaKernel();
+    const restored = new CapytorioFactoryEngine(saved, { glebaKernel: restoredGleba });
+    const restoredBelt = restored.getMachineAt(-4, 6)!;
+    assert.equal(restoredBelt.beltItems[0]?.stackCount, 4, 'v7 save/load must preserve belt stackCount=4');
+    assert.ok(
+      Math.abs((restoredBelt.beltItems[0]?.spoilage01 ?? 1) - 0.42) < 0.01,
+      'v7 save/load must preserve belt spoilage01'
+    );
+    const restoredBiolab = restored.getMachineAt(10, -10)!;
+    assert.equal(restoredBiolab.scienceDrainRemainder, 0.5, 'v7 save/load must preserve Biolab scienceDrainRemainder');
+
+    // Pickup & demolish must refund full stackCount=4
+    const pickupRes = restored.pickupItemsAtTile(-4, 6);
+    assert.equal(pickupRes.total, 4, 'pickupItemsAtTile must pick up all 4 stacked items');
+
+    // Belt-to-belt Stack inserter preserves 4-high stacks (inside starter substation power zone)
+    const srcBelt = engine.placeMachine('turbo_transport_belt', -4, 2, 1).machine!;
+    srcBelt.beltItems.push({
+      uid: 902,
+      item: 'iron_plate',
+      progress: 0.5,
+      lane: 0,
+      squish: 0,
+      edgeProgress: 0,
+      stackCount: 4,
+    });
+    engine.placeMachine('stack_inserter', -3, 2, 1);
+    const dstBelt = engine.placeMachine('turbo_transport_belt', -2, 2, 1).machine!;
+    for (let i = 0; i < 30; i++) engine.step(0.05);
+    assert.ok(
+      dstBelt.beltItems.some((bi) => bi.item === 'iron_plate' && (bi.stackCount ?? 1) === 4),
+      'Stack inserter pulling from a 4-high belt must drop a 4-high stack onto destination belt'
+    );
+
+    // 5. Freshness-bucket pruning prevents stale-freshness inheritance & demolished-machine leaks
+    delete biolab.inputBuffer.agricultural_science_pack;
+    engine.step(0.05);
+    assert.equal(
+      gleba.getAgriculturalPackFreshness01(biolab.id),
+      1.0,
+      'Emptying a Biolab slot must prune stale freshness so refilled packs start at 1.0'
+    );
+    biolab.inputBuffer.agricultural_science_pack = 1;
+    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.3);
+    engine.demolishAt(10, -10);
+    engine.step(0.05);
+    const afterDemolishBuckets = gleba.serialize().freshnessBuckets ?? [];
+    assert.equal(
+      afterDemolishBuckets.some(([k]) => k.startsWith(`m:${biolab.id}:`)),
+      false,
+      'Demolishing a machine must prune its freshness buckets from memory and v7 saves'
+    );
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+

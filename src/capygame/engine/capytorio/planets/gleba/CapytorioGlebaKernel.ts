@@ -44,7 +44,7 @@ import type {
 
 export const AG_TOWER_PLOT_RADIUS = 3; // 7x7 plot grid
 export const AG_TOWER_HARVEST_CYCLE_SEC = 30;
-export const AG_TOWER_FRUIT_YIELD = 12;
+export const AG_TOWER_FRUIT_YIELD = 50; // Authentic Factorio 2.0 yield (50 * 2% = 1.0 seed, 1.5 in Biochamber)
 export const AG_TOWER_OUTPUT_CAP = 100;
 
 export const CAPTIVE_KENNEL_CYCLE_SEC = 30;
@@ -66,9 +66,12 @@ const SEGMENT_SPACING_M = 0.72;
 
 const _decodeScratch = { itemId: '' as CapytorioItemId, quality: 'normal' as CapytorioQualityId };
 const _removeKeysScratch: string[] = [];
+const _pruneKeysScratch: string[] = [];
+const _pruneIdsScratch: number[] = [];
 const _addItemKeysScratch: string[] = [];
 const _addItemCountsScratch: number[] = [];
 const _splashIdsScratch: number[] = [];
+const _liveMachineIdsScratch = new Set<number>();
 
 function packOverlayKey(gx: number, gz: number): number {
   return (gx + 131072) * 262144 + (gz + 131072);
@@ -131,10 +134,11 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   private readonly rocketCooldownSecs: number[] = [];
   private readonly rocketIdxByMachineId = new Map<number, number>();
 
-  // Compact freshness buckets (`bucketKey -> freshness01 in [0..1]`) stored in parallel arrays
-  private readonly bucketKeys: string[] = [];
-  private readonly bucketFreshness: number[] = [];
-  private readonly bucketIdxByKey = new Map<string, number>();
+  // Zero-alloc per-container freshness maps (`freshness01 in [0..1]`), auto-pruned when emptied or demolished
+  private readonly machineInFreshness = new Map<number, Map<string, number>>();
+  private readonly machineOutFreshness = new Map<number, Map<string, number>>();
+  private readonly pocketFreshness = new Map<string, number>();
+  private readonly otherFreshness = new Map<string, number>();
 
   // Tile overlays (`artificial_yumako_soil`, `artificial_jellynut_soil`, etc.)
   private readonly tileOverlays = new Map<number, CapytorioTileOverlayKind>();
@@ -179,8 +183,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     this.cachedRocketTurrets.length = 0;
     this.cachedBelts.length = 0;
     this.cachedContainerMachines.length = 0;
+    _liveMachineIdsScratch.clear();
 
     for (const m of engine.machines.values()) {
+      _liveMachineIdsScratch.add(m.id);
       const v = m.variantItemId;
       if (v === 'agricultural_tower') {
         this.cachedAgTowers.push(m);
@@ -196,6 +202,27 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         this.cachedContainerMachines.push(m);
       }
     }
+
+    // Prune freshness maps for demolished machines so memory and v7 saves stay bounded
+    if (this.machineInFreshness.size > 0) {
+      _pruneIdsScratch.length = 0;
+      for (const mid of this.machineInFreshness.keys()) {
+        if (!_liveMachineIdsScratch.has(mid)) _pruneIdsScratch.push(mid);
+      }
+      for (let i = 0; i < _pruneIdsScratch.length; i++) {
+        this.machineInFreshness.delete(_pruneIdsScratch[i]);
+      }
+    }
+    if (this.machineOutFreshness.size > 0) {
+      _pruneIdsScratch.length = 0;
+      for (const mid of this.machineOutFreshness.keys()) {
+        if (!_liveMachineIdsScratch.has(mid)) _pruneIdsScratch.push(mid);
+      }
+      for (let i = 0; i < _pruneIdsScratch.length; i++) {
+        this.machineOutFreshness.delete(_pruneIdsScratch[i]);
+      }
+    }
+    _liveMachineIdsScratch.clear();
   }
 
   public setTileOverlay(gx: number, gz: number, kind: CapytorioTileOverlayKind): void {
@@ -239,42 +266,72 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     }
   }
 
+  private getOrCreateMachineFreshnessMap(
+    store: Map<number, Map<string, number>>,
+    machineId: number
+  ): Map<string, number> {
+    let map = store.get(machineId);
+    if (!map) {
+      map = new Map<string, number>();
+      store.set(machineId, map);
+    }
+    return map;
+  }
+
   public getContainerFreshness01(bucketKey: string): number {
-    const idx = this.bucketIdxByKey.get(bucketKey);
-    return idx !== undefined ? this.bucketFreshness[idx] : 1.0;
+    if (bucketKey.startsWith('p:')) {
+      return this.pocketFreshness.get(bucketKey.slice(2)) ?? 1.0;
+    }
+    if (bucketKey.startsWith('m:')) {
+      const secondColon = bucketKey.indexOf(':', 2);
+      if (secondColon > 2) {
+        const thirdColon = bucketKey.indexOf(':', secondColon + 1);
+        if (thirdColon > secondColon + 1) {
+          const mid = Number(bucketKey.slice(2, secondColon));
+          const side = bucketKey.slice(secondColon + 1, thirdColon);
+          const itemKey = bucketKey.slice(thirdColon + 1);
+          if (Number.isFinite(mid)) {
+            if (side === 'in') return this.machineInFreshness.get(mid)?.get(itemKey) ?? 1.0;
+            if (side === 'out') return this.machineOutFreshness.get(mid)?.get(itemKey) ?? 1.0;
+          }
+        }
+      }
+    }
+    return this.otherFreshness.get(bucketKey) ?? 1.0;
   }
 
   public setContainerFreshness01(bucketKey: string, freshness01: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(freshness01) ? freshness01 : 1));
-    const existing = this.bucketIdxByKey.get(bucketKey);
-    if (existing !== undefined) {
-      this.bucketFreshness[existing] = clamped;
+    if (bucketKey.startsWith('p:')) {
+      this.pocketFreshness.set(bucketKey.slice(2), clamped);
       return;
     }
-    const idx = this.bucketKeys.length;
-    this.bucketKeys.push(bucketKey);
-    this.bucketFreshness.push(clamped);
-    this.bucketIdxByKey.set(bucketKey, idx);
-  }
-
-  private removeBucketByKey(bucketKey: string): void {
-    const idx = this.bucketIdxByKey.get(bucketKey);
-    if (idx === undefined) return;
-    const lastIdx = this.bucketKeys.length - 1;
-    if (idx !== lastIdx) {
-      const movedKey = this.bucketKeys[lastIdx];
-      this.bucketKeys[idx] = movedKey;
-      this.bucketFreshness[idx] = this.bucketFreshness[lastIdx];
-      this.bucketIdxByKey.set(movedKey, idx);
+    if (bucketKey.startsWith('m:')) {
+      const secondColon = bucketKey.indexOf(':', 2);
+      if (secondColon > 2) {
+        const thirdColon = bucketKey.indexOf(':', secondColon + 1);
+        if (thirdColon > secondColon + 1) {
+          const mid = Number(bucketKey.slice(2, secondColon));
+          const side = bucketKey.slice(secondColon + 1, thirdColon);
+          const itemKey = bucketKey.slice(thirdColon + 1);
+          if (Number.isFinite(mid)) {
+            if (side === 'in') {
+              this.getOrCreateMachineFreshnessMap(this.machineInFreshness, mid).set(itemKey, clamped);
+              return;
+            }
+            if (side === 'out') {
+              this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, mid).set(itemKey, clamped);
+              return;
+            }
+          }
+        }
+      }
     }
-    this.bucketKeys.pop();
-    this.bucketFreshness.pop();
-    this.bucketIdxByKey.delete(bucketKey);
+    this.otherFreshness.set(bucketKey, clamped);
   }
 
   public getAgriculturalPackFreshness01(machineId: number): number {
-    const key = `m:${machineId}:in:agricultural_science_pack`;
-    const f = this.getContainerFreshness01(key);
+    const f = this.machineInFreshness.get(machineId)?.get('agricultural_science_pack') ?? 1.0;
     return Math.max(0.1, Math.min(1.0, f));
   }
 
@@ -312,13 +369,33 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   private stepBufferSpoilage(
     engine: CapytorioFactoryEngine,
     buffer: Partial<Record<CapytorioItemId, number>>,
-    scopePrefix: string,
+    existingMap: Map<string, number> | undefined,
+    machineStore: Map<number, Map<string, number>> | null,
     location: 'machine' | 'pocket',
     machineId: number | null,
     originGx: number,
     originGz: number,
     dt: number
   ): void {
+    // 1. Prune stale buckets whose item count dropped to 0 (prevents memory leak & stale-freshness inheritance!)
+    let freshnessMap = existingMap;
+    if (freshnessMap && freshnessMap.size > 0) {
+      _pruneKeysScratch.length = 0;
+      for (const trackedKey of freshnessMap.keys()) {
+        if ((buffer[trackedKey as CapytorioItemId] ?? 0) <= 0) {
+          _pruneKeysScratch.push(trackedKey);
+        }
+      }
+      for (let i = 0; i < _pruneKeysScratch.length; i++) {
+        freshnessMap.delete(_pruneKeysScratch[i]);
+      }
+      _pruneKeysScratch.length = 0;
+      if (freshnessMap.size === 0 && machineStore && machineId !== null) {
+        machineStore.delete(machineId);
+        freshnessMap = undefined;
+      }
+    }
+
     _removeKeysScratch.length = 0;
     _addItemKeysScratch.length = 0;
     _addItemCountsScratch.length = 0;
@@ -333,16 +410,21 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
       if (spoilSec <= 0) continue;
 
-      const bKey = `${scopePrefix}:${rawKey}`;
-      const curFresh = this.getContainerFreshness01(bKey);
+      if (!freshnessMap) {
+        freshnessMap =
+          machineStore && machineId !== null
+            ? this.getOrCreateMachineFreshnessMap(machineStore, machineId)
+            : this.pocketFreshness;
+      }
+      const curFresh = freshnessMap.get(rawKey) ?? 1.0;
       const nextFresh = curFresh - dt / spoilSec;
       if (nextFresh > 0) {
-        this.setContainerFreshness01(bKey, nextFresh);
+        freshnessMap.set(rawKey, nextFresh);
         continue;
       }
 
       // Expired!
-      this.removeBucketByKey(bKey);
+      freshnessMap.delete(rawKey);
       _removeKeysScratch.push(rawKey);
       this.totalItemsSpoiled += count;
 
@@ -373,6 +455,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           count,
         });
       }
+    }
+
+    if (freshnessMap && freshnessMap.size === 0 && machineStore && machineId !== null) {
+      machineStore.delete(machineId);
     }
 
     for (let i = 0; i < _removeKeysScratch.length; i++) {
@@ -531,7 +617,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if (this.farmTimersSec[idx] < AG_TOWER_HARVEST_CYCLE_SEC) continue;
       this.farmTimersSec[idx] -= AG_TOWER_HARVEST_CYCLE_SEC;
 
-      // Consume 1 planted seed (if not Free Build) and harvest fresh fruit + return 1 seed
+      // Consume 1 planted seed (if not Free Build) and harvest fresh fruit (50/tree -> seed-sustainable)
       if (!freeBuild) {
         const seedId: CapytorioItemId =
           crop === 'yumako' ? 'yumako_seed' : crop === 'jellynut' ? 'jellynut_seed' : 'tree_seed';
@@ -542,7 +628,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
 
       const yieldCount = crop === 'wood' ? 4 : AG_TOWER_FRUIT_YIELD;
       tower.outputBuffer[outItem] = Math.min(AG_TOWER_OUTPUT_CAP, curOut + yieldCount);
-      this.setContainerFreshness01(`m:${tower.id}:out:${outItem}`, 1.0);
+      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
       this.totalFruitHarvested += yieldCount;
       callbacks?.onMilestoneItem?.(outItem, yieldCount);
     }
@@ -597,7 +683,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         CAPTIVE_KENNEL_OUTPUT_CAP,
         curEggs + CAPTIVE_KENNEL_EGG_YIELD
       );
-      this.setContainerFreshness01(`m:${kennel.id}:out:biter_egg`, 1.0);
+      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('biter_egg', 1.0);
       this.totalBiterEggsProduced += CAPTIVE_KENNEL_EGG_YIELD;
     }
   }
@@ -764,6 +850,9 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         engine.spawnProtectedRecoveryItem(extra, st.lx, st.lz);
         poppedCount += 1;
       }
+      // Drop a starter Pentapod egg on dry land when calming a Gleba Marsh Hound
+      engine.spawnProtectedRecoveryItem('pentapod_egg', st.lx, st.lz);
+      poppedCount += 1;
       st.state = 'retreating';
       st.damageAccum = 0;
       const lastIdx = this.marshHounds.length - 1;
@@ -1002,10 +1091,40 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     this.stepBeltSpoilage(engine, safeDt);
     for (let i = 0; i < this.cachedContainerMachines.length; i++) {
       const m = this.cachedContainerMachines[i];
-      this.stepBufferSpoilage(engine, m.inputBuffer, `m:${m.id}:in`, 'machine', m.id, m.gx, m.gz, safeDt);
-      this.stepBufferSpoilage(engine, m.outputBuffer, `m:${m.id}:out`, 'machine', m.id, m.gx, m.gz, safeDt);
+      this.stepBufferSpoilage(
+        engine,
+        m.inputBuffer,
+        this.machineInFreshness.get(m.id),
+        this.machineInFreshness,
+        'machine',
+        m.id,
+        m.gx,
+        m.gz,
+        safeDt
+      );
+      this.stepBufferSpoilage(
+        engine,
+        m.outputBuffer,
+        this.machineOutFreshness.get(m.id),
+        this.machineOutFreshness,
+        'machine',
+        m.id,
+        m.gx,
+        m.gz,
+        safeDt
+      );
     }
-    this.stepBufferSpoilage(engine, engine.getPocketItemsRef(), 'p', 'pocket', null, heroGx, heroGz, safeDt);
+    this.stepBufferSpoilage(
+      engine,
+      engine.getPocketItemsRef(),
+      this.pocketFreshness,
+      null,
+      'pocket',
+      null,
+      heroGx,
+      heroGz,
+      safeDt
+    );
 
     // 4. Step non-lethal Gleba Marsh Hounds (patrolling / splashing through shallow marshes)
     for (let i = 0; i < this.marshHounds.length; i++) {
@@ -1091,11 +1210,21 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       });
     }
     const freshnessBuckets: Array<[string, number]> = [];
-    for (let i = 0; i < this.bucketKeys.length; i++) {
-      freshnessBuckets.push([
-        this.bucketKeys[i],
-        Math.round(this.bucketFreshness[i] * 1000) / 1000,
-      ]);
+    for (const [mid, map] of this.machineInFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        freshnessBuckets.push([`m:${mid}:in:${itemKey}`, Math.round(f * 1000) / 1000]);
+      }
+    }
+    for (const [mid, map] of this.machineOutFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        freshnessBuckets.push([`m:${mid}:out:${itemKey}`, Math.round(f * 1000) / 1000]);
+      }
+    }
+    for (const [itemKey, f] of this.pocketFreshness.entries()) {
+      freshnessBuckets.push([`p:${itemKey}`, Math.round(f * 1000) / 1000]);
+    }
+    for (const [k, f] of this.otherFreshness.entries()) {
+      freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
     }
     return {
       ...(activeMarshHounds.length > 0 ? { activeMarshHounds } : {}),
@@ -1173,9 +1302,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     this.rocketMachineIds.length = 0;
     this.rocketCooldownSecs.length = 0;
     this.rocketIdxByMachineId.clear();
-    this.bucketKeys.length = 0;
-    this.bucketFreshness.length = 0;
-    this.bucketIdxByKey.clear();
+    this.machineInFreshness.clear();
+    this.machineOutFreshness.clear();
+    this.pocketFreshness.clear();
+    this.otherFreshness.clear();
     this.tileOverlays.clear();
     this.marshHounds.length = 0;
     this.marshHoundIdxById.clear();

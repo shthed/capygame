@@ -2041,12 +2041,15 @@ export function canMachineCraftRecipe(
     DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT[variant];
   if (entityCats && entityCats.length > 0) {
     if (entityCats.includes(recCat)) return true;
-    // Allow standard assembling machines to craft 'electronics' / 'pressing' base recipes
+    // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' recipes
     if (
       (variant === 'assembling_machine_1' ||
         variant === 'assembling_machine_2' ||
         variant === 'assembling_machine_3') &&
-      (recCat === 'electronics' || recCat === 'pressing' || recCat === 'electronics-or-assembling')
+      (recCat === 'electronics' ||
+        recCat === 'pressing' ||
+        recCat === 'electronics-or-assembling' ||
+        recCat === 'organic-or-assembling')
     ) {
       return true;
     }

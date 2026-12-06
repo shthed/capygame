@@ -734,6 +734,7 @@ export interface CapytorioSerializedState {
     orbitalRequests?: CapytorioOrbitalRequest[];
     inputBuffer?: Partial<Record<CapytorioItemId, number>>;
     outputBuffer?: Partial<Record<CapytorioItemId, number>>;
+    scienceDrainRemainder?: number;
     beltItems?: Array<{
       item: CapytorioItemId;
       quality?: CapytorioQualityId;
@@ -741,6 +742,8 @@ export interface CapytorioSerializedState {
       lane?: 0 | 1;
       squish?: number;
       edgeProgress?: number;
+      stackCount?: number;
+      spoilage01?: number;
     }>;
   }>;
   circuitWires?: CircuitWireLink[];
@@ -2912,6 +2915,13 @@ export class CapytorioFactoryEngine {
   private tryStealBeltOrSpilledItemForDog(gx: number, gz: number): CapytorioItemId | null {
     const m = this.getMachineAt(gx, gz);
     if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') && m.beltItems.length > 0) {
+      const top = m.beltItems[m.beltItems.length - 1];
+      const sc = top.stackCount ?? 1;
+      if (sc > 1) {
+        top.stackCount = sc - 1;
+        this.wakeMachineAndNeighbors(m);
+        return top.item;
+      }
       const stolen = m.beltItems.pop();
       this.wakeMachineAndNeighbors(m);
       return stolen ? stolen.item : null;
@@ -3749,6 +3759,13 @@ export class CapytorioFactoryEngine {
     this.invalidateTileMemo();
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
+    if (this.surfaceId === 'gleba') {
+      const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
+      const isYumako = (h & 1) === 0;
+      this.addPocketItem(isYumako ? 'yumako' : 'jellynut', 6);
+      this.addPocketItem(isYumako ? 'yumako_seed' : 'jellynut_seed', 2);
+      this.addPocketItem('spoilage', 4);
+    }
     this.score += 6;
     spawnFallenTreeFromHarvest(
       this.fallenTrees,
@@ -4662,8 +4679,27 @@ export class CapytorioFactoryEngine {
       return res;
     }
     if (this.harvestTreeAt(gx, gz, pushFromLocalX, pushFromLocalZ)) {
+      if (this.surfaceId === 'gleba') {
+        const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
+        const fruitId: CapytorioItemId = (h & 1) === 0 ? 'yumako' : 'jellynut';
+        this.emitTriggerEvent({ type: 'mine-entity', targetId: fruitId, count: 6 }, this.activeStepCallbacks);
+        return fruitId;
+      }
       this.emitTriggerEvent({ type: 'mine-entity', targetId: 'wood', count: 1 }, this.activeStepCallbacks);
       return 'wood';
+    }
+    if (this.surfaceId === 'gleba' && !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+      // Wild Gleba marsh stromatolite / egg-raft foraging yields starter organic materials & Pentapod egg
+      const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
+      const isYumako = (h & 1) === 0;
+      this.addPocketItem('pentapod_egg', 1);
+      this.addPocketItem('spoilage', 4);
+      this.addPocketItem('stone', 2);
+      this.addPocketItem(isYumako ? 'yumako' : 'jellynut', 4);
+      this.addPocketItem(isYumako ? 'yumako_seed' : 'jellynut_seed', 1);
+      this.score += 6;
+      this.emitTriggerEvent({ type: 'mine-entity', targetId: 'pentapod_egg', count: 1 }, this.activeStepCallbacks);
+      return 'pentapod_egg';
     }
     return null;
   }
@@ -6597,7 +6633,7 @@ export class CapytorioFactoryEngine {
       if (v > 0) this.addPocketItem(k, v);
     }
     for (let i = 0; i < m.beltItems.length; i++) {
-      this.addPocketItem(m.beltItems[i].item, 1);
+      this.addPocketItem(m.beltItems[i].item, m.beltItems[i].stackCount ?? 1);
     }
     if (m.holdingItem) {
       this.addPocketItem(m.holdingItem, 1);
@@ -10018,8 +10054,9 @@ export class CapytorioFactoryEngine {
     }
     if (m.beltItems.length > 0) {
       for (let i = 0; i < m.beltItems.length; i++) {
-        this.addPocketItem(m.beltItems[i].item, 1);
-        taken += 1;
+        const sc = m.beltItems[i].stackCount ?? 1;
+        this.addPocketItem(m.beltItems[i].item, sc);
+        taken += sc;
       }
       m.beltItems.length = 0;
     }
@@ -10052,9 +10089,10 @@ export class CapytorioFactoryEngine {
     if (m && m.beltItems.length > 0) {
       for (let i = 0; i < m.beltItems.length; i++) {
         const itemId = m.beltItems[i].item;
-        this.addPocketItem(itemId, 1);
-        counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
-        total++;
+        const sc = m.beltItems[i].stackCount ?? 1;
+        this.addPocketItem(itemId, sc);
+        counts.set(itemId, (counts.get(itemId) ?? 0) + sc);
+        total += sc;
       }
       m.beltItems.length = 0;
       this.wakeMachineAndNeighbors(m);
@@ -11709,6 +11747,14 @@ export class CapytorioFactoryEngine {
         target.inputBuffer[item] = cur + 1;
         return true;
       }
+      // Biochambers burn Nutrients as biological fuel alongside recipe ingredients
+      if (target.variantItemId === 'biochamber' && item === 'nutrients') {
+        const cur = target.inputBuffer.nutrients ?? 0;
+        const cap = Math.max(20, this.getMachineAutoInsertInputCap(target, item));
+        if (cur >= cap) return false;
+        target.inputBuffer.nutrients = cur + 1;
+        return true;
+      }
       // Allow inserters to load rocket cargo into a Rocket silo respecting 1,000 kg payload cap
       if (target.variantItemId === 'rocket_silo' && this.orbitalLogistics) {
         return this.orbitalLogistics.tryInsertSiloCargoItem(target, item, 1);
@@ -11917,7 +11963,12 @@ export class CapytorioFactoryEngine {
             isCapytorioChemicalFuelItem(item) &&
             getCapytorioFuelInventoryRemainingCapacity(m, m.inputBuffer, item) > 0
           ) {
-            srcM.beltItems.splice(bi, 1);
+            const sc = srcM.beltItems[bi].stackCount ?? 1;
+            if (sc > 1) {
+              srcM.beltItems[bi].stackCount = sc - 1;
+            } else {
+              srcM.beltItems.splice(bi, 1);
+            }
             m.inputBuffer[item] = (m.inputBuffer[item] ?? 0) + 1;
             this.ensureBurnerIgnited(m);
             return;
@@ -13351,6 +13402,7 @@ export class CapytorioFactoryEngine {
                 dstTarget !== undefined &&
                 (dstTarget.type === 'belt' || dstTarget.type === 'splitter' || dstTarget.type === 'tunnel');
               let beltStackDropCount = 1;
+              let beltStackFromBelt = false;
               if (isBeltStackDrop && effectiveStack > 1) {
                 const maxBeltStack = Math.min(4, effectiveStack);
                 if (
@@ -13361,12 +13413,32 @@ export class CapytorioFactoryEngine {
                     srcM.type === 'drill' ||
                     srcM.variantItemId === 'nuclear_reactor' ||
                     srcM.variantItemId === 'agricultural_tower' ||
-                    srcM.variantItemId === 'captive_sausage_dog_kennel')
+                    srcM.variantItemId === 'captive_sausage_dog_kennel' ||
+                    srcM.variantItemId === 'cargo_landing_pad' ||
+                    srcM.variantItemId === 'space_platform_hub' ||
+                    srcM.variantItemId === 'landing_pad_unloading_bay' ||
+                    srcM.variantItemId === 'asteroid_collector')
                 ) {
                   const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
                   const extraPull = Math.min(maxBeltStack - 1, avail);
                   if (extraPull > 0) {
                     beltStackDropCount = 1 + extraPull;
+                  }
+                } else if (
+                  srcM &&
+                  (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel')
+                ) {
+                  let availBelt = 0;
+                  for (let bi = 0; bi < srcM.beltItems.length && availBelt < maxBeltStack - 1; bi++) {
+                    const bItem = srcM.beltItems[bi];
+                    if (encodeQualityItemKey(bItem.item, bItem.quality) === m.holdingItem) {
+                      availBelt += bItem.stackCount ?? 1;
+                    }
+                  }
+                  const extraPull = Math.min(maxBeltStack - 1, availBelt);
+                  if (extraPull > 0) {
+                    beltStackDropCount = 1 + extraPull;
+                    beltStackFromBelt = true;
                   }
                 } else if (srcIsLandingPad) {
                   const avail = this.landingPadStorage[m.holdingItem] ?? 0;
@@ -13406,8 +13478,21 @@ export class CapytorioFactoryEngine {
                       : false;
               if (delivered) {
                 if (isBeltStackDrop && beltStackDropCount > 1) {
-                  const extraConsumed = beltStackDropCount - 1;
-                  if (srcM) {
+                  let extraConsumed = beltStackDropCount - 1;
+                  if (beltStackFromBelt && srcM) {
+                    for (let bi = srcM.beltItems.length - 1; bi >= 0 && extraConsumed > 0; bi--) {
+                      const bItem = srcM.beltItems[bi];
+                      if (encodeQualityItemKey(bItem.item, bItem.quality) !== m.holdingItem) continue;
+                      const sc = bItem.stackCount ?? 1;
+                      if (sc > extraConsumed) {
+                        bItem.stackCount = sc - extraConsumed;
+                        extraConsumed = 0;
+                      } else {
+                        extraConsumed -= sc;
+                        srcM.beltItems.splice(bi, 1);
+                      }
+                    }
+                  } else if (srcM) {
                     const nextAvail = (srcM.outputBuffer[m.holdingItem] ?? 0) - extraConsumed;
                     if (nextAvail <= 0) delete srcM.outputBuffer[m.holdingItem];
                     else srcM.outputBuffer[m.holdingItem] = nextAvail;
@@ -14464,6 +14549,10 @@ export class CapytorioFactoryEngine {
           return (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item);
         }
       }
+      if (target.variantItemId === 'biochamber' && item === 'nutrients') {
+        const cap = Math.max(20, this.getMachineAutoInsertInputCap(target, item));
+        return (target.inputBuffer.nutrients ?? 0) < cap;
+      }
       if (target.variantItemId === 'rocket_silo' && this.orbitalLogistics) {
         const addWeight = getCapytorioItemWeightGrams(item);
         if (addWeight <= 0) return false;
@@ -14648,9 +14737,10 @@ export class CapytorioFactoryEngine {
       const beltTypeMap = new Map<CapytorioItemId, number>();
       for (let i = 0; i < machine.beltItems.length; i++) {
         const bi = machine.beltItems[i];
-        if (bi.lane === 1) rightCount++;
-        else leftCount++;
-        beltTypeMap.set(bi.item, (beltTypeMap.get(bi.item) ?? 0) + 1);
+        const sc = bi.stackCount ?? 1;
+        if (bi.lane === 1) rightCount += sc;
+        else leftCount += sc;
+        beltTypeMap.set(bi.item, (beltTypeMap.get(bi.item) ?? 0) + sc);
       }
       const beltItemsByType: CapytorioTileItemCount[] = [];
       for (const [item, count] of beltTypeMap.entries()) {
