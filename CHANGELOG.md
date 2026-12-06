@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.83.0] - 2026-12-06
+## [1.83.0] - 2026-12-06 ([#107](https://github.com/shthed/capygame/pull/107))
 
 - Unified **Capytorio**'s Personal Armor (`Modular` 5x5, `Power` 7x7, `Power MK2` 10x10, `Mech` 10x12) and Vehicle (`Tank` 6x8, `Spidertron` 10x6) Equipment Grids across all `16` Factorio `2.1.26` modules (adding `Personal battery MK3`, `Toolbelt equipment`, `Energy shield MK2`, `Personal laser defense`, and `Discharge defense`, plus an interactive 2D CSS Grid equipment editor in the Inventory drawer and Vehicle Inspector with keyboard spatial navigation and one-tap auto-fit). *(Est. ~2d by hand / ~22m AI)*
 - Wired live runtime behaviors for all equipment modules and targeting remotes: **Personal Roboports** build nearby ghosts, repair damaged buildings, and clear marked cliffs around the hero; **Energy Shields MK1/MK2** recharge from grid batteries, persist in `version: 7` saves, and absorb Fulgora lightning hero shock hops; **Nightvision** lifts nocturnal ambient lighting; **Personal Laser Defense** (`15 m`) and **Discharge Defense** (`8 m` pulse + `Discharge defense remote`) non-lethally shoo raiding Sausage Dogs across Nauvis, Vulcanus, and Gleba; and **Artillery targeting remote** calls non-lethal artillery strikes onto any tile. *(Est. ~2d by hand / ~20m AI)*
