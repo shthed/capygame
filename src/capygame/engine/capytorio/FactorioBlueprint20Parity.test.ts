@@ -20,7 +20,7 @@ import {
 } from '../FactorioBlueprintCodec';
 import { CapytorioRailNetwork } from './CapytorioRailNetwork';
 
-test('All 111 live Capytorio placeables map bidirectionally with zero fallbacks and captive-biter-spawner alias works', async () => {
+test('All 112 live Capytorio placeables map bidirectionally with zero fallbacks and captive-biter-spawner alias works', async () => {
   assert.ok(
     FACTORIO_EXPORT_VERSION >= 562949953421312,
     `Expected Factorio 2.0/2.1 export version >= 2*2^48, got ${FACTORIO_EXPORT_VERSION}`
@@ -33,7 +33,7 @@ test('All 111 live Capytorio placeables map bidirectionally with zero fallbacks 
   assert.equal(resolvedKennel.id, 'captive_sausage_dog_kennel');
 
   const allPlaceableIds = Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE);
-  assert.equal(allPlaceableIds.length, 111, 'Expected 111 live Capytorio placeables');
+  assert.equal(allPlaceableIds.length, 112, 'Expected 112 live Capytorio placeables');
 
   const entries: CapytorioBlueprintEntry[] = allPlaceableIds.map((toolId, idx) => ({
     dx: idx * 12,
@@ -55,14 +55,14 @@ test('All 111 live Capytorio placeables map bidirectionally with zero fallbacks 
   assert.equal(mapCapytorioEntryToFactorioEntityName(kennelEntry), 'captive-biter-spawner');
 
   const encoded = await encodeFactorioBlueprintString({
-    label: 'All 111 Live Entities',
+    label: 'All 112 Live Entities',
     entries,
   });
   assert.ok(encoded.startsWith('0e'));
   const decoded = await decodeFactorioBlueprintString(encoded);
   assert.equal(decoded.ok, true);
   assert.equal(decoded.skippedTotalCount, 0, `Unexpected skipped entities: ${JSON.stringify(decoded.skippedEntities)}`);
-  assert.equal(decoded.blueprints[0].entries.length, 111);
+  assert.equal(decoded.blueprints[0].entries.length, 112);
   assert.deepEqual(
     decoded.blueprints[0].entries.map((e) => e.toolId).sort(),
     [...allPlaceableIds].sort()

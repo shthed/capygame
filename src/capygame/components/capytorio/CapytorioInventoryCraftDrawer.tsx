@@ -31,6 +31,16 @@ import {
   filterCraftCatalog,
   resolveActiveDrawerPediaEntryId,
 } from './CapytorioInventoryLogic';
+import {
+  CapytorioEquipmentGridPanel,
+  type UnifiedPlacedGridModule,
+} from './CapytorioEquipmentGridPanel';
+import {
+  EQUIPMENT_GRID_SPECS,
+  isEquipmentItemId,
+  type ArmorVariantId,
+  type EquipmentItemId,
+} from '../../engine/capytorio/CapytorioEquipmentGrid';
 
 export const CAPYTORIO_CRAFT_GROUP_TABS: Array<{ id: CapytorioCraftGroupTab; label: string }> = [
   { id: 'logistics', label: 'Logistics' },
@@ -61,6 +71,10 @@ export interface CapytorioInventoryCraftDrawerProps {
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onCraftRecipe: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onGrantFreeItem?: (itemId: CapytorioItemId, count?: number) => void;
+  onEquipArmor?: (armorId: string | null) => void;
+  onInstallEquipmentModule?: (moduleId: string, x?: number, y?: number) => void;
+  onRemoveEquipmentModule?: (xOrIndex: number, y?: number) => void;
+  onTriggerDischargeDefense?: () => void;
   onOpenPedia: (entryId: string) => void;
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
   showSlotTooltip: (el: HTMLElement, data: CapytorioSlotTooltipData) => void;
@@ -88,6 +102,10 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
   onSelectTool,
   onCraftRecipe,
   onGrantFreeItem,
+  onEquipArmor,
+  onInstallEquipmentModule,
+  onRemoveEquipmentModule,
+  onTriggerDischargeDefense,
   onOpenPedia,
   onSelectedPediaEntryChange,
   showSlotTooltip,
@@ -104,6 +122,9 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
   const [craftSearchQuery, setCraftSearchQuery] = useState('');
   const [showAllInventoryItems, setShowAllInventoryItems] = useState(false);
   const [showOnlyCraftable, setShowOnlyCraftable] = useState(false);
+  const [showArmorGridPanel, setShowArmorGridPanel] = useState<boolean>(
+    Boolean(snap.equipmentGrid?.armorId)
+  );
 
   const prevSelectedToolRef = useRef(snap.selectedTool);
   useEffect(() => {
@@ -372,6 +393,21 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   >
                     All Items ({unifiedInventory.allCount})
                   </button>
+                  {onEquipArmor && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-armor-grid-toggle-btn"
+                      onClick={() => setShowArmorGridPanel((prev) => !prev)}
+                      className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
+                        showArmorGridPanel ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      }`}
+                    >
+                      Armor Grid
+                      {snap.equipmentGrid?.armorId
+                        ? ` (${snap.equipmentGrid.modules.length})`
+                        : ''}
+                    </button>
+                  )}
                 </div>
                 <span className="text-[9px] font-mono text-[#8e95a2]">
                   {invNeedle
@@ -381,6 +417,57 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
               </div>
             );
           })()}
+
+          {/* Unified Personal Armor & Equipment Grid (Modular / Power / MK2 / Mech) */}
+          {showArmorGridPanel && onEquipArmor && (
+            <div className="mb-2">
+              <CapytorioEquipmentGridPanel
+                title="Personal Armor Grid"
+                mode="armor"
+                gridWidth={snap.equipmentEffects?.gridWidth ?? 0}
+                gridHeight={snap.equipmentEffects?.gridHeight ?? 0}
+                modules={(snap.equipmentGrid?.modules ?? []).map<UnifiedPlacedGridModule>(
+                  (m, idx) => {
+                    const spec = isEquipmentItemId(m.id) ? EQUIPMENT_GRID_SPECS[m.id] : null;
+                    return {
+                      key: `peq_${idx}_${m.id}_${m.x}_${m.y}`,
+                      index: idx,
+                      moduleId: m.id as EquipmentItemId,
+                      x: m.x,
+                      y: m.y,
+                      w: spec?.width ?? 1,
+                      h: spec?.height ?? 1,
+                    };
+                  }
+                )}
+                stats={{
+                  powerGenKw: snap.equipmentEffects?.powerGenKw ?? 0,
+                  powerDrawKw: snap.equipmentEffects?.powerDrawKw ?? 0,
+                  storedEnergyMj: snap.equipmentEffects?.storedEnergyMj ?? 0,
+                  batteryCapacityMj: snap.equipmentEffects?.batteryCapacityMj ?? 0,
+                  shieldHp: snap.equipmentEffects?.shieldHp ?? 0,
+                  maxShieldHp: snap.equipmentEffects?.maxShieldHp ?? 0,
+                  walkSpeedMultiplier: snap.equipmentEffects?.walkSpeedMultiplier ?? 1.0,
+                  beltImmunityActive: Boolean(snap.equipmentEffects?.beltImmunityActive),
+                  jetpackHoverActive: Boolean(snap.equipmentEffects?.jetpackHoverActive),
+                  nightVisionActive: Boolean(snap.equipmentEffects?.nightVisionActive),
+                  roboportBots: snap.equipmentEffects?.personalRoboportBots ?? 0,
+                  roboportRadius: snap.equipmentEffects?.personalRoboportRadius ?? 0,
+                  toolbeltBonusSlots: snap.equipmentEffects?.toolbeltBonusSlots ?? 0,
+                  personalLaserCount: snap.equipmentEffects?.personalLaserCount ?? 0,
+                  dischargeDefenseCount: snap.equipmentEffects?.dischargeDefenseCount ?? 0,
+                }}
+                pocketItems={snap.pocketItems}
+                freeBuildMode={snap.freeBuildMode}
+                equippedArmorId={(snap.equipmentGrid?.armorId as ArmorVariantId | null) ?? null}
+                onEquipArmor={(armorId) => onEquipArmor(armorId)}
+                onInstallModule={(modId, x, y) => onInstallEquipmentModule?.(modId, x, y)}
+                onRemoveModule={(mod) => onRemoveEquipmentModule?.(mod.x, mod.y)}
+                onTriggerDischargeDefense={onTriggerDischargeDefense}
+                compact
+              />
+            </div>
+          )}
 
           {/* Single Unified Inventory Grid */}
           <div className="flex-1 min-h-0 flex flex-col">

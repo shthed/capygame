@@ -358,7 +358,8 @@ export interface CapytorioVehicleStepContext {
     targetLz: number,
     rawDamage: number,
     damageType: 'physical' | 'fire' | 'explosion',
-    splashRadiusMeters: number
+    splashRadiusMeters: number,
+    ammoItemId?: CapytorioItemId | null
   ) => void;
   onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
   onVehicleRoboportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
@@ -686,9 +687,11 @@ export interface CapytorioVehicleSystemHandle {
   }): { lx: number; lz: number } | null;
   getEmbarkedVehicle(): CapytorioVehicleState | null;
   setAutoFire(vehicleId: number, enabled: boolean): boolean;
+  setSelectedWeaponIndex(vehicleId: number, weaponIndex: number): boolean;
+  cycleSelectedWeapon(vehicleId: number): number;
   insertFuel(vehicleId: number, itemId: CapytorioItemId, count: number): number;
   insertAmmo(vehicleId: number, itemId: CapytorioItemId, count: number): number;
-  addEquipment(vehicleId: number, itemId: CapytorioItemId, gridX: number, gridY: number): boolean;
+  addEquipment(vehicleId: number, itemId: CapytorioItemId, gridX?: number, gridY?: number): boolean;
   removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null;
   getEquipmentStats(vehicleId: number): {
     speedBonusMult: number;
@@ -696,6 +699,10 @@ export interface CapytorioVehicleSystemHandle {
     roboportCount: number;
     powerGenKw: number;
     batteryCapKj: number;
+    shieldHp?: number;
+    nightVisionActive?: boolean;
+    personalLaserCount?: number;
+    dischargeDefenseCount?: number;
   };
   addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
   clearSpidertronWaypoints(vehicleId: number): boolean;

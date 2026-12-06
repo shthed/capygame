@@ -102,6 +102,7 @@ export interface CapytorioVehicleHudBarProps {
   onSetTrainSteerBias: (bias: -1 | 0 | 1) => void;
   onInspectEmbarkedTrain: () => void;
   onSetVehicleAutoFire: (vehicleId: number, enabled: boolean) => void;
+  onSelectVehicleWeapon?: (vehicleId: number, weaponIndex: number) => void;
   onFireVehicleManual: () => void;
   onSetVehicleFireHeld?: (held: boolean) => void;
   onDisembarkVehicle: () => void;
@@ -114,6 +115,8 @@ const VEHICLE_LABELS: Record<CapytorioVehicleState['kind'], string> = {
   tank: 'Tank',
   spidertron: 'Spidertron',
 };
+
+const TANK_WEAPON_LABELS: readonly string[] = ['Cannon', 'Flamer', 'SMG'];
 
 export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = React.memo(
   ({
@@ -155,6 +158,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     onSetTrainSteerBias,
     onInspectEmbarkedTrain,
     onSetVehicleAutoFire,
+    onSelectVehicleWeapon,
     onFireVehicleManual,
     onSetVehicleFireHeld,
     onDisembarkVehicle,
@@ -599,6 +603,32 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
                 <ShieldAlert className="w-3 h-3 shrink-0" />
                 <span>Auto-Fire</span>
               </button>
+
+              {embarkedVehicle.kind === 'tank' && onSelectVehicleWeapon && (
+                <div
+                  role="group"
+                  aria-label="Tank active weapon"
+                  className="inline-flex items-center rounded-[2px] border border-[#4a4f5b] overflow-hidden shrink-0"
+                >
+                  {TANK_WEAPON_LABELS.map((label, idx) => {
+                    const active = (embarkedVehicle.selectedWeaponIndex ?? 0) === idx;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        data-testid={`capytorio-tank-weapon-${idx}`}
+                        aria-pressed={active}
+                        onClick={() => onSelectVehicleWeapon(embarkedVehicle.id, idx)}
+                        className={`h-7 px-2 text-[10px] cursor-pointer whitespace-nowrap transition-colors ${
+                          idx > 0 ? 'border-l border-[#3a3f4a]' : ''
+                        } ${active ? BTN_ACTIVE : BTN_IDLE}`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <button
                 type="button"

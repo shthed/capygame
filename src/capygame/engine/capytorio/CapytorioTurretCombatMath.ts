@@ -487,8 +487,152 @@ export const CAPYTORIO_FLAMETHROWER_FLUID_MULTIPLIERS: Readonly<
   light_oil: 1.1,
 });
 
+export interface CapytorioExtendedAmmoProfile {
+  readonly itemId: CapytorioItemId;
+  readonly category: 'bullet' | 'shotgun_shell' | 'cannon_shell' | 'rocket' | 'flamethrower';
+  readonly rawDamage: number;
+  readonly splashDamage: number;
+  readonly damageType: CapytorioDamageType;
+  readonly splashRadiusTiles: number;
+  readonly pelletCount: number;
+  readonly isAtomicMegaBoop?: boolean;
+}
+
+export const CAPYTORIO_EXTENDED_AMMO_PROFILES: Readonly<
+  Partial<Record<CapytorioItemId, CapytorioExtendedAmmoProfile>>
+> = Object.freeze({
+  firearm_magazine: Object.freeze({
+    itemId: 'firearm_magazine',
+    category: 'bullet',
+    rawDamage: 5,
+    splashDamage: 0,
+    damageType: 'physical',
+    splashRadiusTiles: 0,
+    pelletCount: 1,
+  }),
+  piercing_rounds_magazine: Object.freeze({
+    itemId: 'piercing_rounds_magazine',
+    category: 'bullet',
+    rawDamage: 8,
+    splashDamage: 0,
+    damageType: 'physical',
+    splashRadiusTiles: 0,
+    pelletCount: 1,
+  }),
+  uranium_rounds_magazine: Object.freeze({
+    itemId: 'uranium_rounds_magazine',
+    category: 'bullet',
+    rawDamage: 24,
+    splashDamage: 0,
+    damageType: 'physical',
+    splashRadiusTiles: 0,
+    pelletCount: 1,
+  }),
+  shotgun_shell: Object.freeze({
+    itemId: 'shotgun_shell',
+    category: 'shotgun_shell',
+    rawDamage: 5,
+    splashDamage: 0,
+    damageType: 'physical',
+    splashRadiusTiles: 0,
+    pelletCount: 12,
+  }),
+  piercing_shotgun_shell: Object.freeze({
+    itemId: 'piercing_shotgun_shell',
+    category: 'shotgun_shell',
+    rawDamage: 8,
+    splashDamage: 0,
+    damageType: 'physical',
+    splashRadiusTiles: 0,
+    pelletCount: 16,
+  }),
+  cannon_shell: Object.freeze({
+    itemId: 'cannon_shell',
+    category: 'cannon_shell',
+    rawDamage: 200,
+    splashDamage: 60,
+    damageType: 'explosion',
+    splashRadiusTiles: 1.6,
+    pelletCount: 1,
+  }),
+  explosive_cannon_shell: Object.freeze({
+    itemId: 'explosive_cannon_shell',
+    category: 'cannon_shell',
+    rawDamage: 180,
+    splashDamage: 300,
+    damageType: 'explosion',
+    splashRadiusTiles: 4.0,
+    pelletCount: 1,
+  }),
+  uranium_cannon_shell: Object.freeze({
+    itemId: 'uranium_cannon_shell',
+    category: 'cannon_shell',
+    rawDamage: 400,
+    splashDamage: 100,
+    damageType: 'physical',
+    splashRadiusTiles: 1.6,
+    pelletCount: 1,
+  }),
+  explosive_uranium_cannon_shell: Object.freeze({
+    itemId: 'explosive_uranium_cannon_shell',
+    category: 'cannon_shell',
+    rawDamage: 350,
+    splashDamage: 350,
+    damageType: 'explosion',
+    splashRadiusTiles: 4.25,
+    pelletCount: 1,
+  }),
+  flamethrower_ammo: Object.freeze({
+    itemId: 'flamethrower_ammo',
+    category: 'flamethrower',
+    rawDamage: 18,
+    splashDamage: 10,
+    damageType: 'fire',
+    splashRadiusTiles: 1.5,
+    pelletCount: 1,
+  }),
+  rocket: Object.freeze({
+    itemId: 'rocket',
+    category: 'rocket',
+    rawDamage: 120,
+    splashDamage: 50,
+    damageType: 'explosion',
+    splashRadiusTiles: 1.4,
+    pelletCount: 1,
+  }),
+  explosive_rocket: Object.freeze({
+    itemId: 'explosive_rocket',
+    category: 'rocket',
+    rawDamage: 180,
+    splashDamage: 100,
+    damageType: 'explosion',
+    splashRadiusTiles: 6.5,
+    pelletCount: 1,
+  }),
+  atomic_bomb: Object.freeze({
+    itemId: 'atomic_bomb',
+    category: 'rocket',
+    rawDamage: 1200,
+    splashDamage: 800,
+    damageType: 'explosion',
+    splashRadiusTiles: 35,
+    pelletCount: 1,
+    isAtomicMegaBoop: true,
+  }),
+});
+
+export function getExtendedAmmoProfile(
+  ammoItemId: string | null | undefined
+): CapytorioExtendedAmmoProfile | null {
+  if (!ammoItemId) return null;
+  if (Object.prototype.hasOwnProperty.call(CAPYTORIO_EXTENDED_AMMO_PROFILES, ammoItemId)) {
+    return CAPYTORIO_EXTENDED_AMMO_PROFILES[ammoItemId as CapytorioItemId] ?? null;
+  }
+  return null;
+}
+
 export interface CapytorioVehicleWeaponProfile {
-  readonly id: 'car_smg' | 'tank_cannon' | 'tank_flamethrower' | 'spidertron_rocket';
+  readonly id: 'car_smg' | 'tank_cannon' | 'tank_flamethrower' | 'tank_smg' | 'spidertron_rocket';
   readonly rangeTiles: number;
   readonly fireRatePerSec: number;
   readonly ammoItemIds: readonly CapytorioItemId[];
@@ -523,7 +667,12 @@ export const CAPYTORIO_VEHICLE_WEAPON_PROFILES: Readonly<
     id: 'tank_cannon',
     rangeTiles: 25,
     fireRatePerSec: 0.66,
-    ammoItemIds: Object.freeze(['cannon_shell']),
+    ammoItemIds: Object.freeze([
+      'explosive_uranium_cannon_shell',
+      'uranium_cannon_shell',
+      'explosive_cannon_shell',
+      'cannon_shell',
+    ]),
     damageType: 'physical',
     baseDamage: 200,
     splashDamage: 60,
@@ -543,11 +692,27 @@ export const CAPYTORIO_VEHICLE_WEAPON_PROFILES: Readonly<
     splashRadiusTiles: 1.5,
     buildingDamageRatio: 0,
   }),
+  tank_smg: Object.freeze({
+    id: 'tank_smg',
+    rangeTiles: 18,
+    fireRatePerSec: 10,
+    ammoItemIds: Object.freeze([
+      'uranium_rounds_magazine',
+      'piercing_rounds_magazine',
+      'firearm_magazine',
+    ]),
+    damageType: 'physical',
+    baseDamage: 5,
+    splashDamage: 0,
+    splashDamageType: 'physical',
+    splashRadiusTiles: 0,
+    buildingDamageRatio: 0,
+  }),
   spidertron_rocket: Object.freeze({
     id: 'spidertron_rocket',
     rangeTiles: 36,
     fireRatePerSec: 1.0,
-    ammoItemIds: Object.freeze(['rocket']),
+    ammoItemIds: Object.freeze(['explosive_rocket', 'rocket', 'atomic_bomb']),
     damageType: 'explosion',
     baseDamage: 100,
     splashDamage: 50,
