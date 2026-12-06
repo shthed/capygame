@@ -728,11 +728,13 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     altitudeRadius: number,
     showSignalBlocks: boolean,
     hoverGhost: CapytorioRailHoverGhost | null = null,
-    embarkedTrainId: number | null = null
+    embarkedTrainId: number | null = null,
+    showRailsAtAltitude?: boolean
   ): void {
     if (this.disposed) return;
 
-    if (!visible || altitudeRadius > ORBITAL_HIDE_ALTITUDE) {
+    const allowRails = showRailsAtAltitude ?? altitudeRadius <= ORBITAL_HIDE_ALTITUDE;
+    if (!visible || !allowRails) {
       this.root.visible = false;
       return;
     }

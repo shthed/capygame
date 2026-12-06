@@ -4,6 +4,11 @@
  */
 
 import type { CapytorioItemId, CapytorioMachineType } from '../CapytorioData';
+import type { CapytorioLodSettings } from '../../types';
+import {
+  getCapytorioLodPresetMultipliers,
+  type CapytorioAdaptiveLodState,
+} from './CapytorioAdaptiveLod';
 
 export interface CapytorioClipmapRingConfig {
   readonly index: number;
@@ -96,12 +101,21 @@ export const CAPYTORIO_CLOUD_UPPER_Y = 9_500;
 /** Altitude radius (m) above which the orbital planetary globe activates underneath Ring 5 */
 export const CAPYTORIO_PLANET_GLOBE_ACTIVATE_M = 32_000;
 
+export interface CapytorioAltitudeLodEvalContext {
+  fovDeg?: number;
+  viewportHeightPx?: number;
+  lodSettings?: CapytorioLodSettings;
+  adaptiveLod?: CapytorioAdaptiveLodState;
+}
+
 export interface CapytorioAltitudeLodState {
   logAlt: number;
-  /** 1.0 close to ground (<= 180 m), fades cleanly to 0 by 340 m onto Ring 0 clipmap */
+  /** 1.0 close to ground, fades cleanly to 0 onto Ring 0 clipmap */
   groundDeckAlpha: number;
-  /** 1.0 close to ground (<= 130 m), fades to 0 by 180 m while groundDeck still writes depth */
+  /** 1.0 close to ground, fades completely to 0 BEFORE groundDeck disables depthWrite */
   waterDeckAlpha: number;
+  /** 3D groundDeck vertex step (1 = 1 tile/vertex crisp, 2 = 2 tiles/vertex wider coverage) */
+  groundDeckLodStep: 1 | 2;
   /** True while full multi-part 3D machine groups should render */
   useDetailedMachines: boolean;
   /** True while single-draw-call simplified 3D machine box proxies should render */
@@ -110,12 +124,38 @@ export interface CapytorioAltitudeLodState {
   useDetailedBelts: boolean;
   /** True while single-draw-call simplified flat belt strips should render */
   useProxyBelts: boolean;
+  /** True while 3D items on belts, spilled items, and carried dog items should render */
+  renderBeltItems: boolean;
+  /** True while floating Alt-Mode recipe/filter sprites should render */
+  showAltMode: boolean;
+  /** True while 3D power wires should render */
+  showPowerWires: boolean;
+  /** True while 3D fluid pipes should render */
+  showFluidPipes: boolean;
+  /** True while 3D red/green circuit wires should render */
+  showCircuitWires: boolean;
+  /** True while 3D sausage dogs should render */
+  showSausageDogs: boolean;
+  /** True while sausage dog intermediate segment paws should render */
+  showDogIntermediatePaws: boolean;
+  /** Horizontal cull radius (m) for sausage dogs */
+  maxDogCullDistM: number;
+  /** True while 3D rails, signals, trains, and vehicles should render */
+  showRailsAndVehicles: boolean;
+  /** True while 3D flying logistic/construction bots should render */
+  showFlyingBots: boolean;
   /** True while full 3D tree trunks + canopies should render */
   showDetailedTrees: boolean;
   /** True while canopy-only lightweight 3D trees should render */
   showCanopyOnlyTrees: boolean;
   /** True while 3D ore crystal shards should render (plates remain visible longer) */
   showOreCrystals: boolean;
+  /** True while 3D tree shadows should be cast */
+  showTreeShadows: boolean;
+  /** True while 3D tree citrus fruits should render */
+  showTreeFruits: boolean;
+  /** Effective upper altitude (m) where 3D terrain props (trees/ores) remain active */
+  maxTerrainPropAltitudeM: number;
   /** Master clipmap opacity (1.0 from ground to ~60 km, then smoothly dissolves into orbital globe by ~290 km) */
   clipmapOpacity: number;
   /** Soft Rayleigh daylight aerial perspective haze (0 near ground -> peaks ~0.34 at 18-35 km -> yields to space) */
@@ -137,13 +177,27 @@ export function createCapytorioAltitudeLodState(): CapytorioAltitudeLodState {
     logAlt: 1.41,
     groundDeckAlpha: 1,
     waterDeckAlpha: 1,
+    groundDeckLodStep: 1,
     useDetailedMachines: true,
     useProxyMachines: false,
     useDetailedBelts: true,
     useProxyBelts: false,
+    renderBeltItems: true,
+    showAltMode: true,
+    showPowerWires: true,
+    showFluidPipes: true,
+    showCircuitWires: true,
+    showSausageDogs: true,
+    showDogIntermediatePaws: true,
+    maxDogCullDistM: 340,
+    showRailsAndVehicles: true,
+    showFlyingBots: true,
     showDetailedTrees: true,
     showCanopyOnlyTrees: false,
     showOreCrystals: true,
+    showTreeShadows: true,
+    showTreeFruits: true,
+    maxTerrainPropAltitudeM: 2400,
     clipmapOpacity: 1,
     hazeStrength: 0,
     cloudLayer1Opacity: 0,
@@ -158,39 +212,133 @@ function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
+function clampRange(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp01((x - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
 }
 
 /**
- * Evaluates all Capytorio continuous altitude tiers, clipmap opacity, cloud strata lens-fades,
+ * Computes perspective projection factor (screen pixels per 1 world meter at 1 m distance).
+ * Used to keep full 3D detail visible until models become sub-pixel / visually indistinguishable.
+ */
+export function computeProjectionPixelsPerMeterAt1m(
+  fovDeg: number = 58,
+  viewportHeightPx: number = 1080
+): number {
+  const safeFov = Number.isFinite(fovDeg) ? clampRange(fovDeg, 25, 110) : 58;
+  const safeHeight = Number.isFinite(viewportHeightPx)
+    ? clampRange(viewportHeightPx, 360, 4320)
+    : 1080;
+  const halfFovRad = (safeFov * Math.PI) / 360;
+  return safeHeight / (2 * Math.tan(halfFovRad));
+}
+
+/**
+ * Evaluates all Capytorio continuous altitude tiers, screen-pixel detail ceilings, clipmap opacity,
  * and Rayleigh aerial haze in-place with zero heap allocations.
  */
 export function evaluateCapytorioAltitudeLod(
   altitudeRadius: number,
-  out: CapytorioAltitudeLodState
+  out: CapytorioAltitudeLodState,
+  ctx?: CapytorioAltitudeLodEvalContext
 ): CapytorioAltitudeLodState {
   const alt = Number.isFinite(altitudeRadius) ? Math.max(8, altitudeRadius) : 26;
   const logAlt = Math.log10(alt);
   out.logAlt = logAlt;
 
-  // Ground 128x128 vertex deck stays crisp at close range (<= 180 m) and crossfades onto Ring 0 by 340 m
-  out.groundDeckAlpha = 1.0 - smoothstep(185, 340, alt);
-  // Shimmering animated waterDeck fades out completely before groundDeck disables depthWrite (185 m),
+  const projK = computeProjectionPixelsPerMeterAt1m(ctx?.fovDeg, ctx?.viewportHeightPx);
+  const lodSettings = ctx?.lodSettings;
+  const adaptive = ctx?.adaptiveLod;
+  const presetMult = getCapytorioLodPresetMultipliers(lodSettings?.preset);
+
+  const terrainGovScale = adaptive ? adaptive.terrainDetailScale : 1.0;
+  const wiresGovScale = adaptive ? adaptive.wiresPipesScale : 1.0;
+  const beltsItemsGovScale = adaptive ? adaptive.beltsItemsScale : 1.0;
+  const machinesGovScale = adaptive ? adaptive.machinesScale : 1.0;
+  const dogsRailsGovScale = adaptive ? adaptive.dogsRailsScale : 1.0;
+
+  // Screen-pixel-size ceilings (feature size S / min noticeable pixel size pMin * projK)
+  const autoFactoryCeil = clampRange((5.5 / 2.2) * projK * presetMult.factory, 280, 4_000);
+  const autoBeltCeil = clampRange((2.5 / 1.45) * projK * presetMult.beltsItems, 320, 3_200);
+  const autoItemCeil = clampRange((0.72 / 0.72) * projK * presetMult.beltsItems, 260, 3_000);
+  const autoDogCeil = clampRange((3.5 / 1.35) * projK * presetMult.dogsRails, 420, 4_000);
+  const autoTerrainCeil = clampRange((3.2 / 2.95) * projK * presetMult.terrain, 290, 2_500);
+
+  // Respect explicit Advanced per-category sliders when set, then apply FPS governor tier scale
+  const baseFactoryCeil =
+    lodSettings?.maxFactoryAltitudeM != null ? lodSettings.maxFactoryAltitudeM : autoFactoryCeil;
+  const baseItemCeil =
+    lodSettings?.maxBeltsItemsAltitudeM != null
+      ? lodSettings.maxBeltsItemsAltitudeM
+      : autoItemCeil;
+  const baseBeltCeil =
+    lodSettings?.maxBeltsItemsAltitudeM != null
+      ? Math.max(320, Math.round(lodSettings.maxBeltsItemsAltitudeM * 1.25))
+      : autoBeltCeil;
+  const baseDogCeil =
+    lodSettings?.maxSausageDogsAltitudeM != null
+      ? lodSettings.maxSausageDogsAltitudeM
+      : autoDogCeil;
+  const baseTerrainCeil =
+    lodSettings?.maxTerrainAltitudeM != null ? lodSettings.maxTerrainAltitudeM : autoTerrainCeil;
+
+  const factoryMaxAlt = Math.max(280, baseFactoryCeil * machinesGovScale);
+  const beltMaxAlt = Math.max(320, baseBeltCeil * beltsItemsGovScale);
+  const itemMaxAlt = Math.max(260, baseItemCeil * beltsItemsGovScale);
+  const dogMaxAlt = Math.max(420, baseDogCeil * dogsRailsGovScale);
+  const terrainMaxAlt = Math.max(290, baseTerrainCeil * terrainGovScale);
+  const wiresMaxAlt = Math.max(340, Math.min(2_400, terrainMaxAlt * 1.12) * wiresGovScale);
+  const altModeMaxAlt = Math.max(280, Math.min(2_600, factoryMaxAlt * 0.65) * wiresGovScale);
+
+  // 3D groundDeck & waterDeck crossfade:
+  // waterDeck MUST reach alpha 0 strictly before groundDeck disables depthWrite (groundDeckAlpha < 1),
   // preventing dry-land tucked water vertices (-8 m) from ever depth-bleeding blue across continents!
-  out.waterDeckAlpha = 1.0 - smoothstep(130, 180, alt);
+  const groundFadeEnd = clampRange(terrainMaxAlt * 0.78, 340, 1_400);
+  const groundFadeStart = Math.max(185, groundFadeEnd * 0.62);
+  const waterFadeEnd = Math.max(175, groundFadeStart - 6);
+  const waterFadeStart = Math.max(125, waterFadeEnd * 0.72);
+  out.groundDeckAlpha = 1.0 - smoothstep(groundFadeStart, groundFadeEnd, alt);
+  out.waterDeckAlpha = 1.0 - smoothstep(waterFadeStart, waterFadeEnd, alt);
+  out.groundDeckLodStep = alt <= Math.max(115, groundFadeStart * 0.52) ? 1 : 2;
 
   // Full 3D machines vs single-draw-call simplified 3D proxies (both also stamped into Ring 0..4 clipmaps!)
-  out.useDetailedMachines = alt <= 280;
-  out.useProxyMachines = alt > 280 && alt <= 6_500;
-  out.useDetailedBelts = alt <= 320;
-  out.useProxyBelts = alt > 320 && alt <= 5_200;
+  out.useDetailedMachines = alt <= factoryMaxAlt;
+  out.useProxyMachines = alt > factoryMaxAlt && alt <= 6_500;
+  out.useDetailedBelts = alt <= beltMaxAlt;
+  out.useProxyBelts = alt > beltMaxAlt && alt <= 5_200;
+  out.renderBeltItems = alt <= itemMaxAlt;
+  out.showAltMode = alt <= altModeMaxAlt;
+
+  // Wires, pipes, sausage dogs, rails/vehicles, and flying bots
+  out.showPowerWires = alt <= wiresMaxAlt;
+  out.showFluidPipes = alt <= wiresMaxAlt;
+  out.showCircuitWires = alt <= wiresMaxAlt;
+  out.showSausageDogs = alt <= dogMaxAlt;
+  out.showDogIntermediatePaws =
+    out.showSausageDogs && (adaptive ? adaptive.enableDogIntermediatePaws : true);
+  out.maxDogCullDistM =
+    lodSettings?.preset === 'classic'
+      ? 340
+      : clampRange(alt * 1.85 * dogsRailsGovScale * presetMult.dogsRails + 95, 140, 1_800);
+  out.showRailsAndVehicles = alt <= dogMaxAlt;
+  out.showFlyingBots = alt <= dogMaxAlt;
 
   // 3D foliage & ore tiers (distant forests and ore fields continue seamlessly on Ring 0..4 clipmaps!)
-  out.showDetailedTrees = alt <= 290;
-  out.showCanopyOnlyTrees = alt > 290 && alt <= 1_450;
-  out.showOreCrystals = alt <= 340;
+  const canopyMaxAlt = clampRange(terrainMaxAlt * 2.25, 1_450, 3_600);
+  out.showDetailedTrees = alt <= terrainMaxAlt;
+  out.showCanopyOnlyTrees = alt > terrainMaxAlt && alt <= canopyMaxAlt;
+  out.showOreCrystals = alt <= Math.max(340, terrainMaxAlt * 1.05);
+  out.showTreeShadows =
+    (adaptive ? adaptive.enableTreeShadows : true) && alt <= Math.max(165, terrainMaxAlt * 0.4);
+  out.showTreeFruits =
+    (adaptive ? adaptive.enableTreeFruits : true) &&
+    out.showDetailedTrees &&
+    alt <= Math.max(145, terrainMaxAlt * 0.28);
+  out.maxTerrainPropAltitudeM = canopyMaxAlt;
 
   // Nested planetary clipmap stays 100% crisp up to ~63 km (logAlt 4.80), ensuring the curved planet
   // globe underneath reaches full opacity (logAlt 4.46..4.74) before Ring 5 dissolves seamlessly into

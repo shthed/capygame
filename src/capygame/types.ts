@@ -220,6 +220,40 @@ export const HEAD_ORANGE_VARIETIES: HeadOrangeVariety[] = [
 
 export type WeatherType = 'clear' | 'rain' | 'storm' | 'mist' | 'snow';
 
+export type CapytorioLodPreset = 'auto' | 'high' | 'balanced' | 'classic' | 'custom';
+export type CapytorioLodTargetFps = 'auto' | 30 | 45 | 60 | 90 | 120 | 144;
+
+export interface CapytorioLodSettings {
+  preset: CapytorioLodPreset;
+  dynamicFpsScaling: boolean;
+  targetFps: CapytorioLodTargetFps;
+  /** Advanced per-category max LOD altitude ceilings in meters (`null` = Auto screen-pixel-driven). */
+  maxFactoryAltitudeM: number | null;
+  maxBeltsItemsAltitudeM: number | null;
+  maxSausageDogsAltitudeM: number | null;
+  maxTerrainAltitudeM: number | null;
+}
+
+export const DEFAULT_CAPYTORIO_LOD_SETTINGS: CapytorioLodSettings = {
+  preset: 'auto',
+  dynamicFpsScaling: true,
+  targetFps: 60,
+  maxFactoryAltitudeM: null,
+  maxBeltsItemsAltitudeM: null,
+  maxSausageDogsAltitudeM: null,
+  maxTerrainAltitudeM: null,
+};
+
+export interface CapytorioLodTelemetrySnapshot {
+  smoothedFps: number;
+  effectiveTargetFps: number;
+  detectedRefreshHz: number;
+  qualityTier: number;
+  tierLabel: string;
+  viewDistanceScale: number;
+  dynamicFpsScaling: boolean;
+}
+
 export interface CapySnakeTelemetry {
   bodySegments: number;
   bestSegments: number;
@@ -248,6 +282,7 @@ export interface CapySnakeTelemetry {
   lodLabel: string;
   trianglesPerCapy: number;
   autoLodEnabled: boolean;
+  capytorioLod?: CapytorioLodTelemetrySnapshot;
 }
 
 export interface LiveModeTelemetry {
@@ -320,6 +355,8 @@ export interface CapyGameSettings {
   capytorioAutoCollectChests: boolean;
   /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and orange-chasing and recalls active pups home (default false). */
   capytorioPeacefulSausageDogs: boolean;
+  /** Capytorio dynamic zoom-out Level of Detail preset, FPS governor target, and advanced per-category altitude caps. */
+  capytorioLod: CapytorioLodSettings;
   mouselookEnabled: boolean;
   mouselookSensitivity: number;
   invertMouseY: boolean;
@@ -376,6 +413,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   capytorioFreeBuildMode: false,
   capytorioAutoCollectChests: true,
   capytorioPeacefulSausageDogs: false,
+  capytorioLod: { ...DEFAULT_CAPYTORIO_LOD_SETTINGS },
   mouselookEnabled: true,
   mouselookSensitivity: 1.0,
   invertMouseY: false,

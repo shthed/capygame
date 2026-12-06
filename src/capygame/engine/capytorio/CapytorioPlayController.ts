@@ -694,6 +694,9 @@ export class CapytorioPlayController {
       renderer.attachRailRenderer(rt.createRailRenderer());
       renderer.attachSausageDogRenderer(rt.createSausageDogRenderer());
       renderer.attachSpacePlatformRenderer(rt.createSpacePlatformRenderer());
+      if (this.host.settings.capytorioLod) {
+        renderer.setLodSettings(this.host.settings.capytorioLod);
+      }
       this.host.capytorioRenderer = renderer;
       this.host.capytorioGroup.add(renderer.root);
       const syncedPlanetKeys = new Map<string, string>();
@@ -5298,6 +5301,10 @@ export class CapytorioPlayController {
     const renderCamLocalX = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const renderCamLocalZ = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
     const capyRenderer = this.host.ensureCapytorioRenderer();
+    const viewportH =
+      typeof window !== 'undefined' && Number.isFinite(window.innerHeight) && window.innerHeight > 0
+        ? window.innerHeight
+        : 1080;
     capyRenderer?.sync(
       this.host.capytorioEngine,
       zone.x + renderCamLocalX,
@@ -5306,7 +5313,9 @@ export class CapytorioPlayController {
       capyElapsedSec,
       true,
       activeAltitudeRadius,
-      this.host.camera.quaternion
+      this.host.camera.quaternion,
+      this.host.camera.fov,
+      viewportH
     );
     // Zero-alloc sync of 3D Space Platform orbital craft markers in CapySol solar system
     const spaceEngine = this.host.capytorioUniverse?.spacePlatformEngine;

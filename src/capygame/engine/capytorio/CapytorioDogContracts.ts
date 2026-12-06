@@ -319,7 +319,10 @@ export interface CapytorioSausageDogRendererHandle {
     timeSec: number,
     visible: boolean,
     altitudeRadius: number,
-    maxViewRadiusMeters?: number
+    maxViewRadiusMeters?: number,
+    showDogsOverride?: boolean,
+    renderItemsOverride?: boolean,
+    showIntermediatePaws?: boolean
   ): void;
   dispose(): void;
 }

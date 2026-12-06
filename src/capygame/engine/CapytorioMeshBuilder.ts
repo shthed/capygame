@@ -54,9 +54,17 @@ import {
   CAPYTORIO_MIN_VIEW_RADIUS_TILES,
   computeCapytorioVisibleTileRadius,
   createCapytorioAdaptiveLodState,
+  getDetectedDisplayRefreshHz,
+  startDisplayRefreshRateProbe,
   stepCapytorioAdaptiveLod,
   type CapytorioAdaptiveLodState,
+  type CapytorioAdaptiveLodStepOptions,
 } from './capytorio/CapytorioAdaptiveLod';
+import {
+  DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  type CapytorioLodSettings,
+  type CapytorioLodTelemetrySnapshot,
+} from '../types';
 import type {
   CapytorioRailHoverGhost,
   CapytorioRailRendererHandle,
@@ -82,6 +90,7 @@ import {
   evaluateCapytorioAltitudeLod,
   getCapytorioMachineProxyColorHex,
   getCapytorioMachineProxyHeight,
+  type CapytorioAltitudeLodEvalContext,
 } from './capytorio/CapytorioOrbitalLodMath';
 import { CapytorioPlanetarySurfaceLayer } from './capytorio/CapytorioPlanetarySurfaceLayer';
 import { CAPY_CRISP_OVERLAY_LAYER } from './gpu/GpuEngineTypes';
@@ -118,9 +127,9 @@ const _treeSampleScratch: CapytorioTreeSample = {
 };
 
 const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
-const MAX_BELT_INSTANCES = 1400;
-const MAX_CURVED_BELT_INSTANCES = 600;
-const MAX_SHAPE_ITEM_INSTANCES = 2048;
+const MAX_BELT_INSTANCES = 3072;
+const MAX_CURVED_BELT_INSTANCES = 1024;
+const MAX_SHAPE_ITEM_INSTANCES = 4096;
 /** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
@@ -1912,6 +1921,34 @@ export class Capytorio3DRenderer {
   private lastTerrainQualityTier = -1;
   private lastTerrainFruitsEnabled = true;
   private readonly adaptiveLod: CapytorioAdaptiveLodState = createCapytorioAdaptiveLodState();
+  private lodSettings: CapytorioLodSettings = { ...DEFAULT_CAPYTORIO_LOD_SETTINGS };
+  private readonly adaptiveStepOptionsScratch: CapytorioAdaptiveLodStepOptions = {
+    dynamicFpsScaling: true,
+    targetFps: 60,
+    detectedRefreshHz: 60,
+  };
+  private readonly altitudeEvalContextScratch: CapytorioAltitudeLodEvalContext = {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+    adaptiveLod: undefined,
+  };
+
+  public setLodSettings(next: CapytorioLodSettings): void {
+    this.lodSettings = next;
+    startDisplayRefreshRateProbe();
+  }
+
+  public fillLodTelemetry(out: CapytorioLodTelemetrySnapshot): CapytorioLodTelemetrySnapshot {
+    out.smoothedFps = Math.round(this.adaptiveLod.smoothedFps);
+    out.effectiveTargetFps = this.adaptiveLod.effectiveTargetFps;
+    out.detectedRefreshHz = getDetectedDisplayRefreshHz();
+    out.qualityTier = this.adaptiveLod.qualityTier;
+    out.tierLabel = this.adaptiveLod.tierLabel;
+    out.viewDistanceScale = this.adaptiveLod.viewDistanceScale;
+    out.dynamicFpsScaling = this.lodSettings.dynamicFpsScaling;
+    return out;
+  }
   private beaconPillarGroup = new THREE.Group();
   private landingPadRoot: THREE.Group | null = null;
   private landingPadPowerMat: THREE.MeshStandardMaterial | null = null;
@@ -4948,10 +4985,27 @@ export class Capytorio3DRenderer {
     timeSec: number,
     visible: boolean,
     altitudeRadius: number = 26,
-    cameraQuat?: THREE.Quaternion
+    cameraQuat?: THREE.Quaternion,
+    fovDeg: number = 58,
+    viewportHeightPx: number = 1080
   ): void {
     const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
-    const lod = evaluateCapytorioAltitudeLod(altitudeRadius, this.altitudeLod);
+
+    // 1. FPS-driven adaptive LOD & view distance governor (only throttles when FPS drops below target)
+    this.adaptiveStepOptionsScratch.dynamicFpsScaling = this.lodSettings.dynamicFpsScaling;
+    this.adaptiveStepOptionsScratch.targetFps = this.lodSettings.targetFps;
+    this.adaptiveStepOptionsScratch.detectedRefreshHz = getDetectedDisplayRefreshHz();
+    stepCapytorioAdaptiveLod(this.adaptiveLod, dt, this.adaptiveStepOptionsScratch);
+
+    this.altitudeEvalContextScratch.fovDeg = fovDeg;
+    this.altitudeEvalContextScratch.viewportHeightPx = viewportHeightPx;
+    this.altitudeEvalContextScratch.lodSettings = this.lodSettings;
+    this.altitudeEvalContextScratch.adaptiveLod = this.adaptiveLod;
+    const lod = evaluateCapytorioAltitudeLod(
+      altitudeRadius,
+      this.altitudeLod,
+      this.altitudeEvalContextScratch
+    );
     const needsClipmapFallback =
       !isSpacePlatform && this.planetarySurfaceLayer.getBakedPlanetMap() === null;
     const effectiveVisible =
@@ -4962,9 +5016,6 @@ export class Capytorio3DRenderer {
         lod.groundDeckAlpha > 0.004);
     this.root.visible = effectiveVisible;
     if (!effectiveVisible) return;
-
-    // 1. FPS-driven adaptive view distance & foliage quality governor (only throttles when FPS drops)
-    stepCapytorioAdaptiveLod(this.adaptiveLod, dt);
 
     // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory)
     this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
@@ -4998,23 +5049,27 @@ export class Capytorio3DRenderer {
 
     // 1c. 3D copper catenary wires, pole supply-area overlays & pulsing No-Power icons
     profSubStart('capy_sync_wires_pipes');
-    const showPowerWires = altitudeRadius <= 340;
+    const showPowerWires = lod.showPowerWires;
     this.powerWireRenderer.root.visible = showPowerWires;
     if (showPowerWires) {
       this.powerWireRenderer.sync(engine, dt, cameraQuat);
     }
 
     // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays
-    const showFluidPipes = altitudeRadius <= 340;
+    const showFluidPipes = lod.showFluidPipes;
     this.fluidPipeRenderer.root.visible = showFluidPipes;
     if (showFluidPipes) {
-      this.fluidPipeRenderer.sync(engine, camX, camZ, 340, timeSec);
+      const pipeViewMeters = Math.max(
+        340,
+        altitudeRadius * 1.65 * this.adaptiveLod.viewDistanceScale
+      );
+      this.fluidPipeRenderer.sync(engine, camX, camZ, pipeViewMeters, timeSec);
     }
     profSubEnd('capy_sync_wires_pipes');
 
     // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots
     const botNet = engine.botNetwork;
-    const showBots = altitudeRadius <= 420 && botNet.activeBotCount > 0;
+    const showBots = lod.showFlyingBots && botNet.activeBotCount > 0;
     this.flyingBotInstanced.visible = showBots;
     if (showBots) {
       let visibleBotIdx = 0;
@@ -5046,7 +5101,7 @@ export class Capytorio3DRenderer {
 
     // 1f. Pooled Red & Green Circuit Wire LineSegments (rebuilt only on wire/topology change)
     const wires = engine.circuitNetwork.wires;
-    const showWires = altitudeRadius <= 340 && wires.length > 0;
+    const showWires = lod.showCircuitWires && wires.length > 0;
     this.circuitRedLines.visible = showWires;
     this.circuitGreenLines.visible = showWires;
     if (
@@ -5125,7 +5180,7 @@ export class Capytorio3DRenderer {
       }
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
-      const lodStep = altitudeRadius <= 115 ? 1 : 2;
+      const lodStep = lod.groundDeckLodStep;
       const snapTiles = Math.max(4, 4 * lodStep);
       const rawCenterGx = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
       const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
@@ -5182,7 +5237,7 @@ export class Capytorio3DRenderer {
     this.oreCrystalInstanced.visible = !isSpacePlatform && lod.showOreCrystals;
     this.orePlateInstanced.visible = showAny3dProps;
 
-    const wantTreeShadows = this.adaptiveLod.enableTreeShadows && altitudeRadius <= 165;
+    const wantTreeShadows = lod.showTreeShadows;
     if (this.treeTrunkInstanced.castShadow !== wantTreeShadows) {
       this.treeTrunkInstanced.castShadow = wantTreeShadows;
       this.treeCanopyInstanced.castShadow = wantTreeShadows;
@@ -5192,10 +5247,9 @@ export class Capytorio3DRenderer {
     const centerGx = Math.round((camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
     const centerGz = Math.round((camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE);
     const terrainTileRadius = showAny3dProps
-      ? computeCapytorioVisibleTileRadius(altitudeRadius, this.adaptiveLod)
+      ? computeCapytorioVisibleTileRadius(altitudeRadius, this.adaptiveLod, lod.maxTerrainPropAltitudeM)
       : 0;
-    const showTreeFruits =
-      !isSpacePlatform && this.adaptiveLod.enableTreeFruits && lod.showDetailedTrees && altitudeRadius <= 145;
+    const showTreeFruits = !isSpacePlatform && lod.showTreeFruits;
     this.treeOrangeInstanced.visible = showTreeFruits;
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
@@ -5549,7 +5603,7 @@ export class Capytorio3DRenderer {
 
     const maxVisibleMeters = Math.max(
       (MAX_VISIBLE_RADIUS_TILES + 4) * CAPYTORIO_TILE_SIZE,
-      altitudeRadius * 1.5
+      altitudeRadius * 1.65 * this.adaptiveLod.viewDistanceScale
     );
     const useDetailedMachines = lod.useDetailedMachines;
     const useDetailedBelts = lod.useDetailedBelts;
@@ -5573,7 +5627,7 @@ export class Capytorio3DRenderer {
       this.lastBeltSubPixel = subPixelShrink;
     }
 
-    // 3b. Simplified 3D Instanced Proxies (280 m - 6.5 km) — identical daylight colors, 1 draw call each!
+    // 3b. Simplified 3D Instanced Proxies — identical daylight colors, 1 draw call each!
     const useProxyMachines = lod.useProxyMachines;
     const useProxyBelts = lod.useProxyBelts;
     const proxyDirty =
@@ -5640,8 +5694,8 @@ export class Capytorio3DRenderer {
     }
 
     const beltHalfSpanX = CAPYTORIO_TILE_SIZE * 0.88 * 0.5 - 0.055; // 1.045m from tile center
-    const renderItemsAtScale = altitudeRadius <= 260;
-    const showAltMode = engine.altModeEnabled && altitudeRadius <= 280;
+    const renderItemsAtScale = lod.renderBeltItems;
+    const showAltMode = engine.altModeEnabled && lod.showAltMode;
     this.altModeRoot.visible = showAltMode;
     let altSpriteCount = 0;
 
@@ -6246,7 +6300,7 @@ export class Capytorio3DRenderer {
 
     // Render spilled belt-end items tumbling and resting on the Capytorio meadow (rigid uniform scale, 0 extra draw calls)
     if (renderItemsAtScale && engine.spilledItems.length > 0) {
-      const maxSpillRadiusM = MAX_VISIBLE_RADIUS_TILES * CAPYTORIO_TILE_SIZE;
+      const maxSpillRadiusM = maxVisibleMeters;
       const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
       const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
       for (let si = 0; si < engine.spilledItems.length; si++) {
@@ -6336,15 +6390,7 @@ export class Capytorio3DRenderer {
     // Sync attached Milestone 2 sub-renderers BEFORE flushing shared itemInstancedByShape GPU buffers
     profSubStart('capy_sync_rail_dogs');
     if (this.sausageDogRenderer) {
-      const dogViewRadiusM = Math.min(
-        340,
-        Math.max(
-          90,
-          terrainTileRadius > 0
-            ? (terrainTileRadius + 12) * CAPYTORIO_TILE_SIZE
-            : altitudeRadius * 1.9 + 55
-        )
-      );
+      const dogViewRadiusM = lod.maxDogCullDistM;
       this.sausageDogRenderer.sync(
         engine.sausageDogSystem,
         this.sharedItemPoolWriter,
@@ -6354,7 +6400,10 @@ export class Capytorio3DRenderer {
         timeSec,
         visible && !isSpacePlatform,
         altitudeRadius,
-        dogViewRadiusM
+        dogViewRadiusM,
+        lod.showSausageDogs,
+        lod.renderBeltItems,
+        lod.showDogIntermediatePaws
       );
     }
     if (this.railRenderer) {
@@ -6434,7 +6483,8 @@ export class Capytorio3DRenderer {
         altitudeRadius,
         showSignalBlocks,
         isRailHoverTool ? _railHoverGhostScratch : null,
-        engine.embarkedTrainId
+        engine.embarkedTrainId,
+        lod.showRailsAndVehicles
       );
     }
 

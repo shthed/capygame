@@ -718,7 +718,8 @@ export interface CapytorioRailRendererHandle {
     altitudeRadius: number,
     showSignalBlocks: boolean,
     hoverGhost?: CapytorioRailHoverGhost | null,
-    embarkedTrainId?: number | null
+    embarkedTrainId?: number | null,
+    showRailsAtAltitude?: boolean
   ): void;
   dispose(): void;
 }
