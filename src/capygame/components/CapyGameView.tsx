@@ -120,6 +120,7 @@ import {
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
@@ -7422,6 +7423,11 @@ export const CapyGameView: React.FC = () => {
             onClose={() => setIsDebugReportOpen(false)}
             onCopyDebugReport={handleCopyDebugReport}
             onSelectSnippet={setSelectedSnippet}
+            onOpenPerformanceGuide={() => {
+              setIsDebugReportOpen(false);
+              setIsPerfLogOpen(false);
+              openCapytorioPedia(CAPYPEDIA_PERFORMANCE_ENTRY_ID, null);
+            }}
           />
         </Suspense>
       )}

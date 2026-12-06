@@ -1750,6 +1750,37 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 )}
               </div>
 
+              {/* Structured Reference Guide Sections (e.g. Capytorio Performance) */}
+              {entry.guideSections && entry.guideSections.length > 0 && (
+                <div className="space-y-2.5" data-testid="pedia-guide-sections">
+                  {entry.guideSections.map((sec) => (
+                    <div
+                      key={sec.title}
+                      className="p-2.5 rounded-[2px] bg-[#121418] border border-[#2b303a] space-y-2"
+                    >
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                          {sec.title}
+                        </div>
+                        {sec.summary && (
+                          <p className="text-[10.5px] text-[#9ea6b5] mt-0.5 leading-snug">
+                            {sec.summary}
+                          </p>
+                        )}
+                      </div>
+                      <div className="space-y-1.5 border-t border-white/8 pt-2">
+                        {sec.items.map((item) => (
+                          <div key={item.label} className="text-[10.5px] leading-relaxed">
+                            <span className="font-semibold text-[#eef1f5]">{item.label}:</span>{' '}
+                            <span className="text-[#c5cbd6]">{item.detail}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {/* How to Use & Tips */}
               {entry.tips.length > 0 && (
                 <div className="p-2 rounded-[2px] bg-[#121418] border border-[#2b303a] space-y-1">

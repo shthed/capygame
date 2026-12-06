@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Check, Copy, X } from 'lucide-react';
+import { Activity, BookOpen, Check, Copy, X } from 'lucide-react';
 import type { GpuEngineTelemetry, PerformanceLogSnapshot } from '../types';
 
 export interface CapyDebugReportModalProps {
@@ -12,6 +12,7 @@ export interface CapyDebugReportModalProps {
   onClose: () => void;
   onCopyDebugReport: (snippet?: string) => void;
   onSelectSnippet: (snippet: string) => void;
+  onOpenPerformanceGuide?: () => void;
 }
 
 export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
@@ -24,6 +25,7 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
   onClose,
   onCopyDebugReport,
   onSelectSnippet,
+  onOpenPerformanceGuide,
 }) => {
   return (
     <div
@@ -92,14 +94,9 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
           </div>
         </div>
 
-        {/* Quick Stats Bar */}
+        {/* Quick Stats & Performance Guide Link */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
-          <span className="text-zinc-400">
-            System summary, performance summary, CPU/GPU profiler analysis &amp; deep telemetry
-          </span>
-
-          {/* Quick telemetry metrics */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="px-2 py-0.5 rounded bg-zinc-900 border border-white/10 text-emerald-300">
               Live: {perfLog.liveFps} FPS
             </span>
@@ -110,33 +107,19 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
               {gpuTelemetry.backendLabel}
             </span>
           </div>
-        </div>
 
-        {/* Selection Guidance / Helper Bar */}
-        <div className="flex items-center justify-between text-[9.5px] font-mono text-zinc-400 bg-zinc-900/60 px-2.5 py-1 rounded-lg border border-white/5">
-          <span className="truncate">
-            {selectedSnippet
-              ? `Selected ${selectedSnippet.split('\n').length} line(s) (${selectedSnippet.length} chars). Click "Copy Selected" or right-click to copy.`
-              : 'Select any specific line or text with your cursor to copy just that part.'}
-          </span>
-          <button
-            type="button"
-            data-testid="select-all-log-btn"
-            onClick={() => {
-              const pre = document.querySelector('[data-testid="perf-debug-log-text"]');
-              if (pre) {
-                const range = document.createRange();
-                range.selectNodeContents(pre);
-                const sel = window.getSelection();
-                sel?.removeAllRanges();
-                sel?.addRange(range);
-                onSelectSnippet(pre.textContent || '');
-              }
-            }}
-            className="text-[9px] text-cyan-400 hover:underline cursor-pointer ml-2 shrink-0"
-          >
-            Select All
-          </button>
+          {onOpenPerformanceGuide && (
+            <button
+              type="button"
+              data-testid="open-perf-guide-btn"
+              onClick={onOpenPerformanceGuide}
+              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              title="Open Capytorio Performance guide in Capypedia explaining settings and diagnostic sections"
+            >
+              <BookOpen className="w-3 h-3 text-amber-300 shrink-0" />
+              <span>Capytorio Performance Guide</span>
+            </button>
+          )}
         </div>
 
         {/* Scrollable diagnostic text area */}
