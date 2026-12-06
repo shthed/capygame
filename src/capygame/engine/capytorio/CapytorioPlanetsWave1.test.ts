@@ -443,3 +443,95 @@ test('Vulcanus 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.B
     assert.ok(box.min.y >= -0.05, `${variantId} minY ${box.min.y} sank below ground`);
   }
 });
+
+test('Vulcanus inserter artillery shell loading, multi-wagon/multi-dog targeting, Tungsten placement guard, and reset hygiene', () => {
+  const { engine, vulcanus, railNetwork } = createVulcanusEngine();
+  try {
+    engine.freeBuildMode = false;
+    engine.unlockedTechs.add('artillery');
+    engine.unlockedTechs.add('big_mining_drill');
+    engine.addPocketItem('artillery_turret', 2);
+    engine.addPocketItem('wooden_chest', 2);
+    engine.addPocketItem('inserter', 4);
+    engine.addPocketItem('artillery_shell', 10);
+
+    // 1. Inserter loads artillery_shell (and rejects iron_plate) into 3x3 artillery_turret inside UFO substation zone
+    const chestRes = engine.placeMachine('wooden_chest', 4, 5, 0);
+    assert.equal(chestRes.ok, true);
+    chestRes.machine!.outputBuffer.iron_plate = 2;
+    chestRes.machine!.outputBuffer.artillery_shell = 4;
+    const insRes = engine.placeMachine('inserter', 5, 5, 1); // East -> into turret at (6, 4..6)
+    assert.equal(insRes.ok, true);
+    const turretRes = engine.placeMachine('artillery_turret', 6, 4, 0);
+    assert.equal(turretRes.ok, true);
+    for (let i = 0; i < 60; i++) engine.step(0.1);
+    assert.ok(
+      (turretRes.machine!.inputBuffer.artillery_shell ?? 0) >= 1,
+      'Inserter must load artillery_shell into artillery_turret'
+    );
+    assert.equal(
+      turretRes.machine!.inputBuffer.iron_plate ?? 0,
+      0,
+      'Inserter must never load non-shell items into artillery_turret'
+    );
+
+    // 2. Parked artillery_wagon accepts artillery_shell via rail network cargo-wagon inserter path & skips cooled-down cars
+    for (let x = -20; x <= 20; x += 2) {
+      railNetwork.placeRail(x, 40, 4, false, 'straight');
+    }
+    const w1 = railNetwork.placeRollingStock('artillery_wagon', -6, 40);
+    assert.ok(w1 && w1.cars.length >= 1, 'First artillery wagon placed');
+    const w2 = railNetwork.placeRollingStock('artillery_wagon', 8, 40);
+    assert.ok(w2 && w2.cars.length >= 1, 'Second artillery wagon placed');
+    const car1 = w1.cars[0];
+    const car2 = w2.cars[0];
+    const car1Gx = Math.round(car1.lx / CAPYTORIO_TILE_SIZE);
+    const car1Gz = Math.round(car1.lz / CAPYTORIO_TILE_SIZE);
+    const parked = railNetwork.findParkedCargoWagonAt(car1Gx, car1Gz);
+    assert.ok(
+      parked && parked.car.kind === 'artillery_wagon',
+      'findParkedCargoWagonAt must locate parked artillery_wagon'
+    );
+    assert.equal(railNetwork.canCargoWagonAcceptItem(w1.id, car1.id, 'iron_plate'), false);
+    assert.equal(railNetwork.canCargoWagonAcceptItem(w1.id, car1.id, 'artillery_shell'), true);
+    assert.equal(railNetwork.insertIntoCargoWagon(w1.id, car1.id, 'artillery_shell', 3), 3);
+    assert.equal(railNetwork.insertIntoCargoWagon(w2.id, car2.id, 'artillery_shell', 3), 3);
+
+    // Remove the turret so only the two artillery wagons can fire
+    engine.demolishAt(6, 4);
+
+    // 3. Multi-dog targeting: first discovered dog out of 224-tile range, second dog inside range
+    const farTerr = vulcanus.getTerritoryAt(420, 0);
+    const nearTerr = vulcanus.getTerritoryAt(140, 20);
+    assert.ok(farTerr && nearTerr, 'Both territories discovered');
+    // Step once: auto-targeting must skip the out-of-range far dog and fire at the near dog
+    engine.step(0.1);
+    const shots1 = vulcanus.drainRecentArtilleryShots();
+    assert.equal(shots1.length, 1, 'Auto-targeting must skip out-of-range dog and shoot in-range dog');
+    // Immediately fire a second shot manually: cooled-down car1 must be skipped so car2 fires immediately
+    const secondShot = engine.fireArtilleryAtTile(nearTerr.centerGx, nearTerr.centerGz);
+    assert.ok(secondShot, 'Second ready artillery wagon must fire even while first wagon is on cooldown');
+
+    // 4. Regular electric_mining_drill placement is rejected on pure tungsten_ore while big_mining_drill succeeds
+    const origGetResourceAt = engine.getResourceAt.bind(engine);
+    engine.getResourceAt = (gx: number, gz: number) =>
+      gx >= -12 && gx <= -4 && gz >= -12 && gz <= -4
+        ? { gx, gz, resource: 'tungsten_ore', richness: 5000 }
+        : origGetResourceAt(gx, gz);
+    engine.addPocketItem('electric_mining_drill', 1);
+    const regPlace = engine.placeMachine('electric_mining_drill', -10, -10, 0);
+    assert.equal(regPlace.ok, false, 'Regular electric_mining_drill must be rejected on pure tungsten_ore');
+    engine.addPocketItem('big_mining_drill', 1);
+    const bigPlace = engine.placeMachine('big_mining_drill', -10, -10, 0);
+    assert.equal(bigPlace.ok, true, 'Big mining drill must be accepted on tungsten_ore');
+
+    // 5. resetToBlankStarterField clears Vulcanus kernel territories & dogs
+    assert.ok(vulcanus.listDiscoveredTerritories().length >= 2);
+    engine.resetToBlankStarterField();
+    assert.equal(vulcanus.listDiscoveredTerritories().length, 0);
+    assert.equal(vulcanus.listActiveLavaDogs().length, 0);
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+

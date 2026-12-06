@@ -604,8 +604,14 @@ export interface CapytorioRailNetworkHandle {
     targetGx: number,
     targetGz: number,
     maxRangeTiles: number,
-    freeBuild?: boolean
+    freeBuild?: boolean,
+    isCarReady?: (carId: number) => boolean,
+    out?: { trainId: number; carId: number; gx: number; gz: number }
   ): { trainId: number; carId: number; gx: number; gz: number } | null;
+  hasAnyStationaryArtilleryWagon?(
+    freeBuild?: boolean,
+    isCarReady?: (carId: number) => boolean
+  ): boolean;
   consumeArtilleryWagonShell?(trainId: number, carId: number): boolean;
 
   // Circuit network integration

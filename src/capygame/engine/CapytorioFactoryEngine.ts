@@ -3050,6 +3050,14 @@ export class CapytorioFactoryEngine {
     return this.vulcanusKernel;
   }
 
+  public getRailNetwork(): CapytorioRailNetworkHandle | null {
+    return this.railNetwork;
+  }
+
+  public getSausageDogSystem(): CapytorioSausageDogSystemHandle | null {
+    return this.sausageDogSystem;
+  }
+
   public getExtensions(): CapytorioFactoryExtensions {
     return {
       railNetwork: this.railNetwork ?? undefined,
@@ -3564,9 +3572,11 @@ export class CapytorioFactoryEngine {
     this.stashedRailsData = null;
     this.stashedVehiclesData = null;
     this.stashedSausageDogsData = null;
+    this.stashedPlanetExtensions = null;
     this.railNetwork?.reset();
     this.vehicleSystem?.reset();
     this.sausageDogSystem?.reset();
+    this.vulcanusKernel?.reset();
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -4870,6 +4880,29 @@ export class CapytorioFactoryEngine {
             ? 'Use a pumpjack to extract crude oil spots'
             : 'Electric mining drills must cover at least one solid ore tile',
         };
+      }
+      if (!isPumpjack && variantItemId !== 'big_mining_drill' && ore.resource === 'tungsten_ore') {
+        let hasNonTungstenSolid = false;
+        for (let dz = 0; dz < fp.height && !hasNonTungstenSolid; dz++) {
+          for (let dx = 0; dx < fp.width; dx++) {
+            const tile = this.getResourceAt(gx + dx, gz + dz);
+            const res = tile?.resource;
+            if (
+              res &&
+              res !== 'tungsten_ore' &&
+              !CapytorioFactoryEngine.isFluidResourcePatch(res)
+            ) {
+              hasNonTungstenSolid = true;
+              break;
+            }
+          }
+        }
+        if (!hasNonTungstenSolid) {
+          return {
+            ok: false,
+            reason: 'Tungsten ore is too dense — requires a 5×5 Big mining drill',
+          };
+        }
       }
     }
 
@@ -11590,6 +11623,14 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
+    if (target.variantItemId === 'artillery_turret') {
+      if (item !== 'artillery_shell') return false;
+      const curShells = target.inputBuffer.artillery_shell ?? 0;
+      if (curShells >= 15) return false;
+      target.inputBuffer.artillery_shell = curShells + 1;
+      return true;
+    }
+
     return false;
   }
 
@@ -14156,6 +14197,10 @@ export class CapytorioFactoryEngine {
         (target.inputBuffer.piercing_rounds_magazine ?? 0) +
         (target.inputBuffer.uranium_rounds_magazine ?? 0);
       return totalMags < 10;
+    }
+    if (target.variantItemId === 'artillery_turret') {
+      if (item !== 'artillery_shell') return false;
+      return (target.inputBuffer.artillery_shell ?? 0) < 15;
     }
     return false;
   }

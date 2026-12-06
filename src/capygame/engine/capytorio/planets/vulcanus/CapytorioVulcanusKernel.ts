@@ -140,21 +140,36 @@ interface LavaDogRuntime {
 }
 
 const _dryRockScratch = { gx: 0, gz: 0 };
+const _wagonHitScratch = { trainId: 0, carId: 0, gx: 0, gz: 0 };
+const _hitDogIdsScratch: number[] = [];
+
+function packTerritoryCellKey(cx: number, cz: number): number {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
 
 export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
   public readonly planetId = 'vulcanus' as const;
 
   private readonly claimedTerritories = new Set<string>();
   private readonly territoriesById = new Map<string, TerritoryRuntime>();
+  private readonly territoriesByCellKey = new Map<number, TerritoryRuntime | null>();
   private readonly lavaDogs = new Map<number, LavaDogRuntime>();
   private readonly lavaDogStateList: CapytorioSausageDogState[] = [];
   private readonly turretCooldownByMachineId = new Map<number, number>();
   private readonly wagonCooldownByCarId = new Map<number, number>();
   private readonly recentArtilleryShots: CapytorioArtilleryShotEvent[] = [];
+  private readonly isWagonCarReadyBound: (carId: number) => boolean;
 
   private nextDogId = 90001;
   private totalShellsFired = 0;
   private totalTerritoriesClaimed = 0;
+  private lastScannedTopologyRev = -1;
+  private lastHeroCellKey = Number.NaN;
+
+  constructor() {
+    this.isWagonCarReadyBound = (carId: number) =>
+      (this.wagonCooldownByCarId.get(carId) ?? 0) <= 0.001;
+  }
 
   public canDrillMineResource(
     variantItemId: string | undefined,
@@ -193,6 +208,18 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     };
   }
 
+  /** Zero-allocation hot-path territory touch used inside `step()`. */
+  private touchTerritoryAt(gx: number, gz: number): void {
+    if (gx * gx + gz * gz < VULCANUS_SAFE_LANDING_RADIUS_TILES * VULCANUS_SAFE_LANDING_RADIUS_TILES) {
+      return;
+    }
+    const cx = Math.floor(gx / VULCANUS_TERRITORY_CELL_TILES);
+    const cz = Math.floor(gz / VULCANUS_TERRITORY_CELL_TILES);
+    const key = packTerritoryCellKey(cx, cz);
+    if (this.territoriesByCellKey.has(key)) return;
+    this.ensureTerritoryCell(cx, cz);
+  }
+
   public listDiscoveredTerritories(): CapytorioVulcanusTerritoryRecord[] {
     const out: CapytorioVulcanusTerritoryRecord[] = [];
     for (const rt of this.territoriesById.values()) {
@@ -217,10 +244,19 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
   }
 
   private ensureTerritoryCell(cx: number, cz: number): TerritoryRuntime | null {
+    const cellKey = packTerritoryCellKey(cx, cz);
+    if (this.territoriesByCellKey.has(cellKey)) {
+      const cached = this.territoriesByCellKey.get(cellKey) ?? null;
+      if (cached) {
+        cached.claimed = this.claimedTerritories.has(cached.id);
+      }
+      return cached;
+    }
     const id = computeTerritoryId(cx, cz);
     const existing = this.territoriesById.get(id);
     if (existing) {
       existing.claimed = this.claimedTerritories.has(id);
+      this.territoriesByCellKey.set(cellKey, existing);
       return existing;
     }
     const h = hashTerritoryCell(cx, cz);
@@ -233,6 +269,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       cz * VULCANUS_TERRITORY_CELL_TILES + VULCANUS_TERRITORY_CELL_TILES * 0.5 + jitterZ
     );
     if (Math.hypot(centerGx, centerGz) < VULCANUS_SAFE_LANDING_RADIUS_TILES) {
+      this.territoriesByCellKey.set(cellKey, null);
       return null;
     }
     const claimed = this.claimedTerritories.has(id);
@@ -247,6 +284,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       dogId: null,
     };
     this.territoriesById.set(id, rt);
+    this.territoriesByCellKey.set(cellKey, rt);
     if (!claimed) {
       this.spawnTerritoryLavaDog(rt);
     }
@@ -442,19 +480,23 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
 
     let usedWagonCarId: number | null = null;
     if (!shooterMachine) {
-      const railNet = engine.getExtensions()?.railNetwork;
-      const wagonHit = railNet?.findReadyArtilleryWagonInRange?.(targetGx, targetGz, maxRange, freeBuild);
+      const railNet = engine.getRailNetwork();
+      const wagonHit = railNet?.findReadyArtilleryWagonInRange?.(
+        targetGx,
+        targetGz,
+        maxRange,
+        freeBuild,
+        this.isWagonCarReadyBound,
+        _wagonHitScratch
+      );
       if (wagonHit) {
-        const wCd = this.wagonCooldownByCarId.get(wagonHit.carId) ?? 0;
-        if (wCd <= 0.001) {
-          usedWagonCarId = wagonHit.carId;
-          shooterFromGx = wagonHit.gx;
-          shooterFromGz = wagonHit.gz;
-          if (!freeBuild) {
-            railNet?.consumeArtilleryWagonShell?.(wagonHit.trainId, wagonHit.carId);
-          }
-          this.wagonCooldownByCarId.set(wagonHit.carId, ARTILLERY_COOLDOWN_SEC);
+        usedWagonCarId = wagonHit.carId;
+        shooterFromGx = wagonHit.gx;
+        shooterFromGz = wagonHit.gz;
+        if (!freeBuild) {
+          railNet?.consumeArtilleryWagonShell?.(wagonHit.trainId, wagonHit.carId);
         }
+        this.wagonCooldownByCarId.set(wagonHit.carId, ARTILLERY_COOLDOWN_SEC);
       }
     } else {
       if (!freeBuild) {
@@ -484,30 +526,32 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     let territoriesClaimed = 0;
     let totalDamage = 0;
 
-    // Collect IDs first so retiring dogs can safely delete from map
-    const hitDogIds: number[] = [];
+    // Collect IDs into reusable scratch array so retiring dogs can safely delete from map
+    _hitDogIdsScratch.length = 0;
     for (const [dogId, dog] of this.lavaDogs) {
       const dx = dog.state.lx - targetLx;
       const dz = dog.state.lz - targetLz;
       if (dx * dx + dz * dz <= splashSq) {
-        hitDogIds.push(dogId);
+        _hitDogIdsScratch.push(dogId);
       }
     }
-    for (let i = 0; i < hitDogIds.length; i++) {
-      const res1 = this.damageLavaDog(engine, hitDogIds[i], ARTILLERY_PHYSICAL_DAMAGE, 'physical');
+    for (let i = 0; i < _hitDogIdsScratch.length; i++) {
+      const hitId = _hitDogIdsScratch[i];
+      const res1 = this.damageLavaDog(engine, hitId, ARTILLERY_PHYSICAL_DAMAGE, 'physical');
       const res2 = res1.retiredAndClaimed
         ? { poppedCount: 0, retiredAndClaimed: false }
-        : this.damageLavaDog(engine, hitDogIds[i], ARTILLERY_EXPLOSION_DAMAGE, 'explosion');
+        : this.damageLavaDog(engine, hitId, ARTILLERY_EXPLOSION_DAMAGE, 'explosion');
       dogsAffected += 1;
       totalDamage += ARTILLERY_PHYSICAL_DAMAGE + ARTILLERY_EXPLOSION_DAMAGE;
       if (res1.retiredAndClaimed || res2.retiredAndClaimed) {
         territoriesClaimed += 1;
       }
     }
+    _hitDogIdsScratch.length = 0;
 
     // Also calm nearby Nauvis/surface Meadow Sausage Dogs via the shared dog system
     let kennelsCalmed = 0;
-    const dogSys = engine.getExtensions()?.sausageDogSystem;
+    const dogSys = engine.getSausageDogSystem();
     if (dogSys) {
       const dogList = dogSys.getActiveDogs();
       for (let i = 0; i < dogList.length; i++) {
@@ -554,6 +598,20 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     return evt;
   }
 
+  private hasAnyReadyArtillery(engine: CapytorioFactoryEngine, freeBuild: boolean): boolean {
+    for (const m of engine.machines.values()) {
+      if (m.variantItemId !== 'artillery_turret') continue;
+      if ((this.turretCooldownByMachineId.get(m.id) ?? 0) > 0.001) continue;
+      if (!freeBuild && (m.inputBuffer.artillery_shell ?? 0) < 1) continue;
+      return true;
+    }
+    const railNet = engine.getRailNetwork();
+    if (railNet?.hasAnyStationaryArtilleryWagon?.(freeBuild, this.isWagonCarReadyBound)) {
+      return true;
+    }
+    return false;
+  }
+
   public step(
     engine: CapytorioFactoryEngine,
     dt: number,
@@ -585,14 +643,27 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     const isVulcanus = engine.surfaceId === 'vulcanus';
     const peaceful = engine.peacefulSausageDogs;
 
-    // 2. Discover territories near hero and outer Vulcanus machines
+    // 2. Discover territories near hero and outer Vulcanus machines (zero allocations on steady state)
     if (isVulcanus) {
       const heroGx = Math.round(heroLx / CAPYTORIO_TILE_SIZE);
       const heroGz = Math.round(heroLz / CAPYTORIO_TILE_SIZE);
-      this.getTerritoryAt(heroGx, heroGz);
-      for (const m of engine.machines.values()) {
-        if (Math.hypot(m.gx, m.gz) >= VULCANUS_SAFE_LANDING_RADIUS_TILES) {
-          this.getTerritoryAt(m.gx, m.gz);
+      const heroCellKey = packTerritoryCellKey(
+        Math.floor(heroGx / VULCANUS_TERRITORY_CELL_TILES),
+        Math.floor(heroGz / VULCANUS_TERRITORY_CELL_TILES)
+      );
+      if (heroCellKey !== this.lastHeroCellKey) {
+        this.lastHeroCellKey = heroCellKey;
+        this.touchTerritoryAt(heroGx, heroGz);
+      }
+      if (engine.topologyRevision !== this.lastScannedTopologyRev) {
+        this.lastScannedTopologyRev = engine.topologyRevision;
+        for (const m of engine.machines.values()) {
+          if (
+            m.gx * m.gx + m.gz * m.gz >=
+            VULCANUS_SAFE_LANDING_RADIUS_TILES * VULCANUS_SAFE_LANDING_RADIUS_TILES
+          ) {
+            this.touchTerritoryAt(m.gx, m.gz);
+          }
         }
       }
 
@@ -682,17 +753,14 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       }
     }
 
-    // 4. Auto-target Artillery turrets & stationary Artillery wagons at active Lava Mega-Sausage-Dogs
-    if (this.lavaDogs.size > 0 && !peaceful) {
-      let targetDog: LavaDogRuntime | null = null;
+    // 4. Auto-target Artillery turrets & stationary Artillery wagons at any in-range Lava Mega-Sausage-Dog
+    if (this.lavaDogs.size > 0 && !peaceful && this.hasAnyReadyArtillery(engine, engine.freeBuildMode)) {
       for (const dog of this.lavaDogs.values()) {
-        targetDog = dog;
-        break;
-      }
-      if (targetDog) {
-        const tGx = Math.round(targetDog.state.lx / CAPYTORIO_TILE_SIZE);
-        const tGz = Math.round(targetDog.state.lz / CAPYTORIO_TILE_SIZE);
-        this.fireArtilleryAtTile(engine, tGx, tGz);
+        const tGx = Math.round(dog.state.lx / CAPYTORIO_TILE_SIZE);
+        const tGz = Math.round(dog.state.lz / CAPYTORIO_TILE_SIZE);
+        if (this.fireArtilleryAtTile(engine, tGx, tGz)) {
+          break;
+        }
       }
     }
   }
@@ -789,6 +857,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
   public reset(): void {
     this.claimedTerritories.clear();
     this.territoriesById.clear();
+    this.territoriesByCellKey.clear();
     this.lavaDogs.clear();
     this.lavaDogStateList.length = 0;
     this.turretCooldownByMachineId.clear();
@@ -797,5 +866,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     this.nextDogId = 90001;
     this.totalShellsFired = 0;
     this.totalTerritoriesClaimed = 0;
+    this.lastScannedTopologyRev = -1;
+    this.lastHeroCellKey = Number.NaN;
   }
 }
