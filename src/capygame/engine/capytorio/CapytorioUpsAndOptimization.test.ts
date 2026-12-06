@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
 import {
   CapytorioUpsScheduler,
   CAPYTORIO_FIXED_UPS_TARGET,
@@ -8,6 +11,7 @@ import {
 import { CapytorioUniverseManager } from './CapytorioUniverseManager';
 import { CapytorioBackgroundSimBridge } from './CapytorioBackgroundSimBridge';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
+import { CapytorioPlayController } from './CapytorioPlayController';
 import { SpatialHashGrid2D, packNumericTileKey } from '../SpatialHashGrid2D';
 import { PhysicsWorldBridge } from '../physics/PhysicsWorldBridge';
 import { PerformanceLogTracker } from '../gpu/FramePerformanceGovernor';
@@ -452,3 +456,244 @@ test('5. Sausage Dog Kennels spawn strictly at Factorio enemy-base nests outside
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('6. Capytorio interactive simulation pause freezes belts, inserters, production, dogs & animation clock while keeping camera, inspection, and building live', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  const universe = new CapytorioUniverseManager(engine);
+
+  // Build a belt with an item, an inserter feeding a furnace, and verify active simulation state
+  const beltPlace = engine.placeMachine('belt', 4, 4, 1);
+  assert.equal(beltPlace.ok, true);
+  const belt = engine.getMachineAt(4, 4)!;
+  belt.beltItems.push({ item: 'iron_ore', progress: 0.15, lane: 0 });
+
+  const insPlace = engine.placeMachine('inserter', 5, 4, 1);
+  assert.equal(insPlace.ok, true);
+
+  const furnPlace = engine.placeMachine('stone_furnace', 6, 4, 0);
+  assert.equal(furnPlace.ok, true);
+  const furnace = engine.getMachineAt(6, 4)!;
+  furnace.inputBuffer.iron_ore = 4;
+  furnace.inputBuffer.coal = 4;
+  furnace.fuelTimer = 3.0;
+  furnace.craftProgress = 0.25;
+
+  // Step briefly unpaused so everything is live
+  universe.stepFixedUps(0.1, 1);
+
+  let simPaused = true;
+  let simRenderTimeSec = 12.5;
+  let simSteppedCalls = 0;
+  let renderSyncCalls = 0;
+  let lastRenderAnimDt = -1;
+  let lastRenderTimeSec = -1;
+  let cameraUpdates = 0;
+  let uiSnapshots = 0;
+  let dirtyCount = 0;
+
+  const mockHeroCapy = {
+    position: new THREE.Vector3(0, 0, 0),
+    rotation: new THREE.Euler(0, 0, 0),
+    scale: new THREE.Vector3(1, 1, 1),
+    visible: true,
+    userData: { lodTier: 1 },
+  };
+  const mockHost = {
+    capytorioEngine: engine,
+    capytorioUniverse: universe,
+    capytorioStarterTutorial: null,
+    capytorioStepCallbacks: undefined,
+    capytorioObliqueZoomDist: 1.5,
+    capytorioWalkHomeFastDiveHeld: false,
+    capytorioWalkHomeActive: false,
+    capytorioInspectDragActive: false,
+    hasCapytorioPointerNdc: false,
+    lastCapytorioPointerNdcX: 0,
+    lastCapytorioPointerNdcY: 0,
+    smartDragFollowActive: false,
+    activeSmartPipeDragSession: null,
+    activeSmartBeltDragSession: null,
+    activeSmartUndergroundBeltDragSession: null,
+    activeSmartUndergroundPipeDragSession: null,
+    activeSmartPoleDragSession: null,
+    smartDragCamAnchorX: 0,
+    smartDragCamAnchorZ: 0,
+    currentMode: 'capytorio',
+    seamlessZoomActive: false,
+    heroLocalPos: new THREE.Vector3(0, 0, 0),
+    heroVelocity: new THREE.Vector3(0, 0, 0),
+    heroYaw: 0,
+    heroCapy: mockHeroCapy,
+    moveInput: { x: 1, z: 0 },
+    isJumping: false,
+    isGrounded: true,
+    isGroundPounding: false,
+    isSwimmingInPool: false,
+    coyoteGroundedTimer: 0.14,
+    heroDashActiveTimer: 0,
+    heroDashDirX: 0,
+    heroDashDirZ: 0,
+    heroWaterSwimState: { phase: 'dry' },
+    heroTunnelTransit: { active: false },
+    heroTunnelWarpCooldown: 0,
+    heroLastTunnelExitId: -1,
+    heroInserterPickup: { active: false, holdingHero: false },
+    heroInserterIdleTimer: 0,
+    heroLastHandledInserterId: -1,
+    heroLastHandledDropX: 0,
+    heroLastHandledDropZ: 0,
+    heroPipeHopTimer: 0,
+    heroPipeHopDuration: 0.34,
+    heroLastPipeGx: Number.NaN,
+    heroLastPipeGz: Number.NaN,
+    heroPoleWeaveOffsetX: 0,
+    heroPoleWeaveOffsetZ: 0,
+    heroPoleWeaveRoll: 0,
+    pipeVaultScratch: { heightY: 0, pitchRad: 0 },
+    poleWeaveScratch: { offsetX: 0, offsetZ: 0, rollRad: 0 },
+    tunnelExitScratch: { exitId: -1 },
+    inserterHeroTargetScratch: {},
+    collisionPushScratch: createCirclePushScratch(),
+    ufoFlightState: { phase: 'parked_on_ground', site: { id: 'capytorio', padX: 0, padZ: 0 } },
+    settings: { cameraDistance: 1, capytorioPeacefulSausageDogs: false, capytorioAutoCollectChests: true },
+    stats: { activeMutations: [] as string[] },
+    proceduralConfig: { player: { jumpImpulseMultiplier: 1, gravityScale: 1 } },
+    performanceLog: { getEffectiveTargetFps: () => 60 },
+    worldEnv: { elapsedSeconds: 99, getSolarOutput01: () => 1 },
+    camera: { quaternion: new THREE.Quaternion(), fov: 58 },
+    physicsBridge: {
+      setActiveDistrict: () => {},
+      stepContiguousCharacterAndWorld: (inp: { wx: number; wy: number; wz: number; desiredMoveVx: number; desiredMoveVz: number; dt: number }) => ({
+        wx: inp.wx + inp.desiredMoveVx * inp.dt,
+        wy: inp.wy,
+        wz: inp.wz + inp.desiredMoveVz * inp.dt,
+        vy: 0,
+        grounded: true,
+        inFluid: false,
+      }),
+    },
+    hammerWorldScratch: [],
+    nearbySolidMachinesScratch: [],
+    capytorioUiAccum: 0,
+    capytorioAutoSaveDirty: false,
+    capytorioAutoSaveTimer: 0,
+    capytorioSimDirty: false,
+    capytorioSimSaveTimer: 0,
+    callbacks: {},
+    seamlessUniverse: null,
+    vfxEngine: null,
+    getCapytorioCameraMode: () => 'oblique',
+    getEffectiveSpeedMultiplier: () => 1,
+    syncCapytorioConfigMultipliers: () => {},
+    applyPlayerMovementAndCamera: (dt: number, speed: number) => {
+      mockHost.heroLocalPos.x += mockHost.moveInput.x * speed * dt;
+      mockHost.heroLocalPos.z += mockHost.moveInput.z * speed * dt;
+      cameraUpdates++;
+    },
+    updateWorldHeroAndCamera: () => {
+      cameraUpdates++;
+    },
+    resolveCapytorioHeroCollisions: () => {},
+    applyHeroSkeletalAndAnatomyTick: () => {},
+    applyHeroWaterSwimEffects: () => {},
+    resetCapyLegs: () => {},
+    animateCapyLegs: () => {},
+    isCapytorioSimulationPaused: () => simPaused,
+    getCapytorioSimRenderTimeSec: () => simRenderTimeSec,
+    advanceCapytorioSimRenderTime: (dt: number) => {
+      simRenderTimeSec += dt;
+    },
+    noteCapytorioSimulationStepped: () => {
+      simSteppedCalls++;
+    },
+    ensureCapytorioRenderer: () => ({
+      sync: (_e: unknown, _cx: number, _cz: number, animDt: number, tSec: number) => {
+        renderSyncCalls++;
+        lastRenderAnimDt = animDt;
+        lastRenderTimeSec = tSec;
+      },
+      setAutopilotTargetBeacon: () => {},
+    }),
+    emitCapytorioSnapshot: () => {
+      uiSnapshots++;
+    },
+    markCapytorioDirty: () => {
+      dirtyCount++;
+    },
+    emitTelemetry: () => {},
+    scheduleIdleCapytorioAutosave: () => {},
+  };
+
+  const controller = new CapytorioPlayController(mockHost);
+
+  const beltProgressBefore = belt.beltItems[0]?.progress ?? 0;
+  const beltScrollBefore = engine.beltScrollPhase;
+  const furnaceProgressBefore = furnace.craftProgress;
+  const furnaceFuelBefore = furnace.fuelTimer;
+  const universeTicksBefore = universe.getUpsTelemetry().totalTicks;
+
+  // Tick 15 frames while paused: belts, inserters, production, dogs, and render animation clock MUST NOT move!
+  for (let i = 0; i < 15; i++) {
+    controller.tickCapytorio(0.05);
+  }
+
+  assert.equal(simSteppedCalls, 0, 'Paused Capytorio must not advance simulation step counter');
+  assert.equal(universe.getUpsTelemetry().totalTicks, universeTicksBefore, 'Paused universe tick count must remain frozen');
+  assert.equal(engine.beltScrollPhase, beltScrollBefore, 'Paused belt chevron scroll phase must remain frozen');
+  assert.equal(belt.beltItems[0]?.progress, beltProgressBefore, 'Paused belt items must not move');
+  assert.equal(furnace.craftProgress, furnaceProgressBefore, 'Paused furnace production must not advance');
+  assert.equal(furnace.fuelTimer, furnaceFuelBefore, 'Paused furnace fuel timer must not burn');
+  assert.equal(simRenderTimeSec, 12.5, 'Paused simulation animation clock must remain frozen');
+  assert.equal(lastRenderAnimDt, 0, 'Renderer must receive animDt=0 while paused');
+  assert.equal(lastRenderTimeSec, 12.5, 'Renderer must receive frozen timeSec while paused');
+  assert.ok(renderSyncCalls >= 15, 'Renderer must still sync every frame so camera/edits stay live');
+  assert.ok(cameraUpdates > 0 && mockHost.heroLocalPos.x > 0, 'Player must still be able to move/look around while paused');
+  assert.ok(uiSnapshots > 0, 'HUD snapshots must still update while paused');
+
+  // Inspecting, building, rotating, and inserting inputs while paused all work without stepping simulation
+  engine.inspectTileAt(6, 4);
+  assert.equal(engine.getUiSnapshot().inspectedMachine?.gx, 6, 'Inspection must work while paused');
+  const buildWhilePaused = engine.placeMachine('chest', 8, 4, 0);
+  assert.equal(buildWhilePaused.ok, true, 'Building new machines must work while paused');
+  const rotWhilePaused = engine.rotateMachineAt(4, 4);
+  assert.equal(rotWhilePaused, 2, 'Rotating machines must work while paused');
+  engine.grantFreePocketItem('iron_ore', 10);
+  const inserted = controller.insertInputsCapytorioMachine(6, 4, 1);
+  assert.ok(inserted > 0, 'Manual input insertion must work while paused');
+  assert.equal(furnace.craftProgress, furnaceProgressBefore, 'Inserting inputs while paused must not step production');
+  assert.ok(dirtyCount > 0);
+
+  // Unpause: belts, production, and animation clock resume cleanly!
+  simPaused = false;
+  for (let i = 0; i < 10; i++) {
+    controller.tickCapytorio(0.05);
+  }
+  assert.ok(simSteppedCalls > 0, 'Resumed Capytorio must advance simulation');
+  assert.ok(universe.getUpsTelemetry().totalTicks > universeTicksBefore, 'Resumed universe tick count must advance');
+  assert.ok(engine.beltScrollPhase > beltScrollBefore, 'Resumed belt scroll phase must advance');
+  assert.ok(furnace.craftProgress !== furnaceProgressBefore || furnace.fuelTimer < furnaceFuelBefore, 'Resumed furnace must continue smelting');
+  assert.ok(simRenderTimeSec > 12.5, 'Resumed simulation animation clock must advance');
+  assert.ok(lastRenderAnimDt > 0, 'Resumed renderer must receive live animDt');
+
+  // Verify UI & PlayStyleManager contracts (small corner icon in Capytorio, no full modal; non-Capytorio keeps modal)
+  const root = process.cwd();
+  const viewSrc = fs.readFileSync(path.resolve(root, 'src/capygame/components/CapyGameView.tsx'), 'utf8');
+  const mgrSrc = fs.readFileSync(path.resolve(root, 'src/capygame/engine/PlayStyleManager.ts'), 'utf8');
+  assert.ok(
+    viewSrc.includes('{isGamePaused && !isCapytorioGame && (') &&
+      viewSrc.includes('data-testid="game-paused-overlay"'),
+    'Full Simulation Paused modal must be hidden in Capytorio and preserved for non-Capytorio modes'
+  );
+  assert.ok(
+    viewSrc.includes('{isGamePaused && isCapytorioGame && !webglError && (') &&
+      viewSrc.includes('data-testid="capytorio-paused-corner-btn"'),
+    'Capytorio pause must render a compact top-corner paused icon button instead of the full modal'
+  );
+  assert.ok(
+    mgrSrc.includes('public setCapytorioSimulationPaused(paused: boolean): void') &&
+      mgrSrc.includes('this.capytorioUniverse?.upsScheduler.reset();'),
+    'PlayStyleManager must expose setCapytorioSimulationPaused and reset UPS scheduler on resume'
+  );
+});
+

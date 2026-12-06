@@ -1388,6 +1388,8 @@ export class PlayStyleManager {
   private unsubscribeCapytorioLua: (() => void) | null = null;
   private heroCapyBuilt: boolean = false;
   private isPausedState: boolean = false;
+  private capytorioSimPaused: boolean = false;
+  private capytorioSimRenderTimeSec: number = 0;
 
   // --- 4. Runner State ---
   private runnerHerdMeshes: CapyMeshGroup[] = [];
@@ -1969,6 +1971,33 @@ export class PlayStyleManager {
 
   public isPaused(): boolean {
     return this.isPausedState;
+  }
+
+  public setCapytorioSimulationPaused(paused: boolean): void {
+    const next = Boolean(paused);
+    if (this.capytorioSimPaused === next) return;
+    this.capytorioSimPaused = next;
+    if (next) {
+      this.heroInserterIdleTimer = 0;
+      AudioService.updateCapytorioAmbient(0, 0, false);
+      ProgressionService.flushPendingSave();
+    } else {
+      this.capytorioUniverse?.upsScheduler.reset();
+    }
+  }
+
+  public isCapytorioSimulationPaused(): boolean {
+    return this.capytorioSimPaused;
+  }
+
+  public getCapytorioSimRenderTimeSec(): number {
+    return this.capytorioSimRenderTimeSec;
+  }
+
+  public advanceCapytorioSimRenderTime(dt: number): void {
+    if (Number.isFinite(dt) && dt > 0) {
+      this.capytorioSimRenderTimeSec += dt;
+    }
   }
 
   private getNpcCapyLodTier(): CapyLodTier {
@@ -4049,18 +4078,21 @@ export class PlayStyleManager {
           ufoTileChanged = true;
         }
         this.syncCapytorioConfigMultipliers();
-        if (this.capytorioUniverse) {
-          this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
-        } else {
-          this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+        if (!this.capytorioSimPaused) {
+          if (this.capytorioUniverse) {
+            this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
+          } else {
+            this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+          }
+          this.noteCapytorioSimulationStepped(dt);
+          this.advanceCapytorioSimRenderTime(dt);
         }
-        this.noteCapytorioSimulationStepped(dt);
         this.ensureCapytorioRenderer()?.sync(
           this.capytorioEngine,
           state.airPosX,
           state.airPosZ,
-          dt,
-          elapsedSec,
+          this.capytorioSimPaused ? 0 : dt,
+          this.capytorioSimRenderTimeSec,
           true,
           liveAltRadius
         );
@@ -5025,12 +5057,15 @@ export class PlayStyleManager {
     if (isCapytorio) {
       if (this.capytorioEngine) {
         this.syncCapytorioConfigMultipliers();
-        if (this.capytorioUniverse) {
-          this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
-        } else {
-          this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+        if (!this.capytorioSimPaused) {
+          if (this.capytorioUniverse) {
+            this.capytorioUniverse.stepFixedUps(dt, 1, this.capytorioStepCallbacks);
+          } else {
+            this.capytorioEngine.step(dt, this.capytorioStepCallbacks);
+          }
+          this.noteCapytorioSimulationStepped(dt);
+          this.advanceCapytorioSimRenderTime(dt);
         }
-        this.noteCapytorioSimulationStepped(dt);
         const padDeploy01 = computeLandingPadDeployProgress01(
           sample.phase,
           sample.phaseProgress01,
@@ -5066,8 +5101,8 @@ export class PlayStyleManager {
           this.capytorioEngine,
           site.padX,
           site.padZ,
-          dt,
-          this.worldEnv?.elapsedSeconds ?? performance.now() * 0.001,
+          this.capytorioSimPaused ? 0 : dt,
+          this.capytorioSimRenderTimeSec,
           true,
           camToPadAlt
         );
@@ -11274,10 +11309,12 @@ export class PlayStyleManager {
         this.cosmicStage === 'playing'
       ) {
         // Standalone Capytorio surface play: clear solar lighting only (no Forest weather, ripples, or woodland trees)
+        const capyAtmoDt = this.capytorioSimPaused ? 0 : dt;
+        const capyAutoDayNight = !this.capytorioSimPaused && this.settings.dayNightAutoCycle !== false;
         this.profiler.startPhase('world_simulation');
         this.worldEnv.tickAtmosphereAndWeather(
-          dt,
-          this.settings.dayNightAutoCycle !== false,
+          capyAtmoDt,
+          capyAutoDayNight,
           this.settings.timeOfDayHours ?? 9.5,
           'clear',
           this.heroCapy.position.x,
@@ -11301,10 +11338,12 @@ export class PlayStyleManager {
         this.currentLogScaleMeters <= 4.15
       ) {
         // Capytorio orbital liftoff/landing: maintain daylight sky lighting for smooth planet-to-factory blend
+        const capyAtmoDt = this.capytorioSimPaused ? 0 : dt;
+        const capyAutoDayNight = !this.capytorioSimPaused && this.settings.dayNightAutoCycle !== false;
         this.profiler.startPhase('world_simulation');
         this.worldEnv.tickAtmosphereAndWeather(
-          dt,
-          this.settings.dayNightAutoCycle !== false,
+          capyAtmoDt,
+          capyAutoDayNight,
           this.settings.timeOfDayHours ?? 9.5,
           'clear',
           this.heroCapy.position.x,
@@ -11725,13 +11764,13 @@ export class PlayStyleManager {
       const effStats = this.capytorioEngine.getSimulationEfficiencyStats();
       this.performanceLog.setSimulationUpsTelemetry(
         true,
-        upsTel.liveUps,
-        upsTel.avgUps,
+        this.capytorioSimPaused ? 0 : upsTel.liveUps,
+        this.capytorioSimPaused ? 0 : upsTel.avgUps,
         upsTel.targetUps,
-        upsTel.avgTickMs,
-        upsTel.budgetThrottled,
+        this.capytorioSimPaused ? 0 : upsTel.avgTickMs,
+        this.capytorioSimPaused ? false : upsTel.budgetThrottled,
         effStats.sleepingPct,
-        effStats.awakeBeltLines,
+        this.capytorioSimPaused ? 0 : effStats.awakeBeltLines,
         this.capytorioUniverse.getOffThreadBackgroundSurfaceCount()
       );
     } else {

@@ -1354,27 +1354,37 @@ export const CapyGameView: React.FC = () => {
     isGamePausedRef.current = paused;
     setIsGamePaused(paused);
 
+    const mgr = managerRef.current;
+    const isCapytorioActive = mgr?.getActiveTopLevelGame() === 'capytorio';
+
     if (paused) {
-      clearHeldInputsRef.current?.();
-      if (isFreeMouselookRef.current) {
-        isFreeMouselookRef.current = false;
-        setIsFreeMouselook(false);
-        managerRef.current?.setMouselookLocked(false);
-        if (typeof document !== 'undefined' && document.pointerLockElement === mountRef.current) {
-          try {
-            document.exitPointerLock?.();
-          } catch {
-            // Ignore pointer lock exit errors
+      if (isCapytorioActive) {
+        mgr?.setCapytorioSimulationPaused(true);
+        syncBackgroundSuspensionRef.current?.();
+      } else {
+        mgr?.setCapytorioSimulationPaused(false);
+        clearHeldInputsRef.current?.();
+        if (isFreeMouselookRef.current) {
+          isFreeMouselookRef.current = false;
+          setIsFreeMouselook(false);
+          mgr?.setMouselookLocked(false);
+          if (typeof document !== 'undefined' && document.pointerLockElement === mountRef.current) {
+            try {
+              document.exitPointerLock?.();
+            } catch {
+              // Ignore pointer lock exit errors
+            }
           }
         }
+        suspendAnimLoopRef.current?.();
+        mgr?.setPaused(true);
       }
-      suspendAnimLoopRef.current?.();
-      managerRef.current?.setPaused(true);
     } else {
+      mgr?.setCapytorioSimulationPaused(false);
       if (syncBackgroundSuspensionRef.current) {
         syncBackgroundSuspensionRef.current();
       } else {
-        managerRef.current?.setPaused(false);
+        mgr?.setPaused(false);
         resumeAnimLoopRef.current?.();
       }
     }
@@ -2687,8 +2697,11 @@ export const CapyGameView: React.FC = () => {
         }
       };
 
+      const isFullLoopPaused = () =>
+        isGamePausedRef.current && manager.getActiveTopLevelGame() !== 'capytorio';
+
       const scheduleNextFrame = (didDrawGl: boolean) => {
-        if (cancelled || isGamePausedRef.current || isBackgroundSuspendedRef.current) return;
+        if (cancelled || isFullLoopPaused() || isBackgroundSuspendedRef.current) return;
         if (!manager.isSoftwareGl) {
           animFrameId = window.requestAnimationFrame(animate);
           return;
@@ -2713,7 +2726,7 @@ export const CapyGameView: React.FC = () => {
             const poll = () => {
               if (
                 cancelled ||
-                isGamePausedRef.current ||
+                isFullLoopPaused() ||
                 isBackgroundSuspendedRef.current ||
                 glCtx.isContextLost()
               ) {
@@ -2733,7 +2746,7 @@ export const CapyGameView: React.FC = () => {
                 if (activeFenceSync === sync) activeFenceSync = null;
                 paceTimerId = window.setTimeout(() => {
                   paceTimerId = null;
-                  if (!cancelled && !isGamePausedRef.current && !isBackgroundSuspendedRef.current) {
+                  if (!cancelled && !isFullLoopPaused() && !isBackgroundSuspendedRef.current) {
                     animFrameId = window.requestAnimationFrame(animate);
                   }
                 }, delayMs);
@@ -2745,7 +2758,7 @@ export const CapyGameView: React.FC = () => {
         }
         paceTimerId = window.setTimeout(() => {
           paceTimerId = null;
-          if (!cancelled && !isGamePausedRef.current && !isBackgroundSuspendedRef.current) {
+          if (!cancelled && !isFullLoopPaused() && !isBackgroundSuspendedRef.current) {
             animFrameId = window.requestAnimationFrame(animate);
           }
         }, delayMs);
@@ -2759,8 +2772,11 @@ export const CapyGameView: React.FC = () => {
         const effectiveWindowFocused = forceFocused
           ? true
           : isWindowFocusedRef.current && docFocus.documentHasFocus;
+        const allowInteractivePause = manager.getActiveTopLevelGame() === 'capytorio';
+        const fullManualPause = isGamePausedRef.current && !allowInteractivePause;
         const suspendMode = resolveSuspensionMode({
           isManuallyPaused: isGamePausedRef.current,
+          allowInteractivePause,
           isDocumentHidden: docFocus.visibilityState === 'hidden',
           isEmbeddedIframe: isEmbeddedIframeRef.current,
           isWindowFocused: effectiveWindowFocused,
@@ -2768,10 +2784,11 @@ export const CapyGameView: React.FC = () => {
         });
         const shouldSuspend = suspendMode !== 'none';
         isBackgroundSuspendedRef.current = shouldSuspend;
-        if (shouldSuspend || isGamePausedRef.current) {
+        manager.setCapytorioSimulationPaused(isGamePausedRef.current && allowInteractivePause);
+        if (shouldSuspend || fullManualPause) {
           cancelScheduledFrame();
           manager.setPaused(true, {
-            releaseResources: suspendMode === 'deep' || isGamePausedRef.current,
+            releaseResources: suspendMode === 'deep' || fullManualPause,
           });
         } else {
           manager.setPaused(false);
@@ -2786,7 +2803,7 @@ export const CapyGameView: React.FC = () => {
 
       const animate = (now: number) => {
         animFrameId = 0;
-        if (cancelled || isGamePausedRef.current || isBackgroundSuspendedRef.current) return;
+        if (cancelled || isFullLoopPaused() || isBackgroundSuspendedRef.current) return;
         if (manager.isSoftwareGl && (modalOpenRef.current || menuOpenRef.current)) {
           lastTime = now;
           modalWakeParity ^= 1;
@@ -2852,7 +2869,7 @@ export const CapyGameView: React.FC = () => {
 
       suspendAnimLoopRef.current = cancelScheduledFrame;
       resumeAnimLoopRef.current = () => {
-        if (cancelled || isGamePausedRef.current || isBackgroundSuspendedRef.current) return;
+        if (cancelled || isFullLoopPaused() || isBackgroundSuspendedRef.current) return;
         lastTime = performance.now();
         uiSyncAccum = 0;
         if (animFrameId === 0 && paceTimerId === null) {
@@ -2860,7 +2877,10 @@ export const CapyGameView: React.FC = () => {
         }
       };
 
-      if (!isGamePausedRef.current) {
+      if (!isFullLoopPaused()) {
+        if (isGamePausedRef.current) {
+          manager.setCapytorioSimulationPaused(true);
+        }
         animFrameId = window.requestAnimationFrame(animate);
       } else {
         manager.gpuEngine?.render();
@@ -2971,7 +2991,7 @@ export const CapyGameView: React.FC = () => {
           toggleGamePause();
           return;
         }
-        if (isGamePausedRef.current) {
+        if (isFullLoopPaused()) {
           if (key === 'escape' && !e.repeat) {
             e.preventDefault();
             setGamePaused(false);
@@ -3710,7 +3730,7 @@ export const CapyGameView: React.FC = () => {
         e.preventDefault();
         const zoomDelta = -e.deltaY * 0.0012;
         managerRef.current.adjustZoom(zoomDelta);
-        if (isBackgroundSuspendedRef.current && !isGamePausedRef.current) {
+        if (isBackgroundSuspendedRef.current && !isFullLoopPaused()) {
           managerRef.current.renderImmediateFrame(0.016);
         }
         setUniverseScale(managerRef.current.getUniverseScaleTelemetry());
@@ -4867,6 +4887,7 @@ export const CapyGameView: React.FC = () => {
     mgr.exitAnatomyExplorer(true);
 
     if (game === 'infinite_zoom') {
+      if (isGamePausedRef.current) setGamePaused(false);
       mgr.enterInfiniteZoom(undefined, true);
       setUniverseScale(mgr.getUniverseScaleTelemetry());
       syncUrlHash(true);
@@ -4875,6 +4896,7 @@ export const CapyGameView: React.FC = () => {
     }
 
     if (game === 'forest_games') {
+      if (isGamePausedRef.current) setGamePaused(false);
       const targetSub: ForestSubMode = isForestGameMode(activeMode) ? activeMode : 'sanctuary';
       if (!isZoneUnlocked(targetSub)) {
         setAllFeaturesUnlocked(true);
@@ -5879,6 +5901,10 @@ export const CapyGameView: React.FC = () => {
   const isForestGames = activeGame === 'forest_games';
   const isCapytorioGame = activeGame === 'capytorio';
   const isCapytorioOrbitalFlight = Boolean(universeScale.isCapytorioOrbitalFlight);
+
+  useEffect(() => {
+    syncBackgroundSuspensionRef.current?.();
+  }, [activeGame]);
 
   // Privacy-first anonymous gameplay & performance analytics (strictly off the render loop)
   const analyticsPerfRef = useRef({
@@ -6951,14 +6977,16 @@ export const CapyGameView: React.FC = () => {
                 <span
                   data-testid="hud-live-ups"
                   className={`pl-1 border-l border-white/15 ${
-                    (perfLog.liveUps ?? 60) >= 55
-                      ? 'text-cyan-300'
-                      : (perfLog.liveUps ?? 60) >= 35
-                        ? 'text-amber-300'
-                        : 'text-rose-300'
+                    isGamePaused && isCapytorioGame
+                      ? 'text-amber-300'
+                      : (perfLog.liveUps ?? 60) >= 55
+                        ? 'text-cyan-300'
+                        : (perfLog.liveUps ?? 60) >= 35
+                          ? 'text-amber-300'
+                          : 'text-rose-300'
                   }`}
                 >
-                  {perfLog.liveUps ?? 60}
+                  {isGamePaused && isCapytorioGame ? 0 : (perfLog.liveUps ?? 60)}
                   <span className="hidden sm:inline"> UPS</span>
                 </span>
               )}
@@ -7057,6 +7085,23 @@ export const CapyGameView: React.FC = () => {
             )}
             <span>Menu</span>
           </button>
+
+          {isGamePaused && isCapytorioGame && !webglError && (
+            <button
+              type="button"
+              data-testid="capytorio-paused-corner-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                setGamePaused(false);
+              }}
+              title="Simulation Paused · Click or press [P] to resume"
+              aria-label="Simulation paused. Resume simulation"
+              aria-pressed={true}
+              className="h-7 w-7 rounded-md border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 shadow-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+            >
+              <Pause className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </nav>
 
@@ -7251,8 +7296,20 @@ export const CapyGameView: React.FC = () => {
               <button
                 type="button"
                 data-testid="toggle-pause-btn"
-                onClick={toggleGamePause}
-                title={isGamePaused ? 'Resume Simulation [P]' : 'Pause & Hibernate Simulation [P]'}
+                onClick={() => {
+                  const willPause = !isGamePausedRef.current;
+                  toggleGamePause();
+                  if (willPause && isCapytorioGame) {
+                    setIsTopBarVisible(false);
+                  }
+                }}
+                title={
+                  isGamePaused
+                    ? 'Resume Simulation [P]'
+                    : isCapytorioGame
+                      ? 'Pause Factory Simulation [P]'
+                      : 'Pause & Hibernate Simulation [P]'
+                }
                 aria-label={isGamePaused ? 'Resume simulation' : 'Pause simulation'}
                 aria-pressed={isGamePaused}
                 className={`h-8 px-2 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
@@ -8785,8 +8842,8 @@ export const CapyGameView: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Simulation Paused & Hibernated Overlay */}
-      {isGamePaused && (
+      {/* Simulation Paused & Hibernated Overlay (non-Capytorio modes only; Capytorio uses compact corner icon for live inspection & building) */}
+      {isGamePaused && !isCapytorioGame && (
         <div
           data-testid="game-paused-overlay"
           role="dialog"
@@ -8834,7 +8891,7 @@ export const CapyGameView: React.FC = () => {
         !isOpticsOpen &&
         !isInfographicExpanded &&
         !isPerfLogOpen &&
-        !isGamePaused &&
+        (!isGamePaused || isCapytorioGame) &&
         !webglError && (
           <Suspense fallback={null}>
             <LazyCapyTutorialBanner
