@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CapyGame — Privacy Policy</title>
+    <link rel="canonical" href="https://capyboop.com/privacy" />
+    <meta name="robots" content="index, follow" />
+    <meta
+      name="description"
+      content="Read the CapyGame Privacy Policy: ad-free 3D gameplay, on-device saves, optional Google Drive save sync, and zero behavioral tracking SDKs."
+    />
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CapyGame" />
+    <meta property="og:title" content="CapyGame — Privacy Policy" />
+    <meta
+      property="og:description"
+      content="Read the CapyGame Privacy Policy: ad-free 3D gameplay, on-device saves, optional Google Drive save sync, and zero behavioral tracking SDKs."
+    />
+    <meta property="og:url" content="https://capyboop.com/privacy" />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 32px 16px 48px;
+        background: #09090b;
+        color: #f4f4f5;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        background: #18181b;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 16px;
+        padding: 28px 24px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.5rem;
+        color: #ffffff;
+      }
+      h2 {
+        margin: 24px 0 8px;
+        font-size: 1.05rem;
+        color: #38bdf8;
+      }
+      p, li {
+        font-size: 0.95rem;
+        color: #d4d4d8;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      .meta {
+        font-size: 0.85rem;
+        color: #a1a1aa;
+        margin-bottom: 20px;
+      }
+      a {
+        color: #34d399;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>CapyGame — Privacy Policy</h1>
+      <p class="meta">Effective Date: December 3, 2026</p>
+
+      <p>
+        CapyGame is a standalone 3D universe simulator, world builder, and multiphysics game
+        archipelago designed for players of all ages. CapyGame runs with
+        <strong>zero game or account backend servers</strong> and zero developer-hosted databases
+        (only an optional stateless anonymous feedback relay when you submit Send Feedback).
+      </p>
+
+      <h2>1. Data We Collect</h2>
+      <p>
+        CapyGame does <strong>not</strong> operate player account servers and does not collect, sell,
+        or share personal data with advertising brokers. We do not integrate advertising networks or
+        cross-site ad tracking cookies. To understand page load performance and gameplay health across
+        devices, CapyGame uses privacy-first measurement layers that respect your browser privacy
+        signals and in-app opt-out toggle:
+      </p>
+      <ul>
+        <li>
+          <strong>Cloudflare Web Analytics (Real User Monitoring):</strong> Measures aggregate web
+          page views, country/device breakdowns, and Core Web Vitals (LCP, INP, CLS) without cookies
+          or cross-site tracking.
+        </li>
+        <li>
+          <strong>Optional Anonymous Gameplay &amp; Performance Metrics (<code>POST /api/analytics</code>):</strong>
+          Sends batched, non-personal event counts (such as session start/end, active game mode
+          switches, tutorial milestones, batched building placement/demolition counts, menu and drawer
+          navigation counts, median FPS/GPU health buckets, and boot/runtime error categories) using
+          an ephemeral in-memory per-tab session token that is never saved to storage or linked across
+          visits. Personal info, save contents, blueprint strings, and feedback text are never
+          included.
+        </li>
+        <li>
+          <strong>Optional Google Analytics 4 (Region-Aware Consent Mode v2):</strong> When a public
+          measurement ID is configured for production builds, CapyGame lazily loads Google Analytics 4
+          with advertising signals disabled globally (<code>ad_storage</code>,
+          <code>ad_user_data</code>, and <code>ad_personalization</code> always denied, and Google
+          Signals disabled). For visitors in the EEA, UK, and Switzerland,
+          <code>analytics_storage</code> defaults to <code>denied</code> so no <code>_ga</code>
+          cookies are set. Outside those regions, <code>analytics_storage</code> defaults to
+          <code>granted</code> using first-party analytics cookies (<code>_ga</code>,
+          <code>_ga_*</code>) solely to aggregate anonymous gameplay, menu, building-count, and
+          performance event slugs.
+        </li>
+      </ul>
+      <p>
+        All gameplay analytics (both Cloudflare Workers Analytics Engine and Google Analytics 4) are
+        automatically suppressed when your browser sends <em>Do Not Track</em> or
+        <em>Global Privacy Control</em>, and you can opt out at any time under
+        <em>Settings &rarr; Saves &amp; App &rarr; Anonymous Analytics</em>.
+      </p>
+
+      <h2>2. On-Device Storage</h2>
+      <p>By default, all game data remains strictly on your device using standard browser storage:</p>
+      <ul>
+        <li>
+          <strong>Progression and Discovery Stickers:</strong> Saved locally under
+          <code>capy_game_save_v3</code> (unlocks, micro-glade specimen stickers, coins, DNA, Capytorio
+          factory snapshots, and Sanctuary builds), an optional on-device IndexedDB overflow store
+          <code>capy_game_factory_idb_v1</code> (used automatically when large Capytorio megabase snapshots
+          exceed 1.5 MB), a local timestamp under
+          <code>capy_game_save_updated_ms</code>, and a lightweight cross-tab save revision marker under
+          <code>capy_game_save_meta_v1</code> (revision counter, per-tab session ID, and timestamp used
+          strictly on-device to prevent multiple open browser tabs from overwriting each other).
+        </li>
+        <li>
+          <strong>Settings and Preferences:</strong> Saved locally under
+          <code>capy_game_settings_v1</code> (Basic or Advanced UI mode, UI/text size, camera, audio,
+          graphics quality, the <code>anonymousAnalyticsEnabled</code> opt-out preference, and Capytorio
+          gameplay preferences such as Peaceful Sausage Dogs mode
+          (<code>capytorioPeacefulSausageDogs</code>), camera mode, belt-end spill, auto-collect chests,
+          and Free Build Mode).
+        </li>
+        <li>
+          <strong>Procedural World, Custom Catalog &amp; Setup Preferences:</strong> Saved locally under
+          <code>capy_game_procedural_config_v1</code>, <code>capy_game_onboarding_v1</code>, and
+          <code>capy_capytorio_custom_lua_v1</code> (custom simulation parameters, seed presets,
+          first-run setup state, and optional user-edited Capytorio Lua prototype overrides).
+        </li>
+        <li>
+          <strong>Last Visited Mode, Location &amp; Open Menus:</strong> Saved strictly on-device under
+          <code>capy_game_last_route_v1</code> and <code>capy_game_window_state_v1</code>
+          (<code>localStorage</code> and <code>sessionStorage</code>), a transient
+          <code>sessionStorage</code> flag <code>capy_return_to_surface</code> (used when transitioning
+          from the cosmic view back to a planetary surface), and a functional first-party cookie
+          named <code>capy_last_route</code> so reloading the page returns you to your exact mode,
+          coordinates, and open menu, drawer, or Capypedia page (never used for advertising or
+          cross-site tracking).
+        </li>
+        <li>
+          <strong>Optional First-Party Analytics Cookies (Outside EEA/UK/CH):</strong> When
+          <em>Anonymous Analytics</em> is enabled outside the EEA, UK, and Switzerland (and neither
+          <em>Do Not Track</em> nor <em>Global Privacy Control</em> is set), Google Analytics 4 sets
+          first-party cookies (<code>_ga</code> and <code>_ga_&lt;container-id&gt;</code>) to measure
+          aggregate sessions and gameplay events without advertising or cross-site tracking.
+        </li>
+        <li>
+          <strong>Best Parkour Ghost Recording:</strong> Saved locally under
+          <code>capy_game_yuzu_ghost_v1</code> (quantized local Yuzu Mountain time-trial ghost replay).
+        </li>
+        <li>
+          <strong>Offline App Cache &amp; Update Recovery:</strong> Stored locally in Service Worker Cache
+          Storage so CapyGame runs offline, plus transient <code>sessionStorage</code> guards under
+          <code>capy_chunk_reload_guard_v1</code> and <code>__capy_cold_boot_retry</code> used solely
+          to prevent reload loops if a new web build replaces cached script chunks while a tab is open.
+        </li>
+      </ul>
+
+      <h2>3. Optional Cloud Sync (Google Drive &amp; Play Games)</h2>
+      <p>
+        Cloud sync is strictly optional and disabled until you explicitly choose to sign in inside Settings:
+      </p>
+      <ul>
+        <li>
+          <strong>Google Drive Sync (Web &amp; Android TWA):</strong> When enabled by the player,
+          CapyGame authenticates directly from your browser using Google Sign-In with minimal
+          <code>drive.file</code> permission. CapyGame can only create, read, update, or delete its own
+          <code>CapyGame-Cloud-Save.json</code> backup file inside your personal Google Drive. Access
+          tokens are held strictly in browser memory for the active session, are never written to
+          <code>localStorage</code> or <code>sessionStorage</code>, and are cleared on sign-out.
+        </li>
+        <li>
+          <strong>Google Play Games Services (Native Android Builds):</strong> When packaged with the
+          optional Android Play Games bridge, players may sign in with their Google Play Games profile
+          to store save snapshots directly in Google Play Games Saved Games.
+        </li>
+      </ul>
+
+      <h2>4. Optional Anonymous In-Game Feedback</h2>
+      <p>
+        If you voluntarily use <strong>Send Feedback</strong> inside About or Settings, your message
+        is sent over encrypted HTTPS to the CapyGame feedback relay (<code>POST /api/feedback</code>)
+        solely to create an anonymous public issue on
+        <a href="https://github.com/capyboop/capygame/issues/new/choose" target="_blank" rel="noopener noreferrer">capyboop/capygame</a>.
+        Submissions include only your chosen category, title, details, and basic runtime context
+        (app version, active mode, platform, and viewport size). No account, email address, or
+        personal identity is collected—please do not include personal information in feedback text.
+      </p>
+
+      <h2>5. Device Capabilities and Accessibility Audio</h2>
+      <p>
+        When enabled by the user, "Read Aloud" scale cards use the device's built-in Web Speech API
+        (<code>speechSynthesis</code>) directly on-device. CapyGame does not record microphone audio,
+        access camera feeds, request location data, or read contacts.
+      </p>
+
+      <h2>6. Managing or Deleting Your Data</h2>
+      <p>
+        You retain complete control over your game saves. You can export or import full-profile JSON
+        backups inside Settings (Basic or Advanced Mode), reset local saves at any time, delete your
+        <code>CapyGame-Cloud-Save.json</code> cloud backup from Settings or directly in Google Drive,
+        or clear app storage from your Android or browser settings.
+      </p>
+
+      <h2>7. Contact</h2>
+      <p>
+        For questions about this Privacy Policy or Google Play Store releases, open an issue on the
+        <a href="https://github.com/capyboop/capygame/issues/new/choose" target="_blank" rel="noopener noreferrer">CapyGame Support &amp; Issues tracker</a>,
+        review our <a href="./terms.html">Terms of Service</a>, or return to
+        <a href="./" target="_top">CapyGame</a>.
+      </p>
+    </main>
+  </body>
+</html>
