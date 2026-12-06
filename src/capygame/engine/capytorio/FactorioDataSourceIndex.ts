@@ -391,6 +391,20 @@ export const WUBE_FACTORIO_DATA_LOCATIONS: Readonly<Record<string, readonly [num
   'quality:epic': [25, 41],
   'quality:legendary': [25, 59],
   'world:tree': [26, 1],
+  // PR 2 Industrial Catalog: Gleba soils, tiles, planners, shortcut wires & cliff explosives (verified wube/factorio-data 2.1.26)
+  refined_hazard_concrete: [5, 1079],
+  artificial_yumako_soil: [8, 868],
+  artificial_jellynut_soil: [8, 915],
+  overgrowth_yumako_soil: [8, 887],
+  overgrowth_jellynut_soil: [8, 934],
+  blueprint: [5, 650],
+  blueprint_book: [5, 1903],
+  deconstruction_planner: [5, 1861],
+  upgrade_planner: [5, 1822],
+  red_wire: [5, 449],
+  green_wire: [5, 463],
+  copper_wire: [5, 477],
+  cliff_explosives: [5, 4011],
 };
 
 export function resolveWubeFactorioDataUrl(entryId: string): string | undefined {

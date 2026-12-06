@@ -254,12 +254,18 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       }
       const kind = entry[2];
       if (
+        kind === 'landfill' ||
+        kind === 'stone_brick' ||
         kind === 'ice_platform' ||
         kind === 'concrete' ||
+        kind === 'hazard_concrete' ||
         kind === 'refined_concrete' ||
+        kind === 'refined_hazard_concrete' ||
         kind === 'foundation' ||
         kind === 'artificial_yumako_soil' ||
-        kind === 'artificial_jellynut_soil'
+        kind === 'artificial_jellynut_soil' ||
+        kind === 'overgrowth_yumako_soil' ||
+        kind === 'overgrowth_jellynut_soil'
       ) {
         this.setTileOverlay(entry[0], entry[1], kind);
       }
@@ -568,16 +574,18 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         if (!isGleba) {
           crop = 'wood';
         } else {
-          // Check for artificial soil overlay in 7x7 plot grid before falling back to natural soil
+          // Check for artificial/overgrowth soil overlay in 7x7 plot grid before falling back to natural soil
           let overlayCrop: 'yumako' | 'jellynut' | null = null;
           for (let dx = -AG_TOWER_PLOT_RADIUS; dx <= AG_TOWER_PLOT_RADIUS && !overlayCrop; dx++) {
             for (let dz = -AG_TOWER_PLOT_RADIUS; dz <= AG_TOWER_PLOT_RADIUS; dz++) {
-              const ov = this.getTileOverlay(tower.gx + 1 + dx, tower.gz + 1 + dz);
-              if (ov === 'artificial_yumako_soil') {
+              const px = tower.gx + 1 + dx;
+              const pz = tower.gz + 1 + dz;
+              const ov = engine.getTileOverlayAt(px, pz) ?? this.getTileOverlay(px, pz);
+              if (ov === 'artificial_yumako_soil' || ov === 'overgrowth_yumako_soil') {
                 overlayCrop = 'yumako';
                 break;
               }
-              if (ov === 'artificial_jellynut_soil') {
+              if (ov === 'artificial_jellynut_soil' || ov === 'overgrowth_jellynut_soil') {
                 overlayCrop = 'jellynut';
                 break;
               }
@@ -591,15 +599,21 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
 
       // On Gleba, verify at least one matching soil tile exists in the 7x7 plot grid
       if (isGleba && crop !== 'wood') {
-        const expectedOverlay: CapytorioTileOverlayKind =
+        const expectedArtificial: CapytorioTileOverlayKind =
           crop === 'yumako' ? 'artificial_yumako_soil' : 'artificial_jellynut_soil';
+        const expectedOvergrowth: CapytorioTileOverlayKind =
+          crop === 'yumako' ? 'overgrowth_yumako_soil' : 'overgrowth_jellynut_soil';
         let hasSoil = false;
         for (let dx = -AG_TOWER_PLOT_RADIUS; dx <= AG_TOWER_PLOT_RADIUS && !hasSoil; dx++) {
           for (let dz = -AG_TOWER_PLOT_RADIUS; dz <= AG_TOWER_PLOT_RADIUS; dz++) {
             const px = tower.gx + 1 + dx;
             const pz = tower.gz + 1 + dz;
-            const ov = this.getTileOverlay(px, pz);
-            if (ov === expectedOverlay || (!ov && hashPlotSoil(px, pz) === crop)) {
+            const ov = engine.getTileOverlayAt(px, pz) ?? this.getTileOverlay(px, pz);
+            if (
+              ov === expectedArtificial ||
+              ov === expectedOvergrowth ||
+              (!ov && hashPlotSoil(px, pz) === crop)
+            ) {
               hasSoil = true;
               break;
             }

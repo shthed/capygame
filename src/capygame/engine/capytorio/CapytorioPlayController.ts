@@ -5,6 +5,7 @@ import { ZONE_LOCATIONS } from '../../types';
 import { AudioService } from '../../services/AudioService';
 import { ProgressionService } from '../../services/ProgressionService';
 import type { SpeakerAlertEvent } from './CapytorioCircuitNetwork';
+import { normalizeCapytorioTileOverlayKind } from './CapytorioSurfaceTileLayer';
 import {
   CAPYTORIO_WALK_HOME_STOP_RADIUS,
   TUTORIAL_BUILD_ZOOM_MAX_DIST,
@@ -2373,6 +2374,44 @@ export class CapytorioPlayController {
       };
     }
 
+    const tileOverlayKind = normalizeCapytorioTileOverlayKind(tool);
+    if (tileOverlayKind !== null || tool === 'cliff_explosives') {
+      const res = this.host.capytorioEngine.placeMachine(
+        tool,
+        gx,
+        gz,
+        this.host.capytorioEngine.selectedDir
+      );
+      if (res.ok) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        AudioService.playCapytorioPlace(tool, false);
+        this.host.vfxEngine?.emitBurst(
+          capytorioGridToWorldX(gx),
+          0.5,
+          capytorioGridToWorldZ(gz),
+          'citrus_burst',
+          tool === 'cliff_explosives' ? 12 : 4,
+          tool === 'cliff_explosives' ? 0xf97316 : 0x94a3b8
+        );
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+        return {
+          ok: true,
+          message:
+            res.reason ??
+            (tool === 'cliff_explosives'
+              ? `Cleared cliff at (${gx}, ${gz})`
+              : `Placed ${tool.replace(/_/g, ' ')} at (${gx}, ${gz})`),
+        };
+      }
+      AudioService.playCapytorioUiClick('tool');
+      this.host.emitCapytorioSnapshot();
+      return {
+        ok: false,
+        message: res.reason ?? `Cannot use ${tool.replace(/_/g, ' ')} here`,
+      };
+    }
+
     const resolvedTool = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
     if (!resolvedTool && tool !== 'mine' && tool !== 'demolish') {
       // Holding a non-placeable quickbar item (e.g. uranium_fuel_cell, nuclear_fuel, coal, plate)
@@ -4417,11 +4456,21 @@ export class CapytorioPlayController {
     const capySwimSpeedMult = this.host.heroWaterSwimState.phase === 'swimming' ? 0.82 : 1.0;
     const equipmentWalkMult =
       this.host.capytorioEngine?.getHeroWalkSpeedMultiplierFromEquipment() ?? 1.0;
+    const surfaceTileWalkMult =
+      this.host.heroWaterSwimState.phase === 'swimming'
+        ? 1.0
+        : (this.host.capytorioEngine?.getTileWalkSpeedMultiplierAt(
+            this.host.heroLocalPos.x,
+            this.host.heroLocalPos.z
+          ) ?? 1.0);
     const moveSpeed =
       computeCapytorioWalkSpeedForAltitude(walkAltitudeRadius, 10.5) *
       this.host.getEffectiveSpeedMultiplier() *
       capySwimSpeedMult *
-      equipmentWalkMult;
+      equipmentWalkMult *
+      surfaceTileWalkMult;
+    const preMoveHeroLx = this.host.heroLocalPos.x;
+    const preMoveHeroLz = this.host.heroLocalPos.z;
 
     const simPaused = Boolean(this.host.isCapytorioSimulationPaused?.());
     const tutorialRunner = this.host.capytorioStarterTutorial;
@@ -4761,6 +4810,32 @@ export class CapytorioPlayController {
       }
     } else {
       this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
+    }
+
+    if (
+      this.host.capytorioEngine &&
+      this.host.ufoFlightState.phase === 'parked_on_ground' &&
+      !this.remoteViewActive &&
+      !isDrivingAny &&
+      !tutorialInteractive &&
+      !this.host.capytorioEngine.isHeroJetpackHoverActive() &&
+      this.host.capytorioEngine.isCliffBlockedWorldLocal(
+        this.host.heroLocalPos.x,
+        this.host.heroLocalPos.z
+      )
+    ) {
+      const nextX = this.host.heroLocalPos.x;
+      const nextZ = this.host.heroLocalPos.z;
+      const xOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(nextX, preMoveHeroLz);
+      const zOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(preMoveHeroLx, nextZ);
+      if (xOk) {
+        this.host.heroLocalPos.z = preMoveHeroLz;
+      } else if (zOk) {
+        this.host.heroLocalPos.x = preMoveHeroLx;
+      } else {
+        this.host.heroLocalPos.x = preMoveHeroLx;
+        this.host.heroLocalPos.z = preMoveHeroLz;
+      }
     }
 
     if (this.host.heroTunnelWarpCooldown > 0) {
@@ -5345,7 +5420,7 @@ export class CapytorioPlayController {
       const heroInWaterNow =
         heroOnGroundInCapytorio &&
         !jetpackHoverActive &&
-        this.host.capytorioEngine.isTileWater(heroGx, heroGz);
+        this.host.capytorioEngine.isTileOpenWater(heroGx, heroGz);
       const heroAirborneNow =
         !heroOnGroundInCapytorio ||
         jetpackHoverActive ||
@@ -5864,8 +5939,10 @@ export class CapytorioPlayController {
       elevatedRailUnlocked: engine.freeBuildMode || engine.unlockedTechs.has('elevated_rail'),
       freeBuildMode: engine.freeBuildMode,
       isTileBlockedGround: (gx: number, gz: number) =>
-        Boolean(engine.getMachineAt(gx, gz)) || engine.isTileWater(gx, gz),
-      isTileWater: (gx: number, gz: number) => engine.isTileWater(gx, gz),
+        Boolean(engine.getMachineAt(gx, gz)) ||
+        engine.isTileWaterBlockedForPlacement(gx, gz, 'rail') ||
+        engine.hasCliffAt(gx, gz),
+      isTileWater: (gx: number, gz: number) => engine.isTileWaterBlockedForPlacement(gx, gz, 'rail'),
       getPocketItemCount: (itemId: CapytorioItemId) => engine.getPocketItemCount(itemId),
     };
   }

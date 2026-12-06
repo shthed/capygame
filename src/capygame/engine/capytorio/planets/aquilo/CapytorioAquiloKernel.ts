@@ -181,7 +181,9 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       if (
         kind === 'ice_platform' ||
         kind === 'concrete' ||
+        kind === 'hazard_concrete' ||
         kind === 'refined_concrete' ||
+        kind === 'refined_hazard_concrete' ||
         kind === 'foundation'
       ) {
         this.setTileOverlay(entry[0], entry[1], kind);
@@ -191,24 +193,42 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
 
   public placeOverlayTile(
     engine: CapytorioFactoryEngine,
-    kind: 'ice_platform' | 'concrete' | 'refined_concrete' | 'foundation',
+    kind:
+      | 'ice_platform'
+      | 'concrete'
+      | 'hazard_concrete'
+      | 'refined_concrete'
+      | 'refined_hazard_concrete'
+      | 'foundation',
     gx: number,
     gz: number,
     options?: { freeBuild?: boolean }
   ): { ok: boolean; reason?: string } {
     const ix = Math.round(gx);
     const iz = Math.round(gz);
-    const existing = this.getTileOverlay(ix, iz);
+    const existing = this.getTileOverlay(ix, iz) ?? engine.surfaceTileOverlays.get(ix, iz);
     const isWater = engine.isTileWater(ix, iz);
+    const isConcreteKind =
+      kind === 'concrete' ||
+      kind === 'hazard_concrete' ||
+      kind === 'refined_concrete' ||
+      kind === 'refined_hazard_concrete';
 
     if (kind === 'ice_platform') {
       if (!isWater) {
         return { ok: false, reason: 'Ice platform must be placed over Aquilo Ammonia ocean or water' };
       }
-      if (existing === 'ice_platform' || existing === 'concrete' || existing === 'refined_concrete' || existing === 'foundation') {
+      if (
+        existing === 'ice_platform' ||
+        existing === 'concrete' ||
+        existing === 'hazard_concrete' ||
+        existing === 'refined_concrete' ||
+        existing === 'refined_hazard_concrete' ||
+        existing === 'foundation'
+      ) {
         return { ok: false, reason: 'Tile already paved' };
       }
-    } else if (kind === 'concrete' || kind === 'refined_concrete') {
+    } else if (isConcreteKind) {
       if (isWater && existing !== 'ice_platform') {
         return {
           ok: false,
@@ -236,6 +256,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     }
 
     this.setTileOverlay(ix, iz, kind);
+    engine.surfaceTileOverlays.set(ix, iz, kind);
     engine.topologyRevision++;
     return { ok: true };
   }
@@ -257,7 +278,13 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
         if (variantItemId === 'rail_support') continue;
 
         const ov = this.getTileOverlay(tx, tz);
-        if (ov === 'foundation' || ov === 'concrete' || ov === 'refined_concrete') {
+        if (
+          ov === 'foundation' ||
+          ov === 'concrete' ||
+          ov === 'hazard_concrete' ||
+          ov === 'refined_concrete' ||
+          ov === 'refined_hazard_concrete'
+        ) {
           continue;
         }
         if (ov === 'ice_platform') {

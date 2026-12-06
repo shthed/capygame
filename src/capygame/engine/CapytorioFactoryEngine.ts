@@ -91,8 +91,22 @@ import type {
   CapytorioFulgoraKernelHandle,
   CapytorioGlebaKernelHandle,
   CapytorioPlanetSerializedExtensions,
+  CapytorioTileOverlayKind,
   CapytorioVulcanusKernelHandle,
 } from './capytorio/CapytorioPlanetContracts';
+import {
+  CAPYTORIO_TILE_OVERLAY_SPECS,
+  CapytorioSurfaceTileOverlayMap,
+  doesSurfaceTileOverlayMakeWaterBuildable,
+  getSurfaceTileVehicleSpeedMultiplier,
+  getSurfaceTileWalkSpeedMultiplier,
+  isCapytorioTileOverlayItem,
+  isConcreteOverlayKind,
+  normalizeCapytorioTileOverlayKind,
+  packSurfaceTileKey,
+  unpackSurfaceTileKey,
+  validateSurfaceTileOverlayPlacement,
+} from './capytorio/CapytorioSurfaceTileLayer';
 import {
   CAPYTORIO_LANDING_PAD_NODE_ID,
   CapytorioElectricNetwork,
@@ -250,6 +264,7 @@ import {
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioBaseResource,
   sampleCapytorioBiterSpawnersInChunk,
+  sampleCapytorioCliffAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
@@ -818,6 +833,8 @@ export interface CapytorioSerializedState {
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
   planetExtensions?: CapytorioPlanetSerializedExtensions;
+  tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
+  clearedCliffs?: Array<[number, number]>;
   otherSurfaces?: Record<string, CapytorioSerializedState>;
   spacePlatforms?: CapytorioSpacePlatformSerialized[];
   visitedPlanets?: CapytorioPlanetId[];
@@ -1638,6 +1655,11 @@ export class CapytorioFactoryEngine {
   private readonly oreRemainingOverrides = new Map<string, number>();
   private readonly demoOreOverrides = new Map<string, { resource: CapytorioItemId; initialAmount: number }>();
   private readonly harvestedTrees = new Set<string>();
+  public readonly surfaceTileOverlays = new CapytorioSurfaceTileOverlayMap();
+  private readonly clearedCliffs = new Set<string>();
+  private readonly clearedCliffsByNum = new Set<number>();
+  private readonly markedCliffDeconstructions = new Set<number>();
+  private botCliffDeconstructTimerSec = 0;
   private readonly pocketItems: Partial<Record<CapytorioItemId, number>> = {};
   public readonly landingPadStorage: Partial<Record<CapytorioItemId, number>> = {};
   public readonly unlockedTechs = new Set<CapytorioTechId>();
@@ -2386,23 +2408,20 @@ export class CapytorioFactoryEngine {
         if (normalized === 'space_platform_foundation' && this.surfaceId.startsWith('space_platform')) {
           return this.placeMachine('space_platform_foundation', gx, gz, 0).ok;
         }
-        if (
-          this.aquiloKernel &&
-          (normalized === 'ice_platform' ||
-            normalized === 'concrete' ||
-            normalized === 'refined_concrete' ||
-            normalized === 'foundation')
-        ) {
-          return this.placeMachine(normalized, gx, gz, 0).ok;
-        }
-        if (
-          this.glebaKernel &&
-          (normalized === 'artificial_yumako_soil' || normalized === 'artificial_jellynut_soil')
-        ) {
-          this.glebaKernel.setTileOverlay(gx, gz, normalized);
-          return true;
+        const tileKind = normalizeCapytorioTileOverlayKind(normalized);
+        if (tileKind) {
+          return this.placeTileOverlay(tileKind, gx, gz, { freeBuild: this.freeBuildMode }).ok;
         }
         return false;
+      },
+      getFactoryBlueprintTiles: (minGx, minGz) => {
+        const out: Array<{ dx: number; dz: number; name: string }> = [];
+        this.surfaceTileOverlays.forEachTile((gx, gz, kind) => {
+          const factorioName =
+            kind === 'stone_brick' ? 'stone-path' : kind.replace(/_/g, '-');
+          out.push({ dx: gx - minGx, dz: gz - minGz, name: factorioName });
+        });
+        return out;
       },
       applyBlueprintTrainSchedule: (locoGx, locoGz, schedule, groupName) => {
         if (!this.railNetwork) return false;
@@ -2486,6 +2505,20 @@ export class CapytorioFactoryEngine {
       fallenTrees: this.fallenTrees,
       oreRemainingOverrides: this.oreRemainingOverrides,
       harvestedTrees: this.harvestedTrees,
+      clearedCliffs: this.clearedCliffs,
+      surfaceTileOverlays: this.surfaceTileOverlays,
+      clearClearedCliffs: () => {
+        this.clearedCliffs.clear();
+        this.clearedCliffsByNum.clear();
+        this.markedCliffDeconstructions.clear();
+      },
+      markCliffCleared: (gx: number, gz: number) => {
+        const ix = Math.round(gx);
+        const iz = Math.round(gz);
+        this.clearedCliffs.add(tileKey(ix, iz));
+        this.clearedCliffsByNum.add(packNumericTileKey(ix, iz));
+        this.markedCliffDeconstructions.delete(packSurfaceTileKey(ix, iz));
+      },
       pocketItems: this.pocketItems,
       landingPadStorage: this.landingPadStorage,
       unlockedTechs: this.unlockedTechs,
@@ -2710,6 +2743,12 @@ export class CapytorioFactoryEngine {
             mergedOverlayMap.set(`${aOv[i][0]},${aOv[i][1]}`, aOv[i]);
           }
         }
+        if (this.surfaceTileOverlays.size > 0) {
+          const sOv = this.surfaceTileOverlays.exportEntries();
+          for (let i = 0; i < sOv.length; i++) {
+            mergedOverlayMap.set(`${sOv[i][0]},${sOv[i][1]}`, sOv[i]);
+          }
+        }
         const tileOverlays = Array.from(mergedOverlayMap.values());
         if (!hasVulc && !hasFulg && !hasGleba && !hasAquilo && tileOverlays.length === 0) {
           return undefined;
@@ -2747,6 +2786,10 @@ export class CapytorioFactoryEngine {
         }
       },
       hydratePlanetExtensions: (data) => {
+        const mergedOverlays =
+          this.surfaceTileOverlays.size > 0
+            ? this.surfaceTileOverlays.exportEntries()
+            : data?.tileOverlays;
         if (this.vulcanusKernel) {
           this.vulcanusKernel.hydrate(data?.vulcanus);
         }
@@ -2755,11 +2798,14 @@ export class CapytorioFactoryEngine {
         }
         if (this.glebaKernel) {
           this.glebaKernel.hydrate(data?.gleba);
-          this.glebaKernel.importTileOverlays(data?.tileOverlays);
+          this.glebaKernel.importTileOverlays(mergedOverlays);
         }
         if (this.aquiloKernel) {
           this.aquiloKernel.hydrate(data?.aquilo);
-          this.aquiloKernel.importTileOverlays(data?.tileOverlays);
+          this.aquiloKernel.importTileOverlays(mergedOverlays);
+        }
+        if (data?.tileOverlays && data.tileOverlays.length > 0) {
+          this.surfaceTileOverlays.importEntries(data.tileOverlays, false);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -2817,8 +2863,12 @@ export class CapytorioFactoryEngine {
       moveZ: 0,
       fireHeld: false,
       freeBuildMode: false,
-      isTileWater: this.isTileWaterFn,
+      isTileWater: (gx, gz) =>
+        this.isTileWaterFn(gx, gz) &&
+        !doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, this.getTileOverlayAt(gx, gz)),
       isTileSolidBuilding: (gx, gz) => this.isTileSolidForVehicles(gx, gz),
+      isTileCliff: (gx, gz) => this.hasCliffAt(gx, gz),
+      getGroundSpeedMultiplierAt: (lx, lz) => this.getTileVehicleSpeedMultiplierAt(lx, lz),
       hasTreeAt: (gx, gz) => this.hasTreeAt(gx, gz),
       harvestTreeAt: (gx, gz) => this.harvestTreeAtForVehicle(gx, gz),
       findNearestDogTarget: (lx, lz, maxRangeMeters) => {
@@ -3569,6 +3619,9 @@ export class CapytorioFactoryEngine {
     if (this.glebaKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
       this.glebaKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
     }
+    if (this.glebaKernel && this.surfaceTileOverlays.size > 0) {
+      this.glebaKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
+    }
   }
 
   public getGlebaKernel(): CapytorioGlebaKernelHandle | null {
@@ -3582,6 +3635,9 @@ export class CapytorioFactoryEngine {
     }
     if (this.aquiloKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
       this.aquiloKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    }
+    if (this.aquiloKernel && this.surfaceTileOverlays.size > 0) {
+      this.aquiloKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
     }
   }
 
@@ -3790,6 +3846,43 @@ export class CapytorioFactoryEngine {
     return isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
   }
 
+  /**
+   * Zero-allocation check for whether `(gx, gz)` is open, unbridged water for on-foot walking/swimming.
+   * Returns `false` when Landfill, Foundation, Ice platform, or pavement over reclaimed water is present.
+   */
+  public isTileOpenWater(gx: number, gz: number): boolean {
+    if (!this.isTileWater(gx, gz)) return false;
+    const ov = this.getTileOverlayAt(gx, gz);
+    if (!ov) return true;
+    if (ov === 'ice_platform') return false;
+    return !doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, ov);
+  }
+
+  /**
+   * Zero-allocation check for whether `(gx, gz)` is blocked by water for ground rail/vehicle/building placement,
+   * respecting Landfill, Foundation, Gleba soil, and Aquilo ocean-overlay placement rules.
+   */
+  public isTileWaterBlockedForPlacement(
+    gx: number,
+    gz: number,
+    variantItemId?: string
+  ): boolean {
+    if (!this.isTileWater(gx, gz)) return false;
+    if (this.surfaceId === 'aquilo' && this.aquiloKernel) {
+      return !this.aquiloKernel.canPlaceOnOceanOverlay(
+        this.surfaceId,
+        variantItemId ?? 'rail',
+        gx,
+        gz,
+        1,
+        1,
+        this.isTileWaterFn
+      ).ok;
+    }
+    const ov = this.getTileOverlayAt(gx, gz);
+    return !doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, ov);
+  }
+
   private registerMachineOccupancy(m: CapytorioMachine): void {
     this.invalidateTileMemo();
     const fp = this.getMachineFootprint(m);
@@ -3860,7 +3953,8 @@ export class CapytorioFactoryEngine {
         if (!isSpacePlatform) {
           if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
             let pavedOk = false;
-            if (this.aquiloKernel) {
+            const unifiedOv = this.getTileOverlayAt(tx, tz);
+            if (this.surfaceId === 'aquilo' && this.aquiloKernel) {
               if (variantItemId) {
                 pavedOk = this.aquiloKernel.canPlaceOnOceanOverlay(
                   this.surfaceId,
@@ -3872,13 +3966,23 @@ export class CapytorioFactoryEngine {
                   this.isTileWaterFn
                 ).ok;
               } else {
-                const ov = this.aquiloKernel.getTileOverlay(tx, tz);
-                pavedOk = ov === 'foundation' || ov === 'concrete' || ov === 'refined_concrete';
+                pavedOk =
+                  unifiedOv === 'foundation' || isConcreteOverlayKind(unifiedOv);
               }
+            } else if (doesSurfaceTileOverlayMakeWaterBuildable(this.surfaceId, unifiedOv)) {
+              pavedOk = true;
             }
             if (!pavedOk) {
               return false;
             }
+          }
+          // Block ground buildings on active procedural cliffs (elevated rail piers/ramps still span cliffs cleanly)
+          if (
+            variantItemId !== 'rail_ramp' &&
+            variantItemId !== 'rail_support' &&
+            this.hasCliffAt(tx, tz)
+          ) {
+            return false;
           }
           if (
             this.sausageDogsEnabled &&
@@ -4075,6 +4179,11 @@ export class CapytorioFactoryEngine {
     this.oreRemainingOverrides.clear();
     this.demoOreOverrides.clear();
     this.harvestedTrees.clear();
+    this.surfaceTileOverlays.clear();
+    this.clearedCliffs.clear();
+    this.clearedCliffsByNum.clear();
+    this.markedCliffDeconstructions.clear();
+    this.botCliffDeconstructTimerSec = 0;
     this.craftingQueue.length = 0;
     this.entitySettingsClipboard = null;
     this.altModeEnabled = true;
@@ -4267,6 +4376,266 @@ export class CapytorioFactoryEngine {
       pushFromLocalZ
     );
     return true;
+  }
+
+  public getTileOverlayAt(gx: number, gz: number): CapytorioTileOverlayKind | null {
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    return (
+      this.surfaceTileOverlays.get(ix, iz) ??
+      this.aquiloKernel?.getTileOverlay(ix, iz) ??
+      this.glebaKernel?.getTileOverlay(ix, iz) ??
+      null
+    );
+  }
+
+  public placeTileOverlay(
+    tileOrItem: string,
+    gx: number,
+    gz: number,
+    options?: { freeBuild?: boolean }
+  ): { ok: boolean; reason?: string } {
+    const kind = normalizeCapytorioTileOverlayKind(tileOrItem);
+    if (!kind) {
+      return { ok: false, reason: `Unknown surface tile: ${tileOrItem}` };
+    }
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+
+    // Delegate Aquilo ocean-paving rules to aquiloKernel when attached on Aquilo
+    if (
+      this.surfaceId === 'aquilo' &&
+      this.aquiloKernel &&
+      (kind === 'ice_platform' ||
+        kind === 'foundation' ||
+        kind === 'concrete' ||
+        kind === 'hazard_concrete' ||
+        kind === 'refined_concrete' ||
+        kind === 'refined_hazard_concrete')
+    ) {
+      return this.aquiloKernel.placeOverlayTile(this, kind, ix, iz, options);
+    }
+
+    const existing = this.getTileOverlayAt(ix, iz);
+    if (this.hasCliffAt(ix, iz)) {
+      return { ok: false, reason: 'Clear cliff with Cliff explosives before paving here' };
+    }
+    const isWater = this.isTileWaterFn(ix, iz);
+    const check = validateSurfaceTileOverlayPlacement(this.surfaceId, kind, isWater, existing);
+    if (!check.ok) {
+      return check;
+    }
+
+    const freeBuild = options?.freeBuild ?? this.freeBuildMode;
+    if (!freeBuild) {
+      const avail = this.getPocketItemCount(kind);
+      if (avail < 1) {
+        return { ok: false, reason: `Need 1 ${CAPYTORIO_TILE_OVERLAY_SPECS[kind].label} in pockets` };
+      }
+      this.consumePocketItem(kind, 1);
+    }
+
+    this.surfaceTileOverlays.set(ix, iz, kind);
+    if (this.glebaKernel) {
+      this.glebaKernel.setTileOverlay(ix, iz, kind);
+    }
+    if (
+      this.aquiloKernel &&
+      (kind === 'ice_platform' || kind === 'foundation' || isConcreteOverlayKind(kind))
+    ) {
+      this.aquiloKernel.setTileOverlay(ix, iz, kind);
+    }
+    this.invalidateTileMemo();
+    this.topologyRevision++;
+    return { ok: true };
+  }
+
+  /** Zero-allocation hero walking speed multiplier from painted surface tile at local world `(lx, lz)`. */
+  public getTileWalkSpeedMultiplierAt(lx: number, lz: number): number {
+    if (this.surfaceTileOverlays.size === 0) return 1.0;
+    const gx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    const ov = this.surfaceTileOverlays.get(gx, gz);
+    return getSurfaceTileWalkSpeedMultiplier(ov);
+  }
+
+  /** Zero-allocation ground vehicle (Car/Tank) road speed multiplier from painted surface tile at `(lx, lz)`. */
+  public getTileVehicleSpeedMultiplierAt(lx: number, lz: number): number {
+    if (this.surfaceTileOverlays.size === 0) return 1.0;
+    const gx = Math.round(lx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(lz / CAPYTORIO_TILE_SIZE);
+    const ov = this.surfaceTileOverlays.get(gx, gz);
+    return getSurfaceTileVehicleSpeedMultiplier(ov);
+  }
+
+  /** Zero-allocation active procedural cliff check at integer tile `(gx, gz)`. */
+  public hasCliffAt(gx: number, gz: number): boolean {
+    if (this.surfaceId === 'aquilo' || this.surfaceId.startsWith('space_platform')) {
+      return false;
+    }
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    if (this.clearedCliffsByNum.size > 0 && this.clearedCliffsByNum.has(packNumericTileKey(ix, iz))) {
+      return false;
+    }
+    return sampleCapytorioCliffAt(ix, iz) > 0;
+  }
+
+  /** Zero-allocation solid-body cliff collision check for on-foot hero or ground entity at local `(lx, lz)`. */
+  public isCliffBlockedWorldLocal(lx: number, lz: number, radiusMeters: number = 0.65): boolean {
+    if (this.surfaceId === 'aquilo' || this.surfaceId.startsWith('space_platform')) {
+      return false;
+    }
+    const minGx = Math.floor((lx - radiusMeters) / CAPYTORIO_TILE_SIZE + 0.5);
+    const maxGx = Math.floor((lx + radiusMeters) / CAPYTORIO_TILE_SIZE + 0.5);
+    const minGz = Math.floor((lz - radiusMeters) / CAPYTORIO_TILE_SIZE + 0.5);
+    const maxGz = Math.floor((lz + radiusMeters) / CAPYTORIO_TILE_SIZE + 0.5);
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        if (this.hasCliffAt(gx, gz)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public clearCliffAt(gx: number, gz: number): boolean {
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    if (!this.hasCliffAt(ix, iz)) return false;
+    this.clearedCliffs.add(tileKey(ix, iz));
+    this.clearedCliffsByNum.add(packNumericTileKey(ix, iz));
+    this.markedCliffDeconstructions.delete(packSurfaceTileKey(ix, iz));
+    this.invalidateTileMemo();
+    this.topologyRevision++;
+    return true;
+  }
+
+  /**
+   * Throws a `cliff_explosives` terraforming charge centered on `(gx, gz)` (Factorio ~2.5-tile blast radius).
+   * Consumes `1` `cliff_explosives` from pockets (unless `freeBuildMode` is active) and clears every
+   * procedural cliff tile inside the blast radius.
+   */
+  public throwCliffExplosivesAt(
+    gx: number,
+    gz: number,
+    radiusTiles: number = 2.5,
+    options?: { freeBuild?: boolean; skipItemCost?: boolean }
+  ): { ok: boolean; clearedCount: number; reason?: string } {
+    const cx = Math.round(gx);
+    const cz = Math.round(gz);
+    const r = Math.max(1, Math.min(8, radiusTiles));
+    const rCeil = Math.ceil(r);
+    const rSq = r * r;
+
+    let hasAnyCliff = false;
+    for (let dz = -rCeil; dz <= rCeil && !hasAnyCliff; dz++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        if (dx * dx + dz * dz <= rSq && this.hasCliffAt(cx + dx, cz + dz)) {
+          hasAnyCliff = true;
+          break;
+        }
+      }
+    }
+    if (!hasAnyCliff) {
+      return { ok: false, clearedCount: 0, reason: 'No cliff in blast radius' };
+    }
+
+    const freeBuild = options?.freeBuild ?? this.freeBuildMode;
+    if (!freeBuild && !options?.skipItemCost) {
+      if (this.getPocketItemCount('cliff_explosives') < 1) {
+        return { ok: false, clearedCount: 0, reason: 'Need 1 Cliff explosives in pockets' };
+      }
+      this.consumePocketItem('cliff_explosives', 1);
+    }
+
+    let clearedCount = 0;
+    for (let dz = -rCeil; dz <= rCeil; dz++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        if (dx * dx + dz * dz <= rSq && this.clearCliffAt(cx + dx, cz + dz)) {
+          clearedCount++;
+        }
+      }
+    }
+    return { ok: clearedCount > 0, clearedCount };
+  }
+
+  public markCliffForDeconstruction(gx: number, gz: number): boolean {
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    if (!this.hasCliffAt(ix, iz)) return false;
+    this.markedCliffDeconstructions.add(packSurfaceTileKey(ix, iz));
+    return true;
+  }
+
+  public getMarkedCliffDeconstructionCount(): number {
+    return this.markedCliffDeconstructions.size;
+  }
+
+  private consumeCliffExplosivesFromLogisticsOrPocket(): boolean {
+    if (this.freeBuildMode) return true;
+    const machines = this.machineStepList;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (!isCapytorioStorageChest(m)) continue;
+      const avail = Math.floor(m.outputBuffer.cliff_explosives ?? m.inputBuffer.cliff_explosives ?? 0);
+      if (avail >= 1) {
+        if ((m.outputBuffer.cliff_explosives ?? 0) >= 1) {
+          m.outputBuffer.cliff_explosives = (m.outputBuffer.cliff_explosives ?? 1) - 1;
+          if ((m.outputBuffer.cliff_explosives ?? 0) <= 0) delete m.outputBuffer.cliff_explosives;
+        } else {
+          m.inputBuffer.cliff_explosives = (m.inputBuffer.cliff_explosives ?? 1) - 1;
+          if ((m.inputBuffer.cliff_explosives ?? 0) <= 0) delete m.inputBuffer.cliff_explosives;
+        }
+        return true;
+      }
+    }
+    if (this.getPocketItemCount('cliff_explosives') >= 1) {
+      this.consumePocketItem('cliff_explosives', 1);
+      return true;
+    }
+    return false;
+  }
+
+  private stepBotCliffDeconstructions(dt: number): void {
+    if (this.markedCliffDeconstructions.size === 0) return;
+    this.botCliffDeconstructTimerSec += dt;
+    if (this.botCliffDeconstructTimerSec < 0.35) return;
+    this.botCliffDeconstructTimerSec = 0;
+
+    // Find powered roboports with at least 1 construction robot in stock
+    const machines = this.machineStepList;
+    let firstTargetKey: number | null = null;
+    for (const nk of this.markedCliffDeconstructions.values()) {
+      const [ix, iz] = unpackSurfaceTileKey(nk);
+      if (!this.hasCliffAt(ix, iz)) {
+        this.markedCliffDeconstructions.delete(nk);
+        continue;
+      }
+      // Check if any powered roboport covers (ix, iz) within construction radius (55 tiles)
+      let covered = false;
+      for (let i = 0; i < machines.length; i++) {
+        const m = machines[i];
+        if (m.variantItemId !== 'roboport') continue;
+        if ((m.inputBuffer.construction_robot ?? 0) < 1 && !this.freeBuildMode) continue;
+        const dx = m.gx - ix;
+        const dz = m.gz - iz;
+        if (dx * dx + dz * dz <= 55 * 55) {
+          covered = true;
+          break;
+        }
+      }
+      if (covered) {
+        firstTargetKey = nk;
+        break;
+      }
+    }
+
+    if (firstTargetKey === null) return;
+    if (!this.consumeCliffExplosivesFromLogisticsOrPocket()) return;
+    const [ix, iz] = unpackSurfaceTileKey(firstTargetKey);
+    this.throwCliffExplosivesAt(ix, iz, 2.5, { freeBuild: true, skipItemCost: true });
   }
 
   /**
@@ -5281,15 +5650,16 @@ export class CapytorioFactoryEngine {
       return { ok: true };
     }
 
-    // Intercept Aquilo / multi-planet ocean paving tiles (`ice_platform`, `concrete`, `refined_concrete`, `foundation`)
-    if (
-      (toolOrType === 'ice_platform' ||
-        toolOrType === 'concrete' ||
-        toolOrType === 'refined_concrete' ||
-        toolOrType === 'foundation') &&
-      this.aquiloKernel
-    ) {
-      return this.aquiloKernel.placeOverlayTile(this, toolOrType, gx, gz);
+    // Intercept all 12 paintable surface tiles (`landfill`, `stone_brick`, `concrete`, `hazard_concrete`,
+    // `refined_concrete`, `refined_hazard_concrete`, `ice_platform`, `foundation`, Gleba soils)
+    if (isCapytorioTileOverlayItem(toolOrType)) {
+      return this.placeTileOverlay(toolOrType, gx, gz);
+    }
+
+    // Intercept thrown `cliff_explosives` terraforming charges directly on cliff tiles
+    if (toolOrType === 'cliff_explosives' || toolOrType === 'cliff-explosives') {
+      const blast = this.throwCliffExplosivesAt(gx, gz);
+      return blast.ok ? { ok: true } : { ok: false, reason: blast.reason };
     }
 
     const resolved = resolveCapytorioPlaceableSpec(toolOrType);
@@ -6967,8 +7337,11 @@ export class CapytorioFactoryEngine {
       if (!this.vehicleSystem) {
         return { ok: false, reason: 'Vehicle system is still loading' };
       }
-      if (variantItemId !== 'spidertron' && this.isTileWater(gx, gz)) {
+      if (variantItemId !== 'spidertron' && this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Place ground vehicles on dry land' };
+      }
+      if (variantItemId !== 'spidertron' && this.hasCliffAt(gx, gz)) {
+        return { ok: false, reason: 'Cannot place ground vehicles on a cliff — clear with Cliff explosives first' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
         return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
@@ -7024,7 +7397,7 @@ export class CapytorioFactoryEngine {
       if (!elevatedUnlocked) {
         return { ok: false, reason: 'Research Elevated rail technology first' };
       }
-      if (this.isTileWater(gx, gz)) {
+      if (this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Rail ramps require dry ground at their base' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
@@ -7076,8 +7449,11 @@ export class CapytorioFactoryEngine {
     }
 
     if (variantItemId === 'train_stop') {
-      if (this.isTileWater(gx, gz)) {
+      if (this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Train stops require dry land' };
+      }
+      if (this.hasCliffAt(gx, gz)) {
+        return { ok: false, reason: 'Train stops cannot be placed on cliffs' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
         return { ok: false, reason: 'Craft Train stop first' };
@@ -7124,8 +7500,11 @@ export class CapytorioFactoryEngine {
     if (elevated && !elevatedUnlocked) {
       return { ok: false, reason: 'Research Elevated rail technology first' };
     }
-    if (!elevated && this.isTileWater(gx, gz)) {
-      return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails' };
+    if (!elevated && this.isTileWaterBlockedForPlacement(gx, gz, 'rail')) {
+      return { ok: false, reason: 'Ground rails cannot cross water — switch to Elevated rails or place Landfill' };
+    }
+    if (!elevated && this.hasCliffAt(gx, gz)) {
+      return { ok: false, reason: 'Ground rails cannot cross cliffs — clear with Cliff explosives or use Elevated rails' };
     }
     const snapped = this.railPlanner
       ? this.railPlanner.snapSinglePiece(gx, gz, this.railDir16, elevated, this.railNetwork)
@@ -10306,6 +10685,8 @@ export class CapytorioFactoryEngine {
         for (let gx = minGx; gx <= clampedMaxGx; gx++) {
           if (this.hasTreeAt(gx, gz) && this.harvestTreeAt(gx, gz)) {
             choppedTrees++;
+          } else if (this.hasCliffAt(gx, gz)) {
+            this.markCliffForDeconstruction(gx, gz);
           }
         }
       }
@@ -10397,10 +10778,14 @@ export class CapytorioFactoryEngine {
     if (f.trees) {
       for (let gz = bMinGz; gz <= bMaxGz; gz++) {
         for (let gx = bMinGx; gx <= bMaxGx; gx++) {
-          if (this.hasTreeAt(gx, gz) && this.isPointInGridPolygon(gx, gz, points)) {
+          if (!this.isPointInGridPolygon(gx, gz, points)) continue;
+          if (this.hasTreeAt(gx, gz)) {
             if (this.harvestTreeAt(gx, gz)) {
               choppedTrees++;
             }
+          }
+          if (this.hasCliffAt(gx, gz)) {
+            this.markCliffForDeconstruction(gx, gz);
           }
         }
       }
@@ -13318,6 +13703,7 @@ export class CapytorioFactoryEngine {
     }
     // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
+    this.stepBotCliffDeconstructions(clampedDt);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
     profSubEnd('capy_sim_circuit_bots');
@@ -16604,14 +16990,12 @@ export class CapytorioFactoryEngine {
       : null;
 
     const terrainDetail = sampleCapytorioTerrainDetail(gx, gz);
-    const tileOverlayKind =
-      this.aquiloKernel?.getTileOverlay(gx, gz) ??
-      this.glebaKernel?.getTileOverlay(gx, gz) ??
-      null;
+    const tileOverlayKind = this.getTileOverlayAt(gx, gz);
     const isSpacePlatformSurface = this.surfaceId.startsWith('space_platform');
     const hasSpaceFoundation = isSpacePlatformSurface
       ? Boolean(this.spacePlatformEngine?.hasFoundationAt(this.surfaceId, gx, gz, 1, 1))
       : false;
+    const hasActiveCliff = !isSpacePlatformSurface && this.hasCliffAt(gx, gz);
     const terrainInfo = describeCapytorioTerrainSample(
       terrainDetail,
       tileOverlayKind,
@@ -16624,9 +17008,11 @@ export class CapytorioFactoryEngine {
         : undefined;
 
     let primaryKind: CapytorioTileInspectionKind = 'terrain';
-    let title = terrainInfo.name;
-    let subtitle = terrainInfo.subtitle;
-    let actionHint = terrainInfo.hint;
+    let title = hasActiveCliff ? 'Cliff' : terrainInfo.name;
+    let subtitle = hasActiveCliff ? 'Natural Rock Wall · Impassable' : terrainInfo.subtitle;
+    let actionHint = hasActiveCliff
+      ? 'Use Cliff explosives or mark for Construction robots to clear'
+      : terrainInfo.hint;
 
     const tileLx = gx * CAPYTORIO_TILE_SIZE;
     const tileLz = gz * CAPYTORIO_TILE_SIZE;

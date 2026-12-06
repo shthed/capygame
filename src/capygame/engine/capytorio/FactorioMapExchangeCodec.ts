@@ -85,6 +85,10 @@ export interface CapytorioMapGenConfig {
   peacefulSausageDogs?: boolean;
   /** Wild Sausage Dog Kennel frequency multiplier (0..6, 0 = none, default 1.0) */
   sausageDogKennelFrequency?: number;
+  /** Procedural cliff contour frequency multiplier (0.1667..6, default 1.0) */
+  cliffFrequency?: number;
+  /** Procedural cliff continuity/richness multiplier (0..6, 0 disables cliffs, default 1.0) */
+  cliffRichness?: number;
   /** Full 6-resource Factorio autoplace controls */
   resources: Record<FactorioResourceId, FactorioAutoplaceControl>;
 }
@@ -185,6 +189,8 @@ export function createCapytorioMapPreset(
     treesSize: 1.0,
     peacefulSausageDogs: false,
     sausageDogKennelFrequency: 1.0,
+    cliffFrequency: 1.0,
+    cliffRichness: 1.0,
     resources: {
       iron_ore: defaultResourceControl(),
       copper_ore: defaultResourceControl(),
@@ -282,6 +288,8 @@ export function sanitizeCapytorioMapGenConfig(raw: unknown): CapytorioMapGenConf
     treesSize: clampFinite(r.treesSize, 0, 6, 1),
     peacefulSausageDogs: r.peacefulSausageDogs === true,
     sausageDogKennelFrequency: clampFinite(r.sausageDogKennelFrequency, 0, 6, 1),
+    cliffFrequency: clampFinite(r.cliffFrequency, 0.1667, 6, 1),
+    cliffRichness: clampFinite(r.cliffRichness, 0, 6, 1),
     resources,
   };
 }
@@ -311,7 +319,9 @@ export function areCapytorioMapGenConfigsEqual(
     floatDiffers(a.treesFrequency, b.treesFrequency, epsilon) ||
     floatDiffers(a.treesSize, b.treesSize, epsilon) ||
     (a.peacefulSausageDogs === true) !== (b.peacefulSausageDogs === true) ||
-    floatDiffers(a.sausageDogKennelFrequency ?? 1, b.sausageDogKennelFrequency ?? 1, epsilon)
+    floatDiffers(a.sausageDogKennelFrequency ?? 1, b.sausageDogKennelFrequency ?? 1, epsilon) ||
+    floatDiffers(a.cliffFrequency ?? 1, b.cliffFrequency ?? 1, epsilon) ||
+    floatDiffers(a.cliffRichness ?? 1, b.cliffRichness ?? 1, epsilon)
   ) {
     return false;
   }
@@ -1112,6 +1122,8 @@ interface ParsedRawFactorioSettings {
   noEnemiesMode: boolean;
   autoplaceControls: Record<string, FactorioAutoplaceControl>;
   propertyExpressions: Record<string, string>;
+  cliffFrequency?: number;
+  cliffRichness?: number;
 }
 
 function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSettings {
@@ -1125,6 +1137,8 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
   let startingArea = 1.0;
   let peacefulMode = false;
   let noEnemiesMode = false;
+  let cliffFrequency: number | undefined;
+  let cliffRichness: number | undefined;
 
   if (version[0] < 2) {
     if (version[0] !== 1 || version[1] !== 1) {
@@ -1179,8 +1193,14 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     // cliff_settings (1.1)
     r.str();
     r.f32();
-    r.f32();
-    r.f32();
+    const interval11 = r.f32();
+    const richness11 = r.f32();
+    if (Number.isFinite(interval11) && interval11 > 0) {
+      cliffFrequency = clampFinite(40 / interval11, 0.1667, 6, 1.0);
+    }
+    if (Number.isFinite(richness11)) {
+      cliffRichness = clampFinite(richness11, 0, 6, 1.0);
+    }
     // map_settings (1.1)
     skipFields(r, MAP_SETTINGS_1_1);
   } else {
@@ -1213,11 +1233,24 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     }
     // cliff_settings (2.0+)
     r.str();
-    r.str();
+    const cliffControlName = r.str();
     r.f32();
+    const interval20 = r.f32();
     r.f32();
-    r.f32();
-    r.f32();
+    const richness20 = r.f32();
+    const cliffCtrl =
+      autoplaceControls[cliffControlName || 'nauvis_cliff'] ?? autoplaceControls.nauvis_cliff;
+    if (cliffCtrl) {
+      cliffFrequency = clampFinite(cliffCtrl.frequency, 0.1667, 6, 1.0);
+      cliffRichness = clampFinite(cliffCtrl.size, 0, 6, 1.0);
+    } else {
+      if (Number.isFinite(interval20) && interval20 > 0) {
+        cliffFrequency = clampFinite(40 / interval20, 0.1667, 6, 1.0);
+      }
+      if (Number.isFinite(richness20)) {
+        cliffRichness = clampFinite(richness20, 0, 6, 1.0);
+      }
+    }
     // territory_settings (2.0+)
     const unitCount = r.count();
     if (unitCount > 0) {
@@ -1239,6 +1272,8 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     noEnemiesMode,
     autoplaceControls,
     propertyExpressions,
+    cliffFrequency,
+    cliffRichness,
   };
 }
 
@@ -1340,6 +1375,13 @@ export async function decodeFactorioMapExchangeString(
       enemyCtrl.size <= 0 ? 0 : clampFinite(enemyCtrl.frequency, 0, 6, 1.0);
   }
 
+  if (parsed.cliffFrequency !== undefined) {
+    cfg.cliffFrequency = clampFinite(parsed.cliffFrequency, 0.1667, 6, 1.0);
+  }
+  if (parsed.cliffRichness !== undefined) {
+    cfg.cliffRichness = clampFinite(parsed.cliffRichness, 0, 6, 1.0);
+  }
+
   for (const [factorioKey, capyResId] of Object.entries(FACTORIO_CONTROL_TO_RESOURCE)) {
     const ctrl = parsed.autoplaceControls[factorioKey];
     if (ctrl) {
@@ -1403,10 +1445,13 @@ export async function encodeFactorioMapExchangeString(
   w.u8(0);
 
   const kennelFreq = clampFinite(cfg.sausageDogKennelFrequency, 0, 6, 1.0);
+  const cliffFreq = clampFinite(cfg.cliffFrequency, 0.1667, 6, 1.0);
+  const cliffRich = clampFinite(cfg.cliffRichness, 0, 6, 1.0);
   const controls: Record<string, FactorioAutoplaceControl> = {
     water: { frequency: cfg.waterScale, size: cfg.waterCoverage, richness: 1 },
     trees: { frequency: cfg.treesFrequency, size: cfg.treesSize, richness: 1 },
     'enemy-base': { frequency: kennelFreq, size: kennelFreq > 0 ? 1 : 0, richness: 1 },
+    nauvis_cliff: { frequency: cliffFreq, size: cliffRich, richness: 1 },
   };
   for (const resId of FACTORIO_RESOURCE_IDS) {
     controls[RESOURCE_TO_FACTORIO_CONTROL[resId]] = cfg.resources[resId];
@@ -1468,11 +1513,11 @@ export async function encodeFactorioMapExchangeString(
 
   // cliff_settings
   w.str('cliff');
-  w.str('');
+  w.str('nauvis_cliff');
   w.f32(10);
-  w.f32(40);
-  w.f32(1);
-  w.f32(1);
+  w.f32(40 / cliffFreq);
+  w.f32(0);
+  w.f32(cliffRich);
 
   // territory_settings (empty)
   w.count(0);

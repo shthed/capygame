@@ -81,6 +81,7 @@ export type CapytorioTerrainWorkerOutboundMessage =
       treeOffX: Int8Array;
       treeOffZ: Int8Array;
       spawnerCoords: Int16Array;
+      cliffMask: Uint8Array;
     }
   | {
       type: 'worldgen_preview_ready';
@@ -161,6 +162,7 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       msg.cy
     );
     const spawnerCoords = chunk.spawnerCoords ?? new Int16Array(0);
+    const cliffMask = chunk.cliffMask ?? new Uint8Array(0);
     const response: CapytorioTerrainWorkerOutboundMessage = {
       type: 'gameplay_chunk_ready',
       revision: msg.revision,
@@ -174,6 +176,7 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       treeOffX: chunk.treeOffX,
       treeOffZ: chunk.treeOffZ,
       spawnerCoords,
+      cliffMask,
     };
     self.postMessage(response, [
       chunk.tileIds.buffer,
@@ -183,6 +186,7 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       chunk.treeOffX.buffer,
       chunk.treeOffZ.buffer,
       spawnerCoords.buffer,
+      cliffMask.buffer,
     ]);
     return;
   }

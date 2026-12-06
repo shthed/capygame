@@ -2042,6 +2042,7 @@ export interface CapytorioRecipeSpec {
   name: string;
   station: 'furnace' | 'assembler';
   craftingCategory?: string;
+  craftingCategories?: string[];
   group: CapytorioRecipeGroup;
   ingredients: Array<{ item: CapytorioItemId; count: number }>;
   fluidIngredients?: CapytorioFluidIngredient[];
@@ -2077,67 +2078,79 @@ const DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT: Readonly<Record<string, readonly s
   cryogenic_plant: ['cryogenics', 'chemistry-or-cryogenics', 'cryogenics-or-assembling'],
   crusher: ['crushing'],
   recycler: ['recycling', 'recycling-or-hand-crafting'],
+  captive_sausage_dog_kennel: ['captive-spawner-process'],
 };
 
 /**
- * Returns true if the given crafting machine variant supports the recipe's Factorio `craftingCategory`.
+ * Returns true if the given crafting machine variant supports the recipe's Factorio `craftingCategory`
+ * (or any entry in `craftingCategories` for Factorio 2.1 multi-category recipes).
  * Reads `CAPYTORIO_ENTITY_CATALOG[variant].craftingCategories` first, with a deterministic fallback table.
  */
 export function canMachineCraftRecipe(
   variantItemId: string | null | undefined,
-  recipe: Pick<CapytorioRecipeSpec, 'station' | 'craftingCategory' | 'fluidIngredients' | 'fluidResults'>
+  recipe: Pick<
+    CapytorioRecipeSpec,
+    'station' | 'craftingCategory' | 'craftingCategories' | 'fluidIngredients' | 'fluidResults'
+  >
 ): boolean {
   const variant = variantItemId || 'assembling_machine_1';
-  const recCat =
+  const fallbackCat =
     recipe.craftingCategory ??
     (recipe.station === 'furnace'
       ? 'smelting'
       : (recipe.fluidIngredients?.length ?? 0) > 0 || (recipe.fluidResults?.length ?? 0) > 0
         ? 'crafting-with-fluid'
         : 'crafting');
+  const recCats =
+    recipe.craftingCategories && recipe.craftingCategories.length > 0
+      ? recipe.craftingCategories
+      : [fallbackCat];
   const entityCats =
     CAPYTORIO_ENTITY_CATALOG[variant]?.craftingCategories ??
     DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT[variant];
   if (entityCats && entityCats.length > 0) {
-    if (entityCats.includes(recCat)) return true;
-    // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' / 'cryogenics-or-assembling' recipes
-    if (
-      (variant === 'assembling_machine_1' ||
-        variant === 'assembling_machine_2' ||
-        variant === 'assembling_machine_3') &&
-      (recCat === 'electronics' ||
-        recCat === 'pressing' ||
-        recCat === 'electronics-or-assembling' ||
-        recCat === 'organic-or-assembling' ||
-        recCat === 'cryogenics-or-assembling')
-    ) {
-      return true;
-    }
-    if (
-      (variant === 'assembling_machine_2' || variant === 'assembling_machine_3') &&
-      (recCat === 'metallurgy-or-assembling' ||
-        recCat === 'crafting-with-fluid-or-metallurgy' ||
-        recCat === 'electronics-with-fluid')
-    ) {
-      return true;
-    }
-    if (
-      variant === 'chemical_plant' &&
-      (recCat === 'chemistry-or-cryogenics' || recCat === 'organic-or-chemistry')
-    ) {
-      return true;
-    }
-    if (
-      variant === 'electromagnetic_plant' &&
-      (recCat === 'electronics-or-assembling' || recCat === 'electronics-with-fluid')
-    ) {
-      return true;
-    }
-    if (
-      variant === 'cryogenic_plant' &&
-      (recCat === 'cryogenics' || recCat === 'chemistry-or-cryogenics' || recCat === 'cryogenics-or-assembling')
-    ) {
-      return true;
+    for (let i = 0; i < recCats.length; i++) {
+      const recCat = recCats[i];
+      if (entityCats.includes(recCat)) return true;
+      // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' / 'cryogenics-or-assembling' recipes
+      if (
+        (variant === 'assembling_machine_1' ||
+          variant === 'assembling_machine_2' ||
+          variant === 'assembling_machine_3') &&
+        (recCat === 'electronics' ||
+          recCat === 'pressing' ||
+          recCat === 'electronics-or-assembling' ||
+          recCat === 'organic-or-assembling' ||
+          recCat === 'cryogenics-or-assembling')
+      ) {
+        return true;
+      }
+      if (
+        (variant === 'assembling_machine_2' || variant === 'assembling_machine_3') &&
+        (recCat === 'metallurgy-or-assembling' ||
+          recCat === 'crafting-with-fluid-or-metallurgy' ||
+          recCat === 'electronics-with-fluid')
+      ) {
+        return true;
+      }
+      if (
+        variant === 'chemical_plant' &&
+        (recCat === 'chemistry-or-cryogenics' || recCat === 'organic-or-chemistry')
+      ) {
+        return true;
+      }
+      if (
+        variant === 'electromagnetic_plant' &&
+        (recCat === 'electronics-or-assembling' || recCat === 'electronics-with-fluid')
+      ) {
+        return true;
+      }
+      if (
+        variant === 'cryogenic_plant' &&
+        (recCat === 'cryogenics' || recCat === 'chemistry-or-cryogenics' || recCat === 'cryogenics-or-assembling')
+      ) {
+        return true;
+      }
     }
     return false;
   }

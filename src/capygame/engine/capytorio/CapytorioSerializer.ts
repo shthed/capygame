@@ -99,6 +99,10 @@ export interface CapytorioSerializerHost {
   fallenTrees: CapytorioFallenTree[];
   oreRemainingOverrides: Map<string, number>;
   harvestedTrees: Set<string>;
+  clearedCliffs?: Set<string>;
+  surfaceTileOverlays?: import('./CapytorioSurfaceTileLayer').CapytorioSurfaceTileOverlayMap;
+  clearClearedCliffs?(): void;
+  markCliffCleared?(gx: number, gz: number): void;
   recentTools: string[];
   pocketItems: Partial<Record<CapytorioItemId, number>>;
   landingPadStorage: Partial<Record<CapytorioItemId, number>>;
@@ -481,6 +485,25 @@ export function serializeCapytorioEngineState(
     host.visitedPlanets && host.visitedPlanets.size > 0
       ? Array.from(host.visitedPlanets)
       : undefined;
+  const surfaceTileOverlaysOut =
+    host.surfaceTileOverlays && host.surfaceTileOverlays.size > 0
+      ? host.surfaceTileOverlays.exportEntries()
+      : undefined;
+  let clearedCliffsOut: Array<[number, number]> | undefined;
+  if (host.clearedCliffs && host.clearedCliffs.size > 0) {
+    clearedCliffsOut = [];
+    for (const k of host.clearedCliffs.values()) {
+      const comma = k.indexOf(',');
+      if (comma > 0) {
+        const gx = Number(k.slice(0, comma));
+        const gz = Number(k.slice(comma + 1));
+        if (Number.isFinite(gx) && Number.isFinite(gz)) {
+          clearedCliffsOut.push([Math.round(gx), Math.round(gz)]);
+        }
+      }
+    }
+    if (clearedCliffsOut.length === 0) clearedCliffsOut = undefined;
+  }
   const recentToolsOut = host.getRecentTools();
   const landingPadOut = compactItemBufferForSave(host.landingPadStorage);
   const pocketOut = compactItemBufferForSave(host.pocketItems) ?? {};
@@ -498,6 +521,8 @@ export function serializeCapytorioEngineState(
     ...(vehiclesOut ? { vehicles: vehiclesOut } : {}),
     ...(sausageDogsOut ? { sausageDogs: sausageDogsOut } : {}),
     ...(planetExtensionsOut ? { planetExtensions: planetExtensionsOut } : {}),
+    ...(surfaceTileOverlaysOut ? { tileOverlays: surfaceTileOverlaysOut } : {}),
+    ...(clearedCliffsOut ? { clearedCliffs: clearedCliffsOut } : {}),
     depletions: Array.from(host.oreRemainingOverrides.entries()),
     ...(host.harvestedTrees.size > 0 ? { harvestedTrees: Array.from(host.harvestedTrees.values()) } : {}),
     ...(recentToolsOut.length > 0 ? { recentTools: recentToolsOut } : {}),
@@ -534,6 +559,8 @@ export function hydrateCapytorioEngineState(
   host.fallenTrees.length = 0;
   host.oreRemainingOverrides.clear();
   host.harvestedTrees.clear();
+  host.clearClearedCliffs?.();
+  host.surfaceTileOverlays?.clear();
   host.pasteAnchor = null;
   host.undoStack.length = 0;
   host.redoStack.length = 0;
@@ -576,6 +603,23 @@ export function hydrateCapytorioEngineState(
       if (typeof raw.harvestedTrees[i] === 'string') {
         host.harvestedTrees.add(raw.harvestedTrees[i]);
       }
+    }
+  }
+  if (Array.isArray(raw.clearedCliffs)) {
+    for (let i = 0; i < raw.clearedCliffs.length; i++) {
+      const pair = raw.clearedCliffs[i];
+      if (Array.isArray(pair) && typeof pair[0] === 'number' && typeof pair[1] === 'number') {
+        host.markCliffCleared?.(Math.round(pair[0]), Math.round(pair[1]));
+      }
+    }
+  }
+  if (host.surfaceTileOverlays) {
+    // Hydrate legacy planetExtensions.tileOverlays first, then newer top-level surface tileOverlays
+    if (Array.isArray(raw.planetExtensions?.tileOverlays)) {
+      host.surfaceTileOverlays.importEntries(raw.planetExtensions.tileOverlays, false);
+    }
+    if (Array.isArray(raw.tileOverlays)) {
+      host.surfaceTileOverlays.importEntries(raw.tileOverlays, false);
     }
   }
   if (Array.isArray(raw.fallenTrees)) {

@@ -24,12 +24,18 @@ import type { CapytorioVariantBuildContext } from './CapytorioVariantModels';
 import type { CapytorioSausageDogState } from './CapytorioDogContracts';
 
 export type CapytorioTileOverlayKind =
-  | 'ice_platform'
+  | 'landfill'
+  | 'stone_brick'
   | 'concrete'
+  | 'hazard_concrete'
   | 'refined_concrete'
+  | 'refined_hazard_concrete'
+  | 'ice_platform'
   | 'foundation'
   | 'artificial_yumako_soil'
-  | 'artificial_jellynut_soil';
+  | 'artificial_jellynut_soil'
+  | 'overgrowth_yumako_soil'
+  | 'overgrowth_jellynut_soil';
 
 export interface CapytorioVulcanusTerritoryRecord {
   readonly id: string;
@@ -313,7 +319,13 @@ export interface CapytorioAquiloKernelHandle {
   /** Places `ice_platform`, `concrete`, `refined_concrete`, or `foundation` over oceans/land with Aquilo 2-step layering. */
   placeOverlayTile(
     engine: CapytorioFactoryEngine,
-    kind: 'ice_platform' | 'concrete' | 'refined_concrete' | 'foundation',
+    kind:
+      | 'ice_platform'
+      | 'concrete'
+      | 'hazard_concrete'
+      | 'refined_concrete'
+      | 'refined_hazard_concrete'
+      | 'foundation',
     gx: number,
     gz: number,
     options?: { freeBuild?: boolean }

@@ -42,6 +42,14 @@ export interface FactorioOverviewSurfaceChunk {
   entityNames: string[];
 }
 
+export interface FactorioPlacedCliff {
+  x: number;
+  y: number;
+  box?: [[number, number], [number, number], number?];
+  color?: [number, number, number];
+  orientation?: string;
+}
+
 export interface FactorioPreviewRenderer {
   passes: number;
   overview?: boolean;
@@ -51,6 +59,7 @@ export interface FactorioPreviewRenderer {
   _sampleChunk?: (cx: number, cy: number) => FactorioSampledChunk;
   _sampleOverviewTiles?: (cx: number, cy: number) => Int16Array;
   _sampleOverviewSurface?: (cx: number, cy: number) => FactorioOverviewSurfaceChunk;
+  _cliffs?: (cx: number, cy: number) => FactorioPlacedCliff[];
 }
 
 export interface FactorioPreviewApi {

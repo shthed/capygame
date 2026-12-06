@@ -341,6 +341,8 @@ export interface CapytorioVehicleStepContext {
   fireHeld: boolean;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidBuilding: (gx: number, gz: number) => boolean;
+  isTileCliff?: (gx: number, gz: number) => boolean;
+  getGroundSpeedMultiplierAt?: (lx: number, lz: number) => number;
   hasTreeAt: (gx: number, gz: number) => boolean;
   harvestTreeAt: (gx: number, gz: number) => boolean;
   findNearestDogTarget?: (

@@ -58,6 +58,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/capytorio/CapytorioUpsAndOptimization.test.ts',
     'src/capygame/engine/capytorio/CapytorioQolImprovements.test.ts',
     'src/capygame/engine/capytorio/FactorioBlueprint20Parity.test.ts',
+    'src/capygame/engine/capytorio/CapytorioTilesAndCliffs.test.ts',
     ...HEAVY_TUTORIAL_SUITES,
   ],
 };
@@ -95,6 +96,7 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/engine/capytorio/FactorioMapGen.test.ts': 6.5,
   'src/capygame/engine/CapytorioFactoryEngine.test.ts': 4.0,
   'src/capygame/services/ProgressionAndPhysics.test.ts': 3.0,
+  'src/capygame/engine/capytorio/CapytorioTilesAndCliffs.test.ts': 2.0,
   'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts': 1.5,
   'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts': 1.2,
   'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts': 1.0,

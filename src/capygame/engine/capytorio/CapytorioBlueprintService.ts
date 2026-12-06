@@ -131,6 +131,7 @@ export interface CapytorioBlueprintHost {
   ): number;
   getFactoryBlueprintRails?(minGx: number, minGz: number): CapytorioBlueprintRailEntry[];
   placeBlueprintTile?(gx: number, gz: number, tileName: string): boolean;
+  getFactoryBlueprintTiles?(minGx: number, minGz: number): CapytorioBlueprintTileEntry[];
   applyBlueprintTrainSchedule?(
     locoGx: number,
     locoGz: number,
@@ -951,7 +952,8 @@ export async function exportFactoryToFactorioStringFromHost(
 }> {
   const allMachines = Array.from(host.machines.values());
   const rawRailsProbe = host.getFactoryBlueprintRails?.(0, 0) ?? [];
-  if (allMachines.length === 0 && rawRailsProbe.length === 0) {
+  const rawTilesProbe = host.getFactoryBlueprintTiles?.(0, 0) ?? [];
+  if (allMachines.length === 0 && rawRailsProbe.length === 0 && rawTilesProbe.length === 0) {
     return {
       ok: false,
       label,
@@ -970,6 +972,10 @@ export async function exportFactoryToFactorioStringFromHost(
   for (let i = 0; i < rawRailsProbe.length; i++) {
     if (rawRailsProbe[i].dx < minGx) minGx = rawRailsProbe[i].dx;
     if (rawRailsProbe[i].dz < minGz) minGz = rawRailsProbe[i].dz;
+  }
+  for (let i = 0; i < rawTilesProbe.length; i++) {
+    if (rawTilesProbe[i].dx < minGx) minGx = rawTilesProbe[i].dx;
+    if (rawTilesProbe[i].dz < minGz) minGz = rawTilesProbe[i].dz;
   }
   if (!Number.isFinite(minGx)) minGx = 0;
   if (!Number.isFinite(minGz)) minGz = 0;
@@ -1058,12 +1064,14 @@ export async function exportFactoryToFactorioStringFromHost(
   }
 
   const rails = host.getFactoryBlueprintRails?.(minGx, minGz) ?? [];
+  const tiles = host.getFactoryBlueprintTiles?.(minGx, minGz) ?? [];
   const schedules = host.getFactoryBlueprintSchedules?.(entryIndexByMachineId) ?? [];
 
   const encoded = await encodeFactorioBlueprintString({
     label,
     entries,
     ...(rails.length > 0 ? { rails } : {}),
+    ...(tiles.length > 0 ? { tiles } : {}),
     ...(wires.length > 0 ? { wires } : {}),
     ...(schedules.length > 0 ? { schedules } : {}),
   });
@@ -1071,7 +1079,7 @@ export async function exportFactoryToFactorioStringFromHost(
     ok: true,
     label,
     encoded,
-    entityCount: entries.length + rails.length,
+    entityCount: entries.length + rails.length + tiles.length,
   };
 }
 
