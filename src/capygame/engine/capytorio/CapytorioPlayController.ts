@@ -438,7 +438,10 @@ export class CapytorioPlayController {
 
     this.physicalSurfaceId = physicalId;
     this.host.activeCapytorioPlanetId = physicalId;
-    this.host.seamlessUniverse?.setFocusedCapytorioPlanet(physicalId);
+    if (this.host.currentMode === 'capytorio') {
+      this.host.activeOrbitalPlanetId = physicalId;
+      this.host.seamlessUniverse?.setFocusedOrbitalPlanet(physicalId);
+    }
     this.perSurfaceRemoteCam.clear();
     this.railPlannerAnchor = null;
 
@@ -756,6 +759,7 @@ export class CapytorioPlayController {
     this.viewedSurfaceId = planetId;
     this.remoteViewActive = false;
     this.host.activeCapytorioPlanetId = planetId;
+    this.host.activeOrbitalPlanetId = planetId;
     this.host.lastSyncedNauvisPlanetRev = -1;
     this.host.seamlessUniverse?.setFocusedCapytorioPlanet(planetId);
     rt.setActiveCapytorioPlanet(planetId);

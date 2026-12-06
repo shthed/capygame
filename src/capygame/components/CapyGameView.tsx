@@ -83,11 +83,12 @@ import {
   resolveTopLevelGameMode,
 } from '../engine/UniverseScaleMath';
 import {
-  CAPYTORIO_PLANET_IDS,
-  CAPYTORIO_SPACE_PLANET_SPECS,
-  getCapytorioPlanetOrbitSpec,
-  resolveCapytorioPlanetFromMarkerId,
+  ORBITAL_PLANET_IDS,
+  ORBITAL_PLANET_SPECS,
+  getOrbitalPlanetOrbitSpec,
+  resolveOrbitalPlanetFromMarkerId,
   type CapytorioPlanetId,
+  type OrbitalPlanetId,
 } from '../engine/OrbitalFlightPhysics';
 import {
   formatUrlHashRoute,
@@ -273,11 +274,11 @@ const PLAY_STYLE_LIST: Array<{
   {
     id: 'capytorio',
     title: 'Capytorio Frontier',
-    subtitle: '3D Factory Automation & Rocket Logistics',
-    compass: 'Far East (+1200, 0)',
+    subtitle: '3D Factory Automation on Nauvis',
+    compass: 'Nauvis (1.24 AU)',
     accentColor: '#f59e0b',
     description:
-      'Land on the untouched far hemisphere mineral plains, deploy electric mining drills, transport belts, inserters, electric furnaces, assembling machines, and labs with infinite room to build.',
+      'Start on Nauvis with electric mining drills, transport belts, inserters, furnaces, assembling machines, and labs, then launch your UFO across the CapySol solar system.',
     requiredDna: 12,
   },
   {
@@ -6525,9 +6526,13 @@ export const CapyGameView: React.FC = () => {
                 className="absolute top-0 left-0 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap"
               >
                 <span
-                  style={{ color: orb.isCapytorioPlanet ? orb.colorCss : '#94a3b8' }}
+                  style={{
+                    color: orb.isOrbitalPlanet || orb.isCapytorioPlanet ? orb.colorCss : '#94a3b8',
+                  }}
                   className={`font-mono text-[9.5px] tracking-wide uppercase [text-shadow:0_1px_4px_rgba(0,0,0,0.95)] ${
-                    orb.isCapytorioPlanet ? 'opacity-85 font-medium' : 'opacity-55'
+                    orb.isOrbitalPlanet || orb.isCapytorioPlanet
+                      ? 'opacity-85 font-medium'
+                      : 'opacity-55'
                   }`}
                 >
                   {orb.label} · {orb.auLabel}
@@ -6535,7 +6540,8 @@ export const CapyGameView: React.FC = () => {
               </div>
             ))}
             {(universeScale.solarPlanets ?? []).map((p) => {
-              const canFlyToOrbit = Boolean(p.capytorioPlanetId);
+              const targetOrbitalId = p.orbitalPlanetId ?? p.capytorioPlanetId;
+              const canFlyToOrbit = Boolean(targetOrbitalId);
               const isCurrent = Boolean(p.isCurrentPlanet);
               return (
                 <div
@@ -6548,12 +6554,13 @@ export const CapyGameView: React.FC = () => {
                   <button
                     type="button"
                     data-testid={`solar-planet-label-${p.id}`}
+                    data-orbital-planet={targetOrbitalId ?? ''}
                     data-capytorio-planet={p.capytorioPlanetId ?? ''}
                     data-current-planet={isCurrent ? 'true' : 'false'}
                     disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
                     onClick={() => {
-                      if (p.capytorioPlanetId) {
-                        managerRef.current?.flyToCapytorioPlanet(p.capytorioPlanetId, {
+                      if (targetOrbitalId) {
+                        managerRef.current?.flyToOrbitalPlanet(targetOrbitalId, {
                           autoLand: false,
                         });
                       } else {
@@ -6645,9 +6652,9 @@ export const CapyGameView: React.FC = () => {
                     type="button"
                     data-testid={`object-marker-${m.id}`}
                     onClick={() => {
-                      const targetPlanet = resolveCapytorioPlanetFromMarkerId(m.id);
+                      const targetPlanet = resolveOrbitalPlanetFromMarkerId(m.id);
                       if (targetPlanet) {
-                        managerRef.current?.flyToCapytorioPlanet(targetPlanet, { autoLand: false });
+                        managerRef.current?.flyToOrbitalPlanet(targetPlanet, { autoLand: false });
                       } else {
                         AudioService.playCosmicWarp(1.06);
                         managerRef.current?.setSeamlessLogScale(m.targetLogMeters, false);
@@ -8289,7 +8296,11 @@ export const CapyGameView: React.FC = () => {
               onOpenPedia={openCapytorioPedia}
               onSelectedPediaEntryChange={handleDrawerSelectedPediaEntryChange}
               onDownloadSaveBackup={handleExportSaveBundleFile}
-              activePlanetId={universeScale.orbitedPlanetId ?? 'nauvis'}
+              activePlanetId={
+                universeScale.orbitedPlanetId && universeScale.orbitedPlanetId !== 'earth'
+                  ? universeScale.orbitedPlanetId
+                  : (managerRef.current?.getActiveCapytorioPlanetId() ?? 'nauvis')
+              }
               onFlyToPlanet={handleFlyToPlanet}
               onToggleRemoteView={handleToggleRemoteView}
               onOpenRemoteViewSurface={handleOpenRemoteViewSurface}
@@ -8608,23 +8619,20 @@ export const CapyGameView: React.FC = () => {
           const isPlanetaryUfoOrbit = Boolean(
             isCapytorioOrbitalFlight || universeScale.isPlanetaryUfoOrbit
           );
-          const orbitedPlanetId: CapytorioPlanetId = universeScale.orbitedPlanetId ?? 'nauvis';
-          const orbitedPlanetSpec = getCapytorioPlanetOrbitSpec(orbitedPlanetId);
+          const orbitedPlanetId: OrbitalPlanetId = universeScale.orbitedPlanetId ?? 'earth';
+          const orbitedPlanetSpec = getOrbitalPlanetOrbitSpec(orbitedPlanetId);
           const isTransferActive = Boolean(universeScale.interplanetaryTransferActive);
-          const transferFromSpec = getCapytorioPlanetOrbitSpec(
+          const transferFromSpec = getOrbitalPlanetOrbitSpec(
             universeScale.interplanetaryFromPlanetId ?? orbitedPlanetId
           );
-          const transferToSpec = getCapytorioPlanetOrbitSpec(
+          const transferToSpec = getOrbitalPlanetOrbitSpec(
             universeScale.interplanetaryToPlanetId ?? orbitedPlanetId
           );
           const transferPct = Math.round((universeScale.interplanetaryProgress01 ?? 0) * 100);
-          const isOverForestHemisphere =
-            orbitedPlanetId === 'nauvis' && universeScale.planetHemisphere === 'forest';
+          const isOrbitingEarth = orbitedPlanetId === 'earth';
           const ufoOrbitPrefix = isTransferActive
             ? `${transferFromSpec.shortLabel} → ${transferToSpec.shortLabel}`
-            : isOverForestHemisphere
-              ? 'Forest UFO'
-              : `${orbitedPlanetSpec.name} Orbit`;
+            : `${orbitedPlanetSpec.name} Orbit`;
           const mobileZoomLabel = isPlanetaryUfoOrbit
             ? isTransferActive
               ? `${ufoOrbitPrefix} · ${transferPct}%`
@@ -8670,8 +8678,8 @@ export const CapyGameView: React.FC = () => {
                     <span>Solar</span>
                   </button>
                   <span aria-hidden="true" className="w-px h-3.5 bg-white/15 shrink-0 mx-0.5" />
-                  {CAPYTORIO_PLANET_IDS.map((pid) => {
-                    const pSpec = CAPYTORIO_SPACE_PLANET_SPECS[pid];
+                  {ORBITAL_PLANET_IDS.map((pid) => {
+                    const pSpec = ORBITAL_PLANET_SPECS[pid];
                     const isSelected = isTransferActive
                       ? universeScale.interplanetaryToPlanetId === pid
                       : !isSolarMapSelected && orbitedPlanetId === pid;
@@ -8682,12 +8690,14 @@ export const CapyGameView: React.FC = () => {
                         data-testid={`fly-planet-btn-${pid}`}
                         disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
                         onClick={() =>
-                          managerRef.current?.flyToCapytorioPlanet(pid, { autoLand: false })
+                          managerRef.current?.flyToOrbitalPlanet(pid, { autoLand: false })
                         }
                         title={`Fly to and orbit ${pSpec.name} (${pSpec.subtitle})`}
                         className={`h-6 px-2 rounded-md text-[10.5px] font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                           isSelected
-                            ? 'bg-cyan-500/25 text-white border-cyan-400/70'
+                            ? pid === 'earth'
+                              ? 'bg-emerald-500/25 text-emerald-100 border-emerald-400/70'
+                              : 'bg-cyan-500/25 text-white border-cyan-400/70'
                             : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border-white/10'
                         }`}
                       >
@@ -8797,61 +8807,29 @@ export const CapyGameView: React.FC = () => {
 
                   {isPlanetaryUfoOrbit ? (
                     <>
-                      {orbitedPlanetId === 'nauvis' && !isTransferActive && (
-                        <button
-                          type="button"
-                          data-testid="orbit-other-side-btn"
-                          disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
-                          onClick={() =>
-                            managerRef.current?.orbitToPlanetHemisphere(
-                              isOverForestHemisphere ? 'capytorio' : 'forest'
-                            )
-                          }
-                          title={
-                            isOverForestHemisphere
-                              ? 'Orbit 180° to the Capytorio hemisphere'
-                              : 'Orbit 180° to Forest World on the other side of Nauvis'
-                          }
-                          aria-label={
-                            isOverForestHemisphere
-                              ? 'Orbit to Capytorio Hemisphere'
-                              : 'Orbit to Forest World Hemisphere'
-                          }
-                          className={`h-8 px-2 sm:px-2.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                            isOverForestHemisphere
-                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border-amber-400/50 cursor-pointer'
-                              : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 cursor-pointer'
-                          }`}
-                        >
-                          <Globe className="w-3.5 h-3.5 shrink-0" />
-                          <span className="sm:hidden">
-                            {isOverForestHemisphere ? 'Capytorio Side' : 'Forest Side'}
-                          </span>
-                          <span className="hidden sm:inline">
-                            {isOverForestHemisphere ? 'Other Side · Capytorio' : 'Other Side · Forest'}
-                          </span>
-                        </button>
-                      )}
-
-                      {isOverForestHemisphere ? (
+                      {isOrbitingEarth ? (
                         <button
                           type="button"
                           data-testid="chrono-land-forest-btn"
-                          disabled={universeScale.ufoFlightPhase === 'orbital_descent'}
+                          disabled={
+                            universeScale.ufoFlightPhase === 'orbital_descent' || isTransferActive
+                          }
                           onClick={() =>
                             managerRef.current?.engageForestLanding({
                               rapidFromUniverse: false,
                             })
                           }
                           className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                            universeScale.ufoFlightPhase === 'orbital_descent'
+                            universeScale.ufoFlightPhase === 'orbital_descent' || isTransferActive
                               ? 'bg-emerald-400/75 text-zinc-950 cursor-default'
                               : 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950 cursor-pointer'
                           }`}
                         >
-                          {universeScale.ufoFlightPhase === 'orbital_descent'
-                            ? 'Descending...'
-                            : 'Land in Forest'}
+                          {isTransferActive
+                            ? 'In Transit...'
+                            : universeScale.ufoFlightPhase === 'orbital_descent'
+                              ? 'Descending...'
+                              : 'Land on Earth'}
                         </button>
                       ) : (
                         <button
@@ -8864,7 +8842,7 @@ export const CapyGameView: React.FC = () => {
                             managerRef.current?.engageCapytorioLanding({
                               rapidFromUniverse: true,
                               deployLandingPadOnTouchdown: false,
-                              planetId: orbitedPlanetId,
+                              planetId: orbitedPlanetId as CapytorioPlanetId,
                             })
                           }
                           className={`h-8 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
@@ -8877,9 +8855,7 @@ export const CapyGameView: React.FC = () => {
                             ? 'In Transit...'
                             : universeScale.ufoFlightPhase === 'orbital_descent'
                               ? 'Descending...'
-                              : orbitedPlanetId === 'nauvis'
-                                ? 'Land in Capytorio'
-                                : `Land on ${orbitedPlanetSpec.name}`}
+                              : `Land on ${orbitedPlanetSpec.name}`}
                         </button>
                       )}
                     </>

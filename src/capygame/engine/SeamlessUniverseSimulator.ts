@@ -63,8 +63,13 @@ import {
 } from './UniverseScaleMath';
 import {
   CAPYTORIO_SPACE_PLANET_SPECS,
+  EARTH_ORBIT_SPEC,
   getCapytorioPlanetOrbitSpec,
+  getOrbitalPlanetOrbitSpec,
+  isCapytorioPlanetId,
   type CapytorioPlanetId,
+  type OrbitalPlanetId,
+  type OrbitalPlanetOrbitSpec,
 } from './OrbitalFlightPhysics';
 
 interface TrackedMaterialEntry {
@@ -109,6 +114,7 @@ interface WorldMarkerAnchor {
 
 interface SolarPlanetEntry {
   id: string;
+  orbitalPlanetId?: OrbitalPlanetId;
   capytorioPlanetId?: CapytorioPlanetId;
   name: string;
   shortName: string;
@@ -286,11 +292,12 @@ export class SeamlessUniverseSimulator {
 
   // Dynamic Solar, Planetary, Lunar, Atomic & Quantum references updated in-place
   private solarPlanets: SolarPlanetEntry[] = [];
+  private solarPlanetsByOrbitalId = new Map<OrbitalPlanetId, SolarPlanetEntry>();
   private solarPlanetsByCapytorioId = new Map<CapytorioPlanetId, SolarPlanetEntry>();
   private solarPlanetMatsByCapytorioId = new Map<CapytorioPlanetId, THREE.ShaderMaterial>();
-  private focusedCapytorioPlanetId: CapytorioPlanetId = 'nauvis';
-  private interplanetaryFromPlanetId: CapytorioPlanetId = 'nauvis';
-  private interplanetaryToPlanetId: CapytorioPlanetId = 'nauvis';
+  private focusedOrbitalPlanetId: OrbitalPlanetId = 'earth';
+  private interplanetaryFromPlanetId: OrbitalPlanetId = 'earth';
+  private interplanetaryToPlanetId: OrbitalPlanetId = 'earth';
   private interplanetarySolarFocusT: number = 1.0;
   private interplanetarySolarFocusActive: boolean = false;
   private solarFocusContainer: THREE.Group | null = null;
@@ -321,14 +328,14 @@ export class SeamlessUniverseSimulator {
   private spiralGalaxyArmRibbons: THREE.Mesh[] = [];
   private lastGalaxyFocusBlend: number = 0;
 
-  // Planetary System (Hill sphere, Moon orbits — shares single Capy-Earth in planet layer!)
+  // Planetary System (Hill sphere, Moon orbits — shares single Earth in planet layer!)
   private planetarySystemGroup: THREE.Group | null = null;
   private planetaryMoonMesh: THREE.Mesh | null = null;
   private planetaryMoonPivot: THREE.Group | null = null;
   private planetaryMinimoonPivot: THREE.Group | null = null;
   private planetaryRingMesh: THREE.Mesh | null = null;
 
-  // Unified Single Planet (Capy-Earth / Space Age Planet orbit -> continents -> clouds -> landing archipelago)
+  // Unified Single Planet (Earth or Space Age Planet orbit -> continents -> clouds -> landing surface)
   private planetSurfaceAlignGroup: THREE.Group | null = null;
   private planetGlobeContainer: THREE.Group | null = null;
   private planetSurfaceAnchorGroup: THREE.Group | null = null;
@@ -339,6 +346,10 @@ export class SeamlessUniverseSimulator {
   private planetRayleighMesh: THREE.Mesh | null = null;
   private planetRayleighMat: THREE.ShaderMaterial | null = null;
   private planetOrbitalGlint: THREE.Points | null = null;
+  private planetCapytorioPoint: THREE.Object3D | null = null;
+  private planetCapytorioBeacon: THREE.Points | null = null;
+  private planetForestPoint: THREE.Object3D | null = null;
+  private planetForestBeacon: THREE.Points | null = null;
   private planetLod1Mesh: THREE.Mesh | null = null;
   private planetLod2Mesh: THREE.Mesh | null = null;
   private planetLod3Mesh: THREE.Mesh | null = null;
@@ -2244,6 +2255,7 @@ export class SeamlessUniverseSimulator {
     // 1 AU = 149,597,870.7 km
     const planetDefs: Array<{
       id: string;
+      orbitalPlanetId?: OrbitalPlanetId;
       capytorioPlanetId?: CapytorioPlanetId;
       name: string;
       sub: string;
@@ -2274,6 +2286,7 @@ export class SeamlessUniverseSimulator {
       },
       {
         id: 'vulcanus',
+        orbitalPlanetId: 'vulcanus',
         capytorioPlanetId: 'vulcanus',
         name: 'Vulcanus',
         sub: CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.subtitle,
@@ -2303,18 +2316,35 @@ export class SeamlessUniverseSimulator {
         targetLog: 7.85,
       },
       {
-        id: 'capy_earth',
+        id: 'earth',
+        orbitalPlanetId: 'earth',
+        name: 'Earth',
+        sub: EARTH_ORBIT_SPEC.subtitle,
+        aAu: EARTH_ORBIT_SPEC.semiMajorAu,
+        rAu: EARTH_ORBIT_SPEC.radiusKm / 149597870.7,
+        ecc: EARTH_ORBIT_SPEC.eccentricity,
+        incDeg: EARTH_ORBIT_SPEC.inclinationDeg,
+        speed: EARTH_ORBIT_SPEC.orbitSpeed,
+        initialPhaseRad: EARTH_ORBIT_SPEC.initialOrbitPhaseRad,
+        colorHex: EARTH_ORBIT_SPEC.colorHex,
+        colorCss: EARTH_ORBIT_SPEC.colorCss,
+        ringed: false,
+        targetLog: 7.11,
+      },
+      {
+        id: 'nauvis',
+        orbitalPlanetId: 'nauvis',
         capytorioPlanetId: 'nauvis',
-        name: 'CapyWorld Planet (Nauvis)',
-        sub: '1.00 AU · 12,742 km · Habitable',
-        aAu: 1.000,
-        rAu: 6371.0 / 149597870.7,
-        ecc: 0.017,
-        incDeg: 0.0,
-        speed: 0.85,
+        name: 'Nauvis',
+        sub: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.subtitle,
+        aAu: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.semiMajorAu,
+        rAu: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.radiusKm / 149597870.7,
+        ecc: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.eccentricity,
+        incDeg: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.inclinationDeg,
+        speed: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.orbitSpeed,
         initialPhaseRad: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.initialOrbitPhaseRad,
-        colorHex: 0x38bdf8,
-        colorCss: '#34d399',
+        colorHex: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.colorHex,
+        colorCss: CAPYTORIO_SPACE_PLANET_SPECS.nauvis.colorCss,
         ringed: false,
         targetLog: 7.11,
       },
@@ -2334,6 +2364,7 @@ export class SeamlessUniverseSimulator {
       },
       {
         id: 'gleba',
+        orbitalPlanetId: 'gleba',
         capytorioPlanetId: 'gleba',
         name: 'Gleba',
         sub: CAPYTORIO_SPACE_PLANET_SPECS.gleba.subtitle,
@@ -2350,6 +2381,7 @@ export class SeamlessUniverseSimulator {
       },
       {
         id: 'fulgora',
+        orbitalPlanetId: 'fulgora',
         capytorioPlanetId: 'fulgora',
         name: 'Fulgora',
         sub: CAPYTORIO_SPACE_PLANET_SPECS.fulgora.subtitle,
@@ -2380,6 +2412,7 @@ export class SeamlessUniverseSimulator {
       },
       {
         id: 'aquilo',
+        orbitalPlanetId: 'aquilo',
         capytorioPlanetId: 'aquilo',
         name: 'Aquilo',
         sub: CAPYTORIO_SPACE_PLANET_SPECS.aquilo.subtitle,
@@ -2440,6 +2473,7 @@ export class SeamlessUniverseSimulator {
 
     this.solarPlanets = [];
     this.solarPlanetHitMeshes.length = 0;
+    this.solarPlanetsByOrbitalId.clear();
     this.solarPlanetsByCapytorioId.clear();
     this.solarPlanetMatsByCapytorioId.clear();
     const sharedHitGeo = new THREE.SphereGeometry(1.0, 10, 8);
@@ -2450,7 +2484,7 @@ export class SeamlessUniverseSimulator {
       orbitPlane.rotation.z = THREE.MathUtils.degToRad(def.incDeg);
       ecliptic.add(orbitPlane);
 
-      const orbitLineHex = def.capytorioPlanetId ? def.colorHex : 0x64748b;
+      const orbitLineHex = def.orbitalPlanetId ? def.colorHex : 0x64748b;
       const initialOrbitR = 22.0 * (def.aAu / 30.07);
       const { line, unitCoords } = this.createOrbitHairline(
         initialOrbitR,
@@ -2463,7 +2497,7 @@ export class SeamlessUniverseSimulator {
       pivot.rotation.y = def.initialPhaseRad ?? i * 0.94 + 0.45;
       orbitPlane.add(pivot);
 
-      const bodyMat = def.capytorioPlanetId
+      const bodyMat = def.orbitalPlanetId
         ? createHabitablePlanetMaterial(_sharedSunDir, {
             sanctuaryDir: _sanctuaryDir,
             forestDir: _forestAntipodeDir,
@@ -2480,23 +2514,24 @@ export class SeamlessUniverseSimulator {
         new THREE.SphereGeometry(1.0, this.isSoftwareGl ? 18 : 28, 20),
         bodyMat
       );
-      if (def.capytorioPlanetId) {
+      if (def.orbitalPlanetId) {
         const pShader = bodyMat as THREE.ShaderMaterial;
-        const pSpec = CAPYTORIO_SPACE_PLANET_SPECS[def.capytorioPlanetId];
+        const pSpec = getOrbitalPlanetOrbitSpec(def.orbitalPlanetId);
         this.applyPlanetUniformStyleToMaterial(pShader, pSpec);
-        this.solarPlanetMatsByCapytorioId.set(def.capytorioPlanetId, pShader);
-        const existingBundle = this.capytorioPlanetBundles.get(def.capytorioPlanetId);
-        if (existingBundle?.equirectTex) {
-          pShader.uniforms.uNauvisMap.value = existingBundle.equirectTex;
-          pShader.uniforms.uNauvisBlend.value = 1.0;
+        if (def.capytorioPlanetId) {
+          this.solarPlanetMatsByCapytorioId.set(def.capytorioPlanetId, pShader);
+          const existingBundle = this.capytorioPlanetBundles.get(def.capytorioPlanetId);
+          if (existingBundle?.equirectTex) {
+            pShader.uniforms.uNauvisMap.value = existingBundle.equirectTex;
+            pShader.uniforms.uNauvisBlend.value = 1.0;
+          }
+        } else if (pShader.uniforms.uNauvisBlend) {
+          // Earth stays a pure blue-marble Forest Games world — never blended with Nauvis mapgen
+          pShader.uniforms.uNauvisBlend.value = 0.0;
         }
       }
-      if (def.id === 'capy_earth') {
+      if (def.id === 'earth') {
         this.capyEarthBodyMat = bodyMat as THREE.ShaderMaterial;
-        if (this.nauvisPlanetTex) {
-          this.capyEarthBodyMat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
-          this.capyEarthBodyMat.uniforms.uNauvisBlend.value = 1.0;
-        }
         const customRingMesh = new THREE.Mesh(
           new THREE.RingGeometry(1.38, 2.25, 48),
           createPlanetaryRingMaterial({
@@ -2527,30 +2562,30 @@ export class SeamlessUniverseSimulator {
       // Flux-conserving reflected-sunlight PSF pinpoint ("Pale Blue Dot" at 1:1 AU scale!)
       const glintPoint = this.createSinglePointGlint(
         def.colorHex,
-        def.capytorioPlanetId ? 8.2 : def.aAu >= 5.0 ? 8.5 : 6.8,
-        def.capytorioPlanetId ? 0.24 : 0.18
+        def.orbitalPlanetId ? 8.2 : def.aAu >= 5.0 ? 8.5 : 6.8,
+        def.orbitalPlanetId ? 0.24 : 0.18
       );
       bodyMesh.add(glintPoint);
       pivot.add(bodyMesh);
 
       const hitProxyMesh = new THREE.Mesh(sharedHitGeo, sharedHitMat);
       hitProxyMesh.userData.solarPlanetId = def.id;
+      hitProxyMesh.userData.orbitalPlanetId = def.orbitalPlanetId;
       hitProxyMesh.userData.capytorioPlanetId = def.capytorioPlanetId;
       hitProxyMesh.userData.targetLogMeters = def.targetLog;
       pivot.add(hitProxyMesh);
       this.solarPlanetHitMeshes.push(hitProxyMesh);
 
       const shortName =
-        def.id === 'capy_earth'
-          ? 'Nauvis'
-          : def.id === 'uranus'
-            ? 'Uranus'
-            : def.id === 'saturn'
-              ? 'Kronos'
-              : def.name;
+        def.id === 'uranus'
+          ? 'Uranus'
+          : def.id === 'saturn'
+            ? 'Kronos'
+            : def.name;
 
       const planetEntry: SolarPlanetEntry = {
         id: def.id,
+        orbitalPlanetId: def.orbitalPlanetId,
         capytorioPlanetId: def.capytorioPlanetId,
         name: def.name,
         shortName,
@@ -2571,10 +2606,13 @@ export class SeamlessUniverseSimulator {
         colorCss: def.colorCss,
       };
       this.solarPlanets.push(planetEntry);
+      if (def.orbitalPlanetId) {
+        this.solarPlanetsByOrbitalId.set(def.orbitalPlanetId, planetEntry);
+      }
       if (def.capytorioPlanetId) {
         this.solarPlanetsByCapytorioId.set(def.capytorioPlanetId, planetEntry);
       }
-      if (def.id === 'capy_earth') {
+      if (def.id === 'earth') {
         this.capyEarthPlanet = planetEntry;
       }
 
@@ -2755,8 +2793,8 @@ export class SeamlessUniverseSimulator {
         p.orbitLine.visible = showMarkers || gamma < 0.92 || mapActive;
         const lineMat = p.orbitLine.material as THREE.LineBasicMaterial;
         if (lineMat && mapActive) {
-          const isCurrent = p.capytorioPlanetId === this.focusedCapytorioPlanetId;
-          const targetOp = p.capytorioPlanetId ? (isCurrent ? 0.85 : 0.56) : 0.30;
+          const isCurrent = p.orbitalPlanetId === this.focusedOrbitalPlanetId;
+          const targetOp = p.orbitalPlanetId ? (isCurrent ? 0.85 : 0.56) : 0.30;
           lineMat.opacity = Math.max(lineMat.opacity, targetOp * this.solarMapBlend01);
         }
       }
@@ -2935,14 +2973,14 @@ export class SeamlessUniverseSimulator {
     systemGroup.add(earthAnchor);
     this.registerMarkerAnchor({
       id: 'marker_capy_earth_globe',
-      label: 'Capy-Earth (Habitable)',
-      sublabel: '12,742 km · Primary World',
+      label: 'Earth (Forest Games)',
+      sublabel: '12,742 km · Blue Marble',
       node: earthAnchor,
       layerBandId: 'planetary_system',
       minLog: 6.8,
       maxLog: 10.5,
       targetLogMeters: PLANET_CANON_LOG,
-      colorCss: '#34d399',
+      colorCss: '#38bdf8',
       physicalRadiusWorldAtOneToOne: PLANET_BASE_RADIUS * Math.pow(10, PLANET_CANON_LOG - 8.85),
     });
 
@@ -3155,25 +3193,23 @@ export class SeamlessUniverseSimulator {
     globeContainer.add(orbitalGlint);
     this.planetOrbitalGlint = orbitalGlint;
 
-    // Immediately apply the active focused Capytorio planet's baked map, atmosphere, and fallback style
-    // (critical when switching to Vulcanus/Fulgora/Gleba/Aquilo on ground before first orbital zoom-out!)
-    this.applyFocusedPlanetAtmosphereAndGlobeStyle(this.focusedCapytorioPlanetId);
-
-    // 6. Dual Opposite-Hemisphere Surface Anchors & Orbital Beacons:
-    //    - Near Hemisphere (22.5°N, 42.0°E): Capytorio Industrial Continent (amber beacon)
-    //    - Far Hemisphere  (22.5°N, 138.0°W): Forest World · Capybara Sanctuary (emerald beacon, orbit access only)
+    // 6. Planetary Landing Beacons (mutually exclusive by focused planet):
+    //    - Capytorio planets (Nauvis, Vulcanus, Gleba, Fulgora, Aquilo): amber Factory Landing Zone beacon
+    //    - Earth: emerald Forest Games Sanctuary beacon
     const capytorioPoint = new THREE.Object3D();
     capytorioPoint.position.copy(_sanctuaryDir).multiplyScalar(planetR);
     globeContainer.add(capytorioPoint);
+    this.planetCapytorioPoint = capytorioPoint;
 
     const capytorioBeacon = this.createSinglePointGlint(0xf59e0b, 13.5, 0.42);
     capytorioBeacon.position.copy(_sanctuaryDir).multiplyScalar(planetR * 1.002);
     globeContainer.add(capytorioBeacon);
+    this.planetCapytorioBeacon = capytorioBeacon;
 
     this.registerMarkerAnchor({
       id: 'marker_capytorio_continent',
-      label: 'Capytorio Industrial Continent',
-      sublabel: 'Near Hemisphere · 22.5°N 42.0°E',
+      label: 'Capytorio Landing Zone',
+      sublabel: 'Factory Sector · 22.5°N 42.0°E',
       node: capytorioPoint,
       layerBandId: 'planet',
       minLog: 4.8,
@@ -3184,17 +3220,19 @@ export class SeamlessUniverseSimulator {
     });
 
     const forestPoint = new THREE.Object3D();
-    forestPoint.position.copy(_forestAntipodeDir).multiplyScalar(planetR);
+    forestPoint.position.copy(_sanctuaryDir).multiplyScalar(planetR);
     globeContainer.add(forestPoint);
+    this.planetForestPoint = forestPoint;
 
     const forestBeacon = this.createSinglePointGlint(0x34d399, 13.5, 0.42);
-    forestBeacon.position.copy(_forestAntipodeDir).multiplyScalar(planetR * 1.002);
+    forestBeacon.position.copy(_sanctuaryDir).multiplyScalar(planetR * 1.002);
     globeContainer.add(forestBeacon);
+    this.planetForestBeacon = forestBeacon;
 
     this.registerMarkerAnchor({
       id: 'marker_sanctuary_landmass',
-      label: 'Forest World · Capybara Sanctuary',
-      sublabel: 'Far Hemisphere · 22.5°N 138.0°W (Orbit Access)',
+      label: 'Earth · Forest Games Sanctuary',
+      sublabel: 'Blue Marble · 22.5°N 42.0°E',
       node: forestPoint,
       layerBandId: 'planet',
       minLog: 4.8,
@@ -3226,7 +3264,7 @@ export class SeamlessUniverseSimulator {
         sanctuaryDir: _sanctuaryDir,
         forestDir: _forestAntipodeDir,
       });
-      if (this.nauvisPlanetTex) {
+      if (this.focusedOrbitalPlanetId !== 'earth' && this.nauvisPlanetTex) {
         mat.uniforms.uNauvisMap.value = this.nauvisPlanetTex;
         mat.uniforms.uNauvisBlend.value = 1.0;
       }
@@ -3249,6 +3287,9 @@ export class SeamlessUniverseSimulator {
       this.isSoftwareGl ? 32 : 64,
       -3
     );
+
+    // Immediately apply the active focused planet's map, atmosphere, beacons & fallback style
+    this.applyFocusedPlanetAtmosphereAndGlobeStyle(this.focusedOrbitalPlanetId);
 
     // Dual-layer curved troposphere & stratosphere cloud patches along the same sphere curvature
     this.planetCloudPatchMeshes = [];
@@ -5071,6 +5112,15 @@ export class SeamlessUniverseSimulator {
       const isSinglePhoton = layerId === 'single_photon';
       const isPlanckFoam = layerId === 'planck_quantum_foam';
 
+      // Earth's Moon & Minimoon system only belongs to Earth (never show Earth's Moon around Nauvis/Vulcanus/Gleba/Fulgora/Aquilo)
+      if (isPlanetarySystem && this.focusedOrbitalPlanetId !== 'earth') {
+        if (layer.group.visible) {
+          layer.group.visible = false;
+        }
+        layer.group.matrixWorldAutoUpdate = false;
+        continue;
+      }
+
       // When zooming out from Capytorio (industrial meadow/aquatic world), never fade in
       // Sanctuary's low-poly atmosphere cloud puffs / woodland glade / giant pine ecosystem / valley canopy meshes!
       if (
@@ -5344,7 +5394,7 @@ export class SeamlessUniverseSimulator {
         }
       }
 
-      // Reroute solar system from central Sun to the currently focused CapySol planet (or smooth interplanetary transfer arc)
+      // Reroute solar system from central Sun to the currently focused orbital planet (or smooth interplanetary transfer arc)
       if (layer.spec.id === 'stellar_systems' && this.solarEclipticGroup && this.capyEarthPlanet) {
         if (this.solarFocusContainer) {
           // Flatten ecliptic tilt toward 0 in top-down Solar System map view so orbits read as clean concentric rings
@@ -5352,14 +5402,14 @@ export class SeamlessUniverseSimulator {
         }
         let focusBlend = 0;
         const primaryPlanet =
-          this.solarPlanetsByCapytorioId.get(this.focusedCapytorioPlanetId) ?? this.capyEarthPlanet;
+          this.solarPlanetsByOrbitalId.get(this.focusedOrbitalPlanetId) ?? this.capyEarthPlanet;
         if (logScaleMeters >= 3.2 && logScaleMeters <= 14.5) {
           const tiltX = this.solarFocusContainer?.rotation.x ?? 0.34;
           if (this.interplanetarySolarFocusActive) {
             const fromPlanet =
-              this.solarPlanetsByCapytorioId.get(this.interplanetaryFromPlanetId) ?? primaryPlanet;
+              this.solarPlanetsByOrbitalId.get(this.interplanetaryFromPlanetId) ?? primaryPlanet;
             const toPlanet =
-              this.solarPlanetsByCapytorioId.get(this.interplanetaryToPlanetId) ?? primaryPlanet;
+              this.solarPlanetsByOrbitalId.get(this.interplanetaryToPlanetId) ?? primaryPlanet;
             const orbitRFrom = Math.hypot(
               fromPlanet.bodyMesh.position.x,
               fromPlanet.bodyMesh.position.z
@@ -5461,16 +5511,15 @@ export class SeamlessUniverseSimulator {
         }
       }
 
-      // Unified Single Planet multi-LOD update + horizon alignment toward active hemisphere
-      // (Capytorio near hemisphere 22.5°N 42.0°E vs Forest World far hemisphere 22.5°N 138.0°W on Nauvis only)
+      // Unified Single Planet multi-LOD update + horizon alignment toward the focused planet's landing continent
+      // (Earth for Forest Games vs Nauvis/Vulcanus/Gleba/Fulgora/Aquilo for Capytorio — completely separate worlds!)
       if (layer.spec.id === 'planet' && this.planetGlobeContainer && this.planetSurfaceAlignGroup) {
-        const isForestHemisphere =
-          this.focusedCapytorioPlanetId === 'nauvis' && targetHemisphere === 'forest';
+        const isEarthFocused = this.focusedOrbitalPlanetId === 'earth';
         const planetFocus = computePlanetSurfaceLandmassFocusOffset(
           logScaleMeters,
           PLANET_BASE_RADIUS,
-          isForestHemisphere ? FOREST_FAR_HEMISPHERE_LAT_DEG : SANCTUARY_SURFACE_LAT_DEG,
-          isForestHemisphere ? FOREST_FAR_HEMISPHERE_LON_DEG : SANCTUARY_SURFACE_LON_DEG
+          SANCTUARY_SURFACE_LAT_DEG,
+          SANCTUARY_SURFACE_LON_DEG
         );
         // When anchored to Capytorio's surface camera (32 km..12,610 km) or handing off across the
         // low-orbit boundary, keep the planet globe tangent at y = 0 directly beneath the focal point
@@ -5483,17 +5532,17 @@ export class SeamlessUniverseSimulator {
           -planetFocus.surfaceTargetZ * blend || 0
         );
         if (this.planetSurfaceAnchorGroup) {
-          this.planetSurfaceAnchorGroup.rotation.y = isForestHemisphere ? Math.PI : 0;
+          this.planetSurfaceAnchorGroup.rotation.y = 0;
           this.planetSurfaceAnchorGroup.position.set(
             planetFocus.surfaceTargetX * (1 - blend),
             planetFocus.surfaceTargetY * (1 - blend),
             planetFocus.surfaceTargetZ * (1 - blend)
           );
         }
-        // Slerp active hemisphere normal smoothly to +Y as we enter the atmosphere so the curved horizon matches camera up
+        // Slerp primary continent normal smoothly to +Y as we enter the atmosphere so the curved horizon matches camera up
         this.planetSurfaceAlignGroup.quaternion.slerpQuaternions(
           _identityQuat,
-          isForestHemisphere ? _forestUpQuat : _sanctuaryUpQuat,
+          _sanctuaryUpQuat,
           blend
         );
 
@@ -5501,25 +5550,28 @@ export class SeamlessUniverseSimulator {
         const cloudClear = smoothstep01(4.75, 3.55, logScaleMeters);
 
         const compositeUnderCapytorioClipmap =
-          (tangentLockWeight > 0.5 && logScaleMeters <= 5.52) ||
-          (tangentLockWeight <= 0.5 && suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45);
+          !isEarthFocused &&
+          ((tangentLockWeight > 0.5 && logScaleMeters <= 5.52) ||
+            (tangentLockWeight <= 0.5 && suppressWoodlandSurfaceLayers && logScaleMeters <= 5.45));
 
         const desiredNauvisBlend =
-          this.hasNauvisPlanetMap && !isForestHemisphere ? 1.0 : 0.0;
-        const surfaceHandoffBlend = suppressWoodlandSurfaceLayers
-          ? smoothstep01(5.78, 4.92, logScaleMeters)
-          : 0.0;
+          !isEarthFocused && this.hasNauvisPlanetMap ? 1.0 : 0.0;
+        const surfaceHandoffBlend =
+          !isEarthFocused && suppressWoodlandSurfaceLayers
+            ? smoothstep01(5.78, 4.92, logScaleMeters)
+            : 0.0;
         const hazeRise = smoothstep01(2.62, 4.18, logScaleMeters);
         const hazeSpaceFade = 1.0 - smoothstep01(4.68, 5.36, logScaleMeters);
         const hazeHighOrbitFade = 1.0 - smoothstep01(5.45, 6.25, logScaleMeters);
-        const planetHazeStrength = suppressWoodlandSurfaceLayers
-          ? hazeRise * (0.18 * hazeSpaceFade + 0.06 * (1.0 - hazeSpaceFade)) * hazeHighOrbitFade
-          : 0.0;
-        const focusedSpec = getCapytorioPlanetOrbitSpec(this.focusedCapytorioPlanetId);
+        const planetHazeStrength =
+          !isEarthFocused && suppressWoodlandSurfaceLayers
+            ? hazeRise * (0.18 * hazeSpaceFade + 0.06 * (1.0 - hazeSpaceFade)) * hazeHighOrbitFade
+            : 0.0;
+        const focusedSpec = getOrbitalPlanetOrbitSpec(this.focusedOrbitalPlanetId);
         _scratchColorA.setHex(focusedSpec.skyHorizonHex);
+        // Keep Earth strictly procedural blue marble (never stamped with Nauvis mapgen)
         if (this.capyEarthBodyMat?.uniforms?.uNauvisBlend) {
-          this.capyEarthBodyMat.uniforms.uNauvisBlend.value =
-            this.capytorioPlanetBundles.has('nauvis') ? 1.0 : 0.0;
+          this.capyEarthBodyMat.uniforms.uNauvisBlend.value = 0.0;
         }
         for (let lm = 0; lm < this.planetLodMats.length; lm++) {
           const u = this.planetLodMats[lm]?.uniforms;
@@ -5796,7 +5848,7 @@ export class SeamlessUniverseSimulator {
     viewportW: number,
     viewportH: number,
     logScaleMeters: number,
-    activePlanetId: CapytorioPlanetId
+    activePlanetId: OrbitalPlanetId
   ): {
     planets: ProjectedObjectMarker[];
     orbits: SolarSystemOrbitLabel[];
@@ -5817,14 +5869,14 @@ export class SeamlessUniverseSimulator {
     this.rootGroup.updateMatrixWorld(true);
     camera.updateMatrixWorld();
 
-    // Pass 1: Project planets (Capytorio worlds first so they always win readability priority)
+    // Pass 1: Project planets (landable Earth + 5 Capytorio worlds first so all 6 win readability priority)
     let pCount = 0;
     for (let pass = 0; pass < 2; pass++) {
-      const wantCapy = pass === 0;
+      const wantOrbital = pass === 0;
       for (let i = 0; i < this.solarPlanets.length && pCount < MAX_SOLAR_MAP_ITEMS; i++) {
         const p = this.solarPlanets[i];
-        const isCapy = Boolean(p.capytorioPlanetId);
-        if (isCapy !== wantCapy) continue;
+        const isOrbital = Boolean(p.orbitalPlanetId);
+        if (isOrbital !== wantOrbital) continue;
 
         p.bodyMesh.getWorldPosition(_projWorldPos);
         _projNdcPos.copy(_projWorldPos).project(camera);
@@ -5842,20 +5894,20 @@ export class SeamlessUniverseSimulator {
         const sx = (_projNdcPos.x * 0.5 + 0.5) * viewportW;
         let sy = (-_projNdcPos.y * 0.5 + 0.5) * viewportH;
 
-        // De-overlap vertically for Capytorio worlds; drop secondary outer labels if crowded
-        let crowdedNonCapy = false;
+        // De-overlap vertically for landable worlds; drop secondary outer labels if crowded
+        let crowdedSecondary = false;
         for (let prev = 0; prev < pCount; prev++) {
           const pm = this.projectedSolarPlanetPool[prev];
           if (Math.abs(pm.screenX - sx) < 92 && Math.abs(pm.screenY - sy) < 28) {
-            if (isCapy) {
+            if (isOrbital) {
               sy = sy <= pm.screenY ? pm.screenY - 30 : pm.screenY + 30;
             } else {
-              crowdedNonCapy = true;
+              crowdedSecondary = true;
               break;
             }
           }
         }
-        if (crowdedNonCapy) continue;
+        if (crowdedSecondary) continue;
         sy = THREE.MathUtils.clamp(sy, 56, viewportH - 96);
 
         const auText = p.semiMajorAu >= 10 ? `${p.semiMajorAu.toFixed(1)} AU` : `${p.semiMajorAu.toFixed(2)} AU`;
@@ -5868,8 +5920,9 @@ export class SeamlessUniverseSimulator {
         slot.colorCss = p.colorCss;
         slot.targetLogMeters = p.targetLogMeters;
         slot.isSubPixel = false;
+        slot.orbitalPlanetId = p.orbitalPlanetId;
         slot.capytorioPlanetId = p.capytorioPlanetId;
-        slot.isCurrentPlanet = Boolean(p.capytorioPlanetId && p.capytorioPlanetId === activePlanetId);
+        slot.isCurrentPlanet = Boolean(p.orbitalPlanetId && p.orbitalPlanetId === activePlanetId);
         this.activeSolarPlanets.push(slot);
         pCount++;
       }
@@ -5944,6 +5997,7 @@ export class SeamlessUniverseSimulator {
       oSlot.screenY = Math.round(sy);
       oSlot.colorCss = p.colorCss;
       oSlot.isCapytorioPlanet = Boolean(p.capytorioPlanetId);
+      oSlot.isOrbitalPlanet = Boolean(p.orbitalPlanetId);
       this.activeSolarOrbitLabels.push(oSlot);
       oCount++;
     }
@@ -5957,6 +6011,7 @@ export class SeamlessUniverseSimulator {
    */
   public raycastSolarSystemPlanet(raycaster: THREE.Raycaster): {
     id: string;
+    orbitalPlanetId?: OrbitalPlanetId;
     capytorioPlanetId?: CapytorioPlanetId;
     targetLogMeters: number;
   } | null {
@@ -5970,6 +6025,7 @@ export class SeamlessUniverseSimulator {
     if (!ud?.solarPlanetId) return null;
     return {
       id: String(ud.solarPlanetId),
+      orbitalPlanetId: ud.orbitalPlanetId as OrbitalPlanetId | undefined,
       capytorioPlanetId: ud.capytorioPlanetId as CapytorioPlanetId | undefined,
       targetLogMeters: typeof ud.targetLogMeters === 'number' ? ud.targetLogMeters : 7.11,
     };
@@ -6111,11 +6167,12 @@ export class SeamlessUniverseSimulator {
 
   private applyPlanetUniformStyleToMaterial(
     pMat: THREE.ShaderMaterial | null,
-    spec: ReturnType<typeof getCapytorioPlanetOrbitSpec>
+    spec: OrbitalPlanetOrbitSpec
   ): void {
     if (!pMat?.uniforms) return;
     if (pMat.uniforms.uForestKeepStrength) {
-      pMat.uniforms.uForestKeepStrength.value = spec.hasForestHemisphere ? 1.0 : 0.0;
+      // Only Earth renders procedural Earth continents / city lights; all 5 Capytorio worlds (including Nauvis) are 100% pure Factorio planets
+      pMat.uniforms.uForestKeepStrength.value = spec.isForestWorld ? 1.0 : 0.0;
     }
     if (pMat.uniforms.uPolarIceStrength) {
       pMat.uniforms.uPolarIceStrength.value = spec.polarIceStrength;
@@ -6156,9 +6213,13 @@ export class SeamlessUniverseSimulator {
     return Boolean(bundle?.equirectTex);
   }
 
-  private applyFocusedPlanetAtmosphereAndGlobeStyle(planetId: CapytorioPlanetId): void {
-    const spec = getCapytorioPlanetOrbitSpec(planetId);
-    const bundle = this.capytorioPlanetBundles.get(planetId) ?? null;
+  private applyFocusedPlanetAtmosphereAndGlobeStyle(planetId: OrbitalPlanetId): void {
+    const spec = getOrbitalPlanetOrbitSpec(planetId);
+    const isEarth = planetId === 'earth';
+    const bundle =
+      !isEarth && isCapytorioPlanetId(planetId)
+        ? (this.capytorioPlanetBundles.get(planetId) ?? null)
+        : null;
 
     this.nauvisPlanetTex = bundle?.equirectTex ?? null;
     this.nauvisRegionalTex = bundle?.regionalTex ?? null;
@@ -6166,7 +6227,13 @@ export class SeamlessUniverseSimulator {
     this.nauvisContinentalTex = bundle?.continentalTex ?? null;
     this.nauvisContinentalSpanTiles = bundle?.continentalSpanTiles ?? 0;
     this.nauvisPlanetAvgColorHex = bundle?.avgColorHex ?? spec.colorHex;
-    this.hasNauvisPlanetMap = bundle?.equirectTex !== null && bundle?.equirectTex !== undefined;
+    this.hasNauvisPlanetMap =
+      !isEarth && bundle?.equirectTex !== null && bundle?.equirectTex !== undefined;
+
+    if (this.planetCapytorioPoint) this.planetCapytorioPoint.visible = !isEarth;
+    if (this.planetCapytorioBeacon) this.planetCapytorioBeacon.visible = !isEarth;
+    if (this.planetForestPoint) this.planetForestPoint.visible = isEarth;
+    if (this.planetForestBeacon) this.planetForestBeacon.visible = isEarth;
 
     for (const pMat of [this.planetGlobeMat, ...this.planetLodMats]) {
       this.applyPlanetUniformStyleToMaterial(pMat, spec);
@@ -6218,8 +6285,24 @@ export class SeamlessUniverseSimulator {
     }
   }
 
+  public getFocusedOrbitalPlanet(): OrbitalPlanetId {
+    return this.focusedOrbitalPlanetId;
+  }
+
+  /**
+   * Switches the unified close-up orbital planet globe, Rayleigh atmosphere, cloud deck, landing beacon,
+   * and Solar System zoom focus target to any of the 6 landable CapySol worlds (`earth`, `nauvis`,
+   * `vulcanus`, `gleba`, `fulgora`, `aquilo`) with zero allocations.
+   */
+  public setFocusedOrbitalPlanet(planetId: OrbitalPlanetId): void {
+    this.focusedOrbitalPlanetId = planetId;
+    this.applyFocusedPlanetAtmosphereAndGlobeStyle(planetId);
+  }
+
   public getFocusedCapytorioPlanet(): CapytorioPlanetId {
-    return this.focusedCapytorioPlanetId;
+    return isCapytorioPlanetId(this.focusedOrbitalPlanetId)
+      ? this.focusedOrbitalPlanetId
+      : 'nauvis';
   }
 
   /**
@@ -6228,17 +6311,16 @@ export class SeamlessUniverseSimulator {
    * `gleba`, `fulgora`, `aquilo`) with zero allocations.
    */
   public setFocusedCapytorioPlanet(planetId: CapytorioPlanetId): void {
-    this.focusedCapytorioPlanetId = planetId;
-    this.applyFocusedPlanetAtmosphereAndGlobeStyle(planetId);
+    this.setFocusedOrbitalPlanet(planetId);
   }
 
   /**
-   * Updates the smooth interplanetary solar-system ecliptic interpolation between two planets
-   * during an active UFO transfer arc.
+   * Updates the smooth interplanetary solar-system ecliptic interpolation between any two orbital
+   * planets (`earth`, `nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) during an active UFO transfer arc.
    */
   public setInterplanetarySolarFocus(
-    fromPlanet: CapytorioPlanetId,
-    toPlanet: CapytorioPlanetId,
+    fromPlanet: OrbitalPlanetId,
+    toPlanet: OrbitalPlanetId,
     blendT: number,
     active: boolean
   ): void {
@@ -6367,8 +6449,8 @@ export class SeamlessUniverseSimulator {
       bundle.continentalSpanTiles = pyramid.continentalSpanTiles;
     }
 
-    // Bind directly onto this planet's 3D Solar System sphere & glint immediately
-    const solarMat = this.solarPlanetMatsByCapytorioId.get(planetId) ?? (planetId === 'nauvis' ? this.capyEarthBodyMat : null);
+    // Bind strictly onto this Capytorio planet's 3D Solar System sphere & glint (never onto Earth)
+    const solarMat = this.solarPlanetMatsByCapytorioId.get(planetId) ?? null;
     if (solarMat?.uniforms) {
       if (solarMat.uniforms.uNauvisMap && bundle.equirectTex) {
         solarMat.uniforms.uNauvisMap.value = bundle.equirectTex;
@@ -6386,7 +6468,7 @@ export class SeamlessUniverseSimulator {
       spec.atmoRayleighRgb[2]
     );
     _scratchColorA.lerp(_scratchColorB, 0.35);
-    const solarPlanet = this.solarPlanetsByCapytorioId.get(planetId) ?? (planetId === 'nauvis' ? this.capyEarthPlanet : null);
+    const solarPlanet = this.solarPlanetsByCapytorioId.get(planetId) ?? null;
     const solarGlint = solarPlanet?.glintPoint ?? null;
     if (solarGlint) {
       const colAttr = solarGlint.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
@@ -6396,7 +6478,7 @@ export class SeamlessUniverseSimulator {
       }
     }
 
-    if (planetId === this.focusedCapytorioPlanetId) {
+    if (planetId === this.focusedOrbitalPlanetId) {
       this.applyFocusedPlanetAtmosphereAndGlobeStyle(planetId);
     }
   }
@@ -6431,7 +6513,7 @@ export class SeamlessUniverseSimulator {
 
   /** Diagnostic helper for unit tests verifying planetary globe texture binding */
   public getNauvisPlanetSurfaceDebugState(): {
-    focusedPlanetId: CapytorioPlanetId;
+    focusedPlanetId: OrbitalPlanetId;
     bakedPlanetCount: number;
     hasMap: boolean;
     width: number;
@@ -6450,7 +6532,7 @@ export class SeamlessUniverseSimulator {
       if (this.planetCloudPatchMeshes[i]?.visible) anyCloudVisible = true;
     }
     return {
-      focusedPlanetId: this.focusedCapytorioPlanetId,
+      focusedPlanetId: this.focusedOrbitalPlanetId,
       bakedPlanetCount: this.capytorioPlanetBundles.size,
       hasMap: this.hasNauvisPlanetMap,
       width: this.nauvisPlanetTex?.image?.width ?? 0,
@@ -6509,7 +6591,10 @@ export class SeamlessUniverseSimulator {
 
     for (let i = 0; i < count; i++) {
       const s = snapshots[i];
-      const origin = this.solarPlanetsByCapytorioId.get(s.locationPlanetId) ?? this.capyEarthPlanet;
+      const origin =
+        this.solarPlanetsByCapytorioId.get(s.locationPlanetId) ??
+        this.solarPlanetsByCapytorioId.get('nauvis') ??
+        this.capyEarthPlanet;
       if (!origin) continue;
       const oAng = origin.pivot.rotation.y;
       const oCos = Math.cos(oAng);
@@ -6575,8 +6660,13 @@ export class SeamlessUniverseSimulator {
     this.solarPlanetHitMeshes.length = 0;
     this.woodlandCapys.length = 0;
     this.solarPlanets.length = 0;
+    this.solarPlanetsByOrbitalId.clear();
     this.solarPlanetsByCapytorioId.clear();
     this.solarPlanetMatsByCapytorioId.clear();
+    this.planetCapytorioPoint = null;
+    this.planetCapytorioBeacon = null;
+    this.planetForestPoint = null;
+    this.planetForestBeacon = null;
     this.spacePlatformInstanced = null;
     this.planetLodMats.length = 0;
     this.planetCloudPatchMeshes.length = 0;
