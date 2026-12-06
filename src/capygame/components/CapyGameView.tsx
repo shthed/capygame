@@ -5005,15 +5005,13 @@ export const CapyGameView: React.FC = () => {
     }
 
     if (managerRef.current) {
-      if (!wasMouseDragMouselook) {
-        if (syncMoveInputRef.current) {
-          syncMoveInputRef.current();
-        } else {
-          managerRef.current.moveInput.x = 0;
-          managerRef.current.moveInput.z = 0;
-        }
-        managerRef.current.pointerTargetX = null;
+      if (syncMoveInputRef.current) {
+        syncMoveInputRef.current();
+      } else {
+        managerRef.current.moveInput.x = 0;
+        managerRef.current.moveInput.z = 0;
       }
+      managerRef.current.pointerTargetX = null;
 
       if (wasQuickTap) {
         const rect = e.currentTarget.getBoundingClientRect();

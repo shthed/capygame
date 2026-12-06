@@ -168,6 +168,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     const showPreviewReadout = railPreviewSegments > 0 && (railGhostLocked || railPreviewSegments > 1);
     const [isHoldingBoop, setIsHoldingBoop] = useState(false);
     const [isHoldingFire, setIsHoldingFire] = useState(false);
+    const holdingFireRef = useRef(false);
     const boopIntervalRef = useRef<number | null>(null);
     const onBoopRef = useRef(onBoopShooDog);
     onBoopRef.current = onBoopShooDog;
@@ -185,11 +186,14 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     }, []);
 
     const stopVehicleFireHold = useCallback(() => {
+      if (!holdingFireRef.current) return;
+      holdingFireRef.current = false;
       setIsHoldingFire(false);
       onSetVehicleFireHeldRef.current?.(false);
     }, []);
 
     const startVehicleFireHold = useCallback(() => {
+      holdingFireRef.current = true;
       setIsHoldingFire(true);
       onSetVehicleFireHeldRef.current?.(true);
       onFireVehicleManualRef.current();
