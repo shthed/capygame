@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.76.0] - 2026-12-05 ([#98](https://github.com/shthed/capygame/pull/98))
+
+- Added a **Max Sausage Dog Length** gameplay slider (`2`–`63` segments, default `24`) in **Settings -> Capytorio** so players can configure how long Meadow Sausage Dogs grow before heading home, with live runtime cap enforcement, full `64`-node PBD spine support, and `version: 7` save persistence. *(Est. ~4h by hand / ~8m AI)*
+- Upgraded wild **Sausage Dog Kennels** into interactive chests: returning full dogs now walk into the south Kennel doorway and disappear inside segment-by-segment while depositing all carried items into the Kennel chest (collectible via the Kennel Inspector UI, walking nearby, pressing `[E]`, or adjacent Inserters, and preserved on Gleba wild kennel capture). Kennels grow visually in proportion to fullness, warm toward treasure gold, and spawn progressively more dogs as they fill until reaching their `200`-item soft limit—at which point spawning pauses and a pulsing golden ground halo, floating `!` 3D beacon, and clickable HUD alert prompt the player to collect their items, while returning dogs still enter and overfill freely with no hard cap. *(Est. ~2d by hand / ~25m AI)*
+
 ## [1.75.0] - 2026-12-05 ([#99](https://github.com/shthed/capygame/pull/99))
 
 - Added a **Capytorio Performance** Capypedia guide (`capytorio_performance`) documenting all Graphics settings, Capytorio dynamic zoom-out Level of Detail presets/sliders/6-tier FPS shedding, Auto Opt & Simulation UPS, and how per-alert CPU/GPU diagnostic reports work and what every section means. *(Est. ~6h by hand / ~10m AI)*

@@ -1435,6 +1435,8 @@ export const CapyGameView: React.FC = () => {
     | 'onTakeOutputs'
     | 'onTakeLandingPadItems'
     | 'onDepositLandingPadItems'
+    | 'onTakeKennelItems'
+    | 'onDepositKennelItems'
     | 'onRotateMachineAt'
     | 'onFlipMachineAt'
     | 'onSelectAssemblerRecipe'
@@ -1840,6 +1842,22 @@ export const CapyGameView: React.FC = () => {
           moved > 0
             ? `Stored +${moved} item${moved === 1 ? '' : 's'} in Landing Pad`
             : 'No pocket items to store'
+        );
+      },
+      onTakeKennelItems: (gx, gz, itemId) => {
+        const taken = managerRef.current?.takeCapytorioKennelItems(gx, gz, itemId) ?? 0;
+        showToast(
+          taken > 0
+            ? `Collected +${taken} item${taken === 1 ? '' : 's'} from Kennel chest`
+            : 'Kennel chest is empty'
+        );
+      },
+      onDepositKennelItems: (gx, gz, itemId) => {
+        const moved = managerRef.current?.depositCapytorioKennelItems(gx, gz, itemId) ?? 0;
+        showToast(
+          moved > 0
+            ? `Stored +${moved} item${moved === 1 ? '' : 's'} in Kennel chest`
+            : 'Kennel chest is full or no pocket items to store'
         );
       },
       onRotateMachineAt: (gx, gz) => {
@@ -8375,6 +8393,11 @@ export const CapyGameView: React.FC = () => {
                   ? 'Peaceful Sausage Dogs ON — active pups scamper home to sleep'
                   : 'Peaceful Sausage Dogs OFF — wild Kennels active outside safe zone'
               );
+            }}
+            onSetCapytorioMaxSausageDogLength={(maxLength) => {
+              const clamped = Math.max(2, Math.min(63, Math.round(maxLength)));
+              updateGameSettings({ capytorioMaxSausageDogLength: clamped });
+              managerRef.current?.getCapytorioController()?.setMaxSausageDogLength(clamped);
             }}
             onSetCapytorioLodSettings={(nextLod) => {
               updateGameSettings({ capytorioLod: nextLod });

@@ -336,6 +336,7 @@ export class CapytorioPlayController {
       }
       targetEngine.sausageDogsEnabled = surfaceId === 'nauvis';
       targetEngine.setPeacefulSausageDogs(Boolean(this.host.settings.capytorioPeacefulSausageDogs));
+      targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
       universe.registerSurface(surfaceId, targetEngine, true);
     } else if (targetEngine) {
       universe.switchActiveSurface(surfaceId);
@@ -786,6 +787,7 @@ export class CapytorioPlayController {
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
+        targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.registerSurface(planetId, targetEngine, true);
       } else {
@@ -801,6 +803,7 @@ export class CapytorioPlayController {
         }
         targetEngine.sausageDogsEnabled = planetId === 'nauvis';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
+        targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.switchActiveSurface(planetId);
       }
@@ -3876,6 +3879,44 @@ export class CapytorioPlayController {
     return deposited;
   }
 
+  public takeCapytorioKennelItems(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const taken = this.host.capytorioEngine.takeKennelItemsToPocket(gx, gz, itemId);
+    if (taken > 0) {
+      AudioService.playCapytorioPickup();
+      this.host.vfxEngine?.emitBurst(
+        capytorioGridToWorldX(gx),
+        1.1,
+        capytorioGridToWorldZ(gz),
+        'citrus_burst',
+        10,
+        0xfbbf24
+      );
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return taken;
+  }
+
+  public depositCapytorioKennelItems(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId
+  ): number {
+    if (!this.host.capytorioEngine) return 0;
+    const deposited = this.host.capytorioEngine.depositPocketItemToKennel(gx, gz, itemId);
+    if (deposited > 0) {
+      AudioService.playCapytorioPickup();
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return deposited;
+  }
+
   public depositCapytorioChestItem(
     gx: number,
     gz: number,
@@ -5199,6 +5240,8 @@ export class CapytorioPlayController {
     this.host.capytorioEngine.peacefulSausageDogs = Boolean(
       this.host.settings.capytorioPeacefulSausageDogs
     );
+    this.host.capytorioEngine.maxSausageDogLength =
+      this.host.settings.capytorioMaxSausageDogLength ?? 24;
     this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;
     const heroPhysicallyPresent = !this.isHeroHiddenByRemoteView();
     if (heroPhysicallyPresent && !simPaused) {
@@ -6467,6 +6510,14 @@ export class CapytorioPlayController {
     const engine = this.host.capytorioEngine;
     if (!engine) return;
     engine.setPeacefulSausageDogs(enabled);
+    this.host.emitCapytorioSnapshot();
+  }
+
+  public setMaxSausageDogLength(maxLength: number): void {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return;
+    engine.setMaxSausageDogLength(maxLength);
+    this.host.markCapytorioDirty();
     this.host.emitCapytorioSnapshot();
   }
 

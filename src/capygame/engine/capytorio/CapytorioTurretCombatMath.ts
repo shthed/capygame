@@ -82,6 +82,98 @@ export const SAUSAGE_DOG_KENNEL_PROTOTYPE: CapytorioKennelPrototype = Object.fre
   colorHex: 0x92400e,
 });
 
+/** Minimum configurable maximum body length (1 natural segment + 1 carried item = 2 segments). */
+export const SAUSAGE_DOG_MIN_MAX_LENGTH = 2;
+/** Default configurable maximum body length matching NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE. */
+export const SAUSAGE_DOG_DEFAULT_MAX_LENGTH = NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments;
+/** Upper configurable maximum body length fitting inside MAX_SPINE_NODES (64 nodes = 63 segments). */
+export const SAUSAGE_DOG_MAX_MAX_LENGTH = 63;
+
+/**
+ * Soft item limit for a Kennel chest.
+ * Once a kennel reaches or exceeds this total item count it stops spawning new dogs and displays
+ * its full indicator, while any returning dogs still enter and deposit items (overfilling freely,
+ * with zero hard limit and zero lost items).
+ */
+export const SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT = 200;
+
+export function sanitizeSausageDogMaxLength(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return SAUSAGE_DOG_DEFAULT_MAX_LENGTH;
+  }
+  const rounded = Math.round(value);
+  if (rounded < SAUSAGE_DOG_MIN_MAX_LENGTH) return SAUSAGE_DOG_MIN_MAX_LENGTH;
+  if (rounded > SAUSAGE_DOG_MAX_MAX_LENGTH) return SAUSAGE_DOG_MAX_MAX_LENGTH;
+  return rounded;
+}
+
+export function getKennelStoredItemTotal(
+  storage: Partial<Record<CapytorioItemId, number>> | null | undefined
+): number {
+  if (!storage) return 0;
+  let total = 0;
+  for (const key in storage) {
+    const qty = storage[key as CapytorioItemId];
+    if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+      total += Math.floor(qty);
+    }
+  }
+  return total;
+}
+
+export function isKennelChestFullByCount(storedTotal: number): boolean {
+  return Number.isFinite(storedTotal) && storedTotal >= SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT;
+}
+
+/**
+ * Computes proportional 3D kennel visual scale from stored chest items:
+ * - Empty (0): 1.0x
+ * - Full at soft limit (200): 1.55x
+ * - Overfilled (> 200): continues growing gently up to 1.75x cap
+ */
+export function computeKennelVisualScale(storedTotal: number): number {
+  if (!Number.isFinite(storedTotal) || storedTotal <= 0) return 1.0;
+  const fill01 = Math.min(1, storedTotal / SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT);
+  const overfillRatio = Math.max(
+    0,
+    (storedTotal - SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT) / SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT
+  );
+  const overfillBonus = Math.min(0.2, overfillRatio * 0.15);
+  return 1.0 + fill01 * 0.55 + overfillBonus;
+}
+
+/**
+ * Computes the active dog spawn cap for a Kennel based on its current chest fullness.
+ * Fuller kennels spawn progressively more dogs (+0..+3 bonus dogs across 0..99% full)
+ * until the soft limit is reached, at which point spawning stops (returns 0).
+ */
+export function computeKennelMaxActiveDogs(
+  baseMaxDogsPerKennel: number,
+  storedTotal: number
+): number {
+  if (isKennelChestFullByCount(storedTotal)) return 0;
+  const base = Math.max(1, Math.floor(Number.isFinite(baseMaxDogsPerKennel) ? baseMaxDogsPerKennel : 1));
+  const safeStored = Number.isFinite(storedTotal) ? Math.max(0, storedTotal) : 0;
+  const fillRatio = safeStored / SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT;
+  const fullnessBonus = Math.min(3, Math.floor(fillRatio * 4));
+  return base + fullnessBonus;
+}
+
+/**
+ * Computes kennel wave cooldown in seconds; fuller non-full kennels ramp up spawns faster.
+ */
+export function computeKennelSpawnCooldownSec(
+  baseCooldownSec: number,
+  evolutionFactor: number,
+  storedTotal: number
+): number {
+  const safeEvo = Number.isFinite(evolutionFactor) ? Math.max(0, Math.min(1, evolutionFactor)) : 0;
+  const safeStored = Number.isFinite(storedTotal) ? Math.max(0, storedTotal) : 0;
+  const fill01 = Math.min(1, safeStored / SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT);
+  const raw = baseCooldownSec * (1 - 0.35 * safeEvo) * (1 - 0.35 * fill01);
+  return Math.max(8, raw);
+}
+
 export interface CapytorioEvolutionTierStats {
   readonly tier: CapytorioSausageDogEvolutionTier;
   readonly naturalSegments: number;

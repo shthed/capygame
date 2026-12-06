@@ -1017,6 +1017,11 @@ export class ProgressionService {
       capytorioFreeBuildMode: Boolean(parsed.capytorioFreeBuildMode),
       capytorioAutoCollectChests: parsed.capytorioAutoCollectChests !== false,
       capytorioPeacefulSausageDogs: parsed.capytorioPeacefulSausageDogs === true,
+      capytorioMaxSausageDogLength:
+        typeof parsed.capytorioMaxSausageDogLength === 'number' &&
+        Number.isFinite(parsed.capytorioMaxSausageDogLength)
+          ? Math.max(2, Math.min(63, Math.round(parsed.capytorioMaxSausageDogLength)))
+          : DEFAULT_CAPY_SETTINGS.capytorioMaxSausageDogLength,
       capytorioLod,
       mouselookEnabled: cleanBool(parsed.mouselookEnabled, DEFAULT_CAPY_SETTINGS.mouselookEnabled),
       mouselookSensitivity:

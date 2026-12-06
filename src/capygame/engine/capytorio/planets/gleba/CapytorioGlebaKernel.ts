@@ -755,6 +755,17 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       return { ok: false, reason: placed.reason ?? 'Could not place Captive Kennel on tile' };
     }
 
+    // Preserve any items stored in the wild Kennel chest by transferring them into the new Captive Kennel
+    if (removedWild?.storage) {
+      for (const [itemId, qty] of Object.entries(removedWild.storage)) {
+        if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+          const cleanQty = Math.floor(qty);
+          placed.machine.outputBuffer[itemId] =
+            (placed.machine.outputBuffer[itemId] ?? 0) + cleanQty;
+        }
+      }
+    }
+
     // Emit Factorio 2.0 `capture-spawner` research trigger -> unlocks `captive-biter-spawner` -> Biolab
     engine.recordCaptureSpawnerTrigger('sausage_dog_kennel');
     return { ok: true, machine: placed.machine };

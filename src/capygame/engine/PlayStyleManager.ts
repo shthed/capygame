@@ -5676,6 +5676,7 @@ export class PlayStyleManager {
     const nextBeltSpill = Boolean(newSettings.capytorioBeltEndSpill);
     const nextFreeBuild = Boolean(newSettings.capytorioFreeBuildMode);
     const nextPeacefulDogs = Boolean(newSettings.capytorioPeacefulSausageDogs);
+    const nextMaxDogLength = newSettings.capytorioMaxSausageDogLength ?? 24;
     if (this.capytorioEngine) {
       let capytorioSettingChanged = false;
       if (this.capytorioEngine.beltEndSpillEnabled !== nextBeltSpill) {
@@ -5688,6 +5689,10 @@ export class PlayStyleManager {
       }
       if (this.capytorioEngine.sausageDogSystem?.isPeacefulMode() !== nextPeacefulDogs) {
         this.capytorioEngine.setPeacefulSausageDogs(nextPeacefulDogs);
+        capytorioSettingChanged = true;
+      }
+      if (this.capytorioEngine.maxSausageDogLength !== nextMaxDogLength) {
+        this.capytorioEngine.setMaxSausageDogLength(nextMaxDogLength);
         capytorioSettingChanged = true;
       }
       if (capytorioSettingChanged) {
@@ -8338,6 +8343,9 @@ export class PlayStyleManager {
             this.capytorioEngine.setPeacefulSausageDogs(
               Boolean(this.settings.capytorioPeacefulSausageDogs)
             );
+            this.capytorioEngine.setMaxSausageDogLength(
+              this.settings.capytorioMaxSausageDogLength ?? 24
+            );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
               initialFactory?.activeSurfaceId ?? 'nauvis',
@@ -8354,6 +8362,7 @@ export class PlayStyleManager {
                 eng.beltEndSpillEnabled = Boolean(this.settings.capytorioBeltEndSpill);
                 eng.freeBuildMode = Boolean(this.settings.capytorioFreeBuildMode);
                 eng.setPeacefulSausageDogs(Boolean(this.settings.capytorioPeacefulSausageDogs));
+                eng.setMaxSausageDogLength(this.settings.capytorioMaxSausageDogLength ?? 24);
                 return eng;
               });
               this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
@@ -8459,6 +8468,7 @@ export class PlayStyleManager {
           eng.beltEndSpillEnabled = Boolean(this.settings.capytorioBeltEndSpill);
           eng.freeBuildMode = Boolean(this.settings.capytorioFreeBuildMode);
           eng.setPeacefulSausageDogs(Boolean(this.settings.capytorioPeacefulSausageDogs));
+          eng.setMaxSausageDogLength(this.settings.capytorioMaxSausageDogLength ?? 24);
           return eng;
         });
         this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
@@ -9140,6 +9150,26 @@ export class PlayStyleManager {
 
   public depositCapytorioLandingPadItems(itemId?: CapytorioItemId): number {
     return this.capytorioController ? this.capytorioController.depositCapytorioLandingPadItems(itemId) : 0;
+  }
+
+  public takeCapytorioKennelItems(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.takeCapytorioKennelItems(gx, gz, itemId)
+      : 0;
+  }
+
+  public depositCapytorioKennelItems(
+    gx: number,
+    gz: number,
+    itemId?: CapytorioItemId
+  ): number {
+    return this.capytorioController
+      ? this.capytorioController.depositCapytorioKennelItems(gx, gz, itemId)
+      : 0;
   }
 
   public depositCapytorioChestItem(
