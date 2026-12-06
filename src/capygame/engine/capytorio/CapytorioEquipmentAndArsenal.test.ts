@@ -639,7 +639,7 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
   assert.equal(pool.getFollowerDroneCount(), 6, '1 Defender + 5 Destroyers = 6 follower drones');
   assert.equal(pool.getActiveDroneCount(), 9, '6 followers + 3 stationary Distractors = 9 active drones');
 
-  // Verify followerRobotCap (default 15) blocks over-spawning followers while allowing stationary Distractors
+  // Verify followerRobotCap (default 15) blocks over-spawning followers while preserving pocket capsules
   for (let k = 0; k < 5; k++) {
     engine.throwCombatCapsule('destroyer_capsule', 4, 0);
   }
@@ -649,10 +649,27 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
     DEFAULT_FOLLOWER_ROBOT_CAP,
     `Follower escort drones must be capped at ${DEFAULT_FOLLOWER_ROBOT_CAP}`
   );
+  engine.freeBuildMode = false;
+  engine.addPocketItem('defender_capsule', 2);
+  const cappedThrow = engine.throwCombatCapsule('defender_capsule', 4, 0);
+  assert.equal(cappedThrow.ok, false, 'Follower capsule throw at cap should reject cleanly');
+  assert.equal(
+    engine.getPocketItemCount('defender_capsule'),
+    2,
+    'Rejected follower capsule throw at cap must not consume pocket capsules'
+  );
   assert.ok(
     (engine.getUiSnapshot().activeEscortDroneCount ?? 0) >= DEFAULT_FOLLOWER_ROBOT_CAP,
     'UI snapshot should report activeEscortDroneCount'
   );
+
+  // Verify resetToBlankStarterField resets heroWeaponLoadout back to default starter pistol
+  engine.setHeroWeaponSlot(1, 'railgun', 'railgun_ammo');
+  engine.selectHeroWeaponSlot(1);
+  engine.resetToBlankStarterField();
+  assert.equal(engine.heroWeaponLoadout.activeSlotIndex, 0);
+  assert.equal(engine.heroWeaponLoadout.slots[0].weaponId, 'pistol');
+  assert.equal(engine.heroWeaponLoadout.slots[1].weaponId, null);
 });
 
 test('PR 3B CapytorioSausageDogRenderer syncs pooled projectiles, clouds, and escort drones and disposes cleanly', () => {

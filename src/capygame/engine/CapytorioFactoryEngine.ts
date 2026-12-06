@@ -4286,6 +4286,11 @@ export class CapytorioFactoryEngine {
     this.craftingQueue.length = 0;
     this.entitySettingsClipboard = null;
     this.altModeEnabled = true;
+    this.heroWeaponLoadout.slots[0] = { weaponId: 'pistol', ammoId: 'firearm_magazine' };
+    this.heroWeaponLoadout.slots[1] = { weaponId: null, ammoId: null };
+    this.heroWeaponLoadout.slots[2] = { weaponId: null, ammoId: null };
+    this.heroWeaponLoadout.activeSlotIndex = 0;
+    this.heroWeaponCooldownSec = 0;
     this.topologyRevision++;
     for (const k of Object.keys(this.pocketItems) as CapytorioItemId[]) {
       delete this.pocketItems[k];
@@ -7904,6 +7909,17 @@ export class CapytorioFactoryEngine {
     targetLx: number,
     targetLz: number
   ): { ok: boolean; message: string } {
+    const pool = this.sausageDogSystem?.getCombatPool?.() ?? null;
+    if (
+      (capsuleId === 'defender_capsule' || capsuleId === 'destroyer_capsule') &&
+      pool &&
+      pool.getFollowerDroneCount() >= pool.getFollowerRobotCap()
+    ) {
+      return {
+        ok: false,
+        message: `Follower drone cap (${pool.getFollowerRobotCap()}) reached`,
+      };
+    }
     if (!this.freeBuildMode && this.getPocketItemCount(capsuleId) < 1) {
       return { ok: false, message: `Need ${capsuleId.replace(/_/g, ' ')} in pocket` };
     }
@@ -7918,7 +7934,6 @@ export class CapytorioFactoryEngine {
       this.consumePocketItem(capsuleId, 1);
     }
 
-    const pool = this.sausageDogSystem?.getCombatPool?.() ?? null;
     if (pool) {
       pool.spawnProjectile(capsuleId, this.heroLx, this.heroLz, clampedLx, clampedLz, 35);
     } else if (capsuleId === 'grenade' || capsuleId === 'cluster_grenade') {
@@ -19164,6 +19179,7 @@ export class CapytorioFactoryEngine {
   public hydrate(raw: CapytorioSerializedState): void {
     this.applySurfaceContextFromSerialized(raw);
     this.sausageDogSystem?.reset();
+    this.heroWeaponCooldownSec = 0;
     this.occupancyGridByNum.clear();
     this.beltLinesTopoRev = -1;
     this.spilledSpatialGridDirty = true;

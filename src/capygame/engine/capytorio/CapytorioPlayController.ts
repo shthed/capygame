@@ -2370,6 +2370,20 @@ export class CapytorioPlayController {
       tool === 'railgun'
     ) {
       const eng = this.host.capytorioEngine;
+      const slots = eng.heroWeaponLoadout.slots;
+      const alreadyEquipped =
+        slots[0].weaponId === tool || slots[1].weaponId === tool || slots[2].weaponId === tool;
+      if (
+        !eng.freeBuildMode &&
+        tool !== 'pistol' &&
+        eng.getPocketItemCount(tool) < 1 &&
+        !alreadyEquipped
+      ) {
+        return {
+          ok: false,
+          message: `Craft ${tool.replace(/_/g, ' ')} first`,
+        };
+      }
       eng.setHeroRuntimeState(this.host.heroLocalPos.x, this.host.heroLocalPos.z);
       const activeIdx = eng.heroWeaponLoadout.activeSlotIndex;
       eng.setHeroWeaponSlot(activeIdx, tool);
