@@ -382,6 +382,21 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     return state;
   }
 
+  public applyStatusToLavaDog(
+    dogId: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): boolean {
+    const dog = this.lavaDogs.get(dogId);
+    if (!dog) return false;
+    const st = dog.state;
+    if (slowdownSec > 0) st.slowdownSec = Math.max(st.slowdownSec ?? 0, slowdownSec);
+    if (stunSec > 0) st.stunSec = Math.max(st.stunSec ?? 0, stunSec);
+    if (repelSec > 0) st.repelSec = Math.max(st.repelSec ?? 0, repelSec);
+    return true;
+  }
+
   public damageLavaDog(
     engine: CapytorioFactoryEngine,
     dogId: number,
@@ -725,13 +740,34 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
         if ((st.electricSlowSec ?? 0) > 0) {
           st.electricSlowSec = Math.max(0, (st.electricSlowSec ?? 0) - safeDt);
         }
-        const electricSlowMult = (st.electricSlowSec ?? 0) > 0 ? 0.5 : 1.0;
-        dog.patrolAngleRad = (dog.patrolAngleRad + safeDt * 0.22 * electricSlowMult) % (Math.PI * 2);
-        const dx = targetLx - st.lx;
-        const dz = targetLz - st.lz;
+        if ((st.slowdownSec ?? 0) > 0) {
+          st.slowdownSec = Math.max(0, (st.slowdownSec ?? 0) - safeDt);
+        }
+        if ((st.stunSec ?? 0) > 0) {
+          st.stunSec = Math.max(0, (st.stunSec ?? 0) - safeDt);
+        }
+        if ((st.repelSec ?? 0) > 0) {
+          st.repelSec = Math.max(0, (st.repelSec ?? 0) - safeDt);
+        }
+        const statusSpeedMult =
+          (st.stunSec ?? 0) > 0
+            ? 0.0
+            : (st.slowdownSec ?? 0) > 0
+              ? 0.25
+              : (st.electricSlowSec ?? 0) > 0
+                ? 0.5
+                : 1.0;
+        dog.patrolAngleRad = (dog.patrolAngleRad + safeDt * 0.22 * statusSpeedMult) % (Math.PI * 2);
+        let dx = targetLx - st.lx;
+        let dz = targetLz - st.lz;
+        if ((st.repelSec ?? 0) > 0) {
+          // Citrus repellent gently steers the Lava Dog away from the hero/factory
+          dx = st.lx - heroGx * CAPYTORIO_TILE_SIZE;
+          dz = st.lz - heroGz * CAPYTORIO_TILE_SIZE;
+        }
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.2) {
-          const stepM = Math.min(dist, VULCANUS_LAVA_DOG_MOVE_SPEED * electricSlowMult * safeDt);
+        if (dist > 0.2 && statusSpeedMult > 0) {
+          const stepM = Math.min(dist, VULCANUS_LAVA_DOG_MOVE_SPEED * statusSpeedMult * safeDt);
           st.lx += (dx / dist) * stepM;
           st.lz += (dz / dist) * stepM;
           st.yaw = Math.atan2(dx, dz);

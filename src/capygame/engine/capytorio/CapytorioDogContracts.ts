@@ -79,6 +79,9 @@ export interface CapytorioSausageDogState {
   retreatTimerSec?: number;
   kennelEntryProgress?: number;
   electricSlowSec?: number;
+  slowdownSec?: number;
+  stunSec?: number;
+  repelSec?: number;
   walkDir?: 1 | -1;
 }
 
@@ -356,6 +359,165 @@ export interface CapytorioSausageDogSystemHandle {
   reset(): void;
   dispose?(): void;
   getSnapshot(): CapytorioSausageDogSnapshot;
+  getCombatPool?(): CapytorioCombatProjectilePoolHandle;
+  applyDogStatus?(dogId: number, slowdownSec: number, stunSec: number, repelSec: number): boolean;
+}
+
+export type CapytorioHandheldWeaponId =
+  | 'pistol'
+  | 'submachine_gun'
+  | 'shotgun'
+  | 'combat_shotgun'
+  | 'flamethrower'
+  | 'rocket_launcher'
+  | 'teslagun'
+  | 'railgun';
+
+export type CapytorioCombatCapsuleId =
+  | 'grenade'
+  | 'cluster_grenade'
+  | 'poison_capsule'
+  | 'slowdown_capsule'
+  | 'defender_capsule'
+  | 'distractor_capsule'
+  | 'destroyer_capsule';
+
+export interface CapytorioHeroWeaponSlot {
+  weaponId: CapytorioHandheldWeaponId | null;
+  ammoId: CapytorioItemId | null;
+}
+
+export interface CapytorioHeroWeaponLoadoutState {
+  slots: [CapytorioHeroWeaponSlot, CapytorioHeroWeaponSlot, CapytorioHeroWeaponSlot];
+  activeSlotIndex: 0 | 1 | 2;
+}
+
+export type CapytorioCombatProjectileKind =
+  | 'grenade'
+  | 'cluster_grenade'
+  | 'cluster_sub'
+  | 'poison_capsule'
+  | 'slowdown_capsule'
+  | 'rocket'
+  | 'explosive_rocket'
+  | 'atomic_bomb'
+  | 'defender_capsule'
+  | 'distractor_capsule'
+  | 'destroyer_capsule';
+
+export type CapytorioCombatCloudKind = 'citrus_repellent' | 'slowdown_mist';
+
+export type CapytorioEscortDroneKind = 'defender' | 'distractor' | 'destroyer';
+
+export interface CapytorioCombatDogTargetOut {
+  dogId: number;
+  lx: number;
+  lz: number;
+  distMeters: number;
+}
+
+export interface CapytorioCombatPoolStepContext {
+  heroLx: number;
+  heroLz: number;
+  findNearestDog(
+    lx: number,
+    lz: number,
+    maxRangeMeters: number,
+    out: CapytorioCombatDogTargetOut
+  ): CapytorioCombatDogTargetOut | null;
+  applyDamageToDog(
+    dogId: number,
+    hintLx: number,
+    hintLz: number,
+    rawDamage: number,
+    damageType: CapytorioDamageType
+  ): boolean;
+  applyRadialBurst(
+    centerLx: number,
+    centerLz: number,
+    radiusMeters: number,
+    rawDamage: number,
+    damageType: CapytorioDamageType
+  ): number;
+  applyRadialStatus(
+    centerLx: number,
+    centerLz: number,
+    radiusMeters: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): number;
+  triggerAtomicMegaBoop(targetLx: number, targetLz: number): void;
+  clearTreesInRadius(centerLx: number, centerLz: number, radiusTiles: number): number;
+  recordVfx(
+    kind: CapytorioDogVfxKind,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    durationSec: number,
+    colorHex: number,
+    scale?: number
+  ): void;
+  onSound?: (kind: 'gun' | 'laser' | 'explosion' | 'capsule', lx: number, lz: number) => void;
+}
+
+export interface CapytorioCombatPoolRenderView {
+  readonly projActive: Uint8Array;
+  readonly projKind: Uint8Array;
+  readonly projX: Float32Array;
+  readonly projY: Float32Array;
+  readonly projZ: Float32Array;
+  readonly cloudActive: Uint8Array;
+  readonly cloudKind: Uint8Array;
+  readonly cloudX: Float32Array;
+  readonly cloudZ: Float32Array;
+  readonly cloudRadius: Float32Array;
+  readonly cloudAge: Float32Array;
+  readonly cloudDuration: Float32Array;
+  readonly droneActive: Uint8Array;
+  readonly droneKind: Uint8Array;
+  readonly droneX: Float32Array;
+  readonly droneY: Float32Array;
+  readonly droneZ: Float32Array;
+  readonly droneYaw: Float32Array;
+}
+
+export interface CapytorioCombatProjectilePoolHandle {
+  setFollowerRobotCap(cap: number): void;
+  getFollowerRobotCap(): number;
+  getActiveProjectileCount(): number;
+  getActiveCloudCount(): number;
+  getActiveDroneCount(): number;
+  getFollowerDroneCount(): number;
+  getRenderView(): CapytorioCombatPoolRenderView;
+  spawnProjectile(
+    kind: CapytorioCombatProjectileKind,
+    startX: number,
+    startZ: number,
+    targetX: number,
+    targetZ: number,
+    damage?: number,
+    durationSec?: number
+  ): boolean;
+  spawnCloud(
+    kind: CapytorioCombatCloudKind,
+    centerX: number,
+    centerZ: number,
+    radiusMeters?: number,
+    durationSec?: number
+  ): boolean;
+  spawnEscortDroneBatch(
+    kind: CapytorioEscortDroneKind,
+    anchorX: number,
+    anchorZ: number,
+    heroX: number,
+    heroZ: number
+  ): number;
+  step(dt: number, ctx: CapytorioCombatPoolStepContext): void;
+  reset(): void;
 }
 
 export interface CapytorioSausageDogRendererHandle {

@@ -7,6 +7,7 @@ import {
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_TILE_SIZE,
   RECIPE_BY_ID,
+  getCapytorioItemMeta,
   type CapytorioItemId,
 } from '../CapytorioData';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
@@ -26,6 +27,14 @@ import {
   getExtendedAmmoProfile,
 } from './CapytorioTurretCombatMath';
 import { CapytorioSausageDogSystem } from './CapytorioSausageDogSystem';
+import { CapytorioSausageDogRenderer } from './CapytorioSausageDogRenderer';
+import {
+  COMBAT_CAPSULE_IDS,
+  DEFAULT_FOLLOWER_ROBOT_CAP,
+  HANDHELD_WEAPON_IDS,
+  HANDHELD_WEAPON_SPECS,
+} from './CapytorioCombatProjectilePool';
+import { resolveWubeFactorioDataUrl } from './FactorioDataSourceIndex';
 import { CapytorioFulgoraKernel } from './planets/fulgora/CapytorioFulgoraKernel';
 import { CapytorioVulcanusKernel } from './planets/vulcanus/CapytorioVulcanusKernel';
 import { CapytorioGlebaKernel } from './planets/gleba/CapytorioGlebaKernel';
@@ -454,3 +463,237 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   const fit = findFirstFitInRectGrid(5, 5, [], 'fission_reactor_equipment');
   assert.deepEqual(fit, { x: 0, y: 0 });
 });
+
+test('PR 3B catalog parity: all 8 handheld weapons, 7 throwable capsules, 12 new recipes, 2.1.26 source links, and Citrus repellent label', () => {
+  assert.equal(HANDHELD_WEAPON_IDS.length, 8);
+  assert.equal(COMBAT_CAPSULE_IDS.length, 7);
+
+  for (const weaponId of HANDHELD_WEAPON_IDS) {
+    assert.ok(HANDHELD_WEAPON_SPECS[weaponId], `Missing handheld weapon spec for ${weaponId}`);
+    assert.ok(RECIPE_BY_ID.get(weaponId), `Missing live recipe for ${weaponId}`);
+    assert.equal(CAPYTORIO_ITEM_STACK_SIZES[weaponId], 5, `${weaponId} stack size must be 5`);
+    assert.ok(resolveWubeFactorioDataUrl(weaponId), `Missing 2.1.26 source link for ${weaponId}`);
+  }
+  for (const capsuleId of COMBAT_CAPSULE_IDS) {
+    assert.ok(RECIPE_BY_ID.get(capsuleId), `Missing live recipe for ${capsuleId}`);
+    assert.equal(CAPYTORIO_ITEM_STACK_SIZES[capsuleId], 100, `${capsuleId} stack size must be 100`);
+    assert.ok(resolveWubeFactorioDataUrl(capsuleId), `Missing 2.1.26 source link for ${capsuleId}`);
+  }
+
+  // Non-lethal re-theme: canonical Factorio slug poison_capsule renders as Citrus repellent capsule
+  const citrusMeta = getCapytorioItemMeta('poison_capsule');
+  assert.equal(citrusMeta.name, 'Citrus repellent capsule');
+});
+
+test('PR 3B all 8 handheld weapons, 3-slot loadout cycling, v7 persistence, and melee Boop fallback', () => {
+  const engine = new CapytorioFactoryEngine();
+  const dogs = new CapytorioSausageDogSystem();
+  engine.attachSausageDogModule(dogs);
+
+  // Verify default starter pistol in slot 0 and 3-slot cycling
+  assert.equal(engine.heroWeaponLoadout.slots[0].weaponId, 'pistol');
+  assert.equal(engine.heroWeaponLoadout.activeSlotIndex, 0);
+
+  engine.setHeroWeaponSlot(1, 'combat_shotgun', 'piercing_shotgun_shell');
+  engine.setHeroWeaponSlot(2, 'railgun', 'railgun_ammo');
+  assert.equal(engine.cycleHeroWeaponSlot(), 1);
+  assert.equal(engine.cycleHeroWeaponSlot(), 2);
+  assert.equal(engine.cycleHeroWeaponSlot(), 0);
+
+  // Verify v7 serialization round-trip preserves 3-slot loadout and active slot
+  engine.selectHeroWeaponSlot(2);
+  const saved = engine.serialize();
+  assert.equal(saved.version, 7);
+  assert.equal(saved.heroWeaponLoadout?.activeSlotIndex, 2);
+  assert.equal(saved.heroWeaponLoadout?.slots[1].weaponId, 'combat_shotgun');
+  assert.equal(saved.heroWeaponLoadout?.slots[2].weaponId, 'railgun');
+
+  const reloaded = new CapytorioFactoryEngine();
+  reloaded.hydrate(saved);
+  assert.equal(reloaded.heroWeaponLoadout.activeSlotIndex, 2);
+  assert.equal(reloaded.heroWeaponLoadout.slots[1].weaponId, 'combat_shotgun');
+  assert.equal(reloaded.heroWeaponLoadout.slots[2].weaponId, 'railgun');
+
+  // Spawn a raiding Sausage Dog near hero (0, 0) and fire all 8 handheld weapons non-lethally
+  engine.freeBuildMode = true;
+  engine.spawnTestSausageDogRaid();
+  const targetDog = dogs.getActiveDogs()[0];
+  assert.ok(targetDog);
+  targetDog.lx = 8.0;
+  targetDog.lz = 0;
+  targetDog.bodySegments = 6;
+  targetDog.state = 'raiding';
+
+  for (const weaponId of HANDHELD_WEAPON_IDS) {
+    engine.setHeroWeaponSlot(0, weaponId);
+    engine.selectHeroWeaponSlot(0);
+    // Clear cooldown via step
+    for (let s = 0; s < 10; s++) engine.step(0.2);
+    targetDog.lx = 8.0;
+    targetDog.lz = 0;
+    targetDog.state = 'raiding';
+    targetDog.bodySegments = Math.max(4, targetDog.bodySegments);
+    const res = engine.fireHeroActiveWeapon(8.0, 0);
+    assert.equal(res.ok, true, `${weaponId} should fire cleanly`);
+    assert.equal(res.fired, true, `${weaponId} should report fired=true`);
+    assert.equal(res.weaponId, weaponId);
+    assert.ok(res.ammoUsed, `${weaponId} should resolve compatible ammo`);
+  }
+
+  // Test ballistic rocket_launcher with atomic_bomb triggers non-lethal mega-boop on impact
+  engine.setHeroWeaponSlot(0, 'rocket_launcher', 'atomic_bomb');
+  for (let s = 0; s < 16; s++) engine.step(0.1);
+  targetDog.lx = 10.0;
+  targetDog.lz = 0;
+  targetDog.state = 'raiding';
+  const nukeShot = engine.fireHeroActiveWeapon(10.0, 0);
+  assert.equal(nukeShot.ok, true);
+  assert.equal(nukeShot.ammoUsed, 'atomic_bomb');
+  assert.ok(dogs.getCombatPool().getActiveProjectileCount() >= 1, 'Atomic bomb should fly ballistically in combat pool');
+  for (let s = 0; s < 15; s++) engine.step(0.1);
+  assert.equal(dogs.getCombatPool().getActiveProjectileCount(), 0, 'Atomic bomb should detonate on arrival');
+
+  // Out of ammo near dog gracefully falls back to melee Boop
+  engine.freeBuildMode = false;
+  engine.setHeroWeaponSlot(0, 'pistol', 'firearm_magazine');
+  for (let s = 0; s < 12; s++) engine.step(0.1);
+  const boopDog = dogs.getActiveDogs()[0];
+  assert.ok(boopDog, 'Sausage dog should remain non-lethally active after mega-boop');
+  boopDog.lx = 2.0;
+  boopDog.lz = 0;
+  boopDog.state = 'raiding';
+  const fallbackRes = engine.fireHeroActiveWeapon();
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.fellBackToBoop, true, 'Out-of-ammo weapon fire near dog should fall back to melee Boop');
+});
+
+test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds across planets, and escort drone cap', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  const dogs = new CapytorioSausageDogSystem();
+  const vulcanus = new CapytorioVulcanusKernel();
+  const gleba = new CapytorioGlebaKernel();
+  engine.attachSausageDogModule(dogs);
+  engine.attachVulcanusModule(vulcanus);
+  engine.attachGlebaModule(gleba);
+
+  const pool = dogs.getCombatPool();
+
+  // Place a factory assembler next to impact to prove zero building damage
+  const asmRes = engine.placeMachine('assembling_machine_1', 3, 0, 0);
+  assert.equal(asmRes.ok, true);
+
+  // Spawn dogs on Nauvis, Vulcanus, and Gleba near (7.5, 0)
+  engine.spawnTestSausageDogRaid();
+  const nauvisDog = dogs.getActiveDogs()[0];
+  nauvisDog.lx = 7.5;
+  nauvisDog.lz = 0;
+  nauvisDog.state = 'raiding';
+  const lavaDog = vulcanus.spawnTestLavaMegaDog(engine, 3, 0);
+  lavaDog.lx = 7.5;
+  lavaDog.lz = 0;
+  const marshHound = gleba.spawnTestMarshHound(engine, 3, 0);
+  marshHound.lx = 7.5;
+  marshHound.lz = 0;
+
+  // 1. Cluster grenade spawns 7 radial sub-bursts on primary detonation
+  const clusterRes = engine.throwCombatCapsule('cluster_grenade', 7.5, 0);
+  assert.equal(clusterRes.ok, true);
+  assert.equal(pool.getActiveProjectileCount(), 1);
+  let sawSubBursts = false;
+  for (let i = 0; i < 12; i++) {
+    engine.step(0.08);
+    if (pool.getActiveProjectileCount() >= 5) {
+      sawSubBursts = true;
+    }
+  }
+  assert.equal(sawSubBursts, true, 'cluster_grenade must spawn 7 radial sub-burst projectiles on impact');
+  assert.ok(engine.getMachineAt(3, 0), 'Cluster grenade must never damage factory buildings');
+
+  // 2. Slowdown capsule creates lingering cloud and applies 30s slowdownSec sticker across Nauvis/Vulcanus/Gleba
+  const slowRes = engine.throwCombatCapsule('slowdown_capsule', 7.5, 0);
+  assert.equal(slowRes.ok, true);
+  for (let i = 0; i < 10; i++) engine.step(0.1);
+  assert.ok(pool.getActiveCloudCount() >= 1, 'slowdown_capsule should spawn lingering slowdown_mist cloud');
+  assert.ok((nauvisDog.slowdownSec ?? 0) > 5, 'Nauvis Sausage Dog should receive slowdownSec sticker');
+  assert.ok((lavaDog.slowdownSec ?? 0) > 5, 'Vulcanus Lava Dog should receive slowdownSec sticker');
+  assert.ok((marshHound.slowdownSec ?? 0) > 5, 'Gleba Marsh Hound should receive slowdownSec sticker');
+
+  // 3. Poison capsule (Citrus Repellent) creates lingering cloud and steers raiding dogs into retreat
+  nauvisDog.state = 'raiding';
+  nauvisDog.lx = 7.5;
+  nauvisDog.lz = 0;
+  const citrusRes = engine.throwCombatCapsule('poison_capsule', 7.5, 0);
+  assert.equal(citrusRes.ok, true);
+  assert.match(citrusRes.message, /Citrus repellent/i);
+  for (let i = 0; i < 10; i++) engine.step(0.1);
+  assert.ok((nauvisDog.repelSec ?? 0) > 0, 'Citrus repellent should apply repelSec sticker');
+  assert.equal(nauvisDog.state, 'retreating', 'Citrus repellent should gently steer raiding dog into retreat');
+  assert.ok(engine.getMachineAt(3, 0), 'Citrus repellent must preserve 100% of factory buildings');
+
+  // 4. Escort drones: Defender (1), Distractor (3 stationary), Destroyer (5 orbiters) + followerRobotCap
+  engine.throwCombatCapsule('defender_capsule', 4, 0);
+  engine.throwCombatCapsule('distractor_capsule', 6, 0);
+  engine.throwCombatCapsule('destroyer_capsule', 4, 2);
+  for (let i = 0; i < 10; i++) engine.step(0.1);
+  assert.equal(pool.getFollowerDroneCount(), 6, '1 Defender + 5 Destroyers = 6 follower drones');
+  assert.equal(pool.getActiveDroneCount(), 9, '6 followers + 3 stationary Distractors = 9 active drones');
+
+  // Verify followerRobotCap (default 15) blocks over-spawning followers while preserving pocket capsules
+  for (let k = 0; k < 5; k++) {
+    engine.throwCombatCapsule('destroyer_capsule', 4, 0);
+  }
+  for (let i = 0; i < 10; i++) engine.step(0.1);
+  assert.equal(
+    pool.getFollowerDroneCount(),
+    DEFAULT_FOLLOWER_ROBOT_CAP,
+    `Follower escort drones must be capped at ${DEFAULT_FOLLOWER_ROBOT_CAP}`
+  );
+  engine.freeBuildMode = false;
+  engine.addPocketItem('defender_capsule', 2);
+  const cappedThrow = engine.throwCombatCapsule('defender_capsule', 4, 0);
+  assert.equal(cappedThrow.ok, false, 'Follower capsule throw at cap should reject cleanly');
+  assert.equal(
+    engine.getPocketItemCount('defender_capsule'),
+    2,
+    'Rejected follower capsule throw at cap must not consume pocket capsules'
+  );
+  assert.ok(
+    (engine.getUiSnapshot().activeEscortDroneCount ?? 0) >= DEFAULT_FOLLOWER_ROBOT_CAP,
+    'UI snapshot should report activeEscortDroneCount'
+  );
+
+  // Verify resetToBlankStarterField resets heroWeaponLoadout back to default starter pistol
+  engine.setHeroWeaponSlot(1, 'railgun', 'railgun_ammo');
+  engine.selectHeroWeaponSlot(1);
+  engine.resetToBlankStarterField();
+  assert.equal(engine.heroWeaponLoadout.activeSlotIndex, 0);
+  assert.equal(engine.heroWeaponLoadout.slots[0].weaponId, 'pistol');
+  assert.equal(engine.heroWeaponLoadout.slots[1].weaponId, null);
+});
+
+test('PR 3B CapytorioSausageDogRenderer syncs pooled projectiles, clouds, and escort drones and disposes cleanly', () => {
+  const dogs = new CapytorioSausageDogSystem();
+  const pool = dogs.getCombatPool();
+  pool.spawnProjectile('grenade', 0, 0, 10, 0, 35);
+  pool.spawnCloud('slowdown_mist', 6, 0, 9.0, 30.0);
+  pool.spawnEscortDroneBatch('destroyer', 4, 0, 0, 0);
+
+  const renderer = new CapytorioSausageDogRenderer();
+  const dummyWriter = {
+    pushItemInstance: () => {},
+  };
+  renderer.sync(dogs, dummyWriter, 1200, 0, 0.016, 1.0, true, 50);
+
+  const projMesh = renderer.root.getObjectByName('CombatProjectiles') as THREE.InstancedMesh | undefined;
+  const cloudMesh = renderer.root.getObjectByName('CombatStatusClouds') as THREE.InstancedMesh | undefined;
+  const droneMesh = renderer.root.getObjectByName('CombatEscortDrones') as THREE.InstancedMesh | undefined;
+  assert.ok(projMesh && projMesh.count === 1, 'CombatProjectiles mesh should render 1 active projectile');
+  assert.ok(cloudMesh && cloudMesh.count === 1, 'CombatStatusClouds mesh should render 1 active cloud');
+  assert.ok(droneMesh && droneMesh.count === 5, 'CombatEscortDrones mesh should render 5 Destroyer drones');
+
+  // Verify clean disposal
+  renderer.dispose();
+  assert.equal(renderer.root.children.length, 0, 'dispose() must clear all children from renderer.root');
+});
+

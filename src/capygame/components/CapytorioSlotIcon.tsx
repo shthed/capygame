@@ -776,6 +776,92 @@ export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
           </svg>
         );
       }
+      case 'pistol':
+      case 'submachine_gun': {
+        const isSmg = itemId === 'submachine_gun';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d={isSmg ? 'M4 8.5H19V11.5H14.5V14.5H12V11.5H9.5L8.2 17.5H5.5L6.5 11.5H4V8.5Z' : 'M5.5 8.5H17.5V11.5H11.5L10.2 17.5H7.2L8.4 11.5H5.5V8.5Z'} fill={isSmg ? '#64748b' : '#94a3b8'} stroke="#111317" strokeWidth="1.35" strokeLinejoin="round" />
+            <rect x="13" y="11.5" width={isSmg ? '2.4' : '1.4'} height={isSmg ? '5.2' : '2.2'} rx="0.6" fill="#334155" stroke="#111317" strokeWidth="1" />
+            <path d="M7.5 10H16" stroke="#e2e8f0" strokeWidth="1.1" strokeLinecap="round" opacity="0.55" />
+          </svg>
+        );
+      }
+      case 'shotgun':
+      case 'combat_shotgun': {
+        const isCombat = itemId === 'combat_shotgun';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M3.5 13.5L7 10.5H19.5V12.8H11L9.5 14.2L6 16.8L3.5 13.5Z" fill={isCombat ? '#475569' : '#92400e'} stroke="#111317" strokeWidth="1.35" strokeLinejoin="round" />
+            <rect x="11" y="9" width="8.5" height="2.2" rx="0.6" fill={isCombat ? '#cbd5e1' : '#94a3b8'} stroke="#111317" strokeWidth="1.1" />
+            <rect x="12" y="12" width="4.5" height="1.8" rx="0.5" fill={isCombat ? '#f97316' : '#b45309'} stroke="#111317" strokeWidth="1" />
+          </svg>
+        );
+      }
+      case 'flamethrower':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4" y="9.5" width="12.5" height="4.2" rx="1.2" fill="#b45309" stroke="#111317" strokeWidth="1.35" />
+            <rect x="5.5" y="13.5" width="5.5" height="4.5" rx="1.4" fill="#ea580c" stroke="#111317" strokeWidth="1.2" />
+            <path d="M16.5 11.6H19.2" stroke="#94a3b8" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M19 8.5C20.5 10.2 20.5 12.8 18.8 14.2C18.2 12.6 18.2 10.5 19 8.5Z" fill="#fde047" stroke="#f97316" strokeWidth="0.9" />
+          </svg>
+        );
+      case 'rocket_launcher':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M4.5 14.5L15 5.5L18.5 9L8 18L4.5 14.5Z" fill="#4d7c0f" stroke="#111317" strokeWidth="1.4" strokeLinejoin="round" />
+            <path d="M15.5 5L19.5 4.5L19 8.5" fill="#ef4444" stroke="#111317" strokeWidth="1.2" strokeLinejoin="round" />
+            <rect x="9.5" y="12.5" width="3" height="4.8" rx="0.7" fill="#334155" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'teslagun':
+      case 'railgun': {
+        const isRail = itemId === 'railgun';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M4 10H19.5V13.8H11.5L9.5 17.5H6.5L8 13.8H4V10Z" fill={isRail ? '#1e3a8a' : '#0f766e'} stroke="#111317" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M7 11.9H19" stroke={isRail ? '#93c5fd' : '#5eead4'} strokeWidth="1.7" strokeLinecap="round" />
+            <path d={isRail ? 'M14 7.5V16M17 7.5V16' : 'M13.5 7.5L11.5 11.5H14L12.5 15.8'} stroke={isRail ? '#38bdf8' : '#fef08a'} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        );
+      }
+      case 'cluster_grenade':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <circle cx="9" cy="14" r="4.2" fill="#dc2626" stroke="#111317" strokeWidth="1.3" />
+            <circle cx="15" cy="14" r="4.2" fill="#ea580c" stroke="#111317" strokeWidth="1.3" />
+            <circle cx="12" cy="10.2" r="4.2" fill="#ef4444" stroke="#111317" strokeWidth="1.3" />
+            <rect x="10.3" y="4.2" width="3.4" height="2.2" rx="0.5" fill="#cbd5e1" stroke="#111317" strokeWidth="1" />
+          </svg>
+        );
+      case 'poison_capsule':
+      case 'slowdown_capsule': {
+        const isSlow = itemId === 'slowdown_capsule';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="6.5" y="4.8" width="11" height="14.4" rx="5.5" fill={isSlow ? '#0284c7' : '#84cc16'} stroke="#111317" strokeWidth="1.4" />
+            <path d="M6.5 12H17.5" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="9" r="2.1" fill={isSlow ? '#bae6fd' : '#fef08a'} />
+            <circle cx="12" cy="15.2" r="1.6" fill={isSlow ? '#e0f2fe' : '#ecfccb'} />
+          </svg>
+        );
+      }
+      case 'defender_capsule':
+      case 'distractor_capsule':
+      case 'destroyer_capsule': {
+        const ringColor =
+          itemId === 'destroyer_capsule' ? '#38bdf8' : itemId === 'distractor_capsule' ? '#f59e0b' : '#22c55e';
+        const bodyColor =
+          itemId === 'destroyer_capsule' ? '#1e3a8a' : itemId === 'distractor_capsule' ? '#92400e' : '#166534';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <circle cx="12" cy="12" r="6.8" fill={bodyColor} stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="3.4" fill={ringColor} stroke="#111317" strokeWidth="1.2" />
+            <path d="M12 3.5V6.2M12 17.8V20.5M3.5 12H6.2M17.8 12H20.5" stroke={ringColor} strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        );
+      }
       default:
         break;
     }

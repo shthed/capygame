@@ -193,9 +193,14 @@ import type {
   CapytorioVehiclesSerializedData,
 } from './capytorio/CapytorioRailContracts';
 import type {
+  CapytorioCombatCapsuleId,
+  CapytorioCombatDogTargetOut,
+  CapytorioCombatPoolStepContext,
   CapytorioDogBeltTarget,
   CapytorioDogBoopResult,
   CapytorioDogStepContext,
+  CapytorioHandheldWeaponId,
+  CapytorioHeroWeaponLoadoutState,
   CapytorioSausageDogKennelState,
   CapytorioSausageDogSnapshot,
   CapytorioSausageDogSystemHandle,
@@ -825,6 +830,7 @@ export interface CapytorioSerializedState {
   }>;
   circuitWires?: CircuitWireLink[];
   equipmentGrid?: PersonalEquipmentGridState;
+  heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
   spilledItems?: Array<{
     item: CapytorioItemId;
     lx: number;
@@ -1347,6 +1353,10 @@ export interface CapytorioUiSnapshot {
   embarkedTrainSteerBias: -1 | 0 | 1;
   embarkedTrainHasUpcomingJunction: boolean;
   nearestBoopDog: { dogId: number; distTiles: number; lx: number; lz: number } | null;
+  heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
+  heroActiveWeaponAmmoCount?: number;
+  activeEscortDroneCount?: number;
+  activeCombatCloudCount?: number;
   allTrainStops: ReadonlyArray<{ id: number; name: string; trainLimit: number }>;
 }
 
@@ -1810,6 +1820,15 @@ export class CapytorioFactoryEngine {
   private personalLaserTimerSec = 0;
   private dischargeDefenseCooldownSec = 0;
   private landMineScanTimerSec = 0;
+  public readonly heroWeaponLoadout: CapytorioHeroWeaponLoadoutState = {
+    slots: [
+      { weaponId: 'pistol', ammoId: 'firearm_magazine' },
+      { weaponId: null, ammoId: null },
+      { weaponId: null, ammoId: null },
+    ],
+    activeSlotIndex: 0,
+  };
+  private heroWeaponCooldownSec = 0;
   private readonly equipmentFitScratch = { x: 0, y: 0 };
   private readonly anyPlanetDogTargetScratch: {
     planet: 'nauvis' | 'vulcanus' | 'gleba';
@@ -1820,6 +1839,63 @@ export class CapytorioFactoryEngine {
   } = { planet: 'nauvis', dogId: -1, lx: 0, lz: 0, distMeters: 0 };
   private readonly radialSplashIdsScratch: number[] = [];
   private readonly triggeredLandMineTilesScratch: number[] = [];
+  private readonly combatPoolStepCtx: CapytorioCombatPoolStepContext = {
+    heroLx: 0,
+    heroLz: 0,
+    findNearestDog: (
+      lx: number,
+      lz: number,
+      maxRangeMeters: number,
+      out: CapytorioCombatDogTargetOut
+    ): CapytorioCombatDogTargetOut | null => {
+      const hit = this.findNearestAnyPlanetDog(lx, lz, maxRangeMeters);
+      if (!hit) return null;
+      out.dogId = hit.dogId;
+      out.lx = hit.lx;
+      out.lz = hit.lz;
+      out.distMeters = hit.distMeters;
+      return out;
+    },
+    applyDamageToDog: (dogId, hintLx, hintLz, rawDamage, damageType) =>
+      this.applyUnifiedDamageToDogById(dogId, hintLx, hintLz, rawDamage, damageType),
+    applyRadialBurst: (centerLx, centerLz, radiusMeters, rawDamage, damageType) =>
+      this.applyRadialNonLethalBurst(centerLx, centerLz, radiusMeters, rawDamage, damageType, null),
+    applyRadialStatus: (centerLx, centerLz, radiusMeters, slowdownSec, stunSec, repelSec) =>
+      this.applyRadialStatusAcrossActivePlanets(
+        centerLx,
+        centerLz,
+        radiusMeters,
+        slowdownSec,
+        stunSec,
+        repelSec
+      ),
+    triggerAtomicMegaBoop: (targetLx, targetLz) => {
+      this.triggerAtomicMegaBoop(targetLx, targetLz);
+    },
+    clearTreesInRadius: (centerLx, centerLz, radiusTiles) =>
+      this.clearTreesInRadiusForCombat(centerLx, centerLz, radiusTiles),
+    recordVfx: (kind, x0, y0, z0, x1, y1, z1, durationSec, colorHex, scale) => {
+      this.sausageDogSystem?.recordTurretVfx(
+        kind,
+        x0,
+        y0,
+        z0,
+        x1,
+        y1,
+        z1,
+        durationSec,
+        colorHex,
+        scale
+      );
+    },
+    onSound: (kind, lx, lz) => {
+      this.activeStepCallbacks?.onTurretFire?.(
+        kind === 'laser' ? 'laser' : kind === 'explosion' ? 'explosion' : 'physical',
+        lx,
+        lz
+      );
+    },
+  };
   private readonly drawHeatForExchangerFn = (machineId: number, requestedMj: number): number =>
     this.heatNetwork.drawHeatForExchanger(machineId, requestedMj);
   private readonly botStepCallbacks: BotNetworkCallbacks = {
@@ -2536,6 +2612,7 @@ export class CapytorioFactoryEngine {
       craftingQueue: this.craftingQueue,
       circuitNetwork: this.circuitNetwork,
       equipmentGrid: this.equipmentGrid,
+      heroWeaponLoadout: this.heroWeaponLoadout,
       get recentTools() {
         return self.recentTools;
       },
@@ -4209,6 +4286,11 @@ export class CapytorioFactoryEngine {
     this.craftingQueue.length = 0;
     this.entitySettingsClipboard = null;
     this.altModeEnabled = true;
+    this.heroWeaponLoadout.slots[0] = { weaponId: 'pistol', ammoId: 'firearm_magazine' };
+    this.heroWeaponLoadout.slots[1] = { weaponId: null, ammoId: null };
+    this.heroWeaponLoadout.slots[2] = { weaponId: null, ammoId: null };
+    this.heroWeaponLoadout.activeSlotIndex = 0;
+    this.heroWeaponCooldownSec = 0;
     this.topologyRevision++;
     for (const k of Object.keys(this.pocketItems) as CapytorioItemId[]) {
       delete this.pocketItems[k];
@@ -7577,6 +7659,477 @@ export class CapytorioFactoryEngine {
     }
     this.activeStepCallbacks?.onTurretFire?.('laser', pulseLx, pulseLz);
     return { ok: true, dogsAffected };
+  }
+
+  private clearTreesInRadiusForCombat(centerLx: number, centerLz: number, radiusTiles: number): number {
+    const cgx = Math.round(centerLx / CAPYTORIO_TILE_SIZE);
+    const cgz = Math.round(centerLz / CAPYTORIO_TILE_SIZE);
+    const r = Math.max(1, Math.min(8, Math.round(radiusTiles)));
+    const rSq = r * r;
+    let cleared = 0;
+    for (let dz = -r; dz <= r && cleared < 16; dz++) {
+      for (let dx = -r; dx <= r && cleared < 16; dx++) {
+        if (dx * dx + dz * dz > rSq) continue;
+        const gx = cgx + dx;
+        const gz = cgz + dz;
+        if (this.hasTreeAt(gx, gz) && this.harvestTreeAtForVehicle(gx, gz)) {
+          cleared++;
+        }
+      }
+    }
+    return cleared;
+  }
+
+  private applyRadialStatusAcrossActivePlanets(
+    centerLx: number,
+    centerLz: number,
+    radiusMeters: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): number {
+    const rSq = radiusMeters * radiusMeters;
+    let affected = 0;
+
+    if (this.sausageDogSystem?.applyDogStatus) {
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i];
+        if (d.state === 'sleeping' || d.state === 'underground') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.sausageDogSystem.applyDogStatus(d.id, slowdownSec, stunSec, repelSec);
+          affected++;
+        }
+      }
+    }
+    if (this.vulcanusKernel?.applyStatusToLavaDog) {
+      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+      for (let i = 0; i < lavaDogs.length; i++) {
+        const d = lavaDogs[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.vulcanusKernel.applyStatusToLavaDog(d.id, slowdownSec, stunSec, repelSec);
+          affected++;
+        }
+      }
+    }
+    if (this.glebaKernel?.applyStatusToMarshHound) {
+      const hounds = this.glebaKernel.listActiveMarshHounds();
+      for (let i = 0; i < hounds.length; i++) {
+        const d = hounds[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.glebaKernel.applyStatusToMarshHound(d.id, slowdownSec, stunSec, repelSec);
+          affected++;
+        }
+      }
+    }
+    return affected;
+  }
+
+  private static readonly HERO_WEAPON_TABLE: Readonly<
+    Record<
+      CapytorioHandheldWeaponId,
+      {
+        cd: number;
+        range: number;
+        dmg: number;
+        type: 'physical' | 'fire' | 'electric' | 'explosion';
+        ammo: readonly CapytorioItemId[];
+        splash: number;
+        stun: number;
+        ballistic: boolean;
+        color: number;
+      }
+    >
+  > = {
+    pistol: {
+      cd: 0.25,
+      range: 15,
+      dmg: 12,
+      type: 'physical',
+      ammo: ['uranium_rounds_magazine', 'piercing_rounds_magazine', 'firearm_magazine'],
+      splash: 0,
+      stun: 0,
+      ballistic: false,
+      color: 0xfef08a,
+    },
+    submachine_gun: {
+      cd: 0.1,
+      range: 18,
+      dmg: 14,
+      type: 'physical',
+      ammo: ['uranium_rounds_magazine', 'piercing_rounds_magazine', 'firearm_magazine'],
+      splash: 0,
+      stun: 0,
+      ballistic: false,
+      color: 0xfde047,
+    },
+    shotgun: {
+      cd: 0.65,
+      range: 15,
+      dmg: 60,
+      type: 'physical',
+      ammo: ['piercing_shotgun_shell', 'shotgun_shell'],
+      splash: 3.0,
+      stun: 0,
+      ballistic: false,
+      color: 0xfb923c,
+    },
+    combat_shotgun: {
+      cd: 0.45,
+      range: 16,
+      dmg: 112,
+      type: 'physical',
+      ammo: ['piercing_shotgun_shell', 'shotgun_shell'],
+      splash: 3.6,
+      stun: 0,
+      ballistic: false,
+      color: 0xf97316,
+    },
+    flamethrower: {
+      cd: 0.14,
+      range: 16,
+      dmg: 22,
+      type: 'fire',
+      ammo: ['flamethrower_ammo'],
+      splash: 3.4,
+      stun: 0,
+      ballistic: false,
+      color: 0xf97316,
+    },
+    rocket_launcher: {
+      cd: 0.9,
+      range: 36,
+      dmg: 160,
+      type: 'explosion',
+      ammo: ['atomic_bomb', 'explosive_rocket', 'rocket'],
+      splash: 6.5,
+      stun: 0,
+      ballistic: true,
+      color: 0xef4444,
+    },
+    teslagun: {
+      cd: 0.7,
+      range: 24,
+      dmg: 95,
+      type: 'electric',
+      ammo: ['tesla_ammo'],
+      splash: 6.0,
+      stun: 1.5,
+      ballistic: false,
+      color: 0x38bdf8,
+    },
+    railgun: {
+      cd: 1.4,
+      range: 42,
+      dmg: 320,
+      type: 'physical',
+      ammo: ['railgun_ammo'],
+      splash: 2.5,
+      stun: 0.4,
+      ballistic: false,
+      color: 0x93c5fd,
+    },
+  };
+
+  public selectHeroWeaponSlot(index: 0 | 1 | 2): void {
+    this.heroWeaponLoadout.activeSlotIndex = index;
+  }
+
+  public cycleHeroWeaponSlot(): 0 | 1 | 2 {
+    const start = this.heroWeaponLoadout.activeSlotIndex;
+    for (let step = 1; step <= 3; step++) {
+      const next = ((start + step) % 3) as 0 | 1 | 2;
+      if (this.heroWeaponLoadout.slots[next].weaponId !== null) {
+        this.heroWeaponLoadout.activeSlotIndex = next;
+        return next;
+      }
+    }
+    const fallback = ((start + 1) % 3) as 0 | 1 | 2;
+    this.heroWeaponLoadout.activeSlotIndex = fallback;
+    return fallback;
+  }
+
+  public setHeroWeaponSlot(
+    index: 0 | 1 | 2,
+    weaponId: CapytorioHandheldWeaponId | null,
+    ammoId?: CapytorioItemId | null
+  ): boolean {
+    if (weaponId === null) {
+      this.heroWeaponLoadout.slots[index] = { weaponId: null, ammoId: null };
+      return true;
+    }
+    const spec = CapytorioFactoryEngine.HERO_WEAPON_TABLE[weaponId];
+    if (!spec) return false;
+    let resolvedAmmo: CapytorioItemId | null = null;
+    if (ammoId && spec.ammo.includes(ammoId)) {
+      resolvedAmmo = ammoId;
+    } else {
+      for (let i = 0; i < spec.ammo.length; i++) {
+        if (this.getPocketItemCount(spec.ammo[i]) > 0) {
+          resolvedAmmo = spec.ammo[i];
+          break;
+        }
+      }
+      if (!resolvedAmmo) {
+        resolvedAmmo = spec.ammo[spec.ammo.length - 1] ?? null;
+      }
+    }
+    this.heroWeaponLoadout.slots[index] = { weaponId, ammoId: resolvedAmmo };
+    return true;
+  }
+
+  public getHeroActiveWeaponAmmoCount(): number {
+    const slot = this.heroWeaponLoadout.slots[this.heroWeaponLoadout.activeSlotIndex];
+    if (!slot.weaponId) return 0;
+    const spec = CapytorioFactoryEngine.HERO_WEAPON_TABLE[slot.weaponId];
+    if (!spec) return 0;
+    if (this.freeBuildMode) return 999;
+    let total = 0;
+    for (let i = 0; i < spec.ammo.length; i++) {
+      total += this.getPocketItemCount(spec.ammo[i]);
+    }
+    return total;
+  }
+
+  /**
+   * Throws any of the 7 Factorio 2.1 non-lethal tactical capsules / escort drones
+   * (`grenade`, `cluster_grenade`, `poison_capsule` [Citrus Repellent], `slowdown_capsule`,
+   * `defender_capsule`, `distractor_capsule`, `destroyer_capsule`) toward `(targetLx, targetLz)`.
+   */
+  public throwCombatCapsule(
+    capsuleId: CapytorioCombatCapsuleId,
+    targetLx: number,
+    targetLz: number
+  ): { ok: boolean; message: string } {
+    const pool = this.sausageDogSystem?.getCombatPool?.() ?? null;
+    if (
+      (capsuleId === 'defender_capsule' || capsuleId === 'destroyer_capsule') &&
+      pool &&
+      pool.getFollowerDroneCount() >= pool.getFollowerRobotCap()
+    ) {
+      return {
+        ok: false,
+        message: `Follower drone cap (${pool.getFollowerRobotCap()}) reached`,
+      };
+    }
+    if (!this.freeBuildMode && this.getPocketItemCount(capsuleId) < 1) {
+      return { ok: false, message: `Need ${capsuleId.replace(/_/g, ' ')} in pocket` };
+    }
+    const dx = targetLx - this.heroLx;
+    const dz = targetLz - this.heroLz;
+    const dist = Math.hypot(dx, dz);
+    const maxThrow = 28;
+    const clampedLx = dist > maxThrow && dist > 1e-4 ? this.heroLx + (dx / dist) * maxThrow : targetLx;
+    const clampedLz = dist > maxThrow && dist > 1e-4 ? this.heroLz + (dz / dist) * maxThrow : targetLz;
+
+    if (!this.freeBuildMode) {
+      this.consumePocketItem(capsuleId, 1);
+    }
+
+    if (pool) {
+      pool.spawnProjectile(capsuleId, this.heroLx, this.heroLz, clampedLx, clampedLz, 35);
+    } else if (capsuleId === 'grenade' || capsuleId === 'cluster_grenade') {
+      this.applyRadialNonLethalBurst(clampedLx, clampedLz, 6.5, capsuleId === 'cluster_grenade' ? 120 : 35, 'explosion', null);
+      this.clearTreesInRadiusForCombat(clampedLx, clampedLz, 2);
+    } else if (capsuleId === 'slowdown_capsule') {
+      this.applyRadialStatusAcrossActivePlanets(clampedLx, clampedLz, 9.0, 30.0, 0, 0);
+    } else if (capsuleId === 'poison_capsule') {
+      this.applyRadialStatusAcrossActivePlanets(clampedLx, clampedLz, 9.0, 0, 0, 5.0);
+    }
+
+    const label =
+      capsuleId === 'poison_capsule'
+        ? 'Citrus repellent capsule'
+        : capsuleId.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+    return { ok: true, message: `${label} thrown` };
+  }
+
+  /**
+   * Fires the hero's currently equipped handheld weapon (all 8 Factorio 2.1 guns),
+   * consuming compatible ammo from pocket (free in Free Build), or smoothly falling
+   * back to non-lethal melee Boop if unarmed/out of ammo near a Sausage Dog.
+   */
+  public fireHeroActiveWeapon(
+    targetLx?: number,
+    targetLz?: number
+  ): {
+    ok: boolean;
+    fired: boolean;
+    weaponId: CapytorioHandheldWeaponId | null;
+    ammoUsed: CapytorioItemId | null;
+    fellBackToBoop?: boolean;
+    dogsAffected: number;
+    reason?: string;
+  } {
+    if (this.heroWeaponCooldownSec > 0.001) {
+      return {
+        ok: false,
+        fired: false,
+        weaponId: this.heroWeaponLoadout.slots[this.heroWeaponLoadout.activeSlotIndex].weaponId,
+        ammoUsed: null,
+        dogsAffected: 0,
+        reason: 'Weapon cycling',
+      };
+    }
+
+    const slot = this.heroWeaponLoadout.slots[this.heroWeaponLoadout.activeSlotIndex];
+    const weaponId = slot.weaponId;
+    const spec = weaponId ? CapytorioFactoryEngine.HERO_WEAPON_TABLE[weaponId] : null;
+
+    let ammoToUse: CapytorioItemId | null = null;
+    if (spec) {
+      if (this.freeBuildMode) {
+        ammoToUse =
+          slot.ammoId && spec.ammo.includes(slot.ammoId)
+            ? slot.ammoId
+            : (spec.ammo[spec.ammo.length - 1] ?? null);
+      } else if (slot.ammoId && spec.ammo.includes(slot.ammoId) && this.getPocketItemCount(slot.ammoId) > 0) {
+        ammoToUse = slot.ammoId;
+      } else {
+        for (let i = 0; i < spec.ammo.length; i++) {
+          if (this.getPocketItemCount(spec.ammo[i]) > 0) {
+            ammoToUse = spec.ammo[i];
+            break;
+          }
+        }
+      }
+    }
+
+    if (!weaponId || !spec || !ammoToUse) {
+      // Seamless fallback to non-lethal melee Boop if a Sausage Dog is in reach
+      const boop = this.boopShooSausageDog(null);
+      if (boop?.booped) {
+        return {
+          ok: true,
+          fired: false,
+          weaponId,
+          ammoUsed: null,
+          fellBackToBoop: true,
+          dogsAffected: 1,
+        };
+      }
+      return {
+        ok: false,
+        fired: false,
+        weaponId,
+        ammoUsed: null,
+        dogsAffected: 0,
+        reason: weaponId ? 'Out of compatible ammo' : 'No weapon equipped',
+      };
+    }
+
+    slot.ammoId = ammoToUse;
+    if (!this.freeBuildMode) {
+      this.consumePocketItem(ammoToUse, 1);
+    }
+    this.heroWeaponCooldownSec = spec.cd;
+
+    const ammoMult =
+      ammoToUse === 'uranium_rounds_magazine'
+        ? 2.6
+        : ammoToUse === 'piercing_rounds_magazine'
+          ? 1.65
+          : ammoToUse === 'piercing_shotgun_shell'
+            ? 1.6
+            : ammoToUse === 'explosive_rocket'
+              ? 1.15
+              : ammoToUse === 'atomic_bomb'
+                ? 6.0
+                : 1.0;
+    const rawDamage = spec.dmg * ammoMult;
+
+    const autoTarget = this.findNearestAnyPlanetDog(
+      targetLx ?? this.heroLx,
+      targetLz ?? this.heroLz,
+      targetLx !== undefined ? 6 : spec.range
+    );
+    const aimLx = targetLx ?? autoTarget?.lx ?? this.heroLx + 8;
+    const aimLz = targetLz ?? autoTarget?.lz ?? this.heroLz;
+
+    // Clamp aim within weapon range
+    const adx = aimLx - this.heroLx;
+    const adz = aimLz - this.heroLz;
+    const adist = Math.hypot(adx, adz);
+    const hitLx = adist > spec.range && adist > 1e-4 ? this.heroLx + (adx / adist) * spec.range : aimLx;
+    const hitLz = adist > spec.range && adist > 1e-4 ? this.heroLz + (adz / adist) * spec.range : aimLz;
+
+    let dogsAffected = 0;
+
+    if (spec.ballistic) {
+      const projKind =
+        ammoToUse === 'atomic_bomb'
+          ? 'atomic_bomb'
+          : ammoToUse === 'explosive_rocket'
+            ? 'explosive_rocket'
+            : 'rocket';
+      const pool = this.sausageDogSystem?.getCombatPool?.() ?? null;
+      if (pool) {
+        pool.spawnProjectile(projKind, this.heroLx, this.heroLz, hitLx, hitLz, rawDamage);
+      } else if (projKind === 'atomic_bomb') {
+        dogsAffected = this.triggerAtomicMegaBoop(hitLx, hitLz).dogsAffected;
+      } else {
+        dogsAffected = this.applyRadialNonLethalBurst(
+          hitLx,
+          hitLz,
+          projKind === 'explosive_rocket' ? 6.5 : 2.8,
+          rawDamage,
+          'explosion',
+          null
+        );
+      }
+      this.activeStepCallbacks?.onTurretFire?.('explosion', this.heroLx, this.heroLz);
+      return { ok: true, fired: true, weaponId, ammoUsed: ammoToUse, dogsAffected };
+    }
+
+    if (spec.splash > 0) {
+      dogsAffected = this.applyRadialNonLethalBurst(hitLx, hitLz, spec.splash, rawDamage, spec.type, null);
+      if (spec.stun > 0) {
+        this.applyRadialStatusAcrossActivePlanets(hitLx, hitLz, spec.splash, 0, spec.stun, 0);
+      }
+    } else if (autoTarget) {
+      if (this.applyUnifiedDamageToDogById(autoTarget.dogId, autoTarget.lx, autoTarget.lz, rawDamage, spec.type)) {
+        dogsAffected = 1;
+      }
+    }
+
+    if (this.sausageDogSystem) {
+      const vfxKind =
+        weaponId === 'flamethrower'
+          ? 'flame'
+          : weaponId === 'teslagun' || weaponId === 'railgun'
+            ? 'laser'
+            : 'muzzle';
+      this.sausageDogSystem.recordTurretVfx(
+        vfxKind,
+        this.heroLx,
+        1.25,
+        this.heroLz,
+        hitLx,
+        0.75,
+        hitLz,
+        vfxKind === 'laser' ? 0.24 : 0.16,
+        spec.color,
+        weaponId === 'railgun' ? 1.5 : 1.0
+      );
+    }
+    this.activeStepCallbacks?.onTurretFire?.(
+      weaponId === 'flamethrower'
+        ? 'fire'
+        : weaponId === 'teslagun' || weaponId === 'railgun'
+          ? 'laser'
+          : 'physical',
+      this.heroLx,
+      this.heroLz
+    );
+    return { ok: true, fired: true, weaponId, ammoUsed: ammoToUse, dogsAffected };
   }
 
   private stepPersonalEquipmentActiveBehaviors(dt: number): void {
@@ -16188,6 +16741,15 @@ export class CapytorioFactoryEngine {
           this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
         }
       }
+      if (this.heroWeaponCooldownSec > 0) {
+        this.heroWeaponCooldownSec = Math.max(0, this.heroWeaponCooldownSec - clampedDt);
+      }
+      const combatPool = this.sausageDogSystem?.getCombatPool?.();
+      if (combatPool) {
+        this.combatPoolStepCtx.heroLx = this.heroLx;
+        this.combatPoolStepCtx.heroLz = this.heroLz;
+        combatPool.step(clampedDt, this.combatPoolStepCtx);
+      }
       this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.fulgoraKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.glebaKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
@@ -18400,6 +18962,17 @@ export class CapytorioFactoryEngine {
         this.sausageDogSystem && !this.vehicleSystem?.getEmbarkedVehicle() && !this.getEmbarkedTrain()
           ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8)
           : null,
+      heroWeaponLoadout: {
+        activeSlotIndex: this.heroWeaponLoadout.activeSlotIndex,
+        slots: [
+          { ...this.heroWeaponLoadout.slots[0] },
+          { ...this.heroWeaponLoadout.slots[1] },
+          { ...this.heroWeaponLoadout.slots[2] },
+        ],
+      },
+      heroActiveWeaponAmmoCount: this.getHeroActiveWeaponAmmoCount(),
+      activeEscortDroneCount: this.sausageDogSystem?.getCombatPool?.().getActiveDroneCount() ?? 0,
+      activeCombatCloudCount: this.sausageDogSystem?.getCombatPool?.().getActiveCloudCount() ?? 0,
       allTrainStops: this.railNetwork
         ? this.railNetwork.getAllTrainStops().map((st) => ({
             id: st.id,
@@ -18606,6 +19179,7 @@ export class CapytorioFactoryEngine {
   public hydrate(raw: CapytorioSerializedState): void {
     this.applySurfaceContextFromSerialized(raw);
     this.sausageDogSystem?.reset();
+    this.heroWeaponCooldownSec = 0;
     this.occupancyGridByNum.clear();
     this.beltLinesTopoRev = -1;
     this.spilledSpatialGridDirty = true;

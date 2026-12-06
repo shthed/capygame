@@ -1508,6 +1508,8 @@ export const CapyGameView: React.FC = () => {
     | 'onAddVehicleEquipment'
     | 'onRemoveVehicleEquipment'
     | 'onBoopShooNearestDog'
+    | 'onSelectHeroWeaponSlot'
+    | 'onFireHeroWeaponOrBoop'
   >;
 
   const handleToggleClipboardMoveMode = useCallback(() => {
@@ -2398,6 +2400,15 @@ export const CapyGameView: React.FC = () => {
           showToast('Boop! Shooed Sausage Dog');
         }
       },
+      onSelectHeroWeaponSlot: (index) => {
+        managerRef.current?.getCapytorioController()?.selectHeroWeaponSlot(index);
+      },
+      onFireHeroWeaponOrBoop: () => {
+        const res = managerRef.current?.getCapytorioController()?.fireHeroWeaponOrBoop();
+        if (res?.fellBackToBoop) {
+          showToast('Boop! Shooed Sausage Dog');
+        }
+      },
     }),
     [showToast]
   );
@@ -3277,8 +3288,8 @@ export const CapyGameView: React.FC = () => {
                   const ctrl = managerRef.current.getCapytorioController();
                   ctrl?.setBoopHeld(true);
                   if (!e.repeat) {
-                    const booped = ctrl?.boopShooNearestDog() ?? false;
-                    if (booped) {
+                    const res = ctrl?.fireHeroWeaponOrBoop();
+                    if (res?.fellBackToBoop) {
                       showToast('Boop!');
                     }
                   }
@@ -3294,6 +3305,23 @@ export const CapyGameView: React.FC = () => {
                 }
               }
             }
+          }
+        }
+
+        if (
+          e.key === 'Tab' &&
+          inCapytorioActive &&
+          !e.repeat &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          capytorioDrawerTabRef.current === 'none'
+        ) {
+          const tabSnap = managerRef.current.getCapytorioSnapshot();
+          if (tabSnap && !tabSnap.embarkedVehicle && !tabSnap.embarkedTrain) {
+            e.preventDefault();
+            managerRef.current.getCapytorioController()?.cycleHeroWeaponSlot();
+            return;
           }
         }
 

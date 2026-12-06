@@ -534,6 +534,7 @@ data:extend({
     prerequisites = { "cryogenic-plant" },
     effects = {
       { type = "unlock-recipe", recipe = "railgun-turret" },
+      { type = "unlock-recipe", recipe = "railgun" },
       { type = "unlock-recipe", recipe = "railgun-ammo" },
     },
     unit = {

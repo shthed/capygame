@@ -2337,6 +2337,67 @@ export class CapytorioPlayController {
       };
     }
 
+    // Tactical Capsules & Escort Drones: tap any tile to throw non-lethal capsule
+    if (
+      tool === 'grenade' ||
+      tool === 'cluster_grenade' ||
+      tool === 'poison_capsule' ||
+      tool === 'slowdown_capsule' ||
+      tool === 'defender_capsule' ||
+      tool === 'distractor_capsule' ||
+      tool === 'destroyer_capsule'
+    ) {
+      const targetLx = gx * CAPYTORIO_TILE_SIZE;
+      const targetLz = gz * CAPYTORIO_TILE_SIZE;
+      this.host.capytorioEngine.setHeroRuntimeState(this.host.heroLocalPos.x, this.host.heroLocalPos.z);
+      const res = this.host.capytorioEngine.throwCombatCapsule(tool, targetLx, targetLz);
+      if (res.ok) {
+        AudioService.playCapytorioUiClick('tool');
+        this.host.markCapytorioDirty();
+      }
+      return res;
+    }
+
+    // Equip handheld weapon directly into active Hero Weapon slot when clicked as a tool
+    if (
+      tool === 'pistol' ||
+      tool === 'submachine_gun' ||
+      tool === 'shotgun' ||
+      tool === 'combat_shotgun' ||
+      tool === 'flamethrower' ||
+      tool === 'rocket_launcher' ||
+      tool === 'teslagun' ||
+      tool === 'railgun'
+    ) {
+      const eng = this.host.capytorioEngine;
+      const slots = eng.heroWeaponLoadout.slots;
+      const alreadyEquipped =
+        slots[0].weaponId === tool || slots[1].weaponId === tool || slots[2].weaponId === tool;
+      if (
+        !eng.freeBuildMode &&
+        tool !== 'pistol' &&
+        eng.getPocketItemCount(tool) < 1 &&
+        !alreadyEquipped
+      ) {
+        return {
+          ok: false,
+          message: `Craft ${tool.replace(/_/g, ' ')} first`,
+        };
+      }
+      eng.setHeroRuntimeState(this.host.heroLocalPos.x, this.host.heroLocalPos.z);
+      const activeIdx = eng.heroWeaponLoadout.activeSlotIndex;
+      eng.setHeroWeaponSlot(activeIdx, tool);
+      const res = eng.fireHeroActiveWeapon(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      return {
+        ok: true,
+        message: res.fired
+          ? `Equipped & fired ${tool.replace(/_/g, ' ')}`
+          : `Equipped ${tool.replace(/_/g, ' ')} in Weapon Slot ${activeIdx + 1}`,
+      };
+    }
+
     // Blueprint-Style Ghost Rail Planner: position, lock, rotate, and confirm via toolbar button
     if (tool === 'rail' && this.host.capytorioEngine.railNetwork && this.host.capytorioEngine.railPlanner) {
       const eng = this.host.capytorioEngine;
@@ -4621,7 +4682,7 @@ export class CapytorioPlayController {
       if (this.boopHeld && !simPaused) {
         this.boopHoldTimerSec -= dt;
         if (this.boopHoldTimerSec <= 0) {
-          this.boopShooNearestDog();
+          this.fireHeroWeaponOrBoop();
           this.boopHoldTimerSec = 0.13;
         }
       }
@@ -6864,6 +6925,39 @@ export class CapytorioPlayController {
     AudioService.playDogBoopShoo(Math.max(1, res.poppedItems.length));
     this.host.markCapytorioDirty();
     return true;
+  }
+
+  public selectHeroWeaponSlot(index: 0 | 1 | 2): void {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return;
+    engine.selectHeroWeaponSlot(index);
+    AudioService.playCapytorioUiClick('pipette');
+    this.host.emitCapytorioSnapshot();
+  }
+
+  public cycleHeroWeaponSlot(): 0 | 1 | 2 {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return 0;
+    const next = engine.cycleHeroWeaponSlot();
+    AudioService.playCapytorioUiClick('pipette');
+    this.host.emitCapytorioSnapshot();
+    return next;
+  }
+
+  public fireHeroWeaponOrBoop(): { ok: boolean; fired: boolean; fellBackToBoop?: boolean } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return { ok: false, fired: false };
+    engine.setHeroRuntimeState(this.host.heroLocalPos.x, this.host.heroLocalPos.z);
+    const res = engine.fireHeroActiveWeapon();
+    if (res.ok) {
+      if (res.fellBackToBoop) {
+        AudioService.playDogBoopShoo(1);
+      } else {
+        AudioService.playCapytorioUiClick('tool');
+      }
+      this.host.markCapytorioDirty();
+    }
+    return { ok: res.ok, fired: res.fired, fellBackToBoop: res.fellBackToBoop };
   }
 
   public spawnTestSausageDogRaid(): number {

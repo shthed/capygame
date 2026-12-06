@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.83.0';
+      : '1.84.0';
   } catch {
-    return '1.83.0';
+    return '1.84.0';
   }
 })();
 
@@ -247,6 +247,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioCombatProjectilePool.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsKernel.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsBridge.ts') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||

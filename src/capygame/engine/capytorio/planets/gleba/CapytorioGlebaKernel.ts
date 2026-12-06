@@ -839,6 +839,23 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     return state;
   }
 
+  public applyStatusToMarshHound(
+    dogId: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): boolean {
+    for (let i = 0; i < this.marshHounds.length; i++) {
+      const st = this.marshHounds[i].state;
+      if (st.id !== dogId) continue;
+      if (slowdownSec > 0) st.slowdownSec = Math.max(st.slowdownSec ?? 0, slowdownSec);
+      if (stunSec > 0) st.stunSec = Math.max(st.stunSec ?? 0, stunSec);
+      if (repelSec > 0) st.repelSec = Math.max(st.repelSec ?? 0, repelSec);
+      return true;
+    }
+    return false;
+  }
+
   public damageMarshHound(
     engine: CapytorioFactoryEngine,
     dogId: number,
@@ -1199,14 +1216,34 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if ((st.electricSlowSec ?? 0) > 0) {
         st.electricSlowSec = Math.max(0, (st.electricSlowSec ?? 0) - safeDt);
       }
-      const slowMult = (st.electricSlowSec ?? 0) > 0 ? 0.5 : 1.0;
+      if ((st.slowdownSec ?? 0) > 0) {
+        st.slowdownSec = Math.max(0, (st.slowdownSec ?? 0) - safeDt);
+      }
+      if ((st.stunSec ?? 0) > 0) {
+        st.stunSec = Math.max(0, (st.stunSec ?? 0) - safeDt);
+      }
+      if ((st.repelSec ?? 0) > 0) {
+        st.repelSec = Math.max(0, (st.repelSec ?? 0) - safeDt);
+      }
+      const slowMult =
+        (st.stunSec ?? 0) > 0
+          ? 0.0
+          : (st.slowdownSec ?? 0) > 0
+            ? 0.25
+            : (st.electricSlowSec ?? 0) > 0
+              ? 0.5
+              : 1.0;
       hound.patrolAngleRad = (hound.patrolAngleRad + safeDt * 0.35 * slowMult) % (Math.PI * 2);
       const targetLx = (hound.homeGx + Math.cos(hound.patrolAngleRad) * 10) * CAPYTORIO_TILE_SIZE;
       const targetLz = (hound.homeGz + Math.sin(hound.patrolAngleRad) * 10) * CAPYTORIO_TILE_SIZE;
-      const dx = targetLx - st.lx;
-      const dz = targetLz - st.lz;
+      let dx = targetLx - st.lx;
+      let dz = targetLz - st.lz;
+      if ((st.repelSec ?? 0) > 0) {
+        dx = st.lx - heroGx * CAPYTORIO_TILE_SIZE;
+        dz = st.lz - heroGz * CAPYTORIO_TILE_SIZE;
+      }
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.15) {
+      if (dist > 0.15 && slowMult > 0) {
         const stepM = Math.min(dist, MARSH_HOUND_MOVE_SPEED * slowMult * safeDt);
         st.lx += (dx / dist) * stepM;
         st.lz += (dz / dist) * stepM;
