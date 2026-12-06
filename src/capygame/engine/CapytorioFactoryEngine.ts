@@ -124,8 +124,11 @@ import {
   type CircuitWireLink,
   type ConstantCombinatorConfig,
   type DeciderCombinatorConfig,
+  type DisplayPanelConfig,
   type EntityCircuitBehavior,
   type SelectorCombinatorConfig,
+  type SpeakerAlertEvent,
+  type SpeakerConfig,
 } from './capytorio/CapytorioCircuitNetwork';
 import type {
   CapytorioCargoExtractResult,
@@ -613,6 +616,12 @@ export interface CapytorioMachine {
   circuitBehavior?: EntityCircuitBehavior;
   circuitEnabled?: boolean;
   lampColorHex?: number;
+  powerSwitchClosed?: boolean;
+  speakerConfig?: SpeakerConfig;
+  speakerActive?: boolean;
+  displayPanelConfig?: DisplayPanelConfig;
+  activeDisplayIcon?: string;
+  activeDisplayLabel?: string;
   logisticConfig?: LogisticChestConfig;
   depleted?: boolean;
   markedForDeconstruction?: boolean;
@@ -736,6 +745,9 @@ export interface CapytorioSerializedState {
     deciderConfig?: DeciderCombinatorConfig;
     selectorConfig?: SelectorCombinatorConfig;
     circuitBehavior?: EntityCircuitBehavior;
+    powerSwitchClosed?: boolean;
+    speakerConfig?: SpeakerConfig;
+    displayPanelConfig?: DisplayPanelConfig;
     logisticConfig?: LogisticChestConfig;
     fluidBoxes?: CapytorioFluidBoxState[];
     siloState?: CapytorioRocketSiloState;
@@ -874,6 +886,12 @@ export interface CapytorioInspectedMachineDetail {
   heatOutputMw?: number;
   circuitEnabled?: boolean;
   lampColorHex?: number;
+  powerSwitchClosed?: boolean;
+  speakerConfig?: SpeakerConfig;
+  speakerActive?: boolean;
+  displayPanelConfig?: DisplayPanelConfig;
+  activeDisplayIcon?: string;
+  activeDisplayLabel?: string;
   constantConfig?: ConstantCombinatorConfig;
   arithmeticConfig?: ArithmeticCombinatorConfig;
   deciderConfig?: DeciderCombinatorConfig;
@@ -6234,6 +6252,9 @@ export class CapytorioFactoryEngine {
       deciderConfig?: DeciderCombinatorConfig;
       selectorConfig?: SelectorCombinatorConfig;
       circuitBehavior?: EntityCircuitBehavior;
+      powerSwitchClosed?: boolean;
+      speakerConfig?: SpeakerConfig;
+      displayPanelConfig?: DisplayPanelConfig;
     }
   ): boolean {
     const m = this.getMachineAt(gx, gz);
@@ -6243,9 +6264,39 @@ export class CapytorioFactoryEngine {
     if (patch.deciderConfig !== undefined) m.deciderConfig = patch.deciderConfig;
     if (patch.selectorConfig !== undefined) m.selectorConfig = patch.selectorConfig;
     if (patch.circuitBehavior !== undefined) m.circuitBehavior = patch.circuitBehavior;
+    if (patch.powerSwitchClosed !== undefined) {
+      m.powerSwitchClosed = patch.powerSwitchClosed;
+      this.electricNetwork.markDirty();
+    }
+    if (patch.speakerConfig !== undefined) m.speakerConfig = patch.speakerConfig;
+    if (patch.displayPanelConfig !== undefined) {
+      m.displayPanelConfig = patch.displayPanelConfig;
+      m.activeDisplayIcon = patch.displayPanelConfig.iconItemId;
+      m.activeDisplayLabel = patch.displayPanelConfig.label;
+    }
     this.circuitNetwork.markDirty();
     this.topologyRevision++;
     return true;
+  }
+
+  public togglePowerSwitchAt(gx: number, gz: number): boolean | null {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'power_switch') return null;
+    const nextClosed = m.powerSwitchClosed === false;
+    m.powerSwitchClosed = nextClosed;
+    this.electricNetwork.markDirty();
+    this.topologyRevision++;
+    return nextClosed;
+  }
+
+  public triggerSpeakerTestAt(gx: number, gz: number): SpeakerAlertEvent | null {
+    const m = this.getMachineAt(gx, gz);
+    if (!m || m.variantItemId !== 'programmable_speaker') return null;
+    return this.circuitNetwork.triggerSpeakerTest(m.id, m.gx, m.gz, m.speakerConfig);
+  }
+
+  public drainSpeakerEvents(out: SpeakerAlertEvent[] = []): SpeakerAlertEvent[] {
+    return this.circuitNetwork.drainSpeakerEvents(out);
   }
 
   public setLogisticChestConfigAt(gx: number, gz: number, config: LogisticChestConfig): boolean {
@@ -12516,6 +12567,9 @@ export class CapytorioFactoryEngine {
     // Step Circuit Network (1-tick double-buffered Int32 signals, combinators, radar bus, lamp RGB)
     profSubStart('capy_sim_circuit_bots');
     this.circuitNetwork.stepTick(this.machineStepList);
+    if (this.circuitNetwork.consumePowerSwitchDirty()) {
+      this.electricNetwork.markDirty();
+    }
     // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
@@ -15571,6 +15625,13 @@ export class CapytorioFactoryEngine {
             : undefined,
         circuitEnabled: machine.circuitEnabled,
         lampColorHex: machine.lampColorHex,
+        powerSwitchClosed:
+          machine.variantItemId === 'power_switch' ? machine.powerSwitchClosed !== false : undefined,
+        speakerConfig: machine.speakerConfig,
+        speakerActive: machine.variantItemId === 'programmable_speaker' ? !!machine.speakerActive : undefined,
+        displayPanelConfig: machine.displayPanelConfig,
+        activeDisplayIcon: machine.activeDisplayIcon,
+        activeDisplayLabel: machine.activeDisplayLabel,
         constantConfig: machine.constantConfig,
         arithmeticConfig: machine.arithmeticConfig,
         deciderConfig: machine.deciderConfig,

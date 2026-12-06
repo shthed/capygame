@@ -2154,6 +2154,45 @@ class CapyAudioService {
     }
   }
 
+  // Programmable Speaker musical note / factory alarm synth (SFX bus routed, cooldown-gated)
+  public playCapytorioSpeakerNote(
+    instrument: 'alarm' | 'piano' | 'bass' | 'lead' | 'chime' = 'chime',
+    pitchSemitone: number = 0,
+    volume: number = 0.7
+  ): void {
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+    const t = this.ctx.currentTime;
+    const clampedPitch = Math.max(-24, Math.min(36, Math.round(pitchSemitone)));
+    const freq = 440 * Math.pow(2, clampedPitch / 12);
+    const vol = Math.max(0.02, Math.min(0.35, volume * 0.22));
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type =
+      instrument === 'alarm'
+        ? 'sawtooth'
+        : instrument === 'bass'
+          ? 'triangle'
+          : instrument === 'lead'
+            ? 'square'
+            : 'sine';
+    osc.frequency.setValueAtTime(instrument === 'bass' ? freq * 0.5 : freq, t);
+    if (instrument === 'alarm') {
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.25, t + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(freq, t + 0.28);
+    }
+    const dur = instrument === 'alarm' ? 0.3 : instrument === 'chime' ? 0.34 : 0.22;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol, t + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    osc.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+
   // Warm dual-tone steam locomotive whistle (cooldown-gated, SFX bus routed)
   public playTrainWhistle(): void {
     if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;

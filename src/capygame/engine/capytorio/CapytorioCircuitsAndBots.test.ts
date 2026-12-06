@@ -461,5 +461,206 @@ test('getCapytorioItemMeta on virtual signals never pollutes CAPYTORIO_ITEM_CATA
   assert.equal(out.get('signal_red'), undefined, 'signal_red must be omitted from selector_combinator rocket_capacity output');
 });
 
+test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Programmable speaker, and Display panel live mechanics & v7 persistence', async () => {
+  const { populateCapytorioAltBadgeSpec } = await import('../CapytorioMeshBuilder');
+  const { DEDICATED_CAPYTORIO_VARIANT_MODELS } = await import('./CapytorioVariantModels');
+
+  // 1. Portable fusion reactor: 4x4 equipment grid, 2,500 kW continuous power day & night
+  const fusionSpec = EQUIPMENT_ITEM_SPECS.fusion_reactor_equipment;
+  assert.ok(fusionSpec, 'fusion_reactor_equipment spec must be registered');
+  assert.equal(fusionSpec.width, 4);
+  assert.equal(fusionSpec.height, 4);
+  assert.equal(fusionSpec.powerGenKw, 2500);
+
+  const engine = new CapytorioFactoryEngine();
+  engine.addPocketItem('mech_armor', 1);
+  engine.addPocketItem('fusion_reactor_equipment', 1);
+  engine.addPocketItem('battery_mk2_equipment', 1);
+  assert.equal(engine.equipArmor('mech_armor'), true);
+  assert.equal(engine.installEquipmentModule('fusion_reactor_equipment', 0, 0), true);
+  assert.equal(engine.installEquipmentModule('battery_mk2_equipment', 4, 0), true);
+  // Even at 0% solar (midnight), portable fusion reactor outputs 2,500 kW and charges battery
+  stepPersonalEquipmentGrid(engine.equipmentGrid, 1.0, 0.0, engine.equipmentEffects);
+  assert.equal(engine.equipmentEffects.powerGenKw, 2500);
+  assert.ok(
+    engine.equipmentEffects.storedEnergyMj >= 2.49,
+    `Expected portable fusion reactor to charge >=2.5 MJ/s, got ${engine.equipmentEffects.storedEnergyMj}`
+  );
+
+  // 2. Power switch (2x2): bridges two distant electric poles when closed, isolates them when opened manually or via circuit
+  engine.addPocketItem('small_electric_pole', 4);
+  engine.addPocketItem('power_switch', 2);
+  engine.addPocketItem('constant_combinator', 3);
+  engine.addPocketItem('programmable_speaker', 2);
+  engine.addPocketItem('display_panel', 2);
+
+  // Place two poles 8 tiles apart (>7.5m small pole wire reach) with a 2x2 power_switch centered between them (<=9m reach each)
+  const pLeft = engine.placeMachine('small_electric_pole', 20, 0, 0);
+  const pRight = engine.placeMachine('small_electric_pole', 28, 0, 0);
+  const swRes = engine.placeMachine('power_switch', 24, 0, 0);
+  assert.ok(pLeft.ok && pRight.ok && swRes.ok, 'Poles and 2x2 power_switch must place cleanly');
+  engine.step(0.05);
+
+  const leftNetClosed = pLeft.machine!.powerNetworkId ?? 0;
+  const rightNetClosed = pRight.machine!.powerNetworkId ?? 0;
+  assert.ok(leftNetClosed > 0 && rightNetClosed > 0);
+  assert.equal(leftNetClosed, rightNetClosed, 'Closed power switch must bridge both electric poles into one network');
+
+  // Toggle open manually -> networks must split cleanly
+  const toggled = engine.togglePowerSwitchAt(24, 0);
+  assert.equal(toggled, false, 'togglePowerSwitchAt must flip switch open');
+  engine.step(0.05);
+  const leftNetOpen = pLeft.machine!.powerNetworkId ?? 0;
+  const rightNetOpen = pRight.machine!.powerNetworkId ?? 0;
+  assert.notEqual(leftNetOpen, rightNetOpen, 'Open power switch must electrically isolate the two poles');
+
+  // Close manually, then gate via circuit condition (iron_plate > 5)
+  assert.equal(engine.togglePowerSwitchAt(24, 0), true);
+  const ctrlComb = engine.placeMachine('constant_combinator', 22, 2, 0);
+  assert.ok(ctrlComb.ok);
+  assert.ok(engine.connectCircuitWireAt(22, 2, 24, 0, 'red'));
+  engine.setMachineCircuitConfigAt(22, 2, {
+    constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 2 }] },
+  });
+  engine.setMachineCircuitConfigAt(24, 0, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'iron_plate', comparator: '>', rightConstant: 5 },
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.notEqual(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Circuit-disabled power switch must open and isolate networks'
+  );
+
+  // Raise signal above threshold -> switch closes via circuit network
+  engine.setMachineCircuitConfigAt(22, 2, {
+    constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 12 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Circuit-enabled power switch must re-bridge networks'
+  );
+
+  // 3. Programmable speaker (1x1): rising-edge alert event + test chime
+  const spkRes = engine.placeMachine('programmable_speaker', 4, -2, 0);
+  const spkComb = engine.placeMachine('constant_combinator', 4, -4, 0);
+  assert.ok(spkRes.ok && spkComb.ok);
+  assert.ok(engine.connectCircuitWireAt(4, -4, 4, -2, 'green'));
+  engine.setMachineCircuitConfigAt(4, -2, {
+    speakerConfig: { enabled: true, noteMidi: 72, globalPlayback: true, showAlert: true, alertMessage: 'Low Iron' },
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'iron_plate', comparator: '>=', rightConstant: 10 },
+    },
+  });
+  engine.setMachineCircuitConfigAt(4, -4, {
+    constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 15 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  const events: ReturnType<typeof engine.drainSpeakerEvents> = [];
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 1, 'Programmable speaker must emit exactly one rising-edge event');
+  assert.equal(events[0].noteMidi, 72);
+  assert.equal(events[0].alertMessage, 'Low Iron');
+
+  // Sustained true must not re-fire on subsequent ticks
+  engine.step(0.05);
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 0, 'Sustained true condition must not spam speaker events');
+
+  // Manual test chime must return event without double-enqueuing into drainSpeakerEvents
+  const testEv = engine.triggerSpeakerTestAt(4, -2);
+  assert.ok(testEv && testEv.noteMidi === 72);
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 0, 'triggerSpeakerTestAt must not double-enqueue into speakerEvents');
+
+  // 4. Display panel (1x1): rule evaluation, Alt-Mode icon badge, and v7 persistence
+  const dispRes = engine.placeMachine('display_panel', 6, -2, 0);
+  assert.ok(dispRes.ok && dispRes.machine);
+  assert.ok(engine.connectCircuitWireAt(4, -4, 6, -2, 'green'));
+  engine.setMachineCircuitConfigAt(6, -2, {
+    displayPanelConfig: {
+      iconItemId: 'copper_plate',
+      label: 'Idle',
+      showInAltMode: true,
+      rules: [
+        {
+          condition: { leftSignal: 'iron_plate', comparator: '>=', rightConstant: 10 },
+          iconItemId: 'iron_plate',
+          label: 'Iron Ready',
+        },
+      ],
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(dispRes.machine.activeDisplayIcon, 'iron_plate');
+  assert.equal(dispRes.machine.activeDisplayLabel, 'Iron Ready');
+
+  const badgeSpec = {
+    key: '',
+    iconKind: 'item' as const,
+    itemShape: 'plate' as const,
+    machineType: '',
+    variantItemId: '',
+    accentCss: '#fff',
+    warn: false,
+    blacklist: false,
+  };
+  assert.equal(populateCapytorioAltBadgeSpec(engine, dispRes.machine, badgeSpec as never), true);
+  assert.equal(badgeSpec.key, 'display:iron_plate');
+
+  // Wire disconnect regressions:
+  // (a) Disconnecting wire from a circuit-opened power switch must re-close and re-bridge electric networks
+  engine.setMachineCircuitConfigAt(22, 2, {
+    constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 1 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.notEqual(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Power switch must be open under circuit condition before wire disconnect'
+  );
+  assert.equal(engine.disconnectCircuitWireAt(22, 2, 24, 0, 'red'), true);
+  for (let i = 0; i < 2; i++) engine.step(0.05);
+  assert.equal(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Disconnecting circuit wire from a circuit-opened power switch must immediately re-bridge grids'
+  );
+
+  // (b) Disconnecting wires from active speaker & display panel must clear speakerActive and revert panel defaults
+  assert.equal(engine.disconnectCircuitWireAt(4, -4, 4, -2, 'green'), true);
+  assert.equal(engine.disconnectCircuitWireAt(4, -4, 6, -2, 'green'), true);
+  engine.step(0.05);
+  assert.equal(spkRes.machine!.speakerActive, false, 'Unwired speaker must reset speakerActive to false');
+  assert.equal(dispRes.machine.activeDisplayIcon, 'copper_plate', 'Unwired display panel must revert to default icon');
+  assert.equal(dispRes.machine.activeDisplayLabel, 'Idle', 'Unwired display panel must revert to default label');
+
+  // Vehicle equipment grid parity: Portable fusion reactor registered for Tank/Spidertron grids
+  const { VEHICLE_EQUIPMENT_SPECS } = await import('./CapytorioVehicleSystem');
+  assert.equal(VEHICLE_EQUIPMENT_SPECS.fusion_reactor_equipment?.powerGenKw, 2500);
+
+  // All 3 dedicated 3D models are registered (total 84 models)
+  for (const id of ['power_switch', 'programmable_speaker', 'display_panel']) {
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.has(id), true, `${id} must have a dedicated 3D model`);
+  }
+
+  // v7 save/hydrate roundtrip preserves open switch, speaker config, and display panel config
+  assert.equal(engine.togglePowerSwitchAt(24, 0), false);
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(restored.getMachineAt(24, 0)?.powerSwitchClosed, false);
+  assert.equal(restored.getMachineAt(4, -2)?.speakerConfig?.noteMidi, 72);
+  assert.equal(restored.getMachineAt(6, -2)?.displayPanelConfig?.rules?.[0]?.label, 'Iron Ready');
+  const snap = restored.inspectTileSnapshot(6, -2);
+  assert.equal(snap.machine?.displayPanelConfig?.iconItemId, 'copper_plate');
+});
+
+
 
 

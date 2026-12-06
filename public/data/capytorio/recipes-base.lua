@@ -1859,7 +1859,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 90,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "uranium-235", amount = 1 },
       { type = "item", name = "rocket-fuel", amount = 1 },
@@ -2145,7 +2145,7 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "iron-plate", amount = 5 },
       { type = "item", name = "copper-cable", amount = 5 },
@@ -2179,7 +2179,7 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "iron-plate", amount = 3 },
       { type = "item", name = "iron-stick", amount = 4 },
@@ -2197,7 +2197,7 @@ data:extend({
     enabled = false,
     energy_required = 0.5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "iron-plate", amount = 1 },
       { type = "item", name = "electronic-circuit", amount = 1 },

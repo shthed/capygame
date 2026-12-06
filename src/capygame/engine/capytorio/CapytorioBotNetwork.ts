@@ -87,6 +87,7 @@ export type ArmorVariantId =
 export type EquipmentItemId =
   | 'solar_panel_equipment'
   | 'fission_reactor_equipment'
+  | 'fusion_reactor_equipment'
   | 'battery_equipment'
   | 'battery_mk2_equipment'
   | 'exoskeleton_equipment'
@@ -137,6 +138,19 @@ export const EQUIPMENT_ITEM_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       width: 4,
       height: 4,
       powerGenKw: 750,
+      powerDrawKw: 0,
+      batteryCapacityMj: 0,
+      walkSpeedBonus: 0,
+      beltImmunity: false,
+      roboportBots: 0,
+      roboportRadius: 0,
+    }),
+    fusion_reactor_equipment: Object.freeze({
+      id: 'fusion_reactor_equipment',
+      name: 'Portable fusion reactor',
+      width: 4,
+      height: 4,
+      powerGenKw: 2500,
       powerDrawKw: 0,
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,

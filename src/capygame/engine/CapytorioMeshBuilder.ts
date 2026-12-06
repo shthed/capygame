@@ -219,6 +219,13 @@ export function populateCapytorioAltBadgeSpec(
 ): boolean {
   out.warn = false;
   out.blacklist = false;
+  if (m.variantItemId === 'display_panel' && m.displayPanelConfig?.showInAltMode !== false) {
+    const iconId = m.activeDisplayIcon ?? m.displayPanelConfig?.iconItemId;
+    if (iconId) {
+      populateAltBadgeForItem(iconId, 'display', false, out);
+      return true;
+    }
+  }
   out.machineType = '';
   out.variantItemId = '';
 
@@ -510,6 +517,9 @@ export function resolveMachineVisualScale(
     variantItemId === 'decider_combinator' ||
     variantItemId === 'constant_combinator' ||
     variantItemId === 'selector_combinator' ||
+    variantItemId === 'power_switch' ||
+    variantItemId === 'programmable_speaker' ||
+    variantItemId === 'display_panel' ||
     variantItemId === 'rocket_silo' ||
     variantItemId === 'cargo_landing_pad' ||
     variantItemId === 'cargo_bay' ||
@@ -5955,6 +5965,25 @@ export class Capytorio3DRenderer {
           lampBulbMat.color.setHex(lampOn ? hex : 0x475569);
           lampBulbMat.emissive.setHex(lampOn ? hex : 0x000000);
           lampBulbMat.emissiveIntensity = lampOn ? 1.85 : 0.0;
+        }
+        const powerSwitchLedMat = group.userData.powerSwitchLedMat as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        if (powerSwitchLedMat) {
+          const closed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
+          const hex = closed ? 0x22c55e : 0xef4444;
+          powerSwitchLedMat.color.setHex(hex);
+          powerSwitchLedMat.emissive.setHex(hex);
+          powerSwitchLedMat.emissiveIntensity = closed ? 1.5 : 0.9;
+        }
+        const speakerBeaconMat = group.userData.speakerBeaconMat as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        if (speakerBeaconMat) {
+          const active = m.speakerActive === true;
+          const pulse = active ? 1.1 + 0.9 * Math.abs(Math.sin(timeSec * 8)) : 0.2;
+          speakerBeaconMat.emissive.setHex(active ? 0xf59e0b : 0x78350f);
+          speakerBeaconMat.emissiveIntensity = pulse;
         }
 
         // Zero-allocation mechanical animations & 2-bone analytical inserter IK

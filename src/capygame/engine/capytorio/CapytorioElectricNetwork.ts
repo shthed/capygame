@@ -32,6 +32,8 @@ export interface ElectricMachineRef {
   powerNetworkId?: number;
   powerSatisfaction01?: number;
   accumulatorEnergyMj?: number;
+  powerSwitchClosed?: boolean;
+  circuitEnabled?: boolean;
 }
 
 export interface ElectricPoleNode {
@@ -55,6 +57,8 @@ export interface ElectricPoleNode {
   minSupplyGz: number;
   maxSupplyGz: number;
   networkId: number;
+  isPowerSwitch?: boolean;
+  powerSwitchClosed?: boolean;
 }
 
 export interface ElectricWireEdge {
@@ -366,10 +370,39 @@ export class CapytorioElectricNetwork {
     this.nodes.push(hubNode);
     this.nodeById.set(hubNode.nodeId, hubNode);
 
-    // 2. Collect all placed electric poles & substations
+    // 2. Collect all placed electric poles, substations, and 2x2 Power switch breakers
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
+      const isPowerSwitch = m.variantItemId === 'power_switch';
+      if (!isPowerSwitch && !isCapytorioElectricPoleVariant(m.variantItemId)) continue;
+      if (isPowerSwitch) {
+        const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
+        const cx = m.gx + fp.width * 0.5;
+        const cz = m.gz + fp.height * 0.5;
+        const node: ElectricPoleNode = {
+          nodeId: m.id,
+          variantId: 'power_switch',
+          gx: m.gx,
+          gz: m.gz,
+          width: fp.width,
+          height: fp.height,
+          cx,
+          cz,
+          supplyAreaDistance: 0,
+          maxWireDistance: 9.0,
+          wireAnchorY: 1.55,
+          minSupplyGx: m.gx,
+          maxSupplyGx: m.gx - 1,
+          minSupplyGz: m.gz,
+          maxSupplyGz: m.gz - 1,
+          networkId: 0,
+          isPowerSwitch: true,
+          powerSwitchClosed: m.powerSwitchClosed !== false && m.circuitEnabled !== false,
+        };
+        this.nodes.push(node);
+        this.nodeById.set(node.nodeId, node);
+        continue;
+      }
       const spec = getCapytorioElectricPoleSpec(m.variantItemId);
       if (!spec) continue;
       const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
@@ -435,8 +468,12 @@ export class CapytorioElectricNetwork {
         const cand = this.candidatesScratch[k];
         const j = cand.idx;
         if (j < i) continue; // Undirected edge added once from lower index
+        const b = this.nodes[j];
         const adjA = this.wireAdj[i];
         const adjB = this.wireAdj[j];
+        const edgeConductive =
+          (!a.isPowerSwitch || a.powerSwitchClosed !== false) &&
+          (!b.isPowerSwitch || b.powerSwitchClosed !== false);
         // Allow connecting if at least one side hasn't hit the soft 5-wire cap, OR if they're not yet in the same component
         const sameComp = this.ufFind(i) === this.ufFind(j);
         if (sameComp && (adjA.length >= MAX_AUTO_WIRES_PER_POLE || adjB.length >= MAX_AUTO_WIRES_PER_POLE)) {
@@ -444,11 +481,11 @@ export class CapytorioElectricNetwork {
         }
         // Skip redundant diagonal chord if an already-connected intermediate node lies strictly closer to both endpoints
         if (sameComp) {
-          const b = this.nodes[j];
           let redundant = false;
           for (let m = 0; m < adjA.length; m++) {
             const midIdx = adjA[m];
             const mid = this.nodes[midIdx];
+            if (mid.isPowerSwitch && !mid.powerSwitchClosed) continue;
             const dAM = (a.cx - mid.cx) * (a.cx - mid.cx) + (a.cz - mid.cz) * (a.cz - mid.cz);
             const dBM = (b.cx - mid.cx) * (b.cx - mid.cx) + (b.cz - mid.cz) * (b.cz - mid.cz);
             if (dAM < cand.distSq - 0.05 && dBM < cand.distSq - 0.05 && adjB.includes(midIdx)) {
@@ -461,8 +498,9 @@ export class CapytorioElectricNetwork {
 
         adjA.push(j);
         adjB.push(i);
-        this.ufUnion(i, j);
-        const b = this.nodes[j];
+        if (edgeConductive) {
+          this.ufUnion(i, j);
+        }
         this.wires.push({
           nodeAId: a.nodeId,
           nodeBId: b.nodeId,
@@ -500,7 +538,7 @@ export class CapytorioElectricNetwork {
       }
       if (node.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID) {
         rt.hasLandingPad = true;
-      } else {
+      } else if (!node.isPowerSwitch) {
         rt.poleCount++;
       }
     }
@@ -511,10 +549,10 @@ export class CapytorioElectricNetwork {
       edge.networkId = nodeA ? nodeA.networkId : 1;
     }
 
-    // 5. Assign every machine (consumers, generators, solar, accumulators, poles) to its covering network
+    // 5. Assign every machine (consumers, generators, solar, accumulators, poles, switches) to its covering network
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
-      if (isCapytorioElectricPoleVariant(m.variantItemId)) {
+      if (isCapytorioElectricPoleVariant(m.variantItemId) || m.variantItemId === 'power_switch') {
         const poleNode = this.nodeById.get(m.id);
         m.powerNetworkId = poleNode ? poleNode.networkId : 0;
         m.powerSatisfaction01 = 1;
@@ -533,6 +571,7 @@ export class CapytorioElectricNetwork {
       this.machineNetworkCandidatesScratch.length = 0;
       for (let p = 0; p < n; p++) {
         const node = this.nodes[p];
+        if (node.supplyAreaDistance <= 0) continue;
         if (
           doesFootprintOverlapSupplyBounds(
             m.gx,

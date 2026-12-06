@@ -2756,13 +2756,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         inspectedTile.machine.variantItemId === 'decider_combinator' ||
                         inspectedTile.machine.variantItemId === 'selector_combinator' ||
                         inspectedTile.machine.variantItemId === 'small_lamp' ||
+                        inspectedTile.machine.variantItemId === 'power_switch' ||
+                        inspectedTile.machine.variantItemId === 'programmable_speaker' ||
+                        inspectedTile.machine.variantItemId === 'display_panel' ||
                         (inspectedTile.machine.circuitSignals &&
                           Object.keys(inspectedTile.machine.circuitSignals).length > 0)) && (
                         <div
                           data-testid="capytorio-modal-circuit"
                           className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
                         >
-                          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#4ade80]">
+                          <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-bold uppercase tracking-wider text-[#4ade80]">
                             <span>Circuit Network</span>
                             {inspectedTile.machine.variantItemId === 'constant_combinator' &&
                               onSetMachineCircuitConfig && (
@@ -2784,7 +2787,124 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     : 'Enabled'}
                                 </button>
                               )}
+                            {inspectedTile.machine.variantItemId === 'power_switch' &&
+                              onSetMachineCircuitConfig && (
+                                <button
+                                  type="button"
+                                  data-testid="capytorio-power-switch-toggle"
+                                  onClick={() => {
+                                    const nextClosed = inspectedTile.machine?.powerSwitchClosed === false;
+                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                      powerSwitchClosed: nextClosed,
+                                    });
+                                  }}
+                                  className={`px-2 py-0.5 rounded-[2px] border text-[9px] font-bold ${
+                                    inspectedTile.machine.powerSwitchClosed !== false
+                                      ? 'border-[#22c55e] bg-[#14532d]/60 text-[#86efac]'
+                                      : 'border-[#ef4444] bg-[#7f1d1d]/60 text-[#fca5a5]'
+                                  }`}
+                                >
+                                  {inspectedTile.machine.powerSwitchClosed !== false
+                                    ? 'Switch: ON (Closed)'
+                                    : 'Switch: OFF (Open)'}
+                                </button>
+                              )}
+                            {inspectedTile.machine.variantItemId === 'programmable_speaker' &&
+                              onSetMachineCircuitConfig && (
+                                <button
+                                  type="button"
+                                  data-testid="capytorio-speaker-test"
+                                  onClick={() => {
+                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                      triggerSpeakerTest: true,
+                                    });
+                                  }}
+                                  className="px-2 py-0.5 rounded-[2px] border border-[#f59e0b] bg-[#78350f]/50 text-[9px] text-[#fde68a]"
+                                >
+                                  Test Chime
+                                </button>
+                              )}
                           </div>
+                          {inspectedTile.machine.variantItemId === 'power_switch' && (
+                            <div className="text-[9.5px] text-[#cbd5e1]">
+                              Bridges adjacent copper power poles within 9m when closed; disconnects grids when open or disabled by circuit condition.
+                            </div>
+                          )}
+                          {inspectedTile.machine.variantItemId === 'programmable_speaker' && (
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-[#cbd5e1]">
+                              <span>
+                                Note: <strong className="text-[#fde68a]">MIDI {inspectedTile.machine.speakerConfig?.noteMidi ?? 69}</strong> ·{' '}
+                                {inspectedTile.machine.speakerActive ? 'Active' : 'Standby'}
+                              </span>
+                              {onSetMachineCircuitConfig && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const notes = [60, 64, 67, 69, 72, 76] as const;
+                                    const cur = inspectedTile.machine?.speakerConfig;
+                                    const idx = notes.indexOf((cur?.noteMidi ?? 69) as (typeof notes)[number]);
+                                    const nextMidi = notes[(idx + 1) % notes.length];
+                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                      speakerConfig: {
+                                        enabled: cur?.enabled ?? true,
+                                        noteMidi: nextMidi,
+                                        globalPlayback: cur?.globalPlayback ?? true,
+                                        showAlert: cur?.showAlert ?? true,
+                                        alertMessage: cur?.alertMessage ?? 'Factory alert',
+                                      },
+                                    });
+                                  }}
+                                  className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0]"
+                                >
+                                  Cycle Pitch
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {inspectedTile.machine.variantItemId === 'display_panel' && (
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-[#cbd5e1]">
+                              <span>
+                                Display:{' '}
+                                <strong className="text-[#7dd3fc]">
+                                  {inspectedTile.machine.activeDisplayLabel ||
+                                    inspectedTile.machine.activeDisplayIcon ||
+                                    inspectedTile.machine.displayPanelConfig?.label ||
+                                    inspectedTile.machine.displayPanelConfig?.iconItemId ||
+                                    'Awaiting signal'}
+                                </strong>
+                              </span>
+                              {onSetMachineCircuitConfig && (
+                                <button
+                                  type="button"
+                                  data-testid="capytorio-display-panel-cycle"
+                                  onClick={() => {
+                                    const presets = [
+                                      { iconItemId: 'iron_plate', label: 'Iron Line' },
+                                      { iconItemId: 'copper_plate', label: 'Copper Line' },
+                                      { iconItemId: 'electronic_circuit', label: 'Circuits' },
+                                      { iconItemId: 'automation_science_pack', label: 'Science' },
+                                      { iconItemId: 'uranium_fuel_cell', label: 'Power Grid' },
+                                    ];
+                                    const curCfg = inspectedTile.machine?.displayPanelConfig;
+                                    const curIcon = curCfg?.iconItemId;
+                                    const idx = presets.findIndex((p) => p.iconItemId === curIcon);
+                                    const next = presets[(idx + 1) % presets.length];
+                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                      displayPanelConfig: {
+                                        ...curCfg,
+                                        iconItemId: next.iconItemId,
+                                        label: next.label,
+                                        showInAltMode: curCfg?.showInAltMode ?? true,
+                                      },
+                                    });
+                                  }}
+                                  className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0]"
+                                >
+                                  Cycle Icon
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {inspectedTile.machine.circuitSignals &&
                           Object.keys(inspectedTile.machine.circuitSignals).length > 0 ? (
                             <div className="flex flex-wrap gap-1 text-[9.5px] font-mono">

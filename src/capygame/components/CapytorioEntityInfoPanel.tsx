@@ -1426,6 +1426,59 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
+                {/* Power Switch / Programmable Speaker / Display Panel Status */}
+                {(m.variantItemId === 'power_switch' ||
+                  m.variantItemId === 'programmable_speaker' ||
+                  m.variantItemId === 'display_panel') && (
+                  <div
+                    data-testid="capytorio-info-circuit-device"
+                    className="pt-1 border-t border-[#242730] flex items-center justify-between gap-1 text-[8.5px] font-mono"
+                  >
+                    {m.variantItemId === 'power_switch' && (() => {
+                      const effClosed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
+                      const statusText = effClosed
+                        ? 'CLOSED (ON)'
+                        : m.powerSwitchClosed !== false && m.circuitEnabled === false
+                          ? 'OPEN (CIRCUIT)'
+                          : 'OPEN (OFF)';
+                      return (
+                        <>
+                          <span className="text-[#9aa0ac]">Breaker</span>
+                          <span
+                            className={
+                              effClosed ? 'text-[#4ade80] font-bold' : 'text-[#f87171] font-bold'
+                            }
+                          >
+                            {statusText}
+                          </span>
+                        </>
+                      );
+                    })()}
+                    {m.variantItemId === 'programmable_speaker' && (
+                      <>
+                        <span className="text-[#9aa0ac]">
+                          Speaker (MIDI {m.speakerConfig?.noteMidi ?? 69})
+                        </span>
+                        <span className={m.speakerActive ? 'text-[#fbbf24] font-bold' : 'text-[#9aa0ac]'}>
+                          {m.speakerActive ? 'ACTIVE' : 'STANDBY'}
+                        </span>
+                      </>
+                    )}
+                    {m.variantItemId === 'display_panel' && (
+                      <>
+                        <span className="text-[#9aa0ac]">Display</span>
+                        <span className="text-[#7dd3fc] font-semibold truncate">
+                          {m.activeDisplayLabel ||
+                            m.activeDisplayIcon ||
+                            m.displayPanelConfig?.label ||
+                            m.displayPanelConfig?.iconItemId ||
+                            'Idle'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {/* Circuit Network Signal Readout */}
                 {m.circuitSignals && Object.keys(m.circuitSignals).length > 0 && (
                   <div
